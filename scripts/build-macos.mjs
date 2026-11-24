@@ -22,24 +22,21 @@ const UNKNOWN_LOCK_STALE_MS = 5 * 60_000;
 
 // Compile script and electron-builder output directory of the app this script packages.
 const COMPILE_SCRIPT = 'build:compile';
-// The packaging lock always lives here, whichever app is being packaged: all
-// three apps are packaged from the same compiled output (dist/, dist-electron/),
-// so their builds must never overlap.
+// The packaging lock always lives here, whichever app is being packaged: both
+// apps are packaged from the same compiled output (dist/, dist-electron/), so
+// their builds must never overlap.
 const RELEASE_DIRECTORY = 'release';
 
 /**
- * The three apps packaged from this one codebase (src/utils/appRoleRules.js).
- * What differs is only what electron-builder writes into each package: its
- * output folder, bundle id, product name, and the package.json fields the app
- * reads at start (`appRole`) or that give it its own data folder (`name`,
- * `productName`). The signing identity is the same for all three; macOS ties a
- * permission to identity plus bundle id, so each app asks for its own once.
+ * The two apps packaged from this one codebase (src/utils/appRoleRules.js):
+ * Job Search and Job Board. What differs is only what electron-builder writes
+ * into each package: its output folder, bundle id, product name, and the
+ * package.json fields the app reads at start (`appRole`) or that give it its
+ * own data folder (`name`, `productName`). The signing identity is the same
+ * for both; macOS ties a permission to identity plus bundle id, so each app
+ * asks for its own once.
  */
 export const APP_VARIANTS = Object.freeze({
-  canvas: Object.freeze({
-    releaseDirectory: 'release',
-    builderArguments: Object.freeze(['-c.extraMetadata.appRole=canvas']),
-  }),
   'job-search': Object.freeze({
     releaseDirectory: 'release-job-search',
     builderArguments: Object.freeze([
@@ -66,9 +63,9 @@ export const APP_VARIANTS = Object.freeze({
   }),
 });
 
-/** The variant named by APP_VARIANT (default: the existing Infinite Canvas app). */
+/** The variant named by APP_VARIANT (default: Job Search). */
 export function appVariant(name = process.env.APP_VARIANT) {
-  const key = typeof name === 'string' && name.trim() ? name.trim() : 'canvas';
+  const key = typeof name === 'string' && name.trim() ? name.trim() : 'job-search';
   const variant = APP_VARIANTS[key];
   if (!variant) throw new Error(`Unknown APP_VARIANT "${key}". Use one of: ${Object.keys(APP_VARIANTS).join(', ')}.`);
   return { name: key, ...variant };

@@ -1,11 +1,12 @@
-// Which app this is. One codebase builds three apps:
+// Which app this is. This codebase builds two apps:
 //
-//   canvas      Infinite Canvas — productivity and marketplace only, no job modules
 //   job-search  Job Search — searches job sites and writes listings to saved streams
 //   job-board   Job Board — reads those streams, scores listings, shows cards, builds applications
 //
 // 'all' is for tests and an unpackaged run with no role named: every module is
-// available, as before the apps were split.
+// available in one window. 'canvas' is the Infinite Canvas app this code was
+// split from (productivity and marketplace only, its own repository); the role
+// is kept so shared rules read the same in both codebases.
 //
 // Pure rules only (no Electron, no window), shared by the app process and the
 // window so both agree on what each app may do.

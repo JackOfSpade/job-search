@@ -1,6 +1,6 @@
 {
-  "name": "infinite-canvas",
-  "description": "Infinite Canvas - An AI-powered workspace",
+  "name": "job-search",
+  "description": "Job Search and Job Board - search job sites, score listings as they arrive, build applications",
   "author": "Antigravity",
   "private": true,
   "version": "0.0.0",
@@ -15,6 +15,7 @@
     "build": "node scripts/build-macos.mjs",
     "build:job-search": "APP_VARIANT=job-search node scripts/build-macos.mjs",
     "build:job-board": "APP_VARIANT=job-board node scripts/build-macos.mjs",
+    "build:all": "npm run build:job-search && npm run build:job-board",
     "lint": "eslint .",
     "test:unit": "node --import ./scripts/test-stubs/register.mjs scripts/test-runner.js",
     "test:resume-pdf": "npm --prefix 'Job Application Design System/build' test",
@@ -29,7 +30,7 @@
     "preview": "vite preview"
   },
   "build": {
-    "appId": "com.antigravity.infinitecanvas",
+    "appId": "com.antigravity.jobsearch",
     "mac": {
       "target": "dir",
       "identity": "AI Chalkboard Local Code Signing",
@@ -37,7 +38,7 @@
       "hardenedRuntime": true,
       "timestamp": "none",
       "extendInfo": {
-        "NSAppleEventsUsageDescription": "Read the marketplace pages you are signed in to in Google Chrome."
+        "NSAppleEventsUsageDescription": "Read the job pages you are signed in to in Google Chrome."
       }
     },
     "directories": {

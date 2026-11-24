@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { readJobsSources } from './jobsSourceFixture.mjs';
-import { runInNewContext } from 'node:vm';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

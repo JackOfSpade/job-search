@@ -11,7 +11,6 @@ import { jobSearchRescrapeAvailability, JOB_SOURCE_RESCRAPE_INTERVAL_MS } from '
 import { jobCareerImportBoardAdmission } from '../../src/utils/jobCareerImportCapability.js';
 import { approveCareerImportCompilation, beginCareerImportCompilation } from '../../src/utils/jobCareerCompilationReceipt.js';
 import { remapCopiedJobModuleReferences } from '../../src/utils/jobBoardSearchSelection.js';
-import fs from 'node:fs';
 
 const NOW = Date.UTC(2026, 10, 20, 12, 0, 0);
 const HOUR = 60 * 60 * 1000;

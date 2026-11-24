@@ -1,4 +1,3 @@
-import { withRescoreFollowUpRollbacks } from '../../src/utils/jobBoardRescoreFollowUp.js';
 import { assert } from './testHelpers.js';
 import { readAllJobsSources, readJobsSource, readJobsSources } from './jobsSourceFixture.mjs';
 import path from 'node:path';
@@ -10,7 +9,7 @@ import { runInNewContext } from 'node:vm';
 import { isJobBoardUserCancellation, isLegacyUnbucketedJobBoard, validateJobBoardTaxonomy } from '../../src/utils/jobBoardAiProvider.js';
 import { attachCompensationRemoteResidences, combineSignature, emptyReplacementIneligibilityReason, isLegacyCombineSignature, moduleCombineFingerprint, moduleFingerprint, normalizeJobMatchScore, parseCombineSignature, shouldKeepCompletedBoardSnapshotVisible, staleReason, unionScoredJobs } from '../../src/nodes/jobboard/mergeJobs.js';
 import { buildJobTreeNodes, compareJobsByFitAndPreference } from '../../src/nodes/jobsearch/buildJobTree.js';
-import { allocateJobBoardAdmissionOrder, findJobSearchBoardActiveRecoveryOwner, findJobSearchBoardCancellablePausedSourceOwner, findJobSearchBoardPausedContinuationOwner, findJobSearchBoardRecoveryOwner, getConnectedJobSearchIds, getSelectedConnectedJobSearchIds, isJobSearchBoardPausedContinuationBlocked, isJobSearchConnectedToBoard, jobBoardModuleReadiness, jobBoardSelectionPresentation, moveJobSearchExecutionOrder, normalizeJobBoardAdmissionOrder, normalizeJobBoardRecoveryTimestamp, orderJobSearchIds, remapCopiedJobModuleReferences, toggleSelectedJobSearchId } from '../../src/utils/jobBoardSearchSelection.js';
+import { allocateJobBoardAdmissionOrder, findJobSearchBoardActiveRecoveryOwner, findJobSearchBoardCancellablePausedSourceOwner, findJobSearchBoardPausedContinuationOwner, findJobSearchBoardRecoveryOwner, isJobSearchBoardPausedContinuationBlocked, isJobSearchConnectedToBoard, normalizeJobBoardAdmissionOrder, normalizeJobBoardRecoveryTimestamp, remapCopiedJobModuleReferences } from '../../src/utils/jobBoardSearchSelection.js';
 import { createModuleRunQueue } from '../../src/utils/moduleRunQueue.js';
 import { createJobSearchCoordinatorRegistry } from '../../src/utils/jobSearchCoordinatorRegistry.js';
 import { exactPausedSourceContinuation, exactPausedSourceTerminalOutcome, isMergeableTerminalJobSearchOutcome, resolveExactPausedJobBoardTerminal, terminalJobSearchOutcome } from '../../src/utils/jobBoardPausedSourceContinuation.js';
@@ -20,10 +19,8 @@ import { applyManualAiRetirementReceiptsToNodes, collectDeletedManualAiWorkflowN
 import { collectJobBoardsAffectedByDeletion, getActiveJobBoardSearchReferenceIds, getClearCanvasRetainedNodes, getJobWorkflowDeletionLifecycleRevision, isClearCanvasDeletionFenceIntact, isJobWorkflowDeletionPending, jobBoardHasCancellableRecovery, markJobWorkflowDeletionPending, settleJobWorkflowDeletion, subscribeJobWorkflowDeletionLifecycle } from '../../src/utils/nodeDeletionLifecycle.js';
 import { boundedCombinedSourceRuns } from '../../src/utils/jobBoardProvenance.js';
 import { exactInterruptedRecoveryAdmission, exactInterruptedRecoveryBackendFailure, hasCheckpointedPostCollectionAnalysis } from '../../src/utils/jobBoardRecoveryAdmission.js';
-import { boardMayProbeInterruptedRun, finishedCardMayHideUnfinishedRun, isInterruptedBoardChild, ownedUnfinishedRunOnDisk, unfinishedRunLookupFailed } from '../../src/utils/jobBoardRecoveryAdmission.js';
-import { classifyJobBoardSourceAdmission as classifyBoardSourceForInterruptedChild } from '../../src/utils/jobBoardSourceAdmission.js';
 import { cancelJobBoardChildrenSequentially, promoteJobBoardPausedSourceResolution, runJobBoardChildFanout } from '../../src/utils/jobBoardChildFanout.js';
-import { classifyJobBoardSourceAdmission, completedJobSearchOutcomeMatches, jobSearchOutcomeReceiptMatches, partitionJobBoardSourceAdmissions } from '../../src/utils/jobBoardSourceAdmission.js';
+import { classifyJobBoardSourceAdmission, partitionJobBoardSourceAdmissions } from '../../src/utils/jobBoardSourceAdmission.js';
 import { jobCareerImportBoardAdmission, jobCareerImportConsumptionPatch, retryableUnstartedJobCareerImportCapability, retryableCancelledJobCareerImportCapability, freshJobCareerImportCapability } from '../../src/utils/jobCareerImportCapability.js';
 import { approveCareerImportCompilation, approvedCareerImportCompilation, beginCareerImportCompilation, careerImportCompilationAdmission, careerImportCompilationMatches, compileBeforeCareerProvider, currentApprovedCareerImportSnapshot, failCareerImportCompilation, resumableCareerImportCompilation } from '../../src/utils/jobCareerCompilationReceipt.js';
 import { buildJobCareerQueryCacheKey, careerSnapshotBindingMatches } from '../../src/utils/jobCareerSnapshotBinding.js';

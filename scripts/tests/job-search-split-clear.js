@@ -1,4 +1,3 @@
-import { withRescoreFollowUpRollbacks } from '../../src/utils/jobBoardRescoreFollowUp.js';
 import { jobBoardSavedPauseOutcome } from '../../src/utils/jobBoardSavedPause.js';
 import { carriedJobsForTerminal, mergeCarriedJobs, withCarriedJobsTerminalPatch } from '../../src/utils/jobSearchCarriedResults.js';
 import { waitForJobRendererCommit } from '../../src/utils/jobRendererCommit.js';

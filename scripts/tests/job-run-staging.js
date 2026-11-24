@@ -3729,18 +3729,6 @@ export default [
         fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8'),
         fs.promises.readFile(path.resolve('src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
       ]);
-      // Extracts exactly one <button>...</button> element by finding a
-      // unique anchor string inside it (verified unique in the source file)
-      // and taking everything from there to the next `</button>` close tag —
-      // robust to incidental reformatting, unlike a fixed character offset.
-      const button = (source, anchor) => {
-        const anchorIdx = source.indexOf(anchor);
-        assert(anchorIdx !== -1, `anchor not found in source: ${anchor}`);
-        const openIdx = source.lastIndexOf('<button', anchorIdx);
-        const closeIdx = source.indexOf('</button>', anchorIdx);
-        assert(openIdx !== -1 && closeIdx !== -1, `could not bound a <button>...</button> element around anchor: ${anchor}`);
-        return source.slice(openIdx, closeIdx + '</button>'.length);
-      };
 
       // JobSearchDoneState.jsx (the re-run screen — the one that matters
       // most, since this is where a user would actually try to re-run).

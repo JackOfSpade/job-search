@@ -1,12 +1,12 @@
 #!/bin/zsh
-# Infinite Canvas — ONE icon: rebuild only if the source changed, then launch the
+# Job Search / Job Board — ONE icon each: rebuild only if the source changed, then launch the
 # app straight from the project's build output (no separate .app on the Desktop).
 # Loads nvm so npm is on PATH; electron-builder runs only when the files this app
 # is built from differ from the hash recorded after the last SUCCESSFUL build.
 # Unchanged launches are instant; a real rebuild can take a few minutes.
 #
-# This is the canonical, version-controlled launcher. "~/Desktop/Infinite
-# Canvas.command" is a thin wrapper that exec's this file — edit THIS one.
+# This is the canonical, version-controlled launcher. launch-job-search.command
+# and launch-job-board.command are thin wrappers that exec this file — edit THIS one.
 # Double-clicking this file directly works too.
 
 # Derived from this script's own location (<repo>/scripts/ -> <repo>) rather
@@ -14,19 +14,12 @@
 # editing the launcher. ${0:A} resolves symlinks to an absolute path; each
 # :h strips one trailing path component.
 PROJECT_DIR="${0:A:h:h}"
-# One codebase builds three apps (src/utils/appRoleRules.js). APP_VARIANT picks
-# which one this launch is for; the thin wrappers launch-job-search.command and
-# launch-job-board.command set it. Unset means the Infinite Canvas app itself.
-case "${APP_VARIANT:-canvas}" in
-  canvas)
-    APP_VARIANT="canvas"
-    APP_DISPLAY_NAME="Infinite Canvas"
-    RELEASE_ROOT="$PROJECT_DIR/release"
-    APP_BUNDLE_NAME="infinite-canvas"
-    APP_BUNDLE_ID="com.antigravity.infinitecanvas"
-    BUILD_SCRIPT="build"
-    ;;
+# One codebase builds two apps (src/utils/appRoleRules.js): Job Search and Job
+# Board. APP_VARIANT picks which one this launch is for; the thin wrappers
+# launch-job-search.command and launch-job-board.command set it.
+case "${APP_VARIANT:-job-search}" in
   job-search)
+    APP_VARIANT="job-search"
     APP_DISPLAY_NAME="Job Search"
     RELEASE_ROOT="$PROJECT_DIR/release-job-search"
     APP_BUNDLE_NAME="Job Search"
@@ -41,7 +34,7 @@ case "${APP_VARIANT:-canvas}" in
     BUILD_SCRIPT="build:job-board"
     ;;
   *)
-    echo "Unknown APP_VARIANT '$APP_VARIANT'. Use canvas, job-search or job-board." >&2
+    echo "Unknown APP_VARIANT '$APP_VARIANT'. Use job-search or job-board." >&2
     exit 1
     ;;
 esac
@@ -79,7 +72,7 @@ notify() {
   osascript -e "display notification \"$msg\" with title \"$APP_DISPLAY_NAME\" sound name \"$2\"" >/dev/null 2>&1
 }
 
-# Prints a sha256 over the files Infinite Canvas is built from, paths and bytes.
+# Prints a sha256 over the files the app is built from, paths and bytes.
 # With an inputs list ($1, written by the last build) that is the modules the
 # build read plus the build configuration and the folders packaged beside the
 # bundle, so an edit to a file the build never read does not rebuild.
