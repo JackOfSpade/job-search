@@ -71,7 +71,7 @@ class MergePolicyTests(unittest.TestCase):
     def test_all_required_checks_are_needed(self):
         with self.assertRaises(ValueError):
             policy.validate(self.pr, "base", self.comparison, self.checks,
-                            ["CI required", "Security required"])
+                            ["CI required", "Second required"])
 
     def test_merge_targets_one_exact_head_then_dispatches_main_validation(self):
         calls = []
@@ -90,7 +90,7 @@ class MergePolicyTests(unittest.TestCase):
             raise AssertionError(path)
         env = {'GITHUB_REPOSITORY': 'owner/repo', 'PR_NUMBER': '7',
                'REQUIRED_CHECKS': '["CI required"]',
-               'MAIN_WORKFLOWS': '["ci.yml", "codeql.yml"]'}
+               'MAIN_WORKFLOWS': '["ci.yml", "second.yml"]'}
         with tempfile.TemporaryDirectory() as directory:
             output = pathlib.Path(directory) / 'output'
             env['GITHUB_OUTPUT'] = str(output)
@@ -101,7 +101,7 @@ class MergePolicyTests(unittest.TestCase):
         self.assertEqual(calls, [
             ('pr', 'merge', '7', '--repo', 'owner/repo', '--merge', '--match-head-commit', 'head'),
             ('workflow', 'run', 'ci.yml', '--repo', 'owner/repo', '--ref', 'main'),
-            ('workflow', 'run', 'codeql.yml', '--repo', 'owner/repo', '--ref', 'main')])
+            ('workflow', 'run', 'second.yml', '--repo', 'owner/repo', '--ref', 'main')])
 
 
 if __name__ == "__main__":

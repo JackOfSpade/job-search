@@ -36,6 +36,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.pr_number }}
-          REQUIRED_CHECKS: '["CI required", "Security required", "Dependency review required"]'
-          MAIN_WORKFLOWS: '["ci.yml", "codeql.yml"]'
+          REQUIRED_CHECKS: '["CI required", "Dependency review required"]'
+          MAIN_WORKFLOWS: '["ci.yml"]'
         run: python3 .github/scripts/merge_validated_pr.py

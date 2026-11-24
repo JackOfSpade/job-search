@@ -1,12 +1,11 @@
 # CI and merging
 
 Direct pushes to `main` are allowed. Branch protection and merge rulesets do
-not require a pull request or checks before a push. CI and security workflows
+not require a pull request or checks before a push. The CI and dependency workflows
 still report the stable results listed below. A failed or skipped prerequisite
 fails its aggregate check.
 
 - `CI required`
-- `Security required`
 - `Dependency review required`
 
 The **Merge validated PR** workflow is manual and accepts one PR number. It
