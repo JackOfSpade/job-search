@@ -1,3 +1,5 @@
+import { ModuleLinkNode } from './nodes/ModuleLinkNode.jsx';
+import { APP_NAME } from './utils/appRole.js';
 import React, { useCallback, useRef, useState, useEffect, useMemo } from 'react';
 import {
   ReactFlow,
@@ -102,6 +104,9 @@ const nodeTypes = {
   compsourcecard: CompSourceCardNode,
   jobsourcecard: JobSourceCardNode,
   jobgroup: JobGroupNode,
+  // A box for a module that lives in the other job app (src/utils/jobModuleLinks.js).
+  jobhublink: ModuleLinkNode,
+  jobboardlink: ModuleLinkNode,
 };
 
 // ── Canvas ───────────────────────────────────────────────────────────────────
@@ -501,7 +506,7 @@ export function Canvas() {
 
   // ── Document Title Manager ───────────────────────────────────────────────
   useEffect(() => {
-    let title = 'Infinite Canvas';
+    let title = APP_NAME;
     if (currentFile) {
       let basename = basenameOf(currentFile);
       if (basename.endsWith('.json')) {

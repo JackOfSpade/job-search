@@ -179,7 +179,6 @@ export function useCanvasOSDeletion({
         liveWorkflowEdges,
         cleanupWorkflowIds,
       );
-      const fallbackClaims = [];
       const boardCancellations = affectedBoards.map(async (board) => {
         try {
           const result = await jobSearchCoordinator.cancelBoardModule(board.id, {
@@ -214,26 +213,8 @@ export function useCanvasOSDeletion({
           );
         } catch (error) {
           if (error?.code !== 'JOB_BOARD_MODULE_UNAVAILABLE') throw error;
-          const plan = board.data?.boardScanResume;
           const boardWillBeDeleted = cleanupWorkflowIds.has(board.id);
-          const activeSourceIds = [...new Set([
-            ...(Array.isArray(plan?.activeSourceIds) ? plan.activeSourceIds : []),
-            plan?.activeSourceId,
-          ].filter(sourceId => !cleanupWorkflowIds.has(sourceId)))];
-          if (
-            boardWillBeDeleted
-            && plan?.phase === 'searches'
-            && activeSourceIds.length > 0
-          ) {
-            activeSourceIds.forEach(sourceId => {
-              fallbackClaims.push({
-                orchestratorNodeId: board.id,
-                boardRunId: plan.boardRunId,
-                sourceId,
-                plan,
-              });
-            });
-          } else if (!boardWillBeDeleted && jobBoardHasCancellableRecovery(board)) {
+          if (!boardWillBeDeleted && jobBoardHasCancellableRecovery(board)) {
             // A surviving affected Board must be mounted so its renderer queue
             // and durable plan can be cancelled together.
             throw error;
@@ -244,24 +225,6 @@ export function useCanvasOSDeletion({
         }
       });
       await Promise.all(boardCancellations);
-      const childCancellations = fallbackClaims.map(async (claim) => {
-        const result = await jobSearchCoordinator.cancelSearchModule(claim.sourceId, {
-          orchestratorNodeId: claim.orchestratorNodeId,
-          boardRunId: claim.boardRunId,
-          reason: 'node-deleted',
-          durablePlanOverride: claim.plan,
-        });
-        if (result?.cancelled !== true) {
-          throw new Error(
-            result?.status === 'stale'
-              ? 'The deleted Job Board\'s active Search changed while deletion was pending. Try deleting again.'
-              : 'The deleted Job Board\'s active Search could not be cancelled safely.',
-          );
-        }
-      });
-      // Snapshot task-registry metadata before any fire-and-forget abort can
-      // unregister a manual run which has not published its renderer marker.
-      await Promise.all(childCancellations);
       await retireDeletedManualAiRuns(cleanupDeletedNodes);
 
       // Commit Marketplace tombstones only after every unrelated Job/manual-AI

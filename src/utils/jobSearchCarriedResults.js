@@ -8,7 +8,6 @@
 // Board asks, nothing is carried: those jobs count as reviewed and the new run
 // replaces them, so they are never shown a second time.
 
-import { jobSearchShownRun } from './jobBoardSourceAdmission.js';
 import { normalizedJobCareerSnapshotId } from './jobCareerSnapshotBinding.js';
 import { dedupJobsAcrossSources } from './jobIdentity.js';
 import { withMergedAppliedCheck } from './applicationBundleIdentity.js';
@@ -17,34 +16,6 @@ function savedRows(data) {
   return Array.isArray(data?.scoredJobs) ? data.scoredJobs.filter(Boolean) : [];
 }
 
-/**
- * The marker a run writes at its start: which earlier run's rows it keeps, and
- * for which Board. Null when nothing is carried.
- */
-export function jobSearchCarriedResultsMarker(data, { orchestratorNodeId = null } = {}) {
-  if (typeof orchestratorNodeId !== 'string' || !orchestratorNodeId) return null;
-  const careerSnapshotId = normalizedJobCareerSnapshotId(data?.careerSnapshotId);
-  if (!careerSnapshotId || savedRows(data).length === 0) return null;
-  const shown = jobSearchShownRun(data);
-  if (shown) {
-    return shown.boardId === orchestratorNodeId
-      ? { runId: shown.runId, boardId: shown.boardId, careerSnapshotId }
-      : null;
-  }
-  // An earlier attempt of this same re-scan cleared or replaced the run id
-  // (it failed or paused before committing rows); the rows on the card are
-  // still the shown ones, so its marker carries on.
-  const prior = data?.carriedResults;
-  if (
-    prior
-    && typeof prior.runId === 'string' && prior.runId
-    && prior.boardId === orchestratorNodeId
-    && prior.careerSnapshotId === careerSnapshotId
-  ) {
-    return { runId: prior.runId, boardId: prior.boardId, careerSnapshotId };
-  }
-  return null;
-}
 
 /**
  * The earlier rows a terminal commit of run `jobRunId` keeps. Only rows scored

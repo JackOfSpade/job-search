@@ -47,8 +47,21 @@ const MAX_COLLISION_SAMPLES = 5;
 // Keep this deliberately as bounded as the write-time collision samples.
 const MAX_DEDUP_SAMPLES = 5;
 
+// Job Search and Job Board are separate apps with separate canvas files, but
+// "already shown" is one fact about the person, not about a canvas: the Board
+// records what it showed, and the Search reads the same record so it does not
+// open those listings again. When a shared folder is named (both apps name the
+// same one at start), every canvas uses the one history file in it. With none
+// (tests, one window holding every module) the file sits beside the canvas.
+let sharedHistoryRoot = null;
+
+export function configureSharedJobsHistoryRoot(root) {
+  sharedHistoryRoot = typeof root === 'string' && path.isAbsolute(root) ? root : null;
+}
+
 export function historyPathForCanvas(canvasFilePath) {
   if (!canvasFilePath || typeof canvasFilePath !== 'string') return null;
+  if (sharedHistoryRoot) return path.join(sharedHistoryRoot, `jobs${SUFFIX}`);
   const dir = path.dirname(canvasFilePath);
   const base = path.basename(canvasFilePath).replace(/\.json$/i, '');
   return path.join(dir, `${base}${SUFFIX}`);

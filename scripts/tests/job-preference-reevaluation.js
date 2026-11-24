@@ -516,16 +516,15 @@ export default [
     run: () => {
       const board = fs.readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       assert.match(board, /const boardWorkRunning = boardRunVisible && !savedRunAwaitsContinue;/);
-      assert.match(board, /const savedRunAwaitsContinue = !scanning && !combining && \(!!recoveryError/);
-      assert.match(board, /marker\?\.pausedByUser === true \|\| marker\?\.autoResumeEligible === false/);
+      assert.match(board, /const savedRunAwaitsContinue = !combining && \(!!recoveryError/);
+      assert.match(board, /data\.manualAiResume\?\.pausedByUser === true \|\| data\.manualAiResume\?\.autoResumeEligible === false/);
       assert.match(board, /usePublishJobRunStatus\(id, boardWorkRunning \?/);
     },
   },
   {
-    name: 'Job Search and Board wiring: a connected brief is read-only and copyable, and an all-removed Board keeps application cards',
+    name: 'Job Search and Board wiring: the brief is copyable, and an all-removed Board keeps application cards',
     run: () => {
       const done = fs.readFileSync(new URL('../../src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
-      assert.match(done, /readOnly=\{managedByJobBoard\}/);
       assert.match(done, /<CopyBriefButton brief=\{jobPreferences\} \/>/);
       const search = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       assert.match(search, /<CopyBriefButton brief=\{jobPreferences\} \/>/);

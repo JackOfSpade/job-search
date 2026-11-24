@@ -1,5 +1,4 @@
 import { __getJobsTelemetryForReportForTests, __queryFanOutForTests, __resetJobsTelemetryForTests, __runWithIpcRequestContextForTests, activateRunForResume, assert, appendJobsHistory, blankJobPreferencePlan, buildJobAnalysisSnapshot, buildJobRunCompletionReceipt, careerInputFingerprint, careerProfileFingerprint, clearRun, clearRunWithResult, completeRunWithReceipt, createModuleRunQueue, evaluateJobPreferences, fs, getJobsTelemetry, ipcMain, isJobRunAutomaticRecoveryEligible, jobRunPathScopeForCanvas, lastRunReceiptPathForCanvas, markProviderGathered, markSourceStatus, normalizeJobPreferencePlan, normalizeJobRunProfileFingerprint, os, path, pauseRunForManualResume, readLastRunReceipt, readRunState, readStagedJobs, recordLinkedinResolveAttempt, recordResolveMergeOutcome, recordSourcePage, sanitizeJobPreferencePlan, sanitizeJobPreferences, sanitizeLastRunReceipt, setStage, startRun, validateExactResumeRun, validateJobPreferenceListingSubmission, validateJobPreferencePlanSubmission, writeLastRunReceipt } from '../test-dependencies.js';
-import { createDurableBoardPauseControl, pauseBoardOwnedSearch, jobBoardSavedPauseOutcome } from '../../src/utils/jobBoardSavedPause.js';
 import { runInNewContext } from 'node:vm';
 import { readJobsSource, readJobsSources } from './jobsSourceFixture.mjs';
 import { TRANSIENT_PROCESSING_HUB_STATES } from '../../src/utils/persistenceTransientState.js';
@@ -24,7 +23,6 @@ import { capPlatformJobsAfterWindow } from '../../electron/ipc/jobs.js';
 import { collectionCompletedAtForManifest, finishRunWithSavedListings, providerGatheredAtForManifest, rebindRunOperationAuthority, rebindJobRunRecoveryOwners, sanitizeJobSearchWindow } from '../../electron/ipc/jobRunStaging.js';
 import { beginJobContinuation, claimJobContinuation, completeJobContinuation, listJobContinuations, pauseJobContinuations, rebindJobContinuationOwners, releaseJobContinuationExecution } from '../../electron/ipc/jobContinuation.js';
 import { acquireCanvasRecoveryRead, __canvasRecoveryPathsForTests, withCanvasRecoveryOwner, withCanvasRecoveryRebind } from '../../electron/ipc/canvasRecoveryPaths.js';
-import { claimJobBoardRunExecution, releaseJobBoardRunExecution } from '../../electron/ipc/jobBoardRunLease.js';
 import { getJobAnalysisPaths, getJobDescriptionRecoveryCheckpointPath, rebindJobAnalysisRecoveryOwners } from '../../electron/ipc/jobAnalysisPaths.js';
 import { claimJobAnalysisOperationAuthority, withCurrentJobAnalysisOperationAuthority } from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
 import {
@@ -157,146 +155,6 @@ export default [
       } finally {
         await fs.promises.rm(root, { recursive: true, force: true });
       }
-    },
-  },
-  {
-    name: 'mounted Board child Pause and save commits manual recovery while retaining its exact handoff and parent plan',
-    run: async () => {
-      const source = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
-      const start = source.indexOf('const resetHandler = useCallback(') + 'const resetHandler = useCallback('.length;
-      const end = source.indexOf('}, [addToast, cancelActiveBoardChild', start) + 1;
-      const control = { orchestratorNodeId: 'board', boardRunId: 'board-run' };
-      const marker = { runId: 'handoff-run', orchestratorNodeId: 'board', boardRunId: 'board-run' };
-      let live = { jobRunId: 'provider-run', manualAiResume: marker, analysisOperation: { authority: { operationId: 'authority' } } };
-      let stops = 0;
-      let retired = 0;
-      let rollbacks = 0;
-      let offer;
-      const ref = current => ({ current });
-      const noop = () => {};
-      const context = {
-        id: 'hub', data: live, canvasFilePath: '/saved/canvas.json',
-        boardRunControlRef: ref(control), reanalysisRestoreRef: ref(null), standaloneCancellationRef: ref(null),
-        getNode: id => ({ id, data: live }), getNodes: () => [], getEdges: () => [],
-        findJobSearchBoardActiveRecoveryOwner: () => ({ orchestratorNodeId: 'board', boardRunId: 'board-run' }),
-        cancelActiveBoardChild: () => { rollbacks++; return true; },
-        jobSearchCoordinator: { cancelBoardModule: () => { rollbacks++; throw new Error('unexpected rollback'); } },
-        epoch: { bump: noop }, moduleRunQueue: { cancelQueuedRunsOwnedByNode: noop },
-        processingRunsRef: ref({ cancel: noop }), analysisOperationLedgerRef: ref({ revoke: noop }),
-        hasPendingManualAiRetirement: () => false, activeManualAiRunIdRef: ref('handoff-run'),
-        jobRunIdRef: ref('provider-run'), pendingJobsRef: ref([]), gatheredCountRef: ref(0),
-        scrapeWarningsRef: ref([]), terminalSourceWarningProjectionRef: ref(new Map()),
-        sourceWarningOverridesDuringSearchRef: ref(new Map()), hubStateRef: ref('evaluating-preferences'),
-        TRANSIENT_PROCESSING_HUB_STATES,
-        setActiveResumeCheckpoint: noop, cancelCleanSourceCardDismiss: noop, resetSourceProgress: noop,
-        cleanupAllJobChildren: noop, removeManualAiCleanupReceipt: () => [],
-        retireManualAiRunDurably: async () => { retired++; }, setResumeOffer: value => { offer = value; },
-        updateGlobal: (_id, patch) => { live = { ...live, ...(typeof patch === 'function' ? patch({ data: live }) : patch) }; },
-        addToast: noop, EventLogger: { log: noop, error: noop },
-        window: { electronAPI: {
-          pauseJobRunAndCancel: async args => { stops++; assert(args.runId === 'provider-run'); return { ok: true, settled: true, paused: true, runId: 'provider-run' }; },
-          peekJobRun: async () => ({ found: true, nodeId: 'hub', runId: 'provider-run', gatheredCount: 14 }),
-        } },
-      };
-      const reset = runInNewContext(`(${source.slice(start, end)})`, context);
-      const result = await pauseBoardOwnedSearch(control, () => reset(null));
-      assert(result.success === true && stops === 1, 'the actual mounted handler reaches the acknowledged backend stop');
-      assert(rollbacks === 0 && retired === 0, 'saved pause neither rolls back the Board nor retires accepted handoff steps');
-      assert(live.manualAiResume.runId === 'handoff-run' && live.manualAiResume.pausedByUser === true
-        && live.manualAiResume.autoResumeEligible === false && live.manualAiResume.boardRunId === 'board-run'
-        && live.analysisOperation.tombstoned === true && offer?.autoResumeEligible === false,
-      'the exact handoff and manual provider checkpoint survive for explicit Board Continue');
-      // Resolve/Skip can already be scoring while the Board has yielded its
-      // executor. Exercise the real dock wrapper with only persisted ownership.
-      context.boardRunControlRef.current = null;
-      context.getNode = nodeId => nodeId === 'board'
-        ? { id: nodeId, data: { boardScanResume: { boardRunId: 'board-run', activeSourceIds: ['hub'] } } }
-        : { id: nodeId, data: live };
-      Object.assign(context, { createDurableBoardPauseControl, pauseBoardOwnedSearch, stopHandler: () => reset(null) });
-      const wrapperStart = source.indexOf('const pauseAndSaveHandler = useCallback(') + 'const pauseAndSaveHandler = useCallback('.length;
-      const wrapperEnd = source.indexOf('}, [getEdges, getNode, getNodes, id, stopHandler]', wrapperStart) + 1;
-      const pauseFromDock = runInNewContext(`(${source.slice(wrapperStart, wrapperEnd)})`, context);
-      const durableResult = await pauseFromDock();
-      assert(durableResult.success === true && stops === 2 && rollbacks === 0 && retired === 0,
-        'the actual dock wrapper must pause a durable active Board child even without an in-memory executor');
-      assert(context.boardRunControlRef.current === null, 'temporary pause ownership must be released after acknowledgement');
-      context.findJobSearchBoardActiveRecoveryOwner = () => null;
-      context.getNode = nodeId => ({ id: nodeId, data: live });
-      Object.assign(context, {
-        jobWorkflowNeedsQuitPause, settlePreFenceCanvasBatches: async () => {},
-        localQueueAdmissionRef: ref(null), scoringContinuationAdmissionRef: ref(null), usaJobsRefreshAdmissionRef: ref(null),
-      });
-      live = { ...live, locked: true, manualAiResume: { runId: 'handoff-run', acceptedStep: 'kept' } };
-      let quitCause;
-      let finishClaim;
-      context.analysisOperationClaimTailRef = ref(new Promise(resolve => { finishClaim = resolve; }));
-      context.window.electronAPI.pauseJobRunAndCancel = async args => {
-        quitCause = args.cause;
-        assert(args.operationAuthority?.operationId === 'newly-admitted-authority', 'quit must pause the receipt delivered by an already admitted claim');
-        return { ok: true, settled: true, paused: true, runId: 'provider-run' };
-      };
-      const quitting = reset(null, { lifecycleQuit: true, preserveRecovery: true, preserveAcceptedManualAi: true });
-      await Promise.resolve();
-      assert(quitCause === undefined, 'quit waits for the renderer claim tail before its backend pause');
-      live = { ...live, analysisOperation: { authority: { operationId: 'newly-admitted-authority' } } };
-      finishClaim();
-      const quitResult = await quitting;
-      assert(quitResult.success === true && quitCause === 'app-quit' && live.locked === true
-        && live.manualAiResume.runId === 'handoff-run' && live.manualAiResume.acceptedStep === 'kept'
-        && live.manualAiResume.pausedByUser === true && retired === 0 && rollbacks === 0,
-      'automatic quit pauses a locked standalone Search without retiring its accepted handoff or bypassing host authority');
-      context.analysisOperationClaimTailRef.current = new Promise(resolve => { finishClaim = resolve; });
-      let currentQuit = true;
-      quitCause = undefined;
-      const releasedQuit = reset(null, { lifecycleQuit: true, preserveAcceptedManualAi: true, isQuitPauseCurrent: () => currentQuit });
-      currentQuit = false;
-      live = { ...live, manualAiResume: { runId: 'successor-run', acceptedStep: 'successor' } };
-      finishClaim();
-      assert((await releasedQuit).success === false && quitCause === undefined
-        && live.manualAiResume.runId === 'successor-run' && !live.manualAiResume.pausedByUser,
-      'a released quit waiting for an old claim cannot pause the newly resumed Search');
-      const owner = { orchestratorNodeId: 'board', boardRunId: 'board-run' };
-      assert(!createDurableBoardPauseControl(owner, { boardRunId: 'other-run', activeSourceId: 'hub' }, 'hub')
-        && !createDurableBoardPauseControl(owner, { boardRunId: 'board-run', selectedSearchModuleIds: ['hub'] }, 'hub')
-        && !createDurableBoardPauseControl(owner, { boardRunId: 'board-run', activeSourceId: 'sibling' }, 'hub'),
-      'a queued reservation, sibling source or other Board run must not manufacture active pause authority');
-    },
-  },
-  {
-    name: 'Board-owned Pause and save awaits durable acknowledgement without entering rollback or losing the saved handoff',
-    run: async () => {
-      for (const success of [true, false]) {
-        const control = { cancelledRunId: 'saved-run' };
-        let acknowledge;
-        const pause = pauseBoardOwnedSearch(control, () => new Promise(resolve => { acknowledge = resolve; }));
-        assert(control.pauseCompletion && control.pauseInFlight, 'pause ownership is installed before cancellation can unwind the child');
-        let returned = false;
-        const boundary = jobBoardSavedPauseOutcome(control, 'saved-run').then(result => { returned = true; return result; });
-        await Promise.resolve();
-        assert(!returned, 'the Board does not classify epoch cancellation before the backend pause settles');
-        const repeated = await pauseBoardOwnedSearch(control, () => { throw new Error('duplicate stop'); });
-        assert(repeated.success === false, 'double clicks cannot create a competing stop');
-        acknowledge({ success, error: success ? null : 'checkpoint failed' });
-        assert((await pause).success === success);
-        const outcome = await boundary;
-        assert(outcome.status === (success ? 'paused' : 'recovery-inspection-failed')
-          && outcome.runId === 'saved-run' && outcome.reason === 'awaiting-explicit-ai-continue',
-        'success retains the Board plan for Continue; failure retains recovery for retry instead of destructive cancellation');
-        assert(control.pauseInFlight === false);
-      }
-      const thrownControl = {};
-      const failed = await pauseBoardOwnedSearch(thrownControl, async () => { throw new Error('IPC unavailable'); });
-      assert(failed.success === false && (await jobBoardSavedPauseOutcome(thrownControl)).status === 'recovery-inspection-failed');
-      const search = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
-      const board = fs.readFileSync(path.resolve('src/nodes/JobBoardNode.jsx'), 'utf8');
-      assert(search.includes('while (durableBoardOwner && !boardPauseControl)')
-        && search.includes('if (manualAiRunId && !boardPauseControl && !preserveAcceptedManualAi)')
-        && search.includes('manualAiResume: (boardPauseControl || preserveAcceptedManualAi) && manualAiRunId')
-        && search.includes('pauseBoardOwnedSearch(control, () => stopHandler(null, options))')
-        && (search.match(/const savedPause = await jobBoardSavedPauseOutcome/g) || []).length === 2
-        && (search.match(/if \(control\?\.pauseCompletion\) return searchRunOutcome/g) || []).length === 3
-        && board.includes('if (userPausedChild && !scanRunRef.current && !scanPreflightRef.current) {'),
-      'both child unwind paths bypass rollback, retain the exact manual handoff and refuse unattended Board restart after user pause');
     },
   },
   {
@@ -504,72 +362,6 @@ export default [
         await fs.promises.rm(root, { recursive: true, force: true });
       }
       return { nestedOwnerBypassesQueuedWriter: true, otherOwnerBlocked: true, refcountsReleased: true };
-    },
-  },
-  {
-    name: 'a live Job Board claim fences both path spellings before recovery rebind',
-    run: async () => {
-      const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-board-rebind-gate-'));
-      const oldCanvas = path.join(root, 'before.json');
-      const newCanvas = path.join(root, 'after.json');
-      const senderA = { once() {} };
-      const senderB = { once() {} };
-      const args = { canvasFilePath: oldCanvas, nodeId: 'board-hub', boardRunId: 'board-run', operation: 'board-orchestration' };
-      try {
-        const first = await claimJobBoardRunExecution(args, { sender: senderA });
-        assert(first.ok === true, 'the initial Board execution owns a long-lived recovery reader lease');
-        let entered = false;
-        const migration = withCanvasRecoveryRebind(oldCanvas, newCanvas, async ({ installAlias }) => {
-          entered = true;
-          installAlias();
-          return { success: true };
-        });
-        await Promise.resolve();
-        assert(entered === false,
-          'reserving both exclusive path gates blocks a new-path transaction while the old Board claim is still live');
-        const nestedStaging = await withCanvasRecoveryOwner(senderA, () => startRun(oldCanvas, {
-          runId: 'board-nested-run', startedAt: 100, nodeId: 'board-hub', sourceIds: ['remoteok'],
-        }));
-        assert(nestedStaging?.runId === 'board-nested-run',
-          'a Board-owned nested staging write bypasses its queued writer barrier without releasing the Board reader');
-        assert(releaseJobBoardRunExecution({ ...args, claimToken: first.claimToken }, { sender: senderA }) === true,
-          'only the exact sender/token Board owner can release the recovery lease');
-        await migration;
-        const second = await claimJobBoardRunExecution({ ...args, canvasFilePath: newCanvas }, { sender: senderB });
-        assert(second.ok === true && releaseJobBoardRunExecution({ ...args, canvasFilePath: newCanvas, claimToken: second.claimToken }, { sender: senderB }) === true,
-          'the adopted spelling becomes claimable only after exclusive migration completes');
-      } finally {
-        await fs.promises.rm(root, { recursive: true, force: true });
-      }
-      return { boardLeaseDrained: true, crossPathFence: true };
-    },
-  },
-  {
-    name: 'destroying a Board sender releases its recovery reader and cannot leak a queued rebind',
-    run: async () => {
-      const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-board-sender-gate-'));
-      const oldCanvas = path.join(root, 'before.json');
-      const newCanvas = path.join(root, 'after.json');
-      let onDestroyed = null;
-      const sender = { once(event, callback) { if (event === 'destroyed') onDestroyed = callback; } };
-      const args = { canvasFilePath: oldCanvas, nodeId: 'board-sender-hub', boardRunId: 'board-sender-run' };
-      try {
-        const claim = await claimJobBoardRunExecution(args, { sender });
-        assert(claim.ok === true && typeof onDestroyed === 'function',
-          'a Board sender owns a releasable long-lived recovery reader');
-        let entered = false;
-        const writer = withCanvasRecoveryRebind(oldCanvas, newCanvas, async () => { entered = true; return { success: true }; });
-        await Promise.resolve();
-        assert(entered === false, 'the queued writer observes the active sender lease');
-        onDestroyed();
-        await writer;
-        const gate = __canvasRecoveryPathsForTests.gates.get(oldCanvas);
-        assert(entered === true && gate?.readers === 0 && gate?.readerOwners?.size === 0,
-          'sender destruction releases the exact reader refcount so rebind cannot leak indefinitely');
-      } finally {
-        await fs.promises.rm(root, { recursive: true, force: true });
-      }
-      return { senderCleanupReleasedGate: true };
     },
   },
   {
@@ -871,7 +663,7 @@ export default [
         && card.includes('window.electronAPI.openLoginWindow({ platformId })')
         && search.includes('canAutomaticallyResolveJobSourceWarning(w)'),
       'a login-required card uses the verified shared-profile login flow and is excluded from Solve all because login does not resume a provider by itself');
-      assert(search.includes('onRetryRemaining={resumeRunActionable && !activeBoardRecoveryOwnerKey')
+      assert(search.includes('onRetryRemaining={resumeRunActionable')
         && search.includes('|| searchResult?.hasUnfinishedSources === true')
         && paused.includes('Retry remaining sources')
         && paused.includes('Completed and staged work stays intact.')
@@ -927,7 +719,6 @@ export default [
         && !savedStop.includes('discardJobRun')
         && savedStop.includes("Pause & save acknowledged (cause=${cancellationReason || 'user-stopped'}); manual recovery saved and backend work settled")
         && savedStop.includes('Pause & save was not acknowledged; saved checkpoint left unchanged')
-        && stop.includes('pauseBoardOwnedSearch(control, () => stopHandler(null, options))')
         && stop.includes('Pause & save requested from AI handoff (cause=user-stopped); awaiting durable manual recovery acknowledgement')
         && !stop.includes('handoffBridgePause')
         && stop.includes("document.addEventListener('job-search-pause-and-save'")
@@ -1022,7 +813,6 @@ export default [
         assert(effectStart >= 0 && effectEnd > effectStart
           && effect.includes('offer?.autoResumeEligible === false')
           && effect.includes('resumeRunActionable')
-          && effect.includes('isJobSearchConnectedToBoard(id, getNodes(), getEdges())')
           && effect.includes('automaticProviderRequest?.providerPhaseOnly !== true')
           && effect.includes('handleResumeRun({ offer, providerPhaseOnly: true })')
           && effect.includes('autoResumedInterruptedRunRef.current === recoveryKey'),
@@ -1524,31 +1314,17 @@ export default [
       const cleanupStart = sourceCard.indexOf('useUnmountEffect(() => {');
       const cleanupEnd = sourceCard.indexOf('\n\n  useEffect(() => {', cleanupStart);
       const resolverCleanup = sourceCard.slice(cleanupStart, cleanupEnd);
-      const ownedBoardCancelAt = resolverCleanup.indexOf('if (pausedBoardOwner) {');
       const standaloneCleanupAt = resolverCleanup.indexOf('if (!resolveInFlightRef.current) return;');
-      const ownedBoardCleanup = resolverCleanup.slice(ownedBoardCancelAt, standaloneCleanupAt);
       const standaloneCleanup = resolverCleanup.slice(standaloneCleanupAt);
       const provider = fs.readFileSync(path.resolve('src/contexts/ModuleRunQueueContext.jsx'), 'utf8');
       assert(sourceCard.includes('const resolveLifecycleRef = useRef(0);')
         && sourceCard.includes('const resolveStartedRef = useRef(false);')
         && sourceCard.includes('const { acquireModuleRun, cancelQueuedRunsForNode } = useModuleRunQueue();')
-        && sourceCard.includes('const jobSearchCoordinator = useJobSearchCoordinator();')
         && sourceCard.includes("import { useUnmountEffect } from '../hooks/useUnmountEffect';")
         && sourceCard.includes('`useUnmountEffect` filters React StrictMode')
         && sourceCard.includes("cancellationNodeIds: [id]")
         && sourceCard.includes("cancelQueuedRunsForNode(id, 'Job source card removed')")
-        && ownedBoardCancelAt >= 0
-        && standaloneCleanupAt > ownedBoardCancelAt
-        && resolverCleanup.includes('const cardOwnsCurrentGate = Array.isArray(hubData.scrapeWarnings)')
-        && resolverCleanup.includes('warning?.sourceId === data.sourceId && isJobSourceWarningGating(warning)')
-        && resolverCleanup.includes('findJobSearchBoardCancellablePausedSourceOwner(')
-        && ownedBoardCleanup.includes('jobSearchCoordinator.cancelBoardModule(pausedBoardOwner.orchestratorNodeId, {')
-        && ownedBoardCleanup.includes('boardRunId: pausedBoardOwner.boardRunId')
-        && ownedBoardCleanup.includes("reason: 'job-source-card-removed'")
-        && ownedBoardCleanup.includes('suppressToast: true')
-        && ownedBoardCleanup.includes('.catch((error) => {')
-        && ownedBoardCleanup.includes('return;')
-        && !ownedBoardCleanup.includes("cancelNodeTask?.(data.hubId, 'job-source-card-removed')")
+        && standaloneCleanupAt >= 0
         && standaloneCleanup.includes('if (resolveStartedRef.current) {')
         && standaloneCleanup.includes("cancelNodeTask?.(data.hubId, 'job-source-card-removed')")
         && resolverCleanup.endsWith('\n  });')
@@ -1559,8 +1335,8 @@ export default [
         // reports, so a "Solve all" driver awaiting this card cannot hang on a
         // card that unmounted while its lease was queued.
         && sourceCard.includes("if (!resolverAlive()) { solveOutcome = 'interrupted'; return; }"),
-      'a removed gating source card must cancel its exact paused Board generation without a raw hub abort, while standalone resolvers retain their queued/active cancellation boundary despite provider snapshot rerenders');
-      return { sharedLane: true, queuedCancellation: true, ownedResetPreservesParentAlias: true, sameHubActiveSiblingProtected: true, sourceCardLifecycleCancellation: true, exactBoardSourceCardCancellation: true, snapshotRerenderSafe: true };
+      'a removed source card keeps the resolver queued/active cancellation boundary despite provider snapshot rerenders');
+      return { sharedLane: true, queuedCancellation: true, ownedResetPreservesParentAlias: true, sameHubActiveSiblingProtected: true, sourceCardLifecycleCancellation: true, snapshotRerenderSafe: true };
     },
   },
   {
@@ -3564,7 +3340,6 @@ export default [
         && done.includes('aria-describedby={preferencesHelpId}')
         && done.includes('maxLength={4000}')
         && done.includes('const [setupOpen, setSetupOpen] = useState(() => !settingsFrozen);')
-        && done.includes("Search setup{settingsFrozen && !managedByJobBoard ? ' · brief editable' : ''}")
         && done.includes('open={setupOpen}')
         && done.includes('Describe roles, priorities, and deal-breakers.'),
       'completed result labels must pluralize every job count and retain a labeled, 4,000-character editable Search Brief inside an initially closed setup disclosure');
@@ -3760,7 +3535,7 @@ export default [
       const searchClearButton = twoStep(search, 'onConfirm={handleClearCareerFiles}');
       assert(!searchClearButton.includes('disabled'),
       'JobSearchNode.jsx Clear career data button must carry no disabled prop at all (settingsFrozen or otherwise) — it is gated purely by conditional rendering');
-      assert(search.includes('{!controlsLocked && !activeBoardRecoveryOwnerKey && (\n                    <TwoStepConfirmButton'),
+      assert(search.includes("{!controlsLocked && (\n                    <TwoStepConfirmButton"),
       'JobSearchNode.jsx Clear career data button must be gated on !controlsLocked (not settingsFrozen) via conditional rendering, not a disabled prop');
 
       return { actionsStayLive: true };

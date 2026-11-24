@@ -22,6 +22,7 @@ import {
   jobSearchOutcomeReceiptMatches,
 } from '../../src/utils/jobBoardSourceAdmission.js';
 import { terminalJobSearchOutcome } from '../../src/utils/jobBoardPausedSourceContinuation.js';
+import { isJobSearchModuleNode } from '../../src/utils/jobModuleLinks.js';
 import { boardDeletedJobKeys, jobAndVariantKeys, splitBoardDeletedJobs } from '../../src/utils/jobListingIdentity.js';
 import { planJobCardDeletionCleanup } from '../../src/utils/jobCardDeletionCleanup.js';
 import { discardDeletedJobAnalysisSnapshots } from '../../src/utils/canvasInteractions.js';
@@ -124,7 +125,7 @@ async function startCombineCommitFixture({ unmatchedProtected = false } = {}) {
     getNode: nodeId => nodes.find(node => node.id === nodeId), getNodes: () => nodes, getEdges: () => edges,
     setNodes: update => { nodes = typeof update === 'function' ? update(nodes) : update; }, updateGlobal,
     cancelled: () => false, liveCombineInputs: () => liveInputs, boardInputSignature: inputSignature,
-    getConnectedJobSearchIds, resolveSalaryCareerSnapshotId, JOB_COMPENSATION_METHOD_VERSION, salaryCareerAtCombine: { careerSnapshotId: null },
+    getConnectedJobSearchIds, isJobSearchModuleNode, resolveSalaryCareerSnapshotId, JOB_COMPENSATION_METHOD_VERSION, salaryCareerAtCombine: { careerSnapshotId: null },
     isJobWorkflowDeletionPending: nodeId => pendingDeletionIds.has(nodeId),
     selectedRunsMatchExpected: () => true,
     combineInputsMatchExpected: (modules, expected) => modules.length === expected.length

@@ -353,7 +353,7 @@ export default [
         getNode: () => node, updateGlobal: (_id, update) => { node.data = { ...node.data, ...update(node) }; },
         waitForRendererCommitFrame: async () => {}, retireManualAiRunDurably: async id => { retired.push(id); },
         attemptedManualAiCleanupRunIdsRef: { current: new Set() }, activeManualAiRunIdRef: { current: 'legacy-search' },
-        cancelledBoardManualAiRunIdsRef: { current: new Set() }, manualAiCleanupErrorMessagesRef: { current: new Set() },
+        retiredManualAiRunIdsRef: { current: new Set() }, manualAiCleanupErrorMessagesRef: { current: new Set() },
         normalizeManualAiCleanupReceipts: normalize, removeManualAiCleanupReceipt: remove,
         upsertManualAiCleanupReceipt: (receipts, receipt) => [...remove(receipts, receipt.runId), receipt],
         rememberBoundedRunId: (ids, id) => ids.add(id),
@@ -361,30 +361,10 @@ export default [
       await settle({ runId: 'legacy-search', acknowledgedRunIds: ['legacy-search', cardRunId],
         beforeRetirement: async ids => { parentReceipts.push(...ids); } });
       assert.deepEqual(retired, ['legacy-search']);
-      assert.deepEqual(parentReceipts, ['legacy-search'], 'foreign discoveries cannot become Board child cleanup receipts');
+      assert.deepEqual(parentReceipts, ['legacy-search'], 'foreign discoveries cannot become cleanup receipts');
       assert.equal(node.data.manualAiResume, null);
       assert.equal(node.data.manualAiCleanupReceipts, null);
 
-      const persistenceStart = source.indexOf('    const persistChildCancellationCleanup = async (cleanupPatch = {}) => {');
-      const persistenceEnd = source.indexOf('\n    };', persistenceStart) + '\n    };'.length;
-      assert.ok(persistenceStart > 0 && persistenceEnd > persistenceStart);
-      for (const [priorRunId, requestedIds, expectedRunId] of [
-        [cardRunId, [], null], [cardRunId, ['legacy-child'], 'legacy-child'], ['legacy-child', [], 'legacy-child'],
-      ]) {
-        const board = { id: 'board', data: { boardScanResume: { boardRunId: 'parent-scan', phase: 'searches',
-          cancellationCleanup: { sourceId: 'search', manualAiRunId: priorRunId, manualAiRunIds: [cardRunId] } } } };
-        const persist = runInNewContext(`${source.slice(persistenceStart, persistenceEnd)}\npersistChildCancellationCleanup;`, {
-          id: 'search', orchestratorNodeId: 'board', boardRunId: 'parent-scan', isCardOfficialPostingRunId,
-          getNode: () => board, waitForRendererCommitFrame: async () => {},
-          updateGlobal: (_id, update) => { board.data = { ...board.data, ...update(board) }; },
-        });
-        assert.equal(await persist({ sourceId: 'search', manualAiRunId: cardRunId, manualAiRunIds: requestedIds }), true);
-        for (const receipt of [board.data.boardScanResume.cancellationCleanup,
-          board.data.boardScanResume.cancellationCleanupsBySource.search]) {
-          assert.equal(receipt.manualAiRunId, expectedRunId, 'singular cleanup ownership must exclude copied card tokens');
-          assert.deepEqual(Array.from(receipt.manualAiRunIds), expectedRunId ? [expectedRunId] : []);
-        }
-      }
     },
   },
   {
@@ -402,7 +382,7 @@ export default [
         const active = { current: null };
         const context = {
           id: node.id, isCardOfficialPostingRunId,
-          activeManualAiRunIdRef: active, cancelledBoardManualAiRunIdsRef: { current: new Set() },
+          activeManualAiRunIdRef: active, retiredManualAiRunIdsRef: { current: new Set() },
           boardRunControlRef: { current: null }, jobRunIdRef: { current: 'gather-1' },
           getNode: () => node, getNodes: () => [node], getEdges: () => [],
           updateGlobal: (_id, change) => {

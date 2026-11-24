@@ -44,7 +44,7 @@ const senderLifecycleSubscriptions = new WeakMap();
 const taskRegistrySenders = new WeakSet();
 const quitPausedSenders = new WeakSet();
 const QUIT_PAUSE_WORK_CHANNELS = new Set([
-  'claim-job-analysis-operation', 'begin-job-continuation', 'claim-job-continuation', 'claim-job-board-run',
+  'claim-job-analysis-operation', 'begin-job-continuation', 'claim-job-continuation',
   'parse-career-data', 'resolve-job-search-location', 'interpret-job-preferences', 'resolve-search-roles',
   'evaluate-job-preferences', 'generate-job-queries', 'search-jobs', 'search-jobs-single-source', 'score-jobs',
   'research-job-compensation', 'score-board-preference-jobs', 'board-intake-step', 'settle-board-research', 'confirm-job-location-consolidations', 'bucket-jobs', 'resolve-job-source', 'resume-job-source',
@@ -58,7 +58,7 @@ const QUIT_PAUSE_WORK_CHANNELS = new Set([
 // Claims/queue admissions likewise must return their allocated identity rather
 // than orphan a lease or persisted job behind an aborted invoke response.
 const QUIT_FINISH_COMMIT_CHANNELS = new Set([
-  'claim-job-analysis-operation', 'begin-job-continuation', 'claim-job-continuation', 'claim-job-board-run',
+  'claim-job-analysis-operation', 'begin-job-continuation', 'claim-job-continuation',
   'queue-local-application', 'import-local-application', 'save-application',
 ]);
 

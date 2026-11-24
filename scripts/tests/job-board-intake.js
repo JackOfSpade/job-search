@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readJobListingStream } from '../../electron/ipc/jobListingStream.js';
+import { appendJobListingStreamRecords, readJobListingStream } from '../../electron/ipc/jobListingStream.js';
 import { createListingStreamEmitter } from '../../electron/ipc/jobs/listingStreamEmitter.js';
 import {
   appendBoardListingRecords,
@@ -138,6 +138,10 @@ export default [
         let result = await b.drain();
         assert.equal(result.counts.unchanged, 2);
         assert.equal(b.calls.score.length, 1, 'unchanged listings are not scored twice');
+        // A copy without its text (a throttled re-read) never takes a scored job back to waiting.
+        await appendJobListingStreamRecords(b.streamRoot, 'search-1', [{ type: 'update', runId: 'run-1', sourceId: 'indeed', job: job(1, { snippet: '' }) }], { now: T0 + 500 });
+        result = await b.drain();
+        assert.deepEqual({ waiting: result.counts.waiting, unchanged: result.counts.unchanged, state: (await b.rows())['Engineer 1'] }, { waiting: 0, unchanged: 1, state: 'scored' });
         // The user deletes Engineer 2's card; later the listing changes and is sent again.
         const deletedKeys = jobAndVariantKeys(job(2));
         await resumed.update([job(1, { snippet: `${LONG} Now hybrid.` }), job(2, { snippet: `${LONG} Reposted.` })]);
@@ -189,7 +193,7 @@ export default [
         // The position record follows the rows it covers in every save.
         const lines = fs.readFileSync(b.storePath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
         const firstSave = lines.slice(0, lines.findIndex(record => record.t === 'pos') + 1).map(record => record.t);
-        assert.deepEqual(firstSave, ['run', 'row', 'row', 'row', 'status', 'pos'], 'rows first, the position last');
+        assert.deepEqual(firstSave, ['run', 'status', 'row', 'row', 'row', 'pos'], 'what the search is doing first, then rows, the position last');
         assert.ok(lines.every((record, at) => record.t !== 'pos' || at === lines.length - 1 || ['run', 'row', 'status'].includes(lines[at + 1].t)));
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },

@@ -17,8 +17,8 @@
  *   extractor rewrites the saved link — drew "Just a moment..." with block text,
  *   and the app's own run on www. got a 403 "Security | Glassdoor" with
  *   hard-block text on its first page. So the route opens the address as
- *   Glassdoor linked it (row.glassdoorJobPageUrl, unpinned; any Glassdoor
- *   country site since 2026-11-23) with the list page as Referer; rows without it fall back to
+ *   Glassdoor linked it (row.glassdoorJobPageUrl, unpinned, same
+ *   country domain only) with the list page as Referer; rows without it fall back to
  *   the saved url pinned to the list host. The field is scrape-only and is
  *   stripped before rows leave the scraper (withoutGlassdoorJobPageUrl).
  *
@@ -269,15 +269,16 @@ export function glassdoorJobPageTarget(job, listUrl) {
   return asLinked || pinGlassdoorDetailUrlToListHost(job?.url || '', listUrl);
 }
 
-/** True when a row may be read from its own job page (https /job-listing/ on a Glassdoor site). */
+/** True when a row may be read from its own job page (same-country https /job-listing/). */
 export function glassdoorJobPageEligible(job, listUrl) {
   return descriptionNavigationDecision('glassdoor', glassdoorJobPageTarget(job, listUrl), { listUrl }).allowed;
 }
 
 /** Fixed codes for why a row's job page may not be opened, for the report. */
-export const GLASSDOOR_JOB_PAGE_INELIGIBLE_CODES = Object.freeze(['not-job-listing', 'not-https', 'bad-url', 'list-unknown']);
+export const GLASSDOOR_JOB_PAGE_INELIGIBLE_CODES = Object.freeze(['other-country', 'not-job-listing', 'not-https', 'bad-url', 'list-unknown']);
 
 const INELIGIBLE_CODE_BY_REASON = {
+  'glassdoor-detail-other-country': 'other-country',
   'glassdoor-detail-other-host': 'not-job-listing',
   'glassdoor-detail-not-job-listing': 'not-job-listing',
   'glassdoor-detail-not-https': 'not-https',
@@ -290,11 +291,6 @@ export function glassdoorJobPageIneligibleCode(job, listUrl) {
   const decision = descriptionNavigationDecision('glassdoor', glassdoorJobPageTarget(job, listUrl), { listUrl });
   if (decision.allowed) return null;
   return INELIGIBLE_CODE_BY_REASON[decision.reason] || 'bad-url';
-}
-
-/** True when the row's job page is on another Glassdoor country site than the list page. */
-export function glassdoorJobPageIsOtherCountry(job, listUrl) {
-  return descriptionNavigationDecision('glassdoor', glassdoorJobPageTarget(job, listUrl), { listUrl }).reason === 'glassdoor-other-country-job-listing';
 }
 
 /**
@@ -391,9 +387,6 @@ export async function expandGlassdoorDescriptions(page, jobs, sourceId, overlayB
       else ineligible[code] = count(ineligible[code]) + 1;
     });
   }
-  // Rows whose job page is on another Glassdoor country site than the list
-  // (allowed since 2026-11-23, not yet measured live).
-  const otherCountry = eligible.filter(index => glassdoorJobPageIsOtherCountry(rows[index], listUrl)).length;
   // 'done' rows are final: a description came from the job page, or the job
   // page reported the listing closed (closed-listing rules already applied).
   const done = new Array(rows.length).fill(false);
@@ -504,7 +497,6 @@ export async function expandGlassdoorDescriptions(page, jobs, sourceId, overlayB
   const route = {
     jobPageEligible: eligible.length,
     jobPageIneligible: ineligible,
-    jobPageOtherCountry: otherCountry,
     jobPageOpened: count(navResult?.jobPageRoute?.opened),
     silentMisses: count(navResult?.jobPageRoute?.silentMisses),
     detailTabFailed: navResult?.jobPageRoute?.detailTabFailed === true,

@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import {
   carriedJobsForTerminal,
   carriedTerminalRows,
-  jobSearchCarriedResultsMarker,
   mergeCarriedJobs,
   withCarriedJobsTerminalPatch,
 } from '../../src/utils/jobSearchCarriedResults.js';
@@ -23,30 +22,6 @@ const shownCard = (overrides = {}) => ({
 });
 
 export default [
-  {
-    name: 'Carried results: a re-scan started by the Board that shows the jobs keeps them; any other Board replaces them',
-    run: () => {
-      assert.deepEqual(jobSearchCarriedResultsMarker(shownCard(), { orchestratorNodeId: 'board-1' }),
-        { runId: 'run-1', boardId: 'board-1', careerSnapshotId: SNAPSHOT });
-      assert.equal(jobSearchCarriedResultsMarker(shownCard(), { orchestratorNodeId: 'board-2' }), null,
-        'a different (or new, after deletion) Board treats the shown jobs as reviewed');
-      assert.equal(jobSearchCarriedResultsMarker(shownCard(), {}), null, 'only a Board-run search carries');
-      assert.equal(jobSearchCarriedResultsMarker(shownCard({ boardShownRun: null }), { orchestratorNodeId: 'board-1' }), null,
-        'unshown jobs are never the carry case (they are combined, not re-scraped)');
-      assert.equal(jobSearchCarriedResultsMarker(shownCard({ scoredJobs: [] }), { orchestratorNodeId: 'board-1' }), null);
-    },
-  },
-  {
-    name: 'Carried results: a retried re-scan keeps the saved decision after the run id was cleared',
-    run: () => {
-      const retried = shownCard({ jobRunId: null, carriedResults: { runId: 'run-1', boardId: 'board-1', careerSnapshotId: SNAPSHOT } });
-      assert.deepEqual(jobSearchCarriedResultsMarker(retried, { orchestratorNodeId: 'board-1' }),
-        { runId: 'run-1', boardId: 'board-1', careerSnapshotId: SNAPSHOT });
-      assert.equal(jobSearchCarriedResultsMarker(retried, { orchestratorNodeId: 'board-2' }), null);
-      assert.equal(jobSearchCarriedResultsMarker({ ...retried, careerSnapshotId: OTHER_SNAPSHOT }, { orchestratorNodeId: 'board-1' }), null,
-        'new career data never carries rows scored under the old snapshot');
-    },
-  },
   {
     name: 'Carried results: a finishing run merges the earlier rows once, without duplicates or rows from another snapshot',
     run: () => {
@@ -96,9 +71,6 @@ export default [
     name: 'Carried results: every terminal commit of a Board re-scan applies the decision recorded at the run start',
     run: () => {
       const search = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      assert(search.includes(`          : jobSearchCarriedResultsMarker(laneTurnData, {
-            orchestratorNodeId: queueManagedByBoard ? orchestratorNodeId : null,
-          }),`), 'the fresh-run setup records whether this run adds or replaces');
       assert(search.includes('const displayed = mergeCarriedJobs(freshlyScored, carriedJobs);')
         && search.includes('carriedJobsForTerminal(getNode(id)?.data, { jobRunId, careerSnapshotId: resolvedCareerSnapshotId })'),
       'the scored finish merges the kept rows');
@@ -109,19 +81,6 @@ export default [
       const done = fs.readFileSync(new URL('../../src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
       assert(done.includes("`${jobsLabel(count - keptCount, 'new job', 'new jobs')} · ${keptCount} kept from earlier`"),
         'the card says how many jobs are new and how many were kept');
-    },
-  },
-  {
-    name: 'Carried results: a retry after a failed attempt that already stamped its own run id still carries',
-    run: () => {
-      const failed = shownCard({
-        jobRunId: 'run-2-failed',
-        resultDisposition: 'incomplete',
-        carriedResults: { runId: 'run-1', boardId: 'board-1', careerSnapshotId: SNAPSHOT },
-      });
-      assert.deepEqual(jobSearchCarriedResultsMarker(failed, { orchestratorNodeId: 'board-1' }),
-        { runId: 'run-1', boardId: 'board-1', careerSnapshotId: SNAPSHOT });
-      assert.equal(jobSearchCarriedResultsMarker(failed, { orchestratorNodeId: 'board-2' }), null);
     },
   },
   {

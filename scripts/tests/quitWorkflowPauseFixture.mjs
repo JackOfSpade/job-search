@@ -83,7 +83,7 @@ export default [
     async run() {
       const registry = createJobSearchCoordinatorRegistry();
       const calls = [];
-      const unregister = registry.registerSearchModule('search', async () => {}, () => { calls.push('cancel'); }, () => {
+      const unregister = registry.registerSearchModule('search', () => {
         calls.push('pause'); return { success: true };
       });
       const pending = registry.pauseSearchModule('search');
@@ -113,7 +113,7 @@ export default [
         const node = nodes.find(item => item.id === id);
         Object.assign(node.data, typeof patch === 'function' ? patch(node) : patch);
       };
-      registry.registerSearchModule('child', async () => {}, () => { throw new Error('destructive cancellation'); }, () => {
+      registry.registerSearchModule('child', () => {
         calls.push('child'); update('child', savedWorkflowQuitPausePatch(nodes[1])); return { success: true };
       });
       registry.registerBoardModule('board', () => { throw new Error('destructive cancellation'); }, async options => {
@@ -203,13 +203,13 @@ export default [
       }
       const search = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const resetStart = search.indexOf('const resetHandler = useCallback(') + 'const resetHandler = useCallback('.length;
-      const resetEnd = search.indexOf('}, [addToast, cancelActiveBoardChild', resetStart) + 1;
+      const resetEnd = search.indexOf('}, [addToast, clearAnalysisAuthorityForDestructiveDiscard', resetStart) + 1;
       const ref = current => ({ current });
       const reset = runInNewContext(`(${search.slice(resetStart, resetEnd)})`, {
         id: 'search', getNode: () => ({ data: { hubState: 'empty' } }), jobWorkflowNeedsQuitPause,
         processingRunsRef: ref({ active: false }), localQueueAdmissionRef: ref(null),
         scoringContinuationAdmissionRef: ref(null), usaJobsRefreshAdmissionRef: ref(null),
-        activeManualAiRunIdRef: ref(null), boardRunControlRef: ref(null), standaloneCancellationRef: ref(null),
+        activeManualAiRunIdRef: ref(null), standaloneCancellationRef: ref(null),
       });
       assert.equal((await reset(null, { lifecycleQuit: true })).idle, true, 'the production idle Search pauser returns before any mutation or backend call');
       const board = fs.readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
@@ -221,15 +221,14 @@ export default [
         const noop = () => {};
         const pauseBoard = runInNewContext(`(${board.slice(boardStart, boardEnd)})`, {
           id: 'board', data: {}, canvasFilePath: null, getNode: () => ({ data: live }), jobWorkflowNeedsQuitPause,
-          scanRunRef: ref(null), scanPreflightRef: ref(null), boardPauseAttemptRef: ref(0), pauseRefusalMessageRef: ref(null), combineRunRef: ref(busy ? Symbol('combine') : null),
-          combineRecoveryTokenClaimRef: ref(null), activeCombineManualAiRunRef: ref(busy ? { runId: 'accepted-run', startedAt: 1 } : null),
-          activeSearchModuleIdRef: ref(null), activeSearchModuleIdsRef: ref(new Set()),
+          boardPauseAttemptRef: ref(0), pauseRefusalMessageRef: ref(null), combineRunRef: ref(busy ? Symbol('combine') : null),
+          activeCombineManualAiRunRef: ref(busy ? { runId: 'accepted-run', startedAt: 1 } : null),
           combineInputSignaturesRef: ref(new Map()), combineSourceRunsRef: ref(new Map()), compensationRequestIdRef: ref(null),
           updateGlobal: (_id, updater) => { Object.assign(live, updater({ type: 'jobboard', data: live })); },
           epoch: { bump: noop }, moduleRunQueue: { cancelQueuedRunsOwnedByNode: noop },
           window: { electronAPI: { pauseJobRunAndCancel: async () => { backendPauses++; return { ok: true, settled: true }; } } },
-          setScanning: noop, setScanProgress: noop, setCombining: noop, setCompensationProgress: noop, setCombineResearchProgress: noop, setRecoveryError: noop,
-          SAVED_HANDOFF_READY_MESSAGE: 'Paused', savedPauseMessageForPlan: () => 'Paused', savedWorkflowQuitPausePatch, settlePreFenceCanvasBatches: async () => {},
+          setCombining: noop, setCompensationProgress: noop, setCombineResearchProgress: noop, setRecoveryError: noop,
+          SAVED_HANDOFF_READY_MESSAGE: 'Paused', savedWorkflowQuitPausePatch, settlePreFenceCanvasBatches: async () => {},
         });
         const result = await pauseBoard();
         assert.equal(!!result.idle, !busy);

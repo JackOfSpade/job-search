@@ -697,7 +697,7 @@ export default [
         'gatheredCountRef', 'scrapeWarningsRef', 'updateGlobal', 'isJobSourceWarningGating',
         'isSameJobSourceWarningEntry', 'isDescriptionRecoveryWarningCode', 'window', 'resumeScoringRef', 'processingRunsRef',
         'scheduleCleanSourceCardDismiss', 'sourceJobKey', 'applyResolvedListingsToPendingCoverage',
-        `${jobSearch.slice(resolvedStart, resolvedEnd)}\nreturn onResolved;`,
+        `const SEARCH_SENDS_LISTINGS_ONLY = true; const getNode = () => null; const sendListings = async () => null;\n${jobSearch.slice(resolvedStart, resolvedEnd)}\nreturn onResolved;`,
       )(
         'hub-1',
         () => false,

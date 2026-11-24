@@ -1,14 +1,11 @@
 import assert from 'node:assert';
 import {
   classifyJobBoardSourceAdmission,
-  isJobSearchRunShownOnOtherBoard,
   jobSearchShownRun,
   jobSearchShownRunPatch,
   partitionJobBoardSourceAdmissions,
 } from '../../src/utils/jobBoardSourceAdmission.js';
-import { buildJobHubRescanCapabilityPatch } from '../../src/utils/jobSearchSplitClear.js';
 import { jobSearchRescrapeAvailability, JOB_SOURCE_RESCRAPE_INTERVAL_MS } from '../../src/utils/jobSearchSourceCoverage.js';
-import { jobCareerImportBoardAdmission } from '../../src/utils/jobCareerImportCapability.js';
 import { approveCareerImportCompilation, beginCareerImportCompilation } from '../../src/utils/jobCareerCompilationReceipt.js';
 import { remapCopiedJobModuleReferences } from '../../src/utils/jobBoardSearchSelection.js';
 
@@ -150,14 +147,6 @@ export default [
       { boardShownRun: { runId: 'run-2', boardId: 'board-2', shownAt: NOW } },
     );
   } },
-  { name: 'Shown run: isJobSearchRunShownOnOtherBoard compares the claiming Board with the asking one', run: () => {
-    const source = hub('hub-1', shownBy('board-1'));
-    assert.equal(isJobSearchRunShownOnOtherBoard(source, 'board-1'), false);
-    assert.equal(isJobSearchRunShownOnOtherBoard(source, 'board-2'), true);
-    assert.equal(isJobSearchRunShownOnOtherBoard(source, null), false);
-    assert.equal(isJobSearchRunShownOnOtherBoard(hub(), 'board-2'), false);
-    assert.equal(isJobSearchRunShownOnOtherBoard(hub('hub-1', shownBy('board-1', 'older-run')), 'board-2'), false);
-  } },
   { name: 'Rescrape admission: partition puts rescrape and cooldown entries in their own buckets', run: () => {
     const reuse = hub('hub-reuse');
     const rescrape = hub('hub-rescrape', shownBy('board-1'));
@@ -173,55 +162,6 @@ export default [
     assert.deepEqual(parts.blocked.map(e => e.sourceId), ['hub-stuck']);
     assert.deepEqual(parts.fresh, []);
   } },
-  { name: 'Rescrape capability: the minted capability is fresh for a done card and admits the Board scan', run: () => {
-    const source = hub('hub-1', shownBy('board-1'));
-    assert.equal(classify(source).kind, 'rescrape-terminal');
-    const patch = buildJobHubRescanCapabilityPatch(source.data, { nodeId: 'hub-1', now: NOW });
-    assert.ok(patch);
-    assert.deepEqual(Object.keys(patch).sort(), [
-      'careerImportCompilation', 'careerImportConsumption', 'careerImportFreshCapability', 'careerImportGeneration',
-    ]);
-    assert.equal(patch.careerImportConsumption, null);
-    assert.equal(patch.careerImportFreshCapability, patch.careerImportGeneration);
-    assert.equal(patch.careerImportCompilation.status, 'approved');
-    assert.equal(patch.careerImportCompilation.careerSnapshotId, SNAPSHOT);
-    const minted = { ...source, data: { ...source.data, ...patch } };
-    const admission = jobCareerImportBoardAdmission(minted.data, {
-      capability: patch.careerImportFreshCapability, boardRunId: 'board-run-1', nodeId: 'hub-1',
-    });
-    assert.equal(admission.kind, 'fresh');
-    // Without the patch the old generation is not a fresh capability.
-    assert.notEqual(jobCareerImportBoardAdmission(source.data, {
-      capability: patch.careerImportFreshCapability, boardRunId: 'board-run-1', nodeId: 'hub-1',
-    }).kind, 'fresh');
-  } },
-  { name: 'A Board search that stopped before saving any jobs: the earlier jobs on the card still read as shown', run: () => {
-    // The search start clears the run id and records which shown run it keeps.
-    const paused = extra => hub('hub-1', {
-      jobRunId: null,
-      resultDisposition: null,
-      ...shownBy('board-1'),
-      carriedResults: { runId: 'run-1', boardId: 'board-1', careerSnapshotId: SNAPSHOT },
-      ...extra,
-    });
-    assert.deepStrictEqual(jobSearchShownRun(paused().data)?.boardId, 'board-1');
-    assert.strictEqual(classify(paused()).kind, 'rescrape-terminal',
-      'with a platform past its cooldown the Board may search the card again instead of reusing it for ever');
-    assert.strictEqual(classify(paused({ sourceCoverage: coverage([HOUR, HOUR]) })).kind, 'reuse-terminal');
-    assert.strictEqual(isJobSearchRunShownOnOtherBoard(paused(), 'board-2'), true,
-      'another Board still leaves these jobs out');
-    assert.strictEqual(jobSearchShownRunPatch(paused().data, { boardId: 'board-1', runId: 'run-1' }), null,
-      'nothing is stamped while the card has no run id');
-    // Anything less than the exact pair stays unshown.
-    assert.strictEqual(jobSearchShownRun(paused({ carriedResults: null }).data), null, 'a very old result with no run id');
-    assert.strictEqual(jobSearchShownRun(paused({ carriedResults: { runId: 'run-0', boardId: 'board-1', careerSnapshotId: SNAPSHOT } }).data), null);
-    assert.strictEqual(jobSearchShownRun(paused({ carriedResults: { runId: 'run-1', boardId: 'board-2', careerSnapshotId: SNAPSHOT } }).data), null);
-    assert.strictEqual(jobSearchShownRun(paused({ scoredJobs: [] }).data), null);
-    assert.strictEqual(jobSearchShownRun(paused({ careerSnapshotId: 'b'.repeat(64) }).data), null, 'new career data since the search started');
-    assert.strictEqual(classify(paused({ carriedResults: null })).kind, 'reuse-terminal');
-    // A card with a run id is judged by that run id alone, as before.
-    assert.strictEqual(jobSearchShownRun(hub('hub-1', { jobRunId: 'run-2', ...shownBy('board-1'), carriedResults: { runId: 'run-1', boardId: 'board-1', careerSnapshotId: SNAPSHOT } }).data), null);
-  } },
   { name: 'Copy and paste: a paused Board search copied with its Board keeps reading as shown by the copied Board', run: () => {
     const search = hub('hub-1', { jobRunId: null, resultDisposition: null, ...shownBy('board-1'),
       carriedResults: { runId: 'run-1', boardId: 'board-1', careerSnapshotId: SNAPSHOT } });
@@ -234,12 +174,6 @@ export default [
     const copied = clones.find(node => node.id === 'hub-2');
     assert.strictEqual(copied.data.carriedResults.boardId, 'board-2');
     assert.strictEqual(jobSearchShownRun(copied.data)?.boardId, 'board-2');
-  } },
-  { name: 'Rescrape capability: no patch without a valid 64-hex snapshot id or a node id', run: () => {
-    const data = hub().data;
-    assert.equal(buildJobHubRescanCapabilityPatch({ ...data, careerSnapshotId: 'short' }, { nodeId: 'hub-1', now: NOW }), null);
-    assert.equal(buildJobHubRescanCapabilityPatch({ ...data, careerSnapshotId: undefined }, { nodeId: 'hub-1', now: NOW }), null);
-    assert.equal(buildJobHubRescanCapabilityPatch(data, { nodeId: '', now: NOW }), null);
   } },
   { name: 'Rescrape availability: platforms due, fresh and the earliest next eligible time', run: () => {
     const availability = jobSearchRescrapeAvailability(hub('hub-1', {

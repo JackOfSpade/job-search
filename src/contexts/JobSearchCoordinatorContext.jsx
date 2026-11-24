@@ -7,9 +7,6 @@ export function JobSearchCoordinatorProvider({ children }) {
 
   const value = useMemo(() => ({
     registerSearchModule: (...args) => registry.registerSearchModule(...args),
-    runSearchModule: (...args) => registry.runSearchModule(...args),
-    cancelSearchModule: (...args) => registry.cancelSearchModule(...args),
-    hasSearchModule: (...args) => registry.hasSearchModule(...args),
     registerBoardModule: (...args) => registry.registerBoardModule(...args),
     cancelBoardModule: (...args) => registry.cancelBoardModule(...args),
     pauseSearchModule: (...args) => registry.pauseSearchModule(...args),

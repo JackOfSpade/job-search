@@ -31,8 +31,9 @@ function sourceName(sourceId) {
  * Returns `{ label, detail, active }`; `active` means the search is still
  * sending, so more listings should be expected.
  */
-export function describeJobBoardStreamStatus(status, { now = Date.now() } = {}) {
+export function describeJobBoardStreamStatus(status, { now = Date.now(), held = 0 } = {}) {
   if (!status || typeof status !== 'object' || typeof status.code !== 'string') {
+    if (held > 0) return { label: 'Nothing new', detail: `This Board holds ${held} listing(s) from this Job Search. Start it from its own card to find more.`, active: false };
     return { label: 'No listings yet', detail: 'Nothing has arrived from this Job Search yet. Start it from its own card.', active: false };
   }
   const at = Number(status.at);

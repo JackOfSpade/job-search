@@ -129,15 +129,15 @@ export function JobSearchDoneState({
   // A connected Job Board owns its coordinated scan/combine transaction. This
   // card remains the source editor; every search, re-score and re-scan of
   // these results runs only from that Board, so the card offers none.
-  managedByJobBoard = false,
   // Whether a Job Board is connected. It only reads this card's listings.
   connectedToJobBoard = false,
+  // How many listings the latest run sent; null for a run from before streams.
+  listingsSent = null,
   // Start another search from this card. Null while the card is busy or locked.
   onSearchAgain = null,
   // A disconnected Board can retain a durable recovery plan while it finishes
   // cancellation or rollback. It owns launch actions, but is deliberately not
   // presented as a live connection.
-  boardRecoveryPending = false,
   // Optional: "Clear Career Data" (two-step) drops the career files but keeps
   // the saved jobs, search settings and scan history, so new files can be
   // dropped and the saved jobs re-scored. Hidden while careerCleared, except
@@ -236,7 +236,8 @@ export function JobSearchDoneState({
   // `testMode` is retained only for old persisted hubs. New runs record the
   // actual scoring behavior through `aiSkipped` / `collectionOnly`.
   const skippedAi = aiSkipped || collectionOnly || testMode;
-  const count = skippedAi ? (scrapedCount ?? 0) : (resultCount || 0);
+  const count = collectionOnly && !testMode && Number.isFinite(listingsSent) ? listingsSent
+    : skippedAi ? (scrapedCount ?? 0) : (resultCount || 0);
   const noNewResults = rerunOutcome === 'no-new-results';
   const glassdoorCountryScopeUnenforced = hasGlassdoorCountryScopeCaveat(collectionScopeCaveats);
   const brokenSources = sourceHealthCaveats(collectionScopeCaveats);
@@ -273,7 +274,7 @@ export function JobSearchDoneState({
     : noNewResults
       ? jobsLabel(count, 'new job', 'new jobs')
       : collectionOnly && !testMode
-        ? jobsLabel(count, 'listing sent', 'listings sent')
+        ? (Number.isFinite(listingsSent) ? jobsLabel(count, 'listing sent', 'listings sent') : `${jobsLabel(count, 'job')} from an earlier search`)
       : skippedAi
         ? jobsLabel(count, 'job collected', 'jobs collected')
         : jobsLabel(count, 'job scored', 'jobs scored');
@@ -282,11 +283,7 @@ export function JobSearchDoneState({
   const normalizedTitleOperatorWarnings = Array.isArray(titleOperatorWarnings)
     ? titleOperatorWarnings.filter((warning) => typeof warning === 'string' && warning.trim())
     : [];
-  const reanalysisNoticeText = boardRecoveryPending
-      ? 'Saved-job re-evaluation didn\'t finish. Existing results are unchanged. Job Board recovery is settling; re-evaluation is unavailable until it finishes or is cancelled on the Board.'
-      : managedByJobBoard
-        ? 'Saved-job re-evaluation didn\'t finish. Existing results are unchanged. Re-evaluation is unavailable while this search is connected to a Job Board.'
-        : 'Saved-job re-evaluation didn\'t finish. Existing results are unchanged. Re-evaluation is temporarily unavailable while Job Search is busy or finishing recovery.';
+  const reanalysisNoticeText = 'Saved-job re-evaluation didn\'t finish. Existing results are unchanged. Re-evaluation is temporarily unavailable while Job Search is busy or finishing recovery.';
 
   return (
     <div className="flex flex-col items-center py-5 px-3 w-full gap-1">
@@ -395,15 +392,11 @@ export function JobSearchDoneState({
 
       {/* The result has only one Board destination line. Recovery replaces,
           rather than duplicates, ordinary connected/disconnected guidance. */}
-      {(count > 0 || managedByJobBoard || connectedToJobBoard || boardRecoveryPending) && (
+      {(count > 0 || connectedToJobBoard) && (
         <div className="flex items-start gap-1.5 mt-1 px-1 text-left w-full">
           <LayoutGrid size={11} className="text-indigo-300/60 shrink-0 mt-0.5" />
           <p className="text-indigo-200/60 text-[9px] leading-snug">
-            {boardRecoveryPending
-              ? 'Job Board recovery is in progress. Finish or cancel it on the Board to re-enable search actions.'
-              : managedByJobBoard
-                ? 'Connected to Job Board · Results are ready to combine there.'
-                : connectedToJobBoard
+            {connectedToJobBoard
                   ? 'The connected Job Board scores these listings and shows them as they arrive.'
                   : 'Connect a Job Board to score and review these listings.'}
           </p>
@@ -486,7 +479,7 @@ export function JobSearchDoneState({
           onPointerDown={(e) => e.stopPropagation()}
         >
           <summary className="cursor-pointer text-[9px] text-white/45">
-            Search setup{settingsFrozen && !managedByJobBoard ? ' · brief editable' : ''}
+            Search setup{settingsFrozen ? ' · brief editable' : ''}
           </summary>
           <div className="mt-1.5 flex flex-col items-stretch gap-1.5">
           <label className="flex flex-col gap-1 text-[10px] text-white/40">
@@ -497,7 +490,6 @@ export function JobSearchDoneState({
             <textarea
               data-native-undo="true"
               value={jobPreferences}
-              readOnly={managedByJobBoard}
               onChange={(e) => setJobPreferences?.(e.target.value)}
               rows={3}
               maxLength={4000}
@@ -506,9 +498,7 @@ export function JobSearchDoneState({
               className="w-full resize-y px-2 bg-white/5 border border-white/10 rounded text-white/70 text-[10px] py-1 focus:outline-none focus:border-purple-400/50 placeholder:text-white/25 leading-snug disabled:cursor-not-allowed disabled:opacity-50"
             />
             <span id={preferencesHelpId} className="text-[9px] leading-snug text-white/25">
-              {managedByJobBoard
-                ? 'This brief set up the scan. To change preferences on these jobs, use Preferences for these jobs on the Job Board.'
-                : settingsFrozen
+              {settingsFrozen
                 ? 'You can revise this brief, then connect a Job Board to re-evaluate the saved jobs without scraping again. Other search settings stay fixed so every search is comparable.'
                 : 'Describe roles, priorities, and deal-breakers. Use “must”, “only”, and “no” for strict requirements.'}
             </span>

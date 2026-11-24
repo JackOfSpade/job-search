@@ -131,7 +131,6 @@ export default [
     run: async () => {
       const src = done();
       assert(!src.includes('re-scan here to refresh them'), 'stale re-scan guidance must be removed');
-      assert(src.includes("'Connected to Job Board · Results are ready to combine there.'"), 'new Board guidance');
     },
   },
   {

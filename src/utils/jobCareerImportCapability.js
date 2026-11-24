@@ -153,56 +153,7 @@ export function retryableCancelledJobCareerImportCapability(data, { nodeId } = {
   return token;
 }
 
-function exactJobCareerImportConsumption(data, {
-  capability,
-  boardRunId,
-  nodeId,
-} = {}) {
-  const expectedCapability = nonEmptyString(capability);
-  if (!expectedCapability || !boardRunId || !capabilityBelongsToNode(expectedCapability, nodeId)) return false;
-  const consumption = data?.careerImportConsumption;
-  return consumption?.origin === 'job-board'
-    && consumption?.capability === expectedCapability
-    && consumption?.generation === expectedCapability
-    && consumption?.boardRunId === boardRunId
-    && nonEmptyString(data?.careerImportGeneration) === expectedCapability
-    && data?.careerImportFreshCapability == null;
-}
 
-// Used at a Board child's actual lane turn. `fresh` is consumed immediately;
-// `owned` is the same Board transaction resuming after its write/crash; the
-// narrowly proven pre-fix no-work shape can be atomically reclaimed once.
-// A cancelled rollback is a retry candidate only; its executor must verify
-// backend retirement before rearming it. Partial runs still require recovery.
-export function jobCareerImportBoardAdmission(data, {
-  capability,
-  boardRunId,
-  nodeId,
-} = {}) {
-  const expectedCapability = nonEmptyString(capability);
-  if (!expectedCapability || !boardRunId || !capabilityBelongsToNode(expectedCapability, nodeId)) {
-    return { kind: 'missing' };
-  }
-  // Capability ownership is necessary but not sufficient. Retained paths and
-  // an unspent token can survive a failed or interrupted compiler; provider
-  // work may begin only from the exact immutable snapshot it published.
-  if (!currentApprovedCareerImportSnapshot(data, { generation: expectedCapability })) {
-    return { kind: 'missing' };
-  }
-  if (freshJobCareerImportCapability(data, { nodeId }) === expectedCapability) {
-    return { kind: 'fresh', capability: expectedCapability };
-  }
-  if (exactJobCareerImportConsumption(data, { capability: expectedCapability, boardRunId, nodeId })) {
-    return { kind: 'owned', capability: expectedCapability };
-  }
-  if (retryableUnstartedJobCareerImportCapability(data, { nodeId }) === expectedCapability) {
-    return { kind: 'reclaimable-unstarted', capability: expectedCapability };
-  }
-  if (retryableCancelledJobCareerImportCapability(data, { nodeId }) === expectedCapability) {
-    return { kind: 'reclaimable-cancelled', capability: expectedCapability };
-  }
-  return { kind: 'missing' };
-}
 
 export function jobCareerImportConsumptionPatch({
   capability,

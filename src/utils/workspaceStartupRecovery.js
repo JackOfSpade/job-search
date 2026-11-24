@@ -4,17 +4,12 @@ import {
   isRestorableMarketplaceStatusRecovery,
   marketplaceTerminalReceiptApplied,
 } from './marketplaceRunRecovery.js';
-import {
-  findJobSearchBoardActiveRecoveryOwner,
-  findJobSearchBoardPausedContinuationOwner,
-} from './jobBoardSearchSelection.js';
 import { flattenJobSearchQueries } from './jobSearchQueries.js';
 import { normalizeJobCollectionLimits } from './jobCollectionLimits.js';
 import { getRunnableJobSourceIds, normalizeEnabledJobSourceIds } from './jobPlatformSelection.js';
 import { ACTIVE_JOB_SOURCES } from './constants.js';
 import { moduleFingerprint } from '../nodes/jobboard/mergeJobs.js';
 import { findJobContinuationAppliedReceipt } from './jobContinuationReceipt.js';
-import { validateBackgroundBoardChildRequest } from './jobBoardBackgroundRecovery.js';
 
 /**
  * Build a read-only nested workspace index. Nodes below a group are not
@@ -67,8 +62,7 @@ function isPotentialJobSearchRecovery(node) {
   // cannot know in advance whether a recovered node has one. Mount an
   // unlocked Search only when it still has recovery-capable state; its own
   // peek/claim gate is the authority and is side-effect free when no sidecar
-  // exists. Board-connected children are included for graph hydration, but
-  // they never claim independently (JobSearchNode enforces Board ownership).
+  // exists.
   return !!(
     data.manualAiResume?.runId
     || data.jobRunId
@@ -88,8 +82,6 @@ export function isNestedStartupRecoveryCandidate(node) {
   switch (node.type) {
     case 'jobhub':
       return isPotentialJobSearchRecovery(node);
-    case 'jobboard':
-      return !!(node.data?.boardScanResume?.boardRunId || node.data?.manualAiResume?.runId);
     case 'sellhub':
       return isRestorableMarketplaceRecovery(node.data?.marketplaceRunResume);
     case 'marketplacestatus':
@@ -158,16 +150,6 @@ function buildWorkspaceStartupRecoverySignature(rootNodes) {
       sourceId: data.sourceId || null,
       persistedProgress: data.persistedProgress || null,
     };
-    if (node.type === 'jobboard') return {
-      id: node.id, type: node.type,
-      locked: !!data.locked,
-      boardScanResume: data.boardScanResume || null,
-      boardCancellation: data.boardCancellation || null,
-      manualAiResume: data.manualAiResume || null,
-      manualAiCleanupReceipts: data.manualAiCleanupReceipts || null,
-      selectedSearchModuleIds: data.selectedSearchModuleIds || null,
-      searchExecutionOrder: data.searchExecutionOrder || null,
-    };
     if (node.type === 'sellhub') return {
       id: node.id, type: node.type,
       locked: !!data.locked,
@@ -194,191 +176,8 @@ function buildWorkspaceStartupRecoverySignature(rootNodes) {
   return JSON.stringify({ nodes: nodeSnapshot, edges: edgeSnapshot });
 }
 
-function connectedBoardIds(nodeId, nodes, edges) {
-  const byId = new Map(nodes.map(node => [node.id, node]));
-  const edgeOwners = (Array.isArray(edges) ? edges : []).flatMap((edge) => {
-    if (edge?.source === nodeId && byId.get(edge.target)?.type === 'jobboard') return [edge.target];
-    if (edge?.target === nodeId && byId.get(edge.source)?.type === 'jobboard') return [edge.source];
-    return [];
-  });
-  // A Board plan remains the child owner during a reload/cancellation even if
-  // an older saved graph lost the visual edge. Match the Board's persisted
-  // selected/execution sets as well as its active/complete recovery plan so a
-  // standalone child can never steal its exact run in that gap.
-  const declaredOwners = nodes.flatMap((node) => {
-    if (node?.type !== 'jobboard') return [];
-    const data = node.data || {};
-    const plan = data.boardScanResume || {};
-    const selected = [
-      ...(Array.isArray(data.selectedSearchModuleIds) ? data.selectedSearchModuleIds : []),
-      ...(Array.isArray(data.searchExecutionOrder) ? data.searchExecutionOrder : []),
-      ...(Array.isArray(plan.selectedSearchModuleIds) ? plan.selectedSearchModuleIds : []),
-      ...(Array.isArray(plan.activeSourceIds) ? plan.activeSourceIds : []),
-      plan.activeSourceId,
-      plan.awaitingSourceResolution?.sourceId,
-      plan.cancellationCleanup?.sourceId,
-      ...Object.keys(plan.completedSourceRuns || {}),
-      ...(Array.isArray(plan.combineSourceRuns) ? plan.combineSourceRuns.map(entry => entry?.sourceId) : []),
-      data.boardCancellation?.sourceId,
-      ...(Array.isArray(data.boardCancellation?.sourceIds) ? data.boardCancellation.sourceIds : []),
-    ];
-    return selected.includes(nodeId) ? [node.id] : [];
-  });
-  return [...new Set([...edgeOwners, ...declaredOwners])];
-}
-
-function planActiveSourceIds(plan) {
-  return new Set([
-    plan?.activeSourceId,
-    ...(Array.isArray(plan?.activeSourceIds) ? plan.activeSourceIds : []),
-  ].filter(Boolean));
-}
-
-function planWaitingSourceIds(plan) {
-  return new Set([
-    plan?.awaitingSourceResolution?.sourceId,
-    ...(Array.isArray(plan?.awaitingSourceResolutions)
-      ? plan.awaitingSourceResolutions.map(entry => entry?.sourceId)
-      : []),
-  ].filter(Boolean));
-}
-
-function planIncompleteSourceIds(plan) {
-  return new Set((Array.isArray(plan?.incompleteSearches) ? plan.incompleteSearches : [])
-    .map(entry => entry?.sourceId).filter(Boolean));
-}
-
-// Searches the Board skipped because nothing new could be scraped yet. They
-// are settled for this plan and never a child to bootstrap.
-function planCooldownSourceIds(plan) {
-  return new Set((Array.isArray(plan?.cooldownSearches) ? plan.cooldownSearches : [])
-    .map(entry => entry?.sourceId).filter(Boolean));
-}
-
-function safeBackgroundBoardChildOwner(nodeId, nodes, edges, canvasFilePath) {
-  let owner = findJobSearchBoardActiveRecoveryOwner(nodeId, nodes, edges);
-  if (!owner) {
-    // Between serial children the Board intentionally has no activeSourceId.
-    // A request frozen into the same durable Board plan is still an exact owner
-    // for a manifest the hidden coordinator bootstrapped before a crash.
-    const child = nodes.find(node => node?.id === nodeId && node.type === 'jobhub');
-    const preparedBoard = nodes.find((candidate) => {
-      if (candidate?.type !== 'jobboard') return false;
-      const plan = candidate.data?.boardScanResume;
-      const incomplete = planIncompleteSourceIds(plan);
-      return plan?.version === 1
-        && plan.phase === 'searches'
-        && plan.autoResumeEligible !== false
-        && Array.isArray(plan.selectedSearchModuleIds)
-        && plan.selectedSearchModuleIds.includes(nodeId)
-        && !plan.completedSourceRuns?.[nodeId]
-        && !incomplete.has(nodeId)
-        && !!validateBackgroundBoardChildRequest(
-          plan.backgroundChildRequests?.[nodeId],
-          child,
-          plan,
-          canvasFilePath,
-        );
-    });
-    if (preparedBoard) {
-      owner = {
-        orchestratorNodeId: preparedBoard.id,
-        boardRunId: preparedBoard.data.boardScanResume.boardRunId,
-        preparedBetweenChildren: true,
-      };
-    }
-  }
-  if (!owner?.orchestratorNodeId || !owner?.boardRunId) return null;
-  const board = nodes.find(node => node?.id === owner.orchestratorNodeId && node.type === 'jobboard');
-  const data = board?.data || {};
-  const plan = data.boardScanResume;
-  const activeSourceIds = planActiveSourceIds(plan);
-  const waitingSourceIds = planWaitingSourceIds(plan);
-  const incompleteSourceIds = planIncompleteSourceIds(plan);
-  const preparedBetweenChildren = owner.preparedBetweenChildren === true || (
-    activeSourceIds.size === 0
-    && Array.isArray(plan?.selectedSearchModuleIds)
-    && plan.selectedSearchModuleIds.includes(nodeId)
-    && !plan.completedSourceRuns?.[nodeId]
-    && !incompleteSourceIds.has(nodeId)
-    && !!validateBackgroundBoardChildRequest(
-      plan.backgroundChildRequests?.[nodeId],
-      nodes.find(node => node?.id === nodeId && node.type === 'jobhub'),
-      plan,
-      canvasFilePath,
-    )
-  );
-  if (
-    !board
-    || data.locked
-    || data.boardCancellation
-    || data.manualAiResume?.runId
-    || data.manualAiResume?.autoResumeEligible === false
-    || plan?.version !== 1
-    || plan.phase !== 'searches'
-    || plan.autoResumeEligible === false
-    || plan.boardRunId !== owner.boardRunId
-    || (!activeSourceIds.has(nodeId) && !preparedBetweenChildren)
-    // This descriptor is a human/source-card decision boundary. Even an API-
-    // safe manifest must not bypass the Board's explicit paused-source gate.
-    || waitingSourceIds.has(nodeId)
-  ) return null;
-  return { orchestratorNodeId: board.id, boardRunId: plan.boardRunId };
-}
-
-function hiddenBoardChildBootstrapEntry(board, nodes, edges, jobRunOffers, canvasFilePath) {
-  const data = board?.data || {};
-  const plan = data.boardScanResume;
-  const activeIds = planActiveSourceIds(plan);
-  const awaitingIds = planWaitingSourceIds(plan);
-  if (
-    board?.type !== 'jobboard'
-    || data.locked
-    || data.boardCancellation
-    || data.manualAiResume?.runId
-    || plan?.version !== 1
-    || plan.phase !== 'searches'
-    || plan.autoResumeEligible === false
-    || activeIds.size > 0
-    || awaitingIds.size > 0
-    || plan.recoverableFailure
-    || plan.cancellationCleanup
-    || Object.keys(plan.cancellationCleanupsBySource || {}).length > 0
-  ) return null;
-  const completed = new Set(Object.keys(plan.completedSourceRuns || {}));
-  const incomplete = planIncompleteSourceIds(plan);
-  const skipped = planCooldownSourceIds(plan);
-  const childId = (Array.isArray(plan.selectedSearchModuleIds) ? plan.selectedSearchModuleIds : [])
-    .find(sourceId => !completed.has(sourceId) && !incomplete.has(sourceId) && !skipped.has(sourceId));
-  if (!childId || jobRunOffers.get(childId)?.found !== false) return null;
-  const child = nodes.find(node => node?.id === childId && node.type === 'jobhub');
-  const connected = edges.some(edge => (
-    (edge?.source === board.id && edge.target === childId)
-    || (edge?.target === board.id && edge.source === childId)
-  ));
-  if (!child || !connected) return null;
-  const prepared = validateBackgroundBoardChildRequest(
-    plan.backgroundChildRequests?.[childId],
-    child,
-    plan,
-    canvasFilePath,
-  );
-  if (!prepared) return null;
-  return {
-    kind: 'jobboard-child-bootstrap',
-    nodeId: board.id,
-    childNodeId: childId,
-    runId: plan.boardRunId,
-    boardOwner: { orchestratorNodeId: board.id, boardRunId: plan.boardRunId },
-    prepared,
-    request: prepared.request,
-    state: 'ready',
-  };
-}
-
 function hasManualStop(data) {
   return data?.manualAiResume?.autoResumeEligible === false
-    || data?.boardScanResume?.autoResumeEligible === false
     || data?.marketplaceRunResume?.autoResumeEligible === false
     || data?.marketplaceStatusRunResume?.autoResumeEligible === false;
 }
@@ -463,7 +262,7 @@ function exactContinuationReceiptState(node, intent) {
   };
 }
 
-function lateSourceContinuationEntry(node, intent, canvasFilePath, boardIds) {
+function lateSourceContinuationEntry(node, intent, canvasFilePath) {
   const data = node?.data || {};
   if (
     intent?.kind !== 'late-source-refresh'
@@ -479,7 +278,7 @@ function lateSourceContinuationEntry(node, intent, canvasFilePath, boardIds) {
       intent, ...receiptState,
     };
   }
-  if (boardIds.length > 0 || !['done', 'sources-ready'].includes(data.hubState)) return null;
+  if (!['done', 'sources-ready'].includes(data.hubState)) return null;
   // Pre-fingerprint intents can still be recovered by the mounted owner, but
   // are not exact enough for a hidden process to reconstruct provider input.
   if (!intent.operationInputFingerprint) return {
@@ -563,7 +362,7 @@ function lateSourceContinuationEntry(node, intent, canvasFilePath, boardIds) {
   };
 }
 
-function sourceRecoveryContinuationEntry(node, nodes, edges, intent, canvasFilePath, boardIds) {
+function sourceRecoveryContinuationEntry(node, nodes, intent, canvasFilePath) {
   const data = node?.data || {};
   if (
     intent?.kind !== 'source-recovery'
@@ -580,13 +379,9 @@ function sourceRecoveryContinuationEntry(node, nodes, edges, intent, canvasFileP
     };
   }
   if (data.hubState !== 'sources-ready') return null;
-  const boardOwner = boardIds.length > 0
-    ? findJobSearchBoardPausedContinuationOwner(node.id, intent.parentRunId, nodes, edges)
-    : null;
-  if (boardIds.length > 0 && !boardOwner) return null;
   if (!intent.operationInputFingerprint) return {
     kind: 'jobcontinuation', nodeId: node.id, runId: intent.parentRunId,
-    intent, boardOwner, state: 'awaiting-mounted-recovery',
+    intent, state: 'awaiting-mounted-recovery',
   };
   const cards = nodes.filter(candidate => (
     candidate?.type === 'jobsourcecard'
@@ -618,7 +413,7 @@ function sourceRecoveryContinuationEntry(node, nodes, edges, intent, canvasFileP
   const careerSnapshotId = sha256HexOrNull(intent.careerSnapshotId);
   if (!operationAuthority || !careerSnapshotId || !sha256HexOrNull(intent.parentArtifactFingerprint)) return {
     kind: 'jobcontinuation', nodeId: node.id, runId: intent.parentRunId,
-    intent, boardOwner, state: 'awaiting-mounted-recovery',
+    intent, state: 'awaiting-mounted-recovery',
   };
   const parentArtifactFingerprint = intent.parentArtifactFingerprint;
   const inheritedBase = operationAuthority?.semanticBase || {};
@@ -627,7 +422,6 @@ function sourceRecoveryContinuationEntry(node, nodes, edges, intent, canvasFileP
     nodeId: node.id,
     runId: intent.parentRunId,
     intent,
-    boardOwner,
     state: 'ready',
     operationAuthority,
     operationSemanticBase: {
@@ -671,14 +465,12 @@ function sourceRecoveryContinuationEntry(node, nodes, edges, intent, canvasFileP
 export function hiddenJobContinuationEntry({
   node,
   nodes,
-  edges,
   intent,
   canvasFilePath,
 } = {}) {
   if (!node || node.type !== 'jobhub' || node.data?.locked || !intent) return null;
-  const boardIds = connectedBoardIds(node.id, nodes, edges);
-  return lateSourceContinuationEntry(node, intent, canvasFilePath, boardIds)
-    || sourceRecoveryContinuationEntry(node, nodes, edges, intent, canvasFilePath, boardIds);
+  return lateSourceContinuationEntry(node, intent, canvasFilePath)
+    || sourceRecoveryContinuationEntry(node, nodes, intent, canvasFilePath);
 }
 
 // A replay receipt must survive the first write into canvas state so a crash
@@ -758,10 +550,8 @@ export function createWorkspaceStartupRecoveryCoordinator({
     // was cancelled before acting) can hand them back for the next pass.
     const taken = [];
     const claim = (key) => { claimed.add(key); taken.push(key); };
-    const { nodes, edges } = collectNestedStartupRecoveryGraph(rootNodes);
+    const { nodes } = collectNestedStartupRecoveryGraph(rootNodes);
     const planned = [];
-    const boardNodes = [];
-    const jobRunOffers = new Map();
 
     for (const node of nodes) {
       const data = node?.data || {};
@@ -773,20 +563,7 @@ export function createWorkspaceStartupRecoveryCoordinator({
       const canProbeMarketplaceSidecar = node.type === 'sellhub' || node.type === 'marketplacestatus';
       if ((!isNestedStartupRecoveryCandidate(node) && !canProbeMarketplaceSidecar) || data.locked || hasManualStop(data)) continue;
 
-      // Boards are planned after every child sidecar has been probed. A Board
-      // between children may bootstrap only when the selected child is proven
-      // to have no manifest; processing canvas order directly made a Board that
-      // appeared before its child race a normal exact child resume.
-      if (node.type === 'jobboard') {
-        boardNodes.push(node);
-        continue;
-      }
-
       if (node.type === 'jobhub') {
-        // A Board owns every connected child, including one whose own sidecar
-        // looks runnable. This is intentionally checked before the sidecar
-        // read so a child cannot claim while its Board is hydrating.
-        const boardIds = connectedBoardIds(node.id, nodes, edges);
         if (typeof listJobContinuations === 'function') {
           try {
             const listed = await listJobContinuations({ canvasFilePath, nodeId: node.id });
@@ -794,7 +571,7 @@ export function createWorkspaceStartupRecoveryCoordinator({
             let exactContinuationOwned = false;
             for (const intent of intents) {
               const entry = hiddenJobContinuationEntry({
-                node, nodes, edges, intent, canvasFilePath,
+                node, nodes, intent, canvasFilePath,
               });
               if (!entry) continue;
               exactContinuationOwned = true;
@@ -810,13 +587,6 @@ export function createWorkspaceStartupRecoveryCoordinator({
             planned.push({ kind: 'jobcontinuation', nodeId: node.id, state: 'sidecar-unavailable' });
           }
         }
-        const boardOwner = boardIds.length
-          ? safeBackgroundBoardChildOwner(node.id, nodes, edges, canvasFilePath)
-          : null;
-        if (boardIds.length && !boardOwner) {
-          planned.push({ kind: 'jobhub', nodeId: node.id, state: 'board-owned', boardIds });
-          continue;
-        }
         if (typeof peekJobRun !== 'function') {
           planned.push({ kind: 'jobhub', nodeId: node.id, state: 'awaiting-sidecar' });
           continue;
@@ -824,9 +594,7 @@ export function createWorkspaceStartupRecoveryCoordinator({
         let offer;
         try {
           offer = await peekJobRun({ canvasFilePath, nodeId: node.id });
-          jobRunOffers.set(node.id, offer || { found: false });
         } catch {
-          jobRunOffers.set(node.id, { found: null, unavailable: true });
           planned.push({ kind: 'jobhub', nodeId: node.id, state: 'sidecar-unavailable' });
           continue;
         }
@@ -852,7 +620,6 @@ export function createWorkspaceStartupRecoveryCoordinator({
           runId: offer.runId,
           offer,
           request,
-          boardOwner,
           state: 'ready',
         });
         continue;
@@ -935,27 +702,6 @@ export function createWorkspaceStartupRecoveryCoordinator({
       }
     }
 
-    for (const node of boardNodes) {
-      const data = node?.data || {};
-      const runId = data.boardScanResume?.boardRunId || data.manualAiResume?.runId;
-      if (!runId) continue;
-      const claimKey = `${canvasFilePath}:jobboard:${node.id}:${runId}`;
-      if (claimed.has(claimKey)) continue;
-      claim(claimKey);
-      const bootstrap = hiddenBoardChildBootstrapEntry(
-        node,
-        nodes,
-        edges,
-        jobRunOffers,
-        canvasFilePath,
-      );
-      planned.push(bootstrap || {
-        kind: 'jobboard',
-        nodeId: node.id,
-        runId,
-        state: 'awaiting-board-hydration',
-      });
-    }
     Object.defineProperty(planned, 'claims', { value: taken });
     return planned;
   }

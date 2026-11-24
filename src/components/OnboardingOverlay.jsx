@@ -3,21 +3,22 @@ import { createPortal } from 'react-dom';
 import { Briefcase, Camera, ArrowRight, Sparkles, MousePointerClick } from 'lucide-react';
 import { ACTIVE_JOB_SOURCES } from '../utils/constants';
 import { updateModalCount } from './modalStack';
+import { APP_FIRST_STEP, APP_NAME, APP_PURPOSE, APP_ROLE } from '../utils/appRole.js';
 
 const activeJobSourceLabel = `${ACTIVE_JOB_SOURCES.length} source${ACTIVE_JOB_SOURCES.length === 1 ? '' : 's'}`;
 
-const STEPS = [
+const ALL_STEPS = [
   {
     id: 'welcome',
-    title: 'Welcome to Infinite Canvas',
-    subtitle: 'Your AI-powered workspace for job hunting & selling',
+    title: `Welcome to ${APP_NAME}`,
+    subtitle: APP_PURPOSE,
     content: (
       <div className="relative flex flex-col items-center">
         <div className="onboarding-glow w-24 h-24 rounded-full flex items-center justify-center mb-4">
           <Sparkles size={40} className="text-white" />
         </div>
         <p className="text-white/50 text-sm text-center max-w-xs leading-relaxed">
-          Drop files, photos, or resumes onto an infinite canvas — AI does the rest.
+          {APP_FIRST_STEP}
         </p>
       </div>
     ),
@@ -100,6 +101,12 @@ const STEPS = [
     ),
   },
 ];
+
+// Job Search and Job Board each open with one welcome that says what that app
+// is for. The longer tour describes one window holding every module, which is
+// only what a development run with no role shows.
+const STEPS = APP_ROLE === 'all' ? ALL_STEPS : ALL_STEPS.slice(0, 1);
+
 
 /**
  * OnboardingOverlay — multi-step animated walkthrough for first-time users.

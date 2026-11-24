@@ -12,13 +12,8 @@ export default [
     name: 'a Job Search starts its own searches: nothing is handed to a Job Board',
     run() {
       const search = readSource('../../src/nodes/JobSearchNode.jsx');
-      const start = search.indexOf('const deferDirectSearchToBoard = useCallback');
-      const end = search.indexOf('const completeJobRun = useCallback', start);
-      assert(start >= 0 && end > start, 'deferDirectSearchToBoard must exist between its helpers');
-      const defer = search.slice(start, end);
-      assert(defer.includes('useCallback(() => false, [])'), 'no launch is deferred to a Board any more');
-      assert(!defer.includes('Run from Job Board') && !defer.includes('Connect a Job Board'), 'no "run it from the Board" toast survives');
-      assert(search.includes('const managedByJobBoard = false;'), 'a connected Board never owns this card\'s actions');
+      assert(!search.includes('deferDirectSearchToBoard'), 'no start is deferred to a Board');
+      assert(!search.includes('Run from Job Board') && !search.includes('runForJobBoard'), 'no "run it from the Board" toast survives');
       assert(search.includes('const connectedToJobBoard = useStore('), 'the connection is still known, for wording only');
       return { searchOwnsStart: true };
     },
@@ -42,6 +37,7 @@ export default [
     run() {
       const search = readSource('../../src/nodes/JobSearchNode.jsx');
       assert(search.includes('>Run Search</button>'), 'a compiled card offers Run Search');
+      assert(search.includes("title: 'Already searched in the last 24 hours'"), 'a search refused by the 24-hour rule says so');
       assert(!search.includes('>Connect a Job Board to search.</p>'), 'the connect-a-Board hint is gone');
       assert(search.includes("onSearchAgain={controlsLocked ? null : () => handleRerun({ frameSourceCards: false })}"),
         'a finished card can search again');
@@ -51,8 +47,8 @@ export default [
       assert(done.includes('The connected Job Board scores these listings and shows them as they arrive.'),
         'the card says where its listings go');
       const rerunStart = search.indexOf('const handleRerun = useCallback');
-      const rerun = search.slice(rerunStart, search.indexOf('const cancelBoardRun = useCallback', rerunStart));
-      const compileRetryAt = rerun.indexOf("if (!queueManagedByBoard && runOrigin === 'career-compilation-retry') {");
+      const rerun = search.slice(rerunStart, search.indexOf('// Quitting the app pauses this card', rerunStart));
+      const compileRetryAt = rerun.indexOf("if (runOrigin === 'career-compilation-retry') {");
       assert(compileRetryAt >= 0 && rerun.slice(compileRetryAt, compileRetryAt + 400).includes('compileRetainedCareerFiles();'),
         'a failed compile retry recompiles the retained files and does not search');
       assert(search.includes("{careerCompilationFailed ? 'Retry Career Compilation' : 'Compile Career Files'}"),
@@ -64,17 +60,12 @@ export default [
     name: 'a Job Search run ends once its listings are sent: no preference check and no scoring on the Search side',
     run() {
       const search = readSource('../../src/nodes/JobSearchNode.jsx');
-      assert(search.includes('const SEARCH_SENDS_LISTINGS_ONLY = true;'), 'the Search sends listings only');
       const evaluateStart = search.indexOf('const evaluatePreferencesForRun = useCallback');
       const evaluate = search.slice(evaluateStart, search.indexOf('window.electronAPI.evaluateJobPreferences', evaluateStart));
-      assert(evaluate.includes('if (SEARCH_SENDS_LISTINGS_ONLY) return unevaluatedPreferenceResult(fallbackJobs);'),
+      assert(evaluate.includes('return unevaluatedPreferenceResult(fallbackJobs);'),
         'preferences are not judged on the Search side');
       const scoreStart = search.indexOf('const runScoringAndSpawn = useCallback');
       const score = search.slice(scoreStart, search.indexOf('const handlePostSearchResult = useCallback', scoreStart));
-      assert(/const scoreResult = SEARCH_SENDS_LISTINGS_ONLY \? \{\s+success: true, scoredJobs: \[\], collectionOnly: true/u.test(score),
-        'no scoring request is made');
-      assert(score.includes("...(SEARCH_SENDS_LISTINGS_ONLY ? { listingsOnly: true, resultDisposition: 'collection-only' } : {}),"),
-        'the run is committed as listings sent');
       const finish = search.slice(search.indexOf('const finishScoringAndSpawn = useCallback'), scoreStart);
       assert(finish.includes("listingsOnly || displayed.length > 0 ? 'completed' : 'failed',")
         && finish.includes("listingsOnly ? 'collection-only' : displayed.length > 0 ? 'populated' : 'incomplete',"),

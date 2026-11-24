@@ -15,7 +15,7 @@ import {
   readJobListingStream,
   removeJobListingStream,
 } from '../../electron/ipc/jobListingStream.js';
-import { createListingStreamEmitter } from '../../electron/ipc/jobs/listingStreamEmitter.js';
+import { createListingStreamEmitter, sendListingsToStream } from '../../electron/ipc/jobs/listingStreamEmitter.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 10, 23, 12, 0, 0);
@@ -212,10 +212,64 @@ export default [
         const resumed = createListingStreamEmitter({ root, streamId: 'search-1', runId: 'run-1', location: 'United States', now: () => T0 + 1 });
         assert.deepEqual(await resumed.page({ sourceId: 'indeed', jobs: [us(1), us(4)], seedOnly: true }), []);
         assert.deepEqual((await resumed.page({ sourceId: 'indeed', queryIndex: 0, page: 2, jobs: [us(4), us(8)] })).map(j => j.title), ['Engineer 8']);
+        // The rows a run ends with are all sent, past the per-platform limit and whether or not a page hook saw them.
+        const end = createListingStreamEmitter({ root, streamId: 'search-9', runId: 'run-9', jobsPerPlatform: 1, now: () => T0 });
+        await end.page({ sourceId: 'dice', jobs: [job(1, { source: 'dice', snippet: '' }), job(2, { source: 'dice' })] });
+        await end.page({ sourceId: 'dice', jobs: [job(1, { source: 'dice', snippet: 'full' }), job(2, { source: 'dice' })], final: true });
+        assert.deepEqual((await readJobListingStream(root, 'search-9', null)).records.filter(r => r.type !== 'status').map(r => `${r.type}:${r.job.title}`),
+          ['listing:Engineer 1', 'update:Engineer 1', 'listing:Engineer 2']);
+        const handlers = fs.readFileSync(new URL('../../electron/ipc/jobs/searchHandlers.js', import.meta.url), 'utf8');
+        assert.ok(handlers.includes('await listingStream.page({ sourceId, jobs, final: true });'));
+        const http = handlers.slice(handlers.indexOf('const stageHttpSource = async'), handlers.indexOf('await markGatheredSourceTerminal(sourceId, [{ jobs, warning'));
+        assert.ok(http.includes('await listingStream.page('), 'platforms read over plain HTTP reach the stream too');
         // No saved place to write: the writer is off and never throws.
         const off = createListingStreamEmitter({ root: null, streamId: 'search-1', runId: 'run-1' });
         assert.equal(off.enabled, false);
         assert.deepEqual((await off.page({ sourceId: 'indeed', jobs: [us(9)] })).map(j => j.title), ['Engineer 9']);
+      } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'Solve, Resume and the end of a run: every listing reaches the stream once, whatever route it took',
+    async run() {
+      const root = tempRoot();
+      try {
+        const emitter = createListingStreamEmitter({ root, streamId: 'search-1', runId: 'run-1', now: () => T0 });
+        await emitter.runStarted({ jobPreferences: 'product' });
+        await emitter.page({ sourceId: 'indeed', jobs: [job(1), job(2, { snippet: '' })] });
+        const send = extra => sendListingsToStream({ root, streamId: 'search-1', runId: 'run-1', run: { jobPreferences: 'x' }, now: () => T0 + 1, ...extra });
+        // A Solve brings a missing description and a listing no page had.
+        assert.deepEqual(await send({ jobs: [job(2, { snippet: 'Full text.' }), job(3)] }), { listings: 1, updates: 1, sent: 3 });
+        // The end of the run: our own stamps and a moving date are not a change.
+        assert.deepEqual(await send({ finished: true, jobs: [job(1, { posted: '3 days ago', roleScreen: { outcome: 'match' }, appliedCheckAt: 'now' }), job(2, { snippet: 'Full text.' }), job(3)] }),
+          { listings: 0, updates: 0, sent: 3 });
+        const records = (await readJobListingStream(root, 'search-1', null)).records;
+        assert.deepEqual(records.filter(r => r.type !== 'status').map(r => `${r.type}:${r.job.title}`),
+          ['listing:Engineer 1', 'listing:Engineer 2', 'update:Engineer 2', 'listing:Engineer 3']);
+        assert.equal(records.filter(r => r.code === 'run-started').length, 1, 'a run the stream knows is not announced again');
+        assert.equal(records.at(-1).code, 'run-finished');
+        // Text cleanup at the end of a run is not a changed listing.
+        await emitter.page({ sourceId: 'remoteok', jobs: [job(8, { source: 'remoteok', description: '<p>Build &amp; ship</p>' })] });
+        const beforeClean = (await readJobListingStream(root, 'search-1', null)).records.at(-2);
+        assert.ok(!beforeClean.job.description.includes('<p>'));
+        assert.equal((await send({ jobs: [beforeClean.job] })).updates, 0);
+        records.push(null, null);
+        // A throttled re-read without its text never replaces the text already sent.
+        const before = (await readJobListingStream(root, 'search-1', null)).records.length;
+        assert.deepEqual(await send({ jobs: [job(3, { snippet: 'Text.' })] }), { listings: 0, updates: 1, sent: 4 });
+        assert.equal((await send({ jobs: [job(3, { snippet: '' })] })).updates, 0);
+        await emitter.update([job(1, { snippet: 'Text.' })]);
+        assert.equal(await emitter.update([job(1, { snippet: '' })]), 0);
+        assert.equal((await readJobListingStream(root, 'search-1', null)).records.length, before + 2);
+        records.push(null, null);
+        // A run the stream never heard of announces itself before its listings.
+        await send({ runId: 'run-2', jobs: [job(4)] });
+        const added = (await readJobListingStream(root, 'search-1', null)).records.slice(records.length);
+        assert.deepEqual(added.map(r => r.code || r.type), ['run-started', 'listing']);
+        assert.equal(added[0].run.jobPreferences, 'x');
+        const card = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+        assert.ok(card.includes('const sentToBoard = await sendListings({'), 'the step every route ends in sends');
+        assert.ok(card.includes('if (items.length > 0) {'), 'a Solve sends at once');
       } finally { fs.rmSync(root, { recursive: true, force: true }); }
     },
   },

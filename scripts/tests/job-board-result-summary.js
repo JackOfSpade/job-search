@@ -61,11 +61,11 @@ export default [
   {
     name: 'Board actions remain disabled during official lookup without claiming a combine is running',
     async run() {
-      for (const mode of ['lookup', 'combine', 'scan', 'idle']) {
+      for (const mode of ['lookup', 'combine', 'idle']) {
         let recombines = 0;
-        const label = mode === 'combine' ? 'Combining…' : mode === 'scan' ? 'Scanning…' : 'Re-combine';
+        const label = mode === 'combine' ? 'Combining…' : 'Re-combine';
         await inspectSummary({ onRecombine() { recombines++; }, onClear() {}, onRefreshOfficialPostings() {},
-          combining: mode === 'combine', scanning: mode === 'scan', officialPostingRefreshing: mode === 'lookup',
+          combining: mode === 'combine', officialPostingRefreshing: mode === 'lookup',
           officialPostingProgress: { completed: 1, total: 2 } }, document => {
           const action = [...document.querySelectorAll('button')].find(button => button.textContent === label);
           const clear = [...document.querySelectorAll('button')].find(button => button.title.startsWith('Clear the combined board'));

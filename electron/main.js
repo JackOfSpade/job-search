@@ -3,6 +3,9 @@ const { app, BrowserWindow, Menu, protocol, nativeImage } = electronPkg;
 import path from 'path';
 import { registerFilesystemHandlers } from './ipc/filesystem.js';
 import { appHas, appRole } from './appRole.js';
+import { sharedAppDataRoot } from './ipc/sharedAppData.js';
+import { isAppRunning, startAppPresence } from './ipc/appPresence.js';
+import { configureSharedJobsHistoryRoot } from './ipc/jobsHistory.js';
 import { resolveMissingPreviewPath } from './ipc/missingPreviewRelink.js';
 import {
   assertPrivateLocalFileReservation,
@@ -29,7 +32,7 @@ import {
 import { isTrustedCanvasNavigation } from './canvasNavigation.js';
 import { logger } from './logger.js';
 import { attachRendererRecovery, hasStoppedRenderer, recordRendererCrash } from './rendererRecovery.js';
-import { registerJobsHandlers } from './ipc/jobs.js';
+import { configureCareerSnapshotDataRoot, registerJobsHandlers } from './ipc/jobs.js';
 import { configureAiRecording } from './ipc/aiReplaySamples.js';
 import { configureModelCalibration, registerModelCalibrationHandler } from './ipc/aiModelCalibration.js';
 import { registerJobApplicationHandlers } from './ipc/jobApplication.js';
@@ -128,6 +131,7 @@ const MARKETPLACE_PREVIEW_CACHE_MAX_BYTES = 80 * 1024 * 1024;
 const marketplacePreviewCache = new Map();
 // Main-process Claude Code application runner (created after app ready).
 let claudeApplicationRunner;
+let stopAppPresence = () => {};
 let marketplacePreviewCacheBytes = 0;
 
 function clampNumber(value, fallback, min, max) {
@@ -1329,6 +1333,24 @@ if (!gotTheLock) {
       }
     });
 
+    // Job Search and Job Board share career data and the record of listings
+    // already shown: a search names the career data its listings should be
+    // scored on, and the Board must be able to read it; the Board records what
+    // it showed, and the search skips those. Both live in the shared folder.
+    if (appRole() === 'job-search' || appRole() === 'job-board') {
+      const sharedRoot = sharedAppDataRoot();
+      if (sharedRoot) {
+        try { fs.mkdirSync(sharedRoot, { recursive: true, mode: 0o700 }); } catch { /* reported by the first write */ }
+        configureCareerSnapshotDataRoot(sharedRoot);
+        configureSharedJobsHistoryRoot(sharedRoot);
+        // Lets the other app grey the boxes for this app's modules while it is closed.
+        stopAppPresence = startAppPresence(sharedRoot, appRole());
+      }
+    }
+    handleSafe('is-other-app-running', async (_event, { role } = {}) => ({
+      success: true,
+      running: role === appRole() ? true : isAppRunning(sharedAppDataRoot(), role),
+    }));
     registerFilesystemHandlers();
     registerJobsHandlers();
     registerJobApplicationHandlers();
@@ -1461,6 +1483,7 @@ if (!gotTheLock) {
 
 async function shutdownClaudeApplicationRunner() {
   try {
+    try { stopAppPresence(); } catch { /* quitting anyway */ }
     if (claudeApplicationRunner) await claudeApplicationRunner.shutdown();
   } catch (error) {
     try { logger.warn(`[main] Claude application runner shutdown failed: ${error?.message || error}`); } catch { /* never throw during quit */ }

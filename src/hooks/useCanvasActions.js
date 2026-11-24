@@ -302,7 +302,6 @@ export function useCanvasActions({
         liveWorkflowEdges,
         removedWorkflowIds,
       );
-      const fallbackClaims = [];
       await Promise.all(affectedBoards.map(async (board) => {
         try {
           const result = await jobSearchCoordinator.cancelBoardModule(board.id, {
@@ -326,26 +325,8 @@ export function useCanvasActions({
           );
         } catch (error) {
           if (error?.code !== 'JOB_BOARD_MODULE_UNAVAILABLE') throw error;
-          const plan = board.data?.boardScanResume;
           const boardWillBeRemoved = removedWorkflowIds.has(board.id);
-          const activeSourceIds = [...new Set([
-            ...(Array.isArray(plan?.activeSourceIds) ? plan.activeSourceIds : []),
-            plan?.activeSourceId,
-          ].filter(sourceId => !removedWorkflowIds.has(sourceId)))];
-          if (
-            boardWillBeRemoved
-            && plan?.phase === 'searches'
-            && activeSourceIds.length > 0
-          ) {
-            activeSourceIds.forEach(sourceId => {
-              fallbackClaims.push({
-                orchestratorNodeId: board.id,
-                boardRunId: plan.boardRunId,
-                sourceId,
-                plan,
-              });
-            });
-          } else if (!boardWillBeRemoved && jobBoardHasCancellableRecovery(board)) {
+          if (!boardWillBeRemoved && jobBoardHasCancellableRecovery(board)) {
             throw error;
           }
           // A deleted Board's durable handoffs are retired below. A surviving
@@ -353,22 +334,6 @@ export function useCanvasActions({
         }
       }));
 
-      const childCancellations = fallbackClaims.map(async (claim) => {
-        const result = await jobSearchCoordinator.cancelSearchModule(claim.sourceId, {
-          orchestratorNodeId: claim.orchestratorNodeId,
-          boardRunId: claim.boardRunId,
-          reason: 'node-deleted',
-          durablePlanOverride: claim.plan,
-        });
-        if (result?.cancelled !== true) {
-          throw new Error(
-            result?.status === 'stale'
-              ? 'A removed Job Board\'s active Search changed while Clear Canvas was pending. Try again.'
-              : 'A removed Job Board\'s active Search could not be cancelled safely.',
-          );
-        }
-      });
-      await Promise.all(childCancellations);
       await retireDeletedManualAiRuns(removedNodes);
 
       // Cancellation and durable retirement await IPC. A node added during

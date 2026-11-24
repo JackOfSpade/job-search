@@ -20,11 +20,6 @@ import {
   validateJobContinuationExecution,
 } from '../../electron/ipc/jobContinuation.js';
 import {
-  claimJobBoardRunExecution,
-  releaseJobBoardRunExecution,
-  validateJobBoardRunExecution,
-} from '../../electron/ipc/jobBoardRunLease.js';
-import {
   acquireCanvasRecoveryRead,
   withCanvasRecoveryOwner,
   withCanvasRecoveryRebind,
@@ -53,10 +48,6 @@ import {
 } from '../../src/utils/jobContinuationReceipt.js';
 import { moduleFingerprint } from '../../src/nodes/jobboard/mergeJobs.js';
 import { normalizeJobCollectionLimits } from '../../src/utils/jobCollectionLimits.js';
-import {
-  prepareBackgroundBoardChildRequest,
-  validateBackgroundBoardChildRequest,
-} from '../../src/utils/jobBoardBackgroundRecovery.js';
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -116,94 +107,6 @@ async function sealContinuationIdentity(canvasFilePath, identity, { careerSnapsh
 }
 
 export default [
-  {
-    name: 'job execution claims reject windows destroyed while Board or continuation admission waits',
-    run: async () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-job-destroyed-claim-'));
-      const canvas = path.join(dir, 'canvas.json');
-      const emitterSender = id => {
-        const owner = new EventEmitter();
-        owner.id = id;
-        let destroyed = false;
-        owner.isDestroyed = () => destroyed;
-        owner.destroy = () => { destroyed = true; owner.emit('destroyed'); };
-        return owner;
-      };
-      const holder = emitterSender(401);
-      const waiter = emitterSender(402);
-      const afterRebindWaiter = emitterSender(403);
-      const continuationWaiter = emitterSender(404);
-      const live = emitterSender(405);
-      let releaseAuthority;
-      let releaseRebind;
-      try {
-        fs.writeFileSync(canvas, '{}');
-        const args = { canvasFilePath: canvas, nodeId: 'board', boardRunId: 'run', autoResume: true };
-        const first = await claimJobBoardRunExecution({ ...args, autoResume: false }, { sender: holder });
-        const waiting = claimJobBoardRunExecution({ ...args, waitForRelease: true }, { sender: waiter });
-        await nextTurn();
-        waiter.destroy();
-        releaseJobBoardRunExecution({ ...args, claimToken: first.claimToken }, { sender: holder });
-        const refused = await waiting;
-        assert(!refused.ok && refused.reason === 'sender-destroyed',
-          'a destroyed contention waiter cannot install an orphaned Board claim');
-        const rebindGate = new Promise(resolve => { releaseRebind = resolve; });
-        const reboundCanvas = path.join(dir, 'after.json');
-        const rebind = withCanvasRecoveryRebind(canvas, reboundCanvas, async ({ installAlias }) => {
-          await rebindGate;
-          installAlias();
-          return { success: true };
-        });
-        const delayed = claimJobBoardRunExecution({ ...args, canvasFilePath: reboundCanvas, boardRunId: 'other-run' }, { sender: afterRebindWaiter });
-        await nextTurn();
-        afterRebindWaiter.destroy();
-        releaseRebind();
-        await rebind;
-        const delayedResult = await delayed;
-        assert(!delayedResult.ok && delayedResult.reason === 'sender-destroyed',
-          'a sender destroyed behind the Save As barrier releases its acquired recovery reader');
-        const admitted = await claimJobBoardRunExecution({ ...args, boardRunId: 'other-run' }, { sender: live });
-        assert(admitted.ok, 'refused late claims do not consume the automatic attempt or block a healthy renderer');
-        releaseJobBoardRunExecution({ ...args, boardRunId: 'other-run', claimToken: admitted.claimToken }, { sender: live });
-
-        const identity = await sealContinuationIdentity(reboundCanvas, {
-          nodeId: 'source-hub', parentRunId: 'source-run', profileFingerprint,
-          kind: 'late-source-refresh', operation: 'search-jobs-single-source', sourceId: 'usajobs',
-          searchWindow: { startTimestamp: 100, anchorTimestamp: 100, providerLookbackDays: 1 },
-          canonicalLocation: 'Toronto', generationFingerprint: 'generation',
-        });
-        const begun = await beginJobContinuation(reboundCanvas, { ...identity, recoveryMode: 'automatic', now: 101 });
-        const authorityGate = new Promise(resolve => { releaseAuthority = resolve; });
-        let entered;
-        const authorityEntered = new Promise(resolve => { entered = resolve; });
-        const heldAuthority = withCurrentJobAnalysisOperationAuthority({
-          canvasFilePath: reboundCanvas, hubId: identity.nodeId, ...identity.operationAuthority,
-        }, async () => { entered(); await authorityGate; return { ok: true }; });
-        await authorityEntered;
-        const claimArgs = { ...identity, intentId: begun.intent.intentId, autoResume: true };
-        const lateContinuation = claimJobContinuation(reboundCanvas, claimArgs, { sender: continuationWaiter });
-        await nextTurn();
-        continuationWaiter.destroy();
-        releaseAuthority();
-        await heldAuthority;
-        const continuationRefused = await lateContinuation;
-        assert(!continuationRefused.ok && continuationRefused.reason === 'sender-destroyed',
-          'a continuation closed during durable authority admission cannot acquire execution ownership');
-        const healthy = await claimJobContinuation(reboundCanvas, claimArgs, { sender: live });
-        assert(healthy.ok, 'refusing the destroyed continuation preserves its automatic retry for a live window');
-        releaseJobContinuationExecution(healthy.intent.intentId, healthy.leaseToken, live);
-        let drained = false;
-        await withCanvasRecoveryRebind(reboundCanvas, path.join(dir, 'final.json'), async () => { drained = true; });
-        assert(drained, 'every refused late claim releases its recovery reader so Save As can drain');
-        return { boardWaitsRejected: 2, continuationWaitRejected: true, recoveryReadersDrained: true };
-      } finally {
-        releaseAuthority?.();
-        releaseRebind?.();
-        for (const owner of [holder, waiter, afterRebindWaiter, continuationWaiter, live]) owner.destroy();
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
-    },
-  },
   {
     name: 'job continuation leases are canvas-scoped and terminal receipts survive the same-process autosave gap',
     run: async () => {
@@ -639,97 +542,6 @@ export default [
     },
   },
   {
-    name: 'Job Board process lease survives wait contention and fences Save As across old/new paths',
-    run: async () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-job-board-lease-'));
-      const oldCanvas = path.join(dir, 'before.json');
-      const newCanvas = path.join(dir, 'after.json');
-      fs.writeFileSync(oldCanvas, '{}');
-      fs.writeFileSync(newCanvas, '{}');
-      const a = sender(11);
-      const b = sender(12);
-      const c = sender(13);
-      try {
-        const first = await claimJobBoardRunExecution({
-          canvasFilePath: oldCanvas, nodeId: 'board', boardRunId: 'run', operation: 'hidden-provider',
-        }, { sender: a });
-        const duplicate = await claimJobBoardRunExecution({
-          canvasFilePath: oldCanvas, nodeId: 'board', boardRunId: 'run', operation: 'board-orchestration',
-        }, { sender: b });
-        assert(first.ok && duplicate.busy, 'all Board phases share one process-wide owner lease');
-
-        const waiterPromise = claimJobBoardRunExecution({
-          canvasFilePath: oldCanvas,
-          nodeId: 'board',
-          boardRunId: 'run',
-          operation: 'hidden-provider',
-          autoResume: true,
-          waitForRelease: true,
-        }, { sender: b });
-        await Promise.resolve();
-        assert(releaseJobBoardRunExecution({
-          canvasFilePath: oldCanvas, nodeId: 'board', boardRunId: 'run', claimToken: first.claimToken,
-        }, { sender: a }), 'exact first Board owner releases');
-        const waiter = await waiterPromise;
-        assert(waiter.ok, 'wait-for-release commits its one-shot marker only after the recursive claim succeeds');
-        releaseJobBoardRunExecution({
-          canvasFilePath: oldCanvas, nodeId: 'board', boardRunId: 'run', claimToken: waiter.claimToken,
-        }, { sender: b });
-        const repeated = await claimJobBoardRunExecution({
-          canvasFilePath: oldCanvas,
-          nodeId: 'board', boardRunId: 'run', operation: 'hidden-provider', autoResume: true,
-        }, { sender: b });
-        assert(repeated.attempted, 'the completed logical automatic attempt is one-shot');
-
-        const cleanup = await claimJobBoardRunExecution({
-          canvasFilePath: oldCanvas,
-          nodeId: 'board', boardRunId: 'run', operation: 'board-cleanup', autoResume: true,
-        }, { sender: a });
-        assert(cleanup.ok, 'cleanup has its own automatic phase after provider release');
-        releaseJobBoardRunExecution({
-          canvasFilePath: oldCanvas, nodeId: 'board', boardRunId: 'run', claimToken: cleanup.claimToken,
-        }, { sender: a });
-        const combine = await claimJobBoardRunExecution({
-          canvasFilePath: oldCanvas,
-          nodeId: 'board', boardRunId: 'run', operation: 'board-combine', autoResume: true,
-        }, { sender: a });
-        assert(combine.ok, 'combine can follow cleanup but cannot overlap it');
-        releaseJobBoardRunExecution({
-          canvasFilePath: oldCanvas, nodeId: 'board', boardRunId: 'run', claimToken: combine.claimToken,
-        }, { sender: a });
-
-        const duringRebind = await claimJobBoardRunExecution({
-          canvasFilePath: oldCanvas, nodeId: 'board-2', boardRunId: 'run-2', operation: 'board-orchestration',
-        }, { sender: a });
-        let rebindEntered = false;
-        const rebind = withCanvasRecoveryRebind(oldCanvas, newCanvas, async ({ installAlias }) => {
-          rebindEntered = true;
-          installAlias();
-          return { success: true };
-        });
-        let newClaimSettled = false;
-        const newClaimPromise = claimJobBoardRunExecution({
-          canvasFilePath: newCanvas, nodeId: 'board-2', boardRunId: 'run-2', operation: 'board-orchestration',
-        }, { sender: c }).then((value) => { newClaimSettled = true; return value; });
-        await new Promise(resolve => setTimeout(resolve, 0));
-        assert(!rebindEntered && !newClaimSettled,
-          'Save As reserves both spellings before draining the old-path Board reader');
-        releaseJobBoardRunExecution({
-          canvasFilePath: oldCanvas, nodeId: 'board-2', boardRunId: 'run-2', claimToken: duringRebind.claimToken,
-        }, { sender: a });
-        await rebind;
-        const afterRebind = await newClaimPromise;
-        assert(afterRebind.ok, 'new-path Board claim starts only after rebind installs the canonical owner');
-        releaseJobBoardRunExecution({
-          canvasFilePath: newCanvas, nodeId: 'board-2', boardRunId: 'run-2', claimToken: afterRebind.claimToken,
-        }, { sender: c });
-        return { waitedOnce: true, cleanupCombineSerialized: true, rebindFenced: true };
-      } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
-    },
-  },
-  {
     name: 'saved nested Job Search fails closed for legacy browser blocks while safe title-bearing providers auto-advance only to the AI boundary',
     run: async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-saved-job-card-'));
@@ -1067,188 +879,6 @@ export default [
     },
   },
   {
-    name: 'hidden Board between children bootstraps only its exact cached-query unattended child under the process lease',
-    run: async () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-hidden-board-next-child-'));
-      const canvas = path.join(dir, 'board.json');
-      fs.writeFileSync(canvas, '{}');
-      const startedAt = Date.now();
-      const preferences = 'Software engineering roles';
-      const preferredLocation = 'Toronto, Ontario, Canada';
-      const careerSnapshotId = 'a'.repeat(64);
-      const nextChild = {
-        id: 'child-next',
-        type: 'jobhub',
-        data: {
-          hubState: 'empty',
-          resumeProfile: { name: 'Candidate' },
-          resumeFingerprint: profileFingerprint,
-          careerSnapshotId,
-          careerDerivedSnapshotId: careerSnapshotId,
-          queryCareerSnapshotId: careerSnapshotId,
-          jobPreferences: preferences,
-          searchBriefPlan: { titles: ['Software Engineer'] },
-          jobPreferencePlan: { titles: ['Software Engineer'] },
-          resolvedRoles: ['Software Engineer'],
-          resolvedRolesMeta: { derivedAt: '2026-10-01T00:00:00.000Z', careerSnapshotId },
-          queries: {
-            targetRoleQueries: ['software engineer'],
-            titleQueries: ['backend engineer'],
-            suggestedRoleQueries: [],
-            skillsOnlyQueries: [],
-          },
-          queryCacheKey: JSON.stringify({
-            strategyVersion: 9,
-            careerSnapshotId,
-            resumeFingerprint: profileFingerprint,
-            jobPreferences: preferences,
-            preferredLocation,
-            titles: ['Software Engineer'],
-          }),
-          preferredLocation,
-          canonicalLocation: preferredLocation,
-          canonicalCountry: 'Canada',
-          enabledSourceIds: ['linkedin', 'remoteok', 'weworkremotely', 'dice', 'usajobs'],
-          collectionLimits: { jobsPerPlatform: 50, pagesPerPlatform: 3 },
-        },
-      };
-      const prepared = prepareBackgroundBoardChildRequest({
-        node: nextChild,
-        boardNodeId: 'board',
-        boardRunId: 'board-run',
-        startedAt,
-        canvasFilePath: canvas,
-      });
-      assert(prepared?.request?.providerPhaseOnly === true
-        && prepared.request.enabledSourceIds.every(sourceId => ['linkedin', 'remoteok', 'weworkremotely', 'dice', 'usajobs'].includes(sourceId)),
-      'the Board freezes a provider-only request only from cached queries and unattended-safe sources');
-      const completedChild = {
-        id: 'child-done',
-        type: 'jobhub',
-        data: { hubState: 'done', jobRunId: 'done-run', resultDisposition: 'scored', resumeProfile: { name: 'Candidate' } },
-      };
-      const board = {
-        id: 'board',
-        type: 'jobboard',
-        data: {
-          boardScanResume: {
-            version: 1,
-            boardRunId: 'board-run',
-            startedAt,
-            phase: 'searches',
-            autoResumeEligible: true,
-            selectedSearchModuleIds: ['child-done', 'child-next'],
-            completedSourceRuns: { 'child-done': { runId: 'done-run', resultDisposition: 'scored', fingerprint: 'done' } },
-            incompleteSearches: [],
-            activeSourceId: null,
-            activeSourceIds: [],
-            awaitingSourceResolution: null,
-            awaitingSourceResolutions: [],
-            backgroundChildRequests: { 'child-next': prepared },
-          },
-        },
-      };
-      const edges = [
-        { id: 'board-done', source: 'board', target: 'child-done' },
-        { id: 'board-next', source: 'board', target: 'child-next' },
-      ];
-      const root = { id: 'group', type: 'group', data: { canvasData: { nodes: [board, completedChild, nextChild], edges } } };
-      try {
-        const adoptedCanvas = path.join(dir, 'board-save-as.json');
-        fs.writeFileSync(adoptedCanvas, '{}');
-        const adopted = validateBackgroundBoardChildRequest(
-          prepared,
-          nextChild,
-          board.data.boardScanResume,
-          adoptedCanvas,
-        );
-        assert(adopted?.request?.canvasFilePath === adoptedCanvas
-          && adopted.inputKey === prepared.inputKey,
-        'Save As adopts the current canonical canvas owner without changing the frozen child input');
-        const coordinator = createWorkspaceStartupRecoveryCoordinator({
-          peekJobRun: async () => ({ found: false }),
-          listJobContinuations: async () => [],
-        });
-        const plan = await coordinator.discover({ canvasFilePath: canvas, rootNodes: [root] });
-        const bootstrap = plan.find(entry => entry.kind === 'jobboard-child-bootstrap');
-        assert(bootstrap?.nodeId === 'board'
-          && bootstrap.childNodeId === 'child-next'
-          && bootstrap.runId === 'board-run'
-          && bootstrap.request?.canvasFilePath === canvas
-          && JSON.stringify(bootstrap.request?.queries) === JSON.stringify(prepared.request.queries),
-        'a hidden Board between children selects its first unfinished exact prepared child without mounting the subcanvas');
-
-        const boardSender = sender(41);
-        const otherSender = sender(42);
-        const claim = await claimJobBoardRunExecution({
-          canvasFilePath: canvas,
-          nodeId: 'board',
-          boardRunId: 'board-run',
-          operation: 'hidden-provider',
-          autoResume: true,
-        }, { sender: boardSender });
-        assert(claim.ok && validateJobBoardRunExecution({
-          canvasFilePath: canvas,
-          nodeId: 'board',
-          boardRunId: 'board-run',
-          operation: 'hidden-provider',
-          claimToken: claim.claimToken,
-        }, { sender: boardSender }),
-        'the provider bootstrap is admitted only under its exact process-wide Board claim');
-        assert(!validateJobBoardRunExecution({
-          canvasFilePath: canvas,
-          nodeId: 'board',
-          boardRunId: 'board-run',
-          operation: 'hidden-provider',
-          claimToken: claim.claimToken,
-        }, { sender: otherSender }),
-        'another window cannot borrow the Board token before provider side effects');
-        releaseJobBoardRunExecution({
-          canvasFilePath: canvas,
-          nodeId: 'board',
-          boardRunId: 'board-run',
-          claimToken: claim.claimToken,
-        }, { sender: boardSender });
-
-        const unsafeChild = {
-          ...nextChild,
-          data: { ...nextChild.data, enabledSourceIds: ['indeed'] },
-        };
-        assert(prepareBackgroundBoardChildRequest({
-          node: unsafeChild,
-          boardNodeId: 'board',
-          boardRunId: 'board-run',
-          startedAt,
-          canvasFilePath: canvas,
-        }) === null,
-        'a native/login/CAPTCHA-capable next child remains awaiting Board hydration');
-        const changedRoot = {
-          ...root,
-          data: { canvasData: { nodes: [board, completedChild, unsafeChild], edges } },
-        };
-        const unsafePlan = await createWorkspaceStartupRecoveryCoordinator({
-          peekJobRun: async () => ({ found: false }),
-          listJobContinuations: async () => [],
-        }).discover({ canvasFilePath: canvas, rootNodes: [changedRoot] });
-        assert(!unsafePlan.some(entry => entry.kind === 'jobboard-child-bootstrap')
-          && unsafePlan.some(entry => entry.kind === 'jobboard' && entry.state === 'awaiting-board-hydration'),
-        'changed or unsafe prepared inputs fail closed instead of launching a fresh substitute');
-
-        const hookSource = fs.readFileSync(path.resolve('src/hooks/useWorkspaceStartupRecovery.js'), 'utf8');
-        const mainSource = readJobsSources('jobs', 'searchHandlers');
-        assert(hookSource.includes("entry.kind === 'jobboard-child-bootstrap'")
-          && hookSource.includes('boardRecoveryClaim:'),
-        'the hidden executor forwards the process claim with the frozen child request');
-        assert(mainSource.includes('validateJobBoardRunExecution({')
-          && mainSource.includes('(!hasExactResumeToken && !backgroundBoardProviderBootstrap)'),
-        'main rejects fresh provider-only work unless the exact Board execution owns it');
-        return { betweenChildrenBootstrapped: true, crossWindowTokenRejected: true, unsafeChildPaused: true };
-      } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
-    },
-  },
-  {
     name: 'hidden Job continuations run only exact headless work and preserve terminal replay until later-process receipt',
     run: async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-hidden-job-continuation-'));
@@ -1341,9 +971,8 @@ export default [
         const firstPlan = await coordinator.discover({ canvasFilePath: canvas, rootNodes: [root] });
         const ready = firstPlan.find(entry => entry.kind === 'jobcontinuation');
         assert(ready?.state === 'ready'
-          && ready.boardOwner?.orchestratorNodeId === 'board'
           && ready.request?.resumeState?.mode === 'retry-descriptions',
-        'an exact paused Board child may resume only its headless description retry while hidden');
+        'an exact paused Search may resume only its headless description retry while hidden');
 
         const nativeIntent = {
           ...begun.intent,

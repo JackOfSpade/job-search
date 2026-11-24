@@ -11,7 +11,7 @@ import { __claimAcceptedResponseFingerprintForTests, __defaultSafeValidationDiag
 import { getRecentLogs, logger } from '../../electron/logger.js';
 import { BATCH_OUTPUT_TOKEN_BUDGET } from '../../electron/ipc/resultCaps.js';
 import { isWorkflowSuccessor, selectionAfterHandoffSettlement, successorPreferenceAfterSettlement } from '../../src/utils/nonApiAiNavigation.js';
-import { MANUAL_AI_PRE_SEARCH_RECOVERY_VERSION, STALE_MANUAL_AI_RESUME_MS, createManualAiPreSearchRecovery, exactStagedOfferSupersedesPreSearchManualAiResume, isLiveManualAiRecoveryBoardOwner, isStaleOrdinaryManualAiResume, manualAiPreSearchRecoveryForResume, staleOrdinaryManualAiResumeBlocksAdmission } from '../test-dependencies.js';
+import { MANUAL_AI_PRE_SEARCH_RECOVERY_VERSION, STALE_MANUAL_AI_RESUME_MS, createManualAiPreSearchRecovery, exactStagedOfferSupersedesPreSearchManualAiResume, isStaleOrdinaryManualAiResume, manualAiPreSearchRecoveryForResume, staleOrdinaryManualAiResumeBlocksAdmission } from '../test-dependencies.js';
 
 // Drives the transport's Back-one-step contract the way the production
 // research/extraction pairs do: a step-back error reissues the research prompt
@@ -919,7 +919,7 @@ export default [
         && !jobSearchSource.includes("retirementReason: 'discarded-stale-manual-ai-recovery'")
         && !jobSearchSource.includes('handleDiscardStaleManualAiRecovery')
         && staleRecoveryBanner.includes('const pausedManualAiRecovery = savedManualAiRecovery?.pausedByUser === true;')
-        && staleRecoveryBanner.includes('This job search was stopped before source scraping began.')
+        && staleRecoveryBanner.includes('This job search was paused. Everything it gathered')
         && staleRecoveryBanner.includes('onConfirm={handleDiscardManualAiRecovery}')
         && !staleRecoveryBanner.includes('Clear career data is the only way to remove it.')
         && staleRecoveryBanner.includes('onClick={handleContinueManualAiRecovery}')
@@ -1007,10 +1007,6 @@ export default [
         })
         && laneCanStart(staleMarker, { boardOwnsRecovery: true }),
       'a stale marker arriving before any queued manual-AI lane starts blocks every generic matching run id, while only the exact explicit Resume capability or exact Board ownership may admit it');
-      assert(isLiveManualAiRecoveryBoardOwner({ boardRunId: 'live-plan' })
-        && !isLiveManualAiRecoveryBoardOwner({ boardRunId: 'orphan', missingPlan: true })
-        && !isLiveManualAiRecoveryBoardOwner(null),
-      'an orphaned Board-owner diagnostic with missingPlan is never treated as authority to bypass stale manual-AI recovery admission');
       assert(manualAutoResume.includes('manualAiExplicitResumeRequest?.runId !== resume.runId')
         && manualAutoResume.includes('current?.runId === resume.runId ? null : current')
         && manualAutoResume.indexOf('current?.runId === resume.runId ? null : current')
@@ -1022,7 +1018,7 @@ export default [
       );
       const genericRerun = sliceSource(
         'const handleRerun = useCallback',
-        'const cancelBoardRun = useCallback',
+        '// Quitting the app pauses this card',
       );
       const pipelineAdmission = sliceSource(
         'const runPipeline = useCallback',
@@ -1078,8 +1074,7 @@ export default [
         && jobSearchSource.includes('completeManualAiRun(effectiveManualAiRunId)')
         && jobBoardSource.includes('completeManualAiRun(manualAiRunId)'),
       'a prompt settlement no longer clears restart state; only committed workflow completion or cancellation does');
-      assert(jobSearchSource.includes("manualAiRecoveryMode: resultMode === 'append' ? 'append-scored-jobs' : null")
-        && jobSearchSource.includes("resultMode === 'append'")
+      assert(jobSearchSource.includes("resultMode === 'append'")
         && jobSearchSource.includes('recoveryMode: resume.recoveryMode'),
       'background scoring marks append recovery and consumes that mode again after restart');
       return { bridge: 'request-id-bound', replay: 'listener-first', registration: 'idempotent' };
@@ -1179,25 +1174,19 @@ export default [
         && paused.includes('completeManualAiRun(manualAiRunId);'),
       'paused-source scoring carries one manual-AI workflow id through preference evaluation, scoring, and terminal preference filtering');
       const crashLeaseAt = crashResume.indexOf('lease = await moduleRunQueue.acquireModuleRun');
-      const crashDelegationAt = crashResume.indexOf('Interrupted-run queue delegated to Job Board');
+      const crashDelegationAt = crashResume.indexOf('if (staleInterruptedResumeBlockedAtLaneStart)', crashLeaseAt);
       const crashProcessingAt = crashResume.indexOf('processingToken = processingRunsRef.current.start();');
       assert(crashResume.includes("lane: 'job-search'")
         && crashResume.includes('const manualAiRunId = options?.manualAiRunId || createManualAiRunId(currentId);')
-        && crashResume.includes('if (!queueManagedByBoard) {')
-        && crashResume.includes("error: 'A Board-managed resume requires an orchestrator node id.'")
         && crashLeaseAt >= 0 && crashDelegationAt > crashLeaseAt && crashProcessingAt > crashDelegationAt
         && crashResume.includes('manualAiRunId,')
         && crashResume.includes('lease?.release();')
         && crashResume.includes('completeManualAiRun(manualAiRunId);'),
-      'crash recovery reuses an exact Board-provided workflow id when orchestrated, otherwise acquires the shared lane, and starts processing only after either admission path is established');
+      'crash recovery acquires the shared lane and starts processing only after that admission is established');
       assert(savedScrape.includes("lane: 'job-search'")
-        && savedScrape.includes('if (!queueManagedByBoard) {')
-        && savedScrape.includes("throw new Error('A board-managed recovery requires an orchestrator node id.')")
         && savedScrape.includes('options?.manualAiRunId || createManualAiRunId(id)')
-        && savedScrape.includes("manualAiRecoveryMode: resultMode === 'append' ? 'append-scored-jobs' : 'resume-saved-scrape'")
         && savedScrape.includes('lease?.release();')
-        && source.includes('isSavedScrapeManualAiResume(resume)')
-        && source.includes('Saved recovery queue delegated to Job Board'),
+        && source.includes('isSavedScrapeManualAiResume(resume)'),
       'saved-scrape recovery is lane-serialized when standalone, reuses the Board lease when orchestrated, and routes either saved replay mode back to the exact saved snapshot after restart');
       return { workflows: 3, lane: 'job-search' };
     },

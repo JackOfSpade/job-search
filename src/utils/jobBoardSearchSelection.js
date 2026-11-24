@@ -1,3 +1,4 @@
+import { isJobBoardModuleNode, isJobSearchModuleNode } from './jobModuleLinks.js';
 import { combineSignature, moduleCombineFingerprint, parseCombineSignature } from '../nodes/jobboard/mergeJobs.js';
 
 // `Date.now()` is not an ordering primitive: two Board clicks can share its
@@ -6,7 +7,7 @@ import { combineSignature, moduleCombineFingerprint, parseCombineSignature } fro
 // same click/admission order rather than falling back to canvas layout order.
 let nextBoardAdmissionOrder = 1;
 
-export function normalizeJobBoardAdmissionOrder(value) {
+function normalizeJobBoardAdmissionOrder(value) {
   // This sequence is durable transaction authority, not a display number.
   // Reject coercible JSON shapes such as `true` and `[1]`: Number() would turn
   // them into a plausible order and let malformed persistence reorder recovery
@@ -72,7 +73,7 @@ export function isJobSearchConnectedToBoard(searchId, nodes, edges) {
   const nodeForId = nodes && typeof nodes.get === 'function'
     ? nodeId => nodes.get(nodeId)
     : nodeId => (Array.isArray(nodes) ? nodes.find(node => node?.id === nodeId) : null);
-  if (nodeForId(searchId)?.type !== 'jobhub') return false;
+  if (!isJobSearchModuleNode(nodeForId(searchId))) return false;
 
   return (Array.isArray(edges) ? edges : []).some((edge) => {
     const connectedId = edge?.source === searchId
@@ -80,413 +81,16 @@ export function isJobSearchConnectedToBoard(searchId, nodes, edges) {
       : edge?.target === searchId
         ? edge.source
         : null;
-    return connectedId !== searchId && nodeForId(connectedId)?.type === 'jobboard';
+    return connectedId !== searchId && isJobBoardModuleNode(nodeForId(connectedId));
   });
 }
 
-/**
- * Find the one durable Board transaction that owns a Search's pending manual
- * step. This prevents a second Board (or standalone auto-resume) from adopting
- * the same saved handoff after reload merely because it shares the Search.
- */
-function activeBoardRecoveryCandidates(searchId, nodes, edges) {
-  if (typeof searchId !== 'string' || !searchId) return { search: null, candidates: [] };
-  const allNodes = Array.isArray(nodes)
-    ? nodes
-    : (nodes && typeof nodes.values === 'function' ? [...nodes.values()] : []);
-  const nodeById = new Map(allNodes.map(node => [node?.id, node]));
-  const search = nodeById.get(searchId);
-  if (search?.type !== 'jobhub') return { search: null, candidates: [] };
 
-  const connectedBoardIds = new Set();
-  for (const edge of Array.isArray(edges) ? edges : []) {
-    if (edge?.source === searchId) connectedBoardIds.add(edge.target);
-    else if (edge?.target === searchId) connectedBoardIds.add(edge.source);
-  }
 
-  const candidates = allNodes.flatMap((board, canvasIndex) => {
-    if (board?.type !== 'jobboard') return [];
-    const plan = board.data?.boardScanResume;
-    const connected = connectedBoardIds.has(board.id);
-    const boardCancellationOwnsSearch = (
-      board.data?.boardCancellation?.sourceId === searchId
-      || (Array.isArray(board.data?.boardCancellation?.sourceIds)
-        && board.data.boardCancellation.sourceIds.includes(searchId))
-    ) && typeof board.data?.boardCancellation?.boardRunId === 'string'
-      && !!board.data.boardCancellation.boardRunId;
-    // Disconnect is itself an asynchronous ownership transition. Keep an
-    // active/cleanup plan in the election until exact child retirement has
-    // settled, even though its edge was intentionally removed. Otherwise a
-    // second connected Board can take the lane and have its newer ledger
-    // mistaken for the disconnected Board's run by the later cleanup barrier.
-    const ownsDisconnectedCleanup = !connected
-      && plan?.version === 1
-      && typeof plan.boardRunId === 'string'
-      && !!plan.boardRunId
-      && (
-        (plan.phase === 'searches' && (
-          plan.activeSourceId === searchId
-          || (Array.isArray(plan.activeSourceIds) && plan.activeSourceIds.includes(searchId))
-        ))
-        || plan.cancellationCleanup?.sourceId === searchId
-      );
-    if (!connected && !ownsDisconnectedCleanup && !boardCancellationOwnsSearch) return [];
-    const selectedBySearchPlan = plan?.phase === 'searches'
-      && Array.isArray(plan.selectedSearchModuleIds)
-      && plan.selectedSearchModuleIds.includes(searchId);
-    const activeSourceIds = Array.isArray(plan?.activeSourceIds)
-      ? plan.activeSourceIds.filter(sourceId => typeof sourceId === 'string' && sourceId)
-      : [];
-    const ownsActiveSearch = (selectedBySearchPlan || ownsDisconnectedCleanup)
-      && (plan.activeSourceId === searchId || activeSourceIds.includes(searchId));
-    const ownsCancellationCleanup = plan?.cancellationCleanup?.sourceId === searchId;
-    // Completed children are frozen inputs of the same still-open transaction.
-    // Reserve them too: another Board must not rerun one between a crash and the
-    // original Board's eventual Combine merely because it is no longer `active`.
-    const ownsCompletedSearch = selectedBySearchPlan
-      && Object.hasOwn(plan.completedSourceRuns || {}, searchId);
-    const ownsCombineInput = plan?.phase === 'combine' && (
-      (Array.isArray(plan.combineSourceRuns)
-        && plan.combineSourceRuns.some(entry => entry?.sourceId === searchId))
-      || Object.hasOwn(plan.completedSourceRuns || {}, searchId)
-    );
-    const planOwnsSearch = plan?.version === 1
-      && typeof plan.boardRunId === 'string'
-      && !!plan.boardRunId
-      // A persisted scan waiting for its first outer-lane turn already owns its
-      // full selected set. Reserving only active/completed children lets reload
-      // mount order invert durable FIFO and makes a newer Board rerun the same
-      // shared Search before the older transaction reacquires its turn.
-      && (selectedBySearchPlan || ownsActiveSearch || ownsCancellationCleanup || ownsCompletedSearch || ownsCombineInput);
-    if (planOwnsSearch) {
-      return [{
-        orchestratorNodeId: board.id,
-        boardRunId: plan.boardRunId,
-        startedAt: normalizeJobBoardRecoveryTimestamp(plan.startedAt),
-        admissionOrder: normalizeJobBoardAdmissionOrder(plan.admissionOrder),
-        canvasIndex,
-        // A searches-phase plan reserves every selected Search from competing
-        // Board reruns, but only the active child (or its exact cancellation
-        // cleanup) can own that Search's manual-AI handoff. Treating a merely
-        // queued selection as the marker owner can steal a standalone late
-        // append/re-analysis prompt after reload.
-        ownsChildManualRecovery: ownsActiveSearch
-          || ownsCancellationCleanup
-          || boardCancellationOwnsSearch,
-      }];
-    }
 
-    if (boardCancellationOwnsSearch) {
-      const cancellation = board.data.boardCancellation;
-      return [{
-        orchestratorNodeId: board.id,
-        boardRunId: cancellation.boardRunId,
-        startedAt: normalizeJobBoardRecoveryTimestamp(cancellation.startedAt),
-        admissionOrder: normalizeJobBoardAdmissionOrder(cancellation.admissionOrder),
-        canvasIndex,
-        ownsChildManualRecovery: true,
-      }];
-    }
 
-    // A standalone/recovered Combine has no boardScanResume, but its durable
-    // manual-AI marker carries the exact completed Search generations that
-    // produced the pending prompt. Reserve those shared inputs too: otherwise a
-    // second Board can rerun one while the first Board is recovering, wasting
-    // valid manual work and forcing the exact signature fence to supersede it.
-    const manualCombine = connected ? board.data?.manualAiResume : null;
-    const ownsStandaloneCombineInput = typeof manualCombine?.runId === 'string'
-      && !!manualCombine.runId
-      // Cleanup-only markers can no longer consume or publish Search inputs.
-      // Keeping their old signature as a reservation would let an unrelated
-      // backend-retirement outage freeze every Board sharing those Searches
-      // even though this Board's result is already committed/superseded.
-      && manualCombine.retirementPending !== true
-      && Array.isArray(manualCombine.combineSourceRuns)
-      && manualCombine.combineSourceRuns.some(entry => entry?.sourceId === searchId);
-    if (!ownsStandaloneCombineInput) return [];
-    const manualStartedAt = normalizeJobBoardRecoveryTimestamp(manualCombine.startedAt)
-      // Backward-compatible fallback for canvases saved before immutable
-      // combine admission timestamps were persisted.
-      ?? normalizeJobBoardRecoveryTimestamp(manualCombine.updatedAt);
-    return [{
-      orchestratorNodeId: board.id,
-      boardRunId: manualCombine.runId,
-      startedAt: manualStartedAt,
-      admissionOrder: null,
-      canvasIndex,
-      ownsChildManualRecovery: false,
-    }];
-  });
-  candidates.sort((left, right) => {
-    // Compare the durable admission sequence only when both plans carry it.
-    // Mixed upgraded/legacy canvases retain their historical timestamp and
-    // canvas-order behavior until every competing plan has a real sequence.
-    if (
-      left.admissionOrder != null
-      && right.admissionOrder != null
-      && left.admissionOrder !== right.admissionOrder
-    ) {
-      return left.admissionOrder - right.admissionOrder;
-    }
-    // Valid durable times rank ahead of malformed/missing legacy timestamps.
-    // Otherwise a canvas-index tie-break could let `startedAt: null` (coerced
-    // from hand-edited persistence) jump in front of a real transaction.
-    if (left.startedAt != null && right.startedAt == null) return -1;
-    if (left.startedAt == null && right.startedAt != null) return 1;
-    if (left.startedAt != null && right.startedAt != null && left.startedAt !== right.startedAt) {
-      return left.startedAt - right.startedAt;
-    }
-    return left.canvasIndex - right.canvasIndex;
-  });
-  return { search, candidates };
-}
 
-function publicRecoveryOwner(candidate) {
-  const {
-    canvasIndex: _canvasIndex,
-    startedAt: _startedAt,
-    admissionOrder: _admissionOrder,
-    ownsChildManualRecovery: _ownsChildManualRecovery,
-    ...owner
-  } = candidate;
-  return owner;
-}
 
-/**
- * Reserve a Search for the connected Board whose durable plan was interrupted
- * while that exact child was active, including query/scrape phases that have no
- * manual-AI marker yet.
- */
-export function findJobSearchBoardActiveRecoveryOwner(searchId, nodes, edges) {
-  const { candidates } = activeBoardRecoveryCandidates(searchId, nodes, edges);
-  if (candidates.length === 0) return null;
-  return publicRecoveryOwner(candidates[0]);
-}
-
-/**
- * A Board keeps its transaction receipt while its active Search is paused at a
- * source-card solve/skip gate. The receipt still reserves that Search from
- * other Boards, but the *exact* paused Search needs to finish its already-
- * collected generation when the user resolves its sources. This is deliberately
- * narrower than `findJobSearchBoardActiveRecoveryOwner`: callers may use it
- * only for the paused Search continuation, never to admit a new search run.
- */
-export function findJobSearchBoardPausedContinuationOwner(
-  searchId,
-  jobRunId,
-  nodes,
-  edges,
-  { allowLocked = false } = {},
-) {
-  if (typeof jobRunId !== 'string' || !jobRunId) return null;
-  const owner = findJobSearchBoardActiveRecoveryOwner(searchId, nodes, edges);
-  if (!owner) return null;
-  const allNodes = Array.isArray(nodes)
-    ? nodes
-    : (nodes && typeof nodes.values === 'function' ? [...nodes.values()] : []);
-  const board = allNodes.find(node => node?.id === owner.orchestratorNodeId);
-  const plan = board?.data?.boardScanResume;
-  const awaiting = plan?.awaitingSourceResolution;
-  const search = allNodes.find(node => node?.id === searchId);
-  // A paused source continuation is a narrow handoff inside a searches-phase
-  // Board plan. A Board-level manual prompt or cleanup receipt is incompatible
-  // with that phase; if a torn save contains both, fail closed rather than let
-  // a source-card action race a different Board-owned manual-AI transaction.
-  const boardHasManualAiRecovery = typeof board?.data?.manualAiResume?.runId === 'string'
-    && !!board.data.manualAiResume.runId;
-  const boardHasPendingCleanup = Array.isArray(board?.data?.manualAiCleanupReceipts)
-    && board.data.manualAiCleanupReceipts.some(receipt => (
-      typeof receipt?.runId === 'string' && !!receipt.runId
-    ));
-  const connected = (Array.isArray(edges) ? edges : []).some((edge) => (
-    (edge?.source === board?.id && edge?.target === searchId)
-    || (edge?.target === board?.id && edge?.source === searchId)
-  ));
-  if (
-    plan?.version !== 1
-    || plan.phase !== 'searches'
-    || plan.boardRunId !== owner.boardRunId
-    // A lock blocks continuation controls, but a final source-card removal
-    // still has to route through the owning Board's exact cancellation path.
-    // Callers retain the conservative default; only lifecycle cleanup opts in.
-    || (!allowLocked && board?.data?.locked)
-    || board?.data?.boardCancellation
-    || boardHasManualAiRecovery
-    || boardHasPendingCleanup
-    || plan.activeSourceId !== searchId
-    || awaiting?.sourceId !== searchId
-    || typeof awaiting?.jobRunId !== 'string'
-    || !awaiting.jobRunId
-    || awaiting.jobRunId !== jobRunId
-    || search?.type !== 'jobhub'
-    || search.data?.hubState !== 'sources-ready'
-    || search.data?.jobRunId !== jobRunId
-    || !connected
-  ) return null;
-  return owner;
-}
-
-/**
- * Find the Board that can cancel a source-card gate during the tiny handoff
- * between a child returning `paused` and its parent persisting
- * `awaitingSourceResolution`. It deliberately does not authorize a source
- * continuation: callers may use it only to cancel the exact active Board.
- *
- * Requiring the active rollback receipt makes this narrower than the generic
- * active-owner election. Without that receipt a queued Board has merely
- * reserved the Search and must not inherit a standalone/other-Board warning.
- */
-export function findJobSearchBoardCancellablePausedSourceOwner(
-  searchId,
-  jobRunId,
-  nodes,
-  edges,
-  { allowInFlightContinuation = false } = {},
-) {
-  // Once the handoff is durable, retain all of the regular paused-continuation
-  // proof (including a locked Board, whose card controls are disabled but whose
-  // removal still needs exact cancellation).
-  const pausedOwner = findJobSearchBoardPausedContinuationOwner(
-    searchId,
-    jobRunId,
-    nodes,
-    edges,
-    { allowLocked: true },
-  );
-  if (pausedOwner) return pausedOwner;
-  if (typeof searchId !== 'string' || !searchId || typeof jobRunId !== 'string' || !jobRunId) {
-    return null;
-  }
-  const owner = findJobSearchBoardActiveRecoveryOwner(searchId, nodes, edges);
-  if (!owner) return null;
-  const allNodes = Array.isArray(nodes)
-    ? nodes
-    : (nodes && typeof nodes.values === 'function' ? [...nodes.values()] : []);
-  const board = allNodes.find(node => node?.id === owner.orchestratorNodeId);
-  const search = allNodes.find(node => node?.id === searchId);
-  const plan = board?.data?.boardScanResume;
-  const rollback = plan?.activeSourceRollback;
-  const cancellation = board?.data?.boardCancellation;
-  const boardHasManualAiRecovery = typeof board?.data?.manualAiResume?.runId === 'string'
-    && !!board.data.manualAiResume.runId;
-  const boardHasPendingCleanup = Array.isArray(board?.data?.manualAiCleanupReceipts)
-    && board.data.manualAiCleanupReceipts.some(receipt => (
-      typeof receipt?.runId === 'string' && !!receipt.runId
-    ));
-  const connected = (Array.isArray(edges) ? edges : []).some((edge) => (
-    (edge?.source === board?.id && edge?.target === searchId)
-    || (edge?.target === board?.id && edge?.source === searchId)
-  ));
-  // A successful Solve clears its gating warning before the source resolver
-  // releases its shared lane: the same resolver synchronously starts scoring
-  // through the exact Board continuation. During that small no-warning window
-  // a final card unmount must still cancel the Board transaction—not raw-abort
-  // the hub mid-continuation. This wider proof is deliberately opt-in for the
-  // card that actually owns a started resolver; ordinary clean siblings keep
-  // the gating-warning requirement below and cannot cancel another source.
-  const awaiting = plan?.awaitingSourceResolution;
-  const exactInFlightAwaitingContinuation = (
-    plan?.version === 1
-    && plan.phase === 'searches'
-    && plan.boardRunId === owner.boardRunId
-    && !cancellation
-    && !boardHasManualAiRecovery
-    && !boardHasPendingCleanup
-    && plan.activeSourceId === searchId
-    && awaiting?.sourceId === searchId
-    && awaiting.jobRunId === jobRunId
-    && search?.type === 'jobhub'
-    && search.data?.jobRunId === jobRunId
-    && connected
-  );
-  const exactInFlightCancellation = (
-    cancellation?.boardRunId === owner.boardRunId
-    && cancellation.sourceId === searchId
-    && search?.type === 'jobhub'
-    && search.data?.jobRunId === jobRunId
-    && connected
-  );
-  if (
-    allowInFlightContinuation
-    && (exactInFlightAwaitingContinuation || exactInFlightCancellation)
-  ) return owner;
-  // A Board cancellation is already an exact source-owned transaction. Card
-  // removal during the short receipt→child-abort window must join that same
-  // coordinator cancellation (which returns busy/retries as appropriate), not
-  // fall through to a raw hub abort before the Board reaches its child.
-  if (
-    exactInFlightCancellation
-    && search.data?.hubState === 'sources-ready'
-  ) return owner;
-  if (
-    plan?.version !== 1
-    || plan.phase !== 'searches'
-    || plan.boardRunId !== owner.boardRunId
-    || plan.awaitingSourceResolution != null
-    || cancellation
-    || boardHasManualAiRecovery
-    || boardHasPendingCleanup
-    || plan.activeSourceId !== searchId
-    || !Array.isArray(plan.selectedSearchModuleIds)
-    || !plan.selectedSearchModuleIds.includes(searchId)
-    || rollback?.version !== 1
-    || rollback.sourceId !== searchId
-    || search?.type !== 'jobhub'
-    || search.data?.hubState !== 'sources-ready'
-    || search.data?.jobRunId !== jobRunId
-    || !connected
-  ) return null;
-  return owner;
-}
-
-/**
- * A Board can keep ownership while it is cancelling or while the Search has
- * moved to another generation. In either case a source-card event must not
- * merge rows into the Search or admit its scoring continuation. Standalone
- * Searches have no active owner and remain eligible.
- */
-export function isJobSearchBoardPausedContinuationBlocked(searchId, jobRunId, nodes, edges) {
-  return !!findJobSearchBoardActiveRecoveryOwner(searchId, nodes, edges)
-    && !findJobSearchBoardPausedContinuationOwner(searchId, jobRunId, nodes, edges);
-}
-
-export function findJobSearchBoardRecoveryOwner(searchId, manualAiRunId, nodes, edges) {
-  if (!manualAiRunId) return null;
-  const { search, candidates } = activeBoardRecoveryCandidates(searchId, nodes, edges);
-  if (!search || search.data?.manualAiResume?.runId !== manualAiRunId) return null;
-  // A standalone Board Combine reserves a completed Search result, but it did
-  // not create and must never adopt that Search's own saved manual-AI step.
-  const childRecoveryCandidates = candidates.filter(candidate => candidate.ownsChildManualRecovery);
-  // New saves carry the owner on the child marker as an additional tie-breaker.
-  // Older saves remain deterministic by canvas-node order.
-  const marker = search.data.manualAiResume;
-  if (childRecoveryCandidates.length === 0) {
-    return marker.orchestratorNodeId || marker.boardRunId
-      ? {
-          orchestratorNodeId: marker.orchestratorNodeId || null,
-          boardRunId: marker.boardRunId || null,
-          missingPlan: true,
-        }
-      : null;
-  }
-  const exactMarkerOwner = childRecoveryCandidates.find(candidate => (
-    candidate.orchestratorNodeId === marker.orchestratorNodeId
-    && (!marker.boardRunId || candidate.boardRunId === marker.boardRunId)
-  ));
-  if (exactMarkerOwner) {
-    return publicRecoveryOwner(exactMarkerOwner);
-  }
-  if (marker.orchestratorNodeId || marker.boardRunId) {
-    // Explicit ownership is fail-closed. A surviving but mismatched plan must
-    // not be allowed to adopt another Board's manual handoff after reload.
-    return {
-      orchestratorNodeId: marker.orchestratorNodeId || null,
-      boardRunId: marker.boardRunId || null,
-      missingPlan: true,
-    };
-  }
-  return publicRecoveryOwner(childRecoveryCandidates[0]);
-}
 
 /** Return connected Job Search ids in stable canvas-node order. */
 export function getConnectedJobSearchIds(boardId, nodes, edges) {
@@ -497,7 +101,7 @@ export function getConnectedJobSearchIds(boardId, nodes, edges) {
     else if (edge?.target === boardId && edge.source !== boardId) connected.add(edge.source);
   }
   return (Array.isArray(nodes) ? nodes : [])
-    .filter(node => node?.type === 'jobhub' && connected.has(node.id))
+    .filter(node => isJobSearchModuleNode(node) && connected.has(node.id))
     .map(node => node.id)
     .filter((nodeId, index, ids) => typeof nodeId === 'string' && nodeId && ids.indexOf(nodeId) === index);
 }
@@ -901,98 +505,8 @@ export function remapCopiedJobModuleReferences(originalNodes, clonedNodes, oldId
   ));
 }
 
-const JOB_BOARD_SELECTOR_ACTIVE_STATES = new Set([
-  'queued', 'parsing', 'interpreting-preferences', 'querying', 'searching',
-  'evaluating-preferences', 'scoring',
-]);
 
-// This is deliberately a pure boundary between Board admission and its
-// selector.  Callers that supplied a computed continuation verdict must not
-// have it overwritten by the raw persisted `sources-ready` display state.
-export function jobBoardModuleReadiness(module) {
-  if (module?.ready === false || module?.canRun === false || module?.runnable === false) {
-    return {
-      ready: false,
-      label: module.readinessLabel || module.statusLabel || 'Needs setup',
-      reason: module.readinessReason || module.disabledReason || module.reason || '',
-    };
-  }
-  const state = module?.hubState || module?.status || '';
-  if (module?.running || JOB_BOARD_SELECTOR_ACTIVE_STATES.has(state)) {
-    return { ready: true, active: true, label: module.statusLabel || 'Searching…', reason: '' };
-  }
-  if (module?.ready === true || module?.boardAction === 'continue') {
-    return {
-      ready: true,
-      label: module.statusLabel || 'Resume saved search',
-      reason: module.readinessReason || module.reason || '',
-    };
-  }
-  if (state === 'sources-ready') {
-    return {
-      ready: false,
-      label: module.statusLabel || 'Needs attention',
-      reason: module.readinessReason || module.reason || 'Resolve or skip the blocked source before continuing.',
-    };
-  }
-  if (state === 'done') {
-    const count = Number.isFinite(module?.count)
-      ? module.count
-      : Number.isFinite(module?.resultCount) ? module.resultCount : null;
-    return {
-      ready: true,
-      label: module.statusLabel || (count == null ? 'Ready to search' : `${count} saved job${count === 1 ? '' : 's'}`),
-      reason: '',
-    };
-  }
-  return {
-    ready: true,
-    label: module?.statusLabel || module?.readinessLabel || 'Ready to search',
-    reason: module?.readinessReason || '',
-  };
-}
 
-export function jobBoardSelectionPresentation(selectedModules) {
-  const selected = Array.isArray(selectedModules) ? selectedModules : [];
-  const freshCount = selected.filter(module => module?.boardAction === 'scan').length;
-  const reusableCount = selected.filter(module => module?.boardAction === 'reuse').length;
-  // Saved jobs owed a re-score under replacement career data: AI scoring only.
-  const rescoreCount = selected.filter(module => module?.boardAction === 'rescore').length;
-  // A career-swap re-score whose platforms are past their cooldown also
-  // searches them in the same click.
-  const rescoreScanCount = selected.filter(module => module?.boardAction === 'rescore' && module?.scrapesAfterRescore === true).length;
-  const hasContinuation = selected.some(module => (
-    module?.boardAction === 'continue'
-    || /^(Finish saved search|Resume saved scoring|Resume pending search|Resume saved recovery)$/.test(module?.statusLabel || '')
-  ));
-  const hasTokenlessPaused = selected.some(module => module?.boardAction === 'continue-blocked');
-  const runLabel = freshCount > 0
-    ? ((reusableCount > 0 || hasContinuation || rescoreCount > 0) ? 'Continue & combine' : 'Search & combine')
-    : rescoreScanCount > 0
-      ? 'Re-score, search & combine'
-      : rescoreCount > 0
-      ? 'Re-score & combine'
-      : hasContinuation
-      ? 'Resume & combine'
-      : reusableCount > 0
-        ? 'Combine saved results'
-        : 'Search selected & combine';
-  const title = freshCount > 0
-    ? 'Selected sources will search for new jobs and selected paused sources will continue. A completed source whose jobs this Board has not shown yet is reused without another scan; the Board then combines every connected completed result.'
-    : rescoreScanCount > 0
-      ? 'Re-score the selected saved jobs against their new career data, then search the platforms past their 24-hour cooldown for new jobs, then combine every connected completed result.'
-      : rescoreCount > 0
-      ? 'Re-score the selected saved jobs against their approved career data without scraping, then combine every connected completed result.'
-      : hasContinuation
-      ? 'Continue the selected Job Search state. Completed results are reused without another scan; the Board then combines every connected completed result.'
-      : reusableCount > 0
-        ? 'Reuse the selected completed Job Search results without another scan, then combine every connected completed result.'
-        : 'Start or continue the selected Job Search state. If a source needs manual attention, resolve it there; this Board resumes and combines every connected completed result automatically.';
-  const unreadyMessage = hasTokenlessPaused
-    ? 'A selected paused Job Search has no recoverable run token. Resolve it from Job Search, or clear career data, re-import, then start fresh.'
-    : 'Finish setting up the selected sources before running this board. A completed search whose jobs were already shown is searched again for new jobs once a platform is past its 24-hour cooldown.';
-  return { freshCount, reusableCount, rescoreCount, rescoreScanCount, hasContinuation, hasTokenlessPaused, runLabel, title, unreadyMessage };
-}
 
 /**
  * Decide whether a finished Board is current and complete, so its primary

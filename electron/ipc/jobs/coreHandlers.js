@@ -5,7 +5,7 @@ import { JOB_QUERY_GENERATION_SCHEMA } from '../aiSchemas.js';
 import { abortNodeTasksAndWait, drainNodeTasksForQuit, getCurrentIpcRequestContext, nodeCancellationError } from '../ipcUtils.js';
 import { appendCareerConvergenceRound, buildJobRunCompletionReceipt, recordRunCompletedWithUnfinishedSources } from './telemetry.js';
 import { approvedSnapshotMatchesCareerDescriptors, assertCareerInputDescriptorsStillMatch, bindCareerCompileRun, careerCompileResumeStatus, careerInputFingerprint, careerProfileFingerprint, careerSnapshotRoot, ensureCareerCleanLayer, extractCareerFileSections, legacyProfileFromApprovedSnapshot, readOwnedStagedCareerAttachment, resolvePinnedScoringInput, stageCareerInputFiles } from './careerInput.js';
-import { authorityReceiptMatches, discardCancelledBoardRunArtifacts, discardJobAnalysisSnapshot, discardOwnedJobRun, discardUnknownOwnerJobRun, listDescriptionRecoveryCheckpoints, loadJobAnalysisSnapshot, mutatePersistedRunContinuations, normalizeCareerSnapshotIdentifier, pruneSupersededDescriptionRecoveryCheckpoints, removeDescriptionRecoveryCheckpoint, requireSavedJobRecoveryCanvas, sameJobAnalysisOperationAuthority, saveDescriptionRecoveryCheckpoint, saveJobAnalysisSnapshot, unsavedAnalysisScopeForCurrentRequest } from './analysisStore.js';
+import { discardJobAnalysisSnapshot, discardOwnedJobRun, discardUnknownOwnerJobRun, listDescriptionRecoveryCheckpoints, loadJobAnalysisSnapshot, mutatePersistedRunContinuations, normalizeCareerSnapshotIdentifier, pruneSupersededDescriptionRecoveryCheckpoints, removeDescriptionRecoveryCheckpoint, requireSavedJobRecoveryCanvas, sameJobAnalysisOperationAuthority, saveDescriptionRecoveryCheckpoint, saveJobAnalysisSnapshot, unsavedAnalysisScopeForCurrentRequest } from './analysisStore.js';
 import { beginJobContinuation, claimJobContinuation, completeJobContinuation, listJobContinuations, pauseJobContinuations, readJobContinuationResult, releaseJobContinuationExecution, retireTerminalJobContinuations } from '../jobContinuation.js';
 import { blankJobPreferencePlan, evaluateJobPreferences, interpretJobPreferences, isValidJobPreferencePlanSubmission, normalizeJobPreferencePlan, reapplyStoredJobPreferences, resolveSearchRoles, screenJobRolesByTitle } from '../jobPreferences.js';
 import { buildJobAnalysisSnapshot, normalizeSourceGatheredCount, officialPostingConsumerJobs, restoreOfficialPostingConsumerIdentity } from './scoring.js';
@@ -13,7 +13,6 @@ import { callLLMRaw, callLLMText } from '../llm.js';
 import { careerDataFromCareerSnapshot, careerSnapshotId, careerSnapshotInputFingerprint, readCareerSnapshot, readPinnedCareerSnapshot, stableCareerJsonDigest, writeCareerSnapshotAtomically } from '../careerSnapshot.js';
 import { careerTextDifference } from '../../../src/utils/careerTextDifference.js';
 import { claimJobAnalysisOperationAuthority, clearJobAnalysisOperationAuthority, currentJobAnalysisOperationAuthority, jobAnalysisOperationAuthorityReceipt, jobRunResumeOperationAuthority, revokeJobAnalysisOperationAuthority, withCurrentJobAnalysisOperationAuthority } from '../jobAnalysisOperationAuthorityStore.js';
-import { claimJobBoardRunExecution, releaseJobBoardRunExecution } from '../jobBoardRunLease.js';
 import { clearAllSessionStatusCache, getActiveLoginFlowInfo, invalidatePlatformSessionStatus } from '../accounts.js';
 import { clearBrowserSession, getBrowserSessionResetBlocker, resetPlatformSession } from '../stealthBrowser.js';
 import { completeRunWithReceipt, isJobRunAutomaticRecoveryEligible, normalizeJobRunProfileFingerprint, pauseRunForManualResume, providerGatheredAtForManifest, readLastRunReceipt, readRunState, rebindRunOperationAuthority } from '../jobRunStaging.js';
@@ -677,38 +676,6 @@ Return a JSON object with four arrays of search query strings:
     });
   });
 
-  handleSafe('discard-board-job-run', async (_event, {
-    canvasFilePath, nodeId = null, runId = null, operationAuthority = null,
-  } = {}) => {
-    const authority = jobAnalysisOperationAuthorityReceipt(operationAuthority);
-    if (!authority) return { ok: false, cleared: false, operationAuthorityMismatch: true };
-    // Close the exact write capability before cleanup. A Board rollback must
-    // never leave an active receipt that a delayed provider can use to
-    // recreate its just-retired snapshot.
-    const revoked = await revokeJobAnalysisOperationAuthority({
-      canvasFilePath, hubId: nodeId, ...authority,
-    });
-    if (!revoked?.revoked && !(
-      revoked?.receipt && authorityReceiptMatches(revoked.receipt, authority)
-    )) {
-      logger.warn(`[Jobs][${nodeId}] Board cancel cleanup refused: this turn's receipt is no longer the card's current one`);
-      return { ok: false, cleared: false, operationAuthorityMismatch: true, operationSuperseded: true };
-    }
-    const discarded = await discardCancelledBoardRunArtifacts(canvasFilePath, nodeId, runId, authority);
-    if (discarded?.ok !== true) {
-      // Fixed reason codes only, so a bug report can tell a refusal (the run
-      // is not this turn's) from a file that could not be removed.
-      const reason = discarded?.operationSuperseded ? 'receipt-superseded'
-        : discarded?.operationAuthorityMismatch
-          ? (authority.semanticBase?.runId != null && authority.semanticBase.runId !== runId
-            ? 'receipt-names-another-run'
-            : 'receipt-mismatch')
-          : (discarded?.runCleanup?.reason || discarded?.reason || 'file-removal-failed');
-      logger.warn(`[Jobs][${nodeId}] Board cancel cleanup refused or failed: ${reason} (receipt kind ${authority.semanticBase?.kind || 'unknown'})`);
-    }
-    return discarded;
-  });
-
   handleSafe('get-job-description-recovery-checkpoints', async (_event, { canvasFilePath } = {}) => {
     const listing = await listDescriptionRecoveryCheckpoints(canvasFilePath);
     return { checkpoints: listing.checkpoints, ignored: listing.ignored };
@@ -879,15 +846,6 @@ Return a JSON object with four arrays of search query strings:
     // renderer IPC; direct calls must name an active exact tuple.
     { ...args, allowRevokedExactAuthority: false, now: Date.now() },
   ));
-
-  handleSafe('claim-job-board-run', async (event, args = {}) => {
-    requireSavedJobRecoveryCanvas(args.canvasFilePath);
-    return claimJobBoardRunExecution(args, { sender: event.sender });
-  });
-
-  handleSafe('release-job-board-run', async (event, args = {}) => ({
-    released: releaseJobBoardRunExecution(args, { sender: event.sender }),
-  }));
 
   // Stop-with-saved-progress is a durability transaction, not a plain task
   // cancellation.  This handler is intentionally registered directly rather

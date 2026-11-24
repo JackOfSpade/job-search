@@ -17,7 +17,23 @@ export const APP_ROLE_NAMES = Object.freeze({
   canvas: 'Infinite Canvas',
   'job-search': 'Job Search',
   'job-board': 'Job Board',
-  all: 'Infinite Canvas',
+  all: 'Job Search and Job Board',
+});
+
+/** One sentence saying what an app is for, shown when it is first opened. */
+export const APP_ROLE_PURPOSE = Object.freeze({
+  canvas: 'Your workspace for notes, documents and selling',
+  'job-search': 'Search job sites and save every listing as it is read',
+  'job-board': 'Score listings as they arrive, review them, and build applications',
+  all: 'Search job sites, score what they find, and build applications',
+});
+
+/** How to begin, shown under the purpose. */
+export const APP_ROLE_FIRST_STEP = Object.freeze({
+  canvas: 'Drop files or photos onto the canvas to begin.',
+  'job-search': 'Add a Job Search from the sidebar, drop your career files on it, sign in to the job sites, and run it. A Job Board scores what it finds.',
+  'job-board': 'Add a Job Board from the sidebar and connect your Job Searches. Listings are scored and shown as each search reads them.',
+  all: 'Add a Job Search and a Job Board from the sidebar and connect them.',
 });
 
 export function normalizeAppRole(value) {
@@ -47,6 +63,9 @@ const MODULE_FEATURE = Object.freeze({
   jobboard: 'jobBoard',
   jobcard: 'jobBoard',
   jobgroup: 'jobBoard',
+  // Boxes for the other app's modules: a Job Search box lives in the Job Board app, and the reverse.
+  jobhublink: 'jobBoard',
+  jobboardlink: 'jobSearch',
   sellhub: 'marketplace',
   marketplacecard: 'marketplace',
   marketplacestatus: 'marketplace',

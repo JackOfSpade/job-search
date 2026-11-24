@@ -8,16 +8,8 @@ import {
   hubHasAcceptedInitialDrop,
 } from './hubDropEligibility.js';
 import { hasLegacyPageScoring, JOB_SCORING_CONTRACT } from './jobScoringContract.js';
-import {
-  approveCareerImportCompilation,
-  beginCareerImportCompilation,
-  currentApprovedCareerImportSnapshot,
-} from './jobCareerCompilationReceipt.js';
-import {
-  createJobCareerImportCapability,
-  freshJobCareerImportCapability,
-  jobCareerImportConsumptionPatch,
-} from './jobCareerImportCapability.js';
+import { currentApprovedCareerImportSnapshot } from './jobCareerCompilationReceipt.js';
+import { freshJobCareerImportCapability, jobCareerImportConsumptionPatch } from './jobCareerImportCapability.js';
 import { CAREER_CHANGE_RESCORE_THRESHOLD, careerChangeKeepsSavedScores } from './careerTextDifference.js';
 
 export const SAVED_JOBS_RESCORE_VERSION = 1;
@@ -266,31 +258,3 @@ export function buildJobHubCareerOnlyClearPatch({
   };
 }
 
-// Board re-scan permission for a finished Search. A Board may scrape a card
-// again only through a fresh, one-shot career-import capability. This mints one
-// against the SAME approved snapshot (no recompile) and touches nothing else:
-// the saved jobs stay on the card until the new run replaces them, so a
-// cancelled or failed re-scan leaves the earlier result exactly as it was.
-// Null when the card has no approved snapshot to bind the capability to.
-export function buildJobHubRescanCapabilityPatch(data, {
-  nodeId,
-  createCapability = createJobCareerImportCapability,
-  now = Date.now(),
-} = {}) {
-  const snapshotId = trimmedString(data?.careerSnapshotId);
-  if (!snapshotId || !SNAPSHOT_ID_PATTERN.test(snapshotId) || typeof nodeId !== 'string' || !nodeId) return null;
-  const capability = createCapability(nodeId);
-  const attemptId = `rescan-${now}`;
-  const begun = beginCareerImportCompilation({ generation: capability, attemptId });
-  return {
-    careerImportGeneration: capability,
-    careerImportFreshCapability: capability,
-    careerImportConsumption: null,
-    careerImportCompilation: approveCareerImportCompilation(begun, {
-      generation: capability,
-      attemptId,
-      careerSnapshotId: snapshotId,
-      profileFingerprint: data.resumeFingerprint,
-    }),
-  };
-}

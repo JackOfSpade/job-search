@@ -142,7 +142,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveJobAnalysisSnapshot: (args) => ipcRenderer.invoke('save-job-analysis-snapshot', args),
   getLastJobAnalysisSnapshot: (args) => ipcRenderer.invoke('get-last-job-analysis-snapshot', args),
   discardJobAnalysisSnapshot: (args) => ipcRenderer.invoke('discard-job-analysis-snapshot', args),
-  discardBoardJobRun: (args) => ipcRenderer.invoke('discard-board-job-run', args),
   parseCareerData: (args) => ipcRenderer.invoke('parse-career-data', args),
   inspectCareerCompileResume: (args) => ipcRenderer.invoke('inspect-career-compile-resume', args),
   compareCareerSnapshots: (args) => ipcRenderer.invoke('compare-career-snapshots', args),
@@ -198,8 +197,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   completeJobContinuation: (args) => ipcRenderer.invoke('complete-job-continuation', args),
   releaseJobContinuation: (args) => ipcRenderer.invoke('release-job-continuation', args),
   pauseJobContinuations: (args) => ipcRenderer.invoke('pause-job-continuations', args),
-  claimJobBoardRun: (args) => ipcRenderer.invoke('claim-job-board-run', args),
-  releaseJobBoardRun: (args) => ipcRenderer.invoke('release-job-board-run', args),
   completeJobRun: (args) => ipcRenderer.invoke('complete-job-run', args),
   discardJobRun:  (args) => ipcRenderer.invoke('discard-job-run', args),
   discardUnknownOwnerJobRun: (args) => ipcRenderer.invoke('discard-unknown-owner-job-run', args),
@@ -221,6 +218,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   boardIntakeState: (args) => ipcRenderer.invoke('board-intake-state', args),
   boardIntakeForget: (args) => ipcRenderer.invoke('board-intake-forget', args),
   recordBoardShownListings: (args) => ipcRenderer.invoke('record-board-shown-listings', args),
+  sendSearchListings: (args) => ipcRenderer.invoke('send-search-listings', args),
+  isOtherAppRunning: (args) => ipcRenderer.invoke('is-other-app-running', args),
 
   // ── Non-API AI handoff ─────────────────────────────────────────────────
   // The main process emits a fully materialized prompt here when a job task

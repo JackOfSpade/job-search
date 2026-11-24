@@ -359,62 +359,6 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
           }
         }
 
-        if (entry.kind === 'jobboard-child-bootstrap' && entry.state === 'ready') {
-          let lease = null;
-          let boardClaim = null;
-          try {
-            boardClaim = await window.electronAPI?.claimJobBoardRun?.({
-              canvasFilePath,
-              nodeId: entry.boardOwner.orchestratorNodeId,
-              boardRunId: entry.boardOwner.boardRunId,
-              operation: 'hidden-provider',
-              autoResume: true,
-              waitForRelease: false,
-            });
-            if (boardClaim?.success !== true || boardClaim?.ok !== true || !boardClaim?.claimToken) {
-              return { ...entry, state: 'board-owner-deferred', error: boardClaim?.error || boardClaim?.reason };
-            }
-            lease = await moduleRunQueue.acquireModuleRun({
-              nodeId: entry.childNodeId,
-              kind: 'jobsearch',
-              lane: 'job-search',
-              label: 'Resume saved Job Board child',
-            });
-            if (cancelled) return { ...entry, state: 'cancelled' };
-            const result = await window.electronAPI?.searchJobs?.({
-              ...entry.request,
-              boardRecoveryClaim: {
-                nodeId: entry.boardOwner.orchestratorNodeId,
-                boardRunId: entry.boardOwner.boardRunId,
-                claimToken: boardClaim.claimToken,
-                operation: 'hidden-provider',
-              },
-            });
-            if (result?.success === true && result?.providerPhaseOnly === true) {
-              return { ...entry, state: 'provider-staged', jobRunId: result.runId || null };
-            }
-            return {
-              ...entry,
-              state: 'provider-deferred',
-              error: result?.error || 'The prepared Board child did not establish a durable provider checkpoint.',
-            };
-          } catch (error) {
-            return { ...entry, state: 'provider-deferred', error: error?.message || String(error) };
-          } finally {
-            lease?.release();
-            if (boardClaim?.claimToken) {
-              try {
-                await window.electronAPI?.releaseJobBoardRun?.({
-                  canvasFilePath,
-                  nodeId: entry.boardOwner.orchestratorNodeId,
-                  boardRunId: entry.boardOwner.boardRunId,
-                  claimToken: boardClaim.claimToken,
-                });
-              } catch { /* sender teardown releases the exact Board lease */ }
-            }
-          }
-        }
-
         if (entry.kind === 'jobcontinuation' && entry.state === 'terminal-ack-ready') {
           const completed = await window.electronAPI?.completeJobContinuation?.({
             canvasFilePath,
@@ -435,7 +379,6 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
         if (entry.kind === 'jobcontinuation' && entry.state === 'ready') {
           let lease = null;
           let continuationClaim = null;
-          let boardClaim = null;
           try {
             const operationId = globalThis.crypto?.randomUUID?.();
             if (!operationId || !entry.operationAuthority || !entry.operationSemanticBase) {
@@ -463,19 +406,6 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
                 authority: operationAuthority,
               },
             }));
-            if (entry.boardOwner) {
-              boardClaim = await window.electronAPI?.claimJobBoardRun?.({
-                canvasFilePath,
-                nodeId: entry.boardOwner.orchestratorNodeId,
-                boardRunId: entry.boardOwner.boardRunId,
-                operation: 'hidden-provider',
-                autoResume: true,
-                waitForRelease: false,
-              });
-              if (boardClaim?.success !== true || boardClaim?.ok !== true || !boardClaim?.claimToken) {
-                return { ...entry, state: 'board-owner-deferred', error: boardClaim?.error || boardClaim?.reason };
-              }
-            }
             lease = await moduleRunQueue.acquireModuleRun({
               nodeId: entry.nodeId,
               kind: 'jobsearch',
@@ -539,16 +469,6 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
               } catch { /* sender teardown releases the lease */ }
             }
             lease?.release();
-            if (boardClaim?.claimToken) {
-              try {
-                await window.electronAPI?.releaseJobBoardRun?.({
-                  canvasFilePath,
-                  nodeId: entry.boardOwner.orchestratorNodeId,
-                  boardRunId: entry.boardOwner.boardRunId,
-                  claimToken: boardClaim.claimToken,
-                });
-              } catch { /* sender teardown releases the Board lease */ }
-            }
           }
         }
 
@@ -558,7 +478,6 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
         // exact-token guarded again in main; it advances only the safe provider
         // phase and leaves renderer scoring/manual-AI for the mounted card.
         let lease = null;
-        let boardClaim = null;
         // A nested card can mount after this coordinator has discovered it but
         // before its provider-only request settles. Publish the queue lifecycle
         // to that card: otherwise its own mount effect sees an idle hub and
@@ -596,23 +515,6 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
           });
         };
         try {
-          if (entry.boardOwner) {
-            boardClaim = await window.electronAPI?.claimJobBoardRun?.({
-              canvasFilePath,
-              nodeId: entry.boardOwner.orchestratorNodeId,
-              boardRunId: entry.boardOwner.boardRunId,
-              operation: 'hidden-provider',
-              autoResume: true,
-              waitForRelease: false,
-            });
-            if (boardClaim?.success !== true || boardClaim?.ok !== true || !boardClaim?.claimToken) {
-              return {
-                ...entry,
-                state: 'board-owner-deferred',
-                error: boardClaim?.error || boardClaim?.reason || 'The Board recovery is already owned.',
-              };
-            }
-          }
           lease = await moduleRunQueue.acquireModuleRun({
             nodeId: entry.nodeId,
             kind: 'jobsearch',
@@ -643,16 +545,6 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
           return { ...entry, state: 'provider-deferred', error: error?.message || String(error) };
         } finally {
           lease?.release();
-          if (boardClaim?.claimToken) {
-            try {
-              await window.electronAPI?.releaseJobBoardRun?.({
-                canvasFilePath,
-                nodeId: entry.boardOwner.orchestratorNodeId,
-                boardRunId: entry.boardOwner.boardRunId,
-                claimToken: boardClaim.claimToken,
-              });
-            } catch { /* renderer teardown releases the sender-owned lease */ }
-          }
         }
       })().catch((error) => {
         // One entry's failing call must not reject the whole plan: the entry

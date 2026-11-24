@@ -60,21 +60,11 @@ export default [
           : { found: false },
       });
       const plan = await coordinator.discover({ canvasFilePath: '/work/recovery.canvas', rootNodes: [rootSearch, group] });
-      const boardOwned = plan.find(entry => entry.nodeId === 'nested-search');
-      assert(boardOwned?.state === 'board-owned' && boardOwned.boardIds?.[0] === 'nested-board',
-        'a Board-connected child must never claim its own exact sidecar before Board hydration');
-      assert(plan.some(entry => entry.nodeId === 'nested-board' && entry.state === 'awaiting-board-hydration')
+      assert(plan.find(entry => entry.nodeId === 'nested-search')?.state !== 'board-owned',
+        'a Search connected to a Job Board recovers its own run: a Board never owns it');
+      assert(!plan.some(entry => entry.nodeId === 'nested-board')
         && plan.some(entry => entry.nodeId === 'nested-sell' && entry.state === 'manual-ai-paused'),
-      'the Board remains owner-hydrated and a SellHub synthesis receipt remains a deliberate manual-AI pause');
-      const edgeLostGroup = { id: 'group-b', type: 'group', data: { canvasData: {
-        nodes: [nestedSearch, { id: 'board-with-selection', type: 'jobboard', data: { selectedSearchModuleIds: ['nested-search'] } }],
-        edges: [],
-      } } };
-      const edgeLostPlan = await createWorkspaceStartupRecoveryCoordinator({ peekJobRun: async () => ({
-        found: true, incomplete: true, nodeId: 'nested-search', runId: 'search-2', autoResumeEligible: true,
-      }) }).discover({ canvasFilePath: '/work/edge-lost.canvas', rootNodes: [edgeLostGroup] });
-      assert(edgeLostPlan.find(entry => entry.nodeId === 'nested-search')?.state === 'board-owned',
-        'persisted Board selection must retain ownership when a saved graph edge is missing');
+      'a Board has no search of its own to recover, and a SellHub synthesis receipt remains a deliberate manual-AI pause');
     },
   },
 {

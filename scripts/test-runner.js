@@ -222,6 +222,7 @@ import job_board_intake from './tests/job-board-intake.js';
 import job_board_intake_cache from './tests/job-board-intake-cache.js';
 import job_board_stream_intake from './tests/job-board-stream-intake.js';
 import app_role from './tests/app-role.js';
+import app_split_move from './tests/app-split-move.js';
 import job_board_recovery_retry from './tests/job-board-recovery-retry.js';
 import job_api_probe from './tests/job-api-probe.js';
 import application_pdf_reconcile from './tests/application-pdf-reconcile.js';
@@ -519,6 +520,7 @@ const testGroups = [
   ['job-board-intake-cache.js', job_board_intake_cache],
   ['job-board-stream-intake.js', job_board_stream_intake],
   ['app-role.js', app_role],
+  ['app-split-move.js', app_split_move],
   ['job-board-recovery-retry.js', job_board_recovery_retry],
   ['job-api-probe.js', job_api_probe],
   ['application-pdf-reconcile.js', application_pdf_reconcile],

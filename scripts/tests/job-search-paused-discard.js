@@ -102,21 +102,18 @@ export default [
     },
   },
   {
-    name: 'the non-career Continue is Board-only and the wording no longer sends users to Clear career data',
+    name: 'a paused search continues from its own card and the wording no longer sends users to Clear career data',
     run() {
       const search = source();
       const banner = bannerSlice(search);
-      assert(banner.includes('{managedByJobBoard && !manualAiRecoveryThroughBoard && <button'),
-        'Continue renders only on a card connected to a Job Board');
-      assert(banner.includes("onClick={() => deferDirectSearchToBoard('Saved handoff continue')}"),
-        'a non-career Continue defers to the Job Board instead of resuming from the card');
+      assert(banner.includes('<button'),
+        'every paused card offers Continue');
+      assert(banner.includes('onClick={handleContinueManualAiRecovery}'),
+        'Continue resumes this exact saved run');
       assert(!banner.includes('Clear career data is the only way to remove it'),
         'the banner no longer claims Clear career data is the only way out');
       assert(banner.includes('${manualAiRecoveryNextStep}'),
         'each non-career variant points at the Board/Discard next step');
-      assert(search.includes("    ? 'Continue it with Search selected & combine on the connected Job Board, or Discard it.'")
-        && search.includes("    : 'Connect a Job Board to continue it, or Discard it.'"),
-        'a connected card names Continue on the Board and an unconnected card names connecting one');
       assert(!search.includes('Continue resumes its saved handoff'),
         'the old "Continue resumes its saved handoff" sentence is gone');
       return { boardOnlyContinue: true, wordingFixed: true };

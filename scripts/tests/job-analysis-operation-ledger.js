@@ -156,8 +156,6 @@ export default [
         assert(outcome.status === 'recovery-inspection-failed' && outcome.runId === 'run-1', 'Board must receive a retryable inspection failure, not a terminal/superseded attempt');
         assert(writes.length === 1 && !Object.hasOwn(writes[0].patch, 'manualAiResume') && !Object.hasOwn(writes[0].patch, 'hubState'), 'a rejected claim must preserve the marker and visible saved state');
       }
-      const board = source.slice(source.indexOf('const runForJobBoard = useCallback'), source.indexOf('// Re-score the currently displayed listings'));
-      assert(board.indexOf("outcome?.status === 'recovery-inspection-failed'") < board.indexOf("if (!outcome || outcome.status !== 'completed')"), 'Board executor must preserve an inspection failure before retiring a manual marker');
     },
   },
   {

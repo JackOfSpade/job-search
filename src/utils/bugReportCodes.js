@@ -527,7 +527,7 @@ export function buildAiPrompt(description) {
     .map(([code, def]) => `• ${`${code} `.padEnd(10)}— ${def.description}`)
     .join('\n');
   const bug = (description || '').trim() || '[describe what went wrong here]';
-  return `I'm using the Infinite Canvas app and hit this issue:
+  return `I'm using the Job Search / Job Board apps and hit this issue:
 
 "${bug}"
 

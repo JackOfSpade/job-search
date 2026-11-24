@@ -1,8 +1,7 @@
 // Job Board recovery notice helpers.
 //
-// A manual-AI (taxonomy + compensation) handoff is persisted as a durable
-// marker in the Board node's data. After a crash or interruption, the Board
-// rehydrates that marker and needs a notice explaining how to resume it; while
+// A build is persisted as a durable marker in the Board node's data. After a
+// crash or interruption the Board rehydrates that marker and says so; while
 // a combine is actually running in this mount, the marker is owned by that
 // live run and must never be presented as "restored from disk". These small
 // pure helpers keep that ownership decision and the supersede diagnostics in
@@ -10,40 +9,20 @@
 
 import { boardPauseBackendAnswer, pauseFlagsOf, withPauseFlags } from './boardPauseRefusal.js';
 
-// Exact user-facing text shown when an interrupted saved handoff can be
-// resumed. Kept as a single exported constant so the node, its effect, and
-// tests all reference the same string without drift.
-export const SAVED_HANDOFF_READY_MESSAGE =
-  'Saved AI handoff ready. Choose Continue saved AI handoff to resume this exact Board run.';
+// Shown after a build was paused (or the app quit while one was running). The
+// Board builds again on its own from the listings it holds.
+export const SAVED_HANDOFF_READY_MESSAGE = 'Building paused. The Board adds the new listings again on its own.';
 
-// The same saved pause taken while the Board is still running its Searches.
-// No AI handoff exists yet in that phase, so it is named as a search.
-export const SAVED_SEARCH_PAUSE_MESSAGE =
-  'Search paused and saved. Choose Continue search to resume this exact Board run.';
-
-// The Continue button label for the search-phase pause above.
-export const CONTINUE_SEARCH_ACTION_LABEL = 'Continue search';
-
-// Which saved-pause notice a paused Board publishes. Only a searches-phase
-// plan with no Board AI handoff marker is a search pause; every other saved
-// pause (a Combine handoff, or a plan of any other phase) keeps the AI-handoff
-// notice and its behaviour unchanged.
-export function savedPauseMessageForPlan(plan, manualAiResume = null) {
-  const searchesPhase = !!plan && (!plan.phase || plan.phase === 'searches');
-  return searchesPhase && !manualAiResume ? SAVED_SEARCH_PAUSE_MESSAGE : SAVED_HANDOFF_READY_MESSAGE;
-}
-
-// Either saved-pause notice: both mean "waiting for Continue", never a failure.
+// The saved-pause notice means "waiting", never a failure.
 export function isSavedPauseNotice(message) {
-  return message === SAVED_HANDOFF_READY_MESSAGE || message === SAVED_SEARCH_PAUSE_MESSAGE;
+  return message === SAVED_HANDOFF_READY_MESSAGE;
 }
 
-// Reports which of the three pre-commit invariants failed, in the same
+// Reports which of the pre-commit invariants failed, in the same
 // priority order the guard historically evaluated them. Any non-true value
 // counts as failing so callers can pass raw boolean expressions directly.
-export function combineCommitMismatchReason({ signatureMatches, selectedRunsMatch, exactSourceRunsMatch }) {
+export function combineCommitMismatchReason({ signatureMatches, exactSourceRunsMatch }) {
   if (signatureMatches !== true) return 'input-signature';
-  if (selectedRunsMatch !== true) return 'selected-runs';
   if (exactSourceRunsMatch !== true) return 'exact-source-runs';
   return null;
 }
@@ -94,7 +73,7 @@ export async function pauseBoardCombine({ runId, getMarker, saveMarker, waitForC
         : answer.kind === 'not-settled'
           ? `The Job Board did not confirm that its saved work stopped (${answer.reason}).`
           : `The pause request failed (${answer.reason}), so the Job Board did not confirm that its saved work stopped.`,
-      restored ? 'The Job Board is not marked paused. Retry to pick this Board run back up.' : alreadyPaused ? 'The Job Board was already marked paused and stays so.' : 'Retry Pause & save.',
+      restored ? 'The Job Board is not marked paused. It builds again on its own.' : alreadyPaused ? 'The Job Board was already marked paused and stays so.' : 'Retry Pause & save.',
     ].join(' '));
     error.pauseMarkRestored = restored;
     error.pauseRefusalReason = answer.reason;

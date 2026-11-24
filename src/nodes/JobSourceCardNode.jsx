@@ -8,13 +8,11 @@ import { createSourceProgressRunGuard, mergeSourceProgress, isTerminalSourceStat
 import { canAttemptJobSourceResolve, effectiveJobSourceCardRunId, employerPostingReadOnSkip, hardBlockRetryWaitMs, isJobSourceResolveBusyHubState, isJobSourceWarningGating, isTimedRetrySourceWarning, jobSourceWarningAction } from '../utils/jobSourceWarningPolicy';
 import { CanvasNavigationContext } from '../contexts/CanvasNavigationContext';
 import { useModuleRunQueue } from '../contexts/useModuleRunQueue';
-import { useJobSearchCoordinator } from '../contexts/useJobSearchCoordinator';
 import { normalizeJobCollectionLimits } from '../utils/jobCollectionLimits';
 import { openExternalFailureMessage, openExternalUrl } from '../utils/openExternal';
 import { EventLogger } from '../utils/EventLogger';
 import { useToast } from '../components/ToastProvider';
 import { isSolveIpcCancellation, isSolveIpcFailure, solveIpcFailureMessage, warningForSolveIpcFailure } from '../utils/solveIpcFailure';
-import { findJobSearchBoardActiveRecoveryOwner, findJobSearchBoardCancellablePausedSourceOwner, findJobSearchBoardPausedContinuationOwner, isJobSearchBoardPausedContinuationBlocked } from '../utils/jobBoardSearchSelection';
 import { isJobWorkflowDeletionPending } from '../utils/nodeDeletionLifecycle';
 import { useUnmountEffect } from '../hooks/useUnmountEffect';
 import { moduleFingerprint } from './jobboard/mergeJobs';
@@ -156,7 +154,6 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
   // themselves (which are stable for the provider lifetime), rather than
   // depending on that changing wrapper object in lifecycle effects.
   const { acquireModuleRun, cancelQueuedRunsForNode } = useModuleRunQueue();
-  const jobSearchCoordinator = useJobSearchCoordinator();
   const [storedProgress, setProgressState] = useState(data.persistedProgress || null); // { status, count, warning, url } | null
   // A hard block (Cloudflare / detail walk) is retried only after a wait, so its
   // countdown comes from this clock rather than from Date.now() in render: the
@@ -309,71 +306,6 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
     // already published its source result, so let that valid continuation own
     // the lane rather than treating renderer housekeeping as a user Cancel.
     if (automaticCleanDismissal) return;
-    // A sources-ready Board plan is waiting for a decision about this exact
-    // Search generation. Deleting its actionable card is an ownership event,
-    // not merely local UI cleanup: without an exact Board cancellation the
-    // Board would retain its `awaitingSourceResolution` receipt forever, while
-    // an in-flight Solve's raw hub abort could bypass the Board rollback.
-    //
-    // Require both the card's own generation and a current gating warning for
-    // this platform. A clean/stale sibling card from the same Search must not
-    // cancel a Board paused for a different source.
-    const hubData = getNode(data.hubId)?.data || {};
-    const persistedProgress = getNode(id)?.data?.persistedProgress || data.persistedProgress;
-    const cardJobRunId = effectiveJobSourceCardRunId(
-      progressRef.current,
-      persistedProgress,
-      hubData,
-      data.sourceId,
-    );
-    const cardOwnsCurrentGate = Array.isArray(hubData.scrapeWarnings)
-      && hubData.scrapeWarnings.some((warning) => (
-        warning?.sourceId === data.sourceId && isJobSourceWarningGating(warning)
-      ));
-    // Once the last Solve clears its hub warning, this particular resolver can
-    // still be carrying the exact Board-owned scoring continuation in the
-    // same queue turn. Preserve Board rollback if this card disappears there;
-    // do not grant the exception to a clean sibling or a merely queued card.
-    const cardOwnsExactInFlightBoardContinuation = !cardOwnsCurrentGate
-      && resolveStartedRef.current
-      && !!cardJobRunId;
-    const pausedBoardOwner = (cardOwnsCurrentGate || cardOwnsExactInFlightBoardContinuation)
-      ? findJobSearchBoardCancellablePausedSourceOwner(
-          data.hubId,
-          cardJobRunId,
-          getNodes(),
-          getEdges(),
-          { allowInFlightContinuation: cardOwnsExactInFlightBoardContinuation },
-        )
-      : null;
-    if (pausedBoardOwner) {
-      // This also rejects a queued resolver belonging to this card. The Board
-      // cancellation then owns the active worker through its exact child
-      // rollback path; do not send a raw hub-scoped abort that could outlive or
-      // race that transaction.
-      cancelQueuedRunsForNode(id, 'Job source card removed');
-      void jobSearchCoordinator.cancelBoardModule(pausedBoardOwner.orchestratorNodeId, {
-        boardRunId: pausedBoardOwner.boardRunId,
-        reason: 'job-source-card-removed',
-        suppressToast: true,
-      }).then((result) => {
-        if (result?.cancelled === true || result?.status === 'completed') return;
-        EventLogger.error(
-          `[JobSource][${data.hubId}/${data.sourceId}] Exact Board cancellation after card removal did not settle:`,
-          result?.error || result?.status || 'unknown result',
-        );
-      }).catch((error) => {
-        // Preserve the Board's durable receipt for its normal Retry path; an
-        // unmount cleanup cannot safely fall back to a hub-wide abort here.
-        EventLogger.error(
-          `[JobSource][${data.hubId}/${data.sourceId}] Exact Board cancellation after card removal failed:`,
-          error,
-        );
-      });
-      resolveInFlightRef.current = false;
-      resolveStartedRef.current = false;
-      return;
-    }
     if (!resolveInFlightRef.current) return;
     // The queue entry is scheduled under the hub (the backend ownership), with
     // this card registered as a cancellation alias. Cancel the queue first so
@@ -745,18 +677,6 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       finishSolveRequest('stale-run');
       return;
     }
-    if (
-      findJobSearchBoardActiveRecoveryOwner(data.hubId, getNodes(), getEdges())
-      && !findJobSearchBoardPausedContinuationOwner(data.hubId, jobRunId, getNodes(), getEdges())
-    ) {
-      addToast({
-        title: 'Job Board Recovery in Progress',
-        description: 'Finish or cancel the interrupted Job Board run before resolving this source.',
-        type: 'info',
-      });
-      finishSolveRequest('board-owned');
-      return;
-    }
     if (!resumeState && (!progress?.url || !window.electronAPI?.resolveJobSource)) { finishSolveRequest('no-target'); return; }
     solveJobRunIdForEvent = jobRunId;
     resolveInFlightRef.current = true;
@@ -841,10 +761,6 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         // Treat those two legacy representations as the same generation; a
         // pair of actual, differing tokens still fences a queued Solve.
         || (hubData.jobRunId || null) !== (jobRunId || null)
-        || (
-          findJobSearchBoardActiveRecoveryOwner(data.hubId, getNodes(), getEdges())
-          && !findJobSearchBoardPausedContinuationOwner(data.hubId, jobRunId, getNodes(), getEdges())
-        )
         || isJobSourceResolveBusyHubState(hubData.hubState, {
           jobRunId,
           providerGatheredRunId,
@@ -1112,25 +1028,6 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       if (result?.operationSuperseded === true) {
         retireContinuationAsSuperseded = true;
         solveOutcome = 'fenced';
-        return;
-      }
-      // Board cancellation is deliberately durable before its child cleanup
-      // finishes. A browser Solve can settle during that interval with the
-      // same Search token, so the token check above is not enough: only the
-      // exact sources-ready continuation recorded by the still-live Board may
-      // publish rows or queue scoring. Restore the card's prior actionable
-      // state locally; do not dispatch a hub event into the cancelling owner.
-      if (isJobSearchBoardPausedContinuationBlocked(data.hubId, jobRunId, getNodes(), getEdges())) {
-        EventLogger.log(
-          `[JobSource][${data.hubId}/${data.sourceId}] Ignored Solve result after its Board continuation was fenced`,
-        );
-        solveOutcome = 'fenced';
-        setProgress(prev => (
-          (prev?.jobRunId || null) === (jobRunId || null)
-            ? prevForRestore
-            : prev
-        ));
-        setDismissed(false);
         return;
       }
       if (isJobWorkflowDeletionPending(data.hubId)) {
@@ -1697,25 +1594,6 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       data.sourceId,
     );
     if (!currentRunId || (hubData.jobRunId || null) !== currentRunId) return undefined;
-    const activeBoardOwner = findJobSearchBoardActiveRecoveryOwner(
-      data.hubId,
-      getNodes(),
-      getEdges(),
-    );
-    // A Board ordinarily owns every continuation for its active child. The one
-    // deliberate exception is its exact sources-ready handoff: that receipt is
-    // specifically waiting for this source card to finish the same generation.
-    // Automatic intents remain filtered below, so login/CAPTCHA/native/manual
-    // recovery can never gain consent through this exception.
-    if (
-      activeBoardOwner
-      && !findJobSearchBoardPausedContinuationOwner(
-        data.hubId,
-        currentRunId,
-        getNodes(),
-        getEdges(),
-      )
-    ) return undefined;
     let cancelled = false;
     void (async () => {
       try {
@@ -1857,24 +1735,6 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       (s) => hasBlockingJobSearchCleanup(s.nodeLookup.get(data.hubId)?.data),
       [data.hubId],
     ),
-  );
-  const hubBoardRecoveryOwned = useStore(
-    useCallback((s) => {
-      const hubData = s.nodeLookup.get(data.hubId)?.data || {};
-      const jobRunId = effectiveJobSourceCardRunId(
-        progress,
-        data.persistedProgress,
-        hubData,
-        data.sourceId,
-      );
-      return !!findJobSearchBoardActiveRecoveryOwner(data.hubId, s.nodeLookup, s.edges)
-        && !findJobSearchBoardPausedContinuationOwner(
-          data.hubId,
-          jobRunId,
-          s.nodeLookup,
-          s.edges,
-        );
-    }, [data.hubId, data.persistedProgress, data.sourceId, progress]),
   );
   const fallbackCount = useStore(
     useCallback((s) => s.nodeLookup.get(data.hubId)?.data?.finalSourceCounts?.[data.sourceId], [data.hubId, data.sourceId])
@@ -2034,10 +1894,10 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
   const resolverBusy = (hubBusy || providerPhaseAwaitingResume)
     && !['open-external', 'login-platform'].includes(warningAction);
   const resolverActionDisabled = resolving || hubLocked || hubCleanupBlocked
-    || hubBoardRecoveryOwned || resolverBusy;
+    || resolverBusy;
   // Skipping is safe during an ordinary live search, but not while this card's
   // own resolver is queued/running: that would race its terminal warning.
-  const sourceOwnershipBlocked = hubLocked || hubCleanupBlocked || hubBoardRecoveryOwned;
+  const sourceOwnershipBlocked = hubLocked || hubCleanupBlocked;
   const sourceActionDisabled = sourceOwnershipBlocked || sourceActionRecoveryFenced || resolving;
   // A one-press walk can span many blocked queries. Leaving Skip disabled for
   // its whole duration commits the user to every remaining one, so during a
@@ -2173,8 +2033,6 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
               className="nodrag flex-1 flex items-center justify-center gap-1 px-2 py-1 text-[9px] font-medium text-white/70 hover:text-white bg-white/5 hover:bg-white/10 transition-colors disabled:opacity-50 disabled:cursor-default border-r border-white/10"
               title={hubLocked
                 ? 'Hub is locked'
-                : hubBoardRecoveryOwned
-                  ? 'The owning Job Board run must finish or be cancelled first'
                 : resolverBusy
                   ? 'Source recovery is waiting for the active Job Search. Wait for processing, or Resume the search to prepare recovery.'
                 : progress?.warning?.retryLabel
@@ -2196,8 +2054,8 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
                       // could not start) while the panel right above correctly
                       // said to close a window. Say only what is true for every
                       // resumable warning.
-                      ? 'Resumes the search from where this source stopped. A waiting Job Board continues automatically once every blocked source is resolved or skipped — see the reason above for what to do first'
-                  : 'Open the failed page in a browser sharing your session — solve the captcha or log in. A waiting Job Board continues automatically once every blocked source is resolved or skipped'}
+                      ? 'Resumes the search from where this source stopped. The search continues automatically once every blocked source is resolved or skipped — see the reason above for what to do first'
+                  : 'Open the failed page in a browser sharing your session — solve the captcha or log in. The search continues automatically once every blocked source is resolved or skipped'}
             >
               <ExternalLink size={9} />
               {/* A hard block's own label (e.g. the no-match "Wait, then rerun")
@@ -2242,22 +2100,6 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
                 addToast({
                   title: 'Search Updated',
                   description: 'This source card belongs to an older search run. Wait for the current source status.',
-                  type: 'info',
-                });
-                return;
-              }
-              if (
-                findJobSearchBoardActiveRecoveryOwner(data.hubId, getNodes(), getEdges())
-                && !findJobSearchBoardPausedContinuationOwner(
-                  data.hubId,
-                  sourceJobRunId,
-                  getNodes(),
-                  getEdges(),
-                )
-              ) {
-                addToast({
-                  title: 'Job Board Run in Progress',
-                  description: 'Finish or cancel the owning Job Board run before skipping this source.',
                   type: 'info',
                 });
                 return;
@@ -2325,8 +2167,6 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
               ? 'Stop after the blocked search query currently open. The rest stay available to Solve later.'
               : hubLocked
               ? 'Hub is locked'
-              : hubBoardRecoveryOwned
-                ? 'The owning Job Board run must finish or be cancelled first'
               : warningBlocksScoring
                 ? 'Skip the unresolved remainder of this source. Once every blocked source is resolved or skipped, scoring and any waiting Job Board continue automatically.'
                 : 'Dismiss this warning. It did not pause scoring and does not remove jobs already collected from this source.'}

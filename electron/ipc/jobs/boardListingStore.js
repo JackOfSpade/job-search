@@ -31,6 +31,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { listingContentText } from '../../../src/utils/listingContent.js';
 import { normalizeJobListingStreamPosition } from '../jobListingStream.js';
 
 export const BOARD_LISTING_STATES = Object.freeze(['scored', 'filtered', 'waiting', 'unscored', 'dropped']);
@@ -40,7 +41,7 @@ const STATES_WITH_JOB = new Set(['scored', 'filtered', 'waiting', 'unscored']);
 
 /** What a listing says, for telling an unchanged re-read from a real change. */
 export function boardListingMark(job) {
-  return crypto.createHash('sha1').update(JSON.stringify(job ?? null)).digest('hex');
+  return crypto.createHash('sha1').update(listingContentText(job)).digest('hex');
 }
 
 function hash(value) {

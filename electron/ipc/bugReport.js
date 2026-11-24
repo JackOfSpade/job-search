@@ -42,12 +42,21 @@ import { buildPointerProbeMarkdown } from './bugReport/pointerProbeMarkdown.js';
 import { writeSavedBugReport, buildClipboardPointer } from './bugReport/reportFile.js';
 import { resolveNodePresence } from '../../src/utils/nodePresence.js';
 import { canAttemptJobSourceResolve, isJobSourceWarningGating } from '../../src/utils/jobSourceWarningPolicy.js';
-import { findJobSearchBoardActiveRecoveryOwner } from '../../src/utils/jobBoardSearchSelection.js';
-import { jobSearchRescrapeAvailability, resolveNextJobSearchRunWindow } from '../../src/utils/jobSearchSourceCoverage.js';
-import { jobSearchShownRun } from '../../src/utils/jobBoardSourceAdmission.js';
+import { resolveNextJobSearchRunWindow } from '../../src/utils/jobSearchSourceCoverage.js';
 import { pendingSavedJobsRescore } from '../../src/utils/jobSearchSplitClear.js';
 import { isGoogleJobsInternalUrl, normalizeJobListingExternalUrl } from '../../src/utils/jobListingUrl.js';
-import { buildApplicationOutputReportSnapshot, buildJobBoardDiagnostics, buildJobCompletionAssessment, buildJobLinkSnapshot, buildJobRecoveryOfferSnapshot, buildJobRecoverySnapshot, buildJobsConfigSnapshot, buildJobsPipelineSnapshot, buildNonApiAiHandoffLifecycleMarkdown, jobSourceHealthAlarmItems, reportScoredJobsStandIn, sourceAdmissionKind } from './bugReport/jobsSnapshot.js';
+import {
+  buildApplicationOutputReportSnapshot,
+  buildJobBoardDiagnostics,
+  buildJobCompletionAssessment,
+  buildJobLinkSnapshot,
+  buildJobRecoveryOfferSnapshot,
+  buildJobRecoverySnapshot,
+  buildJobsConfigSnapshot,
+  buildJobsPipelineSnapshot,
+  buildNonApiAiHandoffLifecycleMarkdown,
+  jobSourceHealthAlarmItems,
+} from './bugReport/jobsSnapshot.js';
 import { buildMarketplacePipelineSnapshot } from './bugReport/marketplaceSnapshot.js';
 import { buildMarketplaceModuleRollup } from './bugReport/marketplaceModuleRollup.js';
 import { buildSellHubPriceDropRollup } from './bugReport/sellHubPriceDropRollup.js';
@@ -1089,16 +1098,8 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
             ? `lastSearchCoverageStartedAt: ${coverageIso}`
             : 'lastSearchCoverageStartedAt: invalid');
         }
-        // Re-scan availability used to be impossible to establish from a FULL
-        // report: a connected Board suppressed the button, yet the report only
-        // showed terminal hub state. Record both the exact UI ownership gate
-        // and the automatically-derived inclusive date boundary. A plain idle
-        // Board connection is deliberately NOT a blocker; only an active,
-        // durable Board recovery still owns this action.
-        const recoveryOwner = (() => {
-          try { return findJobSearchBoardActiveRecoveryOwner(n.id, nodes, edges); }
-          catch { return null; }
-        })();
+        // The exact UI gate for a re-scan and the automatically-derived
+        // inclusive date boundary. A Board never holds this action back.
         const cleanupPending = !!d.terminalFinalizationRecovery
           || !!d.manualAiResume?.retirementPending
           || (Array.isArray(d.manualAiCleanupReceipts) && d.manualAiCleanupReceipts.length > 0);
@@ -1107,28 +1108,9 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
         }
         const rescanReadiness = d.hubState !== 'done'
           ? `unavailable (hubState=${d.hubState || 'unknown'})`
-          : recoveryOwner
-            ? 'blocked (active Job Board recovery owns this Search)'
-            : d.locked || d.queuedModuleRun || cleanupPending
-              ? 'blocked (Search is busy or completing saved cleanup)'
-              : (() => {
-                // Searches run only from a Job Board. Ask the Board's own
-                // admission (career re-import and saved-job re-score come
-                // before any re-scrape) and word it as the Board section does.
-                const kind = sourceAdmissionKind({ id: n.id, type: n.type, data: d });
-                if (kind === 'rescrape-terminal') return 'due from the Job Board';
-                if (kind === 'rescrape-cooldown') {
-                  const availability = jobSearchRescrapeAvailability(d);
-                  return `cooling down (next platform due ${Number.isFinite(availability.nextEligibleAt) ? new Date(availability.nextEligibleAt).toISOString() : 'unknown'})`;
-                }
-                if (kind === 'reuse-terminal') {
-                  const shown = !!jobSearchShownRun({ ...d, scoredJobs: reportScoredJobsStandIn(d) });
-                  return shown
-                    ? 'cooling down (a Board reuses its shown jobs)'
-                    : 'not yet (its jobs have not been shown on a Board)';
-                }
-                return `not from this admission (${kind})`;
-              })();
+          : d.locked || d.queuedModuleRun || cleanupPending
+            ? 'blocked (Search is busy or completing saved cleanup)'
+            : 'available (starts from this card)';
         // The same per-platform resolution the Job Search card previews, so
         // the report names the date the next scan really starts from.
         const { window: nextWindow, anchor: nextAnchor, initialLookbackDays } = resolveNextJobSearchRunWindow(d, n.id);

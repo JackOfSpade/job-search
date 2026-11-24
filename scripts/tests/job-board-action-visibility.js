@@ -70,35 +70,6 @@ export default [
     },
   },
   {
-    name: 'JobBoardSearchSelection hides the combine button behind the up-to-date status branch',
-    run: async () => {
-      const selection = readSource('../../src/nodes/jobboard/JobBoardSearchSelection.jsx');
-
-      // Optional prop with a non-truthy default of false.
-      assert(selection.includes('upToDate = false'), 'upToDate must default to false');
-
-      // The non-interactive status replaces the primary action.
-      assert(selection.includes('data-action-state="up-to-date"'), 'up-to-date branch must render a role="status" with data-action-state="up-to-date"');
-      assert(selection.includes("'board-up-to-date'"), 'eligibilityReasons must include board-up-to-date');
-      assert(selection.includes('actionVisible: !boardUpToDate'), 'onRuntimeSnapshot must report actionVisible as !boardUpToDate');
-
-      // The exact gate: only an explicit true, not running, not recovering.
-      assert(selection.includes('upToDate === true && !running && !recoveryError'), 'boardUpToDate must be gated on upToDate === true && !running && !recoveryError');
-
-      // Ordering: the up-to-date <p> branch must come AFTER the recoveryError
-      // retry/cancel branch and BEFORE the primary action button branch.
-      const recoveryAt = selection.indexOf('recoveryError ? (');
-      const upToDateAt = selection.indexOf('data-action-state="up-to-date"');
-      const primaryButtonAt = selection.indexOf(
-        '<button',
-        selection.indexOf(') : (', selection.indexOf('data-action-state="up-to-date"')),
-      );
-      assert(recoveryAt !== -1 && upToDateAt !== -1 && primaryButtonAt !== -1, 'all three branches must be present');
-      assert(recoveryAt < upToDateAt, 'the up-to-date branch must render after the recovery retry/cancel branch');
-      assert(upToDateAt < primaryButtonAt, 'the up-to-date branch must render before the primary action button branch');
-    },
-  },
-  {
     name: 'canFinishPausedBoardSearch is true only for a paused, active, non-cancelling searches-phase plan',
     run: async () => {
       const pausedPlan = () => ({

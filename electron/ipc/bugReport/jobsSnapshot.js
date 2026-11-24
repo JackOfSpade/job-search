@@ -69,7 +69,6 @@ export function describeCardWalkDescriptionRoute(route) {
     `panel-fallback ${n(route.fromPanel)}/${n(route.panelFallback)} described`,
     `job-page-stop ${code(route.stopReason)}${route.routeOffAtStart === true ? ' (route already off)' : ''}`,
     `source job-page-stop ${code(route.sourceStopReason)}`,
-    ...(n(route.jobPageOtherCountry) > 0 ? [`job pages on Glassdoor's other country site ${n(route.jobPageOtherCountry)} of ${n(route.jobPageEligible)}`] : []),
     ...(describeDescriptionRouteIneligible(route.jobPageIneligible) ? [`job pages not allowed: ${describeDescriptionRouteIneligible(route.jobPageIneligible)}`] : []),
     ...(n(route.silentMisses) > 0 ? [`job-page-unread ${n(route.silentMisses)} (sent to panel)`] : []),
     ...(route.detailTabFailed === true ? ['job-page tab could not open (sent to panel)'] : []),
@@ -4260,7 +4259,7 @@ function diagnosticSourceData(source) {
 }
 
 // Exported so Node Diagnostics reads the same admission as the Board section.
-export function sourceAdmissionKind(source, boardId = null) {
+function sourceAdmissionKind(source, boardId = null) {
   const sourceData = diagnosticSourceData(source);
   // Renderer report redaction replaces `scoredJobs` with a count. Terminal
   // admission needs only its zero/nonzero distinction, so restore one inert
@@ -4482,7 +4481,7 @@ export function recoveryClaimMap(rows) {
 
 // The report's copy of a card has its job rows removed (only a count is
 // kept). Rules that only ask "does the card hold jobs" get a stand-in row.
-export function reportScoredJobsStandIn(data) {
+function reportScoredJobsStandIn(data) {
   const rows = boardDiagnosticValue(data, 'scoredJobs');
   if (Array.isArray(rows)) return rows;
   const count = boardDiagnosticValue(data, 'scoredJobsCount');

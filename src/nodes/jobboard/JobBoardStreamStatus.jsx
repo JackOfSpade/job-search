@@ -5,7 +5,7 @@ import React from 'react';
  * line per search, and what the Board has done with the listings so far. The
  * Board shows this; it never starts, pauses or steers a search.
  */
-export function JobBoardStreamStatus({ modules = [], summary = null, notice = null, building = false, behind = false, onStopBuilding = null }) {
+export function JobBoardStreamStatus({ modules = [], summary = null, notice = null, building = false, behind = false, checking = false, onStopBuilding = null }) {
   if (!Array.isArray(modules) || modules.length === 0) {
     return (
       <p className="px-3 pb-2 text-center text-[10px] leading-snug text-white/35" data-testid="job-board-stream-status">
@@ -33,6 +33,7 @@ export function JobBoardStreamStatus({ modules = [], summary = null, notice = nu
         </div>
       ))}
       <p className="text-[10px] leading-snug text-white/35">{parts.join(' · ')}</p>
+      {checking && !building && <p className="text-[10px] leading-snug text-blue-300/70">Checking and scoring new listings…</p>}
       {building && (
         <div className="flex items-center justify-between gap-2">
           <p className="text-[10px] leading-snug text-blue-300/70">Adding new listings to the Board…</p>
@@ -46,7 +47,7 @@ export function JobBoardStreamStatus({ modules = [], summary = null, notice = nu
           )}
         </div>
       )}
-      {!building && behind && <p className="text-[10px] leading-snug text-white/35">New listings will be added shortly.</p>}
+      {!building && !checking && behind && <p className="text-[10px] leading-snug text-white/35">New listings will be added shortly.</p>}
       {notice && <p className="text-[10px] leading-snug text-amber-300/80" role="status">{notice}</p>}
     </div>
   );

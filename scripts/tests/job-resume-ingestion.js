@@ -2089,7 +2089,6 @@ export default [
         const safeIdleNone = deletionHook.indexOf("if (result?.status === 'none')", nullRunCancellation);
         const staleBoardRejected = deletionHook.indexOf("result?.status === 'stale'", safeIdleNone);
         const unavailableIdleBoard = deletionHook.indexOf('!boardWillBeDeleted && jobBoardHasCancellableRecovery(board)', staleBoardRejected);
-        const staleChildRejected = deletionHook.indexOf("result?.status === 'stale'", unavailableIdleBoard);
         const deletionCommit = deletionHook.indexOf('const commitLevelNodes = getNodes?.() ?? cleanupSnapshotNodes;', manualRetirement);
         const queuedDeletionCommit = deletionHook.indexOf('const pendingCommits = committedTransactionsRef.current.get(transactionKey) || [];', deletionCommit);
         const postCommit = deletionHook.indexOf('const onNodesDelete = useCallback((committedNodes) => {', deletionCommit);
@@ -2130,9 +2129,7 @@ export default [
           && deletionHook.includes('if (!latestBoard || !jobBoardHasCancellableRecovery(latestBoard)) return;')
           && staleBoardRejected > safeIdleNone
           && unavailableIdleBoard > staleBoardRejected
-          && staleChildRejected > unavailableIdleBoard
           && deletionHook.includes('The affected Job Board changed while deletion was pending. Try deleting again.')
-          && deletionHook.includes('active Search changed while deletion was pending. Try deleting again.')
           && deletionCommit > manualRetirement
           && queuedDeletionCommit > deletionCommit
           && deletionHook.includes('return rejectDeletion(\n        error?.manualAiRetirementReceipts,\n        cleanupSnapshotNodes,\n        cleanupWorkflowIds,')

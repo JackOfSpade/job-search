@@ -180,7 +180,7 @@ export default [
       isCareerCompilationTask: () => false, isJobSearchConnectedToBoard: () => connected,
       findJobSearchBoardRecoveryOwner: () => null, getNodes: () => [], getEdges: () => [],
       manualAiStaleRecoveryActionRunIdRef: { current: null }, autoResumedManualAiRunRef: { current: null },
-      manualAiAutoResumeAttemptRef: { current: null }, cancelledBoardManualAiRunIdsRef: { current: cancelled },
+      manualAiAutoResumeAttemptRef: { current: null }, retiredManualAiRunIdsRef: { current: cancelled },
       setManualAiStaleRecoveryActionRunId() {}, setManualAiExplicitResumeRequest: value => { request = value; }, EventLogger: { log() {} },
     });
     continueSaved();
@@ -205,20 +205,25 @@ export default [
   } },
 
   {
-    name: 'Compiler-owned provider continuation does not require a Job Board identity or acquire a second lease',
+    name: 'A search takes its own queue turn unless its compile already holds one, and never needs a Job Board identity',
     async run() {
       const pipelineStart = source.indexOf('const runPipeline = useCallback');
       const pipelineEnd = source.indexOf('const startProcessing = useCallback', pipelineStart);
-      assert(pipelineStart >= 0 && pipelineEnd > pipelineStart);
       const pipeline = source.slice(pipelineStart, pipelineEnd);
-      assert(!pipeline.includes('acquireModuleRun'), 'runPipeline never acquires a lane of its own');
-      const start = pipeline.indexOf("      if (!orchestratorNodeId) throw new Error('A board-managed search requires an orchestrator node id.');");
+      assert(!source.includes('A board-managed search requires an orchestrator node id.'));
+      const start = pipeline.indexOf('      if (!queueManagedExternally) {');
       const end = pipeline.indexOf('\n\n      const laneTurnData', start);
       assert(start >= 0 && end > start);
-      const admit = Function('orchestratorNodeId',
-        `return (async () => { const currentId = 'fixture'; const updateGlobal = () => {}; const EventLogger = { log() {} }; ${pipeline.slice(start, end)} })();`);
-      await assert.rejects(admit(null), /requires an orchestrator/);
-      await admit('board');
+      assert(pipeline.slice(end).includes('lease?.release();'), 'the turn is always given back');
+      const admit = async (queueManagedExternally) => {
+        let taken = 0;
+        await Function('queueManagedExternally', 'moduleRunQueue',
+          `return (async () => { let lease = null; const currentId = 'fixture'; const updateGlobal = () => {}; const cancelled = () => false; const isJobWorkflowDeletionPending = () => false; ${pipeline.slice(start, end)} })();`)(
+          queueManagedExternally, { acquireModuleRun: async ({ onStart, lane }) => { assert.equal(lane, 'job-search'); onStart(); taken += 1; } });
+        return taken;
+      };
+      assert.equal(await admit(false), 1);
+      assert.equal(await admit(true), 0);
     },
   },
   {
@@ -286,8 +291,8 @@ export default [
       assert.equal(second.node.data.careerImportCompilation.status, 'approved');
       // Both real downstream runners skip only nested acquisition, preserving
       // all normal standalone/Board-authority and cancellation checks.
-      assert(!source.includes('if (!queueManagedByBoard && !queueManagedExternally) {'));
-      assert(source.includes('if (!boardManaged && !queueManagedExternally) lease = await moduleRunQueue.acquireModuleRun({'));
+      assert(source.includes('if (!queueManagedExternally) {'));
+      assert(source.includes('if (!queueManagedExternally) lease = await moduleRunQueue.acquireModuleRun({'));
     },
   },
   {

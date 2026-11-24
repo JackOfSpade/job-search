@@ -179,12 +179,6 @@ export function isSavedScrapeManualAiResume(resume) {
       || SAVED_SCRAPE_MANUAL_AI_RECOVERY_MODES.has(resume?.recoveryMode));
 }
 
-// Board selection returns `{ missingPlan: true }` for an orphan so the caller
-// can retire it. That diagnostic object is deliberately not execution
-// authority for an otherwise stale manual-AI handoff.
-export function isLiveManualAiRecoveryBoardOwner(owner) {
-  return !!owner && owner.missingPlan !== true;
-}
 
 // A normal manual handoff can restart a provider search. Only a valid, recent
 // marker may do that automatically; an explicit user stop, unknown, future,

@@ -18,10 +18,9 @@ import { readStatusCache, waitForPendingPlatformVerification } from '../accounts
 import { resetManualScraperDiagnostics, scrapeManualSources } from '../browser/manualScraper.js';
 import { acquireCanvasRecoveryRead } from '../canvasRecoveryPaths.js';
 import { currentJobAnalysisOperationAuthority, jobAnalysisOperationAuthorityReceipt, withCurrentJobAnalysisOperationAuthority } from '../jobAnalysisOperationAuthorityStore.js';
-import { validateJobBoardRunExecution } from '../jobBoardRunLease.js';
 import { parsePostedDate } from '../jobDateFilter.js';
 import { normalizeJobPreferencePlan, screenJobRolesByTitle } from '../jobPreferences.js';
-import { createListingStreamEmitter } from './listingStreamEmitter.js';
+import { createListingStreamEmitter, sendListingsToStream } from './listingStreamEmitter.js';
 import { jobListingStreamRoot } from '../sharedAppData.js';
 import { PAGE_TITLE_SCREEN_SOURCE_IDS, createPageTitleScreen, offTargetQueries, offTargetQueryLogLine, offTargetQueryWarning, suggestQueryRewordings } from './pageTitleScreen.js';
 import { getJobRoleScreenVerdictStore } from '../jobRoleScreenVerdicts.js';
@@ -36,7 +35,7 @@ import { getJobsSettings } from '../settings.js';
 import { CANCEL_CAUSE_LABELS, CHECKPOINT_PRESERVING_ABORT_CAUSES, JobOperationSupersededError, admitContinuationProviderWork, checkpointContinuationBeforeReply, claimExactJobRunExecution, isJobOperationSupersededError, normalizeCareerSnapshotIdentifier, requireSavedJobRecoveryCanvas, shouldDiscardJobRunAfterAbort } from './analysisStore.js';
 import { abortableDelay, authoritativeFreshJobSearchWindow, buildJobTasks, completedJobSourceIds, effectiveJobSearchWindow, enrichLinkedInDescriptionsLocked, getEgressIp, glassdoorPostedBucket, listWalkStoppedByProviderBlock, manualAiPreSearchRecoveryWindow, narrowJobSearchSourceWindows, runCooldownProbe, selectIndeedResumePlan, withFreshManualScraperTelemetry } from './collection.js';
 import { reconcileSearchFunnel, validateExactResumeRun } from './scoring.js';
-import { ACTIVE_SOURCE_IDS, ACTIVE_SOURCE_ID_SET, BACKGROUND_PROVIDER_ONLY_SOURCE_IDS, BROWSER_SCRAPE_ORDER, EXACT_RESUME_PROVIDER_ONLY_SOURCE_IDS, JOB_SOURCE_DISPLAY_NAMES, WALK_GUARD_WARNING_CODE, acceptProviderSearchResults, boundedDedupProvenance, boundedRecoveryBlockedUrls, canRecoverGatheredRunDirectly, capPlatformJobsAfterWindow, dedupByTitleCompany, extractExecutedGoogleQueryStrings, filterAndDedupJobsByPostedSince, filterJobsByDescriptionEvidence, getCompletedQueriesFromDetail, getEffectiveSourceWarning, getQueryProgressTotal, hasResolvedJobDescription, jobSourceAuthPreflightScope, jobSourceRecoveryDisposition, linkedInBrowserUnavailableWarning, linkedInShortDescriptionWarning, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes, mergeJobSourceCollectionCap, mergeRoleScreenedJobs, orderedBlockedManualSourceUrls, reconcileTitleRelevanceFunnel, refreshManualSourceUrlIndex, sanitizeWalkGuards, synthScrapeWarning, walkGuardWarning } from './sourceRules.js';
+import { ACTIVE_SOURCE_IDS, ACTIVE_SOURCE_ID_SET, BROWSER_SCRAPE_ORDER, EXACT_RESUME_PROVIDER_ONLY_SOURCE_IDS, JOB_SOURCE_DISPLAY_NAMES, WALK_GUARD_WARNING_CODE, acceptProviderSearchResults, boundedDedupProvenance, boundedRecoveryBlockedUrls, canRecoverGatheredRunDirectly, capPlatformJobsAfterWindow, dedupByTitleCompany, extractExecutedGoogleQueryStrings, filterAndDedupJobsByPostedSince, filterJobsByDescriptionEvidence, getCompletedQueriesFromDetail, getEffectiveSourceWarning, getQueryProgressTotal, hasResolvedJobDescription, jobSourceAuthPreflightScope, jobSourceRecoveryDisposition, linkedInBrowserUnavailableWarning, linkedInShortDescriptionWarning, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes, mergeJobSourceCollectionCap, mergeRoleScreenedJobs, orderedBlockedManualSourceUrls, reconcileTitleRelevanceFunnel, refreshManualSourceUrlIndex, sanitizeWalkGuards, synthScrapeWarning, walkGuardWarning } from './sourceRules.js';
 import { clearLinkedInCeiling, jobsTelemetry, linkedinCeiling, rememberLinkedInCeiling } from './state.js';
 import { canWriteJobResolveTelemetry, indeedPreflightObservationNote, indeedWarningRequiresManualVerification, recordHistoryWrite, recordJobSourceDispatch, recordJobSourceProgress, recordJobsSourceScope, recordLinkedinEnrichPass, restoreJobsTelemetryIfCurrentRun, syncIndeedSessionStatusFromScrape } from './telemetry.js';
 import electronPkg from 'electron';
@@ -68,7 +67,7 @@ export function finishedWithSavedSourceWarning(priorStatus) {
 export function registerSearchHandlers(ctx) {
   const { handleSafe, resolveRequiredPinnedCareerInputForHandler, runHttpSources, beforeSearchStageWrite, afterSearchProviderResult, settleScrapedRowsForScoring } = ctx;
   // ── Search Jobs (Multi-Source Phase 2) ────────────────────────────────────
-  handleSafe('search-jobs', async (event, { queries: rawQueries, nodeId, careerSnapshotId, operationAuthority = null, lastCompletedRunAt = null, initialLookbackDays = null, searchWindow: requestedSearchWindow = null, sourceSearchWindows = null, canvasFilePath, preferredLocation, rawLocation, collectionLimits, enabledSourceIds, jobPreferences = '', jobPreferencePlan = null, jobPreferencesInterpretation = null, countryScope = '', resume = false, resumeRunId = null, finishWithStaged = false, providerPhaseOnly: requestedProviderPhaseOnly = false, boardRecoveryClaim = null, profileFingerprint = null, manualAiPreSearchRecovery = null, sourceFinishedQueries = null, sourceReadKeys = null, sourceOwedKeys = null, runOrigin, profileInputMode }, signal) => {
+  handleSafe('search-jobs', async (event, { queries: rawQueries, nodeId, careerSnapshotId, operationAuthority = null, lastCompletedRunAt = null, initialLookbackDays = null, searchWindow: requestedSearchWindow = null, sourceSearchWindows = null, canvasFilePath, preferredLocation, rawLocation, collectionLimits, enabledSourceIds, jobPreferences = '', jobPreferencePlan = null, jobPreferencesInterpretation = null, countryScope = '', resume = false, resumeRunId = null, finishWithStaged = false, providerPhaseOnly: requestedProviderPhaseOnly = false, profileFingerprint = null, manualAiPreSearchRecovery = null, sourceFinishedQueries = null, sourceReadKeys = null, sourceOwedKeys = null, runOrigin, profileInputMode }, signal) => {
     // Provider collection deliberately has no raw profile argument.  Still
     // validate the pinned approved snapshot at this final admission boundary:
     // a deleted/replaced snapshot cannot keep an old query bundle running.
@@ -100,20 +99,6 @@ export function registerSearchHandlers(ctx) {
     if (!await searchIsCurrent()) return searchSupersededResult();
     const recoveryLease = await acquireCanvasRecoveryRead(canvasFilePath);
     canvasFilePath = recoveryLease.canvasFilePath || canvasFilePath;
-    const backgroundBoardProviderOperation = ['hidden-provider', 'board-orchestration']
-      .includes(boardRecoveryClaim?.operation)
-      ? boardRecoveryClaim.operation
-      : null;
-    const backgroundBoardProviderBootstrap = requestedProviderPhaseOnly === true
-      && resume !== true
-      && !!backgroundBoardProviderOperation
-      && validateJobBoardRunExecution({
-        canvasFilePath,
-        nodeId: boardRecoveryClaim?.nodeId,
-        boardRunId: boardRecoveryClaim?.boardRunId,
-        claimToken: boardRecoveryClaim?.claimToken,
-        operation: backgroundBoardProviderOperation,
-      }, { sender: event.sender });
     const exactExecution = resume === true && typeof resumeRunId === 'string' && resumeRunId
       ? claimExactJobRunExecution(canvasFilePath, nodeId, resumeRunId)
       : null;
@@ -189,17 +174,11 @@ export function registerSearchHandlers(ctx) {
     // widened window. stale maxAgeDays remains legacy-resume compatibility.
     const normalizedInitialLookbackDays = normalizeJobSearchInitialLookbackDays(initialLookbackDays);
     let activeSearchWindow = recoveredPreSearchWindow
-      || (backgroundBoardProviderBootstrap
-        // The Board froze this child window in its durable plan before its lane
-        // began. It may be older than the normal today/yesterday fresh-request
-        // allowance after a long interruption; retain the exact boundary and
-        // broaden only the provider horizon at this admitted recovery turn.
-        ? effectiveJobSearchWindow(requestedSearchWindow, null, null, new Date())
-        : authoritativeFreshJobSearchWindow(
-          lastCompletedRunAt,
-          normalizedInitialLookbackDays,
-          requestedSearchWindow,
-        ));
+      || authoritativeFreshJobSearchWindow(
+        lastCompletedRunAt,
+        normalizedInitialLookbackDays,
+        requestedSearchWindow,
+      );
     const appliedInitialLookbackDays = !resume
       && !recoveredPreSearchWindow
       && activeSearchWindow.completionTimestamp == null
@@ -209,7 +188,7 @@ export function registerSearchHandlers(ctx) {
     // Per-platform windows may only NARROW the run window, and they belong to the
     // renderer's fresh selection: recoveries and the Board bootstrap keep the run
     // window for every platform exactly as before.
-    let activeSourceSearchWindows = (recoveredPreSearchWindow || backgroundBoardProviderBootstrap)
+    let activeSourceSearchWindows = recoveredPreSearchWindow
       ? {}
       : narrowJobSearchSourceWindows(sourceSearchWindows, activeSearchWindow);
     const sourceWindowFor = (sourceId) => (
@@ -667,14 +646,10 @@ export function registerSearchHandlers(ctx) {
       ACTIVE_SOURCE_IDS,
       normalizedCollectionLimits,
     );
-    const providerPhaseSourceIds = backgroundBoardProviderBootstrap
-      ? new Set(activeSourceIds)
-      : resumeScope;
-    const providerPhaseAllowedSourceIds = backgroundBoardProviderBootstrap
-      ? BACKGROUND_PROVIDER_ONLY_SOURCE_IDS
-      : EXACT_RESUME_PROVIDER_ONLY_SOURCE_IDS;
+    const providerPhaseSourceIds = resumeScope;
+    const providerPhaseAllowedSourceIds = EXACT_RESUME_PROVIDER_ONLY_SOURCE_IDS;
     if (providerPhaseOnly && (
-      (!hasExactResumeToken && !backgroundBoardProviderBootstrap)
+      !hasExactResumeToken
       || finishSavedRecoveryRequested
       || !(providerPhaseSourceIds instanceof Set)
       || providerPhaseSourceIds.size === 0
@@ -822,7 +797,7 @@ export function registerSearchHandlers(ctx) {
     // ever running. Crash recovery has its own exact per-page ledger instead.
     const carriedQueriesBySource = {};
     let carriedQueryPlans = null;
-    if (!resume && !resumeStartPages && !recoveredPreSearchWindow && !backgroundBoardProviderBootstrap
+    if (!resume && !resumeStartPages && !recoveredPreSearchWindow
       && !skipProviderCollection && sourceFinishedQueries && typeof sourceFinishedQueries === 'object') {
       for (const sourceId of activeSourceIds) {
         if (sourceId !== 'linkedin' && !BROWSER_SCRAPE_ORDER.includes(sourceId)) continue;
@@ -858,7 +833,7 @@ export function registerSearchHandlers(ctx) {
         await assertSearchCurrent();
       }
       const readKeysAllowed = !resume && !resumeStartPages && !recoveredPreSearchWindow
-        && !backgroundBoardProviderBootstrap && sourceReadKeys && typeof sourceReadKeys === 'object';
+        && sourceReadKeys && typeof sourceReadKeys === 'object';
       for (const sourceId of activeSourceIds) {
         if (!BROWSER_SCRAPE_ORDER.includes(sourceId)) continue;
         const readKeys = readKeysAllowed && Object.hasOwn(sourceReadKeys, sourceId) && Array.isArray(sourceReadKeys[sourceId])
@@ -1550,6 +1525,28 @@ export function registerSearchHandlers(ctx) {
     // (they don't paginate through the page hook); browser sources stage
     // per-page via stageOnPage. So a crash anywhere in the long browser phase
     // already has every finished HTTP source's jobs on disk.
+    // Dice's full text is a plain public page read, so it starts as soon as Dice
+    // is done instead of after the slowest platform. Only listings worth opening
+    // are read: not already shown, and the right kind of role. The
+    // end-of-run pass reuses what was read here and reads whatever is missing.
+    let diceFullText = null;
+    const readDiceFullText = async (rows) => {
+      const found = { byUrl: new Map(), closedUrls: new Set() };
+      try {
+        let open = dedupAgainstHistory(rows, await loadJobsHistory(canvasFilePath)).kept;
+        if (pageScreenTargetTitles.length > 0 && open.length > 0) {
+          const screen = await screenJobRolesByTitle({ jobs: open, titles: pageScreenTargetTitles, signal: combinedSignal, callText: callLLMText, verdictStore: getJobRoleScreenVerdictStore(), meta: {} });
+          open = open.filter((_job, at) => screen?.verdictsByIndex?.[at]?.outcome !== 'mismatch');
+        }
+        const enriched = open.length > 0 ? await enrichDiceDescriptions(open, combinedSignal) : [];
+        found.closedUrls = new Set(enriched.structurallyDroppedUrls || []);
+        for (const job of enriched) if (job?.url) found.byUrl.set(job.url, job);
+        if (!combinedSignal.aborted) await listingStream.update(enriched);
+      } catch (error) {
+        if (!combinedSignal.aborted) logger.warn(`[Jobs][${nodeId}] Early Dice descriptions stopped (read at the end of the run instead): ${error?.message || error}`);
+      }
+      return found;
+    };
     const stageHttpSource = async ({ sourceId, jobs, warning = null, retryablePartial = false }) => {
       await assertSearchCurrent();
       await beforeSearchStageWrite({ phase: 'before-http-stage', sourceId, nodeId, runId: activeRunId });
@@ -1560,6 +1557,15 @@ export function registerSearchHandlers(ctx) {
       });
       await assertSearchCurrent();
       if (canvasFilePath && saved !== true) throw new Error(`Could not durably checkpoint ${sourceId}.`);
+      // Dice's list gives only a short teaser; its full text is fetched later. A
+      // listing scored on a teaser would be scored twice, so it waits on the
+      // Board without text until the update brings it.
+      const written = await listingStream.page({ sourceId, jobs: sourceId === 'dice'
+        ? (Array.isArray(jobs) ? jobs : []).map(job => ({ ...job, description: '', snippet: '' })) : jobs });
+      if (sourceId === 'dice' && listingStream.enabled && written.length > 0) {
+        const keys = new Set(written.map(sourceJobKey));
+        diceFullText = readDiceFullText(jobs.filter(job => keys.has(sourceJobKey(job))));
+      }
       // Same durability gap as the browser sources: an HTTP source finishes
       // early and then waits out the whole browser phase before the post-gather
       // loop records that it is done. Mark it here so a run that never reaches
@@ -1611,6 +1617,7 @@ export function registerSearchHandlers(ctx) {
       // caller abort already owns its signal/reason; do not overwrite it.
       if (!signal?.aborted && !pipelineAbort.signal.aborted) pipelineAbort.abort(error);
       if (gatherBranches) await Promise.allSettled(gatherBranches);
+      await listingStreamStatus(signal?.aborted ? 'run-paused' : 'run-failed', {});
       if (isJobOperationSupersededError(error)) {
         return searchSupersededResult();
       }
@@ -2381,7 +2388,12 @@ export function registerSearchHandlers(ctx) {
       const diceTextLength = job => Math.max(String(job?.description || '').length, String(job?.snippet || '').length);
       const diceTextLengthBefore = new Map(diceKept.map(j => [j.url, diceTextLength(j)]));
       await assertSearchCurrent();
-      const enriched = await enrichDiceDescriptions(diceKept, combinedSignal);
+      const early = (await diceFullText) || { byUrl: new Map(), closedUrls: new Set() };
+      await assertSearchCurrent();
+      const diceToRead = diceKept.filter(job => !early.byUrl.has(job.url) && !early.closedUrls.has(job.url));
+      const read = diceToRead.length > 0 ? await enrichDiceDescriptions(diceToRead, combinedSignal) : [];
+      const enriched = [...diceKept.filter(job => early.byUrl.has(job.url)).map(job => ({ ...job, ...early.byUrl.get(job.url) })), ...read];
+      Object.defineProperty(enriched, 'structurallyDroppedUrls', { value: [...early.closedUrls, ...(read.structurallyDroppedUrls || [])] });
       await assertSearchCurrent();
       const enrichedByUrl = new Map(enriched.map(j => [j.url, j]));
       // A Dice row confirmed closed on an ATS host is dropped, as LinkedIn does,
@@ -3345,8 +3357,9 @@ export function registerSearchHandlers(ctx) {
         });
         await assertSearchCurrent();
         if (saved !== true) return searchSupersededResult();
-        // Whatever changed on these rows since their page was read.
-        await listingStream.update(jobs);
+        // Whatever changed on these rows since their page was read, and any the
+        // stream does not have yet: every listing the run ends with is sent.
+        await listingStream.page({ sourceId, jobs, final: true });
       }
     }
     // This is the exact collection boundary: every selected platform has
@@ -3584,6 +3597,14 @@ export function registerSearchHandlers(ctx) {
     }
   }, { captureListingLiveness: true });
 
+
+  // Listings a Job Search card holds that did not come through a run's own
+  // pages: recovered by Solve or Resume, or what a run ends with.
+  handleSafe('send-search-listings', async (_event, { canvasFilePath, nodeId, runId, jobs, run = null, finished = false } = {}) => {
+    const root = canvasFilePath ? jobListingStreamRoot() : null;
+    if (!root || typeof nodeId !== 'string' || !nodeId || typeof runId !== 'string' || !runId) return { success: true, sent: null };
+    return { success: true, ...await sendListingsToStream({ root, streamId: nodeId, runId, jobs, run, finished: finished === true }) };
+  });
 
   handleSafe('search-jobs-single-source', async (event, { query, sourceId, searchWindow, maxAgeDays, canvasFilePath, nodeId, jobRunId = null, preferredLocation, collectionLimits, enabledSourceIds, continuationIntentId = null, continuationLeaseToken = null, careerSnapshotId = null, operationAuthority = null, parentArtifactFingerprint = null }, signal) => {
     requireSavedJobRecoveryCanvas(canvasFilePath);

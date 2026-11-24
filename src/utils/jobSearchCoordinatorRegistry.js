@@ -15,78 +15,36 @@ function deferIdentityRemoval(registrations, nodeId, registration) {
 }
 
 /**
- * Stateful, renderer-independent registry for Board/Search coordination.
- * Search unmount closes new work immediately but keeps its exact canceller for
- * the cleanup turn. Boards expose cancellation only, so a closing Board must
- * likewise remain cancellable until its identity-checked deferred removal.
+ * Stateful, renderer-independent registry of the mounted Job Search and Job
+ * Board cards, so quitting the app can pause each one and deleting a Board can
+ * cancel the build it is running. No card starts or stops another through it.
  */
 export function createJobSearchCoordinatorRegistry() {
   const searchRegistrations = new Map();
   const boardRegistrations = new Map();
 
-  const registerSearchModule = (nodeId, runner, canceller = null, pauser = null) => {
-    if (typeof nodeId !== 'string' || !nodeId.trim()) {
-      throw new Error('registerSearchModule requires a node id');
-    }
-    if (typeof runner !== 'function') {
-      throw new Error(`registerSearchModule requires a runner for ${nodeId}`);
-    }
-    if (canceller != null && typeof canceller !== 'function') {
-      throw new Error(`registerSearchModule requires a cancellation handler for ${nodeId}`);
-    }
-    const registration = { runner, canceller, pauser, closing: false };
-    searchRegistrations.set(nodeId, registration);
+  const register = (registrations, nodeId, registration) => {
+    registrations.set(nodeId, registration);
     return () => {
+      // A Board stays cancellable during unmount, so a deletion cleanup can
+      // still settle its build; a replacement wins through the identity check.
       registration.closing = true;
-      deferIdentityRemoval(searchRegistrations, nodeId, registration);
+      deferIdentityRemoval(registrations, nodeId, registration);
     };
   };
 
-  const hasSearchModule = (nodeId) => {
-    const registration = searchRegistrations.get(nodeId);
-    return !!registration && !registration.closing;
-  };
-
-  const runSearchModule = (nodeId, options = {}) => {
-    const registration = searchRegistrations.get(nodeId);
-    if (!registration || registration.closing) return Promise.reject(unavailable('search', nodeId));
-    return Promise.resolve().then(() => {
-      if (registration.closing || searchRegistrations.get(nodeId) !== registration) {
-        throw unavailable('search', nodeId);
-      }
-      return registration.runner(options);
-    });
-  };
-
-  const cancelSearchModule = (nodeId, options = {}) => {
-    const registration = searchRegistrations.get(nodeId);
-    if (!registration) return Promise.reject(unavailable('search', nodeId));
-    if (typeof registration.canceller !== 'function') {
-      const error = new Error(`Job Search Module ${nodeId} does not expose cancellation`);
-      error.code = 'JOB_SEARCH_MODULE_NOT_CANCELLABLE';
-      error.nodeId = nodeId;
-      return Promise.reject(error);
+  const registerSearchModule = (nodeId, pauser) => {
+    if (typeof nodeId !== 'string' || !nodeId.trim() || typeof pauser !== 'function') {
+      throw new Error('registerSearchModule requires a node id and pause handler');
     }
-    try {
-      return Promise.resolve(registration.canceller(options));
-    } catch (error) {
-      return Promise.reject(error);
-    }
+    return register(searchRegistrations, nodeId, { pauser, closing: false });
   };
 
   const registerBoardModule = (nodeId, canceller, pauser = null) => {
     if (typeof nodeId !== 'string' || !nodeId.trim() || typeof canceller !== 'function') {
       throw new Error('registerBoardModule requires a node id and cancellation handler');
     }
-    const registration = { canceller, pauser, closing: false };
-    boardRegistrations.set(nodeId, registration);
-    return () => {
-      // A Board has no runner to fence. Keep its exact canceller available
-      // during unmount so a deletion/navigation cleanup can still settle its
-      // current transaction; a replacement wins through the identity check.
-      registration.closing = true;
-      deferIdentityRemoval(boardRegistrations, nodeId, registration);
-    };
+    return register(boardRegistrations, nodeId, { canceller, pauser, closing: false });
   };
 
   const cancelBoardModule = (nodeId, options = {}) => {
@@ -114,9 +72,6 @@ export function createJobSearchCoordinatorRegistry() {
 
   return {
     registerSearchModule,
-    hasSearchModule,
-    runSearchModule,
-    cancelSearchModule,
     registerBoardModule,
     cancelBoardModule,
     pauseSearchModule,

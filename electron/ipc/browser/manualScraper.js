@@ -52,6 +52,7 @@ export {
   recordActivityBeat,
 } from './manualScraper/scrapeTelemetry.js';
 import {
+  recentPanelRequests,
   NAV_SETTLE_MS,
   CONTENT_TIMEOUT_MS,
   UNLIMITED_PAGE_BACKSTOP,
@@ -693,7 +694,9 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
       // retries the page we just reached, never speculates about another one.
       let providerTotalShortfallRecovery = null;
       let hitUnhandledPagination   = false;
-      const sourceDetailPacing = {};
+      // The site's request limit is on this machine, not on one run: a search
+      // resumed a minute after a pause must remember what it already asked for.
+      const sourceDetailPacing = { panelRequestTimes: recentPanelRequests(sourceId) };
       let sourceDetailBlockCode    = null;
       let sourceDetailBlockAt      = 0;    // ms epoch the block was (re)armed — drives the cooldown re-probe
       let sourceDetailBlockPage    = null; // first page whose descriptions were skipped, for the report

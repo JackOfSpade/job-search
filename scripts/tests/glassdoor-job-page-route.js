@@ -30,7 +30,7 @@ import { explicitSalaryCurrency, inferSalaryCurrency } from '../../src/utils/sal
 import { parseSalaryToNumeric } from '../../src/nodes/jobsearch/buildJobTree.js';
 import fs from 'node:fs';
 import { GLASSDOOR_EXTRACTOR } from '../../electron/extractors/jobs.js';
-import { glassdoorJobPageIneligibleCode, glassdoorJobPageIsOtherCountry, glassdoorJobPageTarget, withoutGlassdoorJobPageUrl } from '../../electron/ipc/browser/manualScraper/glassdoorJobPage.js';
+import { glassdoorJobPageIneligibleCode, glassdoorJobPageTarget, withoutGlassdoorJobPageUrl } from '../../electron/ipc/browser/manualScraper/glassdoorJobPage.js';
 import { describeDescriptionRouteIneligible } from '../../electron/ipc/browser/manualScraper/scrapeTelemetry.js';
 import { glassdoorCountryDomain } from '../../electron/ipc/browser/manualScraper/walkRules.js';
 import { sourceJobKey } from '../../src/utils/jobIdentity.js';
@@ -385,7 +385,7 @@ export default [
       assert.equal(result.boardClosedDetailKept, 1);
       assert.equal(result.descWarning.code, 'description-rate-limited', 'only the panel warning describes still-missing rows');
       assert.deepEqual(recorded[0], {
-        jobPageEligible: 4, jobPageIneligible: { 'not-job-listing': 1 }, jobPageOtherCountry: 0, jobPageOpened: 4, silentMisses: 0, detailTabFailed: false, fromJobPage: 1, jobPageClosed: 2,
+        jobPageEligible: 4, jobPageIneligible: { 'not-job-listing': 1 }, jobPageOpened: 4, silentMisses: 0, detailTabFailed: false, fromJobPage: 1, jobPageClosed: 2,
         panelFallback: 2, fromPanel: 1, stopReason: '429-first', routeOffAtStart: false, sourceStopReason: 'none',
         panelBlock: 'armed',
       });
@@ -646,7 +646,7 @@ export default [
     },
   },
   {
-    name: 'Glassdoor job pages may be on a language host or another Glassdoor country site, never another site',
+    name: 'Glassdoor job pages may be on a same-country language host, never another country or site',
     run() {
       const context = { listUrl: LIST_URL };
       for (const url of ['https://fr.glassdoor.ca/job-listing/a.htm?jl=1', 'https://www.glassdoor.ca/job-listing/a.htm?jl=1', 'https://glassdoor.ca/job-listing/a.htm?jl=1']) {
@@ -654,12 +654,12 @@ export default [
         assert.equal(decision.allowed, true, url);
         assert.equal(decision.reason, 'glassdoor-same-host-job-listing', url);
       }
-      // 2026-11-23: a United States search served on www.glassdoor.ca links its cards to www.glassdoor.com.
+      // 2026-11-23: tried for a United States search served on www.glassdoor.ca; refused 3 of 3 times live, so off.
       for (const url of ['https://fr.glassdoor.com/job-listing/a.htm?jl=1', 'https://www.glassdoor.com/job-listing/a.htm?jl=1',
         'https://www.glassdoor.co.uk/job-listing/a.htm?jl=1']) {
         const decision = descriptionNavigationDecision('glassdoor', url, context);
-        assert.equal(decision.allowed, true, url);
-        assert.equal(decision.reason, 'glassdoor-other-country-job-listing', url);
+        assert.equal(decision.allowed, false, url);
+        assert.equal(decision.reason, 'glassdoor-detail-other-country', url);
       }
       for (const url of ['https://api.cdn.glassdoor.ca/job-listing/a.htm?jl=1', 'https://fr.glassdoor.ca.evil.com/job-listing/a.htm?jl=1',
         'https://glassdoor.com.evil.com/job-listing/a.htm?jl=1', 'http://www.glassdoor.com/job-listing/a.htm?jl=1',
@@ -677,10 +677,8 @@ export default [
       assert.equal(glassdoorJobPageTarget({ url: 'https://www.glassdoor.com/job-listing/a.htm?jl=1' }, LIST_URL),
         'https://www.glassdoor.ca/job-listing/a.htm?jl=1');
       const usLinked = { url: 'https://www.glassdoor.ca/job-listing/a.htm?jl=1', glassdoorJobPageUrl: 'https://www.glassdoor.com/job-listing/a.htm?jl=1' };
-      assert.equal(glassdoorJobPageEligible(usLinked, LIST_URL), true, 'an as-linked address on another Glassdoor country site may be opened');
-      assert.equal(glassdoorJobPageTarget(usLinked, LIST_URL), 'https://www.glassdoor.com/job-listing/a.htm?jl=1', 'and is opened as linked, never pinned');
-      assert.equal(glassdoorJobPageIsOtherCountry(usLinked, LIST_URL), true);
-      assert.equal(glassdoorJobPageIsOtherCountry({ url: 'https://www.glassdoor.ca/job-listing/a.htm?jl=1' }, LIST_URL), false);
+      assert.equal(glassdoorJobPageEligible(usLinked, LIST_URL), false, 'an as-linked address on another Glassdoor country site is refused');
+      assert.equal(glassdoorJobPageTarget(usLinked, LIST_URL), 'https://www.glassdoor.com/job-listing/a.htm?jl=1', 'and is never pinned to look local');
     },
   },
   {
@@ -860,8 +858,7 @@ export default [
       const usRow = n => row(n, { url: `https://www.glassdoor.ca/partner/jobListing.htm?jl=${n}` });
       assert.equal(glassdoorJobPageIneligibleCode(usRow(1), LIST_URL), 'not-job-listing');
       assert.equal(glassdoorJobPageIneligibleCode(row(1), LIST_URL), null, 'a same-country job page may be opened');
-      assert.equal(glassdoorJobPageIneligibleCode(row(1, { glassdoorJobPageUrl: 'https://www.glassdoor.com/job-listing/a.htm?jl=1' }), LIST_URL), null,
-        'a job page on another Glassdoor country site may be opened');
+      assert.equal(glassdoorJobPageIneligibleCode(row(1, { glassdoorJobPageUrl: 'https://www.glassdoor.com/job-listing/a.htm?jl=1' }), LIST_URL), 'other-country');
       assert.equal(glassdoorJobPageIneligibleCode(row(2, { url: 'https://employer.example/apply/2' }), LIST_URL), 'not-job-listing');
       const recorded = [];
       const paced = [];
@@ -897,17 +894,6 @@ export default [
       state2.panelBlock = { code: 'description-rate-limited', at: 1900, reprobes: 0 };
       await expandGlassdoorDescriptions({ url: () => LIST_URL }, [usRow(4)], 'glassdoor', overlayBase, 1, null, { detailPacing: pacing2 }, null, cfg, deps);
       assert.equal(glassdoorPanelBlockIsSourceWide(pacing2), false);
-      // Job pages on the other country site are opened and counted for the report.
-      const recorded3 = [];
-      const opened = [];
-      await expandGlassdoorDescriptions({ url: () => LIST_URL },
-        [row(5, { glassdoorJobPageUrl: 'https://www.glassdoor.com/job-listing/a.htm?jl=5' }), row(6)], 'glassdoor', overlayBase, 2, null, { detailPacing: {} }, null, cfg, {
-          ...deps, record: route => recorded3.push(route),
-          byNavigation: async (_p, jobs) => { opened.push(...jobs.map(j => j.title)); return readNav(_p, jobs); },
-        });
-      assert.deepEqual(opened, ['Architect 5', 'Architect 6']);
-      assert.equal(recorded3[0].jobPageOtherCountry, 1);
-      assert.ok(describeCardWalkDescriptionRoute(recorded3[0]).includes("job pages on Glassdoor's other country site 1 of 2"));
     },
   },
 ];

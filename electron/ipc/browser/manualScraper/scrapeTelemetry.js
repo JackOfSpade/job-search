@@ -187,6 +187,7 @@ export function notePaceDetailOpened(sourceId, meta = {}) {
 const DESCRIPTION_ROUTE_STOP_CODES = new Set(['none', 'unreadable', 'no-reads', '429-first', '429-second', 'challenge']);
 // Why rows could not use their own job page: fixed codes and counts only.
 const DESCRIPTION_ROUTE_INELIGIBLE_LABELS = Object.freeze({
+  'other-country': 'on another Glassdoor country site than the search',
   'not-job-listing': 'not a Glassdoor job page link',
   'not-https': 'not an https link',
   'bad-url': 'unreadable link',

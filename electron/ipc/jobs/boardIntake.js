@@ -20,6 +20,7 @@
  * AI imports and is tested with plain functions.
  */
 import { jobAndVariantKeys } from '../../../src/utils/jobListingIdentity.js';
+import { listingHasText } from '../../../src/utils/listingContent.js';
 import { boardListingMark } from './boardListingStore.js';
 
 /** Listings judged per step: about one scoring batch, so little is redone after an interruption. */
@@ -94,7 +95,10 @@ export async function runBoardIntakeStep({ streamIds, state, deletedKeys = [], c
       const mark = boardListingMark(job);
       const known = candidates.get(key) || state.rows.get(key);
       const decidedForGood = known?.state === 'dropped' && ['seen', 'applied', 'deleted'].includes(known.reason);
-      if (!candidates.has(key) && (known?.mark === mark || decidedForGood)) {
+      // A copy without its text never replaces one the Board has read: a
+      // throttled re-read would otherwise take a scored job back to waiting.
+      const saysLess = !!known?.job && listingHasText(known.job) && !listingHasText(job);
+      if (saysLess || (!candidates.has(key) && (known?.mark === mark || decidedForGood))) {
         counts.unchanged += 1;
         position = record.next;
         continue;
@@ -105,13 +109,19 @@ export async function runBoardIntakeStep({ streamIds, state, deletedKeys = [], c
     }
     budget -= candidates.size;
 
+    // Judging can take minutes, so what the search is doing is saved first. No
+    // position moves here: an interruption reads these records again.
+    if (candidates.size > 0 && (records.length > 0 || latestStatus)) {
+      await deps.save([...records, ...(latestStatus ? [{ t: 'status', streamId, status: latestStatus }] : [])]);
+      records.length = 0;
+    }
     const judged = await judgeListings({
       entries: [...candidates.values()], streamId, counts, deleted, careerSnapshotId, deps,
       runFor: runId => runs.get(runId) || state.runs.get(runKey(streamId, runId)) || {},
       seenLoader: async () => (seen ||= await deps.loadSeen()),
     });
     records.push(...judged);
-    if (latestStatus) records.push({ t: 'status', streamId, status: latestStatus });
+    if (latestStatus && candidates.size === 0) records.push({ t: 'status', streamId, status: latestStatus });
     const moved = JSON.stringify(position) !== JSON.stringify(startPosition);
     // The position goes last: never ahead of the rows it covers.
     if (moved) records.push({ t: 'pos', streamId, position });

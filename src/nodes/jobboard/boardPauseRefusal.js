@@ -33,7 +33,6 @@ const wasAlreadyPaused = prior => prior?.pausedByUser === true && prior?.autoRes
  * The node-data patch that takes back the pause marks one pause attempt set.
  *
  * `applied` is what that attempt recorded when it wrote the marks:
- *   plan:   { boardRunId, prior }                 for boardScanResume
  *   marker: { runId, existed, priorValue, prior } for manualAiResume
  * A mark is restored only when the saved record still names the same run and
  * still carries the paused flags. Anything else belongs to a newer writer and
@@ -41,11 +40,6 @@ const wasAlreadyPaused = prior => prior?.pausedByUser === true && prior?.autoRes
  */
 export function boardPauseRestorePatch(data, applied, now = Date.now()) {
   const patch = {};
-  const plan = data?.boardScanResume;
-  if (applied?.plan && plan && (plan.boardRunId ?? null) === (applied.plan.boardRunId ?? null)
-    && stillPausedByThisAttempt(plan) && !wasAlreadyPaused(applied.plan.prior)) {
-    patch.boardScanResume = withPauseFlags(plan, applied.plan.prior, now);
-  }
   const marker = data?.manualAiResume;
   if (applied?.marker && marker && marker.runId === applied.marker.runId && stillPausedByThisAttempt(marker)
     && !(applied.marker.existed && wasAlreadyPaused(applied.marker.prior))) {
@@ -86,50 +80,13 @@ export function boardPauseBackendAnswer(acknowledgement, backendError = null, { 
 }
 
 /**
- * Decide what a finished pause attempt proved.
- *
- * `children` are the Promise.allSettled results of the child Search pauses.
- * A child that answered `idle` had nothing running and is not counted as
- * paused work.
- *
- * The marks stay only when every active Search really paused and saved, the
- * Board is in its searches phase, and it holds no Combine handoff of its own:
- * then "Search paused and saved" is true and un-marking would let a restart
- * resume searches the person deliberately paused. In every other unconfirmed
- * case some work was not proven stopped, so the marks are restored.
+ * Decide what a finished pause attempt proved. The marks stay only when the
+ * stop was confirmed; otherwise the work was not proven stopped.
  */
-export function classifyBoardPauseOutcome({ acknowledgement, backendError = null, children = [], phase = null, hasCombineMarker = false, drainedBeforeAnswer = false } = {}) {
+export function classifyBoardPauseOutcome({ acknowledgement, backendError = null, drainedBeforeAnswer = false } = {}) {
   const backend = boardPauseBackendAnswer(acknowledgement, backendError, { drainedBeforeAnswer });
-  let paused = 0;
-  let idle = 0;
-  let failed = 0;
-  for (const child of children) {
-    if (child?.status === 'fulfilled' && child.value?.success === true) {
-      if (child.value.idle === true) idle += 1; else paused += 1;
-    } else failed += 1;
-  }
-  const confirmed = backend.kind === 'confirmed' && failed === 0;
-  const searchesPhase = !phase || phase === 'searches';
-  const keepMarks = !confirmed && failed === 0 && paused > 0 && searchesPhase && !hasCombineMarker;
-  return {
-    confirmed,
-    backend: backend.kind,
-    reason: backend.reason,
-    searches: { total: children.length, paused, idle, failed },
-    restoreMarks: !confirmed && !keepMarks,
-  };
-}
-
-function searchesSentence({ paused, failed }) {
-  const active = paused + failed;
-  if (active === 0) return '';
-  if (failed === 0) return active === 1 ? 'The active Search paused and saved.' : `All ${active} active Searches paused and saved.`;
-  if (paused === 0) {
-    return active === 1
-      ? 'The active Search did not confirm its pause and may still be running.'
-      : `None of the ${active} active Searches confirmed a pause; they may still be running.`;
-  }
-  return `${paused} of ${active} active Searches paused and saved; ${failed} did not confirm and may still be running.`;
+  const confirmed = backend.kind === 'confirmed';
+  return { confirmed, backend: backend.kind, reason: backend.reason, restoreMarks: !confirmed };
 }
 
 function backendSentence({ backend, reason }) {
@@ -148,15 +105,11 @@ function backendSentence({ backend, reason }) {
  * whether the paused marks were actually taken back.
  */
 export function boardPauseRefusalMessage(outcome, { marksRestored = false } = {}) {
-  const parts = [
+  return [
     'Pause & save was not confirmed.',
-    searchesSentence(outcome.searches),
     backendSentence(outcome),
     marksRestored
-      ? 'The Job Board is not marked paused. Retry to pick this Board run back up.'
-      : outcome.restoreMarks
-        ? 'The Job Board\'s paused mark was left as it is (it was already paused, or its saved run changed meanwhile).'
-        : 'The Job Board stays marked paused; Continue resumes this exact run.',
-  ];
-  return parts.filter(Boolean).join(' ');
+      ? 'The Job Board is not marked paused. It builds again on its own.'
+      : 'The Job Board\'s paused mark was left as it is (it was already paused, or its saved run changed meanwhile).',
+  ].join(' ');
 }

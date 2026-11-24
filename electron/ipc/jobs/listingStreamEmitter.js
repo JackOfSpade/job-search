@@ -17,7 +17,9 @@
 import { filterProvablyOutsideCountryScope } from '../../../src/utils/jobLocation.js';
 import { filterJobsByPostedSince } from '../jobDateFilter.js';
 import crypto from 'node:crypto';
-import { appendJobListingStreamRecords, jobListingStreamKeyFor } from '../jobListingStream.js';
+import { listingContentText, listingHasText } from '../../../src/utils/listingContent.js';
+import { normalizeJobsMarkup, repairJobsMojibake } from '../../../src/utils/textEncoding.js';
+import { appendJobListingStreamRecords, jobListingStreamKeyFor, readJobListingStream } from '../jobListingStream.js';
 
 /** Status codes the Search side writes. Fixed, so a reader can show them as text it owns. */
 export const LISTING_STREAM_STATUS_CODES = Object.freeze([
@@ -27,7 +29,63 @@ export const LISTING_STREAM_STATUS_CODES = Object.freeze([
 // What a listing said when it was last written, so a row that comes round
 // again unchanged is not written twice and a changed one becomes an update.
 function contentMark(job) {
-  return crypto.createHash('sha1').update(JSON.stringify(job)).digest('hex');
+  return crypto.createHash('sha1').update(listingContentText(job)).digest('hex');
+}
+
+/**
+ * Send listings that reached a Job Search outside its page-by-page run (a
+ * Solve, a Resume, a late refresh) or that a run ends with. What the stream
+ * already holds is read first, so an unchanged listing is never written twice
+ * and a changed one becomes an update. Returns how many listings this run has
+ * sent in all.
+ */
+export async function sendListingsToStream({ root, streamId, runId, jobs = [], run = null, finished = false, now = () => Date.now() }) {
+  const marks = new Map();
+  const withText = new Set();
+  const sentByRun = new Set();
+  let runKnown = false;
+  for (let position = null, atEnd = false; !atEnd;) {
+    const read = await readJobListingStream(root, streamId, position, { limit: 5000 });
+    for (const record of read.records) {
+      if (record.type === 'status') {
+        if (record.code === 'run-started' && record.runId === runId) runKnown = true;
+        continue;
+      }
+      marks.set(record.key, contentMark(record.job));
+      if (listingHasText(record.job)) withText.add(record.key);
+      if (record.runId === runId) sentByRun.add(record.key);
+    }
+    position = read.position;
+    atEnd = read.atEnd || read.records.length === 0;
+  }
+  const records = [];
+  let listings = 0;
+  let updates = 0;
+  for (const job of cleaned(jobs)) {
+    const key = jobListingStreamKeyFor(job);
+    if (!key) continue;
+    const mark = contentMark(job);
+    if (sentByRun.has(key) && (marks.get(key) === mark || (withText.has(key) && !listingHasText(job)))) continue;
+    const type = sentByRun.has(key) ? 'update' : 'listing';
+    if (type === 'listing') listings += 1; else updates += 1;
+    marks.set(key, mark);
+    sentByRun.add(key);
+    records.push({ type, key, runId, sourceId: typeof job.source === 'string' ? job.source : null, job });
+  }
+  // The reader judges a listing by the run that found it, so the run comes first.
+  if (records.length > 0 && !runKnown && run && typeof run === 'object') records.unshift({ type: 'status', code: 'run-started', runId, run });
+  if (finished) records.push({ type: 'status', code: 'run-finished', runId });
+  await appendJobListingStreamRecords(root, streamId, records, { now: now() });
+  return { listings, updates, sent: sentByRun.size };
+}
+
+// The same text cleanup every row gets at the end of a run, done before a
+// listing is first sent, so that cleanup is not mistaken for a changed listing.
+// Copies, because the run still holds the originals.
+function cleaned(jobs) {
+  const rows = (Array.isArray(jobs) ? jobs : []).filter(job => job && typeof job === 'object').map(job => structuredClone(job));
+  repairJobsMojibake(rows);
+  return normalizeJobsMarkup(rows);
 }
 
 function boundedText(value, max = 200) {
@@ -53,6 +111,7 @@ export function createListingStreamEmitter({
   const enabled = typeof root === 'string' && !!root && typeof streamId === 'string' && !!streamId;
   const limit = Number.isFinite(Number(jobsPerPlatform)) && Number(jobsPerPlatform) > 0 ? Math.floor(Number(jobsPerPlatform)) : Infinity;
   const sentKeysBySource = new Map();
+  const withText = new Set();
   const counts = { listings: 0, updates: 0, outsideCountry: 0, beforeWindow: 0, repeated: 0, overLimit: 0, unreadable: 0 };
 
   const write = async (records) => {
@@ -78,9 +137,10 @@ export function createListingStreamEmitter({
      * One saved results page. Returns the listings written.
      * `seedOnly` records rows as already sent without writing them (a resumed
      * run's earlier pages were written by the attempt that read them).
+     * `final` marks the rows the run ended with.
      */
-    async page({ sourceId, query = '', queryIndex = null, queryTotal = null, page = null, jobs = [], seedOnly = false } = {}) {
-      const rows = (Array.isArray(jobs) ? jobs : []).filter(job => job && typeof job === 'object');
+    async page({ sourceId, query = '', queryIndex = null, queryTotal = null, page = null, jobs = [], seedOnly = false, final = false } = {}) {
+      const rows = cleaned(jobs);
       if (rows.length === 0) return [];
       const inCountry = filterProvablyOutsideCountryScope(rows, location).jobs;
       counts.outsideCountry += rows.length - inCountry.length;
@@ -96,13 +156,18 @@ export function createListingStreamEmitter({
         if (sent.has(key)) {
           // The same listing read again. Unchanged: nothing to say. Changed (a
           // description that was owed has arrived): the reader gets an update.
-          if (sent.get(key) === mark || seedOnly) { counts.repeated += 1; continue; }
+          // A re-read that came back without its text (the site was throttling)
+          // says less than what was sent, so it is not an update.
+          if (sent.get(key) === mark || seedOnly || (withText.has(key) && !listingHasText(job))) { counts.repeated += 1; continue; }
+          if (listingHasText(job)) withText.add(key);
           sent.set(key, mark);
           records.push({ type: 'update', key, runId, sourceId, job });
           continue;
         }
-        if (sent.size >= limit) { counts.overLimit += 1; continue; }
+        // The run's final rows already obey its limit.
+        if (!final && sent.size >= limit) { counts.overLimit += 1; continue; }
         sent.set(key, mark);
+        if (listingHasText(job)) withText.add(key);
         if (seedOnly) continue;
         records.push({ type: 'listing', key, runId, sourceId, query: boundedText(query), queryIndex, page, job });
       }
@@ -130,13 +195,14 @@ export function createListingStreamEmitter({
      */
     async update(jobs = []) {
       const records = [];
-      for (const job of Array.isArray(jobs) ? jobs : []) {
+      for (const job of cleaned(jobs)) {
         const key = jobListingStreamKeyFor(job);
         const sourceId = typeof job?.source === 'string' ? job.source : null;
         const sent = sourceId ? sentKeysBySource.get(sourceId) : null;
         if (!key || !sent?.has(key)) continue;
         const mark = contentMark(job);
-        if (sent.get(key) === mark) continue; // nothing new to say
+        if (sent.get(key) === mark || (withText.has(key) && !listingHasText(job))) continue; // nothing new to say
+        if (listingHasText(job)) withText.add(key);
         sent.set(key, mark);
         records.push({ type: 'update', key, runId, sourceId, job });
       }

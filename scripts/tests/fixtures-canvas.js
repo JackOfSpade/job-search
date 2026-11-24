@@ -5653,7 +5653,7 @@ export default [
       'only the matching hub can Resume a modern recovery; an owner-unknown legacy offer can be retired only by Clear career data, and missing profile/query eligibility keeps every checkpoint intact');
       assert(source.includes('resumeRunId: offer.runId || null'),
         'the crash-resume IPC request carries the offered run token for backend ownership validation');
-      assert(source.includes('{!boardRecoveryOwnsActions && resumeRunActionable && <button'),
+      assert(source.includes('{resumeRunActionable && <button'),
         'the standalone Resume button must be rendered off resumeRunActionable, not the location-only canResumeOffer; connected or still-reserved Board recoveries defer continuation to their Board');
       const resumeBannerStart = source.indexOf('const resumeBanner = showUnfinishedRunBanner ? (');
       const resumeBannerEnd = source.indexOf('const pausedManualAiRecovery', resumeBannerStart);
@@ -5746,7 +5746,6 @@ export default [
       assert(source.includes('platformsVerifyingRef.current') && source.includes('handleRerun'),
         'handleRerun keeps its platformsVerifying guard');
       assert(emptyState.includes('inputDropsBlocked && hasCareerIdentity')
-        && emptyState.includes('Ready — search from the connected Job Board, or clear these files to use different ones')
         && emptyState.includes('Clear career files')
         && emptyState.includes('onConfirm={handleClearCareerFiles}'),
       'a hub holding career files must offer the clear action, and a hub holding none must not claim files are retained');
@@ -5849,8 +5848,8 @@ export default [
       // files costs a full Re-run + Reset just to reach the empty state.
       // The done state's Clear Career Data keeps saved jobs (handleClearCareerData);
       // the paused state's is the full clear (handleClearCareerFiles).
-      assert((source.match(/onClearCareerFiles=\{activeBoardRecoveryOwnerKey \? null : handleClearCareer(?:Files|Data)\}/g) || []).length >= 2,
-        'the done and paused states retain the clear action after a successful run, except while a durable Board recovery owns the module and would reject it');
+      assert((source.match(/onClearCareerFiles=\{handleClearCareer(?:Files|Data)\}/g) || []).length >= 2,
+        'the done and paused states retain the clear action after a successful run');
       const doneState = fs.readFileSync(path.resolve('src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8');
       const doneClearStart = doneState.indexOf('{onClearCareerFiles && (!careerCleared || careerCompileFailed) && (');
       const doneClearEnd = doneState.indexOf('/>', doneClearStart);
@@ -5865,7 +5864,7 @@ export default [
       const sourcesReadyStart = source.indexOf("{hubState === 'sources-ready' && (");
       const sourcesReadyEnd = source.indexOf("hubState === 'done'", sourcesReadyStart);
       const sourcesReadyWiring = source.slice(sourcesReadyStart, sourcesReadyEnd);
-      assert(sourcesReadyWiring.includes('onClearCareerFiles={activeBoardRecoveryOwnerKey ? null : handleClearCareerFiles}')
+      assert(sourcesReadyWiring.includes('onClearCareerFiles={handleClearCareerFiles}')
         && sourcesReadyState.includes('Clear career data')
         && /!locked && onClearCareerFiles/.test(sourcesReadyState),
       'an unlocked paused search exposes the wired Clear career data action, while locked and durable-Board-reserved cards render no dead control');

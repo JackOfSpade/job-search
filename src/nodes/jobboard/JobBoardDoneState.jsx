@@ -43,7 +43,6 @@ export function JobBoardDoneState({
   onRecombine,
   onClear,
   combining = false,
-  scanning = false,
   onRefreshOfficialPostings,
   onRetryIncompleteOfficialPostings,
   incompleteOfficialLookups = 0,
@@ -61,7 +60,7 @@ export function JobBoardDoneState({
   salaryNeedsRefresh = false,
 }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const actionsBusy = combining || scanning || officialPostingRefreshing || stageRerunning;
+  const actionsBusy = combining || officialPostingRefreshing || stageRerunning;
 
   // The merge counts preference exclusions separately, before totalIncoming.
   const mergeInputPostings = summaryCount(totalIncoming);
@@ -280,8 +279,8 @@ export function JobBoardDoneState({
                 ? 'Replace the hidden previous results with the completed searches’ empty result'
                 : 'Reuse saved scored searches, recheck outdated official postings, refresh salary research, and rebuild the board without another job-board search or scoring pass'}
             >
-              <RefreshCw size={9} className={combining || scanning ? 'animate-spin' : ''} />
-              {combining ? 'Combining…' : scanning ? 'Scanning…' : (canReplaceWithEmpty ? 'Clear stale results' : 'Re-combine')}
+              <RefreshCw size={9} className={combining ? 'animate-spin' : ''} />
+              {combining ? 'Combining…' : (canReplaceWithEmpty ? 'Clear stale results' : 'Re-combine')}
             </button>
           )}
           <button
