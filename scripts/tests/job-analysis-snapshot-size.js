@@ -6,17 +6,17 @@ import electronPkg from 'electron';
 import {
   __formatJobAnalysisPromptForTests,
   __prepareJobAnalysisSnapshotForWriteForTests,
-} from '../../electron/ipc/jobs.js';
+} from '../../dev/electron/ipc/jobs.js';
 import {
   __loadJobAnalysisSnapshotForTests,
   __recordOversizeSaveRefusalForTests,
   __saveJobAnalysisSnapshotForTests,
   readAnalysisArtifact,
   restoreJobAnalysisSnapshotAfterRead,
-} from '../../electron/ipc/jobs/analysisStore.js';
-import { getJobAnalysisPaths } from '../../electron/ipc/jobAnalysisPaths.js';
-import { readJobAnalysisRecoveryLifecycle } from '../../electron/ipc/jobAnalysisRecoveryLifecycle.js';
-import { findScoringRecoverySaveFailure } from '../../electron/ipc/bugReport/jobsSnapshot.js';
+} from '../../shared/electron/ipc/jobs/analysisStore.js';
+import { getJobAnalysisPaths } from '../../shared/electron/ipc/jobAnalysisPaths.js';
+import { readJobAnalysisRecoveryLifecycle } from '../../shared/electron/ipc/jobAnalysisRecoveryLifecycle.js';
+import { findScoringRecoverySaveFailure } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
 
 // A real 1076-job scoring run overflowed the 128 MiB recovery limit because
 // every preview batch stored its jobs twice: once as `jobs` and once as the
@@ -301,7 +301,7 @@ export default [
         assert.equal(findScoringRecoverySaveFailure(events, { ownerId: 'refusal-hub', runId: 'refusal-run', savedSnapshotCreatedAtMs: 1 }), null,
           'the report names the scoring save only for its own reason');
 
-        const store = fs.readFileSync(new URL('../../electron/ipc/jobs/analysisStore.js', import.meta.url), 'utf8');
+        const store = fs.readFileSync(new URL('../../shared/electron/ipc/jobs/analysisStore.js', import.meta.url), 'utf8');
         assert.match(store, /recordOversizeSaveRefusal\(error, snapshot, snapshot\.nodeId, 'checkpoint-too-large'\)/);
         assert.match(store, /recordOversizeSaveRefusal\(error, snapshot, options\?\.nodeId, 'description-recovery-too-large'\)/);
       } finally {

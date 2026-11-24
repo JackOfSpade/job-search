@@ -21,9 +21,9 @@ import {
   MAX_POSTING_VARIANT_URL_LENGTH,
   normaliseJobPostingVariants,
   normalizeJobListingExternalUrl,
-} from '../../electron/ipc/applicationBundle.js';
-import { normalisePostingVariants } from '../../electron/ipc/resumeHtml.js';
-import { projectOfficialPostingGenerationJob } from '../../src/utils/officialPostingPreparation.js';
+} from '../../apps/job-board/electron/ipc/applicationBundle.js';
+import { normalisePostingVariants } from '../../apps/job-board/electron/ipc/resumeHtml.js';
+import { projectOfficialPostingGenerationJob } from '../../shared/src/utils/officialPostingPreparation.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..');
@@ -257,7 +257,7 @@ export default [
   {
     name: 'pipeline: JobCard and local-AI carry postingVariants end to end through the shared normalizer',
     run: () => {
-      const jobCard = read('src/nodes/JobCardNode.jsx');
+      const jobCard = read('apps/job-board/src/nodes/JobCardNode.jsx');
       // The handoff payload must forward variants, and each external URL must
       // pass the same normalizer used for the primary listing before IPC.
       assert(jobCard.includes('projectOfficialPostingGenerationJob(sourceCard.data)')
@@ -272,7 +272,7 @@ export default [
       assert(jobCard.includes('const subtitleLocation = useMemo(') && jobCard.includes('Multiple locations'),
         'the card subtitle must resolve a bounded "Multiple locations" label');
 
-      const localAi = read('electron/ipc/localAiApplication.js');
+      const localAi = read('apps/job-board/electron/ipc/localAiApplication.js');
       assert(localAi.includes('postingVariants: normaliseJobPostingVariants(raw.postingVariants)'),
         'safeJob must retain only shared-normalized postingVariants');
       assert(/buildResumeDocument\(\{[\s\S]{0,4000}postingVariants: input\.job\?\.postingVariants/.test(localAi),
@@ -280,7 +280,7 @@ export default [
       assert(/import \{[^}]*\bnormaliseJobPostingVariants\b[^}]*\} from '\.\/applicationBundle\.js';/.test(localAi),
         'local-AI must import the shared normalizer from applicationBundle');
 
-      const resumeHtml = read('electron/ipc/resumeHtml.js');
+      const resumeHtml = read('apps/job-board/electron/ipc/resumeHtml.js');
       assert(resumeHtml.includes("} from './applicationBundle.js';") && resumeHtml.includes('normaliseJobPostingVariants'),
         'resumeHtml must use the shared normalizer rather than a duplicate policy');
     },

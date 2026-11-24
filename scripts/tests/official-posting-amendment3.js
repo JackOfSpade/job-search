@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {
   domainBrandMatchesEmployer, leadingTitleSegment, proveBidirectionalOwnership, registrableDomain,
-} from '../../electron/ipc/officialSourceHosts.js';
+} from '../../shared/electron/ipc/officialSourceHosts.js';
 import {
   canonicalLeadUrl, descriptionOverlap, flatPostingText, plainPostingText,
-} from '../../electron/ipc/officialPostingMatch.js';
+} from '../../shared/electron/ipc/officialPostingMatch.js';
 
 // AMENDMENT-3 sections 1-4 plus the small-pool resolutions R1 (best match with
 // margin among same-identity postings) and R2 (a small pool never accepts on

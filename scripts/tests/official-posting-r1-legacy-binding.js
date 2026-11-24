@@ -6,8 +6,8 @@ import { PDFDocument } from 'pdf-lib';
 import {
   __setLocalAiRenderPdfForTests, getLocalApplicationHandoff, hydratePinnedCareerAuthority,
   importLocalApplicationJob, localApplicationStatus, submitLocalApplicationHandoff,
-} from '../../electron/ipc/localAiApplication.js';
-import { openAuthorityLedgerStore } from '../../electron/ipc/applicationAuthorityLedgerStore.js';
+} from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { openAuthorityLedgerStore } from '../../apps/job-board/electron/ipc/applicationAuthorityLedgerStore.js';
 import { currentAuthorityFlowKit } from './local-ai-application.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
 
@@ -18,7 +18,7 @@ async function historicalQueueModule() {
   // Reproduce a genuine pre-flag queue writer: every authority digest, store
   // genesis and immutable anchor is produced normally from its former exact
   // skill shape. No frozen input or genesis hash is patched after creation.
-  const target = new URL('../../electron/ipc/localAiApplication.js?r1-flagless-queue-fixture', import.meta.url).href;
+  const target = new URL('../../apps/job-board/electron/ipc/localAiApplication.js?r1-flagless-queue-fixture', import.meta.url).href;
   const definition = 'function snapshotCareerSkillEvidence(snapshot) {';
   const historicalDefinition = `function snapshotCareerSkillEvidence(snapshot) {
     const projection = historicalFixtureModernProjection(snapshot);

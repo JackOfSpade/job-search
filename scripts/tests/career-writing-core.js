@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import * as writeVerify from '../../electron/ipc/applicationWriteVerify.js';
-import { claudeCliArgs, claudeStageProfile, CLAUDE_STAGE_PROFILES } from '../../electron/ipc/claudeApplicationRunner.js';
+import * as writeVerify from '../../apps/job-board/electron/ipc/applicationWriteVerify.js';
+import { claudeCliArgs, claudeStageProfile, CLAUDE_STAGE_PROFILES } from '../../apps/job-board/electron/ipc/claudeApplicationRunner.js';
 import {
   APPLICATION_STAGE_PROFILES, careerChangedFindingErrors, careerFactFindingErrors, careerInflationRules,
-} from '../../electron/ipc/careerWritingCore.js';
+} from '../../shared/electron/ipc/careerWritingCore.js';
 import { goldenDocuments, goldenFindings, goldenListing, goldenState } from '../fixtures/career-writing-core-golden-source.mjs';
 
 // Captured from applicationWriteVerify.js / claudeApplicationRunner.js BEFORE

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
-import { targetEmploymentFrames, assertSourceQuoteLinksFinalText, __pasteUnitGroundingErrorsForTests } from '../../electron/ipc/localAiApplication.js';
+import { targetEmploymentFrames, assertSourceQuoteLinksFinalText, __pasteUnitGroundingErrorsForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 const EMPLOYER = 'Northwind Labs';
 const WORK = 'dispatch rosters for freight routes';
@@ -465,7 +465,7 @@ export default [
   {
     name: 'Amendment 9 item 2 bounds masked blank runs repeated starts and raw spaces below 50 ms',
     async run() {
-      const guardUrl = new URL('../../electron/ipc/applicationEmploymentGuard.js', import.meta.url).href;
+      const guardUrl = new URL('../../apps/job-board/electron/ipc/applicationEmploymentGuard.js', import.meta.url).href;
       const rows = await new Promise((resolve, reject) => {
         const measurements = [];
         const worker = new Worker(`
@@ -628,7 +628,7 @@ export default [
   {
     name: 'Amendment 8 item 6 keeps every employment frame below 50 ms for long degenerate input',
     async run() {
-      const guardUrl = new URL('../../electron/ipc/applicationEmploymentGuard.js', import.meta.url).href;
+      const guardUrl = new URL('../../apps/job-board/electron/ipc/applicationEmploymentGuard.js', import.meta.url).href;
       const rows = await new Promise((resolve, reject) => {
         const worker = new Worker(`
           import('node:worker_threads').then(({ parentPort, workerData }) => import(workerData).then(({ targetEmploymentFrames: guard }) => {

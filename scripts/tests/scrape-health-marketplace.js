@@ -5,15 +5,15 @@ import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import {
   EBAY_ACTIVE_EXTRACTOR, EBAY_SOLD_EXTRACTOR, MERCARI_SOLD_EXTRACTOR, POSHMARK_SOLD_EXTRACTOR, SWAPPA_EXTRACTOR, SWAPPA_SOLD_EXTRACTOR,
-} from '../../electron/extractors/marketplace.js';
-import { extractAlgoliaHits, fetchAptDecoComps, fetchPriceChartingComps, fetchReverbListings, parsePriceChartingHtml } from '../../electron/extractors/apiExtractors.js';
-import { createScrapeAlarmStore } from '../../electron/ipc/scrapeAlarms.js';
-import { prepareHubPages } from '../../electron/ipc/listingStatusCheck.js';
-import { nativeReadToFetchResult } from '../../electron/ipc/browser/nativeChromeReader.js';
+} from '../../shared/electron/extractors/marketplace.js';
+import { extractAlgoliaHits, fetchAptDecoComps, fetchPriceChartingComps, fetchReverbListings, parsePriceChartingHtml } from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import { createScrapeAlarmStore } from '../../shared/electron/ipc/scrapeAlarms.js';
+import { prepareHubPages } from '../../shared/electron/ipc/listingStatusCheck.js';
+import { nativeReadToFetchResult } from '../../shared/electron/ipc/browser/nativeChromeReader.js';
 import {
   accumulateMarketplaceObservations, aptDecoShapeMissing, assessHubScan, assessMarketplaceScrape, priceChartingShapeMissing,
   reportMarketplaceScrapeHealth, reverbShapeMissing,
-} from '../../electron/ipc/marketplaceScrapeHealth.js';
+} from '../../shared/electron/ipc/marketplaceScrapeHealth.js';
 
 const fixture = name => fs.readFileSync(path.resolve('scripts/fixtures', name), 'utf8');
 const nth = keep => { let seen = 0; return match => (seen++ < keep ? match : 'x-gone'); };

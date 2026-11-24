@@ -1,5 +1,5 @@
 import { assert } from '../test-dependencies.js';
-import { formatPostedForDisplay } from '../../src/utils/jobPostedDate.js';
+import { formatPostedForDisplay } from '../../apps/job-board/src/utils/jobPostedDate.js';
 
 const NOW = new Date('2026-08-28T12:00:00Z');
 

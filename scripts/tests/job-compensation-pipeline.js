@@ -2,9 +2,9 @@ import { runInNewContext } from 'node:vm';
 import { assert, canonicalizeGeneratedUntrustedBoundaryNonces, RESEARCH_MIN_FIT_SCORE, compensationAssessmentCacheMatchesResearch, compensationCohortAssessmentFits, compensationCohortAssessmentMaxTokens, compensationResearchFingerprint, buildRoleFamilyBatchResearchPrompt, getRoleFamilyExperienceBandCache, packCompensationAssessmentBatches, packCompensationResearchBatches, parseCompensationResearchSections, planRoleFamilyAssessmentBatches, planRoleFamilyResearchBatches, roleFamilyAssessmentMaxTokens, saveRoleFamilyExperienceBandsBatch, tryGetStore, validateCompensationEvidenceBatchSubmission, validateRoleFamilyExperienceBandsBatchSubmission } from '../test-dependencies.js';
 import { readFileSync } from 'node:fs';
 import { readJobsSource } from './jobsSourceFixture.mjs';
-import { JOB_COMPENSATION_METHOD_VERSION } from '../../src/utils/jobCompensationVersion.js';
-import { buildCompensationAssessmentListings, buildCompensationPersonalSalaryEvidence, buildCompensationResearchPrompt, compensationContextForSalary, compensationPersonalizationSignature, compensationResearchCacheKey, COMPENSATION_RESEARCH_PROMPT_VERSION, researchCompensationAssessments, resolveCompensationCareerInputs } from '../../electron/ipc/jobs.js';
-import { createDependencyReadyQueue, mapAutomaticHandoffs, runAutomaticHandoffWorkers } from '../../src/utils/handoffScheduler.js';
+import { JOB_COMPENSATION_METHOD_VERSION } from '../../shared/src/utils/jobCompensationVersion.js';
+import { buildCompensationAssessmentListings, buildCompensationPersonalSalaryEvidence, buildCompensationResearchPrompt, compensationContextForSalary, compensationPersonalizationSignature, compensationResearchCacheKey, COMPENSATION_RESEARCH_PROMPT_VERSION, researchCompensationAssessments, resolveCompensationCareerInputs } from '../../dev/electron/ipc/jobs.js';
+import { createDependencyReadyQueue, mapAutomaticHandoffs, runAutomaticHandoffWorkers } from '../../shared/src/utils/handoffScheduler.js';
 import {
   classifyCompensationFitEligibility,
   parseGuaranteedCashOffer,
@@ -25,11 +25,11 @@ import {
   isAuditableCompensationSource,
   selectComparableEvidence,
   sourcesPresentInGroundedResearch,
-} from '../../electron/ipc/jobCompensation.js';
-import { ROLE_FAMILY_HANDOFF_BATCH_SIZE, COMPENSATION_COHORT_HANDOFF_BATCH_SIZE } from '../../electron/ipc/jobCompensationPlanning.js';
-import { COMPENSATION_ASSESSMENT_BASE_TOKENS, COMPENSATION_ASSESSMENT_PER_COHORT_TOKENS, COMPENSATION_ASSESSMENT_PER_ROW_TOKENS, BATCH_OUTPUT_TOKEN_BUDGET, MAX_COMPENSATION_COHORTS_PER_ASSESSMENT, MAX_COMPENSATION_ROWS_PER_ASSESSMENT_COHORT, MAX_ROLE_FAMILIES_PER_ASSESSMENT } from '../../electron/ipc/resultCaps.js';
-import { normalizeRemoteResidences } from '../../src/utils/jobSearchLocations.js';
-import { JOB_COMPENSATION_EVIDENCE_BATCH_SCHEMA, ROLE_FAMILY_EXPERIENCE_BANDS_BATCH_SCHEMA, ROLE_FAMILY_EXPERIENCE_BANDS_SCHEMA } from '../../electron/ipc/aiSchemas.js';
+} from '../../shared/electron/ipc/jobCompensation.js';
+import { ROLE_FAMILY_HANDOFF_BATCH_SIZE, COMPENSATION_COHORT_HANDOFF_BATCH_SIZE } from '../../apps/job-board/electron/ipc/jobCompensationPlanning.js';
+import { COMPENSATION_ASSESSMENT_BASE_TOKENS, COMPENSATION_ASSESSMENT_PER_COHORT_TOKENS, COMPENSATION_ASSESSMENT_PER_ROW_TOKENS, BATCH_OUTPUT_TOKEN_BUDGET, MAX_COMPENSATION_COHORTS_PER_ASSESSMENT, MAX_COMPENSATION_ROWS_PER_ASSESSMENT_COHORT, MAX_ROLE_FAMILIES_PER_ASSESSMENT } from '../../shared/electron/ipc/resultCaps.js';
+import { normalizeRemoteResidences } from '../../shared/src/utils/jobSearchLocations.js';
+import { JOB_COMPENSATION_EVIDENCE_BATCH_SCHEMA, ROLE_FAMILY_EXPERIENCE_BANDS_BATCH_SCHEMA, ROLE_FAMILY_EXPERIENCE_BANDS_SCHEMA } from '../../shared/electron/ipc/aiSchemas.js';
 
 export default [{
   name: 'Amounts tied to stipends, allowances and other extras are not salary',
@@ -894,12 +894,12 @@ Model prose happens to mention https://prose.example.test/untrusted.`);
     });
     assert(aborted.size === 0 && abortedReads === 0 && interrupted.size === 0,
       'a cancelled salary pass neither starts nor commits career reads after cancellation');
-    const source = readJobsSource('jobs');
+    const source = readJobsSource('registration');
     const boardSource = readJobsSource('boardHandlers');
     const handlerStart = boardSource.indexOf("handleSafe('research-job-compensation'");
     const handler = boardSource.slice(handlerStart, boardSource.indexOf("handleSafe(", handlerStart + 1));
     assert(handlerStart >= 0 && handler.includes('await resolveBoardCompensationCareerInputs(jobs, { signal, salaryCareerSnapshotId })')
-      && source.includes('dependencies.resolveCompensationCareerInputs || resolveCompensationCareerInputs')
+      && source.includes('dependencies.resolveCompensationCareerInputs || defaults.resolveCompensationCareerInputs')
       && handler.includes('signal, careerInputs, salaryCareerSnapshotId'),
     'the real IPC handler must resolve approved inputs itself before passing the host map into compensation research');
     return { uniqueApprovedReads: reads.length, resolvedSnapshots: inputs.size };
@@ -1608,7 +1608,7 @@ Model prose happens to mention https://prose.example.test/untrusted.`);
 }, {
   name: 'Competitive-salary report labels the fit gate separately from nested pre-research skips',
   run: () => {
-    const snapshotSource = readFileSync(new URL('../../electron/ipc/bugReport/jobsSnapshot.js', import.meta.url), 'utf8');
+    const snapshotSource = readFileSync(new URL('../../shared/electron/ipc/bugReport/jobsSnapshot.js', import.meta.url), 'utf8');
     assert(snapshotSource.includes('Scored input: ${rec(c.scoredInput)} job(s) = ${rec(c.skippedBelowFit)} below the fit threshold + ${rec(c.eligible)} fit-qualified at or above ${rec(c.minFitScore)}'),
       'the report must reconcile its input into the below-threshold and fit-qualified partitions, rather than imply eligible is a final research candidate count');
     assert(snapshotSource.includes('Of the fit-qualified jobs, skipped before market research: ${rec(c.skippedNoLocation)} with no resolvable location, ${rec(c.skippedNoCurrency)} with no resolvable market currency')
@@ -1623,7 +1623,7 @@ Model prose happens to mention https://prose.example.test/untrusted.`);
   // Contracts A + C: the compensation-research fit gate. The gate's boundary
   // check itself (rawScore >= RESEARCH_MIN_FIT_SCORE, and the unscored-vs-
   // known-low-score branch) lives inline in the non-exported async
-  // researchCompensationAssessments (electron/ipc/jobs.js ~1939-1963) — it is
+  // researchCompensationAssessments (dev/electron/ipc/jobs.js ~1939-1963) — it is
   // not exposed as an importable pure function, so it cannot be exercised
   // directly here (see the accompanying risk note). This test instead pins the
   // two things that ARE exported and load-bearing: the threshold constant

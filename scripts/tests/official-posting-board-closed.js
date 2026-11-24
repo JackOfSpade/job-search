@@ -11,38 +11,38 @@ import {
   __registerJobsHandlersForTests, filterJobsByDescriptionEvidence, getJobsTelemetry,
   mergeResolvedDescriptionRecoveryCandidate, reconcileSearchFunnel, registerJobsHandlers, retiredListingKeys,
   snapshotDescriptionRecoveryJobs,
-} from '../../electron/ipc/jobs.js';
-import { RESEARCH_MIN_FIT_SCORE } from '../../electron/ipc/researchGate.js';
-import { claimJobAnalysisOperationAuthority } from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
-import { readRunState, sanitizeLastRunReceipt } from '../../electron/ipc/jobRunStaging.js';
-import { buildJobRecoverySnapshot, buildJobsPipelineSnapshot } from '../../electron/ipc/bugReport/jobsSnapshot.js';
+} from '../../dev/electron/ipc/jobs.js';
+import { RESEARCH_MIN_FIT_SCORE } from '../../shared/electron/ipc/researchGate.js';
+import { claimJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
+import { readRunState, sanitizeLastRunReceipt } from '../../shared/electron/ipc/jobRunStaging.js';
+import { buildJobRecoverySnapshot, buildJobsPipelineSnapshot } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
 import {
   BOARD_CLOSED_REASONS, boardClosedBoardLabel, normalizeBoardClosed, normalizeOfficialPosting,
   officialResearchSettled, listingStateRank, OFFICIAL_POSTING_ROW_FIELDS, OFFICIAL_POSTING_TRAIL,
-} from '../../electron/ipc/officialPostingFields.js';
+} from '../../shared/electron/ipc/officialPostingFields.js';
 import {
   BOARD_CLOSED_DISPOSITIONS, boardClosedRetirement, boardClosedSetAside,
   boardClosedTelemetryBlock, isBoardClosedRow, mergeBoardClosedTelemetry, preferOpenRows,
   scoreSafeRowsWithBoardClosed, settleBoardClosedRows,
-} from '../../electron/ipc/officialPostingBoardClosed.js';
-import { createOfficialPostingRecoveryPassResolver, mergeOfficialPostingTelemetry, officialPostingDedup } from '../../electron/ipc/officialPostingService.js';
-import { shouldPersistOfficialPostingResult } from '../../electron/ipc/officialPostingResolver.js';
-import { officialPostingSemanticInputHash } from '../../electron/ipc/officialPostingSemantic.js';
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
+} from '../../shared/electron/ipc/officialPostingBoardClosed.js';
+import { createOfficialPostingRecoveryPassResolver, mergeOfficialPostingTelemetry, officialPostingDedup } from '../../shared/electron/ipc/officialPostingService.js';
+import { shouldPersistOfficialPostingResult } from '../../shared/electron/ipc/officialPostingResolver.js';
+import { officialPostingSemanticInputHash } from '../../shared/electron/ipc/officialPostingSemantic.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
 import {
   composeDetailBlockReprobeResult, didDetailBlockReprobeRecover, unavailableDetailDisposition,
-} from '../../electron/ipc/browser/manualScraper.js';
-import { markIndeedBoardClosed, needsIndeedDescriptionRetry } from '../../electron/extractors/indeedBrowser.js';
+} from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
+import { markIndeedBoardClosed, needsIndeedDescriptionRetry } from '../../apps/job-search/electron/extractors/indeedBrowser.js';
 import {
   linkedInEnrichedRow, linkedInUndescribedRow,
-} from '../../electron/extractors/apiExtractors.js';
-import { __pastePromptForTests, __projectLocalApplicationJobForAcceptanceHarness as safeJob } from '../../electron/ipc/localAiApplication.js';
-import { officialPostingDisplay } from '../../src/utils/officialPostingDisplay.js';
-import { buildJobTreeNodes } from '../../src/nodes/jobsearch/buildJobTree.js';
-import { dedupJobsAcrossSources } from '../../src/utils/jobIdentity.js';
-import { mergeResolvedSourceItems } from '../../src/utils/jobSourceResolveMerge.js';
-import { sourceJobKey } from '../../src/utils/jobIdentity.js';
+} from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import { __pastePromptForTests, __projectLocalApplicationJobForAcceptanceHarness as safeJob } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { officialPostingDisplay } from '../../shared/src/utils/officialPostingDisplay.js';
+import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { dedupJobsAcrossSources } from '../../shared/src/utils/jobIdentity.js';
+import { mergeResolvedSourceItems } from '../../apps/job-search/src/utils/jobSourceResolveMerge.js';
+import { sourceJobKey } from '../../shared/src/utils/jobIdentity.js';
 
 const AT = '2026-10-24T12:00:00.000Z';
 const read = relative => fs.readFileSync(new URL(`../../${relative}`, import.meta.url), 'utf8');
@@ -282,8 +282,8 @@ const pureTests = [
       assert.equal(composed.attemptedCount, 5, 'probe and rest telemetry retains the actual attempts issued in each branch');
       assert.equal(composeDetailBlockReprobeResult({ jobs: [], boardClosedDetailKept: 0 }, null, [], 'description-rate-limited').boardClosedDetailKept, 0);
 
-      const scraper = read('electron/ipc/browser/manualScraper.js');
-      const navigation = read('electron/ipc/browser/manualScraper/expandByNavigation.js');
+      const scraper = read('apps/job-search/electron/ipc/browser/manualScraper.js');
+      const navigation = read('apps/job-search/electron/ipc/browser/manualScraper/expandByNavigation.js');
       const branch = navigation.slice(navigation.indexOf('if (isUnavailableDetailPage(pageInfo) && !otherHostNotFound'), navigation.indexOf('const isExternalZipDetail'));
       assert.match(branch, /unavailableDetailDisposition\(\{/u);
       assert.ok(branch.indexOf('boardClosedDetailKept += 1;') < branch.indexOf('if (enhanced[i] != null) unavailableDetailDropped += 1;'));
@@ -316,7 +316,7 @@ const pureTests = [
       assert.equal(redirected.descriptionDeferredReason, undefined);
       assert.equal(markIndeedBoardClosed(null, 'http-not-found'), false);
 
-      const indeed = read('electron/extractors/indeedBrowser.js');
+      const indeed = read('apps/job-search/electron/extractors/indeedBrowser.js');
       const retry = indeed.slice(indeed.indexOf('export async function retryIndeedJobDescriptions'), indeed.indexOf('Fetch Indeed job listings using a real Chrome session'));
       assert.match(retry, /captureIndeedListingLiveness\(page, job,/u);
       assert.match(retry, /const activeRows = rows\.filter\(job => !officialClosedKeys\.has\(sourceJobKey\(job\)\)\);/u);
@@ -344,7 +344,7 @@ const pureTests = [
         'an unknown re-read retains the prior pair');
       assert.equal(linkedInUndescribedRow(described, null), described);
 
-      const extractor = read('electron/extractors/apiExtractors.js');
+      const extractor = read('apps/job-search/electron/extractors/apiExtractors.js');
       assert.match(extractor, /const response = await page\.goto\(job\.url,/u);
       assert.match(extractor, /page\.evaluate\(listingLivenessPageProbe,/u);
       assert.match(extractor, /enriched\[i\] = linkedInEnrichedRow\(job, result\.text, decision, evidence, result\.salary\);/u);
@@ -853,7 +853,7 @@ const pureTests = [
   {
     name: 'board-closed pipeline wiring: every score-safe path hands set-aside rows to the scrape-settlement boundary',
     run() {
-      const source = readJobsSources('jobs', 'searchHandlers');
+      const source = readJobsSources('registration', 'searchHandlers');
       const block = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
       const recoverySource = readJobsSource('recoveryHandlers');
       const recoveryBlock = (start, end) => recoverySource.slice(recoverySource.indexOf(start), recoverySource.indexOf(end, recoverySource.indexOf(start)));

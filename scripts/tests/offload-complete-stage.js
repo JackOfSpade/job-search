@@ -4,14 +4,14 @@ import { PassThrough } from 'node:stream';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CLAUDE_HANDOFF_SYSTEM_PROMPT, ClaudeRunnerError } from '../../electron/ipc/claudeApplicationRunner.js';
-import { createOffloadCompleteStage, offloadFailure, removeOffloadSessions, runOffloadComplete } from '../../electron/ipc/offloadCompleteStage.js';
-import { handoffMessages, offloadTextCall } from '../../electron/ipc/offloadTextCall.js';
+import { CLAUDE_HANDOFF_SYSTEM_PROMPT, ClaudeRunnerError } from '../../apps/job-board/electron/ipc/claudeApplicationRunner.js';
+import { createOffloadCompleteStage, offloadFailure, removeOffloadSessions, runOffloadComplete } from '../../shared/electron/ipc/offloadCompleteStage.js';
+import { handoffMessages, offloadTextCall } from '../../shared/electron/ipc/offloadTextCall.js';
 import {
   AI_CALL_PROVIDERS, OFFLOAD_REASONING_LEVELS, applicationStageProviders, offloadReasoning, offloadStagesDisabled, routedCall, taskEntry,
-} from '../../electron/ipc/aiCallProviders.js';
-import { APPLICATION_STAGE_PROFILES, CAREER_WRITING_DEFAULT_PROFILE } from '../../electron/ipc/careerWritingCore.js';
-import { CLAUDE_TASK_PROFILES } from '../../electron/ipc/claudeTaskProfiles.js';
+} from '../../shared/electron/ipc/aiCallProviders.js';
+import { APPLICATION_STAGE_PROFILES, CAREER_WRITING_DEFAULT_PROFILE } from '../../shared/electron/ipc/careerWritingCore.js';
+import { CLAUDE_TASK_PROFILES } from '../../shared/electron/ipc/claudeTaskProfiles.js';
 
 const OK = (text, extra = {}) => JSON.stringify({
   version: 1, ok: true, text, finishReason: 'stop', model: 'deepseek-v-test',

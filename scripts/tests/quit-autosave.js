@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { createQuitAutosaveAttempt } from '../../electron/utils/quitAutosave.js';
-import { createDraftWriteBarrier } from '../../electron/utils/draftWriteBarrier.js';
+import { createQuitAutosaveAttempt } from '../../shared/electron/utils/quitAutosave.js';
+import { createDraftWriteBarrier } from '../../shared/electron/utils/draftWriteBarrier.js';
 
 function fixture(overrides = {}) {
   const events = [];

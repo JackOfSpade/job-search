@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { priorRoleIndicator, PRIOR_ROLE_TONE, priorRoleDocuments, bundleDeletionPatches } from '../../src/utils/jobCardPriorRoleIndicator.js';
+import { priorRoleIndicator, PRIOR_ROLE_TONE, priorRoleDocuments, bundleDeletionPatches } from '../../apps/job-board/src/utils/jobCardPriorRoleIndicator.js';
 
 const prior = {
   id: 'job-1',

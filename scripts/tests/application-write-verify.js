@@ -13,26 +13,26 @@ import {
   writeVerifyRankingErrors, writeVerifyRankingShapeError, writeVerifyRankingReasonErrors, WRITE_VERIFY_REJECTION_HEADING,
   writeVerifyNextAfterCandidate, writeVerifySourcePrompt, writeVerifyStageKey, writeVerifyPrompt,
   writeVerifyWriterSkillNames, writeVerifyDroppedSkillErrors,
-} from '../../electron/ipc/applicationWriteVerify.js';
+} from '../../apps/job-board/electron/ipc/applicationWriteVerify.js';
 import {
   APPLICATION_V2_LIMITS, ApplicationV2LimitError,
   assertApplicationV2PromptLimit, assertApplicationV2ReplyLimit,
-} from '../../electron/ipc/applicationV2Limits.js';
-import { extractEditorialPlanSource } from '../../electron/ipc/applicationEditorialPlan.js';
-import { __persistedValidatorBuildForTests, __setApplicationValidatorStampForTests, applicationValidatorStamp, pasteRejectionCheckIds } from '../../electron/ipc/localAiApplication.js';
-import { writeVerifyLengthBudgetForStructure, writeVerifyLengthBudgets } from '../../electron/ipc/applicationV2LengthBudget.js';
-import { __pasteUnitGroundingErrorsForTests } from '../../electron/ipc/localAiApplication.js';
-import { buildApplicationCareerAuthority } from '../../electron/ipc/applicationCareerAuthority.js';
-import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED } from '../../electron/ipc/careerSnapshot.js';
-import { assessStrengthFamily, credentialFindings, CLAIM_GROUNDING_RULE } from '../../electron/ipc/applicationClaimGrounding.js';
+} from '../../apps/job-board/electron/ipc/applicationV2Limits.js';
+import { extractEditorialPlanSource } from '../../apps/job-board/electron/ipc/applicationEditorialPlan.js';
+import { __persistedValidatorBuildForTests, __setApplicationValidatorStampForTests, applicationValidatorStamp, pasteRejectionCheckIds } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { writeVerifyLengthBudgetForStructure, writeVerifyLengthBudgets } from '../../apps/job-board/electron/ipc/applicationV2LengthBudget.js';
+import { __pasteUnitGroundingErrorsForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { buildApplicationCareerAuthority } from '../../shared/electron/ipc/applicationCareerAuthority.js';
+import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED } from '../../shared/electron/ipc/careerSnapshot.js';
+import { assessStrengthFamily, credentialFindings, CLAIM_GROUNDING_RULE } from '../../apps/job-board/electron/ipc/applicationClaimGrounding.js';
 import {
   LETTER_TERM_FORMS_RULE, MIN_SHARED_SOURCE_TERMS, SOURCE_FIGURE_GROUNDING_RULE, SOURCE_TERM_OVERLAP_RULE, writeVerifyGroundingContract,
-} from '../../electron/ipc/localAiApplication.js';
-import { MAX_REQUIREMENTS_REEPOCHS, requirementsAdjudicationBindings, requirementsBindingErrors, requirementsAuditCapTerminal, requirementsSingletonBinding } from '../../electron/ipc/applicationRequirementsAuditPolicy.js';
-import { applicationProtocolSetting } from '../../electron/ipc/applicationProtocolSetting.js';
-import { v2RejectionEvidencePaths } from '../../electron/ipc/applicationV2RejectionEvidence.js';
-import { archiveV2Content, v2EvidenceArchiveDirectory, V2_EVIDENCE_MAX_BYTES } from '../../electron/ipc/applicationV2EvidenceArchive.js';
-import { splitWriteVerifyWriterResponse, v2WriterShortlistEvidencePaths } from '../../electron/ipc/applicationV2WriterShortlist.js';
+} from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { MAX_REQUIREMENTS_REEPOCHS, requirementsAdjudicationBindings, requirementsBindingErrors, requirementsAuditCapTerminal, requirementsSingletonBinding } from '../../apps/job-board/electron/ipc/applicationRequirementsAuditPolicy.js';
+import { applicationProtocolSetting } from '../../shared/electron/ipc/applicationProtocolSetting.js';
+import { v2RejectionEvidencePaths } from '../../apps/job-board/electron/ipc/applicationV2RejectionEvidence.js';
+import { archiveV2Content, v2EvidenceArchiveDirectory, V2_EVIDENCE_MAX_BYTES } from '../../apps/job-board/electron/ipc/applicationV2EvidenceArchive.js';
+import { splitWriteVerifyWriterResponse, v2WriterShortlistEvidencePaths } from '../../apps/job-board/electron/ipc/applicationV2WriterShortlist.js';
 
 const domains = [
   ['freight', 'dispatch'], ['clinic', 'scheduling'], ['library', 'cataloguing'],
@@ -152,7 +152,7 @@ export default [
           assert.ok(prompt.indexOf(line) < prompt.indexOf('Echo the APPLICATION V2 HANDOFF'));
         }
       }
-      const source = fs.readFileSync(path.resolve('electron/ipc/localAiApplication.js'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-board/electron/ipc/localAiApplication.js'), 'utf8');
       assert.ok(source.includes('work.judgeRejections = appendWriteVerifyRejection'));
       assert.ok(source.includes('winner.factCheckRejections = appendWriteVerifyRejection'));
       assert.ok(source.includes('pageImageSha256'));
@@ -176,7 +176,7 @@ export default [
           assert.ok(!prompt.includes('dates or tools.'));
         }
       }
-      const hostSource = fs.readFileSync(path.resolve('electron/ipc/localAiApplication.js'), 'utf8');
+      const hostSource = fs.readFileSync(path.resolve('apps/job-board/electron/ipc/localAiApplication.js'), 'utf8');
       assert.match(hostSource, /writeVerifyPrompt\(\{ stage: state\.stage, state: state\.writeVerify, \.\.\.context,\s*targetCompany: input\.job\?\.company \|\| ''/u,
         'the host passes its frozen salutation identity, without a poster or model substitution');
     },
@@ -325,7 +325,7 @@ export default [
         assert.equal(writeVerifySourcePrompt({ ...base, groundingContract: '' }), without, `${domain}: an empty contract prints nothing`);
         assert.equal(withContract.replace(`${heading}${contract}\n\n`, ''), without, `${domain}: the section is the only difference`);
       }
-      const hostSource = fs.readFileSync(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const hostSource = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       assert.match(hostSource, /lengthBudget,\s*careerSkillEvidence: hydrated\.skillEvidence,\s*groundingContract: writeVerifyGroundingContract\(\),\s*\}\);/u,
         'the frozen context supplies the same hydrated skill projection and the grounding contract');
     },
@@ -333,7 +333,7 @@ export default [
   {
     name: 'v2 accepted submissions clear the stale correction list before rejection bookkeeping',
     run() {
-      const hostSource = fs.readFileSync(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const hostSource = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       assert.match(hostSource, /\n {2}if \(!errors\.length\) work\.lastCorrections = \[\];\n {2}if \(errors\.length && \['convert', 'verify-correction', 'fit-correction'\]\.includes\(outgoingStage\)\) \{/u);
       assert.equal(hostSource.split('if (!errors.length) work.lastCorrections = [];').length, 2, 'cleared in exactly one place');
       // Rejection paths still carry their own corrections.
@@ -502,7 +502,7 @@ export default [
   {
     name: 'v2 archives each handoff and accepted candidate outside the removable job with a hard cap',
     async run() {
-      const hostSource = fs.readFileSync(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const hostSource = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       assert.match(hostSource, /kind: 'prompt'[\s\S]*?return record;/u);
       assert.match(hostSource, /assertApplicationV2ReplyLimit\(rawText\);\s*await archiveV2Content\(/u);
       assert.match(hostSource, /kind: 'candidate-final'[\s\S]*?structured: writeVerifyDocumentsForPrompt\(gate\.structured, input\.documentScope \|\| null\)/u);
@@ -824,7 +824,7 @@ export default [
         { rows: [{ unitId: 'u-one', disposition: 'requirement' }] },
         { rows: [{ unitId: 'u-one', disposition: 'not-a-requirement' }] },
       ]), /conflicting binding decisions/);
-      const source = fs.readFileSync(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       assert.ok(source.includes('requirementsBindingErrors(coverage, source.bindingRows)')
         && source.includes('requirementsBindingErrors(Array.isArray(rows) ? rows : [], page.bindingRows)')
         && source.includes('bindingRows: Number.isSafeInteger(epoch) ? await authorityPriorAdjudicationBindings(store, epoch, units) : []')
@@ -992,7 +992,7 @@ export default [
   {
     name: 'v2 default N sabotage: reverting to three fails the five-candidate contract while the judge cutoff stays six',
     async run() {
-      const moduleUrl = new URL('../../electron/ipc/applicationWriteVerify.js', import.meta.url);
+      const moduleUrl = new URL('../../apps/job-board/electron/ipc/applicationWriteVerify.js', import.meta.url);
       const source = fs.readFileSync(moduleUrl, 'utf8');
       assert.ok(source.includes('export const WRITE_VERIFY_DEFAULT_CANDIDATES = 5;'), 'the default declaration is present for sabotage');
       const sabotaged = source.replace('export const WRITE_VERIFY_DEFAULT_CANDIDATES = 5;', 'export const WRITE_VERIFY_DEFAULT_CANDIDATES = 3;')
@@ -1001,7 +1001,7 @@ export default [
       assert.equal(mutant.writeVerifyCandidateCount(), 3, 'the sabotage actually changes the default');
       assert.throws(() => assert.equal(mutant.initialWriteVerifyState().candidates.length, 5), /3 !== 5/u,
         'the five-candidate contract rejects the sabotaged default');
-      const host = fs.readFileSync(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const host = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       assert.match(host, /acceptedWriteVerifyCandidates\(work\)\.length > 6/u, 'seven accepted candidates still trigger elimination');
       assert.match(host, /winners\.length > 6/u, 'elimination still ends at six winners');
     },

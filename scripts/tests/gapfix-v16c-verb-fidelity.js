@@ -29,11 +29,11 @@
 //
 // Every fixture is SYNTHETIC. Nothing in production names any of them.
 import { assert } from './testHelpers.js';
-import { assertSourceQuoteLinksFinalText } from '../../electron/ipc/localAiApplication.js';
+import { assertSourceQuoteLinksFinalText } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 import {
   ROLE_STRENGTH_CLASSES, ROLE_STRENGTH_PHRASAL_MAKING, ROLE_STRENGTH_SUSTAINING_VERBS, candidateActions, describeRoleStrengthFinding,
   roleStrengthFindings, supportAssertions,
-} from '../../electron/ipc/applicationRoleStrength.js';
+} from '../../apps/job-board/electron/ipc/applicationRoleStrength.js';
 
 const DOMAINS = Object.freeze([
   {

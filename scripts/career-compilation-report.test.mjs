@@ -5,14 +5,14 @@
 // drop every completed compile (a 2026-11-09 report lost two).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { __runWithIpcRequestContextForTests } from '../electron/ipc/ipcUtils.js';
+import { __runWithIpcRequestContextForTests } from '../shared/electron/ipc/ipcUtils.js';
 import {
   __resetJobsTelemetryForTests,
   getJobsTelemetry,
   getJobsTelemetryForReport,
   getJobsTelemetryHubCountForReport,
-} from '../electron/ipc/jobs.js';
-import { buildJobsPipelineSnapshot } from '../electron/ipc/bugReport/jobsSnapshot.js';
+} from '../dev/electron/ipc/jobs.js';
+import { buildJobsPipelineSnapshot } from '../shared/electron/ipc/bugReport/jobsSnapshot.js';
 
 const WINDOW_ID = 48213;
 const NODE_ID = 'career-compile-hub';

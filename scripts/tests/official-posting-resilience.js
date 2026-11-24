@@ -1,18 +1,18 @@
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ipcMain } from 'electron';
-import { normalizeOfficialPosting } from '../../electron/ipc/officialPostingFields.js';
-import { unresolvedOfficialPosting, officialPostingRequestId } from '../../electron/ipc/officialPostingResolver.js';
-import { refreshOfficialPostingEntries } from '../../electron/ipc/officialPostingRefresh.js';
-import { createOfficialPostingStore, officialPostingView } from '../../electron/ipc/officialPostingStore.js';
-import { prepareOfficialPostingForGeneration } from '../../electron/ipc/officialPostingGeneration.js';
-import { officialPostingSemanticInputHash, officialPostingSemanticSourceHash } from '../../electron/ipc/officialPostingSemantic.js';
-import { __freezeOfficialPostingJobForTests } from '../../electron/ipc/localAiApplication.js';
-import { __registerJobsHandlersForTests, getJobsTelemetry, registerJobsHandlers } from '../../electron/ipc/jobs.js';
-import { claimJobAnalysisOperationAuthority } from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
+import { normalizeOfficialPosting } from '../../shared/electron/ipc/officialPostingFields.js';
+import { unresolvedOfficialPosting, officialPostingRequestId } from '../../shared/electron/ipc/officialPostingResolver.js';
+import { refreshOfficialPostingEntries } from '../../apps/job-board/electron/ipc/officialPostingRefresh.js';
+import { createOfficialPostingStore, officialPostingView } from '../../shared/electron/ipc/officialPostingStore.js';
+import { prepareOfficialPostingForGeneration } from '../../apps/job-board/electron/ipc/officialPostingGeneration.js';
+import { officialPostingSemanticInputHash, officialPostingSemanticSourceHash } from '../../shared/electron/ipc/officialPostingSemantic.js';
+import { __freezeOfficialPostingJobForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { __registerJobsHandlersForTests, getJobsTelemetry, registerJobsHandlers } from '../../dev/electron/ipc/jobs.js';
+import { claimJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
 
 const DESCRIPTION = 'Requirements include experience building reliable dispatch services and maintaining reconciliation workflows. '

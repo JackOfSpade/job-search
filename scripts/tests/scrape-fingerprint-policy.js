@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { SCRAPE_FINGERPRINT_POLICY, scrapeBrowserBuildKind, scrapeFingerprintPolicy } from '../../electron/ipc/browser/manualScraper/scrapeBrowser.js';
+import { SCRAPE_FINGERPRINT_POLICY, scrapeBrowserBuildKind, scrapeFingerprintPolicy } from '../../shared/electron/ipc/browser/manualScraper/scrapeBrowser.js';
 
 // Pins the 2026-11-20 ZipRecruiter fix. A live A/B on one IP (20 detail pages
 // per arm) drew 7 Cloudflare checks — 3 needing a person — with the stealth
@@ -9,10 +9,10 @@ import { SCRAPE_FINGERPRINT_POLICY, scrapeBrowserBuildKind, scrapeFingerprintPol
 // same Chrome for Testing build. These tests keep the measured configuration
 // from drifting back.
 const read = file => fs.readFileSync(path.resolve(file), 'utf8');
-const stealthBrowserSource = read('electron/ipc/stealthBrowser.js');
-const scrapeBrowserSource = read('electron/ipc/browser/manualScraper/scrapeBrowser.js');
-const expandByNavigationSource = read('electron/ipc/browser/manualScraper/expandByNavigation.js');
-const manualScraperSource = read('electron/ipc/browser/manualScraper.js');
+const stealthBrowserSource = read('shared/electron/ipc/stealthBrowser.js');
+const scrapeBrowserSource = read('shared/electron/ipc/browser/manualScraper/scrapeBrowser.js');
+const expandByNavigationSource = read('apps/job-search/electron/ipc/browser/manualScraper/expandByNavigation.js');
+const manualScraperSource = read('apps/job-search/electron/ipc/browser/manualScraper.js');
 
 export default [
   {
@@ -68,14 +68,14 @@ export default [
       assert.equal(scrapeBrowserBuildKind('/Applications/Chromium.app/Contents/MacOS/Chromium'), 'chromium');
       assert.equal(scrapeBrowserBuildKind(''), 'unknown');
       assert.match(scrapeBrowserSource, /fingerprint: plainFingerprint \? 'plain' : 'stealth'/);
-      const jobsSnapshotSource = read('electron/ipc/bugReport/jobsSnapshot.js');
+      const jobsSnapshotSource = read('shared/electron/ipc/bugReport/jobsSnapshot.js');
       assert.match(jobsSnapshotSource, /- Build: .*fingerprint: /, 'the Manual-scrape Chrome section prints build and fingerprint');
     },
   },
   {
     name: 'a ZipRecruiter 429 slows the rest of the walk instead of abandoning every remaining description',
     run: async () => {
-      const { ZIPRECRUITER_429_RETRIES, ZIPRECRUITER_RATE_LIMITED_GAP_MS, zipRecruiterDetailGapMs } = await import('../../electron/ipc/browser/manualScraper/detailParsing.js');
+      const { ZIPRECRUITER_429_RETRIES, ZIPRECRUITER_RATE_LIMITED_GAP_MS, zipRecruiterDetailGapMs } = await import('../../shared/electron/ipc/browser/manualScraper/detailParsing.js');
       assert.equal(zipRecruiterDetailGapMs(5), 2500, 'solved checks never stretch the base gap');
       assert(ZIPRECRUITER_429_RETRIES >= 3, 'several waits before giving up on the source');
       assert(ZIPRECRUITER_RATE_LIMITED_GAP_MS >= 6000, 'the slowed gap matches the ~9s/page cadence that measured clean');
@@ -88,7 +88,7 @@ export default [
   {
     name: 'Indeed runs at the measured quarter pacing and launches through the per-source policy',
     run: () => {
-      const indeedSource = read('electron/extractors/indeedBrowser.js');
+      const indeedSource = read('apps/job-search/electron/extractors/indeedBrowser.js');
       assert.match(indeedSource, /const INDEED_PACING_SCALE = 0\.25;/);
       assert.equal((indeedSource.match(/indeedPacingScale\(\)/g) || []).length, 5,
         'dwell, card gap, page delay and query delay all use the one scale (plus its definition)');

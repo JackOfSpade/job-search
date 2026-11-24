@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { __runWithIpcRequestContextForTests } from '../../electron/ipc/ipcUtils.js';
+import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
 import {
   formatScrapePaceLine,
   getManualScraperTelemetry,
@@ -7,13 +7,13 @@ import {
   recordManualScraperTelemetry,
   resetManualScraperTelemetry,
   resetScrapePace,
-} from '../../electron/ipc/browser/manualScraper.js';
-import { buildJobsPipelineSnapshot } from '../../electron/ipc/bugReport/jobsSnapshot.js';
+} from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
+import { buildJobsPipelineSnapshot } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
 import {
   classifyPanelWalkInterrupt,
   describePanelWalkInterrupt,
   readPanelWalkCover,
-} from '../../electron/ipc/browser/panelWalkInterrupt.js';
+} from '../../apps/job-search/electron/ipc/browser/panelWalkInterrupt.js';
 
 const SOURCE = 'ziprecruiter';
 const sender = { id: 71719, getURL: () => 'file:///synthetic/index.html' };

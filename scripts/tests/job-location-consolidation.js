@@ -4,12 +4,12 @@ import {
   postingVariantKey, isSafeSourceUrl, MULTIPLE_LOCATIONS_LABEL, MIN_DESCRIPTION_ALNUM,
   isProtectedJobCard, emptyBoardCascadeStats, descriptionSimilarity,
   findSimilarLocationCandidates, attachProtectedCards,
-} from '../../src/utils/jobLocationConsolidation.js';
-import { confirmSimilarJobLocationPairs } from '../../electron/ipc/jobLocationConsolidation.js';
-import { migrateConsolidateBoardLocations, CURRENT_SCHEMA_VERSION } from '../../src/utils/serializationUtils.js';
-import { buildJobTreeNodes } from '../../src/nodes/jobsearch/buildJobTree.js';
-import { moduleFingerprint } from '../../src/nodes/jobboard/mergeJobs.js';
-import { buildJobBoardDiagnostics } from '../../electron/ipc/bugReport/jobsSnapshot.js';
+} from '../../shared/src/utils/jobLocationConsolidation.js';
+import { confirmSimilarJobLocationPairs } from '../../apps/job-board/electron/ipc/jobLocationConsolidation.js';
+import { migrateConsolidateBoardLocations, CURRENT_SCHEMA_VERSION } from '../../shared/src/utils/serializationUtils.js';
+import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { moduleFingerprint } from '../../shared/src/nodes/jobboard/mergeJobs.js';
+import { buildJobBoardDiagnostics } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
 import { assert } from './testHelpers.js';
 
 // A long, exact-description body. Reused verbatim so two postings fingerprint

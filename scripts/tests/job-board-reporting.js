@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { __runWithIpcRequestContextForTests } from '../../electron/ipc/ipcUtils.js';
-import { __resetJobsTelemetryForTests, getJobsTelemetry, recordJobsBoardScope } from '../../electron/ipc/jobs.js';
-import { buildJobsPipelineSnapshot } from '../../electron/ipc/bugReport/jobsSnapshot.js';
-import { generateMarkdown } from '../../electron/ipc/bugReport.js';
-import { applyBugReportCode } from '../../src/utils/bugReportCodes.js';
+import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
+import { __resetJobsTelemetryForTests, getJobsTelemetry, recordJobsBoardScope } from '../../dev/electron/ipc/jobs.js';
+import { buildJobsPipelineSnapshot } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
+import { generateMarkdown } from '../../shared/electron/ipc/bugReport.js';
+import { applyBugReportCode } from '../../shared/src/utils/bugReportCodes.js';
 
 const sender = { id: 71719, getURL: () => 'file:///synthetic/index.html' };
 const boardId = 'synthetic-current-board';

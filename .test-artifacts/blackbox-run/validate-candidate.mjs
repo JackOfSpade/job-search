@@ -9,7 +9,7 @@ import {
   careerSnapshotId,
   validateCareerProfile,
   verbatimCareerTranscriptionAuditReceipt,
-} from '../../electron/ipc/careerSnapshot.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
 
 const artifactDirectory = path.dirname(fileURLToPath(import.meta.url));
 const sourcePath = '/Users/jack/Desktop/Job Search/Work Experience.md';

@@ -1,16 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { readAllJobsSources, readJobsSource } from './jobsSourceFixture.mjs';
-import { __allowDurableTaskIdsForTests } from '../../electron/ipc/nonApiAi.js';
+import { __allowDurableTaskIdsForTests } from '../../shared/electron/ipc/nonApiAi.js';
 import { EventEmitter } from 'node:events';
 import nodeAssert, { rejects } from 'node:assert/strict';
-import { dropRetiredDurableSteps, flushNonApiAiPersistence, isNonApiAiStepBackError } from '../../electron/ipc/nonApiAi.js';
+import { dropRetiredDurableSteps, flushNonApiAiPersistence, isNonApiAiStepBackError } from '../../shared/electron/ipc/nonApiAi.js';
 import { _resetNonApiAiHandoffLifecycle, abortNodeTasksAndWait, applyBugReportCode, assert, buildNonApiAiHandoffLifecycleMarkdown, callLLMRaw, callLLMText, callLLMVision, createHostStagedVisionCaller, checkPromptFits, __durableStepKeysForTests, __reloadDurableStateForTests, __nonApiAiProgressScopeSnapshotForTests, __pruneInactiveEphemeralProgressScopesForTests, __selectDurableStepForTests, canonicalizeGeneratedUntrustedBoundaryNonces, deriveHandoffCode, durableRunHasAnyTask, durableRunSettlementSummary, electronPkg, fs, generateMarkdown, getKnownTaskIds, getNonApiAiHandoffLifecycle, handleSafe, HANDOFF_CODE_ALPHABET, hardenStructuredTaskPrompt, ipcMain, listingIdsForRootBatch, materializeNonApiPrompt, NON_API_AI_TRANSPORT, NonApiAiCodeMismatchError, registerNonApiAiHandlers, requestNonApiAi, runBoundedJobTaxonomy, SAFE_NON_API_AI_LOG_ERROR_CODES, SAFE_VALIDATION_DIAGNOSTIC_REASONS, taskMaxTokensFor, taskModelRoutingSnapshot, validateCompensationEvidenceSubmission, validateJobPreferenceListingSubmission, validateNonApiAiSubmission, validateRoleFamilyExperienceBandsSubmission, wrapUntrustedText } from '../test-dependencies.js';
-import { WORKER_ATTACHMENT_TRANSPORT_ENABLED, readWorkerHandoffAttachments, readWorkerHandoff, markWorkerHandoffAssigned, listWorkerHandoffs, returnHandoffToPerson } from '../../electron/ipc/nonApiAi.js';
-import { pendingManualHandoffsForActiveTasks } from '../../electron/ipc/bugReport.js';
-import { __claimAcceptedResponseFingerprintForTests, __defaultSafeValidationDiagnosticForTests, __nonApiAiHandoffLifecycleAggregateCountForTests, __nonApiAiLogErrorCodeForTests, __promptForRetryForTests, DUPLICATE_RESPONSE_MIN_LENGTH, getNonApiAiHandoffLifecycleSnapshot, NonApiAiCodeMissingError, NonApiAiDuplicateResponseError, submitWorkerResponse } from '../../electron/ipc/nonApiAi.js';
-import { getRecentLogs, logger } from '../../electron/logger.js';
-import { BATCH_OUTPUT_TOKEN_BUDGET } from '../../electron/ipc/resultCaps.js';
-import { isWorkflowSuccessor, selectionAfterHandoffSettlement, successorPreferenceAfterSettlement } from '../../src/utils/nonApiAiNavigation.js';
+import { WORKER_ATTACHMENT_TRANSPORT_ENABLED, readWorkerHandoffAttachments, readWorkerHandoff, markWorkerHandoffAssigned, listWorkerHandoffs, returnHandoffToPerson } from '../../shared/electron/ipc/nonApiAi.js';
+import { pendingManualHandoffsForActiveTasks } from '../../shared/electron/ipc/bugReport.js';
+import { __claimAcceptedResponseFingerprintForTests, __defaultSafeValidationDiagnosticForTests, __nonApiAiHandoffLifecycleAggregateCountForTests, __nonApiAiLogErrorCodeForTests, __promptForRetryForTests, DUPLICATE_RESPONSE_MIN_LENGTH, getNonApiAiHandoffLifecycleSnapshot, NonApiAiCodeMissingError, NonApiAiDuplicateResponseError, submitWorkerResponse } from '../../shared/electron/ipc/nonApiAi.js';
+import { getRecentLogs, logger } from '../../shared/electron/logger.js';
+import { BATCH_OUTPUT_TOKEN_BUDGET } from '../../shared/electron/ipc/resultCaps.js';
+import { isWorkflowSuccessor, selectionAfterHandoffSettlement, successorPreferenceAfterSettlement } from '../../shared/src/utils/nonApiAiNavigation.js';
 import { MANUAL_AI_PRE_SEARCH_RECOVERY_VERSION, STALE_MANUAL_AI_RESUME_MS, createManualAiPreSearchRecovery, exactStagedOfferSupersedesPreSearchManualAiResume, isStaleOrdinaryManualAiResume, manualAiPreSearchRecoveryForResume, staleOrdinaryManualAiResumeBlocksAdmission } from '../test-dependencies.js';
 
 // Drives the transport's Back-one-step contract the way the production
@@ -452,15 +452,15 @@ export default [
   {
     name: 'non-API AI: every career-profile compiler stage can be paused with its Job Search',
     run: () => {
-      const dialogSource = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
-      const pauseEligibilitySource = readFileSync(new URL('../../src/utils/jobHubManualAiOwnership.js', import.meta.url), 'utf8');
-      const searchSource = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const dialogSource = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const pauseEligibilitySource = readFileSync(new URL('../../shared/src/utils/jobHubManualAiOwnership.js', import.meta.url), 'utf8');
+      const searchSource = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const careerRecoveryGate = searchSource.indexOf('isCareerCompilationTask(resume?.task)');
       const jobRunInspection = searchSource.indexOf('window.electronAPI.peekJobRun', careerRecoveryGate);
       // The whole compiler family (career-file-* and career-profile-*) is
       // classified by ONE shared renderer helper; neither gate keeps its own
       // list, so a newly added stage cannot be missed by one of them.
-      const taskHelperSource = readFileSync(new URL('../../src/utils/careerCompilerTasks.js', import.meta.url), 'utf8');
+      const taskHelperSource = readFileSync(new URL('../../shared/src/utils/careerCompilerTasks.js', import.meta.url), 'utf8');
       assert(dialogSource.includes('isJobSearchPauseEligible(activeRequest)')
         && pauseEligibilitySource.includes('isCareerCompilerTask(request.task)')
         && searchSource.includes('return isCareerCompilerTask(task);')
@@ -479,12 +479,12 @@ export default [
   {
     name: 'handoff scheduler: every multi-item AI phase declares its centralized automatic or manual policy',
     run: () => {
-      const scheduler = readFileSync(new URL('../../src/utils/handoffScheduler.js', import.meta.url), 'utf8');
+      const scheduler = readFileSync(new URL('../../shared/src/utils/handoffScheduler.js', import.meta.url), 'utf8');
       const sources = {
-        preferences: readFileSync(new URL('../../electron/ipc/jobPreferences.js', import.meta.url), 'utf8'),
+        preferences: readFileSync(new URL('../../shared/electron/ipc/jobPreferences.js', import.meta.url), 'utf8'),
         jobs: readAllJobsSources(),
-        taxonomy: readFileSync(new URL('../../electron/ipc/jobTaxonomy.js', import.meta.url), 'utf8'),
-        marketplace: readFileSync(new URL('../../electron/ipc/marketplace.js', import.meta.url), 'utf8'),
+        taxonomy: readFileSync(new URL('../../shared/electron/ipc/jobTaxonomy.js', import.meta.url), 'utf8'),
+        marketplace: readFileSync(new URL('../../shared/electron/ipc/marketplace.js', import.meta.url), 'utf8'),
       };
       assert(scheduler.includes('export const DEFAULT_HANDOFF_CONCURRENCY = 10;')
         && scheduler.includes('export function resolveHandoffConcurrency(')
@@ -495,7 +495,7 @@ export default [
       assert(!sources.preferences.includes('export async function mapWithConcurrency(')
         && !sources.preferences.includes('export async function mapWithRollingConcurrency('),
       'job preferences must re-export compatibility aliases only, never retain a second scheduler implementation');
-      assert(Object.values(sources).every(source => source.includes("from '../../src/utils/handoffScheduler.js';")),
+      assert(Object.values(sources).every(source => /from '(?:\.\.\/)+(?:shared\/)?src\/utils\/handoffScheduler\.js';/.test(source)),
       'every multi-item AI owner must import the central scheduler directly rather than inherit it through another IPC module');
       assert(/await mapAutomaticHandoffs\(\s*batches,\s*HANDOFF_CONCURRENCY,/.test(sources.preferences)
         && sources.preferences.includes('await runAutomaticHandoffWorkers({')
@@ -580,7 +580,7 @@ export default [
       // that actually matters is structural: llm.js cannot reach a provider
       // itself (it may read Claude's size limits), and every public call shape
       // reaches the one transport function.
-      const llmSource = readFileSync(new URL('../../electron/ipc/llm.js', import.meta.url), 'utf8');
+      const llmSource = readFileSync(new URL('../../shared/electron/ipc/llm.js', import.meta.url), 'utf8');
       const lowered = llmSource.toLowerCase();
       const banned = ['gemini', 'claudeapplication', 'claudetask', 'claude-agent-sdk', 'anthropic', 'apikey', 'providerfortask', 'modelfortask'];
       const present = banned.filter(token => lowered.includes(token));
@@ -604,12 +604,12 @@ export default [
   {
     name: 'non-API AI: renderer handoff preserves request ownership and subscribes before replay',
     run: () => {
-      const preloadSource = readFileSync(new URL('../../electron/preload.js', import.meta.url), 'utf8');
-      const dialogSource = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
-      const persistenceSource = readFileSync(new URL('../../src/hooks/useCanvasPersistence.js', import.meta.url), 'utf8');
-      const appSource = readFileSync(new URL('../../src/App.jsx', import.meta.url), 'utf8');
-      const mainSource = readFileSync(new URL('../../electron/main.js', import.meta.url), 'utf8');
-      const transportSource = readFileSync(new URL('../../electron/ipc/nonApiAi.js', import.meta.url), 'utf8');
+      const preloadSource = readFileSync(new URL('../../shared/electron/preload.js', import.meta.url), 'utf8');
+      const dialogSource = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const persistenceSource = readFileSync(new URL('../../shared/src/hooks/useCanvasPersistence.js', import.meta.url), 'utf8');
+      const appSource = readFileSync(new URL('../../shared/src/App.jsx', import.meta.url), 'utf8');
+      const mainSource = readFileSync(new URL('../../shared/electron/main.js', import.meta.url), 'utf8');
+      const transportSource = readFileSync(new URL('../../shared/electron/ipc/nonApiAi.js', import.meta.url), 'utf8');
       assert(preloadSource.includes("cancelNonApiAiRequest: (requestId) => ipcRenderer.invoke('cancel-non-api-ai-request', { requestId })"),
         'the preload bridge exposes only a request-id-bound manual AI cancellation IPC');
       assert(preloadSource.includes("stepBackNonApiAiRequest: (requestId) => ipcRenderer.invoke('step-back-non-api-ai-request', { requestId })")
@@ -617,8 +617,8 @@ export default [
         && dialogSource.includes('Back one step')
         && dialogSource.includes('initialResponse'),
       'a rewindable follow-up exposes a request-bound Back action and restores the prior accepted paste for editing');
-      const jobSearchSource = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      const jobBoardSource = readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const jobSearchSource = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const jobBoardSource = readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       assert(dialogSource.includes("new CustomEvent('non-api-ai-node-cancelled'")
         && dialogSource.includes('result.nodeCancelled && cancelledNodeId')
         && dialogSource.includes('detail: { nodeId: cancelledNodeId, runId: cancelledRunId }')
@@ -813,7 +813,7 @@ export default [
       // Concurrency: independent batches must issue together, BOUNDED, and a
       // failure must tear its siblings down rather than leave prompts on screen
       // that nothing can cancel once the IPC layer drops the controller.
-      const prefSource = readFileSync(new URL('../../electron/ipc/jobPreferences.js', import.meta.url), 'utf8');
+      const prefSource = readFileSync(new URL('../../shared/electron/ipc/jobPreferences.js', import.meta.url), 'utf8');
       assert(readJobsSource('coreHandlers').includes('durableRunHasAnyTask(manualAiRunId')
         && readJobsSource('coreHandlers').includes('companyResearchPipelineEligible: !(await hasPackedCompanyAssessment)')
         && !readAllJobsSources().includes('legacyResearchMigrationNeeded')
@@ -1159,7 +1159,7 @@ export default [
   {
     name: 'non-API AI: every Job Search recovery path owns one shared lane and workflow id',
     run: () => {
-      const source = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const source = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const between = (start, end) => {
         const from = source.indexOf(start);
         const to = source.indexOf(end, from);
@@ -1367,15 +1367,16 @@ export default [
   {
     name: 'non-API AI: scoring batches stay stable and a complete taxonomy plan avoids a redundant handoff',
     run: async () => {
-      const jobsSource = readJobsSource('boardHandlers');
+      const jobsSource = readJobsSource('savedJobHandlers');
       const scoringStart = jobsSource.indexOf('const scoreBatch = async');
       const scoringEnd = jobsSource.indexOf('\n    // Live per-batch scoring progress', scoringStart);
       const scoring = jobsSource.slice(scoringStart, scoringEnd);
       assert(scoring.includes('batch: context.topLevelBatch') && scoring.includes('batchTotal: scoringBatches.length'),
         'every manual scoring attempt, including a split/recovery child, keeps its original top-level batch identity');
-      assert(jobsSource.includes('classifier chunk(s)')
-        && jobsSource.includes('awaiting the global plan to determine whether classifier work is needed')
-        && jobsSource.includes('assigned by the bounded plan — no classifier handoff needed'),
+      const boardSource = readJobsSource('boardHandlers');
+      assert(boardSource.includes('classifier chunk(s)')
+        && boardSource.includes('awaiting the global plan to determine whether classifier work is needed')
+        && boardSource.includes('assigned by the bounded plan — no classifier handoff needed'),
       'taxonomy progress labels 0/0 as classifier work and distinguishes plan-pending from planner-only completion');
 
       const hints = [];
@@ -1415,7 +1416,7 @@ export default [
         && JSON.stringify(taxonomyMeta.fallbacks?.map(fallback => fallback.stage)) === JSON.stringify(['plan'])
         && taxonomyMeta.fallback?.stage === 'plan',
       'planner-only completion preserves its model diagnostics without fabricating a classifier stage');
-      assert(jobsSource.includes("from '../../../src/utils/handoffScheduler.js';")
+      assert(jobsSource.includes("from '../../../../../shared/src/utils/handoffScheduler.js';")
         && jobsSource.includes('await mapAutomaticHandoffs(scoringBatches, HANDOFF_CONCURRENCY, async (batch, batchIndex) =>')
         && jobsSource.includes('completedScoringJobCount')
         && jobsSource.includes('scored: signal?.aborted ? completedScoringJobCount : scoredJobs.length'),
@@ -1864,7 +1865,7 @@ export default [
   {
     name: 'non-API AI: validation details remain in the correction UI but never enter the main-process log',
     run: async () => {
-      const transportSource = readFileSync(new URL('../../electron/ipc/nonApiAi.js', import.meta.url), 'utf8');
+      const transportSource = readFileSync(new URL('../../shared/electron/ipc/nonApiAi.js', import.meta.url), 'utf8');
       const validationLogLines = transportSource.split('\n').filter(line => /Rejected response for task|Ignoring invalid saved response/.test(line));
       assert(validationLogLines.length === 2
         && validationLogLines.every(line => line.includes('nonApiAiLogErrorCode(error)') && !line.includes('error?.message')),
@@ -3880,7 +3881,7 @@ export default [
       'each structured assessment failure gets specific JSON/provenance correction text and never the raw-section retry instruction');
 
       const markdown = buildNonApiAiHandoffLifecycleMarkdown(new Set(['assessment-diagnostic-node']), sender.id);
-      const dialogSource = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dialogSource = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       assert(reasons.every(reason => markdown.includes(`research-assessment:${reason}`))
         && !markdown.includes(privateMessage)
         && !markdown.includes('research-secret-id'),
@@ -4343,7 +4344,7 @@ export default [
       // and requestNonApiAi sends its IPC synchronously — so inside the single
       // Promise.all dispatch pass the singleton skipped a microtask turn and
       // jumped the queue. A historical 61-job run presented as 5, 1, 2, 3, 4.
-      const jobsSource = readJobsSource('boardHandlers');
+      const jobsSource = readJobsSource('savedJobHandlers');
       const scoreBatchBody = jobsSource.slice(
         jobsSource.indexOf('const scoreBatch = async (batch, context = {}) => {'),
         jobsSource.indexOf('const batchMeta = {};'),
@@ -4380,7 +4381,7 @@ export default [
 
       // Renderer-side belt and braces: arrival order is not a contract, so the
       // queue sorts itself rather than trusting main to emit in order.
-      const dialogSource = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dialogSource = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       assert(!dialogSource.includes('if (index === -1) return [...previous, incoming];')
         && dialogSource.includes('next.splice(at, 0, incoming);')
         && dialogSource.includes('&& queued.batch > incoming.batch'),
@@ -5099,8 +5100,8 @@ export default [
     // height from the toolbar's own classes rather than trusting a number.
     name: 'non-API AI: the handoff dock is parked above the canvas toolbar row so Settings stays clickable',
     async run() {
-      const dialogSource = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
-      const toolbarSource = readFileSync(new URL('../../src/components/CanvasToolbar.jsx', import.meta.url), 'utf8');
+      const dialogSource = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const toolbarSource = readFileSync(new URL('../../shared/src/components/CanvasToolbar.jsx', import.meta.url), 'utf8');
       const spacingPx = (step) => Number(step) * 4; // Tailwind: 1 step = 0.25rem = 4px
       const panelMargin = toolbarSource.match(/<Panel position="bottom-center" className="[^"]*\bmb-(\d+)\b/);
       const barPadding = toolbarSource.match(/className="[^"]*\bglass-card rounded-full p-(\d+)\b/);

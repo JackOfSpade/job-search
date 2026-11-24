@@ -15,6 +15,7 @@
 //
 // The Tavily key is read from the macOS Keychain (service infinite-canvas-tavily-api-key)
 // and never printed. Job details are written only to the private --out directory.
+import { appSourceUrl } from './lib/app-source.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,7 +26,7 @@ import { mulberry32, sample } from './lib/seeded-random.mjs';
 
 const TASK = 'job-official-posting-research';
 const RESEARCH_MAX_TURNS = 16;
-const ipc = rel => import(new URL(`../electron/ipc/${rel}`, import.meta.url).href);
+const ipc = rel => import(appSourceUrl(`electron/ipc/${rel}`));
 
 function options(argv) {
   const { values } = parseNodeArgs({ args: argv, options: {

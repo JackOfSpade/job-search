@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { readJobsSources } from './jobsSourceFixture.mjs';
 import { assert } from './testHelpers.js';
 import { __compactErrorStackForTests, buildJobTasks, claimJobAnalysisOperationAuthority, fs, ipcMain, markSourceStatus, os, path, readRunState, recordSourcePage, setStage, startRun } from '../test-dependencies.js';
-import { __registerJobsHandlersForTests } from '../../electron/ipc/jobs.js';
+import { __registerJobsHandlersForTests } from '../../dev/electron/ipc/jobs.js';
 import {
   COLLECTION_SCOPE_CAVEAT,
   collectionScopeCaveatsForSavedJobReanalysis,
@@ -11,8 +11,8 @@ import {
   hasGlassdoorCountryScopeCaveat,
   hydrateCollectionScopeCaveatsIntoSourceResults,
   normalizeCollectionScopeCaveats,
-} from '../../src/utils/jobCollectionScopeCaveats.js';
-import { classifyLayoutWarning } from '../../src/utils/EventLogger.js';
+} from '../../shared/src/utils/jobCollectionScopeCaveats.js';
+import { classifyLayoutWarning } from '../../shared/src/utils/EventLogger.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
 
 export default [
@@ -146,8 +146,8 @@ export default [
     name: 'Job Search collection scope caveat: terminal wiring, new-run clear, career clear, and Done-state disclosure stay connected',
     run: () => {
       const backend = readJobsSources('jobs', 'searchHandlers');
-      const search = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      const done = readFileSync(new URL('../../src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
+      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const done = readFileSync(new URL('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
       assert(done.includes("searchWindow: 'Posting date window'"),
         'a recency instruction advisory must name the posting-date policy, not a retired editable age control');
       assert(backend.includes('collectionScopeCaveats: collectionScopeCaveatsFromSourceResults(sourceResults)'),
@@ -175,8 +175,8 @@ export default [
   {
     name: 'Completed Job Search historical notices stay static, non-actionable, and diagnostically complete',
     run: () => {
-      const done = readFileSync(new URL('../../src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
-      const scrapePanel = readFileSync(new URL('../../src/components/ScrapeWarningsPanel.jsx', import.meta.url), 'utf8');
+      const done = readFileSync(new URL('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
+      const scrapePanel = readFileSync(new URL('../../shared/src/components/ScrapeWarningsPanel.jsx', import.meta.url), 'utf8');
       const advisoryStart = done.indexOf('export function SearchBriefAdvisories');
       const advisoryEnd = done.indexOf('export function JobSearchDoneState', advisoryStart);
       const advisories = done.slice(advisoryStart, advisoryEnd);
@@ -203,8 +203,8 @@ export default [
   {
     name: 'SearchBriefAdvisories: settingConflicts and warnings render in both JobSearchNode.jsx and JobSearchDoneState.jsx, and NOTHING when both are empty',
     run: () => {
-      const search = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      const done = readFileSync(new URL('../../src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
+      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const done = readFileSync(new URL('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
 
       // Isolate the component's own definition (not its call sites) so the
       // empty-case and both-fields assertions below are anchored to the
@@ -252,9 +252,9 @@ export default [
   {
     name: 'SearchBriefAdvisories is structurally distinct from HubErrorBanner: read-only status, never routed through the error/alert path',
     run: () => {
-      const done = readFileSync(new URL('../../src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
-      const search = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      const errorBanner = readFileSync(new URL('../../src/components/HubErrorBanner.jsx', import.meta.url), 'utf8');
+      const done = readFileSync(new URL('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
+      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const errorBanner = readFileSync(new URL('../../shared/src/components/HubErrorBanner.jsx', import.meta.url), 'utf8');
 
       // HubErrorBanner is the red "alert" affordance with retry/dismiss
       // controls for a FAILED run. Confirm that's still what it is, so the

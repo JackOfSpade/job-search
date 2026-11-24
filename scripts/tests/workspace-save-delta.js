@@ -4,12 +4,12 @@ import path from 'node:path';
 import v8 from 'node:v8';
 import { EventEmitter } from 'node:events';
 import electronPkg from 'electron';
-import { createCanvasDeltaEncoder, createCanvasDeltaStore } from '../../electron/ipc/workspaceSaveDelta.js';
-import { registerFilesystemHandlers } from '../../electron/ipc/filesystem.js';
-import { parseWorkspaceText } from '../../electron/ipc/workspaceContentPool.js';
-import { createAutosaveSender } from '../../src/hooks/autosaveSender.js';
-import { syncStackUpward } from '../../src/utils/navigationUtils.js';
-import { sanitizeNodesForSave } from '../../src/utils/serializationUtils.js';
+import { createCanvasDeltaEncoder, createCanvasDeltaStore } from '../../shared/electron/ipc/workspaceSaveDelta.js';
+import { registerFilesystemHandlers } from '../../shared/electron/ipc/filesystem.js';
+import { parseWorkspaceText } from '../../shared/electron/ipc/workspaceContentPool.js';
+import { createAutosaveSender } from '../../shared/src/hooks/autosaveSender.js';
+import { syncStackUpward } from '../../shared/src/utils/navigationUtils.js';
+import { sanitizeNodesForSave } from '../../shared/src/utils/serializationUtils.js';
 import { buildSyntheticWorkspace, updateCards, measureWholeCanvasSave, measureChangedNodesSave } from '../bench-autosave-handoff.mjs';
 
 // What crossing from the window to the app process does to a value.

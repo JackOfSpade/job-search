@@ -4,14 +4,14 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import electronPkg from 'electron';
-import { __runWithIpcRequestContextForTests } from '../../electron/ipc/ipcUtils.js';
-import { callLLMRaw } from '../../electron/ipc/llm.js';
+import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
+import { callLLMRaw } from '../../shared/electron/ipc/llm.js';
 import { listWorkerHandoffs, readWorkerHandoff, registerNonApiAiHandlers,
-  submitWorkerResponse } from '../../electron/ipc/nonApiAi.js';
-import { CLAUDE_TASK_CONCURRENCY } from '../../electron/ipc/claudeTaskWorker.js';
-import { resolveOfficialPostings } from '../../electron/ipc/officialPostingService.js';
-import { officialPostingRequestId } from '../../electron/ipc/officialPostingResolver.js';
-import { createOfficialPostingStore } from '../../electron/ipc/officialPostingStore.js';
+  submitWorkerResponse } from '../../shared/electron/ipc/nonApiAi.js';
+import { CLAUDE_TASK_CONCURRENCY } from '../../shared/electron/ipc/claudeTaskWorker.js';
+import { resolveOfficialPostings } from '../../shared/electron/ipc/officialPostingService.js';
+import { officialPostingRequestId } from '../../shared/electron/ipc/officialPostingResolver.js';
+import { createOfficialPostingStore } from '../../shared/electron/ipc/officialPostingStore.js';
 
 const TASK = 'job-official-posting-match';
 const ALLOW_TASKS = new Set([TASK]);

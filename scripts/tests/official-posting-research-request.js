@@ -3,12 +3,12 @@ import {
   MAX_RESEARCH_DESCRIPTION_CHARS, MAX_RESEARCH_RESPONSE_CHARS, OFFICIAL_POSTING_CORRECTION_TEMPLATES,
   buildOfficialPostingResearchRequest, mergeOfficialPostingResearchReplies, officialPostingResearchId,
   officialPostingResearchMembers, parseOfficialPostingResearchResponse,
-} from '../../electron/ipc/officialPostingBridge.js';
-import { officialPostingRequestId } from '../../electron/ipc/officialPostingResolver.js';
+} from '../../shared/electron/ipc/officialPostingBridge.js';
+import { officialPostingRequestId } from '../../shared/electron/ipc/officialPostingResolver.js';
 import {
   PARALLEL_EXTRACT_MAX_AGE_MS, PARALLEL_KEY_NOTICE, PARALLEL_KEYCHAIN_SERVICE, PARALLEL_LIMIT_NOTICE, PARALLEL_MCP_URL, PARALLEL_REST_URL, PARALLEL_RESEARCH_TOOLS, isMirrorHost, isParallelLimitSignal, parallelBlocked, parallelExtract,
   parallelKeyRejected, parallelMcpServers, parallelPlainLeads, parallelSearchNotice, readParallelKey, resetParallelLimit,
-} from '../../electron/ipc/parallelSearch.js';
+} from '../../shared/electron/ipc/parallelSearch.js';
 
 const A = 'a'.repeat(24); const B = 'b'.repeat(24);
 // A Parallel MCP tools/call reply: the tool's JSON payload inside a JSON-RPC result.

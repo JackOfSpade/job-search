@@ -3,9 +3,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runInNewContext } from 'node:vm';
-import { officialPostingDisplay } from '../../src/utils/officialPostingDisplay.js';
-import { beginOfficialPostingPreparation, getOfficialPostingPreparation, subscribeOfficialPostingPreparation } from '../../src/utils/officialPostingPreparation.js';
-import { applicationDockRequest, brokenApplicationDockRequest, workingApplicationDockRequest } from '../../src/utils/applicationHandoffDock.js';
+import { officialPostingDisplay } from '../../shared/src/utils/officialPostingDisplay.js';
+import { beginOfficialPostingPreparation, getOfficialPostingPreparation, subscribeOfficialPostingPreparation } from '../../shared/src/utils/officialPostingPreparation.js';
+import { applicationDockRequest, brokenApplicationDockRequest, workingApplicationDockRequest } from '../../shared/src/utils/applicationHandoffDock.js';
 import { bundleComponent, withDom } from './fixtures/practice-connector/mountComponent.js';
 import { withConsoleCollector } from './fixtures/practice-connector/renderHarness.js';
 
@@ -24,11 +24,11 @@ async function cardBundle() {
   await fs.writeFile(entry, `
 import React from ${source('node_modules/react/index.js')};
 import { ReactFlowProvider } from '@xyflow/react';
-import { JobCardNode } from ${source('src/nodes/JobCardNode.jsx')};
-import { CanvasNavigationContext } from ${source('src/contexts/CanvasNavigationContext.jsx')};
-import { ModuleRunQueueContext } from ${source('src/contexts/moduleRunQueueShared.js')};
-import { ToastProvider } from ${source('src/components/ToastProvider.jsx')};
-export { beginOfficialPostingPreparation as beginProbePreparation } from ${source('src/utils/officialPostingPreparation.js')};
+import { JobCardNode } from ${source('apps/job-board/src/nodes/JobCardNode.jsx')};
+import { CanvasNavigationContext } from ${source('shared/src/contexts/CanvasNavigationContext.jsx')};
+import { ModuleRunQueueContext } from ${source('shared/src/contexts/moduleRunQueueShared.js')};
+import { ToastProvider } from ${source('shared/src/components/ToastProvider.jsx')};
+export { beginOfficialPostingPreparation as beginProbePreparation } from ${source('shared/src/utils/officialPostingPreparation.js')};
 export function CardProbe({navigation, queue, cards}) {
   return <ReactFlowProvider><CanvasNavigationContext.Provider value={navigation}><ModuleRunQueueContext.Provider value={queue}><ToastProvider>
     {cards.map((card, index) => <JobCardNode key={index} id={card.id} data={card.data} />)}
@@ -199,7 +199,7 @@ export default [
   {
     name: 'R4 actual Generate lane label agrees with the shared display for unnamed L4 and retained named or legacy levels',
     async run() {
-      const source = await fs.readFile(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      const source = await fs.readFile(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
       const start = source.indexOf('const unnamedOfficialEmployer =');
       const end = source.indexOf('lease = await acquireModuleRun({', start);
       assert.ok(start > 0 && end > start);

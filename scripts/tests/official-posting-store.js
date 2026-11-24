@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { createOfficialPostingStore, officialPostingAliases, officialPostingRecordMatchesScrapedIdentity, officialPostingView } from '../../electron/ipc/officialPostingStore.js';
+import { createOfficialPostingStore, officialPostingAliases, officialPostingRecordMatchesScrapedIdentity, officialPostingView } from '../../shared/electron/ipc/officialPostingStore.js';
 
 const TEXT = 'Northwind Labs seeks an engineer to maintain dispatch rosters and freight routing systems. The team builds operational tools and reviews changes with its colleagues.';
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');

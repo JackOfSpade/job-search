@@ -1,7 +1,7 @@
 import { assert, __setAuthorityLedgerStoreFaultHookForTests, fs, getLocalApplicationHandoff, localApplicationStatus, openAuthorityLedgerStore, path, submitLocalApplicationHandoff } from '../test-dependencies.js';
-import { requirementsAuditCapTerminal } from '../../electron/ipc/applicationRequirementsAuditPolicy.js';
-import { queueLocalApplicationJob, __setLocalAiJobMutationLockObserverForTests, __setQueuedCurrentAuthorityProtocolForTests, PASTE_REQUIREMENTS_SCHEMA_RULE_IDS, pasteCorrectionPrompt, pasteRejectionCheckIds, requirementProseIdError } from '../../electron/ipc/localAiApplication.js';
-import { _resetPasteHandoffDiagnostics, getPasteHandoffDiagnosticsSnapshot } from '../../electron/ipc/pasteHandoffDiagnostics.js';
+import { requirementsAuditCapTerminal } from '../../apps/job-board/electron/ipc/applicationRequirementsAuditPolicy.js';
+import { queueLocalApplicationJob, __setLocalAiJobMutationLockObserverForTests, __setQueuedCurrentAuthorityProtocolForTests, PASTE_REQUIREMENTS_SCHEMA_RULE_IDS, pasteCorrectionPrompt, pasteRejectionCheckIds, requirementProseIdError } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { _resetPasteHandoffDiagnostics, getPasteHandoffDiagnosticsSnapshot } from '../../shared/electron/ipc/pasteHandoffDiagnostics.js';
 import { makeCurrentAuthorityParallelMatchFixture } from './fixtures/current-authority-parallel-match.mjs';
 
 function contextOf(handoffOrServed) {

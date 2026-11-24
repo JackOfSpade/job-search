@@ -10,7 +10,7 @@ async function stackBundle() {
   const source = file => JSON.stringify(path.resolve(file));
   await fs.writeFile(entry, `
 import React from ${source('node_modules/react/index.js')};
-import { ToastProvider, useToast } from ${source('src/components/ToastProvider.jsx')};
+import { ToastProvider, useToast } from ${source('shared/src/components/ToastProvider.jsx')};
 function Grab({ onReady }) { onReady(useToast()); return null; }
 export function ToastProbe({ onReady }) {
   return <ToastProvider><Grab onReady={onReady} /></ToastProvider>;

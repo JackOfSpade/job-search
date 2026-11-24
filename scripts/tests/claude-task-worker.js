@@ -7,16 +7,16 @@ import {
   CLAUDE_TASK_IDS,
   CLAUDE_TASK_PROFILES,
   profile,
-} from '../../electron/ipc/claudeTaskProfiles.js';
-import { cachedPromptParts, claudeTaskStatusView, CLAUDE_TASK_PAUSE_CODES, createClaudeTaskWorker } from '../../electron/ipc/claudeTaskWorker.js';
-import { noteParallelLimit, PARALLEL_LIMIT_NOTICE, parallelBlocked, parallelExhaustedError, parallelPlainLeads, resetParallelLimit } from '../../electron/ipc/parallelSearch.js';
-import { createShadowMeasure } from '../../electron/ipc/aiShadowMeasure.js';
-import { configureAiRecording } from '../../electron/ipc/aiReplaySamples.js';
-import { WORKER_ENABLED_ATTACHMENT_TASKS, WORKER_RELEASE_ONE_TASKS } from '../../electron/ipc/nonApiAi.js';
-import { answeringModel, buildClaudeInputMessage } from '../../electron/ipc/claudeApplicationRunner.js';
-import { buildCompensationResearchPrompt, buildRoleFamilyBatchResearchPrompt, compensationCohortResearchIds, compensationRoleFamilyResearchIds } from '../../electron/ipc/jobs.js';
-import { buildJobLocationLookupPrompt } from '../../electron/ipc/jobLocationLookup.js';
-import { buildOfficialPostingResearchRequest, officialPostingResearchMembers } from '../../electron/ipc/officialPostingBridge.js';
+} from '../../shared/electron/ipc/claudeTaskProfiles.js';
+import { cachedPromptParts, claudeTaskStatusView, CLAUDE_TASK_PAUSE_CODES, createClaudeTaskWorker } from '../../shared/electron/ipc/claudeTaskWorker.js';
+import { noteParallelLimit, PARALLEL_LIMIT_NOTICE, parallelBlocked, parallelExhaustedError, parallelPlainLeads, resetParallelLimit } from '../../shared/electron/ipc/parallelSearch.js';
+import { createShadowMeasure } from '../../shared/electron/ipc/aiShadowMeasure.js';
+import { configureAiRecording } from '../../shared/electron/ipc/aiReplaySamples.js';
+import { WORKER_ENABLED_ATTACHMENT_TASKS, WORKER_RELEASE_ONE_TASKS } from '../../shared/electron/ipc/nonApiAi.js';
+import { answeringModel, buildClaudeInputMessage } from '../../apps/job-board/electron/ipc/claudeApplicationRunner.js';
+import { buildCompensationResearchPrompt, buildRoleFamilyBatchResearchPrompt, compensationCohortResearchIds, compensationRoleFamilyResearchIds } from '../../dev/electron/ipc/jobs.js';
+import { buildJobLocationLookupPrompt } from '../../apps/job-board/electron/ipc/jobLocationLookup.js';
+import { buildOfficialPostingResearchRequest, officialPostingResearchMembers } from '../../shared/electron/ipc/officialPostingBridge.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const settle = async () => { for (let i = 0; i < 20; i += 1) await tick(); };
@@ -118,12 +118,12 @@ export default [
   {
     name: 'claude task worker: the app always starts it, with no flag and no captured ChatGPT answers',
     run() {
-      const main = fs.readFileSync(new URL('../../electron/main.js', import.meta.url), 'utf8');
+      const main = fs.readFileSync(new URL('../../shared/electron/main.js', import.meta.url), 'utf8');
       assert(/^\s*startClaudeTaskWorker\(\{/mu.test(main), 'started unconditionally at boot');
       assert(!main.includes('INFINITE_CANVAS_CLAUDE_TASKS'), 'no environment flag gates it');
-      const nonApiAi = fs.readFileSync(new URL('../../electron/ipc/nonApiAi.js', import.meta.url), 'utf8');
+      const nonApiAi = fs.readFileSync(new URL('../../shared/electron/ipc/nonApiAi.js', import.meta.url), 'utf8');
       assert(!/aiTaskCorpus|AI_TASK_CORPUS/u.test(nonApiAi), 'accepted ChatGPT answers are no longer captured');
-      assert(!fs.existsSync(new URL('../../electron/ipc/aiTaskCorpus.js', import.meta.url)), 'the capture module is gone');
+      assert(!fs.existsSync(new URL('../../shared/electron/ipc/aiTaskCorpus.js', import.meta.url)), 'the capture module is gone');
     },
   },
   {

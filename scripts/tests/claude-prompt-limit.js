@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { classifyClaudeFailure } from '../../electron/ipc/claudeApplicationRunner.js';
-import { runClaudeSdkStage } from '../../electron/ipc/claudeApplicationSdkStage.js';
+import { classifyClaudeFailure } from '../../apps/job-board/electron/ipc/claudeApplicationRunner.js';
+import { runClaudeSdkStage } from '../../shared/electron/ipc/claudeApplicationSdkStage.js';
 import {
   assertClaudePromptFits,
   CLAUDE_CONTEXT_WINDOW_TOKENS,
@@ -8,8 +8,8 @@ import {
   CLAUDE_PROMPT_TOKEN_BUDGET,
   CLAUDE_PROMPT_TOO_LONG,
   estimateClaudePromptTokens,
-} from '../../electron/ipc/claudePromptLimit.js';
-import { callLLMRaw, callLLMText, callLLMVision, checkPromptFits } from '../../electron/ipc/llm.js';
+} from '../../shared/electron/ipc/claudePromptLimit.js';
+import { callLLMRaw, callLLMText, callLLMVision, checkPromptFits } from '../../shared/electron/ipc/llm.js';
 
 const SCHEMA = { type: 'object', properties: {} };
 // 2.5 UTF-8 bytes make one estimated token, so this many bytes is exactly the budget.

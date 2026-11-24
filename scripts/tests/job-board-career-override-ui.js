@@ -5,9 +5,9 @@ function readSource(relativePath) {
   return fs.readFileSync(new URL(relativePath, import.meta.url), 'utf8');
 }
 
-const board = () => readSource('../../src/nodes/JobBoardNode.jsx');
-const panel = () => readSource('../../src/nodes/jobboard/JobBoardCareerOverridePanel.jsx');
-const card = () => readSource('../../src/nodes/JobCardNode.jsx');
+const board = () => readSource('../../apps/job-board/src/nodes/JobBoardNode.jsx');
+const panel = () => readSource('../../apps/job-board/src/nodes/jobboard/JobBoardCareerOverridePanel.jsx');
+const card = () => readSource('../../apps/job-board/src/nodes/JobCardNode.jsx');
 
 function compileRegion(src) {
   const start = src.indexOf('const compileCareerOverride = useCallback');
@@ -26,8 +26,8 @@ export default [
         /import \{ JobBoardCareerOverridePanel \} from '\.\/jobboard\/JobBoardCareerOverridePanel';/.test(src),
         'JobBoardNode must import JobBoardCareerOverridePanel',
       );
-      const importMatch = src.match(/import \{([^}]*)\} from '\.\.\/utils\/jobBoardCareerOverride';/);
-      assert(importMatch, 'JobBoardNode must import from ../utils/jobBoardCareerOverride');
+      const importMatch = src.match(/import \{([^}]*)\} from '(?:\.\.\/)+shared\/src\/utils\/jobBoardCareerOverride';/);
+      assert(importMatch, 'JobBoardNode must import from shared/src/utils/jobBoardCareerOverride');
       const names = importMatch[1].split(',').map(name => name.trim()).filter(Boolean);
       for (const fn of [
         'approveJobBoardCareerOverride',
@@ -102,7 +102,7 @@ export default [
     run: () => {
       const src = panel();
       assert(/export function JobBoardCareerOverridePanel\(/.test(src), 'named export expected');
-      assert(/import \{ TwoStepConfirmButton \} from '\.\.\/jobsearch\/TwoStepConfirmButton';/.test(src),
+      assert(/import \{ TwoStepConfirmButton \} from '(?:\.\.\/)+shared\/src\/nodes\/jobsearch\/TwoStepConfirmButton';/.test(src),
         'panel must import TwoStepConfirmButton');
       assert(/<TwoStepConfirmButton[\s\S]*?label="Clear"[\s\S]*?confirmLabel="Click again to clear"/.test(src),
         'Clear must be a two-step button');
@@ -120,7 +120,7 @@ export default [
     run: () => {
       const src = card();
       assert(
-        /import \{[^}]*\bresolveApplicationCareerSnapshotId\b[^}]*\} from '\.\.\/utils\/jobBoardCareerOverride';/.test(src),
+        /import \{[^}]*\bresolveApplicationCareerSnapshotId\b[^}]*\} from '(?:\.\.\/)+shared\/src\/utils\/jobBoardCareerOverride';/.test(src),
         'JobCardNode must import resolveApplicationCareerSnapshotId',
       );
       const start = src.indexOf('const generateApplication = useCallback');
@@ -147,7 +147,7 @@ export default [
       assert(prepareAt > start && acquireAt > prepareAt && acquireAt < queueAt,
         'official preparation finishes before the application lane while final live career resolution still precedes queueing');
       for (const field of ['postedBy', 'applyOptions', 'salaryProvenance', 'officialPosting', 'googleCardUrl', 'sourceJobKey']) {
-        const projection = fs.readFileSync(new URL('../../src/utils/officialPostingPreparation.js', import.meta.url), 'utf8');
+        const projection = fs.readFileSync(new URL('../../shared/src/utils/officialPostingPreparation.js', import.meta.url), 'utf8');
         assert(new RegExp(`\\b${field}:\\s*data\\.${field}\\b`).test(projection),
           `the resolved snapshot payload must retain ${field} for host-side preparation`);
       }

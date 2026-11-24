@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {
   scanEmbeddedOfficialJobLinks, OFFICIAL_EMBEDDED_LINK_MAX_BYTES,
   OFFICIAL_EMBEDDED_LINK_MAX_NODES, OFFICIAL_EMBEDDED_LINK_MAX_LINKS,
-} from '../../electron/ipc/officialPostingEmbeddedLinks.js';
+} from '../../shared/electron/ipc/officialPostingEmbeddedLinks.js';
 
 const sourceUrl = 'https://www.synthetic-employer.com/careers';
 const jobUrl = 'https://jobs.ashbyhq.com/synthetic-employer/synthetic-role';

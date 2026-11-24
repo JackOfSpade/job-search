@@ -1,8 +1,8 @@
 import { CANVAS_ZOOM_LIMITS, CURRENT_SCHEMA_VERSION, migrateRetiredBatchScoringState, EBAY_ACTIVE_EXTRACTOR, EBAY_SOLD_EXTRACTOR, FILE_CATEGORIES, GLASSDOOR_EXTRACTOR, GOOGLE_JOBS_EXTRACTOR, JOB_AUTH_PREFLIGHT_SOURCE_IDS, JOB_COLLECTION_LIMITS_DEFAULT, JOB_COLLECTION_PAGE_CEILING, JOBBOARD_TRANSIENT_KEYS, JSDOM, MERCARI_SOLD_EXTRACTOR, MS_PER_WEEK, POSHMARK_SOLD_EXTRACTOR, SELLHUB_TRANSIENT_KEYS, TRANSIENT_PROCESSING_HUB_STATES, appendPhotoFiles, appendPhotoPaths, applyBugReportCode, applyFinalJobTitleRelevanceGate, assert, buildCustomizationDialogData, buildFilterSummaryMarkdown, buildGeoTermSet, buildJobTasks, calculatePriceDropSuggestion, canHubAcceptInitialDrop, canSellHubAcceptDisplayPhotoDrop, canSellHubReplaceFailedInitialPhotos, clearMissingPreviewRelinkCache, clearMissingPreviewRelinkDiagnostics, clearMissingPreviewSearchRoots, cloneNode, codeIncludesFull, computeTidiedNodes, createJobSearchTestMode, createMarketplaceTestMode, createModuleRunQueue, createdAtMsFromCardId, decodeLocalFileRequestPath, deleteChildrenByHubId, describeJobCollectionLimits, distToSegment, edgeZoneForRadius, enqueueUniqueSourceResolve, extractIndeedJobsFromHtml, filesToDropPayloads, filesToProductImagePaths, filterJobsByAge, filterNodeCustomizationUpdates, filterWholeFeedJobsByTitleRelevance, findExactFilenameBelow, findNonOverlappingPlacement, fingerprint, fitViewDuration, fs, getConnectedHubCards, getFileCategoryInfo, getHubDropRejectLabel, getHubFileDropMode, getJobAuthPreflightSourceIds, getJobSearchTransientKeysForSave, getLocalFilePath, getMissingPreviewRelinkDiagnostics, getScopedCompSourceIds, glassdoorPostedBucket, gridSpacing, hasActiveExternalRunState, isCompSourceEnabledInScope, isPlaceholderIndeedJobKey, isPriceDropReminderDue, isProductImageExtension, isUnlimitedPages, jobRelevanceEvidence, jobRelevanceMatch, jobRelevanceRejection, jobScoringBatchSize, matchesQuery, matchesRedoShortcut, mergeNonRestorableEdgesFromLive, mergeNonRestorableNodeDataFromLive, migrateGroupNodes, migrateInterruptedJobHubResults, migrateJobHubPageCeiling, migrateJobHubTitleSourceSingleMode, migrateLegacyJobHubResults, migrateMergedTargetRoleIntoBrief, migrateStaleJobHubInputLock, migrateMarketplaceCardCreatedAt, nextSearchMatchIndex, nodeSupportsCustomization, normalizeJobCollectionLimits, normalizePhotoPathList, normalizePriceDropMustSellDate, normalizePriceDropReminderWeeks, normalizePriceDropStartingPrice, normalizePriceDropStartingTier, normalizePriceDropTargetPrice, oldestPriceDropCardCreatedAtIso, os, panDuration, parseJobSearchEnvBoolean, parseMarketplaceEnvBoolean, parsePostedDate, path, persistenceContentFingerprint, pixelEraseStroke, previewBugReportCode, priceDropDeadlineReminderDelayMs, priceDropMustSellDateMs, priceDropMustSellDayEndMs, priceDropReminderCountThroughMustSell, priceDropReminderDelayMs, priceDropStartingPrice, radialRadius, reassignCanvasDataIDs, refreshManualSourceUrlIndex, rememberMissingPreviewSearchRoot, removePhotoPathAt, resolveManualSourceStopReason, browserClosedWarning, resolveMissingPreviewPath, resolvePageCeiling, resolvePendingApplicationWorkspaceForOwner, resolvePortableFilePaths, resolvePortableImagePath, resolvePriceDropStartingTier, runExtractorFixtureTest, runNodeMigrations, runZeroResultFixtureTest, sanitizeEdgesForSave, sanitizeNodesForSave, segmentCircleIntersections, shouldUseNativeTextUndo, spiralStep, summarizeFileExtensions, syncUncontrolledTextValue, toLocalFileUrl, viewportForZoomAtScreenPoint, sourceJobKey } from '../test-dependencies.js';
 import { readJobsSource, readJobsSources } from './jobsSourceFixture.mjs';
 import { readManualScraperSources } from './manualScraperSourceFixture.mjs';
-import { getRecentLogs } from '../../electron/logger.js';
-import { BATCH_OUTPUT_TOKEN_BUDGET } from '../../electron/ipc/resultCaps.js';
+import { getRecentLogs } from '../../shared/electron/logger.js';
+import { BATCH_OUTPUT_TOKEN_BUDGET } from '../../shared/electron/ipc/resultCaps.js';
 import { selectIndeedResumePlan } from '../test-dependencies.js';
 import { applyManualAiRetirementReceiptsToNodes } from '../test-dependencies.js';
 import { getJobSourceResolveConfig } from '../test-dependencies.js';
@@ -15,8 +15,8 @@ import {
   textDocumentNewlineStyle,
   textDocumentToTextarea,
 } from '../test-dependencies.js';
-import { completionTimestampIso, formatCompletionTimestamp, normalizeCompletionTimestamp } from '../../src/utils/completionTimestamp.js';
-import { QUIT_COMMIT_SETTLE_FALLBACK_MS, settlePreFenceCanvasBatches } from '../../src/utils/quitCommitSettle.js';
+import { completionTimestampIso, formatCompletionTimestamp, normalizeCompletionTimestamp } from '../../shared/src/utils/completionTimestamp.js';
+import { QUIT_COMMIT_SETTLE_FALLBACK_MS, settlePreFenceCanvasBatches } from '../../shared/src/utils/quitCommitSettle.js';
 
 import { JOBHUB_CAREER_IDENTITY_FIELDS, acceptIndeedScoreSafeDescription, assessDescriptionPanelUpdate, assessDetailSelection, buildDescriptionCardTargets, buildHubHoverState, buildJobHubCareerClearPatch, buildPhysicalCardWalkPlan, createRunOwnershipGuard, descriptionExpansionStrategy, descriptionPanelPacing, descriptionPanelRetryAllowed, extractGlassdoorPanelResponseDetail, extractGoogleApplyCandidatesFromDocument, filePayloadFromDraggedNodes, glassdoorPanelResponseIdentity, hubHasAcceptedInitialDrop, inspectDescriptionCardTargetAvailability, inspectGlassdoorOpportunityModal, isGlassdoorPanelRateLimitResponse, isGoogleDescriptionPanelRateLimitResponse, isIndeedScoreSafeDescription, indeedQueryPageEnd, mergeExpandedJobDetail, mergeGlassdoorPanelDetail, needsIndeedDescriptionRetry, readActiveGoogleDetailTitle, readDescriptionCardDomKey, readDescriptionPanelText, recordIndeedEnrichmentAttempt, resolveIndeedPageBudgets, selectGoogleApplyUrl } from '../test-dependencies.js';
 import { getManualScraperTelemetry, recordManualScraperTelemetry, resetManualScraperTelemetry, scrapeManualSources } from '../test-dependencies.js';
@@ -57,8 +57,8 @@ export default [
       const taskBudgets = browserTasks.map(task => task.options?.maxPages);
       assert(taskBudgets.length === 53 && taskBudgets.every(value => value === 1_000),
       'Auto task planning gives every generated query its own page backstop');
-      const indeedSource = fs.readFileSync(path.resolve('electron/extractors/indeedBrowser.js'), 'utf8');
-      const manualSource = fs.readFileSync(path.resolve('electron/ipc/browser/manualScraper.js'), 'utf8');
+      const indeedSource = fs.readFileSync(path.resolve('apps/job-search/electron/extractors/indeedBrowser.js'), 'utf8');
+      const manualSource = fs.readFileSync(path.resolve('apps/job-search/electron/ipc/browser/manualScraper.js'), 'utf8');
       assert(indeedSource.includes('value >= 0 && value <= 1_000')
         && indeedSource.includes('filter(entry => entry.startPage < entry.maxPages)')
         && indeedSource.indexOf('const queryList = Array.isArray(queries)') < indeedSource.indexOf('const reservation = getSharedProfileReservationInfo()')
@@ -104,7 +104,7 @@ export default [
     name: 'Indeed native continuation keeps validated original query indexes',
     run: async () => {
       const [driver, handler] = await Promise.all([
-        fs.promises.readFile(path.resolve('electron/extractors/indeedBrowser.js'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/electron/extractors/indeedBrowser.js'), 'utf8'),
         readJobsSource('recoveryHandlers'),
       ]);
       assert(driver.includes('queryIndexes: queryIndexes.slice(manualChallenge.qi)')
@@ -543,7 +543,7 @@ export default [
 {
     name: 'Glassdoor repeated descriptions require a matching active detail title and stop on the exact panel 429 endpoint',
     run: () => {
-      const source = fs.readFileSync(path.resolve('electron/ipc/browser/manualScraper/expandByPanel.js'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-search/electron/ipc/browser/manualScraper/expandByPanel.js'), 'utf8');
       const sameDescription = 'Shared employer description. '.repeat(20).trim();
       const verifiedRepeat = assessDescriptionPanelUpdate({
         sourceId: 'glassdoor',
@@ -616,8 +616,8 @@ export default [
     // still reported `completed`. The block now has a bounded cooldown.
     name: 'a source-wide detail block cools down and re-probes instead of lasting the whole source',
     run: () => {
-      const source = fs.readFileSync(path.resolve('electron/ipc/browser/manualScraper.js'), 'utf8');
-      const rules = fs.readFileSync(path.resolve('electron/ipc/browser/manualScraper/walkRules.js'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-search/electron/ipc/browser/manualScraper.js'), 'utf8');
+      const rules = fs.readFileSync(path.resolve('shared/electron/ipc/browser/manualScraper/walkRules.js'), 'utf8');
       const numeric = (name) => Number((rules.match(new RegExp(`const ${name}\\s*=\\s*(\\d+)`)) || [])[1]);
       const DETAIL_BLOCK_PROBE_CARDS_VALUE = numeric('DETAIL_BLOCK_PROBE_CARDS');
       const DESC_STALE_THRESHOLD_VALUE = numeric('DESC_STALE_THRESHOLD');
@@ -666,7 +666,7 @@ export default [
       assert(DETAIL_BLOCK_PROBE_CARDS_VALUE < DESC_STALE_THRESHOLD_VALUE,
         `the probe size (${DETAIL_BLOCK_PROBE_CARDS_VALUE}) must stay below the consecutive-timeout abort threshold (${DESC_STALE_THRESHOLD_VALUE})`);
       assert(source.includes("phase: partialRecovery ? 'detail-block-reprobe-partial' : 'detail-block-reprobe-failed'")
-        && fs.readFileSync(path.resolve('electron/ipc/browser/manualScraper/scrapeTelemetry.js'), 'utf8').includes("'detail-block-reprobe', 'detail-block-reprobe-partial', 'detail-block-reprobe-failed', 'detail-block-cleared'")
+        && fs.readFileSync(path.resolve('shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js'), 'utf8').includes("'detail-block-reprobe', 'detail-block-reprobe-partial', 'detail-block-reprobe-failed', 'detail-block-cleared'")
         && source.includes('attempted: probeAttempted,')
         && source.includes('sourceDetailPartialCycles < DETAIL_BLOCK_MAX_REPROBES')
         && source.includes('if (probeAttempted > 0) {'),
@@ -1084,7 +1084,7 @@ export default [
         'hostile entity-encoded title text is compared as inert text, never inserted into a DOM parser');
       assert(stillMismatched.selectionMismatch && !stillMismatched.selectionVerified,
         'entity decoding must not stop a genuinely different heading from being a mismatch');
-      const detailParsingSource = fs.readFileSync(path.resolve('electron/ipc/browser/manualScraper/detailParsing.js'), 'utf8');
+      const detailParsingSource = fs.readFileSync(path.resolve('shared/electron/ipc/browser/manualScraper/detailParsing.js'), 'utf8');
       assert(!readManualScraperSources().includes('DOMParser')
         && detailParsingSource.includes('inertDescriptionText')
         && detailParsingSource.includes('matchingDetailTitle'),
@@ -1758,7 +1758,7 @@ export default [
     // generic queue unit test alone.
     name: 'Job Card application integration validates its snapshot before queueing, releases after local handoff, and guards duplicate/deleted calls',
     run: () => {
-      const source = fs.readFileSync(path.resolve('src/nodes/JobCardNode.jsx'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-board/src/nodes/JobCardNode.jsx'), 'utf8');
       const indexOf = (needle) => source.indexOf(needle);
       const generationStart = indexOf('const generateApplication = useCallback');
       const generationEnd = indexOf('\n  return (', generationStart);
@@ -1773,10 +1773,10 @@ export default [
       const snapshotGuard = generationIndexOf('if (!initialCareer.careerSnapshotId) {');
       const queueIpc = generationIndexOf('await window.electronAPI.queueLocalApplication({');
       const release = generationIndexOf('lease?.release();');
-      const canvasSource = fs.readFileSync(path.resolve('src/Canvas.jsx'), 'utf8');
-      const applicationIpcSource = fs.readFileSync(path.resolve('electron/ipc/jobApplication.js'), 'utf8');
-      const localApplicationIpcSource = fs.readFileSync(path.resolve('electron/ipc/localAiApplication.js'), 'utf8');
-      const preloadSource = fs.readFileSync(path.resolve('electron/preload.js'), 'utf8');
+      const canvasSource = fs.readFileSync(path.resolve('shared/src/Canvas.jsx'), 'utf8');
+      const applicationIpcSource = fs.readFileSync(path.resolve('apps/job-board/electron/ipc/jobApplication.js'), 'utf8');
+      const localApplicationIpcSource = fs.readFileSync(path.resolve('apps/job-board/electron/ipc/localAiApplication.js'), 'utf8');
+      const preloadSource = fs.readFileSync(path.resolve('shared/electron/preload.js'), 'utf8');
 
       assert(latchGuard >= 0 && latchSet > latchGuard && acquire > latchSet,
         'a synchronous per-card latch must reject duplicate clicks before a queue lease is requested');
@@ -1801,7 +1801,7 @@ export default [
         && !generationScope.includes('originHubId')
         && !generationScope.includes('const originHub ='),
       'the queue payload must carry only the immutable career snapshot pin, never mutable hub authority or an origin-hub recovery path');
-      const postingProjection = fs.readFileSync(path.resolve('src/utils/officialPostingPreparation.js'), 'utf8');
+      const postingProjection = fs.readFileSync(path.resolve('shared/src/utils/officialPostingPreparation.js'), 'utf8');
       for (const field of ['postedBy', 'applyOptions', 'salaryProvenance', 'officialPosting', 'googleCardUrl', 'sourceJobKey']) {
         assert(new RegExp(`\\b${field}:\\s*data\\.${field}\\b`).test(postingProjection),
           `Generate's shared live projection must carry ${field}`);
@@ -2335,7 +2335,7 @@ export default [
         && !nested.edges.some(edge => edge.id === 'edge-retired'),
       'the same live source topology isolation must recurse into duplicated/nested canvases');
 
-      const undoSource = fs.readFileSync(new URL('../../src/hooks/useUndoRedo.js', import.meta.url), 'utf8');
+      const undoSource = fs.readFileSync(new URL('../../shared/src/hooks/useUndoRedo.js', import.meta.url), 'utf8');
       assert((undoSource.match(/edges: restoredEdges,/g) || []).length === 2,
         'undo and redo must fingerprint the live-merged edge set they actually commit so topology preservation does not immediately clear redo');
       const undoRestore = undoSource.slice(undoSource.indexOf('const undo = useCallback'), undoSource.indexOf('const redo = useCallback'));
@@ -3962,7 +3962,7 @@ export default [
   {
     name: 'Preload file-change fanout snapshots and isolates duplicate callbacks',
     run: () => {
-      const preload = fs.readFileSync(path.resolve('electron/preload.js'), 'utf8');
+      const preload = fs.readFileSync(path.resolve('shared/electron/preload.js'), 'utf8');
       assert(preload.includes('for (const listener of [...fileChangedSubscribers])')
         && preload.includes("console.error('file-changed subscriber failed:', error);"),
       'one file-change subscriber must not abort delivery to later duplicate nodes, and cleanup during delivery must not mutate the current fanout');
@@ -4761,10 +4761,10 @@ export default [
   {
     name: 'Text document session singleton reads through validated IPC rather than fetch decoding',
     run: () => {
-      const sessions = fs.readFileSync(path.resolve('src/utils/textDocumentSessions.js'), 'utf8');
-      const preload = fs.readFileSync(path.resolve('electron/preload.js'), 'utf8');
-      const filesystem = fs.readFileSync(path.resolve('electron/ipc/filesystem.js'), 'utf8');
-      const documentNode = fs.readFileSync(path.resolve('src/nodes/DocumentNode.jsx'), 'utf8');
+      const sessions = fs.readFileSync(path.resolve('shared/src/utils/textDocumentSessions.js'), 'utf8');
+      const preload = fs.readFileSync(path.resolve('shared/electron/preload.js'), 'utf8');
+      const filesystem = fs.readFileSync(path.resolve('shared/electron/ipc/filesystem.js'), 'utf8');
+      const documentNode = fs.readFileSync(path.resolve('shared/src/nodes/DocumentNode.jsx'), 'utf8');
       assert(sessions.includes('window.electronAPI?.readTextFile?.(filePath)')
         && !sessions.includes('fetch(`${toLocalFileUrl(filePath)}'),
       'text sessions must obtain their CAS baseline through the validated IPC reader, not browser Response.text decoding');
@@ -4852,13 +4852,13 @@ export default [
   {
     name: 'Document-session close plumbing flushes files without invoking canvas Save As',
     run: () => {
-      const persistence = fs.readFileSync(path.resolve('src/hooks/useCanvasPersistence.js'), 'utf8');
-      const main = fs.readFileSync(path.resolve('electron/main.js'), 'utf8');
-      const preload = fs.readFileSync(path.resolve('electron/preload.js'), 'utf8');
-      const boundary = fs.readFileSync(path.resolve('src/components/ErrorBoundary.jsx'), 'utf8');
-      const canvasSource = fs.readFileSync(path.resolve('src/Canvas.jsx'), 'utf8');
-      const deletion = fs.readFileSync(path.resolve('src/hooks/useCanvasOSDeletion.js'), 'utf8');
-      const actions = fs.readFileSync(path.resolve('src/hooks/useCanvasActions.js'), 'utf8');
+      const persistence = fs.readFileSync(path.resolve('shared/src/hooks/useCanvasPersistence.js'), 'utf8');
+      const main = fs.readFileSync(path.resolve('shared/electron/main.js'), 'utf8');
+      const preload = fs.readFileSync(path.resolve('shared/electron/preload.js'), 'utf8');
+      const boundary = fs.readFileSync(path.resolve('shared/src/components/ErrorBoundary.jsx'), 'utf8');
+      const canvasSource = fs.readFileSync(path.resolve('shared/src/Canvas.jsx'), 'utf8');
+      const deletion = fs.readFileSync(path.resolve('shared/src/hooks/useCanvasOSDeletion.js'), 'utf8');
+      const actions = fs.readFileSync(path.resolve('shared/src/hooks/useCanvasActions.js'), 'utf8');
       assert(persistence.includes('textDocumentSessions.flushAndSettleAll()')
         && persistence.includes('documentSaveFailed: !documents.success')
         && persistence.includes('textDocumentSessions.hasUnresolvedChanges()'),
@@ -4953,7 +4953,7 @@ export default [
       'global quit must use the ordered pause/save coordinator and reject new canvases before final destruction');
       const globalQuit = main.slice(main.indexOf("app.on('before-quit'"));
       const windowClose = main.slice(main.indexOf("win.on('close'"), main.indexOf("win.on('closed'"));
-      const autosave = fs.readFileSync(path.resolve('electron/utils/quitAutosave.js'), 'utf8');
+      const autosave = fs.readFileSync(path.resolve('shared/electron/utils/quitAutosave.js'), 'utf8');
       assert(autosave.indexOf('await pauseRenderer(win)') < autosave.indexOf('await drainSender(win)')
         && autosave.indexOf('await drainSender(win)') < autosave.indexOf('await freezeRenderer(win)')
         && autosave.indexOf('await freezeRenderer(win)') < autosave.indexOf('await saveRenderer(win, paused.get(win))')
@@ -4964,11 +4964,11 @@ export default [
         && windowClose.includes('pendingGlobalQuit.consumeAfterClose(closeSucceeded)')
         && windowClose.includes('setImmediate(() => {'),
       'app Quit pauses and drains before freezing and automatically saving; Close retains its correlated prompt and releases cancellation before a deferred Quit');
-      const canvas = fs.readFileSync(path.resolve('src/Canvas.jsx'), 'utf8');
-      const navigation = fs.readFileSync(path.resolve('src/hooks/useCanvasNavigation.js'), 'utf8');
-      const initialization = fs.readFileSync(path.resolve('src/hooks/useCanvasInitialization.js'), 'utf8');
-      const drop = fs.readFileSync(path.resolve('src/hooks/useCanvasDragAndDrop.js'), 'utf8');
-      const localAiFallback = fs.readFileSync(path.resolve('src/hooks/useLocalAiFallbackManager.js'), 'utf8');
+      const canvas = fs.readFileSync(path.resolve('shared/src/Canvas.jsx'), 'utf8');
+      const navigation = fs.readFileSync(path.resolve('shared/src/hooks/useCanvasNavigation.js'), 'utf8');
+      const initialization = fs.readFileSync(path.resolve('shared/src/hooks/useCanvasInitialization.js'), 'utf8');
+      const drop = fs.readFileSync(path.resolve('shared/src/hooks/useCanvasDragAndDrop.js'), 'utf8');
+      const localAiFallback = fs.readFileSync(path.resolve('shared/src/hooks/useLocalAiFallbackManager.js'), 'utf8');
       const nodeChangeFence = canvas.slice(canvas.indexOf('const onNodesChange = useCallback'));
       const edgeChangeFence = canvas.slice(canvas.indexOf('const onEdgesChange = useCallback'));
       assert(canvas.includes('const [nodes, setNodesBase, onNodesChangeBase] = useNodesState([]);')
@@ -5543,7 +5543,7 @@ export default [
     // sidecar discards must read their tokens before updateGlobal nulls them.
     name: 'Clearing career files tears down the refs, in-flight work and sidecars that would wedge the reopened job hub',
     run: () => {
-      const source = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const clearStart = source.indexOf('const handleClearCareerFiles = useCallback');
       assert(clearStart >= 0, 'the clear-career-files handler is missing, so the empty-state button cannot do anything');
       const clearEnd = source.indexOf('const isProcessing = PROCESSING_STATES', clearStart);
@@ -5669,10 +5669,10 @@ export default [
 {
     name: 'Job workflow omits applied-state tracking while preserving bundle generation and seen-history',
     run: () => {
-      const cardSource = fs.readFileSync(path.resolve('src/nodes/JobCardNode.jsx'), 'utf8');
+      const cardSource = fs.readFileSync(path.resolve('apps/job-board/src/nodes/JobCardNode.jsx'), 'utf8');
       const searchSource = readJobsSources('jobs', 'searchHandlers');
-      const preloadSource = fs.readFileSync(path.resolve('electron/preload.js'), 'utf8');
-      const mainSource = fs.readFileSync(path.resolve('electron/main.js'), 'utf8');
+      const preloadSource = fs.readFileSync(path.resolve('shared/electron/preload.js'), 'utf8');
+      const mainSource = fs.readFileSync(path.resolve('shared/electron/main.js'), 'utf8');
       assert(cardSource.includes('const generateApplication = useCallback')
         && cardSource.includes('a letter never goes out alone'),
       'application-bundle generation remains available on disposable job cards');
@@ -5693,7 +5693,7 @@ export default [
 {
     name: 'Application Generate relies on current snapshot authority without starting API mining',
     run: () => {
-      const source = fs.readFileSync(path.resolve('src/nodes/JobCardNode.jsx'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-board/src/nodes/JobCardNode.jsx'), 'utf8');
       const generationStart = source.indexOf('const generateApplication = useCallback');
       const generationEnd = source.indexOf('\n  return (', generationStart);
       const generationScope = source.slice(generationStart, generationEnd);
@@ -5732,7 +5732,7 @@ export default [
         'the cancelled attempt settling late cannot mark its replacement idle');
       assert(guard.finish(second) && !guard.active, 'the replacement attempt can release its own guard');
 
-      const source = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const emptyStateStart = source.indexOf("hubState === 'empty'");
       const processingStateStart = source.indexOf('{/* Processing state */}', emptyStateStart);
       const emptyState = source.slice(emptyStateStart, processingStateStart);
@@ -5850,7 +5850,7 @@ export default [
       // the paused state's is the full clear (handleClearCareerFiles).
       assert((source.match(/onClearCareerFiles=\{handleClearCareer(?:Files|Data)\}/g) || []).length >= 2,
         'the done and paused states retain the clear action after a successful run');
-      const doneState = fs.readFileSync(path.resolve('src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8');
+      const doneState = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8');
       const doneClearStart = doneState.indexOf('{onClearCareerFiles && (!careerCleared || careerCompileFailed) && (');
       const doneClearEnd = doneState.indexOf('/>', doneClearStart);
       const doneClearButton = doneState.slice(doneClearStart, doneClearEnd + '/>'.length);
@@ -5860,7 +5860,7 @@ export default [
       'every idle completed hub must expose a visible Clear career data button wired to the existing clear handler; recovery can suppress it by omitting the callback');
       assert(doneState.includes('formatCompletionTimestamp(lastCompletedRunAt)'),
         'done-state and empty-state completion dates must share the same strict timestamp validator');
-      const sourcesReadyState = fs.readFileSync(path.resolve('src/nodes/jobsearch/JobSearchSourcesReadyState.jsx'), 'utf8');
+      const sourcesReadyState = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchSourcesReadyState.jsx'), 'utf8');
       const sourcesReadyStart = source.indexOf("{hubState === 'sources-ready' && (");
       const sourcesReadyEnd = source.indexOf("hubState === 'done'", sourcesReadyStart);
       const sourcesReadyWiring = source.slice(sourcesReadyStart, sourcesReadyEnd);
@@ -5869,7 +5869,7 @@ export default [
         && /!locked && onClearCareerFiles/.test(sourcesReadyState),
       'an unlocked paused search exposes the wired Clear career data action, while locked and durable-Board-reserved cards render no dead control');
 
-      const clearConfirm = fs.readFileSync(path.resolve('src/hooks/useConfirmDialog.js'), 'utf8');
+      const clearConfirm = fs.readFileSync(path.resolve('shared/src/hooks/useConfirmDialog.js'), 'utf8');
       assert(clearConfirm.includes('This removes unlocked content from the current canvas.')
         && clearConfirm.includes('confirmLabel: "Clear Unlocked Content"')
         && clearConfirm.includes('restores the visual content')
@@ -5944,7 +5944,7 @@ export default [
         && !source.includes("hubState === 'scoring-batch'"),
       'batch scoring (the async Batch API opt-in) is retired entirely; no hub state or control for it may remain');
       const jobsSource = readJobsSources('jobs', 'searchHandlers');
-      const analysisStoreSource = fs.readFileSync(path.resolve('electron/ipc/jobs/analysisStore.js'), 'utf8');
+      const analysisStoreSource = fs.readFileSync(path.resolve('shared/electron/ipc/jobs/analysisStore.js'), 'utf8');
       assert(!jobsSource.includes('deleteJobBatchSidecar')
         && !jobsSource.includes('expectedBatchId'),
       'the Batch API sidecar/finalizer machinery must not linger now that there is no async batch transport to reconcile');
@@ -5969,7 +5969,7 @@ export default [
 {
     name: 'Legacy Job Search auto-start is one-shot per persisted path and keeps failure retry input',
     run: () => {
-      const source = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const pipelineStart = source.indexOf('const runPipeline = useCallback');
       const pipelineEnd = source.indexOf('const startProcessing = useCallback', pipelineStart);
       const pipeline = source.slice(pipelineStart, pipelineEnd);
@@ -6411,7 +6411,7 @@ export default [
           'a browser that closed mid-walk must hold the source as unfinished');
         assert(warning.evidence.includes('6 of 8 searches had not started'),
           'the warning states how many searches were never read');
-        const source = fs.readFileSync(path.resolve('electron/ipc/browser/manualScraper.js'), 'utf8');
+        const source = fs.readFileSync(path.resolve('apps/job-search/electron/ipc/browser/manualScraper.js'), 'utf8');
         assert(/onCrash: \(\) => \{ earlyExit = true; browserClosedUnexpectedly = true; \}/.test(source)
           && /if \(browserClosed \|\| pageUnreadable\) earlyExit = false;/.test(source),
         'the scrape loop records the close per source and lets later sources run');
@@ -6431,8 +6431,8 @@ export default [
         'a direct continuation redirected or clamped by the provider must not report a clean completion');
       assert(resolveManualSourceStopReason({ hitProviderTotalShortfall: true, hitEmptyPage: true }) === 'provider-total-shortfall',
         'an empty ZipRecruiter page below its verified advertised total must not report lossless exhaustion');
-      const manualScraperSource = fs.readFileSync(path.resolve('electron/ipc/browser/manualScraper.js'), 'utf8');
-      const walkRulesSource = fs.readFileSync(path.resolve('electron/ipc/browser/manualScraper/walkRules.js'), 'utf8');
+      const manualScraperSource = fs.readFileSync(path.resolve('apps/job-search/electron/ipc/browser/manualScraper.js'), 'utf8');
+      const walkRulesSource = fs.readFileSync(path.resolve('shared/electron/ipc/browser/manualScraper/walkRules.js'), 'utf8');
       assert(walkRulesSource.includes("ziprecruiter: 'a[title=\"Next Page\"], a[aria-label=\"Next page\"]'")
         && walkRulesSource.includes("HARD_NAVIGATION_PAGER_SOURCES = new Set(['ziprecruiter'])")
         && walkRulesSource.includes("const SCROLL_SOURCES = new Set(['google']);")
@@ -6440,7 +6440,7 @@ export default [
         && manualScraperSource.includes('shouldTryZipRecruiterDirectContinuation({')
         && manualScraperSource.includes("phase: 'provider-total-shortfall'"),
       'ZipRecruiter uses its verified Next Page anchor, then a bounded direct-page probe when the board hides that anchor early');
-      const expandByPanelSource = fs.readFileSync(path.resolve('electron/ipc/browser/manualScraper/expandByPanel.js'), 'utf8');
+      const expandByPanelSource = fs.readFileSync(path.resolve('apps/job-search/electron/ipc/browser/manualScraper/expandByPanel.js'), 'utf8');
       assert(expandByPanelSource.includes("description-card-unavailable")
         && expandByPanelSource.includes("googlePanelRateLimit")
         && expandByPanelSource.includes("page.off('response', googlePanelResponseListener)"),
@@ -7034,7 +7034,7 @@ export default [
         && manualAi.filteredLogs.some(line => line.includes('JOB_COMPENSATION_RESPONSE_INVALID'))
         && manualAi.sectionExclusions.has('nodeInternals'),
       'Bug report code filtering: AIHANDOFF retains privacy-safe manual prompt-queue navigation and validation evidence');
-      const bugReportSource = fs.readFileSync(path.resolve('electron/ipc/bugReport.js'), 'utf8');
+      const bugReportSource = fs.readFileSync(path.resolve('shared/electron/ipc/bugReport.js'), 'utf8');
       assert(bugReportSource.includes("reportCodes.has('AIHANDOFF')")
         && bugReportSource.includes("isFullReport || reportCodes.has('AIHANDOFF')"),
       'Bug report code filtering: AIHANDOFF includes the manual-handoff lifecycle and focused main-process log receipt');
@@ -7144,7 +7144,7 @@ export default [
         && jobResolve.sectionExclusions.has('sessionTraces')
         && jobResolve.sectionExclusions.has('jobAuditDetail'),
       'Bug report code filtering: JOBRESOLVE drops heavy canvas, media, session-trace, and per-job audit detail');
-      const reportSource = fs.readFileSync(path.resolve('electron/ipc/bugReport.js'), 'utf8');
+      const reportSource = fs.readFileSync(path.resolve('shared/electron/ipc/bugReport.js'), 'utf8');
       assert(reportSource.includes("isFullReport || reportCodes.has('RECOVERY') || reportCodes.has('JOBRESOLVE')"),
         'Bug report code filtering: JOBRESOLVE directly includes durable Job Recovery Diagnostics without requiring RECOVERY');
       const preview = previewBugReportCode(logs, 'ERR+NOPE');

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { buildCareerSourceCorpus, compileAuditedCareerSnapshot, verbatimCareerTranscriptionAuditReceipt } from '../../electron/ipc/careerSnapshot.js';
+import { buildCareerSourceCorpus, compileAuditedCareerSnapshot, verbatimCareerTranscriptionAuditReceipt } from '../../shared/electron/ipc/careerSnapshot.js';
 
 /** A complete compiler run with deterministic synthetic responder data and no provider calls. */
 export async function compileSyntheticCareerSnapshot(text = 'Synthetic Candidate\n', { sourceName = 'Career.txt', previousCompilation = null } = {}) {

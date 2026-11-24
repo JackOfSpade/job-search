@@ -1,25 +1,25 @@
 import { assert, jobSearchNextAnchor, resolveJobSearchDateWindow } from '../test-dependencies.js';
 import { readJobsSources } from './jobsSourceFixture.mjs';
-import { buildJobSearchDateHistory } from '../../electron/ipc/bugReport/jobSearchDates.js';
-import { completionTimestampIso } from '../../src/utils/completionTimestamp.js';
-import { buildJobTasks, collectionEvidenceForSnapshot, listingReadProgress } from '../../electron/ipc/jobs.js';
-import { createSeenListingMatcher, dedupAgainstHistory } from '../../electron/ipc/jobsHistory.js';
-import { sanitizeJobRunCollectionDiagnostics } from '../../electron/ipc/jobRunStaging.js';
-import { sanitizeJobSearchDateDiagnostics } from '../../src/utils/jobSearchDateDiagnostics.js';
-import { normalizeSourceQueryProgress } from '../../src/utils/jobSearchSourceCoverage.js';
+import { buildJobSearchDateHistory } from '../../shared/electron/ipc/bugReport/jobSearchDates.js';
+import { completionTimestampIso } from '../../shared/src/utils/completionTimestamp.js';
+import { buildJobTasks, collectionEvidenceForSnapshot, listingReadProgress } from '../../dev/electron/ipc/jobs.js';
+import { createSeenListingMatcher, dedupAgainstHistory } from '../../shared/electron/ipc/jobsHistory.js';
+import { sanitizeJobRunCollectionDiagnostics } from '../../shared/electron/ipc/jobRunStaging.js';
+import { sanitizeJobSearchDateDiagnostics } from '../../shared/src/utils/jobSearchDateDiagnostics.js';
+import { normalizeSourceQueryProgress } from '../../shared/src/utils/jobSearchSourceCoverage.js';
 import fs from 'node:fs';
-import { didDetailBlockReprobeRecover, partitionAlreadyReadJobs, selectManualSourcePageJobs, withoutAlreadyReadJobs } from '../../electron/ipc/browser/manualScraper.js';
-import { filterJobsByAge, filterJobsByPostedSince } from '../../electron/ipc/jobDateFilter.js';
-import { assessSourceHealth } from '../../electron/ipc/jobSourceHealth.js';
-import { formatPipelineState } from '../../electron/ipc/bugReport/jobsSnapshot.js';
-import { selectIndeedPageRows } from '../../electron/extractors/indeedBrowser.js';
-import { sourceJobKey } from '../../src/utils/jobIdentity.js';
+import { didDetailBlockReprobeRecover, partitionAlreadyReadJobs, selectManualSourcePageJobs, withoutAlreadyReadJobs } from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
+import { filterJobsByAge, filterJobsByPostedSince } from '../../shared/electron/ipc/jobDateFilter.js';
+import { assessSourceHealth } from '../../shared/electron/ipc/jobSourceHealth.js';
+import { formatPipelineState } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
+import { selectIndeedPageRows } from '../../apps/job-search/electron/extractors/indeedBrowser.js';
+import { sourceJobKey } from '../../shared/src/utils/jobIdentity.js';
 import {
   __resetJobsTelemetryForTests,
   getJobsTelemetry,
   recordJobSourceProgress,
   recordRunCompletedWithUnfinishedSources,
-} from '../../electron/ipc/jobs.js';
+} from '../../dev/electron/ipc/jobs.js';
 import {
   buildCollectionEvidenceCommitPatch,
   buildSourceCoverageCommitPatch,
@@ -41,7 +41,7 @@ import {
   sourceReadKeysForRun,
   sourcesBehindLatest,
   sourcesWithoutDateProgress,
-} from '../../src/utils/jobSearchSourceCoverage.js';
+} from '../../shared/src/utils/jobSearchSourceCoverage.js';
 
 const localDate = (year, month, day, hour = 0, minute = 0) => new Date(year, month - 1, day, hour, minute);
 const expectedWindow = (anchorTimestamp, anchorSource, now, initialLookbackDays) => serializeJobSearchWindow(
@@ -554,12 +554,12 @@ export default [
 
       assert(sanitizeJobSearchDateDiagnostics([{ version: 1, event: 'finalization', reason: 'saved-scrape-evidence', recordedAt: completedAt }]).length === 1,
         'the date history keeps the new reason');
-      const node = fs.readFileSync('src/nodes/JobSearchNode.jsx', 'utf8');
+      const node = fs.readFileSync('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
       assert(/savedScrapeOutcome\?\.status === 'completed'[\s\S]{0,900}buildCollectionEvidenceCommitPatch\(node\?\.data, evidence, id, ALL_JOB_SOURCE_IDS\)/.test(node),
         'the saved-scrape path applies the record only after its rows are shown');
       const jobs = readJobsSources('jobs', 'searchHandlers');
       assert(/completedSourceIds,\n\s+\},\n\s+\}\);\n\s+await assertSearchCurrent\(\);/.test(jobs)
-        && /snapshot = await attachCollectionEvidence\(snapshot, jsonPath\);/.test(fs.readFileSync('electron/ipc/jobs/analysisStore.js', 'utf8')),
+        && /snapshot = await attachCollectionEvidence\(snapshot, jsonPath\);/.test(fs.readFileSync('shared/electron/ipc/jobs/analysisStore.js', 'utf8')),
       'the host writes the finished-platform list at the gathered stage and into the saved scrape');
     },
   },
@@ -608,7 +608,7 @@ export default [
       assert(didDetailBlockReprobeRecover({ expandedCount: 2 }) === true
         && didDetailBlockReprobeRecover({ expandedCount: 2, descWarning: { code: 'description-panel-unresponsive' } }) === false,
       'an unresponsive panel keeps the detail cooldown armed, like a rate limit');
-      const scraper = fs.readFileSync('electron/ipc/browser/manualScraper/expandByPanel.js', 'utf8');
+      const scraper = fs.readFileSync('apps/job-search/electron/ipc/browser/manualScraper/expandByPanel.js', 'utf8');
       const guard = scraper.indexOf('if (!panelInterrupt && panelProvenThisWalk) {');
       assert(guard > 0 && guard < scraper.indexOf("'stale-desc-selectors',\n            panelInterrupt?.status"),
         'the proven-panel deferral is decided before the selector-failure abort');
@@ -702,7 +702,7 @@ export default [
       assert(sourcesWithoutDateProgress(withProgress, { ...staged, completedSourceIds: ['indeed', 'linkedin'], participatingSourceIds: ['indeed', 'linkedin'] }, 'hub').length === 0,
         'a date that moves only to an earlier run start is still progress');
 
-      const node = fs.readFileSync('src/nodes/JobSearchNode.jsx', 'utf8');
+      const node = fs.readFileSync('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
       const popup = node.slice(node.indexOf('title: `Scan date did not move: '), node.indexOf('dedupeKey: `job-scan-date-stalled:'));
       assert(popup.includes("type: 'error'") && popup.includes('duration: 0'),
         'the warning uses the error popup that stays until dismissed');

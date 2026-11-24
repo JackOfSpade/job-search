@@ -7,18 +7,18 @@ import {
   isSavedPauseNotice,
   isLiveCombineOwnedMarker,
   pauseBoardCombine,
-} from '../../src/nodes/jobboard/boardRecoveryNotice.js';
+} from '../../apps/job-board/src/nodes/jobboard/boardRecoveryNotice.js';
 import {
   boardPauseBackendAnswer,
   boardPauseRefusalMessage,
   boardPauseRestorePatch,
   classifyBoardPauseOutcome,
-} from '../../src/nodes/jobboard/boardPauseRefusal.js';
-import { isBoardCombineManualAiRunId } from '../../src/utils/jobBoardCareerOverride.js';
+} from '../../apps/job-board/src/nodes/jobboard/boardPauseRefusal.js';
+import { isBoardCombineManualAiRunId } from '../../shared/src/utils/jobBoardCareerOverride.js';
 
 function readNodeSource() {
   return fs.readFileSync(
-    new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url),
+    new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url),
     'utf8',
   );
 }

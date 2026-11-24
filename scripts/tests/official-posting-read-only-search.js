@@ -3,7 +3,7 @@ import { deriveOfficialPostingReadOnlySearchRequest as derive,
   isOfficialPostingReadOnlySearchUrl as recognized,
   normalizeOfficialPostingPublicSearchHeaders as publicHeaders,
   parseOfficialPostingReadOnlySearchResponse as parse,
-  officialPostingReadOnlySearchCoverageIncomplete as incomplete } from '../../electron/ipc/officialPostingReadOnlySearch.js';
+  officialPostingReadOnlySearchCoverageIncomplete as incomplete } from '../../shared/electron/ipc/officialPostingReadOnlySearch.js';
 
 const app = 'ABCDEF1234'; const key = 'public_search_fixture_1234567890';
 const host = 'abcdef1234-dsn.algolia.net';

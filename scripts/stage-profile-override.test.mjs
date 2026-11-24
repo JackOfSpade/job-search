@@ -11,7 +11,7 @@ const {
   claudeStageProfile,
   parseStageProfileOverrides,
   stageProfileOverridesFromEnv,
-} = await import('../electron/ipc/claudeApplicationRunner.js');
+} = await import('../apps/job-board/electron/ipc/claudeApplicationRunner.js');
 
 test('parseStageProfileOverrides parses a valid list into frozen profiles', () => {
   const overrides = parseStageProfileOverrides('convert=haiku:medium, verify-correction=sonnet:low');

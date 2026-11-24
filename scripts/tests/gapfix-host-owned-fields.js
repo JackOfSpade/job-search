@@ -24,11 +24,11 @@
 // against; each verdict is a function of the approved record and of what the
 // response says.
 import { assert } from './testHelpers.js';
-import { __validateAuthorityResumeArtifactsForTests } from '../../electron/ipc/localAiApplication.js';
-import { buildApplicationCareerAuthority } from '../../electron/ipc/applicationCareerAuthority.js';
-import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED } from '../../electron/ipc/careerSnapshot.js';
-import { HOST_FIELD_CANONICALIZED_EVENT, canonicalizeHostOwnedResumeFields } from '../../electron/ipc/hostOwnedResumeFields.js';
-import { HOST_OWNED_EXPECTED_VALUE_MAX_CHARS, boundedExpectedValue, hostOwnedSurfaceKey, hostOwnedValueSha256, sameHostOwnedValue } from '../../electron/ipc/hostOwnedText.js';
+import { __validateAuthorityResumeArtifactsForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { buildApplicationCareerAuthority } from '../../shared/electron/ipc/applicationCareerAuthority.js';
+import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED } from '../../shared/electron/ipc/careerSnapshot.js';
+import { HOST_FIELD_CANONICALIZED_EVENT, canonicalizeHostOwnedResumeFields } from '../../apps/job-board/electron/ipc/hostOwnedResumeFields.js';
+import { HOST_OWNED_EXPECTED_VALUE_MAX_CHARS, boundedExpectedValue, hostOwnedSurfaceKey, hostOwnedValueSha256, sameHostOwnedValue } from '../../shared/electron/ipc/hostOwnedText.js';
 
 const EN = String.fromCharCode(0x2013);
 const EM = String.fromCharCode(0x2014);
@@ -182,7 +182,7 @@ export default [
   {
     name: 'v2 real host pre-check covers projected identity and selected education credentials without extending identity',
     async run() {
-      const { __writeVerifyCandidateGateForTests } = await import('../../electron/ipc/localAiApplication.js');
+      const { __writeVerifyCandidateGateForTests } = await import('../../apps/job-board/electron/ipc/localAiApplication.js');
       for (const [field, expected] of [['name', 'identity.name'], ['email', 'identity.contact[0]'], ['education', 'education[edu-supply].institution'], ['certification', 'credentials[cert-broker].issuer']]) {
         const career = structuredClone(CAREERS[0]);
         if (field === 'name') career.name = 'Synthetic; Name';
@@ -206,7 +206,7 @@ export default [
   {
     name: 'v2 host-owned punctuation stops with a field path before content corrections',
     async run() {
-      const { __writeVerifyCandidateGateForTests } = await import('../../electron/ipc/localAiApplication.js');
+      const { __writeVerifyCandidateGateForTests } = await import('../../apps/job-board/electron/ipc/localAiApplication.js');
       const career = structuredClone(CAREERS[0]); career.role.title = 'Synthetic Analyst - Platform';
       const kit = authorityKit(career);
       const input = { jobId: 'synthetic-host-fault', job: { title: career.role.title, company: career.role.employer },
@@ -428,7 +428,7 @@ export default [
   {
     name: 'The host canonicalizes a parsed résumé at the résumé and review stages only, and only when the response carries one',
     run: async () => {
-      const { __canonicalizeParsedResumeForHostForTests } = await import('../../electron/ipc/localAiApplication.js');
+      const { __canonicalizeParsedResumeForHostForTests } = await import('../../apps/job-board/electron/ipc/localAiApplication.js');
       for (const career of CAREERS) {
         const kit = authorityKit(career);
         const input = { sourceRoles: kit.sourceRoles, careerAuthority: { snapshotDigest: 'digest' }, __careerAuthorityIndex: kit.authority };
@@ -454,7 +454,7 @@ export default [
   {
     name: 'v2 candidate gate canonicalizes approved field variants and rejects different values across three careers',
     run: async () => {
-      const { __writeVerifyCandidateGateForTests } = await import('../../electron/ipc/localAiApplication.js');
+      const { __writeVerifyCandidateGateForTests } = await import('../../apps/job-board/electron/ipc/localAiApplication.js');
       for (const career of CAREERS) {
         const kit = authorityKit(career);
         const input = {

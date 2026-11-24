@@ -1,8 +1,8 @@
 import { assert } from './testHelpers.js';
-import { BATCH_OUTPUT_TOKEN_BUDGET } from '../../electron/ipc/resultCaps.js';
-import { getKnownTaskIds, taskMaxTokensFor } from '../../electron/ipc/llm.js';
-import { WORKER_RAW_RESEARCH_TASKS, WORKER_RELEASE_ONE_TASKS } from '../../electron/ipc/nonApiAi.js';
-import { cappedHandoff } from '../../electron/ipc/officialPostingService.js';
+import { BATCH_OUTPUT_TOKEN_BUDGET } from '../../shared/electron/ipc/resultCaps.js';
+import { getKnownTaskIds, taskMaxTokensFor } from '../../shared/electron/ipc/llm.js';
+import { WORKER_RAW_RESEARCH_TASKS, WORKER_RELEASE_ONE_TASKS } from '../../shared/electron/ipc/nonApiAi.js';
+import { cappedHandoff } from '../../shared/electron/ipc/officialPostingService.js';
 
 const TASK = 'job-listing-liveness';
 

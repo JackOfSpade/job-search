@@ -36,10 +36,10 @@ Name a role to see one app's view: `INFINITE_CANVAS_APP_ROLE=job-board npm run d
 
 ## Where things are
 
-- `src/utils/appRoleRules.js` — what each app may do.
-- `electron/ipc/jobListingStream.js` — the saved listing stream.
-- `electron/ipc/jobs/listingStreamEmitter.js` — the Job Search side: writes each page.
-- `electron/ipc/jobs/boardIntake.js`, `boardListingStore.js` — the Job Board side: reads, judges, scores, remembers.
+- `shared/src/utils/appRoleRules.js` — what each app may do.
+- `shared/electron/ipc/jobListingStream.js` — the saved listing stream.
+- `apps/job-search/electron/ipc/jobs/listingStreamEmitter.js` — the Job Search side: writes each page.
+- `apps/job-board/electron/ipc/jobs/boardIntake.js`, `boardListingStore.js` — the Job Board side: reads, judges, scores, remembers.
 - `docs/` — design notes and measured AI model choices.
 
 ## Tests
@@ -47,3 +47,14 @@ Name a role to see one app's view: `INFINITE_CANVAS_APP_ROLE=job-board npm run d
 ```bash
 npm run test:unit
 ```
+
+## Layout
+
+- `apps/job-search/` — the Job Search app's own code (scraper, search card). Never used by Job Board.
+- `apps/job-board/` — the Job Board app's own code (scoring cards, application bundles). Never used by Job Search.
+- `shared/` — code both apps use. It imports from neither app.
+- `dev/` — both apps in one window, for tests and `npm run dev` only.
+
+Each app compiles into `build-output/<app>` and packages into `release-<app>` with its own lock, so building or
+relaunching one never touches the other. An edit in `shared/` repackages an app only when that app's compiled
+output changes. `scripts/tests/app-boundary.js` and ESLint enforce the boundary.

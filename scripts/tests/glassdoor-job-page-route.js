@@ -5,7 +5,7 @@ import {
   composeDetailBlockReprobeResult,
   descriptionExpansionStrategy,
   descriptionNavigationDecision,
-} from '../../electron/ipc/browser/manualScraper/walkRules.js';
+} from '../../shared/electron/ipc/browser/manualScraper/walkRules.js';
 import {
   GLASSDOOR_JOB_PAGE_GAP_MS,
   GLASSDOOR_JOB_PAGE_RATE_LIMITED_GAP_MS,
@@ -21,19 +21,19 @@ import {
   noteGlassdoorJobPageRateLimit,
   noteGlassdoorJobPageBatchReads,
   GLASSDOOR_JOB_PAGE_MAX_ZERO_READ_BATCHES,
-} from '../../electron/ipc/browser/manualScraper/glassdoorJobPage.js';
-import { expandDescriptionsByNavigation } from '../../electron/ipc/browser/manualScraper/expandByNavigation.js';
-import { setScrapeMeasurementOverrides } from '../../electron/ipc/browser/scrapeMeasurement.js';
-import { formatScrapePaceLine, resetManualScraperTelemetry, getManualScraperTelemetry } from '../../electron/ipc/browser/manualScraper.js';
-import { describeCardWalkDescriptionRoute } from '../../electron/ipc/bugReport/jobsSnapshot.js';
-import { explicitSalaryCurrency, inferSalaryCurrency } from '../../src/utils/salaryCurrency.js';
-import { parseSalaryToNumeric } from '../../src/nodes/jobsearch/buildJobTree.js';
+} from '../../apps/job-search/electron/ipc/browser/manualScraper/glassdoorJobPage.js';
+import { expandDescriptionsByNavigation } from '../../apps/job-search/electron/ipc/browser/manualScraper/expandByNavigation.js';
+import { setScrapeMeasurementOverrides } from '../../shared/electron/ipc/browser/scrapeMeasurement.js';
+import { formatScrapePaceLine, resetManualScraperTelemetry, getManualScraperTelemetry } from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
+import { describeCardWalkDescriptionRoute } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
+import { explicitSalaryCurrency, inferSalaryCurrency } from '../../shared/src/utils/salaryCurrency.js';
+import { parseSalaryToNumeric } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 import fs from 'node:fs';
-import { GLASSDOOR_EXTRACTOR } from '../../electron/extractors/jobs.js';
-import { glassdoorJobPageIneligibleCode, glassdoorJobPageTarget, withoutGlassdoorJobPageUrl } from '../../electron/ipc/browser/manualScraper/glassdoorJobPage.js';
-import { describeDescriptionRouteIneligible } from '../../electron/ipc/browser/manualScraper/scrapeTelemetry.js';
-import { glassdoorCountryDomain } from '../../electron/ipc/browser/manualScraper/walkRules.js';
-import { sourceJobKey } from '../../src/utils/jobIdentity.js';
+import { GLASSDOOR_EXTRACTOR } from '../../apps/job-search/electron/extractors/jobs.js';
+import { glassdoorJobPageIneligibleCode, glassdoorJobPageTarget, withoutGlassdoorJobPageUrl } from '../../apps/job-search/electron/ipc/browser/manualScraper/glassdoorJobPage.js';
+import { describeDescriptionRouteIneligible } from '../../shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js';
+import { glassdoorCountryDomain } from '../../shared/electron/ipc/browser/manualScraper/walkRules.js';
+import { sourceJobKey } from '../../shared/src/utils/jobIdentity.js';
 
 const LIST_URL = 'https://www.glassdoor.ca/Job/canada-architect-jobs.htm';
 const cfg = DESC_CONFIGS.glassdoor;
@@ -508,7 +508,7 @@ export default [
         await walk(fake, [row(1)], {});
         assert.equal(fake.observed.gotoOptions[0].referer, LIST_URL);
       } finally { fake.close(); }
-      const source = fs.readFileSync(new URL('../../electron/ipc/browser/manualScraper/expandByNavigation.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-search/electron/ipc/browser/manualScraper/expandByNavigation.js', import.meta.url), 'utf8');
       assert.match(source, /\.\.\.\(glassdoorJobPage \? \{ referer: listUrl \} : \{\}\)/u, 'the referer is added for Glassdoor only');
     },
   },
@@ -611,7 +611,7 @@ export default [
       assert.equal(state.panelBlock, null);
       assert.equal(takeGlassdoorPanelBlockForSource(pacing), null);
       // The source loop only arms the source-wide block when both are blocked.
-      const loop = fs.readFileSync(new URL('../../electron/ipc/browser/manualScraper.js', import.meta.url), 'utf8');
+      const loop = fs.readFileSync(new URL('../../apps/job-search/electron/ipc/browser/manualScraper.js', import.meta.url), 'utf8');
       assert.match(loop, /const glassdoorPanelOnlyBlock = Boolean\(detailResult\?\.descriptionRoute\)[\s\S]{0,200}!glassdoorPanelBlockIsSourceWide\(sourceDetailPacing\)/u);
       assert.match(loop, /if \(glassdoorPanelOnlyBlock\) \{[\s\S]{0,700}\} else if \(DETAIL_BLOCK_WARNING_CODES\.includes\(descWarning\?\.code\)\)/u);
       assert.match(loop, /const handover = takeGlassdoorPanelBlockForSource\(sourceDetailPacing\);/u);

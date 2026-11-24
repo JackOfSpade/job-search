@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
-import { salaryRecommendationBounds } from '../../src/utils/salaryRecommendationBounds.js';
+import { salaryRecommendationBounds } from '../../shared/src/utils/salaryRecommendationBounds.js';
 import {
   normalizePersonalSalaryRecommendation,
   validatePersonalSalaryRecommendation,
-} from '../../electron/ipc/personalSalaryRecommendation.js';
+} from '../../shared/electron/ipc/personalSalaryRecommendation.js';
 import {
   compensationAssessment, mergeCompetitiveRanges, parseGuaranteedCashOffer,
   retainConsistentCompetitiveRanges, typicalCompetitiveBand,
-} from '../../electron/ipc/jobCompensation.js';
-import { formatSalaryCurrencyLabel, inferSalaryCurrency, salaryCurrencyAmbiguousAcrossLocations } from '../../src/utils/salaryCurrency.js';
-import { isCompensationRecommendationCurrent, normalizeCompensationAssessment } from '../../src/nodes/jobsearch/buildJobTree.js';
+} from '../../shared/electron/ipc/jobCompensation.js';
+import { formatSalaryCurrencyLabel, inferSalaryCurrency, salaryCurrencyAmbiguousAcrossLocations } from '../../shared/src/utils/salaryCurrency.js';
+import { isCompensationRecommendationCurrent, normalizeCompensationAssessment } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 
 const SNAPSHOT = 'a'.repeat(64);
 const PACKET = {
@@ -124,7 +124,7 @@ export default [
       const rendered = normalizeCompensationAssessment(assessment);
       assert.equal(rendered.status, 'competitive');
       assert.equal(rendered.personalRecommendation.status, 'market_estimate',
-        'the renderer must preserve the market estimate, which requires buildJobTree.normalizedPersonalRecommendation to accept PERSONAL_SALARY_METHODOLOGY_VERSION 3 instead of its current [1, 2] gate (src/nodes/jobsearch/buildJobTree.js:191)');
+        'the renderer must preserve the market estimate, which requires buildJobTree.normalizedPersonalRecommendation to accept PERSONAL_SALARY_METHODOLOGY_VERSION 3 instead of its current [1, 2] gate (shared/src/nodes/jobsearch/buildJobTree.js:191)');
       assert.equal(rendered.personalRecommendation.desiredSalary, 250000);
     },
   },

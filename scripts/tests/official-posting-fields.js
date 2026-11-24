@@ -4,18 +4,18 @@ import {
   OFFICIAL_POSTING_LEVELS, OFFICIAL_POSTING_OUTCOMES, OFFICIAL_POSTING_ROW_FIELDS,
   normalizeOfficialPosting, OFFICIAL_POSTING_TRAIL, SALARY_PROVENANCES, boundedOfficialPostingTrail, officialPostingComparativeTrail, officialResearchSettled,
   officialPostingFetchFailure, officialPostingLookupStatus, OFFICIAL_FETCH_FAILURE_LIMIT,
-} from '../../electron/ipc/officialPostingFields.js';
+} from '../../shared/electron/ipc/officialPostingFields.js';
 import {
   __pastePromptForTests, __projectLocalApplicationJobForAcceptanceHarness as safeJob,
-} from '../../electron/ipc/localAiApplication.js';
+} from '../../apps/job-board/electron/ipc/localAiApplication.js';
 import {
   WRITE_VERIFY_STAGES, writeVerifyPrompt, writeVerifySourcePrompt,
-} from '../../electron/ipc/applicationWriteVerify.js';
-import { buildJobTreeNodes } from '../../src/nodes/jobsearch/buildJobTree.js';
-import { buildPostingVariant, postingVariantKey } from '../../src/utils/jobLocationConsolidation.js';
-import { migrateLegacyJobHubResults } from '../../src/utils/serializationUtils.js';
-import { shouldPersistOfficialPostingResult } from '../../electron/ipc/officialPostingResolver.js';
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
+} from '../../apps/job-board/electron/ipc/applicationWriteVerify.js';
+import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { buildPostingVariant, postingVariantKey } from '../../shared/src/utils/jobLocationConsolidation.js';
+import { migrateLegacyJobHubResults } from '../../shared/src/utils/serializationUtils.js';
+import { shouldPersistOfficialPostingResult } from '../../shared/electron/ipc/officialPostingResolver.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
 
 function posting(extra = {}) {
   return {
@@ -60,7 +60,7 @@ function cardFor(job, protectedCards = []) {
 }
 
 function generateScope() {
-  const source = fs.readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
   const start = source.indexOf('const generateApplication = useCallback(');
   const end = source.indexOf('\n\n  return (', start);
   assert.ok(start >= 0 && end > start, 'the existing Generate sandbox boundaries remain available');
@@ -198,7 +198,7 @@ export default [
       assert.ok(Object.isFrozen(OFFICIAL_POSTING_ROW_FIELDS));
       const input = row(); const card = cardFor(input); const frozen = safeJob(input); const scope = generateScope();
       const queuePayload = scope.slice(scope.indexOf('queueLocalApplication({'));
-      const projection = fs.readFileSync(new URL('../../src/utils/officialPostingPreparation.js', import.meta.url), 'utf8');
+      const projection = fs.readFileSync(new URL('../../shared/src/utils/officialPostingPreparation.js', import.meta.url), 'utf8');
       assert.match(queuePayload, /job: queueJob/u);
       assert.match(scope, /const queueJob = projectOfficialPostingGenerationJob\(cardBeforeQueue\.data\)/u);
       const migrated = migrateLegacyJobHubResults([

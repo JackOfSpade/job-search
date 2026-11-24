@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { authorCoverLetterEnvelope, checkTargetCompanyBinding, targetCompanyNames } from '../../electron/ipc/coverLetterChecks.js';
-import { describeClaimFinding } from '../../electron/ipc/applicationClaimGrounding.js';
-import { assertSourceQuoteLinksFinalText, __pasteUnitGroundingErrorsForTests } from '../../electron/ipc/localAiApplication.js';
+import { authorCoverLetterEnvelope, checkTargetCompanyBinding, targetCompanyNames } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
+import { describeClaimFinding } from '../../apps/job-board/electron/ipc/applicationClaimGrounding.js';
+import { assertSourceQuoteLinksFinalText, __pasteUnitGroundingErrorsForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 const COMPANY = 'Northwind Labs';
 const QUOTE = 'I built dispatch rosters for freight routes. I maintained route reporting for dispatch teams.';

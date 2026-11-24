@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { isJobCardVisible, jobCardClosedAtMostOfficialSource, jobCardClosedOfficially } from '../../src/utils/jobCardFilters.js';
-import { computeJobTreeView } from '../../src/nodes/jobsearch/buildJobTree.js';
-import { officialPostingStatesClosed } from '../../electron/ipc/officialPostingFields.js';
-import { officialPostingNeedsRefresh } from '../../src/utils/officialPostingDisplay.js';
-import { officialPostingOutranksClosedPage, settleBoardClosedRows } from '../../electron/ipc/officialPostingBoardClosed.js';
-import { officialPostingSemanticInputHash } from '../../electron/ipc/officialPostingSemantic.js';
+import { isJobCardVisible, jobCardClosedAtMostOfficialSource, jobCardClosedOfficially } from '../../shared/src/utils/jobCardFilters.js';
+import { computeJobTreeView } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { officialPostingStatesClosed } from '../../shared/electron/ipc/officialPostingFields.js';
+import { officialPostingNeedsRefresh } from '../../shared/src/utils/officialPostingDisplay.js';
+import { officialPostingOutranksClosedPage, settleBoardClosedRows } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
+import { officialPostingSemanticInputHash } from '../../shared/electron/ipc/officialPostingSemantic.js';
 
 const HASH = 'a'.repeat(64);
 const OFFICIAL = 'https://careers.northwind.test/job/42';

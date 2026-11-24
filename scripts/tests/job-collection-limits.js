@@ -1,12 +1,12 @@
 // Coverage for the "All" (unlimited) job-collection breadth change:
-//   - src/utils/jobCollectionLimits.js: normalization, the finite backstop, and
+//   - shared/src/utils/jobCollectionLimits.js: normalization, the finite backstop, and
 //     the isUnlimitedPages/resolvePageCeiling/describeJobCollectionLimits seams
 //     every walker/report must use instead of branching on null itself.
-//   - electron/ipc/jobPageStop.js: the data-driven "should we keep paging?"
+//   - apps/job-search/electron/ipc/jobPageStop.js: the data-driven "should we keep paging?"
 //     decision (empty-page / age-window / no-new-jobs / pager-trickle) that
 //     replaced the old "walk to the ceiling" default.
 import { assert } from './testHelpers.js';
-import { TRICKLE_MAX_NEW, TRICKLE_MIN_ROWS, TRICKLE_PAGES } from '../../electron/ipc/jobPageStop.js';
+import { TRICKLE_MAX_NEW, TRICKLE_MIN_ROWS, TRICKLE_PAGES } from '../../apps/job-search/electron/ipc/jobPageStop.js';
 import {
   JOB_COLLECTION_LIMITS_MAX,
   JOB_COLLECTION_AUTO_LIMITS,

@@ -3,12 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { JSDOM, VirtualConsole } from 'jsdom';
-import { GLASSDOOR_EXTRACTOR } from '../../electron/extractors/jobs.js';
-import { walkJsonLdJobPostings } from '../../electron/extractors/jobPostingJsonLd.js';
-import { appendJobsHistory, historyPathForCanvas, loadJobsHistory } from '../../electron/ipc/jobsHistory.js';
-import { readJobAnalysisRecoveryLifecycle, recordJobAnalysisRecoveryLifecycle } from '../../electron/ipc/jobAnalysisRecoveryLifecycle.js';
-import { filterJobsByAge, filterJobsByPostedSince, parsePostedDate } from '../../electron/ipc/jobDateFilter.js';
-import { makeJobPageStop } from '../../electron/ipc/jobPageStop.js';
+import { GLASSDOOR_EXTRACTOR } from '../../apps/job-search/electron/extractors/jobs.js';
+import { walkJsonLdJobPostings } from '../../shared/electron/extractors/jobPostingJsonLd.js';
+import { appendJobsHistory, historyPathForCanvas, loadJobsHistory } from '../../shared/electron/ipc/jobsHistory.js';
+import { readJobAnalysisRecoveryLifecycle, recordJobAnalysisRecoveryLifecycle } from '../../shared/electron/ipc/jobAnalysisRecoveryLifecycle.js';
+import { filterJobsByAge, filterJobsByPostedSince, parsePostedDate } from '../../shared/electron/ipc/jobDateFilter.js';
+import { makeJobPageStop } from '../../apps/job-search/electron/ipc/jobPageStop.js';
 
 function extractGlassdoor(html) {
   const dom = new JSDOM(html, { url: 'https://www.glassdoor.ca/Job/search.htm', runScripts: 'outside-only' });

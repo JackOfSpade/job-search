@@ -8,14 +8,14 @@ import {
   selectGapReviewCandidates,
   summarizeGapReviews,
   validateGapReviewSubmission,
-} from '../../electron/ipc/jobGapReview.js';
-import { validateAndNormalizeFitAssessment } from '../../electron/ipc/jobFitAssessment.js';
+} from '../../shared/electron/ipc/jobGapReview.js';
+import { validateAndNormalizeFitAssessment } from '../../shared/electron/ipc/jobFitAssessment.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ipcMain } from 'electron';
-import { __registerJobsHandlersForTests, getJobsTelemetry, registerJobsHandlers } from '../../electron/ipc/jobs.js';
-import { claimJobAnalysisOperationAuthority } from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
+import { __registerJobsHandlersForTests, getJobsTelemetry, registerJobsHandlers } from '../../dev/electron/ipc/jobs.js';
+import { claimJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 
 // Drives the real score-jobs handler with an injected scorer and reviewer so
 // the pipeline stage in jobs.js (candidate selection, one review handoff,

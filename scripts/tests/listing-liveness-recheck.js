@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { __runWithIpcRequestContextForTests } from '../../electron/ipc/ipcUtils.js';
-import { LISTING_RECHECK_MAX_ROWS, recheckPendingListings } from '../../electron/ipc/listingLivenessRecheck.js';
-import { readListingEvidence } from '../../electron/ipc/listingLivenessStore.js';
+import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
+import { LISTING_RECHECK_MAX_ROWS, recheckPendingListings } from '../../apps/job-board/electron/ipc/listingLivenessRecheck.js';
+import { readListingEvidence } from '../../shared/electron/ipc/listingLivenessStore.js';
 
 const row = (id, extra = {}) => ({
   source: 'linkedin', jobkey: `recheck-${id}`, url: `https://www.linkedin.com/jobs/view/${id}`,

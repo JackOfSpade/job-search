@@ -1,18 +1,18 @@
-import { isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard } from '../../src/utils/jobCardFilters.js';
-import { deleteChildrenByHubId } from '../../src/nodes/_shared/hubChildCleanup.js';
-import { beginJobCardDisplayRemoval, isJobCardDisplayRemoval } from '../../src/utils/jobCardRemovalIntent.js';
+import { isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard } from '../../shared/src/utils/jobCardFilters.js';
+import { deleteChildrenByHubId } from '../../shared/src/nodes/_shared/hubChildCleanup.js';
+import { beginJobCardDisplayRemoval, isJobCardDisplayRemoval } from '../../shared/src/utils/jobCardRemovalIntent.js';
 import fs from 'node:fs';
 import assert from 'node:assert';
 import { runInNewContext } from 'node:vm';
-import { buildJobTreeNodes } from '../../src/nodes/jobsearch/buildJobTree.js';
-import { carryBoardDeadSourceUrls } from '../../src/utils/jobSourceLinks.js';
-import { replaceBoardDisplayChildren } from '../../src/nodes/jobboard/replaceBoardDisplayChildren.js';
-import { combineCommitMismatchReason } from '../../src/nodes/jobboard/boardRecoveryNotice.js';
-import { finalSourceCountsOf } from '../../src/nodes/jobboard/boardStageRerun.js';
-import { attachProtectedCards, isProtectedJobCard } from '../../src/utils/jobLocationConsolidation.js';
-import { getConnectedJobSearchIds, normalizeJobBoardRecoveryTimestamp } from '../../src/utils/jobBoardSearchSelection.js';
-import { JOB_COMPENSATION_METHOD_VERSION } from '../../src/utils/jobCompensationVersion.js';
-import { resolveSalaryCareerSnapshotId } from '../../src/utils/jobBoardCareerOverride.js';
+import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { carryBoardDeadSourceUrls } from '../../shared/src/utils/jobSourceLinks.js';
+import { replaceBoardDisplayChildren } from '../../apps/job-board/src/nodes/jobboard/replaceBoardDisplayChildren.js';
+import { combineCommitMismatchReason } from '../../apps/job-board/src/nodes/jobboard/boardRecoveryNotice.js';
+import { finalSourceCountsOf } from '../../apps/job-board/src/nodes/jobboard/boardStageRerun.js';
+import { attachProtectedCards, isProtectedJobCard } from '../../shared/src/utils/jobLocationConsolidation.js';
+import { getConnectedJobSearchIds, normalizeJobBoardRecoveryTimestamp } from '../../shared/src/utils/jobBoardSearchSelection.js';
+import { JOB_COMPENSATION_METHOD_VERSION } from '../../shared/src/utils/jobCompensationVersion.js';
+import { resolveSalaryCareerSnapshotId } from '../../shared/src/utils/jobBoardCareerOverride.js';
 
 import {
   boardHistoryAuthorityAvailable,
@@ -20,16 +20,16 @@ import {
   combineSourceRunEntry,
   describeReceiptMismatch,
   jobSearchOutcomeReceiptMatches,
-} from '../../src/utils/jobBoardSourceAdmission.js';
-import { terminalJobSearchOutcome } from '../../src/utils/jobBoardPausedSourceContinuation.js';
-import { isJobSearchModuleNode } from '../../src/utils/jobModuleLinks.js';
-import { boardDeletedJobKeys, jobAndVariantKeys, splitBoardDeletedJobs } from '../../src/utils/jobListingIdentity.js';
-import { planJobCardDeletionCleanup } from '../../src/utils/jobCardDeletionCleanup.js';
-import { discardDeletedJobAnalysisSnapshots } from '../../src/utils/canvasInteractions.js';
+} from '../../shared/src/utils/jobBoardSourceAdmission.js';
+import { terminalJobSearchOutcome } from '../../shared/src/utils/jobBoardPausedSourceContinuation.js';
+import { isJobSearchModuleNode } from '../../shared/src/utils/jobModuleLinks.js';
+import { boardDeletedJobKeys, jobAndVariantKeys, splitBoardDeletedJobs } from '../../shared/src/utils/jobListingIdentity.js';
+import { planJobCardDeletionCleanup } from '../../shared/src/utils/jobCardDeletionCleanup.js';
+import { discardDeletedJobAnalysisSnapshots } from '../../shared/src/utils/canvasInteractions.js';
 
 function readNodeSource() {
   return fs.readFileSync(
-    new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url),
+    new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url),
     'utf8',
   );
 }
@@ -284,7 +284,7 @@ export default [
         'only the card the user deleted joins the listings already saved as deleted');
       const realDismissal = planJobCardDeletionCleanup([card], [board], () => board).boardUpdates[0].stats.dismissedJobKeys;
       assert(jobAndVariantKeys(card.data).every(key => realDismissal.includes(key)), 'a later real user deletion is remembered');
-      const hook = fs.readFileSync(new URL('../../src/hooks/useCanvasOSDeletion.js', import.meta.url), 'utf8');
+      const hook = fs.readFileSync(new URL('../../shared/src/hooks/useCanvasOSDeletion.js', import.meta.url), 'utf8');
       assert(hook.includes('requestedDeletedNodes.filter(node => !isJobCardDisplayRemoval(node?.id))'), 'the actual deletion lifecycle must classify programmatic replacements before cancellation and dismissal bookkeeping');
       assert(readNodeSource().includes('displayReplacement: true,'), 'Board cleanup must explicitly identify a display replacement; ordinary hub deletion stays destructive');
     },

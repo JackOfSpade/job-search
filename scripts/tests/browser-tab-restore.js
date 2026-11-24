@@ -2,9 +2,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { assert } from './testHelpers.js';
-import { clearOwnedBrowserTabRestoreState, browserTabRestoreDiagnosticsMarkdown } from '../../electron/ipc/browser/tabRestoreState.js';
-import { generateMarkdown } from '../../electron/ipc/bugReport.js';
-import { applyBugReportCode } from '../../src/utils/bugReportCodes.js';
+import { clearOwnedBrowserTabRestoreState, browserTabRestoreDiagnosticsMarkdown } from '../../shared/electron/ipc/browser/tabRestoreState.js';
+import { generateMarkdown } from '../../shared/electron/ipc/bugReport.js';
+import { applyBugReportCode } from '../../shared/src/utils/bugReportCodes.js';
 
 async function withProfile(run) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-tab-restore-'));

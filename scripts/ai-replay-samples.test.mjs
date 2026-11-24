@@ -7,8 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { configureAiRecording, recordAiReplaySample, recordAiUsage } from '../electron/ipc/aiReplaySamples.js';
-import { createClaudeTaskWorker } from '../electron/ipc/claudeTaskWorker.js';
+import { configureAiRecording, recordAiReplaySample, recordAiUsage } from '../shared/electron/ipc/aiReplaySamples.js';
+import { createClaudeTaskWorker } from '../shared/electron/ipc/claudeTaskWorker.js';
 import { summarizeAiSpend } from './ai-spend-report.mjs';
 
 const sampleHash = (text, systemAppend) => crypto.createHash('sha256')

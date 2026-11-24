@@ -1,8 +1,8 @@
 import { PLATFORM_LOGIN_URLS, PRICE_SYNTHESIS_SCHEMA, RESUMABLE_MAX_AGE_MS, SELL_PLATFORMS, appendJobsHistory, assert, buildFinalListingTitle, buildItemQuery, buildMarketplacePipelineSnapshot, buildRefreshResearchItems, buildResearchItems, bundleSynergyForPrices, classifyCompScrapeFailure, classifyUnparseableSalary, clearRun, computeBundleTotal, computeMissingLogins, computeResumeStartPagesByQuery, createAggregatingProgress, createNonOverlappingRunner, dedupAgainstHistory, dedupKeysFor, deriveBundlePricingResult, fs, getBrowserPoolQueueState, getMarketplaceBrowserQueueDepth, getMarketplaceHubStatusLabel, getMarketplaceTelemetry, getRequiredCompLoginPlatformIds, getSellMonitorConfig, getSharedProfileLockSnapshot, getSoftLoginWallMatch, getStatusCheckQueueDepth, hasMojibake, isConfirmedDisconnectedVerdict, isTrustedNativeLoginResult, loadJobsHistory, looksLikeMoney, markSourceStatus, modelTag, mojibakeExcerpt, normalizeBundlePricingResult, normalizePricingNotes, os, overPricedSoldFlag, parseSalaryToNumeric, path, pauseBrowserPool, queueScrape, readPageContentBounded, readRunState, readStagedJobs, recordSourcePage, recoverRefreshExtraItems, selectBundleHeadline, selectListingPriceTiers, selectRestorableStatuses, setStage, startRun, summarizeJobLanguages, taskMaxTokensFor, withMarketplaceBrowserLock, withSharedProfileLock, withStatusCheckLock } from '../test-dependencies.js';
-import { isMarketplaceSourceLifecycleAbort, packBatchPriceSynthesisItems, validateBatchPriceSynthesisSubmission, validateMarketplaceBatchExecution } from '../../electron/ipc/marketplace.js';
-import { BATCH_OUTPUT_TOKEN_BUDGET, priceSynthesisBatchFits, priceSynthesisBatchMaxComps } from '../../electron/ipc/resultCaps.js';
-import { collectMarketplaceRecoveryOwners } from '../../src/utils/canvasInteractions.js';
-import { createWorkspaceStartupRecoveryCoordinator } from '../../src/utils/workspaceStartupRecovery.js';
+import { isMarketplaceSourceLifecycleAbort, packBatchPriceSynthesisItems, validateBatchPriceSynthesisSubmission, validateMarketplaceBatchExecution } from '../../shared/electron/ipc/marketplace.js';
+import { BATCH_OUTPUT_TOKEN_BUDGET, priceSynthesisBatchFits, priceSynthesisBatchMaxComps } from '../../shared/electron/ipc/resultCaps.js';
+import { collectMarketplaceRecoveryOwners } from '../../shared/src/utils/canvasInteractions.js';
+import { createWorkspaceStartupRecoveryCoordinator } from '../../shared/src/utils/workspaceStartupRecovery.js';
 import {
   abandonMarketplaceRecovery,
   abandonMarketplaceRecoveryBatch,
@@ -13,8 +13,8 @@ import {
   peekMarketplaceRecovery,
   prepareCanvasRecoveryRebind,
   __marketplaceRecoveryStoreForTests,
-} from '../../electron/ipc/marketplaceRecoveryStore.js';
-import { withCanvasRecoveryOwner, withCanvasRecoveryRebind } from '../../electron/ipc/canvasRecoveryPaths.js';
+} from '../../shared/electron/ipc/marketplaceRecoveryStore.js';
+import { withCanvasRecoveryOwner, withCanvasRecoveryRebind } from '../../shared/electron/ipc/canvasRecoveryPaths.js';
 import {
   isAutomaticMarketplaceResolveIntent,
   markMarketplaceTerminalApplied,
@@ -31,7 +31,7 @@ import {
   newMarketplaceRecovery,
   newMarketplaceStatusRecovery,
   recordMarketplaceStatusResult,
-} from '../../src/utils/marketplaceRunRecovery.js';
+} from '../../shared/src/utils/marketplaceRunRecovery.js';
 
 export default [
 {
@@ -98,7 +98,7 @@ export default [
         crossedSource = true;
       }
       assert(crossed && crossedSource, 'a response cannot cite a listing URL or source id from another pricing item');
-      const marketplaceSource = fs.readFileSync(path.join(process.cwd(), 'electron/ipc/marketplace.js'), 'utf8');
+      const marketplaceSource = fs.readFileSync(path.join(process.cwd(), 'shared/electron/ipc/marketplace.js'), 'utf8');
       assert(marketplaceSource.includes('resolved = await mapAutomaticHandoffs(')
         && marketplaceSource.includes('batchMetadata,\n        HANDOFF_CONCURRENCY,')
         && marketplaceSource.includes('await mapStableHandoffQueue(')
@@ -110,10 +110,10 @@ export default [
   {
     name: 'bundle price synthesis: fresh renderer flow reaches the versioned batch IPC endpoint',
     run: () => {
-      const preload = fs.readFileSync(path.join(process.cwd(), 'electron/preload.js'), 'utf8');
-      const hook = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useListingActions.js'), 'utf8');
-      const hub = fs.readFileSync(path.join(process.cwd(), 'src/nodes/SellHubNode.jsx'), 'utf8');
-      const main = fs.readFileSync(path.join(process.cwd(), 'electron/ipc/marketplace.js'), 'utf8');
+      const preload = fs.readFileSync(path.join(process.cwd(), 'shared/electron/preload.js'), 'utf8');
+      const hook = fs.readFileSync(path.join(process.cwd(), 'shared/src/hooks/useListingActions.js'), 'utf8');
+      const hub = fs.readFileSync(path.join(process.cwd(), 'shared/src/nodes/SellHubNode.jsx'), 'utf8');
+      const main = fs.readFileSync(path.join(process.cwd(), 'shared/electron/ipc/marketplace.js'), 'utf8');
       assert(preload.includes("synthesizePricesBatch: (args) => ipcRenderer.invoke('synthesize-prices-batch', args)")
         && hook.includes('window.electronAPI.synthesizePricesBatch({')
         && hub.includes('const synthResults = await synthesizePricesBatch(aiItems, manualAiRunId, synthesisRecovery, options.autoResume === true);')
@@ -259,7 +259,7 @@ export default [
 {
     name: 'listing-card check-and-login uses the shared post-login verifier',
     run: () => {
-      const src = fs.readFileSync(path.join(process.cwd(), 'electron/ipc/accounts.js'), 'utf8');
+      const src = fs.readFileSync(path.join(process.cwd(), 'shared/electron/ipc/accounts.js'), 'utf8');
       const start = src.indexOf("handleSafe('check-and-login'");
       const end = src.indexOf('// ── Sell Monitor Auth', start);
       const handler = src.slice(start, end);
@@ -2486,8 +2486,8 @@ export default [
         assert(afterStop.length === 0,
           'a tombstoned source intent is never rediscovered after restart even if stale canvas data remains');
 
-        const startupHook = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useWorkspaceStartupRecovery.js'), 'utf8');
-        const mountedHub = fs.readFileSync(path.join(process.cwd(), 'src/nodes/SellHubNode.jsx'), 'utf8');
+        const startupHook = fs.readFileSync(path.join(process.cwd(), 'shared/src/hooks/useWorkspaceStartupRecovery.js'), 'utf8');
+        const mountedHub = fs.readFileSync(path.join(process.cwd(), 'shared/src/nodes/SellHubNode.jsx'), 'utf8');
         const fullResumeStart = startupHook.indexOf("entry.kind === 'sellhub' && entry.state === 'ready'");
         const fullResumeEnd = startupHook.indexOf("entry.kind === 'marketplacestatus'", fullResumeStart);
         assert(startupHook.includes("entry.state === 'source-rescrape-ready'")
@@ -2555,8 +2555,8 @@ export default [
       });
       assert(peekCalls === 1 && plan[0]?.state === 'human-paused',
         'restart discovers the exact sidecar but classifies the human gate as non-runnable');
-      const startupHook = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useWorkspaceStartupRecovery.js'), 'utf8');
-      const mountedStatus = fs.readFileSync(path.join(process.cwd(), 'src/nodes/MarketplaceStatusNode.jsx'), 'utf8');
+      const startupHook = fs.readFileSync(path.join(process.cwd(), 'shared/src/hooks/useWorkspaceStartupRecovery.js'), 'utf8');
+      const mountedStatus = fs.readFileSync(path.join(process.cwd(), 'shared/src/nodes/MarketplaceStatusNode.jsx'), 'utf8');
       assert(startupHook.includes("entry.kind === 'marketplacestatus' && entry.state === 'ready'")
         && mountedStatus.includes("if (recovery.manualPause?.status === 'manual-required') return;"),
       'neither hidden nor mounted startup paths invoke a status IPC for a durable manual pause');
@@ -2635,9 +2635,9 @@ export default [
       ] } } }]);
       assert(owners.length === 2 && owners.some(owner => owner.nodeId === 'nested-sell') && owners.some(owner => owner.nodeId === 'nested-status'),
         'group deletion recursively discovers SellHub and Marketplace Status recovery owners');
-      const main = fs.readFileSync(path.join(process.cwd(), 'electron/ipc/marketplace.js'), 'utf8');
-      const pool = fs.readFileSync(path.join(process.cwd(), 'electron/ipc/browserPool.js'), 'utf8');
-      const store = fs.readFileSync(path.join(process.cwd(), 'electron/ipc/marketplaceRecoveryStore.js'), 'utf8');
+      const main = fs.readFileSync(path.join(process.cwd(), 'shared/electron/ipc/marketplace.js'), 'utf8');
+      const pool = fs.readFileSync(path.join(process.cwd(), 'shared/electron/ipc/browserPool.js'), 'utf8');
+      const store = fs.readFileSync(path.join(process.cwd(), 'shared/electron/ipc/marketplaceRecoveryStore.js'), 'utf8');
       assert(pool.includes('if (onSettled) await onSettled(result, task)')
         && main.includes('scrapeMultiple(pendingBrowserTasks, null, signal, async (res, task) =>')
         && main.indexOf('await onSourceSettled(res.id, checkpointBrowserResult') < main.indexOf("status: res.success ? 'done' : 'error'"),
@@ -2800,7 +2800,7 @@ export default [
   {
     name: 'marketplace restart safety: manual vision and pricing recovery stay paused until an exact mounted Continue',
     run: () => {
-      const hub = fs.readFileSync(path.join(process.cwd(), 'src/nodes/SellHubNode.jsx'), 'utf8');
+      const hub = fs.readFileSync(path.join(process.cwd(), 'shared/src/nodes/SellHubNode.jsx'), 'utf8');
       const autoStart = hub.indexOf('// Auto-start analysis if images were dropped');
       const scrapeRecovery = hub.indexOf('// A persisted active marker means the process stopped');
       const continueRecovery = hub.indexOf('const resumePausedManualAiRecovery = useCallback');
@@ -2833,11 +2833,11 @@ export default [
       assert(!isMarketplaceSourceLifecycleAbort(null, new Error('HTTP 503')),
         'a genuine fetch failure remains a checkpointable diagnostic');
 
-      const main = fs.readFileSync(path.join(process.cwd(), 'electron/ipc/marketplace.js'), 'utf8');
-      const hub = fs.readFileSync(path.join(process.cwd(), 'src/nodes/SellHubNode.jsx'), 'utf8');
-      const status = fs.readFileSync(path.join(process.cwd(), 'src/nodes/MarketplaceStatusNode.jsx'), 'utf8');
-      const deletion = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useCanvasOSDeletion.js'), 'utf8');
-      const clear = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useCanvasActions.js'), 'utf8');
+      const main = fs.readFileSync(path.join(process.cwd(), 'shared/electron/ipc/marketplace.js'), 'utf8');
+      const hub = fs.readFileSync(path.join(process.cwd(), 'shared/src/nodes/SellHubNode.jsx'), 'utf8');
+      const status = fs.readFileSync(path.join(process.cwd(), 'shared/src/nodes/MarketplaceStatusNode.jsx'), 'utf8');
+      const deletion = fs.readFileSync(path.join(process.cwd(), 'shared/src/hooks/useCanvasOSDeletion.js'), 'utf8');
+      const clear = fs.readFileSync(path.join(process.cwd(), 'shared/src/hooks/useCanvasActions.js'), 'utf8');
       const resetStart = hub.indexOf('const resetHandler = useCallback');
       const resetEnd = hub.indexOf('const nodeWidth', resetStart);
       const resetBody = hub.slice(resetStart, resetEnd);
@@ -2859,7 +2859,7 @@ export default [
   {
     name: 'marketplace restart safety: a comps-ready pause re-spawns its blocked comp-source cards after a restart',
     run: () => {
-      const hub = fs.readFileSync(path.join(process.cwd(), 'src/nodes/SellHubNode.jsx'), 'utf8');
+      const hub = fs.readFileSync(path.join(process.cwd(), 'shared/src/nodes/SellHubNode.jsx'), 'utf8');
 
       // (1) The helper seeds a card with exactly what a live blocked card holds,
       // and only for warned sources that have no card yet for this hub.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { recordCareerCompilationProgress, careerCompilationProgressForRequest, deriveCareerCompilationProgress } from '../../src/utils/careerCompilationProgress.js';
+import { recordCareerCompilationProgress, careerCompilationProgressForRequest, deriveCareerCompilationProgress } from '../../shared/src/utils/careerCompilationProgress.js';
 import { bundleComponent, withDom } from './fixtures/practice-connector/mountComponent.js';
 
 export default [
@@ -50,7 +50,7 @@ export default [
   {
     name: 'Career compilation progress renders real stage counts, repairs, elapsed time, and pause action',
     async run() {
-      const bundle = await bundleComponent('src/components/CareerCompilationProgress.jsx');
+      const bundle = await bundleComponent('shared/src/components/CareerCompilationProgress.jsx');
       try {
         await withDom(async window => {
           const { React, createRoot, act, CareerCompilationProgress } = bundle.module;
@@ -137,7 +137,7 @@ export default [
   {
     name: 'Queued processing search exposes Cancel instead of Pause and save',
     async run() {
-      const bundle = await bundleComponent('src/nodes/jobsearch/JobSearchProcessingState.jsx');
+      const bundle = await bundleComponent('apps/job-search/src/nodes/jobsearch/JobSearchProcessingState.jsx');
       try {
         await withDom(async window => {
           const { React, createRoot, act, JobSearchProcessingState } = bundle.module;

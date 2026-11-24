@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SCRAPE_ALARMS_CHANGED_CHANNEL, createScrapeAlarmStore, scrapeAlarmsMarkdown, scrapeShareBroken } from '../../electron/ipc/scrapeAlarms.js';
-import { assessSourceHealth } from '../../electron/ipc/jobSourceHealth.js';
-import { formatDetailReprobeAttempt, jobSourceHealthAlarmItems, sourceReceiptWindowParts } from '../../electron/ipc/bugReport/jobsSnapshot.js';
-import { describeSourceHealthFailures } from '../../src/utils/jobCollectionScopeCaveats.js';
-import { scrapeAlarmToast } from '../../src/hooks/useScrapeAlarms.js';
+import { SCRAPE_ALARMS_CHANGED_CHANNEL, createScrapeAlarmStore, scrapeAlarmsMarkdown, scrapeShareBroken } from '../../shared/electron/ipc/scrapeAlarms.js';
+import { assessSourceHealth } from '../../shared/electron/ipc/jobSourceHealth.js';
+import { formatDetailReprobeAttempt, jobSourceHealthAlarmItems, sourceReceiptWindowParts } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
+import { describeSourceHealthFailures } from '../../shared/src/utils/jobCollectionScopeCaveats.js';
+import { scrapeAlarmToast } from '../../shared/src/hooks/useScrapeAlarms.js';
 
 const withFile = async work => {
   const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-scrape-alarms-'));
@@ -146,7 +146,7 @@ export default [
   {
     name: 'Scrape alarm channel: the preload listens on the channel the store sends on',
     run() {
-      const preload = fs.readFileSync(new URL('../../electron/preload.js', import.meta.url), 'utf8');
+      const preload = fs.readFileSync(new URL('../../shared/electron/preload.js', import.meta.url), 'utf8');
       assert.ok(preload.includes(`onScrapeAlarmsChanged: createListener('${SCRAPE_ALARMS_CHANGED_CHANNEL}')`));
     },
   },

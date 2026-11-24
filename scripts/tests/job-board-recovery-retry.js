@@ -1,11 +1,11 @@
 import assert from 'node:assert';
 import {
   terminalJobSearchOutcome,
-} from '../../src/utils/jobBoardPausedSourceContinuation.js';
+} from '../../shared/src/utils/jobBoardPausedSourceContinuation.js';
 import {
   SAVED_HANDOFF_READY_MESSAGE,
-} from '../../src/nodes/jobboard/boardRecoveryNotice.js';
-import { JOB_BOARD_DIAGNOSTIC_ADMISSION_KINDS, boardSelectorRuntimeDiagnostic, boardSelectorRuntimeSummary, recoveryClaimMap, sourceSelectorAdmissionDiagnostic } from '../../electron/ipc/bugReport/jobsSnapshot.js';
+} from '../../apps/job-board/src/nodes/jobboard/boardRecoveryNotice.js';
+import { JOB_BOARD_DIAGNOSTIC_ADMISSION_KINDS, boardSelectorRuntimeDiagnostic, boardSelectorRuntimeSummary, recoveryClaimMap, sourceSelectorAdmissionDiagnostic } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
 
 // The exact source generation the paused Board recorded in
 // `boardScanResume.awaitingSourceResolution.jobRunId`.

@@ -11,8 +11,8 @@ import path from 'node:path';
 import puppeteer from 'puppeteer-extra';
 import StealthPlugin from 'puppeteer-extra-plugin-stealth';
 import { chromium } from 'playwright';
-import { prepareBackgroundScrapeLaunchOptions, createBackgroundScrapePage } from '../electron/ipc/browser/backgroundScrapeBrowser.js';
-import { clearOwnedBrowserTabRestoreState } from '../electron/ipc/browser/tabRestoreState.js';
+import { prepareBackgroundScrapeLaunchOptions, createBackgroundScrapePage } from '../shared/electron/ipc/browser/backgroundScrapeBrowser.js';
+import { clearOwnedBrowserTabRestoreState } from '../shared/electron/ipc/browser/tabRestoreState.js';
 
 if (process.platform !== 'darwin') {
   console.log('SKIP browser tab restore smoke: this regression uses macOS headed-window restoration.');

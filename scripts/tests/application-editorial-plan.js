@@ -1,12 +1,12 @@
-import { COVER_LETTER_EVIDENCE_SELECTION_RULE } from '../../electron/ipc/applicationWriterGuidance.js';
+import { COVER_LETTER_EVIDENCE_SELECTION_RULE } from '../../apps/job-board/electron/ipc/applicationWriterGuidance.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
   EDITORIAL_PLAN_VERSION, EDITORIAL_PLAN_MAX_BYTES,
   extractEditorialPlanSource, editorialPlanAllowedIds, editorialPlanBinding,
   buildEditorialPlanPrompt, parseEditorialPlanResponse, writerPromptWithEditorialPlan,
-} from '../../electron/ipc/applicationEditorialPlan.js';
-import { WRITE_VERIFY_BRIEF, WRITE_VERIFY_SHORTLIST_STEP, WRITE_VERIFY_JUDGE_RUBRIC } from '../../electron/ipc/applicationWriteVerify.js';
+} from '../../apps/job-board/electron/ipc/applicationEditorialPlan.js';
+import { WRITE_VERIFY_BRIEF, WRITE_VERIFY_SHORTLIST_STEP, WRITE_VERIFY_JUDGE_RUBRIC } from '../../apps/job-board/electron/ipc/applicationWriteVerify.js';
 
 // Entirely synthetic cross-domain hands. No real candidate or posting facts.
 const DOMAINS = [

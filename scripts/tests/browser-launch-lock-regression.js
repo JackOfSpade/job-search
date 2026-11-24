@@ -2,7 +2,7 @@ import { PLATFORM_AUTH_COOKIES, _resetLaunchCollisions, assert, clearAllSessionS
 import { readJobsSources } from './jobsSourceFixture.mjs';
 import { EventEmitter } from 'node:events';
 import merge from 'deepmerge';
-import { formatAuthAttemptStatus } from '../../electron/ipc/bugReport.js';
+import { formatAuthAttemptStatus } from '../../shared/electron/ipc/bugReport.js';
 
 // These tests pin the fix for: "Chrome launch blocked by the shared browser
 // profile lock after 6 attempts" firing right after a successful native Indeed
@@ -22,14 +22,14 @@ import { formatAuthAttemptStatus } from '../../electron/ipc/bugReport.js';
 // singleton-launch context string from drifting into two independently-edited
 // literals, and the cache-key wiring the bug-report diagnostic depends on.
 
-const stealthBrowserSource = fs.readFileSync(path.resolve('electron/ipc/stealthBrowser.js'), 'utf8');
-const accountsSource = fs.readFileSync(path.resolve('electron/ipc/accounts.js'), 'utf8');
-const mainSource = fs.readFileSync(path.resolve('electron/main.js'), 'utf8');
+const stealthBrowserSource = fs.readFileSync(path.resolve('shared/electron/ipc/stealthBrowser.js'), 'utf8');
+const accountsSource = fs.readFileSync(path.resolve('shared/electron/ipc/accounts.js'), 'utf8');
+const mainSource = fs.readFileSync(path.resolve('shared/electron/main.js'), 'utf8');
 const jobsSource = readJobsSources('jobs', 'searchHandlers');
-const manualScraperSource = fs.readFileSync(path.resolve('electron/ipc/browser/manualScraper.js'), 'utf8');
-const scrapeBrowserSource = fs.readFileSync(path.resolve('electron/ipc/browser/manualScraper/scrapeBrowser.js'), 'utf8');
-const backgroundScrapeSource = fs.readFileSync(path.resolve('electron/ipc/browser/backgroundScrapeBrowser.js'), 'utf8');
-const authWindowsSource = fs.readFileSync(path.resolve('electron/ipc/browser/authWindows.js'), 'utf8');
+const manualScraperSource = fs.readFileSync(path.resolve('apps/job-search/electron/ipc/browser/manualScraper.js'), 'utf8');
+const scrapeBrowserSource = fs.readFileSync(path.resolve('shared/electron/ipc/browser/manualScraper/scrapeBrowser.js'), 'utf8');
+const backgroundScrapeSource = fs.readFileSync(path.resolve('shared/electron/ipc/browser/backgroundScrapeBrowser.js'), 'utf8');
+const authWindowsSource = fs.readFileSync(path.resolve('shared/electron/ipc/browser/authWindows.js'), 'utf8');
 
 export default [
   {

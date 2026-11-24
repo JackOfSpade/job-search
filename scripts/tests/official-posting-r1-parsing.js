@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
-import { walkJsonLdJobPostings } from '../../electron/extractors/jobPostingJsonLd.js';
-import { OFFICIAL_FETCH_MAX_BYTES } from '../../electron/ipc/officialPostingFetch.js';
+import { walkJsonLdJobPostings } from '../../shared/electron/extractors/jobPostingJsonLd.js';
+import { OFFICIAL_FETCH_MAX_BYTES } from '../../shared/electron/ipc/officialPostingFetch.js';
 
 const posting = extra => ({ '@type': ['Thing', 'https://schema.org/JobPosting'], title: 'Dispatch Engineer',
   hiringOrganization: [{ name: 'Northwind Labs', sameAs: ['https://northwind.example', 12] }],

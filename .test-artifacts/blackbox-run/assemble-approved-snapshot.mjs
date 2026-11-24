@@ -14,8 +14,8 @@ import {
   validateCareerProfile,
   verbatimCareerTranscriptionAuditReceipt,
   writeCareerSnapshotAtomically,
-} from '../../electron/ipc/careerSnapshot.js';
-import { validateResponseSchema } from '../../electron/ipc/schemaValidation.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
+import { validateResponseSchema } from '../../shared/electron/ipc/schemaValidation.js';
 
 const artifactDirectory = path.dirname(fileURLToPath(import.meta.url));
 const sourcePath = '/Users/jack/Desktop/Job Search/Work Experience.md';

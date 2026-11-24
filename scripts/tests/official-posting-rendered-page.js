@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { snapshotOfficialPostingLeads, SNAPSHOT_TOTAL_CHARS, trimOfficialPostingSnapshots } from '../../electron/ipc/officialPostingSnapshot.js';
+import { snapshotOfficialPostingLeads, SNAPSHOT_TOTAL_CHARS, trimOfficialPostingSnapshots } from '../../shared/electron/ipc/officialPostingSnapshot.js';
 import { _resetOfficialPostingRenderForTests, createOfficialPostingRenderSession, publicHostCheck, releaseOfficialPostingBrowserIfIdle, renderOfficialPostingPage,
-  waitForPageToSettle } from '../../electron/ipc/officialPostingRenderedPage.js';
-import { decideOfficialPostingJudgments, buildOfficialPostingJudgeRequest } from '../../electron/ipc/officialPostingJudge.js';
-import { officialPostingComparativeTrail, officialPostingLookupStatus } from '../../electron/ipc/officialPostingFields.js';
-import { unresolvedOfficialPosting } from '../../electron/ipc/officialPostingResolver.js';
-import { buildListingLivenessRequest, validateListingLivenessResponse } from '../../electron/ipc/listingLivenessAi.js';
-import { resolveOfficialPostings } from '../../electron/ipc/officialPostingService.js';
-import { createOfficialPostingStore } from '../../electron/ipc/officialPostingStore.js';
+  waitForPageToSettle } from '../../shared/electron/ipc/officialPostingRenderedPage.js';
+import { decideOfficialPostingJudgments, buildOfficialPostingJudgeRequest } from '../../shared/electron/ipc/officialPostingJudge.js';
+import { officialPostingComparativeTrail, officialPostingLookupStatus } from '../../shared/electron/ipc/officialPostingFields.js';
+import { unresolvedOfficialPosting } from '../../shared/electron/ipc/officialPostingResolver.js';
+import { buildListingLivenessRequest, validateListingLivenessResponse } from '../../apps/job-board/electron/ipc/listingLivenessAi.js';
+import { resolveOfficialPostings } from '../../shared/electron/ipc/officialPostingService.js';
+import { createOfficialPostingStore } from '../../shared/electron/ipc/officialPostingStore.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';

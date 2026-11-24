@@ -1,5 +1,5 @@
 // The AI title screen on each results page, before its details are opened
-// (electron/ipc/jobs/pageTitleScreen.js, 2026-11-22).
+// (shared/electron/ipc/jobs/pageTitleScreen.js, 2026-11-22).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
@@ -9,14 +9,14 @@ import {
   partitionByPageTitleScreen,
   suggestQueryRewordings,
   PAGE_TITLE_SCREEN_WAIT_MS,
-} from '../../electron/ipc/jobs/pageTitleScreen.js';
-import { screenJobRolesByTitle } from '../../electron/ipc/jobPreferences.js';
-import { mergeRoleScreenedJobs } from '../../electron/ipc/jobs/sourceRules.js';
-import { CLAUDE_TASK_PROFILES } from '../../electron/ipc/claudeTaskProfiles.js';
-import { KNOWN_TASKS } from '../../electron/ipc/knownTasks.js';
-import { sanitizeLastRunReceipt } from '../../electron/ipc/jobRunStaging.js';
-import { offTargetQueryReceiptLines, sourceReceiptWindowParts } from '../../electron/ipc/bugReport/jobsSnapshot.js';
-import { PAGE_TITLE_SCREEN_FAILURE_BREAKER, offTargetQueryLogLine } from '../../electron/ipc/jobs/pageTitleScreen.js';
+} from '../../shared/electron/ipc/jobs/pageTitleScreen.js';
+import { screenJobRolesByTitle } from '../../shared/electron/ipc/jobPreferences.js';
+import { mergeRoleScreenedJobs } from '../../shared/electron/ipc/jobs/sourceRules.js';
+import { CLAUDE_TASK_PROFILES } from '../../shared/electron/ipc/claudeTaskProfiles.js';
+import { KNOWN_TASKS } from '../../shared/electron/ipc/knownTasks.js';
+import { sanitizeLastRunReceipt } from '../../shared/electron/ipc/jobRunStaging.js';
+import { offTargetQueryReceiptLines, sourceReceiptWindowParts } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
+import { PAGE_TITLE_SCREEN_FAILURE_BREAKER, offTargetQueryLogLine } from '../../shared/electron/ipc/jobs/pageTitleScreen.js';
 
 const read = rel => fs.readFileSync(new URL(`../../${rel}`, import.meta.url), 'utf8');
 const job = (title, extra = {}) => ({ source: 'glassdoor', title, company: 'Co', url: `https://www.glassdoor.com/job-listing/x?jl=${title.length}`, ...extra });
@@ -144,15 +144,15 @@ export default [
   {
     name: 'page title screen is wired into the Glassdoor/ZipRecruiter walk and Indeed card loop, and the old trust-the-platform rule is gone',
     run() {
-      const manual = read('electron/ipc/browser/manualScraper.js');
+      const manual = read('apps/job-search/electron/ipc/browser/manualScraper.js');
       assert(!manual.includes('app must not impose a second exact-ish title admission policy'));
       assert.match(manual, /let jobsToExpand = alreadyRead\.open;[\s\S]{0,400}task\.options\.screenTitles\(jobsToExpand,[\s\S]{0,900}jobsToExpand = screened\.open;[\s\S]{0,600}const walkPlan = buildPhysicalCardWalkPlan\(extracted, jobsToExpand\);/u);
-      const indeed = read('electron/extractors/indeedBrowser.js');
+      const indeed = read('apps/job-search/electron/extractors/indeedBrowser.js');
       assert(!indeed.includes('Keep every distinct returned row instead of applying a'));
       assert.match(indeed, /if \(skipJob\?\.\(job\)\) continue;/u);
       assert.match(indeed, /enrichWithDescriptions\(page, pageJobs, signal, overlayBase, allJobs\.length, skipByTitle\)/u);
       assert.match(indeed, /partitionByPageTitleScreen\(pageJobs, titleScreen\)[\s\S]{0,400}pageJobs = screened\.open;[\s\S]{0,2500}const pageAdded = \[\];/u);
-      const search = read('electron/ipc/jobs/searchHandlers.js');
+      const search = read('apps/job-search/electron/ipc/jobs/searchHandlers.js');
       assert.match(search, /titleTask: 'job-role-screen-page',\s+snippetPass: false,/u);
       assert.match(search, /result\.preCapRelevanceDropped = \(Number\(result\.preCapRelevanceDropped\) \|\| 0\) \+ mismatched;/u,
         'skipped cards stay in the funnel as relevance drops');
@@ -205,9 +205,9 @@ export default [
       });
       assert.deepEqual(receipt.sources.glassdoor.pageTitleScreen, { pages: 40, screened: 942, mismatched: 477, matched: 400, unclear: 65, pendingAtOpen: 0, failedPages: 1 });
       assert(sourceReceiptWindowParts(receipt.sources.glassdoor).some(part => part.startsWith('page title screen: 477 of 942 card(s) skipped before opening')));
-      const staging = read('electron/ipc/jobRunStaging.js');
+      const staging = read('shared/electron/ipc/jobRunStaging.js');
       assert.match(staging, /if \(titleScreenSkipped !== undefined\) \{/u);
-      const search = read('electron/ipc/jobs/searchHandlers.js');
+      const search = read('apps/job-search/electron/ipc/jobs/searchHandlers.js');
       assert.match(search, /titleScreenSkipped: Math\.max\(0, Math\.floor\(Number\(pageTitleScreen\?\.stats\?\.\(\)\?\.\[sourceId\]\?\.mismatched\) \|\| 0\)\),/u,
         'saved when a platform finishes, so a crash before the end keeps it');
       assert.match(search, /resumedTitleScreenSkipped = Object\.fromEntries/u);
@@ -245,9 +245,9 @@ export default [
       assert.match(log, /Not applied automatically/u);
       assert.match(offTargetQueryLogLine({ sourceId: 'indeed', query: 'q', screened: 30, mismatched: 20 }), /No rewording was suggested/u);
 
-      const search = read('electron/ipc/jobs/searchHandlers.js');
+      const search = read('apps/job-search/electron/ipc/jobs/searchHandlers.js');
       assert.match(search, /logger\.warn\(`\[Jobs\]\[\$\{nodeId\}\] \$\{offTargetQueryLogLine\(entry\)\}`\);/u, 'warn level so the line survives a long scrape in the bug report');
-      assert.match(read('electron/ipc/bugReport.js'), /\\\[PageTitleScreen\\\] off-target query\|/u, 'not cut at 500 characters');
+      assert.match(read('shared/electron/ipc/bugReport.js'), /\\\[PageTitleScreen\\\] off-target query\|/u, 'not cut at 500 characters');
     },
   },
 ];

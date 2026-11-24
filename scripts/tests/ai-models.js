@@ -1,7 +1,7 @@
-import { CLAUDE_CONTEXT_WINDOW_TOKENS, CLAUDE_PROMPT_TOKEN_BUDGET } from '../../electron/ipc/claudePromptLimit.js';
-import { BATCH_OUTPUT_TOKEN_BUDGET, JOB_PREFERENCE_RESEARCH_ASSESSMENT_MAX_ITEMS, JOB_PREFERENCE_RESEARCH_MAX_ITEMS, MAX_LISTING_BATCH } from '../../electron/ipc/resultCaps.js';
+import { CLAUDE_CONTEXT_WINDOW_TOKENS, CLAUDE_PROMPT_TOKEN_BUDGET } from '../../shared/electron/ipc/claudePromptLimit.js';
+import { BATCH_OUTPUT_TOKEN_BUDGET, JOB_PREFERENCE_RESEARCH_ASSESSMENT_MAX_ITEMS, JOB_PREFERENCE_RESEARCH_MAX_ITEMS, MAX_LISTING_BATCH } from '../../shared/electron/ipc/resultCaps.js';
 // AI task/model sizing — NOT provider routing. Every AI call in the app now
-// goes through the single human copy/paste handoff (electron/ipc/nonApiAi.js,
+// goes through the single human copy/paste handoff (shared/electron/ipc/nonApiAi.js,
 // NON_API_AI_TRANSPORT === 'non-api-ai'); there is no Gemini/Claude API call,
 // no per-task provider/model selection, no entitlement probing, no token-
 // window preflight, and no Batch API left to test. What remains real and

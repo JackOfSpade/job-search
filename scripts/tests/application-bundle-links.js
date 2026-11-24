@@ -1,25 +1,25 @@
-import { generateMarkdown } from '../../electron/ipc/bugReport.js';
+import { generateMarkdown } from '../../shared/electron/ipc/bugReport.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { runInNewContext } from 'node:vm';
-import * as localAiFallback from '../../src/utils/localAiFallback.js';
+import * as localAiFallback from '../../shared/src/utils/localAiFallback.js';
 import { readFileSync } from 'node:fs';
-import { appliedRemovalToast, jobCardHasApplicationWorkInFlight, shouldRemoveCardFoundAfterApplication } from '../../src/utils/applicationLinkRemoval.js';
-import { claimRunningApplicationDocument, clearRunningApplicationDocument } from '../../src/utils/applicationDocumentRuns.js';
-import { beginOfficialPostingPreparation } from '../../src/utils/officialPostingPreparation.js';
-import { mergeCarriedJobs } from '../../src/utils/jobSearchCarriedResults.js';
-import { consolidateJobLocations } from '../../src/utils/jobLocationConsolidation.js';
-import { moduleFingerprint, unionScoredJobs } from '../../src/nodes/jobboard/mergeJobs.js';
-import { buildJobTreeNodes } from '../../src/nodes/jobsearch/buildJobTree.js';
-import { planJobCardDeletionCleanup } from '../../src/utils/jobCardDeletionCleanup.js';
-import { deepRemoveNodes, filterEdgesForRemovedNodes, removeNodesFromActiveLevel, removeNodesFromStack } from '../../src/utils/navigationUtils.js';
-import { findSavedApplicationLinks, loadAppliedListingKeys } from '../../electron/ipc/localAiApplication.js';
+import { appliedRemovalToast, jobCardHasApplicationWorkInFlight, shouldRemoveCardFoundAfterApplication } from '../../shared/src/utils/applicationLinkRemoval.js';
+import { claimRunningApplicationDocument, clearRunningApplicationDocument } from '../../shared/src/utils/applicationDocumentRuns.js';
+import { beginOfficialPostingPreparation } from '../../shared/src/utils/officialPostingPreparation.js';
+import { mergeCarriedJobs } from '../../apps/job-search/src/utils/jobSearchCarriedResults.js';
+import { consolidateJobLocations } from '../../shared/src/utils/jobLocationConsolidation.js';
+import { moduleFingerprint, unionScoredJobs } from '../../shared/src/nodes/jobboard/mergeJobs.js';
+import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { planJobCardDeletionCleanup } from '../../shared/src/utils/jobCardDeletionCleanup.js';
+import { deepRemoveNodes, filterEdgesForRemovedNodes, removeNodesFromActiveLevel, removeNodesFromStack } from '../../shared/src/utils/navigationUtils.js';
+import { findSavedApplicationLinks, loadAppliedListingKeys } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 import {
   appliedCheckTime, applicationListingKeys, applicationRoleKey, earliestAppliedCheckAt, foldAppliedCheckInto, filterAppliedListings, selectSavedApplicationBundle,
-} from '../../src/utils/applicationBundleIdentity.js';
+} from '../../shared/src/utils/applicationBundleIdentity.js';
 
 const FIXTURE_JOB = { company: 'Acme Corp', title: 'Senior Engineer', location: 'Remote' };
 const FIXTURE_IMPORTED_AT = '2024-05-01T10:00:00.000Z';
@@ -303,7 +303,7 @@ export default [
     assert.ok(!Object.hasOwn(winner, 'appliedCheckAt'), 'an unstamped duplicate leaves the kept row unstamped');
   } },
   { name: 'every search filter site stamps through the shared filterAppliedListings', async run() {
-    const sites = { 'electron/ipc/jobs/searchHandlers.js': 2, 'electron/ipc/jobs/recoveryHandlers.js': 3 };
+    const sites = { 'apps/job-search/electron/ipc/jobs/searchHandlers.js': 2, 'apps/job-search/electron/ipc/jobs/recoveryHandlers.js': 3 };
     for (const [file, count] of Object.entries(sites)) {
       const source = await fs.readFile(new URL(`../../${file}`, import.meta.url), 'utf8');
       assert.equal(source.match(/filterAppliedListings\(/g)?.length, count, file);
@@ -418,14 +418,14 @@ export default [
     // An edge-only reference still rewrites the level.
     const edgeOnly = [{ nodes: [{ id: 'k' }], edges: [{ source: 'k', target: 'gone' }] }];
     assert.deepEqual(removeNodesFromStack(edgeOnly, ids)[0].edges, []);
-    const source = readFileSync(new URL('../../src/hooks/useCanvasNavigation.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../../shared/src/hooks/useCanvasNavigation.js', import.meta.url), 'utf8');
     const body = source.slice(source.indexOf('const removeNodesGlobally = useCallback'), source.indexOf('}, [setNodes, setEdges, canMutateCanvas, setStackGuarded]);'));
     assert.ok(body.includes('setNodes(prev => removeNodesFromActiveLevel(prev, ids, reflowLevel));'));
     assert.ok(body.includes('setEdges(prev => filterEdgesForRemovedNodes(prev, ids));'));
     assert.ok(body.includes('setStackGuarded(prevStack => removeNodesFromStack(prevStack, ids, reflowLevel));'));
   } },
   { name: 'the restore tick removes a late-found applied repost like a dismissal, toasts it once, defers busy cards, and keeps the X otherwise', async run() {
-    const source = await fs.readFile(new URL('../../src/hooks/useLocalAiFallbackManager.js', import.meta.url), 'utf8');
+    const source = await fs.readFile(new URL('../../shared/src/hooks/useLocalAiFallbackManager.js', import.meta.url), 'utf8');
     const start = source.indexOf('export function useLocalAiFallbackManager(');
     assert.ok(start >= 0);
     const saved = Date.parse(FIXTURE_IMPORTED_AT);
@@ -472,6 +472,7 @@ export default [
     const queueSnapshot = { active: null, activeRuns: [], queued: [{ nodeId: 'queued', lane: 'application' }] };
     assert.ok(claimRunningApplicationDocument('generating', 'both'));
     const hook = runInNewContext(`(${source.slice(start).replace('export function', 'function')})`, {
+      appHas: () => true,
       ...localAiFallback,
       applicationListingKeys, shouldRemoveCardFoundAfterApplication, planJobCardDeletionCleanup,
       jobCardHasApplicationWorkInFlight, appliedRemovalToast,

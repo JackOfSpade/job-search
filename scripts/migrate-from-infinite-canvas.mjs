@@ -9,12 +9,12 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { formatPlainWorkspace, parseWorkspaceText } from '../electron/ipc/workspaceContentPool.js';
-import { appendJobsHistory, configureSharedJobsHistoryRoot, loadJobsHistory } from '../electron/ipc/jobsHistory.js';
-import { appendBoardListingRecords, boardListingMark, boardListingStorePath } from '../electron/ipc/jobs/boardListingStore.js';
-import { jobListingStreamKeyFor } from '../electron/ipc/jobListingStream.js';
-import { combineSignature, moduleCombineFingerprint } from '../src/nodes/jobboard/mergeJobs.js';
-import { jobBoardLinkNode, jobSearchLinkNode } from '../src/utils/jobModuleLinks.js';
+import { formatPlainWorkspace, parseWorkspaceText } from '../shared/electron/ipc/workspaceContentPool.js';
+import { appendJobsHistory, configureSharedJobsHistoryRoot, loadJobsHistory } from '../shared/electron/ipc/jobsHistory.js';
+import { appendBoardListingRecords, boardListingMark, boardListingStorePath } from '../apps/job-board/electron/ipc/jobs/boardListingStore.js';
+import { jobListingStreamKeyFor } from '../shared/electron/ipc/jobListingStream.js';
+import { combineSignature, moduleCombineFingerprint } from '../shared/src/nodes/jobboard/mergeJobs.js';
+import { jobBoardLinkNode, jobSearchLinkNode } from '../shared/src/utils/jobModuleLinks.js';
 
 const CARD_TYPES = new Set(['jobcard', 'jobgroup']);
 

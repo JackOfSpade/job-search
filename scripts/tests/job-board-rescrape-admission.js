@@ -4,10 +4,10 @@ import {
   jobSearchShownRun,
   jobSearchShownRunPatch,
   partitionJobBoardSourceAdmissions,
-} from '../../src/utils/jobBoardSourceAdmission.js';
-import { jobSearchRescrapeAvailability, JOB_SOURCE_RESCRAPE_INTERVAL_MS } from '../../src/utils/jobSearchSourceCoverage.js';
-import { approveCareerImportCompilation, beginCareerImportCompilation } from '../../src/utils/jobCareerCompilationReceipt.js';
-import { remapCopiedJobModuleReferences } from '../../src/utils/jobBoardSearchSelection.js';
+} from '../../shared/src/utils/jobBoardSourceAdmission.js';
+import { jobSearchRescrapeAvailability, JOB_SOURCE_RESCRAPE_INTERVAL_MS } from '../../shared/src/utils/jobSearchSourceCoverage.js';
+import { approveCareerImportCompilation, beginCareerImportCompilation } from '../../shared/src/utils/jobCareerCompilationReceipt.js';
+import { remapCopiedJobModuleReferences } from '../../shared/src/utils/jobBoardSearchSelection.js';
 
 const NOW = Date.UTC(2026, 10, 20, 12, 0, 0);
 const HOUR = 60 * 60 * 1000;

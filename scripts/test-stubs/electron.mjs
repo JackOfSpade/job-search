@@ -5,7 +5,7 @@
 // Without this, importing `electron` in an environment where the Electron
 // binary hasn't been downloaded (e.g. a network-restricted sandbox) throws
 // synchronously at require-time, which cascades into every file that
-// transitively imports electron/logger.js — including otherwise pure-logic
+// transitively imports shared/electron/logger.js — including otherwise pure-logic
 // modules the test runner exercises. See docs/code-quality-audit note in the
 // PR description for the full trace. This stub is wired in via
 // scripts/test-stubs/register.mjs (a Node loader hook), not by editing

@@ -1,7 +1,7 @@
-// Safety gates for the bridge seam in electron/ipc/nonApiAi.js. Reviewed text
+// Safety gates for the bridge seam in shared/electron/ipc/nonApiAi.js. Reviewed text
 // is plugin-only; these tests pin the route boundary, bridge acceptance, and
 // the remaining structurally manual recovery paths.
-import { __allowDurableTaskIdsForTests } from '../../electron/ipc/nonApiAi.js';
+import { __allowDurableTaskIdsForTests } from '../../shared/electron/ipc/nonApiAi.js';
 import fs, { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -10,19 +10,19 @@ import {
   returnHandoffToPerson, __promptForRetryForTests, __defaultSafeValidationDiagnosticForTests,
   JOB_GAP_REVIEW_SCHEMA, validateGapReviewSubmission,
 } from '../test-dependencies.js';
-import { getRecentLogs } from '../../electron/logger.js';
+import { getRecentLogs } from '../../shared/electron/logger.js';
 import {
   failWorkerHandoff, __workerExclusionReasonForTests, __claimAcceptedResponseFingerprintForTests, WORKER_EXCLUSION_REASONS, WORKER_RAW_RESEARCH_TASKS, WORKER_RELEASE_ONE_TASKS, listWorkerHandoffs, onNonApiAiEvent, readWorkerHandoff, submitWorkerResponse,
-} from '../../electron/ipc/nonApiAi.js';
-import { callLLMRaw, getKnownTaskIds } from '../../electron/ipc/llm.js';
+} from '../../shared/electron/ipc/nonApiAi.js';
+import { callLLMRaw, getKnownTaskIds } from '../../shared/electron/ipc/llm.js';
 import {
   buildOfficialPostingResearchRequest, officialPostingResearchId,
-} from '../../electron/ipc/officialPostingBridge.js';
-import { buildOfficialPostingJudgeRequest } from '../../electron/ipc/officialPostingJudge.js';
-import { resolveOfficialPostings } from '../../electron/ipc/officialPostingService.js';
+} from '../../shared/electron/ipc/officialPostingBridge.js';
+import { buildOfficialPostingJudgeRequest } from '../../shared/electron/ipc/officialPostingJudge.js';
+import { resolveOfficialPostings } from '../../shared/electron/ipc/officialPostingService.js';
 
-const source = readFileSync(new URL('../../electron/ipc/nonApiAi.js', import.meta.url), 'utf8');
-const dialogSource = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../../shared/electron/ipc/nonApiAi.js', import.meta.url), 'utf8');
+const dialogSource = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
 const SCHEMA = { type: 'object', required: ['answer'], additionalProperties: false, properties: { answer: { type: 'string' } } };
 const TASK = 'job-scoring';
 const ALLOW = Object.freeze({ allowTasks: new Set([TASK]) });

@@ -11,15 +11,15 @@ import {
   logCareerDataImport,
   readCareerImportHistory,
   readPreviousCareerImportSnapshot,
-} from '../../electron/ipc/careerImportLog.js';
+} from '../../shared/electron/ipc/careerImportLog.js';
 import {
   editedPairsSinceSession,
   improvementStatus,
   logGeneratedBundle,
   logSavedBundle,
-} from '../../electron/ipc/applicationEditLog.js';
-import { evaluateApplicationGenerationGate } from '../../electron/ipc/applicationGenerationGate.js';
-import { CAREER_INCREMENTAL_MAX_FILE_BYTES, readCareerIncrementalState, writeCareerIncrementalState } from '../../electron/ipc/careerIncrementalStore.js';
+} from '../../apps/job-board/electron/ipc/applicationEditLog.js';
+import { evaluateApplicationGenerationGate } from '../../apps/job-board/electron/ipc/applicationGenerationGate.js';
+import { CAREER_INCREMENTAL_MAX_FILE_BYTES, readCareerIncrementalState, writeCareerIncrementalState } from '../../shared/electron/ipc/careerIncrementalStore.js';
 import { compileSyntheticCareerSnapshot } from './careerIncrementalFixture.mjs';
 
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');

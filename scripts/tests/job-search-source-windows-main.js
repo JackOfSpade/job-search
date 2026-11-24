@@ -1,6 +1,6 @@
 import { assert } from './testHelpers.js';
 import { w4Jobs } from '../test-dependencies.js';
-import { sanitizeJobSearchSourceWindows } from '../../electron/ipc/jobRunStaging.js';
+import { sanitizeJobSearchSourceWindows } from '../../shared/electron/ipc/jobRunStaging.js';
 
 const {
   buildJobTasks,

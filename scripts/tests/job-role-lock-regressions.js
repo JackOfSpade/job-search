@@ -18,9 +18,9 @@
 // platform-utils.js -- so these tests exercise the REAL current behavior,
 // not a paraphrase of it in prose.
 import { assert, buildPinnedTitleQueryBundle, flattenJobSearchQueries, fs, mergeNonRestorableNodeDataFromLive, normalizeJobPreferencePlan, redactReportEventHistoryLine, resolveSearchRoles, sanitizeJobPreferencePlan, screenJobRolesByTitle, validateJobRoleAuditSubmission } from '../test-dependencies.js';
-import { ROLE_SCREEN_MAX_ROWS } from '../../electron/ipc/resultCaps.js';
-import { JOB_ROLE_AUDIT_RATIONALE_MAX_LENGTH } from '../../electron/ipc/aiSchemas.js';
-import { buildJobCareerQueryCacheKey, careerSnapshotBindingMatches, normalizedJobCareerSnapshotId } from '../../src/utils/jobCareerSnapshotBinding.js';
+import { ROLE_SCREEN_MAX_ROWS } from '../../shared/electron/ipc/resultCaps.js';
+import { JOB_ROLE_AUDIT_RATIONALE_MAX_LENGTH } from '../../shared/electron/ipc/aiSchemas.js';
+import { buildJobCareerQueryCacheKey, careerSnapshotBindingMatches, normalizedJobCareerSnapshotId } from '../../shared/src/utils/jobCareerSnapshotBinding.js';
 
 // Shared minimal-but-schema-valid raw plan builder -- mirrors the `rawPlan`
 // helper already used by the resolveSearchRoles tests in job-run-staging.js,
@@ -351,7 +351,7 @@ export default [
       const nodeFs = await import('node:fs/promises');
       const nodeOs = await import('node:os');
       const nodePath = await import('node:path');
-      const { createJobRoleScreenVerdictStore, roleScreenTargetsKey, normalizeRoleScreenTitle } = await import('../../electron/ipc/jobRoleScreenVerdicts.js');
+      const { createJobRoleScreenVerdictStore, roleScreenTargetsKey, normalizeRoleScreenTitle } = await import('../../shared/electron/ipc/jobRoleScreenVerdicts.js');
       const dir = await nodeFs.mkdtemp(nodePath.join(nodeOs.tmpdir(), 'ic-role-verdicts-'));
       try {
         assert(normalizeRoleScreenTitle('  Senior   CARPENTER ') === 'senior carpenter', 'titles are lowercased with spaces collapsed');
@@ -531,7 +531,7 @@ export default [
     // malformed or missing plan must degrade to an empty list, never throw.
     name: 'REGRESSION: structured search titles drive the search; malformed plans remain safe',
     run: async () => {
-      const search = await fs.promises.readFile('src/nodes/JobSearchNode.jsx', 'utf8');
+      const search = await fs.promises.readFile('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
       const body = extractFunction(search, 'function deriveSearchTitles(preferencePlan) {', 'deriveSearchTitles');
       const deriveSearchTitles = new Function(`${body}\nreturn deriveSearchTitles;`)();
 
@@ -550,7 +550,7 @@ export default [
   {
     name: 'REGRESSION: fourteen structured titles produce fourteen literal platform queries',
     async run() {
-      const search = await fs.promises.readFile('src/nodes/JobSearchNode.jsx', 'utf8');
+      const search = await fs.promises.readFile('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
       const body = extractFunction(search, 'function deriveSearchTitles(preferencePlan) {', 'deriveSearchTitles');
       const deriveSearchTitles = new Function(`${body}\nreturn deriveSearchTitles;`)();
       const titles = ['Software Engineer, AI Features', ...Array.from({ length: 13 }, (_, index) => `Synthetic Engineering Role ${index + 1}`)];
@@ -590,7 +590,7 @@ export default [
   {
     name: 'REGRESSION: reanalysis replacing locked [A,B] with [A,C] rebuilds the next scan queries in title order',
     async run() {
-      const search = await fs.promises.readFile('src/nodes/JobSearchNode.jsx', 'utf8');
+      const search = await fs.promises.readFile('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
       const deriveSearchTitles = new Function(`${extractFunction(search, 'function deriveSearchTitles(preferencePlan) {', 'deriveSearchTitles')}\nreturn deriveSearchTitles;`)();
       const careerDerivedStateMatches = new Function('careerSnapshotBindingMatches',
         `${extractFunction(search, 'function careerDerivedStateMatches(source, careerSnapshotId) {', 'careerDerivedStateMatches')}\nreturn careerDerivedStateMatches;`)(careerSnapshotBindingMatches);
@@ -679,7 +679,7 @@ export default [
     // future edit to one that isn't mirrored in the other is caught.
     name: 'REGRESSION FIX2: hasResolvedRoleLock (and its JobSearchDoneState.jsx duplicate) treats a zero-title resolution as LOCKED (resolvedRolesMeta-keyed, not resolvedRoles.length)',
     run: async () => {
-      const search = await fs.promises.readFile('src/nodes/JobSearchNode.jsx', 'utf8');
+      const search = await fs.promises.readFile('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
       const body = extractFunction(search, 'function hasResolvedRoleLock(source) {', 'hasResolvedRoleLock');
       const hasResolvedRoleLock = new Function(`${body}\nreturn hasResolvedRoleLock;`)();
 
@@ -704,7 +704,7 @@ export default [
       // must agree exactly -- extracted as the real source line, not a
       // paraphrase, so a drift between the two copies is caught here rather
       // than shipping as a UI that disagrees with the actual lock state.
-      const doneStateSrc = await fs.promises.readFile('src/nodes/jobsearch/JobSearchDoneState.jsx', 'utf8');
+      const doneStateSrc = await fs.promises.readFile('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', 'utf8');
       const settingsFrozenLine = extractLine(doneStateSrc, 'const settingsFrozen = !!(resolvedRolesMeta', 'JobSearchDoneState settingsFrozen sentinel');
       const settingsFrozenFromDoneState = new Function('resolvedRolesMeta', `${settingsFrozenLine}\nreturn settingsFrozen;`);
 
@@ -1079,7 +1079,7 @@ export default [
     // moduleLabel never read titleSource.
     name: 'REGRESSION FIX3: moduleLabel prefers durable resolvedRoles over per-run pinnedTitles',
     run: async () => {
-      const board = await fs.promises.readFile('src/nodes/JobBoardNode.jsx', 'utf8');
+      const board = await fs.promises.readFile('apps/job-board/src/nodes/JobBoardNode.jsx', 'utf8');
       const body = extractFunction(board, 'function moduleLabel(d) {', 'moduleLabel');
       const moduleLabel = new Function(`${body}\nreturn moduleLabel;`)();
 
@@ -1188,7 +1188,7 @@ export default [
       assert(/quality assurance is a real vacancy/u.test(prompts[0]), 'prompt protects real testing roles');
       assert(result.droppedJobs.length === 1 && result.droppedJobs[0].roleScreen.reason === 'test posting', 'the named test posting is removed with its reason');
       assert(result.acceptedJobs.length === 1 && result.acceptedJobs[0].title === 'Software Engineer in Test', 'the real testing role is kept');
-      const source = fs.readFileSync(new URL('../../electron/ipc/jobPreferences.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../shared/electron/ipc/jobPreferences.js', import.meta.url), 'utf8');
       assert(/descriptionOpening[\s\S]{0,400}/u.test(source) && (source.match(/\+ ROLE_SCREEN_PROMPT_RULES \+/gu) || []).length === 2, 'both screen passes share the rule text');
       return { prompts: prompts.length };
     },

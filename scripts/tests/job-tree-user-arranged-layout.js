@@ -10,7 +10,7 @@ import {
   computeLayoutPositions,
   markJobCardsUserPositioned,
   markJobTreeLayoutUserArranged,
-} from '../../src/nodes/jobsearch/buildJobTree.js';
+} from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 
 const readSource = (relative) => fs.readFileSync(new URL(relative, import.meta.url), 'utf8');
 
@@ -98,7 +98,7 @@ export default [
   {
     name: 'drag stop marks the dragged job card\'s hub on the ordinary path and the card effect still honours the flag',
     run: async () => {
-      const hook = readSource('../../src/hooks/useDragCorrections.js');
+      const hook = readSource('../../shared/src/hooks/useDragCorrections.js');
       assert(/import \{ markJobTreeLayoutUserArranged \} from '\.\.\/nodes\/jobsearch\/buildJobTree'/.test(hook), 'hook imports the helper');
       const stopStart = hook.indexOf('const onNodeDragStop = useCallback(');
       const callAt = hook.indexOf('markJobTreeLayoutUserArranged(nds, hubId)', stopStart);
@@ -107,7 +107,7 @@ export default [
       assert(stopStart !== -1 && callAt !== -1, 'helper is called inside onNodeDragStop');
       assert(rejectedAt !== -1 && rejectedAt < callAt, 'the mark runs after the rejected-hub-drop early return');
       assert(callAt < snapshotAt, 'the mark runs before the final undo snapshot');
-      const cardSource = readSource('../../src/nodes/JobCardNode.jsx');
+      const cardSource = readSource('../../apps/job-board/src/nodes/JobCardNode.jsx');
       assert(cardSource.includes('if (preserveTreeLayoutOnRestore) return;'), 'JobCardNode still skips the measured reflow while flagged');
     },
   },
@@ -207,7 +207,7 @@ export default [
   {
     name: 'drag stop marks the dropped job cards themselves as user-positioned',
     run: async () => {
-      const hook = readSource('../../src/hooks/useDragCorrections.js');
+      const hook = readSource('../../shared/src/hooks/useDragCorrections.js');
       assert(/import \{ markJobCardsUserPositioned \} from '\.\.\/nodes\/jobsearch\/buildJobTree'/.test(hook), 'hook imports the per-card helper');
       assert(/import \{ markJobTreeLayoutUserArranged \} from '\.\.\/nodes\/jobsearch\/buildJobTree'/.test(hook), 'the existing board-wide import is kept');
       const stopStart = hook.indexOf('const onNodeDragStop = useCallback(');

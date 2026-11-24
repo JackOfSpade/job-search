@@ -64,7 +64,7 @@ async function withSeededJob({ stage = 'verify-correction', corrections = ['unit
   } finally { await fs.promises.rm(project.root, { recursive: true, force: true }); }
 }
 
-const unitApi = () => import('../../electron/ipc/applicationUnitPatches.js');
+const unitApi = () => import('../../apps/job-board/electron/ipc/applicationUnitPatches.js');
 const pureOptions = (docs, api, extra = {}) => ({ registry: api.applicationUnitRegistry(docs), open: api.applicationUnitRegistry(docs).rows.map(row => row.id),
   argumentMatches: (evidence, bullet) => !!evidence && (evidence === bullet || bullet.includes(evidence)), roleLabel: role => `${role.title} at ${role.company}`, ...extra });
 const pureTests = [

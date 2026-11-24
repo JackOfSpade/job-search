@@ -62,12 +62,12 @@ import {
   validateCareerProfile,
   validateCurrentCareerSnapshot,
   verbatimCareerTranscriptionAuditReceipt,
-} from '../../electron/ipc/careerSnapshot.js';
-import { buildApplicationCareerAuthority, resolveAuthorityEvidence } from '../../electron/ipc/applicationCareerAuthority.js';
-import { calculateDatedTenure, validateAndNormalizeFitAssessment } from '../../electron/ipc/jobFitAssessment.js';
-import { checkEndedRoleCurrentEmployment, findUnsupportedDurationClaim } from '../../electron/ipc/coverLetterChecks.js';
-import { formatRoleDateForPresentation, validateStructuredResumeDraft } from '../../electron/ipc/structuredResume.js';
-import { __selectedSourceRolesForTests, assertSourceQuoteLinksFinalText, pasteAttributionScopeErrors } from '../../electron/ipc/localAiApplication.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
+import { buildApplicationCareerAuthority, resolveAuthorityEvidence } from '../../shared/electron/ipc/applicationCareerAuthority.js';
+import { calculateDatedTenure, validateAndNormalizeFitAssessment } from '../../shared/electron/ipc/jobFitAssessment.js';
+import { checkEndedRoleCurrentEmployment, findUnsupportedDurationClaim } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
+import { formatRoleDateForPresentation, validateStructuredResumeDraft } from '../../shared/electron/ipc/structuredResume.js';
+import { __selectedSourceRolesForTests, assertSourceQuoteLinksFinalText, pasteAttributionScopeErrors } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 // ---------------------------------------------------------------------------
 // Clock: explicit everywhere. 15 June 2026 is only a fixed point to measure from.

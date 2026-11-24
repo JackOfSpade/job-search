@@ -1,7 +1,7 @@
 import { JSDOM, assert } from '../test-dependencies.js';
-import { GOOGLE_JOBS_EXTRACTOR } from '../../electron/extractors/jobs.js';
-import { GOOGLE_POSTED_TEXT_PATTERN, readGooglePanelPostedDate } from '../../electron/ipc/browser/googlePostedDate.js';
-import { POSTED_DATE_PATTERN, parsePostedDate } from '../../electron/ipc/jobDateFilter.js';
+import { GOOGLE_JOBS_EXTRACTOR } from '../../apps/job-search/electron/extractors/jobs.js';
+import { GOOGLE_POSTED_TEXT_PATTERN, readGooglePanelPostedDate } from '../../apps/job-search/electron/ipc/browser/googlePostedDate.js';
+import { POSTED_DATE_PATTERN, parsePostedDate } from '../../shared/electron/ipc/jobDateFilter.js';
 
 // Exact-equality assertion: the shared `assert` only takes a boolean, and these
 // cases are about the precise label text ("45 minutes ago"), not a substring.

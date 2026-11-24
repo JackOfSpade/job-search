@@ -5,7 +5,7 @@ import {
   __pastePromptForTests,
   assertSourceQuoteLinksFinalText,
   __pasteUnitGroundingErrorsForTests,
-} from '../../electron/ipc/localAiApplication.js';
+} from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 const input = { jobId: 'window-prefix-test', job: { company: 'Quillfeather', title: 'Nurse' }, authorityProtocol: 'requirements-ledger.v3', listingCoverageVersion: 1, careerAuthority: { version: 1 }, __careerAuthorityIndex: { identity: { name: 'Riley Sample', contact: ['riley@example.test'] } }, hostCareerEvidenceCatalog: [], sourceRoles: [], careerSkillEvidence: { skills: [] } };
 

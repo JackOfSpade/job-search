@@ -5,8 +5,8 @@ import {
   reconcileCareerCanvasFileSelections,
   selectedCareerCanvasFiles,
   toggleCareerCanvasFileSelection,
-} from '../../src/utils/careerCanvasFileImport.js';
-import { isAppBundlePathOrName } from '../../src/utils/hubNodeDrop.js';
+} from '../../shared/src/utils/careerCanvasFileImport.js';
+import { isAppBundlePathOrName } from '../../shared/src/utils/hubNodeDrop.js';
 
 const read = (file) => fs.readFileSync(path.resolve(file), 'utf8');
 
@@ -14,7 +14,7 @@ export default [
   {
     name: 'accessible canvas career import enumerates only compatible file cards on the current canvas level',
     run: () => {
-      const source = read('src/nodes/JobSearchNode.jsx');
+      const source = read('apps/job-search/src/nodes/JobSearchNode.jsx');
       assert(
         /const canvasNodes = useStore\(useCallback\(\(state\) => state\.nodes, \[\]\)\);/.test(source)
           && /canvasCareerImportCandidates\(canvasNodes\)/.test(source)
@@ -27,7 +27,7 @@ export default [
   {
     name: 'accessible canvas career import has an explicit no-file, one-file, and multi-file selection UI',
     run: () => {
-      const source = read('src/components/CareerCanvasFileImportDialog.jsx');
+      const source = read('shared/src/components/CareerCanvasFileImportDialog.jsx');
       assert(
         /No compatible file cards are on this canvas level/.test(source)
           && /type="checkbox"/.test(source)
@@ -65,7 +65,7 @@ export default [
   {
     name: 'accessible canvas career import shares the exact document-node ingress and compiler-first path',
     run: () => {
-      const source = read('src/nodes/JobSearchNode.jsx');
+      const source = read('apps/job-search/src/nodes/JobSearchNode.jsx');
       assert(
         /const acceptCanvasDocumentCareerFiles = useCallback\(\(files, source\) =>/.test(source)
           && /return acceptCareerFiles\([\s\S]*?droppedFiles\.map\(file => file\.filePath\)[\s\S]*?droppedFiles\.map\(file => file\.filename\)[\s\S]*?\) === true;/.test(source)
@@ -84,7 +84,7 @@ export default [
   {
     name: 'accessible canvas career import closes only after the one synchronous career admission wins',
     run: () => {
-      const source = read('src/nodes/JobSearchNode.jsx');
+      const source = read('apps/job-search/src/nodes/JobSearchNode.jsx');
       assert(
         /if \(initialDropAcceptedRef\.current \|\| dropLockReason \|\| processingRunsRef\.current\.active\)[\s\S]*?return false;/.test(source)
           && /if \(refused\.length > 0 \|\| valid\.length === 0\)[\s\S]*?return false;/.test(source)
@@ -117,8 +117,8 @@ export default [
   {
     name: 'accessible canvas career import binds consent to both card identity and its exact current path',
     run: () => {
-      const nodeSource = read('src/nodes/JobSearchNode.jsx');
-      const dialogSource = read('src/components/CareerCanvasFileImportDialog.jsx');
+      const nodeSource = read('apps/job-search/src/nodes/JobSearchNode.jsx');
+      const dialogSource = read('shared/src/components/CareerCanvasFileImportDialog.jsx');
       assert(
         /toggleCareerCanvasFileSelection\(current, file\)/.test(nodeSource)
           && /selectedCareerCanvasFiles\(liveFiles, selectedCanvasFileSelections\)/.test(nodeSource)
@@ -132,14 +132,14 @@ export default [
   {
     name: 'accessible canvas career import dialog is semantic, keyboard-safe, and returns focus',
     run: () => {
-      const source = read('src/components/CareerCanvasFileImportDialog.jsx');
+      const source = read('shared/src/components/CareerCanvasFileImportDialog.jsx');
       assert(
         /role="dialog"/.test(source)
           && /aria-modal="true"/.test(source)
           && /useEscapeToClose/.test(source)
           && /const trapFocus = useModalFocusTrap\(dialogRef, cancelButtonRef\)/.test(source)
-          && /document\.activeElement/.test(read('src/components/useModalFocusTrap.js'))
-          && /previous\.focus\(\)/.test(read('src/components/useModalFocusTrap.js')),
+          && /document\.activeElement/.test(read('shared/src/components/useModalFocusTrap.js'))
+          && /previous\.focus\(\)/.test(read('shared/src/components/useModalFocusTrap.js')),
         'the dialog must be announced as modal, close on Escape, trap Tab, and restore the invoking control focus');
       return { accessibleModal: true };
     },

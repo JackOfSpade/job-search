@@ -19,7 +19,7 @@ this document remains an accurate record of what was decided and why.
 
 UPDATE (2026-09-14) — **the app has since dropped direct Gemini/Claude API access entirely.**
 Every AI call, including the achievement-mining and refute tasks below, now goes through the
-manual copy/paste handoff in `electron/ipc/nonApiAi.js`: the user is shown a prompt, pastes it
+manual copy/paste handoff in `shared/electron/ipc/nonApiAi.js`: the user is shown a prompt, pastes it
 into their own chat app, and pastes the reply back. There is exactly one transport — no provider
 setting, no model family, no Models API resolver, no prompt caching, and no cap-raise retry.
 Consequently **§8 (Part F — Always-latest model selection) describes a `modelResolver.js` that
@@ -27,7 +27,7 @@ was never built and now never will be** — `providerForTask`/`modelForTask` and
 Claude/Gemini routing layer this section extends were removed, not upgraded. §3.1's `TASK_MODELS`
 table, §10's registration checklist, §11's `modelResolver` test bullet, and §12's build-order item
 0 are historical context only; a task is registered today by adding its id to the plain
-`KNOWN_TASKS` set and giving it a `TASK_MAX_TOKENS` entry in `electron/ipc/llm.js` — nothing else.
+`KNOWN_TASKS` set and giving it a `TASK_MAX_TOKENS` entry in `shared/electron/ipc/llm.js` — nothing else.
 
 ---
 
@@ -76,7 +76,7 @@ judgment. Nothing in the system names it, asks for it, or gives it anywhere to l
 
 ### Why it doesn't happen today
 
-`electron/ipc/jobApplication.js:105-150` (`generateResumeMain`) is a single Opus call that must
+`apps/job-board/electron/ipc/jobApplication.js:105-150` (`generateResumeMain`) is a single Opus call that must
 simultaneously read the raw multi-file corpus, select what's relevant, tailor to the JD, and emit
 exact `<main class="page">` markup with specific class names. Four observations:
 
@@ -188,13 +188,13 @@ hub), so the ledger can never go stale. No invalidation logic needed.
 ### 3.1 New LLM tasks
 
 UPDATE (2026-09-14) — as built today, registration is just adding the task id to the `KNOWN_TASKS`
-set and giving it a `TASK_MAX_TOKENS` entry in `electron/ipc/llm.js`; the `TASK_MODELS` table, the
+set and giving it a `TASK_MAX_TOKENS` entry in `shared/electron/ipc/llm.js`; the `TASK_MODELS` table, the
 per-task Claude/Gemini/pin columns below, and `resolveTask`'s `'default'` fallback no longer exist
 — every task shares the single manual-handoff transport. The paragraph and table immediately below
 describe the routing table as it stood when this was written; kept for the reasoning, not as a
 contract.
 
-Register in `electron/ipc/llm.js` — **both** `TASK_MODELS` (`:45-77`) and `TASK_MAX_TOKENS`
+Register in `shared/electron/ipc/llm.js` — **both** `TASK_MODELS` (`:45-77`) and `TASK_MAX_TOKENS`
 (`:96-182`). A missing `TASK_MODELS` entry silently falls back to `'default'`
 (`resolveTask`, `:184-190`) — a quality regression with no crash, so do not skip it.
 
@@ -210,7 +210,7 @@ UPDATE — **the `pin: 'claude'` column above was REVERTED and does not reflect 
 behavior.** As originally designed, these tasks (and the rest of the application-generation
 pipeline) ran on Claude regardless of the user's provider setting. Jack later reversed that
 call: résumé/cover-letter generation now follows the same provider+model routing as every
-other task (`providerForTask`, `electron/ipc/llm.js`) — a Gemini-provider user gets ledger
+other task (`providerForTask`, `shared/electron/ipc/llm.js`) — a Gemini-provider user gets ledger
 mining, refuting, and generation on Gemini too. Nothing in this pipeline is pinned to a
 provider anymore.
 
@@ -242,7 +242,7 @@ truncation, so size these seeds generously rather than counting on upward drift.
 
 ### 3.2 Ledger schema
 
-New in `electron/ipc/aiSchemas.js`. Nested objects inside arrays are fully supported —
+New in `shared/electron/ipc/aiSchemas.js`. Nested objects inside arrays are fully supported —
 `toGeminiSchema` (`gemini.js:58-78`) recurses into both `properties` and `items`. **Do not use**
 `anyOf` / `oneOf` / `$ref` / `additionalProperties`; they are silently stripped (`gemini.js:53-56`).
 Every field you need guaranteed must be in `required` (`aiSchemas.js:6-7`).
@@ -336,8 +336,8 @@ job-independent, so the whole prompt is effectively the prefix. Instruct it to:
 
 ### 3.4 Deterministic checks (free, non-gating)
 
-New pure module `src/utils/achievementLedger.js` (precedent: `src/utils/bundlePricing.js` and
-`src/utils/jobIdentity.js` are pure `src/utils` modules imported by `electron/ipc/*`, and are
+New pure module `apps/job-board/src/utils/achievementLedger.js` (precedent: `shared/src/utils/bundlePricing.js` and
+`shared/src/utils/jobIdentity.js` are pure `src/utils` modules imported by `electron/ipc/*`, and are
 unit-tested in `scripts/test-runner.js`).
 
 1. **Arithmetic** — compute `computed.delta`, `computed.pct` and `computed.display` from `metric`.
@@ -401,9 +401,9 @@ absent (`serializationUtils.js:201-265`).
 
 Flow:
 
-1. `JobCardNode.generateApplication` (`src/nodes/JobCardNode.jsx:87`) already reads `careerData` off
+1. `JobCardNode.generateApplication` (`apps/job-board/src/nodes/JobCardNode.jsx:87`) already reads `careerData` off
    the origin hub. Also read `originHub.data.achievements` and pass it through.
-2. `generate-application` (`electron/ipc/jobApplication.js:219-276`) mines + checks + refutes **only
+2. `generate-application` (`apps/job-board/electron/ipc/jobApplication.js:219-276`) mines + checks + refutes **only
    when the passed ledger is absent**, and returns it in the result.
 3. The card writes it back via `updateGlobal(originHubId, { achievements })`.
 
@@ -432,7 +432,7 @@ leaves the arithmetic sum as the headline (`marketplace.js:1435-1440`, `SellHubN
 
 ## 4. Part B — Résumé generation changes
 
-All in `electron/ipc/jobApplication.js`.
+All in `apps/job-board/electron/ipc/jobApplication.js`.
 
 ### 4.1 Cached prefix additions
 
@@ -537,7 +537,7 @@ UPDATE — **PDF generation did NOT go away entirely, as originally planned here
 subsection is preserved as a record of the original plan and rationale, but the outcome
 changed: `electron/ipc/resumePdf.js` (the puppeteer-core-against-system-Chrome path
 described just below) was indeed deleted, and stayed deleted. But a PDF companion later came
-back via a different route — `electron/ipc/resumeRender.js` — driven by
+back via a different route — `apps/job-board/electron/ipc/resumeRender.js` — driven by
 `jobApplication.js`'s render → page-count → fit loop (SKILL.md §5's "compact-density
 algorithm"). It renders through Electron's OWN `webContents.printToPDF` (no puppeteer, no
 extra Chromium download) against the exact same single-file HTML `resumeHtml.js` builds,
@@ -574,7 +574,7 @@ exactly as the design system defines it; `extractVariantAttrs` (`resumeHtml.js:4
 
 ### 5.2 Document builder changes
 
-`buildResumeDocument` / `buildCoverLetterDocument` (`electron/ipc/resumeHtml.js:72-96`, `:112-189`)
+`buildResumeDocument` / `buildCoverLetterDocument` (`apps/job-board/electron/ipc/resumeHtml.js:72-96`, `:112-189`)
 today emit `<link rel="stylesheet" href="…">` pointing at CSS files copied next to the HTML in a
 temp dir. For a standalone file:
 
@@ -622,7 +622,7 @@ Mitigation: a print-hidden hint bar plus an Export button that calls `window.pri
 
 `contenteditable` edits vanish on reload. Autosave to `localStorage` keyed by a document id, plus a
 "download edited copy" affordance. There is a mature `contenteditable` pattern in the repo already
-(`src/nodes/TextNode.jsx:151`, `src/utils/nativeTextUndo.js:28`) to model on.
+(`shared/src/nodes/TextNode.jsx:151`, `shared/src/utils/nativeTextUndo.js:28`) to model on.
 
 Note `Job Application Design System/CONTENT_RULES.md:15-19` documents the opposite intent — *"No human interactive
 surface. No editor."* That doc is design-owned and must not be edited; record the deliberate
@@ -661,7 +661,7 @@ be deleted.
 
 ### 6.1 Current search deduplication
 
-`electron/ipc/jobsHistory.js` maintains a canvas-scoped `<canvas>.jobs-history.csv` sidecar for
+`shared/electron/ipc/jobsHistory.js` maintains a canvas-scoped `<canvas>.jobs-history.csv` sidecar for
 listings already shown in a job-board flow. It is a bounded, 60-day discovery-history record—not an
 application record—and it exists solely to avoid immediately resurfacing the same listing. The file
 stores the minimum identifying fields (`seen_date`, source, company, title, location, URL); old rows
@@ -692,7 +692,7 @@ finished. A later search is governed only by the bounded shown-history described
 
 ## 7. Part E — Broadened transcription
 
-`electron/ipc/jobs.js:1065` (`career-file-extract`, `task:` on `:1066`) currently enumerates *"roles, employers, dates,
+`dev/electron/ipc/jobs.js:1065` (`career-file-extract`, `task:` on `:1066`) currently enumerates *"roles, employers, dates,
 bullet points, projects, skills, education, certifications, contact info."* A balance sheet's line
 items are not on that list, so a faithful transcriber may drop the exact numbers the miner needs.
 
@@ -719,7 +719,7 @@ UPDATE (2026-09-14) — **superseded, not built.** This whole section proposes a
 `electron/ipc/modelResolver.js` that resolves Claude family tokens against the Models API. The app
 instead removed direct Claude/Gemini API access entirely — `claude.js`, `gemini.js`,
 `modelResolver.js`, `claudeModels.js`, `tokenWindow.js`, and `tokenBudget.js` are gone, and every
-task routes through the manual copy/paste handoff (`electron/ipc/nonApiAi.js`) with no model
+task routes through the manual copy/paste handoff (`shared/electron/ipc/nonApiAi.js`) with no model
 selection of any kind. Kept below as historical record of a rejected direction, not a design to
 implement.
 
@@ -805,7 +805,7 @@ is *not* self-healing code, it is a small, enumerated, loud-failing coupling sur
 Rules:
 
 - Never write into `Job Application Design System/`. All new CSS, markup and script go into
-  `electron/ipc/resumeHtml.js`.
+  `apps/job-board/electron/ipc/resumeHtml.js`.
 - Namespace everything injected (`ic-`) so a replacement cannot collide.
 - Prefer **attributes over classes** for hooks — `data-derivation` needs no re-wiring on a swap.
 - Prefer **runtime reads over copies** — the rubric is read from the docs rather than transcribed
@@ -858,13 +858,13 @@ entry in `llm.js`. That's the entire registration surface — no resolver, floor
 - [ ] ~~`claudeModels.js` context/max-output driven from the Models API; `CLAUDE_MODELS_IN_USE`
       derived from the resolver~~ — `claudeModels.js` deleted
 - [ ] `ACHIEVEMENT_LEDGER_SCHEMA`, `ACHIEVEMENT_REFUTE_SCHEMA` (`aiSchemas.js`)
-- [ ] `src/utils/achievementLedger.js` (pure, unit-tested)
+- [ ] `apps/job-board/src/utils/achievementLedger.js` (pure, unit-tested)
 - [ ] `data.achievements` **not** added to `JOBSEARCH_TRANSIENT_KEYS`; **no** `MIGRATIONS` entry
 - [ ] `data.achievementsMining` (the in-flight marker, §3.6) **is** added to
       `JOBSEARCH_TRANSIENT_KEYS` — it is run state, and persisting it across a crash would wedge
       the hub into permanently skipping its own mine
 - [ ] `recordApplicationTelemetry` (`jobApplication.js:203-214`) extended with ledger stats; rendered
-      in `electron/ipc/bugReport/jobsSnapshot.js:1020-1046` under "Application Generation (last)"
+      in `shared/electron/ipc/bugReport/jobsSnapshot.js:1020-1046` under "Application Generation (last)"
 - [ ] startup assertion for design-system files + `<main>` extraction
 
 Note the generic per-task token/truncation bug-report surface (`bugReport.js:1318-1350`) needs no

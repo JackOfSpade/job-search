@@ -26,13 +26,13 @@
 import { assert } from './testHelpers.js';
 import {
   __poolingAnalysisForTests, assertSourceQuoteLinksFinalText, postingFreeClauses, sentenceAddressesTarget,
-} from '../../electron/ipc/localAiApplication.js';
-import { findUnsupportedDurationClaim, sentences } from '../../electron/ipc/coverLetterChecks.js';
+} from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { findUnsupportedDurationClaim, sentences } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 import {
   LOCAL_QUOTE_CONTAINMENT_FRACTION, LOCAL_QUOTE_NEAR_DUPLICATE_FRACTION, LOCAL_QUOTE_SHARE_FRACTION, MIN_LOCAL_QUOTE_DISTINCT_TERMS,
   MIN_LOCAL_QUOTE_SHARED_RUN, MIN_LOCAL_QUOTE_SHARED_TERMS, groundingClauses, quantityFindings, quoteVerbHints, relatedQuoteIndexes,
   relatednessStem,
-} from '../../electron/ipc/applicationClaimGrounding.js';
+} from '../../apps/job-board/electron/ipc/applicationClaimGrounding.js';
 
 const catalog = (text, index) => `- Achievement [ach-${index}]: ${text}`;
 const meaningful = value => [...new Set(String(value).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])];

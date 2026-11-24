@@ -2,8 +2,8 @@ import { assert } from './testHelpers.js';
 import {
   approveCareerImportCompilation,
   beginCareerImportCompilation,
-} from '../../src/utils/jobCareerCompilationReceipt.js';
-import { classifyJobBoardSourceAdmission } from '../../src/utils/jobBoardSourceAdmission.js';
+} from '../../shared/src/utils/jobCareerCompilationReceipt.js';
+import { classifyJobBoardSourceAdmission } from '../../shared/src/utils/jobBoardSourceAdmission.js';
 
 const SNAPSHOT_ID = 'a'.repeat(64);
 const OTHER_SNAPSHOT_ID = 'b'.repeat(64);

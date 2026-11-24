@@ -3,15 +3,15 @@ import fs from 'node:fs';
 import {
   jobSearchDateDiagnosticPatch, jobSearchDateRetentionReason,
   sanitizeJobSearchDateDiagnostics,
-} from '../../src/utils/jobSearchDateDiagnostics.js';
-import { normalizeCompletionTimestamp } from '../../src/utils/completionTimestamp.js';
+} from '../../shared/src/utils/jobSearchDateDiagnostics.js';
+import { normalizeCompletionTimestamp } from '../../shared/src/utils/completionTimestamp.js';
 import {
   canClaimJobRunCollectionCompletion, careerSnapshotBindingMatches, normalizedJobCareerSnapshotId,
-} from '../../src/utils/jobCareerSnapshotBinding.js';
-import { redactNodeForIssueReport } from '../../src/utils/issueReportRedaction.js';
-import { cloneNode } from '../../src/utils/nodeFactory.js';
-import { sanitizeNodesForSave } from '../../src/utils/serializationUtils.js';
-import { applySourceSkipToPendingCoverage, buildSourceCoverageCommitPatch, sourcesWithoutDateProgress } from '../../src/utils/jobSearchSourceCoverage.js';
+} from '../../shared/src/utils/jobCareerSnapshotBinding.js';
+import { redactNodeForIssueReport } from '../../shared/src/utils/issueReportRedaction.js';
+import { cloneNode } from '../../shared/src/utils/nodeFactory.js';
+import { sanitizeNodesForSave } from '../../shared/src/utils/serializationUtils.js';
+import { applySourceSkipToPendingCoverage, buildSourceCoverageCommitPatch, sourcesWithoutDateProgress } from '../../shared/src/utils/jobSearchSourceCoverage.js';
 
 const SNAPSHOT = 'a'.repeat(64);
 const OLD = Date.UTC(2026, 9, 6, 5, 30);
@@ -51,7 +51,7 @@ function renderer(initial = {}) {
     JOB_SOURCE_BY_ID: { linkedin: { name: 'LinkedIn' }, indeed: { name: 'Indeed' }, google: { name: 'Google' } },
     window: { electronAPI: { completeJobRun: async () => { harness.calls++; return harness.result; } } },
   };
-  const source = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
   const start = source.indexOf('const completeJobRun = useCallback');
   const end = source.indexOf('const retryTerminalFinalization = useCallback', start);
   assert(start >= 0 && end > start);

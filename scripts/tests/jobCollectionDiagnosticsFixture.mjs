@@ -13,8 +13,8 @@ import {
   sanitizeLastRunReceipt,
   setStage,
   startRun,
-} from '../../electron/ipc/jobRunStaging.js';
-import { claimJobAnalysisOperationAuthority } from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
+} from '../../shared/electron/ipc/jobRunStaging.js';
+import { claimJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 
 const UNKNOWN = { disposition: 'unknown', startedAt: null, completedAt: null, unfinishedSourceCount: null };
 const CAREER = 'c'.repeat(64);

@@ -1,6 +1,6 @@
 import { assert } from './testHelpers.js';
-import { __pasteUnitGroundingErrorsForTests } from '../../electron/ipc/localAiApplication.js';
-import { checkTargetClaimScope, findUnsupportedDurationClaim } from '../../electron/ipc/coverLetterChecks.js';
+import { __pasteUnitGroundingErrorsForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { checkTargetClaimScope, findUnsupportedDurationClaim } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 
 // Four unrelated synthetic careers. A posting can guide selection, but it
 // cannot supply a candidate fact. None of these records comes from acceptance

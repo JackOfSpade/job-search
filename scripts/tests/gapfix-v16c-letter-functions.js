@@ -28,7 +28,7 @@ import path from 'node:path';
 import { assert } from './testHelpers.js';
 import {
   HOST_REQUIRED_LETTER_FUNCTIONS, HOST_REQUIRED_LETTER_FUNCTION_CHECKS, checkParagraphArgumentLinks, evaluateCoverLetterChecks, paragraphHasCandidatePastProof, sentences,
-} from '../../electron/ipc/coverLetterChecks.js';
+} from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 
 // A letter is a list of paragraphs; a paragraph has its sentences and, when it states an action of the candidate, the mapping the review would record (exact
 // spans of the paragraph). citations: whether the letter cites career quotes (they license a closing noun; without them only the letter's own sentences do).

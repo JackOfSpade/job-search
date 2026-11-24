@@ -12,26 +12,26 @@ import { PDFDocument } from 'pdf-lib';
 import {
   ABSENT_DOCUMENT_FIT, SAVED_RESUME_TEXT_MAX_CHARS, evidenceResumeForLetter, normalizeApplicationDocumentScope,
   savedDocumentsFromHtml, savedResumeTextFromHtml, workspaceDocumentKinds,
-} from '../../electron/ipc/applicationDocumentScope.js';
-import { mergeApplicationDocument } from '../../electron/ipc/applicationBundleMerge.js';
-import { archiveV2Content } from '../../electron/ipc/applicationV2EvidenceArchive.js';
-import { __queueLegacyLocalApplicationFixtureForTests, buildLocalGenerationAuditArtifact, localAiHandoffEvent, savedResumeTextForCoverStart, withApplicationDocumentStart } from '../../electron/ipc/localAiApplication.js';
-import { buildResumeDocument, embedApplicationSyncConfig } from '../../electron/ipc/resumeHtml.js';
-import { applicationSyncConfig, mergeSelectedApplicationPanel, workspacePanelsMatchBundle } from '../../electron/ipc/applicationSync.js';
-import { documentSnapshot, editSummaries, logGeneratedBundle, improvementStatus } from '../../electron/ipc/applicationEditLog.js';
-import { registerJobApplicationHandlers, registerPendingApplicationWorkspace } from '../../electron/ipc/jobApplication.js';
-import { fitMeasurement, sameFitMeasurement, fitRejectionMessage, classifyRenderFaults } from '../../electron/ipc/applicationV2HostFaults.js';
-import { splitWriteVerifyWriterResponse } from '../../electron/ipc/applicationV2WriterShortlist.js';
-import { applicationUnitRegistry } from '../../electron/ipc/applicationUnitPatches.js';
+} from '../../shared/electron/ipc/applicationDocumentScope.js';
+import { mergeApplicationDocument } from '../../apps/job-board/electron/ipc/applicationBundleMerge.js';
+import { archiveV2Content } from '../../apps/job-board/electron/ipc/applicationV2EvidenceArchive.js';
+import { __queueLegacyLocalApplicationFixtureForTests, buildLocalGenerationAuditArtifact, localAiHandoffEvent, savedResumeTextForCoverStart, withApplicationDocumentStart } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { buildResumeDocument, embedApplicationSyncConfig } from '../../apps/job-board/electron/ipc/resumeHtml.js';
+import { applicationSyncConfig, mergeSelectedApplicationPanel, workspacePanelsMatchBundle } from '../../apps/job-board/electron/ipc/applicationSync.js';
+import { documentSnapshot, editSummaries, logGeneratedBundle, improvementStatus } from '../../apps/job-board/electron/ipc/applicationEditLog.js';
+import { registerJobApplicationHandlers, registerPendingApplicationWorkspace } from '../../apps/job-board/electron/ipc/jobApplication.js';
+import { fitMeasurement, sameFitMeasurement, fitRejectionMessage, classifyRenderFaults } from '../../apps/job-board/electron/ipc/applicationV2HostFaults.js';
+import { splitWriteVerifyWriterResponse } from '../../apps/job-board/electron/ipc/applicationV2WriterShortlist.js';
+import { applicationUnitRegistry } from '../../apps/job-board/electron/ipc/applicationUnitPatches.js';
 import {
   WRITE_VERIFY_BRIEF, WRITE_VERIFY_COVER_BRIEF, WRITE_VERIFY_RESUME_BRIEF, initialWriteVerifyState,
   writeVerifyDocumentsForPrompt, writeVerifyPrompt, writeVerifySourcePrompt,
-} from '../../electron/ipc/applicationWriteVerify.js';
+} from '../../apps/job-board/electron/ipc/applicationWriteVerify.js';
 import {
   activeApplicationDocuments, applicationDocumentButtonState, applicationDocumentMustWait, localApplicationAfterDiscard,
   queuedLocalApplicationSettlement, queuedLocalApplicationStartDecision, replacedLocalApplicationForCleanup,
   savedApplicationDocuments, savedApplicationPointer,
-} from '../../src/utils/localAiApplicationLifecycle.js';
+} from '../../shared/src/utils/localAiApplicationLifecycle.js';
 import { bundleComponent, withDom } from './fixtures/practice-connector/mountComponent.js';
 import { withConsoleCollector } from './fixtures/practice-connector/renderHarness.js';
 
@@ -284,9 +284,9 @@ export default [
   {
     name: 'a résumé-only job skips the letter outline call, and a letter-only job keeps it',
     async run() {
-      const runner = await fs.readFile(new URL('../../electron/ipc/claudeApplicationRunner.js', import.meta.url), 'utf8');
+      const runner = await fs.readFile(new URL('../../apps/job-board/electron/ipc/claudeApplicationRunner.js', import.meta.url), 'utf8');
       assert.match(runner, /stage === 'write' && handoff\?\.documentScope !== 'resume' && /u);
-      const host = await fs.readFile(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const host = await fs.readFile(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       assert.match(host, /if \(input\.documentScope\) record\.documentScope = input\.documentScope;/u);
     },
   },
@@ -709,10 +709,10 @@ export default [
       await fs.writeFile(entry, `
 import React from ${source('node_modules/react/index.js')};
 import { ReactFlowProvider } from '@xyflow/react';
-import { JobCardNode } from ${source('src/nodes/JobCardNode.jsx')};
-import { CanvasNavigationContext } from ${source('src/contexts/CanvasNavigationContext.jsx')};
-import { ModuleRunQueueContext } from ${source('src/contexts/moduleRunQueueShared.js')};
-import { ToastProvider } from ${source('src/components/ToastProvider.jsx')};
+import { JobCardNode } from ${source('apps/job-board/src/nodes/JobCardNode.jsx')};
+import { CanvasNavigationContext } from ${source('shared/src/contexts/CanvasNavigationContext.jsx')};
+import { ModuleRunQueueContext } from ${source('shared/src/contexts/moduleRunQueueShared.js')};
+import { ToastProvider } from ${source('shared/src/components/ToastProvider.jsx')};
 export function CardProbe({navigation, queue, card}) {
   return <ReactFlowProvider><CanvasNavigationContext.Provider value={navigation}><ModuleRunQueueContext.Provider value={queue}><ToastProvider>
     {card ? <JobCardNode id={card.id} data={card.data} /> : null}

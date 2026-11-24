@@ -7,15 +7,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { bundleComponent, withDom } from './fixtures/practice-connector/mountComponent.js';
 import { withTimeout } from './fixtures/practice-connector/harness.js';
-import { buildJobBoardDiagnostics } from '../../electron/ipc/bugReport/jobsSnapshot.js';
-import { COMPANY_RESEARCH_VERSION, evaluateJobPreferences, reapplyStoredJobPreferences, researchDeferredJobPreferences } from '../../electron/ipc/jobPreferences.js';
-import { hasStoredPreferenceVerdicts, mergeScoredJobs, splitKeptScores } from '../../src/utils/jobSearchPreferenceReevaluation.js';
-import { savedJobsReevaluationKeepsScores } from '../../src/utils/jobSearchSplitClear.js';
-import { carryBoardRescores } from '../../src/nodes/jobboard/jobBoardResearchStage.js';
-import { __resetJobRunStatusForTests, clearJobRunStatus, getJobRunStatus, groupRunStatusesByOwner, partitionRunStatusesForHandoffs, pauseOwnerStatus, publishJobRunStatus, runStatusBelongsToHandoff, runStatusTimeLines, showsOwnPauseButton, subscribeJobRunStatuses } from '../../src/utils/jobRunStatusStore.js';
-import { unverifiedCompanyPreferences } from '../../electron/ipc/researchGate.js';
-import { runBoardPreferenceOverrideStage } from '../../src/nodes/jobboard/jobBoardPreferenceOverrideStage.js';
-import { activeJobBoardPreferenceOverride, applyJobBoardPreferenceBrief, jobBoardPreferenceOverrideView } from '../../src/utils/jobBoardPreferenceOverride.js';
+import { buildJobBoardDiagnostics } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
+import { COMPANY_RESEARCH_VERSION, evaluateJobPreferences, reapplyStoredJobPreferences, researchDeferredJobPreferences } from '../../shared/electron/ipc/jobPreferences.js';
+import { hasStoredPreferenceVerdicts, mergeScoredJobs, splitKeptScores } from '../../shared/src/utils/jobSearchPreferenceReevaluation.js';
+import { savedJobsReevaluationKeepsScores } from '../../shared/src/utils/jobSearchSplitClear.js';
+import { carryBoardRescores } from '../../apps/job-board/src/nodes/jobboard/jobBoardResearchStage.js';
+import { __resetJobRunStatusForTests, clearJobRunStatus, getJobRunStatus, groupRunStatusesByOwner, partitionRunStatusesForHandoffs, pauseOwnerStatus, publishJobRunStatus, runStatusBelongsToHandoff, runStatusTimeLines, showsOwnPauseButton, subscribeJobRunStatuses } from '../../shared/src/utils/jobRunStatusStore.js';
+import { unverifiedCompanyPreferences } from '../../shared/electron/ipc/researchGate.js';
+import { runBoardPreferenceOverrideStage } from '../../apps/job-board/src/nodes/jobboard/jobBoardPreferenceOverrideStage.js';
+import { activeJobBoardPreferenceOverride, applyJobBoardPreferenceBrief, jobBoardPreferenceOverrideView } from '../../shared/src/utils/jobBoardPreferenceOverride.js';
 
 const SNAPSHOT = 'a'.repeat(64);
 const OTHER_SNAPSHOT = 'b'.repeat(64);
@@ -227,7 +227,7 @@ export default [
   {
     name: 'an empty replacement keeps every card tied to an application',
     run: () => {
-      const board = fs.readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const board = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       const confirm = board.slice(board.indexOf('const confirmEmptyReplacement = useCallback'), board.indexOf('confirmed empty replacement id='));
       assert.match(confirm, /isProtectedJobCard\(node\)/);
       assert.match(confirm, /clearBoardChildren\(\{ preserveNodeIds: applicationCardIds \}\)/);
@@ -380,9 +380,9 @@ export default [
   {
     name: 'Board preferences panel and empty paths: clearing needs no saved jobs, and a late application card stays',
     run: () => {
-      const panel = fs.readFileSync(new URL('../../src/nodes/jobboard/JobBoardPreferenceOverridePanel.jsx', import.meta.url), 'utf8');
+      const panel = fs.readFileSync(new URL('../../apps/job-board/src/nodes/jobboard/JobBoardPreferenceOverridePanel.jsx', import.meta.url), 'utf8');
       assert.match(panel, /trimmed \? !hasSavedJobs : view\?\.state === 'empty'/);
-      const board = fs.readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const board = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       const emptyCommit = board.slice(board.indexOf("if (candidateCountBeforeDismissal > 0 || preferenceOverrideAtCombine)"), board.indexOf('markBoardPreferencesCombined();\n          autoResumedManualAiRunRef'));
       assert.match(emptyCommit, /getNode\(id\)\?\.data\?\.locked/);
       assert.match(emptyCommit, /clearBoardChildren\(\{ preserveNodeIds: liveApplicationCardIds \}\)/);
@@ -408,9 +408,9 @@ export default [
       assert.deepEqual(shown(null), ['board', 'solo'], 'with no handoff, the Board card holds the run button');
       const combining = [{ ...board, onPause: null }, canada];
       assert.equal(pauseOwnerStatus('ca', combining), canada, 'a Board with no pause does not cover its search');
-      const dialog = fs.readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dialog = fs.readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       assert.match(dialog, /onSave=\{pauseOwnerStatus\(activeRequest\.nodeId\)\?\.onPause/);
-      assert.match(fs.readFileSync(new URL('../../src/components/ClaudeRunStatus.jsx', import.meta.url), 'utf8'), /showPause=\{showsOwnPauseButton\(entry, pauseOwnedBy, statuses\)\}/);
+      assert.match(fs.readFileSync(new URL('../../shared/src/components/ClaudeRunStatus.jsx', import.meta.url), 'utf8'), /showPause=\{showsOwnPauseButton\(entry, pauseOwnedBy, statuses\)\}/);
     },
   },
   {
@@ -496,9 +496,9 @@ export default [
       assert.equal(runStatusBelongsToHandoff(entry, 'otherBoard'), false);
       assert.deepEqual(partitionRunStatusesForHandoffs([entry], ['board']).unrelated, [], 'it opens no separate Modules tab');
       assert.equal(pauseOwnerStatus('board', [entry]), null, 'a related run offers no Pause for the Board');
-      const card = fs.readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      const card = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
       assert.match(card, /usePublishJobRunStatus\(id, hasApplicationRun \|\| dockArrivalJobId \? \{/);
-      const dock = fs.readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = fs.readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       assert.match(dock, /<JobRunStatusDock[\s\S]{0,120}continuesHandoffs=\{continuesHandoffs\}/, 'the panel between prompts continues the handoff panel');
       __resetJobRunStatusForTests();
     },
@@ -506,7 +506,7 @@ export default [
   {
     name: 'Modules running panel: a status entry that carries a Claude request id shows that request\'s live progress',
     run: () => {
-      const card = fs.readFileSync(new URL('../../src/components/ClaudeRunStatus.jsx', import.meta.url), 'utf8');
+      const card = fs.readFileSync(new URL('../../shared/src/components/ClaudeRunStatus.jsx', import.meta.url), 'utf8');
       assert.match(card, /if \(entry\.claudeRequestId\) \{\n {4}return <ClaudeTaskProgress requestId=\{entry\.claudeRequestId\} contextPrefix=\{entry\.label\} region=\{`\$\{entry\.label\} status`\} footer=\{pauseFooter\} \/>;/);
       assert.match(card, /onSave=\{entry\.pauseWithoutSave && !entry\.onPause \? null :/);
     },
@@ -514,7 +514,7 @@ export default [
   {
     name: 'Board status panel: a saved run waiting for Continue is not listed as running',
     run: () => {
-      const board = fs.readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const board = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       assert.match(board, /const boardWorkRunning = boardRunVisible && !savedRunAwaitsContinue;/);
       assert.match(board, /const savedRunAwaitsContinue = !combining && \(!!recoveryError/);
       assert.match(board, /data\.manualAiResume\?\.pausedByUser === true \|\| data\.manualAiResume\?\.autoResumeEligible === false/);
@@ -524,14 +524,14 @@ export default [
   {
     name: 'Job Search and Board wiring: the brief is copyable, and an all-removed Board keeps application cards',
     run: () => {
-      const done = fs.readFileSync(new URL('../../src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
+      const done = fs.readFileSync(new URL('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
       assert.match(done, /<CopyBriefButton brief=\{jobPreferences\} \/>/);
-      const search = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       assert.match(search, /<CopyBriefButton brief=\{jobPreferences\} \/>/);
       assert.doesNotMatch(search, /onReanalyze=/);
-      const board = fs.readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const board = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       assert.match(board, /if \(union\.length > 0 \|\| protectedBoardCards\.length > 0\)/);
-      const panel = fs.readFileSync(new URL('../../src/nodes/jobboard/JobBoardPreferenceOverridePanel.jsx', import.meta.url), 'utf8');
+      const panel = fs.readFileSync(new URL('../../apps/job-board/src/nodes/jobboard/JobBoardPreferenceOverridePanel.jsx', import.meta.url), 'utf8');
       assert.match(panel, /if \(trimmed\) onApply\?\.\(trimmed\); else onClear\?\.\(\)/);
       assert.doesNotMatch(panel, /TwoStepConfirmButton/);
     },
@@ -541,7 +541,7 @@ export default [
     async run() {
       const directory = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'ic-board-preferences-'));
       const entry = path.join(directory, 'PanelProbe.jsx');
-      await fsPromises.writeFile(entry, `export { JobBoardPreferenceOverridePanel } from ${JSON.stringify(path.resolve('src/nodes/jobboard/JobBoardPreferenceOverridePanel.jsx'))};\n`);
+      await fsPromises.writeFile(entry, `export { JobBoardPreferenceOverridePanel } from ${JSON.stringify(path.resolve('apps/job-board/src/nodes/jobboard/JobBoardPreferenceOverridePanel.jsx'))};\n`);
       const controller = new AbortController();
       let bundle;
       try {

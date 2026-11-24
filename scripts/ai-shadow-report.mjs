@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Turns the opt-in shadow measurements (<dir>/shadow.jsonl, written by
-// electron/ipc/aiShadowMeasure.js) into a per-(kind,id) routing recommendation.
+// shared/electron/ipc/aiShadowMeasure.js) into a per-(kind,id) routing recommendation.
 // Plain Node ESM, no app imports. The data is private, so --dir inside the repo is refused.
 import fs from 'node:fs';
 import path from 'node:path';

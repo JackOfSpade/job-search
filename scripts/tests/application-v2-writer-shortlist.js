@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { archiveV2WriterNotes, splitWriteVerifyWriterResponse } from '../../electron/ipc/applicationV2WriterShortlist.js';
+import { archiveV2WriterNotes, splitWriteVerifyWriterResponse } from '../../apps/job-board/electron/ipc/applicationV2WriterShortlist.js';
 
 // Synthetic catalog built from three synthetic domains: freight, clinic, library.
 const ID = {

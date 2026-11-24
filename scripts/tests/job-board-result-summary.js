@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { bundleComponent, withDom } from './fixtures/practice-connector/mountComponent.js';
-import { attachProtectedCards, consolidateJobLocations } from '../../src/utils/jobLocationConsolidation.js';
-import { buildJobTreeNodes } from '../../src/nodes/jobsearch/buildJobTree.js';
-import { unionScoredJobs } from '../../src/nodes/jobboard/mergeJobs.js';
-import { boardCombinePerModule, describeBoardMergeInputs } from '../../src/utils/jobBoardMergeSummary.js';
-import { officialPostingPreparationSourceKey, projectOfficialPostingGenerationJob } from '../../src/utils/officialPostingPreparation.js';
+import { attachProtectedCards, consolidateJobLocations } from '../../shared/src/utils/jobLocationConsolidation.js';
+import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { unionScoredJobs } from '../../shared/src/nodes/jobboard/mergeJobs.js';
+import { boardCombinePerModule, describeBoardMergeInputs } from '../../shared/src/utils/jobBoardMergeSummary.js';
+import { officialPostingPreparationSourceKey, projectOfficialPostingGenerationJob } from '../../shared/src/utils/officialPostingPreparation.js';
 
 async function inspectSummary(props, inspect) {
-  const bundle = await bundleComponent('src/nodes/jobboard/JobBoardDoneState.jsx');
+  const bundle = await bundleComponent('apps/job-board/src/nodes/jobboard/JobBoardDoneState.jsx');
   try {
     await withDom(async window => {
       const { React, createRoot, act, JobBoardDoneState } = bundle.module;
@@ -117,7 +117,7 @@ export default [
           '118 distinct posting targets · 45 additional location postings grouped in 11 groups');
         assert(!document.body.textContent.includes('unique jobs'));
       });
-      const board = fs.readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const board = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       assert(board.includes('locationPostingsCollapsed={data.mergeStats?.locationVariantPostingsCollapsed}'));
       assert(board.includes('locationVariantGroups={data.mergeStats?.locationVariantGroups}'));
     },
@@ -147,7 +147,7 @@ export default [
   {
     name: 'Board combine logs a start line before any wait and a separate merged line with its stage counts',
     run() {
-      const board = fs.readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const board = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       const started = board.indexOf('[JobBoard] combine started id=${id}`');
       assert(started > board.indexOf('setCombining(true);') && started < board.indexOf('lease = await moduleRunQueue.acquireModuleRun'));
       assert(board.includes('combine merged id=${id} signature=${sigAtCombine} mergedUnique=${mergeStats.unique} locationCollapsed=${locationStats.postingsCollapsed} afterResearch=${union.length}'));
@@ -180,7 +180,7 @@ export default [
         assert.equal(document.querySelector('[data-summary="location-consolidation"]'), null);
         assert(!document.body.textContent.includes('exact duplicate'));
       });
-      const board = fs.readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const board = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       assert(board.includes('preferenceFilteredSkipped={data.mergeStats?.preferenceFilteredSkipped}'));
     },
   },

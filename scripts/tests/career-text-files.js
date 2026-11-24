@@ -6,9 +6,9 @@ import {
   careerFileNotTextError,
   careerTextRefusalMessage,
   isCareerTextFileName,
-} from '../../src/utils/careerTextFiles.js';
-import { buildHubHoverState, fileSupportedByHub } from '../../src/utils/hubNodeDrop.js';
-import { canvasCareerImportCandidates } from '../../src/utils/careerCanvasFileImport.js';
+} from '../../shared/src/utils/careerTextFiles.js';
+import { buildHubHoverState, fileSupportedByHub } from '../../shared/src/utils/hubNodeDrop.js';
+import { canvasCareerImportCandidates } from '../../shared/src/utils/careerCanvasFileImport.js';
 
 const doc = (id, filePath, filename = filePath.split('/').pop()) => ({ id, type: 'document', data: { filePath, filename } });
 
@@ -57,8 +57,8 @@ export default [
   {
     name: 'career text files: the Job Search drop, picker, and canvas import all use the one text rule',
     run: () => {
-      const source = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      assert(source.includes("import { CAREER_TEXT_ONLY_MESSAGE, isCareerTextFileName } from '../utils/careerTextFiles';"));
+      const source = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      assert(source.includes("import { CAREER_TEXT_ONLY_MESSAGE, isCareerTextFileName } from '../../../../shared/src/utils/careerTextFiles';"));
       assert(/!isCareerTextFileName\(p\)/.test(source), 'admission refuses a non-text path');
       assert(source.includes('accept=".txt,.md,text/plain,text/markdown"'), 'the Mac file picker offers only text files');
       assert(!/PDF, DOCX/.test(source), 'no copy still invites PDF or Word files');

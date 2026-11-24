@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { app } from 'electron';
-import { readParallelKey } from '../electron/ipc/parallelSearch.js';
+import { readParallelKey } from '../shared/electron/ipc/parallelSearch.js';
 import {
   GROUPS, READERS, appendRecord, buildRecord, errorCodeOf, formatSummary, loadCanvasRows, parseArgs,
   prepareOutDir, readParallelPage, renderRead, scriptArgs, selectRenderRows, startJournal, summarizeRenderAb,
@@ -96,7 +96,7 @@ async function measure() {
   }
   journal = startJournal({ outDir: opts.out, command: argv.join(' '), opts });
   const { pagesDir, resultsPath } = prepareOutDir(opts.out);
-  const { renderOfficialPostingPage } = await import('../electron/ipc/officialPostingRenderedPage.js');
+  const { renderOfficialPostingPage } = await import('../shared/electron/ipc/officialPostingRenderedPage.js');
   const records = [];
   for (let index = 0; index < selectedRows.length; index += 1) {
     const row = selectedRows[index];

@@ -1,13 +1,13 @@
 import { assert } from './testHelpers.js';
-import { __localizedCoverLetterCorrectiveGuidanceForTests, PASTE_CHECK_PROSE_UNITS, pasteRejectionCheckIds, pasteReportableCheckIds } from '../../electron/ipc/localAiApplication.js';
-import { locateGateFindings } from '../../electron/ipc/applicationGateFindings.js';
-import { cleanRuleTally, summarizeRuleTally } from '../../electron/ipc/applicationRuleTally.js';
+import { __localizedCoverLetterCorrectiveGuidanceForTests, PASTE_CHECK_PROSE_UNITS, pasteRejectionCheckIds, pasteReportableCheckIds } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { locateGateFindings } from '../../apps/job-board/electron/ipc/applicationGateFindings.js';
+import { cleanRuleTally, summarizeRuleTally } from '../../apps/job-board/electron/ipc/applicationRuleTally.js';
 import {
   CHECK_CLASSES, CHECK_DISPOSITIONS, CHECK_DISPOSITION_VALUES,
   checkDisposition, checkEvidenceGrounding,
   checkParagraphArgumentLinks, checkRoleThesis, evaluateCoverLetterChecks,
   partitionCheckResults,
-} from '../../electron/ipc/coverLetterChecks.js';
+} from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 
 const careers = [
   { work: 'maintained orchard routes for seasonal deliveries', need: 'seasonal deliveries', other: 'warehouse staffing' },

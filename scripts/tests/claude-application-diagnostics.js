@@ -3,9 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ClaudeRunnerError, createClaudeApplicationRunner } from '../../electron/ipc/claudeApplicationRunner.js';
-import { editorialPlanBinding } from '../../electron/ipc/applicationEditorialPlan.js';
-import { WRITE_VERIFY_BRIEF, WRITE_VERIFY_SHORTLIST_STEP } from '../../electron/ipc/applicationWriteVerify.js';
+import { ClaudeRunnerError, createClaudeApplicationRunner } from '../../apps/job-board/electron/ipc/claudeApplicationRunner.js';
+import { editorialPlanBinding } from '../../apps/job-board/electron/ipc/applicationEditorialPlan.js';
+import { WRITE_VERIFY_BRIEF, WRITE_VERIFY_SHORTLIST_STEP } from '../../apps/job-board/electron/ipc/applicationWriteVerify.js';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu;
 const OPUS = 'claude-opus-5-5';

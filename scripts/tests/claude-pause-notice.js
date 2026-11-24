@@ -12,11 +12,11 @@ import {
   claudeTaskWorkerStatus,
   createClaudeTaskWorker,
   registerClaudeTaskStatusHandler,
-} from '../../electron/ipc/claudeTaskWorker.js';
-import { CLAUDE_PAUSE_COPY, claudeLimitLabel, claudePauseNotice, claudeUsageLimitNotice, searchLimitNotice } from '../../src/utils/claudeTaskPause.js';
-import { normalizeClaudeTaskActivity } from '../../src/utils/claudeTaskActivityStore.js';
-import { claudeAccountAddMessage } from '../../src/utils/claudeAccountsActions.js';
-import { applyClaudeTaskStatus, getClaudeTaskStatus, subscribeClaudeTaskStatus } from '../../src/utils/claudeTaskStatusStore.js';
+} from '../../shared/electron/ipc/claudeTaskWorker.js';
+import { CLAUDE_PAUSE_COPY, claudeLimitLabel, claudePauseNotice, claudeUsageLimitNotice, searchLimitNotice } from '../../shared/src/utils/claudeTaskPause.js';
+import { normalizeClaudeTaskActivity } from '../../shared/src/utils/claudeTaskActivityStore.js';
+import { claudeAccountAddMessage } from '../../shared/src/utils/claudeAccountsActions.js';
+import { applyClaudeTaskStatus, getClaudeTaskStatus, subscribeClaudeTaskStatus } from '../../shared/src/utils/claudeTaskStatusStore.js';
 
 const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve)); };
 const source = path => fs.readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
@@ -81,8 +81,8 @@ export default [
       });
       assert.deepEqual(removed, [CLAUDE_TASK_STATUS_CHANNEL]);
       assert.deepEqual(await handlers.get(CLAUDE_TASK_STATUS_CHANNEL)(), { active: true, paused: true, pauseCode: 'CLAUDE_NOT_SIGNED_IN' });
-      assert(source('electron/preload.js').includes(`getClaudeTaskStatus: () => ipcRenderer.invoke('${CLAUDE_TASK_STATUS_CHANNEL}')`));
-      assert(source('electron/main.js').includes('registerClaudeTaskStatusHandler({ ipcMain: electronPkg.ipcMain })'));
+      assert(source('shared/electron/preload.js').includes(`getClaudeTaskStatus: () => ipcRenderer.invoke('${CLAUDE_TASK_STATUS_CHANNEL}')`));
+      assert(source('shared/electron/main.js').includes('registerClaudeTaskStatusHandler({ ipcMain: electronPkg.ipcMain })'));
     },
   },
   {
@@ -118,7 +118,7 @@ export default [
         assert.equal(getClaudeTaskStatus().searchNotice, null, 'the notice clears when the worker stops reporting it');
         applyClaudeTaskStatus(null);
       } finally { stop(); }
-      assert(source('src/components/ClaudePauseNotice.jsx').includes('searchLimitNotice(status)'), 'the dock notice renders it');
+      assert(source('shared/src/components/ClaudePauseNotice.jsx').includes('searchLimitNotice(status)'), 'the dock notice renders it');
     },
   },
   {
@@ -134,7 +134,7 @@ export default [
         applyClaudeTaskStatus(null);
         assert.equal(getClaudeTaskStatus().paused, false);
       } finally { stop(); }
-      assert(source('src/components/NonApiAiDialog.jsx').includes('<ClaudePauseNotice'), 'the global dock renders the notice');
+      assert(source('shared/src/components/NonApiAiDialog.jsx').includes('<ClaudePauseNotice'), 'the global dock renders the notice');
     },
   },
   {
@@ -142,7 +142,7 @@ export default [
     async run() {
       const directory = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'ic-claude-working-'));
       const entry = path.join(directory, 'WorkingProbe.jsx');
-      await fsPromises.writeFile(entry, `import React from 'react';\nimport { ClaudeTaskProgress } from ${JSON.stringify(path.resolve('src/components/ClaudeProgress.jsx'))};\nimport { applyClaudeTaskActivity } from ${JSON.stringify(path.resolve('src/utils/claudeTaskActivityStore.js'))};\nexport { applyClaudeTaskActivity };\nexport function WorkingProbe() { return React.createElement(ClaudeTaskProgress, { requestId: 'a' }); }\n`);
+      await fsPromises.writeFile(entry, `import React from 'react';\nimport { ClaudeTaskProgress } from ${JSON.stringify(path.resolve('shared/src/components/ClaudeProgress.jsx'))};\nimport { applyClaudeTaskActivity } from ${JSON.stringify(path.resolve('shared/src/utils/claudeTaskActivityStore.js'))};\nexport { applyClaudeTaskActivity };\nexport function WorkingProbe() { return React.createElement(ClaudeTaskProgress, { requestId: 'a' }); }\n`);
       const controller = new AbortController();
       let bundle;
       try {
@@ -182,7 +182,7 @@ export default [
   {
     name: 'claude pause notice: the dock answers every worker-routed handoff with the Claude working row, not a bridge panel',
     run() {
-      const dock = source('src/components/NonApiAiDialog.jsx');
+      const dock = source('shared/src/components/NonApiAiDialog.jsx');
       assert(dock.includes('<ClaudeTaskProgress requestId={activeRequest.requestId} />'), 'the dock renders live Claude progress');
       assert(dock.indexOf('isMcpRoutedRequest && (') < dock.indexOf('<ClaudeTaskProgress requestId={activeRequest.requestId} />'), 'the row sits inside the worker-routed branch');
       assert(!/ChatGPT|handoffBridge|BridgeProgress/.test(dock), 'the dock names no ChatGPT or bridge component');
@@ -305,7 +305,7 @@ export default [
     async run() {
       const directory = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'ic-claude-accounts-'));
       const entry = path.join(directory, 'AccountsProbe.jsx');
-      await fsPromises.writeFile(entry, `export { ClaudeAccountsPanel } from ${JSON.stringify(path.resolve('src/components/ClaudeAccountsPanel.jsx'))};\n`);
+      await fsPromises.writeFile(entry, `export { ClaudeAccountsPanel } from ${JSON.stringify(path.resolve('shared/src/components/ClaudeAccountsPanel.jsx'))};\n`);
       const controller = new AbortController();
       let bundle;
       try {

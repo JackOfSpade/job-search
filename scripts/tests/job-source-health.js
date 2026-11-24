@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { assessSourceHealth, DESCRIPTIONS_NOT_FETCHED_CODE, descriptionsNotFetchedWarning, sourceHealthWarning } from '../../electron/ipc/jobSourceHealth.js';
-import { collectionScopeCaveatsFromSourceResults, describeSourceHealthFailures, normalizeCollectionScopeCaveats, sourceHealthCaveats } from '../../src/utils/jobCollectionScopeCaveats.js';
-import { AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS, automaticDescriptionSolveDue, EMPLOYER_POSTING_READ_SOURCE_IDS, employerPostingReadOnSkip, isJobSourceWarningGating } from '../../src/utils/jobSourceWarningPolicy.js';
-import { EMPLOYER_POSTING_READ_MAX_LISTINGS, readListingsFromEmployerPostings } from '../../electron/ipc/jobs/employerPostingRead.js';
-import { indeedResumeWalkComplete, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes } from '../../electron/ipc/jobs/sourceRules.js';
-import { applyResolvedListingsToPendingCoverage, applySourceSolveToPendingCoverage, buildSourceCoverageCommitPatch, sourceOwedKeysForRun, sourcesWithoutDateProgress } from '../../src/utils/jobSearchSourceCoverage.js';
-import { sourceJobKey } from '../../src/utils/jobIdentity.js';
-import { filterJobsByPostedSince } from '../../electron/ipc/jobDateFilter.js';
-import { appendWalkGuard, CHALLENGE_ESCALATE_MS, descriptionPanelPacing, DETAIL_BLOCK_MAX_TOTAL_REPROBES, detailBlockCooldownMs, panelWindowWaitMs, revealLowGrowthStop, selectManualSourcePageJobs, WALK_GUARD_MAX } from '../../electron/ipc/browser/manualScraper.js';
-import { linkedInEnrichedRow } from '../../electron/extractors/apiExtractors.js';
-import { indeedPanelDescription, indeedPanelShowsJob, selectIndeedPageRows } from '../../electron/extractors/indeedBrowser.js';
+import { assessSourceHealth, DESCRIPTIONS_NOT_FETCHED_CODE, descriptionsNotFetchedWarning, sourceHealthWarning } from '../../shared/electron/ipc/jobSourceHealth.js';
+import { collectionScopeCaveatsFromSourceResults, describeSourceHealthFailures, normalizeCollectionScopeCaveats, sourceHealthCaveats } from '../../shared/src/utils/jobCollectionScopeCaveats.js';
+import { AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS, automaticDescriptionSolveDue, EMPLOYER_POSTING_READ_SOURCE_IDS, employerPostingReadOnSkip, isJobSourceWarningGating } from '../../shared/src/utils/jobSourceWarningPolicy.js';
+import { EMPLOYER_POSTING_READ_MAX_LISTINGS, readListingsFromEmployerPostings } from '../../apps/job-search/electron/ipc/jobs/employerPostingRead.js';
+import { indeedResumeWalkComplete, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes } from '../../shared/electron/ipc/jobs/sourceRules.js';
+import { applyResolvedListingsToPendingCoverage, applySourceSolveToPendingCoverage, buildSourceCoverageCommitPatch, sourceOwedKeysForRun, sourcesWithoutDateProgress } from '../../shared/src/utils/jobSearchSourceCoverage.js';
+import { sourceJobKey } from '../../shared/src/utils/jobIdentity.js';
+import { filterJobsByPostedSince } from '../../shared/electron/ipc/jobDateFilter.js';
+import { appendWalkGuard, CHALLENGE_ESCALATE_MS, descriptionPanelPacing, DETAIL_BLOCK_MAX_TOTAL_REPROBES, detailBlockCooldownMs, panelWindowWaitMs, revealLowGrowthStop, selectManualSourcePageJobs, WALK_GUARD_MAX } from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
+import { linkedInEnrichedRow } from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import { indeedPanelDescription, indeedPanelShowsJob, selectIndeedPageRows } from '../../apps/job-search/electron/extractors/indeedBrowser.js';
 
 const TEXT = 'Build reliable services for regional teams. '.repeat(12);
 const row = (source, over = {}) => ({ source, title: 'Engineer', company: 'Acme', location: 'Toronto', posted: '1 day ago', salary: '$1', url: `https://${source}.test/1`, snippet: TEXT, ...over });
@@ -551,11 +551,11 @@ export default [
       assert.deepEqual(selectIndeedPageRows(fresh(), windowStart).open.map(job => job.title), ['new1']);
       assert.deepEqual(selectIndeedPageRows(fresh(), windowStart, null, () => { throw new Error('x'); }).open.map(job => job.title), ['new1']);
 
-      const search = fs.readFileSync('electron/ipc/jobs/searchHandlers.js', 'utf8');
+      const search = fs.readFileSync('apps/job-search/electron/ipc/jobs/searchHandlers.js', 'utf8');
       assert.match(search, /fetchIndeedListingsBrowser\(indeedPlan\.queries,[\s\S]{0,800}alreadyReadBySource\.indeed \|\| null,[\s\S]{0,200}owedBySource\.indeed \|\| null,[\s\S]{0,80}titleScreenBySource\.indeed \|\| null\);/,
         'runIndeed passes the owed hook');
       assert.doesNotMatch(search, /readsCards && sourceId !== 'indeed'/, 'Indeed can be recorded as fully walked like any card-reading platform');
-      const extractor = fs.readFileSync('electron/extractors/indeedBrowser.js', 'utf8');
+      const extractor = fs.readFileSync('apps/job-search/electron/extractors/indeedBrowser.js', 'utf8');
       assert.match(extractor, /const alreadyRead = selectIndeedPageRows\(\s*newProviderCandidates\.map\(candidate => candidate\.job\),\s*collectionStartTimestamp,\s*isAlreadyRead,\s*isOwed,/);
     },
   },
@@ -587,7 +587,7 @@ export default [
   {
     name: 'The Indeed resume reports walk completion and retires the gather-stage block, and the card and hub pass it on',
     run() {
-      const handler = fs.readFileSync('electron/ipc/jobs/recoveryHandlers.js', 'utf8');
+      const handler = fs.readFileSync('apps/job-search/electron/ipc/jobs/recoveryHandlers.js', 'utf8');
       const resume = handler.slice(handler.indexOf("handleSafe('resume-job-source'"));
       assert.ok(resume.length > 0);
       assert.match(resume, /indeedResumeWalkComplete\(\{\s*manifest: runState\?\.manifest,\s*jobRunId,\s*terminalQueryIndexes: result\?\.terminalQueryIndexes,/);
@@ -597,16 +597,16 @@ export default [
         'a resumed row with no readable description no longer keeps the walk incomplete: it is sent back unread and stays owed');
       assert.match(resume, /const unreadListings = listingReadProgress\(\s*descriptionEvidence\.dropped\.filter\(job => !retiredKeySet\.has\(sourceJobKey\(job\)\)\),\s*\)\.unreadListings;/);
       assert.match(resume, /\.\.\.\(unreadListings\.length > 0 \? \{ unreadListings \} : \{\}\)/);
-      const extractor = fs.readFileSync('electron/extractors/indeedBrowser.js', 'utf8');
+      const extractor = fs.readFileSync('apps/job-search/electron/extractors/indeedBrowser.js', 'utf8');
       const checkpoints = extractor.match(/onPageJobs\(\{[^}]*terminal: true \}\)/g) || [];
       const recorded = extractor.match(/terminalQueryIndexes\.add\(queryIndexes\[qi\]\);\n\s*if \(onPageJobs\) await onPageJobs\(\{[^}]*terminal: true \}\)/g) || [];
       assert.ok(checkpoints.length >= 4);
       assert.equal(recorded.length, checkpoints.length, 'every terminal checkpoint records its query, with or without onPageJobs');
       assert.match(extractor, /terminalQueryIndexes: \[\.\.\.terminalQueryIndexes\]/);
-      assert.match(fs.readFileSync('src/nodes/JobSourceCardNode.jsx', 'utf8'), /walkComplete: result\?\.walkComplete === true/);
-      assert.match(fs.readFileSync('src/nodes/JobSourceCardNode.jsx', 'utf8'), /unreadListings: Array\.isArray\(result\?\.unreadListings\) \? result\.unreadListings : \[\]/);
-      assert.match(fs.readFileSync('src/nodes/JobSearchNode.jsx', 'utf8'), /walkComplete: e\.detail\?\.walkComplete === true,[\s\S]{0,300}unreadListings: Array\.isArray\(e\.detail\?\.unreadListings\) \? e\.detail\.unreadListings : \[\]/);
-      assert.match(fs.readFileSync('src/nodes/JobSearchNode.jsx', 'utf8'), /applySourceSolveToPendingCoverage\(staged, resolvedSourceId, resolvedKeys, sourceGateCleared, \{[\s\S]{0,200}walkComplete: e\.detail\?\.walkComplete === true/);
+      assert.match(fs.readFileSync('apps/job-search/src/nodes/JobSourceCardNode.jsx', 'utf8'), /walkComplete: result\?\.walkComplete === true/);
+      assert.match(fs.readFileSync('apps/job-search/src/nodes/JobSourceCardNode.jsx', 'utf8'), /unreadListings: Array\.isArray\(result\?\.unreadListings\) \? result\.unreadListings : \[\]/);
+      assert.match(fs.readFileSync('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8'), /walkComplete: e\.detail\?\.walkComplete === true,[\s\S]{0,300}unreadListings: Array\.isArray\(e\.detail\?\.unreadListings\) \? e\.detail\.unreadListings : \[\]/);
+      assert.match(fs.readFileSync('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8'), /applySourceSolveToPendingCoverage\(staged, resolvedSourceId, resolvedKeys, sourceGateCleared, \{[\s\S]{0,200}walkComplete: e\.detail\?\.walkComplete === true/);
     },
   },
   {

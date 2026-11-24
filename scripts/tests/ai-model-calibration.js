@@ -13,8 +13,8 @@ import {
   noteResolvedClaudeModel,
   parseClaudeModelId,
   resetModelCalibrationForTests,
-} from '../../electron/ipc/aiModelCalibration.js';
-import { recalibrationBannerText, recalibrationPrompt } from '../../src/utils/modelRecalibration.js';
+} from '../../shared/electron/ipc/aiModelCalibration.js';
+import { recalibrationBannerText, recalibrationPrompt } from '../../shared/src/utils/modelRecalibration.js';
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ai-model-calibration-test-'));
 const storedFile = dir => path.join(dir, MODEL_CALIBRATION_FILE);
@@ -192,7 +192,7 @@ export default [
       assert.equal(banner.lines[0].startsWith('claude-sonnet-6-0 replaced claude-sonnet-5-5 (calibrated 2026-11-10).'), true);
       assert.equal(banner.lines[0].includes('Re-check every call on Sonnet, and probe Sonnet'), true);
       assert.equal(banner.lines[1], 'claude-abc-1 is a new model family. Test all its efforts below max on every call it could serve.');
-      assert.equal(banner.footer.includes('CALIBRATED_MODELS in electron/ipc/aiModelCalibration.js'), true);
+      assert.equal(banner.footer.includes('CALIBRATED_MODELS in shared/electron/ipc/aiModelCalibration.js'), true);
     },
   },
   {
@@ -205,7 +205,7 @@ export default [
       assert.equal(prompt.includes('New model release playbook'), true);
       assert.equal(prompt.includes('scripts/ai-test-journal.mjs record'), true);
       assert.equal(prompt.includes('~/Library/Application Support/infinite-canvas/ai-test-runs/'), true);
-      assert.equal(prompt.includes('set CALIBRATED_MODELS in electron/ipc/aiModelCalibration.js'), true);
+      assert.equal(prompt.includes('set CALIBRATED_MODELS in shared/electron/ipc/aiModelCalibration.js'), true);
       assert.equal(prompt.includes('npm run test:unit and confirm 0 failed.'), true);
       assert.equal(prompt.trimEnd().endsWith('Report the cost and number of model calls you spent.'), true);
     },

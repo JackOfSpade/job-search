@@ -1,7 +1,7 @@
 import { _resetLaunchCollisions, _resetRateLimiter, appendJobsHistory, applyRefuteVerdicts, assert, atsSafePdfFontExpression, autosaveDebounceMs, beginMarketplaceStatusRun, bestMarketplaceStatusColumnCount, buildCoverLetterDocument, buildResumeDocument, buildScoredJob, cancelNodeTasksRecursively, cancelTimeout, clamp, CODE_EXT_RE, collectMarketplaceListings, completeMarketplaceStatusPlatform, computeLedger, CONDITION_VALUES, decryptSecret, dedupAgainstHistory, deepAddElements, deepUpdateNode, DEFAULT_CONDITION, derivationTooltip, deriveTimeoutBudget, detectAntiBotSignal, detectApiAntiBotSignal, docSaveDebounceMs, effectiveConcurrency, electronPkg, encryptSecret, extractDomain, filterJobsByAge, FINGERPRINT_PROFILES, finishMarketplaceStatusRun, formatConditionForPricingPrompt, formatConditionGuideForPrompt, fs, generateId, getCanonicalDomain, getCanvasData, getConditionDef, getEnvValue, getKnownTaskIds, getLaunchCollisions, getMarketplaceStatusActiveRuns, getNodeDims, getNodesBounds, getRandomUA, getRateLimiterSnapshot, getSessionProfile, isAllowedOpenFileExt, isCoolingDown, isExistingFile, isProfileLockCollision, isSensitivePath, isWithinDirectory, LANGUAGE_LABELS, languageLabel, LEDGER_CAP, ledgerById, loadJobsHistory, MARKETPLACE_STATUS_GRID, marketplaceListingsSignature, marketplaceStatusCheckingIds, marketplaceStatusNodeWidth, markManualSolveRequired, matchesNoResultsSentinel, maxUndoHistory, mergeMarketplaceStatusResults, mergeRendererJobsSettingsUpdate, mergeSettingsSection, mergeSourceIntoComps, MINING_TARGET, normalizeQuoteText, normalizeRoleFamilyExperienceBandCache, os, parseAiJson, parsePostedDate, parseScopeEnvBoolean, path, PDFDocument, PDFLib, pickEdgeHandles, PRODUCT_CONDITIONS, PRODUCT_IMAGE_EXT_RE, publishMarketplaceStatusCheckingIds, readPlainTextDocumentWithReason, recordLaunchCollision, recordOutcome, rendererJobsSettingsSnapshot, rendererJobsSettingsUpdate, rendererStoreSnapshot, replaceTimeout, resetManualSolveTracking, retryWarningRequiringAction, roleFamilyExperienceBandCacheEntry, splitCareerDataByFile, stripConditionFromGeneratedTitle, strokePoints, structuralEdge, subscribeMarketplaceStatusCheckingIds, taskModelRoutingSnapshot, TIMINGS, updateResolvedSourceWarning, wasManualSolveRequired, wrapUntrustedText } from '../test-dependencies.js';
 import { NON_API_AI_TRANSPORT } from '../test-dependencies.js';
 import Store from 'electron-store';
-import { getBodyBaseline, getBudgetSnapshot, recordSample } from '../../electron/ipc/scrapeBudget.js';
+import { getBodyBaseline, getBudgetSnapshot, recordSample } from '../../shared/electron/ipc/scrapeBudget.js';
 
 const readPlainTextDocument = async (filePath, options) => (await readPlainTextDocumentWithReason(filePath, options)).text;
 
@@ -1254,7 +1254,7 @@ export default [
         ], alreadyAcknowledged, { notifySkippedInterviewHelpers: true });
         assert(calls.join(',') === 'helper,ordinary,deleted-group,nested-helper',
           'post-commit deletion must notify exact skipped Interview Helpers, including nested helpers, without re-aborting skipped Job Search or Board roots');
-        const deletionHook = fs.readFileSync(path.resolve('src/hooks/useCanvasOSDeletion.js'), 'utf8');
+        const deletionHook = fs.readFileSync(path.resolve('shared/src/hooks/useCanvasOSDeletion.js'), 'utf8');
         assert(deletionHook.includes('cancelNodeTasksRecursively(deletedNodes, deletedWorkflowIds, {\n      notifySkippedInterviewHelpers: true,'),
           'the committed React Flow deletion boundary must opt into the narrow Interview Helper notification');
 
@@ -1429,7 +1429,7 @@ export default [
           `${activeExt} is active, macro-capable, or may execute through its OS association`);
       }
       assert(isAllowedOpenFileExt('/x/no-extension') === false, 'no extension → blocked, not allowed');
-      // Regression: every extension CODE_EXT_RE (src/utils/fileExtensions.js)
+      // Regression: every extension CODE_EXT_RE (shared/src/utils/fileExtensions.js)
       // treats as valid code/text DocumentNode content must be openable here
       // too, or dropping one of these onto the canvas creates a node whose
       // own double-click-to-open silently fails. Script-associated formats are
@@ -1605,7 +1605,7 @@ export default [
   {
     name: 'settings: update-settings refuses dotted section names that would reach nested main-process fields',
     run: async () => {
-      const { isRendererWritableSection } = await import('../../electron/ipc/settings.js');
+      const { isRendererWritableSection } = await import('../../shared/electron/ipc/settings.js');
       assert(isRendererWritableSection('marketplaceWatchUrls') === true, 'the watch-url section is writable');
       for (const name of ['jobs.diceApiKey', 'application.protocol', 'jobs.glassdoorLocIds', 'other', '', null, 7]) {
         assert(isRendererWritableSection(name) === false, `${String(name)} is not a generic writable section`);
@@ -2003,7 +2003,7 @@ export default [
 {
     name: 'Résumé design reconnect: runtime files, templates, Google Fonts contract, packaging, and safe local URL fallback',
     run: async () => {
-      const { assertDesignSystemIntact, getDesignSystemDir, inlineDesignCssUrls } = await import('../../electron/ipc/resumeHtml.js');
+      const { assertDesignSystemIntact, getDesignSystemDir, inlineDesignCssUrls } = await import('../../apps/job-board/electron/ipc/resumeHtml.js');
       const result = assertDesignSystemIntact();
       const required = [
         'SKILL.md', 'CONTENT_RULES.md', 'STYLE.md',
@@ -2041,7 +2041,7 @@ export default [
     name: 'ATS-safe PDF font override covers literal named-page footer typography before readiness checks',
     run: async () => {
       const [{ atsSafePdfFontExpression }, { JSDOM }] = await Promise.all([
-        import('../../electron/ipc/resumeRender.js'),
+        import('../../apps/job-board/electron/ipc/resumeRender.js'),
         import('jsdom'),
       ]);
       const dom = new JSDOM(`<!doctype html><html><head></head><body>
@@ -2082,7 +2082,7 @@ export default [
 {
     name: 'PDF font gate accepts mapped color emoji and rejects prose or incomplete Type 3 subsets',
     run: async () => {
-      const { pdfDocContainsUnsafeType3Fonts } = await import('../../electron/ipc/pdfFontSafety.js');
+      const { pdfDocContainsUnsafeType3Fonts } = await import('../../apps/job-board/electron/ipc/pdfFontSafety.js');
       const makePdf = async ({ name = 'ABCDEF+AppleColorEmoji', mapping = '1 beginbfchar\n<33> <D83EDD2B>\nendbfchar', mapped = true } = {}) => {
         const pdf = await PDFDocument.create();
         pdf.addPage();
@@ -2141,7 +2141,7 @@ export default [
       }
 
       const [{ webFontFacesReadyExpression }, { JSDOM }] = await Promise.all([
-        import('../../electron/ipc/resumeHtml.js'),
+        import('../../apps/job-board/electron/ipc/resumeHtml.js'),
         import('jsdom'),
       ]);
       const probe = (html, unavailable = []) => {
@@ -2194,7 +2194,7 @@ export default [
       const unexpected = probe('<section data-ic-document-panel="resume"><main class="page"><p data-family="-apple-system, Helvetica Neue, Arial, sans-serif" data-weight="400">Body</p></main></section>');
       assert(unexpected.result.loaded === false && JSON.stringify(unexpected.result.missingFaces) === JSON.stringify(['unexpected -apple-system 400']),
         `a shell/system-font cascade inside a document panel fails with an exact unexpected-face descriptor: ${JSON.stringify(unexpected.result)}`);
-      const renderSource = fs.readFileSync(path.resolve('electron/ipc/resumeRender.js'), 'utf8');
+      const renderSource = fs.readFileSync(path.resolve('apps/job-board/electron/ipc/resumeRender.js'), 'utf8');
       assert(renderSource.includes('webFontFacesReadyExpression({ details: true })')
         && renderSource.includes('Missing face(s): ${missingFontFaces.join'),
       'hidden Electron renderer uses the shared detailed predicate and logs the exact failed face descriptors');
@@ -2215,7 +2215,7 @@ export default [
   },
 {
     // Packaging regression guard for getDualModePdf() in
-    // electron/ipc/resumeRender.js. It exercises the packaged-build-safe
+    // apps/job-board/electron/ipc/resumeRender.js. It exercises the packaged-build-safe
     // injected-PDFLib evaluation path rather than Node's incidental require()
     // resolution from a development checkout.
     name: 'dual-mode-pdf.js loader: evaluated with an injected self.PDFLib (the packaged-build-safe path getDualModePdf() uses, not require())',

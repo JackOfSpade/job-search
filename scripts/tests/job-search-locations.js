@@ -6,7 +6,7 @@ import {
   locationToLegacyText,
   normalizeRemoteResidences,
   normalizeStructuredLocation,
-} from '../../src/utils/jobSearchLocations.js';
+} from '../../shared/src/utils/jobSearchLocations.js';
 
 export default [
   {

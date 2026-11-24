@@ -1,7 +1,7 @@
 import { __getJobsTelemetryForReportForTests, __queryFanOutForTests, __resetJobsTelemetryForTests, __runWithIpcRequestContextForTests, activateRunForResume, assert, appendJobsHistory, blankJobPreferencePlan, buildJobAnalysisSnapshot, buildJobRunCompletionReceipt, careerInputFingerprint, careerProfileFingerprint, clearRun, clearRunWithResult, completeRunWithReceipt, createModuleRunQueue, evaluateJobPreferences, fs, getJobsTelemetry, ipcMain, isJobRunAutomaticRecoveryEligible, jobRunPathScopeForCanvas, lastRunReceiptPathForCanvas, markProviderGathered, markSourceStatus, normalizeJobPreferencePlan, normalizeJobRunProfileFingerprint, os, path, pauseRunForManualResume, readLastRunReceipt, readRunState, readStagedJobs, recordLinkedinResolveAttempt, recordResolveMergeOutcome, recordSourcePage, sanitizeJobPreferencePlan, sanitizeJobPreferences, sanitizeLastRunReceipt, setStage, startRun, validateExactResumeRun, validateJobPreferenceListingSubmission, validateJobPreferencePlanSubmission, writeLastRunReceipt } from '../test-dependencies.js';
 import { runInNewContext } from 'node:vm';
 import { readJobsSource, readJobsSources } from './jobsSourceFixture.mjs';
-import { TRANSIENT_PROCESSING_HUB_STATES } from '../../src/utils/persistenceTransientState.js';
+import { TRANSIENT_PROCESSING_HUB_STATES } from '../../shared/src/utils/persistenceTransientState.js';
 // The bug-report builders under test. test-dependencies.js already re-exports
 // all three; they are imported on their own line so the shared bundle import
 // above stays untouched while other sessions edit it.
@@ -18,13 +18,13 @@ import { interpretJobPreferences } from '../test-dependencies.js';
 import { JOB_SEARCH_MAX_PROVIDER_LOOKBACK_DAYS } from '../test-dependencies.js';
 import { validateResponseSchema } from '../test-dependencies.js';
 import { canAutomaticallyResolveJobSourceWarning, jobSourceWarningAction, jobSourceAuthPreflightScope } from '../test-dependencies.js';
-import { __canPerformJobSourceActionForTests, __createDescriptionRecoveryCheckpointForTests, __jobSourceActionAuthorizationForTests, __pruneSupersededDescriptionRecoveryCheckpointsForTests, authoritativeFreshJobSearchWindow, claimExactJobRunExecution, effectiveJobSearchWindow, filterAndDedupJobsByPostedSince, freshJobSearchWindow, jobSourceRecoveryDisposition, legacyJobSearchWindow, manualAiPreSearchRecoveryWindow, mergeJobSourceCollectionCap, mergeRoleScreenedJobs, __registerJobsHandlersForTests, shouldDiscardJobRunAfterAbort } from '../../electron/ipc/jobs.js';
-import { capPlatformJobsAfterWindow } from '../../electron/ipc/jobs.js';
-import { collectionCompletedAtForManifest, finishRunWithSavedListings, providerGatheredAtForManifest, rebindRunOperationAuthority, rebindJobRunRecoveryOwners, sanitizeJobSearchWindow } from '../../electron/ipc/jobRunStaging.js';
-import { beginJobContinuation, claimJobContinuation, completeJobContinuation, listJobContinuations, pauseJobContinuations, rebindJobContinuationOwners, releaseJobContinuationExecution } from '../../electron/ipc/jobContinuation.js';
-import { acquireCanvasRecoveryRead, __canvasRecoveryPathsForTests, withCanvasRecoveryOwner, withCanvasRecoveryRebind } from '../../electron/ipc/canvasRecoveryPaths.js';
-import { getJobAnalysisPaths, getJobDescriptionRecoveryCheckpointPath, rebindJobAnalysisRecoveryOwners } from '../../electron/ipc/jobAnalysisPaths.js';
-import { claimJobAnalysisOperationAuthority, withCurrentJobAnalysisOperationAuthority } from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
+import { __canPerformJobSourceActionForTests, __createDescriptionRecoveryCheckpointForTests, __jobSourceActionAuthorizationForTests, __pruneSupersededDescriptionRecoveryCheckpointsForTests, authoritativeFreshJobSearchWindow, claimExactJobRunExecution, effectiveJobSearchWindow, filterAndDedupJobsByPostedSince, freshJobSearchWindow, jobSourceRecoveryDisposition, legacyJobSearchWindow, manualAiPreSearchRecoveryWindow, mergeJobSourceCollectionCap, mergeRoleScreenedJobs, __registerJobsHandlersForTests, shouldDiscardJobRunAfterAbort } from '../../dev/electron/ipc/jobs.js';
+import { capPlatformJobsAfterWindow } from '../../dev/electron/ipc/jobs.js';
+import { collectionCompletedAtForManifest, finishRunWithSavedListings, providerGatheredAtForManifest, rebindRunOperationAuthority, rebindJobRunRecoveryOwners, sanitizeJobSearchWindow } from '../../shared/electron/ipc/jobRunStaging.js';
+import { beginJobContinuation, claimJobContinuation, completeJobContinuation, listJobContinuations, pauseJobContinuations, rebindJobContinuationOwners, releaseJobContinuationExecution } from '../../shared/electron/ipc/jobContinuation.js';
+import { acquireCanvasRecoveryRead, __canvasRecoveryPathsForTests, withCanvasRecoveryOwner, withCanvasRecoveryRebind } from '../../shared/electron/ipc/canvasRecoveryPaths.js';
+import { getJobAnalysisPaths, getJobDescriptionRecoveryCheckpointPath, rebindJobAnalysisRecoveryOwners } from '../../shared/electron/ipc/jobAnalysisPaths.js';
+import { claimJobAnalysisOperationAuthority, withCurrentJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 import {
   BATCH_OUTPUT_TOKEN_BUDGET,
   JOB_PREFERENCE_RESEARCH_ASSESSMENT_MAX_ITEMS,
@@ -33,18 +33,18 @@ import {
   ROLE_SCREEN_BASE_TOKENS,
   ROLE_SCREEN_MAX_ROWS,
   ROLE_SCREEN_ROW_TOKENS,
-} from '../../electron/ipc/resultCaps.js';
+} from '../../shared/electron/ipc/resultCaps.js';
 import crypto from 'node:crypto';
 import quitWorkflowPauseTests from './quitWorkflowPauseFixture.mjs';
 import jobCollectionDiagnosticsTests from './jobCollectionDiagnosticsFixture.mjs';
-import { jobWorkflowNeedsQuitPause } from '../../src/utils/quitWorkflowPause.js';
-import { JOB_PREFERENCE_CRITERION_MAX_LENGTH, JOB_PREFERENCE_PLAN_SCHEMA, JOB_PREFERENCE_RESEARCH_BATCH_ASSESSMENT_SCHEMA, JOB_PREFERENCE_TITLE_MAX_LENGTH, JOB_ROLE_AUDIT_RATIONALE_MAX_LENGTH, JOB_ROLE_AUDIT_SCHEMA } from '../../electron/ipc/aiSchemas.js';
-import { parseJobPreferenceResearchSections } from '../../electron/ipc/jobPreferences.js';
-import { HANDOFF_CONCURRENCY, mapAutomaticHandoffs, runAutomaticHandoffWorkers } from '../../src/utils/handoffScheduler.js';
-import { canClaimJobRunCollectionCompletion, exactJobRunCareerSnapshotBindingMatches } from '../../src/utils/jobCareerSnapshotBinding.js';
+import { jobWorkflowNeedsQuitPause } from '../../shared/src/utils/quitWorkflowPause.js';
+import { JOB_PREFERENCE_CRITERION_MAX_LENGTH, JOB_PREFERENCE_PLAN_SCHEMA, JOB_PREFERENCE_RESEARCH_BATCH_ASSESSMENT_SCHEMA, JOB_PREFERENCE_TITLE_MAX_LENGTH, JOB_ROLE_AUDIT_RATIONALE_MAX_LENGTH, JOB_ROLE_AUDIT_SCHEMA } from '../../shared/electron/ipc/aiSchemas.js';
+import { parseJobPreferenceResearchSections } from '../../shared/electron/ipc/jobPreferences.js';
+import { HANDOFF_CONCURRENCY, mapAutomaticHandoffs, runAutomaticHandoffWorkers } from '../../shared/src/utils/handoffScheduler.js';
+import { canClaimJobRunCollectionCompletion, exactJobRunCareerSnapshotBindingMatches } from '../../shared/src/utils/jobCareerSnapshotBinding.js';
 import electronPkg from 'electron';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
-import { unresolvedOfficialPosting } from '../../electron/ipc/officialPostingResolver.js';
+import { unresolvedOfficialPosting } from '../../shared/electron/ipc/officialPostingResolver.js';
 
 // These staging tests stub the newly added network/bridge boundary. Resolver
 // behavior is exercised separately; the real search/checkpoint code still runs.
@@ -180,7 +180,7 @@ export default [
         && !canClaimJobRunCollectionCompletion(successorAlreadyClaimed, { runId: 'run-1', careerSnapshotId: s1 }),
       'a fresh provider completion may atomically claim its null run token, while a stale snapshot or successor token cannot stage coverage');
 
-      const source = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const stagingStart = source.indexOf('const recordCollectionCompletion = useCallback');
       const retryStart = source.indexOf('const retryTerminalFinalization = useCallback', stagingStart);
       const staging = source.slice(stagingStart, retryStart);
@@ -588,8 +588,8 @@ export default [
   {
     name: 'crash resume: auth preflight clears only transient unfinished source cards and preserves Retry token',
     run: () => {
-      const search = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
-      const card = fs.readFileSync(path.resolve('src/nodes/JobSourceCardNode.jsx'), 'utf8');
+      const search = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
+      const card = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSourceCardNode.jsx'), 'utf8');
       const resumeStart = search.indexOf('const handleResumeRun = useCallback');
       const resumeEnd = search.indexOf('resumeInterruptedRunRef.current = handleResumeRun;', resumeStart);
       const resume = search.slice(resumeStart, resumeEnd);
@@ -625,9 +625,9 @@ export default [
     name: 'crash resume: one logged-out provider blocks only itself while staged and eligible sources continue',
     run: () => {
       const jobs = readJobsSources('jobs', 'searchHandlers');
-      const search = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
-      const card = fs.readFileSync(path.resolve('src/nodes/JobSourceCardNode.jsx'), 'utf8');
-      const paused = fs.readFileSync(path.resolve('src/nodes/jobsearch/JobSearchSourcesReadyState.jsx'), 'utf8');
+      const search = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
+      const card = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSourceCardNode.jsx'), 'utf8');
+      const paused = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchSourcesReadyState.jsx'), 'utf8');
       const preflightStart = jobs.indexOf('const browserJobPlatforms = activeSourceIds');
       const preflightEnd = jobs.indexOf('// Notify frontend that sources are starting.', preflightStart);
       const preflight = jobs.slice(preflightStart, preflightEnd);
@@ -693,7 +693,7 @@ export default [
       const abortStart = jobs.indexOf('const throwIfSearchAborted = async () => {');
       const abortEnd = jobs.indexOf('// ── Browser sources', abortStart);
       const abortPolicy = jobs.slice(abortStart, abortEnd);
-      const search = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+      const search = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const resetStart = search.indexOf('const resetHandler = useCallback');
       const stopStart = search.indexOf('const stopHandler = useCallback', resetStart);
       const reset = search.slice(resetStart, stopStart);
@@ -735,7 +735,7 @@ export default [
   {
     name: 'paused saved-job re-analysis is labeled as score-only recovery, never as a pre-scrape stop',
     run: () => {
-      const search = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+      const search = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const bannerStart = search.indexOf('const pausedManualAiRecovery = savedManualAiRecovery?.pausedByUser === true;');
       const bannerEnd = search.indexOf('  const banner = (', bannerStart);
       const banner = search.slice(bannerStart, bannerEnd);
@@ -804,9 +804,9 @@ export default [
           && isJobRunAutomaticRecoveryEligible(state?.manifest) === true,
         'an exact Resume must re-arm automatic recovery before continued work');
 
-        const search = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+        const search = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
         const jobs = `${readJobsSource('jobs')}\n${readJobsSource('searchHandlers')}\n${readJobsSource('coreHandlers')}`;
-        const preload = fs.readFileSync(path.resolve('electron/preload.js'), 'utf8');
+        const preload = fs.readFileSync(path.resolve('shared/electron/preload.js'), 'utf8');
         const effectStart = search.indexOf('// Unexpected app/window interruption resumes without another click.');
         const effectEnd = search.indexOf('const handleFinishWithSavedListings', effectStart);
         const effect = search.slice(effectStart, effectEnd);
@@ -1310,17 +1310,17 @@ export default [
       const boardLease = await boardQueued;
       boardLease.release();
 
-      const sourceCard = fs.readFileSync(path.resolve('src/nodes/JobSourceCardNode.jsx'), 'utf8');
+      const sourceCard = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSourceCardNode.jsx'), 'utf8');
       const cleanupStart = sourceCard.indexOf('useUnmountEffect(() => {');
       const cleanupEnd = sourceCard.indexOf('\n\n  useEffect(() => {', cleanupStart);
       const resolverCleanup = sourceCard.slice(cleanupStart, cleanupEnd);
       const standaloneCleanupAt = resolverCleanup.indexOf('if (!resolveInFlightRef.current) return;');
       const standaloneCleanup = resolverCleanup.slice(standaloneCleanupAt);
-      const provider = fs.readFileSync(path.resolve('src/contexts/ModuleRunQueueContext.jsx'), 'utf8');
+      const provider = fs.readFileSync(path.resolve('shared/src/contexts/ModuleRunQueueContext.jsx'), 'utf8');
       assert(sourceCard.includes('const resolveLifecycleRef = useRef(0);')
         && sourceCard.includes('const resolveStartedRef = useRef(false);')
         && sourceCard.includes('const { acquireModuleRun, cancelQueuedRunsForNode } = useModuleRunQueue();')
-        && sourceCard.includes("import { useUnmountEffect } from '../hooks/useUnmountEffect';")
+        && sourceCard.includes("import { useUnmountEffect } from '../../../../shared/src/hooks/useUnmountEffect';")
         && sourceCard.includes('`useUnmountEffect` filters React StrictMode')
         && sourceCard.includes("cancellationNodeIds: [id]")
         && sourceCard.includes("cancelQueuedRunsForNode(id, 'Job source card removed')")
@@ -1823,8 +1823,8 @@ export default [
     name: 'job preferences: renderer append paths merge listing-aware audits and only new candidate counts',
     run: async () => {
       const [renderer, preferences] = await Promise.all([
-        fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8'),
-        fs.promises.readFile(path.resolve('electron/ipc/jobPreferences.js'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('shared/electron/ipc/jobPreferences.js'), 'utf8'),
       ]);
       assert(renderer.includes('const uniqueIdentifiedAudits = dedupJobsAcrossSources')
         && renderer.includes('audit.listingIdentity')
@@ -2945,8 +2945,8 @@ export default [
     name: 'job preferences: preload and backend expose the interpreter and evaluator contract',
     run: async () => {
       const [preload, jobs] = await Promise.all([
-        fs.promises.readFile(path.resolve('electron/preload.js'), 'utf8'),
-        fs.promises.readFile(path.resolve('electron/ipc/jobs/coreHandlers.js'), 'utf8'),
+        fs.promises.readFile(path.resolve('shared/electron/preload.js'), 'utf8'),
+        fs.promises.readFile(path.resolve('shared/electron/ipc/jobs/coreHandlers.js'), 'utf8'),
       ]);
       for (const [rendererMethod, channel] of [
         ['interpretJobPreferences', 'interpret-job-preferences'],
@@ -2960,7 +2960,7 @@ export default [
       const queryHandlerStart = jobs.indexOf("handleSafe('generate-job-queries'");
       const queryHandlerEnd = jobs.indexOf("handleSafe('get-last-job-analysis-snapshot'", queryHandlerStart);
       const queryHandler = jobs.slice(queryHandlerStart, queryHandlerEnd);
-      const renderer = await fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+      const renderer = await fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       assert(queryHandler.includes('{ profile, careerData, preferredLocation')
         && queryHandler.includes('jobPreferences, profile, careerData, signal')
         && renderer.includes('careerData: activeCareerData,'),
@@ -2972,8 +2972,8 @@ export default [
     name: 'job preferences: a Search-Brief-resolved title list drives query construction ahead of the generation fallback, and all-filtered completion is described as preferences',
     run: async () => {
       const [search, done] = await Promise.all([
-        fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8'),
-        fs.promises.readFile(path.resolve('src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
       ]);
       const pipelineStart = search.indexOf('// Step 2: Query construction');
       const pipelineEnd = search.indexOf('// Step 3: Search', pipelineStart);
@@ -3182,7 +3182,7 @@ export default [
   {
     name: 'ROLE LOCKING: a re-scan reuses roles only while its Search Brief fingerprint still matches, then regenerates roles after an edit',
     run: async () => {
-      const search = await fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+      const search = await fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const lockStart = search.indexOf('let jobPreferencesInterpretation = null;');
       const lockEnd = search.indexOf('const activePreferredLocation = locationToLegacyText', lockStart);
       assert(lockStart >= 0 && lockEnd > lockStart, 'the ROLE LOCKING resolution block must exist between the freeze and location resolution');
@@ -3229,7 +3229,7 @@ export default [
   {
     name: 'ROLE LOCKING: clearing career data (Clear career files, or a career-data-wiping Reset) clears searchBriefPlan/resolvedRoles/resolvedRolesMeta; a profile-retaining Reset leaves the lock untouched',
     run: async () => {
-      const search = await fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+      const search = await fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       // Clear career files: the canonical unlock. Must ship the lock-clearing
       // fields in the SAME updateGlobal patch as the rest of the career wipe.
       const clearStart = search.indexOf("const handleClearCareerFiles = useCallback(async (e, requestedMode = 'all') => {");
@@ -3258,8 +3258,8 @@ export default [
     name: 'SETTINGS LOCKING FREEZE: completed searches keep their search controls fixed but leave the Search Brief editable for saved-job re-evaluation',
     run: async () => {
       const [search, done] = await Promise.all([
-        fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8'),
-        fs.promises.readFile(path.resolve('src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
       ]);
       // Empty state: settingsFrozen is derived from data (not a prop) via
       // hasResolvedRoleLock — FIX2: keyed on resolvedRolesMeta rather than
@@ -3308,11 +3308,11 @@ export default [
     name: 'Job Preferences UI: labels, locked controls, live status, and singular counts stay clear',
     run: async () => {
       const [search, done, processing, locations, errorBanner] = await Promise.all([
-        fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8'),
-        fs.promises.readFile(path.resolve('src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
-        fs.promises.readFile(path.resolve('src/nodes/jobsearch/JobSearchProcessingState.jsx'), 'utf8'),
-        fs.promises.readFile(path.resolve('src/components/JobSearchLocationFields.jsx'), 'utf8'),
-        fs.promises.readFile(path.resolve('src/components/HubErrorBanner.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchProcessingState.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/components/JobSearchLocationFields.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('shared/src/components/HubErrorBanner.jsx'), 'utf8'),
       ]);
       assert(!processing.includes('resumeSummary'), 'the running status panel must not show skills or years of experience');
       assert(search.includes('Search Brief <span className="text-white/25">(optional)</span>')
@@ -3406,8 +3406,8 @@ export default [
     name: 'SETTINGS FREEZE per-control: each of the 6 inventoried settings is individually asserted disabled under settingsFrozen, in both JobSearchNode.jsx and JobSearchDoneState.jsx',
     run: async () => {
       const [search, done] = await Promise.all([
-        fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8'),
-        fs.promises.readFile(path.resolve('src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
       ]);
 
       // JobSearchNode.jsx (empty/draft render) — settingsFrozen combines with
@@ -3461,8 +3461,8 @@ export default [
     name: 'SETTINGS FREEZE remains separate from transient locks: settingsFrozen derives only from hasResolvedRoleLock(data), while controls add only durable recovery admission',
     run: async () => {
       const [search, done] = await Promise.all([
-        fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8'),
-        fs.promises.readFile(path.resolve('src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
       ]);
       // JobSearchNode.jsx: the three lock/freeze definitions, verbatim. None
       // of the three right-hand sides mentions either of the other two names.
@@ -3501,8 +3501,8 @@ export default [
     name: 'SETTINGS FREEZE ACTIONS STAY LIVE: Clear career data is never disabled by settingsFrozen, in either render state',
     run: async () => {
       const [search, done] = await Promise.all([
-        fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8'),
-        fs.promises.readFile(path.resolve('src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
+        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
       ]);
 
       // JobSearchDoneState.jsx (the re-run screen — the one that matters
@@ -4718,7 +4718,7 @@ export default [
       __resetJobsTelemetryForTests();
       const sender = { id: 909 };
       const now = Date.now();
-      // Both strings are the shapes electron/ipc/jobs.js actually writes.
+      // Both strings are the shapes dev/electron/ipc/jobs.js actually writes.
       const loginDetail = 'login window could not run: landed on https://secure.indeed.com/auth?token=secret&continue=https%3A%2F%2Fwww.indeed.com%2Fjobs';
       const unverifiedDetail = 'native challenge ended timeout; no clearance observed either way; probing with the resume scrape; 12 tab poll(s); no indeed.com tab was ever visible to the observer';
       __runWithIpcRequestContextForTests({ sender, nodeId: 'hub-trail', channel: 'search-jobs' }, () => {
@@ -5058,7 +5058,8 @@ export default [
       const fanOutEnd = collectionSource.indexOf('\nexport async function fetchHttpSources(', fanOutStart);
       const fanOut = collectionSource.slice(fanOutStart, fanOutEnd);
       const httpStart = fanOutEnd;
-      const httpEnd = collectionSource.indexOf('\n/**\n * Resolve only the board location.', httpStart);
+      // resolveJobSearchLocation moved to searchLocation.js, so fetchHttpSources now runs to the end of collection.js.
+      const httpEnd = collectionSource.length;
       const http = collectionSource.slice(httpStart, httpEnd);
       const apiMergeStart = source.indexOf('for (const res of apiResults)');
       const apiMergeEnd = source.indexOf('// Each API fetcher now returns', apiMergeStart);
@@ -5297,7 +5298,7 @@ export default [
   {
     name: 'job run staging: every renderer terminal path awaits durable finalization before publishing done',
     run: async () => {
-      const source = await fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+      const source = await fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const awaited = source.match(/await completeJobRun\(/g) || [];
       assert(awaited.length >= 6,
         `expected every known terminal job-run path to await finalization, found only ${awaited.length}`);
@@ -5329,7 +5330,7 @@ export default [
   {
     name: 'job run staging: renderer advances the completion anchor only after the matching successful terminal receipt',
     run: async () => {
-      const source = await fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+      const source = await fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const backend = readJobsSources('jobs', 'searchHandlers');
 
       const completionStart = source.indexOf('const completeJobRun = useCallback');
@@ -5710,7 +5711,7 @@ export default [
       // check outright, and with it the second `briefText` argument
       // isValidJobPreferencePlanSubmission/validateJobPreferencePlanSubmission
       // used to take (see jobPreferences.js) — validation is plan-shape-only
-      // now. The original bug this test pinned (three electron/ipc/jobs.js
+      // now. The original bug this test pinned (three dev/electron/ipc/jobs.js
       // call sites omitting that second argument, which made every
       // brief-sourced plan look invalid and triggered an unwanted
       // re-interpretation or a nulled-out persisted plan) cannot recur now
@@ -5779,7 +5780,7 @@ export default [
       // not merely defined-but-unregistered.
       assert(CURRENT_SCHEMA_VERSION === 12,
         `CURRENT_SCHEMA_VERSION must be 12 after the Interview Helper node removal migration lands, got ${CURRENT_SCHEMA_VERSION}`);
-      const source = await fs.promises.readFile(path.resolve('src/utils/serializationUtils.js'), 'utf8');
+      const source = await fs.promises.readFile(path.resolve('shared/src/utils/serializationUtils.js'), 'utf8');
       const migrationsStart = source.indexOf('const MIGRATIONS = [');
       const migrationsEnd = source.indexOf('\n];', migrationsStart);
       assert(migrationsStart >= 0 && migrationsEnd > migrationsStart, 'the MIGRATIONS array literal must exist with its documented declaration');
@@ -6332,7 +6333,7 @@ export default [
   {
     name: 'Job Search forwards its manual-AI run identity to fresh and resumed search IPC work',
     run: () => {
-      const source = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const freshStart = source.indexOf('const searchResult = await window.electronAPI.searchJobs({\n        queries: allQueries,');
       const resumeStart = source.indexOf('const searchResult = await window.electronAPI.searchJobs({\n        queries,', freshStart + 1);
       const freshEnd = source.indexOf('      if (cancelled()) return searchRunOutcome', freshStart);
@@ -6363,8 +6364,8 @@ export default [
         'the process lease releases in finally and cannot become a durable false lock after restart/error');
         afterRelease.release();
 
-        const search = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
-        const card = fs.readFileSync(path.resolve('src/nodes/JobSourceCardNode.jsx'), 'utf8');
+        const search = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
+        const card = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSourceCardNode.jsx'), 'utf8');
         const jobs = readJobsSource('coreHandlers');
         assert(search.includes('pauseJobRunAndCancel({')
           && search.includes('runId: jobRunIdRef.current || null')
@@ -6455,7 +6456,7 @@ export default [
   {
     name: 'running Job Search: the all-sites total names every site and sits on its own line (2026-11-22)',
     run: async () => {
-      const { allSitesCollectedLine } = await import('../../src/utils/jobSourceCountLine.js');
+      const { allSitesCollectedLine } = await import('../../apps/job-search/src/utils/jobSourceCountLine.js');
       const line = allSitesCollectedLine(11837, {
         glassdoor: { count: 820 }, linkedin: { count: 3910 }, dice: { count: 5142 }, indeed: { count: 1438 }, google: { count: 476 },
         remoteok: { count: 23 }, usajobs: { count: 14 }, weworkremotely: { count: 14 }, ziprecruiter: { count: 0 },
@@ -6463,9 +6464,9 @@ export default [
       assert(line.startsWith('All sites: Dice 5,142, LinkedIn 3,910, Indeed 1,438, Glassdoor 820, Google for Jobs 476'), line);
       assert(line.includes('11,837 listings found so far across all sites') && line.includes('a job listed on two sites counts twice'), line);
       assert(!line.includes('ZipRecruiter 0'), 'a site with nothing yet is left out');
-      const processing = await fs.promises.readFile(path.resolve('src/nodes/jobsearch/JobSearchProcessingState.jsx'), 'utf8');
+      const processing = await fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchProcessingState.jsx'), 'utf8');
       assert(processing.includes('activeDetailLine, collectedStatus, scoringStatus'), 'the active site line and the all-sites line are separate lines');
-      const dock = await fs.promises.readFile(path.resolve('src/components/ClaudeRunStatus.jsx'), 'utf8');
+      const dock = await fs.promises.readFile(path.resolve('shared/src/components/ClaudeRunStatus.jsx'), 'utf8');
       assert(!dock.includes("entry.lines.join(' · ')"), 'status lines are not run together with the same dot the breakdown uses');
     },
   },

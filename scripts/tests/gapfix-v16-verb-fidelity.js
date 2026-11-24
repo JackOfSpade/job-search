@@ -46,13 +46,13 @@
 import { assert } from './testHelpers.js';
 import {
   APPLICATION_QUALITY_CHECKLIST_VERSION, APPLICATION_QUALITY_CRITERIA, __pasteUnitGroundingErrorsForTests, assertSourceQuoteLinksFinalText, sanitizeQualityReview,
-} from '../../electron/ipc/localAiApplication.js';
-import { authorityEntityEvidenceQuotes, buildApplicationCareerAuthority } from '../../electron/ipc/applicationCareerAuthority.js';
-import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED } from '../../electron/ipc/careerSnapshot.js';
+} from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { authorityEntityEvidenceQuotes, buildApplicationCareerAuthority } from '../../shared/electron/ipc/applicationCareerAuthority.js';
+import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED } from '../../shared/electron/ipc/careerSnapshot.js';
 import {
   ROLE_STRENGTH_CLASSES, SUPPORT_HEAD_NOUNS, candidateActions, describeRoleStrengthFinding,
   roleStrengthFindings, sameActionStem, supportAssertions,
-} from '../../electron/ipc/applicationRoleStrength.js';
+} from '../../apps/job-board/electron/ipc/applicationRoleStrength.js';
 
 // `work` is the thing the candidate maintained; `past`/`ing`/`s`/`base` inflect
 // the action the work performs; `done` is a quote in which the candidate did

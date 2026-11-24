@@ -7,13 +7,13 @@ import {
   isHardBlockSourceWarning,
   isTimedRetrySourceWarning,
   jobSourceWarningAction,
-} from '../../src/utils/jobSourceWarningPolicy.js';
+} from '../../shared/src/utils/jobSourceWarningPolicy.js';
 import {
   GOOGLE_APPLY_LINKS_RATE_LIMITED_CODE,
   buildPendingGoogleApplyRedirects,
   googleApplyLinksRateLimitedWarning,
-} from '../../electron/ipc/browser/manualScraper.js';
-import { applyGoogleApplyLinkRetryResults } from '../../electron/ipc/jobs.js';
+} from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
+import { applyGoogleApplyLinkRetryResults } from '../../dev/electron/ipc/jobs.js';
 
 const NOW = 1_700_000_000_000;
 const CODE = 'google-apply-links-rate-limited';

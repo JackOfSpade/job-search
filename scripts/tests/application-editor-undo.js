@@ -6,8 +6,8 @@
 // the editor's input listener runs. Every fixture is synthetic.
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { buildResumeDocument, embedApplicationSyncConfig } from '../../electron/ipc/resumeHtml.js';
-import { applicationSyncConfig } from '../../electron/ipc/applicationSync.js';
+import { buildResumeDocument, embedApplicationSyncConfig } from '../../apps/job-board/electron/ipc/resumeHtml.js';
+import { applicationSyncConfig } from '../../apps/job-board/electron/ipc/applicationSync.js';
 
 const LETTER = {
   name: 'Sample Person',

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { applicationV2RenderKey, createApplicationV2RenderCache } from '../../electron/ipc/applicationV2RenderCache.js';
-import { createApplicationV2HandoffReuse } from '../../electron/ipc/applicationV2HandoffReuse.js';
-import { applicationRendererAssetDigest, applicationRendererSourceDigest, applicationV2RendererVersion } from '../../electron/ipc/applicationV2RendererVersion.js';
-import { __applicationV2RenderCacheStatsForTests, __setLocalAiRenderPdfForTests, __writeVerifyRenderPhaseForTests } from '../../electron/ipc/localAiApplication.js';
+import { applicationV2RenderKey, createApplicationV2RenderCache } from '../../apps/job-board/electron/ipc/applicationV2RenderCache.js';
+import { createApplicationV2HandoffReuse } from '../../apps/job-board/electron/ipc/applicationV2HandoffReuse.js';
+import { applicationRendererAssetDigest, applicationRendererSourceDigest, applicationV2RendererVersion } from '../../apps/job-board/electron/ipc/applicationV2RendererVersion.js';
+import { __applicationV2RenderCacheStatsForTests, __setLocalAiRenderPdfForTests, __writeVerifyRenderPhaseForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 const inputs = () => ({ html: '<main class="page">Synthetic</main>', letter: { name: 'Synthetic', paragraphs: ['Built tested software.'] },
   variantAttrs: 'data-page="letter"', trustedRenderedRoleDates: ['2020 – 2021'], targetPageCount: 1, rendererVersion: 'renderer-v1' });
@@ -110,10 +110,10 @@ export default [
     run() {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-render-version-'));
       try {
-        fs.mkdirSync(path.join(root, 'electron/ipc'), { recursive: true });
-        for (const name of ['resumeHtml.js', 'resumeRender.js']) fs.writeFileSync(path.join(root, 'electron/ipc', name), name);
+        fs.mkdirSync(path.join(root, 'apps/job-board/electron/ipc'), { recursive: true });
+        for (const name of ['resumeHtml.js', 'resumeRender.js']) fs.writeFileSync(path.join(root, 'apps/job-board/electron/ipc', name), name);
         const sourceDigest = applicationRendererSourceDigest(root);
-        fs.writeFileSync(path.join(root, 'electron/ipc/resumeRender.js'), 'changed-renderer');
+        fs.writeFileSync(path.join(root, 'apps/job-board/electron/ipc/resumeRender.js'), 'changed-renderer');
         assert.notEqual(applicationRendererSourceDigest(root), sourceDigest);
         for (const file of ['colors_and_type.css', 'resume.css', 'cover-letter.css']) fs.writeFileSync(path.join(root, file), file);
         const font = path.join(root, 'font.ttf'); fs.writeFileSync(font, 'synthetic-font');
@@ -137,8 +137,8 @@ export default [
     run() {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-live-version-'));
       try {
-        fs.mkdirSync(path.join(root, 'electron/ipc'), { recursive: true });
-        for (const name of ['resumeHtml.js', 'resumeRender.js']) fs.writeFileSync(path.join(root, 'electron/ipc', name), name);
+        fs.mkdirSync(path.join(root, 'apps/job-board/electron/ipc'), { recursive: true });
+        for (const name of ['resumeHtml.js', 'resumeRender.js']) fs.writeFileSync(path.join(root, 'apps/job-board/electron/ipc', name), name);
         for (const name of ['colors_and_type.css', 'resume.css', 'cover-letter.css']) fs.writeFileSync(path.join(root, name), name);
         for (const name of ['Arial.ttf', 'Georgia.ttf', 'Menlo.ttc']) fs.writeFileSync(path.join(root, name), name);
         const args = { designDir: root, sourceRoot: root, fontContract: { body: 'Arial' }, electronVersion: '44', platform: 'darwin', fontRoots: [root] };
@@ -148,7 +148,7 @@ export default [
         const css = applicationV2RendererVersion(args); assert.notEqual(css, initial);
         fs.appendFileSync(path.join(root, 'Arial.ttf'), ' changed');
         const font = applicationV2RendererVersion(args); assert.notEqual(font, css);
-        fs.appendFileSync(path.join(root, 'electron/ipc/resumeHtml.js'), ' changed');
+        fs.appendFileSync(path.join(root, 'apps/job-board/electron/ipc/resumeHtml.js'), ' changed');
         const source = applicationV2RendererVersion(args); assert.notEqual(source, font);
         assert.notEqual(applicationV2RendererVersion({ ...args, electronVersion: '45' }), source);
         assert.equal(applicationV2RendererVersion({ ...args, electronVersion: '' }), null);

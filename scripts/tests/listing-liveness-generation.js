@@ -1,4 +1,4 @@
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -6,12 +6,12 @@ import electronPkg from 'electron';
 import {
   checkListingForGeneration, createListingLivenessProbe, decideGenerationListingCheck,
   getListingLivenessProbeCounts, isProbeableListingHost, normalizeListingAudit,
-} from '../../electron/ipc/listingLivenessProbe.js';
+} from '../../apps/job-board/electron/ipc/listingLivenessProbe.js';
 import {
   getPreparedOfficialPosting, prepareOfficialPostingForGeneration, registerOfficialPostingGenerationHandlers,
-} from '../../electron/ipc/officialPostingGeneration.js';
-import { mostOfficialSource } from '../../electron/ipc/officialPostingFields.js';
-import { LISTING_LIVENESS_RULES } from '../../electron/ipc/listingLiveness.js';
+} from '../../apps/job-board/electron/ipc/officialPostingGeneration.js';
+import { mostOfficialSource } from '../../shared/electron/ipc/officialPostingFields.js';
+import { LISTING_LIVENESS_RULES } from '../../shared/electron/ipc/listingLiveness.js';
 
 const AT = Date.parse('2026-01-03T12:00:00Z');
 const job = (extra = {}) => ({ title: 'Synthetic Platform Builder', company: 'Northwind Labs', location: 'Lakeview, Ontario',
@@ -55,7 +55,7 @@ export default [
   {
     name: 'Capture navigation pins keep one LinkedIn detail visit and no second Dice fetch',
     run() {
-      const source = fs.readFileSync(new URL('../../electron/extractors/apiExtractors.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-search/electron/extractors/apiExtractors.js', import.meta.url), 'utf8');
       const linkedInStart = source.indexOf('export async function enrichLinkedInDescriptionsBrowser(');
       const linkedInLoopStart = source.indexOf('for (let i = 0; i < enriched.length; i++) {', linkedInStart);
       const linkedInLoopEnd = source.indexOf('  } finally {', linkedInLoopStart);
@@ -77,7 +77,7 @@ export default [
   {
     name: 'Capture navigation pin keeps the ZipRecruiter liveness stamp reachable',
     run() {
-      const source = fs.readFileSync(new URL('../../electron/ipc/browser/manualScraper/expandByNavigation.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-search/electron/ipc/browser/manualScraper/expandByNavigation.js', import.meta.url), 'utf8');
       const expansionStart = source.indexOf('async function expandDescriptionsByNavigation(');
       const mergeStart = source.indexOf('enhanced[i] = mergeExpandedJobDetail(job, {', expansionStart);
       const continuation = source.indexOf('if (text) expandedCount++', mergeStart);
@@ -188,7 +188,7 @@ export default [
   {
     name: 'Generate variant check probes four observable links and omits only structurally or AI confirmed closure',
     async run() {
-      const { checkPostingVariantsForGeneration } = await import('../../electron/ipc/listingLivenessProbe.js');
+      const { checkPostingVariantsForGeneration } = await import('../../apps/job-board/electron/ipc/listingLivenessProbe.js');
       const variants = [
         { location: 'Card only', url: 'https://www.google.com/search?q=synthetic-platform' },
         { location: 'Closed structural', url: 'https://www.linkedin.com/jobs/view/synthetic-closed-structural' },
@@ -229,7 +229,7 @@ export default [
   {
     name: 'Generate variant check shares the tail deadline and preserves undecided variants without changing primary',
     async run() {
-      const { checkPostingVariantsForGeneration } = await import('../../electron/ipc/listingLivenessProbe.js');
+      const { checkPostingVariantsForGeneration } = await import('../../apps/job-board/electron/ipc/listingLivenessProbe.js');
       const variants = [
         { location: 'First', url: 'https://www.dice.com/job-detail/synthetic-first' },
         { location: 'Second', url: 'https://www.dice.com/job-detail/synthetic-second' },
@@ -249,7 +249,7 @@ export default [
   {
     name: 'Generate variant check keeps unclear and unsupported closed answers',
     async run() {
-      const { checkPostingVariantsForGeneration } = await import('../../electron/ipc/listingLivenessProbe.js');
+      const { checkPostingVariantsForGeneration } = await import('../../apps/job-board/electron/ipc/listingLivenessProbe.js');
       const variants = [
         { location: 'Unclear', url: 'https://www.dice.com/job-detail/synthetic-unclear' },
         { location: 'Unsupported', url: 'https://www.dice.com/job-detail/synthetic-unsupported' },

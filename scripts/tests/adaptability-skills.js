@@ -55,10 +55,10 @@ import {
   validateCurrentCareerSnapshot,
   verbatimCareerTranscriptionAuditReceipt,
   vettedCareerSkillInventory,
-} from '../../electron/ipc/careerSnapshot.js';
-import { buildApplicationCareerAuthority, validateAuthorityRoleEvidence, validateAuthoritySkillGroup } from '../../electron/ipc/applicationCareerAuthority.js';
-import { postingNamedAttestedSkillTerms, requiredCareerAttestedSkillTerms, validateStructuredApplicationResume } from '../../electron/ipc/structuredResume.js';
-import { __snapshotCareerSkillEvidenceForTests, assertSourceQuoteLinksFinalText } from '../../electron/ipc/localAiApplication.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
+import { buildApplicationCareerAuthority, validateAuthorityRoleEvidence, validateAuthoritySkillGroup } from '../../shared/electron/ipc/applicationCareerAuthority.js';
+import { postingNamedAttestedSkillTerms, requiredCareerAttestedSkillTerms, validateStructuredApplicationResume } from '../../shared/electron/ipc/structuredResume.js';
+import { __snapshotCareerSkillEvidenceForTests, assertSourceQuoteLinksFinalText } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 import nodeAssert from 'node:assert/strict';
 
 // ---------------------------------------------------------------------------

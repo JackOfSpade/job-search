@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 const readSource = relative => readFileSync(new URL(relative, import.meta.url), 'utf8');
 
-const source = () => readSource('../../src/nodes/JobSearchNode.jsx');
+const source = () => readSource('../../apps/job-search/src/nodes/JobSearchNode.jsx');
 
 const bannerSlice = search => {
   const start = search.indexOf('const manualAiRecoveryBanner = showManualAiRecoveryBanner ? (');

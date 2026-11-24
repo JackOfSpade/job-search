@@ -21,6 +21,7 @@
 // Task API processor and is only allowed with --second task. A task run records provider
 // 'parallel-task', its processor and runId, and costUsd null (Parallel bills it separately); the
 // summary and the run journal state second = task and the processor, so it is never read as a Claude arm.
+import { appSourceUrl } from './lib/app-source.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -43,7 +44,7 @@ const US_STATE_AFTER_COMMA = /,\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|I
 const US_MENTION = /united states/iu;
 const US_ABBREVIATION = /\bUSA\b|\bUS\b/u;
 const EXPERIENCE_BAND_BASIS = 'Use comparable salaries for the listing role and seniority. No published years-to-level ladder was established; do not infer candidate tenure or invent numerical experience bands.';
-const ipc = rel => import(new URL(`../electron/ipc/${rel}`, import.meta.url).href);
+const ipc = rel => import(appSourceUrl(`electron/ipc/${rel}`));
 
 const preferenceBegin = id => `BEGIN RESEARCH ${id}`;
 const preferenceEnd = id => `END RESEARCH ${id}`;
@@ -453,7 +454,7 @@ async function runPreference({ opts, rows, replay, app, researcher, output, log 
     // Fresh module instance per arm: jobPreferences caches research answers for 24h
     // by company+criterion, which would serve arm 1's replies to every later arm and
     // erase the comparison.
-    const prefs = await import(new URL(`../electron/ipc/jobPreferences.js?ab-arm=${arm}-${opts.seed}`, import.meta.url).href);
+    const prefs = await import(new URL(`../shared/electron/ipc/jobPreferences.js?ab-arm=${arm}-${opts.seed}`, import.meta.url).href);
     const callRaw = async prompt => {
       const text = await researcher(arm, prompt, researchIdsInPrompt(prompt));
       if (!text) throw new Error('No valid research reply for this prompt.');
@@ -964,7 +965,7 @@ async function runLocation({ opts, rows, researcher, output, log, location }) {
 async function dryPreference({ opts, rows, replay }) {
   const companies = preferenceCompanies(rows, replay, opts);
   console.log(`dry run: preference · eligible rows ${companies.eligible.length} · companies ${companies.companies} · sampled ${companies.chosen.length} · jobs ${companies.jobs.length}`);
-  const prefs = await import(new URL('../electron/ipc/jobPreferences.js?ab-dry=1', import.meta.url).href);
+  const prefs = await import(new URL('../shared/electron/ipc/jobPreferences.js?ab-dry=1', import.meta.url).href);
   const research = [];
   const assessments = [];
   // Both callbacks are injected, so the dry run builds every prompt through the app's

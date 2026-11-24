@@ -1,11 +1,11 @@
 import { assert } from './testHelpers.js';
 import { readJobsSource } from './jobsSourceFixture.mjs';
 import { buildJobsPipelineSnapshot, getJobsTelemetry } from '../test-dependencies.js';
-import { researchCompensationAssessments } from '../../electron/ipc/jobs.js';
+import { researchCompensationAssessments } from '../../dev/electron/ipc/jobs.js';
 import {
   classifyCompensationLocationGap,
   resolveCompensationLocation,
-} from '../../electron/ipc/jobCompensation.js';
+} from '../../shared/electron/ipc/jobCompensation.js';
 import {
   JOB_LOCATION_LOOKUP_MAX_POSTINGS,
   JOB_LOCATION_LOOKUP_TASK,
@@ -23,8 +23,8 @@ import {
   runJobLocationLookup,
   selectLookupRequests,
   titlesPlausiblyAgree,
-} from '../../electron/ipc/jobLocationLookup.js';
-import { classifyOfficialSourceHost } from '../../electron/ipc/officialSourceHosts.js';
+} from '../../apps/job-board/electron/ipc/jobLocationLookup.js';
+import { classifyOfficialSourceHost } from '../../shared/electron/ipc/officialSourceHosts.js';
 
 const residences = { usa: { country: 'United States', city: 'Austin', subdivision: 'TX' }, canada: { country: 'Canada', city: 'Toronto', subdivision: 'ON' } };
 

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appExecute, appValidate, assertOutsideRepo, findBoardNode, main, matchFlow, parseArgs, parseConfigs, prepareOutDir, replayChildEnv, replayTask, resetResearchedMatches, selectRowsForTask, selectScoringGroup, StopCapture, storedPostingUrls, UNREPLAYABLE_TASKS } from '../ai-task-replay.mjs';
-import { PARALLEL_RESEARCH_TOOLS } from '../../electron/ipc/parallelSearch.js';
+import { PARALLEL_RESEARCH_TOOLS } from '../../shared/electron/ipc/parallelSearch.js';
 import { compensationMap, normalizePostingUrl, officialPostingMap, percentile, preferenceResearchMap, renderText, summarize } from '../ai-task-replay-score.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -523,8 +523,8 @@ export default [
   {
     name: 'ai task replay match: the real resolver captures judge prompts built from re-downloaded pages with a fake fetch, never touching a store',
     async run() {
-      const service = await import('../../electron/ipc/officialPostingService.js');
-      const resolver = await import('../../electron/ipc/officialPostingResolver.js');
+      const service = await import('../../shared/electron/ipc/officialPostingService.js');
+      const resolver = await import('../../shared/electron/ipc/officialPostingResolver.js');
       const jobUrl = 'https://careers.acme.example/jobs/42';
       const row = { id: 'a', title: 'Data Engineer', company: 'Acme', location: 'Berlin', url: 'https://www.linkedin.com/jobs/view/1',
         snippet: 'Build data pipelines.', officialPosting: { outcome: 'found', sourceUrl: jobUrl, alternatives: [] } };

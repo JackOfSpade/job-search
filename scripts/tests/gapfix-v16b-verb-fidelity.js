@@ -37,11 +37,11 @@
 //
 // Every fixture is SYNTHETIC. Nothing in production names any of them.
 import { assert } from './testHelpers.js';
-import { assertSourceQuoteLinksFinalText } from '../../electron/ipc/localAiApplication.js';
+import { assertSourceQuoteLinksFinalText } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 import {
   ROLE_STRENGTH_CLASSES, SUPPORT_HEAD_NOUNS, candidateActions, describeRoleStrengthFinding, roleStrengthFindings, sameActionStem, supportAssertions,
-} from '../../electron/ipc/applicationRoleStrength.js';
-import { relatednessStem } from '../../electron/ipc/applicationClaimGrounding.js';
+} from '../../apps/job-board/electron/ipc/applicationRoleStrength.js';
+import { relatednessStem } from '../../apps/job-board/electron/ipc/applicationClaimGrounding.js';
 
 // `v` is the verb form that agrees with the work (plural or singular) inside a relative clause.
 const DOMAINS = Object.freeze([

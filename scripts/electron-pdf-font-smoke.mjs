@@ -15,8 +15,8 @@ try {
   const source = `
     import { app } from 'electron';
     import fs from 'node:fs/promises';
-    import { buildCoverLetterDocument, buildResumeDocument } from './electron/ipc/resumeHtml.js';
-    import { renderPdf } from './electron/ipc/resumeRender.js';
+    import { buildCoverLetterDocument, buildResumeDocument } from './apps/job-board/electron/ipc/resumeHtml.js';
+    import { renderPdf } from './apps/job-board/electron/ipc/resumeRender.js';
     (async () => {
       app.setPath('userData', ${JSON.stringify(path.join(root, 'profile'))});
       app.on('window-all-closed', () => {});

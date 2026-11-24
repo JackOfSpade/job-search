@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { getKnownTaskIds, taskMaxTokensFor } from '../../electron/ipc/llm.js';
-import { WORKER_RAW_RESEARCH_TASKS, WORKER_RELEASE_ONE_TASKS } from '../../electron/ipc/nonApiAi.js';
-import { cappedHandoff } from '../../electron/ipc/officialPostingService.js';
+import { getKnownTaskIds, taskMaxTokensFor } from '../../shared/electron/ipc/llm.js';
+import { WORKER_RAW_RESEARCH_TASKS, WORKER_RELEASE_ONE_TASKS } from '../../shared/electron/ipc/nonApiAi.js';
+import { cappedHandoff } from '../../shared/electron/ipc/officialPostingService.js';
 import {
   LISTING_LIVENESS_TASK, LISTING_LIVENESS_RESPONSE_SCHEMA, buildListingLivenessRequest,
-} from '../../electron/ipc/listingLivenessAi.js';
+} from '../../apps/job-board/electron/ipc/listingLivenessAi.js';
 
 const member = {
   row: { source: 'ziprecruiter', jobkey: 'synthetic-transport', title: 'Synthetic Engineer', company: 'Example Works', location: 'Remote' },

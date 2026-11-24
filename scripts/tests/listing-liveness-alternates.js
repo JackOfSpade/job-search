@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { collectListingAlternates, restoreListingAlternates, carryListingAlternates } from '../../electron/ipc/listingLivenessAlternates.js';
-import { listingEvidenceKey } from '../../electron/ipc/listingLivenessStore.js';
+import { collectListingAlternates, restoreListingAlternates, carryListingAlternates } from '../../shared/electron/ipc/listingLivenessAlternates.js';
+import { listingEvidenceKey } from '../../shared/electron/ipc/listingLivenessStore.js';
 
 const at = '2026-10-26T12:00:00.000Z';
 const posting = { level: 'L2', outcome: 'found', employer: 'Northwind Labs' };

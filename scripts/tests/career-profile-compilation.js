@@ -1,15 +1,15 @@
-import { createDecisionLedger, recordDecision, editTargetKey } from '../../electron/ipc/careerProfileEdits.js';
+import { createDecisionLedger, recordDecision, editTargetKey } from '../../shared/electron/ipc/careerProfileEdits.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import nodeAssert from 'node:assert';
-import { resolveCompensationCareerInput, resolveCompensationCareerInputs } from '../../electron/ipc/jobs.js';
+import { resolveCompensationCareerInput, resolveCompensationCareerInputs } from '../../dev/electron/ipc/jobs.js';
 import { __careerPageValidationDiagnosticForTests, __crossPageRulingForTests } from '../test-dependencies.js';
-import { __editRepairPageForTests } from '../../electron/ipc/careerSnapshot.js';
+import { __editRepairPageForTests } from '../../shared/electron/ipc/careerSnapshot.js';
 import { assert } from './testHelpers.js';
-import { MAX_SOURCE_GROUNDING_QUOTE_CHARS } from '../../electron/ipc/applicationSourceLimits.js';
-import { careerDataProjectProvenanceHeadingForName, resumeRoleLocationFailures } from '../../electron/ipc/jobApplication.js';
+import { MAX_SOURCE_GROUNDING_QUOTE_CHARS } from '../../shared/electron/ipc/applicationSourceLimits.js';
+import { careerDataProjectProvenanceHeadingForName, resumeRoleLocationFailures } from '../../apps/job-board/electron/ipc/jobApplication.js';
 import {
   buildCareerProfileCompilePrompt,
   approvedCareerEvidenceCatalog,
@@ -51,7 +51,7 @@ import {
   validateCurrentCareerSnapshot,
   verbatimCareerTranscriptionAuditReceipt,
   writeCareerSnapshotAtomically,
-} from '../../electron/ipc/careerSnapshot.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
 
 function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
@@ -2612,7 +2612,7 @@ export default [
         const corpus = buildCareerSourceCorpus(sourceFiles());
         const snapshot = {
           schemaVersion: CAREER_SNAPSHOT_SCHEMA_VERSION, status: 'approved', snapshotId: careerSnapshotId(corpus), inputFingerprint: corpus.inputFingerprint,
-          sourceFingerprint: corpus.sourceFingerprint, compilationContract: (await import('../../electron/ipc/careerSnapshot.js')).CAREER_SNAPSHOT_COMPILATION_CONTRACT,
+          sourceFingerprint: corpus.sourceFingerprint, compilationContract: (await import('../../shared/electron/ipc/careerSnapshot.js')).CAREER_SNAPSHOT_COMPILATION_CONTRACT,
           approvedAt: '2026-10-07T00:00:00.000Z', sources: corpus.sources, segments: corpus.segments,
           profile: validProfile(corpus), auditHistory: [],
         };

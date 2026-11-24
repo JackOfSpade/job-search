@@ -11,7 +11,7 @@ export default [
   {
     name: 'a Job Search starts its own searches: nothing is handed to a Job Board',
     run() {
-      const search = readSource('../../src/nodes/JobSearchNode.jsx');
+      const search = readSource('../../apps/job-search/src/nodes/JobSearchNode.jsx');
       assert(!search.includes('deferDirectSearchToBoard'), 'no start is deferred to a Board');
       assert(!search.includes('Run from Job Board') && !search.includes('runForJobBoard'), 'no "run it from the Board" toast survives');
       assert(search.includes('const connectedToJobBoard = useStore('), 'the connection is still known, for wording only');
@@ -21,7 +21,7 @@ export default [
   {
     name: 'runPipeline no longer refuses a search started from the card',
     run() {
-      const search = readSource('../../src/nodes/JobSearchNode.jsx');
+      const search = readSource('../../apps/job-search/src/nodes/JobSearchNode.jsx');
       const start = search.indexOf('const runPipeline = useCallback');
       const end = search.indexOf('const startProcessing = useCallback', start);
       assert(start >= 0 && end > start, 'runPipeline must exist before startProcessing');
@@ -35,13 +35,13 @@ export default [
   {
     name: 'the card offers Run Search and Search for new jobs; a failed compile retry still only compiles',
     run() {
-      const search = readSource('../../src/nodes/JobSearchNode.jsx');
+      const search = readSource('../../apps/job-search/src/nodes/JobSearchNode.jsx');
       assert(search.includes('>Run Search</button>'), 'a compiled card offers Run Search');
       assert(search.includes("title: 'Already searched in the last 24 hours'"), 'a search refused by the 24-hour rule says so');
       assert(!search.includes('>Connect a Job Board to search.</p>'), 'the connect-a-Board hint is gone');
       assert(search.includes("onSearchAgain={controlsLocked ? null : () => handleRerun({ frameSourceCards: false })}"),
         'a finished card can search again');
-      const done = readSource('../../src/nodes/jobsearch/JobSearchDoneState.jsx');
+      const done = readSource('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx');
       assert(done.includes('Search for new jobs') && done.includes('onSearchAgain'), 'the finished state renders the button');
       assert(done.includes("jobsLabel(count, 'listing sent', 'listings sent')"), 'a finished run says how many listings it sent');
       assert(done.includes('The connected Job Board scores these listings and shows them as they arrive.'),
@@ -59,7 +59,7 @@ export default [
   {
     name: 'a Job Search run ends once its listings are sent: no preference check and no scoring on the Search side',
     run() {
-      const search = readSource('../../src/nodes/JobSearchNode.jsx');
+      const search = readSource('../../apps/job-search/src/nodes/JobSearchNode.jsx');
       const evaluateStart = search.indexOf('const evaluatePreferencesForRun = useCallback');
       const evaluate = search.slice(evaluateStart, search.indexOf('window.electronAPI.evaluateJobPreferences', evaluateStart));
       assert(evaluate.includes('return unevaluatedPreferenceResult(fallbackJobs);'),
@@ -76,7 +76,7 @@ export default [
   {
     name: 'no legacy auto-start or stale re-scan copy survives on the card',
     run() {
-      const search = readSource('../../src/nodes/JobSearchNode.jsx');
+      const search = readSource('../../apps/job-search/src/nodes/JobSearchNode.jsx');
       const autoStartAt = search.indexOf('Legacy file auto-start suppressed');
       assert(autoStartAt >= 0, 'the suppressed legacy file auto-start still logs why the persisted path did not start');
       const autoStartEnd = search.indexOf('const continueSavedJobsRescore = useCallback', autoStartAt);

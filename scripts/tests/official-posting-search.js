@@ -5,14 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { ipcMain } from 'electron';
-import { __registerJobsHandlersForTests, getJobsTelemetry, reconcileSearchFunnel, registerJobsHandlers } from '../../electron/ipc/jobs.js';
-import { claimJobAnalysisOperationAuthority } from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
-import { readRunState, sanitizeLastRunReceipt } from '../../electron/ipc/jobRunStaging.js';
+import { __registerJobsHandlersForTests, getJobsTelemetry, reconcileSearchFunnel, registerJobsHandlers } from '../../dev/electron/ipc/jobs.js';
+import { claimJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
+import { readRunState, sanitizeLastRunReceipt } from '../../shared/electron/ipc/jobRunStaging.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
-import { reconcileGlassdoorSalaryFromDescription } from '../../src/utils/jobSalaryReconciliation.js';
-import { filterNonEnglishJobs } from '../../src/utils/jobLanguage.js';
-import { withListingClosed } from '../../electron/ipc/officialPostingBoardClosed.js';
-import { RESEARCH_MIN_FIT_SCORE } from '../../electron/ipc/researchGate.js';
+import { reconcileGlassdoorSalaryFromDescription } from '../../apps/job-search/src/utils/jobSalaryReconciliation.js';
+import { filterNonEnglishJobs } from '../../shared/src/utils/jobLanguage.js';
+import { withListingClosed } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
+import { RESEARCH_MIN_FIT_SCORE } from '../../shared/electron/ipc/researchGate.js';
 
 const englishDescription = 'Responsibilities include building reliable software and documenting system requirements with the operations team. '.repeat(8);
 const frenchDescription = 'Nous recherchons une personne pour rejoindre notre équipe. Vous serez responsable de développer des applications et de travailler avec les équipes techniques. '.repeat(8);
@@ -21,7 +21,7 @@ export default [
   {
     name: 'official-posting search: LinkedIn recovery settles rows without research, progress or lookups and keeps only primarily English descriptions',
     run() {
-      const source = [readJobsSource('jobs'), readJobsSource('recoveryHandlers')].join('\n');
+      const source = [readJobsSource('registration'), readJobsSource('recoveryHandlers')].join('\n');
       const settler = source.slice(source.indexOf('const settleScrapedRowsForScoring = async'), source.indexOf('void pruneStaleUnsavedAnalysisArtifacts();'));
       assert.ok(settler.length > 200, 'the scrape-time settler is still the single boundary');
       // Search paths no longer research: the settler takes no progress reporter and makes no lookup, liveness or dedup call.
@@ -152,7 +152,7 @@ export default [
   {
     name: 'official-posting search: source continuations settle (without research) before score-safe snapshot and reply checkpoints',
     run() {
-      const source = readJobsSources('jobs', 'searchHandlers');
+      const source = readJobsSources('registration', 'searchHandlers');
       const block = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
       const recoverySource = readJobsSource('recoveryHandlers');
       const recoveryBlock = (start, end) => recoverySource.slice(recoverySource.indexOf(start), recoverySource.indexOf(end, recoverySource.indexOf(start)));

@@ -1,5 +1,5 @@
 // The Parallel Task API as a measurement arm only. The app itself researches with Parallel
-// Search (electron/ipc/parallelSearch.js); this arm hands the whole research prompt to
+// Search (shared/electron/ipc/parallelSearch.js); this arm hands the whole research prompt to
 // Parallel's asynchronous Task API instead, which runs its own processor and returns the
 // finished text. The key is read from the Keychain by the caller and never printed here.
 //

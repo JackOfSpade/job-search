@@ -31,6 +31,7 @@
 // while every other task keeps its production profile. --max-calls 0 means no
 // cap.
 //   node --import ./scripts/test-stubs/register.mjs scripts/claude-effort-ladder.mjs summarize --out <dir>
+import { appSourceUrl } from './lib/app-source.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -99,7 +100,7 @@ let appPromise = null;
  */
 function loadApp() {
   if (!appPromise) {
-    const ipc = rel => import(new URL(`../electron/ipc/${rel}`, import.meta.url).href);
+    const ipc = rel => import(appSourceUrl(`electron/ipc/${rel}`));
     appPromise = Promise.all([
       ipc('nonApiAi.js'), ipc('claudeTaskWorker.js'), ipc('claudeTaskProfiles.js'),
       ipc('claudeApplicationSdkStage.js'), ipc('claudeApplicationRunner.js'),
@@ -412,7 +413,7 @@ export async function defaultRunStage({ binary, env, cwd, text, systemAppend, mo
   if (route) {
     // A DeepSeek arm: the same stateless text call a routed task makes. It cannot read page images.
     if (Array.isArray(pageImages) && pageImages.length) throw new Error('A DeepSeek arm cannot replay a record with page images.');
-    const offload = await import(new URL('../electron/ipc/offloadTextCall.js', import.meta.url).href);
+    const offload = await import(new URL('../shared/electron/ipc/offloadTextCall.js', import.meta.url).href);
     return offload.offloadTextCall({ messages: offload.handoffMessages({ text, systemAppend }), route, reasoning: effort, tag: 'ladder' });
   }
   const modules = await loadApp();
@@ -447,7 +448,7 @@ let writeVerifyPromise = null;
 /** The app's write-verify validator, imported once and only when 'pick' needs it. */
 function loadWriteVerify() {
   if (!writeVerifyPromise) {
-    writeVerifyPromise = import(new URL('../electron/ipc/applicationWriteVerify.js', import.meta.url).href);
+    writeVerifyPromise = import(new URL('../apps/job-board/electron/ipc/applicationWriteVerify.js', import.meta.url).href);
   }
   return writeVerifyPromise;
 }

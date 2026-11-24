@@ -18,14 +18,14 @@ import {
   rebindJobContinuationOwners,
   releaseJobContinuationExecution,
   validateJobContinuationExecution,
-} from '../../electron/ipc/jobContinuation.js';
+} from '../../shared/electron/ipc/jobContinuation.js';
 import {
   acquireCanvasRecoveryRead,
   withCanvasRecoveryOwner,
   withCanvasRecoveryRebind,
-} from '../../electron/ipc/canvasRecoveryPaths.js';
-import { claimJobAnalysisOperationAuthority, withCurrentJobAnalysisOperationAuthority } from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
-import { getJobAnalysisPaths, rebindJobAnalysisRecoveryOwners } from '../../electron/ipc/jobAnalysisPaths.js';
+} from '../../shared/electron/ipc/canvasRecoveryPaths.js';
+import { claimJobAnalysisOperationAuthority, withCurrentJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
+import { getJobAnalysisPaths, rebindJobAnalysisRecoveryOwners } from '../../shared/electron/ipc/jobAnalysisPaths.js';
 import {
   JOB_RUN_COLLECTION_DISPOSITION,
   clearRunWithResult,
@@ -35,19 +35,19 @@ import {
   readRunState,
   recordSourcePage,
   startRun,
-} from '../../electron/ipc/jobRunStaging.js';
+} from '../../shared/electron/ipc/jobRunStaging.js';
 import {
   backgroundJobResumeRequest,
   createWorkspaceStartupRecoveryCoordinator,
   hiddenJobContinuationEntry,
   workspaceStartupRecoverySignature,
-} from '../../src/utils/workspaceStartupRecovery.js';
+} from '../../shared/src/utils/workspaceStartupRecovery.js';
 import {
   jobContinuationAppliedReceipt,
   upsertJobContinuationAppliedReceipt,
-} from '../../src/utils/jobContinuationReceipt.js';
-import { moduleFingerprint } from '../../src/nodes/jobboard/mergeJobs.js';
-import { normalizeJobCollectionLimits } from '../../src/utils/jobCollectionLimits.js';
+} from '../../shared/src/utils/jobContinuationReceipt.js';
+import { moduleFingerprint } from '../../shared/src/nodes/jobboard/mergeJobs.js';
+import { normalizeJobCollectionLimits } from '../../shared/src/utils/jobCollectionLimits.js';
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -205,7 +205,7 @@ export default [
         'a crash/remount before autosave replays the exact staged terminal result without provider work');
         releaseJobContinuationExecution(begunA.intent.intentId, replayClaim.leaseToken, senderC);
 
-        const restarted = await import(`../../electron/ipc/jobContinuation.js?restart=${Date.now()}`);
+        const restarted = await import(`../../shared/electron/ipc/jobContinuation.js?restart=${Date.now()}`);
         const restartClaim = await restarted.claimJobContinuation(canvasA, {
           ...identityA, intentId: begunA.intent.intentId, autoResume: true, automaticOperation: 'replay',
         }, { sender: senderC });
@@ -439,7 +439,7 @@ export default [
         assert(retireAckClaim.ok && retired.ok && retired.removed && (await listJobContinuations(retireAfter, retireIdentity.nodeId)).length === 0,
           'retirement follows the adopted alias and cannot deadlock or leave an orphan');
 
-        const sourceCard = fs.readFileSync(path.resolve('src/nodes/JobSourceCardNode.jsx'), 'utf8');
+        const sourceCard = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSourceCardNode.jsx'), 'utf8');
         {
           const releaseAt = sourceCard.indexOf('await window.electronAPI?.releaseJobContinuation?.');
           const retireAt = sourceCard.indexOf('if (shouldRetireSupersededContinuation)', releaseAt);
@@ -719,7 +719,7 @@ export default [
           && legacyBlockedSources.every(sourceId => finishedState.manifest.sources[sourceId].status === 'blocked'),
         'six completed sources remain reusable and the three blocked providers are never relabelled or retried by Finish');
 
-        const jobSearchSource = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+        const jobSearchSource = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
         const jobsMainSource = readJobsSources('jobs', 'searchHandlers');
         assert(jobSearchSource.includes('>Finish with saved listings</button>')
           && jobSearchSource.includes('Resume continues only remaining sources from their per-query checkpoints; an interrupted load-more query may replay from its first view'),
@@ -1018,7 +1018,7 @@ export default [
         assert(sameEpochPlan.find(entry => entry.kind === 'jobcontinuation')?.state === 'awaiting-canvas-save',
           'same-process remount neither replays nor acknowledges a terminal result already applied to React state');
 
-        const restarted = await import(`../../electron/ipc/jobContinuation.js?hidden-restart=${Date.now()}`);
+        const restarted = await import(`../../shared/electron/ipc/jobContinuation.js?hidden-restart=${Date.now()}`);
         const laterPlan = await createWorkspaceStartupRecoveryCoordinator({
           listJobContinuations: args => restarted.listJobContinuations(args.canvasFilePath, args.nodeId),
         }).discover({ canvasFilePath: canvas, rootNodes: [root] });
@@ -1085,7 +1085,7 @@ export default [
       runRecoveryEffect([changed]);
       assert(sidecarDiscoveries === 2 && settingsReads === 2,
         'a recovery-relevant generation change re-runs discovery exactly once');
-      const hookSource = fs.readFileSync(path.resolve('src/hooks/useWorkspaceStartupRecovery.js'), 'utf8');
+      const hookSource = fs.readFileSync(path.resolve('shared/src/hooks/useWorkspaceStartupRecovery.js'), 'utf8');
       assert(hookSource.includes('recoverySignature, updateNodeDataGlobally')
         && !hookSource.includes('moduleRunQueue, rootNodes, updateNodeDataGlobally'),
       'the effect is keyed by the recovery signature rather than ReactFlow array identity');
@@ -1101,7 +1101,7 @@ export default [
   {
     name: 'startup recovery defers one failing entry, and hook failures are contained',
     run: async () => {
-      const hook = (file) => readFileSync(new URL(`../../src/hooks/${file}`, import.meta.url), 'utf8');
+      const hook = (file) => readFileSync(new URL(`../../shared/src/hooks/${file}`, import.meta.url), 'utf8');
       const recovery = hook('useWorkspaceStartupRecovery.js');
       assert(recovery.includes('})().catch((error) => {')
         && recovery.includes("state: 'provider-deferred', error: error?.message || String(error) };\n      })));")

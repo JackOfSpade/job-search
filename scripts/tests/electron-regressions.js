@@ -1,24 +1,24 @@
-import { attachRendererRecovery, hasStoppedRenderer, recordRendererCrash, readRendererCrashes, buildRendererCrashMarkdown } from '../../electron/rendererRecovery.js';
+import { attachRendererRecovery, hasStoppedRenderer, recordRendererCrash, readRendererCrashes, buildRendererCrashMarkdown } from '../../shared/electron/rendererRecovery.js';
 import { readJobsSources } from './jobsSourceFixture.mjs';
-import { estimateUndoSnapshotBytes, undoHistoryLimit, UNDO_MEMORY_BUDGET_BYTES } from '../../src/utils/undoMemoryBudget.js';
+import { estimateUndoSnapshotBytes, undoHistoryLimit, UNDO_MEMORY_BUDGET_BYTES } from '../../shared/src/utils/undoMemoryBudget.js';
 import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
-import { getRecentLogs } from '../../electron/logger.js';
-import { createPendingGlobalQuitDeferral } from '../../electron/utils/quitDeferral.js';
-import { beginSenderQuitPause, drainSenderNodeTasksForQuit, getCurrentIpcRequestContext, isAppQuitPauseReason, releaseSenderQuitPause } from '../../electron/ipc/ipcUtils.js';
-import { registerNetworkHandlers } from '../../electron/ipc/network.js';
-import { WORKSPACE_MAX_BYTES, workspaceSaveTooLargeError } from '../../electron/ipc/filesystem.js';
+import { getRecentLogs } from '../../shared/electron/logger.js';
+import { createPendingGlobalQuitDeferral } from '../../shared/electron/utils/quitDeferral.js';
+import { beginSenderQuitPause, drainSenderNodeTasksForQuit, getCurrentIpcRequestContext, isAppQuitPauseReason, releaseSenderQuitPause } from '../../shared/electron/ipc/ipcUtils.js';
+import { registerNetworkHandlers } from '../../shared/electron/ipc/network.js';
+import { WORKSPACE_MAX_BYTES, workspaceSaveTooLargeError } from '../../shared/electron/ipc/filesystem.js';
 import {
   initialCanvasWindowSpec,
   openOrFocusCanvasWindow,
   resolveSafeCanvasFilePath,
   secondInstanceCanvasWindowSpec,
-} from '../../electron/canvasCommandLine.js';
+} from '../../shared/electron/canvasCommandLine.js';
 import {
   ACCEPTANCE_NO_NATIVE_MENU_FLAG,
   acceptanceActivationPolicy,
   shouldSuppressNativeApplicationMenu,
-} from '../../electron/utils/acceptanceNoNativeMenu.js';
+} from '../../shared/electron/utils/acceptanceNoNativeMenu.js';
 import {
   abortNodeTasks,
   abortNodeTasksAndWait,
@@ -704,10 +704,10 @@ export default [
       assert(timedOut.timedOut, 'background cleanup must return at its finite timeout');
 
       const [mainSource, smokeSource] = await Promise.all([
-        fs.promises.readFile(path.resolve('electron/main.js'), 'utf8'),
+        fs.promises.readFile(path.resolve('shared/electron/main.js'), 'utf8'),
         fs.promises.readFile(path.resolve('scripts/electron-smoke.js'), 'utf8'),
       ]);
-      assert(/if \(isBackgroundE2E\) \{[\s\S]*?event\.preventDefault\(\);[\s\S]*?if \(backgroundE2ECleanupInFlight\) return;[\s\S]*?isQuitting = true;[\s\S]*?backgroundE2ECleanupInFlight = runBackgroundE2EShutdownCleanup\(\{[\s\S]*?closeAllAuthWindows,[\s\S]*?closeAllPages,[\s\S]*?closeStealthBrowser,[\s\S]*?stopApplicationSyncServer,[\s\S]*?\}\);[\s\S]*?await backgroundE2ECleanupInFlight;[\s\S]*?app\.exit\(0\);/.test(mainSource),
+      assert(/if \(isBackgroundE2E\) \{[\s\S]*?event\.preventDefault\(\);[\s\S]*?if \(backgroundE2ECleanupInFlight\) return;[\s\S]*?isQuitting = true;[\s\S]*?backgroundE2ECleanupInFlight = runBackgroundE2EShutdownCleanup\(\{[\s\S]*?closeAllAuthWindows,[\s\S]*?closeAllPages,[\s\S]*?closeStealthBrowser,[\s\S]*?stopApplicationSyncServer: stopAppModules,[\s\S]*?\}\);[\s\S]*?await Promise\.allSettled\(\[shutdownAppModules\(\)\]\);[\s\S]*?await backgroundE2ECleanupInFlight;[\s\S]*?app\.exit\(0\);/.test(mainSource),
         'background before-quit must suppress every re-entry until bounded cleanup has completed and app.exit owns termination');
       assert(/if \(isQuitting\) \{\s*event\.preventDefault\(\);\s*return;\s*\}/.test(mainSource),
         'the production-only quit branch must suppress re-entrant default termination while cleanup owns shutdown');
@@ -1602,7 +1602,7 @@ export default [
       const registrationLogs = getRecentLogs().filter(entry => (
         entry.level === 'info' && entry.message.includes(`channel ${channel}`)
       ));
-      const jobs = fs.readFileSync(path.resolve('electron/ipc/jobs/coreHandlers.js'), 'utf8');
+      const jobs = fs.readFileSync(path.resolve('shared/electron/ipc/jobs/coreHandlers.js'), 'utf8');
       const peekStart = jobs.indexOf("handleSafe('peek-job-run'");
       const peekEnd = jobs.indexOf("handleSafe('pause-job-run'", peekStart);
       const peekHandler = jobs.slice(peekStart, peekEnd);
@@ -1890,8 +1890,8 @@ export default [
       'an unrelated validated survivor must not broaden the candidate authorization or block normal trash');
 
       const [preload, filesystem] = await Promise.all([
-        fs.promises.readFile(path.resolve('electron/preload.js'), 'utf8'),
-        fs.promises.readFile(path.resolve('electron/ipc/filesystem.js'), 'utf8'),
+        fs.promises.readFile(path.resolve('shared/electron/preload.js'), 'utf8'),
+        fs.promises.readFile(path.resolve('shared/electron/ipc/filesystem.js'), 'utf8'),
       ]);
       assert(preload.includes("deleteOSFile: (filePath, protectedPaths = []) => ipcRenderer.invoke('delete-os-file', {")
         && preload.includes('protectedPaths,')

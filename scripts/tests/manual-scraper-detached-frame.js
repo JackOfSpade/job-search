@@ -10,10 +10,10 @@ import {
   isDetachedDetailFrameError,
   pageUnreadableWarning,
   resolveManualSourceStopReason,
-} from '../../electron/ipc/browser/manualScraper.js';
-import { isUnreadablePage } from '../../electron/ipc/browser/manualScraper/pageReadiness.js';
-import { runExtractor } from '../../electron/ipc/browser/manualScraper/listWalk.js';
-import { isDetachedFrameError } from '../../electron/ipc/browser/manualScraper/detailParsing.js';
+} from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
+import { isUnreadablePage } from '../../shared/electron/ipc/browser/manualScraper/pageReadiness.js';
+import { runExtractor } from '../../apps/job-search/electron/ipc/browser/manualScraper/listWalk.js';
+import { isDetachedFrameError } from '../../shared/electron/ipc/browser/manualScraper/detailParsing.js';
 
 // Puppeteer's exact wording from the ZipRecruiter run that lost every row.
 const DETACHED = "Attempted to use detached Frame 'F35FF1A2C0D6'.";
@@ -167,7 +167,7 @@ export default [{
 }, {
   name: 'walk recovers a detached list page once per query and never reports it as an extractor fault',
   run() {
-    const src = read('electron/ipc/browser/manualScraper.js');
+    const src = read('apps/job-search/electron/ipc/browser/manualScraper.js');
     // The page binding is reassignable so the walk follows the replacement.
     assert.match(src, /let \{ page \} = platform;/);
     assert.doesNotMatch(src, /const \{ page, navStatusRef \} = platform;/);
@@ -207,7 +207,7 @@ export default [{
 }, {
   name: 'readiness never counts an unreadable probe as clean (source pin)',
   run() {
-    const src = read('electron/ipc/browser/manualScraper/pageReadiness.js');
+    const src = read('shared/electron/ipc/browser/manualScraper/pageReadiness.js');
     const probeGate = src.indexOf('if (probeFailed) {');
     const cleanTimer = src.indexOf('if (cleanSince === null) cleanSince = Date.now();');
     assert.ok(probeGate > 0 && cleanTimer > probeGate, 'the unreadable-probe gate precedes the stable-clean timer');
@@ -223,11 +223,11 @@ export default [{
     assert.equal(warning.severity, 'block');
     assert.match(warning.evidence, /results page stopped responding to the scraper \(search 1 of 9, page 1\)/);
     assert.doesNotMatch(warning.suggestion, /window/);
-    assert.match(read('electron/ipc/bugReport/jobsSnapshot.js'), /v\.stopReason === 'page-unreadable'/);
-    const nav = read('electron/ipc/browser/manualScraper/expandByNavigation.js');
+    assert.match(read('shared/electron/ipc/bugReport/jobsSnapshot.js'), /v\.stopReason === 'page-unreadable'/);
+    const nav = read('apps/job-search/electron/ipc/browser/manualScraper/expandByNavigation.js');
     assert.match(nav, /detailWaitResult === 'page-detached'\s*\? 'detail-page-detached'/);
-    assert.match(read('electron/ipc/browser/manualScraper/glassdoorLocation.js'), /if \(originReady === 'page-detached'\) \{/);
-    const readiness = read('electron/ipc/browser/manualScraper/pageReadiness.js');
+    assert.match(read('apps/job-search/electron/ipc/browser/manualScraper/glassdoorLocation.js'), /if \(originReady === 'page-detached'\) \{/);
+    const readiness = read('shared/electron/ipc/browser/manualScraper/pageReadiness.js');
     assert.ok(readiness.indexOf('if (probeFailed) {') < readiness.indexOf('    terminalSince = null;\n'), 'an unreadable probe does not reset the terminal timer');
   },
 }];

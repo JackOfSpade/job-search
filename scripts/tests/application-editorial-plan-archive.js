@@ -3,8 +3,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { loadEditorialPlan, saveEditorialPlan } from '../../electron/ipc/applicationEditorialPlanArchive.js';
-import { EDITORIAL_PLAN_VERSION } from '../../electron/ipc/applicationEditorialPlan.js';
+import { loadEditorialPlan, saveEditorialPlan } from '../../apps/job-board/electron/ipc/applicationEditorialPlanArchive.js';
+import { EDITORIAL_PLAN_VERSION } from '../../apps/job-board/electron/ipc/applicationEditorialPlan.js';
 
 const IDS = ['host.career.achievement.freight-1.1', 'host.career.project.library-plan.1'];
 const SOURCE_DIGEST = 'a'.repeat(64);

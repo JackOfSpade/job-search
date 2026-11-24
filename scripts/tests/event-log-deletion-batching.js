@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { EventLoggerSingleton } from '../../src/utils/EventLogger.js';
-import { eventHistoryHeading } from '../../electron/ipc/bugReport/clipboardCap.js';
+import { EventLoggerSingleton } from '../../shared/src/utils/EventLogger.js';
+import { eventHistoryHeading } from '../../shared/electron/ipc/bugReport/clipboardCap.js';
 import { assert } from './testHelpers.js';
 
 export default [
@@ -50,16 +50,16 @@ export default [
         && events.includes('[JobCard] dismissed id=restored-card'),
       'ordinary deletions and manual Job Card dismissals must remain individually logged');
 
-      const canvas = fs.readFileSync(path.resolve('src/Canvas.jsx'), 'utf8');
-      const cleanup = fs.readFileSync(path.resolve('src/nodes/_shared/hubChildCleanup.js'), 'utf8');
-      const board = fs.readFileSync(path.resolve('src/nodes/JobBoardNode.jsx'), 'utf8');
+      const canvas = fs.readFileSync(path.resolve('shared/src/Canvas.jsx'), 'utf8');
+      const cleanup = fs.readFileSync(path.resolve('shared/src/nodes/_shared/hubChildCleanup.js'), 'utf8');
+      const board = fs.readFileSync(path.resolve('apps/job-board/src/nodes/JobBoardNode.jsx'), 'utf8');
       assert(canvas.includes('EventLogger.logNodeRemoval(ch.id)')
         && canvas.includes('EventLogger.logEdgeRemoval(ch.id)'),
       'Canvas must route removal callbacks through the scoped suppression gate');
       assert(cleanup.includes('jobCardDismissalIds: owned.filter(n => n.type === \'jobcard\')')
         && cleanup.includes('EventLogger.beginRemovalBatch({'),
       'the child deletion helper must register exact node, edge, and Job Card dismissal IDs before deleting them');
-      const deletionHook = fs.readFileSync(path.resolve('src/hooks/useCanvasOSDeletion.js'), 'utf8');
+      const deletionHook = fs.readFileSync(path.resolve('shared/src/hooks/useCanvasOSDeletion.js'), 'utf8');
       assert(deletionHook.includes('EventLogger.logJobCardDismissal(cardId, hubId, stats.resultCount)'),
         'the Job Card deletion audit must pass through the scoped suppression gate');
       assert(board.includes('removalLogSummary: `[JobBoard] child cascade requested id=${id}`'),

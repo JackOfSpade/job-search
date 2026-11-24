@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createModuleRunQueue } from '../../src/utils/moduleRunQueue.js';
-import { createRunOwnershipGuard } from '../../src/utils/runOwnership.js';
-import * as receipts from '../../src/utils/jobCareerCompilationReceipt.js';
-import { buildSavedJobsRescoreMarker, currentSavedJobsRescoreSkip, savedJobVersionsToCompare, savedJobsRescoreDecision, savedJobsRescoreSkipPatch } from '../../src/utils/jobSearchSplitClear.js';
+import { createModuleRunQueue } from '../../shared/src/utils/moduleRunQueue.js';
+import { createRunOwnershipGuard } from '../../apps/job-search/src/utils/runOwnership.js';
+import * as receipts from '../../shared/src/utils/jobCareerCompilationReceipt.js';
+import { buildSavedJobsRescoreMarker, currentSavedJobsRescoreSkip, savedJobVersionsToCompare, savedJobsRescoreDecision, savedJobsRescoreSkipPatch } from '../../shared/src/utils/jobSearchSplitClear.js';
 
-const source = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
 function callback(name, env) {
   const start = source.indexOf(`const ${name} = useCallback(`) + `const ${name} = useCallback(`.length;
   const end = source.indexOf('\n  }, [', start) + '\n  }'.length;

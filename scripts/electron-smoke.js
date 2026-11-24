@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { _electron as electron } from 'playwright';
-import { buildResumeDocument } from '../electron/ipc/resumeHtml.js';
-import { BACKGROUND_E2E_SHUTDOWN_TIMEOUT_MS } from '../electron/utils/backgroundE2e.js';
+import { buildResumeDocument } from '../apps/job-board/electron/ipc/resumeHtml.js';
+import { BACKGROUND_E2E_SHUTDOWN_TIMEOUT_MS } from '../shared/electron/utils/backgroundE2e.js';
 import { pollUntil } from './lib/electron-smoke.mjs';
 
 // `applicationPdfReconcile` must leave pdf.js to Electron main's Node resolver.

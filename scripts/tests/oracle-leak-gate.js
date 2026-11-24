@@ -206,24 +206,24 @@ export default [
         const runGate = (root, env = {}) => spawnSync(process.execPath, [GATE], {
           encoding: 'utf8', env: { PATH: process.env.PATH, CAREER_ORACLE_PATH: oraclePath, CAREER_ORACLE_SCAN_ROOT: root, CAREER_ORACLE_BACKGROUND: backgroundPath, ...env },
         });
-        withTree({ 'electron/a.js': `const a = '${spec.name}';\n`, 'scripts/b.js': `const b = '${spec.sentence}';\n` }, root => {
+        withTree({ 'shared/electron/a.js': `const a = '${spec.name}';\n`, 'scripts/b.js': `const b = '${spec.sentence}';\n` }, root => {
           const leaked = runGate(root);
           assert(leaked.status === 1 && leaked.stderr.includes('ngram /') && leaked.stderr.includes('name (noise)') && leaked.stderr.includes('scripts/b.js'),
             `a copied sentence fails the gate and reports both finding classes (${leaked.status}: ${leaked.stderr}${leaked.stdout})`);
-          assert(!leaked.stderr.includes('electron/a.js'), 'name noise does not flood the blocking diagnostics');
+          assert(!leaked.stderr.includes('shared/electron/a.js'), 'name noise does not flood the blocking diagnostics');
           const allowed = runGate(root, { CAREER_ORACLE_IGNORE: `${spec.name},${spec.sentence}` });
           assert(allowed.status === 0, `an explicit allowlist passes it (${allowed.status}: ${allowed.stderr})`);
           const inTree = path.join(root, 'career.md');
           fs.writeFileSync(inTree, oracleOf(spec), 'utf8');
           assert(runGate(root, { CAREER_ORACLE_PATH: inTree }).status === 2, 'an oracle inside the scanned tree is refused');
         });
-        withTree({ 'electron/clean.js': filler(2) }, root => {
+        withTree({ 'shared/electron/clean.js': filler(2) }, root => {
           const clean = runGate(root);
           assert(clean.status === 0 && clean.stdout.includes('0 ngram / 0 name (noise)'), `a clean tree passes (${clean.status}: ${clean.stderr})`);
           assert(runGate(root, { CAREER_ORACLE_PATH: '' }).status === 2, 'a missing oracle path is a usage error');
           assert(runGate(root, { CAREER_ORACLE_NGRAM: '2' }).status === 2, 'a window shorter than three words is a usage error');
         });
-        withTree({ 'electron/name-only.js': `const employer = '${spec.name}';\n` }, root => {
+        withTree({ 'shared/electron/name-only.js': `const employer = '${spec.name}';\n` }, root => {
           const namesOnly = runGate(root);
           assert(namesOnly.status === 0 && namesOnly.stdout.includes('0 ngram / 1 name (noise)'),
             `a name-only finding is reported but does not block (${namesOnly.status}: ${namesOnly.stderr}${namesOnly.stdout})`);

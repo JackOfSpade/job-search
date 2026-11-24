@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { extractOfficialPostingNuxtData as extract } from '../../electron/ipc/officialPostingNuxtData.js';
-import { officialPostingSemanticCandidateEvidence } from '../../electron/ipc/officialPostingSemantic.js';
-import { normalizeOfficialLocation } from '../../electron/ipc/officialPostingFields.js';
+import { extractOfficialPostingNuxtData as extract } from '../../shared/electron/ipc/officialPostingNuxtData.js';
+import { officialPostingSemanticCandidateEvidence } from '../../shared/electron/ipc/officialPostingSemantic.js';
+import { normalizeOfficialLocation } from '../../shared/electron/ipc/officialPostingFields.js';
 
 const sourceUrl = 'https://synthetic.test/company/careers/roles/12345?gh_jid=12345';
 const key = 'greenhouse-job-12345-auto';

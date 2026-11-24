@@ -7,7 +7,7 @@ import {
   countMatchingDescendantCards,
   normalizeJobGroupVisibleCount,
   normalizeRangesWithRepairs,
-} from '../../src/nodes/jobsearch/buildJobTree.js';
+} from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 
 const group = (id, hubId, childIds, extra = {}) => ({
   id, type: 'jobgroup', position: { x: 0, y: 0 }, hidden: true,
@@ -22,7 +22,7 @@ export default [
   {
     name: 'Job clear confirmation requires fresh clicks after unlocking and rejects expired confirmations before timers run',
     async run() {
-      const bundle = await bundleComponent('src/nodes/jobsearch/TwoStepConfirmButton.jsx');
+      const bundle = await bundleComponent('shared/src/nodes/jobsearch/TwoStepConfirmButton.jsx');
       try {
         await withDom(async window => {
           const { React, createRoot, act, TwoStepConfirmButton } = bundle.module;

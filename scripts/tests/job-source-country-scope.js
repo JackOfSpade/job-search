@@ -1,14 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { assert } from './testHelpers.js';
 import { buildJobTasks } from '../test-dependencies.js';
-import { normalizeLocationInput, filterProvablyOutsideCountryScope } from '../../src/utils/jobLocation.js';
+import { normalizeLocationInput, filterProvablyOutsideCountryScope } from '../../shared/src/utils/jobLocation.js';
 import {
   JOB_SOURCE_COUNTRY_FILTER_STRENGTH,
   classifyJobTargetLocation,
   getCountryApplicableJobSourceIds,
   getJobSourceCountryPolicy,
   summarizeJobSourceCountryPolicies,
-} from '../../src/utils/jobSourceCountryScope.js';
+} from '../../shared/src/utils/jobSourceCountryScope.js';
 
 export default [
   {
@@ -188,7 +188,7 @@ export default [
   {
     name: 'recovery country scope: resume-job-source and resolve-job-source both apply the country filter',
     run: () => {
-      const src = readFileSync(new URL('../../electron/ipc/jobs/recoveryHandlers.js', import.meta.url), 'utf8');
+      const src = readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/recoveryHandlers.js', import.meta.url), 'utf8');
       const grab = (start, end) => {
         const a = src.indexOf(start);
         const b = src.indexOf(end, a);
@@ -205,7 +205,7 @@ export default [
   {
     name: 'recovery country scope: Solve (resolveJobSource) call object carries hub canonicalLocation as preferredLocation',
     run: () => {
-      const src = readFileSync(new URL('../../src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
+      const src = readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
       const start = src.indexOf('window.electronAPI.resolveJobSource({');
       assert(start > 0, 'resolveJobSource call found');
       let depth = 0; let end = -1;

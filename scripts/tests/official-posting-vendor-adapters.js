@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { officialPostingVendorRoute as route, officialPostingVendorAdapterUrl as adapter,
-  extractOfficialPostingVendorCandidates as extract, extractOfficialPostingVendorAccountReceipt as accountReceipt } from '../../electron/ipc/officialPostingVendorAdapters.js';
+  extractOfficialPostingVendorCandidates as extract, extractOfficialPostingVendorAccountReceipt as accountReceipt } from '../../shared/electron/ipc/officialPostingVendorAdapters.js';
 
 const employer = 'Synthetic Systems';
 const id = '10000000-0000-4000-8000-000000000001';

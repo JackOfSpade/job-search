@@ -3,16 +3,16 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
 import electronPkg from 'electron';
-import { recordJobAnalysisRecoveryLifecycle } from '../../electron/ipc/jobAnalysisRecoveryLifecycle.js';
+import { recordJobAnalysisRecoveryLifecycle } from '../../shared/electron/ipc/jobAnalysisRecoveryLifecycle.js';
 import {
   assert, buildJobCompletionAssessment, getJobAnalysisPaths, getJobsTelemetry, completeRunWithReceipt, fs, getManualScraperTelemetry, path,
   readLastRunReceipt, recordManualScraperTelemetry, resetManualScraperTelemetry, startRun,
 } from '../test-dependencies.js';
 import {
   SCORING_RECOVERY_SAVE_FAILURE_CAUSE, findScoringRecoverySaveFailure, formatReceiptTerminalCountReconciliation,
-} from '../../electron/ipc/bugReport/jobsSnapshot.js';
-import { formatScrapePaceLine, notePacePanelWindowWait, resetScrapePace } from '../../electron/ipc/browser/manualScraper/scrapeTelemetry.js';
-import { finishedWithSavedSourceWarning } from '../../electron/ipc/jobs/searchHandlers.js';
+} from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
+import { formatScrapePaceLine, notePacePanelWindowWait, resetScrapePace } from '../../shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js';
+import { finishedWithSavedSourceWarning } from '../../apps/job-search/electron/ipc/jobs/searchHandlers.js';
 
 const repoFile = relative => fs.readFileSync(path.join(process.cwd(), relative), 'utf8');
 // Same one-way digest the lifecycle journal stores for owner/run ids.
@@ -38,7 +38,7 @@ export default [
       assert(findScoringRecoverySaveFailure([], scope) === null && findScoringRecoverySaveFailure(null, scope) === null, 'no row, no cause');
       assert(SCORING_RECOVERY_SAVE_FAILURE_CAUSE.includes('128 MiB') && SCORING_RECOVERY_SAVE_FAILURE_CAUSE.includes('previous snapshot kept'),
         'the cause names the limit and that the previous snapshot was kept');
-      const source = repoFile('electron/ipc/bugReport/jobsSnapshot.js');
+      const source = repoFile('shared/electron/ipc/bugReport/jobsSnapshot.js');
       assert(/gaps\.push\(`scored \$\{scored\} ≠ saved score-ready \$\{snapshot\.jobs\}\$\{savedSnapshotFailureCause\(\)\}`\)/.test(source),
         'the scored-vs-saved gap carries the cause (and is still a gap, so the verdict stays non-green)');
       return { matched: true };
@@ -63,7 +63,7 @@ export default [
       assert(noTelemetry.includes('cause not recorded') && !/recovery/i.test(noTelemetry), 'without preferences the gap is stated with no cause');
       assert(formatReceiptTerminalCountReconciliation({ terminalScoreReady: 149, kept: 149, recoveryNet: null }) === '', 'equal counts need no suffix');
       assert(formatReceiptTerminalCountReconciliation({ terminalScoreReady: 120, kept: 149, recoveryNet: 3 }) === '', 'a recorded merge keeps its own recovery detail');
-      const source = repoFile('electron/ipc/bugReport/jobsSnapshot.js');
+      const source = repoFile('shared/electron/ipc/bugReport/jobsSnapshot.js');
       assert(!source.includes('later source recovery changed the terminal score-ready count'), 'the unconditional recovery suffix is gone');
       assert(source.includes('preferences: liveRunId && liveRunId === receipt.runId ? livePreferences : null'),
         'live preferences are used only when the live run is this receipt');
@@ -82,12 +82,12 @@ export default [
         assert(pending.code === 'collection-finished-with-saved-listings' && pending.severity === 'info'
           && pending.evidence === 'Provider collection was deliberately stopped; this source was not resumed.', `pending text unchanged for ${status}`);
       }
-      const handlers = repoFile('electron/ipc/jobs/searchHandlers.js');
+      const handlers = repoFile('apps/job-search/electron/ipc/jobs/searchHandlers.js');
       assert(handlers.includes('|| finishedWithSavedWarningsBySource[sid] || null;'), 'the finish note fills bySource[sid].warning when no source warning exists');
       assert(!/sourceResults\[sourceId\]\.warnings[^\n]*finishedWithSavedSourceWarning/.test(handlers)
         && !/finishedWithSavedWarningsBySource[^\n]*\.warnings\.push/.test(handlers),
         'the finish note stays out of sourceResults warnings (card status / gating unchanged)');
-      const report = repoFile('electron/ipc/bugReport/jobsSnapshot.js');
+      const report = repoFile('shared/electron/ipc/bugReport/jobsSnapshot.js');
       assert(report.includes("'collection-finished-after-source-failure': 'had already stopped on a block or error earlier in this run; not retried after the finish'")
         && report.includes('collection deliberately finished with saved listings; unfinished source(s)'),
         'the report renders finish notes on their own line');
@@ -118,7 +118,7 @@ export default [
       } finally {
         resetManualScraperTelemetry();
       }
-      const report = repoFile('electron/ipc/bugReport/jobsSnapshot.js');
+      const report = repoFile('shared/electron/ipc/bugReport/jobsSnapshot.js');
       assert(report.includes('earlier row${originsDropped === 1 ? \'\' : \'s\'} omitted') && !report.includes('these are emitted once per source'),
         'the heading no longer claims every row is once per source and prints the omitted count');
       return { pinned: true };
@@ -138,7 +138,7 @@ export default [
       } finally {
         resetManualScraperTelemetry();
       }
-      const walker = repoFile('electron/ipc/browser/manualScraper/expandByPanel.js');
+      const walker = repoFile('apps/job-search/electron/ipc/browser/manualScraper/expandByPanel.js');
       assert(/panelWindowWaits\+\+;\n\s+panelWindowWaitedMs \+= waitMs;[\s\S]{0,300}notePacePanelWindowWait\(sourceId, \{ srcName: overlayBase\.srcName, waitMs \}\);/.test(walker),
         'waitForPanelWindow records each wait on the pace record');
       return { line: true };
@@ -216,7 +216,7 @@ export default [
   {
     name: 'bugreport 2026-11-22 (c) wiring: both finish-with-saved branches record each unfinished source\'s prior status and the note reaches telemetry',
     run: () => {
-      const src = repoFile('electron/ipc/jobs/searchHandlers.js');
+      const src = repoFile('apps/job-search/electron/ipc/jobs/searchHandlers.js');
       const fill = /intentionallyUnfinishedPriorStatuses = Object\.fromEntries\(intentionallyUnfinishedSourceIds\s*\.map\(sourceId => \[sourceId, priorSources\[sourceId\]\?\.status \|\| null\]\)\);/g;
       const fills = [...src.matchAll(fill)].map(match => match.index);
       assert(fills.length === 2, `both the finish-receipt and already-finished branches fill the statuses (found ${fills.length})`);

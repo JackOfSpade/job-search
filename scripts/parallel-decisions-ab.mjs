@@ -353,7 +353,7 @@ async function main(argv, deps = {}) {
     command: deps.command ?? '', facts: { Companies: plans.length, Checks: plannedChecks },
   }) : null;
   try {
-    const readKey = deps.readKey ?? (async () => (await import('../electron/ipc/parallelSearch.js')).readParallelKey());
+    const readKey = deps.readKey ?? (async () => (await import('../shared/electron/ipc/parallelSearch.js')).readParallelKey());
     const key = await readKey();
     if (!key) {
       throw new Error(`No Parallel API key in the Keychain item ${KEYCHAIN_SERVICE}. `

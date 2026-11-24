@@ -1,6 +1,6 @@
 import { __writeVerifyRenderPhaseForTests, __setLocalAiRenderPdfForTests, PDFLib, __holdWriteVerifyRenderForTests, __readWriteVerifyRenderHoldForTests, fs, os, path, classifyRenderFaults, renderDocumentsWithHostRetry, fitRejectionMessage, hostOwnedPunctuationFaults, hostOwnedPunctuationMessage, fitMeasurement, sameFitMeasurement, recordPasteHandoffDiagnostic, getPasteHandoffDiagnosticsSnapshot, buildPasteHandoffDiagnosticsMarkdown, _resetPasteHandoffDiagnostics } from '../test-dependencies.js';
 import { assert } from './testHelpers.js';
-import { pageTextMeasurementExpression } from '../../electron/ipc/resumeRender.js';
+import { pageTextMeasurementExpression } from '../../apps/job-board/electron/ipc/resumeRender.js';
 const clean = () => ({ pageCount: 1, fontsLoaded: true, bytes: new Uint8Array([1]), layout: { contentHeightPx: 640, typeAreaHeightPx: 800, horizontalOverflowCount: 0 } });
 export default [
   { name: 'Application page measurements use paper coordinates at every preview zoom', run() {
@@ -49,7 +49,7 @@ export default [
       assert(snapshot.receipts[0].outcome === 'held' && snapshot.receipts[0].reason === 'RENDER_UNAVAILABLE', 'held is a distinct diagnostic outcome');
       const report = buildPasteHandoffDiagnosticsMarkdown();
       assert(report.includes('0 rejected') && report.includes('1 held') && report.includes('RENDER_UNAVAILABLE'), 'report counts a host hold separately');
-      const source = fs.readFileSync(path.resolve('electron/ipc/localAiApplication.js'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-board/electron/ipc/localAiApplication.js'), 'utf8');
       const submit = source.slice(source.indexOf('async function submitWriteVerifyHandoff('));
       const holdAt = submit.indexOf('if (gate?.renderFault)');
       const acceptAt = submit.indexOf('if (!errors.length && gate && !hostFault)');

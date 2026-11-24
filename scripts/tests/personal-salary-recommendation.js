@@ -4,7 +4,7 @@ import {
   normalizePersonalSalaryRecommendation,
   PERSONAL_SALARY_GUIDANCE_PROMPT,
   validatePersonalSalaryRecommendation,
-} from '../../electron/ipc/personalSalaryRecommendation.js';
+} from '../../shared/electron/ipc/personalSalaryRecommendation.js';
 
 const SNAPSHOT = 'a'.repeat(64);
 const CAREER = `Built production cloud APIs and reduced support incidents by 30%.

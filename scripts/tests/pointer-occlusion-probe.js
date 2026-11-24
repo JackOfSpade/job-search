@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { assert } from './testHelpers.js';
 import { generateMarkdown } from '../test-dependencies.js';
-import { collectPointerProbes, POINTER_PROBE_TARGETS } from '../../src/utils/pointerOcclusionProbe.js';
+import { collectPointerProbes, POINTER_PROBE_TARGETS } from '../../shared/src/utils/pointerOcclusionProbe.js';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -348,7 +348,7 @@ export default [
   {
     name: 'pointer occlusion probe: wiring pins',
     run: () => {
-      const hookSrc = fs.readFileSync(path.join(repoRoot, 'src/hooks/useIssueReporter.js'), 'utf8');
+      const hookSrc = fs.readFileSync(path.join(repoRoot, 'shared/src/hooks/useIssueReporter.js'), 'utf8');
       assert(hookSrc.includes("from '../utils/pointerOcclusionProbe'"), 'useIssueReporter imports the probe');
       const feStart = hookSrc.indexOf('frontEndState: {');
       const feEnd = hookSrc.indexOf('nodeInternals,', feStart);
@@ -359,18 +359,18 @@ export default [
       // The reporter's own dialog must be looked through (its invisible backdrop is
       // open when the report is captured). The marker lives on Dialog, only the
       // issue reporter turns it on, and the probe reads the very same attribute.
-      const dialogSrc = fs.readFileSync(path.join(repoRoot, 'src/components/Dialog.jsx'), 'utf8');
-      const reporterSrc = fs.readFileSync(path.join(repoRoot, 'src/components/IssueReporterDialog.jsx'), 'utf8');
-      const probeSrc = fs.readFileSync(path.join(repoRoot, 'src/utils/pointerOcclusionProbe.js'), 'utf8');
+      const dialogSrc = fs.readFileSync(path.join(repoRoot, 'shared/src/components/Dialog.jsx'), 'utf8');
+      const reporterSrc = fs.readFileSync(path.join(repoRoot, 'shared/src/components/IssueReporterDialog.jsx'), 'utf8');
+      const probeSrc = fs.readFileSync(path.join(repoRoot, 'shared/src/utils/pointerOcclusionProbe.js'), 'utf8');
       assert((dialogSrc.match(/data-pointer-probe-ignore=\{probePassthrough \? '' : undefined\}/g) || []).length === 2,
         'Dialog marks BOTH its backdrop and its panel when probePassthrough is set');
       assert(reporterSrc.includes('<Dialog onClose={handleClose} title="Report an Issue" probePassthrough>'), 'the issue reporter opts in');
       assert(probeSrc.includes("const IGNORE_SELECTOR = '[data-pointer-probe-ignore]';"), 'the probe ignores exactly the attribute Dialog sets');
-      const otherDialogUsers = ['src/components/CustomizeDialog.jsx', 'src/components/NonApiAiDialog.jsx']
+      const otherDialogUsers = ['shared/src/components/CustomizeDialog.jsx', 'shared/src/components/NonApiAiDialog.jsx']
         .filter(file => fs.readFileSync(path.join(repoRoot, file), 'utf8').includes('probePassthrough'));
       assert(otherDialogUsers.length === 0, `no other dialog silently opts out of being reported as an occluder: ${otherDialogUsers.join(', ')}`);
 
-      const toolbarSrc = fs.readFileSync(path.join(repoRoot, 'src/components/CanvasToolbar.jsx'), 'utf8');
+      const toolbarSrc = fs.readFileSync(path.join(repoRoot, 'shared/src/components/CanvasToolbar.jsx'), 'utf8');
       assert(toolbarSrc.includes('data-testid="canvas-settings-button"'), 'Settings button keeps its testid');
       assert(POINTER_PROBE_TARGETS.length === 1, 'single probe target configured');
       assert(POINTER_PROBE_TARGETS[0].selector === '[data-testid="canvas-settings-button"]', 'selector matches the Settings button testid');

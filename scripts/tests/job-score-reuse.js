@@ -10,10 +10,10 @@ import {
   jobScoreReuseFingerprint,
   mergeReusedAndScored,
   partitionBatchForReuse,
-} from '../../electron/ipc/jobScoreReuse.js';
-import { __registerJobsHandlersForTests, getJobsTelemetry, registerJobsHandlers } from '../../electron/ipc/jobs.js';
-import { __runWithIpcRequestContextForTests } from '../../electron/ipc/ipcUtils.js';
-import { claimJobAnalysisOperationAuthority } from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
+} from '../../apps/job-search/electron/ipc/jobScoreReuse.js';
+import { __registerJobsHandlersForTests, getJobsTelemetry, registerJobsHandlers } from '../../dev/electron/ipc/jobs.js';
+import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
+import { claimJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 
 // Synthetic fixtures only: invented listings and invented evidence.
 const baseFingerprintInput = () => ({

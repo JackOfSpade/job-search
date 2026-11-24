@@ -1,4 +1,4 @@
-// Coverage for electron/ipc/pasteReviewDelta.js — the deterministic
+// Coverage for apps/job-board/electron/ipc/pasteReviewDelta.js — the deterministic
 // patch/merge engine for SCOPED REVIEW ROUNDS (see that file's header for the
 // measured defect it fixes: an accepted review response with no documents at
 // all was ~77% bookkeeping the host already held). Wired into the review
@@ -14,8 +14,8 @@ import {
   requiredPasteReviewDeltaEntries,
   TARGET_FORMS_RULE,
   VALID_OPS,
-} from '../../electron/ipc/pasteReviewDelta.js';
-import { APPLICATION_QUALITY_CHECKLIST_VERSION, APPLICATION_QUALITY_CRITERIA, LOCAL_AI_GENERATION_AUDIT_VERSION } from '../../electron/ipc/localAiApplication.js';
+} from '../../apps/job-board/electron/ipc/pasteReviewDelta.js';
+import { APPLICATION_QUALITY_CHECKLIST_VERSION, APPLICATION_QUALITY_CRITERIA, LOCAL_AI_GENERATION_AUDIT_VERSION } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 function baseResume() {
   return {
@@ -1265,7 +1265,7 @@ export default [
       // loudly here instead of silently promising a target the engine
       // rejects, or silently accepting one the contract never told a
       // responder about.
-      const source = fs.readFileSync(new URL('../../electron/ipc/pasteReviewDelta.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/pasteReviewDelta.js', import.meta.url), 'utf8');
       const resumeKindsMatch = source.match(/resume:\(([a-z|]+)\):/);
       assert(resumeKindsMatch, 'parseTarget must still parse resume:<kind>:<id> from a single alternation this test can read');
       const resumeKinds = resumeKindsMatch[1].split('|');
@@ -1316,7 +1316,7 @@ export default [
       // by name, leaving only "remove" to the shared else branch.
       assert(JSON.stringify(VALID_OPS) === JSON.stringify(['replace', 'insert-after', 'remove']),
         `VALID_OPS is the exact closed set the prompt promises and resolvePatches's early gate enforces, got ${JSON.stringify(VALID_OPS)}`);
-      const source = fs.readFileSync(new URL('../../electron/ipc/pasteReviewDelta.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/pasteReviewDelta.js', import.meta.url), 'utf8');
       const replaceBranches = (source.match(/op === 'replace'/g) || []).length;
       const insertBranches = (source.match(/op === 'insert-after'/g) || []).length;
       // One pair of branches per collection kind in resolvePatches (role,

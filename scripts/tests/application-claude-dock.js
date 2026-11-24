@@ -2,7 +2,7 @@ import { assert } from './testHelpers.js';
 import {
   applicationDockItemState,
   applicationDockRequest,
-} from '../../src/utils/applicationHandoffDock.js';
+} from '../../shared/src/utils/applicationHandoffDock.js';
 import {
   getClaudeApplicationRun,
   claudeFailedOnLabel,
@@ -12,7 +12,7 @@ import {
   setClaudeApplicationRun,
   subscribeClaudeApplicationRuns,
   __resetClaudeApplicationRunsForTests,
-} from '../../src/utils/claudeApplicationRuns.js';
+} from '../../shared/src/utils/claudeApplicationRuns.js';
 
 const jobCard = (id, jobId) => ({
   id,

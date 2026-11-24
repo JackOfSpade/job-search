@@ -9,9 +9,9 @@ import {
   formatOriginalJobListingMarkdown,
   normaliseJobPostingVariants,
   sanitizeApplicationBundlePart,
-} from '../../electron/ipc/applicationBundle.js';
-import { normaliseResumeDownloadBundle } from '../../electron/ipc/resumeHtml.js';
-import { __resolveApplicationExportDirectoryForTests } from '../../electron/ipc/jobApplication.js';
+} from '../../apps/job-board/electron/ipc/applicationBundle.js';
+import { normaliseResumeDownloadBundle } from '../../apps/job-board/electron/ipc/resumeHtml.js';
+import { __resolveApplicationExportDirectoryForTests } from '../../apps/job-board/electron/ipc/jobApplication.js';
 
 export default [
   {

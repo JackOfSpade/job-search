@@ -5,7 +5,7 @@ import {
   canAutomaticallyResolveJobSourceWarning,
   hardBlockRetryWaitMs,
   isHardBlockSourceWarning,
-} from '../../src/utils/jobSourceWarningPolicy.js';
+} from '../../shared/src/utils/jobSourceWarningPolicy.js';
 
 const NOW = 1_700_000_000_000;
 const HARD_BLOCK_CODES = ['cloudflare-hard-block', 'description-detail-hard-block'];

@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url';
 import {
   CAREER_CLEAN_PAGE_CHARACTERS, buildCareerCleanLayer, careerCleanLayerPages, cleanCareerSkillNames, readCareerCleanLayer,
   produceCareerCleanLayer, validateCareerCleanPage, verifyCareerCleanText, writeCareerCleanLayer,
-} from '../../electron/ipc/careerCleanLayer.js';
-import { fullApprovedHand, writeVerifySourcePrompt } from '../../electron/ipc/applicationWriteVerify.js';
-import { __pasteTwinParagraphCitationsForTests, __pasteUnitGroundingErrorsForTests } from '../../electron/ipc/localAiApplication.js';
+} from '../../shared/electron/ipc/careerCleanLayer.js';
+import { fullApprovedHand, writeVerifySourcePrompt } from '../../apps/job-board/electron/ipc/applicationWriteVerify.js';
+import { __pasteTwinParagraphCitationsForTests, __pasteUnitGroundingErrorsForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 const snapshotId = 'a'.repeat(64);
 const careers = [
@@ -217,13 +217,13 @@ export default [{
   async run() {
     // A data: module cannot resolve the layer's relative scheduler import.
     const schedulerImport = "'../../src/utils/handoffScheduler.js'";
-    const rawSource = fs.readFileSync(fileURLToPath(new URL('../../electron/ipc/careerCleanLayer.js', import.meta.url)), 'utf8');
+    const rawSource = fs.readFileSync(fileURLToPath(new URL('../../shared/electron/ipc/careerCleanLayer.js', import.meta.url)), 'utf8');
     assert.ok(rawSource.includes(schedulerImport), 'scheduler import exists');
     const capsImport = "'./resultCaps.js'";
     assert.ok(rawSource.includes(capsImport), 'result caps import exists');
     const source = rawSource
-      .replace(schedulerImport, `'${new URL('../../src/utils/handoffScheduler.js', import.meta.url).href}'`)
-      .replace(capsImport, `'${new URL('../../electron/ipc/resultCaps.js', import.meta.url).href}'`);
+      .replace(schedulerImport, `'${new URL('../../shared/src/utils/handoffScheduler.js', import.meta.url).href}'`)
+      .replace(capsImport, `'${new URL('../../shared/electron/ipc/resultCaps.js', import.meta.url).href}'`);
     const target = 'return orthographicGrouping(original, proposed, originalWords, cleanWords);';
     assert.ok(source.includes(target), 'guard branch exists');
     const sabotaged = await import(`data:text/javascript;base64,${Buffer.from(source.replace(target, 'return true;')).toString('base64')}`);

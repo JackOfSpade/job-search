@@ -1,6 +1,6 @@
 import { assert, fetchLinkedInJobs, fetchRemoteOKJobs, formatRemoteOkSalary, linkedInApiRequestPacing, linkedInDescriptionPacing, linkedInPacingWaitMs, linkedInPageStopReason, remoteOkTagsFromQueries, runApiTransportRetry, shouldRetryApiTransportFailure, wwrCategoriesFromQueries } from '../test-dependencies.js';
-import { fetchUSAJobs, isLinkedInGuestPageLimit } from '../../electron/extractors/apiExtractors.js';
-import { detectQueryOperators } from '../../src/utils/jobTitleMatch.js';
+import { fetchUSAJobs, isLinkedInGuestPageLimit } from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import { detectQueryOperators } from '../../apps/job-search/src/utils/jobTitleMatch.js';
 
 export default [
   {

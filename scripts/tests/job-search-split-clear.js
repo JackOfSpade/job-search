@@ -1,12 +1,12 @@
-import { carriedJobsForTerminal, mergeCarriedJobs, withCarriedJobsTerminalPatch } from '../../src/utils/jobSearchCarriedResults.js';
-import { waitForJobRendererCommit } from '../../src/utils/jobRendererCommit.js';
-import { dedupJobsAcrossSources } from '../../src/utils/jobIdentity.js';
-import { hasLegacyPageScoring, JOB_SCORING_CONTRACT } from '../../src/utils/jobScoringContract.js';
-import { hasStoredPreferenceVerdicts, mergeScoredJobs, splitKeptScores } from '../../src/utils/jobSearchPreferenceReevaluation.js';
+import { carriedJobsForTerminal, mergeCarriedJobs, withCarriedJobsTerminalPatch } from '../../apps/job-search/src/utils/jobSearchCarriedResults.js';
+import { waitForJobRendererCommit } from '../../apps/job-search/src/utils/jobRendererCommit.js';
+import { dedupJobsAcrossSources } from '../../shared/src/utils/jobIdentity.js';
+import { hasLegacyPageScoring, JOB_SCORING_CONTRACT } from '../../shared/src/utils/jobScoringContract.js';
+import { hasStoredPreferenceVerdicts, mergeScoredJobs, splitKeptScores } from '../../shared/src/utils/jobSearchPreferenceReevaluation.js';
 import assert from 'node:assert';
 import {
   createJobCareerImportCapability,
-} from '../../src/utils/jobCareerImportCapability.js';
+} from '../../shared/src/utils/jobCareerImportCapability.js';
 
 import {
   SAVED_JOBS_RESCORE_VERSION,
@@ -24,25 +24,25 @@ import {
   savedJobsRescoreDecision,
   savedJobsRescoreSkipPatch,
   leftoverRunToDiscardOnClear,
-} from '../../src/utils/jobSearchSplitClear.js';
+} from '../../shared/src/utils/jobSearchSplitClear.js';
 import {
   classifyJobBoardSourceAdmission,
   partitionJobBoardSourceAdmissions,
-} from '../../src/utils/jobBoardSourceAdmission.js';
+} from '../../shared/src/utils/jobBoardSourceAdmission.js';
 import {
   JOBHUB_CAREER_IDENTITY_FIELDS,
   getHubDropLockReason,
   hubHasAcceptedInitialDrop,
-} from '../../src/utils/hubDropEligibility.js';
-import { buildJobCareerQueryCacheKey } from '../../src/utils/jobCareerSnapshotBinding.js';
-import { jobSearchNextAnchor } from '../../src/utils/jobSearchDateWindow.js';
-import { approveCareerImportCompilation, beginCareerImportCompilation } from '../../src/utils/jobCareerCompilationReceipt.js';
+} from '../../shared/src/utils/hubDropEligibility.js';
+import { buildJobCareerQueryCacheKey } from '../../shared/src/utils/jobCareerSnapshotBinding.js';
+import { jobSearchNextAnchor } from '../../shared/src/utils/jobSearchDateWindow.js';
+import { approveCareerImportCompilation, beginCareerImportCompilation } from '../../shared/src/utils/jobCareerCompilationReceipt.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { jobAnalysisInputDigest } from '../../src/utils/jobAnalysisInputDigest.js';
-import { createJobAnalysisOperationLedger, jobAnalysisOperationMatches } from '../../src/utils/jobAnalysisOperationLedger.js';
-import { claimJobAnalysisOperationAuthority, clearJobAnalysisOperationAuthority } from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
+import { jobAnalysisInputDigest } from '../../apps/job-search/src/utils/jobAnalysisInputDigest.js';
+import { createJobAnalysisOperationLedger, jobAnalysisOperationMatches } from '../../apps/job-search/src/utils/jobAnalysisOperationLedger.js';
+import { claimJobAnalysisOperationAuthority, clearJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 
 function readSource(relativePath) {
   return fs.readFileSync(new URL(relativePath, import.meta.url), 'utf8');
@@ -131,7 +131,7 @@ export default [
   {
     name: 'Search outcomes preserve explicit AI continuation and compilation wait reasons',
     run: async () => {
-      const search = readSource('../../src/nodes/JobSearchNode.jsx');
+      const search = readSource('../../apps/job-search/src/nodes/JobSearchNode.jsx');
       const start = search.indexOf('function searchRunOutcome(');
       const end = search.indexOf('\n// A hub-scoped manifest', start);
       const outcome = new Function(search.slice(start, end) + '; return searchRunOutcome;')();
@@ -144,7 +144,7 @@ export default [
   {
     name: 'Analysis admission waits for exact renderer publication and fails closed on missing, revoked, replaced, or deleted owners',
     run: async () => {
-      const search = readSource('../../src/nodes/JobSearchNode.jsx');
+      const search = readSource('../../apps/job-search/src/nodes/JobSearchNode.jsx');
       const marker = 'const claimAnalysisOperation = useCallback(';
       const start = search.indexOf(marker) + marker.length;
       const body = search.slice(start, search.indexOf('\n  }, [', start) + '\n  }'.length);
@@ -503,7 +503,7 @@ export default [
   {
     name: 'Job Search integration: career-only clear uses no exact-run tombstone; compile keeps jobs listed; re-score commit retires its marker',
     run: async () => {
-      const search = readSource('../../src/nodes/JobSearchNode.jsx');
+      const search = readSource('../../apps/job-search/src/nodes/JobSearchNode.jsx');
       const clear = sliceBetween(search, "const handleClearCareerFiles = useCallback(async (e, requestedMode = 'all') => {", 'const handleClearCareerData = useCallback');
       assert(clear.includes('const jobAnalysisClearedRunId = clearsResults ? normalizeJobAnalysisClearRunId(runId) : null;'),
         'kept jobs re-score under their scrape run id, so a career-only clear must fence by timestamp only');
@@ -528,7 +528,7 @@ export default [
   {
     name: 'Job Board integration: Combine builds from the listings the Board took from its streams, never from a Job Search card\'s own result',
     run: async () => {
-      const board = readSource('../../src/nodes/JobBoardNode.jsx');
+      const board = readSource('../../apps/job-board/src/nodes/JobBoardNode.jsx');
       const combine = sliceBetween(board, 'function liveCombineInputs(boardId, nodes, edges) {', 'function boardInputSignature');
       assert(combine.includes('const intake = jobBoardIntakeSnapshot(boardId);')
         && combine.includes('const scoredJobs = intake.rowsByStream.get(node.id) || [];')
@@ -624,7 +624,7 @@ export default [
       assert(leftoverRunToDiscardOnClear({ ...info, nodeId: 'other' }, at) === null, 'another card\'s run is never touched');
       assert(leftoverRunToDiscardOnClear({ ...info, nodeId: null }, at) === null, 'an owner-unknown run has its own path');
       assert(leftoverRunToDiscardOnClear({ found: false }, at) === null && leftoverRunToDiscardOnClear(null, at) === null);
-      const search = readSource('../../src/nodes/JobSearchNode.jsx');
+      const search = readSource('../../apps/job-search/src/nodes/JobSearchNode.jsx');
       assert(search.includes('protectedRunId: clearsResults ? runId : (liveData.jobRunId || null),'),
         'a career-only Clear protects the run recorded on the card, not an in-memory id');
     },

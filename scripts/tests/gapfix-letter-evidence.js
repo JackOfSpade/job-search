@@ -20,8 +20,8 @@
 // once the source states it) and with the removal of that statement (rejected
 // again), so a gate that merely rejects more cannot pass.
 import { assert } from './testHelpers.js';
-import { checkEndedRoleCurrentEmployment, checkFigureDiscipline, findUnsupportedDurationClaim } from '../../electron/ipc/coverLetterChecks.js';
-import { calculateDatedTenure, parseCareerDate, splitCareerDateRange, validateAndNormalizeFitAssessment } from '../../electron/ipc/jobFitAssessment.js';
+import { checkEndedRoleCurrentEmployment, checkFigureDiscipline, findUnsupportedDurationClaim } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
+import { calculateDatedTenure, parseCareerDate, splitCareerDateRange, validateAndNormalizeFitAssessment } from '../../shared/electron/ipc/jobFitAssessment.js';
 
 const DOMAINS = [
   { key: 'nurse', role: 'Charge Nurse', employer: 'Alderbrook Community Hospital', field: 'clinical nursing', work: 'Kept medication barcode scan compliance on the emergency ward', other: 'Trained new staff on the discharge checklist' },

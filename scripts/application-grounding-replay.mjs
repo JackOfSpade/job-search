@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 const repo = process.cwd();
-const { __pasteUnitGroundingErrorsForTests: check } = await import(path.join(repo, 'electron/ipc/localAiApplication.js'));
+const { __pasteUnitGroundingErrorsForTests: check } = await import(path.join(repo, 'apps/job-board/electron/ipc/localAiApplication.js'));
 const [dir, out] = process.argv.slice(2);
 if (!dir || !out) { console.error('usage: application-grounding-replay.mjs <claude-runs dir> <out.json>'); process.exit(2); }
 const since = Date.parse(process.env.SINCE || '2026-11-01');

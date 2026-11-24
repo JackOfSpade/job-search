@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createClaudeAccounts } from '../../electron/ipc/claudeAccounts.js';
+import { createClaudeAccounts } from '../../shared/electron/ipc/claudeAccounts.js';
 
 const tempRoot = () => fs.mkdtempSync(path.join(os.tmpdir(), 'claude-accounts-'));
 

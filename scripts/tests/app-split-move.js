@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { migrate, splitLevel } from '../migrate-from-infinite-canvas.mjs';
-import { clearAppPresence, isAppRunning, writeAppPresence, APP_PRESENCE_MAX_AGE_MS } from '../../electron/ipc/appPresence.js';
-import { getConnectedJobSearchIds, isJobSearchConnectedToBoard } from '../../src/utils/jobBoardSearchSelection.js';
-import { loadBoardListingState, boardListingStorePath } from '../../electron/ipc/jobs/boardListingStore.js';
+import { clearAppPresence, isAppRunning, writeAppPresence, APP_PRESENCE_MAX_AGE_MS } from '../../shared/electron/ipc/appPresence.js';
+import { getConnectedJobSearchIds, isJobSearchConnectedToBoard } from '../../shared/src/utils/jobBoardSearchSelection.js';
+import { loadBoardListingState, boardListingStorePath } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
 
 const node = (id, type, data = {}) => ({ id, type, position: { x: 1, y: 2 }, data });
 const level = () => ({

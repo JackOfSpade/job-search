@@ -24,7 +24,7 @@ export default [
     // PDF/OCR-derived, and PDF text extraction routinely yields NFD
     // (decomposed) accented characters that render pixel-identical to NFC
     // but compare unequal byte-for-byte — see normalizeJobSearchQuery's
-    // docstring in src/utils/jobSearchQueries.js. Build the NFD form
+    // docstring in shared/src/utils/jobSearchQueries.js. Build the NFD form
     // explicitly (base letter + combining acute accent, U+0301) rather than
     // typing an accented literal, so this test does not silently depend on
     // the source file's own on-disk normalization.
@@ -52,7 +52,7 @@ export default [
     // carry distinct search meaning must survive as separate queries. Merging
     // any of these risks silently dropping search coverage, which the sibling
     // "caps-dedup" work deliberately chose not to risk — see the dedup-key
-    // audit comment above normalizeJobSearchQuery in src/utils/jobSearchQueries.js.
+    // audit comment above normalizeJobSearchQuery in shared/src/utils/jobSearchQueries.js.
     name: 'flattenJobSearchQueries keeps wording, seniority qualifiers, punctuation, and word order distinct — dedup never stems or drops meaning',
     run: () => {
       const queries = flattenJobSearchQueries({

@@ -3,19 +3,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { cappedHandoff, resolveOfficialPostings} from '../../electron/ipc/officialPostingService.js';
-import { CLAUDE_TASK_CONCURRENCY } from '../../electron/ipc/claudeTaskWorker.js';
-import { createOfficialPostingStore } from '../../electron/ipc/officialPostingStore.js';
-import { normalizeOfficialPosting, officialPostingComparativeTrail, officialPostingLookupStatus, officialResearchSettled } from '../../electron/ipc/officialPostingFields.js';
-import { shouldPersistOfficialPostingResult, unresolvedOfficialPosting } from '../../electron/ipc/officialPostingResolver.js';
-import { officialPostingSemanticInputHash, officialPostingSemanticProofMatches } from '../../electron/ipc/officialPostingSemantic.js';
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
-import { extractAtsTenant, strictEmployerEqual } from '../../electron/ipc/officialSourceHosts.js';
-import { snapshotOfficialPostingLeads } from '../../electron/ipc/officialPostingSnapshot.js';
+import { cappedHandoff, resolveOfficialPostings} from '../../shared/electron/ipc/officialPostingService.js';
+import { CLAUDE_TASK_CONCURRENCY } from '../../shared/electron/ipc/claudeTaskWorker.js';
+import { createOfficialPostingStore } from '../../shared/electron/ipc/officialPostingStore.js';
+import { normalizeOfficialPosting, officialPostingComparativeTrail, officialPostingLookupStatus, officialResearchSettled } from '../../shared/electron/ipc/officialPostingFields.js';
+import { shouldPersistOfficialPostingResult, unresolvedOfficialPosting } from '../../shared/electron/ipc/officialPostingResolver.js';
+import { officialPostingSemanticInputHash, officialPostingSemanticProofMatches } from '../../shared/electron/ipc/officialPostingSemantic.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
+import { extractAtsTenant, strictEmployerEqual } from '../../shared/electron/ipc/officialSourceHosts.js';
+import { snapshotOfficialPostingLeads } from '../../shared/electron/ipc/officialPostingSnapshot.js';
 import { buildOfficialPostingJudgeRequest, canonicalJudgeDescription, decideOfficialPostingJudgments, judgeDescriptionsAgree,
-  rankJudgeCitations, validateOfficialPostingJudgeResponse } from '../../electron/ipc/officialPostingJudge.js';
+  rankJudgeCitations, validateOfficialPostingJudgeResponse } from '../../shared/electron/ipc/officialPostingJudge.js';
 import { _resetOfficialPostingDiscoveryDiagnosticsForTests, buildOfficialPostingDiscoveryMarkdown,
-  getOfficialPostingDiscoveryDiagnosticsSnapshot } from '../../electron/ipc/officialPostingDiscoveryDiagnostics.js';
+  getOfficialPostingDiscoveryDiagnosticsSnapshot } from '../../shared/electron/ipc/officialPostingDiscoveryDiagnostics.js';
 
 const DESCRIPTION = 'Northwind Labs is hiring a Dispatch Engineer to build reliable routing services for regional delivery teams.\n'
   + '• Design the dispatch scheduling service and its reporting pipeline.\n'
@@ -737,7 +737,7 @@ export default [
           else assert.deepEqual(kept.officialPosting.salary, { text: '', provenance: 'unknown' });
           const posting = normalizeOfficialPosting({ ...kept.officialPosting, contentHash: crypto.createHash('sha256').update(kept.description).digest('hex') });
           assert.ok(posting.trail.includes(split), `${field} survives normalization`);
-          const frozen = (await import('../../electron/ipc/localAiApplication.js')).__freezeOfficialPostingJobForTests(row,
+          const frozen = (await import('../../apps/job-board/electron/ipc/localAiApplication.js')).__freezeOfficialPostingJobForTests(row,
             { officialPosting: posting, postedBy: kept.postedBy, description: kept.description, freshness: 'fresh-discovery', semanticMatching: true });
           assert.equal(frozen.snippet, DESCRIPTION, `${field} freezes the agreed official description`);
           assert.equal(frozen[field], row[field], `${field} keeps the scraped value`);
@@ -746,7 +746,7 @@ export default [
       // With both facts agreed, an official posting without pay still overrides the scraped pay (no split marker).
       const paid = job({ salary: 'CAD 80,000', salaryProvenance: 'posted' });
       const agreed = decide(paid, chosen(), chosen());
-      const frozenAgreed = (await import('../../electron/ipc/localAiApplication.js')).__freezeOfficialPostingJobForTests(paid,
+      const frozenAgreed = (await import('../../apps/job-board/electron/ipc/localAiApplication.js')).__freezeOfficialPostingJobForTests(paid,
         { officialPosting: normalizeOfficialPosting({ ...agreed.officialPosting, contentHash: crypto.createHash('sha256').update(agreed.description).digest('hex') }), postedBy: agreed.postedBy, description: agreed.description,
           freshness: 'fresh-discovery', semanticMatching: true });
       assert.equal(frozenAgreed.salary, '');
@@ -790,7 +790,7 @@ export default [
         assert.equal(judgments, 4);
         assert.equal(result.jobs[0].officialPosting.outcome, 'ambiguous');
         assert.equal(await store.find(row), null, 'conflicting copies never become a reusable posting record');
-        const { __freezeOfficialPostingJobForTests: freeze } = await import('../../electron/ipc/localAiApplication.js');
+        const { __freezeOfficialPostingJobForTests: freeze } = await import('../../apps/job-board/electron/ipc/localAiApplication.js');
         const frozen = freeze(row, { officialPosting: result.jobs[0].officialPosting, description: DESCRIPTION,
           freshness: 'fresh-discovery', semanticMatching: true });
         for (const field of ['title', 'company', 'location', 'salary', 'snippet']) assert.equal(frozen[field], row[field], field);

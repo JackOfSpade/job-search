@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AI_USAGE_FILE } from '../electron/ipc/aiReplaySamples.js';
+import { AI_USAGE_FILE } from '../shared/electron/ipc/aiReplaySamples.js';
 
 const DAY_MS = 86_400_000;
 const MAX_RUN_LOG_DEPTH = 3;

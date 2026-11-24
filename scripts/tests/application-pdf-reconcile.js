@@ -23,9 +23,9 @@ import {
   extractPdfTextBlocks,
   reconcileApplicationHtmlFromPdf,
   reconcileApplicationHtmlFromPdfBlocks,
-} from '../../electron/ipc/applicationPdfReconcile.js';
+} from '../../apps/job-board/electron/ipc/applicationPdfReconcile.js';
 import { readBundleContract } from './fixtures/bundleReaderContract.js';
-import { logger } from '../../electron/logger.js';
+import { logger } from '../../shared/electron/logger.js';
 
 async function textPdf(lines) {
   return textPdfPages([lines]);
@@ -852,7 +852,7 @@ export default [
   {
     name: 'Application PDF reconcile: Electron main keeps pdf.js as a native runtime import',
     run: () => {
-      const source = fs.readFileSync(new URL('../../electron/ipc/applicationPdfReconcile.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/applicationPdfReconcile.js', import.meta.url), 'utf8');
       assert(source.includes("const PDFJS_LEGACY_MODULE = 'pdfjs-dist/legacy/build/pdf.mjs'")
         && source.includes('import(/* @vite-ignore */ PDFJS_LEGACY_MODULE)')
         && !source.includes("from 'pdfjs-dist/legacy/build/pdf.mjs'"),

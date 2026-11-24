@@ -1,18 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { assert } from './testHelpers.js';
-import { createModuleRunQueue } from '../../src/utils/moduleRunQueue.js';
+import { createModuleRunQueue } from '../../shared/src/utils/moduleRunQueue.js';
 import { beginOfficialPostingPreparation, getOfficialPostingPreparation, projectOfficialPostingGenerationJob,
-  officialPostingPreparationSourceKey, officialPostingPreparationNeedsRefresh } from '../../src/utils/officialPostingPreparation.js';
-import { hasLinkedLocalApplicationOutput, queuedLocalApplicationStartDecision, savedApplicationPointer } from '../../src/utils/localAiApplicationLifecycle.js';
-import { resolveApplicationCareerSnapshotId } from '../../src/utils/jobBoardCareerOverride.js';
-import { getConnectedJobSearchIds } from '../../src/utils/jobBoardSearchSelection.js';
-import { collectNodesDeep } from '../../src/utils/navigationUtils.js';
+  officialPostingPreparationSourceKey, officialPostingPreparationNeedsRefresh } from '../../shared/src/utils/officialPostingPreparation.js';
+import { hasLinkedLocalApplicationOutput, queuedLocalApplicationStartDecision, savedApplicationPointer } from '../../shared/src/utils/localAiApplicationLifecycle.js';
+import { resolveApplicationCareerSnapshotId } from '../../shared/src/utils/jobBoardCareerOverride.js';
+import { getConnectedJobSearchIds } from '../../shared/src/utils/jobBoardSearchSelection.js';
+import { collectNodesDeep } from '../../shared/src/utils/navigationUtils.js';
 import {
   APPLICATION_HANDOFF_LIMIT,
   countActiveApplicationHandoffs,
   applicationRequestId,
-} from '../../src/utils/applicationHandoffDock.js';
+} from '../../shared/src/utils/applicationHandoffDock.js';
 
 // A hand-rolled deterministic timer that never really waits. The queue only
 // uses `setTimeout(fn, ms)`, `clearTimeout(handle)` and `handle.unref()`, so
@@ -77,7 +77,7 @@ export default [
   {
     name: 'queued application career selection can read live connections across canvas levels without stale nested edges',
     run() {
-      const source = readFileSync(new URL('../../src/hooks/useCanvasNavigation.js', import.meta.url), 'utf8');
+      const source = readFileSync(new URL('../../shared/src/hooks/useCanvasNavigation.js', import.meta.url), 'utf8');
       const start = source.indexOf('const enumerateAllNodes = useCallback');
       const end = source.indexOf('\n  /**\n   * Detach', start);
       const group = { id: 'editing', type: 'group', data: { canvasData: {
@@ -99,7 +99,7 @@ export default [
   {
     name: 'application slot queue: live changes after onStart cannot cross the final Generate IPC boundary',
     async run() {
-      const source = readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      const source = readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
       const start = source.indexOf('const generateApplication = useCallback(');
       const end = source.indexOf('\n\n  // The second document waits', start);
       assert(start >= 0 && end > start, 'the actual Generate callback is available');
@@ -176,7 +176,7 @@ export default [
   {
     name: 'application slot queue: a blocked edit-recurrence gate refuses Generate before any handoff and releases the lease',
     async run() {
-      const source = readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      const source = readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
       const start = source.indexOf('const generateApplication = useCallback(');
       const end = source.indexOf('\n\n  // The second document waits', start);
       assert(start >= 0 && end > start, 'the actual Generate callback is available');
@@ -741,7 +741,7 @@ export default [
   {
     name: 'application slot queue: JobCardNode wires canStart, the cap, and separate queue and research Cancel controls',
     run: () => {
-      const card = readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      const card = readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
 
       assert(card.includes('canStart:'), 'JobCardNode passes a canStart predicate to the queue');
       assert((card.match(/queuedLocalApplicationStartDecision\(card, getLiveNode\(card\?\.data\?\.hubId\), documentScope\)/g) || []).length === 2,

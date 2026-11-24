@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildJobSearchDateHistory } from '../../electron/ipc/bugReport/jobSearchDates.js';
-import { generateMarkdown } from '../../electron/ipc/bugReport.js';
-import { lastRunReceiptPathForCanvas } from '../../electron/ipc/jobRunStaging.js';
-import { applyBugReportCode } from '../../src/utils/bugReportCodes.js';
-import { jobSearchDateDiagnosticPatch } from '../../src/utils/jobSearchDateDiagnostics.js';
+import { buildJobSearchDateHistory } from '../../shared/electron/ipc/bugReport/jobSearchDates.js';
+import { generateMarkdown } from '../../shared/electron/ipc/bugReport.js';
+import { lastRunReceiptPathForCanvas } from '../../shared/electron/ipc/jobRunStaging.js';
+import { applyBugReportCode } from '../../shared/src/utils/bugReportCodes.js';
+import { jobSearchDateDiagnosticPatch } from '../../shared/src/utils/jobSearchDateDiagnostics.js';
 
 const startedAt = Date.UTC(2026, 9, 6, 5, 26);
 const completedAt = Date.UTC(2026, 9, 6, 5, 30);

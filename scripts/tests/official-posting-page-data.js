@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { extractOfficialPostingPageData, isOfficialPostingDetailUrl } from '../../electron/ipc/officialPostingPageData.js';
-import { extractOfficialPostingCandidates } from '../../electron/ipc/officialPostingExtractors.js';
+import { extractOfficialPostingPageData, isOfficialPostingDetailUrl } from '../../shared/electron/ipc/officialPostingPageData.js';
+import { extractOfficialPostingCandidates } from '../../shared/electron/ipc/officialPostingExtractors.js';
 
 const url = 'https://careers.northwind.test/jobs/engineering/canada/role/4455';
 const envelope = (extra = {}, pageExtra = {}) => {

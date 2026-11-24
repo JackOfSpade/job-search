@@ -9,15 +9,15 @@
 //
 // This file proves that with the real production seams and no re-implemented
 // logic:
-//   * electron/ipc/careerSnapshot.js            validateCareerProfile (compiler gate),
+//   * shared/electron/ipc/careerSnapshot.js            validateCareerProfile (compiler gate),
 //                                                validateCurrentCareerSnapshot (approval/read
 //                                                gate), approvedCareerEvidenceCatalog (the
 //                                                runtime fact boundary generation reads)
-//   * electron/ipc/localAiApplication.js        assertSourceQuoteLinksFinalText (percent /
+//   * apps/job-board/electron/ipc/localAiApplication.js        assertSourceQuoteLinksFinalText (percent /
 //                                                currency / multiplier / qualifier / scale
 //                                                gate for a bullet or paragraph),
 //                                                pasteAttributionScopeErrors (population gate)
-//   * electron/ipc/coverLetterChecks.js         checkFigureDiscipline, findUnsupportedDurationClaim
+//   * apps/job-board/electron/ipc/coverLetterChecks.js         checkFigureDiscipline, findUnsupportedDurationClaim
 //
 // The synthetic candidates below are ordinary fiction in unrelated fields. The
 // only thing the tests hand-write is SOURCE TEXT (and a faithful "transcription"
@@ -63,9 +63,9 @@ import {
   validateCareerProfile,
   validateCurrentCareerSnapshot,
   verbatimCareerTranscriptionAuditReceipt,
-} from '../../electron/ipc/careerSnapshot.js';
-import { assertSourceQuoteLinksFinalText, pasteAttributionScopeErrors } from '../../electron/ipc/localAiApplication.js';
-import { MAX_LETTER_FIGURES, checkFigureDiscipline, findUnsupportedDurationClaim } from '../../electron/ipc/coverLetterChecks.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
+import { assertSourceQuoteLinksFinalText, pasteAttributionScopeErrors } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { MAX_LETTER_FIGURES, checkFigureDiscipline, findUnsupportedDurationClaim } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 
 // ---------------------------------------------------------------------------
 // Synthetic candidates. Fiction only: invented people, employers and numbers.
@@ -1107,7 +1107,7 @@ export default [
     },
   },
   {
-    // electron/ipc/localAiApplication.js pasteAttributionScopeErrors: the lower-bound
+    // apps/job-board/electron/ipc/localAiApplication.js pasteAttributionScopeErrors: the lower-bound
     // branch builds its pattern from `escapedScope.slice(0, -1)`; escaping turned the
     // trailing "+" into "\+", so slicing leaves a dangling backslash and the RegExp
     // constructor throws. Any "<N>+ <population noun>" claim crashes the validator instead of
@@ -1131,7 +1131,7 @@ export default [
     },
   },
   {
-    // electron/ipc/localAiApplication.js SOURCE_GROUNDING_QUALIFIER_RULES recognizes only a
+    // apps/job-board/electron/ipc/localAiApplication.js SOURCE_GROUNDING_QUALIFIER_RULES recognizes only a
     // closed set of scale words ("at scale", "<org>-wide"), and pasteAttributionScopeErrors only
     // counts "<digits> <noun>". "millions of users", "enterprise-scale", "high-volume" and
     // "thousands of ..." are scale claims with no digit and no recognized qualifier.
@@ -1167,7 +1167,7 @@ export default [
     },
   },
   {
-    // electron/ipc/localAiApplication.js SOURCE_GROUNDING_QUALIFIER_RULES has no
+    // apps/job-board/electron/ipc/localAiApplication.js SOURCE_GROUNDING_QUALIFIER_RULES has no
     // comparative-magnitude rule, and sourceGroundingFigures needs digits. "doubling",
     // "halving", "tripling" and "twice as" assert a quantified comparison with nothing to check.
     name: 'Adaptability metrics [fixed defect]: comparative magnitude claims need a stated comparison',
@@ -1193,7 +1193,7 @@ export default [
     },
   },
   {
-    // electron/ipc/localAiApplication.js sourceGroundingFigures deliberately skips bare numerals
+    // apps/job-board/electron/ipc/localAiApplication.js sourceGroundingFigures deliberately skips bare numerals
     // (kind "number"), and pasteAttributionScopeErrors only checks a closed noun list. A tenfold
     // inflation of "40 care-plan reviews" or "600 pallets" passes every deterministic gate in the
     // résumé path. (Faithful restatement is accepted, so the control below holds today.)
@@ -1214,7 +1214,7 @@ export default [
     },
   },
   {
-    // electron/ipc/localAiApplication.js pasteAttributionScopeErrors: the population claim
+    // apps/job-board/electron/ipc/localAiApplication.js pasteAttributionScopeErrors: the population claim
     // requires the source to state "<digits> <noun>" but never reads the words before it. "over
     // 50 patients" and "more than 500 customers" are lower bounds that exceed the stated count.
     name: 'Adaptability metrics [fixed defect]: "over N" and "more than N" do not ride on an exact N',
@@ -1232,7 +1232,7 @@ export default [
     },
   },
   {
-    // electron/ipc/careerSnapshot.js validateMetric grounds each of label/value/unit with
+    // shared/electron/ipc/careerSnapshot.js validateMetric grounds each of label/value/unit with
     // scalarInEvidence, a case-insensitive SUBSTRING test. A truncation of the stated number is a
     // substring of it.
     name: 'Adaptability metrics [fixed defect]: a metric value that is a truncation of the stated number is rejected by the profile gate',
@@ -1269,7 +1269,7 @@ export default [
     },
   },
   {
-    // electron/ipc/coverLetterChecks.js figures()/normalizeFigure(): a multiplier ("30x"), a
+    // apps/job-board/electron/ipc/coverLetterChecks.js figures()/normalizeFigure(): a multiplier ("30x"), a
     // spelled-out number above twenty ("forty percent") and a magnitude word ("2 million" vs
     // "2 thousand") are not figures to checkFigureDiscipline, so an invented or inflated one
     // passes the letter's figure gate.
@@ -1292,7 +1292,7 @@ export default [
     },
   },
   {
-    // electron/ipc/coverLetterChecks.js normalizeFigure(): "40 percent" is not normalized to
+    // apps/job-board/electron/ipc/coverLetterChecks.js normalizeFigure(): "40 percent" is not normalized to
     // "40%" when the digit and the word are spelled apart from the evidence's "40%", so a
     // faithful restatement is flagged as an absent figure. Over-strict rather than unsafe.
     name: 'Adaptability metrics [fixed defect]: a faithful "N percent" restatement of an evidenced "N%" is accepted by the letter figure gate',
@@ -1310,7 +1310,7 @@ export default [
     },
   },
   {
-    // electron/ipc/localAiApplication.js sourceGroundingFigures only reads DIGIT figures, so a
+    // apps/job-board/electron/ipc/localAiApplication.js sourceGroundingFigures only reads DIGIT figures, so a
     // spelled-out percentage / amount / multiplier ("ninety-five percent", "nine million dollars",
     // "nine times") is not a figure to the résumé gate. A spelled-out near-miss of an evidenced number
     // (and a spelled-out invention) passes, which is also the cheapest way around the figure gate.
@@ -1330,7 +1330,7 @@ export default [
     },
   },
   {
-    // electron/ipc/localAiApplication.js sourceGroundingFigures / pasteAttributionScopeErrors ground the
+    // apps/job-board/electron/ipc/localAiApplication.js sourceGroundingFigures / pasteAttributionScopeErrors ground the
     // NUMBER (and its kind), never the unit or interval it is stated per. "50 patients per shift" and
     // "50 patients per hour" are very different rates and the second passes both deterministic gates.
     name: 'Adaptability metrics [fixed defect]: a rate keeps the interval the evidence states it per',
@@ -1357,7 +1357,7 @@ export default [
     },
   },
   {
-    // electron/ipc/localAiApplication.js pasteAttributionScopeErrors only counts populations named by a
+    // apps/job-board/electron/ipc/localAiApplication.js pasteAttributionScopeErrors only counts populations named by a
     // CLOSED noun list (users, students, patients, customers, ...). The same inflation with any other
     // noun ("guests", "members", "commuters") has no deterministic gate at all.
     name: 'Adaptability metrics [fixed defect]: an inflated population is rejected whatever noun names it',
@@ -1391,7 +1391,7 @@ function assertNoViolations(violations, rule) {
 
 export const knownGaps = [
   {
-    // electron/ipc/careerSnapshot.js validateMetric grounds label, value and unit independently
+    // shared/electron/ipc/careerSnapshot.js validateMetric grounds label, value and unit independently
     // against the same physical line, so a real number can be attached to a different quantity.
     // (Association is delegated to the independent metrics auditor by design; recorded here
     // because no deterministic check backs it.)

@@ -3,7 +3,7 @@
 // The redesign principle: TRUTH (facts, scope, dates, metrics, skills, evidence
 // grounding) and HYGIENE (schema, safety, identity, host-owned fields) reject a
 // document; TASTE (cadence, wording, layout proxies, how complete a selection is)
-// never does. electron/ipc/resumeCheckDispositions.js is the one table that says
+// never does. shared/electron/ipc/resumeCheckDispositions.js is the one table that says
 // which résumé check is which, and this file holds the table to what the code
 // actually does:
 //
@@ -42,7 +42,7 @@ import {
   RESUME_CHECK_RATIONALES,
   partitionResumeCheckResults,
   resumeCheckDisposition,
-} from '../../electron/ipc/resumeCheckDispositions.js';
+} from '../../shared/electron/ipc/resumeCheckDispositions.js';
 import {
   CAREER_SNAPSHOT_SKILL_EVIDENCE_VERSION,
   STRUCTURED_RESUME_RULE_IDS,
@@ -50,8 +50,8 @@ import {
   renderStructuredApplicationResume,
   renderStructuredResume,
   validateStructuredApplicationResume,
-} from '../../electron/ipc/structuredResume.js';
-import * as jobApplication from '../../electron/ipc/jobApplication.js';
+} from '../../shared/electron/ipc/structuredResume.js';
+import * as jobApplication from '../../apps/job-board/electron/ipc/jobApplication.js';
 
 const { evaluateResumeProseChecks } = jobApplication;
 

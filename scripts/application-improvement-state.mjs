@@ -1,8 +1,18 @@
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { applicationCareerHistory, improvementStatus, resetImprovementCounter } from '../electron/ipc/applicationEditLog.js';
-import { readCareerImportHistory } from '../electron/ipc/careerImportLog.js';
-import { applyWatchlistReview, watchlistReport } from '../electron/ipc/applicationWatchlist.js';
+import { applicationCareerHistory, improvementStatus, resetImprovementCounter } from '../apps/job-board/electron/ipc/applicationEditLog.js';
+import { readCareerImportHistory } from '../shared/electron/ipc/careerImportLog.js';
+import { careerSnapshotStorageRoot } from '../shared/electron/ipc/careerSnapshot.js';
+import { SHARED_APP_DATA_FOLDER } from '../shared/electron/ipc/sharedAppData.js';
+import { applyWatchlistReview, watchlistReport } from '../apps/job-board/electron/ipc/applicationWatchlist.js';
+
+// The Job Board keeps its snapshots in the folder it shares with Job Search, beside its own;
+// an older data folder holds them itself.
+function snapshotRootFor(dataRoot) {
+  const own = careerSnapshotStorageRoot(dataRoot);
+  return existsSync(own) ? own : careerSnapshotStorageRoot(path.join(path.dirname(path.resolve(dataRoot)), SHARED_APP_DATA_FOLDER));
+}
 
 const [action, flag, root, optionFlag, optionValue, ...extra] = process.argv.slice(2);
 const option = { 'career-history': '--pair', 'watch-review': '--file' }[action];
@@ -15,7 +25,7 @@ if (!['status', 'reset', 'career-history', 'watch', 'watch-review'].includes(act
 } else if (action === 'status') {
   console.log(JSON.stringify(await improvementStatus(root), null, 2));
 } else if (action === 'career-history') {
-  console.log(JSON.stringify(optionValue ? await applicationCareerHistory({ root, pairId: optionValue }) : await readCareerImportHistory(root), null, 2));
+  console.log(JSON.stringify(optionValue ? await applicationCareerHistory({ root, snapshotRoot: snapshotRootFor(root), pairId: optionValue }) : await readCareerImportHistory(root), null, 2));
 } else if (action === 'watch') {
   console.log(JSON.stringify(await watchlistReport(root), null, 2));
 } else if (action === 'watch-review') {

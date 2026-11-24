@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { buildResumeDocument } from '../../electron/ipc/resumeHtml.js';
-import { formatOriginalJobListingMarkdown } from '../../electron/ipc/applicationBundle.js';
+import { buildResumeDocument } from '../../apps/job-board/electron/ipc/resumeHtml.js';
+import { formatOriginalJobListingMarkdown } from '../../apps/job-board/electron/ipc/applicationBundle.js';
 
 const sourceUrl = 'https://careers.northwind.test/jobs/platform';
 const officialApplyUrl = `${sourceUrl}/application`;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { isMainProcessExternal } from '../../vite.main-externals.js';
-import { createStealthPlugins, GuardedUserAgentOverride, isTargetClosedError } from '../../electron/ipc/browser/stealthPlugins.js';
+import { createStealthPlugins, GuardedUserAgentOverride, isTargetClosedError } from '../../shared/electron/ipc/browser/stealthPlugins.js';
 
 function fakePage({ reject }) {
   const sends = [];

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { officialPostingResourceHeaders } from '../../electron/ipc/officialPostingResourceHeaders.js';
-import { fetchOfficialPosting, OfficialPostingFetchError, OFFICIAL_FETCH_HOP_CAPABILITY } from '../../electron/ipc/officialPostingFetch.js';
-import { createOfficialPostingFetchSession } from '../../electron/ipc/officialPostingFetchSession.js';
+import { officialPostingResourceHeaders } from '../../shared/electron/ipc/officialPostingResourceHeaders.js';
+import { fetchOfficialPosting, OfficialPostingFetchError, OFFICIAL_FETCH_HOP_CAPABILITY } from '../../shared/electron/ipc/officialPostingFetch.js';
+import { createOfficialPostingFetchSession } from '../../shared/electron/ipc/officialPostingFetchSession.js';
 
 const url = 'https://careers.synthetic-employer.com/careers';
 const stateTree = '["",{"children":["careers",{}]}]';

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { isBase64Text } from '../../electron/utils/base64.js';
+import { isBase64Text } from '../../apps/job-board/electron/utils/base64.js';
 
 export default [{
   name: 'base64 validation preserves padded and unpadded text and rejects misplaced padding',

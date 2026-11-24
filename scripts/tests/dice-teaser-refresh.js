@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { DICE_TEASER_MAX_CHARS, isDiceTeaserRow, refreshDiceTeaserRows } from '../../electron/ipc/diceTeaserRefresh.js';
+import { DICE_TEASER_MAX_CHARS, isDiceTeaserRow, refreshDiceTeaserRows } from '../../apps/job-search/electron/ipc/diceTeaserRefresh.js';
 
 const diceRow = (fields = {}) => ({ source: 'dice', url: 'https://dice.example.test/job/1', title: 'Engineer', ...fields });
 const teaser = (url = 'https://dice.example.test/job/1') => diceRow({ url, snippet: 's'.repeat(500) });

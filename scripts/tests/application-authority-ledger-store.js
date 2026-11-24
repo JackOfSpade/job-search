@@ -131,7 +131,7 @@ export default [{
         'an escaped namespace never creates a sibling pages directory');
 
       const store = await createAuthorityLedgerStore(dir);
-      const { AuthorityLedgerStore } = await import('../../electron/ipc/applicationAuthorityLedgerStore.js');
+      const { AuthorityLedgerStore } = await import('../../apps/job-board/electron/ipc/applicationAuthorityLedgerStore.js');
       nodeAssert.throws(() => new AuthorityLedgerStore(dir, '../escaped', store.state), /namespace is invalid/i,
         'the public constructor cannot reintroduce an unchecked namespace');
 

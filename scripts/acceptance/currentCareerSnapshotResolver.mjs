@@ -14,7 +14,7 @@ import {
   careerSnapshotInputFingerprint,
   careerSnapshotPath,
   readCareerSnapshot,
-} from '../../electron/ipc/careerSnapshot.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 let snapshotCaptureHookForTests = null;

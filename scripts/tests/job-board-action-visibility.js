@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert';
 
-import { canFinishPausedBoardSearch, isJobBoardUpToDate } from '../../src/utils/jobBoardSearchSelection.js';
+import { canFinishPausedBoardSearch, isJobBoardUpToDate } from '../../shared/src/utils/jobBoardSearchSelection.js';
 
 function readSource(relativePath) {
   return fs.readFileSync(new URL(relativePath, import.meta.url), 'utf8');

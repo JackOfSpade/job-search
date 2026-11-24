@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
-import { renderOfficialPostingPage } from '../../electron/ipc/officialPostingRenderedPage.js';
-import { snapshotOfficialPostingLeads } from '../../electron/ipc/officialPostingSnapshot.js';
-import { decideOfficialPostingJudgments } from '../../electron/ipc/officialPostingJudge.js';
-import { resolveOfficialPostings } from '../../electron/ipc/officialPostingService.js';
-import { refreshOfficialPostingEntries } from '../../electron/ipc/officialPostingRefresh.js';
-import { addGoogleApplyCapture, createGoogleApplyRedirectResolver, isGoogleApplyRedirect, normalizeGoogleApplyOptions, readGoogleApplyCaptureCounts, selectGoogleApplyUrl } from '../../electron/ipc/browser/manualScraper.js';
+import { renderOfficialPostingPage } from '../../shared/electron/ipc/officialPostingRenderedPage.js';
+import { snapshotOfficialPostingLeads } from '../../shared/electron/ipc/officialPostingSnapshot.js';
+import { decideOfficialPostingJudgments } from '../../shared/electron/ipc/officialPostingJudge.js';
+import { resolveOfficialPostings } from '../../shared/electron/ipc/officialPostingService.js';
+import { refreshOfficialPostingEntries } from '../../apps/job-board/electron/ipc/officialPostingRefresh.js';
+import { addGoogleApplyCapture, createGoogleApplyRedirectResolver, isGoogleApplyRedirect, normalizeGoogleApplyOptions, readGoogleApplyCaptureCounts, selectGoogleApplyUrl } from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
 import { JSDOM } from 'jsdom';
-import { readIndeedDescriptionText } from '../../electron/extractors/indeedBrowser.js';
+import { readIndeedDescriptionText } from '../../apps/job-search/electron/extractors/indeedBrowser.js';
 import { readFileSync } from 'node:fs';
-import { boundedOfficialPostingTrail, mostOfficialSource, normalizeOfficialPosting } from '../../electron/ipc/officialPostingFields.js';
-import { officialPostingSemanticInputHash } from '../../electron/ipc/officialPostingSemantic.js';
-import { createOfficialPostingStore } from '../../electron/ipc/officialPostingStore.js';
+import { boundedOfficialPostingTrail, mostOfficialSource, normalizeOfficialPosting } from '../../shared/electron/ipc/officialPostingFields.js';
+import { officialPostingSemanticInputHash } from '../../shared/electron/ipc/officialPostingSemantic.js';
+import { createOfficialPostingStore } from '../../shared/electron/ipc/officialPostingStore.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -121,7 +121,7 @@ export default [
       const element = dom.window.document.querySelector('.simple-job-description-html');
       assert.equal(readIndeedDescriptionText(element), 'Build routing services.');
       assert.ok(element.querySelector('style'), 'the page itself is left alone');
-      const source = readFileSync(new URL('../../electron/extractors/indeedBrowser.js', import.meta.url), 'utf8');
+      const source = readFileSync(new URL('../../apps/job-search/electron/extractors/indeedBrowser.js', import.meta.url), 'utf8');
       assert.match(source, /const DESC_SELECTOR\s*=.*\.simple-job-description-html/u);
       assert.doesNotMatch(source, /\$eval\(DESC_SELECTOR, el =>/u, 'every read strips the CSS');
     },

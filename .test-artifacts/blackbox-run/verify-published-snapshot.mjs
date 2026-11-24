@@ -25,7 +25,7 @@ import {
   projectApprovedCareerSnapshotForApplication,
   readCareerSnapshot,
   validateCareerProfile,
-} from '../../electron/ipc/careerSnapshot.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
 
 const SOURCE_PATH = '/Users/jack/Desktop/Job Search/Work Experience.md';
 const USER_DATA = '/Users/jack/Library/Application Support/infinite-canvas';

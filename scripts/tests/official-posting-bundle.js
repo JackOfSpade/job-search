@@ -4,13 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { JSDOM } from 'jsdom';
-import { formatOriginalJobListingMarkdown, ORIGINAL_JOB_LISTING_BODY_HEADING } from '../../electron/ipc/applicationBundle.js';
-import { buildResumeDocument, normaliseResumeDownloadBundle } from '../../electron/ipc/resumeHtml.js';
-import { normalizeOfficialPosting, officialPostingLookupStatus } from '../../electron/ipc/officialPostingFields.js';
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
-import { officialPostingDisplay } from '../../src/utils/officialPostingDisplay.js';
+import { formatOriginalJobListingMarkdown, ORIGINAL_JOB_LISTING_BODY_HEADING } from '../../apps/job-board/electron/ipc/applicationBundle.js';
+import { buildResumeDocument, normaliseResumeDownloadBundle } from '../../apps/job-board/electron/ipc/resumeHtml.js';
+import { normalizeOfficialPosting, officialPostingLookupStatus } from '../../shared/electron/ipc/officialPostingFields.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
+import { officialPostingDisplay } from '../../shared/src/utils/officialPostingDisplay.js';
 import { readBundleContract } from './fixtures/bundleReaderContract.js';
-import { applicationDockRequest, brokenApplicationDockRequest, workingApplicationDockRequest } from '../../src/utils/applicationHandoffDock.js';
+import { applicationDockRequest, brokenApplicationDockRequest, workingApplicationDockRequest } from '../../shared/src/utils/applicationHandoffDock.js';
 
 const job = {
   title: 'Platform Engineer', company: 'Northwind', location: 'Toronto, Ontario, Canada', salary: 'C$140,000 per year',
@@ -59,7 +59,7 @@ export default [
   {
     name: 'Official posting bundle: actual prompt quote source keeps employer-unknown listings free of poster and resolution scaffolding',
     async run() {
-      const source = await fs.readFile(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const source = await fs.readFile(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       const start = source.indexOf('function jobListingQuoteSource(');
       const end = source.indexOf('\n}', start) + 2;
       assert.ok(start >= 0 && end > start);

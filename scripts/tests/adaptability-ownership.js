@@ -64,11 +64,11 @@ import {
   validateCareerProfile,
   validateCurrentCareerSnapshot,
   verbatimCareerTranscriptionAuditReceipt,
-} from '../../electron/ipc/careerSnapshot.js';
-import { buildApplicationCareerAuthority, validateAuthorityRoleEvidence } from '../../electron/ipc/applicationCareerAuthority.js';
-import { assertSourceQuoteLinksFinalText, pasteAttributionScopeErrors } from '../../electron/ipc/localAiApplication.js';
-import { checkEndedRoleCurrentEmployment } from '../../electron/ipc/coverLetterChecks.js';
-import { validateStructuredApplicationResume } from '../../electron/ipc/structuredResume.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
+import { buildApplicationCareerAuthority, validateAuthorityRoleEvidence } from '../../shared/electron/ipc/applicationCareerAuthority.js';
+import { assertSourceQuoteLinksFinalText, pasteAttributionScopeErrors } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { checkEndedRoleCurrentEmployment } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
+import { validateStructuredApplicationResume } from '../../shared/electron/ipc/structuredResume.js';
 
 // ---------------------------------------------------------------------------
 // Synthetic candidates (test-only source fixtures; every name is invented)

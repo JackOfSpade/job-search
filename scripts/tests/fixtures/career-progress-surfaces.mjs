@@ -1,4 +1,4 @@
-export { JobSearchProcessingState } from '../../../src/nodes/jobsearch/JobSearchProcessingState.jsx';
-export { JobSearchDoneState } from '../../../src/nodes/jobsearch/JobSearchDoneState.jsx';
-export { JobBoardCareerOverridePanel } from '../../../src/nodes/jobboard/JobBoardCareerOverridePanel.jsx';
-export { ToastProvider } from '../../../src/components/ToastProvider.jsx';
+export { JobSearchProcessingState } from '../../../apps/job-search/src/nodes/jobsearch/JobSearchProcessingState.jsx';
+export { JobSearchDoneState } from '../../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx';
+export { JobBoardCareerOverridePanel } from '../../../apps/job-board/src/nodes/jobboard/JobBoardCareerOverridePanel.jsx';
+export { ToastProvider } from '../../../shared/src/components/ToastProvider.jsx';

@@ -8,12 +8,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import electronPkg from 'electron';
-import { formatOriginalJobListingMarkdown } from '../../electron/ipc/applicationBundle.js';
+import { formatOriginalJobListingMarkdown } from '../../apps/job-board/electron/ipc/applicationBundle.js';
 import {
   GENERATION_AUDIT_VERSION, __resolveApplicationExportDirectoryForTests,
   inspectApplicationExport, legacyListingCollisionBytes, registerJobApplicationHandlers, registerPendingApplicationWorkspace,
-} from '../../electron/ipc/jobApplication.js';
-import { __withSyncedGenerationAuditSavedArtifactsForTests } from '../../electron/ipc/applicationSync.js';
+} from '../../apps/job-board/electron/ipc/jobApplication.js';
+import { __withSyncedGenerationAuditSavedArtifactsForTests } from '../../apps/job-board/electron/ipc/applicationSync.js';
 
 const { ipcMain } = electronPkg;
 const sha256 = value => value == null ? null : crypto.createHash('sha256').update(value).digest('hex');

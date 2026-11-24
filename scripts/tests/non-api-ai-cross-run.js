@@ -3,13 +3,13 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import electronPkg from 'electron';
-import { handleSafe } from '../../electron/ipc/ipcUtils.js';
-import { buildOfficialPostingJudgeRequest } from '../../electron/ipc/officialPostingJudge.js';
+import { handleSafe } from '../../shared/electron/ipc/ipcUtils.js';
+import { buildOfficialPostingJudgeRequest } from '../../shared/electron/ipc/officialPostingJudge.js';
 import {
   __reloadDurableStateForTests, flushNonApiAiPersistence, listWorkerHandoffs,
   readWorkerHandoff, registerNonApiAiHandlers, requestNonApiAi,
   submitWorkerResponse,
-} from '../../electron/ipc/nonApiAi.js';
+} from '../../shared/electron/ipc/nonApiAi.js';
 
 const { app, ipcMain } = electronPkg;
 const TASK = 'job-official-posting-match';

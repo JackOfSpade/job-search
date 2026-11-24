@@ -26,7 +26,7 @@ import {
   resolveClaudeBinary,
   runClaudeStage,
   withWorkflowTool,
-} from '../../electron/ipc/claudeApplicationRunner.js';
+} from '../../apps/job-board/electron/ipc/claudeApplicationRunner.js';
 
 const REJECTED_INTRO = n => `\n\nYour previous response to this handoff was rejected by the app. Fix ${n === 1 ? 'this item' : `these ${n} items`} and reply again with the complete corrected response:\n`;
 const FENCE_CORRECTION = 'Paste one valid JSON object (a single JSON code fence is also accepted).';

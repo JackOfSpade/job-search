@@ -10,7 +10,7 @@ export default [
     run: async () => {
       const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-issue-reporter-'));
       const entry = path.join(directory, 'IssueReporterProbe.jsx');
-      const component = path.resolve('src/components/IssueReporterDialog.jsx');
+      const component = path.resolve('shared/src/components/IssueReporterDialog.jsx');
       await fs.writeFile(entry, `import React from 'react';\nimport { IssueReporterDialog } from ${JSON.stringify(component)};\nexport const submissions = [];\nexport function IssueReporterProbe() { return <IssueReporterDialog isOpen={true} onClose={() => {}} onSubmit={async (...args) => { submissions.push(args); }} />; }\n`);
       let bundle;
       try {

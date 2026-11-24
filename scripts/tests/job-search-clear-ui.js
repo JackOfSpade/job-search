@@ -7,9 +7,9 @@ function readSource(relativePath) {
   return fs.readFileSync(new URL(relativePath, import.meta.url), 'utf8');
 }
 
-const button = () => readSource('../../src/nodes/jobsearch/TwoStepConfirmButton.jsx');
-const done = () => readSource('../../src/nodes/jobsearch/JobSearchDoneState.jsx');
-const sourcesReady = () => readSource('../../src/nodes/jobsearch/JobSearchSourcesReadyState.jsx');
+const button = () => readSource('../../shared/src/nodes/jobsearch/TwoStepConfirmButton.jsx');
+const done = () => readSource('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx');
+const sourcesReady = () => readSource('../../apps/job-search/src/nodes/jobsearch/JobSearchSourcesReadyState.jsx');
 
 export default [
   ...careerCompilationProgressTests,
@@ -73,7 +73,7 @@ export default [
     name: 'JobSearchDoneState renders Clear Career Data via TwoStepConfirmButton and has no Clear Scrape',
     run: async () => {
       const src = done();
-      assert(src.includes("import { TwoStepConfirmButton } from './TwoStepConfirmButton';"), 'must import TwoStepConfirmButton');
+      assert(src.includes("import { TwoStepConfirmButton } from '../../../../../shared/src/nodes/jobsearch/TwoStepConfirmButton';"), 'must import TwoStepConfirmButton');
       assert(!src.includes('Clear Scrape') && !src.includes('onClearScrape'), 'Clear Scrape button and prop are gone');
       assert(/<TwoStepConfirmButton\s+label="Clear Career Data"/.test(src), 'Clear Career Data must use TwoStepConfirmButton');
       assert(src.includes('confirmLabel="Click again to clear career data"'), 'career confirm label');
@@ -137,7 +137,7 @@ export default [
     name: 'JobSearchSourcesReadyState uses TwoStepConfirmButton for its clear action',
     run: async () => {
       const src = sourcesReady();
-      assert(src.includes("import { TwoStepConfirmButton } from './TwoStepConfirmButton';"), 'must import TwoStepConfirmButton');
+      assert(src.includes("import { TwoStepConfirmButton } from '../../../../../shared/src/nodes/jobsearch/TwoStepConfirmButton';"), 'must import TwoStepConfirmButton');
       assert(/<TwoStepConfirmButton\s+label="Clear Career Data"\s+confirmLabel="Click again to clear career data"\s+onConfirm=\{onClearCareerFiles\}/.test(src), 'clear action must be a TwoStepConfirmButton wired to onClearCareerFiles');
       assert(!src.includes('Clear career data\n'), 'old plain button text must be gone');
     },

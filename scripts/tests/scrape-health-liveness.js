@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { __runWithIpcRequestContextForTests } from '../../electron/ipc/ipcUtils.js';
-import { recheckPendingListings } from '../../electron/ipc/listingLivenessRecheck.js';
-import { withListingClosed, withListingLiveness } from '../../electron/ipc/officialPostingBoardClosed.js';
-import { readListingEvidence } from '../../electron/ipc/listingLivenessStore.js';
-import { listScrapeAlarms, createScrapeAlarmStore } from '../../electron/ipc/scrapeAlarms.js';
+import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
+import { recheckPendingListings } from '../../apps/job-board/electron/ipc/listingLivenessRecheck.js';
+import { withListingClosed, withListingLiveness } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
+import { readListingEvidence } from '../../shared/electron/ipc/listingLivenessStore.js';
+import { listScrapeAlarms, createScrapeAlarmStore } from '../../shared/electron/ipc/scrapeAlarms.js';
 import {
   LIVENESS_HEALTH_WINDOW, assessListingLivenessHealth, classifyListingVisit, holdNotFoundBursts, recordListingLivenessBatch,
   resetListingLivenessHealthForTests, tallyListingVisits,
-} from '../../electron/ipc/listingLivenessHealth.js';
+} from '../../shared/electron/ipc/listingLivenessHealth.js';
 
 // Measured 2026-11-05 from the saved canvas job cards (305 with listingLiveness): linkedin 178, dice 57, ziprecruiter 70;
 // closed: 4 dice structural within about 11 seconds, 1 ziprecruiter ai. Per-visit rates are not saved, so limits are provisional.

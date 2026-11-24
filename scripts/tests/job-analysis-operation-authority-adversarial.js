@@ -1,14 +1,14 @@
-import { MAX_JOB_ANALYSIS_ARTIFACT_BYTES, assertJobAnalysisArtifactSize } from '../../electron/ipc/jobAnalysisArtifactLimits.js';
+import { MAX_JOB_ANALYSIS_ARTIFACT_BYTES, assertJobAnalysisArtifactSize } from '../../shared/electron/ipc/jobAnalysisArtifactLimits.js';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { runInNewContext } from 'node:vm';
-import { appQuitPauseError, beginSenderQuitPause, handleSafe, isAppQuitPauseReason, nodeCancellationError, releaseSenderQuitPause } from '../../electron/ipc/ipcUtils.js';
+import { appQuitPauseError, beginSenderQuitPause, handleSafe, isAppQuitPauseReason, nodeCancellationError, releaseSenderQuitPause } from '../../shared/electron/ipc/ipcUtils.js';
 import { beginJobContinuation, claimJobContinuation, checkpointJobContinuationResult, listJobContinuations,
-  readJobContinuationResult, releaseJobContinuationExecution, validateJobContinuationAuthority } from '../../electron/ipc/jobContinuation.js';
-import { stageDisplayedJobsHistory, finalizeDisplayedJobsHistory, loadJobsHistory, dedupAgainstHistory } from '../../electron/ipc/jobsHistory.js';
+  readJobContinuationResult, releaseJobContinuationExecution, validateJobContinuationAuthority } from '../../shared/electron/ipc/jobContinuation.js';
+import { stageDisplayedJobsHistory, finalizeDisplayedJobsHistory, loadJobsHistory, dedupAgainstHistory } from '../../shared/electron/ipc/jobsHistory.js';
 import {
   __loadJobAnalysisSnapshotForTests,
   __createDescriptionRecoveryCheckpointForTests,
@@ -22,7 +22,7 @@ import {
   assessDescriptionRecoverySnapshotOwnership,
   isLiveDescriptionRecoveryRun,
   registerJobsHandlers,
-} from '../../electron/ipc/jobs.js';
+} from '../../dev/electron/ipc/jobs.js';
 import {
   claimJobAnalysisOperationAuthority,
   clearJobAnalysisOperationAuthority,
@@ -30,8 +30,8 @@ import {
   revokeJobAnalysisOperationAuthority,
   publishedJobAnalysisOperationAuthority,
   withCurrentJobAnalysisOperationAuthority,
-} from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
-import { getJobAnalysisPaths, getJobDescriptionRecoveryCheckpointPath, rebindJobAnalysisRecoveryOwners } from '../../electron/ipc/jobAnalysisPaths.js';
+} from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
+import { getJobAnalysisPaths, getJobDescriptionRecoveryCheckpointPath, rebindJobAnalysisRecoveryOwners } from '../../shared/electron/ipc/jobAnalysisPaths.js';
 import {
   activateRunForResume,
   finishRunWithSavedListings,
@@ -44,7 +44,7 @@ import {
   rebindRunOperationAuthority,
   setStage,
   startRun,
-} from '../../electron/ipc/jobRunStaging.js';
+} from '../../shared/electron/ipc/jobRunStaging.js';
 import electronPkg, { ipcMain } from 'electron';
 
 function assert(value, message) { if (!value) throw new Error(message); }
@@ -246,7 +246,7 @@ export default [
         assert(begun.ok, 'the standalone source continuation must start from its sealed parent');
         lease = await claimJobContinuation(canvas, { ...begun.intent, autoResume: false }, { sender });
         assert(lease.ok, 'the exact source continuation must own an execution lease');
-        const source = await fs.promises.readFile(new URL('../../electron/ipc/jobs/analysisStore.js', import.meta.url), 'utf8');
+        const source = await fs.promises.readFile(new URL('../../shared/electron/ipc/jobs/analysisStore.js', import.meta.url), 'utf8');
         const start = source.indexOf('function checkpointContinuationBeforeReply(operation) {');
         const end = source.indexOf('\nexport async function admitContinuationProviderWork', start);
         const beforeReply = runInNewContext(`(${source.slice(start, end)})`, {
@@ -555,7 +555,7 @@ export default [
         assert((await loadJobsHistory(canvas)).length === 0, 'scored/displayed jobs are not seen yet');
         // Read through a fresh module instance: pending receipts are durable,
         // independent of the disposable board and of process-local maps.
-        const reopened = await import(`../../electron/ipc/jobsHistory.js?restart=${Date.now()}`);
+        const reopened = await import(`../../shared/electron/ipc/jobsHistory.js?restart=${Date.now()}`);
         await reopened.stageDisplayedJobsHistory(canvas, receipt);
         await reopened.finalizeDisplayedJobsHistory(canvas, 'board', { deleted: true });
         assert(dedupAgainstHistory([first, second], await loadJobsHistory(canvas)).kept.length === 2, 'board deletion/recombine does not suppress either listing');
@@ -590,7 +590,7 @@ export default [
         assert(await currentJobAnalysisOperationAuthority({ ...owner, revision: receipt.revision }),
           'a rejected stale revoke must leave S1 current');
 
-        const restartedStore = await import(`../../electron/ipc/jobAnalysisOperationAuthorityStore.js?cas-restart=${Date.now()}`);
+        const restartedStore = await import(`../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js?cas-restart=${Date.now()}`);
         assert(await restartedStore.currentJobAnalysisOperationAuthority({ ...owner, revision: receipt.revision }),
           'the durable receipt must remain current after a module/process-style reload');
         const exact = await restartedStore.revokeJobAnalysisOperationAuthority({ ...owner, revision: receipt.revision });
@@ -616,7 +616,7 @@ export default [
         const two = await claimJobAnalysisOperationAuthority(s2);
         const ordinaryCancel = await revokeJobAnalysisOperationAuthority({ ...s2, revision: two.receipt.revision, clearPublished: false });
         assert(ordinaryCancel.revoked, 'fixture must cancel S2 normally');
-        const reloadedJobs = await import(`../../electron/ipc/jobs/analysisStore.js?ordinary-cancel-restart=${Date.now()}`);
+        const reloadedJobs = await import(`../../shared/electron/ipc/jobs/analysisStore.js?ordinary-cancel-restart=${Date.now()}`);
         const preserved = await reloadedJobs.__loadJobAnalysisSnapshotForTests(canvas, 'hub', 'run-1');
         assert(preserved.snapshot.jobs[0].title === 'Original role',
           'an S2 cancel must not erase an already-published S1 fallback after reload');
@@ -819,7 +819,7 @@ export default [
         const rebind = await rebindJobAnalysisRecoveryOwners(oldCanvas, newCanvas);
         assert(rebind.success, `Save As migration must complete: ${rebind.reason || 'unknown'}`);
 
-        const restartedJobs = await import(`../../electron/ipc/jobs/analysisStore.js?save-as-publications=${Date.now()}`);
+        const restartedJobs = await import(`../../shared/electron/ipc/jobs/analysisStore.js?save-as-publications=${Date.now()}`);
         for (const [runId, title] of generations) {
           const restored = await restartedJobs.__loadJobAnalysisSnapshotForTests(newCanvas, hubId, runId);
           assert(restored.snapshot.jobs[0]?.title === title,
@@ -1753,7 +1753,7 @@ export default [
           assert(await currentJobAnalysisOperationAuthority({ ...owner, revision: claimed.receipt.revision }),
             `checkpoint ${index} cleanup must not corrupt S1 write authority`);
         }
-        const restarted = await import(`../../electron/ipc/jobs/analysisStore.js?checkpoint-prune=${Date.now()}`);
+        const restarted = await import(`../../shared/electron/ipc/jobs/analysisStore.js?checkpoint-prune=${Date.now()}`);
         const restored = await restarted.__loadJobAnalysisSnapshotForTests(canvas, 'hub', 'run-1');
         assert(restored.snapshot.jobs[0]?.title === 'Stable global publication',
           'checkpoint publication cleanup must prune its map entries rather than exhausting the bounded authority map');
@@ -1882,7 +1882,7 @@ export default [
           assert(injected && interrupted, `${boundary} must inject after its actual durable rename`);
           fs.promises.rename = originalRename;
 
-          const restarted = await import(`../../electron/ipc/jobs/analysisStore.js?rotation-crash=${boundary}-${Date.now()}`);
+          const restarted = await import(`../../shared/electron/ipc/jobs/analysisStore.js?rotation-crash=${boundary}-${Date.now()}`);
           const recovered = await restarted.__loadJobAnalysisSnapshotForTests(canvas, hubId);
           assert(/^Seed [1-3]$|^Newer interrupted generation$/.test(recovered.snapshot.jobs[0]?.title || ''),
             `${boundary}: restart must select an exact pre-existing or pending publication, never invent content`);
@@ -1947,7 +1947,7 @@ export default [
         // Restart, admit S2, then crash immediately after staging S2's map
         // and before any S2 artifact rename. This is the counterexample where
         // simply discarding S1 pending state makes D unreadable.
-        const restartedStore = await import(`../../electron/ipc/jobAnalysisOperationAuthorityStore.js?double-crash-claim=${Date.now()}`);
+        const restartedStore = await import(`../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js?double-crash-claim=${Date.now()}`);
         const s2 = await restartedStore.claimJobAnalysisOperationAuthority({
           canvasFilePath: canvas, hubId, operationId: 's2-e', semanticBase: base('search', { runId: 'run-e' }),
         });
@@ -1968,7 +1968,7 @@ export default [
         assert(secondCrash, 'second crash must occur before an S2 artifact rename');
         fs.promises.rename = originalRename;
 
-        const restartedJobs = await import(`../../electron/ipc/jobs/analysisStore.js?double-crash-read=${Date.now()}`);
+        const restartedJobs = await import(`../../shared/electron/ipc/jobs/analysisStore.js?double-crash-read=${Date.now()}`);
         const recoveredD = await restartedJobs.__loadJobAnalysisSnapshotForTests(canvas, hubId, 'run-d');
         assert(recoveredD.snapshot.jobs[0]?.title === 'D',
           'after S1 renamed D and S2 crashed pre-rename, D must remain exactly recoverable');
@@ -2296,8 +2296,8 @@ export default [
         await fs.promises.writeFile(paths.lastSuccessJsonPath, JSON.stringify(snapshot({ canvasFilePath: canvas, authority: null })));
         assert(await rejectsLoad(() => __loadJobAnalysisSnapshotForTests(canvas, 'hub', 'run-1')),
           'missing/legacy receipt artifacts must be absent from recovery discovery as well as refused on save');
-        const preload = await fs.promises.readFile(path.resolve('electron/preload.js'), 'utf8');
-        const renderer = await fs.promises.readFile(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+        const preload = await fs.promises.readFile(path.resolve('shared/electron/preload.js'), 'utf8');
+        const renderer = await fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
         assert(preload.includes('claimJobAnalysisOperation:')
           && preload.includes('revokeJobAnalysisOperation:')
           && preload.includes('clearJobAnalysisOperation:')

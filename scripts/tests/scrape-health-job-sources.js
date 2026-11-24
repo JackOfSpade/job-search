@@ -9,11 +9,11 @@ import {
   fetchUSAJobs,
   fetchWeWorkRemotelyJobs,
   makeTrickleCounter,
-} from '../../electron/extractors/apiExtractors.js';
-import { extractIndeedJobsFromHtml } from '../../electron/extractors/apiExtractors.js';
-import { assessSourceHealth } from '../../electron/ipc/jobSourceHealth.js';
-import { __fetchHttpSourcesForTests, __queryFanOutForTests } from '../../electron/ipc/jobs.js';
-import { buildLinkedInQueryPlan } from '../../electron/ipc/jobs/collection.js';
+} from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import { extractIndeedJobsFromHtml } from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import { assessSourceHealth } from '../../shared/electron/ipc/jobSourceHealth.js';
+import { __fetchHttpSourcesForTests, __queryFanOutForTests } from '../../dev/electron/ipc/jobs.js';
+import { buildLinkedInQueryPlan } from '../../apps/job-search/electron/ipc/jobs/collection.js';
 import {
   INDEED_FULL_PAGE_MIN_CHARS,
   LINKEDIN_SHAPE_MIN_BODY_CHARS,
@@ -24,9 +24,9 @@ import {
   mostFirstPagesUnreadable,
   usaJobsEnvelopeMissing,
   wwrFeedShapeMissing,
-} from '../../electron/ipc/jobSourcePageShape.js';
-import { listScrapeAlarms } from '../../electron/ipc/scrapeAlarms.js';
-import { refreshDiceApiKey } from '../../electron/ipc/stealthBrowser.js';
+} from '../../shared/electron/ipc/jobSourcePageShape.js';
+import { listScrapeAlarms } from '../../shared/electron/ipc/scrapeAlarms.js';
+import { refreshDiceApiKey } from '../../shared/electron/ipc/stealthBrowser.js';
 
 /*
  * Measured 2026-11-05 from the saved page-size calibration quoted in the 2026-11-04 bug report

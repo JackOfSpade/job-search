@@ -49,7 +49,7 @@ jobs:
 
       # Compile renderer and Electron main/preload bundles on Linux.
       - name: Build (compile smoke test)
-        run: npm run build:compile
+        run: npm run build:compile && npm run build:compile:apps
 
   desktop:
     name: macOS offline Electron and package smoke

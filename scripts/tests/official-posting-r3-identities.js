@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { coreTitle, posterEmployerSignals } from '../../electron/ipc/officialPostingMatch.js';
-import { extractAshbyPostings, extractLeverPostings } from '../../electron/ipc/officialPostingExtractors.js';
-import { extractJobPostingBaseSalary, extractJobPostingDescription } from '../../electron/extractors/apiExtractors.js';
-import { parseGuaranteedCashOffer } from '../../electron/ipc/jobCompensation.js';
-import { officialPostingConsumerJobs, snapshotDescriptionRecoveryJobs } from '../../electron/ipc/jobs.js';
+import { coreTitle, posterEmployerSignals } from '../../shared/electron/ipc/officialPostingMatch.js';
+import { extractAshbyPostings, extractLeverPostings } from '../../shared/electron/ipc/officialPostingExtractors.js';
+import { extractJobPostingBaseSalary, extractJobPostingDescription } from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import { parseGuaranteedCashOffer } from '../../shared/electron/ipc/jobCompensation.js';
+import { officialPostingConsumerJobs, snapshotDescriptionRecoveryJobs } from '../../dev/electron/ipc/jobs.js';
 
 const description = 'Full-time engineers maintain dispatch services and coordinate reliable release reviews.';
 const company = 'Northwind Labs';

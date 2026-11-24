@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { assertSourceQuoteLinksFinalText, __pasteUnitGroundingErrorsForTests } from '../../electron/ipc/localAiApplication.js';
+import { assertSourceQuoteLinksFinalText, __pasteUnitGroundingErrorsForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 const COMPANY = 'Northwind Labs';
 const WORK = 'dispatch rosters for freight routes';

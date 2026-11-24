@@ -4,10 +4,10 @@ import {
   BOARD_STAGES, boardStageCards, compensationRowsFromCards, taxonomyRowsFromCards, rebuildRowFromCard,
   stageCardSnapshot, stageCardUnchanged, COMPENSATION_FIELDS, LISTING_FIELDS, compensationPatch, listingPatch, listingChangedGrouping,
   listingChangedSalaryInputs, finalSourceCountsOf,
-} from '../../src/nodes/jobboard/boardStageRerun.js';
-import { beginOfficialPostingPreparation, getOfficialPostingPreparation } from '../../src/utils/officialPostingPreparation.js';
-import { isBoardCombineManualAiRunId, isBoardIndependentManualAiRunId, BOARD_STAGE_RUN_PREFIX } from '../../src/utils/jobBoardCareerOverride.js';
-import { JOB_COMPENSATION_METHOD_VERSION, jobBoardSalaryNeedsRefresh } from '../../src/utils/jobCompensationVersion.js';
+} from '../../apps/job-board/src/nodes/jobboard/boardStageRerun.js';
+import { beginOfficialPostingPreparation, getOfficialPostingPreparation } from '../../shared/src/utils/officialPostingPreparation.js';
+import { isBoardCombineManualAiRunId, isBoardIndependentManualAiRunId, BOARD_STAGE_RUN_PREFIX } from '../../shared/src/utils/jobBoardCareerOverride.js';
+import { JOB_COMPENSATION_METHOD_VERSION, jobBoardSalaryNeedsRefresh } from '../../shared/src/utils/jobCompensationVersion.js';
 
 const card = (id, data = {}) => ({ id, type: 'jobcard', data: { hubId: 'board', title: 'SE', company: 'Acme', location: 'Toronto, ON',
   sourceJobKey: `key-${id}`, originHubId: 'search-1', matchScore: 80, careerDirection: 'Backend', salary: '$100K', source: 'linkedin', ...data } });
@@ -121,7 +121,7 @@ export default [
   {
     name: 'the Board wires each stage rerun and stamps salary freshness after a salary-only run',
     run: () => {
-      const board = fs.readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const board = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       for (const stage of Object.keys(BOARD_STAGES)) assert.ok(board.includes(`${stage}: run`), `stage ${stage} is wired`);
       assert.ok(board.includes('salaryMethodVersion: JOB_COMPENSATION_METHOD_VERSION } : null'), 'salary rerun clears the outdated marker');
       assert.ok(board.includes('!cards[index]?.data?.localApplication'), 'listing reruns never remove application cards');

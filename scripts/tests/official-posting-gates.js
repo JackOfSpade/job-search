@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { describeClaimFinding } from '../../electron/ipc/applicationClaimGrounding.js';
-import { __reportsNoPastWorkForTests, __clauseOnlyAddressesTargetForTests, __sanitizeSourceGroundingForTests, __pasteUnitGroundingErrorsForTests, assertSourceQuoteLinksFinalText } from '../../electron/ipc/localAiApplication.js';
-import { targetCompanyNameForms } from '../../electron/ipc/coverLetterChecks.js';
-import { targetIdentityNameLicensed } from '../../electron/ipc/applicationTruthGates.js';
+import { describeClaimFinding } from '../../apps/job-board/electron/ipc/applicationClaimGrounding.js';
+import { __reportsNoPastWorkForTests, __clauseOnlyAddressesTargetForTests, __sanitizeSourceGroundingForTests, __pasteUnitGroundingErrorsForTests, assertSourceQuoteLinksFinalText } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { targetCompanyNameForms } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
+import { targetIdentityNameLicensed } from '../../apps/job-board/electron/ipc/applicationTruthGates.js';
 
 export default [
   {
@@ -50,7 +50,7 @@ export default [
   {
     name: 'official-posting poster binding reaches each production evaluator through postedBy and forbiddenNames',
     run() {
-      const source = fs.readFileSync(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       for (const [start, end, expected] of [
         ['function pasteAcceptedAdvisories(', 'function pasteCoverLetterChecks(', /postedBy: input\.job\?\.postedBy \|\| ''/u],
         ['function pasteCoverLetterCompletionTwinErrors(', 'function ', /postedBy: input\.job\?\.postedBy \|\| ''/u],
@@ -62,7 +62,7 @@ export default [
         assert.match(source.slice(at, next > at ? next : source.length), expected);
       }
       assert.match(source, /evaluateCoverLetterChecks\(\{[^\n]*forbiddenNames: postedBy \? \[postedBy\] : \[\]/u);
-      const checks = fs.readFileSync(new URL('../../electron/ipc/coverLetterChecks.js', import.meta.url), 'utf8');
+      const checks = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/coverLetterChecks.js', import.meta.url), 'utf8');
       assert.match(checks, /checkTargetCompanyBinding\(paragraphs, companyName, priorEmployers, \{ evidence, jobText, forbiddenNames \}\)/u);
     },
   },  {
@@ -100,7 +100,7 @@ export default [
   {
     name: 'Amendment 8 reverted predicates receive no dead target arguments and name forms have no derived flag',
     run() {
-      const source = fs.readFileSync(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       for (const name of ['speaksOnlyOfApplicationIntent', 'isCandidateCareerSentence', 'isCandidateCareerFigureSentence', 'isCandidateClaimSentence', 'describeClaimFinding']) {
         for (const call of source.matchAll(new RegExp(`\\b${name}\\(([^;\\n]*)`, 'gu'))) {
           assert.doesNotMatch(call[1].split(')')[0], /targetCompany|targetTitle|, company|, jobTitle/u, `${name}: ${call[1]}`);
@@ -122,7 +122,7 @@ export default [
   {
     name: 'Amendment 9 no-quote guard call omits unread target title while quoted grounding retains it',
     run() {
-      const source = fs.readFileSync(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       const unit = source.slice(source.indexOf('function pasteUnitGroundingErrors('), source.indexOf('// Test seam: the per-unit grounding twin'));
       const noQuote = unit.slice(unit.indexOf('if (!normalized.length)'), unit.indexOf('if (citationCount >'));
       assert.doesNotMatch(noQuote, /\btargetTitle\b/u);

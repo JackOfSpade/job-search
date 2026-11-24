@@ -1,14 +1,14 @@
-import { isTimedRetrySourceWarning } from '../../src/utils/jobSourceWarningPolicy.js';
+import { isTimedRetrySourceWarning } from '../../shared/src/utils/jobSourceWarningPolicy.js';
 import { readJobsSource } from './jobsSourceFixture.mjs';
 import { assert, canAttemptJobSourceResolve, isDescriptionRecoveryWarningCode, isJobSourceWarningGating, isTerminalSourceStatus, reconcileTerminalJobSourceWarningProjection } from '../test-dependencies.js';
-import { isSolveIpcCancellation, isSolveIpcFailure, solveIpcFailureMessage } from '../../src/utils/solveIpcFailure.js';
+import { isSolveIpcCancellation, isSolveIpcFailure, solveIpcFailureMessage } from '../../shared/src/utils/solveIpcFailure.js';
 import fs from 'node:fs';
 
 export default [
   {
     name: 'job source progress measures the current activity without invented completion',
     run: () => {
-      const sourceCard = fs.readFileSync(new URL('../../src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
+      const sourceCard = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
       const start = sourceCard.indexOf('function jobSourceProgressDisplay(');
       const end = sourceCard.indexOf('\n/**', start);
       assert(start >= 0 && end > start, 'source-card progress has one activity-scoped display calculation');
@@ -131,7 +131,7 @@ export default [
       assert(finalPreserved.warnings[0] === finalWarning,
         'a matching-but-unowned final warning is never removed by a later live clear');
 
-      const renderer = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const renderer = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       assert(renderer.includes('reconcileTerminalJobSourceWarningProjection(')
         && renderer.includes("if (hubStateRef.current !== 'searching' || !terminalSourceWarningProjectionOpenRef.current) return;")
         && renderer.includes('terminalSourceWarningProjectionRef.current = projection.projectedWarnings;')
@@ -162,7 +162,7 @@ export default [
       // Report 2026-11-19: the provider emitted `done`, then the reply barrier
       // failed. The card kept the checkmark while the hub still counted the
       // source as blocked.
-      const cardSource = fs.readFileSync(new URL('../../src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
+      const cardSource = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
       const restoreAt = cardSource.indexOf('&& (solveIpcResult || !isTerminalSourceStatus(prev.status))');
       assert(restoreAt > cardSource.indexOf('let solveIpcResult = error?.solveIpcResult || null;'),
         'a failed Solve IPC restores the card warning even after a terminal progress beat');
@@ -175,12 +175,12 @@ export default [
   {
     name: 'shared-profile readers and login entrypoints retain explicit lock boundaries',
     run: () => {
-      const accounts = fs.readFileSync(new URL('../../electron/ipc/accounts.js', import.meta.url), 'utf8');
+      const accounts = fs.readFileSync(new URL('../../shared/electron/ipc/accounts.js', import.meta.url), 'utf8');
       const jobs = readJobsSource('recoveryHandlers');
-      const marketplace = fs.readFileSync(new URL('../../electron/ipc/marketplace.js', import.meta.url), 'utf8');
-      const listingStatus = fs.readFileSync(new URL('../../electron/ipc/listingStatusCheck.js', import.meta.url), 'utf8');
-      const mutex = fs.readFileSync(new URL('../../electron/ipc/asyncMutex.js', import.meta.url), 'utf8');
-      const authWindows = fs.readFileSync(new URL('../../electron/ipc/browser/authWindows.js', import.meta.url), 'utf8');
+      const marketplace = fs.readFileSync(new URL('../../shared/electron/ipc/marketplace.js', import.meta.url), 'utf8');
+      const listingStatus = fs.readFileSync(new URL('../../shared/electron/ipc/listingStatusCheck.js', import.meta.url), 'utf8');
+      const mutex = fs.readFileSync(new URL('../../shared/electron/ipc/asyncMutex.js', import.meta.url), 'utf8');
+      const authWindows = fs.readFileSync(new URL('../../shared/electron/ipc/browser/authWindows.js', import.meta.url), 'utf8');
       assert(accounts.includes("withSharedProfileLock(runFlow, signal, `accounts login:${platformId}`)"),
         'external Accounts login registers a shared-profile-locked single flight');
       assert(accounts.includes('accounts startup verify:${platformId}'),
@@ -222,9 +222,9 @@ export default [
   {
     name: 'renderer Solve failures restore actionable state for envelopes and rejected invokes',
     run: () => {
-      const jobSource = fs.readFileSync(new URL('../../src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
-      const compSource = fs.readFileSync(new URL('../../src/nodes/CompSourceCardNode.jsx', import.meta.url), 'utf8');
-      const jobCard = fs.readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      const jobSource = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
+      const compSource = fs.readFileSync(new URL('../../shared/src/nodes/CompSourceCardNode.jsx', import.meta.url), 'utf8');
+      const jobCard = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
       assert(jobSource.includes('const externalOpenInFlightRef = useRef(false);')
         && jobSource.includes("if (resolving || externalOpenInFlightRef.current) { finishSolveRequest('busy'); return; }")
         && jobSource.includes('externalOpenInFlightRef.current = true;'),
@@ -239,7 +239,7 @@ export default [
       'job-source rejected invokes are normalized to friendly Solve feedback and restored warning state');
       assert(jobSource.includes('if (!failureError.solveIpcResult) {\n            EventLogger.error('),
         'a handleSafe Solve envelope is logged once at conversion time rather than producing a duplicate renderer error in the catch path');
-      const jobSearch = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const jobSearch = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const failedResolveStart = jobSearch.indexOf('const onResolveFailed = (e) =>');
       const failedResolveEnd = jobSearch.indexOf("document.addEventListener('job-source-resolve-failed'", failedResolveStart);
       const failedResolvePath = jobSearch.slice(failedResolveStart, failedResolveEnd);
@@ -277,7 +277,7 @@ export default [
     // are proven to agree on one set, not merely to look like they do.
     name: 'optimistic retry-start trim never drops a gating warning that sits behind a sibling',
     run: () => {
-      const jobSearch = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const jobSearch = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const handlerStart = jobSearch.indexOf('const onRetryStart = (e) => {');
       const handlerEnd = jobSearch.indexOf("document.addEventListener('job-source-retry-start', onRetryStart);", handlerStart);
       assert(handlerStart !== -1 && handlerEnd > handlerStart,
@@ -360,7 +360,7 @@ export default [
   {
     name: 'job-source Solve restores from a null progress state without throwing',
     run: () => {
-      const jobSource = fs.readFileSync(new URL('../../src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
+      const jobSource = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
       // The early-return restore keeps the whole predicate on one line; the
       // Solve-failure restore wraps after the run-token half.
       const anchor = 'prev && (prev?.jobRunId || null) === (jobRunId || null)';
@@ -430,7 +430,7 @@ export default [
     // while the hub restored the gate and offered "Solve all blocked sources (1)".
     name: 'an unresolved Solve restores its gate over a clean done beat, but not over a newer warned terminal beat',
     run: () => {
-      const jobSource = fs.readFileSync(new URL('../../src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
+      const jobSource = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
       const branchStart = jobSource.indexOf('if (rawRestoreWarning) {');
       const branchEnd = jobSource.indexOf("solveOutcome = 'failed';", branchStart);
       assert(branchStart >= 0 && branchEnd > branchStart, 'the unresolved Solve branch is present');
@@ -498,7 +498,7 @@ export default [
     // the shipped behaviour rather than a paraphrase of it.
     name: 'a native-challenge warning still renders Continue, and button, suggestion and title name one action',
     run: () => {
-      const jobSource = fs.readFileSync(new URL('../../src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
+      const jobSource = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
 
       const gateStart = jobSource.indexOf('const hasVisibleResolverControl = Boolean(');
       const gateEnd = jobSource.indexOf('\n  );', gateStart);
@@ -590,7 +590,7 @@ export default [
     // saying the session was accepted — a verdict no observer made.
     name: 'failed-Solve status copy describes the returned warning, not the click-time resume mode',
     run: () => {
-      const jobSource = fs.readFileSync(new URL('../../src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
+      const jobSource = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
       const anchor = 'const rawRestoreWarning = result?.warning || prevForRestore?.warning || null;';
       const start = jobSource.indexOf(anchor);
       const end = jobSource.indexOf('} : null;', start);
@@ -658,7 +658,7 @@ export default [
     // auto-resume a run that was still blocked.
     name: 'Solve restore paths keep the gating warnings the retry-start partition preserved',
     run: () => {
-      const jobSearch = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const jobSearch = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const identityStart = jobSearch.indexOf('function isSameJobSourceWarningEntry(a, b) {');
       const identityEnd = jobSearch.indexOf('\n}', identityStart) + 2;
       assert(identityStart !== -1 && identityEnd > identityStart,
@@ -824,10 +824,10 @@ export default [
   {
     name: 'a link with a URL survives a cleared label, and a blank listing URL reads as Open Site',
     run: () => {
-      const link = fs.readFileSync(new URL('../../src/nodes/LinkNode.jsx', import.meta.url), 'utf8');
+      const link = fs.readFileSync(new URL('../../shared/src/nodes/LinkNode.jsx', import.meta.url), 'utf8');
       assert(link.includes('() => !inputRef.current?.innerText?.trim() && !hasUrl,'),
         'a link that still has a URL is not deleted on blur when its label is cleared');
-      const card = fs.readFileSync(new URL('../../src/nodes/MarketplaceCardNode.jsx', import.meta.url), 'utf8');
+      const card = fs.readFileSync(new URL('../../shared/src/nodes/MarketplaceCardNode.jsx', import.meta.url), 'utf8');
       assert(card.includes("{url ? 'Open Listing' : 'Open Site'}") && !card.includes('data.listingUrl ? '),
         'the button label and title follow the trimmed listing URL that openInBrowser uses');
       return { linkKeptWithUrl: true, trimmedListingUrl: true };

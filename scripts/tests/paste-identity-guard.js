@@ -5,7 +5,7 @@ import {
   extractPasteEnvelopeIdentity,
   normalizePastedResponse,
   responseFingerprint,
-} from '../../src/utils/pasteIdentityGuard.js';
+} from '../../shared/src/utils/pasteIdentityGuard.js';
 
 const longText = (char, extra = '') => `${char.repeat(DUPLICATE_RESPONSE_MIN_CHARS)}${extra}`;
 

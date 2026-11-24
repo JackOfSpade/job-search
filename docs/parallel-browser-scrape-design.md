@@ -4,7 +4,7 @@ Status: scoped, not built. Nothing in this doc has been implemented.
 
 ## Goal
 
-Run the four browser job platforms (Indeed, ZipRecruiter, Glassdoor, Google — `BROWSER_SCRAPE_ORDER` in `electron/ipc/jobs/sourceRules.js`) at the same time instead of one after another. Rate limits are per site, so in principle the run only needs to last as long as the slowest site.
+Run the four browser job platforms (Indeed, ZipRecruiter, Glassdoor, Google — `BROWSER_SCRAPE_ORDER` in `shared/electron/ipc/jobs/sourceRules.js`) at the same time instead of one after another. Rate limits are per site, so in principle the run only needs to last as long as the slowest site.
 
 Rough wall-clock figures, taken from the 2026-11-20 pacing measurements (not a timed full run):
 
@@ -20,14 +20,14 @@ Rough wall-clock figures, taken from the 2026-11-20 pacing measurements (not a t
 
 **Correction (2026-11-22):** the table above is the wrong scale. A real run of yours took Glassdoor alone 7 h 43 min (11,837 listings reported), mostly waiting out its 10-panels-per-5-min limit. Parallel scraping can't shorten Glassdoor itself. It only saves the other sites' time, so get the real gain from the per-platform durations of a saved run before relying on any figure. The bigger lever is opening fewer Glassdoor panels: screen titles before a panel is opened (`partitionAlreadyReadJobs`, `manualScraper.js:1548`, is today's only pre-open filter; the AI role screen, `screenJobRolesByTitle`, runs only after the gather).
 
-HTTP sources (LinkedIn guest, RemoteOK, WeWorkRemotely, USAJobs, Dice) already run concurrently with the browser phase (`Promise.all(gatherBranches)`, `electron/ipc/jobs/searchHandlers.js:1480`) and are out of scope.
+HTTP sources (LinkedIn guest, RemoteOK, WeWorkRemotely, USAJobs, Dice) already run concurrently with the browser phase (`Promise.all(gatherBranches)`, `apps/job-search/electron/ipc/jobs/searchHandlers.js:1480`) and are out of scope.
 
 ## Why the browser sites are sequential today
 
-1. **One profile folder.** Every scrape Chrome uses `getUserDataDir()` = `<userData>/browser-data` (`electron/ipc/stealthBrowser.js:44-60`, ~650 MB). Chrome OS-locks a profile folder per process (`SingletonLock` etc.).
-2. **One lock and one reservation.** The whole browser phase runs inside one `withSharedProfileLock` hold (`withFreshManualScraperTelemetry`, `electron/ipc/jobs/collection.js:286`). On top of that, `sharedProfileReservation` (`stealthBrowser.js:184, 273-321`) is a single process-wide slot that Indeed holds for its whole scrape (`electron/extractors/indeedBrowser.js:1072`).
+1. **One profile folder.** Every scrape Chrome uses `getUserDataDir()` = `<userData>/browser-data` (`shared/electron/ipc/stealthBrowser.js:44-60`, ~650 MB). Chrome OS-locks a profile folder per process (`SingletonLock` etc.).
+2. **One lock and one reservation.** The whole browser phase runs inside one `withSharedProfileLock` hold (`withFreshManualScraperTelemetry`, `apps/job-search/electron/ipc/jobs/collection.js:286`). On top of that, `sharedProfileReservation` (`stealthBrowser.js:184, 273-321`) is a single process-wide slot that Indeed holds for its whole scrape (`apps/job-search/electron/extractors/indeedBrowser.js:1072`).
 3. **A sequential loop.** `runBrowserSourcesInOrder` (`searchHandlers.js:1358-1424`) awaits each source before starting the next.
-4. **Process-global scraper state that is only correct because of (2).** All of it lives in `electron/ipc/browser/manualScraper/scrapeState.js` and `scrapeTelemetry.js`:
+4. **Process-global scraper state that is only correct because of (2).** All of it lives in `shared/electron/ipc/browser/manualScraper/scrapeState.js` and `scrapeTelemetry.js`:
    - `manualScraperTelemetry.paused` is one boolean. One platform's Pause would pause the others' pages.
    - `currentSourceId` is set by whichever event last named a source (`scrapeTelemetry.js:392-396`, whose comment says "Sources run strictly sequentially"). Activity beats, and the progress shown on each source card, are stamped from it, so concurrent sources would report on the wrong card.
    - `activitySinkState` is one renderer sink. The first `scrapeManualSources` call to finish clears it for the others.
@@ -38,12 +38,12 @@ HTTP sources (LinkedIn guest, RemoteOK, WeWorkRemotely, USAJobs, Dice) already r
 
 ## What is already safe
 
-- **Staging writes.** `recordSourcePage` and `markSourceStatus` (`electron/ipc/jobRunStaging.js:1662, 1701`) go through a per-manifest FIFO path lock, and `atomicWriteJson` uses unique temp files. The HTTP branch already writes concurrently with the browser branch.
+- **Staging writes.** `recordSourcePage` and `markSourceStatus` (`shared/electron/ipc/jobRunStaging.js:1662, 1701`) go through a per-manifest FIFO path lock, and `atomicWriteJson` uses unique temp files. The HTTP branch already writes concurrently with the browser branch.
 - **Per-source durability.** `markGatheredSourceTerminal` marks each source done as it finishes.
 - **The post-gather step** reads `{ manualResults, indeedResult }` and keys results by sourceId.
   - To check during build: whether anything downstream depends on the order of `manualResults`.
 - **State that is already per source or per call:** pace records in `scrapeTelemetry.js`, `scrapeMeasurement.js` (keyed by source), the locals in `pageReadiness.js` and `expandByNavigation.js`, and `jobsTelemetry.indeedSession`, which only Indeed writes.
-- **Cookie encryption doesn't need the macOS keychain.** Every Puppeteer and native launch uses `--password-store=basic --use-mock-keychain` (`PUPPETEER_OSCRYPT_PARITY_ARGS`, `electron/ipc/browser/authWindows.js:259`). A `Cookies` DB copied while the folder is unlocked stays decryptable, provided the same Chrome build opens it.
+- **Cookie encryption doesn't need the macOS keychain.** Every Puppeteer and native launch uses `--password-store=basic --use-mock-keychain` (`PUPPETEER_OSCRYPT_PARITY_ARGS`, `shared/electron/ipc/browser/authWindows.js:259`). A `Cookies` DB copied while the folder is unlocked stays decryptable, provided the same Chrome build opens it.
 
 ## Options considered
 

@@ -1,11 +1,11 @@
 import { assert } from './testHelpers.js';
 import fs from 'node:fs';
-import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED } from '../../electron/ipc/careerSnapshot.js';
-import { authorityCareerQuotes, buildApplicationCareerAuthority, resolveAuthorityEvidence, resolveAuthorityProject, resolveAuthorityRole, resolveAuthoritySkill, validateAuthorityCertificationEvidence, validateAuthorityEducationEvidence, validateAuthorityIdentityAndLocation, validateAuthorityProjectEvidence, validateAuthorityRoleEvidence, validateAuthoritySkillGroup } from '../../electron/ipc/applicationCareerAuthority.js';
-import { assemblePasteApplicationResult, assertAuthorityDraftSelection, assertFrozenEvidencePlan } from '../../electron/ipc/pasteApplicationAssembly.js';
-import { APPLICATION_QUALITY_CHECKLIST_VERSION, __localAiApplicationOutputTelemetryForTests } from '../../electron/ipc/localAiApplication.js';
-import { assertRetainedResumeRoleBullets, extractResumeEvidence } from '../../electron/ipc/jobApplication.js';
-import { renderStructuredApplicationResume, validateStructuredApplicationResume } from '../../electron/ipc/structuredResume.js';
+import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED } from '../../shared/electron/ipc/careerSnapshot.js';
+import { authorityCareerQuotes, buildApplicationCareerAuthority, resolveAuthorityEvidence, resolveAuthorityProject, resolveAuthorityRole, resolveAuthoritySkill, validateAuthorityCertificationEvidence, validateAuthorityEducationEvidence, validateAuthorityIdentityAndLocation, validateAuthorityProjectEvidence, validateAuthorityRoleEvidence, validateAuthoritySkillGroup } from '../../shared/electron/ipc/applicationCareerAuthority.js';
+import { assemblePasteApplicationResult, assertAuthorityDraftSelection, assertFrozenEvidencePlan } from '../../apps/job-board/electron/ipc/pasteApplicationAssembly.js';
+import { APPLICATION_QUALITY_CHECKLIST_VERSION, __localAiApplicationOutputTelemetryForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { assertRetainedResumeRoleBullets, extractResumeEvidence } from '../../apps/job-board/electron/ipc/jobApplication.js';
+import { renderStructuredApplicationResume, validateStructuredApplicationResume } from '../../shared/electron/ipc/structuredResume.js';
 
 const snapshot = (otherCount = 0) => ({
   snapshotId: 'authority-test', status: CAREER_SNAPSHOT_STATUS_APPROVED,

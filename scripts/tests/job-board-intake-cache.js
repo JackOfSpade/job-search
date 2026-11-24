@@ -7,7 +7,7 @@ import {
   jobBoardIntakeVersion,
   setJobBoardIntakeState,
   subscribeJobBoardIntake,
-} from '../../src/utils/jobBoardIntakeCache.js';
+} from '../../apps/job-board/src/utils/jobBoardIntakeCache.js';
 
 const row = (n, streamId = 'search-1') => ({ title: `Engineer ${n}`, originHubId: streamId, matchScore: 80 });
 

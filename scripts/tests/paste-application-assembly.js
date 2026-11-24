@@ -2,15 +2,15 @@ import assertStrict from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { assert, buildResumeDocument, extractResumeEvidence, projectContactChannels, projectTrustedIdentity, resumeRoleLocationFailures, validateLocalApplicationResult } from '../test-dependencies.js';
-import { FROZEN_COMPLETED_PACKAGE, LOCAL_AI_JOB_INTEGRITY_CODE, MAX_FROZEN_SOURCE_CHARS, MAX_UNIT_CAREER_DATA_QUOTES, assemblePasteApplicationResult, assertAuthorityDraftSelection, isJobIntegrityFault, normalizeBoundDocumentText } from '../../electron/ipc/pasteApplicationAssembly.js';
-import { APPLICATION_QUALITY_CHECKLIST_VERSION, APPLICATION_QUALITY_CRITERIA, LOCAL_AI_GENERATION_AUDIT_VERSION, __completedParagraphCitationsForTests, __queueLegacyLocalApplicationFixtureForTests, pasteRejectionChangeDocuments, sanitizeQualityReview, stampPasteQualityReviewFromFit } from '../../electron/ipc/localAiApplication.js';
-import { CAREER_SNAPSHOT_HISTORICAL_SKILL_EVIDENCE_VERSION, CAREER_SNAPSHOT_SKILL_EVIDENCE_VERSION, careerAttestedSkillTerms, formatRoleDateForPresentation, MAX_REQUIRED_CAREER_SKILL_TERMS, MAX_REQUIRED_POSTING_SKILL_TERMS, missingPostingNamedSkillTerms, missingRequiredCareerSkillTerms, NEUTRAL_SKILL_GROUP_LABELS, NEUTRAL_SKILL_GROUP_RULE, neutralSkillGroupRule, postingNamedAttestedSkillTerms, requiredCareerAttestedSkillTerms, renderStructuredApplicationResume, SKILLS_BLOCK_BUDGET_RULE, STRUCTURED_RESUME_LIMITS, STRUCTURED_RESUME_SCHEMA_VERSION, skillGroupVocabulary, STRUCTURED_RESUME_SKILLS_BUDGET, titleCaseSkillGroupLabel, validateStructuredApplicationResume } from '../../electron/ipc/structuredResume.js';
-import { careerDataProjectProvenanceHeadingForName } from '../../electron/ipc/jobApplication.js';
-import { recordApplicationCitationFlow, applicationCitationDiagnosticsMarkdown } from '../../electron/ipc/applicationCitationDiagnostics.js';
-import { generateMarkdown } from '../../electron/ipc/bugReport.js';
-import { applyBugReportCode } from '../../src/utils/bugReportCodes.js';
-import { recordApplicationCorrectionCheck, recordApplicationRejectionText, applicationCorrectionDiagnosticsMarkdown, applicationRejectionTextRows, MAX_REJECTION_TEXT_CHECKS, MAX_REJECTION_TEXT_MESSAGES, MAX_REJECTION_TEXT_CHARS } from '../../electron/ipc/applicationCorrectionDiagnostics.js';
-import { __writeVerifyCandidateGateForTests } from '../../electron/ipc/localAiApplication.js';
+import { FROZEN_COMPLETED_PACKAGE, LOCAL_AI_JOB_INTEGRITY_CODE, MAX_FROZEN_SOURCE_CHARS, MAX_UNIT_CAREER_DATA_QUOTES, assemblePasteApplicationResult, assertAuthorityDraftSelection, isJobIntegrityFault, normalizeBoundDocumentText } from '../../apps/job-board/electron/ipc/pasteApplicationAssembly.js';
+import { APPLICATION_QUALITY_CHECKLIST_VERSION, APPLICATION_QUALITY_CRITERIA, LOCAL_AI_GENERATION_AUDIT_VERSION, __completedParagraphCitationsForTests, __queueLegacyLocalApplicationFixtureForTests, pasteRejectionChangeDocuments, sanitizeQualityReview, stampPasteQualityReviewFromFit } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { CAREER_SNAPSHOT_HISTORICAL_SKILL_EVIDENCE_VERSION, CAREER_SNAPSHOT_SKILL_EVIDENCE_VERSION, careerAttestedSkillTerms, formatRoleDateForPresentation, MAX_REQUIRED_CAREER_SKILL_TERMS, MAX_REQUIRED_POSTING_SKILL_TERMS, missingPostingNamedSkillTerms, missingRequiredCareerSkillTerms, NEUTRAL_SKILL_GROUP_LABELS, NEUTRAL_SKILL_GROUP_RULE, neutralSkillGroupRule, postingNamedAttestedSkillTerms, requiredCareerAttestedSkillTerms, renderStructuredApplicationResume, SKILLS_BLOCK_BUDGET_RULE, STRUCTURED_RESUME_LIMITS, STRUCTURED_RESUME_SCHEMA_VERSION, skillGroupVocabulary, STRUCTURED_RESUME_SKILLS_BUDGET, titleCaseSkillGroupLabel, validateStructuredApplicationResume } from '../../shared/electron/ipc/structuredResume.js';
+import { careerDataProjectProvenanceHeadingForName } from '../../apps/job-board/electron/ipc/jobApplication.js';
+import { recordApplicationCitationFlow, applicationCitationDiagnosticsMarkdown } from '../../shared/electron/ipc/applicationCitationDiagnostics.js';
+import { generateMarkdown } from '../../shared/electron/ipc/bugReport.js';
+import { applyBugReportCode } from '../../shared/src/utils/bugReportCodes.js';
+import { recordApplicationCorrectionCheck, recordApplicationRejectionText, applicationCorrectionDiagnosticsMarkdown, applicationRejectionTextRows, MAX_REJECTION_TEXT_CHECKS, MAX_REJECTION_TEXT_MESSAGES, MAX_REJECTION_TEXT_CHARS } from '../../shared/electron/ipc/applicationCorrectionDiagnostics.js';
+import { __writeVerifyCandidateGateForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 const careerData = 'Ada Lovelace\nada@example.test\n## Analytical Engines\nSoftware Engineer\n\nBuilt reporting systems that reduced manual work.';
 const sourceRoles = [{ id: 'role-1', title: 'Software Engineer', company: 'Analytical Engines', dates: '2020 – 2024', location: '' }];
@@ -30,7 +30,7 @@ function approvedInventory(...skills) {
 }
 
 // What one structured résumé draft produces under the résumé check
-// dispositions (electron/ipc/resumeCheckDispositions.js): a TRUTH or HYGIENE
+// dispositions (shared/electron/ipc/resumeCheckDispositions.js): a TRUTH or HYGIENE
 // rule rejects it, so `rejected` is true and `text` is the thrown message; a
 // TASTE rule only advises, so the draft is accepted, still renders, and `text`
 // is the advisories' detail. Tests that pin what a rule SAYS read `text`; tests
@@ -2081,7 +2081,7 @@ Dates: May 2019 — August 2019
       // The career-evidence rule inside the same validator is reachable only
       // from callers in this file, so its strictness is pinned at the
       // signature: a restored default would turn the rule off for the next one.
-      const source = fs.readFileSync(new URL('../../electron/ipc/structuredResume.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../shared/electron/ipc/structuredResume.js', import.meta.url), 'utf8');
       const signature = source.match(/function normalizeEvidenceIds\([^)]*\)/u)?.[0] || '';
       assert(signature.includes('careerEvidenceIds,') && signature.includes('{ requireCareerEvidence,'),
         `both strictness arguments of the career-evidence rule must be stated by the caller, got ${signature || 'no signature'}`);

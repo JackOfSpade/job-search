@@ -5,7 +5,7 @@ import {
   officialPostingSemanticProofMatches,
   officialPostingSemanticScrapedEvidence,
   officialPostingSemanticSourceHash,
-} from '../../electron/ipc/officialPostingSemantic.js';
+} from '../../shared/electron/ipc/officialPostingSemantic.js';
 
 const NOW = Date.UTC(2030, 0, 1);
 const source = (extra = {}) => ({

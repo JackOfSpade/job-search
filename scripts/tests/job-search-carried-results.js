@@ -5,7 +5,7 @@ import {
   carriedTerminalRows,
   mergeCarriedJobs,
   withCarriedJobsTerminalPatch,
-} from '../../src/utils/jobSearchCarriedResults.js';
+} from '../../apps/job-search/src/utils/jobSearchCarriedResults.js';
 
 const SNAPSHOT = 'c'.repeat(64);
 const OTHER_SNAPSHOT = 'd'.repeat(64);
@@ -70,7 +70,7 @@ export default [
   {
     name: 'Carried results: every terminal commit of a Board re-scan applies the decision recorded at the run start',
     run: () => {
-      const search = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       assert(search.includes('const displayed = mergeCarriedJobs(freshlyScored, carriedJobs);')
         && search.includes('carriedJobsForTerminal(getNode(id)?.data, { jobRunId, careerSnapshotId: resolvedCareerSnapshotId })'),
       'the scored finish merges the kept rows');
@@ -78,7 +78,7 @@ export default [
         'the receipt counts this run\'s own rows and fingerprints what the card holds');
       const zeroCommits = (search.match(/return withCarriedJobsTerminalPatch\(node\?\.data, \{/g) || []).length;
       assert.equal(zeroCommits, 6, 'every zero-new-result terminal commit keeps the shown jobs');
-      const done = fs.readFileSync(new URL('../../src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
+      const done = fs.readFileSync(new URL('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
       assert(done.includes("`${jobsLabel(count - keptCount, 'new job', 'new jobs')} · ${keptCount} kept from earlier`"),
         'the card says how many jobs are new and how many were kept');
     },
@@ -93,7 +93,7 @@ export default [
         'a patch without its own jobRunId still keeps the shown jobs when the caller names the run');
       assert.deepEqual(carriedTerminalRows(card, { jobRunId: 'run-2', careerSnapshotId: SNAPSHOT }), patch.scoredJobs,
         'the receipt fingerprint is taken over exactly the rows the commit writes');
-      const search = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       assert.equal((search.match(/moduleFingerprint\(carriedTerminalRows\(getNode\(id\)\?\.data, \{ jobRunId: /g) || []).length, 6,
         'every zero-new receipt fingerprints the kept rows');
       assert(search.includes('carriedResults: recoveredPreSearchContext\n          ? (laneTurnData.carriedResults ?? null)'),

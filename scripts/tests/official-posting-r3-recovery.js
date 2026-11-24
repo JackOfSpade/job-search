@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readJobsSource } from './jobsSourceFixture.mjs';
 import vm from 'node:vm';
-import { createOfficialPostingRecoveryPassResolver, officialPostingDedup, resolveOfficialPostings } from '../../electron/ipc/officialPostingService.js';
-import { scoreSafeRowsWithBoardClosed } from '../../electron/ipc/officialPostingBoardClosed.js';
-import { filterNonEnglishJobs } from '../../src/utils/jobLanguage.js';
+import { createOfficialPostingRecoveryPassResolver, officialPostingDedup, resolveOfficialPostings } from '../../shared/electron/ipc/officialPostingService.js';
+import { scoreSafeRowsWithBoardClosed } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
+import { filterNonEnglishJobs } from '../../shared/src/utils/jobLanguage.js';
 
 const description = 'Requirements include building reliable dispatch services and documenting route reports with the operations team.';
 const job = (id, extra = {}) => ({ source: 'google', title: 'Dispatch Engineer', company: 'Northwind Labs', location: 'Lakeview, Ontario, Canada',

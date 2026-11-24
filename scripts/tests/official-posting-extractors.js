@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { extractJobPostingBaseSalary, extractJobPostingDescription, walkJsonLdJobPostings } from '../../electron/extractors/apiExtractors.js';
-import { locationsCompatible } from '../../electron/ipc/officialPostingMatch.js';
-import { officialPostingSemanticCandidateEvidence } from '../../electron/ipc/officialPostingSemantic.js';
+import { extractJobPostingBaseSalary, extractJobPostingDescription, walkJsonLdJobPostings } from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import { locationsCompatible } from '../../shared/electron/ipc/officialPostingMatch.js';
+import { officialPostingSemanticCandidateEvidence } from '../../shared/electron/ipc/officialPostingSemantic.js';
 import {
   extractAshbyPostings, extractGreenhousePostings, extractJsonLdPostings, extractLeverPostings,
   extractOfficialPostingCandidates, extractSmartRecruitersPostings, extractSmartRecruitersHtmlPostings,
   extractTeamtailorRss, officialDescriptionText, officialSmartRecruitersAdapterUrl, scanOfficialCareersPage,
-} from '../../electron/ipc/officialPostingExtractors.js';
+} from '../../shared/electron/ipc/officialPostingExtractors.js';
 
 const sourceUrl = 'https://careers.northwind.example/jobs/alpha-7';
 const json = value => JSON.stringify(value);

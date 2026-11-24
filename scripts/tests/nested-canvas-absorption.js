@@ -872,8 +872,8 @@ export default [
     // test covering all three related fixes since they were found together.
     name: 'source-invariant: hub-vs-group drop precedence, the hub-hover type gate, and honest extraction-id logging survive in useDragCorrections/useCanvasNavigation',
     run: () => {
-      const dragSource = fs.readFileSync(path.resolve('src/hooks/useDragCorrections.js'), 'utf8');
-      const navSource = fs.readFileSync(path.resolve('src/hooks/useCanvasNavigation.js'), 'utf8');
+      const dragSource = fs.readFileSync(path.resolve('shared/src/hooks/useDragCorrections.js'), 'utf8');
+      const navSource = fs.readFileSync(path.resolve('shared/src/hooks/useCanvasNavigation.js'), 'utf8');
 
       // Once a sub-canvas drop target has been found, the group-absorption
       // branch alone decides the outcome — including its deliberate
@@ -927,7 +927,7 @@ export default [
     // already use for un-renderable hooks.
     name: 'source-invariant: onNodeDrag resolves its drag set from React Flow’s live third argument, never from drag-start-frozen state',
     run: () => {
-      const dragSource = fs.readFileSync(path.resolve('src/hooks/useDragCorrections.js'), 'utf8');
+      const dragSource = fs.readFileSync(path.resolve('shared/src/hooks/useDragCorrections.js'), 'utf8');
 
       const onNodeDragStart = dragSource.indexOf('const onNodeDrag = useCallback');
       const onNodeDragStopStart = dragSource.indexOf('const onNodeDragStop = useCallback');

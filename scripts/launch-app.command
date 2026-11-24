@@ -14,8 +14,8 @@
 # editing the launcher. ${0:A} resolves symlinks to an absolute path; each
 # :h strips one trailing path component.
 PROJECT_DIR="${0:A:h:h}"
-# One codebase builds two apps (src/utils/appRoleRules.js): Job Search and Job
-# Board. APP_VARIANT picks which one this launch is for; the thin wrappers
+# One repository holds two apps: apps/job-search and apps/job-board, each built
+# with shared/ into its own folders. Improving one never rebuilds the other. APP_VARIANT picks which one this launch is for; the thin wrappers
 # launch-job-search.command and launch-job-board.command set it.
 case "${APP_VARIANT:-job-search}" in
   job-search)
@@ -41,8 +41,9 @@ esac
 RELEASE_APP="$RELEASE_ROOT/mac-arm64/$APP_BUNDLE_NAME.app"
 # The release folders are gitignored, so keeping launcher state under them is safe.
 STATE_DIR="$RELEASE_ROOT/.launcher"
-# Written by the build: the project files it actually read (vite.config.js).
-BUILD_INPUTS="$PROJECT_DIR/dist-electron/build-inputs.json"
+# Written by the build: the project files this app's build actually read
+# (vite.config.js). The other app's own files are never on it.
+BUILD_INPUTS="$PROJECT_DIR/build-output/$APP_VARIANT/build-inputs.json"
 STAMP="$STATE_DIR/last-build-ok"
 LOCK="$STATE_DIR/build.lock"
 LOG="$STATE_DIR/last-build.log"
@@ -85,11 +86,15 @@ source_manifest() {
   {
     if [[ -n "$inputs" && -f "$inputs" ]]; then
       node -e 'for (const file of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))) process.stdout.write(file + "\0")' "$inputs" || return 1
-      printf '%s\0' package.json package-lock.json index.html vite.config.js vite.main-externals.js \
-        vite.build-inputs.js config/application-model.json scripts/build-macos.mjs \
+      printf '%s\0' package.json package-lock.json "apps/$APP_VARIANT/index.html" vite.config.js vite.main-externals.js \
+        vite.build-inputs.js scripts/build-macos.mjs \
         scripts/launch-app.command scripts/source-manifest.mjs || return 1
       # Packaged beside the bundle or read by electron-builder, not by Vite.
-      git -C "$PROJECT_DIR" ls-files -z --cached --others --exclude-standard -- public build local_ai 'Job Application Design System' || return 1
+      git -C "$PROJECT_DIR" ls-files -z --cached --others --exclude-standard -- public build || return 1
+      # Only the Job Board builds applications from these.
+      if [[ "$APP_VARIANT" == "job-board" ]]; then
+        git -C "$PROJECT_DIR" ls-files -z --cached --others --exclude-standard -- config/application-model.json local_ai 'Job Application Design System' || return 1
+      fi
     elif git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       # -z + --cached --others --exclude-standard: honours .gitignore exactly
       # (node_modules/dist/dist-electron/release/.env/.claude/.DS_Store all
@@ -98,7 +103,7 @@ source_manifest() {
       git -C "$PROJECT_DIR" ls-files -z --cached --others --exclude-standard || return 1
     else
       find . \( -path './node_modules' -o -path './.git' -o -path './release' \
-                 -o -path './dist' -o -path './dist-electron' -o -path './out' \) -prune \
+                 -o -path './dist' -o -path './dist-electron' -o -path './build-output' -o -path './release-*' -o -path './out' \) -prune \
              -o \( -type f -o -type l \) ! -name '.DS_Store' -print0 || return 1
     fi
     # .env is deliberately gitignored (secrets), so the listing above never
@@ -204,6 +209,7 @@ release_lock() {
 
 on_exit() {
   stop_ticker
+  if [[ "$dependency_lock_held" -eq 1 ]]; then rm -rf "$PROJECT_DIR/build-output/.dependencies.lock"; fi
   release_lock
 }
 trap on_exit EXIT
@@ -223,7 +229,29 @@ on_signal() {
 trap 'on_signal INT' INT
 trap 'on_signal TERM' TERM
 
+# node_modules is the one thing both apps build from, so two launches at once
+# must not install into it together. The second waits, then finds it current.
+dependency_lock_held=0
 sync_dependencies() {
+  local deps_lock="$PROJECT_DIR/build-output/.dependencies.lock" waited=0 owner=""
+  mkdir -p "$PROJECT_DIR/build-output"
+  until mkdir "$deps_lock" 2>/dev/null; do
+    owner=""
+    [[ -f "$deps_lock/pid" ]] && owner="$(<"$deps_lock/pid")"
+    if [[ -n "$owner" ]] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$deps_lock"; continue; fi
+    (( waited >= 600 )) && fail "Another launch has been installing dependencies for 10 minutes."
+    (( waited == 0 )) && echo "> Waiting for the other app's dependency check..."
+    sleep 1
+    waited=$((waited + 1))
+  done
+  echo $$ > "$deps_lock/pid"
+  dependency_lock_held=1
+  install_dependencies
+  rm -rf "$deps_lock"
+  dependency_lock_held=0
+}
+
+install_dependencies() {
   if [[ ! -d "$PROJECT_DIR/node_modules" ]] || [[ "$PROJECT_DIR/package-lock.json" -nt "$PROJECT_DIR/node_modules/.package-lock.json" ]]; then
     echo "> Dependencies out of date - running npm install..."
     npm install || fail "npm install failed."
@@ -321,7 +349,7 @@ if [[ "$need_build" -eq 1 ]]; then
   # half-signed) app - that mismatch/absence is the core of the fix.
   rm -f "$STAMP"
 
-  echo "> Source changed - building (this can take a few minutes)..."
+  echo "> Source changed - checking what reached $APP_DISPLAY_NAME (a rebuild can take a few minutes)..."
   start_ticker
   npm run "$BUILD_SCRIPT" 2>&1 | tee "$LOG"
   build_status=${pipestatus[1]}   # zsh pipestatus is 1-indexed, unlike bash's PIPESTATUS[0]
@@ -344,7 +372,13 @@ if [[ "$need_build" -eq 1 ]]; then
   # Only record success after a clean build exit - this is what makes the
   # sentinel trustworthy for the staleness check above.
   print -r -- "$built_manifest" > "$STAMP"
-  notify "$APP_DISPLAY_NAME rebuilt." "Glass"
+  if [[ "$(cat "$RELEASE_ROOT/.last-build-result" 2>/dev/null)" == "unchanged" ]]; then
+    # The edits did not reach this app. Its package and any running copy are current.
+    stale_pid=""
+    echo "> Nothing in $APP_DISPLAY_NAME changed - keeping the current app."
+  else
+    notify "$APP_DISPLAY_NAME rebuilt." "Glass"
+  fi
 else
   echo "> Up to date - launching."
 fi
@@ -359,7 +393,7 @@ fi
 # final signature gate succeeded. On an unchanged launch stale_pid is empty,
 # so an already-running current app is simply activated as before.
 if ! quit_stale_prebuild_instance; then
-  fail "The previous $APP_DISPLAY_NAME instance (pid $stale_pid) did not quit within ${STALE_QUIT_TIMEOUT_SECONDS}s. It may be waiting for a save confirmation. Finish or cancel that save, quit Infinite Canvas with Cmd-Q, then launch again. The rebuilt app was not opened."
+  fail "The previous $APP_DISPLAY_NAME instance (pid $stale_pid) did not quit within ${STALE_QUIT_TIMEOUT_SECONDS}s. It may be waiting for a save confirmation. Finish or cancel that save, quit $APP_DISPLAY_NAME with Cmd-Q, then launch again. The rebuilt app was not opened."
 fi
 
 open "$RELEASE_APP" || fail "open(1) refused to launch the app."

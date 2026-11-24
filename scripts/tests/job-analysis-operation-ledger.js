@@ -1,19 +1,19 @@
-import { createJobAnalysisOperationLedger, jobAnalysisOperationMatches } from '../../src/utils/jobAnalysisOperationLedger.js';
-import { __resolvePinnedScoringInputForTests, __createDescriptionRecoveryCheckpointForTests, __saveJobAnalysisSnapshotForTests, registerJobsHandlers } from '../../electron/ipc/jobs.js';
-import { beginJobContinuation, listJobContinuations } from '../../electron/ipc/jobContinuation.js';
-import { getJobDescriptionRecoveryCheckpointPath } from '../../electron/ipc/jobAnalysisPaths.js';
-import { startRun, readRunState } from '../../electron/ipc/jobRunStaging.js';
+import { createJobAnalysisOperationLedger, jobAnalysisOperationMatches } from '../../apps/job-search/src/utils/jobAnalysisOperationLedger.js';
+import { __resolvePinnedScoringInputForTests, __createDescriptionRecoveryCheckpointForTests, __saveJobAnalysisSnapshotForTests, registerJobsHandlers } from '../../dev/electron/ipc/jobs.js';
+import { beginJobContinuation, listJobContinuations } from '../../shared/electron/ipc/jobContinuation.js';
+import { getJobDescriptionRecoveryCheckpointPath } from '../../shared/electron/ipc/jobAnalysisPaths.js';
+import { startRun, readRunState } from '../../shared/electron/ipc/jobRunStaging.js';
 import electronPkg from 'electron';
 import { runInNewContext } from 'node:vm';
-import { handleSafe } from '../../electron/ipc/ipcUtils.js';
-import { rebindRunOperationAuthority } from '../../electron/ipc/jobRunStaging.js';
+import { handleSafe } from '../../shared/electron/ipc/ipcUtils.js';
+import { rebindRunOperationAuthority } from '../../shared/electron/ipc/jobRunStaging.js';
 import {
   claimJobAnalysisOperationAuthority,
   revokeJobAnalysisOperationAuthority,
   clearJobAnalysisOperationAuthority,
   publishedJobAnalysisOperationAuthority,
   withCurrentJobAnalysisOperationAuthority,
-} from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
+} from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -143,7 +143,7 @@ export default [
   {
     name: 'renderer recovery admission failure preserves saved work and Board ownership',
     run: async () => {
-      const source = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       for (const variable of ['resumeOperation', 'continuationOperation']) {
         const block = source.match(new RegExp(`if \\(!${variable}\\) \\{([\\s\\S]*?)\\n      \\}`));
         assert(block, `production ${variable} refusal block must exist`);
@@ -191,7 +191,7 @@ export default [
         assert(await publishedJobAnalysisOperationAuthority({ ...s1, revision: claimedS1.receipt.revision, slot: 'current', digest: 'b'.repeat(64) }), 'S2 tombstone must not invalidate already published S1 fallback');
         const delayedS1 = await withCurrentJobAnalysisOperationAuthority({ ...s1, revision: claimedS1.receipt.revision }, () => 'late');
         assert(!delayedS1.admitted, 'a delayed S1 write after S2 acknowledgement/tombstone must be rejected');
-        const reloaded = await import(`../../electron/ipc/jobAnalysisOperationAuthorityStore.js?restart=${Date.now()}`);
+        const reloaded = await import(`../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js?restart=${Date.now()}`);
         assert(await reloaded.publishedJobAnalysisOperationAuthority({ ...s1, revision: claimedS1.receipt.revision, slot: 'current', digest: 'b'.repeat(64) }), 'published S1 must remain readable after a process-style module reload');
       } finally { fs.rmSync(directory, { recursive: true, force: true }); }
     },

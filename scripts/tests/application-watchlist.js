@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { WATCH_DORMANT_REVIEWS, WATCH_READY_OCCURRENCES, applyWatchlistReview, readWatchlist, watchItemStats, watchlistReport } from '../../electron/ipc/applicationWatchlist.js';
-import { improvementStatus, resetImprovementCounter } from '../../electron/ipc/applicationEditLog.js';
+import { WATCH_DORMANT_REVIEWS, WATCH_READY_OCCURRENCES, applyWatchlistReview, readWatchlist, watchItemStats, watchlistReport } from '../../apps/job-board/electron/ipc/applicationWatchlist.js';
+import { improvementStatus, resetImprovementCounter } from '../../apps/job-board/electron/ipc/applicationEditLog.js';
 
 const temp = () => fs.mkdtemp(path.join(os.tmpdir(), 'ic-watch-'));
 const pairs = (prefix, count) => Array.from({ length: count }, (_, index) => `${prefix}-${index + 1}`);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { officialPostingLookupStatus } from '../../electron/ipc/officialPostingFields.js';
-import { extractOfficialPostingVendorCandidates, officialPostingVendorAdapterUrl, officialPostingVendorRoute } from '../../electron/ipc/officialPostingVendorAdapters.js';
-import { retainedRecheckTrail } from '../../electron/ipc/officialPostingRefresh.js';
+import { officialPostingLookupStatus } from '../../shared/electron/ipc/officialPostingFields.js';
+import { extractOfficialPostingVendorCandidates, officialPostingVendorAdapterUrl, officialPostingVendorRoute } from '../../shared/electron/ipc/officialPostingVendorAdapters.js';
+import { retainedRecheckTrail } from '../../apps/job-board/electron/ipc/officialPostingRefresh.js';
 
 const description = 'Requirements include experience building reliable services and maintaining reporting workflows. Engineers design clear interfaces for dispatch teams and validate operational changes with careful review. The role includes improving data quality across scheduled pipelines and documenting decisions for partner teams. You will work with colleagues to investigate delivery failures and make service behavior understandable. Responsibilities include writing tests for new features and improving the tools used by support teams every day.';
 

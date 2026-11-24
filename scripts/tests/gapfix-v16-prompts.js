@@ -10,7 +10,7 @@
 // Every fixture is SYNTHETIC: invented careers in unrelated fields. Nothing in
 // production names any of them.
 import { assert } from './testHelpers.js';
-import { evaluateCoverLetterChecks } from '../../electron/ipc/coverLetterChecks.js';
+import { evaluateCoverLetterChecks } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures.

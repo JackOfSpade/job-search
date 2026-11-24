@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { snapshotOfficialPostingLeads } from '../../electron/ipc/officialPostingSnapshot.js';
-import { eightfoldPostingRoute } from '../../electron/ipc/officialPostingEightfold.js';
+import { snapshotOfficialPostingLeads } from '../../shared/electron/ipc/officialPostingSnapshot.js';
+import { eightfoldPostingRoute } from '../../shared/electron/ipc/officialPostingEightfold.js';
 
 const PAGE_URL = 'https://careers.northwind.test/careers/job/1970393556866289';
 const DETAILS = 'https://careers.northwind.test/api/pcsx/position_details?position_id=1970393556866289&domain=northwind.test&hl=en';

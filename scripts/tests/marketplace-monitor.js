@@ -1,6 +1,6 @@
 import { READ_STATE_READ_TOKEN, READ_STATE_UNREAD_TOKEN, annotateReadState, assert, buildMarketplaceModuleRollup, buildSellHubPriceDropRollup, buildSellHubResolveRollup, buildSellHubResolveSnapshot, deriveHubScanStatus, fs, normalizeMarketplaceWatchUrls, path, prepareHubPages, resolveAttentionSourceUrls, stripHtmlForAnalysis, stripReadStateTokens, summarizeReadState, visitCanvasNodes, withStatusCheckLock } from '../test-dependencies.js';
-import { marketplaceHubScanBatchFits, marketplaceHubScanMaxPagesForPlatform } from '../../electron/ipc/resultCaps.js';
-import { createSharedVerifierGate, finalizeTerminalHubScan, mergePreparedHubScanSections, packPreparedHubScans, scanPreparedHubPageBatch } from '../../electron/ipc/listingStatusCheck.js';
+import { marketplaceHubScanBatchFits, marketplaceHubScanMaxPagesForPlatform } from '../../shared/electron/ipc/resultCaps.js';
+import { createSharedVerifierGate, finalizeTerminalHubScan, mergePreparedHubScanSections, packPreparedHubScans, scanPreparedHubPageBatch } from '../../shared/electron/ipc/listingStatusCheck.js';
 
 // Runs the real production sequence for one platform: prepareHubPages (scrape
 // + transport-outcome classification, no LLM call), then either
@@ -391,7 +391,7 @@ export default [
       // inside its per-platform loop (never the batch scanner there) and
       // defer every scan into one batched Promise.all AFTER that loop — the
       // shape this test exercises above.
-      const marketplaceSource = fs.readFileSync(path.resolve('electron/ipc/marketplace.js'), 'utf8');
+      const marketplaceSource = fs.readFileSync(path.resolve('shared/electron/ipc/marketplace.js'), 'utf8');
       const handlerStart = marketplaceSource.indexOf("handleSafe('check-marketplace-status'");
       assert(handlerStart >= 0, 'check-marketplace-status handler must still exist in marketplace.js');
       const loopStart = marketplaceSource.indexOf('const pendingScans = [];', handlerStart);
@@ -507,7 +507,7 @@ export default [
       // Structural guard on the real handler: the lock must wrap ONLY the
       // pass-1 per-platform loop, with results/recordResult/pendingScans
       // hoisted above it so pass 2 (after release) can still reach them.
-      const marketplaceSource = fs.readFileSync(path.resolve('electron/ipc/marketplace.js'), 'utf8');
+      const marketplaceSource = fs.readFileSync(path.resolve('shared/electron/ipc/marketplace.js'), 'utf8');
       const handlerStart = marketplaceSource.indexOf("handleSafe('check-marketplace-status'");
       assert(handlerStart >= 0, 'check-marketplace-status handler must still exist in marketplace.js');
       const resultsDeclIndex = marketplaceSource.indexOf('const results = {};', handlerStart);

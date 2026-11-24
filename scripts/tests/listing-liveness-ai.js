@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {
   buildListingLivenessRequest, LISTING_LIVENESS_CORRECTION_TEMPLATES,
   LISTING_LIVENESS_RESPONSE_SCHEMA, LISTING_LIVENESS_TASK, validateListingLivenessResponse,
-} from '../../electron/ipc/listingLivenessAi.js';
+} from '../../apps/job-board/electron/ipc/listingLivenessAi.js';
 
 const fixture = (extra = {}) => ({ row: { source: 'linkedin', title: 'Platform Engineer',
   company: 'Northwind Labs', location: 'Remote' }, evidence: {

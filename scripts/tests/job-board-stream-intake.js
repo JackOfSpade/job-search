@@ -8,7 +8,7 @@ import {
   jobBoardRebuildDelayMs,
   jobBoardStreamRunId,
   nextJobBoardIntakeDelayMs,
-} from '../../src/utils/jobBoardStreamIntake.js';
+} from '../../apps/job-board/src/utils/jobBoardStreamIntake.js';
 
 const NOW = 1_800_000_000_000;
 

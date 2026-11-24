@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { assertSourceQuoteLinksFinalText, withoutStanceHedges } from '../../electron/ipc/localAiApplication.js';
+import { assertSourceQuoteLinksFinalText, withoutStanceHedges } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 // A letter that argues opens on the writer's hedged read of the target ("As I
 // read it, your dispatchers ...") and ties each proof back to it. The hedge's

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { listingLivenessTelemetryBlock, mergeListingLivenessTelemetry, LISTING_LIVENESS_COUNT_FIELDS } from '../../electron/ipc/listingLivenessTelemetry.js';
-import { mergeOfficialPostingTelemetry } from '../../electron/ipc/officialPostingService.js';
-import { sanitizeLastRunReceipt } from '../../electron/ipc/jobRunStaging.js';
+import { listingLivenessTelemetryBlock, mergeListingLivenessTelemetry, LISTING_LIVENESS_COUNT_FIELDS } from '../../shared/electron/ipc/listingLivenessTelemetry.js';
+import { mergeOfficialPostingTelemetry } from '../../shared/electron/ipc/officialPostingService.js';
+import { sanitizeLastRunReceipt } from '../../shared/electron/ipc/jobRunStaging.js';
 
 const stamp = (board, verdict, basis) => ({ verdict, basis, board, at: '2026-10-26T00:00:00.000Z' });
 

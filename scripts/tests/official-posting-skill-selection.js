@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import {
   applicationSkillPermittedForPosting, buildApplicationCareerAuthority,
   validateAuthoritySkill, validateAuthoritySkillGroup,
-} from '../../electron/ipc/applicationCareerAuthority.js';
+} from '../../shared/electron/ipc/applicationCareerAuthority.js';
 import {
   CAREER_SNAPSHOT_SKILL_EVIDENCE_VERSION, postingNamedAttestedSkillTerms,
   requiredCareerAttestedSkillTerms, validateStructuredApplicationResume,
-} from '../../electron/ipc/structuredResume.js';
-import { CAREER_SNAPSHOT_STATUS_APPROVED } from '../../electron/ipc/careerSnapshot.js';
+} from '../../shared/electron/ipc/structuredResume.js';
+import { CAREER_SNAPSHOT_STATUS_APPROVED } from '../../shared/electron/ipc/careerSnapshot.js';
 
 const skill = (id, name, declaredInSkillsSection, extra = {}) => ({
   id, name, indexEligible: true, capabilityKind: 'tool', supportMode: 'direct',

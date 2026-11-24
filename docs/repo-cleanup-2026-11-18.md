@@ -11,17 +11,17 @@ Shared helpers that now exist once:
 
 | Helper | File |
 | --- | --- |
-| Escape text for a regular expression | `src/utils/regexEscape.js` |
-| JSON with a fixed key order | `src/utils/stableJson.js` |
-| Interview run id pattern | `src/utils/interviewRunIdGrammar.js` |
-| SHA-256 as hex | `electron/utils/sha256Hex.js` |
-| Sync a folder to disk, private store folder names | `electron/utils/pathSafety.js` |
-| Lock per key | `createKeyedLock` in `electron/ipc/asyncMutex.js` |
-| Bug report digest | `reportDigestHex` in `electron/ipc/bugReport/helpers.js` |
+| Escape text for a regular expression | `shared/src/utils/regexEscape.js` |
+| JSON with a fixed key order | `shared/src/utils/stableJson.js` |
+| Interview run id pattern | `shared/src/utils/interviewRunIdGrammar.js` |
+| SHA-256 as hex | `shared/electron/utils/sha256Hex.js` |
+| Sync a folder to disk, private store folder names | `shared/electron/utils/pathSafety.js` |
+| Lock per key | `createKeyedLock` in `shared/electron/ipc/asyncMutex.js` |
+| Bug report digest | `reportDigestHex` in `shared/electron/ipc/bugReport/helpers.js` |
 | "Output must be outside the repo" checks | `scripts/lib/outside-repo.mjs` |
 | Poll until true, run an inline Electron entry | `scripts/lib/electron-smoke.mjs` |
-| Modal focus trap | `src/components/useModalFocusTrap.js` |
-| Marketplace recovery peek | `src/hooks/useMarketplaceRecoveryPeek.js` |
+| Modal focus trap | `shared/src/components/useModalFocusTrap.js` |
+| Marketplace recovery peek | `shared/src/hooks/useMarketplaceRecoveryPeek.js` |
 
 ## Third pass, same day
 
@@ -30,8 +30,8 @@ The items first left on purpose were then done at the owner's request.
 - **Cue-card controller.** The methods the window could no longer call are gone. Tests now drive answer matching the way the app does, through the listening path.
 - **Cover-letter checks set to `off`.** All 29 deleted. Readers of stored data tolerate the retired ids.
 - **Peer-boilerplate estimator.** Removed. Scores are unchanged, because it never ran with data.
-- **Atomic file writes.** Nine copies now use `atomicWriteFile` in `electron/utils/atomicWrite.js`, with options that keep each caller's temp name, mode and sync behaviour.
-- **Large files split.** `electron/ipc/jobs.js` (19,317 lines) is now an entry file plus 12 modules in `electron/ipc/jobs/`. `electron/ipc/browser/manualScraper.js` (9,418 lines) is an entry file plus 12 modules in `electron/ipc/browser/manualScraper/`. Shared state lives in `jobs/state.js` and `manualScraper/scrapeState.js`. Source-text tests read the split files through `scripts/tests/jobsSourceFixture.mjs` and `manualScraperSourceFixture.mjs`.
+- **Atomic file writes.** Nine copies now use `atomicWriteFile` in `shared/electron/utils/atomicWrite.js`, with options that keep each caller's temp name, mode and sync behaviour.
+- **Large files split.** `dev/electron/ipc/jobs.js` (19,317 lines) is now an entry file plus 12 modules in `dev/electron/ipc/jobs/`. `apps/job-search/electron/ipc/browser/manualScraper.js` (9,418 lines) is an entry file plus 12 modules in `apps/job-search/electron/ipc/browser/manualScraper/`. Shared state lives in `jobs/state.js` and `manualScraper/scrapeState.js`. Source-text tests read the split files through `scripts/tests/jobsSourceFixture.mjs` and `manualScraperSourceFixture.mjs`.
 - **Design System folder.** Reviewed; little to remove. One duplicate upload image deleted and `ENGINEERING.md` corrected. `STYLE.md` and `CONTENT_RULES.md` now say section headings are untracked, which is what `resume.css` has always rendered; the AI reads both files when generating.
 
 ## Still left

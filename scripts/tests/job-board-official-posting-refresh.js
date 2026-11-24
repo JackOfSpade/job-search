@@ -5,13 +5,13 @@ import path from 'node:path';
 import {
   boardCombinedSearchRun, boardOfficialPostingRefreshCardMatches, carryBoardOfficialPostingResults, countBoardOfficialRetries, refreshBoardOfficialPostingJobs,
   searchRowsWithIncompleteLookups, summarizeBoardOfficialPostingChecks, summarizeSearchOfficialLookups,
-} from '../../src/utils/jobBoardOfficialPostingRefresh.js';
-import { officialPostingPreparationSourceKey, projectOfficialPostingGenerationJob } from '../../src/utils/officialPostingPreparation.js';
+} from '../../shared/src/utils/jobBoardOfficialPostingRefresh.js';
+import { officialPostingPreparationSourceKey, projectOfficialPostingGenerationJob } from '../../shared/src/utils/officialPostingPreparation.js';
 import { appendDeadSourceUrl, carryBoardDeadSourceUrls, jobCardSourceLinks, jobSourceLinkMark, jobSourceLinks, MAX_DEAD_SOURCE_URLS,
-  mergeDeadSourceUrls, pickCurrentJobSourceLink, sourceLinkHostClass } from '../../src/utils/jobSourceLinks.js';
-import { AGGREGATOR_BASE_DOMAINS, ATS_BASE_DOMAINS } from '../../electron/ipc/officialSourceHosts.js';
-import { buildJobTreeNodes } from '../../src/nodes/jobsearch/buildJobTree.js';
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
+  mergeDeadSourceUrls, pickCurrentJobSourceLink, sourceLinkHostClass } from '../../shared/src/utils/jobSourceLinks.js';
+import { AGGREGATOR_BASE_DOMAINS, ATS_BASE_DOMAINS } from '../../shared/electron/ipc/officialSourceHosts.js';
+import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
 import { bundleComponent, withDom } from './fixtures/practice-connector/mountComponent.js';
 import { withConsoleCollector } from './fixtures/practice-connector/renderHarness.js';
 
@@ -41,9 +41,9 @@ async function withRefreshHook(run) {
     const entry = path.join(directory, 'Probe.jsx');
     await fs.writeFile(entry, `
 import React from ${JSON.stringify(path.resolve('node_modules/react/index.js'))};
-import { useBoardOfficialPostingRefresh } from ${JSON.stringify(path.resolve('src/hooks/useBoardOfficialPostingRefresh.js'))};
-export { getOfficialPostingPreparation as probePreparation } from ${JSON.stringify(path.resolve('src/utils/officialPostingPreparation.js'))};
-export { EventLogger as probeLogger } from ${JSON.stringify(path.resolve('src/utils/EventLogger.js'))};
+import { useBoardOfficialPostingRefresh } from ${JSON.stringify(path.resolve('apps/job-board/src/hooks/useBoardOfficialPostingRefresh.js'))};
+export { getOfficialPostingPreparation as probePreparation } from ${JSON.stringify(path.resolve('shared/src/utils/officialPostingPreparation.js'))};
+export { EventLogger as probeLogger } from ${JSON.stringify(path.resolve('shared/src/utils/EventLogger.js'))};
 export function Probe({ options, capture }) {
   const value = useBoardOfficialPostingRefresh(options);
   capture(value);
@@ -188,9 +188,9 @@ export default [
   {
     name: 'A lookup is exhausted only when a second full attempt also ends without a conclusion',
     async run() {
-      const { refreshOfficialPostingEntries } = await import('../../electron/ipc/officialPostingRefresh.js');
-      const { officialPostingExhausted: officialPostingRetryPaused, officialPostingLookupStatus } = await import('../../electron/ipc/officialPostingFields.js');
-      const { officialPostingDisplay, officialPostingNeedsRefresh } = await import('../../src/utils/officialPostingDisplay.js');
+      const { refreshOfficialPostingEntries } = await import('../../apps/job-board/electron/ipc/officialPostingRefresh.js');
+      const { officialPostingExhausted: officialPostingRetryPaused, officialPostingLookupStatus } = await import('../../shared/electron/ipc/officialPostingFields.js');
+      const { officialPostingDisplay, officialPostingNeedsRefresh } = await import('../../shared/src/utils/officialPostingDisplay.js');
       const run = async (previous, next) => (await refreshOfficialPostingEntries({ nodeId: 'board', manualAiRunId: 'official-posting:pause',
         entries: [{ cardId: 'card', job: { ...job(7), ...(previous ? { officialPosting: previous } : {}) } }] }, {
         store: { find: async () => null },
@@ -219,7 +219,7 @@ export default [
       assert.equal(officialPostingDisplay({ officialPosting: standing, boardClosed: undefined }).lookupState, 'verified');
       const failedSearches = posting(1, { trail: ['worker-research', 'semantic-match-v1', 'research-miss', 'reverify-failed'] });
       assert.equal(officialPostingRetryPaused({ ...failedSearches, trail: [...failedSearches.trail, 'lookup-exhausted'] }), false, 'failed searches on a kept verification can recover');
-      const { decideGenerationListingCheck } = await import('../../electron/ipc/listingLivenessProbe.js');
+      const { decideGenerationListingCheck } = await import('../../apps/job-board/electron/ipc/listingLivenessProbe.js');
       const closedBoard = { job: { ...job(7), source: 'linkedin', listingLiveness: { state: 'closed', board: 'linkedin', checkedAt: new Date().toISOString() } } };
       const closedCheck = decideGenerationListingCheck({ ...closedBoard, posting: exhausted, verdict: 'closed', basis: 'open-rule', board: 'linkedin', official: exhausted });
       assert.equal(closedCheck.listingCheck?.action ?? closedCheck.action, 'refuse-final', 'a closed listing with an exhausted lookup does not loop on retry');
@@ -258,8 +258,8 @@ export default [
   {
     name: 'Retained verified rechecks carry new judge citations except their own source URL, never uncited search leads',
     async run() {
-      const { refreshOfficialPostingEntries } = await import('../../electron/ipc/officialPostingRefresh.js');
-      const { officialPostingAliases } = await import('../../electron/ipc/officialPostingStore.js');
+      const { refreshOfficialPostingEntries } = await import('../../apps/job-board/electron/ipc/officialPostingRefresh.js');
+      const { officialPostingAliases } = await import('../../shared/electron/ipc/officialPostingStore.js');
       const source = job(42);
       const prior = posting(42, { alternatives: [{ url: 'https://old.example.test/lead', title: 'Unconfirmed old' }] });
       const priorCitation = { url: `${prior.sourceUrl}/`, title: 'Unconfirmed · cited by 2 of 4 judges' };
@@ -408,8 +408,8 @@ export default [
         await fs.writeFile(entry, `
 import React, { useRef, useState } from ${JSON.stringify(path.resolve('node_modules/react/index.js'))};
 import { ReactFlowProvider, useNodesState } from ${JSON.stringify(path.resolve('node_modules/@xyflow/react/dist/esm/index.js'))};
-import { useBoardOfficialPostingRefresh } from ${JSON.stringify(path.resolve('src/hooks/useBoardOfficialPostingRefresh.js'))};
-import { useCanvasNavigation } from ${JSON.stringify(path.resolve('src/hooks/useCanvasNavigation.js'))};
+import { useBoardOfficialPostingRefresh } from ${JSON.stringify(path.resolve('apps/job-board/src/hooks/useBoardOfficialPostingRefresh.js'))};
+import { useCanvasNavigation } from ${JSON.stringify(path.resolve('shared/src/hooks/useCanvasNavigation.js'))};
 export function Probe(props) { return <ReactFlowProvider initialNodes={props.initialNodes}><CanvasProbe {...props} /></ReactFlowProvider>; }
 function CanvasProbe({ initialNodes, capture, addToast }) {
   const [nodes, setNodes] = useNodesState(initialNodes);
@@ -672,7 +672,7 @@ function BoardProbe({ navigation, capture, addToast }) {
   {
     name: 'Board failed-recheck and conflicting-card hints force fresh host work even when Combine permits cache reuse',
     async run() {
-      const { refreshOfficialPostingEntries } = await import('../../electron/ipc/officialPostingRefresh.js');
+      const { refreshOfficialPostingEntries } = await import('../../apps/job-board/electron/ipc/officialPostingRefresh.js');
       const source = job(44, { officialPosting: { level: 'L5', outcome: 'not-found', employer: 'Synthetic Employer', trail: ['worker-research'] } });
       const failed = card({ ...source, officialPosting: posting(44, { trail: ['semantic-match-v1', 'reverify-failed', 'fetch-failed'] }) });
       const conflictA = card({ ...source, officialPosting: posting(45) }, 'conflict-a');
@@ -1045,7 +1045,7 @@ function BoardProbe({ navigation, capture, addToast }) {
   {
     name: 'Board Combine carries dead marks from the live cards right before the tree build',
     async run() {
-      const source = await fs.readFile(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const source = await fs.readFile(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       const carry = source.indexOf('union = carryBoardDeadSourceUrls(union, liveBoardCards);');
       const live = source.indexOf("const liveBoardCards = getNodes().filter(node => node?.type === 'jobcard' && node?.data?.hubId === id);");
       const build = source.indexOf('buildJobTreeNodes({\n        displayedJobs: union,');

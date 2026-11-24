@@ -37,14 +37,14 @@
 // expected printed form of each date is written out in the fixture, never
 // computed by the code under test.
 import { assert } from './testHelpers.js';
-import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED } from '../../electron/ipc/careerSnapshot.js';
-import { buildApplicationCareerAuthority } from '../../electron/ipc/applicationCareerAuthority.js';
-import { canonicalizeHostOwnedResumeFields, HOST_FIELD_CANONICALIZED_EVENT } from '../../electron/ipc/hostOwnedResumeFields.js';
-import { formatRoleDateForPresentation, renderStructuredApplicationResume, sameDatePresentation, validateStructuredResumeDraft } from '../../electron/ipc/structuredResume.js';
-import { assertCandidateDashPunctuation } from '../../electron/ipc/resumeHtml.js';
-import { checkEndedRoleCurrentEmployment } from '../../electron/ipc/coverLetterChecks.js';
-import { calculateDatedTenure } from '../../electron/ipc/jobFitAssessment.js';
-import { __selectedSourceRolesForTests, __validateAuthorityResumeArtifactsForTests } from '../../electron/ipc/localAiApplication.js';
+import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED } from '../../shared/electron/ipc/careerSnapshot.js';
+import { buildApplicationCareerAuthority } from '../../shared/electron/ipc/applicationCareerAuthority.js';
+import { canonicalizeHostOwnedResumeFields, HOST_FIELD_CANONICALIZED_EVENT } from '../../apps/job-board/electron/ipc/hostOwnedResumeFields.js';
+import { formatRoleDateForPresentation, renderStructuredApplicationResume, sameDatePresentation, validateStructuredResumeDraft } from '../../shared/electron/ipc/structuredResume.js';
+import { assertCandidateDashPunctuation } from '../../apps/job-board/electron/ipc/resumeHtml.js';
+import { checkEndedRoleCurrentEmployment } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
+import { calculateDatedTenure } from '../../shared/electron/ipc/jobFitAssessment.js';
+import { __selectedSourceRolesForTests, __validateAuthorityResumeArtifactsForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 const EN = '–';
 

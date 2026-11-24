@@ -1,4 +1,4 @@
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -9,13 +9,13 @@ import {
   __freezeOfficialPostingJobForTests as freeze,
   __projectLocalApplicationJobForAcceptanceHarness as project,
   LOCAL_AI_APPLICATION_SNIPPET_MAX_CHARS, queueLocalApplicationJob, registerLocalAiApplicationHandlers,
-} from '../../electron/ipc/localAiApplication.js';
+} from '../../apps/job-board/electron/ipc/localAiApplication.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
-import { createOfficialPostingStore } from '../../electron/ipc/officialPostingStore.js';
-import { prepareOfficialPostingForGeneration } from '../../electron/ipc/officialPostingGeneration.js';
-import { officialPostingSemanticInputHash } from '../../electron/ipc/officialPostingSemantic.js';
-import { formatOriginalJobListingMarkdown } from '../../electron/ipc/applicationBundle.js';
-import { OFFICIAL_POSTING_GENERATION_RECEIPT_MAX_AGE_MS } from '../../electron/ipc/officialPostingFields.js';
+import { createOfficialPostingStore } from '../../shared/electron/ipc/officialPostingStore.js';
+import { prepareOfficialPostingForGeneration } from '../../apps/job-board/electron/ipc/officialPostingGeneration.js';
+import { officialPostingSemanticInputHash } from '../../shared/electron/ipc/officialPostingSemantic.js';
+import { formatOriginalJobListingMarkdown } from '../../apps/job-board/electron/ipc/applicationBundle.js';
+import { OFFICIAL_POSTING_GENERATION_RECEIPT_MAX_AGE_MS } from '../../shared/electron/ipc/officialPostingFields.js';
 
 const hash = text => crypto.createHash('sha256').update(text).digest('hex');
 const officialText = 'Requirements: build reliable platform services and review operational incidents with engineering colleagues.';

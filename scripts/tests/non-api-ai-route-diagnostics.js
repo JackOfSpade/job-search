@@ -1,9 +1,9 @@
 import { strict as assert } from 'node:assert';
 import { EventEmitter } from 'node:events';
 import electronPkg from 'electron';
-import { handleSafe, abortNodeTasksAndWait, nodeCancellationError } from '../../electron/ipc/ipcUtils.js';
-import { callLLMRaw, callLLMText } from '../../electron/ipc/llm.js';
-import { requestNonApiAi, registerNonApiAiHandlers, returnHandoffToPerson } from '../../electron/ipc/nonApiAi.js';
+import { handleSafe, abortNodeTasksAndWait, nodeCancellationError } from '../../shared/electron/ipc/ipcUtils.js';
+import { callLLMRaw, callLLMText } from '../../shared/electron/ipc/llm.js';
+import { requestNonApiAi, registerNonApiAiHandlers, returnHandoffToPerson } from '../../shared/electron/ipc/nonApiAi.js';
 
 const { ipcMain } = electronPkg;
 const schema = { type: 'object', additionalProperties: false, required: ['answer'], properties: { answer: { type: 'string' } } };

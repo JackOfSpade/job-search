@@ -5,13 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { ipcMain } from 'electron';
 import { JSDOM, VirtualConsole } from 'jsdom';
-import * as indeedBrowser from '../../electron/extractors/indeedBrowser.js';
-import * as apiExtractors from '../../electron/extractors/apiExtractors.js';
-import * as manualScraper from '../../electron/ipc/browser/manualScraper.js';
-import * as calibrationModule from '../../electron/ipc/listingLivenessCalibration.js';
-import { getCurrentIpcRequestContext, handleSafe } from '../../electron/ipc/ipcUtils.js';
+import * as indeedBrowser from '../../apps/job-search/electron/extractors/indeedBrowser.js';
+import * as apiExtractors from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import * as manualScraper from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
+import * as calibrationModule from '../../shared/electron/ipc/listingLivenessCalibration.js';
+import { getCurrentIpcRequestContext, handleSafe } from '../../shared/electron/ipc/ipcUtils.js';
 import { LISTING_LIVENESS_RULES, classifyListingLiveness, evidenceFromHtml, finalizeListingEvidence,
-  listingLivenessPageProbe } from '../../electron/ipc/listingLiveness.js';
+  listingLivenessPageProbe } from '../../shared/electron/ipc/listingLiveness.js';
 
 const SOURCE_ROOT = new URL('../../', import.meta.url);
 
@@ -67,7 +67,7 @@ export default [
   {
     name: 'listing liveness capture: Indeed detail visits retain one navigation and classify after description',
     async run() {
-      const source = await fs.readFile(new URL('electron/extractors/indeedBrowser.js', SOURCE_ROOT), 'utf8');
+      const source = await fs.readFile(new URL('apps/job-search/electron/extractors/indeedBrowser.js', SOURCE_ROOT), 'utf8');
       const retry = between(source, 'export async function retryIndeedJobDescriptions(', 'export async function runIndeedReEnrichPass(');
       const reEnrich = between(source, 'export async function runIndeedReEnrichPass(', '/**\n * Fetch Indeed job listings');
       for (const visit of [retry, reEnrich]) {
@@ -90,9 +90,9 @@ export default [
   {
     name: 'listing liveness capture: ZipRecruiter detail keeps its one navigation and removes text-only closure',
     async run() {
-      const source = await fs.readFile(new URL('electron/ipc/browser/manualScraper/expandByNavigation.js', SOURCE_ROOT), 'utf8');
+      const source = await fs.readFile(new URL('apps/job-search/electron/ipc/browser/manualScraper/expandByNavigation.js', SOURCE_ROOT), 'utf8');
       const detail = source.slice(source.indexOf('async function expandDescriptionsByNavigation('));
-      const detailParsingSource = await fs.readFile(new URL('electron/ipc/browser/manualScraper/detailParsing.js', SOURCE_ROOT), 'utf8');
+      const detailParsingSource = await fs.readFile(new URL('shared/electron/ipc/browser/manualScraper/detailParsing.js', SOURCE_ROOT), 'utf8');
       const capture = between(detailParsingSource, 'export async function captureZipRecruiterListingLiveness(', '/** Convert a Retry-After header');
       assert.match(capture, /if \(result\.verdict === 'unknown'\) return row;/u,
         'an unknown visit never enters the stamping branch');
@@ -124,7 +124,7 @@ export default [
   {
     name: 'listing liveness capture: blank Indeed rows marked pending remain eligible for both re-enrich passes',
     async run() {
-      const source = await fs.readFile(new URL('electron/extractors/indeedBrowser.js', SOURCE_ROOT), 'utf8');
+      const source = await fs.readFile(new URL('apps/job-search/electron/extractors/indeedBrowser.js', SOURCE_ROOT), 'utf8');
       for (const [label, input] of [['fast', 'allJobs'], ['slow', 'missingDescJobs']]) {
         const pattern = new RegExp(`const (?:missingDescJobs|residualDescJobs) = ${input}\\.filter\\(canStillBeReEnriched\\);`, 'u');
         assert.ok(pattern.test(source), `missing ${label} re-enrich filter`);
@@ -208,7 +208,7 @@ export default [
   {
     name: 'listing liveness capture: structurally closed Indeed rows are excluded from both re-enrich passes',
     async run() {
-      const source = await fs.readFile(new URL('electron/extractors/indeedBrowser.js', SOURCE_ROOT), 'utf8');
+      const source = await fs.readFile(new URL('apps/job-search/electron/extractors/indeedBrowser.js', SOURCE_ROOT), 'utf8');
       const eligible = (input, name) => {
         const pattern = new RegExp(`const ${name} = ${input}\\.filter\\(canStillBeReEnriched\\);`, 'u');
         assert.ok(pattern.test(source), `missing ${name} filter`);
@@ -254,7 +254,7 @@ export default [
       } finally {
         dom.window.close();
       }
-      const source = await fs.readFile(new URL('electron/extractors/indeedBrowser.js', SOURCE_ROOT), 'utf8');
+      const source = await fs.readFile(new URL('apps/job-search/electron/extractors/indeedBrowser.js', SOURCE_ROOT), 'utf8');
       const capture = between(source, 'async function captureIndeedListingLiveness(', 'async function indeedStructuralDetail(');
       assert.match(capture, /excludeSelectors:\s*\['#__ic-panel'\]/u, 'the Indeed visit requests overlay exclusion');
     },
@@ -287,7 +287,7 @@ export default [
       }
       assert.equal(apiExtractors.linkedInCapturedVisitWall({ ok: false, pageTitle: 'Platform Engineer | LinkedIn', ldCount: 1 },
         { title: 'Platform Engineer | LinkedIn', h1: 'Platform Engineer' }), null);
-      const source = await fs.readFile(new URL('electron/extractors/apiExtractors.js', SOURCE_ROOT), 'utf8');
+      const source = await fs.readFile(new URL('apps/job-search/electron/extractors/apiExtractors.js', SOURCE_ROOT), 'utf8');
       const capture = between(source, 'const result = await page.evaluate(extractDesc)', 'if (decision?.verdict ===');
       assert.match(capture, /linkedInCapturedVisitWall\(result, probed\)/u);
       assert.match(capture, /wall: visitWall/u, 'the wall signal reaches the classifier evidence');
@@ -399,11 +399,11 @@ export default [
     name: 'listing liveness capture: every production capture handler installs the rule snapshot',
     async run() {
       const entry = readJobsSource('searchHandlers');
-      const board = await fs.readFile(new URL('electron/ipc/jobs/boardHandlers.js', SOURCE_ROOT), 'utf8');
-      const recovery = await fs.readFile(new URL('electron/ipc/jobs/recoveryHandlers.js', SOURCE_ROOT), 'utf8');
-      // score-jobs lives in the board handler module, Solve and Continue in the recovery module; search in the search module.
+      const recovery = await fs.readFile(new URL('apps/job-search/electron/ipc/jobs/recoveryHandlers.js', SOURCE_ROOT), 'utf8');
+      const saved = await fs.readFile(new URL('apps/job-search/electron/ipc/jobs/savedJobHandlers.js', SOURCE_ROOT), 'utf8');
+      // score-jobs lives in the saved-job handler module, Solve and Continue in the recovery module; search in the search module.
       const handlers = [['search-jobs', entry, "handleSafe('search-jobs-single-source',"], ['search-jobs-single-source', entry, '\n}\n'],
-        ['score-jobs', board, "handleSafe('research-job-compensation',"], ['resolve-job-source', recovery, "handleSafe('resume-job-source',"], ['resume-job-source', recovery, "ipcMain.handle('record-resolve-merge',"]];
+        ['score-jobs', saved, '\n}\n'], ['resolve-job-source', recovery, "handleSafe('resume-job-source',"], ['resume-job-source', recovery, "ipcMain.handle('record-resolve-merge',"]];
       for (const [channel, source, nextMarker] of handlers) {
         const section = between(source, `handleSafe('${channel}',`, nextMarker);
         assert.match(section, /captureListingLiveness: true/u, `${channel} snapshots calibrated rules`);
@@ -438,7 +438,7 @@ export default [
       assert.equal(wall, row, 'a transient error shell preserves the prior pair');
       assert.deepEqual(wall.boardClosed, prior.boardClosed);
       assert.deepEqual(wall.listingLiveness, prior.listingLiveness);
-      const source = await fs.readFile(new URL('electron/ipc/browser/manualScraper/expandByNavigation.js', SOURCE_ROOT), 'utf8');
+      const source = await fs.readFile(new URL('apps/job-search/electron/ipc/browser/manualScraper/expandByNavigation.js', SOURCE_ROOT), 'utf8');
       const detail = source.slice(source.indexOf('async function expandDescriptionsByNavigation('));
       assert.match(detail, /const otherHostNotFound = \[404, 410\]\.includes\(Number\(navigationStatus\)\)\s*&& detailFinalHostClass === 'other'/u);
       assert.match(detail, /wall: detailErrorShellSeen \? 'ziprecruiter-error-shell' : null/u);
@@ -448,7 +448,7 @@ export default [
   {
     name: 'listing liveness capture: Indeed exact retry distinguishes aggregator, ATS, other host and blank detail',
     async run() {
-      const source = await fs.readFile(new URL('electron/extractors/indeedBrowser.js', SOURCE_ROOT), 'utf8');
+      const source = await fs.readFile(new URL('apps/job-search/electron/extractors/indeedBrowser.js', SOURCE_ROOT), 'utf8');
       assert.match(source, /runtime\?\.launchBrowser/u, 'the retry accepts an injected browser for capture-path tests');
       const rows = ['aggregator', 'ats', 'other', 'blank'].map(kind => ({ source: 'indeed',
         title: 'Platform Engineer', company: 'Northwind Labs', location: 'Remote',
@@ -472,7 +472,7 @@ export default [
       };
       const runtime = {
         getSharedProfileReservationInfo: () => null,
-        findSystemChromePath: async () => '/synthetic/chrome',
+        findSharedProfileChromePath: async () => '/synthetic/chrome',
         reserveSharedProfile: () => () => {},
         launchBrowser: async () => ({}), createPage: async () => page,
         injectOverlay: async () => {}, updateOverlay: async () => {},
@@ -493,7 +493,7 @@ export default [
   {
     name: 'listing liveness capture: ZipRecruiter expansion keeps other-host 404, treats error shell as wall and forwards same-visit text',
     async run() {
-      const source = await fs.readFile(new URL('electron/ipc/browser/manualScraper/expandByNavigation.js', SOURCE_ROOT), 'utf8');
+      const source = await fs.readFile(new URL('apps/job-search/electron/ipc/browser/manualScraper/expandByNavigation.js', SOURCE_ROOT), 'utf8');
       assert.match(source, /runtime\?\.delay/u, 'the shell retry uses an injected delay in the fake-page test');
       const requestedUrl = 'https://www.ziprecruiter.com/jobs/synthetic123';
       const prior = {

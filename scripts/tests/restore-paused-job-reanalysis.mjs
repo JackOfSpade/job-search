@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { serializeWorkspaceForSave } from '../../electron/ipc/filesystem.js';
-import { WORKSPACE_POOLED_HEADER } from '../../electron/ipc/workspaceContentPool.js';
+import { serializeWorkspaceForSave } from '../../shared/electron/ipc/filesystem.js';
+import { WORKSPACE_POOLED_HEADER } from '../../shared/electron/ipc/workspaceContentPool.js';
 import { buildPausedReanalysisRestore, restorePausedJobReanalysis, REANALYZE_SAVED_JOBS_RECOVERY_MODE } from '../restore-paused-job-reanalysis.mjs';
 
 const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-restore-paused-reanalysis-'));

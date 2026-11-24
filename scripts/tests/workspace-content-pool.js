@@ -10,14 +10,14 @@ import {
   WORKSPACE_SHARED_KEY,
   formatPlainWorkspace,
   stringifyWorkspaceSharingValues,
-} from '../../electron/ipc/workspaceContentPool.js';
+} from '../../shared/electron/ipc/workspaceContentPool.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { serializeWorkspaceForSave, serializeWorkspaceForSaveOffThread } from '../../electron/ipc/filesystem.js';
-import { performanceDiagnosticsMarkdown } from '../../electron/ipc/perfDiagnostics.js';
-import { fingerprint, persistenceContentFingerprint } from '../../src/utils/serializationUtils.js';
-import { undoHistoryLimit } from '../../src/utils/undoMemoryBudget.js';
+import { serializeWorkspaceForSave, serializeWorkspaceForSaveOffThread } from '../../shared/electron/ipc/filesystem.js';
+import { performanceDiagnosticsMarkdown } from '../../shared/electron/ipc/perfDiagnostics.js';
+import { fingerprint, persistenceContentFingerprint } from '../../shared/src/utils/serializationUtils.js';
+import { undoHistoryLimit } from '../../shared/src/utils/undoMemoryBudget.js';
 
 const longText = label => `${label} `.repeat(200);
 const roundTrip = data => restoreWorkspaceContent(JSON.parse(JSON.stringify(poolWorkspaceContent(data))));

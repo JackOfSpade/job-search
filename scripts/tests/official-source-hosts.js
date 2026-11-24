@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { OFFICIAL_SEARCH_PARAM, explicitEmployerAlias, extractAtsTenant, isAtsCorporateBrandAlias, isAtsCorporateHost, isHostedAtsSurface, isKnownAtsHost, isOfficialCareersUrl, isPosterAtsTenant, normalizedSourceHost, proveBidirectionalOwnership, proveEmployerDomain, rootBrandingNamesPoster, rootFooterText, sourceEmployerLabelEqual, sourceTenantTaglineEqual, strictEmployerEqual } from '../../electron/ipc/officialSourceHosts.js';
+import { OFFICIAL_SEARCH_PARAM, explicitEmployerAlias, extractAtsTenant, isAtsCorporateBrandAlias, isAtsCorporateHost, isHostedAtsSurface, isKnownAtsHost, isOfficialCareersUrl, isPosterAtsTenant, normalizedSourceHost, proveBidirectionalOwnership, proveEmployerDomain, rootBrandingNamesPoster, rootFooterText, sourceEmployerLabelEqual, sourceTenantTaglineEqual, strictEmployerEqual } from '../../shared/electron/ipc/officialSourceHosts.js';
 
 const employer = 'Northwind Labs';
 const poster = 'Acme Talent Partners';

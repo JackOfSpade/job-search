@@ -1,5 +1,5 @@
 import strict from 'node:assert/strict';
-import { assertSourceQuoteLinksFinalText, __pasteUnitGroundingErrorsForTests, postingFreeClauses } from '../../electron/ipc/localAiApplication.js';
+import { assertSourceQuoteLinksFinalText, __pasteUnitGroundingErrorsForTests, postingFreeClauses } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 // 2026-11-15: replaying the recorded cover-letter rejections of 24 jobs showed
 // that the writer's brief asks every body paragraph to say which of the job's

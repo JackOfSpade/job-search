@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { ipcMain } from 'electron';
-import { registerApplicationBundleWatchHandlers } from '../../electron/ipc/applicationBundleWatch.js';
+import { registerApplicationBundleWatchHandlers } from '../../apps/job-board/electron/ipc/applicationBundleWatch.js';
 
 async function withWatchFixture(run) {
   const originalWatch = fs.watch;

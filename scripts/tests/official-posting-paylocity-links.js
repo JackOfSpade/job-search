@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { scanOfficialPostingPaylocityLinks as scan, scanOfficialPostingPaylocityInventory as inventory } from '../../electron/ipc/officialPostingPaylocityLinks.js';
+import { scanOfficialPostingPaylocityLinks as scan, scanOfficialPostingPaylocityInventory as inventory } from '../../shared/electron/ipc/officialPostingPaylocityLinks.js';
 
 const account = '40000000-0000-4000-8000-000000000001';
 const sourceUrl = `https://recruiting.paylocity.com/Recruiting/Jobs/All/${account}/Synthetic-Systems`;

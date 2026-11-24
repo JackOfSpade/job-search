@@ -1,8 +1,8 @@
 import { assert } from './testHelpers.js';
-import { claudeProgressTimeLines, deriveClaudeJobProgress } from '../../src/utils/claudeJobProgress.js';
-import { normalizeClaudeRun } from '../../src/utils/claudeApplicationRuns.js';
-import { applicationProgressContext } from '../../src/utils/applicationProgress.js';
-import { applicationWorkflowProgress } from '../../electron/ipc/applicationWorkflowProgress.js';
+import { claudeProgressTimeLines, deriveClaudeJobProgress } from '../../shared/src/utils/claudeJobProgress.js';
+import { normalizeClaudeRun } from '../../shared/src/utils/claudeApplicationRuns.js';
+import { applicationProgressContext } from '../../shared/src/utils/applicationProgress.js';
+import { applicationWorkflowProgress } from '../../apps/job-board/electron/ipc/applicationWorkflowProgress.js';
 
 const progress = { workflow: 'write-verify', startedAt: 1000, candidate: 2, candidateCount: 5, checked: 1, ready: 0, rejected: 1 };
 const run = { status: 'running', stage: 'write', progress, startedAt: 2000, updatedAt: 60000, lastActivityAt: 119000 };

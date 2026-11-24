@@ -12,6 +12,7 @@ dist
 dist-ssr
 dist-electron
 release/
+build-output/
 release-job-search/
 release-job-board/
 release-interview/

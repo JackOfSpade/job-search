@@ -3,13 +3,37 @@ import react from '@vitejs/plugin-react'
 import electron from 'vite-plugin-electron'
 import tailwindcss from '@tailwindcss/vite'
 import { execFileSync } from 'node:child_process'
-import { applicationRendererSourceDigest } from './electron/ipc/applicationV2RendererVersion.js'
+import fs from 'node:fs'
+import path from 'node:path'
+import process from 'node:process'
+import { applicationRendererSourceDigest } from './apps/job-board/electron/ipc/applicationV2RendererVersion.js'
 import { isMainProcessExternal } from './vite.main-externals.js'
 import { buildInputsManifest } from './vite.build-inputs.js'
 
-// Records which project files this build actually read. The launcher rebuilds
-// Infinite Canvas only when one of them changes, not on every edit in the repo.
-const inputs = buildInputsManifest('dist-electron/build-inputs.json')
+// APP_VARIANT builds one app from its own folder and the shared one, into its own
+// output, so building one never touches the other. With none set, dev/ builds both
+// apps into one window for tests and `npm run dev`.
+const VARIANTS = ['job-search', 'job-board']
+const variant = process.env.APP_VARIANT || ''
+if (variant && !VARIANTS.includes(variant)) throw new Error(`Unknown APP_VARIANT "${variant}".`)
+const root = process.cwd()
+const appDir = path.join(root, variant ? `apps/${variant}` : 'dev')
+const outputDir = variant ? path.join(root, 'build-output', variant) : root
+const mainOut = path.join(outputDir, 'dist-electron')
+
+// Records which project files this build actually read. The launcher compiles an
+// app only when one of its own files changes, not on every edit in the repo.
+const inputs = buildInputsManifest(path.join(variant ? outputDir : mainOut, 'build-inputs.json'))
+
+// Beside the bundle rather than inside it: the bundle must be byte-identical when
+// nothing in this app changed, which is how packaging knows to skip it.
+const buildStamp = {
+  name: 'build-stamp',
+  closeBundle() {
+    fs.mkdirSync(mainOut, { recursive: true })
+    fs.writeFileSync(path.join(mainOut, 'build-stamp.txt'), appBuild())
+  },
+}
 
 // package.json stays at 0.0.0, so stamp the main bundle with the commit it was
 // built from; generation logs use it to tell builds apart.
@@ -25,8 +49,13 @@ function appBuild() {
 
 // https://vite.dev/config/
 export default defineConfig({
+  root: appDir,
+  envDir: root,
+  publicDir: path.join(root, 'public'),
   base: './',
   build: {
+    outDir: path.join(outputDir, 'dist'),
+    emptyOutDir: true,
     chunkSizeWarningLimit: 1000,
     rollupOptions: {
       output: {
@@ -43,10 +72,14 @@ export default defineConfig({
     tailwindcss(),
     react(),
     inputs,
+    buildStamp,
     electron([
       {
-        entry: 'electron/main.js',
+        entry: path.join(appDir, 'electron/main.js'),
         vite: {
+          root,
+          envDir: root,
+          publicDir: false,
           plugins: [inputs],
           // The CommonJS main bundle does not have a native import.meta. Vite's
           // dynamic-import preload helper contains an optional import.meta
@@ -55,8 +88,8 @@ export default defineConfig({
           // diagnostics. Renderer/preload builds keep their normal semantics.
           define: {
             'import.meta': '{}',
-            __APP_BUILD__: JSON.stringify(appBuild()),
-            __APPLICATION_RENDERER_SOURCE_SHA256__: JSON.stringify(applicationRendererSourceDigest()),
+            // Only the Job Board builds applications; Job Search must not change with their renderer.
+            ...(variant === 'job-search' ? {} : { __APPLICATION_RENDERER_SOURCE_SHA256__: JSON.stringify(applicationRendererSourceDigest()) }),
           },
           build: {
             // Main-process dependencies are intentionally bundled into a few
@@ -70,8 +103,9 @@ export default defineConfig({
             // The dist-electron/package.json with "type":"commonjs" makes Node/Electron
             // treat main.js as CJS so require() is valid at runtime.
             lib: false,
+            outDir: mainOut,
             rollupOptions: {
-              input: { main: 'electron/main.js' },
+              input: { main: path.join(appDir, 'electron/main.js') },
               output: {
                 format: 'cjs',
                 // Use .cjs extension so Node.js always treats the bundle as
@@ -102,13 +136,17 @@ export default defineConfig({
         }
       },
       {
-        entry: 'electron/preload.js',
+        entry: 'shared/electron/preload.js',
         onstart(options) {
           options.reload()
         },
         vite: {
+          root,
+          envDir: root,
+          publicDir: false,
           plugins: [inputs],
           build: {
+            outDir: mainOut,
             rollupOptions: {
               output: {
                 format: 'cjs',
@@ -119,10 +157,14 @@ export default defineConfig({
       },
       // Canvas save child process: its own entry so the process never loads main.cjs.
       {
-        entry: 'electron/ipc/workspaceSaveWorker.js',
+        entry: 'shared/electron/ipc/workspaceSaveWorker.js',
         vite: {
+          root,
+          envDir: root,
+          publicDir: false,
           plugins: [inputs],
           build: {
+            outDir: mainOut,
             rollupOptions: {
               output: {
                 format: 'cjs',

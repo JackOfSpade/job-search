@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, getEventListeners } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { createOfficialPostingFetchSession } from '../../electron/ipc/officialPostingFetchSession.js';
-import { fetchOfficialPosting, OfficialPostingFetchError, OFFICIAL_FETCH_HOP_CAPABILITY } from '../../electron/ipc/officialPostingFetch.js';
+import { createOfficialPostingFetchSession } from '../../shared/electron/ipc/officialPostingFetchSession.js';
+import { fetchOfficialPosting, OfficialPostingFetchError, OFFICIAL_FETCH_HOP_CAPABILITY } from '../../shared/electron/ipc/officialPostingFetch.js';
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const page = url => ({ url, sourceUrl: url, body: '<main>Official posting</main>', contentType: 'text/html', statusCode: 200 });

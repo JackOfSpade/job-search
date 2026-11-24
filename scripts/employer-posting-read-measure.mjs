@@ -10,6 +10,7 @@
 // sourceQueryProgress.<platform>.unreadListings. Job details are written only to
 // the private --out directory. Record the totals afterwards with
 // `node scripts/ai-test-journal.mjs record --tool employer-posting-read-measure ...`.
+import { appSourceUrl } from './lib/app-source.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -24,8 +25,8 @@ const out = path.resolve(values.out);
 if (/^(\/private)?\/tmp\//u.test(out)) throw new Error('--out must be a durable private directory, not a temp path.');
 fs.mkdirSync(out, { recursive: true, mode: 0o700 });
 
-const { readListingsFromEmployerPostings } = await import('../electron/ipc/jobs/employerPostingRead.js');
-const { createOfficialPostingStore } = await import('../electron/ipc/officialPostingStore.js');
+const { readListingsFromEmployerPostings } = await import('../apps/job-search/electron/ipc/jobs/employerPostingRead.js');
+const { createOfficialPostingStore } = await import('../shared/electron/ipc/officialPostingStore.js');
 
 const all = JSON.parse(fs.readFileSync(values.listings, 'utf8')).filter(item => item?.title && item?.company);
 const picked = sample(all, Math.min(Number(values.n), all.length), mulberry32(Number(values.seed)));
@@ -42,7 +43,7 @@ fs.writeFileSync(progressPath, '', { mode: 0o600 });
 // Outside the app there is no task worker, so each request is run the way the
 // worker runs it: the app's prompt preparation, the task's own model, effort and
 // search tools, and the app's validator (the helpers ai-task-replay.mjs uses).
-const ipc = rel => import(new URL(`../electron/ipc/${rel}`, import.meta.url).href);
+const ipc = rel => import(appSourceUrl(`electron/ipc/${rel}`));
 const app = Object.assign({}, ...await Promise.all(['nonApiAi.js', 'claudeTaskWorker.js', 'offloadTextCall.js', 'claudeTaskProfiles.js',
   'claudeApplicationSdkStage.js', 'claudeApplicationRunner.js', 'parallelSearch.js'].map(ipc)));
 const { appExecute, appMaterialize, appValidate, createLimiter } = await import('./ai-task-replay.mjs');
@@ -77,7 +78,7 @@ const caller = (prompt, options = {}) => limit(async () => {
   }
 });
 const wrapped = async (jobs, options) => {
-  const { resolveOfficialPostings } = await import('../electron/ipc/officialPostingService.js');
+  const { resolveOfficialPostings } = await import('../shared/electron/ipc/officialPostingService.js');
   return resolveOfficialPostings(jobs, { ...options, telemetry, callRaw: caller, callMatch: caller });
 };
 const result = await readListingsFromEmployerPostings(rows, {

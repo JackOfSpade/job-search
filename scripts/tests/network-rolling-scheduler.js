@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { assert } from '../test-dependencies.js';
-import { runRollingWorkers } from '../../src/utils/handoffScheduler.js';
-import { registerNetworkHandlers, scanForTitle } from '../../electron/ipc/network.js';
+import { runRollingWorkers } from '../../shared/src/utils/handoffScheduler.js';
+import { registerNetworkHandlers, scanForTitle } from '../../shared/electron/ipc/network.js';
 
-const diceExtractorSource = readFileSync(new URL('../../electron/extractors/apiExtractors.js', import.meta.url), 'utf8');
-const stealthBrowserSource = readFileSync(new URL('../../electron/ipc/stealthBrowser.js', import.meta.url), 'utf8');
+const diceExtractorSource = readFileSync(new URL('../../apps/job-search/electron/extractors/apiExtractors.js', import.meta.url), 'utf8');
+const stealthBrowserSource = readFileSync(new URL('../../shared/electron/ipc/stealthBrowser.js', import.meta.url), 'utf8');
 
 export default [{
   name: 'Network rolling workers refill a completed slot before a slow probe settles',
@@ -105,7 +105,7 @@ export default [{
 }, {
   name: 'Dice network fan-outs use the shared rolling scheduler with ordered enrichment and cooperative key stop',
   run: () => {
-    assert(diceExtractorSource.includes("import { runRollingWorkers } from '../../src/utils/handoffScheduler.js';")
+    assert(diceExtractorSource.includes("import { runRollingWorkers } from '../../../../shared/src/utils/handoffScheduler.js';")
       && diceExtractorSource.includes('const enriched = new Array(jobs.length);')
       && diceExtractorSource.includes('enriched[index] = await enrichOne();')
       && diceExtractorSource.includes('enriched.filter(job => job !== undefined)')

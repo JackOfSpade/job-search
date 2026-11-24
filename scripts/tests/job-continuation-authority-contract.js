@@ -1,4 +1,5 @@
 /** Focused adversarial contract: a continuation lease is never authority. */
+import { appSourcePath } from '../lib/app-source.mjs';
 import assert from 'node:assert/strict';
 import { readJobsSource } from './jobsSourceFixture.mjs';
 import crypto from 'node:crypto';
@@ -10,8 +11,8 @@ import { pathToFileURL } from 'node:url';
 import {
   claimJobAnalysisOperationAuthority,
   withCurrentJobAnalysisOperationAuthority,
-} from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
-import { getJobAnalysisPaths } from '../../electron/ipc/jobAnalysisPaths.js';
+} from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
+import { getJobAnalysisPaths } from '../../shared/electron/ipc/jobAnalysisPaths.js';
 import {
   beginJobContinuation,
   claimJobContinuation,
@@ -21,14 +22,14 @@ import {
   readJobContinuationResult,
   validateJobContinuationAuthority,
   publishJobContinuationParentUpdate,
-} from '../../electron/ipc/jobContinuation.js';
+} from '../../shared/electron/ipc/jobContinuation.js';
 import {
   buildJobAnalysisSnapshot,
   __createDescriptionRecoveryCheckpointForTests,
   __saveJobAnalysisSnapshotForTests,
   __saveDescriptionRecoverySnapshotIfCurrentForTests,
   __loadDescriptionRecoveryCheckpointForTests,
-} from '../../electron/ipc/jobs.js';
+} from '../../dev/electron/ipc/jobs.js';
 
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 
@@ -73,7 +74,7 @@ export async function runJobContinuationAuthorityContract() {
     // store. A public begin/list response deliberately has no canvasFilePath;
     // tests that spread the original begin inputs masked this IPC regression.
     for (const component of ['JobSourceCardNode']) {
-      const source = await fs.readFile(new URL(`../../src/nodes/${component}.jsx`, import.meta.url), 'utf8');
+      const source = await fs.readFile(appSourcePath(`src/nodes/${component}.jsx`), 'utf8');
       const calls = [...source.matchAll(/claimJobContinuation\?\.\((\{[\s\S]*?\n\s*\})\);/g)];
       assert.equal(calls.length, 2, `${component} must exercise both saved and fresh claims`);
       for (const [index, call] of calls.entries()) {

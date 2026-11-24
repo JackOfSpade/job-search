@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { boundedOfficialPostingTrail, OFFICIAL_POSTING_TRAIL, officialPostingComparativeTrail } from '../../electron/ipc/officialPostingFields.js';
-import { shouldPersistOfficialPostingResult } from '../../electron/ipc/officialPostingResolver.js';
-import { mergeOfficialPostingTelemetry } from '../../electron/ipc/officialPostingService.js';
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
+import { boundedOfficialPostingTrail, OFFICIAL_POSTING_TRAIL, officialPostingComparativeTrail } from '../../shared/electron/ipc/officialPostingFields.js';
+import { shouldPersistOfficialPostingResult } from '../../shared/electron/ipc/officialPostingResolver.js';
+import { mergeOfficialPostingTelemetry } from '../../shared/electron/ipc/officialPostingService.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
 // These legacy fixtures pin the earlier deterministic/comparative contract.
 
 const posting = (extra = {}) => ({ level: 'L4', outcome: 'link-only', employer: 'Northwind Labs', title: 'Dispatch Engineer',

@@ -12,9 +12,9 @@
 
 import v8 from 'node:v8';
 import { pathToFileURL } from 'node:url';
-import { syncStackUpward } from '../src/utils/navigationUtils.js';
-import { sanitizeNodesForSave, sanitizeEdgesForSave, CURRENT_SCHEMA_VERSION } from '../src/utils/serializationUtils.js';
-import { createCanvasDeltaEncoder, createCanvasDeltaStore } from '../electron/ipc/workspaceSaveDelta.js';
+import { syncStackUpward } from '../shared/src/utils/navigationUtils.js';
+import { sanitizeNodesForSave, sanitizeEdgesForSave, CURRENT_SCHEMA_VERSION } from '../shared/src/utils/serializationUtils.js';
+import { createCanvasDeltaEncoder, createCanvasDeltaStore } from '../shared/electron/ipc/workspaceSaveDelta.js';
 
 function seededRandom(seed) {
   let state = seed >>> 0;

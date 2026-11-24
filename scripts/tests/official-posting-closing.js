@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { formatOriginalJobListingMarkdown } from '../../electron/ipc/applicationBundle.js';
-import * as local from '../../electron/ipc/localAiApplication.js';
+import { formatOriginalJobListingMarkdown } from '../../apps/job-board/electron/ipc/applicationBundle.js';
+import * as local from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 const company = 'Northwind Labs';
 const careerQuote = 'I built dispatch rosters for freight routes. I maintained route reports and coordinated dispatch updates for the operations team.';

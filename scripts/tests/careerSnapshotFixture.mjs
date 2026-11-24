@@ -18,7 +18,7 @@ import {
   partitionCareerSourcePages,
   verbatimCareerTranscriptionAuditReceipt,
   writeCareerSnapshotAtomically,
-} from '../../electron/ipc/careerSnapshot.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
 
 const digest = value => crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 const canonicalJson = value => {

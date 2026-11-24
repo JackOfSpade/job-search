@@ -16,7 +16,7 @@ import {
   __selectedSourceRolesForTests,
   assertSourceQuoteLinksFinalText,
   pasteAttributionScopeErrors,
-} from '../../electron/ipc/localAiApplication.js';
+} from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 const DOMAINS = Object.freeze([
   {

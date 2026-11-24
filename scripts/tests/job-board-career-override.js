@@ -22,10 +22,10 @@ import {
   jobBoardCareerOverrideView,
   isBoardCombineManualAiRunId,
   boardIndependentManualAiMarkerCleanup,
-} from '../../src/utils/jobBoardCareerOverride.js';
-import { collectDeletedManualAiWorkflowNodes } from '../../src/utils/canvasInteractions.js';
-import { hasActiveExternalRunState } from '../../src/utils/undoNonRestorableState.js';
-import { cloneNode } from '../../src/utils/nodeFactory.js';
+} from '../../shared/src/utils/jobBoardCareerOverride.js';
+import { collectDeletedManualAiWorkflowNodes } from '../../shared/src/utils/canvasInteractions.js';
+import { hasActiveExternalRunState } from '../../shared/src/utils/undoNonRestorableState.js';
+import { cloneNode } from '../../shared/src/utils/nodeFactory.js';
 
 const SNAP_A = 'a'.repeat(64);
 const SNAP_B = 'b'.repeat(64);

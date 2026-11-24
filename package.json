@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "vite",
     "build:compile": "vite build",
+    "build:compile:apps": "APP_VARIANT=job-search vite build && APP_VARIANT=job-board vite build",
     "build": "node scripts/build-macos.mjs",
     "build:job-search": "APP_VARIANT=job-search node scripts/build-macos.mjs",
     "build:job-board": "APP_VARIANT=job-board node scripts/build-macos.mjs",
@@ -51,7 +52,7 @@
       "!node_modules/@anthropic-ai/claude-agent-sdk-*/**/*"
     ],
     "asarUnpack": [
-      "dist-electron/workspaceSaveWorker.js"
+      "**/dist-electron/workspaceSaveWorker.js"
     ],
     "extraResources": [
       {

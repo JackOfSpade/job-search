@@ -14,7 +14,7 @@ import {
   logSavedBundle,
   readGenerationGate,
   resetImprovementCounter,
-} from '../../electron/ipc/applicationEditLog.js';
+} from '../../apps/job-board/electron/ipc/applicationEditLog.js';
 import {
   APPLICATION_EDIT_RECURRENCE_SCHEMA,
   APPLICATION_EDIT_RECURRENCE_TASK,
@@ -22,8 +22,8 @@ import {
   evaluateApplicationGenerationGate,
   interpretEditRecurrence,
   registerApplicationGenerationGateHandlers,
-} from '../../electron/ipc/applicationGenerationGate.js';
-import { validateResponseSchema } from '../../electron/ipc/schemaValidation.js';
+} from '../../apps/job-board/electron/ipc/applicationGenerationGate.js';
+import { validateResponseSchema } from '../../shared/electron/ipc/schemaValidation.js';
 
 const html = (resume, letter) => `<!doctype html><html><body>
 <section data-ic-document-panel="resume"><main class="page">${resume}</main></section>
@@ -220,21 +220,21 @@ export default [{
     assert.deepEqual(registered.map(row => row.channel), ['check-application-generation-gate']);
     const read = file => fs.readFile(new URL(`../../${file}`, import.meta.url), 'utf8');
     const count = (text, needle) => text.split(needle).length - 1;
-    for (const file of ['electron/ipc/llm.js', 'electron/ipc/nonApiAi.js']) {
+    for (const file of ['shared/electron/ipc/llm.js', 'shared/electron/ipc/nonApiAi.js']) {
       const text = await read(file);
       const gap = count(text, "'job-gap-review'");
       assert(gap > 0, `${file} still lists job-gap-review`);
       assert.equal(count(text, "'application-edit-recurrence'"), gap, `${file} lists the gate task beside job-gap-review`);
     }
-    const preload = await read('electron/preload.js');
+    const preload = await read('shared/electron/preload.js');
     assert(preload.includes("checkApplicationGenerationGate: (args) => ipcRenderer.invoke('check-application-generation-gate', args)"));
-    const main = await read('electron/main.js');
+    const main = await read('apps/job-board/electron/boardApp.js');
     assert(/\n\s+registerApplicationGenerationGateHandlers\(\);/.test(main), 'main registers the gate handlers');
-    const ipcUtils = await read('electron/ipc/ipcUtils.js');
+    const ipcUtils = await read('shared/electron/ipc/ipcUtils.js');
     const quitList = ipcUtils.slice(ipcUtils.indexOf('const QUIT_PAUSE_WORK_CHANNELS = new Set(['), ipcUtils.indexOf(']);', ipcUtils.indexOf('const QUIT_PAUSE_WORK_CHANNELS')));
     assert(quitList.includes("'check-application-generation-gate'"), 'the gate is a quit-pause work channel');
 
-    const card = await read('src/nodes/JobCardNode.jsx');
+    const card = await read('apps/job-board/src/nodes/JobCardNode.jsx');
     const start = card.indexOf('const generateApplication = useCallback(');
     const body = card.slice(start, card.indexOf('\n\n  return (', start));
     const canvasCheck = body.indexOf('if (!canvasFilePath) {');
@@ -251,7 +251,7 @@ export default [{
     assert(/\n\s+return;$/.test(blockedBranch.trimEnd()) || blockedBranch.includes('return;'), 'a blocked gate returns');
     assert(body.slice(blocked, queueCall).includes('return;\n      }'), 'the blocked branch returns before the queue call');
     assert(body.includes('        careerSnapshotId,\n'), 'queue payload anchor intact');
-    assert(card.includes("import { generateId } from '../utils/idGenerator';"));
+    assert(card.includes("import { generateId } from '../../../../shared/src/utils/idGenerator';"));
     const finallyAt = body.indexOf('} finally {', gateCall);
     assert(finallyAt > gateCall && finallyAt < blocked
       && body.slice(finallyAt, blocked).includes('completeNonApiAiRun?.(gateRunId)'),
@@ -271,7 +271,7 @@ export default [{
     await resetImprovementCounter(root);
     result = await evaluateApplicationGenerationGate({ root, callText });
     assert.equal(result.blocked, false, 'the session reset clears the block');
-    const source = await fs.readFile(new URL('../../electron/ipc/applicationGenerationGate.js', import.meta.url), 'utf8');
+    const source = await fs.readFile(new URL('../../apps/job-board/electron/ipc/applicationGenerationGate.js', import.meta.url), 'utf8');
     assert(!/sessionCount >= \d/.test(source), 'the limit is never a literal');
   }),
 }];

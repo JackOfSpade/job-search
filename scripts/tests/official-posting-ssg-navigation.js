@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { scanOfficialPostingSsgNavigation as scan, scanOfficialPostingSsgNavigationInventory as inventory } from '../../electron/ipc/officialPostingSsgNavigation.js';
+import { scanOfficialPostingSsgNavigation as scan, scanOfficialPostingSsgNavigationInventory as inventory } from '../../shared/electron/ipc/officialPostingSsgNavigation.js';
 
 const origin = 'https://synthetic.test';
 const link = slug => ({ _type: 'internalLink', targetBlank: false, text: slug === 'careers' ? 'Careers' : 'Open Roles',

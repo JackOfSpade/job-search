@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { createModuleRunQueue } from '../../src/utils/moduleRunQueue.js';
-import { createJobSearchCoordinatorRegistry } from '../../src/utils/jobSearchCoordinatorRegistry.js';
-import { createQuitWorkflowPauseCoordinator, jobWorkflowNeedsQuitPause, savedWorkflowQuitPausePatch } from '../../src/utils/quitWorkflowPause.js';
+import { createModuleRunQueue } from '../../shared/src/utils/moduleRunQueue.js';
+import { createJobSearchCoordinatorRegistry } from '../../shared/src/utils/jobSearchCoordinatorRegistry.js';
+import { createQuitWorkflowPauseCoordinator, jobWorkflowNeedsQuitPause, savedWorkflowQuitPausePatch } from '../../shared/src/utils/quitWorkflowPause.js';
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const absent = () => Object.assign(new Error('No mounted owner'), { code: 'JOB_SEARCH_MODULE_UNAVAILABLE' });
@@ -12,7 +12,7 @@ export default [
   {
     name: 'quit workflow pause: default queue timers retain their browser global receiver',
     async run() {
-      const source = fs.readFileSync(new URL('../../src/utils/moduleRunQueue.js', import.meta.url), 'utf8')
+      const source = fs.readFileSync(new URL('../../shared/src/utils/moduleRunQueue.js', import.meta.url), 'utf8')
         .replace('export function createModuleRunQueue', 'function createModuleRunQueue');
       const queue = runInNewContext(`(() => {
         globalThis.setTimeout = function() { if (this !== globalThis) throw new TypeError('Illegal invocation'); return 1; };
@@ -201,7 +201,7 @@ export default [
         assert.deepEqual(calls, ['board', 'search'], 'mounted refs must be inspected even before durable flags exist');
         assert.equal(result.requiresCanvasSave, busy);
       }
-      const search = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const resetStart = search.indexOf('const resetHandler = useCallback(') + 'const resetHandler = useCallback('.length;
       const resetEnd = search.indexOf('}, [addToast, clearAnalysisAuthorityForDestructiveDiscard', resetStart) + 1;
       const ref = current => ({ current });
@@ -212,7 +212,7 @@ export default [
         activeManualAiRunIdRef: ref(null), standaloneCancellationRef: ref(null),
       });
       assert.equal((await reset(null, { lifecycleQuit: true })).idle, true, 'the production idle Search pauser returns before any mutation or backend call');
-      const board = fs.readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const board = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       const boardStart = board.indexOf('const pauseBoardForQuit = useCallback(') + 'const pauseBoardForQuit = useCallback('.length;
       const boardEnd = board.indexOf('}, [canvasFilePath, data, epoch, getNode, id, moduleRunQueue, updateGlobal]', boardStart) + 1;
       for (const busy of [false, true]) {

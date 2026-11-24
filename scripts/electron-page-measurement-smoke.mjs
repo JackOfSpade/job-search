@@ -11,8 +11,8 @@ try {
   const entry = `
     import { app } from 'electron';
     import assert from 'node:assert/strict';
-    import { buildResumeDocument } from ${JSON.stringify(path.resolve('electron/ipc/resumeHtml.js'))};
-    import { renderPdf } from ${JSON.stringify(path.resolve('electron/ipc/resumeRender.js'))};
+    import { buildResumeDocument } from ${JSON.stringify(path.resolve('apps/job-board/electron/ipc/resumeHtml.js'))};
+    import { renderPdf } from ${JSON.stringify(path.resolve('apps/job-board/electron/ipc/resumeRender.js'))};
     (async () => {
     app.setPath('userData', ${JSON.stringify(path.join(root, 'profile'))});
     app.on('window-all-closed', () => {});

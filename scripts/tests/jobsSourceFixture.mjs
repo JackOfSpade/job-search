@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import path from 'node:path';
+import { appSourceFolder, appSourcePath } from '../lib/app-source.mjs';
 
 // The Jobs IPC handlers are an entry file plus a folder of cohesive modules.
 // A POSITIVE source assertion reads the single module that holds the text
@@ -8,22 +8,14 @@ import path from 'node:path';
 const ENTRY = 'electron/ipc/jobs.js';
 const FOLDER = 'electron/ipc/jobs';
 
-function folderFiles() {
-  const dir = path.resolve(FOLDER);
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort();
-}
-
-// name: 'jobs' (the entry) or a module name under electron/ipc/jobs/, with or without '.js'.
+// name: 'jobs' (the all-in-one test entry) or a module name in a jobs/ folder, with or without '.js'.
 export function readJobsSource(name = 'jobs') {
   const base = String(name).replace(/\.js$/, '');
-  const file = base === 'jobs' ? ENTRY : `${FOLDER}/${base}.js`;
-  return fs.readFileSync(path.resolve(file), 'utf8');
+  return fs.readFileSync(appSourcePath(base === 'jobs' ? ENTRY : `${FOLDER}/${base}.js`), 'utf8');
 }
 
 export function readAllJobsSources() {
-  const files = [ENTRY, ...folderFiles().map((f) => `${FOLDER}/${f}`)];
-  return files.map((f) => fs.readFileSync(path.resolve(f), 'utf8')).join('\n');
+  return [appSourcePath(ENTRY), ...appSourceFolder(FOLDER)].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
 }
 
 // Several modules, concatenated in the order given (a slice taken from one

@@ -8,7 +8,7 @@ import {
   applicationSyncStatusSnapshot,
   startApplicationSyncServer,
   stopApplicationSyncServer,
-} from '../../electron/ipc/applicationSync.js';
+} from '../../apps/job-board/electron/ipc/applicationSync.js';
 
 function deferred() {
   let resolve;

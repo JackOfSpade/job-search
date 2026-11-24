@@ -14,33 +14,33 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { ipcMain } from 'electron';
-import { getJobsBoardTelemetryForReport } from '../../electron/ipc/jobs.js';
+import { getJobsBoardTelemetryForReport } from '../../dev/electron/ipc/jobs.js';
 import {
   __registerJobsHandlersForTests, filterJobsByDescriptionEvidence, getJobsTelemetry, registerJobsHandlers,
   UNSCORED_FALLBACK_SCORE,
-} from '../../electron/ipc/jobs.js';
-import { abortNodeTasks, __runWithIpcRequestContextForTests } from '../../electron/ipc/ipcUtils.js';
-import { registerNonApiAiHandlers } from '../../electron/ipc/nonApiAi.js';
-import { claimJobAnalysisOperationAuthority } from '../../electron/ipc/jobAnalysisOperationAuthorityStore.js';
+} from '../../dev/electron/ipc/jobs.js';
+import { abortNodeTasks, __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
+import { registerNonApiAiHandlers } from '../../shared/electron/ipc/nonApiAi.js';
+import { claimJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
 import {
   classifyResearchEligibility, isResearchEligible, researchSkipReason, summarizeResearchEligibility,
   RESEARCH_ELIGIBILITY, RESEARCH_MIN_FIT_SCORE,
-} from '../../electron/ipc/researchGate.js';
-import { UNSCORED_SCORE_STATUS } from '../../electron/ipc/jobBatchReconcile.js';
-import { filterNonEnglishJobs } from '../../src/utils/jobLanguage.js';
-import { scoreSafeRowsWithBoardClosed } from '../../electron/ipc/officialPostingBoardClosed.js';
-import { createOfficialPostingRecoveryPassResolver } from '../../electron/ipc/officialPostingService.js';
-import { COMPANY_RESEARCH_VERSION, evaluateJobPreferences, researchDeferredJobPreferences } from '../../electron/ipc/jobPreferences.js';
-import { runBoundedJobTaxonomy } from '../../electron/ipc/jobTaxonomy.js';
-import { confirmSimilarJobLocationPairs } from '../../electron/ipc/jobLocationConsolidation.js';
-import { findSimilarLocationCandidates } from '../../src/utils/jobLocationConsolidation.js';
-import { refreshOfficialPostingEntries } from '../../electron/ipc/officialPostingRefresh.js';
-import { normalizeOfficialPosting } from '../../electron/ipc/officialPostingFields.js';
-import { officialPostingDisplay } from '../../src/utils/officialPostingDisplay.js';
-import { collectOfficialPostingReport } from '../../src/utils/officialPostingReport.js';
-import { projectOfficialPostingGenerationJob } from '../../src/utils/officialPostingPreparation.js';
-import { carryBoardRescores, runBoardResearchStage } from '../../src/nodes/jobboard/jobBoardResearchStage.js';
+} from '../../shared/electron/ipc/researchGate.js';
+import { UNSCORED_SCORE_STATUS } from '../../shared/electron/ipc/jobBatchReconcile.js';
+import { filterNonEnglishJobs } from '../../shared/src/utils/jobLanguage.js';
+import { scoreSafeRowsWithBoardClosed } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
+import { createOfficialPostingRecoveryPassResolver } from '../../shared/electron/ipc/officialPostingService.js';
+import { COMPANY_RESEARCH_VERSION, evaluateJobPreferences, researchDeferredJobPreferences } from '../../shared/electron/ipc/jobPreferences.js';
+import { runBoundedJobTaxonomy } from '../../shared/electron/ipc/jobTaxonomy.js';
+import { confirmSimilarJobLocationPairs } from '../../apps/job-board/electron/ipc/jobLocationConsolidation.js';
+import { findSimilarLocationCandidates } from '../../shared/src/utils/jobLocationConsolidation.js';
+import { refreshOfficialPostingEntries } from '../../apps/job-board/electron/ipc/officialPostingRefresh.js';
+import { normalizeOfficialPosting } from '../../shared/electron/ipc/officialPostingFields.js';
+import { officialPostingDisplay } from '../../shared/src/utils/officialPostingDisplay.js';
+import { collectOfficialPostingReport } from '../../shared/src/utils/officialPostingReport.js';
+import { projectOfficialPostingGenerationJob } from '../../shared/src/utils/officialPostingPreparation.js';
+import { carryBoardRescores, runBoardResearchStage } from '../../apps/job-board/src/nodes/jobboard/jobBoardResearchStage.js';
 import { readAllJobsSources, readJobsSource, readJobsSources } from './jobsSourceFixture.mjs';
 
 const AT = '2026-10-25T12:00:00.000Z';
@@ -276,7 +276,7 @@ export default [
         && [...generic.matchAll(/readRecoveryRowsFromEmployerPostings\(\)/gu)].length === 1,
       'only an explicit Skip-time request on a hand-listed platform runs it');
       assert.ok(source.includes('employerPostingRead = false } = {}, signal) =>'), 'the request flag is off unless the card sends it');
-      for (const name of ['searchHandlers', 'boardHandlers', 'coreHandlers', 'jobs']) {
+      for (const name of ['searchHandlers', 'boardHandlers', 'coreHandlers', 'jobs', 'registration', 'savedJobHandlers']) {
         assert.doesNotMatch(readJobsSource(name), /readListingsFromEmployerPostings|employerPostingRead/u, `${name} cannot start the employer-posting read`);
       }
       const init = source.indexOf('const resolveGenericPostings =', source.indexOf('const runGenericResolve = async () =>'));
@@ -409,17 +409,18 @@ export default [
   {
     name: 'research gate: every research call in jobs.js lives inside settle-board-research, and no search path reads the lookup dependency',
     run() {
-      const source = readJobsSources('jobs', 'searchHandlers');
+      const source = readJobsSources('registration', 'searchHandlers');
       const boardSource = readJobsSource('boardHandlers');
+      const savedSource = readJobsSource('savedJobHandlers');
       const research = between(boardSource, "handleSafe('settle-board-research',", "handleSafe('confirm-job-location-consolidations',");
-      const outside = `${source}\n${boardSource.replace(research, '')}\n${readJobsSource('coreHandlers')}`;
+      const outside = `${source}\n${boardSource.replace(research, '')}\n${savedSource}\n${readJobsSource('coreHandlers')}`;
       // Imports and the helper definition are the only other mentions.
       const calls = outside.split('\n').filter(line => !/^\s*(import |\/\/|\*)/u.test(line)
         && /\b(recheckPendingListings|officialPostingDedup|researchDeferredJobPreferences|createListingLivenessSearchSession|resolveOfficialPostings|refreshOfficialPostingEntries)\s*\(/u.test(line));
       assert.deepEqual(calls, [], 'no research function is called outside the Board research handler');
       assert.equal([...`${outside}\n${readJobsSource('scoring')}`.matchAll(/rescoreMaterialOfficialText\(/gu)].length, 1, 'the rescore helper is defined once and called only inside the handler');
       assert.doesNotMatch(readAllJobsSources(), /resolveScoreSafePostings|dependencies\.resolveOfficialPostings|Finding official postings/u);
-      for (const [text, start, end] of [[source, "handleSafe('search-jobs',", "handleSafe('search-jobs-single-source',"], [boardSource, "handleSafe('score-jobs',", "handleSafe('settle-board-research',"]]) {
+      for (const [text, start, end] of [[source, "handleSafe('search-jobs',", "handleSafe('search-jobs-single-source',"], [savedSource, "handleSafe('score-jobs',", '\n}\n']]) {
         assert.doesNotMatch(between(text, start, end), RESEARCH_IDENTIFIERS, `${start} names no research function`);
       }
     },

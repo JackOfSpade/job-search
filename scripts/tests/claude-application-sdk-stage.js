@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { runClaudeSdkStage } from '../../electron/ipc/claudeApplicationSdkStage.js';
-import { CLAUDE_HANDOFF_SYSTEM_PROMPT, CLAUDE_STAGE_TIMEOUT_MS, claudeCliArgs } from '../../electron/ipc/claudeApplicationRunner.js';
-import { CLAUDE_TASK_PROFILES, profile } from '../../electron/ipc/claudeTaskProfiles.js';
+import { runClaudeSdkStage } from '../../shared/electron/ipc/claudeApplicationSdkStage.js';
+import { CLAUDE_HANDOFF_SYSTEM_PROMPT, CLAUDE_STAGE_TIMEOUT_MS, claudeCliArgs } from '../../apps/job-board/electron/ipc/claudeApplicationRunner.js';
+import { CLAUDE_TASK_PROFILES, profile } from '../../shared/electron/ipc/claudeTaskProfiles.js';
 
 const SONNET = 'claude-sonnet-5-5';
 const OPUS = 'claude-opus-5-5';

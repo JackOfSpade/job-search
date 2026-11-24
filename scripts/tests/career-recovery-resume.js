@@ -11,7 +11,7 @@
 //   3. the banner called every one of these an "exact saved checkpoint" resume.
 // Nothing here names a person, employer, or file: the invariants are about
 // content-bound identity and honest recovery.
-import { __allowDurableTaskIdsForTests } from '../../electron/ipc/nonApiAi.js';
+import { __allowDurableTaskIdsForTests } from '../../shared/electron/ipc/nonApiAi.js';
 import { execFileSync } from 'node:child_process';
 import { readJobsSource } from './jobsSourceFixture.mjs';
 import crypto from 'node:crypto';
@@ -26,11 +26,11 @@ import {
   __assertCareerInputDescriptorsStillMatchForTests, __assertOwnedStagedCareerAttachmentForTests,
   __bindCareerCompileRunForTests, __isWithinCareerConvertedInputRootForTests, __careerCompileResumeStatusForTests, __extractCareerFileSectionsForTests,
   __readOwnedStagedCareerAttachmentForTests, __stageCareerInputFilesForTests, registerCareerConvertedInputRoot,
-} from '../../electron/ipc/jobs.js';
-import { careerSnapshotId, careerSnapshotInputFingerprint } from '../../electron/ipc/careerSnapshot.js';
-import { readPlainTextDocumentWithReason } from '../../electron/ipc/docUtils.js';
-import { isCareerCompilerTask } from '../../src/utils/careerCompilerTasks.js';
-import { careerCompileResumeExplanation, careerResumeBannerStatus, careerResumeInputPaths } from '../../src/utils/jobCareerCompilationReceipt.js';
+} from '../../dev/electron/ipc/jobs.js';
+import { careerSnapshotId, careerSnapshotInputFingerprint } from '../../shared/electron/ipc/careerSnapshot.js';
+import { readPlainTextDocumentWithReason } from '../../shared/electron/ipc/docUtils.js';
+import { isCareerCompilerTask } from '../../shared/src/utils/careerCompilerTasks.js';
+import { careerCompileResumeExplanation, careerResumeBannerStatus, careerResumeInputPaths } from '../../shared/src/utils/jobCareerCompilationReceipt.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
 
 const readPlainTextDocument = async (filePath, options) => (await readPlainTextDocumentWithReason(filePath, options)).text;
@@ -428,9 +428,9 @@ export default [
       }
       assert(!isCareerCompilerTask(undefined) && !isCareerCompilerTask(null) && !isCareerCompilerTask('') && !isCareerCompilerTask({}),
         'malformed markers are not career work');
-      const searchSource = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      const dialogSource = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
-      const pauseEligibilitySource = readFileSync(new URL('../../src/utils/jobHubManualAiOwnership.js', import.meta.url), 'utf8');
+      const searchSource = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const dialogSource = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const pauseEligibilitySource = readFileSync(new URL('../../shared/src/utils/jobHubManualAiOwnership.js', import.meta.url), 'utf8');
       assert(/function isCareerCompilationTask\(task\) \{\s*return isCareerCompilerTask\(task\);\s*\}/.test(searchSource)
         && dialogSource.includes('isJobSearchPauseEligible(activeRequest)')
         && pauseEligibilitySource.includes('isCareerCompilerTask(request.task)'),
@@ -440,7 +440,7 @@ export default [
   {
     name: 'career recovery: the saved-checkpoint banner never shows the generic exact-resume sentence for career work and waits for the verdict',
     run: () => {
-      const searchSource = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const searchSource = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const bannerStart = searchSource.indexOf('const manualAiRecoveryBanner = showManualAiRecoveryBanner');
       const banner = searchSource.slice(bannerStart, searchSource.indexOf('</button>', bannerStart));
       assert(bannerStart > 0 && banner.indexOf('careerResumeExplanation ?') >= 0
@@ -448,7 +448,7 @@ export default [
       'the career branch precedes, and so shadows, the generic exact-checkpoint sentence');
       assert(banner.includes('|| careerResumeStillChecking'), 'Continue is disabled while the verdict is still being computed');
       assert(searchSource.includes('window.electronAPI?.inspectCareerCompileResume')
-        && readFileSync(new URL('../../electron/preload.js', import.meta.url), 'utf8').includes("'inspect-career-compile-resume'"),
+        && readFileSync(new URL('../../shared/electron/preload.js', import.meta.url), 'utf8').includes("'inspect-career-compile-resume'"),
       'the renderer reaches the verdict through the preload bridge');
       const resumeSource = searchSource.slice(searchSource.indexOf('const resumeManualAiRecovery = useCallback'));
       assert(resumeSource.indexOf('careerResumeInputPaths(liveData)') > 0
@@ -711,7 +711,7 @@ export default [
       const verdict = { key: 'run-1\u0000/a', state: 'restart', reason: 'input-or-compiler-changed' };
       assert(careerResumeBannerStatus({ markerRunId: 'run-1', paths: ['/a'], inspected: verdict, key: 'run-1\u0000/a' }) === verdict,
         'the verdict for exactly these files is shown');
-      const searchSource = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const searchSource = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       assert(/const careerResumeCurrentStatus = careerResumeBannerStatus\(/.test(searchSource),
         'the banner derives its status through the shared helper, so missing input is not stuck on Checking');
       assert(searchSource.includes("window.addEventListener('focus', refresh)")

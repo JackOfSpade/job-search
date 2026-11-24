@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createOfficialPostingStore } from '../../electron/ipc/officialPostingStore.js';
-import { getPreparedOfficialPosting, prepareOfficialPostingForGeneration } from '../../electron/ipc/officialPostingGeneration.js';
-import { OfficialPostingFetchError } from '../../electron/ipc/officialPostingFetch.js';
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
+import { createOfficialPostingStore } from '../../shared/electron/ipc/officialPostingStore.js';
+import { getPreparedOfficialPosting, prepareOfficialPostingForGeneration } from '../../apps/job-board/electron/ipc/officialPostingGeneration.js';
+import { OfficialPostingFetchError } from '../../shared/electron/ipc/officialPostingFetch.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
 
 const description = 'Requirements include experience building reliable dispatch tools and maintaining reporting workflows. Engineers design clear interfaces for operations teams and validate changes through careful review. The role improves data quality across scheduled pipelines and documents decisions for partner groups. You will collaborate with colleagues to investigate delivery failures and make service behavior understandable. Responsibilities include writing tests for new features and improving tools that support teams use every day.';
 const location = 'Lakeview, Ontario, Canada';

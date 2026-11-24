@@ -3,7 +3,7 @@ import {
   fetchRemoteOKJobs,
   fetchWeWorkRemotelyJobs,
   fetchDiceListings,
-} from '../electron/extractors/apiExtractors.js';
+} from '../apps/job-search/electron/extractors/apiExtractors.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 

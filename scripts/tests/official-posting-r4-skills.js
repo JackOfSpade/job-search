@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { approvedCareerEvidenceCatalog, buildCareerSourceCorpus, CAREER_SNAPSHOT_SCHEMA_VERSION } from '../../electron/ipc/careerSnapshot.js';
-import { __pinnedCareerSkillProjectionForTests, __snapshotCareerSkillEvidenceForTests } from '../../electron/ipc/localAiApplication.js';
-import { initialWriteVerifyState, writeVerifyPrompt, writeVerifySourcePrompt } from '../../electron/ipc/applicationWriteVerify.js';
+import { approvedCareerEvidenceCatalog, buildCareerSourceCorpus, CAREER_SNAPSHOT_SCHEMA_VERSION } from '../../shared/electron/ipc/careerSnapshot.js';
+import { __pinnedCareerSkillProjectionForTests, __snapshotCareerSkillEvidenceForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { initialWriteVerifyState, writeVerifyPrompt, writeVerifySourcePrompt } from '../../apps/job-board/electron/ipc/applicationWriteVerify.js';
 
 function snapshotFor(text, specs) {
   const corpus = buildCareerSourceCorpus([{ name: 'synthetic-r4-skills.md', text }]);

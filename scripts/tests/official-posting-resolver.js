@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { officialPostingAdapterUrl, officialPostingChunks, officialPostingRequestId, shouldPersistOfficialPostingResult, unresolvedOfficialPosting } from '../../electron/ipc/officialPostingResolver.js';
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
-import { officialPostingSemanticInputHash } from '../../electron/ipc/officialPostingSemantic.js';
+import { officialPostingAdapterUrl, officialPostingChunks, officialPostingRequestId, shouldPersistOfficialPostingResult, unresolvedOfficialPosting } from '../../shared/electron/ipc/officialPostingResolver.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
+import { officialPostingSemanticInputHash } from '../../shared/electron/ipc/officialPostingSemantic.js';
 
 const row = (extra = {}) => ({ title: 'Software Engineer at Northwind Labs', company: 'Acme Talent Partners', location: 'Lakeview, Ontario, Canada',
   snippet: 'Our client is hiring.', url: 'https://www.linkedin.com/jobs/view/synthetic-1', salaryProvenance: 'unknown', ...extra });

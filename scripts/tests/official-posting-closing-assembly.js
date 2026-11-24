@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { assemblePasteApplicationResult } from '../../electron/ipc/pasteApplicationAssembly.js';
-import { formatOriginalJobListingMarkdown } from '../../electron/ipc/applicationBundle.js';
-import { renderStructuredApplicationResume } from '../../electron/ipc/structuredResume.js';
-import { extractResumeEvidence } from '../../electron/ipc/jobApplication.js';
-import { validateSharedApplicationContent } from '../../electron/ipc/applicationTruthGates.js';
-import { WRITE_VERIFY_BRIEF, initialWriteVerifyState, writeVerifyPrompt, writeVerifySourcePrompt } from '../../electron/ipc/applicationWriteVerify.js';
-import { APPLICATION_QUALITY_CHECKLIST_VERSION, __pasteUnitGroundingErrorsForTests, __validateSharedApplicationContentForTests, writeVerifyGroundingContract } from '../../electron/ipc/localAiApplication.js';
+import { assemblePasteApplicationResult } from '../../apps/job-board/electron/ipc/pasteApplicationAssembly.js';
+import { formatOriginalJobListingMarkdown } from '../../apps/job-board/electron/ipc/applicationBundle.js';
+import { renderStructuredApplicationResume } from '../../shared/electron/ipc/structuredResume.js';
+import { extractResumeEvidence } from '../../apps/job-board/electron/ipc/jobApplication.js';
+import { validateSharedApplicationContent } from '../../apps/job-board/electron/ipc/applicationTruthGates.js';
+import { WRITE_VERIFY_BRIEF, initialWriteVerifyState, writeVerifyPrompt, writeVerifySourcePrompt } from '../../apps/job-board/electron/ipc/applicationWriteVerify.js';
+import { APPLICATION_QUALITY_CHECKLIST_VERSION, __pasteUnitGroundingErrorsForTests, __validateSharedApplicationContentForTests, writeVerifyGroundingContract } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 const CAREER_QUOTE = 'Built reporting systems that reduced manual work.';
 const PRIOR_TEXT = 'I built reporting systems that reduced manual work.';

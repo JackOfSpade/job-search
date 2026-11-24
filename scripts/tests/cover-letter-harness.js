@@ -65,7 +65,7 @@ import {
 import {
   ARGUMENT_RELEVANCE_SPAN_RULE, checkBodyPointCount, checkParagraphOpeners, checkPriorEmployerShortForm,
   checkDisposition, MIN_REPEAT_CONTENT_WORDS, REPEATED_PHRASE_RULE,
-} from '../../electron/ipc/coverLetterChecks.js';
+} from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 
 function loadFixture(name) {
   const file = path.resolve('scripts/fixtures/cover-letter', `${name}.json`);

@@ -35,7 +35,7 @@ The regressions reproduce the failure mechanism and the UI lifetimes; the old re
 
 Judgment `failure` and discovery `failureCodes` use closed classes for validation, worker loss/replacement, contamination, fresh context, exhausted recovery, renderer lifecycle cancellation and unexpected JavaScript error classes. Exhaustion also records its closed `failureCause`. Arbitrary exception messages/codes, prompts and response content are excluded from these new fields. Generic exceptions no longer become `comparative-invalid`.
 
-Relevant implementation: `electron/ipc/nonApiAi.js`, `electron/ipc/handoffBridge/sources/push.js`, `electron/ipc/handoffBridge/engine.js`, `electron/ipc/ipcUtils.js`, `electron/ipc/officialPostingService.js`, and `electron/ipc/officialPostingDiscoveryDiagnostics.js`.
+Relevant implementation: `shared/electron/ipc/nonApiAi.js`, `electron/ipc/handoffBridge/sources/push.js`, `electron/ipc/handoffBridge/engine.js`, `shared/electron/ipc/ipcUtils.js`, `shared/electron/ipc/officialPostingService.js`, and `shared/electron/ipc/officialPostingDiscoveryDiagnostics.js`.
 
 ## Prior recovery validation
 

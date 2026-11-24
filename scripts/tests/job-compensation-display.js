@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { normalizeCompensationAssessment } from '../../src/nodes/jobsearch/buildJobTree.js';
-import { JOB_COMPENSATION_METHOD_VERSION, jobBoardSalaryNeedsRefresh } from '../../src/utils/jobCompensationVersion.js';
-import { jobCompensationDisplay } from '../../src/utils/jobCompensationDisplay.js';
-import { explicitSalaryCurrency, formatSalaryCurrencyLabel, inferSalaryCurrency, salaryCurrencyChipLabel } from '../../src/utils/salaryCurrency.js';
+import { normalizeCompensationAssessment } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { JOB_COMPENSATION_METHOD_VERSION, jobBoardSalaryNeedsRefresh } from '../../shared/src/utils/jobCompensationVersion.js';
+import { jobCompensationDisplay } from '../../shared/src/utils/jobCompensationDisplay.js';
+import { explicitSalaryCurrency, formatSalaryCurrencyLabel, inferSalaryCurrency, salaryCurrencyChipLabel } from '../../shared/src/utils/salaryCurrency.js';
 
 const range = (min, max, currency = 'CAD') => ({ min, max, currency, period: 'annual' });
 const comparison = (status, max = 100000) => ({ schemaVersion: 1, status,

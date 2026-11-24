@@ -1,18 +1,18 @@
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import electronPkg from 'electron';
-import { createOfficialPostingStore, officialPostingAliases } from '../../electron/ipc/officialPostingStore.js';
-import { createOfficialPostingPrepareSemaphore, getPreparedOfficialPosting, prepareOfficialPostingForGeneration, registerOfficialPostingGenerationHandlers } from '../../electron/ipc/officialPostingGeneration.js';
-import { officialPostingSemanticInputHash, officialPostingSemanticSourceHash } from '../../electron/ipc/officialPostingSemantic.js';
-import { extractOfficialPostingCandidates } from '../../electron/ipc/officialPostingExtractors.js';
-import { abortNodeTasksAndWait, beginSenderQuitPause, releaseSenderQuitPause, snapshotActiveNodeTasks } from '../../electron/ipc/ipcUtils.js';
-import { refreshOfficialPostingEntries, validateOfficialPostingRefreshArgs, registerOfficialPostingRefreshHandler } from '../../electron/ipc/officialPostingRefresh.js';
-import { resolveOfficialPostings } from '../../electron/ipc/officialPostingService.js';
-import { __projectLocalApplicationJobForAcceptanceHarness as projectProductionJob, __freezeOfficialPostingJobForTests } from '../../electron/ipc/localAiApplication.js';
+import { createOfficialPostingStore, officialPostingAliases } from '../../shared/electron/ipc/officialPostingStore.js';
+import { createOfficialPostingPrepareSemaphore, getPreparedOfficialPosting, prepareOfficialPostingForGeneration, registerOfficialPostingGenerationHandlers } from '../../apps/job-board/electron/ipc/officialPostingGeneration.js';
+import { officialPostingSemanticInputHash, officialPostingSemanticSourceHash } from '../../shared/electron/ipc/officialPostingSemantic.js';
+import { extractOfficialPostingCandidates } from '../../shared/electron/ipc/officialPostingExtractors.js';
+import { abortNodeTasksAndWait, beginSenderQuitPause, releaseSenderQuitPause, snapshotActiveNodeTasks } from '../../shared/electron/ipc/ipcUtils.js';
+import { refreshOfficialPostingEntries, validateOfficialPostingRefreshArgs, registerOfficialPostingRefreshHandler } from '../../apps/job-board/electron/ipc/officialPostingRefresh.js';
+import { resolveOfficialPostings } from '../../shared/electron/ipc/officialPostingService.js';
+import { __projectLocalApplicationJobForAcceptanceHarness as projectProductionJob, __freezeOfficialPostingJobForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 const text = 'Requirements include experience building reliable dispatch tools and maintaining reporting workflows. Engineers design clear interfaces for operations teams and validate changes through careful review. The role improves data quality across scheduled pipelines and documents decisions for partner groups. You will collaborate with colleagues to investigate delivery failures and make service behavior understandable. Responsibilities include writing tests for new features and improving tools that support teams use every day.';
 const place = 'Lakeview, Ontario, Canada';

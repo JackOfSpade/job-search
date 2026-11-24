@@ -31,7 +31,7 @@
 //
 // Nothing in production names any of the fixtures.
 import { assert } from './testHelpers.js';
-import { checkParagraphArgumentLinks } from '../../electron/ipc/coverLetterChecks.js';
+import { checkParagraphArgumentLinks } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 
 const DOMAINS = Object.freeze([
   {

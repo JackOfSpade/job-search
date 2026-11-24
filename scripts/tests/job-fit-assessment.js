@@ -1,5 +1,5 @@
 import { assert, calculateDatedTenure, calibratedScoreForJob, validateAndNormalizeFitAssessment } from '../test-dependencies.js';
-import { calibrateGroundedJobRequirements, recalibrateAuditedFitAssessment } from '../../electron/ipc/jobFitAssessment.js';
+import { calibrateGroundedJobRequirements, recalibrateAuditedFitAssessment } from '../../shared/electron/ipc/jobFitAssessment.js';
 
 const jobText = `
 We need an engineer to lead cloud platform architecture. Candidates must have

@@ -1,4 +1,4 @@
-import { upgradeApplicationEditNotesHtml } from '../../electron/ipc/applicationEditNotesUi.js';
+import { upgradeApplicationEditNotesHtml } from '../../apps/job-board/electron/ipc/applicationEditNotesUi.js';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import {
@@ -32,8 +32,8 @@ import {
   registerPendingApplicationWorkspace,
   sanitizeApplicationBundlePart,
 } from '../test-dependencies.js';
-import { __assertApplicationSyncWorkspaceSnapshotForTests } from '../../electron/ipc/applicationSync.js';
-import { __pruneEmptyExportDirectoriesForTests, __resolveApplicationExportDirectoryForTests } from '../../electron/ipc/jobApplication.js';
+import { __assertApplicationSyncWorkspaceSnapshotForTests } from '../../apps/job-board/electron/ipc/applicationSync.js';
+import { __pruneEmptyExportDirectoriesForTests, __resolveApplicationExportDirectoryForTests } from '../../apps/job-board/electron/ipc/jobApplication.js';
 
 const sha256 = value => value == null
   ? null
@@ -1030,8 +1030,8 @@ export default [
         'a legacy pending workspace with no registered audit still saves and removes any stale audit from the replaced bundle');
 
         const [fallbackSource, cardSource] = await Promise.all([
-          fs.promises.readFile(path.resolve('src/hooks/useLocalAiFallbackManager.js'), 'utf8'),
-          fs.promises.readFile(path.resolve('src/nodes/JobCardNode.jsx'), 'utf8'),
+          fs.promises.readFile(path.resolve('shared/src/hooks/useLocalAiFallbackManager.js'), 'utf8'),
+          fs.promises.readFile(path.resolve('apps/job-board/src/nodes/JobCardNode.jsx'), 'utf8'),
         ]);
         assert(/generationAuditPath\s*:\s*result\.generationAuditPath/.test(fallbackSource)
           && /generationAuditPath\s*:\s*local\.generationAuditPath/.test(cardSource),
@@ -1349,8 +1349,8 @@ export default [
   {
     name: 'Generate is scoped to the application lane, never a global Job Search activity guard',
     run: () => {
-      const search = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
-      const card = fs.readFileSync(path.resolve('src/nodes/JobCardNode.jsx'), 'utf8');
+      const search = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
+      const card = fs.readFileSync(path.resolve('apps/job-board/src/nodes/JobCardNode.jsx'), 'utf8');
       const applicationRunStart = card.indexOf('const queuedApplicationRun =');
       const applicationRunEnd = card.indexOf('\n  const localLookupPending =', applicationRunStart);
       const applicationRunState = card.slice(applicationRunStart, applicationRunEnd);
@@ -1392,7 +1392,7 @@ export default [
         && generate.includes('cancelledBeforeStart || prepared?.cancelled'),
       'official preparation must precede the application lane, pass its opaque identity, and fence explicit cancellation');
       for (const field of ['postedBy', 'applyOptions', 'salaryProvenance', 'officialPosting', 'googleCardUrl', 'sourceJobKey']) {
-        const projection = fs.readFileSync(path.resolve('src/utils/officialPostingPreparation.js'), 'utf8');
+        const projection = fs.readFileSync(path.resolve('shared/src/utils/officialPostingPreparation.js'), 'utf8');
         assert(new RegExp(`\\b${field}:\\s*data\\.${field}\\b`).test(projection),
           `Generate's shared live projection must forward ${field}`);
       }

@@ -3,11 +3,11 @@ import {
   buildCompensationAssessmentListings, buildJobAnalysisSnapshot, compensationPersonalizationSignature,
   getJobsTelemetry, officialPostingConsumerJobs, researchCompensationAssessments,
   restoreOfficialPostingConsumerIdentity,
-} from '../../electron/ipc/jobs.js';
-import { consolidatedOfficialPostingLocation } from '../../electron/ipc/officialPostingStore.js';
-import { evaluateJobPreferences, listingIdsForRootBatch } from '../../electron/ipc/jobPreferences.js';
-import { confirmSimilarJobLocationPairs } from '../../electron/ipc/jobLocationConsolidation.js';
-import { findSimilarLocationCandidates } from '../../src/utils/jobLocationConsolidation.js';
+} from '../../dev/electron/ipc/jobs.js';
+import { consolidatedOfficialPostingLocation } from '../../shared/electron/ipc/officialPostingStore.js';
+import { evaluateJobPreferences, listingIdsForRootBatch } from '../../shared/electron/ipc/jobPreferences.js';
+import { confirmSimilarJobLocationPairs } from '../../apps/job-board/electron/ipc/jobLocationConsolidation.js';
+import { findSimilarLocationCandidates } from '../../shared/src/utils/jobLocationConsolidation.js';
 
 const tail = 'The official role offers a four day working week.';
 const description = `${'Official responsibility and candidate requirement. '.repeat(800)}\n${tail}`;

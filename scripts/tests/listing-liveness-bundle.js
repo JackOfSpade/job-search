@@ -5,19 +5,19 @@ import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import {
   buildPostingVariant, consolidateJobLocations, postingVariantKey,
-} from '../../src/utils/jobLocationConsolidation.js';
+} from '../../shared/src/utils/jobLocationConsolidation.js';
 import {
   formatOriginalJobListingMarkdown, normaliseJobPostingVariants,
-} from '../../electron/ipc/applicationBundle.js';
-import { buildResumeDocument } from '../../electron/ipc/resumeHtml.js';
+} from '../../apps/job-board/electron/ipc/applicationBundle.js';
+import { buildResumeDocument } from '../../apps/job-board/electron/ipc/resumeHtml.js';
 import {
   __projectLocalApplicationJobForAcceptanceHarness as project,
   buildLocalGenerationAuditArtifact, queueLocalApplicationJob,
-} from '../../electron/ipc/localAiApplication.js';
-import { officialPostingSemanticInputHash } from '../../electron/ipc/officialPostingSemantic.js';
-import { getPreparedOfficialPosting, prepareOfficialPostingForGeneration } from '../../electron/ipc/officialPostingGeneration.js';
-import { LISTING_LIVENESS_RULES } from '../../electron/ipc/listingLiveness.js';
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
+} from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { officialPostingSemanticInputHash } from '../../shared/electron/ipc/officialPostingSemantic.js';
+import { getPreparedOfficialPosting, prepareOfficialPostingForGeneration } from '../../apps/job-board/electron/ipc/officialPostingGeneration.js';
+import { LISTING_LIVENESS_RULES } from '../../shared/electron/ipc/listingLiveness.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
 
 const at = '2026-10-26T12:00:00.000Z';
@@ -315,7 +315,7 @@ export default [
       const bundle = formatOriginalJobListingMarkdown(frozen, { audience: 'bundle' });
       assert.ok(bundle.includes(`**Listing URL:** <${selected}>`));
       assert.equal(bundle.includes(`**Listing URL:** <${injected}>`), false);
-      const source = await fs.readFile(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const source = await fs.readFile(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       assert.match(source, /listingLinkUrl: input\.job\?\.listingLinkUrl/u,
         'the actual application output must pass the selected link to the inert HTML bundle');
 

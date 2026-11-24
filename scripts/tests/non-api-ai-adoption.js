@@ -3,8 +3,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import electronPkg from 'electron';
-import { handleSafe, abortNodeTasksAndWait, nodeCancellationError } from '../../electron/ipc/ipcUtils.js';
-import { requestNonApiAi, registerNonApiAiHandlers, listWorkerHandoffs, markWorkerHandoffAssigned, readWorkerHandoff, submitWorkerResponse } from '../../electron/ipc/nonApiAi.js';
+import { handleSafe, abortNodeTasksAndWait, nodeCancellationError } from '../../shared/electron/ipc/ipcUtils.js';
+import { requestNonApiAi, registerNonApiAiHandlers, listWorkerHandoffs, markWorkerHandoffAssigned, readWorkerHandoff, submitWorkerResponse } from '../../shared/electron/ipc/nonApiAi.js';
 
 const { ipcMain, app } = electronPkg;
 let sequence = 0;

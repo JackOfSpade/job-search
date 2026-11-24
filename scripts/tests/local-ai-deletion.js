@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { pruneEmptyApplicationParents } from '../../electron/utils/emptyApplicationFolders.js';
+import { pruneEmptyApplicationParents } from '../../apps/job-board/electron/utils/emptyApplicationFolders.js';
 import { assert, collectOrphanTextDocumentPaths, collectRemainingTextDocumentPaths, collectSurvivingRepresentedPaths, collectTrashEligiblePaths, fs, path } from '../test-dependencies.js';
 
 export default [
@@ -52,10 +52,10 @@ export default [
   {
     name: 'Local AI handoffs survive result-card, Job Board, and canvas display deletion',
     run: () => {
-      const clearSource = fs.readFileSync(path.resolve('src/hooks/useCanvasActions.js'), 'utf8');
-      const deleteSource = fs.readFileSync(path.resolve('src/hooks/useCanvasOSDeletion.js'), 'utf8');
-      const interactionSource = fs.readFileSync(path.resolve('src/utils/canvasInteractions.js'), 'utf8');
-      const boardSource = fs.readFileSync(path.resolve('src/nodes/JobBoardNode.jsx'), 'utf8');
+      const clearSource = fs.readFileSync(path.resolve('shared/src/hooks/useCanvasActions.js'), 'utf8');
+      const deleteSource = fs.readFileSync(path.resolve('shared/src/hooks/useCanvasOSDeletion.js'), 'utf8');
+      const interactionSource = fs.readFileSync(path.resolve('shared/src/utils/canvasInteractions.js'), 'utf8');
+      const boardSource = fs.readFileSync(path.resolve('apps/job-board/src/nodes/JobBoardNode.jsx'), 'utf8');
       assert(!clearSource.includes('discardLocalApplication') && !deleteSource.includes('discardLocalApplication'),
         'display deletion never invokes the destructive Local AI discard IPC');
       assert(!interactionSource.includes('discardLocalAiJobsRecursively'),

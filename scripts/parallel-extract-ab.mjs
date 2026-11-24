@@ -14,9 +14,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertDurableOutDir, createRunJournal } from './ai-test-journal.mjs';
-import { fetchOfficialPosting } from '../electron/ipc/officialPostingFetch.js';
-import { snapshotOfficialPostingLead } from '../electron/ipc/officialPostingSnapshot.js';
-import { readParallelKey } from '../electron/ipc/parallelSearch.js';
+import { fetchOfficialPosting } from '../shared/electron/ipc/officialPostingFetch.js';
+import { snapshotOfficialPostingLead } from '../shared/electron/ipc/officialPostingSnapshot.js';
+import { readParallelKey } from '../shared/electron/ipc/parallelSearch.js';
 import { mulberry32, shuffle } from './lib/seeded-random.mjs';
 
 export const ARMS = Object.freeze(['app', 'parallel-live', 'parallel-default']);
@@ -333,7 +333,7 @@ export function canvasJobRows(canvas) {
 
 /** Loads the canvas the way scripts/ai-task-replay.mjs does (restore a pooled canvas first). */
 export async function loadCanvasRows(canvasPath, modules = {}) {
-  const pool = modules.pool ?? await import(new URL('../electron/ipc/workspaceContentPool.js', import.meta.url).href);
+  const pool = modules.pool ?? await import(new URL('../shared/electron/ipc/workspaceContentPool.js', import.meta.url).href);
   const parsed = pool.parseWorkspaceText(fs.readFileSync(canvasPath, 'utf8'));
   const canvas = pool.restoreWorkspaceContent(parsed) ?? parsed;
   return canvasJobRows(canvas);

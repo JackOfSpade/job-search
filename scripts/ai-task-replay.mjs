@@ -18,6 +18,7 @@
 // Parallel research tools when the profile is built-in); both use the task profile's model/effort
 // and are refused for a task whose profile has no tools. Each Claude row on a web task records which
 // `search` answered it ('parallel' or 'native'), and tool usage under `toolCalls`.
+import { appSourceUrl } from './lib/app-source.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -55,7 +56,7 @@ export function baselineSearchOf(tools) {
 }
 // Tasks that cannot be replayed faithfully from stored data. --task stops with this one-line, evidenced reason.
 export const UNREPLAYABLE_TASKS = {
-  'job-compensation-research-batch': 'electron/ipc/jobs.js runFreshCompensationPipeline calls the module-level callLLMRaw (no caller seam) with cohorts built live from the profile and earlier grounded role-band/location lookups (researchParameters via compensationResearchParametersForGroup); board rows persist none of roleFamily, experienceBand or seniority.',
+  'job-compensation-research-batch': 'dev/electron/ipc/jobs.js runFreshCompensationPipeline calls the module-level callLLMRaw (no caller seam) with cohorts built live from the profile and earlier grounded role-band/location lookups (researchParameters via compensationResearchParametersForGroup); board rows persist none of roleFamily, experienceBand or seniority.',
 };
 export const REASONING_LEVELS = ['off', 'low', 'medium', 'high', 'max'];
 // Claude at an explicit model/effort (cheapest-first ladders); `max` is a DeepSeek-only reasoning level.
@@ -411,7 +412,7 @@ export async function replayTask({ task, outDir, startFlow, materialize, execute
 // ---- Real app wiring --------------------------------------------------------
 
 async function loadApp() {
-  const ipc = rel => import(new URL(`../electron/ipc/${rel}`, import.meta.url).href);
+  const ipc = rel => import(appSourceUrl(`electron/ipc/${rel}`));
   const [nonApi, worker, offload, profiles, sdk, runner, parallel] = await Promise.all([
     ipc('nonApiAi.js'), ipc('claudeTaskWorker.js'), ipc('offloadTextCall.js'), ipc('claudeTaskProfiles.js'),
     ipc('claudeApplicationSdkStage.js'), ipc('claudeApplicationRunner.js'), ipc('parallelSearch.js'),
@@ -543,13 +544,13 @@ export function matchFlow({ service, requestId, fetchPosting, rows, signal }) {
 async function buildFlow({ task, opts, node, rows, signal }) {
   const cap = opts.batches * ROWS_PER_BATCH[task];
   if (task === 'job-official-posting-match') {
-    const ipc = file => import(new URL(`../electron/ipc/${file}`, import.meta.url).href);
+    const ipc = file => import(appSourceUrl(`electron/ipc/${file}`));
     const [service, resolver, fetcher] = await Promise.all([ipc('officialPostingService.js'), ipc('officialPostingResolver.js'), ipc('officialPostingFetch.js')]);
     return matchFlow({ service, requestId: resolver.officialPostingRequestId, fetchPosting: fetcher.fetchOfficialPosting,
       rows: selectRowsForTask(task, rows).slice(0, cap), signal });
   }
   if (task === 'job-preference-evaluation') {
-    const { evaluateJobPreferences, normalizeJobPreferencePlan } = await import(new URL('../electron/ipc/jobPreferences.js', import.meta.url).href);
+    const { evaluateJobPreferences, normalizeJobPreferencePlan } = await import(new URL('../shared/electron/ipc/jobPreferences.js', import.meta.url).href);
     const plan = node.data.preferenceEvaluation.preferencePlan;
     const jobs = selectRowsForTask(task, rows).slice(0, cap).map(row => { const rest = { ...row }; delete rest.preferenceAssessment; return rest; });
     const strictPreferenceIds = normalizeJobPreferencePlan(plan).strictRequirements.map(item => item.id);
@@ -561,7 +562,7 @@ async function buildFlow({ task, opts, node, rows, signal }) {
     };
   }
   if (task === 'job-official-posting-research') {
-    const service = await import(new URL('../electron/ipc/officialPostingService.js', import.meta.url).href);
+    const service = await import(new URL('../shared/electron/ipc/officialPostingService.js', import.meta.url).href);
     const jobs = selectRowsForTask(task, rows).slice(0, cap).map(row => { const rest = { ...row }; delete rest.officialPosting; delete rest.postedBy; return rest; });
     // Offline: no store reads/writes, no page downloads; only the finder (research) prompts are captured.
     const store = { find: async () => null, save: async () => { throw new Error('Replay never writes the posting store.'); } };
@@ -572,7 +573,7 @@ async function buildFlow({ task, opts, node, rows, signal }) {
     };
   }
   if (task === 'job-preference-research-batch') {
-    const prefs = await import(new URL('../electron/ipc/jobPreferences.js', import.meta.url).href);
+    const prefs = await import(new URL('../shared/electron/ipc/jobPreferences.js', import.meta.url).href);
     const jobs = selectRowsForTask(task, rows).slice(0, cap).map(resetResearchedMatches);
     return {
       itemCount: jobs.length, meta: { task },
@@ -580,8 +581,8 @@ async function buildFlow({ task, opts, node, rows, signal }) {
       startFlow: caller => prefs.researchDeferredJobPreferences({ jobs, signal, callRaw: caller, callText: async () => { throw new StopCapture(); } }),
     };
   }
-  const jobsModule = await import(new URL('../electron/ipc/jobs.js', import.meta.url).href);
-  const { careerSnapshotStorageRoot } = await import(new URL('../electron/ipc/careerSnapshot.js', import.meta.url).href);
+  const jobsModule = await import(new URL('../dev/electron/ipc/jobs.js', import.meta.url).href);
+  const { careerSnapshotStorageRoot } = await import(new URL('../shared/electron/ipc/careerSnapshot.js', import.meta.url).href);
   const group = selectScoringGroup(rows);
   const root = careerSnapshotStorageRoot(path.resolve(opts.userData));
   const jobs = group.jobs.slice(0, cap);
@@ -624,7 +625,7 @@ async function replayMain(opts, outDir, journal) {
   const { task } = opts;
   if (UNREPLAYABLE_TASKS[task]) { console.error(`Replay stopped: ${task} cannot be replayed faithfully: ${UNREPLAYABLE_TASKS[task]}`); return 1; }
   try {
-    const { parseWorkspaceText, restoreWorkspaceContent } = await import(new URL('../electron/ipc/workspaceContentPool.js', import.meta.url).href);
+    const { parseWorkspaceText, restoreWorkspaceContent } = await import(new URL('../shared/electron/ipc/workspaceContentPool.js', import.meta.url).href);
     // A pooled canvas keeps repeated values as $canvasRef entries; restore them first.
     const parsed = parseWorkspaceText(fs.readFileSync(opts.canvas, 'utf8'));
     const canvas = restoreWorkspaceContent(parsed) ?? parsed;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { careerChangeKeepsSavedScores, careerChangeLiftsCooldown, careerTextDifference, CAREER_CHANGE_RESCORE_THRESHOLD, CAREER_CHANGE_RESCRAPE_THRESHOLD } from '../../src/utils/careerTextDifference.js';
+import { careerChangeKeepsSavedScores, careerChangeLiftsCooldown, careerTextDifference, CAREER_CHANGE_RESCORE_THRESHOLD, CAREER_CHANGE_RESCRAPE_THRESHOLD } from '../../shared/src/utils/careerTextDifference.js';
 import {
   buildSourceCoverageCommitPatch,
   careerCooldownComparisonPatch,
@@ -9,7 +9,7 @@ import {
   normalizeSourceCoverage,
   partitionSourcesByRescrapeAge,
   sourceCoverageCareerStampPatch,
-} from '../../src/utils/jobSearchSourceCoverage.js';
+} from '../../shared/src/utils/jobSearchSourceCoverage.js';
 
 const OLD = 'a'.repeat(64);
 const NEW = 'b'.repeat(64);

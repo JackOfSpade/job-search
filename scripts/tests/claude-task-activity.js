@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { describeClaudeSdkMessage } from '../../electron/ipc/claudeTaskActivity.js';
-import { clearClaudeUsageLimit, claudeUsageLimit, claudeUsageWaitMs, drainClaudeCalls, holdClaude, trackClaudeCall, releaseClaude, reportClaudeUsageLimit, waitForClaudeRelease, waitForClaudeUsage } from '../../electron/ipc/claudePause.js';
-import { createClaudeTaskActivity } from '../../electron/ipc/claudeTaskActivity.js';
-import { createClaudeTaskWorker } from '../../electron/ipc/claudeTaskWorker.js';
-import { CLAUDE_STALE_AFTER_MS, claudeProgressTimeLines, deriveClaudeTaskProgress } from '../../src/utils/claudeJobProgress.js';
-import { normalizeClaudeTaskActivity } from '../../src/utils/claudeTaskActivityStore.js';
-import { claudeUsageLimitNotice } from '../../src/utils/claudeTaskPause.js';
-import { __resetClaudePauseFlowsForTests, getClaudePauseFlow, resumeClaude, startClaudePause } from '../../src/utils/claudePauseFlow.js';
-import { deriveClaudeJobProgress } from '../../src/utils/claudeJobProgress.js';
+import { describeClaudeSdkMessage } from '../../shared/electron/ipc/claudeTaskActivity.js';
+import { clearClaudeUsageLimit, claudeUsageLimit, claudeUsageWaitMs, drainClaudeCalls, holdClaude, trackClaudeCall, releaseClaude, reportClaudeUsageLimit, waitForClaudeRelease, waitForClaudeUsage } from '../../shared/electron/ipc/claudePause.js';
+import { createClaudeTaskActivity } from '../../shared/electron/ipc/claudeTaskActivity.js';
+import { createClaudeTaskWorker } from '../../shared/electron/ipc/claudeTaskWorker.js';
+import { CLAUDE_STALE_AFTER_MS, claudeProgressTimeLines, deriveClaudeTaskProgress } from '../../shared/src/utils/claudeJobProgress.js';
+import { normalizeClaudeTaskActivity } from '../../shared/src/utils/claudeTaskActivityStore.js';
+import { claudeUsageLimitNotice } from '../../shared/src/utils/claudeTaskPause.js';
+import { __resetClaudePauseFlowsForTests, getClaudePauseFlow, resumeClaude, startClaudePause } from '../../shared/src/utils/claudePauseFlow.js';
+import { deriveClaudeJobProgress } from '../../shared/src/utils/claudeJobProgress.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const settle = async () => { for (let i = 0; i < 20; i += 1) await tick(); };

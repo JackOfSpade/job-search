@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { __runWithIpcRequestContextForTests } from '../../electron/ipc/ipcUtils.js';
-import { createListingLivenessSearchSession } from '../../electron/ipc/listingLivenessSearch.js';
-import { createListingLivenessCalibrationStore } from '../../electron/ipc/listingLivenessCalibration.js';
-import { recordListingEvidence } from '../../electron/ipc/listingLivenessStore.js';
+import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
+import { createListingLivenessSearchSession } from '../../apps/job-board/electron/ipc/listingLivenessSearch.js';
+import { createListingLivenessCalibrationStore } from '../../shared/electron/ipc/listingLivenessCalibration.js';
+import { recordListingEvidence } from '../../shared/electron/ipc/listingLivenessStore.js';
 
 export default [{
   name: 'real search-time liveness answer writes the injected calibration file with counts only',

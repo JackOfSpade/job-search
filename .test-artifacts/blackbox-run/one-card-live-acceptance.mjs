@@ -28,7 +28,7 @@ import {
   CAREER_SNAPSHOT_COMPILATION_CONTRACT,
   careerSnapshotPath,
   careerSnapshotStorageRoot,
-} from '../../electron/ipc/careerSnapshot.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
 import {
   captureRegularFileSnapshot,
   currentCareerSourceIdentityFromFile as currentCareerSourceIdentity,

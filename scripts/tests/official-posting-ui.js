@@ -3,28 +3,28 @@ import fs from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { EventEmitter } from 'node:events';
 import electronPkg from 'electron';
-import { officialPostingDisplay, officialPostingNeedsRefresh } from '../../src/utils/officialPostingDisplay.js';
+import { officialPostingDisplay, officialPostingNeedsRefresh } from '../../shared/src/utils/officialPostingDisplay.js';
 import { beginOfficialPostingPreparation, getOfficialPostingPreparation, projectOfficialPostingGenerationJob,
-  officialPostingPreparationSourceKey, officialPostingPreparationNeedsRefresh } from '../../src/utils/officialPostingPreparation.js';
-import { OFFICIAL_POSTING_LABELS, normalizeOfficialPosting, officialPostingLookupStatus } from '../../electron/ipc/officialPostingFields.js';
-import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../electron/ipc/officialPostingNegativePolicy.js';
-import { normalizeJobListingExternalUrl } from '../../src/utils/jobListingUrl.js';
-import { jobCardSourceLinks, pickCurrentJobSourceLink } from '../../src/utils/jobSourceLinks.js';
-import { createModuleRunQueue } from '../../src/utils/moduleRunQueue.js';
+  officialPostingPreparationSourceKey, officialPostingPreparationNeedsRefresh } from '../../shared/src/utils/officialPostingPreparation.js';
+import { OFFICIAL_POSTING_LABELS, normalizeOfficialPosting, officialPostingLookupStatus } from '../../shared/electron/ipc/officialPostingFields.js';
+import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
+import { normalizeJobListingExternalUrl } from '../../shared/src/utils/jobListingUrl.js';
+import { jobCardSourceLinks, pickCurrentJobSourceLink } from '../../shared/src/utils/jobSourceLinks.js';
+import { createModuleRunQueue } from '../../shared/src/utils/moduleRunQueue.js';
 import {
   hasLinkedLocalApplicationOutput, localApplicationBlocksOfficialPostingLookup, queuedLocalApplicationSettlement, queuedLocalApplicationStartDecision,
   replacedLocalApplicationForCleanup,
   savedApplicationPointer,
-} from '../../src/utils/localAiApplicationLifecycle.js';
-import { resolveApplicationCareerSnapshotId } from '../../src/utils/jobBoardCareerOverride.js';
-import { getConnectedJobSearchIds } from '../../src/utils/jobBoardSearchSelection.js';
-import { jobCardClosedAtMostOfficialSource } from '../../src/utils/jobCardFilters.js';
-import { APPLICATION_HANDOFF_LIMIT, countActiveApplicationHandoffs } from '../../src/utils/applicationHandoffDock.js';
-import { dedupJobsAcrossSources, uniqueJobsAcrossSources } from '../../src/utils/jobIdentity.js';
-import { mergeResolvedSourceItems } from '../../src/utils/jobSourceResolveMerge.js';
-import { cardOfficialPostingHubMarkerCleanup, isCardOfficialPostingRunId, isJobSearchPauseEligible } from '../../src/utils/jobHubManualAiOwnership.js';
-import { registerOfficialPostingRefreshHandler } from '../../electron/ipc/officialPostingRefresh.js';
-import { abortNodeTasksAndWait, snapshotActiveNodeTasks } from '../../electron/ipc/ipcUtils.js';
+} from '../../shared/src/utils/localAiApplicationLifecycle.js';
+import { resolveApplicationCareerSnapshotId } from '../../shared/src/utils/jobBoardCareerOverride.js';
+import { getConnectedJobSearchIds } from '../../shared/src/utils/jobBoardSearchSelection.js';
+import { jobCardClosedAtMostOfficialSource } from '../../shared/src/utils/jobCardFilters.js';
+import { APPLICATION_HANDOFF_LIMIT, countActiveApplicationHandoffs } from '../../shared/src/utils/applicationHandoffDock.js';
+import { dedupJobsAcrossSources, uniqueJobsAcrossSources } from '../../shared/src/utils/jobIdentity.js';
+import { mergeResolvedSourceItems } from '../../apps/job-search/src/utils/jobSourceResolveMerge.js';
+import { cardOfficialPostingHubMarkerCleanup, isCardOfficialPostingRunId, isJobSearchPauseEligible } from '../../shared/src/utils/jobHubManualAiOwnership.js';
+import { registerOfficialPostingRefreshHandler } from '../../apps/job-board/electron/ipc/officialPostingRefresh.js';
+import { abortNodeTasksAndWait, snapshotActiveNodeTasks } from '../../shared/electron/ipc/ipcUtils.js';
 
 const copy = value => JSON.parse(JSON.stringify(value));
 const flushMicrotasks = async () => { for (let index = 0; index < 30; index++) await Promise.resolve(); };
@@ -42,7 +42,7 @@ const row = extra => ({ hubId: 'board', careerSnapshotId: 'approved-snapshot',
     googleCardUrl: '', source: 'google', posted: 'Today', salary: 'Scraped salary', applySource: 'Careers' }], ...extra });
 
 function generateBody() {
-  const source = fs.readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
   const start = source.indexOf('const generateApplication = useCallback(');
   const end = source.indexOf('\n\n  // The second document waits', start);
   assert.ok(start >= 0 && end > start);
@@ -96,7 +96,7 @@ function harness({ prepare, data = row(), queueResult = { success: false }, abse
 }
 
 function lookupHarness({ refresh, data = row({ careerSnapshotId: undefined }) } = {}) {
-  const source = fs.readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
   const start = source.indexOf('  const refreshOfficialPosting = useCallback(');
   const end = source.indexOf('\n  const generateApplication = useCallback(', start);
   assert.ok(start > 0 && end > start);
@@ -329,7 +329,7 @@ export default [
   {
     name: 'official-posting card tokens never retire through saved Search child-cancellation ledgers',
     async run() {
-      const source = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const callback = (name, scope) => {
         const start = source.indexOf(`  const ${name} = useCallback(`);
         const bodyStart = source.indexOf('useCallback(', start) + 'useCallback('.length;
@@ -370,7 +370,7 @@ export default [
   {
     name: 'official-posting card research cannot become Search recovery or cancel its parent run',
     run() {
-      const source = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const pendingStart = source.indexOf('const onPending = (event) => {');
       const pendingEnd = source.indexOf("    document.addEventListener('non-api-ai-node-pending', onPending);", pendingStart);
       const cancelStart = source.indexOf('const onManualAiNodeCancelled = (event) => {');
@@ -435,7 +435,7 @@ export default [
       assert.equal(isCardOfficialPostingRunId('official-posting:card:research'), true);
       assert.equal(isCardOfficialPostingRunId('search-parent'), false);
 
-      const source = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const cleanupStart = source.indexOf('    const liveData = getNode(id)?.data || data;', source.indexOf('// Older renderers adopted card research'));
       const cleanupEnd = source.indexOf('\n  }, [', cleanupStart);
       assert.ok(cleanupStart > 0 && cleanupEnd > cleanupStart);
@@ -525,7 +525,7 @@ export default [
   {
     name: 'official-posting closed history opens its known official page for inspection without authorizing an apply URL',
     async run() {
-      const source = fs.readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
       const start = source.indexOf('  const openCardExternalUrl = useCallback(');
       const jobStart = source.indexOf('  const openJobUrl = useCallback(', start);
       const end = source.indexOf(');', source.indexOf('\n  }, [', jobStart)) + 2;
@@ -825,10 +825,10 @@ export default [
       await cleared.callback({ listingOverride: true });
       assert.equal(cleared.card.data.listingHold, false, 'proceed clears a hold even with identical liveness');
       assert.equal(cleared.card.data.listingGenerationNotice, null);
-      const source = fs.readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
       assert.ok(source.includes('data.listingGenerationNotice?.message || data.listingHold === true'));
       assert.ok(source.includes('Generation paused · Listing check'));
-      const projection = fs.readFileSync(new URL('../../src/utils/officialPostingPreparation.js', import.meta.url), 'utf8');
+      const projection = fs.readFileSync(new URL('../../shared/src/utils/officialPostingPreparation.js', import.meta.url), 'utf8');
       assert.equal(projection.split("liveness: variant.liveness === 'closed' ? 'closed' : undefined,").length - 1, 1);
       assert.ok(source.includes('job: sourceJob,') && source.includes('job: queueJob,'));
       assert.ok(source.includes('requestApplicationDocument(kind, { listingOverride: listingOverrideAvailable })')
@@ -839,7 +839,7 @@ export default [
   {
     name: 'listing liveness card offers liveness overrides while incomplete official research requires a recheck',
     async run() {
-      const source = fs.readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
       const start = source.indexOf('  const listingGenerationPaused =');
       const end = source.indexOf('  const localApplicationNeedsAttention =', start);
       for (const action of ['hold', 'refuse-retry', 'refuse-final']) {
@@ -929,8 +929,8 @@ export default [
   {
     name: 'official-posting card source preserves renderer URL policy, accessible level labels and isolated resolving Cancel',
     run() {
-      const source = fs.readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
-      assert.ok(source.includes("from '../utils/officialPostingDisplay'"));
+      const source = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      assert.ok(source.includes("from '../../../../shared/src/utils/officialPostingDisplay'"));
       // The link button opens the first saved link not marked gone; every link in
       // that chain already passed the renderer URL policy in jobSourceLinks.
       assert.ok(source.includes('pickCurrentJobSourceLink(jobCardSourceLinks(data), data.deadSourceUrls)'));
@@ -946,7 +946,7 @@ export default [
   {
     name: 'Amendment 4 the late renderer merge preserves open copies verified closed copies and ghost survivors',
     run() {
-      const source = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const resolvedAt = source.indexOf('const resolvedItems = prevPending.filter(j => sourceWarningOverrides.has(j?.source));');
       const resolvedExpression = source.slice(resolvedAt).match(/foundJobs = ([^\n]+);/u)?.[1];
       assert.ok(resolvedAt > 0 && resolvedExpression);

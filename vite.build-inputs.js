@@ -9,7 +9,7 @@ import process from 'node:process'
 export function buildInputsManifest(manifestFile, name = 'build-inputs') {
   const root = process.cwd()
   const seen = new Set()
-  const manifestPath = path.join(root, manifestFile)
+  const manifestPath = path.resolve(root, manifestFile)
   const collect = function () {
     for (const id of this.getModuleIds()) {
       const file = id.split('?')[0]

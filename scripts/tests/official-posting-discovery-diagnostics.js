@@ -7,11 +7,11 @@ import {
   officialPostingHandoffFailureCause,
   officialPostingHandoffFailureCode,
   recordOfficialPostingDiscovery,
-} from '../../electron/ipc/officialPostingDiscoveryDiagnostics.js';
-import { officialPostingSemanticInputHash } from '../../electron/ipc/officialPostingSemantic.js';
-import { generateMarkdown } from '../../electron/ipc/bugReport.js';
-import { logger } from '../../electron/logger.js';
-import { applyBugReportCode, CODE_DEFINITIONS } from '../../src/utils/bugReportCodes.js';
+} from '../../shared/electron/ipc/officialPostingDiscoveryDiagnostics.js';
+import { officialPostingSemanticInputHash } from '../../shared/electron/ipc/officialPostingSemantic.js';
+import { generateMarkdown } from '../../shared/electron/ipc/bugReport.js';
+import { logger } from '../../shared/electron/logger.js';
+import { applyBugReportCode, CODE_DEFINITIONS } from '../../shared/src/utils/bugReportCodes.js';
 
 const job = (index = 0) => ({ title: `Synthetic role ${index}`, company: 'Synthetic employer',
   url: `https://listing.example.test/synthetic/${index}`, snippet: `Synthetic source content ${index}.` });
@@ -233,7 +233,7 @@ export default [
   {
     name: 'main log keeps 200 routine entries and a separate 300-entry warning/error ring',
     async run() {
-      const isolatedLog = await import(`../../electron/logger.js?ring-test=${Date.now()}`);
+      const isolatedLog = await import(`../../shared/electron/logger.js?ring-test=${Date.now()}`);
       const originalLog = console.log; const originalWarn = console.warn; const originalError = console.error;
       console.log = () => {}; console.warn = () => {}; console.error = () => {};
       try {

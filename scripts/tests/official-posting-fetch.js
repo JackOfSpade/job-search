@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, getEventListeners } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { fetchOfficialPosting, isPublicOfficialAddress, OfficialPostingFetchError, OFFICIAL_FETCH_MAX_BYTES, OFFICIAL_FETCH_SCRIPT_MAX_BYTES, OFFICIAL_FETCH_FAILURE_REASONS } from '../../electron/ipc/officialPostingFetch.js';
-import { normalizeApplyOptions, normalizeOfficialLocation, normalizeOfficialPosting, OFFICIAL_POSTING_ROW_FIELDS } from '../../electron/ipc/officialPostingFields.js';
+import { fetchOfficialPosting, isPublicOfficialAddress, OfficialPostingFetchError, OFFICIAL_FETCH_MAX_BYTES, OFFICIAL_FETCH_SCRIPT_MAX_BYTES, OFFICIAL_FETCH_FAILURE_REASONS } from '../../shared/electron/ipc/officialPostingFetch.js';
+import { normalizeApplyOptions, normalizeOfficialLocation, normalizeOfficialPosting, OFFICIAL_POSTING_ROW_FIELDS } from '../../shared/electron/ipc/officialPostingFields.js';
 
 const publicLookup = async () => [{ address: '1.1.1.1', family: 4 }];
 function transport(pages, requests = []) {

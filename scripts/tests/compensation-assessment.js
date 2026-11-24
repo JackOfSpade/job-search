@@ -1,16 +1,16 @@
 import { assert } from '../test-dependencies.js';
-import { buildJobTreeNodes, isCompensationRecommendationCurrent, normalizeCompensationAssessment } from '../../src/nodes/jobsearch/buildJobTree.js';
-import { estimateCompensationExperienceYearsFromDescription, selectCompensationExperienceYears } from '../../electron/ipc/jobCompensation.js';
-import { compensationAssessment, parseGuaranteedCashOffer } from '../../electron/ipc/jobCompensation.js';
+import { buildJobTreeNodes, isCompensationRecommendationCurrent, normalizeCompensationAssessment } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { estimateCompensationExperienceYearsFromDescription, selectCompensationExperienceYears } from '../../shared/electron/ipc/jobCompensation.js';
+import { compensationAssessment, parseGuaranteedCashOffer } from '../../shared/electron/ipc/jobCompensation.js';
 import {
   compensationLocationMismatch, competitiveFloor, isValidCompensationExperienceBandLadder,
   mergeCompetitiveRanges, retainConsistentCompetitiveRanges, selectCompensationExperienceBand,
   typicalCompetitiveBand, typicalPayPercentile,
-} from '../../electron/ipc/jobCompensation.js';
-import { jobCompensationDisplay } from '../../src/utils/jobCompensationDisplay.js';
-import { advertisedSalaryForJob } from '../../src/utils/jobAdvertisedSalary.js';
-import { collectJobCompensationReport } from '../../src/utils/jobCompensationReport.js';
-import { buildJobCompensationSnapshot } from '../../electron/ipc/bugReport/jobCompensationSnapshot.js';
+} from '../../shared/electron/ipc/jobCompensation.js';
+import { jobCompensationDisplay } from '../../shared/src/utils/jobCompensationDisplay.js';
+import { advertisedSalaryForJob } from '../../shared/src/utils/jobAdvertisedSalary.js';
+import { collectJobCompensationReport } from '../../shared/src/utils/jobCompensationReport.js';
+import { buildJobCompensationSnapshot } from '../../shared/electron/ipc/bugReport/jobCompensationSnapshot.js';
 
 const personalRecommendation = {
   schemaVersion: 1,

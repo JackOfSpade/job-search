@@ -2,21 +2,22 @@ import { __analysisPathsForCurrentRequestForTests, __createDescriptionRecoveryCh
 import { readJobsSource, readJobsSources } from './jobsSourceFixture.mjs';
 import electronPkg from 'electron';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
-import { approvedCareerEvidenceCatalog, careerSnapshotPath, careerSnapshotStorageRoot, readCareerSnapshot, writeCareerSnapshotAtomically } from '../../electron/ipc/careerSnapshot.js';
-import { buildCareerCleanLayer, writeCareerCleanLayer } from '../../electron/ipc/careerCleanLayer.js';
-import { careerImportLogFile, careerImportReview, readCareerImportHistory } from '../../electron/ipc/careerImportLog.js';
-import { readCareerIncrementalState, writeCareerIncrementalState } from '../../electron/ipc/careerIncrementalStore.js';
+import { approvedCareerEvidenceCatalog, careerSnapshotPath, careerSnapshotStorageRoot, readCareerSnapshot, writeCareerSnapshotAtomically } from '../../shared/electron/ipc/careerSnapshot.js';
+import { buildCareerCleanLayer, writeCareerCleanLayer } from '../../shared/electron/ipc/careerCleanLayer.js';
+import { configureCareerSnapshotDataRoot } from '../../shared/electron/ipc/jobs/careerInput.js';
+import { careerImportLogFile, careerImportReview, readCareerImportHistory } from '../../shared/electron/ipc/careerImportLog.js';
+import { readCareerIncrementalState, writeCareerIncrementalState } from '../../shared/electron/ipc/careerIncrementalStore.js';
 import { compileSyntheticCareerSnapshot } from './careerIncrementalFixture.mjs';
-import { normalizeJobsMarkup, repairJobsMojibake } from '../../src/utils/textEncoding.js';
-import { careerFilesCleanupNeedsWarning, isJobAnalysisSnapshotAfterClear, nextJobAnalysisClearWatermark, normalizeJobAnalysisClearRunId, normalizeJobAnalysisClearWatermark } from '../../src/utils/jobAnalysisRecovery.js';
-import { getJobDescriptionRecoveryCheckpointPath } from '../../electron/ipc/jobAnalysisPaths.js';
-import { __assertCareerInputDescriptorsStillMatchForTests, __extractCareerFileSectionsForTests, __pruneStaleCareerInputStagesForTests, __recordJobSourceResumeAttemptForTests, __registerJobsHandlersForTests, __resolvePinnedScoringInputForTests, __stageCareerInputFilesForTests, buildJobAnalysisSnapshot, getJobsResumeAttributionForReport, getJobsTelemetryHubCountForReport, registerJobsHandlers, scoringPromptFitsEnvelope } from '../../electron/ipc/jobs.js';
-import { finishRunWithSavedListings, isRunCollectionFinishedWithSavedListings } from '../../electron/ipc/jobRunStaging.js';
-import { receiptTime } from '../../electron/ipc/bugReport/jobsSnapshot.js';
-import { discardDeletedJobAnalysisSnapshots, discardDeletedJobRuns } from '../../src/utils/canvasInteractions.js';
+import { normalizeJobsMarkup, repairJobsMojibake } from '../../shared/src/utils/textEncoding.js';
+import { careerFilesCleanupNeedsWarning, isJobAnalysisSnapshotAfterClear, nextJobAnalysisClearWatermark, normalizeJobAnalysisClearRunId, normalizeJobAnalysisClearWatermark } from '../../shared/src/utils/jobAnalysisRecovery.js';
+import { getJobDescriptionRecoveryCheckpointPath } from '../../shared/electron/ipc/jobAnalysisPaths.js';
+import { __assertCareerInputDescriptorsStillMatchForTests, __extractCareerFileSectionsForTests, __pruneStaleCareerInputStagesForTests, __recordJobSourceResumeAttemptForTests, __registerJobsHandlersForTests, __resolvePinnedScoringInputForTests, __stageCareerInputFilesForTests, buildJobAnalysisSnapshot, getJobsResumeAttributionForReport, getJobsTelemetryHubCountForReport, registerJobsHandlers, scoringPromptFitsEnvelope } from '../../dev/electron/ipc/jobs.js';
+import { finishRunWithSavedListings, isRunCollectionFinishedWithSavedListings } from '../../shared/electron/ipc/jobRunStaging.js';
+import { receiptTime } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
+import { discardDeletedJobAnalysisSnapshots, discardDeletedJobRuns } from '../../shared/src/utils/canvasInteractions.js';
 import { __canPerformJobSourceActionForTests, __canWriteJobResolveTelemetryForTests, __consumeRecoveryBlockedUrlForTests, __getJobsTelemetryForReportForTests, __recordResumeAttemptForTests, __resetJobsTelemetryForTests, __restoreJobsTelemetryIfCurrentRunForTests, getJobsTelemetry, nativeChallengeTerminalDisposition, orderedBlockedManualSourceUrls, recordLinkedinResolveAttempt, recordResolveMergeOutcome } from '../test-dependencies.js';
-import { formatJobAnalysisRecoveryLifecycleMarkdown, readJobAnalysisRecoveryLifecycle, recordJobAnalysisRecoveryLifecycle } from '../../electron/ipc/jobAnalysisRecoveryLifecycle.js';
-import { CODE_DEFINITIONS } from '../../src/utils/bugReportCodes.js';
+import { formatJobAnalysisRecoveryLifecycleMarkdown, readJobAnalysisRecoveryLifecycle, recordJobAnalysisRecoveryLifecycle } from '../../shared/electron/ipc/jobAnalysisRecoveryLifecycle.js';
+import { CODE_DEFINITIONS } from '../../shared/src/utils/bugReportCodes.js';
 
 export default [
   {
@@ -32,7 +33,11 @@ export default [
         const editedText = 'Synthetic Candidate Revised\n';
         const original = await compileSyntheticCareerSnapshot(originalText);
         const edited = await compileSyntheticCareerSnapshot(editedText);
-        const snapshotRoot = careerSnapshotStorageRoot(userData);
+        // The two apps publish snapshots outside either app's own folder.
+        const sharedRoot = path.join(directory, 'shared');
+        await fs.promises.mkdir(sharedRoot);
+        configureCareerSnapshotDataRoot(sharedRoot);
+        const snapshotRoot = careerSnapshotStorageRoot(sharedRoot);
         await writeCareerSnapshotAtomically(snapshotRoot, original.snapshot);
         await writeCareerIncrementalState(snapshotRoot, original.snapshot, original.reuseState);
         for (const compiled of [original, edited]) {
@@ -100,6 +105,7 @@ export default [
         await fs.promises.writeFile(careerImportLogFile(userData), historyBytes);
         return { sharedHistoricalBaseline: true, newStatePublished: true, missingReceiptFallback: true, forcedBypass: true };
       } finally {
+        configureCareerSnapshotDataRoot(null);
         electronPkg.app.getPath = originalGetPath;
         registerJobsHandlers();
         fs.rmSync(directory, { recursive: true, force: true });
@@ -448,7 +454,7 @@ export default [
         assert(events.map(event => event.reason).sort().join() === 'career-data-clear,node-delete,scrape-clear,unknown',
           'each discard keeps its own reason and an unlisted one is recorded as unknown');
         // Clear Scrape keeps the career files, so its receipt must not claim a career-data clear.
-        const handler = fs.readFileSync(new URL('../../electron/ipc/jobs/coreHandlers.js', import.meta.url), 'utf8');
+        const handler = fs.readFileSync(new URL('../../shared/electron/ipc/jobs/coreHandlers.js', import.meta.url), 'utf8');
         assert(handler.includes("clearKind === 'scrape' ? 'scrape-clear' : clearKind === 'node-delete' ? 'node-delete' : 'career-data-clear'"),
           'the discard handler maps the clear type to its receipt reason');
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -668,7 +674,7 @@ export default [
         && !canRecoverGatheredRunDirectly(gathered, ['other role']),
       'only an explicit gathered partial-finish marker may bypass the ordinary blocked/incomplete provider-resume path; query identity remains required');
 
-      const source = readJobsSources('jobs', 'searchHandlers');
+      const source = readJobsSources('jobs', 'registration', 'searchHandlers');
       assert(source.includes('const cache = skipProviderCollection ? {} : await preflight')
         && source.includes('if (skipProviderCollection) {')
         && source.includes('[browserOut, httpResults] = [{ manualResults: [], indeedResult: null }, []];')
@@ -747,7 +753,7 @@ export default [
         && source.includes('activeSourceIds = resumeSourceIds || getRunnableJobSourceIds')
         && readJobsSource('coreHandlers').includes('nodeId: state.manifest.inputs?.nodeId || null'),
       'resume validates the original query set and restores source breadth from the manifest while peek exposes its owning hub');
-      const renderer = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+      const renderer = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const resumeHandlerStart = renderer.indexOf('const handleResumeRun = useCallback');
       const resumeHandlerEnd = renderer.indexOf('if (!canResumeOffer)', resumeHandlerStart);
       const resumeHandler = renderer.slice(resumeHandlerStart, resumeHandlerEnd);
@@ -992,7 +998,7 @@ export default [
           careerSnapshotId: 'not-a-snapshot-id',
           snapshotContext: { sourceHubId: hubId, runId: 'legacy-pin-run', canvasFilePath: canvas },
         }).snapshot;
-        const renderer = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+        const renderer = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
         assert(legacy.careerSnapshotId === null
           && renderer.includes('const admittedSavedCareerSnapshotId = normalizedJobCareerSnapshotId(snapshot.careerSnapshotId)')
           && renderer.includes('if (!admittedSavedCareerSnapshotId || !savedSnapshotStillCurrent())')
@@ -2071,10 +2077,10 @@ export default [
         assert(clearCanvasDiscards.length === 1 && clearCanvasDiscards[0].nodeId === 'unlocked-hub'
           && !clearCanvasDiscards.some(discard => discard.nodeId === 'locked-hub'),
         'Clear Canvas excludes its top-level locked root before handing the actually removed roots to shared analysis cleanup');
-        const deletionHook = fs.readFileSync(path.resolve('src/hooks/useCanvasOSDeletion.js'), 'utf8');
-        const deletionLifecycle = fs.readFileSync(path.resolve('src/utils/nodeDeletionLifecycle.js'), 'utf8');
-        const canvas = fs.readFileSync(path.resolve('src/Canvas.jsx'), 'utf8');
-        const canvasActions = fs.readFileSync(path.resolve('src/hooks/useCanvasActions.js'), 'utf8');
+        const deletionHook = fs.readFileSync(path.resolve('shared/src/hooks/useCanvasOSDeletion.js'), 'utf8');
+        const deletionLifecycle = fs.readFileSync(path.resolve('shared/src/utils/nodeDeletionLifecycle.js'), 'utf8');
+        const canvas = fs.readFileSync(path.resolve('shared/src/Canvas.jsx'), 'utf8');
+        const canvasActions = fs.readFileSync(path.resolve('shared/src/hooks/useCanvasActions.js'), 'utf8');
         const promptStart = deletionHook.indexOf('if (osPaths.length > 0 && window.electronAPI)');
         const abortResolve = deletionHook.indexOf("onAbort: () => resolve('abort')", promptStart);
         const abortReturn = deletionHook.indexOf("if (diskChoice === 'abort') return rejectDeletion();", abortResolve);
@@ -2172,6 +2178,7 @@ export default [
         try {
           globalThis.window = {
             electronAPI: {
+              clearJobAnalysisOperation: async () => ({ success: true, cleared: true, receipt: {} }),
               discardJobRun: async () => undefined,
               discardJobAnalysisSnapshot: async () => ({ success: true, ok: false, reason: 'unknown' }),
             },
@@ -2338,7 +2345,7 @@ export default [
         await fs.promises.rm(root, { recursive: true, force: true });
       }
       const source = readJobsSource('recoveryHandlers');
-      const snapshotReport = fs.readFileSync(path.resolve('electron/ipc/bugReport/jobsSnapshot.js'), 'utf8');
+      const snapshotReport = fs.readFileSync(path.resolve('shared/electron/ipc/bugReport/jobsSnapshot.js'), 'utf8');
       assert(readJobsSource('searchHandlers').includes('const blockedUrls = orderedBlockedManualSourceUrls(')
         && source.includes('loadDescriptionRecoveryCheckpoint(canvasFilePath, nodeId, jobRunId)')
         && source.includes('return withDescriptionRecoveryLock({ canvasFilePath, nodeId, jobRunId, signal }, runGenericResolve);')
@@ -2444,7 +2451,7 @@ export default [
         const mergeStart = jobsSource.indexOf("ipcMain.handle('record-resolve-merge'");
         const generic = jobsSource.slice(genericStart, resumeStart);
         const resume = jobsSource.slice(resumeStart, mergeStart);
-        const renderer = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
+        const renderer = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
         assert(generic.indexOf('const sourceActionAuthorization = await jobSourceActionAuthorization(canvasFilePath, nodeId, jobRunId);') >= 0
           && generic.indexOf('const sourceActionAuthorization = await jobSourceActionAuthorization(canvasFilePath, nodeId, jobRunId);') < generic.indexOf('const runGenericResolve')
           && resume.indexOf('if (!(await canPerformJobSourceAction(canvasFilePath, nodeId, jobRunId)))') >= 0
@@ -2537,8 +2544,8 @@ export default [
       const genericStart = source.indexOf("handleSafe('resolve-job-source'");
       const resumeStart = source.indexOf("handleSafe('resume-job-source'");
       const mergeStart = source.indexOf("ipcMain.handle('record-resolve-merge'", resumeStart);
-      const jobSearchNode = fs.readFileSync(path.resolve('src/nodes/JobSearchNode.jsx'), 'utf8');
-      const sourceCard = fs.readFileSync(path.resolve('src/nodes/JobSourceCardNode.jsx'), 'utf8');
+      const jobSearchNode = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
+      const sourceCard = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSourceCardNode.jsx'), 'utf8');
       const generic = source.slice(genericStart, resumeStart);
       const resume = source.slice(resumeStart, mergeStart);
       assert(readJobsSource('boardHandlers').includes('salaryRangeMetadata: salaryRangeMetadata(job.salary)')

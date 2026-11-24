@@ -27,7 +27,7 @@
 // ONE token of a temporary fixture and expecting the verdict to flip, then flipping it
 // back (A / B / C).
 import { assert } from './testHelpers.js';
-import { checkParagraphArgumentLinks, checkPriorEmployerOpening } from '../../electron/ipc/coverLetterChecks.js';
+import { checkParagraphArgumentLinks, checkPriorEmployerOpening } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 
 const detailOf = check => `${check.id}: ${check.detail}`;
 

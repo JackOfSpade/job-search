@@ -1,5 +1,5 @@
 import { assert, assertResponseMatchesSchema, assertResponseSchemaVocabularySupported, auditResponseSchemaVocabulary, canonicalizeResponseSchemaEnums, describeSchemaErrors, validateResponseSchema, VALIDATION_SUMMARY_RULE_ID } from '../test-dependencies.js';
-import * as responseSchemas from '../../electron/ipc/aiSchemas.js';
+import * as responseSchemas from '../../shared/electron/ipc/aiSchemas.js';
 
 export default [
   {

@@ -3,8 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildLocalGenerationAuditArtifact, stageLocalApplicationWorkspaceArtifacts } from '../../electron/ipc/localAiApplication.js';
-import { formatOriginalJobListingMarkdown } from '../../electron/ipc/applicationBundle.js';
+import { buildLocalGenerationAuditArtifact, stageLocalApplicationWorkspaceArtifacts } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { formatOriginalJobListingMarkdown } from '../../apps/job-board/electron/ipc/applicationBundle.js';
 
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const original = formatOriginalJobListingMarkdown({ title: 'Platform Engineer', company: 'Acme Talent Partners',
@@ -98,8 +98,8 @@ export default [
     name: 'Official posting audit staging: card and fallback save capabilities forward the optional registered scraped artifact path',
     async run() {
       const [card, fallback] = await Promise.all([
-        fs.promises.readFile(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8'),
-        fs.promises.readFile(new URL('../../src/hooks/useLocalAiFallbackManager.js', import.meta.url), 'utf8'),
+        fs.promises.readFile(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8'),
+        fs.promises.readFile(new URL('../../shared/src/hooks/useLocalAiFallbackManager.js', import.meta.url), 'utf8'),
       ]);
       const cardSave = card.slice(card.indexOf('const saved = await window.electronAPI.saveApplication({'));
       const fallbackSave = fallback.slice(fallback.indexOf('const saved = await window.electronAPI.saveApplication({'));

@@ -98,11 +98,11 @@ import {
   validateCareerProfile,
   validateCurrentCareerSnapshot,
   verbatimCareerTranscriptionAuditReceipt,
-} from '../../electron/ipc/careerSnapshot.js';
-import { buildApplicationCareerAuthority, resolveAuthorityEvidence } from '../../electron/ipc/applicationCareerAuthority.js';
-import { assemblePasteApplicationResult, assertFrozenEvidencePlan } from '../../electron/ipc/pasteApplicationAssembly.js';
-import { NEUTRAL_SKILL_GROUP_LABELS, projectTrustedIdentity, validateStructuredApplicationResume } from '../../electron/ipc/structuredResume.js';
-import { checkTargetCompanyBinding, findUnsupportedDurationClaim } from '../../electron/ipc/coverLetterChecks.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
+import { buildApplicationCareerAuthority, resolveAuthorityEvidence } from '../../shared/electron/ipc/applicationCareerAuthority.js';
+import { assemblePasteApplicationResult, assertFrozenEvidencePlan } from '../../apps/job-board/electron/ipc/pasteApplicationAssembly.js';
+import { NEUTRAL_SKILL_GROUP_LABELS, projectTrustedIdentity, validateStructuredApplicationResume } from '../../shared/electron/ipc/structuredResume.js';
+import { checkTargetCompanyBinding, findUnsupportedDurationClaim } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 import {
   APPLICATION_QUALITY_CHECKLIST_VERSION,
   APPLICATION_QUALITY_CRITERIA,
@@ -111,7 +111,7 @@ import {
   assertSourceQuoteLinksFinalText,
   pasteAttributionScopeErrors,
   validateLocalApplicationResult,
-} from '../../electron/ipc/localAiApplication.js';
+} from '../../apps/job-board/electron/ipc/localAiApplication.js';
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------

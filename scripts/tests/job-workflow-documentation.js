@@ -18,8 +18,8 @@ export default [
         && !design.includes('mark-job-applied')
         && !design.includes('unmark-job-applied'),
       'the design document must not direct future work to retired applied-jobs implementation paths');
-      assert(!fs.existsSync(path.join(root, 'electron', 'ipc', 'appliedJobs.js'))
-        && !fs.existsSync(path.join(root, 'src', 'utils', 'locationIdentity.js')),
+      assert(!fs.existsSync(path.join(root, 'shared', 'electron', 'ipc', 'appliedJobs.js'))
+        && !fs.existsSync(path.join(root, 'shared', 'src', 'utils', 'locationIdentity.js')),
       'retired applied-jobs implementation files must stay absent while the history-based workflow is canonical');
       assert(diagnostics.includes("'LOCAL_AI_APPLICATION_ROUTINE.md'")
         && !diagnostics.includes('CLAUDE_CODE_ROUTINE.md'),

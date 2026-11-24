@@ -9,8 +9,8 @@ import {
   CAREER_PROFILE_EDIT_AUDIT_SCHEMA,
   CAREER_PROFILE_EDIT_REPAIR_SCHEMA,
   CAREER_PROFILE_ADJUDICATION_SCHEMA,
-} from '../../electron/ipc/aiSchemas.js';
-import { validateResponseSchema } from '../../electron/ipc/schemaValidation.js';
+} from '../../shared/electron/ipc/aiSchemas.js';
+import { validateResponseSchema } from '../../shared/electron/ipc/schemaValidation.js';
 import {
   CAREER_PROFILE_EDITABLE_FIELDS,
   editTargetKey,
@@ -27,7 +27,7 @@ import {
   decisionsForPage,
   serializeDecisionLedger,
   deserializeDecisionLedger,
-} from '../../electron/ipc/careerProfileEdits.js';
+} from '../../shared/electron/ipc/careerProfileEdits.js';
 
 const PREFIX = 'p0002-';
 

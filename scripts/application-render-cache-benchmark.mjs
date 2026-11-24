@@ -4,10 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInlineElectronEntry } from './lib/electron-smoke.mjs';
-import { applicationRendererSourceDigest } from '../electron/ipc/applicationV2RendererVersion.js';
+import { applicationRendererSourceDigest } from '../apps/job-board/electron/ipc/applicationV2RendererVersion.js';
 
 // Synthetic production-render workload in a separate, disposable Electron profile.
-// Does not load electron/main.js, rebuild the app, use providers, or read a live canvas.
+// Does not load shared/electron/main.js, rebuild the app, use providers, or read a live canvas.
 const privateRoot = path.join(os.homedir(), 'Library/Application Support/infinite-canvas');
 const live = await fs.readFile(path.join(privateRoot, 'non-api-ai-handoffs.json'), 'utf8').then(JSON.parse, error => {
   if (error?.code === 'ENOENT') return {};
@@ -30,8 +30,8 @@ try {
       await app.whenReady();
       app.dock?.hide();
       const { __writeVerifyRenderPhaseForTests: renderPhase, __resetApplicationV2RenderCacheForTests: clear,
-        __applicationV2RenderCacheStatsForTests: stats } = await import('./electron/ipc/localAiApplication.js');
-      const { applicationV2PagePng } = await import('./electron/ipc/applicationV2PageImages.js');
+        __applicationV2RenderCacheStatsForTests: stats } = await import('./apps/job-board/electron/ipc/localAiApplication.js');
+      const { applicationV2PagePng } = await import('./apps/job-board/electron/ipc/applicationV2PageImages.js');
       const pairs = Array.from({ length: 5 }, (_, i) => ({
         html: '<main class="page"><header class="resume-header"><h1 class="name">Synthetic Candidate ' + i + '</h1><p class="tagline">Software Engineer</p></header><section class="section"><div class="section-head"><h2>Experience</h2></div><article class="role"><div class="role-header"><p class="role-title-line">Engineer at Example Company</p></div><ul class="highlights"><li>Built reliable reporting services and tested releases with the engineering team.</li><li>Improved internal tools so colleagues could complete daily tasks consistently.</li></ul></article></section></main>',
         letter: { name: 'Synthetic Candidate ' + i, contact: [], salutation: 'Dear Hiring Team,',

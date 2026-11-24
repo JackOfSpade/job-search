@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { approvedCareerEvidenceCatalog, buildCareerSourceCorpus, CAREER_SNAPSHOT_SCHEMA_VERSION } from '../../electron/ipc/careerSnapshot.js';
-import { buildApplicationCareerAuthority } from '../../electron/ipc/applicationCareerAuthority.js';
-import { __pinnedCareerSkillProjectionForTests, __snapshotCareerSkillEvidenceForTests, __validateAuthorityResumeArtifactsForTests } from '../../electron/ipc/localAiApplication.js';
+import { approvedCareerEvidenceCatalog, buildCareerSourceCorpus, CAREER_SNAPSHOT_SCHEMA_VERSION } from '../../shared/electron/ipc/careerSnapshot.js';
+import { buildApplicationCareerAuthority } from '../../shared/electron/ipc/applicationCareerAuthority.js';
+import { __pinnedCareerSkillProjectionForTests, __snapshotCareerSkillEvidenceForTests, __validateAuthorityResumeArtifactsForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 function corpusFor(...texts) {
   return buildCareerSourceCorpus(texts.map((text, index) => ({ name: `synthetic-career-${index + 1}.md`, text })));

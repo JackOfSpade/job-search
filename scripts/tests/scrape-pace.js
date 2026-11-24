@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { __runWithIpcRequestContextForTests } from '../../electron/ipc/ipcUtils.js';
+import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
 import {
   formatScrapePaceLine,
   getManualScraperTelemetry,
@@ -16,12 +16,12 @@ import {
   resetChallengeLoopMemory,
   sourceRefusedSolvedChecks,
   waitForReady,
-} from '../../electron/ipc/browser/manualScraper.js';
-import { describeRefusedChecks } from '../../electron/ipc/browser/manualScraper/pageReadiness.js';
-import { notePaceListCheckStop, notePaceTitleScreen } from '../../electron/ipc/browser/manualScraper/scrapeTelemetry.js';
+} from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
+import { describeRefusedChecks } from '../../shared/electron/ipc/browser/manualScraper/pageReadiness.js';
+import { notePaceListCheckStop, notePaceTitleScreen } from '../../shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js';
 import { readFileSync } from 'node:fs';
-import { buildJobsPipelineSnapshot, renderScrapePaceLines } from '../../electron/ipc/bugReport/jobsSnapshot.js';
-import { challengeInputVerdict, createChallengeInputProbe, describeChallengeInput } from '../../electron/ipc/browser/challengeInputProbe.js';
+import { buildJobsPipelineSnapshot, renderScrapePaceLines } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
+import { challengeInputVerdict, createChallengeInputProbe, describeChallengeInput } from '../../shared/electron/ipc/browser/challengeInputProbe.js';
 
 const SOURCE = 'ziprecruiter';
 const sender = { id: 71719, getURL: () => 'file:///synthetic/index.html' };
@@ -446,7 +446,7 @@ export default [{
     // Source-text pin: the walk needs a live browser, so this checks the rule
     // is in the per-page loop and placed after the page's rows are saved.
     const { readFileSync } = await import('node:fs');
-    const source = readFileSync(new URL('../../electron/ipc/browser/manualScraper.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../../apps/job-search/electron/ipc/browser/manualScraper.js', import.meta.url), 'utf8');
     const saved = source.indexOf('if (onPageJobs) await onPageJobs({ sourceId, query: task.query');
     const rule = source.indexOf('if (sourceRefusedSolvedChecks(sourceId)) {', saved);
     const partial = source.indexOf('if (descWarning) {', saved);
@@ -485,7 +485,7 @@ export default [{
     const plain = formatScrapePaceLine(paceOf('glassdoor'), start);
     assert.ok(!/one list page per|title screen skipped|check stopped/u.test(plain), plain);
     // Indeed's own walk feeds these counters.
-    const indeed = readFileSync(new URL('../../electron/extractors/indeedBrowser.js', import.meta.url), 'utf8');
+    const indeed = readFileSync(new URL('../../apps/job-search/electron/extractors/indeedBrowser.js', import.meta.url), 'utf8');
     for (const call of ["resetScrapePace('indeed'", "notePaceListPage('indeed'", "notePaceTitleScreen('indeed'", "notePaceListCheckStop('indeed'"]) {
       assert.ok(indeed.includes(call), call);
     }

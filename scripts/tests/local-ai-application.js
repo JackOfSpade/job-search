@@ -1,19 +1,20 @@
 import crypto from 'node:crypto';
 import nodeAssert from 'node:assert/strict';
 import electronPkg from 'electron';
-import { getRecentLogs } from '../../electron/logger.js';
+import { getRecentLogs } from '../../shared/electron/logger.js';
 import { assert, assertCandidateDashPunctuation, assertSourceQuoteLinksFinalText, pasteAttributionScopeErrors, sanitizeQualityReview, buildCoverLetterDocument, buildLocalGenerationAuditArtifact, buildResumeDocument, careerDataRoleLocation, sanitizeDocumentMainHtml, checkAnchorRelevance, checkGenericPhrases, checkTargetCompanyBinding, checkPriorEmployerOpening, checkResumeBulletLength, checkResumeRoleBulletBudget, evaluateResumeProseChecks, extractResumeEvidence, inspectApplicationExport, renderStructuredApplicationResume, resumeProjectProvenanceFailures, resumeRoleBlockSample, resumeRoleLocationFailures, RESUME_ROLE_BULLET_CEILING, ROLE_BULLET_EVIDENCE_EXCLUSIVITY_RULE, STRUCTURED_RESUME_SCHEMA_VERSION, validateStructuredApplicationResume, webFontFacesReadyExpression, canRegenerateLocalApplication, canSaveImportedLocalApplication, discardLocalApplicationJob, discoverLocalApplicationJobs, ensureDirectoryWithinRoot, fs, getApplicationTelemetry, getLocalApplicationHandoff, ipcMain, isPendingApplicationWorkspaceSaveInFlight, JSDOM, openAuthorityLedgerStore, os, path, PDFLib, LOCAL_AI_APPLICATION_VERSION, LOCAL_AI_CARD_POLL_IDLE_STATUSES, LOCAL_AI_FALLBACK_IDLE_STATUSES, LOCAL_AI_JOB_INTEGRITY_ERROR_CODE, brokenLocalAiJobDriveState, jobIntegrityFailureMessage, collectNodesDeep, deepUpdateNode, importLocalApplicationJob, isJobCardMounted, localApplicationStatus,   queueLocalApplicationJob, queuedLocalApplicationSettlement, readRegisteredApplicationArtifact, registerJobApplicationHandlers, registerLocalAiApplicationHandlers, registerMountedJobCard, registerPendingApplicationWorkspace, replacedLocalApplicationForCleanup, resolveLocalOutputBundleRoot, selectFallbackLocalAiJobs, selectOrphanedLocalAiJobs, failedOrphanRetireDecision, LOCAL_AI_FAILED_ORPHAN_RETIRE_MS, submitLocalApplicationHandoff, unregisterMountedJobCard, validateLocalApplicationResult, withLocalAiJobPruneClaim, withUnregisteredApplicationWorkspacePruneClaim, __setAuthorityLedgerStoreFaultHookForTests } from '../test-dependencies.js';
-import { localAiSkillsCoverageTelemetry, subscribeLocalApplicationDiscards, APPLICATION_QUALITY_CHECKLIST_VERSION, APPLICATION_QUALITY_CRITERIA, COVER_LETTER_SECONDARY_NARRATIVE_ROLES, LOCAL_AI_GENERATION_AUDIT_VERSION, MAX_CORRECTION_STAGE_PROMPT_SHARE, MAX_SOURCE_GROUNDING_QUOTE_CHARS, MIN_SHARED_SOURCE_TERMS, __assertAuthorityStateGraphForTests, __authorityReviewConvergenceValidationForTests, __currentAuthorityFinalResumeArtifactErrorsForTests, __relinkListingQuoteToExactSliceForTests, __selectedSourceRolesForTests, __snapshotCareerSkillEvidenceForTests, __localAiApplicationOutputTelemetryForTests, __localAiCoverLetterTelemetryForTests, __setAuthorityLedgerPersistenceFaultHookForTests, __setLegacyAuthorityLedgerAccessHookForTests, __setLocalAiRenderPdfForTests, __holdWriteVerifyRenderForTests, _resetPasteCorrectionsForTests, _resetPasteRejectionStreakForTests, boundedRejectionError, localAiHandoffEvent, pasteCorrectionPrompt, pasteRejectionCheckIds, pasteRejectionChangeDocuments, pasteRejectionReason, stageLocalApplicationWorkspaceArtifacts } from '../../electron/ipc/localAiApplication.js';
-import { APPLICATION_PDF_MISMATCH_IS_DETERMINISTIC, APPLICATION_PDF_PAGINATION_GEOMETRY_REVISION, APPLICATION_PDF_RECONCILE_REVISION, APPLICATION_PDF_VARIANT_REVISION, checkResumeBulletOpeningVariety } from '../../electron/ipc/jobApplication.js';
-import { __requirementsJobCarryPathForTests, __resignRequirementsJobCarryForTests, __setRequirementsJobCarryMethodSaltForTests, __recordWriteVerifyRoundDiagnosticsForTests, __reserveNextLocalApplicationJobIdForAcceptanceHarness, __setApplicationV2PagePngForTests, __setApplicationV2RendererVersionForTests, PASTE_APPLICATION_STAGES, queueLocalApplicationJob as queueCurrentLocalApplicationJob } from '../../electron/ipc/localAiApplication.js';
-import { buildPasteRejectionTraceMarkdown } from '../../electron/ipc/bugReport/pasteRejectionTraceRollup.js';
-import { checkEndedRoleCurrentEmployment } from '../../electron/ipc/coverLetterChecks.js';
+import { localAiSkillsCoverageTelemetry, subscribeLocalApplicationDiscards, APPLICATION_QUALITY_CHECKLIST_VERSION, APPLICATION_QUALITY_CRITERIA, COVER_LETTER_SECONDARY_NARRATIVE_ROLES, LOCAL_AI_GENERATION_AUDIT_VERSION, MAX_CORRECTION_STAGE_PROMPT_SHARE, MAX_SOURCE_GROUNDING_QUOTE_CHARS, MIN_SHARED_SOURCE_TERMS, __assertAuthorityStateGraphForTests, __authorityReviewConvergenceValidationForTests, __currentAuthorityFinalResumeArtifactErrorsForTests, __relinkListingQuoteToExactSliceForTests, __selectedSourceRolesForTests, __snapshotCareerSkillEvidenceForTests, __localAiApplicationOutputTelemetryForTests, __localAiCoverLetterTelemetryForTests, __setAuthorityLedgerPersistenceFaultHookForTests, __setLegacyAuthorityLedgerAccessHookForTests, __setLocalAiRenderPdfForTests, __holdWriteVerifyRenderForTests, _resetPasteCorrectionsForTests, _resetPasteRejectionStreakForTests, boundedRejectionError, localAiHandoffEvent, pasteCorrectionPrompt, pasteRejectionCheckIds, pasteRejectionChangeDocuments, pasteRejectionReason, stageLocalApplicationWorkspaceArtifacts } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { APPLICATION_PDF_MISMATCH_IS_DETERMINISTIC, APPLICATION_PDF_PAGINATION_GEOMETRY_REVISION, APPLICATION_PDF_RECONCILE_REVISION, APPLICATION_PDF_VARIANT_REVISION, checkResumeBulletOpeningVariety } from '../../apps/job-board/electron/ipc/jobApplication.js';
+import { hydratePinnedCareerAuthority, __requirementsJobCarryPathForTests, __resignRequirementsJobCarryForTests, __setRequirementsJobCarryMethodSaltForTests, __recordWriteVerifyRoundDiagnosticsForTests, __reserveNextLocalApplicationJobIdForAcceptanceHarness, __setApplicationV2PagePngForTests, __setApplicationV2RendererVersionForTests, PASTE_APPLICATION_STAGES, queueLocalApplicationJob as queueCurrentLocalApplicationJob } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { buildPasteRejectionTraceMarkdown } from '../../shared/electron/ipc/bugReport/pasteRejectionTraceRollup.js';
+import { checkEndedRoleCurrentEmployment } from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 import { inspectLocalAiHandoff, waitForLocalAiHandoff } from '../../local_ai/wait-for-handoff.mjs';
-import { _resetPasteHandoffDiagnostics, buildPasteHandoffDiagnosticsMarkdown, getPasteHandoffDiagnosticsSnapshot, recordPasteHandoffDiagnostic } from '../../electron/ipc/pasteHandoffDiagnostics.js';
-import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_COMPILATION_CONTRACT, CAREER_SNAPSHOT_SCHEMA_VERSION, CAREER_SNAPSHOT_STATUS_APPROVED, buildCareerSourceCorpus, canonicalCareerProfileDigest, careerSnapshotId, careerSnapshotIdForContract, careerSnapshotStorageRoot, emptyCareerReconciliationReceipt, partitionCareerSourcePages, verbatimCareerTranscriptionAuditReceipt, writeCareerSnapshotAtomically } from '../../electron/ipc/careerSnapshot.js';
-import { buildApplicationCareerAuthority } from '../../electron/ipc/applicationCareerAuthority.js';
-import { WRITE_VERIFY_DROPPED_FINDINGS_HEADING, WRITE_VERIFY_MAX_CORRECTIONS } from '../../electron/ipc/applicationWriteVerify.js';
-import { hasLinkedLocalApplicationOutput } from '../../src/utils/localAiApplicationLifecycle.js';
+import { _resetPasteHandoffDiagnostics, buildPasteHandoffDiagnosticsMarkdown, getPasteHandoffDiagnosticsSnapshot, recordPasteHandoffDiagnostic } from '../../shared/electron/ipc/pasteHandoffDiagnostics.js';
+import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_COMPILATION_CONTRACT, CAREER_SNAPSHOT_SCHEMA_VERSION, CAREER_SNAPSHOT_STATUS_APPROVED, buildCareerSourceCorpus, canonicalCareerProfileDigest, careerSnapshotId, careerSnapshotIdForContract, careerSnapshotStorageRoot, emptyCareerReconciliationReceipt, partitionCareerSourcePages, verbatimCareerTranscriptionAuditReceipt, writeCareerSnapshotAtomically } from '../../shared/electron/ipc/careerSnapshot.js';
+import { careerSnapshotRoot, configureCareerSnapshotDataRoot } from '../../shared/electron/ipc/jobs/careerInput.js';
+import { buildApplicationCareerAuthority } from '../../shared/electron/ipc/applicationCareerAuthority.js';
+import { WRITE_VERIFY_DROPPED_FINDINGS_HEADING, WRITE_VERIFY_MAX_CORRECTIONS } from '../../apps/job-board/electron/ipc/applicationWriteVerify.js';
+import { hasLinkedLocalApplicationOutput } from '../../shared/src/utils/localAiApplicationLifecycle.js';
 
 async function createCanvasProject() {
   const root = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'local-ai-canvas-')));
@@ -283,7 +284,7 @@ async function queueDiscardFixture(project, overrides = {}) {
     segmentCoverage: corpus.segments.map(segment => ({ segmentId: segment.id, disposition: 'achievement', entityIds: ['identity', 'role-acme', 'achievement-service'] })),
   };
   const snapshotId = careerSnapshotId(corpus);
-  const snapshotRoot = careerSnapshotStorageRoot(electronPkg.app.getPath('userData'));
+  const snapshotRoot = careerSnapshotRoot();
   await fs.promises.mkdir(path.dirname(snapshotRoot), { recursive: true, mode: 0o700 });
   await writeCareerSnapshotAtomically(snapshotRoot, { schemaVersion: CAREER_SNAPSHOT_SCHEMA_VERSION, status: CAREER_SNAPSHOT_STATUS_APPROVED, snapshotId,
     inputFingerprint: corpus.inputFingerprint, sourceFingerprint: corpus.sourceFingerprint, compilationContract: CAREER_SNAPSHOT_COMPILATION_CONTRACT,
@@ -314,6 +315,34 @@ export const currentAuthorityFlowKit = Object.freeze({
 });
 
 export default [
+  {
+    name: 'a fresh application reads its career snapshot from the folder Job Search and Job Board share',
+    run: async () => {
+      const project = await createCanvasProject();
+      const originalGetPath = electronPkg.app.getPath;
+      const userData = path.join(project.root, 'user-data');
+      const shared = path.join(project.root, 'shared');
+      await fs.promises.mkdir(userData);
+      await fs.promises.mkdir(shared);
+      electronPkg.app.getPath = name => name === 'userData' ? userData : originalGetPath(name);
+      configureCareerSnapshotDataRoot(shared);
+      try {
+        const queued = await queueDiscardFixture(project);
+        nodeAssert.ok(queued.id, 'the shared snapshot starts the application');
+        nodeAssert.ok(!fs.existsSync(path.join(userData, 'career-snapshot-store')), "the app's own folder holds no snapshot");
+        const input = JSON.parse(await fs.promises.readFile(path.join(queued.folder, 'input.json'), 'utf8'));
+        const hydrated = await hydratePinnedCareerAuthority(input);
+        nodeAssert.equal(hydrated?.snapshot?.snapshotId, input.careerAuthority.snapshotId, 'later stages read the same snapshot');
+        // Resuming a retained job re-reads its pin from the same folder.
+        configureCareerSnapshotDataRoot(null);
+        await nodeAssert.rejects(hydratePinnedCareerAuthority(input), /missing or no longer valid/u);
+      } finally {
+        configureCareerSnapshotDataRoot(null);
+        electronPkg.app.getPath = originalGetPath;
+        fs.rmSync(project.root, { recursive: true, force: true });
+      }
+    },
+  },
   {
     name: 'every paste application stage prints by name in the lifecycle receipt, never as unknown',
     run: () => {
@@ -1086,7 +1115,7 @@ export default [
           && /approved career snapshot.*missing or no longer valid/i.test(historicalPin?.message || '')
           && JSON.stringify(foldersAfterRejectedQueue) === JSON.stringify(foldersBeforeRejectedQueue),
         'new queues reject missing, unknown, and historical snapshot pins before reserving a job folder or accepting renderer career fallback');
-        const cardSource = await fs.promises.readFile(path.resolve('src/nodes/JobCardNode.jsx'), 'utf8');
+        const cardSource = await fs.promises.readFile(path.resolve('apps/job-board/src/nodes/JobCardNode.jsx'), 'utf8');
         const queuePayload = cardSource.slice(cardSource.indexOf('const queued = await window.electronAPI.queueLocalApplication({'), cardSource.indexOf('      });\n      if (!queued?.success', cardSource.indexOf('const queued = await window.electronAPI.queueLocalApplication({')));
         assert(cardSource.includes("if (!initialCareer.careerSnapshotId) {")
           && cardSource.includes("if (!careerSnapshotId) throw new Error")
@@ -1408,7 +1437,7 @@ export default [
           'a stale/mismatched receipt cannot masquerade as terminal success ahead of matching feedback');
 
         const helperSource = await fs.promises.readFile(path.resolve('local_ai/wait-for-handoff.mjs'), 'utf8');
-        const ipcSource = await fs.promises.readFile(path.resolve('electron/ipc/localAiApplication.js'), 'utf8');
+        const ipcSource = await fs.promises.readFile(path.resolve('apps/job-board/electron/ipc/localAiApplication.js'), 'utf8');
         assert(!helperSource.includes('LOCAL_AI_HANDOFF_WAIT_MS')
           && helperSource.includes('deadlineMs = null')
           && helperSource.includes('deadlineMs != null')
@@ -1662,7 +1691,7 @@ export default [
           && !canSaveImportedLocalApplication(null, localJob.id)
           && !canSaveImportedLocalApplication({ type: 'jobcard', data: { localApplication: { id: 'other' } } }, localJob.id),
         'only the live card that still owns this exact job may promote an imported workspace');
-        const cardSource = await fs.promises.readFile(path.resolve('src/nodes/JobCardNode.jsx'), 'utf8');
+        const cardSource = await fs.promises.readFile(path.resolve('apps/job-board/src/nodes/JobCardNode.jsx'), 'utf8');
         assert(/updateGlobal\(idRef\.current, \(node\) => \{[\s\S]{0,420}localApplication: acceptedJob/.test(cardSource)
           && /if \(isMountedRef\.current\) \{\s*setLocalApplication\(acceptedJob\)/.test(cardSource),
         'the queued pointer is committed to global node data before the mounted-only UI state update, so hidden cards remain discoverable');
@@ -2693,7 +2722,7 @@ export default [
       } catch { coverLetterUnchanged = true; }
       assert(coverLetterUnchanged,
         'the résumé-only trusted date proof cannot exempt cover-letter prose');
-      const localApplicationSource = fs.readFileSync(path.resolve('electron/ipc/localAiApplication.js'), 'utf8');
+      const localApplicationSource = fs.readFileSync(path.resolve('apps/job-board/electron/ipc/localAiApplication.js'), 'utf8');
       const selectedRegradeProjection = 'manifest, frozen, sourceRoles: selectedSourceRoles(manifest.paste, input),';
       assert(localApplicationSource.includes('manifest, frozen, sourceRoles: selectedSourceRoles(next, input),')
         && localApplicationSource.split(selectedRegradeProjection).length - 1 === 2,
@@ -3268,7 +3297,7 @@ export default [
         // runs inside gradeOrRecordRejection because its throw rejects an already
         // completed package: an unrecorded rejection there cannot be reopened as
         // a handoff.
-        const importSource = await fs.promises.readFile(path.join(process.cwd(), 'electron', 'ipc', 'localAiApplication.js'), 'utf8');
+        const importSource = await fs.promises.readFile(path.join(process.cwd(), 'apps', 'job-board', 'electron', 'ipc', 'localAiApplication.js'), 'utf8');
         assert(/const measuredPriorFeedback = matchingPriorFeedback\s*\n?\s*&& \['revision-required', 'revision-exhausted'\]\.includes\(priorFeedback\?\.status\)/.test(importSource)
           && /const documentSha256 = await gradeOrRecordRejection\(\(\) => assertLocalAiQualityReviewConsistency\(raw, priorFeedback\)\)/.test(importSource)
           && !/const documentSha256 = matchingPriorFeedback/.test(importSource),
@@ -3327,7 +3356,7 @@ export default [
         // assert one of them naming the one cause that had NOT happened.
         assert(status.status === 'failed' && /is gone/i.test(status.message) && /receipt/i.test(status.message),
           'a removed private job folder produces a terminal, actionable status instead of propagating ENOENT through the IPC handler');
-        const cardSource = await fs.promises.readFile(path.resolve('src/nodes/JobCardNode.jsx'), 'utf8');
+        const cardSource = await fs.promises.readFile(path.resolve('apps/job-board/src/nodes/JobCardNode.jsx'), 'utf8');
         assert(cardSource.includes("!['saved', 'failed'].includes(localApplication.status)"),
           'the card does not offer a folder-open action after the app reports that the folder is gone');
         return { status: status.status };
@@ -3419,9 +3448,9 @@ export default [
   {
     name: 'Local AI application: invalid and transient status failures remain eligible for automatic recovery',
     run: async () => {
-      const cardSource = await fs.promises.readFile(path.resolve('src/nodes/JobCardNode.jsx'), 'utf8');
-      const fallbackSource = await fs.promises.readFile(path.resolve('src/hooks/useLocalAiFallbackManager.js'), 'utf8');
-      const localSource = await fs.promises.readFile(path.resolve('electron/ipc/localAiApplication.js'), 'utf8');
+      const cardSource = await fs.promises.readFile(path.resolve('apps/job-board/src/nodes/JobCardNode.jsx'), 'utf8');
+      const fallbackSource = await fs.promises.readFile(path.resolve('shared/src/hooks/useLocalAiFallbackManager.js'), 'utf8');
+      const localSource = await fs.promises.readFile(path.resolve('apps/job-board/electron/ipc/localAiApplication.js'), 'utf8');
       assert(cardSource.includes('LOCAL_AI_CARD_POLL_IDLE_STATUSES.includes(localApplicationStatus) && !needsRenderRetryProbe')
         && cardSource.includes('if (!jobId || !window.electronAPI?.getLocalApplicationStatus) return undefined;')
         && cardSource.includes('localRenderRetryProbeRef.current.add(jobId)')
@@ -6061,8 +6090,8 @@ export default [
           && LOCAL_AI_FAILED_ORPHAN_RETIRE_MS >= 60_000,
         'a failed card-less job starts a retire clock on first sighting and is discarded only after the full window');
 
-        const fallbackSource = await fs.promises.readFile(path.resolve('src/hooks/useLocalAiFallbackManager.js'), 'utf8');
-        const saveSource = await fs.promises.readFile(path.resolve('electron/ipc/jobApplication.js'), 'utf8');
+        const fallbackSource = await fs.promises.readFile(path.resolve('shared/src/hooks/useLocalAiFallbackManager.js'), 'utf8');
+        const saveSource = await fs.promises.readFile(path.resolve('apps/job-board/electron/ipc/jobApplication.js'), 'utf8');
         // The manager now owns its own explicit, once-guarded, durable-record
         // reveal (revealSavedLocalApplicationOutputOnce, gated on !isOrphan) in
         // place of the generic save path's implicit reveal, so it always
@@ -6139,8 +6168,8 @@ export default [
     // for retry and emits no terminal receipt.
     name: 'Local AI handoff: terminal receipt follows durable save and failed save retains the job',
     run: async () => {
-      const localSource = await fs.promises.readFile(path.resolve('electron/ipc/localAiApplication.js'), 'utf8');
-      const applicationSource = await fs.promises.readFile(path.resolve('electron/ipc/jobApplication.js'), 'utf8');
+      const localSource = await fs.promises.readFile(path.resolve('apps/job-board/electron/ipc/localAiApplication.js'), 'utf8');
+      const applicationSource = await fs.promises.readFile(path.resolve('apps/job-board/electron/ipc/jobApplication.js'), 'utf8');
       const registrationAt = localSource.indexOf('const workDir = registerPendingApplicationWorkspace({');
       const auditBuildAt = localSource.indexOf('const generationAuditArtifact = buildLocalGenerationAuditArtifact({');
       const artifactStageAt = localSource.indexOf('} = await stageLocalApplicationWorkspaceArtifacts({');
@@ -6505,7 +6534,7 @@ export default [
       const inPage = dom.window.eval(webFontFacesReadyExpression({ details: true }));
       assert(inPage.loaded === false && inPage.missingFaces.some(face => face.includes('unexpected')),
         `an unexpected face inside the printed page must still fail the gate, got ${JSON.stringify(inPage)}`);
-      const source = fs.readFileSync(new URL('../../electron/ipc/resumeHtml.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/resumeHtml.js', import.meta.url), 'utf8');
       assert(/\.ic-page-folio \{[^}]*font: 8\.5px\/1\.3 var\(--ff-mono\)/.test(source)
         && !/\.ic-page-folio \{[^}]*IBM Plex Mono/.test(source),
       'the page-guide folio must read the mono token so the ATS-safe substitution reaches it, not a literal stack');
@@ -6515,12 +6544,12 @@ export default [
   {
     name: 'Local AI render: a transient font-readiness failure retries and never discards a verified measurement',
     async run() {
-      const renderSource = fs.readFileSync(new URL('../../electron/ipc/resumeRender.js', import.meta.url), 'utf8');
+      const renderSource = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/resumeRender.js', import.meta.url), 'utf8');
       assert(renderSource.includes('renderPdfOnce')
         && /if \(first\.fontsLoaded !== false\) return first;/.test(renderSource)
         && renderSource.includes('missingFontFaces'),
       'renderPdf must retry a failed font-readiness verdict once and return the failing face descriptors');
-      const localSource = fs.readFileSync(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const localSource = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       // The compact retry only runs because the default attempt overflowed, so
       // its measurement is real. Reporting the unverifiable retry instead sent
       // "the AI draft does not need another rewrite" for a résumé measured at
@@ -6532,7 +6561,7 @@ export default [
       assert(!/web fonts were unavailable/.test(localSource)
         && localSource.includes('the render window reported unresolved font face(s)'),
       'render-retry feedback must report the observed faces rather than assert an unobserved network cause');
-      const syncSource = fs.readFileSync(new URL('../../electron/ipc/applicationSync.js', import.meta.url), 'utf8');
+      const syncSource = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/applicationSync.js', import.meta.url), 'utf8');
       assert(!/Reconnect to the internet/.test(syncSource)
         && syncSource.includes('could not resolve the application fonts'),
       'Sync must not diagnose a font-readiness failure as a lost internet connection');
@@ -6583,7 +6612,7 @@ export default [
       assert(singleFailures === undefined
         && singleDash === 'Résumé copy contains an em dash. Use a comma, a conjunction, parentheses, or separate sentences instead.',
       `a lone dash defect must keep its original message byte-for-byte, got ${JSON.stringify(singleDash)}`);
-      const localSource = fs.readFileSync(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const localSource = fs.readFileSync(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       assert(localSource.includes('function joinValidationFailures')
         && /const entryFailures = \[\];/.test(localSource),
       'source-grounding entries must be graded independently rather than failing on the first one');
@@ -7167,8 +7196,8 @@ Personal Projects`;
     // evidence without reintroducing raw résumé markup.
     name: 'Local AI telemetry: the bug report\u2019s role-block summary has a producer on every terminal record',
     async run() {
-      const localSource = await fs.promises.readFile(path.resolve('electron/ipc/localAiApplication.js'), 'utf8');
-      const snapshotSource = await fs.promises.readFile(path.resolve('electron/ipc/bugReport/jobsSnapshot.js'), 'utf8');
+      const localSource = await fs.promises.readFile(path.resolve('apps/job-board/electron/ipc/localAiApplication.js'), 'utf8');
+      const snapshotSource = await fs.promises.readFile(path.resolve('shared/electron/ipc/bugReport/jobsSnapshot.js'), 'utf8');
 
       const produced = [...localSource.matchAll(/resumeRoleBlockSample: resumeRoleBlockSample\(result\.resumeMainHtml\)/g)];
       const telemetryCalls = [...localSource.matchAll(/recordApplicationTelemetry\(\{/g)];
@@ -7569,7 +7598,7 @@ Personal Projects`;
     name: 'Local AI prompt text: worked examples are slotted placeholders and recipient variants key on posting prose, never on employer names',
     run: () => {
       const flat = (text) => String(text).replace(/\s+/g, ' ');
-      const localSource = fs.readFileSync(path.resolve('electron/ipc/localAiApplication.js'), 'utf8');
+      const localSource = fs.readFileSync(path.resolve('apps/job-board/electron/ipc/localAiApplication.js'), 'utf8');
       const routine = flat(fs.readFileSync(path.resolve('local_ai/LOCAL_AI_APPLICATION_ROUTINE.md'), 'utf8'));
       const skillRaw = fs.readFileSync(path.resolve('Job Application Design System/SKILL.md'), 'utf8');
       const skill = flat(skillRaw);
@@ -7861,8 +7890,8 @@ Personal Projects`;
       // Nothing in this repo renders either driver, so the one thing a unit
       // test can still prove is that both of them ASK before they fall into
       // the generic failure throw that feeds the streak.
-      const cardSource = fs.readFileSync(path.resolve('src/nodes/JobCardNode.jsx'), 'utf8');
-      const fallbackSource = fs.readFileSync(path.resolve('src/hooks/useLocalAiFallbackManager.js'), 'utf8');
+      const cardSource = fs.readFileSync(path.resolve('apps/job-board/src/nodes/JobCardNode.jsx'), 'utf8');
+      const fallbackSource = fs.readFileSync(path.resolve('shared/src/hooks/useLocalAiFallbackManager.js'), 'utf8');
       for (const [label, source, throwLine] of [
         ['JobCardNode', cardSource, "throw new Error(result?.error || 'Could not check Local AI job status.')"],
         ['useLocalAiFallbackManager', fallbackSource, "throw new Error(statusResult?.error || 'Could not check Local AI job status.')"],
@@ -7930,8 +7959,8 @@ Personal Projects`;
       // Nothing in this repo renders either driver, so the one thing a unit
       // test can still prove is that both import catches ASK before they fall
       // into the branch that parks the job at 'completed'.
-      const cardSource = fs.readFileSync(path.resolve('src/nodes/JobCardNode.jsx'), 'utf8');
-      const fallbackSource = fs.readFileSync(path.resolve('src/hooks/useLocalAiFallbackManager.js'), 'utf8');
+      const cardSource = fs.readFileSync(path.resolve('apps/job-board/src/nodes/JobCardNode.jsx'), 'utf8');
+      const fallbackSource = fs.readFileSync(path.resolve('shared/src/hooks/useLocalAiFallbackManager.js'), 'utf8');
       for (const [label, source] of [
         ['JobCardNode', cardSource],
         ['useLocalAiFallbackManager', fallbackSource],
@@ -8729,8 +8758,8 @@ Personal Projects`;
   {
     name: 'application dock discovery: a just-discarded bundle is never re-read, a transient read failure keeps the prompt, and a skipped replaced-handoff cleanup is logged',
     run: async () => {
-      const hook = await fs.promises.readFile(path.resolve('src/hooks/useApplicationHandoffDock.js'), 'utf8');
-      const card = await fs.promises.readFile(path.resolve('src/nodes/JobCardNode.jsx'), 'utf8');
+      const hook = await fs.promises.readFile(path.resolve('shared/src/hooks/useApplicationHandoffDock.js'), 'utf8');
+      const card = await fs.promises.readFile(path.resolve('apps/job-board/src/nodes/JobCardNode.jsx'), 'utf8');
       assert(/const discardedJobIds = new Set\(\);/.test(hook)
         && /discardedJobIds\.add\(jobId\);[\s\S]{0,200}updateNodeDataGlobally/.test(hook)
         && /candidates\.filter\(\(node\) => !discardedJobIds\.has\(node\.data\.localApplication\.id\)\)/.test(hook),
@@ -8954,8 +8983,8 @@ Personal Projects`;
     // no unit call can observe without a full React + main-process harness.
     name: 'Local AI saved-output startup reconciliation: mounted cards probe saved once without repersisting, fallback manager reconciles hidden saved cards once',
     run: async () => {
-      const cardSource = await fs.promises.readFile(path.resolve('src/nodes/JobCardNode.jsx'), 'utf8');
-      const fallbackSource = await fs.promises.readFile(path.resolve('src/hooks/useLocalAiFallbackManager.js'), 'utf8');
+      const cardSource = await fs.promises.readFile(path.resolve('apps/job-board/src/nodes/JobCardNode.jsx'), 'utf8');
+      const fallbackSource = await fs.promises.readFile(path.resolve('shared/src/hooks/useLocalAiFallbackManager.js'), 'utf8');
 
       // Mounted card: a saved status is probe-eligible until it is probed...
       assert(cardSource.includes("const needsSavedProbe = localApplication?.status === 'saved'")

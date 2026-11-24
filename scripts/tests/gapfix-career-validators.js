@@ -1,5 +1,5 @@
 // Regression tests for the deterministic career-profile validators in
-// electron/ipc/careerSnapshot.js (validateCareerProfile and the helpers it
+// shared/electron/ipc/careerSnapshot.js (validateCareerProfile and the helpers it
 // uses). Every fixture is synthetic and unrelated across domains (a ward nurse,
 // a pastry chef, a structural engineer, a warehouse supervisor); nothing here is
 // known to production, and no rule below may be satisfied by a name, a date or a
@@ -24,7 +24,7 @@ import {
   buildCareerSourceCorpus,
   validateCareerProfile,
   verbatimCareerTranscriptionAuditReceipt,
-} from '../../electron/ipc/careerSnapshot.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
 
 // ---------------------------------------------------------------------------
 // Harness: synthetic source text -> corpus -> a transcribing "compiler" -> the

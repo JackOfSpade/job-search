@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { appendJobListingStreamRecords, readJobListingStream } from '../../electron/ipc/jobListingStream.js';
-import { createListingStreamEmitter } from '../../electron/ipc/jobs/listingStreamEmitter.js';
+import { appendJobListingStreamRecords, readJobListingStream } from '../../shared/electron/ipc/jobListingStream.js';
+import { createListingStreamEmitter } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
 import {
   appendBoardListingRecords,
   boardListingMark,
@@ -12,9 +12,9 @@ import {
   loadBoardListingState,
   removeBoardListingStore,
   summarizeBoardListingState,
-} from '../../electron/ipc/jobs/boardListingStore.js';
-import { runBoardIntakeStep, runBoardReevaluationStep } from '../../electron/ipc/jobs/boardIntake.js';
-import { jobAndVariantKeys } from '../../src/utils/jobListingIdentity.js';
+} from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
+import { runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
+import { jobAndVariantKeys } from '../../shared/src/utils/jobListingIdentity.js';
 
 const T0 = Date.UTC(2026, 10, 23, 12, 0, 0);
 const CAREER = 'c'.repeat(64);

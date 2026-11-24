@@ -4,11 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildJobCompletionAssessment, writeLastRunReceipt } from '../test-dependencies.js';
 import electronPkg from 'electron';
-import { __runWithIpcRequestContextForTests as withRequest } from '../../electron/ipc/ipcUtils.js';
+import { __runWithIpcRequestContextForTests as withRequest } from '../../shared/electron/ipc/ipcUtils.js';
 import {
   __registerJobsHandlersForTests, __resetJobsTelemetryForTests, getJobsBoardTelemetryForReport,
   getJobsTelemetry, getJobsTelemetryForReport, recordJobsSourceScope,
-} from '../../electron/ipc/jobs.js';
+} from '../../dev/electron/ipc/jobs.js';
 
 const sender = id => ({ id, getURL: () => 'file:///synthetic-canvas.html',
   isDestroyed: () => false, once() {}, on() {}, removeListener() {}, send() {} });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { authorityDigest, createStoreAuthorityWorkflowRoot } from '../../electron/ipc/applicationAuthorityWorkflow.js';
+import { authorityDigest, createStoreAuthorityWorkflowRoot } from '../../shared/electron/ipc/applicationAuthorityWorkflow.js';
 
 export default [{
   name: 'v2 requirements root retains exact stream binding and digest semantics',

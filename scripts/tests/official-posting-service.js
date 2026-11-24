@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createOfficialPostingStore } from '../../electron/ipc/officialPostingStore.js';
-import { officialPostingChunks, officialPostingRequestId } from '../../electron/ipc/officialPostingResolver.js';
-import { cappedHandoff, OFFICIAL_POSTING_HANDOFF_ASSIGNMENT_TIMEOUT_MS, getOfficialPostingView as readPostingView, officialPostingDedup, resolveOfficialPostings as resolvePostings } from '../../electron/ipc/officialPostingService.js';
-import { officialPostingSemanticInputHash } from '../../electron/ipc/officialPostingSemantic.js';
-import { _resetOfficialPostingDiscoveryDiagnosticsForTests, getOfficialPostingDiscoveryDiagnosticsSnapshot } from '../../electron/ipc/officialPostingDiscoveryDiagnostics.js';
+import { createOfficialPostingStore } from '../../shared/electron/ipc/officialPostingStore.js';
+import { officialPostingChunks, officialPostingRequestId } from '../../shared/electron/ipc/officialPostingResolver.js';
+import { cappedHandoff, OFFICIAL_POSTING_HANDOFF_ASSIGNMENT_TIMEOUT_MS, getOfficialPostingView as readPostingView, officialPostingDedup, resolveOfficialPostings as resolvePostings } from '../../shared/electron/ipc/officialPostingService.js';
+import { officialPostingSemanticInputHash } from '../../shared/electron/ipc/officialPostingSemantic.js';
+import { _resetOfficialPostingDiscoveryDiagnosticsForTests, getOfficialPostingDiscoveryDiagnosticsSnapshot } from '../../shared/electron/ipc/officialPostingDiscoveryDiagnostics.js';
 
 const description = 'Requirements include experience building reliable services and maintaining reporting workflows. Engineers design clear interfaces for dispatch teams and validate operational changes with careful review. The role includes improving data quality across scheduled pipelines and documenting decisions for partner teams. You will work with colleagues to investigate delivery failures and make service behavior understandable. Responsibilities include writing tests for new features and improving the tools used by support teams every day.';
 const location = 'Lakeview, Ontario, Canada';

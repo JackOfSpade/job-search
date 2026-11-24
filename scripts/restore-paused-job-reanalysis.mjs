@@ -12,8 +12,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { dedupJobsAcrossSources } from '../src/utils/jobIdentity.js';
-import { parseWorkspaceText } from '../electron/ipc/workspaceContentPool.js';
+import { dedupJobsAcrossSources } from '../shared/src/utils/jobIdentity.js';
+import { parseWorkspaceText } from '../shared/electron/ipc/workspaceContentPool.js';
 
 export const REANALYZE_SAVED_JOBS_RECOVERY_MODE = 'reanalyze-saved-jobs';
 

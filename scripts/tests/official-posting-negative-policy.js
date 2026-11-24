@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import {
   OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL,
   officialPostingNegativeNeedsRecheck,
-} from '../../electron/ipc/officialPostingNegativePolicy.js';
-import { officialPostingDisplay, officialPostingNeedsRefresh } from '../../src/utils/officialPostingDisplay.js';
-import { shouldPersistOfficialPostingResult } from '../../electron/ipc/officialPostingResolver.js';
-import { officialPostingLookupStatus } from '../../electron/ipc/officialPostingFields.js';
+} from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
+import { officialPostingDisplay, officialPostingNeedsRefresh } from '../../shared/src/utils/officialPostingDisplay.js';
+import { shouldPersistOfficialPostingResult } from '../../shared/electron/ipc/officialPostingResolver.js';
+import { officialPostingLookupStatus } from '../../shared/electron/ipc/officialPostingFields.js';
 
 const proof = { version: 1, inputHash: 'a'.repeat(64), sourceHash: 'b'.repeat(64) };
 const posting = (extra = {}) => ({ level: 'L5', outcome: 'not-found', employer: 'Synthetic Employer',

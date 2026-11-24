@@ -3,14 +3,14 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { bundleComponent, withDom } from './fixtures/practice-connector/mountComponent.js';
-import { EventLoggerSingleton } from '../../src/utils/EventLogger.js';
-import { buildLastSaveErrorMarkdown } from '../../electron/ipc/bugReport.js';
+import { EventLoggerSingleton } from '../../shared/src/utils/EventLogger.js';
+import { buildLastSaveErrorMarkdown } from '../../shared/electron/ipc/bugReport.js';
 
 async function withAutosave(run) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-autosave-test-'));
   const entry = path.join(directory, 'AutosaveProbe.jsx');
-  await fs.writeFile(entry, `import { useCanvasInitialization } from ${JSON.stringify(path.resolve('src/hooks/useCanvasInitialization.js'))};
-export { EventLogger } from ${JSON.stringify(path.resolve('src/utils/EventLogger.js'))};
+  await fs.writeFile(entry, `import { useCanvasInitialization } from ${JSON.stringify(path.resolve('shared/src/hooks/useCanvasInitialization.js'))};
+export { EventLogger } from ${JSON.stringify(path.resolve('shared/src/utils/EventLogger.js'))};
 export function Probe(props) { useCanvasInitialization(props); return null; }`);
   let bundle;
   try {
@@ -63,8 +63,8 @@ async function withManualSave(run) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-manual-save-test-'));
   const entry = path.join(directory, 'ManualSaveProbe.jsx');
   await fs.writeFile(entry, `import { useLayoutEffect } from 'react';
-import { useCanvasPersistence } from ${JSON.stringify(path.resolve('src/hooks/useCanvasPersistence.js'))};
-export { EventLogger } from ${JSON.stringify(path.resolve('src/utils/EventLogger.js'))};
+import { useCanvasPersistence } from ${JSON.stringify(path.resolve('shared/src/hooks/useCanvasPersistence.js'))};
+export { EventLogger } from ${JSON.stringify(path.resolve('shared/src/utils/EventLogger.js'))};
 export function Probe({ onSnapshot, ...props }) { const state = useCanvasPersistence(props); useLayoutEffect(() => onSnapshot(state)); return null; }`);
   let bundle;
   try {
@@ -194,7 +194,7 @@ export default [
   } },
   { name: 'Autosave sends only edited nodes once the app process holds the canvas, and marks the canvas clean', async run() {
     await withAutosave(async ({ props, writes, dirty, fire, render }) => {
-      const { createCanvasDeltaStore } = await import('../../electron/ipc/workspaceSaveDelta.js');
+      const { createCanvasDeltaStore } = await import('../../shared/electron/ipc/workspaceSaveDelta.js');
       const store = createCanvasDeltaStore();
       const saved = [];
       window.electronAPI.stageWorkspaceChunks = async payload => ({ success: store.stage(structuredClone(payload)) });

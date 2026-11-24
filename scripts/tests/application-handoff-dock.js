@@ -30,8 +30,8 @@ import {
   subscribeApplicationHandoffs,
   usesPushHandoffCode,
   __resetApplicationHandoffsForTests,
-} from '../../src/utils/applicationHandoffDock.js';
-import { isWorkflowSuccessor } from '../../src/utils/nonApiAiNavigation.js';
+} from '../../shared/src/utils/applicationHandoffDock.js';
+import { isWorkflowSuccessor } from '../../shared/src/utils/nonApiAiNavigation.js';
 
 const jobCard = (id, localApplication, extra = {}) => ({
   id,
@@ -58,7 +58,7 @@ const dockTests = [
   {
     name: 'application dock: an awaited discovery cannot republish a removed, replaced, or completed card handoff',
     async run() {
-      const source = readFileSync(new URL('../../src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
+      const source = readFileSync(new URL('../../shared/src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
       const start = source.indexOf('export function useApplicationHandoffDock(');
       assert(start >= 0, 'the production discovery hook is available');
       for (const change of ['removed', 'replaced', 'saved', 'owner-changed', 'node-changed', 'unchanged']) {
@@ -72,6 +72,7 @@ const dockTests = [
         const refs = [];
         const effects = [];
         const hook = runInNewContext(`(${source.slice(start).replace('export function', 'function')})`, {
+      appHas: () => true,
           useRef: value => { const ref = { current: value }; refs.push(ref); return ref; },
           useEffect: effect => effects.push(effect),
           candidateIdSignature: candidates => candidates.map(node => node.data.localApplication.id).sort().join(','),
@@ -164,8 +165,8 @@ const dockTests = [
   {
     name: 'application dock: the blocked panel names a card action that actually exists',
     run: () => {
-      const dialog = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
-      const card = readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      const dialog = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const card = readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
       // A panel that deliberately keeps a bundle on screen owes the person
       // the way out of it, and naming a button that does not exist is worse
       // than naming none at all. This is the one place the dock points at an
@@ -182,7 +183,7 @@ const dockTests = [
   {
     name: 'application dock: a working bundle is classified from the main process status, not the stale node copy',
     run: () => {
-      const hook = readFileSync(new URL('../../src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
+      const hook = readFileSync(new URL('../../shared/src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
       // node.data.localApplication.status is written by a 2.5s card poll that
       // accepting a response does not trigger. The refresh a submit fires
       // therefore lands while that copy still reads the PRE-submit status,
@@ -210,14 +211,14 @@ const dockTests = [
       // The dock caps application prompts exactly where it caps scoring
       // prompts, and the chip strip is laid out for that many. If either
       // number moves, the other must move with it.
-      const scheduler = readFileSync(new URL('../../src/utils/handoffScheduler.js', import.meta.url), 'utf8');
+      const scheduler = readFileSync(new URL('../../shared/src/utils/handoffScheduler.js', import.meta.url), 'utf8');
       const declared = /export const DEFAULT_HANDOFF_CONCURRENCY = (\d+);/.exec(scheduler);
       assert(declared && scheduler.includes('resolveHandoffConcurrency'), 'the scheduler must expose a conservative default plus negotiated live capacity');
       assert(
         Number(declared[1]) === APPLICATION_HANDOFF_LIMIT,
         `APPLICATION_HANDOFF_LIMIT (${APPLICATION_HANDOFF_LIMIT}) must equal HANDOFF_CONCURRENCY (${declared[1]})`,
       );
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       assert(
         dock.includes(`sm:grid-cols-${APPLICATION_HANDOFF_LIMIT}`),
         'the chip strip must lay out one column per concurrent prompt',
@@ -431,12 +432,12 @@ const dockTests = [
       assert(!brokenApplicationDockRequest({ node: null, message }), 'no node, no item');
 
       // Both paths into the broken state must render the same way.
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       assert(
         dock.includes('activeRequest.integrityMessage'),
         'the dock must render an integrity fault observed by discovery, not only one caught by submit',
       );
-      const discovery = readFileSync(new URL('../../src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
+      const discovery = readFileSync(new URL('../../shared/src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
       assert(
         discovery.includes('jobIntegrityFailureMessage(') && discovery.includes('brokenApplicationDockRequest('),
         'discovery must classify an integrity fault rather than treating it as nothing to show',
@@ -474,7 +475,7 @@ const dockTests = [
       await flushApplicationDraftWrites();
 
       // And the quit handshake must actually call it.
-      const persistence = readFileSync(new URL('../../src/hooks/useCanvasPersistence.js', import.meta.url), 'utf8');
+      const persistence = readFileSync(new URL('../../shared/src/hooks/useCanvasPersistence.js', import.meta.url), 'utf8');
       assert(
         persistence.includes('flushApplicationDraftWrites()'),
         'the quit handshake must drain application drafts alongside push drafts',
@@ -508,7 +509,7 @@ const dockTests = [
   {
     name: 'application dock: only authoritative stage settlement retires a failed older draft',
     run: async () => {
-      const source = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const source = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       const start = source.indexOf('const applicationDraftKey =');
       const end = source.indexOf('const stringifyValidationError =', start);
       assert(start >= 0 && end > start, 'the actual draft persistence adapter is available');
@@ -548,7 +549,7 @@ const dockTests = [
       // node.data.localApplication. If only a mounted card can do the second,
       // discarding from a hidden board leaves the fallback manager driving a
       // job whose folder is gone.
-      const discovery = readFileSync(new URL('../../src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
+      const discovery = readFileSync(new URL('../../shared/src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
       assert(
         discovery.includes("'application-handoff-discarded'"),
         'the canvas-level manager must hear discards, not only the mounted card',
@@ -566,7 +567,7 @@ const dockTests = [
   {
     name: 'application dock: a refresh raised during a discovery pass is queued, not dropped',
     run: () => {
-      const discovery = readFileSync(new URL('../../src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
+      const discovery = readFileSync(new URL('../../shared/src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
       // The dock asks for a refresh the instant it submits; dropping it
       // strands the answered prompt on screen until the slow safety interval.
       assert(
@@ -585,7 +586,7 @@ const dockTests = [
   {
     name: 'application dock: a rejection empties the paste box and no refresh refills it',
     run: () => {
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       // The rejected text has to go: the correction asks for the COMPLETE
       // regenerated answer, so every character of it is replaced anyway, and
       // leaving thousands of characters in the box made a fresh paste look
@@ -640,7 +641,7 @@ const dockTests = [
         getDismissedApplicationBundles().has(applicationRequestId('job-a')),
         'the dock must be able to publish dismissals to the cap',
       );
-      const card = readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      const card = readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
       assert(
         card.includes('countActiveApplicationHandoffs(handoffCapNodes, getDismissedApplicationBundles())'),
         'the Generate cap must consult the dismissed set',
@@ -681,7 +682,7 @@ const dockTests = [
       // The card's Continue button and the dock's "can this show a prompt"
       // rule must not drift apart: both have to read the one shared predicate,
       // not each maintain their own copy of which statuses qualify.
-      const card = readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      const card = readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
       assert(
         card.includes('applicationAwaitsPaste(localApplication.status)'),
         'the card must gate Continue AI handoff on the shared awaits-paste predicate',
@@ -816,7 +817,7 @@ const dockTests = [
         retainUnreadableApplicationItems([], previous).length === 2,
         'an absent candidate set must not silently drop items',
       );
-      const discovery = readFileSync(new URL('../../src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
+      const discovery = readFileSync(new URL('../../shared/src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
       assert(
         discovery.includes('retainUnreadableApplicationItems(nextItems, currentPreviousItems, candidateJobIds)'),
         'discovery must pass the live candidate scope and only prior items whose owner still matches',
@@ -826,7 +827,7 @@ const dockTests = [
   {
     name: 'application dock: a focus request cannot fire on a later unrelated publish',
     run: () => {
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       // Two Generate presses before either is discovered put two ids in the
       // set, and one publish can satisfy both. Honouring one and leaving the
       // other queued would let it seize the panel minutes later, yanking the
@@ -900,7 +901,7 @@ const dockTests = [
       // answers are written into the private job folder and every accepted
       // revision is appended to the bundle's Generation Log, so dropping the
       // sentence would quietly remove the only place the person is told.
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       assert(
         /Responses are saved privately with this application/.test(dock),
         'the dock must disclose that pasted responses are retained with the bundle',
@@ -910,7 +911,7 @@ const dockTests = [
         'the dock must disclose that accepted revisions are logged',
       );
       // And the log itself must still be written and shipped with the bundle.
-      const main = readFileSync(new URL('../../electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
+      const main = readFileSync(new URL('../../apps/job-board/electron/ipc/localAiApplication.js', import.meta.url), 'utf8');
       assert(
         main.includes("const PASTE_APPLICATION_LOG_FILE = 'Generation Log.jsonl';"),
         'the generation log file must still be defined',
@@ -928,9 +929,9 @@ const dockTests = [
       // listening is a dead button — and nothing else in this repo would catch
       // it: the app compiles, the tests pass, and the control silently does
       // nothing. Pair each producer with its consumer explicitly.
-      const card = readFileSync(new URL('../../src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
-      const discovery = readFileSync(new URL('../../src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
+      const card = readFileSync(new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const discovery = readFileSync(new URL('../../shared/src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
 
       assert(
         card.includes('requestApplicationHandoffFocus('),
@@ -987,7 +988,7 @@ const dockTests = [
       // reset being dropped, the identity dropping displayedPrompt, or the
       // effect downgrading to useEffect (which paints the old offset for one
       // frame before the reset runs).
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
 
       // Both scrollers must be the exact nodes the reset can reach, and the
       // textarea must render the exact value the reset is keyed on — not
@@ -1061,7 +1062,7 @@ const dockTests = [
     name: 'application dock: rejectionEscalation threads onto dock items exactly as the handoff sent it',
     run: () => {
       const node = jobCard('card-1', pasteJob('job-1'));
-      // Mirrors the shape pasteHandoffRecord (electron/ipc/localAiApplication.js)
+      // Mirrors the shape pasteHandoffRecord (apps/job-board/electron/ipc/localAiApplication.js)
       // writes onto record.rejectionEscalation when a check individually
       // crossed PASTE_REJECTION_ESCALATION_STREAK.
       const escalation = { active: true, checkIds: ['direct-welcome-closing'], streak: 3, trimmedFromPrompt: false };
@@ -1111,7 +1112,7 @@ const dockTests = [
       // that gates it is present, in the right shape. A future edit that
       // silently drops the gate, or folds it into the ordinary hasError
       // dot/badge it exists to be distinct from, fails this test.
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
 
       // The gate itself: true only when active AND at least one check id is
       // named, so a defensive-but-empty payload cannot render a blank claim.
@@ -1187,7 +1188,7 @@ const dockTests = [
     // entries and the gate did not.
     name: 'application dock: hasActiveEscalation and escalationHeadline agree on every checkIds shape, including falsy-only entries',
     run: () => {
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       const start = dock.indexOf('const escalationCheckIds = (escalation) => (');
       assert(start >= 0, 'could not locate the escalationCheckIds declaration to extract -- has it been renamed?');
       const headlineStart = dock.indexOf('const escalationHeadline = (escalation) => {', start);
@@ -1264,7 +1265,7 @@ const dockTests = [
   {
     name: 'application dock: trimmedFromPrompt renders the stronger variant, naming that the copied prompt lacks the guidance',
     run: () => {
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       // trimmedFromPrompt is the case pasteHandoffRecord's own doc comment
       // calls out as the one path where the copied prompt text CANNOT say
       // this itself (escalationTrimmed cut the block for length) — so the
@@ -1321,7 +1322,7 @@ const dockTests = [
         // below by source.
         assert(item.rejectionEscalation === shape, 'applicationDockRequest must not reinterpret the escalation object, only normalize its outer shape');
       }
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       // The gate that makes both shapes above inert on screen: requires
       // active === true AND a non-empty checkIds array, so neither
       // `{active:false,...}` nor `{active:true, checkIds:[]}` can light the
@@ -1336,7 +1337,7 @@ const dockTests = [
     name: 'application dock: correctionsRecovered threads onto dock items exactly as the handoff sent it',
     run: () => {
       const node = jobCard('card-1', pasteJob('job-1'));
-      // Mirrors the shape electron/ipc/localAiApplication.js's correctionsRecovered
+      // Mirrors the shape apps/job-board/electron/ipc/localAiApplication.js's correctionsRecovered
       // doc comment describes: set only when a restart discarded the in-memory
       // pasteCorrectionsByJob entry and this process rehydrated the count from
       // the durable rejection trace instead of ever seeing the items live.
@@ -1386,7 +1387,7 @@ const dockTests = [
       // Same technique as the rejectionEscalation render-logic tests above:
       // NonApiAiDialog is never mounted by this suite, so the gate and the
       // banner are locked by asserting the exact source that produces them.
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
 
       assert(
         dock.includes('const hasActiveCorrectionsRecovered = (recovered) => recovered?.active === true;'),
@@ -1434,7 +1435,7 @@ const dockTests = [
       // above uses. Proves directly that an empty or falsy-only checkIds
       // never produces a dangling "on check """ style clause, the exact bug
       // class this session's audit found in a sibling helper.
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       const start = dock.indexOf('const correctionsRecoveredCheckIds = (recovered) => (');
       assert(start >= 0, 'could not locate the correctionsRecoveredCheckIds declaration to extract -- has it been renamed?');
       const end = dock.indexOf('\n};', dock.indexOf('const correctionsRecoveredSummary = (recovered) => {', start));
@@ -1531,7 +1532,7 @@ const dockTests = [
       // so a non-application request (kind !== 'application') never even
       // reads request.correctionsRecovered, let alone renders a notice for
       // it — the same guard order activeRejectionEscalation already uses.
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       assert(
         dock.includes('const activeCorrectionsRecovered = isApplicationRequest && hasActiveCorrectionsRecovered(activeRequest?.correctionsRecovered)'),
         'activeCorrectionsRecovered must gate on isApplicationRequest before ever reading the field, so a non-application request renders unchanged',
@@ -1545,9 +1546,9 @@ const dockTests = [
       // import of a deleted component is a render-time crash, and no test in
       // this repo mounts a component to catch it.
       const sources = [
-        '../../src/nodes/JobCardNode.jsx',
-        '../../src/Canvas.jsx',
-        '../../src/App.jsx',
+        '../../apps/job-board/src/nodes/JobCardNode.jsx',
+        '../../shared/src/Canvas.jsx',
+        '../../shared/src/App.jsx',
       ].map(relative => readFileSync(new URL(relative, import.meta.url), 'utf8'));
       for (const source of sources) {
         assert(
@@ -1557,8 +1558,8 @@ const dockTests = [
       }
       let removed = 0;
       for (const relative of [
-        '../../src/components/ApplicationPasteDialog.jsx',
-        '../../src/components/ApplicationLaunchPromptDialog.jsx',
+        '../../shared/src/components/ApplicationPasteDialog.jsx',
+        '../../shared/src/components/ApplicationLaunchPromptDialog.jsx',
       ]) {
         try { readFileSync(new URL(relative, import.meta.url), 'utf8'); }
         catch (error) {
@@ -1575,7 +1576,7 @@ const dockTests = [
       // Source-substring check, the convention this file uses for the render
       // gate: mounting the whole dock is impractical here, so the render
       // ternary's own text is the closest proof of which branch shows what.
-      const dock = readFileSync(new URL('../../src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
+      const dock = readFileSync(new URL('../../shared/src/components/NonApiAiDialog.jsx', import.meta.url), 'utf8');
       assert(
         dock.includes('const isMcpRoutedRequest = !isApplicationRequest && activeRequest?.workerOwned !== false;'),
         'a main-issued route (workerOwned) decides which handoffs the worker answers',

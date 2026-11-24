@@ -1,4 +1,4 @@
-import { validateSharedApplicationContent } from '../../electron/ipc/applicationTruthGates.js';
+import { validateSharedApplicationContent } from '../../apps/job-board/electron/ipc/applicationTruthGates.js';
 // Cover-letter PROPORTION and impersonal-sentence grounding.
 //
 // The failure these tests pin: a letter of dozens of one-sentence paragraphs,
@@ -33,12 +33,12 @@ import {
   PROPORTION_NON_ACTION_EXAMPLES, PROPORTION_NON_ACTION_WORDS, SINGLE_SENTENCE_PARAGRAPH_SHARE_DIVISOR, analyzeLetterProportion,
   checkCandidateAgency, checkEvidenceGrounding, checkLetterProportion, checkRoleThesis,
   evaluateCoverLetterChecks, letterFirstPersonActionParagraphFloor, letterSingleSentenceAllowance, paragraphStatesFirstPersonAction, sentences,
-} from '../../electron/ipc/coverLetterChecks.js';
+} from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 import {
   MIN_IMPERSONAL_RESTATEMENT_SHARED_TERMS, MIN_IMPERSONAL_RESTATEMENT_SOURCE_SHARE,
   PASTE_CHECK_PROSE_UNITS, __completedParagraphCitationsForTests, __localizedCoverLetterCorrectiveGuidanceForTests,
   __pasteTwinParagraphCitationsForTests, assertSourceQuoteLinksFinalText, sentenceAddressesTarget,
-} from '../../electron/ipc/localAiApplication.js';
+} from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures

@@ -3,17 +3,17 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { JSDOM } from 'jsdom';
-import { stripHtmlToText } from '../../src/utils/textEncoding.js';
-import { normalizeListingLiveness, listingStateRank, BOARD_CLOSED_REASONS } from '../../electron/ipc/officialPostingFields.js';
-import { withListingClosed, withListingLiveness } from '../../electron/ipc/officialPostingBoardClosed.js';
-import { __runWithIpcRequestContextForTests } from '../../electron/ipc/ipcUtils.js';
+import { stripHtmlToText } from '../../shared/src/utils/textEncoding.js';
+import { normalizeListingLiveness, listingStateRank, BOARD_CLOSED_REASONS } from '../../shared/electron/ipc/officialPostingFields.js';
+import { withListingClosed, withListingLiveness } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
+import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
 import {
   listingEvidenceKey, recordListingEvidence, readListingEvidence, memoListingVerdict, readListingVerdictMemo,
-} from '../../electron/ipc/listingLivenessStore.js';
+} from '../../shared/electron/ipc/listingLivenessStore.js';
 import {
   LISTING_LIVENESS_RULES, classifyListingLiveness, evidenceFromHtml, finalizeListingEvidence, listingLivenessPageProbe,
-} from '../../electron/ipc/listingLiveness.js';
-import { createListingLivenessCalibrationStore } from '../../electron/ipc/listingLivenessCalibration.js';
+} from '../../shared/electron/ipc/listingLiveness.js';
+import { createListingLivenessCalibrationStore } from '../../shared/electron/ipc/listingLivenessCalibration.js';
 
 // All pages in this group are hand-written and use invented posting details.
 const BOARD_URLS = Object.freeze({

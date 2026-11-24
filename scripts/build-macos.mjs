@@ -22,46 +22,99 @@ const UNKNOWN_LOCK_STALE_MS = 5 * 60_000;
 
 // Compile script and electron-builder output directory of the app this script packages.
 const COMPILE_SCRIPT = 'build:compile';
-// The packaging lock always lives here, whichever app is being packaged: both
-// apps are packaged from the same compiled output (dist/, dist-electron/), so
-// their builds must never overlap.
+// Each app has its own packaging lock in its own release folder, so packaging one
+// never waits for or fails because of the other. This one is for direct callers
+// that name no app.
 const RELEASE_DIRECTORY = 'release';
 
 /**
- * The two apps packaged from this one codebase (src/utils/appRoleRules.js):
- * Job Search and Job Board. What differs is only what electron-builder writes
- * into each package: its output folder, bundle id, product name, and the
- * package.json fields the app reads at start (`appRole`) or that give it its
- * own data folder (`name`, `productName`). The signing identity is the same
- * for both; macOS ties a permission to identity plus bundle id, so each app
- * asks for its own once.
+ * The two apps in this repository (src/utils/appRoleRules.js): Job Search and Job
+ * Board. Each compiles from apps/<name> plus shared/ into build-output/<name>.
+ * `appRole`, `name` and `productName` go into its package.json: the role it
+ * starts with and its own data folder. The signing identity is the same for
+ * both; macOS ties a permission to identity plus bundle id, so each app asks for
+ * its own once. `resources` are the extraResources only that app reads.
  */
 export const APP_VARIANTS = Object.freeze({
   'job-search': Object.freeze({
     releaseDirectory: 'release-job-search',
-    builderArguments: Object.freeze([
-      '-c.appId=com.antigravity.jobsearch',
-      '-c.productName=Job Search',
-      '-c.directories.output=release-job-search',
-      '-c.extraMetadata.name=job-search',
-      '-c.extraMetadata.productName=Job Search',
-      '-c.extraMetadata.appRole=job-search',
-      '-c.mac.extendInfo.NSAppleEventsUsageDescription=Read the job pages you are signed in to in Google Chrome.',
-    ]),
+    outputDirectory: 'build-output/job-search',
+    appId: 'com.antigravity.jobsearch',
+    productName: 'Job Search',
+    appleEvents: 'Read the job pages you are signed in to in Google Chrome.',
+    resources: Object.freeze([]),
   }),
   'job-board': Object.freeze({
     releaseDirectory: 'release-job-board',
-    builderArguments: Object.freeze([
-      '-c.appId=com.antigravity.jobboard',
-      '-c.productName=Job Board',
-      '-c.directories.output=release-job-board',
-      '-c.extraMetadata.name=job-board',
-      '-c.extraMetadata.productName=Job Board',
-      '-c.extraMetadata.appRole=job-board',
-      '-c.mac.extendInfo.NSAppleEventsUsageDescription=Read the official job postings opened in Google Chrome.',
-    ]),
+    outputDirectory: 'build-output/job-board',
+    appId: 'com.antigravity.jobboard',
+    productName: 'Job Board',
+    appleEvents: 'Read the official job postings opened in Google Chrome.',
+    resources: Object.freeze(['Job Application Design System', 'local_ai', 'config/application-model.json']),
   }),
 });
+
+/** The electron-builder configuration of one app, from package.json's shared one. */
+export function variantBuilderConfig(packageConfig, variant) {
+  const base = packageConfig.build;
+  return {
+    ...base,
+    appId: variant.appId,
+    productName: variant.productName,
+    directories: { ...base.directories, output: variant.releaseDirectory },
+    extraMetadata: { name: variant.name, productName: variant.productName, appRole: variant.name },
+    mac: { ...base.mac, extendInfo: { ...base.mac.extendInfo, NSAppleEventsUsageDescription: variant.appleEvents } },
+    files: [
+      'package.json',
+      ...base.files.filter(pattern => pattern.startsWith('!')),
+      { from: `${variant.outputDirectory}/dist`, to: 'dist' },
+      { from: `${variant.outputDirectory}/dist-electron`, to: 'dist-electron' },
+    ],
+    extraResources: base.extraResources.filter(resource => variant.resources.includes(resource.from)),
+  };
+}
+
+function* filesUnder(target) {
+  const stat = fs.statSync(target, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (stat.isFile()) { yield target; return; }
+  for (const name of fs.readdirSync(target).sort()) {
+    if (name !== '.DS_Store') yield* filesUnder(path.join(target, name));
+  }
+}
+
+/**
+ * What goes into one app's package: its compiled bundle, its resources, its
+ * dependencies and its packaging settings. Equal fingerprints package to the same
+ * app, so a source edit that does not reach this app's bundle is not repackaged.
+ * The build stamp names the commit, not the content, and is left out.
+ */
+export function packageFingerprint(projectDir, variant) {
+  const packageConfig = JSON.parse(fs.readFileSync(path.join(projectDir, 'package.json'), 'utf8'));
+  const hash = crypto.createHash('sha256');
+  hash.update(JSON.stringify([variantBuilderConfig(packageConfig, variant), packageConfig.main, packageConfig.version,
+    packageConfig.type, packageConfig.dependencies, packageConfig.devDependencies?.electron]));
+  const targets = [`${variant.outputDirectory}/dist`, `${variant.outputDirectory}/dist-electron`, 'package-lock.json', 'build',
+    'scripts/build-macos.mjs', ...variant.resources];
+  for (const target of targets) {
+    for (const file of filesUnder(path.join(projectDir, target))) {
+      if (path.basename(file) === 'build-stamp.txt') continue;
+      const contents = fs.readFileSync(file);
+      hash.update(`${path.relative(projectDir, file)}\0${contents.length}\0`);
+      hash.update(contents);
+    }
+  }
+  return hash.digest('hex');
+}
+
+const FINGERPRINT_FILE = '.package-fingerprint';
+// Read by scripts/launch-app.command: whether this run made a new app.
+const RESULT_FILE = '.last-build-result';
+
+function packagedFingerprint(releaseDir) {
+  try { return fs.readFileSync(path.join(releaseDir, FINGERPRINT_FILE), 'utf8').trim(); }
+  catch { return null; }
+}
 
 /** The variant named by APP_VARIANT (default: Job Search). */
 export function appVariant(name = process.env.APP_VARIANT) {
@@ -85,20 +138,20 @@ function commandFailure(label, result) {
   return new Error(`${label}${detail ? `\n${detail}` : ''}`);
 }
 
-export function packagingLockPath(projectDir = process.cwd()) {
+export function packagingLockPath(projectDir = process.cwd(), releaseDirectory = RELEASE_DIRECTORY) {
   // Deliberately separate from scripts/launch-app.command's
   // release/.launcher/build.lock: direct npm builds and Finder launches need
   // distinct ownership protocols, but concurrent direct package builds must
   // serialize writes to the same electron-builder output directory.
-  return path.join(projectDir, RELEASE_DIRECTORY, PACKAGING_LOCK_DIRECTORY);
+  return path.join(projectDir, releaseDirectory, PACKAGING_LOCK_DIRECTORY);
 }
 
-export function packagingReclaimGuardPath(projectDir = process.cwd()) {
-  return path.join(projectDir, RELEASE_DIRECTORY, PACKAGING_RECLAIM_GUARD_DIRECTORY);
+export function packagingReclaimGuardPath(projectDir = process.cwd(), releaseDirectory = RELEASE_DIRECTORY) {
+  return path.join(projectDir, releaseDirectory, PACKAGING_RECLAIM_GUARD_DIRECTORY);
 }
 
-function reclaimClaimPath(projectDir, guardToken) {
-  return path.join(projectDir, RELEASE_DIRECTORY, PACKAGING_RECLAIM_CLAIMS_DIRECTORY, `${guardToken}.lock`);
+function reclaimClaimPath(projectDir, guardToken, releaseDirectory) {
+  return path.join(projectDir, releaseDirectory, PACKAGING_RECLAIM_CLAIMS_DIRECTORY, `${guardToken}.lock`);
 }
 
 function isPidAlive(pid) {
@@ -148,13 +201,14 @@ function validLockToken(token) {
 }
 
 function recoverDeadReclaimGuard(projectDir, {
+  releaseDirectory,
   now,
   pid,
   token,
   pidAlive,
   onReclaimGuardRecoveryClaim = null,
 } = {}) {
-  const guardPath = packagingReclaimGuardPath(projectDir);
+  const guardPath = packagingReclaimGuardPath(projectDir, releaseDirectory);
   const owner = lockOwner(guardPath);
   const ageMs = lockAgeMs(guardPath, now);
   if (!owner || !validLockToken(owner.token) || !Number.isInteger(owner.pid) || owner.pid <= 0) {
@@ -166,7 +220,7 @@ function recoverDeadReclaimGuard(projectDir, {
   // concurrent reclaimer of this generation competes for the SAME atomic
   // mkdir. The winner re-reads the guard before moving it; losers never touch
   // the guard. This avoids creating another stale-lock TOCTOU recursively.
-  const claimPath = reclaimClaimPath(projectDir, owner.token);
+  const claimPath = reclaimClaimPath(projectDir, owner.token, releaseDirectory);
   fs.mkdirSync(path.dirname(claimPath), { recursive: true });
   try {
     fs.mkdirSync(claimPath);
@@ -199,18 +253,19 @@ function recoverDeadReclaimGuard(projectDir, {
 }
 
 function acquireReclaimGuard(projectDir, {
+  releaseDirectory,
   now,
   pid,
   token,
   pidAlive,
   onReclaimGuardRecoveryClaim,
 } = {}) {
-  const guardPath = packagingReclaimGuardPath(projectDir);
+  const guardPath = packagingReclaimGuardPath(projectDir, releaseDirectory);
   try {
     fs.mkdirSync(guardPath);
   } catch (error) {
     if (error?.code === 'EEXIST') {
-      return recoverDeadReclaimGuard(projectDir, { now, pid, token, pidAlive, onReclaimGuardRecoveryClaim });
+      return recoverDeadReclaimGuard(projectDir, { releaseDirectory, now, pid, token, pidAlive, onReclaimGuardRecoveryClaim });
     }
     throw error;
   }
@@ -229,15 +284,16 @@ function acquireReclaimGuard(projectDir, {
 }
 
 function reclaimCurrentStalePackagingLock(projectDir, {
+  releaseDirectory,
   now,
   pid,
   token,
   pidAlive,
   onReclaimGuardRecoveryClaim,
 } = {}) {
-  const guard = acquireReclaimGuard(projectDir, { now, pid, token, pidAlive, onReclaimGuardRecoveryClaim });
+  const guard = acquireReclaimGuard(projectDir, { releaseDirectory, now, pid, token, pidAlive, onReclaimGuardRecoveryClaim });
   if (guard.state !== 'guard-acquired') return guard;
-  const lockPath = packagingLockPath(projectDir);
+  const lockPath = packagingLockPath(projectDir, releaseDirectory);
   try {
     // This re-read under the exclusive guard closes the stale-lock TOCTOU:
     // another contender may have already reclaimed S and acquired A before we
@@ -257,13 +313,14 @@ function reclaimCurrentStalePackagingLock(projectDir, {
 }
 
 /**
- * Atomically acquire the per-workspace package lock. A stale owner is only
+ * Atomically acquire one app's package lock. A stale owner is only
  * reclaimed after its PID is confirmed dead; ownerless/corrupt locks get a
  * five-minute grace period so a creator cannot be deleted during its tiny
  * mkdir→owner-file window. Rename-before-remove ensures cleanup targets only
  * the lock generation it inspected, never a newly acquired replacement.
  */
 export function acquirePackagingLock(projectDir = process.cwd(), {
+  releaseDirectory = RELEASE_DIRECTORY,
   now = () => Date.now(),
   pid = process.pid,
   token = crypto.randomUUID(),
@@ -271,7 +328,7 @@ export function acquirePackagingLock(projectDir = process.cwd(), {
   onMainLockContention = null,
   onReclaimGuardRecoveryClaim = null,
 } = {}) {
-  const lockPath = packagingLockPath(projectDir);
+  const lockPath = packagingLockPath(projectDir, releaseDirectory);
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
 
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -296,7 +353,7 @@ export function acquirePackagingLock(projectDir = process.cwd(), {
     } catch (error) {
       if (error?.code !== 'EEXIST') throw error;
       onMainLockContention?.();
-      const reclaim = reclaimCurrentStalePackagingLock(projectDir, { now, pid, token, pidAlive, onReclaimGuardRecoveryClaim });
+      const reclaim = reclaimCurrentStalePackagingLock(projectDir, { releaseDirectory, now, pid, token, pidAlive, onReclaimGuardRecoveryClaim });
       if (reclaim.state === 'guard-reclaiming') {
         throw new Error(`Another process is reclaiming a stale workspace package lock; retry npm run build shortly.`);
       }
@@ -304,7 +361,7 @@ export function acquirePackagingLock(projectDir = process.cwd(), {
         throw new Error(`Another process is reclaiming a stale workspace package lock (pid ${reclaim.pid}); retry npm run build shortly.`);
       }
       if (reclaim.state === 'guard-manual') {
-        throw new Error(`The stale workspace reclaim guard cannot be recovered safely automatically (age ${Math.round(reclaim.ageMs)}ms); remove ${packagingReclaimGuardPath(projectDir)} and its matching reclaim claim manually only after confirming no build is running.`);
+        throw new Error(`The stale workspace reclaim guard cannot be recovered safely automatically (age ${Math.round(reclaim.ageMs)}ms); remove ${packagingReclaimGuardPath(projectDir, releaseDirectory)} and its matching reclaim claim manually only after confirming no build is running.`);
       }
       if (reclaim.state === 'live') {
         throw new Error(`Another package build is already running for this workspace (pid ${reclaim.pid}); wait for it to finish before running npm run build again.`);
@@ -484,15 +541,18 @@ export function signMacApplications({
   return apps;
 }
 
-function runOrThrow(command, args, { cwd }) {
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit' });
+function runOrThrow(command, args, { cwd, env = process.env }) {
+  const result = spawnSync(command, args, { cwd, env, stdio: 'inherit' });
   if (result?.error || result?.status !== 0) throw commandFailure(`${path.basename(command)} ${args.join(' ')} failed.`, result);
 }
 
-function compileApplication(projectDir) {
+function compileApplication(projectDir, variant) {
+  // Old chunks must not be packaged or fingerprinted. The inputs list beside them stays.
+  for (const name of ['dist', 'dist-electron']) fs.rmSync(path.join(projectDir, variant.outputDirectory, name), { recursive: true, force: true });
+  const env = { ...process.env, APP_VARIANT: variant.name };
   const npmCli = process.env.npm_execpath;
-  if (npmCli) runOrThrow(process.execPath, [npmCli, 'run', COMPILE_SCRIPT], { cwd: projectDir });
-  else runOrThrow('npm', ['run', COMPILE_SCRIPT], { cwd: projectDir });
+  if (npmCli) runOrThrow(process.execPath, [npmCli, 'run', COMPILE_SCRIPT], { cwd: projectDir, env });
+  else runOrThrow('npm', ['run', COMPILE_SCRIPT], { cwd: projectDir, env });
 }
 
 export function electronBuilderInvocation(projectDir, {
@@ -508,7 +568,10 @@ export function electronBuilderInvocation(projectDir, {
 
 function packageApplication(projectDir, variant = appVariant()) {
   const { command, args } = electronBuilderInvocation(projectDir);
-  runOrThrow(command, [...args, ...variant.builderArguments], { cwd: projectDir });
+  const packageConfig = JSON.parse(fs.readFileSync(path.join(projectDir, 'package.json'), 'utf8'));
+  const configFile = path.join(projectDir, variant.outputDirectory, 'electron-builder.json');
+  fs.writeFileSync(configFile, `${JSON.stringify(variantBuilderConfig(packageConfig, variant), null, 2)}\n`);
+  runOrThrow(command, [...args, '--config', configFile], { cwd: projectDir });
 }
 
 export function usesMacIntegrityGate(platform = process.platform) {
@@ -519,14 +582,30 @@ export function buildMacApplication(projectDir = process.cwd(), variant = appVar
   const { identity } = readConfiguredMacSigningConfig(projectDir);
   assertMacSigningPrerequisites({ identity });
 
-  compileApplication(projectDir);
+  compileApplication(projectDir, variant);
   const releaseDir = path.join(projectDir, variant.releaseDirectory);
   const before = snapshotMacApplications(releaseDir);
+  const fingerprint = packageFingerprint(projectDir, variant);
+  const recordResult = result => fs.writeFileSync(path.join(releaseDir, RESULT_FILE), `${result}\n`);
+  if (before.size && packagedFingerprint(releaseDir) === fingerprint) {
+    try {
+      const apps = verifyMacApplications({ apps: [...before.keys()], identity });
+      recordResult('unchanged');
+      return apps;
+    } catch { /* a damaged app is packaged again below */ }
+  }
+  fs.mkdirSync(releaseDir, { recursive: true });
+  // Absent while packaging, so an interrupted run is never taken for a finished one.
+  fs.rmSync(path.join(releaseDir, FINGERPRINT_FILE), { force: true });
+  recordResult('packaging');
   packageApplication(projectDir, variant);
 
   const apps = findCurrentMacApplications(releaseDir, before);
   signMacApplications({ apps, identity });
-  return verifyMacApplications({ apps, identity });
+  verifyMacApplications({ apps, identity });
+  fs.writeFileSync(path.join(releaseDir, FINGERPRINT_FILE), `${fingerprint}\n`);
+  recordResult('packaged');
+  return apps;
 }
 
 export function buildApplication(projectDir = process.cwd(), platform = process.platform, variant = appVariant()) {
@@ -535,12 +614,12 @@ export function buildApplication(projectDir = process.cwd(), platform = process.
   // hosts. A macOS signature cannot be inspected there, so do not pretend to
   // offer the Darwin integrity guarantee or invoke codesign at all.
   if (!usesMacIntegrityGate(platform)) {
-    compileApplication(projectDir);
+    compileApplication(projectDir, variant);
     packageApplication(projectDir, variant);
     return [];
   }
   return buildMacApplication(projectDir, variant);
-  });
+  }, { releaseDirectory: variant.releaseDirectory });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === SCRIPT_PATH) {

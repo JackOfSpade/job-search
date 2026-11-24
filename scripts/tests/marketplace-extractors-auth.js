@@ -1,11 +1,12 @@
-import { withBrowserSigninOffArgs, BROWSER_SIGNIN_OFF_ARGS, nativeLoginUsesScraperBuild, nativeLoginAppleScriptTarget, ALL_COMP_SOURCE_IDS, EBAY_ACTIVE_EXTRACTOR, EBAY_SOLD_EXTRACTOR, JSDOM, MERCARI_SOLD_EXTRACTOR, NATIVE_LOGIN_PLATFORMS, NATIVE_READ_PLATFORMS, PLATFORM_AUTH_COOKIES, PLATFORM_COOKIE_DOMAINS, PLATFORM_LOGIN_URLS, POSHMARK_SOLD_EXTRACTOR, PRICE_SYNTHESIS_SCHEMA, PUPPETEER_OSCRYPT_PARITY_ARGS, SELL_PLATFORMS, SELL_PLATFORM_BY_ID, SWAPPA_SOLD_EXTRACTOR, areCaptchaResolveHostsEquivalent, assert, buildAuthAttemptRecord, buildTrustedNativeLoginVerdict, canAuthCookieBypassLoginUrl, captchaResolveHostMismatchDiagnostic, classifyIndeedSessionPreflight, classifyNativeIndeedChallengeTab, classifyVisibleWindowNavigation, computeMissingLogins, cookieListHasAuth, describeIndeedQueryOutcomes, ensureAppleEventsJsEnabled, extractAlgoliaHits, filterPriceChartingByRelevance, fs, getIndeedSessionResetOrigins, getJobLoginConfig, getLoginAutoCloseWaitReason, getSellMonitorConfig, getSoftLoginWallMatch, isAppleEventsJsDisabledError, isAptDecoApplicable, isAuthChallengeUrl, isBrowserProcessExited, isIndeedCookieDomain, isInlineLoginPlatform, isLoggedOutTitleForPlatform, isLoginUrlPath, isNativeIndeedChallengeCleared, isNativeIndeedChallengeHardBlock, isNativeIndeedChallengePending, nativeIndeedChallengeIsStalled, isNativeLoginSuccess, isPostLoginInterstitialUrl, isPriceChartingApplicable, isStrictIndeedHttpsUrl, nativeIndeedChallengeExitDisposition, nativeIndeedChallengeTabIdentity, nativeReadLoginState, nativeReadLooksChallenged, nativeReadLooksLoggedOut, nativeReadToFetchResult, os, parseAiJson, parseAptDecoComps, parseNativeReadOutput, parsePriceChartingHtml, path, priceChartingQuery, renderSessionTraceBlocks, reverbListingsToComps, selectNativeIndeedChallengeTab, selectRestorableStatuses, shouldHandoffIndeedChallengeToNative, shouldUseNativeRead, unwrapInlineExtractorItems, validateVisibleWindowUrl, visibleWindowLaunchOptions, waitForBrowserProcessExit, withAppleEventsJsEnabled } from '../test-dependencies.js';
+import { reportBrowserBuildLabel } from '../../shared/electron/ipc/bugReport/helpers.js';
+import { withBrowserSigninOffArgs, BROWSER_SIGNIN_OFF_ARGS, nativeLoginAppleScriptTarget, ALL_COMP_SOURCE_IDS, EBAY_ACTIVE_EXTRACTOR, EBAY_SOLD_EXTRACTOR, JSDOM, MERCARI_SOLD_EXTRACTOR, NATIVE_LOGIN_PLATFORMS, NATIVE_READ_PLATFORMS, PLATFORM_AUTH_COOKIES, PLATFORM_COOKIE_DOMAINS, PLATFORM_LOGIN_URLS, POSHMARK_SOLD_EXTRACTOR, PRICE_SYNTHESIS_SCHEMA, PUPPETEER_OSCRYPT_PARITY_ARGS, SELL_PLATFORMS, SELL_PLATFORM_BY_ID, SWAPPA_SOLD_EXTRACTOR, areCaptchaResolveHostsEquivalent, assert, buildAuthAttemptRecord, buildTrustedNativeLoginVerdict, canAuthCookieBypassLoginUrl, captchaResolveHostMismatchDiagnostic, classifyIndeedSessionPreflight, classifyNativeIndeedChallengeTab, classifyVisibleWindowNavigation, computeMissingLogins, cookieListHasAuth, describeIndeedQueryOutcomes, ensureAppleEventsJsEnabled, extractAlgoliaHits, filterPriceChartingByRelevance, fs, getIndeedSessionResetOrigins, getJobLoginConfig, getLoginAutoCloseWaitReason, getSellMonitorConfig, getSoftLoginWallMatch, isAppleEventsJsDisabledError, isAptDecoApplicable, isAuthChallengeUrl, isBrowserProcessExited, isIndeedCookieDomain, isInlineLoginPlatform, isLoggedOutTitleForPlatform, isLoginUrlPath, isNativeIndeedChallengeCleared, isNativeIndeedChallengeHardBlock, isNativeIndeedChallengePending, nativeIndeedChallengeIsStalled, isNativeLoginSuccess, isPostLoginInterstitialUrl, isPriceChartingApplicable, isStrictIndeedHttpsUrl, nativeIndeedChallengeExitDisposition, nativeIndeedChallengeTabIdentity, nativeReadLoginState, nativeReadLooksChallenged, nativeReadLooksLoggedOut, nativeReadToFetchResult, os, parseAiJson, parseAptDecoComps, parseNativeReadOutput, parsePriceChartingHtml, path, priceChartingQuery, renderSessionTraceBlocks, reverbListingsToComps, selectNativeIndeedChallengeTab, selectRestorableStatuses, shouldHandoffIndeedChallengeToNative, shouldUseNativeRead, unwrapInlineExtractorItems, validateVisibleWindowUrl, visibleWindowLaunchOptions, waitForBrowserProcessExit, withAppleEventsJsEnabled } from '../test-dependencies.js';
 import { CAPTCHA_RESOLVE_CHALLENGE_SELECTORS } from '../test-dependencies.js';
-import { isLoginPageCopyAntiBot } from '../../electron/ipc/accounts.js';
+import { isLoginPageCopyAntiBot } from '../../shared/electron/ipc/accounts.js';
 import { shouldAutoCloseCaptchaResolveWithoutExtractor } from '../test-dependencies.js';
 // Imported at the source: the shared test-dependencies barrel is edited by
 // other areas, and this helper is only exercised here.
-import { classifyCaptchaResolveEmptyRead, normalizeNativeTabQueryError } from '../../electron/ipc/browser/authWindows.js';
-import { getRecentLogs } from '../../electron/logger.js';
+import { classifyCaptchaResolveEmptyRead, normalizeNativeTabQueryError } from '../../shared/electron/ipc/browser/authWindows.js';
+import { getRecentLogs } from '../../shared/electron/logger.js';
 
 export default [
 {
@@ -602,7 +603,7 @@ export default [
         'a producer that stamped no phase reports null rather than a guessed one');
 
       // The producers are private to authWindows.js, so pin them at the source.
-      const authSrc = fs.readFileSync(path.join('electron', 'ipc', 'browser', 'authWindows.js'), 'utf8');
+      const authSrc = fs.readFileSync(path.join('shared', 'electron', 'ipc', 'browser', 'authWindows.js'), 'utf8');
       // The login window's fixed pre-close sleep is SKIPPED when no login was
       // confirmed. Reporting 0 there claims a wait was measured at zero; the
       // only honest value for a wait that never happened is null.
@@ -815,7 +816,7 @@ export default [
     // reads is not necessarily the inventory its own window is in.
     name: 'Native Indeed challenge poll only widens its tab search on evidence of its own window',
     run: () => {
-      const authSrc = fs.readFileSync(path.join('electron', 'ipc', 'browser', 'authWindows.js'), 'utf8');
+      const authSrc = fs.readFileSync(path.join('shared', 'electron', 'ipc', 'browser', 'authWindows.js'), 'utf8');
       assert(authSrc.includes('selectNativeIndeedChallengeTab(tabs, url, { trackedTabIdentity, sawTargetHostTab })'),
         'the poll must pass its own observation of the requested host into the selection, not let it default');
       // Ordering is load-bearing: the poll that is the FIRST to see the
@@ -882,7 +883,7 @@ export default [
         'an absent message yields null');
       // The producer must hand the poll a message that is already normalized —
       // otherwise the stored value and the dedupe key diverge again.
-      const authSrc = fs.readFileSync(path.join('electron', 'ipc', 'browser', 'authWindows.js'), 'utf8');
+      const authSrc = fs.readFileSync(path.join('shared', 'electron', 'ipc', 'browser', 'authWindows.js'), 'utf8');
       assert(authSrc.includes("normalizeNativeTabQueryError(error?.message ?? String(error), { echoedScript: script })"),
         'getNativeChromeTabs must normalize with the exact script it executed, so the echo is removed by identity');
       return { ok: true };
@@ -933,7 +934,7 @@ export default [
         'a producer that stamped neither field reports null for both');
       // The producer side: the poll must stamp them through the same update that
       // writes the rest of the evidence, or the durable record never sees them.
-      const authSrc = fs.readFileSync(path.join('electron', 'ipc', 'browser', 'authWindows.js'), 'utf8');
+      const authSrc = fs.readFileSync(path.join('shared', 'electron', 'ipc', 'browser', 'authWindows.js'), 'utf8');
       assert(/sawFirstPartyTab,\n\s+firstPollError: firstPollErrorMessage,\n\s+\}\);/.test(authSrc),
         'the poll loop must stamp sawFirstPartyTab and firstPollError onto the native-challenge record');
       return { ok: true };
@@ -1879,7 +1880,7 @@ export default [
         assert(after === corrupt, 'corrupt Preferences is NEVER overwritten (no profile reset / lost logins)');
 
         // 4. No orphaned temp file left behind.
-        const leftovers = (await fs.promises.readdir(path.dirname(prefsPath))).filter(f => f.includes('.tmp-'));
+        const leftovers = (fs.readdirSync(path.dirname(prefsPath))).filter(f => f.includes('.tmp-'));
         assert(leftovers.length === 0, `no orphaned .tmp- files (found ${JSON.stringify(leftovers)})`);
         return { ok: true };
       } finally {
@@ -2046,11 +2047,23 @@ export default [
       assert(withBrowserSigninOffArgs(['--no-sandbox']).join(' ') === '--no-sandbox --allow-browser-signin=false', 'the switch is added to a launch');
       assert(withBrowserSigninOffArgs(undefined).length === 1, 'a launch with no args still gets the switch');
       assert(withBrowserSigninOffArgs(['--allow-browser-signin=false']).length === 1, 'the switch is not added twice');
-      // The Google window runs in the scraper's own browser build: a session made
-      // in real Chrome did not survive being used from Chrome for Testing.
-      assert(nativeLoginUsesScraperBuild('google') === true, 'google signs in inside the scraping browser build');
-      assert(nativeLoginUsesScraperBuild('indeed') === false && nativeLoginUsesScraperBuild('mercari') === false,
-        'other native logins stay on real Chrome');
+      assert(reportBrowserBuildLabel('/Users/x/Library/Caches/ms-playwright/chromium-1217/a/Google Chrome for Testing') === 'Chrome for Testing (pinned 1217)'
+        && reportBrowserBuildLabel('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome') === 'system Google Chrome'
+        && reportBrowserBuildLabel('/Users/private/b') === 'other browser' && reportBrowserBuildLabel('', '—') === '—',
+      'the report names the browser build and never the path');
+      // Two Chrome builds on one profile delete each other's cookies, so no
+      // launch site may choose a browser of its own.
+      const appRoot = new URL('../../', import.meta.url);
+      const chooser = 'shared/electron/ipc/stealthBrowser.js';
+      for (const folder of ['shared/electron', 'apps/job-search/electron', 'apps/job-board/electron']) {
+        for (const entry of fs.readdirSync(new URL(`${folder}/`, appRoot), { recursive: true })) {
+          const file = `${folder}/${entry}`;
+          if (!file.endsWith('.js') || file === chooser) continue;
+          const source = fs.readFileSync(new URL(encodeURI(file), appRoot), 'utf8');
+          assert(!/\bfindSystemChromePath\b|\bfindChromePath\b|\/Applications\/Google Chrome\.app|process\.env\.CHROME_PATH/.test(source),
+            `${file} must get its browser from findSharedProfileChromePath`);
+        }
+      }
       assert(nativeLoginAppleScriptTarget('/Users/x/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing')
         === '/Users/x/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app',
         'the tab poll addresses the browser the window actually runs in');

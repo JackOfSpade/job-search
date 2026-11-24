@@ -32,7 +32,7 @@ export default [{
   run: async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-search-bar-'));
     const entry = path.join(directory, 'SearchBarProbe.jsx');
-    const searchBarPath = path.resolve('src/components/SearchBar.jsx');
+    const searchBarPath = path.resolve('shared/src/components/SearchBar.jsx');
     await fs.writeFile(entry, `
       import React, { useEffect } from 'react';
       import { ReactFlowProvider, useReactFlow } from '@xyflow/react';

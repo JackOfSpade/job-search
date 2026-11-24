@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { atomicWriteFile } from '../../electron/utils/atomicWrite.js';
+import { atomicWriteFile } from '../../shared/electron/utils/atomicWrite.js';
 
 function scratch() { return fs.mkdtempSync(path.join(os.tmpdir(), 'atomic-write-')); }
 const leftovers = dir => fs.readdirSync(dir).filter(name => name.endsWith('.tmp') || name.includes('.tmp-'));

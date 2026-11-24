@@ -19,8 +19,8 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { app } from 'electron';
 import { JSDOM } from 'jsdom';
-import { atomicWriteJson } from '../../electron/utils/pathSafety.js';
-import { createAuthorityLedgerStore, openAuthorityLedgerStore } from '../../electron/ipc/applicationAuthorityLedgerStore.js';
+import { atomicWriteJson } from '../../shared/electron/utils/pathSafety.js';
+import { createAuthorityLedgerStore, openAuthorityLedgerStore } from '../../apps/job-board/electron/ipc/applicationAuthorityLedgerStore.js';
 import {
   buildCareerSourceCorpus,
   careerSnapshotStorageRoot,
@@ -29,7 +29,7 @@ import {
   validateCurrentCareerSnapshot,
   verbatimCareerTranscriptionAuditReceipt,
   writeCareerSnapshotAtomically,
-} from '../../electron/ipc/careerSnapshot.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
 import {
   __projectLocalApplicationJobForAcceptanceHarness,
   __reserveNextLocalApplicationJobIdForAcceptanceHarness,
@@ -37,13 +37,13 @@ import {
   discoverLocalApplicationJobs,
   localApplicationStatus,
   queueLocalApplicationJob,
-} from '../../electron/ipc/localAiApplication.js';
-import { formatOriginalJobListingMarkdown, sanitizeApplicationBundlePart } from '../../electron/ipc/applicationBundle.js';
+} from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { formatOriginalJobListingMarkdown, sanitizeApplicationBundlePart } from '../../apps/job-board/electron/ipc/applicationBundle.js';
 import {
   __captureApplicationSyncWorkspaceIdentityForTests,
   __resetApplicationSyncWorkspacesForTests,
   registerApplicationSyncWorkspace,
-} from '../../electron/ipc/applicationSync.js';
+} from '../../apps/job-board/electron/ipc/applicationSync.js';
 import {
   captureRegularFileSnapshot,
   sameFileIdentity,
@@ -1223,7 +1223,7 @@ function careerImportDocumentPosition(hubPosition) {
 
 function buildCareerImportDocument(hubPosition, careerFile) {
   // The production OS-drop factory uses only { filename, filePath } for a
-  // document node (src/utils/dragUtils.js). `locked` is the one intentional
+  // document node (shared/src/utils/dragUtils.js). `locked` is the one intentional
   // safety addition: DocumentNode treats it as read-only, while the hub-drop
   // extractor still accepts this node because it keys only on type/filePath.
   return {
@@ -1758,7 +1758,7 @@ export async function pinAndQueue({ canvas, userData, destination, cardName, req
   } catch (error) {
     // The app-authored folder contains private career context.  If the pointer
     // could not be committed, remove it through the production ownership API.
-    const { discardLocalApplicationJob } = await import('../../electron/ipc/localAiApplication.js');
+    const { discardLocalApplicationJob } = await import('../../apps/job-board/electron/ipc/localAiApplication.js');
     await discardLocalApplicationJob(queued.id, canvas).catch(() => {});
     throw error;
   }

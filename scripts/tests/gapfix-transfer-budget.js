@@ -39,8 +39,8 @@ import {
   ARGUMENT_LATER_RELEVANCE_SPAN_RULE, ARGUMENT_RELEVANCE_SPAN_RULE, EXPLICIT_TRANSFER_BUDGET_RULE, MAX_EXPLICIT_TRANSFER_PARAGRAPHS,
   TRANSFER_BENEFIT_CLASSES, TRANSFER_BENEFIT_CLASS_NAMES, TRANSFER_BENEFIT_SUPPORT_RULE, checkParagraphArgumentLinks,
   checkTransferBenefitSupport, evaluateCoverLetterChecks, explicitTransferOwed,
-} from '../../electron/ipc/coverLetterChecks.js';
-import { PASTE_CHECK_PROSE_UNITS, pasteReportableCheckIds } from '../../electron/ipc/localAiApplication.js';
+} from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
+import { PASTE_CHECK_PROSE_UNITS, pasteReportableCheckIds } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures: three unrelated careers. Each domain has an opening that makes no

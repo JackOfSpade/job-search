@@ -1068,7 +1068,7 @@ test('pickCandidateIdsFromPrompt reads the candidate ids the judge prompt printe
 });
 
 test('validatePickRanking accepts a well-formed ranking and rejects malformed ones', async () => {
-  const verify = await import('../electron/ipc/applicationWriteVerify.js');
+  const verify = await import('../apps/job-board/electron/ipc/applicationWriteVerify.js');
   assert.deepEqual(validatePickRanking(verify, PICK_PROMPT, pickAnswer(['candidate-2', 'candidate-1'])), ['candidate-2', 'candidate-1']);
   const fenced = `\`\`\`json\n${pickAnswer()}\n\`\`\``;
   assert.deepEqual(validatePickRanking(verify, PICK_PROMPT, fenced), ['candidate-1', 'candidate-2']);

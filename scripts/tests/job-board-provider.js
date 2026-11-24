@@ -4,45 +4,45 @@ import path from 'node:path';
 import { bundleComponent, withDom } from './fixtures/practice-connector/mountComponent.js';
 import { readFileSync } from 'node:fs';
 import { JSDOM, VirtualConsole } from 'jsdom';
-import { buildOverlayScript, linkDetailOverlayPages, overlayControlPage, overlayTabLayout, updateOverlay as paintScraperOverlay } from '../../electron/ipc/browser/scraperOverlay.js';
+import { buildOverlayScript, linkDetailOverlayPages, overlayControlPage, overlayTabLayout, updateOverlay as paintScraperOverlay } from '../../shared/electron/ipc/browser/scraperOverlay.js';
 import { runInNewContext } from 'node:vm';
-import { isJobBoardUserCancellation, isLegacyUnbucketedJobBoard, validateJobBoardTaxonomy } from '../../src/utils/jobBoardAiProvider.js';
-import { attachCompensationRemoteResidences, combineSignature, emptyReplacementIneligibilityReason, isLegacyCombineSignature, moduleCombineFingerprint, moduleFingerprint, normalizeJobMatchScore, parseCombineSignature, shouldKeepCompletedBoardSnapshotVisible, staleReason, unionScoredJobs } from '../../src/nodes/jobboard/mergeJobs.js';
-import { buildJobTreeNodes, compareJobsByFitAndPreference } from '../../src/nodes/jobsearch/buildJobTree.js';
+import { isJobBoardUserCancellation, isLegacyUnbucketedJobBoard, validateJobBoardTaxonomy } from '../../shared/src/utils/jobBoardAiProvider.js';
+import { attachCompensationRemoteResidences, combineSignature, emptyReplacementIneligibilityReason, isLegacyCombineSignature, moduleCombineFingerprint, moduleFingerprint, normalizeJobMatchScore, parseCombineSignature, shouldKeepCompletedBoardSnapshotVisible, staleReason, unionScoredJobs } from '../../shared/src/nodes/jobboard/mergeJobs.js';
+import { buildJobTreeNodes, compareJobsByFitAndPreference } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 import {
   allocateJobBoardAdmissionOrder,
   isJobSearchConnectedToBoard,
   normalizeJobBoardRecoveryTimestamp,
   remapCopiedJobModuleReferences,
-} from '../../src/utils/jobBoardSearchSelection.js';
-import { createModuleRunQueue } from '../../src/utils/moduleRunQueue.js';
-import { createJobSearchCoordinatorRegistry } from '../../src/utils/jobSearchCoordinatorRegistry.js';
+} from '../../shared/src/utils/jobBoardSearchSelection.js';
+import { createModuleRunQueue } from '../../shared/src/utils/moduleRunQueue.js';
+import { createJobSearchCoordinatorRegistry } from '../../shared/src/utils/jobSearchCoordinatorRegistry.js';
 import {
   exactPausedSourceTerminalOutcome,
   isMergeableTerminalJobSearchOutcome,
   resolveExactPausedJobBoardTerminal,
   terminalJobSearchOutcome,
-} from '../../src/utils/jobBoardPausedSourceContinuation.js';
-import { effectiveJobSourceCardRunId } from '../../src/utils/jobSourceWarningPolicy.js';
-import { sanitizeNodesForSave } from '../../src/utils/serializationUtils.js';
-import { applyManualAiRetirementReceiptsToNodes, collectDeletedManualAiWorkflowNodes, retireDeletedManualAiRuns } from '../../src/utils/canvasInteractions.js';
-import { collectJobBoardsAffectedByDeletion, getActiveJobBoardSearchReferenceIds, getClearCanvasRetainedNodes, getJobWorkflowDeletionLifecycleRevision, isClearCanvasDeletionFenceIntact, isJobWorkflowDeletionPending, jobBoardHasCancellableRecovery, markJobWorkflowDeletionPending, settleJobWorkflowDeletion, subscribeJobWorkflowDeletionLifecycle } from '../../src/utils/nodeDeletionLifecycle.js';
-import { boundedCombinedSourceRuns } from '../../src/utils/jobBoardProvenance.js';
+} from '../../shared/src/utils/jobBoardPausedSourceContinuation.js';
+import { effectiveJobSourceCardRunId } from '../../shared/src/utils/jobSourceWarningPolicy.js';
+import { sanitizeNodesForSave } from '../../shared/src/utils/serializationUtils.js';
+import { applyManualAiRetirementReceiptsToNodes, collectDeletedManualAiWorkflowNodes, retireDeletedManualAiRuns } from '../../shared/src/utils/canvasInteractions.js';
+import { collectJobBoardsAffectedByDeletion, getActiveJobBoardSearchReferenceIds, getClearCanvasRetainedNodes, getJobWorkflowDeletionLifecycleRevision, isClearCanvasDeletionFenceIntact, isJobWorkflowDeletionPending, jobBoardHasCancellableRecovery, markJobWorkflowDeletionPending, settleJobWorkflowDeletion, subscribeJobWorkflowDeletionLifecycle } from '../../shared/src/utils/nodeDeletionLifecycle.js';
+import { boundedCombinedSourceRuns } from '../../shared/src/utils/jobBoardProvenance.js';
 import {
   hasCheckpointedPostCollectionAnalysis,
-} from '../../src/utils/jobBoardRecoveryAdmission.js';
-import { classifyJobBoardSourceAdmission, partitionJobBoardSourceAdmissions } from '../../src/utils/jobBoardSourceAdmission.js';
+} from '../../apps/job-search/src/utils/jobBoardRecoveryAdmission.js';
+import { classifyJobBoardSourceAdmission, partitionJobBoardSourceAdmissions } from '../../shared/src/utils/jobBoardSourceAdmission.js';
 import {
   jobCareerImportConsumptionPatch,
   retryableUnstartedJobCareerImportCapability,
   retryableCancelledJobCareerImportCapability,
   freshJobCareerImportCapability,
-} from '../../src/utils/jobCareerImportCapability.js';
-import { approveCareerImportCompilation, approvedCareerImportCompilation, beginCareerImportCompilation, careerImportCompilationAdmission, careerImportCompilationMatches, compileBeforeCareerProvider, currentApprovedCareerImportSnapshot, failCareerImportCompilation, resumableCareerImportCompilation } from '../../src/utils/jobCareerCompilationReceipt.js';
-import { buildJobCareerQueryCacheKey, careerSnapshotBindingMatches } from '../../src/utils/jobCareerSnapshotBinding.js';
-import { jobSearchDateDiagnosticPatch, jobSearchDateRetentionReason } from '../../src/utils/jobSearchDateDiagnostics.js';
-import { buildJobHubCareerClearPatch } from '../../src/utils/hubDropEligibility.js';
-import { clickNextPage, clickLoadMore, zipRecruiterDetailGapMs, providerTotalShortfallRecoveryReceipt, resolveManualSourceStopReason, zipRecruiterProviderShortfallRecoveryOutcome, zipRecruiterProviderTotalShortfallWarning } from '../../electron/ipc/browser/manualScraper.js';
+} from '../../shared/src/utils/jobCareerImportCapability.js';
+import { approveCareerImportCompilation, approvedCareerImportCompilation, beginCareerImportCompilation, careerImportCompilationAdmission, careerImportCompilationMatches, compileBeforeCareerProvider, currentApprovedCareerImportSnapshot, failCareerImportCompilation, resumableCareerImportCompilation } from '../../shared/src/utils/jobCareerCompilationReceipt.js';
+import { buildJobCareerQueryCacheKey, careerSnapshotBindingMatches } from '../../shared/src/utils/jobCareerSnapshotBinding.js';
+import { jobSearchDateDiagnosticPatch, jobSearchDateRetentionReason } from '../../shared/src/utils/jobSearchDateDiagnostics.js';
+import { buildJobHubCareerClearPatch } from '../../shared/src/utils/hubDropEligibility.js';
+import { clickNextPage, clickLoadMore, zipRecruiterDetailGapMs, providerTotalShortfallRecoveryReceipt, resolveManualSourceStopReason, zipRecruiterProviderShortfallRecoveryOutcome, zipRecruiterProviderTotalShortfallWarning } from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
 
 import careerCompilationQueueTests from './careerCompilationQueueFixture.mjs';
 
@@ -84,7 +84,7 @@ export default [
         assert(list.get('ic-tab-role').textContent === '' && list.get('ic-count').textContent === '20');
         assert(detail.get('ic-count').textContent === '12', 'a retired detail page receives no further paints');
       } finally { unlink(); for (const dom of doms) dom.window.close(); }
-      const source = readFileSync(new URL('../../electron/ipc/browser/manualScraper/expandByNavigation.js', import.meta.url), 'utf8');
+      const source = readFileSync(new URL('../../apps/job-search/electron/ipc/browser/manualScraper/expandByNavigation.js', import.meta.url), 'utf8');
       const cleanupStart = source.indexOf('    detailPacing.lastNavigationAt = lastDetailNavigationAt;');
       const cleanupEnd = source.indexOf('  // If the main page was used as fallback', cleanupStart);
       const cleanup = source.slice(cleanupStart, cleanupEnd);
@@ -95,7 +95,7 @@ export default [
   {
     name: 'ZipRecruiter clearance starts its next-request cooldown after the human solve',
     async run() {
-      const source = readFileSync(new URL('../../electron/ipc/browser/manualScraper/expandByNavigation.js', import.meta.url), 'utf8');
+      const source = readFileSync(new URL('../../apps/job-search/electron/ipc/browser/manualScraper/expandByNavigation.js', import.meta.url), 'utf8');
       const begin = source.indexOf('              const postWaitSignals = await getChallengeSignals(fetchPage);');
       const end = source.indexOf("              recordManualScraperTelemetry({\n                phase: 'detail-challenge', srcName:", begin);
       const gapStart = source.indexOf("      const detailGapMs = sourceId === 'ziprecruiter'");
@@ -176,7 +176,7 @@ export default [
   {
     name: 'a candidate snapshot failure cannot resurrect fresh or resumed scoring after saved Pause',
     async run() {
-      const source = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const source = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const anchors = ['// This is the durable boundary between collection and preference',
         '// Persist the raw gathered universe before preference filtering just as'];
       const pin = 'a'.repeat(64);
@@ -233,7 +233,7 @@ export default [
   {
     name: 'paused scoring respects live locks before both populated scoring and empty finalization lane turns',
     async run() {
-      const source = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const source = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const start = source.indexOf('const resumeScoring = useCallback(') + 'const resumeScoring = useCallback('.length;
       const end = source.indexOf('\n  }, [', start) + '\n  }'.length;
       const ref = current => ({ current });
@@ -305,7 +305,7 @@ export default [
   {
     name: 'completed Board leaves no stale Search cleanup marker after automatic receipt-only reconciliation',
     async run() {
-      const source = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const source = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const callback = name => {
         const start = source.indexOf(`const ${name} = useCallback(`) + `const ${name} = useCallback(`.length;
         const end = source.indexOf('\n  }, [', start) + '\n  }'.length;
@@ -376,7 +376,7 @@ export default [
         { providerGathered: false }, { runId: 'another-run' }, { careerSnapshotId: 'b'.repeat(64) },
         { operationAuthority: { semanticBase: { ...offer.operationAuthority.semanticBase, kind: 'search' } } },
       ]) assert(!hasCheckpointedPostCollectionAnalysis({ ...offer, ...changed }), 'an unfinished provider phase or another generation must not borrow this proof');
-      const search = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const route = search.slice(search.indexOf('if (hasCheckpointedPostCollectionAnalysis(offer))'), search.indexOf('const admissionToken = Symbol(`resume-job-search'));
       let called = 0;
       const context = { offer, providerPhaseOnly: true, id: 'hub', manualAiRunId: 'saved-ai', queueManagedByBoard: true,
@@ -431,7 +431,7 @@ export default [
       assert(careerSnapshotBindingMatches(node.data.resolvedRolesMeta, firstSnapshotId)
         && !careerSnapshotBindingMatches(node.data.resolvedRolesMeta, replacementSnapshotId),
       'a retained role plan becomes unusable when its career snapshot id changes');
-      const renderer = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const renderer = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       assert(renderer.includes('roleLockMatchesBrief(laneTurnData, pinnedCareerSnapshotId)')
         && renderer.includes('queryCareerSnapshotId: pinnedCareerSnapshotId')
         && renderer.includes('pendingCareerSnapshotId: pinnedCareerSnapshotId')
@@ -537,7 +537,7 @@ export default [
       });
       assert(careerImportCompilationAdmission({ careerImportCompilation: failed }, { generation }).kind === 'failed',
         'source mutation/compile failure remains a compiler retry state and cannot consume provider admission');
-      const renderer = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const renderer = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       assert(renderer.includes("reason: 'career-compiling'"),
       'a search waits while its career files compile instead of running without them');
       return { compilingDeferred: true, staleCompletionFenced: true, approvedPinned: true, failedRetryable: true };
@@ -583,7 +583,7 @@ export default [
           && restarted.manualAiRunId === runId,
         'only the current failed/compiling receipt may restart the exact career handoff; wrong-run, approved, and replacement states cannot be reinterpreted as a compiler recovery',
       );
-      const renderer = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const renderer = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const careerRouteStart = renderer.indexOf('if (isCareerCompilationTask(resume?.task)) {');
       const sidecarRouteStart = renderer.indexOf('if (!canvasFilePath || !window.electronAPI?.peekJobRun)', careerRouteStart);
       const careerRoute = renderer.slice(careerRouteStart, sidecarRouteStart);
@@ -661,7 +661,7 @@ export default [
         && classifyJobBoardSourceAdmission(approvedNode).kind === 'fresh-imported-input'
         && careerImportCompilationAdmission(approvedNode.data, { generation }).kind === 'approved',
       'failed, malformed, or mismatched compiler receipts must block Board readiness even when retained files and a fresh capability survive; malformed ids cannot even mint an approved receipt, and only the exact approved canonical pin is fresh');
-      const renderer = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const renderer = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       assert(renderer.includes('Retry Career Compilation')
         && renderer.includes('currentApprovedCareerImportSnapshot(data')
         && renderer.includes('const careerCompilationRetryOwnsBanner = careerCompilationFailed')
@@ -768,7 +768,7 @@ export default [
           ],
         }),
       'a changed terminal sibling, explicitly locked or already-stale boards, topology changes, duplicate records, and non-completed boards still use the ordinary stale path');
-      const boardSource = readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const boardSource = readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       assert(boardSource.includes('shouldKeepCompletedBoardSnapshotVisible({')
         && boardSource.includes('keepCompletedSnapshotDuringActiveSearch({')
         && boardSource.includes('previous completed results remain visible while connected Search updates')
@@ -827,7 +827,7 @@ export default [
         },
         'indeed',
       );
-      const sourceCard = readFileSync(new URL('../../src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
+      const sourceCard = readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
       assert(standaloneRunId === 'legacy-paused-run'
         && staleRunId === 'older-run'
         && explicitMissingRunId === null
@@ -1157,7 +1157,7 @@ export default [
         === JSON.stringify(['copy-search-b-reconnect']),
       'a copied selected Search must retain its allow-list identity while temporarily disconnected, so reconnecting the copy does not lose the user’s selection intent');
 
-      const actions = readFileSync(new URL('../../src/hooks/useCanvasActions.js', import.meta.url), 'utf8');
+      const actions = readFileSync(new URL('../../shared/src/hooks/useCanvasActions.js', import.meta.url), 'utf8');
       assert((actions.match(/remapCopiedJobModuleReferences\(/g) || []).length === 2,
         'both direct duplicate and clipboard paste must run the graph-aware Board selection remap after allocating the complete batch id map');
       return {
@@ -1352,7 +1352,7 @@ export default [
         && !Object.hasOwn(legacyNoCountCopy.data, 'combineSignature'),
       'a legacy terminal Board with no result count or copied cards is unverified and must start empty rather than masquerade as a completed zero-result copy');
 
-      const actions = readFileSync(new URL('../../src/hooks/useCanvasActions.js', import.meta.url), 'utf8');
+      const actions = readFileSync(new URL('../../shared/src/hooks/useCanvasActions.js', import.meta.url), 'utf8');
       assert((actions.match(/const retainedNewNodeIds = new Set\(newNodes\.map/g) || []).length === 2
         && actions.includes('retainedNewNodeIds.has(source) && retainedNewNodeIds.has(target)'),
       'direct duplicate and clipboard paste must omit edges to display children removed from an incomplete Board cascade copy');
@@ -1781,7 +1781,7 @@ export default [
   {
     name: 'Job Search recovery cards give one owner and safe continuation choices',
     run() {
-      const search = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const recoveryStart = search.indexOf('const showUnfinishedRunBanner = Boolean(');
       const savedPanelStart = search.indexOf('const savedAnalysisPanel = shouldShowSavedAnalysisPanel && compactSavedRunTools && hasCompactSavedRunTool ? (', recoveryStart);
       const resumeBannerStart = search.indexOf('const resumeBanner = showUnfinishedRunBanner ? (', savedPanelStart);
@@ -1815,7 +1815,7 @@ export default [
   {
     name: 'suppressed recovery offers never report Resume or Finish as visible',
     run() {
-      const search = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const offerStart = search.indexOf('const recoveryBannerReasons = [');
       const offerEnd = search.indexOf('const shouldShowSavedAnalysisPanel =', offerStart);
       const offer = search.slice(offerStart, offerEnd);
@@ -1833,7 +1833,7 @@ export default [
   {
     name: 'Saved-job re-evaluation failure copy never offers retry and describes the route that can make it available',
     run() {
-      const done = readFileSync(new URL('../../src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
+      const done = readFileSync(new URL('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
       const noticeStart = done.indexOf('const reanalysisNoticeText = ');
       const noticeEnd = done.indexOf('\n\n  return (', noticeStart);
       const notice = done.slice(noticeStart, noticeEnd);
@@ -1849,7 +1849,7 @@ export default [
   {
     name: 'Current completed snapshots expose only compact audit tools while stale recovery retains re-score',
     run() {
-      const search = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const panelStart = search.indexOf('const savedAnalysisPanel = shouldShowSavedAnalysisPanel && compactSavedRunTools && hasCompactSavedRunTool ? (');
       const compactEnd = search.indexOf(') : shouldShowSavedAnalysisPanel && !compactSavedRunTools ? (', panelStart);
       const panelEnd = search.indexOf('\n\n  // Non-blocking "resume an unfinished run?"', compactEnd);
@@ -1873,7 +1873,7 @@ export default [
   {
     name: 'Job Search explicit manual-AI cancellation cannot race its auto-retirement effect',
     run() {
-      const search = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const settlementStart = search.indexOf('const settleManualAiRetirement = useCallback');
       const settlementEnd = search.indexOf('const completeManualAiRun = useCallback', settlementStart);
       const settlement = search.slice(settlementStart, settlementEnd);
@@ -1995,7 +1995,7 @@ export default [
       // UI writes can be batched independently of the queue callbacks.  The
       // renderer therefore needs its own post-await acknowledgement clear,
       // rather than relying only on onStart's earlier callback.
-      const search = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const handlerStart = search.indexOf('const handleResumeRun = useCallback');
       const handlerEnd = search.indexOf('resumeInterruptedRunRef.current = handleResumeRun;', handlerStart);
       const handler = search.slice(handlerStart, handlerEnd);
@@ -2019,7 +2019,7 @@ export default [
   {
     name: 'Quitting from a paused sources-ready Job Search preserves the whole Solve web',
     run() {
-      const search = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const resetStart = search.indexOf('const resetHandler = useCallback');
       const resetEnd = search.indexOf('// Non-API scoring is controlled', resetStart);
       // The quit-preservation branch lives inside resetHandler; slice exactly
@@ -2072,7 +2072,7 @@ export default [
   {
     name: 'Job Search automatic continuations honor Board ownership at admission and lane start',
     run() {
-      const search = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
 
       const usaStart = search.indexOf('const triggerUSAJobsBackgroundSearch = useCallback');
       const usaEnd = search.indexOf('const handleJobsSettingsChange = useCallback', usaStart);
@@ -2117,7 +2117,7 @@ export default [
         { code: 'JOB_OFFICIAL_REFRESH_CANCELLED', pausedForQuit: true })),
       'an official-posting refresh aborted by an app quit is a saved pause, not a user cancellation');
 
-      const board = readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const board = readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       const taxonomyCancellation = board.indexOf('stage=taxonomy');
       const taxonomyFailure = board.indexOf('Bucketing failed; preserving prior board');
       const compensationCancellation = board.indexOf('stage=compensation');
@@ -2212,7 +2212,7 @@ export default [
         'numeric strings retain fractional scores used by a legacy canvas');
       assert(normalizeJobMatchScore('not-a-score') === 0 && normalizeJobMatchScore(Infinity) === 0,
         'invalid/non-finite values still use the safe zero fallback');
-      const board = readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const board = readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       assert(board.includes('matchScore: normalizeJobMatchScore(j.matchScore)'),
         'the IPC taxonomy projection must use the shared score normalization boundary');
       return { numericString: normalizeJobMatchScore('80') };
@@ -2320,7 +2320,7 @@ export default [
       };
       assert(moduleFingerprint([changedPreference]) !== moduleFingerprint([refreshedEvidence]),
         'updated independently verified preference evidence must make Re-combine available');
-      const tree = readFileSync(new URL('../../src/nodes/jobsearch/buildJobTree.js', import.meta.url), 'utf8');
+      const tree = readFileSync(new URL('../../shared/src/nodes/jobsearch/buildJobTree.js', import.meta.url), 'utf8');
       assert(tree.includes('preferenceAssessment: job.preferenceAssessment')
         && tree.includes('.sort(compareJobsByFitAndPreference)'),
       'tree construction must preserve the preference assessment and use the shared comparator for cards');
@@ -2348,7 +2348,7 @@ export default [
       // that both UI transition points use the shared predicate: the initial
       // click must not open a doomed dialog and confirm must re-check current
       // inputs rather than trusting the state that opened it.
-      const board = readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const board = readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       const confirmStart = board.indexOf('const confirmEmptyReplacement');
       const confirmEnd = board.indexOf('const cleanupBoard', confirmStart);
       const confirm = board.slice(confirmStart, confirmEnd);
@@ -2376,8 +2376,8 @@ export default [
       // than this small seam. Pin the exact source-level ordering and cleanup
       // contract, while the per-origin data transform above is exercised as
       // real executable code.
-      const board = readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
-      const preload = readFileSync(new URL('../../electron/preload.js', import.meta.url), 'utf8');
+      const board = readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const preload = readFileSync(new URL('../../shared/electron/preload.js', import.meta.url), 'utf8');
       const main = readAllJobsSources();
       const combineStart = board.indexOf('const handleCombine');
       const combineEnd = board.indexOf('\n  return (', combineStart);
@@ -2512,7 +2512,7 @@ export default [
       // The queue's executable FIFO/cancellation coverage lives in
       // job-run-staging. Pin this component's integration and ordering without
       // mounting a ReactFlow/Electron tree.
-      const board = readFileSync(new URL('../../src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const board = readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       const combineStart = board.indexOf('const handleCombine');
       const combineEnd = board.indexOf('\n  return (', combineStart);
       const combine = board.slice(combineStart, combineEnd);
@@ -2535,7 +2535,7 @@ export default [
         'await completeManualAiRun(manualAiRunId);',
         committedBoundaryAt,
       );
-      assert(board.includes("import { useModuleRunQueue } from '../contexts/useModuleRunQueue';")
+      assert(board.includes("import { useModuleRunQueue } from '../../../../shared/src/contexts/useModuleRunQueue';")
         && board.includes('const moduleRunQueue = useModuleRunQueue();')
         && leaseAt >= 0 && combine.includes("lane: 'job-search'")
         && snapshotAt > leaseAt && combine.includes('lease?.release()')
@@ -2644,7 +2644,7 @@ export default [
   {
     name: 'Job Search rechecks platform verification at the live queue turn without blocking Board-owned saved scoring',
     run() {
-      const search = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const pipelineStart = search.indexOf('const runPipeline = useCallback');
       const pipelineEnd = search.indexOf('const startProcessing = useCallback', pipelineStart);
       const pipeline = search.slice(pipelineStart, pipelineEnd);
@@ -2681,7 +2681,7 @@ export default [
   {
     name: 'Job Search accepts native and document-node career drops while connections verify, compiling before provider work',
     run() {
-      const search = readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const compileStart = search.indexOf('const compileCareerFiles = useCallback');
       const compileEnd = search.indexOf('const startProcessingWithProfile = useCallback', compileStart);
       const compile = search.slice(compileStart, compileEnd);
@@ -2804,7 +2804,7 @@ export default [
         providerGathered: 48,
         retryStatus: 'blank-after-reload',
       });
-      const scraper = readFileSync(new URL('../../electron/ipc/browser/manualScraper.js', import.meta.url), 'utf8');
+      const scraper = readFileSync(new URL('../../apps/job-search/electron/ipc/browser/manualScraper.js', import.meta.url), 'utf8');
       const jobsIpc = readJobsSources('jobs', 'searchHandlers');
 
       assert(firstBlank === 'retry'

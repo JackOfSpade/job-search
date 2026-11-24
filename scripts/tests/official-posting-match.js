@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import {
   careersPageEmployerFromTitle, classifyOfficialSourceHost, extractAtsTenant, isAggregatorHost, isKnownAtsHost,
   proveEmployerDomain, strictEmployerEqual,
-} from '../../electron/ipc/officialSourceHosts.js';
+} from '../../shared/electron/ipc/officialSourceHosts.js';
 import {
   consolidatedSinglePlace, coreTitle, descriptionOverlap, frozenOfficialEmployer, isSingleStatedPlace,
   locationsCompatible, posterEmployerSignals, resolveScrapedEmployer,
-} from '../../electron/ipc/officialPostingMatch.js';
+} from '../../shared/electron/ipc/officialPostingMatch.js';
 
 const EMPLOYER = 'Northwind Labs';
 const DESCRIPTION = 'Design reliable ledger reconciliation services for regional dispatch teams. '

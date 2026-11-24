@@ -2,12 +2,12 @@ import { assert } from './testHelpers.js';
 import {
   claudeUsageLimit, clearClaudeUsageLimit, recheckClaudeUsageAfterWake, reportClaudeUsageLimit,
   setClaudeAccountLayerForTest, waitForClaudeUsage,
-} from '../../electron/ipc/claudePause.js';
+} from '../../shared/electron/ipc/claudePause.js';
 import {
   claudePauseDiagnosticsMarkdown, recordClaudePauseEvent, resetClaudePauseDiagnosticsForTest,
-} from '../../electron/ipc/claudePauseDiagnostics.js';
-import { generateMarkdown } from '../../electron/ipc/bugReport.js';
-import { applyBugReportCode } from '../../src/utils/bugReportCodes.js';
+} from '../../shared/electron/ipc/claudePauseDiagnostics.js';
+import { generateMarkdown } from '../../shared/electron/ipc/bugReport.js';
+import { applyBugReportCode } from '../../shared/src/utils/bugReportCodes.js';
 
 const HEADING = '## Claude Usage Pauses (CLAUDEPAUSE)';
 const rowLines = markdown => markdown.split('\n').filter(line => /^- \d{4}-\d{2}-\d{2}T/u.test(line));

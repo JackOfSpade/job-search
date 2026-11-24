@@ -1,8 +1,8 @@
 import { JSDOM } from 'jsdom';
-import { renderMarkdown } from '../../src/utils/markdownRenderer.js';
-import { escapeHtmlAttribute, normalizeExternalHttpUrl, normalizeMarkdownUrl } from '../../src/utils/urlSafety.js';
-import { openExternalFailureMessage, openExternalUrl } from '../../src/utils/openExternal.js';
-import { isGoogleJobsInternalUrl, normalizeJobListingExternalUrl, summarizeJobListingUrl } from '../../src/utils/jobListingUrl.js';
+import { renderMarkdown } from '../../shared/src/utils/markdownRenderer.js';
+import { escapeHtmlAttribute, normalizeExternalHttpUrl, normalizeMarkdownUrl } from '../../shared/src/utils/urlSafety.js';
+import { openExternalFailureMessage, openExternalUrl } from '../../shared/src/utils/openExternal.js';
+import { isGoogleJobsInternalUrl, normalizeJobListingExternalUrl, summarizeJobListingUrl } from '../../shared/src/utils/jobListingUrl.js';
 import { describeUnexpectedNetworkTarget } from '../test-stubs/networkGuard.mjs';
 import { assert } from './testHelpers.js';
 

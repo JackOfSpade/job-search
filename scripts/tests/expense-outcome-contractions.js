@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { __pasteUnitGroundingErrorsForTests } from '../../electron/ipc/localAiApplication.js';
-import { namedTermFindings } from '../../electron/ipc/applicationClaimGrounding.js';
-import { supportsExpensePurpose } from '../../electron/ipc/expenseOutcomeEquivalence.js';
+import { __pasteUnitGroundingErrorsForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { namedTermFindings } from '../../apps/job-board/electron/ipc/applicationClaimGrounding.js';
+import { supportsExpensePurpose } from '../../apps/job-board/electron/ipc/expenseOutcomeEquivalence.js';
 
 const careers = [
   { work: 'catalog service', kind: 'hosting', place: 'library' },
@@ -88,20 +88,20 @@ export default [{
 }, {
   name: 'Sabotage: disabling either precision fence fails its positive or adjacent-name proof',
   async run() {
-    const outcomeSource = fs.readFileSync(fileURLToPath(new URL('../../electron/ipc/expenseOutcomeEquivalence.js', import.meta.url)), 'utf8');
+    const outcomeSource = fs.readFileSync(fileURLToPath(new URL('../../apps/job-board/electron/ipc/expenseOutcomeEquivalence.js', import.meta.url)), 'utf8');
     const outcomeFence = 'if (![...claimWork].some(word => sourceWork.has(word))) continue;';
     assert.ok(outcomeSource.includes(outcomeFence));
     const sabotagedOutcome = await import(`data:text/javascript;base64,${Buffer.from(outcomeSource.replace(outcomeFence, '')).toString('base64')}`);
     assert.equal(supportsExpensePurpose('We moved an unrelated system to reduce hosting expense.', [quoteFor(careers[0])]), false);
     assert.equal(sabotagedOutcome.supportsExpensePurpose('We moved an unrelated system to reduce hosting expense.', [quoteFor(careers[0])]), true);
-    const nameSource = fs.readFileSync(fileURLToPath(new URL('../../electron/ipc/applicationClaimGrounding.js', import.meta.url)), 'utf8');
+    const nameSource = fs.readFileSync(fileURLToPath(new URL('../../apps/job-board/electron/ipc/applicationClaimGrounding.js', import.meta.url)), 'utf8');
     const nameFence = 'if (NAME_CONTRACTIONS.has(String(piece).toLowerCase().replace(APOSTROPHES, "\'"))) return false;';
     assert.ok(nameSource.includes(nameFence));
-    const dependencyUrl = new URL('../../electron/ipc/coverLetterChecks.js', import.meta.url).href;
-    const escapeUrl = new URL('../../src/utils/regexEscape.js', import.meta.url).href;
+    const dependencyUrl = new URL('../../apps/job-board/electron/ipc/coverLetterChecks.js', import.meta.url).href;
+    const escapeUrl = new URL('../../shared/src/utils/regexEscape.js', import.meta.url).href;
     const copiedNameSource = nameSource
       .replace("from './coverLetterChecks.js'", `from '${dependencyUrl}'`)
-      .replace("from '../../src/utils/regexEscape.js'", `from '${escapeUrl}'`);
+      .replace("from '../../../../shared/src/utils/regexEscape.js'", `from '${escapeUrl}'`);
     const sabotagedName = await import(`data:text/javascript;base64,${Buffer.from(copiedNameSource.replace(nameFence, '')).toString('base64')}`);
     assert.ok(!namedTermFindings("For this role, I've maintained records.", ['I maintained records.'], nameCtx).some(item => item.term === "I've"));
     assert.ok(sabotagedName.namedTermFindings("For this role, I've maintained records.", ['I maintained records.'], nameCtx).some(item => item.term === "I've"));

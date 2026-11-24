@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createOfficialPostingStore, officialPostingView } from '../../electron/ipc/officialPostingStore.js';
+import { createOfficialPostingStore, officialPostingView } from '../../shared/electron/ipc/officialPostingStore.js';
 import {
   officialPostingConsolidatedMemberShapes, officialPostingSemanticInputHash,
   officialPostingSemanticProjectedInput, officialPostingSemanticProofMatches,
-} from '../../electron/ipc/officialPostingSemantic.js';
-import { officialPostingConsumerJobs } from '../../electron/ipc/jobs.js';
-import { __projectLocalApplicationJobForAcceptanceHarness as hostProjection } from '../../electron/ipc/localAiApplication.js';
-import { projectOfficialPostingGenerationJob } from '../../src/utils/officialPostingPreparation.js';
-import { consolidateJobLocations, MULTIPLE_LOCATIONS_LABEL } from '../../src/utils/jobLocationConsolidation.js';
+} from '../../shared/electron/ipc/officialPostingSemantic.js';
+import { officialPostingConsumerJobs } from '../../dev/electron/ipc/jobs.js';
+import { __projectLocalApplicationJobForAcceptanceHarness as hostProjection } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { projectOfficialPostingGenerationJob } from '../../shared/src/utils/officialPostingPreparation.js';
+import { consolidateJobLocations, MULTIPLE_LOCATIONS_LABEL } from '../../shared/src/utils/jobLocationConsolidation.js';
 
 // Long enough (500+ alphanumerics) for exact-description consolidation.
 const SCRAPED = Array.from({ length: 12 }, (_, index) => `Kestrel Freight builds dispatch routing tools, part ${index}, `

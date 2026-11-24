@@ -6,7 +6,7 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
   globalIgnores([
-    'dist', 'dist-electron',
+    'dist', 'dist-electron', 'build-output',
     '.gemini',                           // private agent scratch state
     '.test-artifacts/*',                 // private probes and copied source snapshots
     '!.test-artifacts/blackbox-run/',     // retain the maintained root harness scripts
@@ -59,7 +59,7 @@ export default defineConfig([
     },
   },
   {
-    files: ['**/*.{mjs,cjs}', 'electron/**/*.{js,mjs,cjs}', 'scripts/**/*.{js,mjs,cjs}', 'local_ai/**/*.mjs', 'vite.config.js', 'eslint.config.js'],
+    files: ['**/*.{mjs,cjs}', '{shared,apps/*,dev}/electron/**/*.{js,mjs,cjs}', 'scripts/**/*.{js,mjs,cjs}', 'local_ai/**/*.mjs', 'vite.config.js', 'eslint.config.js'],
     languageOptions: {
       globals: {
         ...globals.node,
@@ -86,4 +86,9 @@ export default defineConfig([
       'no-unused-vars': ['error', { varsIgnorePattern: '^(?:[A-Z_]+|ok|fail)$' }],
     },
   },
+  // The app boundary: shared code and each app never import the other app's files
+  // (scripts/tests/app-boundary.js checks the same rule over the whole import graph).
+  { files: ['apps/job-search/**/*.{js,jsx}'], rules: { 'no-restricted-imports': ['error', { patterns: ['**/job-board/**'] }] } },
+  { files: ['apps/job-board/**/*.{js,jsx}'], rules: { 'no-restricted-imports': ['error', { patterns: ['**/job-search/**'] }] } },
+  { files: ['shared/**/*.{js,jsx}'], rules: { 'no-restricted-imports': ['error', { patterns: ['**/apps/**'] }] } },
 ])

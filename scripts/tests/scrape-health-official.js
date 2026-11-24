@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { assessOfficialPostingReads, createOfficialPostingReadMonitor, officialPostingReadObservations, resetOfficialPostingReadHealthForTests } from '../../electron/ipc/officialPostingReadHealth.js';
+import { assessOfficialPostingReads, createOfficialPostingReadMonitor, officialPostingReadObservations, resetOfficialPostingReadHealthForTests } from '../../shared/electron/ipc/officialPostingReadHealth.js';
 
 const rep = (kind, ok, bad, extra = {}) => [...Array(ok).fill({ kind, bad: false, ...extra }), ...Array(bad).fill({ kind, bad: true, ...extra })];
 const keys = reports => reports.map(r => `${r.key}:${r.failure ? `${r.failure.bad}/${r.failure.attempts}` : 'clear'}`).sort();

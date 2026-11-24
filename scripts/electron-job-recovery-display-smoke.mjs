@@ -4,9 +4,9 @@ import path from 'node:path';
 import { _electron as electron } from 'playwright';
 import { closeDisposableElectron } from './close-disposable-electron.mjs';
 import { makeSmokeDir, smokeEnv, seedLastOpenedWorkspace } from './lib/electron-smoke.mjs';
-import { claimJobAnalysisOperationAuthority, withCurrentJobAnalysisOperationAuthority } from '../electron/ipc/jobAnalysisOperationAuthorityStore.js';
-import { startRun, completeRunWithReceipt } from '../electron/ipc/jobRunStaging.js';
-import { moduleFingerprint } from '../src/nodes/jobboard/mergeJobs.js';
+import { claimJobAnalysisOperationAuthority, withCurrentJobAnalysisOperationAuthority } from '../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
+import { startRun, completeRunWithReceipt } from '../shared/electron/ipc/jobRunStaging.js';
+import { moduleFingerprint } from '../shared/src/nodes/jobboard/mergeJobs.js';
 
 // Exercise the real built renderer in an isolated, invisible app. The Board
 // is locked so this presentation fixture cannot start providers or AI work.

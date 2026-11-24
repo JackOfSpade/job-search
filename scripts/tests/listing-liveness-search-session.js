@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { __runWithIpcRequestContextForTests } from '../../electron/ipc/ipcUtils.js';
-import { createListingLivenessSearchSession as createSearchSession } from '../../electron/ipc/listingLivenessSearch.js';
-import { createListingLivenessCalibrationStore } from '../../electron/ipc/listingLivenessCalibration.js';
-import { LISTING_LIVENESS_RULES } from '../../electron/ipc/listingLiveness.js';
+import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
+import { createListingLivenessSearchSession as createSearchSession } from '../../apps/job-board/electron/ipc/listingLivenessSearch.js';
+import { createListingLivenessCalibrationStore } from '../../shared/electron/ipc/listingLivenessCalibration.js';
+import { LISTING_LIVENESS_RULES } from '../../shared/electron/ipc/listingLiveness.js';
 import {
   memoListingVerdict, readListingVerdictMemo, recordListingEvidence,
   readOfficialExpiryCandidates, recordOfficialExpiryCandidates,
   officialExpiryCandidatesConfirmedClosed,
-} from '../../electron/ipc/listingLivenessStore.js';
+} from '../../shared/electron/ipc/listingLivenessStore.js';
 
 const page = (extra = {}) => ({
   board: 'linkedin', ruleKey: 'linkedin', requestedUrl: 'https://www.linkedin.com/jobs/view/123',
@@ -385,7 +385,7 @@ export default [
     assert.equal(prompts[0].includes('Synthetic Audit Role 8'), false, 'the unsorted last input is not the ninth key');
     // Equal keys retain input-index order under modern stable sorting. Pin the
     // explicit tiebreak so that the deterministic policy remains visible.
-    const source = await fs.readFile(new URL('../../electron/ipc/listingLivenessSearch.js', import.meta.url), 'utf8');
+    const source = await fs.readFile(new URL('../../apps/job-board/electron/ipc/listingLivenessSearch.js', import.meta.url), 'utf8');
     assert.match(source, /group\.sort\(\(a, b\) => a\.key\.localeCompare\(b\.key\) \|\| a\.index - b\.index\);/u);
   }) },
   { name: 'liveness audit samples each board and resets only the disagreed board for an unanswered Phase B', run: () => contextRun(async () => {
@@ -443,7 +443,7 @@ export default [
     assert.equal(demotions, 0);
     // The validator rejects this response first. Preserve the second guard at
     // the demotion call site for future validators that admit empty quotes.
-    const source = await fs.readFile(new URL('../../electron/ipc/listingLivenessSearch.js', import.meta.url), 'utf8');
+    const source = await fs.readFile(new URL('../../apps/job-board/electron/ipc/listingLivenessSearch.js', import.meta.url), 'utf8');
     assert.match(source, /response\.verdict === 'closed' && response\.quote\.trim\(\) !== ''/u);
   }) },
   { name: 'liveness audit demotes only a rule active on the captured page', run: () => contextRun(async () => {
@@ -494,7 +494,7 @@ export default [
   { name: 'latest demotion selects the newest rule timestamp when a board gains multiple rules', async run() {
     // Each board currently has one rule, so keep a narrow source guard for the
     // multi-rule ordering invariant until a second candidate rule ships.
-    const source = await fs.readFile(new URL('../../electron/ipc/listingLivenessCalibration.js', import.meta.url), 'utf8');
+    const source = await fs.readFile(new URL('../../shared/electron/ipc/listingLivenessCalibration.js', import.meta.url), 'utf8');
     assert.match(source, /\.filter\(Boolean\)\.sort\(\)\.at\(-1\) \|\| null/u);
   } },
   { name: 'liveness audit demotes a real active rule, suspends it for seven days, and blocks early re-promotion', async run() {

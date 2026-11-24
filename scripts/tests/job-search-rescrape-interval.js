@@ -7,7 +7,7 @@ const GATE_START = '      // A platform whose last COMPLETED scrape is younger t
 const GATE_END = '      // Recovery replays the exact window frozen before the interruption. A';
 
 const readGate = () => {
-  const search = readSource('../../src/nodes/JobSearchNode.jsx');
+  const search = readSource('../../apps/job-search/src/nodes/JobSearchNode.jsx');
   const pipelineStart = search.indexOf('const runPipeline = useCallback');
   const pipelineEnd = search.indexOf('const startProcessing = useCallback', pipelineStart);
   assert(pipelineStart >= 0 && pipelineEnd > pipelineStart,

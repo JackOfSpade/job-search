@@ -1,23 +1,23 @@
 import fs from 'node:fs';
 import assert from 'node:assert';
 import { runInNewContext } from 'node:vm';
-import { canRegenerateLocalApplication, canSaveImportedLocalApplication, localApplicationBlocksOfficialPostingLookup } from '../../src/utils/localAiApplicationLifecycle.js';
-import * as localAiFallback from '../../src/utils/localAiFallback.js';
+import { canRegenerateLocalApplication, canSaveImportedLocalApplication, localApplicationBlocksOfficialPostingLookup } from '../../shared/src/utils/localAiApplicationLifecycle.js';
+import * as localAiFallback from '../../shared/src/utils/localAiFallback.js';
 
 import {
   APPLICATION_BUNDLE_TONES,
   applicationBundleIndicator,
-} from '../../src/utils/jobCardBundleIndicator.js';
+} from '../../apps/job-board/src/utils/jobCardBundleIndicator.js';
 
 function readNodeSource() {
   return fs.readFileSync(
-    new URL('../../src/nodes/JobCardNode.jsx', import.meta.url),
+    new URL('../../apps/job-board/src/nodes/JobCardNode.jsx', import.meta.url),
     'utf8',
   );
 }
 
 function fallbackManagerFixture(api) {
-  const source = fs.readFileSync(new URL('../../src/hooks/useLocalAiFallbackManager.js', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../../shared/src/hooks/useLocalAiFallbackManager.js', import.meta.url), 'utf8');
   const start = source.indexOf('export function useLocalAiFallbackManager(');
   assert.ok(start >= 0);
   let nodes = [];
@@ -29,6 +29,7 @@ function fallbackManagerFixture(api) {
     updateNodeDataGlobally() {},
   };
   const hook = runInNewContext(`(${source.slice(start).replace('export function', 'function')})`, {
+      appHas: () => true,
     ...localAiFallback,
     LOCAL_AI_RETRY_NOTICE_INTERVAL_MS: 30_000,
     isJobCardMounted: nodeId => nodes.some(node => node.id === nodeId),
@@ -101,6 +102,7 @@ export default [
           updates.push('local');
         };
         const handler = runInNewContext(`(${source.slice(handlerStart, handlerEnd)})`, {
+      appHas: () => true,
           localApplication: saved, nav: null, id: 'card',
           window: { electronAPI: { deleteLocalApplicationOutput: () => pending } },
           localSavedProbeRef: { current: new Set() }, updateGlobal, setLocalApplication,
@@ -238,7 +240,7 @@ export default [
           'the durable verdict is adopted immediately after a successful or failed save');
         if (saveSucceeds) assert.strictEqual(localApplication.receipt, receipt, 'the saved card receives its terminal receipt');
       }
-      const fallback = fs.readFileSync(new URL('../../src/hooks/useLocalAiFallbackManager.js', import.meta.url), 'utf8');
+      const fallback = fs.readFileSync(new URL('../../shared/src/hooks/useLocalAiFallbackManager.js', import.meta.url), 'utf8');
       assert.ok(fallback.includes('const jobCanvasFilePath = local.canvasFilePath || saveCanvasFilePath;')
         && fallback.includes('jobId, canvasFilePath: jobCanvasFilePath, revealedRef: revealedOutputRef.current'),
       'the unmounted-card driver reveals through the same handoff owner');

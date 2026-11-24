@@ -41,7 +41,7 @@ import { assert } from './testHelpers.js';
 import {
   ARGUMENT_CLAIM_SPAN_RULE, EXPLICIT_CLAIM_BUDGET_RULE, EXPLICIT_TRANSFER_BUDGET_RULE, MAX_EXPLICIT_CLAIM_PARAGRAPHS, MAX_EXPLICIT_TRANSFER_PARAGRAPHS,
   OWING_CLAIM_PARAGRAPHS, checkParagraphArgumentLinks, checkPriorEmployerOpening, explicitClaimOwed, explicitTransferOwed,
-} from '../../electron/ipc/coverLetterChecks.js';
+} from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures. Each domain has an opening that makes no claim of its own, three
@@ -359,13 +359,13 @@ export default [
   {
     name: 'Claim mutation: rewriting the constant to two in a temporary copy of the module moves the gate and the printed rule together, and the real module is unchanged (A/B)',
     async run() {
-      const source = fs.readFileSync(path.resolve('electron/ipc/coverLetterChecks.js'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-board/electron/ipc/coverLetterChecks.js'), 'utf8');
       const declaration = 'export const MAX_EXPLICIT_CLAIM_PARAGRAPHS = 1;';
       assert(source.split(declaration).length === 2, 'the constant is declared once, so the mutation changes the one number');
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claim-budget-mutation-'));
       try {
         // Sibling imports are rewritten to absolute URLs so the copy can live outside the repository.
-        const toAbsolute = text => text.replace(/from '(\.{1,2}\/[^']+)'/gu, (_, relative) => `from '${pathToFileURL(path.resolve('electron/ipc', relative)).href}'`);
+        const toAbsolute = text => text.replace(/from '(\.{1,2}\/[^']+)'/gu, (_, relative) => `from '${pathToFileURL(path.resolve('apps/job-board/electron/ipc', relative)).href}'`);
         const load = async (name, mutate) => {
           const file = path.join(dir, `${name}.mjs`);
           fs.writeFileSync(file, toAbsolute(mutate(source)), 'utf8');

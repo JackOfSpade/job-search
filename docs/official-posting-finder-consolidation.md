@@ -1,14 +1,14 @@
 # One official-posting finder: folding the career-site location lookup into `resolveOfficialPostings`
 
-Status: **plan only, not built** (written 2026-11-10). Rule behind it: every "find the employer's own posting" need goes through one finder, `resolveOfficialPostings` in `electron/ipc/officialPostingService.js`.
+Status: **plan only, not built** (written 2026-11-10). Rule behind it: every "find the employer's own posting" need goes through one finder, `resolveOfficialPostings` in `shared/electron/ipc/officialPostingService.js`.
 
 ## What exists today
 
 There are two separate searches for the same thing, the employer's own posting of a job.
 
 1. **The official-posting finder.** `resolveOfficialPostings(jobs, { callRaw, callMatch, store, ... })` (`officialPostingService.js:399`) runs research, downloads or renders the leads, has two judges compare them, and stores an `officialPosting` record. That record carries `level`, `outcome`, `employer`, `title`, `location {display, workMode, remote, remoteCountry, remoteRegion}`, `salary {text, provenance}`, `sourceUrl`, `officialApplyUrl` and the full description. The posting refresh (`officialPostingRefresh.js`) and bundle generation (`officialPostingGeneration.js`) both call it. Results are cached in the official-posting store.
-2. **The career-site location lookup.** `electron/ipc/jobLocationLookup.js` asks one batched, grounded question per run: "find the SAME posting on the employer's own careers site or its applicant-tracking page" and return only its work location.
-   - **Caller:** `researchCompensationAssessments` in `electron/ipc/jobs.js`. Its pre-pass at around line 10280 builds requests with `buildJobLocationLookupRequest`, keeps at most 12 with `selectLookupRequests`, runs `runJobLocationLookup`, and applies hits with `applyLookedUpLocation`.
+2. **The career-site location lookup.** `apps/job-board/electron/ipc/jobLocationLookup.js` asks one batched, grounded question per run: "find the SAME posting on the employer's own careers site or its applicant-tracking page" and return only its work location.
+   - **Caller:** `researchCompensationAssessments` in `dev/electron/ipc/jobs.js`. Its pre-pass at around line 10280 builds requests with `buildJobLocationLookupRequest`, keeps at most 12 with `selectLookupRequests`, runs `runJobLocationLookup`, and applies hits with `applyLookedUpLocation`.
    - **Which jobs:** only fit-qualified jobs that have **no** `officialPosting` and whose location can't be used for salary.
    - **Transport:** it reuses the `job-compensation-research-batch` task id. The worker runs it two ways at once (built-in search and Parallel Search; Tavily until 2026-11-14, and every number below was measured with Tavily) and merges the answers with `mergeJobLocationLookupReplies` (`claudeTaskWorker.js:364`).
    - **Trust:** checks run on the host: the source must be an employer or ATS host, title and company must agree with the card, and the quote must contain the place.
@@ -32,7 +32,7 @@ The salary step already prefers the finder's answer. `jobs.js` around lines 1021
    - Keep the selection: the fit gate, `classifyCompensationLocationGap === 'fixable'`, no `officialPosting`, and the 12-job cap with its strongest-fit-first order. Keep `selectLookupRequests` or move it into `jobs.js`.
    - Call the finder on the selected jobs, using the store's cached results, so a job searched earlier in the run isn't searched again.
    - A job whose result is `found` (or `link-only` with a location) gets its `officialPosting` attached exactly as Board refresh attaches it. It then falls into the existing branch at about line 10213, so no new location-applying code is needed.
-   - Keep the `locationLookup` counters (`postings`, `resolved`, `notFound`, `rejected`, `failed`, `interrupted`, `overflowPostings`), filled from the finder outcomes. That way the bug-report section that prints them keeps working (one renderer in `electron/ipc/bugReport/`).
+   - Keep the `locationLookup` counters (`postings`, `resolved`, `notFound`, `rejected`, `failed`, `interrupted`, `overflowPostings`), filled from the finder outcomes. That way the bug-report section that prints them keeps working (one renderer in `shared/electron/ipc/bugReport/`).
 4. **Decide what a miss means.** Today a lookup miss is cached for 1 day in memory, while the finder's store remembers "not found". Use the store's own retry rule and don't add a second cache. A job the finder already marked not-found is not searched again in the same run.
 5. **Delete the duplicate.**
    - Remove the prompt builder, the parsers, `evaluateLookupRow`, `runJobLocationLookup`, the cache, and the worker merge hook `jobLocationLookupPromptRequests`/`mergeJobLocationLookupReplies` in `claudeTaskWorker.js`.

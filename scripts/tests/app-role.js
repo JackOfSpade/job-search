@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { APP_ROLE_NAMES, appRoleAllowsModule, appRoleHas, appRoleSidebarTabs, appRoleVerifiesPlatform, normalizeAppRole } from '../../src/utils/appRoleRules.js';
-import { __setAppRoleForTests, appHas, appRole, resolveAppRole } from '../../electron/appRole.js';
-import { APP_VARIANTS, appVariant } from '../build-macos.mjs';
+import { APP_ROLE_NAMES, appRoleAllowsModule, appRoleHas, appRoleSidebarTabs, appRoleVerifiesPlatform, normalizeAppRole } from '../../shared/src/utils/appRoleRules.js';
+import { __setAppRoleForTests, appHas, appRole, resolveAppRole } from '../../shared/electron/appRole.js';
+import { APP_VARIANTS, appVariant, variantBuilderConfig } from '../build-macos.mjs';
 
 const read = relative => readFileSync(new URL(relative, import.meta.url), 'utf8');
 
@@ -55,18 +55,20 @@ export default [
       assert.equal(appVariant('job-board').releaseDirectory, 'release-job-board');
       assert.throws(() => appVariant('canvas'), /Unknown APP_VARIANT/u);
       const ids = new Set();
-      for (const [name, variant] of Object.entries(APP_VARIANTS)) {
-        const args = variant.builderArguments;
-        assert.ok(args.includes(`-c.extraMetadata.appRole=${name}`), `${name} names its role`);
-        assert.ok(args.includes(`-c.extraMetadata.name=${name}`), `${name} has its own package name, and so its own data folder`);
-        assert.ok(args.includes(`-c.directories.output=${variant.releaseDirectory}`), `${name} has its own output folder`);
-        const appId = args.find(arg => arg.startsWith('-c.appId='));
-        assert.ok(appId && !ids.has(appId), `${name} has its own bundle id`);
-        ids.add(appId);
+      const packageConfig = JSON.parse(read('../../package.json'));
+      for (const name of Object.keys(APP_VARIANTS)) {
+        const variant = appVariant(name);
+        const config = variantBuilderConfig(packageConfig, variant);
+        assert.equal(config.extraMetadata.appRole, name, `${name} names its role`);
+        assert.equal(config.extraMetadata.name, name, `${name} has its own package name, and so its own data folder`);
+        assert.equal(config.directories.output, variant.releaseDirectory, `${name} has its own output folder`);
+        assert.ok(config.appId && !ids.has(config.appId), `${name} has its own bundle id`);
+        ids.add(config.appId);
       }
-      const main = read('../../electron/main.js');
+      const main = read('../../shared/electron/main.js');
       assert.ok(main.includes('additionalArguments: [`--app-role=${appRole()}`],'), 'the window is told which app it belongs to');
-      assert.ok(main.includes("if (appHas('jobBoard')) startApplicationSyncServer()") && main.includes("if (appHas('jobBoard')) try {"),
+      const board = read('../../apps/job-board/electron/boardApp.js');
+      assert.ok(board.includes("if (appHas('jobBoard')) startApplicationSyncServer()") && /if \(!appHas\('jobBoard'\)\) return;\s*try \{/u.test(board),
         'application bundle services start only in the Job Board app');
       assert.ok(main.includes("(appHas('jobSearch') || appHas('marketplace'))"), 'startup login checks run only in an app that signs in');
       const launcher = read('../launch-app.command');

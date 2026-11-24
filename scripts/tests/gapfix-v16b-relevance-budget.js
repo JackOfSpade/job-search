@@ -48,7 +48,7 @@ import {
   ARGUMENT_LATER_RELEVANCE_SPAN_RULE, ARGUMENT_RELEVANCE_SPAN_RULE, ARGUMENT_SPAN_BUDGET_RULES, EXPLICIT_CLAIM_BUDGET_RULE, EXPLICIT_RELEVANCE_BUDGET_RULE,
   EXPLICIT_TRANSFER_BUDGET_RULE, MAX_EXPLICIT_RELEVANCE_PARAGRAPHS, MAX_EXPLICIT_TRANSFER_PARAGRAPHS, OWING_RELEVANCE_PARAGRAPHS, checkParagraphArgumentLinks,
   explicitClaimOwed, explicitRelevanceOwed, explicitTransferOwed,
-} from '../../electron/ipc/coverLetterChecks.js';
+} from '../../apps/job-board/electron/ipc/coverLetterChecks.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures. Each domain has an opening, three proofs and a closing. A proof offers:
@@ -355,12 +355,12 @@ export default [
   {
     name: 'Relevance trap: with the old obligation (the budget covering every paragraph, in a temporary copy of the module) the trimmed letter is rejected and no span of the trimmed paragraph could have rescued it (A/B/C, four domains)',
     async run() {
-      const source = fs.readFileSync(path.resolve('electron/ipc/coverLetterChecks.js'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-board/electron/ipc/coverLetterChecks.js'), 'utf8');
       const declaration = 'export const MAX_EXPLICIT_RELEVANCE_PARAGRAPHS = MAX_EXPLICIT_TRANSFER_PARAGRAPHS;';
       assert(source.split(declaration).length === 2, 'the relevance number is declared once, so the mutation changes the one declaration');
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relevance-trap-'));
       try {
-        const toAbsolute = text => text.replace(/from '(\.{1,2}\/[^']+)'/gu, (_, relative) => `from '${pathToFileURL(path.resolve('electron/ipc', relative)).href}'`);
+        const toAbsolute = text => text.replace(/from '(\.{1,2}\/[^']+)'/gu, (_, relative) => `from '${pathToFileURL(path.resolve('apps/job-board/electron/ipc', relative)).href}'`);
         const file = path.join(dir, 'old.mjs');
         fs.writeFileSync(file, toAbsolute(source.replace(declaration, 'export const MAX_EXPLICIT_RELEVANCE_PARAGRAPHS = 99;')), 'utf8');
         const old = await import(`${pathToFileURL(file).href}?v=old`);
@@ -398,12 +398,12 @@ export default [
   {
     name: 'Relevance mutation: rewriting the constant to two in a temporary copy of the module moves the gate and the printed rule together, and the transfer budget and the real module stay (A/B)',
     async run() {
-      const source = fs.readFileSync(path.resolve('electron/ipc/coverLetterChecks.js'), 'utf8');
+      const source = fs.readFileSync(path.resolve('apps/job-board/electron/ipc/coverLetterChecks.js'), 'utf8');
       const declaration = 'export const MAX_EXPLICIT_RELEVANCE_PARAGRAPHS = MAX_EXPLICIT_TRANSFER_PARAGRAPHS;';
       assert(source.split(declaration).length === 2, 'the constant is declared once, so the mutation changes the one number');
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relevance-budget-mutation-'));
       try {
-        const toAbsolute = text => text.replace(/from '(\.{1,2}\/[^']+)'/gu, (_, relative) => `from '${pathToFileURL(path.resolve('electron/ipc', relative)).href}'`);
+        const toAbsolute = text => text.replace(/from '(\.{1,2}\/[^']+)'/gu, (_, relative) => `from '${pathToFileURL(path.resolve('apps/job-board/electron/ipc', relative)).href}'`);
         const load = async (name, mutate) => {
           const file = path.join(dir, `${name}.mjs`);
           fs.writeFileSync(file, toAbsolute(mutate(source)), 'utf8');

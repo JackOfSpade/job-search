@@ -4,8 +4,8 @@ import {
   beginJobBoardCareerOverride,
   failJobBoardCareerOverride,
   jobBoardCareerDropVerdict,
-} from '../../src/utils/jobBoardCareerOverride.js';
-import { buildHubHoverState, fileSupportedByHub } from '../../src/utils/hubNodeDrop.js';
+} from '../../shared/src/utils/jobBoardCareerOverride.js';
+import { buildHubHoverState, fileSupportedByHub } from '../../shared/src/utils/hubNodeDrop.js';
 
 const read = (file) => fs.readFileSync(path.resolve(file), 'utf8');
 const SNAPSHOT = 'a'.repeat(64);
@@ -111,7 +111,7 @@ export default [
   {
     name: 'useDragCorrections routes file drags onto a jobboard as a career-override hub event',
     run: () => {
-      const source = read('src/hooks/useDragCorrections.js');
+      const source = read('shared/src/hooks/useDragCorrections.js');
       assert(/const HUB_DROP_TARGET_TYPES = new Set\(\['jobhub', 'sellhub'\]\);/.test(source), 'hub type set unchanged');
       const finder = scopeOf(source, 'function findHubDropTarget(', 'function findGroupDropTarget(');
       assert(/if \(filePayloadFromDraggedNodes\(dragSet\)\.length > 0\) \{/.test(finder)
@@ -137,7 +137,7 @@ export default [
   {
     name: 'JobBoardNode compiles a career override from a canvas document-node drop and paints the accept cue',
     run: () => {
-      const source = read('src/nodes/JobBoardNode.jsx');
+      const source = read('apps/job-board/src/nodes/JobBoardNode.jsx');
       const match = source.match(/useEffect\(\(\) => \{\s*const handler = \(e\) => \{([\s\S]*?)\};\s*document\.addEventListener\('canvas-file-nodes-dropped-on-hub', handler\);\s*return \(\) => document\.removeEventListener\('canvas-file-nodes-dropped-on-hub', handler\);/);
       assert(match, 'Board registers and removes a canvas-file-nodes-dropped-on-hub listener');
       const body = match[1];

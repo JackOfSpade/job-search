@@ -1,7 +1,7 @@
 import { strict as nodeAssert } from 'node:assert';
-import { createDependencyReadyQueue, mapAutomaticHandoffs, runAutomaticHandoffWorkers } from '../../src/utils/handoffScheduler.js';
+import { createDependencyReadyQueue, mapAutomaticHandoffs, runAutomaticHandoffWorkers } from '../../shared/src/utils/handoffScheduler.js';
 import { evaluateJobPreferences } from '../test-dependencies.js';
-import { JOB_PREFERENCE_RESEARCH_MAX_ITEMS } from '../../electron/ipc/resultCaps.js';
+import { JOB_PREFERENCE_RESEARCH_MAX_ITEMS } from '../../shared/electron/ipc/resultCaps.js';
 
 const assert = (condition, message) => nodeAssert.ok(condition, message);
 

@@ -226,6 +226,8 @@ import app_split_move from './tests/app-split-move.js';
 import job_board_recovery_retry from './tests/job-board-recovery-retry.js';
 import job_api_probe from './tests/job-api-probe.js';
 import application_pdf_reconcile from './tests/application-pdf-reconcile.js';
+import canvas_move_and_delete from './tests/canvas-move-and-delete.js';
+import app_boundary from './tests/app-boundary.js';
 import packaging_integrity from './tests/packaging-integrity.js';
 import solve_ipc_failure from './tests/solve-ipc-failure.js';
 import nested_canvas_absorption from './tests/nested-canvas-absorption.js';
@@ -524,6 +526,8 @@ const testGroups = [
   ['job-board-recovery-retry.js', job_board_recovery_retry],
   ['job-api-probe.js', job_api_probe],
   ['application-pdf-reconcile.js', application_pdf_reconcile],
+  ['canvas-move-and-delete.js', canvas_move_and_delete],
+  ['app-boundary.js', app_boundary],
   ['packaging-integrity.js', packaging_integrity],
   ['solve-ipc-failure.js', solve_ipc_failure],
   ['nested-canvas-absorption.js', nested_canvas_absorption],

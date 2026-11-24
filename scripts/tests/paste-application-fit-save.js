@@ -1,6 +1,6 @@
 import { assert} from '../test-dependencies.js';
-import { APPLICATION_QUALITY_CHECKLIST_VERSION, APPLICATION_QUALITY_CRITERIA, LOCAL_AI_GENERATION_AUDIT_VERSION, __measuredResumeFitFindingForTests, __setLocalAiRenderPdfForTests} from '../../electron/ipc/localAiApplication.js';
-import { _resetPasteHandoffDiagnostics} from '../../electron/ipc/pasteHandoffDiagnostics.js';
+import { APPLICATION_QUALITY_CHECKLIST_VERSION, APPLICATION_QUALITY_CRITERIA, LOCAL_AI_GENERATION_AUDIT_VERSION, __measuredResumeFitFindingForTests, __setLocalAiRenderPdfForTests} from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { _resetPasteHandoffDiagnostics} from '../../shared/electron/ipc/pasteHandoffDiagnostics.js';
 import { PDFDocument } from '../test-dependencies.js';
 
 
@@ -9,7 +9,7 @@ import { PDFDocument } from '../test-dependencies.js';
 
 const measuredFitSaveTests = [];
 
-// --- DELTA REVIEW ROUND coverage (Task B2, electron/ipc/pasteReviewDelta.js) ---
+// --- DELTA REVIEW ROUND coverage (Task B2, apps/job-board/electron/ipc/pasteReviewDelta.js) ---
 //
 // Shared by both tests below: walks a job to its FIRST clean review pass
 // (which sets state.finalReview), then forces a measured-fit overflow so the

@@ -35,7 +35,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const SCANNED_TREES = Object.freeze([
-  'electron', 'src', 'local_ai', 'public', 'docs', 'Job Application Design System', 'scripts',
+  'apps', 'shared', 'dev', 'local_ai', 'public', 'docs', 'Job Application Design System', 'scripts',
 ]);
 // `build` is skipped only as a repository-root output directory: the design
 // system keeps real test sources under "Job Application Design System/build/".

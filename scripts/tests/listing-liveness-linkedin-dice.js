@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
 import {
   enrichDiceDescriptions, enrichLinkedInDescriptionsBrowser, LINKEDIN_LOGIN_WALL_RE, linkedInEnrichedRow, linkedInUndescribedRow,
-} from '../../electron/extractors/apiExtractors.js';
-import { __runWithIpcRequestContextForTests } from '../../electron/ipc/ipcUtils.js';
-import { LISTING_LIVENESS_RULES } from '../../electron/ipc/listingLiveness.js';
-import { readListingEvidence } from '../../electron/ipc/listingLivenessStore.js';
+} from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
+import { LISTING_LIVENESS_RULES } from '../../shared/electron/ipc/listingLiveness.js';
+import { readListingEvidence } from '../../shared/electron/ipc/listingLivenessStore.js';
 
 const diceUrl = 'https://www.dice.com/job-detail/synthetic-platform-123';
 const row = (extra = {}) => ({ source: 'dice', jobkey: 'synthetic-platform-123',
@@ -198,13 +198,13 @@ export default [
   {
     name: 'listing liveness capture: LinkedIn and Dice reuse one detail navigation each',
     run() {
-      const source = fs.readFileSync(new URL('../../electron/extractors/apiExtractors.js', import.meta.url), 'utf8');
+      const source = fs.readFileSync(new URL('../../apps/job-search/electron/extractors/apiExtractors.js', import.meta.url), 'utf8');
       const linkedin = source.slice(source.indexOf('export async function enrichLinkedInDescriptionsBrowser'),
         source.indexOf('export function extractIndeedJobsFromHtml'));
       const dice = source.slice(source.indexOf('export async function enrichDiceDescriptions'));
       assert.equal((linkedin.match(/page\.goto\(job\.url/g) || []).length, 1);
       assert.equal((dice.match(/safeApiFetch\(url/g) || []).length, 1);
-      assert.match(source, /export const LINKEDIN_LOGIN_WALL_RE = \/\^https\?:/u);
+      assert.match(fs.readFileSync(new URL('../../shared/electron/extractors/linkedInPageRules.js', import.meta.url), 'utf8'), /export const LINKEDIN_LOGIN_WALL_RE = \/\^https\?:/u);
       assert.match(linkedin, /const LOGIN_WALL_RE = LINKEDIN_LOGIN_WALL_RE;/u);
       assert.equal(LINKEDIN_LOGIN_WALL_RE.test('https://www.linkedin.com/authwall?trk=guest'), true);
       assert.equal(LINKEDIN_LOGIN_WALL_RE.test('https://www.linkedin.com/jobs/view/authwall-engineer'), false);

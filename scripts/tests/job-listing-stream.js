@@ -14,8 +14,8 @@ import {
   pruneJobListingStream,
   readJobListingStream,
   removeJobListingStream,
-} from '../../electron/ipc/jobListingStream.js';
-import { createListingStreamEmitter, sendListingsToStream } from '../../electron/ipc/jobs/listingStreamEmitter.js';
+} from '../../shared/electron/ipc/jobListingStream.js';
+import { createListingStreamEmitter, sendListingsToStream } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 10, 23, 12, 0, 0);
@@ -218,7 +218,7 @@ export default [
         await end.page({ sourceId: 'dice', jobs: [job(1, { source: 'dice', snippet: 'full' }), job(2, { source: 'dice' })], final: true });
         assert.deepEqual((await readJobListingStream(root, 'search-9', null)).records.filter(r => r.type !== 'status').map(r => `${r.type}:${r.job.title}`),
           ['listing:Engineer 1', 'update:Engineer 1', 'listing:Engineer 2']);
-        const handlers = fs.readFileSync(new URL('../../electron/ipc/jobs/searchHandlers.js', import.meta.url), 'utf8');
+        const handlers = fs.readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/searchHandlers.js', import.meta.url), 'utf8');
         assert.ok(handlers.includes('await listingStream.page({ sourceId, jobs, final: true });'));
         const http = handlers.slice(handlers.indexOf('const stageHttpSource = async'), handlers.indexOf('await markGatheredSourceTerminal(sourceId, [{ jobs, warning'));
         assert.ok(http.includes('await listingStream.page('), 'platforms read over plain HTTP reach the stream too');
@@ -267,7 +267,7 @@ export default [
         const added = (await readJobListingStream(root, 'search-1', null)).records.slice(records.length);
         assert.deepEqual(added.map(r => r.code || r.type), ['run-started', 'listing']);
         assert.equal(added[0].run.jobPreferences, 'x');
-        const card = fs.readFileSync(new URL('../../src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
+        const card = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
         assert.ok(card.includes('const sentToBoard = await sendListings({'), 'the step every route ends in sends');
         assert.ok(card.includes('if (items.length > 0) {'), 'a Solve sends at once');
       } finally { fs.rmSync(root, { recursive: true, force: true }); }

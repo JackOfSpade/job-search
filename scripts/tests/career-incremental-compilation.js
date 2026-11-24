@@ -3,7 +3,7 @@ import {
   compileAuditedCareerSnapshot,
   validateCurrentCareerSnapshot,
   verbatimCareerTranscriptionAuditReceipt,
-} from '../../electron/ipc/careerSnapshot.js';
+} from '../../shared/electron/ipc/careerSnapshot.js';
 
 const NOTES = [
   'Organized weekly engineering reviews.',
