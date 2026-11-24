@@ -18,7 +18,7 @@
     "build:job-board": "APP_VARIANT=job-board node scripts/build-macos.mjs",
     "build:all": "npm run build:job-search && npm run build:job-board",
     "lint": "eslint .",
-    "test:unit": "node --import ./scripts/test-stubs/register.mjs scripts/test-runner.js",
+    "test:unit": "node --max-old-space-size=4096 --import ./scripts/test-stubs/register.mjs scripts/test-runner.js",
     "test:resume-pdf": "npm --prefix 'Job Application Design System/build' test",
     "test:scripts": "node --import ./scripts/test-stubs/register.mjs --test scripts/*.test.mjs scripts/lib/*.test.mjs scripts/tests/restore-paused-job-reanalysis.mjs",
     "test": "npm run test:unit && npm run test:scripts && npm run test:resume-pdf",
