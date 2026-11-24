@@ -66,6 +66,11 @@ export default [
         'preferences are not judged on the Search side');
       const scoreStart = search.indexOf('const runScoringAndSpawn = useCallback');
       const score = search.slice(scoreStart, search.indexOf('const handlePostSearchResult = useCallback', scoreStart));
+      assert(scoreStart >= 0, 'runScoringAndSpawn must exist');
+      assert(/const scoreResult = \{\s+success: true, scoredJobs: \[\], collectionOnly: true/u.test(score),
+        'the run ends with no scored rows of its own');
+      assert(score.includes("listingsOnly: true, listingsSent: sentToBoard?.sent ?? null, resultDisposition: 'collection-only'"),
+        'the finished run is recorded as listings only');
       const finish = search.slice(search.indexOf('const finishScoringAndSpawn = useCallback'), scoreStart);
       assert(finish.includes("listingsOnly || displayed.length > 0 ? 'completed' : 'failed',")
         && finish.includes("listingsOnly ? 'collection-only' : displayed.length > 0 ? 'populated' : 'incomplete',"),

@@ -1,47 +1,30 @@
 import { assert } from './testHelpers.js';
 import { readAllJobsSources, readJobsSource, readJobsSources } from './jobsSourceFixture.mjs';
-import path from 'node:path';
-import { bundleComponent, withDom } from './fixtures/practice-connector/mountComponent.js';
 import { readFileSync } from 'node:fs';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { buildOverlayScript, linkDetailOverlayPages, overlayControlPage, overlayTabLayout, updateOverlay as paintScraperOverlay } from '../../shared/electron/ipc/browser/scraperOverlay.js';
 import { runInNewContext } from 'node:vm';
 import { isJobBoardUserCancellation, isLegacyUnbucketedJobBoard, validateJobBoardTaxonomy } from '../../shared/src/utils/jobBoardAiProvider.js';
 import { attachCompensationRemoteResidences, combineSignature, emptyReplacementIneligibilityReason, isLegacyCombineSignature, moduleCombineFingerprint, moduleFingerprint, normalizeJobMatchScore, parseCombineSignature, shouldKeepCompletedBoardSnapshotVisible, staleReason, unionScoredJobs } from '../../shared/src/nodes/jobboard/mergeJobs.js';
-import { buildJobTreeNodes, compareJobsByFitAndPreference } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { compareJobsByFitAndPreference } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 import {
-  allocateJobBoardAdmissionOrder,
-  isJobSearchConnectedToBoard,
-  normalizeJobBoardRecoveryTimestamp,
   remapCopiedJobModuleReferences,
 } from '../../shared/src/utils/jobBoardSearchSelection.js';
 import { createModuleRunQueue } from '../../shared/src/utils/moduleRunQueue.js';
-import { createJobSearchCoordinatorRegistry } from '../../shared/src/utils/jobSearchCoordinatorRegistry.js';
 import {
-  exactPausedSourceTerminalOutcome,
-  isMergeableTerminalJobSearchOutcome,
-  resolveExactPausedJobBoardTerminal,
   terminalJobSearchOutcome,
 } from '../../shared/src/utils/jobBoardPausedSourceContinuation.js';
 import { effectiveJobSourceCardRunId } from '../../shared/src/utils/jobSourceWarningPolicy.js';
-import { sanitizeNodesForSave } from '../../shared/src/utils/serializationUtils.js';
 import { applyManualAiRetirementReceiptsToNodes, collectDeletedManualAiWorkflowNodes, retireDeletedManualAiRuns } from '../../shared/src/utils/canvasInteractions.js';
 import { collectJobBoardsAffectedByDeletion, getActiveJobBoardSearchReferenceIds, getClearCanvasRetainedNodes, getJobWorkflowDeletionLifecycleRevision, isClearCanvasDeletionFenceIntact, isJobWorkflowDeletionPending, jobBoardHasCancellableRecovery, markJobWorkflowDeletionPending, settleJobWorkflowDeletion, subscribeJobWorkflowDeletionLifecycle } from '../../shared/src/utils/nodeDeletionLifecycle.js';
 import { boundedCombinedSourceRuns } from '../../shared/src/utils/jobBoardProvenance.js';
 import {
   hasCheckpointedPostCollectionAnalysis,
 } from '../../apps/job-search/src/utils/jobBoardRecoveryAdmission.js';
-import { classifyJobBoardSourceAdmission, partitionJobBoardSourceAdmissions } from '../../shared/src/utils/jobBoardSourceAdmission.js';
-import {
-  jobCareerImportConsumptionPatch,
-  retryableUnstartedJobCareerImportCapability,
-  retryableCancelledJobCareerImportCapability,
-  freshJobCareerImportCapability,
-} from '../../shared/src/utils/jobCareerImportCapability.js';
+import { classifyJobBoardSourceAdmission } from '../../shared/src/utils/jobBoardSourceAdmission.js';
 import { approveCareerImportCompilation, approvedCareerImportCompilation, beginCareerImportCompilation, careerImportCompilationAdmission, careerImportCompilationMatches, compileBeforeCareerProvider, currentApprovedCareerImportSnapshot, failCareerImportCompilation, resumableCareerImportCompilation } from '../../shared/src/utils/jobCareerCompilationReceipt.js';
 import { buildJobCareerQueryCacheKey, careerSnapshotBindingMatches } from '../../shared/src/utils/jobCareerSnapshotBinding.js';
 import { jobSearchDateDiagnosticPatch, jobSearchDateRetentionReason } from '../../shared/src/utils/jobSearchDateDiagnostics.js';
-import { buildJobHubCareerClearPatch } from '../../shared/src/utils/hubDropEligibility.js';
 import { clickNextPage, clickLoadMore, zipRecruiterDetailGapMs, providerTotalShortfallRecoveryReceipt, resolveManualSourceStopReason, zipRecruiterProviderShortfallRecoveryOutcome, zipRecruiterProviderTotalShortfallWarning } from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
 
 import careerCompilationQueueTests from './careerCompilationQueueFixture.mjs';

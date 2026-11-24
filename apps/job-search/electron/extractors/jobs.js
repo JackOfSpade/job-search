@@ -137,7 +137,7 @@ export const GLASSDOOR_EXTRACTOR = `
     try {
       const parsed = new URL(value, gdOrigin + '/');
       return parsed.protocol === 'https:'
-        && /(?:^|\.)glassdoor\.[a-z.]+$/i.test(parsed.hostname)
+        && /(?:^|\\.)glassdoor\\.[a-z.]+$/i.test(parsed.hostname)
         && parsed.pathname.startsWith('/job-listing/')
         ? parsed.href : '';
     } catch { return ''; }

@@ -1,5 +1,4 @@
 import { __getJobsTelemetryForReportForTests, __queryFanOutForTests, __resetJobsTelemetryForTests, __runWithIpcRequestContextForTests, activateRunForResume, assert, appendJobsHistory, blankJobPreferencePlan, buildJobAnalysisSnapshot, buildJobRunCompletionReceipt, careerInputFingerprint, careerProfileFingerprint, clearRun, clearRunWithResult, completeRunWithReceipt, createModuleRunQueue, evaluateJobPreferences, fs, getJobsTelemetry, ipcMain, isJobRunAutomaticRecoveryEligible, jobRunPathScopeForCanvas, lastRunReceiptPathForCanvas, markProviderGathered, markSourceStatus, normalizeJobPreferencePlan, normalizeJobRunProfileFingerprint, os, path, pauseRunForManualResume, readLastRunReceipt, readRunState, readStagedJobs, recordLinkedinResolveAttempt, recordResolveMergeOutcome, recordSourcePage, sanitizeJobPreferencePlan, sanitizeJobPreferences, sanitizeLastRunReceipt, setStage, startRun, validateExactResumeRun, validateJobPreferenceListingSubmission, validateJobPreferencePlanSubmission, writeLastRunReceipt } from '../test-dependencies.js';
-import { runInNewContext } from 'node:vm';
 import { readJobsSource, readJobsSources } from './jobsSourceFixture.mjs';
 import { TRANSIENT_PROCESSING_HUB_STATES } from '../../shared/src/utils/persistenceTransientState.js';
 // The bug-report builders under test. test-dependencies.js already re-exports
@@ -22,7 +21,7 @@ import { __canPerformJobSourceActionForTests, __createDescriptionRecoveryCheckpo
 import { capPlatformJobsAfterWindow } from '../../dev/electron/ipc/jobs.js';
 import { collectionCompletedAtForManifest, finishRunWithSavedListings, providerGatheredAtForManifest, rebindRunOperationAuthority, rebindJobRunRecoveryOwners, sanitizeJobSearchWindow } from '../../shared/electron/ipc/jobRunStaging.js';
 import { beginJobContinuation, claimJobContinuation, completeJobContinuation, listJobContinuations, pauseJobContinuations, rebindJobContinuationOwners, releaseJobContinuationExecution } from '../../shared/electron/ipc/jobContinuation.js';
-import { acquireCanvasRecoveryRead, __canvasRecoveryPathsForTests, withCanvasRecoveryOwner, withCanvasRecoveryRebind } from '../../shared/electron/ipc/canvasRecoveryPaths.js';
+import { acquireCanvasRecoveryRead, __canvasRecoveryPathsForTests, withCanvasRecoveryRebind } from '../../shared/electron/ipc/canvasRecoveryPaths.js';
 import { getJobAnalysisPaths, getJobDescriptionRecoveryCheckpointPath, rebindJobAnalysisRecoveryOwners } from '../../shared/electron/ipc/jobAnalysisPaths.js';
 import { claimJobAnalysisOperationAuthority, withCurrentJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 import {
@@ -37,7 +36,6 @@ import {
 import crypto from 'node:crypto';
 import quitWorkflowPauseTests from './quitWorkflowPauseFixture.mjs';
 import jobCollectionDiagnosticsTests from './jobCollectionDiagnosticsFixture.mjs';
-import { jobWorkflowNeedsQuitPause } from '../../shared/src/utils/quitWorkflowPause.js';
 import { JOB_PREFERENCE_CRITERION_MAX_LENGTH, JOB_PREFERENCE_PLAN_SCHEMA, JOB_PREFERENCE_RESEARCH_BATCH_ASSESSMENT_SCHEMA, JOB_PREFERENCE_TITLE_MAX_LENGTH, JOB_ROLE_AUDIT_RATIONALE_MAX_LENGTH, JOB_ROLE_AUDIT_SCHEMA } from '../../shared/electron/ipc/aiSchemas.js';
 import { parseJobPreferenceResearchSections } from '../../shared/electron/ipc/jobPreferences.js';
 import { HANDOFF_CONCURRENCY, mapAutomaticHandoffs, runAutomaticHandoffWorkers } from '../../shared/src/utils/handoffScheduler.js';

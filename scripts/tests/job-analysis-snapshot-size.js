@@ -87,7 +87,11 @@ function buildPreferenceSnapshot({ canvasFilePath = '/tmp/ic-size-ladder/canvas.
     preferenceEvaluation: { preferencePlan: { titles: ['Role'] }, audits, counts: { input: count }, preferenceFingerprint: 'fp' },
     gatheredJobCount: count,
     jobs,
-    previewBatches: [{ batchNumber: 1, jobCount: 2, jobs: jobs.slice(0, 2).map(({ preferenceAssessment: _p, ...row }) => row) }],
+    previewBatches: [{ batchNumber: 1, jobCount: 2, jobs: jobs.slice(0, 2).map(job => {
+      const row = { ...job };
+      delete row.preferenceAssessment;
+      return row;
+    }) }],
   };
 }
 

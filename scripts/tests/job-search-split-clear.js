@@ -1,8 +1,5 @@
-import { carriedJobsForTerminal, mergeCarriedJobs, withCarriedJobsTerminalPatch } from '../../apps/job-search/src/utils/jobSearchCarriedResults.js';
-import { waitForJobRendererCommit } from '../../apps/job-search/src/utils/jobRendererCommit.js';
-import { dedupJobsAcrossSources } from '../../shared/src/utils/jobIdentity.js';
-import { hasLegacyPageScoring, JOB_SCORING_CONTRACT } from '../../shared/src/utils/jobScoringContract.js';
-import { hasStoredPreferenceVerdicts, mergeScoredJobs, splitKeptScores } from '../../shared/src/utils/jobSearchPreferenceReevaluation.js';
+import { carriedJobsForTerminal } from '../../apps/job-search/src/utils/jobSearchCarriedResults.js';
+import { JOB_SCORING_CONTRACT } from '../../shared/src/utils/jobScoringContract.js';
 import assert from 'node:assert';
 import {
   createJobCareerImportCapability,
@@ -16,7 +13,6 @@ import {
   isCareerClearedWithSavedJobs,
   pendingSavedJobsRescore,
   savedJobCount,
-  savedJobsReevaluationKeepsScores,
   savedJobsRescoreCompletionPatch,
   currentSavedJobsRescoreSkip,
   savedJobScoringSnapshotIds,
@@ -34,15 +30,9 @@ import {
   getHubDropLockReason,
   hubHasAcceptedInitialDrop,
 } from '../../shared/src/utils/hubDropEligibility.js';
-import { buildJobCareerQueryCacheKey } from '../../shared/src/utils/jobCareerSnapshotBinding.js';
-import { jobSearchNextAnchor } from '../../shared/src/utils/jobSearchDateWindow.js';
 import { approveCareerImportCompilation, beginCareerImportCompilation } from '../../shared/src/utils/jobCareerCompilationReceipt.js';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { jobAnalysisInputDigest } from '../../apps/job-search/src/utils/jobAnalysisInputDigest.js';
 import { createJobAnalysisOperationLedger, jobAnalysisOperationMatches } from '../../apps/job-search/src/utils/jobAnalysisOperationLedger.js';
-import { claimJobAnalysisOperationAuthority, clearJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 
 function readSource(relativePath) {
   return fs.readFileSync(new URL(relativePath, import.meta.url), 'utf8');

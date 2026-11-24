@@ -1,8 +1,5 @@
 import assert from 'node:assert';
 import {
-  terminalJobSearchOutcome,
-} from '../../shared/src/utils/jobBoardPausedSourceContinuation.js';
-import {
   SAVED_HANDOFF_READY_MESSAGE,
 } from '../../apps/job-board/src/nodes/jobboard/boardRecoveryNotice.js';
 import { JOB_BOARD_DIAGNOSTIC_ADMISSION_KINDS, boardSelectorRuntimeDiagnostic, boardSelectorRuntimeSummary, recoveryClaimMap, sourceSelectorAdmissionDiagnostic } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
@@ -10,48 +7,6 @@ import { JOB_BOARD_DIAGNOSTIC_ADMISSION_KINDS, boardSelectorRuntimeDiagnostic, b
 // The exact source generation the paused Board recorded in
 // `boardScanResume.awaitingSourceResolution.jobRunId`.
 const AWAITED_RUN = 'search-run-7f3a';
-const OTHER_RUN = 'search-run-9c1b';
-
-function scoredJob(title) {
-  return {
-    title,
-    company: 'Example',
-    url: `https://jobs.example.test/${encodeURIComponent(title.replace(/\s+/g, '-').toLowerCase())}`,
-    matchScore: 88,
-  };
-}
-
-// A realistic terminal Job Search receipt: `terminalJobSearchOutcome` requires
-// a `done` hub with a run id, a disposition and no error/finalization marker.
-function doneSource(id, overrides = {}) {
-  return {
-    id,
-    type: 'jobhub',
-    data: {
-      hubState: 'done',
-      jobRunId: AWAITED_RUN,
-      resultDisposition: 'scored',
-      scoredJobs: [scoredJob('Senior Data Analyst')],
-      ...overrides,
-    },
-  };
-}
-
-function pendingSource(id) {
-  return {
-    id,
-    type: 'jobhub',
-    data: { hubState: 'sources-ready', jobRunId: AWAITED_RUN, scrapeWarnings: [] },
-  };
-}
-
-function lookup(...sources) {
-  const byId = new Map(sources.map(source => [source.id, source]));
-  return id => byId.get(id) || null;
-}
-
-const searchedPlan = (overrides = {}) => ({ version: 1, phase: 'searches', ...overrides });
-const awaiting = (sourceId, jobRunId = AWAITED_RUN) => ({ sourceId, jobRunId });
 
 export default [
   {

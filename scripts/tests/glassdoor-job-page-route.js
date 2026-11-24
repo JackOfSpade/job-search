@@ -629,11 +629,14 @@ export default [
         <li data-test="jobListing" data-jobid="101"><a data-test="job-title" href="https://fr.glassdoor.ca/job-listing/platform-architect.htm?jl=101">Platform Architect</a><span data-test="employer-name">Acme</span></li>
         <li data-test="jobListing" data-jobid="102"><a data-test="job-title" href="/partner/jobListing.htm?jl=102">Cloud Architect</a></li>
         <li data-test="jobListing" data-jobid="103"><a data-test="job-title" href="http://fr.glassdoor.ca/job-listing/x.htm?jl=103">Plain http</a></li>
+        <li data-test="jobListing" data-jobid="104"><a data-test="job-title" href="https://evilglassdoor.com/job-listing/x.htm?jl=104">Lookalike host</a></li>
       </ul></body></html>`);
       assert.equal(domJobs[0].url, 'https://www.glassdoor.ca/job-listing/platform-architect.htm?jl=101', 'the saved link stays www.');
       assert.equal(domJobs[0].glassdoorJobPageUrl, 'https://fr.glassdoor.ca/job-listing/platform-architect.htm?jl=101', 'the job page as Glassdoor linked it');
       assert.equal('glassdoorJobPageUrl' in domJobs[1], false, 'a non-/job-listing/ link keeps no job-page address');
       assert.equal('glassdoorJobPageUrl' in domJobs[2], false, 'plain http keeps no job-page address');
+      assert.equal(domJobs[3].title, 'Lookalike host');
+      assert.equal('glassdoorJobPageUrl' in domJobs[3], false, 'a lookalike host keeps no job-page address');
       const apollo = { 'JobListingSearchResult:1': { __typename: 'JobListing', jobTitleText: 'Data Architect',
         seoJobLink: 'https://fr.glassdoor.ca/job-listing/data-architect.htm?jl=201', employer: { name: 'Beta' } } };
       const apolloJobs = run(`<html><body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { apolloCache: apollo } } })}</script></body></html>`);
