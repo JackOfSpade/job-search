@@ -1695,6 +1695,115 @@ function validateAchievementRoleBlocks(errors, profile, segments, anchorsByRole,
   }
 }
 
+// A line that stays inside the role block it follows: a list item or a finished
+// sentence. A heading, rule, label row or any other line may open a new section,
+// so it closes the block and nothing after it is attributed by position.
+function continuesRoleBlock(text) {
+  const line = String(text ?? '').trim();
+  if (!line) return true;
+  if (/^#|^([-*_=])(?:\s*\1){2,}$/u.test(line)) return false;
+  return /^(?:[-*+\u2022\u2023\u25E6\u25AA\u2013\u2014]|\d{1,3}[.)])\s+\S/u.test(line) || /[.!?;]["'\u2019\u201D)\]*_]*$/u.test(line);
+}
+
+// Line id -> the one role whose block holds it. Deliberately narrow: only lines
+// that follow a role's header with nothing between that could start a section.
+function roleBlockOwners(profile, segments) {
+  const narrativeIdsByRole = roleNarrativeSegmentIds(profile);
+  const anchorOwners = new Map();
+  for (const role of arrayOrEmpty(profile?.roles)) {
+    if (!isObject(role) || typeof role.id !== 'string') continue;
+    const cited = arrayOrEmpty(role.evidenceSegmentIds).map(id => segments.get(id)).filter(Boolean);
+    for (const segment of roleHeaderSegments(cited, roleHeaderFields(role), narrativeIdsByRole.get(role.id) || new Set())) {
+      anchorOwners.set(segment.id, anchorOwners.has(segment.id) && anchorOwners.get(segment.id) !== role.id ? null : role.id);
+    }
+  }
+  const closing = new Set();
+  for (const entity of [profile?.identity, ...arrayOrEmpty(profile?.projects).filter(project => !project?.roleId),
+    ...arrayOrEmpty(profile?.education), ...arrayOrEmpty(profile?.certifications)]) {
+    for (const id of arrayOrEmpty(entity?.evidenceSegmentIds)) closing.add(id);
+  }
+  const block = new Map();
+  let owner = null;
+  let sourceId = null;
+  for (const segment of segments.values()) {
+    if (segment.sourceId !== sourceId) { sourceId = segment.sourceId; owner = null; }
+    if (anchorOwners.has(segment.id)) { owner = anchorOwners.get(segment.id); continue; }
+    if (closing.has(segment.id) || !continuesRoleBlock(segment.text)) owner = null;
+    else if (owner && segment.text.trim()) block.set(segment.id, owner);
+  }
+  // The file must actually write its work under its headers: some linked
+  // achievement lies in its own role's block, and none lies in another's.
+  let evidenced = false;
+  for (const achievement of arrayOrEmpty(profile?.achievements)) {
+    if (!achievement?.roleId) continue;
+    const owners = arrayOrEmpty(achievement.evidenceSegmentIds).map(id => block.get(id)).filter(Boolean);
+    if (owners.some(id => id !== achievement.roleId)) return new Map();
+    if (owners.length) evidenced = true;
+  }
+  return evidenced ? block : new Map();
+}
+
+/**
+ * Achievements that name no role although every line they cite lies in one
+ * role's block. A page audit sees only its own lines, so when a page break falls
+ * between a role's header and its bullets it can call the correct link
+ * unsupported and clear it. Returns achievement id -> role id.
+ */
+export function unlinkedAchievementRoleLinks(profile, segmentList) {
+  const links = new Map();
+  if (!arrayOrEmpty(profile?.achievements).some(achievement => isObject(achievement) && !achievement.roleId)) return links;
+  const segments = segmentList instanceof Map ? segmentList : new Map(arrayOrEmpty(segmentList).map(segment => [segment.id, segment]));
+  const block = roleBlockOwners(profile, segments);
+  for (const achievement of profile.achievements) {
+    if (!isObject(achievement) || achievement.roleId) continue;
+    const owners = new Set(arrayOrEmpty(achievement.evidenceSegmentIds).map(id => block.get(id) || null));
+    if (owners.size === 1 && [...owners][0]) links.set(achievement.id, [...owners][0]);
+  }
+  return links;
+}
+
+// Compile-time only, never a read rule: a stored approved snapshot with a lost
+// link must stay usable by its job cards, which recover the link on read
+// (applicationCareerAuthority). Making it a read rule, or bumping the contract,
+// would refuse every card pinned to such a snapshot.
+function unlinkedAchievementErrors(profile, segments) {
+  const errors = [];
+  for (const [id, roleId] of unlinkedAchievementRoleLinks(profile, segments)) {
+    const achievement = profile.achievements.find(item => item.id === id);
+    errors.push(`achievements[${id}] has no roleId, but its cited source line(s) ${achievement.evidenceSegmentIds.join(', ')} lie inside the source block of role ${roleId}; set its roleId to ${roleId}. A role header stated on an earlier page still owns the lines that follow it.`);
+  }
+  return errors;
+}
+
+/**
+ * Role links an edit to one page would drop although the assembled file puts the
+ * cited line in that role's block. `before` is the page as it stands, so a page
+ * that never held the link is not affected.
+ */
+function droppedRoleLinkErrors(corpus, page, pageProfiles, shard) {
+  const before = pageProfiles?.[page.index];
+  if (!before) return [];
+  const suspects = [];
+  const after = new Map(arrayOrEmpty(shard?.achievements).map(item => [item?.id, item]));
+  for (const was of arrayOrEmpty(before.achievements)) {
+    const now = after.get(was?.id);
+    if (was?.roleId && now && now.roleId !== was.roleId) suspects.push({ label: `achievements[${was.id}].roleId`, roleId: was.roleId, evidence: now.evidenceSegmentIds });
+  }
+  const skillsAfter = new Map(arrayOrEmpty(shard?.skills).map(item => [item?.id, item]));
+  for (const was of arrayOrEmpty(before.skills)) {
+    const now = skillsAfter.get(was?.id);
+    if (!now) continue;
+    for (const roleId of arrayOrEmpty(was.roleIds)) {
+      if (!arrayOrEmpty(now.roleIds).includes(roleId)) suspects.push({ label: `skills[${was.id}].roleIds`, roleId, evidence: now.directEvidenceSegmentIds?.length ? now.directEvidenceSegmentIds : now.evidenceSegmentIds });
+    }
+  }
+  if (!suspects.length) return [];
+  let block;
+  try { block = roleBlockOwners(mergeCareerProfilePageResult(pageProfiles).profile, segmentIndex(corpus)); } catch { return []; }
+  return suspects.filter(({ roleId, evidence }) => arrayOrEmpty(evidence).length && evidence.every(id => block.get(id) === roleId))
+    .map(({ label, roleId, evidence }) => `${label} must keep ${roleId}: cited line(s) ${evidence.join(', ')} lie inside that role's source block, whose header may be on an earlier page. Do not drop the link because the cited line or this page does not repeat the employer.`);
+}
+
 // Spans [start, end) of every whole-term occurrence of `term` in already
 // case-folded, whitespace-compacted text (same boundary rule as scalar grounding).
 function wholeTermSpans(foldedText, foldedTerm) {
@@ -2832,7 +2941,7 @@ function buildCareerProfilePageUpdatePrompt(page, previousPage, previousPageProf
 // finding therefore carries its own field-level fix and a verbatim quote, and
 // the compilation decision log stops a later sample re-litigating a target
 // that earlier evidence already settled.
-const EDIT_AUDIT_PROTOCOL_INSTRUCTION = 'Edit protocol: return only findings that carry the exact edits that fix them (each edit names group, entityId, field and the JSON-encoded replacement valueJson, or op remove), cite non-empty segmentIds from this page, and give a sourceQuote copied verbatim from those cited segments. Set challenge.decisionId to "" and challenge.evidenceSegmentIds to [] unless you are challenging a settled decision. settledDecisions lists targets already decided in this compilation: a settled target may be changed only by a challenge naming its decision id, or the groupId shared by a coordinated set of decisions (to reverse those fields together in one finding), and citing, for each challenged target, at least one page segment not yet considered for it; re-interpreting already-considered evidence is not a finding. Edits must change this shard and only this shard; a no-op, unknown target, invalid value, or another page\'s entity is rejected, so fix or drop that finding. Severity is diagnostic only: warnings and blockers are both applied. Return {"findings": []} when nothing needs to change.';
+const EDIT_AUDIT_PROTOCOL_INSTRUCTION = 'Edit protocol: return only findings that carry the exact edits that fix them (each edit names group, entityId, field and the JSON-encoded replacement valueJson, or op remove), cite non-empty segmentIds from this page, and give a sourceQuote copied verbatim from those cited segments. Set challenge.decisionId to "" and challenge.evidenceSegmentIds to [] unless you are challenging a settled decision. settledDecisions lists targets already decided in this compilation: a settled target may be changed only by a challenge naming its decision id, or the groupId shared by a coordinated set of decisions (to reverse those fields together in one finding), and citing, for each challenged target, at least one page segment not yet considered for it; re-interpreting already-considered evidence is not a finding. Edits must change this shard and only this shard; a no-op, unknown target, invalid value, or another page\'s entity is rejected, so fix or drop that finding. A role header stated on an earlier page still owns the bullets that follow it on this page: a roleId or roleIds link to a known earlier-page role is not unsupported merely because the cited line or this page does not repeat the employer, so do not clear it for that reason. Severity is diagnostic only: warnings and blockers are both applied. Return {"findings": []} when nothing needs to change.';
 
 // Offered only where the host accepts a decline (a deterministic error routed
 // to this page). Without it the only answers are a no-op edit or an edit that
@@ -3671,9 +3780,10 @@ function crossPageConflicts(profile) {
 
 function deterministicState(pageProfiles, corpus) {
   const merged = mergeCareerProfilePageResult(pageProfiles), profile = merged.profile;
-  const checked = validateCareerProfile(profile, corpus), conflicts = crossPageConflicts(profile);
-  return { merged, profile, reconciliation: merged.reconciliation, conflicts, profileErrors: checked.errors,
-    errors: [...checked.errors, ...conflicts.map(conflict => conflict.message)] };
+  const profileErrors = [...validateCareerProfile(profile, corpus).errors, ...unlinkedAchievementErrors(profile, segmentIndex(corpus))];
+  const conflicts = crossPageConflicts(profile);
+  return { merged, profile, reconciliation: merged.reconciliation, conflicts, profileErrors,
+    errors: [...profileErrors, ...conflicts.map(conflict => conflict.message)] };
 }
 
  function buildCareerProfileCrossPageRulingPrompt(corpus, { conflict, entities, currentDecisions, segments, proposals, maxPromptChars = CAREER_SNAPSHOT_MAX_PROMPT_CHARS }) {
@@ -3798,6 +3908,7 @@ function validateAuditResult(result, corpus, profile, category, {
   // current shard already reports, so only errors the finding introduces count.
   let baselinePageErrors = null;
   const pageCheck = page && shard && pageProfiles ? {
+    droppedRoleLinks: editedShard => droppedRoleLinkErrors(corpus, page, pageProfiles, editedShard),
     errorsAfter: editedShard => editedPageRuleErrors(corpus, page, pageProfiles, editedShard),
     baseline: () => (baselinePageErrors ||= new Set(editedPageRuleErrors(corpus, page, pageProfiles, shard))),
   } : null;
@@ -3881,6 +3992,9 @@ function auditFindingEditErrors(finding, segments, page, shard, ledger, category
   });
   if (!applied.errors.length && pageProfiles) for (const line of crossPageMergeErrors(pageProfiles, page.index, applied.shard)) {
     add('AUDIT_CROSS_PAGE_MERGE', `${label} ${line}; fix the edit or drop the finding.`);
+  }
+  if (!applied.errors.length && pageCheck) for (const line of pageCheck.droppedRoleLinks(applied.shard)) {
+    add('AUDIT_ROLE_LINK_DROPPED', `${label} ${line} Drop the edit or the finding.`);
   }
   if (!applied.errors.length && pageProfiles) for (const line of introducedSkillNameDuplicateErrors(pageProfiles, page.index, applied.shard)) {
     add('AUDIT_CROSS_PAGE_SKILL_DUPLICATE', `${label} ${line}; drop the edit or the finding.`);
@@ -4172,7 +4286,9 @@ function editedPageValidation(corpus, page, pageProfiles, shard) {
 
 function editedPageShardErrors(corpus, page, pageProfiles, shard) {
   const { normalized, checked } = editedPageValidation(corpus, page, pageProfiles, shard);
-  return { shard: normalized, errors: checked.valid ? crossPageMergeErrors(pageProfiles, page.index, normalized) : checked.errors };
+  return { shard: normalized, errors: checked.valid
+    ? [...crossPageMergeErrors(pageProfiles, page.index, normalized), ...droppedRoleLinkErrors(corpus, page, pageProfiles, normalized)]
+    : checked.errors };
 }
 
 // Page rules only; cross-page merge errors are reported by their own check.

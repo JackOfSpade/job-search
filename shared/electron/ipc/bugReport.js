@@ -1,3 +1,5 @@
+import { appHas } from '../appRole.js';
+import { isJobSearchModuleNode } from '../../src/utils/jobModuleLinks.js';
 import { callReportSource } from './reportSources.js';
 import electronPkg from 'electron';
 const { dialog, app } = electronPkg;
@@ -1174,7 +1176,7 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
           // Why the unique count differs from the cards on the Board: later steps remove more.
           // A counter the saved stats do not carry prints "?", never an observed 0.
           ` · then ${ms.locationVariantPostingsCollapsed ?? '?'} location-variant collapsed, ` +
-          `${ms.researchRemoved ?? '?'} research-removed, ${ms.deletedRemoved ?? 0} deleted-by-user left out, ${ms.overrideRemoved ?? '?'} preference-override removed ` +
+          `${ms.researchRemoved ?? '?'} research-removed, ${ms.deletedRemoved ?? 0} deleted-by-user left out, ${ms.overrideRemoved ?? (d.jobBoardPreferenceOverride ? '?' : 0)} preference-override removed ` +
           `(${ms.preferenceFilteredSkipped ?? '?'} preference-filtered skipped before merge) → ` +
           `${typeof d.resultCount === 'number' ? d.resultCount : '?'} cards`
         );
@@ -2377,10 +2379,10 @@ export function generateMarkdown(payload, reportWindowId = null, options = {}) {
   const buildFreshnessMarkdown = `
 ## Build Freshness
 - Main process started: \`${startedAt}\` (uptime ${Math.round(uptimeMs / 1000)}s)
-- Newest main-process source mtime (electron/): \`${mainSrcStr}\`
+- Newest main-process source mtime (shared/ and apps/ electron): \`${mainSrcStr}\`
 - Main-process bundle built (dist-electron/ — what a packaged app actually runs): \`${mainBundleStr}\`
 - ${stalenessLine}
-- Newest renderer source mtime (src/): \`${rSrcStr}\`
+- Newest renderer source mtime (shared/ and apps/ src): \`${rSrcStr}\`
 - Renderer bundle built (dist/ — what loadFile actually serves): \`${rBundleStr}\`
 - ${rendererLine}
 `;
@@ -2761,7 +2763,7 @@ export function generateMarkdown(payload, reportWindowId = null, options = {}) {
       const target = targetEntries[0];
       const board = source?.type === 'jobboard' ? source : target?.type === 'jobboard' ? target : null;
       const peer = board === source ? target : board === target ? source : null;
-      if (!board?.id || !peer?.id || (peer.type !== 'jobhub' && peer.type !== 'jobsearch')) continue;
+      if (!board?.id || !peer?.id || (!isJobSearchModuleNode(peer) && peer.type !== 'jobsearch')) continue;
       if (!connectedSourcesByBoard.has(board.id)) connectedSourcesByBoard.set(board.id, []);
       connectedSourcesByBoard.get(board.id).push(peer.id);
     }
@@ -2783,7 +2785,11 @@ export function generateMarkdown(payload, reportWindowId = null, options = {}) {
         : (nodesById.get(id)?.length === 1 ? (connectedSourcesByBoard.get(id) || []) : []);
       return { ...board, connectedSourceHubIds: [...new Set([...supplied, ...live])].slice(0, 25) };
     });
-    try {
+    if (!appHas('jobSearch')) jobCompletionAssessmentMarkdown = `
+## Job Completion Assessment
+Not applicable: this app runs no searches. Its Boards read saved listing streams; see Job Board Transaction & Display Diagnostics.
+`;
+    else try {
       jobCompletionAssessmentMarkdown = buildJobCompletionAssessment(
         canvasFilePath,
         currentNodeIds,

@@ -148,7 +148,7 @@ export default [
     name: 'Board combine logs a start line before any wait and a separate merged line with its stage counts',
     run() {
       const board = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
-      const started = board.indexOf('[JobBoard] combine started id=${id}`');
+      const started = board.indexOf('[JobBoard] combine started id=${id} trigger=');
       assert(started > board.indexOf('setCombining(true);') && started < board.indexOf('lease = await moduleRunQueue.acquireModuleRun'));
       assert(board.includes('combine merged id=${id} signature=${sigAtCombine} mergedUnique=${mergeStats.unique} locationCollapsed=${locationStats.postingsCollapsed} afterResearch=${union.length}'));
     },

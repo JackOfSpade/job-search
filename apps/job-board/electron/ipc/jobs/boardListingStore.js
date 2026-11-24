@@ -59,13 +59,23 @@ export function boardListingStorePath(canvasFilePath, boardId) {
   return path.join(path.dirname(canvasFilePath), `${base}.board-listings.${hash(canvasFilePath)}.${hash(boardId)}.jsonl`);
 }
 
+/** States whose listings are sent to the window. */
+const SHOWN_STATES = new Set(['scored', 'filtered']);
+let stateCounter = 0;
+/**
+ * `id` names this fold of the file; `revision` counts changes a Board could show
+ * (never a moved read position alone) and `rowsRevision` those to its listings.
+ */
 export function emptyBoardListingState() {
-  return { rows: new Map(), positions: new Map(), runs: new Map(), statuses: new Map(), records: 0 };
+  stateCounter += 1;
+  return { id: stateCounter, revision: 0, rowsRevision: 0, rows: new Map(), positions: new Map(), runs: new Map(), statuses: new Map(), records: 0 };
 }
 
 function applyRecord(state, record) {
   if (!record || typeof record !== 'object') return;
   state.records += 1;
+  if (record.t !== 'pos') state.revision += 1;
+  if (record.t === 'row' && (SHOWN_STATES.has(record.state) || SHOWN_STATES.has(state.rows.get(record.key)?.state))) state.rowsRevision += 1;
   if (record.t === 'row' && typeof record.key === 'string' && record.key && BOARD_LISTING_STATES.includes(record.state)) {
     state.rows.set(record.key, {
       key: record.key,

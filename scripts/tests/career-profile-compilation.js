@@ -20,6 +20,7 @@ import {
   CAREER_APPLICATION_PROJECTION_FORMAT,
   CAREER_SNAPSHOT_HISTORICAL_MAX_SEGMENTS,
   CAREER_SNAPSHOT_PINNED_LEGACY_V6_CONTRACTS,
+  unlinkedAchievementRoleLinks,
   CAREER_SNAPSHOT_COMPILATION_CONTRACT,
   CAREER_TRANSCRIPTION_POLICY_DIGEST,
   CAREER_SNAPSHOT_MAX_FILE_BYTES,
@@ -212,6 +213,15 @@ function emptyPageShard(segmentId, { name = '', contacts = [] } = {}) {
     roles: [], achievements: [], projects: [], skills: [], education: [], certifications: [], otherEvidence: [],
     segmentCoverage: [{ segmentId, disposition: 'context', entityIds: ['identity'] }],
   });
+}
+
+// Only the first page states the identity, as in a real file.
+function roleOnlyShard(corpus, pageIndex) {
+  const shard = crossPageShard(corpus, pageIndex);
+  if (pageIndex === 0) return shard;
+  shard.identity.evidenceSegmentIds = [];
+  for (const entry of shard.segmentCoverage) entry.entityIds = entry.entityIds.filter(id => id !== 'identity');
+  return shard;
 }
 
 function crossPageShard(corpus, pageIndex, { changedRole = false } = {}) {
@@ -1297,6 +1307,43 @@ const w6ReproTests = [
       'a worker asked to fix a deterministic error it cannot fix on this page must be told it may decline');
   } },
 
+  { name: 'role links: a blank link is recovered only inside the role block that states the line', run: async () => {
+    const lines = ['Engineer, Alpha', 'Context: four engineers.', '- Built alpha.', 'Engineer, Beta', 'Context: two engineers.', '- Built beta.', '## Notes', '- Loose note.'];
+    const build = (texts, edit = () => {}) => {
+      const segments = texts.map((text, index) => ({ id: `segment-${String(index + 1).padStart(4, '0')}`, sourceId: 'source-0001', startOffset: index * 100, text: `${text}\n` }));
+      const profile = {
+        roles: [{ id: 'r-alpha', title: 'Engineer', employer: 'Alpha', evidenceSegmentIds: ['segment-0001'] }, { id: 'r-beta', title: 'Engineer', employer: 'Beta', evidenceSegmentIds: ['segment-0004'] }],
+        achievements: [{ id: 'a-alpha', roleId: 'r-alpha', evidenceSegmentIds: ['segment-0003'] }, { id: 'a-beta', roleId: '', evidenceSegmentIds: ['segment-0006'] }, { id: 'a-loose', roleId: '', evidenceSegmentIds: ['segment-0008'] }],
+        projects: [], education: [], certifications: [], identity: { evidenceSegmentIds: [] },
+      };
+      edit(profile);
+      return JSON.stringify([...unlinkedAchievementRoleLinks(profile, segments)]);
+    };
+    assert(build(lines) === '[["a-beta","r-beta"]]', 'the bullet under Beta is Beta work; the bullet under a later heading is nobody\'s');
+    assert(build(lines.with(4, 'Other Work')) === '[]', 'an unmarked section label closes the block');
+    assert(build(lines, profile => { profile.achievements[0].roleId = ''; }) === '[]', 'with no linked achievement to show the layout, nothing is inferred');
+    assert(build(lines, profile => { profile.achievements[0].roleId = 'r-beta'; }) === '[]', 'a file whose links disagree with its blocks proves no layout');
+  } },
+
+  { name: 'role links: an audit may not clear a link to a role whose header is on an earlier page', run: async () => {
+    // 2026-11-22: a page break fell between a role header and its only bullet;
+    // two page audits cleared the correct link and the résumé could not cite it.
+    const files = pagedSourceFiles(['Ada Lovelace', 'Software Engineer Engineer Acme January 2020 Present Toronto', 'Built Python service used by 50 users.', 'Built Python report used by 60 users.']);
+    const { result, log } = await runEditProtocol({ files, pageMaxSegments: 1, compile: roleOnlyShard,
+      audit: ({ lane, round, corpus, pageIndex, scopeKind }) => lane === 'grounding' && round === 0 && pageIndex === 3 && scopeKind !== 'host-merged-patches' ? [
+        { findings: [editFinding({ id: 'unsupported-role', category: 'grounding', segmentIds: [corpus.segments[3].id], sourceQuote: 'Built Python report', entityIds: ['p0004-achievement-3'],
+          edits: [{ op: 'set', group: 'achievements', entityId: 'p0004-achievement-3', field: 'roleId', valueJson: '""' }] })] }, { findings: [] }] : [{ findings: [] }] });
+    const rejected = log.rejected.filter(item => (item.ruleIds || []).includes('AUDIT_ROLE_LINK_DROPPED'));
+    assert(rejected.length === 1 && rejected[0].correctionDetails.some(line => line.includes('p0002-role-acme')), 'the clearing edit is refused at the auditor with the reason');
+    assert(result.profile.achievements.every(achievement => achievement.roleId === 'p0002-role-acme'), 'the link survives');
+  } },
+  { name: 'role links: a first draft that leaves the link blank is repaired before approval', run: async () => {
+    const files = pagedSourceFiles(['Ada Lovelace', 'Software Engineer Engineer Acme January 2020 Present Toronto', 'Built Python service used by 50 users.', 'Built Python report used by 60 users.']);
+    const { result } = await runEditProtocol({ files, pageMaxSegments: 1,
+      compile: (corpus, pageIndex) => { const shard = roleOnlyShard(corpus, pageIndex); if (pageIndex === 3) shard.achievements[0].roleId = ''; return shard; },
+      repair: ({ pageIndex }) => [pageIndex === 3 ? { edits: [{ op: 'set', group: 'achievements', entityId: 'p0004-achievement-3', field: 'roleId', valueJson: '"p0002-role-acme"' }], notes: 'Restore the role.' } : { edits: [], notes: 'Not this page.' }] });
+    assert(result.profile.achievements.every(achievement => achievement.roleId === 'p0002-role-acme'), 'the blank link is restored');
+  } },
   { name: 'W6 R6: the shipped edit-receipt contract stays pin-readable after the bump', run: async () => {
     const shipped = '9c982a99cefee3f2d6e27416cbba76bb2b93c8d28f3e3ef170ac44e2eb34c85b';
     const { result, corpus } = await runEditProtocol({ audit: ({ lane, round, corpus }) => lane === 'skills' && round === 0 ? [{ findings: [editFinding({ segmentIds: [corpus.segments[3].id], edits: [categoryEdit('programming language')] })] }] : [{ findings: [] }] });

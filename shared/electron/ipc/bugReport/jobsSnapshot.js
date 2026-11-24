@@ -1,3 +1,4 @@
+import { isJobSearchModuleNode } from '../../../src/utils/jobModuleLinks.js';
 import electronPkg from 'electron';
 import { normalizeJobScoringIntegrity, summarizeJobScoringIntegrity } from '../../../src/utils/jobScoringContract.js';
 const { app } = electronPkg;
@@ -5035,7 +5036,7 @@ function collectBoardDiagnosticRows(nodes, edges) {
       const peerId = boardDiagnosticValue(peer, 'id');
       const peerType = boardDiagnosticValue(peer, 'type');
       const boardId = boardDiagnosticValue(board, 'id');
-      if (!board || !peerId || (peerType !== 'jobhub' && peerType !== 'jobsearch')) continue;
+      if (!board || !peerId || (!isJobSearchModuleNode({ type: peerType }) && peerType !== 'jobsearch')) continue;
       const boardRows = boardsById.get(boardId) || [];
       if (boardRows.length !== 1) {
         boardRows.forEach(row => { row.ambiguousOwnership = true; });

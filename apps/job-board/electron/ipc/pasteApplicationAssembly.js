@@ -8,7 +8,7 @@
  * output locations, source-grounding quotes, or invented checklist evidence.
  */
 import { renderEvidenceResumeMainHtml, assertTrustedSourceRoles, isUnsafeControlCharacter, projectContactChannels, projectTrustedIdentity, renderStructuredResume } from '../../../../shared/electron/ipc/structuredResume.js';
-import { authorityProjectRoleOf, resolveAuthorityEvidence, resolveAuthorityRole } from '../../../../shared/electron/ipc/applicationCareerAuthority.js';
+import { authorityProjectRoleOf, resolveAuthorityEvidence, authorityAchievementRoleId, resolveAuthorityRole } from '../../../../shared/electron/ipc/applicationCareerAuthority.js';
 import { verifyCareerCleanText } from '../../../../shared/electron/ipc/careerCleanLayer.js';
 
 /**
@@ -424,7 +424,8 @@ function authorityRenderCareerData(authority, sourceRoles, evidenceById) {
     const unit = resolveAuthorityEvidence(authority, evidence.id, evidence.quote);
     let owners = [];
     if (unit.kind === 'role') owners = [unit.entityId];
-    else if (unit.kind === 'achievement') owners = (sourceRoles || []).filter(role => (resolveAuthorityRole(authority, role.id).achievementIds || []).includes(unit.entityId)).map(role => role.id);
+    else if (unit.kind === 'achievement') owners = (sourceRoles || []).filter(role => (resolveAuthorityRole(authority, role.id).achievementIds || []).includes(unit.entityId)
+      || authorityAchievementRoleId(authority, unit.entityId) === role.id).map(role => role.id);
     else if (unit.kind === 'skill') owners = (sourceRoles || []).filter(role => (resolveAuthorityRole(authority, role.id).skillIds || []).includes(unit.entityId)).map(role => role.id);
     if (owners.length) owners.forEach(id => quoteByRole.get(id)?.push(unit.quote));
     else otherQuotes.push(unit.quote);

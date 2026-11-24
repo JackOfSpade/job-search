@@ -46,7 +46,7 @@ function emptyCounts() {
  * @param {function} args.deps.loadSeen          () → { dropSeen(jobs) → { kept, seen, applied } }  one load per step
  * @param {function} args.deps.hasDescription    (job) → boolean
  * @param {function} args.deps.filterLanguage    (jobs) → jobs kept
- * @param {function} args.deps.evaluate          ({ jobs, run, streamId }) → { accepted, filtered }  rows judged; a row in neither was the wrong role
+ * @param {function} args.deps.evaluate          ({ jobs, run, streamId }) → { accepted, filtered, wrongRole }  wrongRole lists indexes; a row in none was not judged and is kept
  * @param {function} args.deps.score             ({ jobs, careerSnapshotId }) → scored rows, same order (a row may come back unscored)
  * @param {function} args.deps.save              (records) → saves them durably, in order
  * @returns {{ counts, streams: { [streamId]: { position, atEnd, status } }, done: boolean }}
@@ -185,11 +185,15 @@ async function judgeListings({ entries, streamId, counts, deleted, careerSnapsho
     // Rows come back as new objects; each names the position it was sent at.
     const acceptedAt = new Map((judged.accepted || []).map(item => [item.index, item.job]));
     const filteredAt = new Map((judged.filtered || []).map(item => [item.index, item.job]));
+    const wrongRole = new Set(judged.wrongRole || []);
     const toScore = [];
     group.forEach((entry, index) => {
       if (acceptedAt.has(index)) { entry.job = acceptedAt.get(index); toScore.push(entry); }
       else if (filteredAt.has(index)) { entry.job = filteredAt.get(index); decide(entry, 'filtered'); }
-      else decide(entry, 'dropped', 'role');
+      else if (wrongRole.has(index)) decide(entry, 'dropped', 'role');
+      // No verdict came back for this listing. Dropping it would lose a job
+      // nobody judged, so it is kept and judged again later.
+      else decide(entry, 'unscored', 'not-judged');
     });
     if (toScore.length === 0) continue;
     const career = careerSnapshotId || (typeof run.careerSnapshotId === 'string' ? run.careerSnapshotId : null);
@@ -221,7 +225,9 @@ async function judgeListings({ entries, streamId, counts, deleted, careerSnapsho
 export async function runBoardReevaluationStep({ state, select, deletedKeys = [], careerSnapshotId = null, deps,
   listingsPerStep = BOARD_INTAKE_LISTINGS_PER_STEP }) {
   const counts = emptyCounts();
-  const chosen = [...state.rows.values()].filter(row => row.job && select(row));
+  // Longest-waiting first, so listings that keep failing cannot hold back the rest.
+  const chosen = [...state.rows.values()].filter(row => row.job && select(row, state.runs.get(runKey(row.streamId || '', row.runId)) || {}))
+    .sort((a, b) => a.at - b.at);
   const batch = chosen.slice(0, Math.max(1, Math.floor(listingsPerStep)));
   if (batch.length === 0) return { counts, remaining: 0, done: true };
   let seen = null;

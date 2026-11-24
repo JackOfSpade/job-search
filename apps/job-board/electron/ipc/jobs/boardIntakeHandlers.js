@@ -24,7 +24,9 @@ import { hasResolvedJobDescription } from '../../../../../shared/electron/ipc/jo
 
 /** Which listings a re-evaluation takes: only those never scored, or every kept one. */
 const REEVALUATION_SELECTORS = Object.freeze({
-  unscored: row => row.state === 'unscored',
+  // A listing with no career data to score it on is left until there is some.
+  unscored: (row, run, boardCareer) => row.state === 'unscored'
+    && (row.reason !== 'no-career' || !!(boardCareer || run?.careerSnapshotId)),
   all: row => ['scored', 'filtered', 'unscored'].includes(row.state),
 });
 
@@ -64,7 +66,14 @@ export function registerBoardIntakeHandlers(ctx) {
     evaluate: async ({ jobs, run }) => {
       const plan = run?.jobPreferencePlan || null;
       const titles = Array.isArray(plan?.titles) ? plan.titles.filter(title => typeof title === 'string' && title.trim()) : [];
-      const indexByKey = new Map(jobs.map((job, index) => [sourceJobKey(job), index]));
+      // Two listings can share an identity key, so each key keeps every index.
+      const indexesByKey = new Map();
+      jobs.forEach((job, index) => {
+        const key = sourceJobKey(job);
+        if (!indexesByKey.has(key)) indexesByKey.set(key, []);
+        indexesByKey.get(key).push(index);
+      });
+      const wrongRole = new Set();
       let pool = jobs;
       // Listings the search's own per-page title check did not judge.
       const unscreened = [];
@@ -75,7 +84,6 @@ export function registerBoardIntakeHandlers(ctx) {
           titles, signal, callText: callLLMText, verdictStore: getJobRoleScreenVerdictStore(), meta: {},
         });
         const next = pool.slice();
-        const wrongRole = new Set();
         unscreened.forEach((entry, index) => {
           const verdict = screen?.verdictsByIndex?.[index] || { outcome: 'unclear', reason: '' };
           next[entry.at] = { ...entry.job, roleScreen: verdict };
@@ -83,7 +91,9 @@ export function registerBoardIntakeHandlers(ctx) {
         });
         pool = next.filter((_job, at) => !wrongRole.has(at));
       }
-      if (pool.length === 0) return { accepted: [], filtered: [] };
+      if (pool.length === 0) return { accepted: [], filtered: [], wrongRole: [...wrongRole] };
+      // A listing already ruled out takes no verdict meant for another with its key.
+      for (const [key, indexes] of indexesByKey) indexesByKey.set(key, indexes.filter(index => !wrongRole.has(index)));
       const careerSnapshotId = typeof run?.careerSnapshotId === 'string' ? run.careerSnapshotId : null;
       const pinned = careerSnapshotId ? await resolvePinnedScoringInputForHandler({ careerSnapshotId }) : null;
       const result = await evaluateJobPreferences({
@@ -100,9 +110,9 @@ export function registerBoardIntakeHandlers(ctx) {
         meta: {},
       });
       const place = rows => (Array.isArray(rows) ? rows : []).map(restoreOfficialPostingConsumerIdentity)
-        .map(job => ({ index: indexByKey.get(sourceJobKey(job)), job }))
+        .map(job => ({ index: indexesByKey.get(sourceJobKey(job))?.shift(), job }))
         .filter(item => Number.isSafeInteger(item.index));
-      return { accepted: place(result?.acceptedJobs), filtered: place(result?.filteredJobs) };
+      return { accepted: place(result?.acceptedJobs), filtered: place(result?.filteredJobs), wrongRole: [...wrongRole] };
     },
     score: async ({ jobs, careerSnapshotId }) => {
       const { scored, sources, failed } = await scoreRowsOnCareerRecord({
@@ -131,7 +141,7 @@ export function registerBoardIntakeHandlers(ctx) {
     const boardCareer = typeof careerSnapshotId === 'string' && careerSnapshotId ? careerSnapshotId : null;
     let result;
     if (reevaluate && REEVALUATION_SELECTORS[reevaluate]) {
-      result = await runBoardReevaluationStep({ state, select: REEVALUATION_SELECTORS[reevaluate], deletedKeys, careerSnapshotId: boardCareer, deps });
+      result = await runBoardReevaluationStep({ state, select: (row, run) => REEVALUATION_SELECTORS[reevaluate](row, run, boardCareer), deletedKeys, careerSnapshotId: boardCareer, deps });
     } else {
       result = await runBoardIntakeStep({ streamIds: normalizedIds(streamIds), state, deletedKeys, careerSnapshotId: boardCareer, deps });
     }
@@ -141,22 +151,27 @@ export function registerBoardIntakeHandlers(ctx) {
 
   // What the Board holds now: the scored listings its cards are built from,
   // the listings preferences ruled out, the latest status of each stream.
-  handleSafe('board-intake-state', async (_event, { canvasFilePath, nodeId, includeRows = false } = {}) => {
+  handleSafe('board-intake-state', async (_event, { canvasFilePath, nodeId, includeRows = false, known = null } = {}) => {
     const storePath = boardListingStorePath(canvasFilePath, nodeId);
     if (!storePath) return { success: true, summary: summarizeBoardListingState(null), statuses: {}, rows: [], filtered: [] };
     const state = await loadBoardListingState(storePath);
+    // Copying every listing to the window for nothing freezes it for a moment each time.
+    const revision = { id: state.id, all: state.revision, rows: state.rowsRevision };
+    if (known?.id === revision.id && known.all === revision.all) return { success: true, unchanged: true, revision };
+    const rowsUnchanged = known?.id === revision.id && known.rows === revision.rows;
     const withOrigin = row => ({ ...row.job, originHubId: row.streamId, listingStreamKey: row.key });
-    const rows = includeRows ? [...state.rows.values()].filter(row => row.state === 'scored' && row.job).map(withOrigin) : [];
-    const filtered = includeRows ? [...state.rows.values()].filter(row => row.state === 'filtered' && row.job).map(withOrigin) : [];
+    const rows = includeRows && !rowsUnchanged ? [...state.rows.values()].filter(row => row.state === 'scored' && row.job).map(withOrigin) : [];
+    const filtered = includeRows && !rowsUnchanged ? [...state.rows.values()].filter(row => row.state === 'filtered' && row.job).map(withOrigin) : [];
     return {
       success: true,
+      revision,
+      rowsUnchanged,
       summary: summarizeBoardListingState(state),
       statuses: Object.fromEntries(state.statuses),
-      positions: Object.fromEntries(state.positions),
       rows,
       filtered,
     };
-  });
+  }, { logTaskRegistration: false });
 
   // Listings whose cards a Board has just put on screen are recorded as seen,
   // so no later Board shows them again. The Board names each by its stream

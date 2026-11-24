@@ -44,6 +44,7 @@ import { JobBoardStreamStatus } from './jobboard/JobBoardStreamStatus.jsx';
 import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLinks.js';
 import { holdJobBoardIntake, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
 import { approvedJobBoardCareerOverrideSnapshotId as boardOwnCareerSnapshotId } from '../../../../shared/src/utils/jobBoardCareerOverride.js';
+import { carryBoardFilters, carryBoardTreeView, reuseLiveBoardCards } from './jobboard/carryBoardView.js';
 import { JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs } from '../utils/jobBoardStreamIntake.js';
 import { ACTIVE_JOB_SEARCH_STATES, attachCompensationRemoteResidences, unionScoredJobs, moduleCombineFingerprint, combineSignature, normalizeJobMatchScore, staleReason, isLegacyCombineSignature, emptyReplacementIneligibilityReason, shouldKeepCompletedBoardSnapshotVisible } from '../../../../shared/src/nodes/jobboard/mergeJobs';
 import { runBoardResearchStage, removedLookupEntry, MAX_BOARD_REMOVED_LOOKUPS } from './jobboard/jobBoardResearchStage.js';
@@ -543,7 +544,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // contribute jobs to the actual merge.
   const preferenceOverrideActive = !!activeJobBoardPreferenceOverride(data);
   const completedModules = useMemo(
-    () => mergeableModules.filter((m) => m.hubState === 'done' && (m.hasPositiveResults || m.isAuthoritativeEmpty) && !m.shownElsewhere),
+    () => mergeableModules.filter((m) => m.hubState === 'done' && (m.hasPositiveResults || m.isAuthoritativeEmpty || (m.candidatePoolCount || 0) > 0) && !m.shownElsewhere),
     [mergeableModules],
   );
   // Finished Searches this Board leaves out because another Board showed them
@@ -1626,16 +1627,52 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     let stopped = false;
     let timer = null;
     let failures = 0;
+    let asked = 0;
+    let applied = 0;
+    // The host sends rows only when the Board's record changed since `known`.
+    let known = null;
     const refresh = async () => {
-      const state = await window.electronAPI.boardIntakeState({ canvasFilePath, nodeId: id, includeRows: true });
-      if (!stopped && state?.success) setJobBoardIntakeState(id, state);
+      const order = ++asked;
+      const state = await window.electronAPI.boardIntakeState({ canvasFilePath, nodeId: id, includeRows: true, known });
+      // An answer overtaken by a newer one is dropped.
+      if (stopped || !state?.success || order < applied) return;
+      applied = order;
+      if (state.unchanged) return;
+      known = state.revision ?? null;
+      setJobBoardIntakeState(id, state);
+    };
+    let polling = false;
+    const poll = () => {
+      if (polling) return;
+      polling = true;
+      refresh().catch(() => {}).finally(() => { polling = false; });
+    };
+    // Listings held without a score (scoring failed, or no career data then)
+    // are judged again: once after each start, then at most every half hour.
+    let nextUnscoredAt = 0;
+    const retryUnscored = async (summary) => {
+      if (!(summary?.unscored > 0) || Date.now() < nextUnscoredAt) return;
+      nextUnscoredAt = Date.now() + 30 * 60 * 1000;
+      for (let left = summary.unscored; left > 0 && !stopped;) {
+        const result = await window.electronAPI.boardIntakeStep({
+          canvasFilePath, nodeId: id, streamIds, reevaluate: 'unscored',
+          deletedKeys: Array.isArray(dismissedKeysRef.current) ? dismissedKeysRef.current : [],
+          careerSnapshotId: boardCareerSnapshotIdForIntake,
+        });
+        if (stopped) return;
+        if (!result?.success) throw new Error(result?.error || 'The Job Board could not score its waiting listings.');
+        const read = result.counts?.read || 0;
+        if (read === 0) return;
+        left -= read;
+        await refresh();
+      }
     };
     const tick = async () => {
       if (stopped) return;
       let done = true;
       // A batch of new listings can take minutes to judge: say so, and keep the
       // search's own status current meanwhile.
-      const slow = setInterval(() => { if (!stopped) { setIntakeChecking(true); refresh().catch(() => {}); } }, 8_000);
+      const slow = setInterval(() => { if (!stopped) { setIntakeChecking(true); poll(); } }, 8_000);
       try {
         if (streamIds.length > 0) {
           const result = await window.electronAPI.boardIntakeStep({
@@ -1650,6 +1687,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           setIntakeNotice(null);
           const changed = Object.entries(result.counts || {}).some(([key, value]) => key !== 'unchanged' && key !== 'read' && value > 0);
           if (changed || Object.keys(result.streams || {}).length > 0) await refresh();
+          if (done && !stopped) await retryUnscored(result.summary);
         }
       } catch (error) {
         if (stopped) return;
@@ -1720,7 +1758,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     };
     compensationRequestIdRef.current = compensationRequestId;
     setCombining(true);
-    EventLogger.log(`[JobBoard] combine started id=${id}`);
+    EventLogger.log(`[JobBoard] combine started id=${id} trigger=${options?.fromListingStream ? 'new-listings' : 'person'}`);
     setCompensationProgress(null);
     setCombineResearchProgress(null);
     const traceStartedAt = Date.now();
@@ -1780,7 +1818,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       const pendingCardLookup = getNodes().some(node => node?.type === 'jobcard' && node.data?.hubId === id
         && getOfficialPostingPreparation(canvasFilePath, node.id));
       if (pendingCardLookup) {
-        addToast({ title: 'Official posting lookup running', description: 'Finish or cancel the card lookup before combining this board.', type: 'info' });
+        if (!options?.fromListingStream) addToast({ title: 'Official posting lookup running', description: 'Finish or cancel the card lookup before combining this board.', type: 'info' });
         return { status: 'busy' };
       }
       postingClaim = beginOfficialPostingPreparation({ canvasFilePath, nodeId: id, purpose: 'lookup' });
@@ -2137,7 +2175,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         }
         historyToken = prepared.historyToken;
       } else if (union.length > 0 && canvasFilePath) {
-        EventLogger.log(`[JobBoard] history preflight skipped id=${id} reason=${historySources.length > 0 ? 'legacy-source-authority-unavailable' : 'kept-scores-sources-only'} sources=${completedAtCombine.length}`);
+        EventLogger.log(`[JobBoard] history preflight skipped id=${id} reason=${historySources.length > 0 ? (historySources.every(module => isJobBoardStreamRunId(module.runId)) ? 'stream-listings-recorded-when-shown' : 'legacy-source-authority-unavailable') : 'kept-scores-sources-only'} sources=${completedAtCombine.length}`);
       }
 
       // A source can finish, reset, or be reconnected during any provider or
@@ -2216,9 +2254,15 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       const liveProtectedBoardCards = getNodes().filter(
         node => node?.data?.hubId === id && isProtectedJobCard(node),
       );
-      const protectedCardIdsAtCombine = new Set(protectedBoardCards.map(card => card.id));
-      if (liveProtectedBoardCards.length !== protectedCardIdsAtCombine.size
-        || liveProtectedBoardCards.some(card => !protectedCardIdsAtCombine.has(card.id))) {
+      // A card that already shows one of these rows is kept, so an application
+      // started on it meanwhile is kept too. Only one with no row to belong to
+      // (or a planned card that is gone) makes this plan unusable.
+      const liveCardsAtFence = getNodes().filter(node => node?.type === 'jobcard' && node?.data?.hubId === id);
+      union = reuseLiveBoardCards(union, liveCardsAtFence);
+      const liveBoardCardIds = new Set(liveCardsAtFence.map(card => card.id));
+      const reusedCardIds = new Set(union.map(job => job?.reuseCardId).filter(Boolean));
+      if (protectedBoardCards.some(card => !liveBoardCardIds.has(card.id))
+        || liveProtectedBoardCards.some(card => !reusedCardIds.has(card.id))) {
         autoResumedManualAiRunRef.current = null;
         await completeManualAiRun(manualAiRunId);
         EventLogger.log(`[JobBoard] combine superseded before commit id=${id} reason=protected-cards-changed`);
@@ -2235,15 +2279,23 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
 
       const originalPos = getNode(id)?.position || { x: 0, y: 0 };
       const baseNodeId = `board-${id}-${Date.now()}`;
-      const { newNodes, newEdges, scoreRangeMin, scoreRangeMax, taxonomy } = buildJobTreeNodes({
+      const { newNodes: builtNodes, newEdges, scoreRangeMin, scoreRangeMax, taxonomy } = buildJobTreeNodes({
         displayedJobs: union,
         bucketTree,
         originalPos,
         hubId: id,
         baseNodeId,
-        // Reuse protected card ids/state so an application-linked card survives
-        // a live Combine unchanged (same node id, localApplication preserved).
-        protectedCards: liveProtectedBoardCards,
+        // Reuse card ids/state so a card keeps its application, notes and marks
+        // through a rebuild (same node id, its own data preserved).
+        protectedCards: liveBoardCards,
+      });
+      // A rebuild runs on its own while the person is reading: it keeps the
+      // groups they opened, their filters and what they placed by hand.
+      const finalSourceCounts = finalSourceCountsOf(union);
+      const keptFilters = carryBoardFilters(getNode(id)?.data, { scoreRangeMin, scoreRangeMax, finalSourceCounts });
+      const replacesShownCards = liveBoardCards.length > 0;
+      const newNodes = carryBoardTreeView({
+        liveNodes: getNodes(), newNodes: builtNodes, hubId: id, hubPosition: originalPos, filter: hubCardFilter(keptFilters),
       });
 
       // Replace only after the complete cascade and its authority checks are
@@ -2259,19 +2311,17 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         replaceBoardDisplayChildren({
           hubId: id, newNodes, newEdges, getNodes,
           clearChildren: clearBoardChildren,
-          updateNodeData: updateGlobal,
           setNodes,
           addElements: (addedNodes, addedEdges) => {
             if (addElementsGlobally) addElementsGlobally(id, addedNodes, addedEdges, 'sibling');
             else { addNodes(addedNodes); addEdges(addedEdges); }
           },
         });
-        requestAnimationFrame(() => fitView({ duration: 600, padding: 0.2 }));
+        // Only the first results bring the view to them; a rebuild leaves it where the person has it.
+        if (!replacesShownCards) requestAnimationFrame(() => fitView({ duration: 600, padding: 0.2 }));
       } else {
         clearBoardChildren();
       }
-
-      const finalSourceCounts = finalSourceCountsOf(union);
 
       // Publish a durable cleanup-only receipt in the same node update as the
       // visible Board metadata. If the renderer/app is torn down before the
@@ -2294,8 +2344,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           moduleCount: completedAtCombine.length,
           scoreRangeMin,
           scoreRangeMax,
-          scoreThreshold: scoreRangeMin,
-          sourceFilter: null,
+          scoreThreshold: keptFilters.scoreThreshold,
+          sourceFilter: keptFilters.sourceFilter,
           // Only a validated API taxonomy reaches this point, so diagnostics and
           // reload state describe the hierarchy the provider actually generated.
           jobTaxonomy: { likelihoodBands: taxonomy.likelihoodBands, salaryRanges: taxonomy.salaryRanges },
@@ -2391,7 +2441,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         }
       }
       markBoardPreferencesCombined();
-      EventLogger.log(`[JobBoard] combine completed id=${id} signature=${sigAtCombine} results=${union.length} children=${newNodes.length} locationGroups=${locationStats.candidateGroups} locationCollapsed=${locationStats.postingsCollapsed}`);
+      EventLogger.log(`[JobBoard] combine completed id=${id} signature=${sigAtCombine} results=${union.length} children=${newNodes.length} keptCards=${union.filter(job => liveBoardCardIds.has(job?.reuseCardId)).length} openGroups=${newNodes.filter(node => node.data?.expanded).length} locationGroups=${locationStats.candidateGroups} locationCollapsed=${locationStats.postingsCollapsed}`);
       if (newNodes.length > 0 && canvasFilePath) {
         // The cards are on screen: record their listings as seen, so no later
         // Board shows them again. Each is named by its stream key; the app
@@ -2469,7 +2519,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // Behind: it holds listings its cards do not show yet, or the pay method changed since they were built.
   const boardBehindListings = readyModules.length > 0
     && (hubState !== 'done' || data.combineSignature !== liveSignature || salaryNeedsRefresh);
-  const boardCanBuildNow = !!canvasFilePath && !combining && !data.locked && !data.boardCancellation
+  const [stoppedBuildSignature, setStoppedBuildSignature] = useState(null);
+  const boardCanBuildNow = !!canvasFilePath && salaryCareerKey !== 'pending' && stoppedBuildSignature !== liveSignature && !combining && !data.locked && !data.boardCancellation
     && !officialPostingRefreshRunRef.current && !careerOverrideRunRef.current;
   const anyStreamActive = connectedModules.some(module => module.streamActive === true);
   useEffect(() => {
@@ -2482,14 +2533,19 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     });
     if (delay == null) return undefined;
     const timer = setTimeout(async () => {
+      const signature = liveSignature;
       const outcome = await handleCombineRef.current({ fromListingStream: true }).catch(error => ({ status: 'failed', error: error?.message }));
       lastBuildEndedAtRef.current = Date.now();
       if (outcome?.status === 'completed') rebuildFailuresRef.current = 0;
       else if (outcome?.status === 'failed') rebuildFailuresRef.current += 1;
+      // Something else is in the way (a card lookup, an import): look again in a minute, not every few seconds.
+      else if (outcome?.status === 'busy' || outcome?.status === 'not-ready') rebuildFailuresRef.current = Math.max(1, rebuildFailuresRef.current);
+      // Stopped by the person: the same listings are not built again on their own.
+      else if (outcome?.status === 'cancelled') setStoppedBuildSignature(signature);
     }, delay);
     return () => clearTimeout(timer);
     // intakeVersion restarts the quiet period each time a listing arrives.
-  }, [anyStreamActive, boardBehindListings, boardCanBuildNow, intakeVersion]);
+  }, [anyStreamActive, boardBehindListings, boardCanBuildNow, intakeVersion, liveSignature]);
 
 
   // ── Single-stage reruns ─────────────────────────────────────────────────
@@ -2526,14 +2582,20 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       if (!live) throw new Error('A card was removed while this step ran. Run it again.');
       return { ...live.data, ...changes, reuseCardId: cardId };
     });
-    const { newNodes, newEdges, scoreRangeMin, scoreRangeMax, taxonomy } = buildJobTreeNodes({
+    const { newNodes: builtNodes, newEdges, scoreRangeMin, scoreRangeMax, taxonomy } = buildJobTreeNodes({
       displayedJobs, bucketTree, originalPos: getNode(id)?.position || { x: 0, y: 0 }, hubId: id,
       baseNodeId: `board-${id}-${Date.now()}`, protectedCards: liveCards,
+    });
+    const finalSourceCounts = finalSourceCountsOf(displayedJobs);
+    const filter = carryBoardFilters(getNode(id)?.data, { scoreRangeMin, scoreRangeMax, finalSourceCounts });
+    const newNodes = carryBoardTreeView({
+      liveNodes: getNodes(), newNodes: builtNodes, hubId: id,
+      hubPosition: getNode(id)?.position || { x: 0, y: 0 }, filter: hubCardFilter(filter),
     });
     document.dispatchEvent(new CustomEvent('canvas-take-snapshot'));
     if (newNodes.length > 0) {
       replaceBoardDisplayChildren({
-        hubId: id, newNodes, newEdges, getNodes, clearChildren: clearBoardChildren, updateNodeData: updateGlobal, setNodes,
+        hubId: id, newNodes, newEdges, getNodes, clearChildren: clearBoardChildren, setNodes,
         addElements: (addedNodes, addedEdges) => {
           if (addElementsGlobally) addElementsGlobally(id, addedNodes, addedEdges, 'sibling');
           else { addNodes(addedNodes); addEdges(addedEdges); }
@@ -2542,26 +2604,12 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     } else {
       clearBoardChildren();
     }
-    const finalSourceCounts = finalSourceCountsOf(displayedJobs);
-    const liveBoard = getNode(id)?.data || {};
-    const priorThreshold = Number(liveBoard.scoreThreshold);
-    // Keep the user's filters unless the new tree no longer has what they select.
-    const filter = {
-      sourceFilter: liveBoard.sourceFilter && finalSourceCounts[liveBoard.sourceFilter] ? liveBoard.sourceFilter : null,
-      scoreThreshold: Number.isFinite(priorThreshold) ? Math.min(Math.max(priorThreshold, scoreRangeMin), scoreRangeMax) : scoreRangeMin,
-      showReviewCards: liveBoard.showReviewCards,
-    };
     updateGlobal(id, node => ({
       resultCount: displayedJobs.length, scoreRangeMin, scoreRangeMax, finalSourceCounts,
       sourceFilter: filter.sourceFilter, scoreThreshold: filter.scoreThreshold,
       jobTaxonomy: { likelihoodBands: taxonomy.likelihoodBands, salaryRanges: taxonomy.salaryRanges },
       ...(removedCount ? { mergeStats: { ...(node?.data?.mergeStats || {}), researchRemoved: (node?.data?.mergeStats?.researchRemoved || 0) + removedCount } } : {}),
     }));
-    // New group nodes arrive unfiltered; apply the kept filters once they exist.
-    requestAnimationFrame(() => {
-      applyCardFilters(filter);
-      fitView({ duration: 600, padding: 0.2 });
-    });
   };
 
   const runSalaryStage = async ({ manualAiRunId, current, stillOwned, setProgress }) => {

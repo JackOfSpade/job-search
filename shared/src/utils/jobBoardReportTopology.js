@@ -49,6 +49,7 @@ function arraySample(value, count) {
  * ownership or edge relation; duplicate ids in separate levels remain separate
  * entries with a harmless ordinal scope.
  */
+import { isJobSearchModuleNode } from './jobModuleLinks.js';
 export function collectCompactJobBoardTopology(nodes, edges) {
   const queue = [{ nodes: safeArray(nodes) || [], edges: safeArray(edges) || [], depth: 0, scope: 'root' }];
   const seenCanvasNodes = new WeakSet();
@@ -150,7 +151,7 @@ export function collectCompactJobBoardTopology(nodes, edges) {
             const targetNode = target[0];
             const board = sourceNode.type === 'jobboard' ? sourceNode : targetNode.type === 'jobboard' ? targetNode : null;
             const peer = board === sourceNode ? targetNode : board === targetNode ? sourceNode : null;
-            if (!board || (peer.type !== 'jobhub' && peer.type !== 'jobsearch')) continue;
+            if (!board || (!isJobSearchModuleNode(peer) && peer.type !== 'jobsearch')) continue;
             const owners = boardsById.get(board.id);
             if (owners?.length === 1) owners[0].connectedSourceHubIds.push(peer.id);
           }

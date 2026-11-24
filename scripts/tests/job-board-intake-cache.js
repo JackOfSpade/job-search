@@ -43,6 +43,11 @@ export default [
         assert.equal(jobBoardIntakeSnapshot(boardId).rowsByStream.get('search-1').length, 3);
         assert.equal(jobBoardIntakeHasWaiting(boardId), false);
         assert.ok(notified >= 4);
+        // A status line alone keeps the very same listings.
+        const kept = jobBoardIntakeSnapshot(boardId).rowsByStream;
+        setJobBoardIntakeState(boardId, { rowsUnchanged: true, statuses: { 'search-1': { code: 'run-started' } } });
+        assert.equal(jobBoardIntakeSnapshot(boardId).rowsByStream, kept);
+        assert.equal(jobBoardIntakeSnapshot(boardId).statuses['search-1'].code, 'run-started');
         // Rows with no stream are left out rather than grouped under a blank id.
         setJobBoardIntakeState(boardId, { rows: [{ title: 'No origin' }, row(5)] });
         assert.deepEqual([...jobBoardIntakeSnapshot(boardId).rowsByStream.keys()], ['search-1']);

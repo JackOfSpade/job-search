@@ -229,7 +229,12 @@ export async function readJobListingStream(root, streamId, position, { limit = J
     const day = days[index];
     const isNewest = index === days.length - 1;
     let buffer;
-    try { buffer = await fs.promises.readFile(path.join(dir, `${day}.jsonl`)); } catch { buffer = Buffer.alloc(0); }
+    try { buffer = await fs.promises.readFile(path.join(dir, `${day}.jsonl`)); } catch (error) {
+      // Only a file that is really gone is passed over. Any other failure must
+      // not move the position past listings nobody has read.
+      if (error?.code !== 'ENOENT') throw error;
+      buffer = Buffer.alloc(0);
+    }
     let offset = Math.min(current.offset, buffer.length);
     let fileDone = false;
     while (records.length < max) {

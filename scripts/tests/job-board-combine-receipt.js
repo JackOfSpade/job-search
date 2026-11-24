@@ -7,6 +7,8 @@ import { runInNewContext } from 'node:vm';
 import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 import { carryBoardDeadSourceUrls } from '../../shared/src/utils/jobSourceLinks.js';
 import { replaceBoardDisplayChildren } from '../../apps/job-board/src/nodes/jobboard/replaceBoardDisplayChildren.js';
+import { carryBoardFilters, carryBoardTreeView, reuseLiveBoardCards } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
+import { hubCardFilter } from '../../shared/src/utils/jobCardFilters.js';
 import { combineCommitMismatchReason } from '../../apps/job-board/src/nodes/jobboard/boardRecoveryNotice.js';
 import { finalSourceCountsOf } from '../../apps/job-board/src/nodes/jobboard/boardStageRerun.js';
 import { attachProtectedCards, isProtectedJobCard } from '../../shared/src/utils/jobLocationConsolidation.js';
@@ -132,6 +134,7 @@ async function startCombineCommitFixture({ unmatchedProtected = false } = {}) {
       && expected.every(entry => jobSearchOutcomeReceiptMatches(modules.find(item => item.id === entry.sourceId), entry)),
     combineCommitMismatchReason, describeReceiptMismatch, boardHistoryAuthorityAvailable, isProtectedJobCard, jobSearchShownRunPatch,
     normalizeJobBoardRecoveryTimestamp, buildJobTreeNodes, replaceBoardDisplayChildren, carryBoardDeadSourceUrls, finalSourceCountsOf,
+    carryBoardFilters, carryBoardTreeView, reuseLiveBoardCards, hubCardFilter, isJobBoardStreamRunId: runId => String(runId).startsWith('stream:'),
     keepCompletedSnapshotDuringActiveSearch: () => true, hideBoardChildren() {},
     autoResumedManualAiRunRef: { current: 'board-manual-run' }, committedCombineRef: { current: null },
     committedCombineManualAiRunIdsRef: { current: new Set() }, rememberBoundedRunId: (set, runId) => set.add(runId),
@@ -189,7 +192,8 @@ export default [
         ['locked Board', fixture => fixture.updateGlobal('board', { locked: true }), 'not-ready'],
         ['deletion pending', fixture => fixture.pendingDeletionIds.add('search'), 'cancelled'],
         ['cancelled operation', fixture => { fixture.env.cancelled = () => true; }, 'cancelled'],
-        ['newly queued application', fixture => fixture.updateGlobal('old-card', { localApplication: { status: 'queued' } }), 'superseded'],
+        ['newly queued application on a card no row belongs to', fixture => fixture.env.setNodes(nodes => nodes.concat({ id: 'stray-card', type: 'jobcard', position: { x: 0, y: 0 },
+          data: { hubId: 'board', title: 'Unrelated', company: 'Elsewhere', url: 'https://example.com/unrelated', localApplication: { status: 'queued' } } })), 'superseded'],
         ['dismissed protected card', fixture => fixture.env.setNodes(nodes => nodes.filter(node => node.id !== 'protected-card')), 'superseded'],
       ];
       for (const [label, mutate, expected] of cases) {
@@ -219,8 +223,8 @@ export default [
         assert.equal(fixture.calls.clear.length, 1);
         const deletion = fixture.calls.clear[0];
         assert(!deletion.nodes.some(node => node.id === 'protected-card'), 'the retained card must never enter the deletion lifecycle');
-        assert(deletion.nodes.some(node => node.id === 'old-card') && deletion.nodes.some(node => node.id === 'old-group'),
-          'old cards and groups still use the normal deletion lifecycle');
+        assert(deletion.nodes.some(node => node.id === 'old-group'), 'old groups still use the normal deletion lifecycle');
+        assert(!deletion.nodes.some(node => node.id === 'old-card'), 'a card whose listing is still shown is kept, not made again');
         assert(deletion.edges.some(edge => edge.id === 'old-edge'), 'old hierarchy edges attached to retained cards must still retire');
         assert(!fixture.calls.appended.flat().includes('protected-card'), 'the retained id cannot be appended a second time');
         assert.strictEqual(fixture.getNodes().find(node => node.id === 'protected-card').data.localApplication, latestApplication,
@@ -233,7 +237,8 @@ export default [
         assert.equal(retained.length, 1, 'late React Flow removal must leave exactly one retained card');
         assert.strictEqual(retained[0].data.localApplication, queuedApplication, 'a bundle saved during preflight must stay linked');
         assert.equal(retained[0].data.additionalNotes, 'new notes saved during preflight');
-        assert(!fixture.getNodes().some(node => node.id === 'old-card' || node.id === 'old-group'));
+        assert(!fixture.getNodes().some(node => node.id === 'old-group'));
+        assert.equal(fixture.getNodes().filter(node => node.id === 'old-card').length, 1);
         assert(!fixture.getEdges().some(edge => edge.id === 'old-edge'));
         assert(fixture.getEdges().some(edge => edge.target === 'protected-card'), 'the new hierarchy must reference the retained card');
         assert.equal(fixture.calls.history.length, 1, 'only the successfully displayed replacement records seen history');

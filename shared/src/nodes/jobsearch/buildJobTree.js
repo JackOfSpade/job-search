@@ -1280,6 +1280,8 @@ export function buildJobTreeNodes({
         // copy: the old per-card resumeProfile clone persisted N identical
         // profile objects into the canvas file and nothing ever read it.
         originHubId: job.originHubId || null,
+        // The listing's identity in its stream, so a rebuild can find the card already showing it.
+        listingStreamKey: typeof job.listingStreamKey === 'string' && job.listingStreamKey ? job.listingStreamKey : undefined,
         // When this row passed its search's applied-listing check
         // (filterAppliedListings). A card later found to be an applied job is
         // removed only when this is after the bundle was saved; a missing

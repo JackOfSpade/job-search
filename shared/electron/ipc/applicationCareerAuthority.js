@@ -1,4 +1,4 @@
-import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED, isCareerSkillIndexEligible, projectLegacyCareerProfile, vettedCareerSkillInventory } from './careerSnapshot.js';
+import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED, isCareerSkillIndexEligible, projectLegacyCareerProfile, unlinkedAchievementRoleLinks, vettedCareerSkillInventory } from './careerSnapshot.js';
 import { expectedExactlyClause } from './hostOwnedText.js';
 import { verifyCareerCleanText } from './careerCleanLayer.js';
 import { authorityDigest as digest, canonicalAuthorityValue as canonical } from './applicationAuthorityWorkflow.js';
@@ -230,7 +230,8 @@ export function buildApplicationCareerAuthority(snapshot) {
     counts: Object.freeze({ catalog: catalogById.size, roles: rolesById.size, projects: projectsById.size, skills: skillsById.size, education: educationById.size, certifications: certificationsById.size }),
   };
   const roleSegmentsById = new Map([...rolesById.values()].map(role => [role.id, roleWorkSegments(role, achievementsById, projectsById)]));
-  privateState.set(authority, { rolesById, projectsById, skillsById, achievementsById, educationById, certificationsById, otherEvidenceById, catalogById, roleSegmentsById });
+  privateState.set(authority, { rolesById, projectsById, skillsById, achievementsById, educationById, certificationsById, otherEvidenceById, catalogById, roleSegmentsById,
+    recoveredAchievementRoles: unlinkedAchievementRoleLinks(profile, snapshot.segments) });
   return Object.freeze(authority);
 }
 
@@ -298,6 +299,12 @@ export function authorityProjectRoleOf(authority) {
   return projectId => resolveAuthorityProject(authority, projectId).roleId || null;
 }
 
+/** The role an achievement belongs to: its recorded link, else the one its source block states. */
+export function authorityAchievementRoleId(authority, id) {
+  const state = stateOf(authority);
+  return state.achievementsById.get(id)?.roleId || state.recoveredAchievementRoles.get(id) || null;
+}
+
 export function resolveAuthoritySkill(authority, id) {
   const skill = stateOf(authority).skillsById.get(id);
   if (!skill) throw new Error(`Unknown authority skill ${JSON.stringify(id)}.`);
@@ -316,22 +323,30 @@ export function resolveAuthorityCertification(authority, id) {
   return certification;
 }
 
+function roleMayCite(state, role, roleId, unit) {
+  if (unit.kind === 'achievement' && state.achievementsById.get(unit.entityId)?.roleId === roleId && (role.achievementIds || []).includes(unit.entityId)) return true;
+  // A saved snapshot may have lost a link its own source block states.
+  if (unit.kind === 'achievement' && state.recoveredAchievementRoles.get(unit.entityId) === roleId) return true;
+  // A skill is this role's work only when the skill and the role link each
+  // other AND the skill's own evidence lies in the role's work; a link to a
+  // role whose achievements never state the skill is not attribution.
+  if (unit.kind === 'skill' && skillBoundToRole(state, state.skillsById.get(unit.entityId), roleId)) return true;
+  // Header-only role records restate fields already rendered. They are legal
+  // only when this role genuinely carries no substantive linked evidence.
+  return unit.kind === 'role' && unit.entityId === roleId && ![...state.achievementsById.values()].some(item => item.roleId === roleId)
+    && ![...state.skillsById.values()].some(item => skillBoundToRole(state, item, roleId));
+}
+
 export function validateAuthorityRoleEvidence(authority, roleId, evidenceIds) {
   const state = stateOf(authority);
   if (!Array.isArray(evidenceIds) || !evidenceIds.length) throw new Error('Role evidence must be nonempty.');
   const role = resolveAuthorityRole(authority, roleId);
   for (const id of evidenceIds || []) {
     const unit = resolveAuthorityEvidence(authority, id);
-    if (unit.kind === 'achievement' && state.achievementsById.get(unit.entityId)?.roleId === roleId && (role.achievementIds || []).includes(unit.entityId)) continue;
-    // A skill is this role's work only when the skill and the role link each
-    // other AND the skill's own evidence lies in the role's work; a link to a
-    // role whose achievements never state the skill is not attribution.
-    if (unit.kind === 'skill' && skillBoundToRole(state, state.skillsById.get(unit.entityId), roleId)) continue;
-    // Header-only role records restate fields already rendered. They are legal
-    // only when this role genuinely carries no substantive linked evidence.
-    if (unit.kind === 'role' && unit.entityId === roleId && ![...state.achievementsById.values()].some(item => item.roleId === roleId)
-      && ![...state.skillsById.values()].some(item => skillBoundToRole(state, item, roleId))) continue;
-    throw new Error(`Authority evidence ${JSON.stringify(id)} does not belong to role ${JSON.stringify(roleId)}.`);
+    if (roleMayCite(state, role, roleId, unit)) continue;
+    const citable = [...state.catalogById.values()].filter(item => roleMayCite(state, role, roleId, item)).map(item => item.id);
+    throw new Error(`Authority evidence ${JSON.stringify(id)} does not belong to role ${JSON.stringify(roleId)}.${citable.length
+      ? ` This role's bullets can cite only: ${citable.slice(0, 40).join(', ')}${citable.length > 40 ? ', …' : ''}. Cite these and say only what they state.` : ''}`);
   }
   return role;
 }

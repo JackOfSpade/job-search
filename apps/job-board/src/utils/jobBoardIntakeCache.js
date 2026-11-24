@@ -66,15 +66,19 @@ export function subscribeJobBoardIntake(listener) {
   return () => listeners.delete(listener);
 }
 
-/** Replace a Board's copy with what the app process returned (`board-intake-state`). */
-export function setJobBoardIntakeState(boardId, { rows = [], filtered = [], statuses = {}, summary = null } = {}) {
+/**
+ * Replace a Board's copy with what the app process returned (`board-intake-state`).
+ * `rowsUnchanged` keeps the listings already held: the same arrays, so nothing
+ * reads every listing's text again because a status line changed.
+ */
+export function setJobBoardIntakeState(boardId, { rows = [], filtered = [], statuses = {}, summary = null, rowsUnchanged = false } = {}) {
   if (typeof boardId !== 'string' || !boardId) return;
   const value = entry(boardId);
   const latest = value.pending || value.current;
   const next = {
     version: latest.version + 1,
-    rowsByStream: group(rows),
-    filteredByStream: group(filtered),
+    rowsByStream: rowsUnchanged ? latest.rowsByStream : group(rows),
+    filteredByStream: rowsUnchanged ? latest.filteredByStream : group(filtered),
     statuses: statuses && typeof statuses === 'object' ? statuses : {},
     summary,
   };

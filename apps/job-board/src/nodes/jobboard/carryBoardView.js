@@ -1,0 +1,154 @@
+// A Job Board rebuilds its cards on its own whenever listings arrive. The
+// person may be reading, typing or sorting at that moment, so a rebuild keeps
+// what they set: which groups are open, the filters, hand-placed cards, and
+// the cards themselves (notes, marks and queued work live on the card).
+import { jobTitleCompanyUrlKey } from '../../../../../shared/src/utils/jobIdentity.js';
+import { JOB_TREE_LAYOUT_RESTORE_KEY, ROLE_VISIBLE_DEFAULT, computeJobTreeView, normalizeJobGroupVisibleCount } from '../../../../../shared/src/nodes/jobsearch/buildJobTree.js';
+
+const nonempty = value => typeof value === 'string' && value.length > 0;
+
+/**
+ * Point each rebuilt row at the live card already showing that listing, so the
+ * card is kept instead of deleted and made again. A row that already names a
+ * live card keeps it. Only an unambiguous match is used: one row and one card
+ * per key.
+ */
+export function reuseLiveBoardCards(rows, liveCards) {
+  const list = Array.isArray(rows) ? rows : [];
+  const liveIds = new Set(liveCards.map(card => card.id));
+  const taken = new Set(list.map(row => row?.reuseCardId).filter(id => liveIds.has(id)));
+  const result = list.slice();
+  const open = index => !liveIds.has(result[index]?.reuseCardId);
+  const match = (keyOf) => {
+    const cards = new Map();
+    for (const card of liveCards) {
+      if (taken.has(card.id)) continue;
+      const key = keyOf(card.data || {});
+      if (key) cards.set(key, cards.has(key) ? null : card);
+    }
+    const indexes = new Map();
+    result.forEach((row, index) => {
+      if (!row || !open(index)) return;
+      const key = keyOf(row);
+      if (key) indexes.set(key, indexes.has(key) ? null : index);
+    });
+    for (const [key, index] of indexes) {
+      const card = cards.get(key);
+      if (index == null || !card) continue;
+      result[index] = { ...result[index], reuseCardId: card.id };
+      taken.add(card.id);
+    }
+  };
+  match(data => (nonempty(data.listingStreamKey) ? data.listingStreamKey : null));
+  // Cards built before the listing key was kept on them.
+  match(data => (nonempty(data.title) && (nonempty(data.url) || nonempty(data.googleCardUrl)) ? jobTitleCompanyUrlKey(data) : null));
+  return result;
+}
+
+function groupsOf(nodes, hubId) {
+  const groups = new Map(nodes.filter(n => n?.type === 'jobgroup' && n.data?.hubId === hubId).map(n => [n.id, n]));
+  const parent = new Map();
+  for (const group of groups.values()) for (const childId of group.data.childIds || []) parent.set(childId, group.id);
+  const cards = new Map([...groups.keys()].map(id => [id, new Set()]));
+  for (const [childId, parentId] of parent) {
+    if (groups.has(childId)) continue;
+    const walked = new Set();
+    for (let id = parentId; id && !walked.has(id); id = parent.get(id)) { walked.add(id); cards.get(id)?.add(childId); }
+  }
+  const path = (id) => {
+    const labels = [];
+    const walked = new Set();
+    for (let at = id; at && groups.has(at) && !walked.has(at); at = parent.get(at)) { walked.add(at); labels.unshift(`${groups.get(at).data.kind}:${groups.get(at).data.label}`); }
+    return labels.join('\n');
+  };
+  return { groups, parent, cards, path };
+}
+
+/**
+ * The new group that continues each old one: the same kind of group holding
+ * most of its cards, or, when that is a tie or none of its cards remain, the
+ * one with the same labels. Labels alone are not enough because each rebuild
+ * may word roles and draw salary ranges differently.
+ */
+function matchGroups(before, after) {
+  const result = new Map();
+  for (const [oldId, old] of before.groups) {
+    const oldCards = before.cards.get(oldId);
+    let best = null;
+    for (const [newId, group] of after.groups) {
+      if (group.data.kind !== old.data.kind) continue;
+      let shared = 0;
+      for (const cardId of after.cards.get(newId)) if (oldCards.has(cardId)) shared += 1;
+      const sameLabels = before.path(oldId) === after.path(newId);
+      if (shared === 0 && !sameLabels) continue;
+      if (!best || shared > best.shared || (shared === best.shared && sameLabels)) best = { newId, shared, sameLabels };
+    }
+    if (best) result.set(oldId, best.newId);
+  }
+  return result;
+}
+
+/** Filters after a rebuild: the person's own, unless the new results no longer have what they select. */
+export function carryBoardFilters(boardData, { scoreRangeMin, scoreRangeMax, finalSourceCounts }) {
+  const threshold = Number(boardData?.scoreThreshold);
+  const priorMin = Number(boardData?.scoreRangeMin ?? 0);
+  // A slider left at its lowest end means "show all", so it follows the new lowest score.
+  const chosen = boardData?.scoreThreshold != null && Number.isFinite(threshold) && threshold > priorMin;
+  return {
+    scoreThreshold: chosen ? Math.min(Math.max(threshold, scoreRangeMin), scoreRangeMax) : scoreRangeMin,
+    sourceFilter: boardData?.sourceFilter && finalSourceCounts?.[boardData.sourceFilter] ? boardData.sourceFilter : null,
+    showReviewCards: boardData?.showReviewCards,
+  };
+}
+
+/**
+ * Give a freshly built (fully collapsed) tree the view the person had. Pure:
+ * returns the new nodes with expand state, visibility and positions set.
+ */
+export function carryBoardTreeView({ liveNodes, newNodes, hubId, hubPosition, filter }) {
+  const before = groupsOf(liveNodes, hubId);
+  const liveById = new Map(liveNodes.map(n => [n.id, n]));
+  let nodes = newNodes;
+  if (before.groups.size > 0) {
+    const after = groupsOf(newNodes, hubId);
+    const continuedBy = matchGroups(before, after);
+    const opened = new Set();
+    const pages = new Map();
+    const positions = new Map();
+    const openPath = (id) => { for (let at = id; at && !opened.has(at); at = after.parent.get(at)) opened.add(at); };
+    const reachable = id => { for (let at = before.parent.get(id); at; at = before.parent.get(at)) if (!before.groups.get(at)?.data.expanded) return false; return true; };
+    for (const [oldId, newId] of continuedBy) {
+      const old = before.groups.get(oldId);
+      if (old.position && !positions.has(newId)) positions.set(newId, old.position);
+      if (!old.data.expanded || !reachable(oldId)) continue;
+      openPath(newId);
+      if (old.data.kind === 'role') pages.set(newId, Math.max(pages.get(newId) || ROLE_VISIBLE_DEFAULT, normalizeJobGroupVisibleCount(old.data.visibleCount)));
+    }
+    const arranged = liveNodes.some(n => n.data?.hubId === hubId && n.data?.[JOB_TREE_LAYOUT_RESTORE_KEY] === 'user-arranged');
+    nodes = newNodes.map((node) => {
+      if (node.type !== 'jobgroup') return node;
+      return { ...node, data: { ...node.data,
+        expanded: opened.has(node.id),
+        ...(pages.has(node.id) ? { visibleCount: pages.get(node.id) } : {}),
+        ...(arranged ? { [JOB_TREE_LAYOUT_RESTORE_KEY]: 'user-arranged' } : {}) } };
+    });
+    nodes = layout(nodes);
+    if (arranged) {
+      // A hand-arranged tree stays where the person put it.
+      nodes = nodes.map((node) => {
+        const position = node.type === 'jobcard' ? liveById.get(node.id)?.position : positions.get(node.id);
+        return position ? { ...node, position } : node;
+      });
+    }
+    return nodes;
+  }
+  return layout(nodes);
+
+  function layout(list) {
+    // Kept cards do not mount again, so their real heights are used for spacing.
+    const measured = list.map(n => (liveById.get(n.id)?.measured ? { ...n, measured: liveById.get(n.id).measured } : n));
+    const viewed = computeJobTreeView([{ id: hubId, type: 'jobboard', position: hubPosition, data: {} }, ...measured], hubId, filter, undefined, true);
+    const byId = new Map(viewed.map(n => [n.id, n]));
+    return list.map(n => ({ ...n, hidden: byId.get(n.id).hidden, position: byId.get(n.id).position }));
+  }
+}

@@ -26,7 +26,7 @@ const job = (n, extra = {}) => ({
 });
 
 /** A Board over real stream and store files, with plain functions standing in for AI and history. */
-function board(dir, { seen = [], applied = [], filteredTitles = [], wrongRoleTitles = [], failScoreTitles = [] } = {}) {
+function board(dir, { seen = [], applied = [], filteredTitles = [], wrongRoleTitles = [], unjudgedTitles = [], failScoreTitles = [] } = {}) {
   const streamRoot = path.join(dir, 'streams');
   const storePath = boardListingStorePath(path.join(dir, 'canvas.json'), 'board-1');
   const calls = { evaluate: [], score: [], saves: 0 };
@@ -46,12 +46,14 @@ function board(dir, { seen = [], applied = [], filteredTitles = [], wrongRoleTit
       calls.evaluate.push({ titles: jobs.map(j => j.title), plan: run.jobPreferences || '' });
       const accepted = [];
       const filtered = [];
+      const wrongRole = [];
       jobs.forEach((j, index) => {
-        if (wrongRoleTitles.includes(j.title)) return;
+        if (wrongRoleTitles.includes(j.title)) { wrongRole.push(index); return; }
+        if (unjudgedTitles.includes(j.title)) return;
         const judged = { ...j, roleScreen: { outcome: 'match' }, preferenceAssessment: { status: filteredTitles.includes(j.title) ? 'filtered' : 'accepted' } };
         (filteredTitles.includes(j.title) ? filtered : accepted).push({ index, job: judged });
       });
-      return { accepted, filtered };
+      return { accepted, filtered, wrongRole };
     },
     score: async ({ jobs, careerSnapshotId }) => {
       calls.score.push({ titles: jobs.map(j => j.title), careerSnapshotId });
@@ -285,6 +287,36 @@ export default [
         assert.deepEqual([...state.rows.values()].map(r => r.streamId), ['search-1', 'search-2']);
         assert.equal(state.positions.size, 2);
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: a listing nobody judged is kept and judged again, longest-waiting first, and a failed read never passes unread listings',
+    async run() {
+      const dir = tempDir();
+      const realRead = fs.promises.readFile;
+      try {
+        const b = board(dir, { unjudgedTitles: ['Engineer 2'] });
+        const search = b.emitter();
+        await search.runStarted({ careerSnapshotId: CAREER, jobPreferences: 'product roles' });
+        await search.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: [job(1), job(2)] });
+        fs.promises.readFile = async (file, ...rest) => {
+          if (String(file).endsWith('.jsonl') && String(file).includes('streams')) throw Object.assign(new Error('busy'), { code: 'EMFILE' });
+          return realRead(file, ...rest);
+        };
+        await assert.rejects(b.step(), /busy/);
+        fs.promises.readFile = realRead;
+        assert.equal((await loadBoardListingState(b.storePath)).positions.size, 0);
+        await b.drain();
+        assert.deepEqual(await b.rows(), { 'Engineer 1': 'scored', 'Engineer 2': 'unscored:not-judged' });
+        const state = await loadBoardListingState(b.storePath);
+        assert.equal([...state.rows.values()].find(r => r.state === 'unscored').job.title, 'Engineer 2');
+        const before = { all: state.revision, rows: state.rowsRevision };
+        await appendBoardListingRecords(b.storePath, [{ t: 'pos', streamId: 'search-1', position: { day: '2026-11-23', offset: 1 } }], { now: T0 });
+        assert.deepEqual({ all: state.revision, rows: state.rowsRevision }, before, 'a moved position alone sends nothing to the window');
+        await appendBoardListingRecords(b.storePath, [{ t: 'status', streamId: 'search-1', status: { code: 'run-finished' } }], { now: T0 });
+        assert.equal(state.revision, before.all + 1);
+        assert.equal(state.rowsRevision, before.rows, 'a status line does not resend the listings');
+      } finally { fs.promises.readFile = realRead; fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
 ];

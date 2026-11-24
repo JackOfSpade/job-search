@@ -1,7 +1,7 @@
 import { assert } from './testHelpers.js';
 import fs from 'node:fs';
 import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED } from '../../shared/electron/ipc/careerSnapshot.js';
-import { authorityCareerQuotes, buildApplicationCareerAuthority, resolveAuthorityEvidence, resolveAuthorityProject, resolveAuthorityRole, resolveAuthoritySkill, validateAuthorityCertificationEvidence, validateAuthorityEducationEvidence, validateAuthorityIdentityAndLocation, validateAuthorityProjectEvidence, validateAuthorityRoleEvidence, validateAuthoritySkillGroup } from '../../shared/electron/ipc/applicationCareerAuthority.js';
+import { authorityAchievementRoleId, authorityCareerQuotes, buildApplicationCareerAuthority, resolveAuthorityEvidence, resolveAuthorityProject, resolveAuthorityRole, resolveAuthoritySkill, validateAuthorityCertificationEvidence, validateAuthorityEducationEvidence, validateAuthorityIdentityAndLocation, validateAuthorityProjectEvidence, validateAuthorityRoleEvidence, validateAuthoritySkillGroup } from '../../shared/electron/ipc/applicationCareerAuthority.js';
 import { assemblePasteApplicationResult, assertAuthorityDraftSelection, assertFrozenEvidencePlan } from '../../apps/job-board/electron/ipc/pasteApplicationAssembly.js';
 import { APPLICATION_QUALITY_CHECKLIST_VERSION, __localAiApplicationOutputTelemetryForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
 import { assertRetainedResumeRoleBullets, extractResumeEvidence } from '../../apps/job-board/electron/ipc/jobApplication.js';
@@ -20,7 +20,27 @@ const snapshot = (otherCount = 0) => ({
   },
 });
 
+const lostLinkSnapshot = () => {
+  const value = snapshot();
+  value.segments = ['Engineer, Acme', '- Built service one.', 'Engineer, Else', '- Built service two.'].map((text, index) => ({ id: `g${index + 1}`, sourceId: 'source', text }));
+  value.profile.roles.forEach((role, index) => { role.evidenceSegmentIds = [`g${index * 2 + 1}`]; });
+  value.profile.achievements.forEach((achievement, index) => { achievement.evidenceSegmentIds = [`g${index * 2 + 2}`]; });
+  value.profile.achievements[1].roleId = '';
+  value.profile.roles[1].achievementIds = [];
+  return value;
+};
+
 export default [{
+  name: 'Application career authority: a lost role link is recovered from the role block, for that role only',
+  run() {
+    const authority = buildApplicationCareerAuthority(lostLinkSnapshot());
+    const ids = ['host.career.achievement.a2.1'];
+    assert(validateAuthorityRoleEvidence(authority, 'r2', ids).employer === 'Else' && authorityAchievementRoleId(authority, 'a2') === 'r2', 'the role whose block states the line may cite it');
+    let refused = false;
+    try { validateAuthorityRoleEvidence(authority, 'r1', ids); } catch { refused = true; }
+    assert(refused, 'another role still may not');
+  },
+}, {
   name: 'Application career authority: immutable indexed exact entity evidence',
   run() {
     const largeSnapshot = snapshot(6000);

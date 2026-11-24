@@ -115,7 +115,7 @@ export function mergeUnitPatches(documents, patches, { open = [], registry = app
     if (patch.op === 'remove') {
       if (row.kind === 'thesis' || meta.slot === 'primary') { add('floor', id, i, `patches[${i}] cannot remove unit ${own(id)}.`); continue; }
       if ((row.kind === 'bullet' || row.kind === 'paragraph') && at.array.length <= 1) {
-        add('floor', id, i, `patches[${i}] removes unit ${own(id)}, the last ${row.kind === 'bullet' ? `bullet of role ${own(row.roleId)}` : 'paragraph of the letter'}; a role keeps at least one bullet and the letter at least one paragraph.`); continue;
+        add('floor', id, i, `patches[${i}] removes unit ${own(id)}, the last ${row.kind === 'bullet' ? `bullet of role ${own(row.roleId)}` : 'paragraph of the letter'}; a role keeps at least one bullet and the letter at least one paragraph, so set this unit's text and evidence instead.`); continue;
       }
       if (meta.slot) delete at.object[at.field];
       else at.array.splice(at.index, 1);

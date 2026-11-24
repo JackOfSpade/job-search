@@ -1,3 +1,4 @@
+import job_board_carry_view from './tests/job-board-carry-view.js';
 import application_bundle_links from './tests/application-bundle-links.js';
 import application_unit_patches from './tests/application-unit-patches.js';
 import application_render_faults from './tests/application-render-faults.js';
@@ -519,6 +520,7 @@ const testGroups = [
   ['job-board-combine-receipt.js', job_board_combine_receipt],
   ['job-listing-stream.js', job_listing_stream],
   ['job-board-intake.js', job_board_intake],
+  ['job-board-carry-view.js', job_board_carry_view],
   ['job-board-intake-cache.js', job_board_intake_cache],
   ['job-board-stream-intake.js', job_board_stream_intake],
   ['app-role.js', app_role],
