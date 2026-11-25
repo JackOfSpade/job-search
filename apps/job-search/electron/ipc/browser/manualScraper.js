@@ -86,6 +86,8 @@ import {
   SCROLL_SOURCES,
   DESC_CONFIGS,
   descriptionExpansionStrategy,
+  isZipRecruiterSignInWallText,
+  zipRecruiterSignInWallWarning,
   zipRecruiterSearchPageNumber,
   shouldTryZipRecruiterDirectContinuation,
   zipRecruiterProviderShortfallRecoveryOutcome,
@@ -243,7 +245,7 @@ import {
   clickLoadMore,
   waitForUrlChange,
   waitForListGrowth,
-  readClaimedResultTotal,
+  readClaimedResultTotal, waitForDialogText,
   preloadContent,
 } from './manualScraper/listWalk.js';
 export {
@@ -694,6 +696,8 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
       // retries the page we just reached, never speculates about another one.
       let providerTotalShortfallRecovery = null;
       let hitUnhandledPagination   = false;
+      let signInWallQueries        = 0;    // queries cut short by ZipRecruiter's signed-out wall
+      let signInWallPage           = null; // first page that showed it
       // The site's request limit is on this machine, not on one run: a search
       // resumed a minute after a pause must remember what it already asked for.
       const sourceDetailPacing = { panelRequestTimes: recentPanelRequests(sourceId) };
@@ -1316,6 +1320,7 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
         // end-of-results branch below.
         let pagesExtracted       = 0;
         let paginationRecoveries = 0; // times recoverFromChallengeHomeLanding fired on a paginated page
+        let queryEndReason       = null; // why this one query's walk ended, for the retained query-finished row
         let evalErrStreak        = 0; // consecutive non-SITE_CHANGED runExtractor throws — see runExtractor's doc comment
 
         while (!earlyExit && !sourceSkipped && !signal?.aborted) {
@@ -1485,6 +1490,20 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
           }
           evalErrStreak = 0;
 
+          // A signed-out ZipRecruiter session is shown a sign-in dialog instead
+          // of page 4 onward. It has no listings, so without this it read as the
+          // end of the results and the source finished green with most of every
+          // query unread. The other queries still walk to their own wall.
+          if (siteChangedError && sourceId === 'ziprecruiter'
+            && await waitForDialogText(page, isZipRecruiterSignInWallText, { signal })) {
+            signInWallQueries += 1;
+            signInWallPage ??= pageNum;
+            queryEndReason = 'sign-in-wall';
+            logger.warn(`[BrowserScraper] ${srcName} q${qi + 1} p${pageNum}: the site asked for a sign-in instead of showing results — this query is unfinished`);
+            break;
+          }
+          if (signal?.aborted) { earlyExit = true; break; }
+
           if (siteChangedError) {
             // Walking off the END of a result set is not a site change. Several
             // extractors throw SITE_CHANGED when they find zero cards (their
@@ -1516,6 +1535,7 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
                 url: page.url(),
               });
               dataStopReason = 'end-of-results';
+              queryEndReason = 'end-of-results';
               break;
             }
             siteChangedStreak++;
@@ -2283,6 +2303,7 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
               logger.info(`[BrowserScraper] ${srcName} q${qi + 1}: ${stopDecision.detail || stopDecision.reason}`);
             }
             dataStopReason = stopDecision.reason || 'data-stop';
+            queryEndReason = dataStopReason;
             recordManualScraperTelemetry({
               phase: 'page-stop',
               sourceId,
@@ -2557,10 +2578,21 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
           sourceSiteChangedWarning = siteChangedWarning;
         }
         sourcePagesWalked = Math.max(sourcePagesWalked, pageNum);
+        recordManualScraperTelemetry({
+          phase: 'query-finished', sourceId, srcName,
+          queryIndex: qi + 1, queryTotal: sourceTasks.length, pageNum,
+          count: allJobs.length,
+          reason: queryEndReason || (signal?.aborted ? 'aborted' : earlyExit ? 'early-exit' : sourceSkipped ? 'blocked' : 'other'),
+        }, { updateActive: false });
         if (allJobs.length >= jobsPerPlatform) {
           hitPerSourceCap = true;
           break;
         }
+      }
+
+      // A real block (Cloudflare, closed browser) keeps its own warning.
+      if (signInWallQueries > 0 && sourceSiteChangedWarning?.severity !== 'block') {
+        sourceSiteChangedWarning = zipRecruiterSignInWallWarning({ srcName, pageNum: signInWallPage, queries: signInWallQueries });
       }
 
       // Every query skipped for an unverifiable location proof is a source that
@@ -2611,6 +2643,7 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
         hitPageTurnStalled,
         hitUnhandledPagination,
         hitChallengeRecoveryLoop,
+        hitSignInWall: signInWallQueries > 0,
         hitProviderResultWindow,
         hitProviderTotalShortfall,
         dataStopReason,

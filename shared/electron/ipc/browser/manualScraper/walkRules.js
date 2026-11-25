@@ -153,6 +153,7 @@ export function resolveManualSourceStopReason({
   hitPageTurnStalled = false,
   hitUnhandledPagination = false,
   hitChallengeRecoveryLoop = false,
+  hitSignInWall = false,
   hitProviderResultWindow = false,
   hitProviderTotalShortfall = false,
   dataStopReason = null,
@@ -186,6 +187,9 @@ export function resolveManualSourceStopReason({
   // because age-window / no-new-jobs / end-of-results all read as clean,
   // complete finishes and would hide a walk that gave up.
   if (hitChallengeRecoveryLoop) return 'challenge-recovery-loop';
+  // Later pages exist but the site shows them only to a signed-in visitor. Like
+  // the loop above, this must outrank every reason that reads as a finish.
+  if (hitSignInWall) return 'sign-in-wall';
   // The board stopped linking later pages and a direct continuation request
   // was redirected/clamped somewhere else. This is a provider result-window
   // boundary, not proof that the advertised corpus was exhausted.
@@ -744,6 +748,31 @@ export function parseClaimedResultTotal(text) {
   if (!match) return null;
   const n = Number(match[1].replace(/,/g, ''));
   return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * ZipRecruiter serves a signed-out visitor the first three result pages. Every
+ * later page is HTTP 200 with no listings and a "Sign up or log in to view 200+
+ * open positions" dialog (measured 2026-11-24, pages 4 and 5). That dialog is
+ * the only thing separating it from a page past the last result.
+ */
+export function isZipRecruiterSignInWallText(text) {
+  return /\b(?:sign\s*up\s+or\s+log\s*in|log\s*in\s+or\s+sign\s*up)\s+to\s+view\b/i.test(String(text || ''));
+}
+
+/** The gating warning for a ZipRecruiter walk that a sign-in wall cut short. */
+export function zipRecruiterSignInWallWarning({ srcName = 'ZipRecruiter', pageNum = null, queries = 1 } = {}) {
+  const at = Number.isInteger(pageNum) && pageNum > 0 ? ` at page ${pageNum}` : '';
+  return {
+    code: 'login-required',
+    severity: 'block',
+    evidence: `${srcName} asked for a sign-in${at} instead of showing results, so ${queries === 1 ? '1 query was' : `${queries} queries were`} cut short. Every listing read before that was kept.`,
+    suggestion: `Log in to ${srcName}, then retry the remaining saved sources. Each query continues from the page the sign-in stopped. Skip continues now without the later pages.`,
+    action: 'login-platform',
+    platformId: 'ziprecruiter',
+    actionLabel: 'Log in',
+    actionTitle: `Open ${srcName}'s verified Job Platform Login window. After it confirms sign-in, retry this saved search.`,
+  };
 }
 
 /** Return the 1-based page encoded by ZipRecruiter's /jobs-search[/N] route. */

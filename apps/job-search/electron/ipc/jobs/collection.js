@@ -611,9 +611,9 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
   // client age-filter, not by sorting — each source stays on its default RELEVANCE
   // sort (no sort param) so the walk keeps the most-relevant in-window jobs,
   // consistent with the relevance-sorted API sources.
-  // Declaration order here IS the run order for the manual-scraper sources
-  // (scrapeManualSources groups bySource preserving it). Per BROWSER_SCRAPE_ORDER
-  // the manual trio runs ZipRecruiter → Glassdoor → Google (Indeed runs first, but
+  // The run order comes from BROWSER_SCRAPE_ORDER (runBrowserSourcesInOrder calls
+  // scrapeManualSources once per source), not from the declaration order here:
+  // the manual trio runs ZipRecruiter → Google → Glassdoor (Indeed runs first, but
   // it's a separate launcher handled in the search-jobs browser driver, not here).
   const pageCeiling = resolvePageCeiling(limits);
   const pageBudgets = resolveBrowserPageBudgets(limits, queries.length);
@@ -644,7 +644,7 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
                        loadMoreSelector: '[data-test="load-more"]' },
     // Google Jobs: single-page scroll-loaded panel (ibp=htl;jobs). No pagination —
     // scroll logic is handled by SCROLL_SOURCES in manualScraper.js. Does not throw
-    // SITE_CHANGED on 0 (bot detection can block the panel entirely). Last: public,
+    // SITE_CHANGED on 0 (bot detection can block the panel entirely). Public,
     // non-interactive, fast.
     google:          { extractor: GOOGLE_JOBS_EXTRACTOR,  config: GOOGLE_JOBS_CONFIG,  paginates: false, maxPages: 1,
                        // Google deprecated ibp=htl;jobs → it 302s to ?q=…&udm=8 (the new

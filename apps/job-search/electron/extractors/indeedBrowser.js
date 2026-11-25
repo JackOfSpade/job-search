@@ -651,7 +651,7 @@ async function enrichWithDescriptions(page, pageJobs, signal, overlayBase = null
       // Nothing is saved, so the row stays short of evidence and the exact-page retry opens this job's own page.
       recordIndeedEnrichmentAttempt(job, { stage: 'card-panel', outcome: 'stale-panel', length: 0 });
       stalePanels++;
-      logger.warn(`[Indeed/Browser] Panel did not open job ${job.jobkey} (card ${t + 1}/${limit}, open job ${settled.openKey || 'none'}${covered ? `, card covered by ${covered}` : ''})`);
+      logger.warn(`[Indeed/Browser] Panel did not open job ${job.jobkey} (card ${t + 1}/${limit}, ${settled.openKey === job.jobkey ? 'the address changed to this job but the panel kept the previous text' : `open job ${settled.openKey || 'none'}`}${covered ? `, card covered by ${covered}` : ''})`);
     } else {
       // Blank panel — may be early CF interference before the full challenge page appears.
       const sigs = await getChallengeSignals(page);

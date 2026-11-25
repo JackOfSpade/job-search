@@ -14,7 +14,7 @@ import { normalizeJobsMarkup, repairJobsMojibake } from '../../../../../shared/s
 import { dicePostedBucket, enrichDiceDescriptions, fetchUSAJobs, jobRelevanceEvidence } from '../../extractors/apiExtractors.js';
 import { fetchIndeedListingsBrowser } from '../../extractors/indeedBrowser.js';
 import { logger } from '../../../../../shared/electron/logger.js';
-import { readStatusCache, waitForPendingPlatformVerification } from '../../../../../shared/electron/ipc/accounts.js';
+import { invalidatePlatformSessionStatus, readStatusCache, waitForPendingPlatformVerification } from '../../../../../shared/electron/ipc/accounts.js';
 import { resetManualScraperDiagnostics, scrapeManualSources } from '../browser/manualScraper.js';
 import { acquireCanvasRecoveryRead } from '../../../../../shared/electron/ipc/canvasRecoveryPaths.js';
 import { currentJobAnalysisOperationAuthority, jobAnalysisOperationAuthorityReceipt, withCurrentJobAnalysisOperationAuthority } from '../../../../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
@@ -85,6 +85,8 @@ export function registerSearchHandlers(ctx) {
     // reading the pin is rechecked before diagnostics or staging are touched.
     await resolveRequiredPinnedCareerInputForHandler({ careerSnapshotId });
     let searchSuperseded = false;
+    let ownPipelineStartedAt = null;
+    let pipelineFailure = null;
     const searchIsCurrent = async () => currentJobAnalysisOperationAuthority({
       canvasFilePath,
       hubId: nodeId,
@@ -272,6 +274,7 @@ export function registerSearchHandlers(ctx) {
       profileInputMode: normalizedProfileInputMode,
       runId: activeRunId,
     };
+    ownPipelineStartedAt = jobsTelemetry.pipeline.startedAt;
     jobsTelemetry.linkedinEnrich = []; // fresh egress-IP trail per run (see definition)
     jobsTelemetry.linkedinCooldown = null; // fresh cooldown-probe result per run
     jobsTelemetry.history = null;
@@ -1282,7 +1285,7 @@ export function registerSearchHandlers(ctx) {
     };
 
     // ── Browser sources: ONE-AT-A-TIME in BROWSER_SCRAPE_ORDER ──────────────────
-    // Indeed first, then the manual trio (ZipRecruiter → Glassdoor → Google), all
+    // Indeed first, then the manual trio (ZipRecruiter → Google → Glassdoor), all
     // inside a SINGLE shared-profile lock acquisition. We must NOT nest
     // withSharedProfileLock (neither Indeed nor scrapeManualSources self-acquires
     // anymore) — a nested acquire would deadlock waiting on the outer hold. The
@@ -1505,6 +1508,10 @@ export function registerSearchHandlers(ctx) {
             },
           });
           await afterSearchProviderResult(sid, r);
+          // The saved status can outlive the cookies it describes; the walk
+          // just proved this profile is signed out.
+          const signInWall = r.find(row => row?.warning?.code === 'login-required')?.warning;
+          if (signInWall) await invalidatePlatformSessionStatus(sid, signInWall.evidence).catch(error => logger.warn(`[Jobs] Could not record ${sid} as signed out: ${error?.message || error}`));
           await assertSearchCurrent();
           manualResults.push(...r);
           await markGatheredSourceTerminal(sid, r);
@@ -3590,8 +3597,28 @@ export function registerSearchHandlers(ctx) {
     };
     } catch (error) {
       if (isJobOperationSupersededError(error)) return searchSupersededResult();
+      pipelineFailure = error;
       throw error;
     } finally {
+      // Nothing of this search runs after this point. A pause revokes its
+      // authority first, so it leaves through the superseded exits, which
+      // stamp nothing: without this the report kept a paused run "active".
+      const left = jobsTelemetry.pipeline;
+      if (left?.active === true && ownPipelineStartedAt != null && left.startedAt === ownPipelineStartedAt) {
+        // A pause saves the run as manual before it aborts this task, so the
+        // abort may not have arrived yet; the saved run says which it was.
+        const pausedByUser = CHECKPOINT_PRESERVING_ABORT_CAUSES.has(signal?.reason?.cancelCause)
+          || (!pipelineFailure && !signal?.aborted && canvasFilePath
+            && (await readRunState(canvasFilePath, Date.now(), { nodeId }).catch(() => null))?.manifest?.recoveryDisposition === 'manual');
+        if (jobsTelemetry.pipeline === left) jobsTelemetry.pipeline = {
+          ...left,
+          phase: pausedByUser ? 'paused-by-user' : signal?.aborted ? 'aborted' : pipelineFailure ? 'failed' : 'superseded',
+          ...(pipelineFailure && !signal?.aborted ? { error: String(pipelineFailure.message || pipelineFailure).slice(0, 240) } : {}),
+          stoppedInPhase: left.phase || null,
+          ts: Date.now(),
+          active: false,
+        };
+      }
       exactExecution?.release?.();
       recoveryLease.release();
     }

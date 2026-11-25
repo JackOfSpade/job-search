@@ -5576,6 +5576,7 @@ export function formatPipelineState(pipeline = {}) {
     ].filter(Boolean);
     return notes.length > 0 ? `✅ complete (${notes.join('; ')})` : '✅ complete';
   }
+  if (phase === 'paused-by-user') return '⏸️ paused and saved';
   if (phase === 'aborted' || phase === 'cancelled') return '⏹️ cancelled';
   if (phase.includes('fail') || phase === 'error') return '❌ failed';
   return '⚠️ stopped';
@@ -6630,6 +6631,7 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
       }[p.profileInputMode] || String(p.profileInputMode || 'career-input mode not recorded');
       lines.push(`- Trigger: **${runOriginLabel}** · ${profileInputLabel}`);
     }
+    if (typeof p.stoppedInPhase === 'string' && /^[a-z][a-z-]{0,39}$/u.test(p.stoppedInPhase)) lines.push(`- Stopped during: **${p.stoppedInPhase}**`);
     if (p.error) lines.push(`- Last stage error: \`${closeReportDiagnostic(p.error, 'recorded')}\``);
     if (Array.isArray(p.pendingSources) && p.pendingSources.length > 0) {
       lines.push(`- Pending source(s): ${p.pendingSources.map(sourceId => `\`${sourceId}\``).join(', ')}${p.lastSource ? ` · last progress from \`${p.lastSource}\`` : ''}`);
@@ -7222,6 +7224,8 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
             + ' Compare pages walked against the board\'s known cap before reading this as full coverage.)';
         } else if (v.stopReason === 'challenge-recovery-loop') {
           flag = ' ⚠️ (an anti-bot challenge bounced the walk back to page 1 twice; the scraper gave up rather than loop — pages past the challenge were never read.)';
+        } else if (v.stopReason === 'sign-in-wall') {
+          flag = ' ⚠️ (the site showed a sign-in dialog instead of results on at least one query — the pages past it were never read.)';
         } else if (v.stopReason === 'provider-result-window') {
           flag = ' ℹ️ (the visible pager ended and a direct request for the next numbered page was redirected or clamped elsewhere — the provider’s reachable result window ended before its advertised count.)';
         } else if (v.stopReason === 'provider-total-shortfall') {
@@ -8234,6 +8238,8 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
           e.queryIndex && e.queryTotal ? `q${e.queryIndex}/${e.queryTotal}` : null,
           e.url ? `url=${reportUrl(e.url, '(no URL)', 200)}` : null,
           e.intendedHost && e.landedHost ? `${e.intendedHost}→${e.landedHost}` : null,
+          e.phase === 'query-finished' && e.pageNum ? `p${e.pageNum}` : null,
+          e.phase === 'query-finished' && /^[a-z][a-z-]{0,39}$/u.test(e.reason || '') ? `ended=${e.reason}` : null,
         ].filter(Boolean).join(' ');
         lines.push(`  - ${bits} -${Math.max(0, Math.round(ageMs / 1000))}s`);
       }

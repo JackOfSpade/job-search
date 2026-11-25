@@ -8,7 +8,8 @@ import { logger } from '../../../logger.js';
 // Sizes of the recency windows kept in the telemetry below.
 const EVENT_RING_MAX = 30;
 
-const ORIGIN_RING_MAX = 24;
+// Three manual sources x ten queries x (started + finished), plus source rows.
+const ORIGIN_RING_MAX = 72;
 
 // Origin rows that are pinned in the origin ring: each source's FIRST
 // source-start and the first row of each location-* phase. Per-query rows
@@ -399,14 +400,14 @@ const IN_FLIGHT_WARN_MS = 30_000;
 
 // Rows that establish the identity and setup of a source's walk. source-start,
 // source-finished and the location-* rows are normally once per source, while
-// query-start and reveal-finished are once per QUERY — so on a long run they
+// query-start, query-finished and reveal-finished are once per QUERY — so on a long run they
 // are the first casualties of the 30-slot recency ring and the last thing a
 // reader can afford to lose (query, requested location, any host redirect).
 // They get their own bounded ring; each source's first source-start and
 // location-* rows are pinned there (pushOriginRow) and every other eviction is
 // counted in `originsDropped`.
 const ORIGIN_PHASES = new Set([
-  'source-start', 'query-start', 'source-finished', 'reveal-finished',
+  'source-start', 'query-start', 'query-finished', 'source-finished', 'reveal-finished',
   'location-nation-tier-unenforced', 'location-resolution-failed',
   'location-not-applied', 'location-proof-unavailable', 'location-host-redirected',
 ]);

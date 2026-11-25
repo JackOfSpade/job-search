@@ -906,14 +906,14 @@ export function jobSourceAuthPreflightScope(browserSourceIds, resumeScope = null
 // the shared Chrome profile (see sharedProfileLock.js). The order is intentional,
 // not configuration-derived, so it holds regardless of which subset is enabled:
 // solvable-challenge / login-gated sources first (Indeed login+Cloudflare, then
-// ZipRecruiter's Turnstile, then Cloudflare-heavy Glassdoor) so the user can clear
-// captchas early while watching; Google last because its high-volume detail-card
-// walk is most likely to encounter a late callback throttle after the other
-// interactive sources have finished. The
+// ZipRecruiter's Turnstile) so the user can clear captchas early while watching;
+// Google next, which walks three queries in minutes; Glassdoor last because its
+// panel limit (10 descriptions per 5 minutes) makes it run for many hours, and
+// on 2026-11-24 Google waited 9 hours behind it without starting. The
 // pure-HTTP sources (linkedin/remoteok/weworkremotely/usajobs/dice) are NOT here —
 // they run fully concurrent. Indeed runs first here but lives in its own launcher
 // (fetchIndeedListingsBrowser); the rest are manual-scraper sources.
-export const BROWSER_SCRAPE_ORDER = ['indeed', 'ziprecruiter', 'glassdoor', 'google'];
+export const BROWSER_SCRAPE_ORDER = ['indeed', 'ziprecruiter', 'google', 'glassdoor'];
 
 export function getQueryProgressTotal(queries) {
   return Math.max(1, Array.isArray(queries) ? queries.filter(Boolean).length : 1);

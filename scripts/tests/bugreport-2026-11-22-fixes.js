@@ -107,12 +107,12 @@ export default [
           recordManualScraperTelemetry({ phase: 'reveal-finished', sourceId: 'glassdoor', queryIndex: i + 1, queryTotal: 40 });
         }
         const t = getManualScraperTelemetry();
-        assert(t.origins.length === 24, `origin ring stays bounded (got ${t.origins.length})`);
+        assert(t.origins.length === 72, `origin ring stays bounded (got ${t.origins.length})`);
         const firstStarts = t.origins.filter(e => e.phase === 'source-start').map(e => e.sourceId);
         assert(firstStarts.includes('glassdoor') && firstStarts.includes('indeed'), 'each source-start is pinned');
         assert(t.origins.some(e => e.phase === 'location-host-redirected' && e.landedHost === 'www.glassdoor.ca'), 'the location row is pinned');
         assert(t.origins.some(e => e.phase === 'query-start' && e.queryIndex === 40), 'the newest per-query rows are kept');
-        assert(t.originsDropped === 3 + 80 - 24, `evictions are counted (got ${t.originsDropped})`);
+        assert(t.originsDropped === 3 + 80 - 72, `evictions are counted (got ${t.originsDropped})`);
         resetManualScraperTelemetry();
         assert(getManualScraperTelemetry().originsDropped === 0, 'the counter resets with the run');
       } finally {

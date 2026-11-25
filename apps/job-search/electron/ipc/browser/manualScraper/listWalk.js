@@ -240,6 +240,27 @@ export async function waitForListGrowth(page, extractorJS, previousCount, signal
   return previousCount;
 }
 
+/** Visible text of any open dialog on the page; '' when there is none. Never throws. */
+export async function readDialogText(page) {
+  return page.evaluate(() => Array.from(document.querySelectorAll('dialog, [role="dialog"]'))
+    .filter(el => el.getClientRects().length > 0)
+    .map(el => el.innerText || '').join(' ').slice(0, 2000)).catch(() => '');
+}
+
+/**
+ * Wait for a dialog whose text passes `matches`, and return whether one showed.
+ * The site's own script draws the dialog after the document is ready, so one
+ * immediate read can miss it.
+ */
+export async function waitForDialogText(page, matches, { timeoutMs = 6_000, pollMs = 500, signal = null } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (matches(await readDialogText(page))) return true;
+    if (signal?.aborted || Date.now() + pollMs > deadline) return false;
+    await new Promise(r => setTimeout(r, pollMs));
+  }
+}
+
 /**
  * Read a board's own advertised result total, where that number is known to be
  * trustworthy.
