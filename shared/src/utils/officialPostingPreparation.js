@@ -58,6 +58,18 @@ export function getOfficialPostingPreparation(canvasFilePath, nodeId) {
   return preparations.get(keyFor(canvasFilePath, nodeId)) || null;
 }
 
+/**
+ * The Board claim that must hold back Generate, or null. A build replaces the
+ * cards' rows only at its commit, which keeps a card whose application started
+ * meanwhile. Builds run every few minutes while a search sends listings, so
+ * holding Generate for each one left it unusable for most of the search. A
+ * person's own Board refresh writes lookup results to the cards and still holds it.
+ */
+export function boardClaimBlockingGeneration(canvasFilePath, boardId) {
+  const claim = boardId ? getOfficialPostingPreparation(canvasFilePath, boardId) : null;
+  return claim && claim.owner !== 'board-build' ? claim : null;
+}
+
 export function subscribeOfficialPostingPreparation(listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -70,7 +82,7 @@ export function beginOfficialPostingPreparation({ canvasFilePath, nodeId, cancel
   let cancelled = false;
   const entry = Object.freeze({
     state: 'resolving', position: null, purpose: purpose === 'lookup' ? 'lookup' : 'generation',
-    owner: owner === 'board-refresh' ? 'board-refresh' : 'card',
+    owner: ['board-refresh', 'board-build'].includes(owner) ? owner : 'card',
     // A board-wide single-stage rerun (salary, listings, grouping) holds the
     // same Board claim as the official-posting refresh, so Combine, scans and
     // card lookups refuse it identically. `stage` only tells the two apart.

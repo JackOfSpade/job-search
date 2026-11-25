@@ -5,7 +5,7 @@ import {
   stageCardSnapshot, stageCardUnchanged, COMPENSATION_FIELDS, LISTING_FIELDS, compensationPatch, listingPatch, listingChangedGrouping,
   listingChangedSalaryInputs, finalSourceCountsOf,
 } from '../../apps/job-board/src/nodes/jobboard/boardStageRerun.js';
-import { beginOfficialPostingPreparation, getOfficialPostingPreparation } from '../../shared/src/utils/officialPostingPreparation.js';
+import { beginOfficialPostingPreparation, boardClaimBlockingGeneration, getOfficialPostingPreparation } from '../../shared/src/utils/officialPostingPreparation.js';
 import { isBoardCombineManualAiRunId, isBoardIndependentManualAiRunId, BOARD_STAGE_RUN_PREFIX } from '../../shared/src/utils/jobBoardCareerOverride.js';
 import { JOB_COMPENSATION_METHOD_VERSION, jobBoardSalaryNeedsRefresh } from '../../shared/src/utils/jobCompensationVersion.js';
 
@@ -88,6 +88,13 @@ export default [
   {
     name: 'a stage rerun holds the Board claim Combine and scans refuse, without posing as the official refresh',
     run: () => {
+      const build = beginOfficialPostingPreparation({ canvasFilePath: '/c.json', nodeId: 'build-board', purpose: 'lookup', owner: 'board-build' });
+      assert.equal(boardClaimBlockingGeneration('/c.json', 'build-board'), null, 'a background build leaves Generate usable');
+      assert.equal(beginOfficialPostingPreparation({ canvasFilePath: '/c.json', nodeId: 'build-board', purpose: 'lookup', owner: 'board-refresh' }), null, 'a build still excludes a refresh');
+      build.finish();
+      const refreshClaim = beginOfficialPostingPreparation({ canvasFilePath: '/c.json', nodeId: 'build-board', purpose: 'lookup', owner: 'board-refresh' });
+      assert.equal(boardClaimBlockingGeneration('/c.json', 'build-board'), refreshClaim);
+      refreshClaim.finish();
       const claim = beginOfficialPostingPreparation({ canvasFilePath: '/c.json', nodeId: 'stage-board', purpose: 'lookup', owner: 'board-refresh', stage: 'compensation' });
       try {
         const held = getOfficialPostingPreparation('/c.json', 'stage-board');

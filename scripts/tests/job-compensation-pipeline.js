@@ -889,6 +889,10 @@ export default [{
     ], 'The grounded search found https://careers.example.test/framework.');
     assert(retained.length === 1 && retained[0].url === 'https://careers.example.test/framework',
       'only a direct HTTP URL actually present in grounded raw research may enter the experience-band cache');
+    for (const url of ['https://en.wikipedia.org/wiki/Snowflake_Inc.', 'https://en.wikipedia.org/wiki/Snowflake_Inc']) {
+      assert(sourcesPresentInGroundedResearch([{ url }], 'Identity: Snowflake (https://en.wikipedia.org/wiki/Snowflake_Inc.) and others.').length === 1, 'a URL whose own last character is a dot can be copied exactly');
+    }
+    assert(sourcesPresentInGroundedResearch([{ url: 'https://en.wikipedia.org/wiki/Snowflake_Inc.' }], 'See https://en.wikipedia.org/wiki/Snowflake_Inc, then stop.').length === 0);
     const salaryRanges = sourcesPresentInGroundedResearch([
       { comparable: true, min: 90000, max: 110000, currency: 'USD', sourceName: 'Grounded salary source', sourceUrl: 'https://salary.example.test/role' },
       { comparable: true, min: 1, max: 999999, currency: 'USD', sourceName: 'Invented salary source', sourceUrl: 'https://invented.example.test/pay' },

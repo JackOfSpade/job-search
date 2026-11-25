@@ -19,9 +19,10 @@
  * Every outside effect comes in through `deps`, so this file has no Electron or
  * AI imports and is tested with plain functions.
  */
+import crypto from 'node:crypto';
 import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobListingIdentity.js';
 import { listingHasText } from '../../../../../shared/src/utils/listingContent.js';
-import { boardListingMark } from './boardListingStore.js';
+import { boardListingMark, continuedBoardRun } from './boardListingStore.js';
 
 /** Listings judged together: about one scoring batch. */
 export const BOARD_INTAKE_LISTINGS_PER_BATCH = 20;
@@ -132,7 +133,7 @@ export async function runBoardIntakeStep({ streamIds, state, deletedKeys = [], c
     for (const record of read.records) {
       if (record.type === 'status') {
         if (record.code === 'run-started' && typeof record.runId === 'string') {
-          runs.set(record.runId, record.run && typeof record.run === 'object' ? record.run : {});
+          runs.set(record.runId, continuedBoardRun(runs.get(record.runId) || state.runs.get(runKey(streamId, record.runId)), record.run));
           records.push({ t: 'run', streamId, runId: record.runId, run: runs.get(record.runId) });
         }
         const { next: _next, run: _run, ...status } = record;
@@ -261,8 +262,19 @@ async function judgeListings({ entries, streamId, counts, isDeleted, careerSnaps
     const filteredAt = new Map((judged.filtered || []).map(item => [item.index, item.job]));
     const wrongRole = new Set(judged.wrongRole || []);
     const toScore = [];
+    const career = careerSnapshotId || (typeof run.careerSnapshotId === 'string' ? run.careerSnapshotId : null);
     group.forEach((entry, index) => {
-      if (acceptedAt.has(index)) { entry.job = acceptedAt.get(index); toScore.push(entry); }
+      if (acceptedAt.has(index)) {
+        const judgedJob = acceptedAt.get(index);
+        // Only its preferences were judged again: a score on the same career data stands.
+        if (entry.keepScore && career && entry.keepScore.careerSnapshotId === career && entry.keepScore.matchScore != null && Number.isFinite(Number(entry.keepScore.matchScore))) {
+          entry.job = { ...entry.keepScore, preferenceAssessment: judgedJob.preferenceAssessment, ...(judgedJob.roleScreen ? { roleScreen: judgedJob.roleScreen } : {}) };
+          decide(entry, 'scored');
+          return;
+        }
+        entry.job = judgedJob;
+        toScore.push(entry);
+      }
       else if (filteredAt.has(index)) { entry.job = filteredAt.get(index); decide(entry, 'filtered'); }
       else if (wrongRole.has(index)) decide(entry, 'dropped', 'role');
       // No verdict came back for this listing. Dropping it would lose a job
@@ -270,7 +282,6 @@ async function judgeListings({ entries, streamId, counts, isDeleted, careerSnaps
       else decide(entry, 'unscored', 'not-judged');
     });
     if (toScore.length === 0) continue;
-    const career = careerSnapshotId || (typeof run.careerSnapshotId === 'string' ? run.careerSnapshotId : null);
     if (!career) { for (const entry of toScore) decide(entry, 'unscored', 'no-career'); continue; }
     const scored = await deps.score({ jobs: toScore.map(entry => entry.job), careerSnapshotId: career });
     toScore.forEach((entry, index) => {
@@ -283,11 +294,42 @@ async function judgeListings({ entries, streamId, counts, isDeleted, careerSnaps
       }
     });
   }
+  // A card already on the Board is not taken away by a second look that came to no answer.
+  for (const entry of pending) {
+    if (!entry.keepScore || !['unscored', 'waiting'].includes(entry.state)) continue;
+    counts[entry.state] -= 1;
+    entry.reason = null;
+    entry.job = entry.keepScore;
+    decide(entry, 'scored');
+  }
   return pending.map(entry => ({
     t: 'row', key: entry.key, streamId: entry.streamId || streamId, runId: entry.runId, state: entry.state,
     ...(entry.reason ? { reason: entry.reason } : {}), mark: entry.mark,
+    ...(boardRunPlanKey(runFor(entry.runId || '', entry.streamId || streamId)) ? { planKey: boardRunPlanKey(runFor(entry.runId || '', entry.streamId || streamId)) } : {}),
     ...(entry.state !== 'dropped' ? { job: entry.job } : {}),
   }));
+}
+
+/** Names the preference plan a run's listings are judged by; null without one. */
+export function boardRunPlanKey(run) {
+  const plan = run?.jobPreferencePlan;
+  return plan && typeof plan === 'object' ? crypto.createHash('sha1').update(JSON.stringify(plan)).digest('hex').slice(0, 16) : null;
+}
+
+/**
+ * A listing whose run has a plan but which was judged by other criteria: while a
+ * resumed run's plan was missing, each step interpreted the preferences anew, so
+ * listings were kept or ruled out by requirements the person never approved. A
+ * row judged since carries its plan's key and is never picked again.
+ */
+export function boardRowJudgedByOtherPlan(row, run) {
+  if (!['scored', 'filtered'].includes(row?.state) || !row.runId || row.planKey) return false;
+  const plan = run?.jobPreferencePlan;
+  const matches = row.job?.preferenceAssessment?.matches;
+  if (!plan || !Array.isArray(matches) || matches.length === 0) return false;
+  const known = new Set([...(plan.softPreferences || []), ...(plan.strictRequirements || [])].map(item => item?.criterion));
+  for (const direction of [...(plan.direction?.roleDirections || []), ...(plan.direction?.avoidDirections || [])]) known.add(direction);
+  return matches.some(match => !known.has(match?.criterion));
 }
 
 /**
@@ -296,7 +338,7 @@ async function judgeListings({ entries, streamId, counts, isDeleted, careerSnaps
  * Board's career data or preferences changed. `select(row)` picks them. Takes
  * a limited number per step; returns how many are left.
  */
-export async function runBoardReevaluationStep({ state, select, deletedKeys = [], careerSnapshotId = null, deps,
+export async function runBoardReevaluationStep({ state, select, deletedKeys = [], careerSnapshotId = null, keepScores = false, deps,
   listingsPerStep = BOARD_INTAKE_LISTINGS_PER_STEP, listingsPerBatch = BOARD_INTAKE_LISTINGS_PER_BATCH,
   batchesAtOnce = BOARD_INTAKE_BATCHES_AT_ONCE }) {
   const counts = emptyCounts();
@@ -307,7 +349,8 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
   if (batch.length === 0) return { counts, remaining: 0, done: true };
   let seen = null;
   await judgeInBatches({
-    entries: batch.map(row => ({ key: row.key, job: stripJudgement(row.job), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored' })),
+    entries: batch.map(row => ({ key: row.key, job: stripJudgement(row.job), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored',
+      ...(keepScores && row.state === 'scored' ? { keepScore: row.job } : {}) })),
     listingsPerBatch, batchesAtOnce, save: deps.save, counts, isDeleted: createBoardDeletedMatcher(deletedKeys), careerSnapshotId, deps,
     runFor: (runId, streamId) => state.runs.get(runKey(streamId, runId)) || {},
     seenLoader: () => (seen ||= deps.loadSeen()),

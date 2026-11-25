@@ -68,6 +68,16 @@ export default [
     },
   },
   {
+    name: 'event history gives up measurement rows before the events they would push out',
+    run: () => {
+      const logger = new EventLoggerSingleton();
+      logger.log('canvas load ready');
+      for (let index = 0; index < 12_000; index += 1) logger.logNodeResize(`group-${index}`, 240, 38);
+      assert(logger.getEventHistoryMetadata().evictedCount > 0 && logger.getLogs().slice(0, 3).some(line => line.includes('canvas load ready')));
+      assert(logger.getLogs().at(-1).includes('id=group-11999'), 'the newest measurement stays');
+    },
+  },
+  {
     name: 'event history reports its retained age and eviction count while settled handoffs fold into counters',
     run: () => {
       const logger = new EventLoggerSingleton();

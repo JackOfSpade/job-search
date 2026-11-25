@@ -57,6 +57,9 @@ export function registerNetworkHandlers({ onNodeDeleted = null, ipcMainInstance 
     if (!nodeId) return { abortedCount: 0, settled: true };
     return abortNodeTasksAndWait(nodeId, event.sender, nodeCancellationError(cause), 30_000, {
       manualAiRunIds: [manualAiRunId, ...(Array.isArray(manualAiRunIds) ? manualAiRunIds : [])],
+      // A card's Generate check runs under its Board's id. Stopping the Board's
+      // build must not stop the application; the card has its own Cancel.
+      keepChannels: cause === 'board-run-cancelled' ? ['prepare-official-posting-for-generation'] : [],
     });
   });
 

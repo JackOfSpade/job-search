@@ -12,8 +12,9 @@ import {
   loadBoardListingState,
   removeBoardListingStore,
   summarizeBoardListingState,
+  continuedBoardRun,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
-import { runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
+import { boardRowJudgedByOtherPlan, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
 import { addBoardDeletedJobKeys, jobAndVariantKeys } from '../../shared/src/utils/jobListingIdentity.js';
 
 const T0 = Date.UTC(2026, 10, 23, 12, 0, 0);
@@ -264,6 +265,56 @@ export default [
         await removeBoardListingStore(storePath);
         assert.equal(fs.existsSync(storePath), false);
         assert.equal((await loadBoardListingState(storePath)).rows.size, 0);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: a resumed run announced without its preference plan keeps the plan it started with',
+    run() {
+      const plan = { titles: ['Product Engineer'] };
+      const first = { jobPreferences: 'product roles', jobPreferencePlan: plan };
+      assert.equal(continuedBoardRun(first, { jobPreferences: 'product roles', jobPreferencePlan: null, resumed: true }).jobPreferencePlan, plan);
+      assert.equal(continuedBoardRun(first, { jobPreferences: 'other', jobPreferencePlan: null, resumed: true }).jobPreferencePlan, null);
+      assert.equal(continuedBoardRun(first, { jobPreferences: 'product roles', jobPreferencePlan: null }).jobPreferencePlan, null);
+      const source = fs.readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/searchHandlers.js', import.meta.url), 'utf8');
+      const started = source.slice(source.indexOf('await listingStream.runStarted({'));
+      assert.match(started.slice(0, 1200), /jobPreferences: activeJobPreferences,\s+jobPreferencePlan: activeJobPreferencePlan/u, 'a resumed search sends the plan its manifest restored');
+    },
+  },
+  {
+    name: 'board intake: listings judged by criteria that are not their plan are judged again once, and kept scores are not scored again',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir);
+        const plan = { titles: [], softPreferences: [{ id: 'soft-1', criterion: 'Small team' }], strictRequirements: [] };
+        const run = { careerSnapshotId: CAREER, jobPreferences: 'product roles', jobPreferencePlan: plan };
+        const judged = (n, criterion, extra = {}) => ({ ...job(n), preferenceAssessment: { status: 'accepted', matches: [{ criterion }] }, ...extra });
+        const row = (key, state, value, extra = {}) => ({ t: 'row', key, streamId: 'search-1', runId: 'run-1', state, mark: key, job: value, ...extra });
+        await appendBoardListingRecords(b.storePath, [
+          { t: 'run', streamId: 'search-1', runId: 'run-1', run },
+          { t: 'run', streamId: 'search-1', runId: 'run-1', run: { ...run, jobPreferencePlan: null, resumed: true } },
+          row('a', 'scored', judged(1, 'Reworded team', { matchScore: 77, careerSnapshotId: CAREER, reasoning: 'kept' })),
+          row('b', 'filtered', judged(2, 'Reworded team')),
+          row('c', 'scored', judged(3, 'Small team', { matchScore: 70, careerSnapshotId: CAREER })),
+          { ...row('d', 'scored', judged(4, 'Reworded team', { matchScore: 70, careerSnapshotId: CAREER })), runId: null },
+        ], { now: T0 });
+        const again = async () => runBoardReevaluationStep({ state: await loadBoardListingState(b.storePath), select: boardRowJudgedByOtherPlan, keepScores: true, deps: b.deps });
+        const result = await again();
+        assert.equal(result.counts.read, 2);
+        assert.deepEqual(b.calls.evaluate.flatMap(call => call.titles).sort(), ['Engineer 1', 'Engineer 2']);
+        assert.deepEqual(b.calls.score.flatMap(call => call.titles), ['Engineer 2'], 'only the one that had no score');
+        const rows = (await loadBoardListingState(b.storePath)).rows;
+        assert.equal(rows.get('a').job.matchScore, 77);
+        assert.equal(rows.get('a').job.reasoning, 'kept');
+        assert.equal(rows.get('b').state, 'scored');
+        assert.equal((await again()).counts.read, 0, 'never picked twice');
+        await appendBoardListingRecords(b.storePath, [row('e', 'scored', judged(5, 'Reworded team', { matchScore: 81, careerSnapshotId: CAREER }))], { now: T0 });
+        const silent = await runBoardReevaluationStep({ state: await loadBoardListingState(b.storePath), select: boardRowJudgedByOtherPlan, keepScores: true,
+          deps: { ...b.deps, evaluate: async () => ({ accepted: [], filtered: [], wrongRole: [] }) } });
+        assert.deepEqual([silent.counts.read, silent.counts.scored, silent.counts.unscored], [1, 1, 0]);
+        const kept = (await loadBoardListingState(b.storePath)).rows.get('e');
+        assert.deepEqual([kept.state, kept.job.matchScore], ['scored', 81], 'a shown card stays when no verdict comes back');
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },

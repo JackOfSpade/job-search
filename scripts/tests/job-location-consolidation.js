@@ -5,7 +5,7 @@ import {
   isProtectedJobCard, emptyBoardCascadeStats, descriptionSimilarity,
   findSimilarLocationCandidates, attachProtectedCards,
 } from '../../shared/src/utils/jobLocationConsolidation.js';
-import { confirmSimilarJobLocationPairs } from '../../apps/job-board/electron/ipc/jobLocationConsolidation.js';
+import { confirmSimilarJobLocationPairs, createLocationPairMemo } from '../../apps/job-board/electron/ipc/jobLocationConsolidation.js';
 import { migrateConsolidateBoardLocations, CURRENT_SCHEMA_VERSION } from '../../shared/src/utils/serializationUtils.js';
 import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 import { moduleFingerprint } from '../../shared/src/nodes/jobboard/mergeJobs.js';
@@ -183,6 +183,25 @@ export default [
       assert(result.confirmedPairIds.length === 15, 'each exact pair verdict should be retained');
       assert(peak > 1, 'independent confirmation batches must use available rolling worker capacity, not run serially');
       return { candidateCount: result.candidateCount, peak };
+    },
+  },
+  {
+    name: 'consolidation: a pair answered earlier is not asked again, in any order, until its text changes',
+    run: async () => {
+      const jobs = Array.from({ length: 3 }, (_, index) => makeJob({ location: `City ${index}, ST`, url: `https://jobs.example.com/brightfield/memo-${index}`,
+        description: LONG_DESCRIPTION.replace('fleet scheduling team', `fleet scheduling team variant${index}`) }));
+      const memo = createLocationPairMemo();
+      const asked = [];
+      const confirm = list => confirmSimilarJobLocationPairs(list, { memo, callText: async (prompt) => {
+        const ids = [...prompt.matchAll(/"pairId":"(\d+:\d+)"/g)].map(match => match[1]);
+        asked.push(...ids);
+        return { confirmations: ids.map(pairId => ({ pairId, sameJob: pairId === '0:1' })) };
+      } });
+      assert((await confirm(jobs)).confirmedPairIds.join() === '0:1' && asked.length === 3);
+      const reversed = await confirm([jobs[2], jobs[1], jobs[0]]);
+      assert(asked.length === 3 && reversed.confirmedPairIds.join() === '1:2' && reversed.reusedCount === 3 && reversed.candidateCount === 3 && reversed.batchCount === 0, JSON.stringify(reversed));
+      await confirm([{ ...jobs[0], description: `${jobs[0].description} Extra duty.` }, jobs[1], jobs[2]]);
+      assert(asked.length === 5, 'only pairs with the changed listing are asked');
     },
   },
   {

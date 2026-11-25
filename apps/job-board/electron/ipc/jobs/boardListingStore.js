@@ -5,7 +5,7 @@
  * One append-only file per Board. Each line is one record; the newest record
  * for a key wins:
  *
- *   row     { key, streamId, runId, state, reason?, mark, job? }
+ *   row     { key, streamId, runId, state, reason?, mark, planKey?, job? }
  *           A listing and what the Board decided about it:
  *             scored    judged and scored; `job` is the scored row a card is built from
  *             filtered  the search's (or the Board's) preferences ruled it out; `job` kept
@@ -38,6 +38,19 @@ export const BOARD_LISTING_STATES = Object.freeze(['scored', 'filtered', 'waitin
 export const BOARD_LISTING_DROP_REASONS = Object.freeze(['seen', 'applied', 'deleted', 'language', 'role']);
 /** States whose listing text is kept, because it may be judged again. */
 const STATES_WITH_JOB = new Set(['scored', 'filtered', 'waiting', 'unscored']);
+
+/**
+ * A resumed search announces its run again. Earlier builds left the preference
+ * plan out of that second record, so every listing after it had the same
+ * preferences interpreted anew and skipped the title check. The plan governs the
+ * whole run, so a record of the same run and preferences without one keeps it.
+ */
+export function continuedBoardRun(previous, next) {
+  const run = next && typeof next === 'object' ? next : {};
+  return run.resumed === true && !run.jobPreferencePlan && previous?.jobPreferencePlan
+    && (previous.jobPreferences || '') === (run.jobPreferences || '')
+    ? { ...run, jobPreferencePlan: previous.jobPreferencePlan } : run;
+}
 
 /** What a listing says, for telling an unchanged re-read from a real change. */
 export function boardListingMark(job) {
@@ -84,13 +97,15 @@ function applyRecord(state, record) {
       state: record.state,
       reason: typeof record.reason === 'string' ? record.reason : null,
       mark: typeof record.mark === 'string' ? record.mark : null,
+      ...(typeof record.planKey === 'string' ? { planKey: record.planKey } : {}),
       job: STATES_WITH_JOB.has(record.state) && record.job && typeof record.job === 'object' ? record.job : null,
       at: Number(record.at) || 0,
     });
   } else if (record.t === 'pos' && typeof record.streamId === 'string') {
     state.positions.set(record.streamId, normalizeJobListingStreamPosition(record.position));
   } else if (record.t === 'run' && typeof record.streamId === 'string' && typeof record.runId === 'string') {
-    state.runs.set(`${record.streamId}\n${record.runId}`, record.run && typeof record.run === 'object' ? record.run : {});
+    const runKey = `${record.streamId}\n${record.runId}`;
+    state.runs.set(runKey, continuedBoardRun(state.runs.get(runKey), record.run));
   } else if (record.t === 'status' && typeof record.streamId === 'string' && record.status && typeof record.status === 'object') {
     state.statuses.set(record.streamId, record.status);
   } else if (record.t === 'forget' && typeof record.streamId === 'string') {
@@ -189,7 +204,7 @@ export async function compactBoardListingStore(storePath, { now, minRecords = 20
     }
     for (const row of state.rows.values()) {
       lines.push({ t: 'row', key: row.key, streamId: row.streamId, runId: row.runId, state: row.state,
-        ...(row.reason ? { reason: row.reason } : {}), mark: row.mark, ...(row.job ? { job: row.job } : {}), at: row.at || at });
+        ...(row.reason ? { reason: row.reason } : {}), mark: row.mark, ...(row.planKey ? { planKey: row.planKey } : {}), ...(row.job ? { job: row.job } : {}), at: row.at || at });
     }
     for (const [streamId, status] of state.statuses) lines.push({ t: 'status', streamId, status, at });
     // Positions last, as in every append: never a position ahead of its rows.

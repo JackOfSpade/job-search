@@ -1,5 +1,6 @@
 import { isJobSearchModuleNode } from '../../../src/utils/jobModuleLinks.js';
 import electronPkg from 'electron';
+import { appHas } from '../../appRole.js';
 import { normalizeJobScoringIntegrity, summarizeJobScoringIntegrity } from '../../../src/utils/jobScoringContract.js';
 const { app } = electronPkg;
 
@@ -503,7 +504,7 @@ export function buildJobLinkSnapshot(nodes) {
   // A bounded sample can leave a platform out; say the lines below count the sample only.
   const lines = [`- Unique job rows inspected: ${rows.length}${bounded ? ' (bounded sample)' : ''}`];
   if (bounded) {
-    lines.push(`- Per-source counts below are rows in sample (${rows.length} retained row(s) in total), so a platform absent here may still be in the data.`);
+    lines.push(`- Per-source counts below are rows in sample (${rows.length} inspected; the rest were not counted), so a platform absent here may still be in the data.`);
     lines.push(`- ⚠️ Inspection was bounded; additional payload may be omitted (${[...omissions].sort().join(', ')}).`);
   }
   for (const [source, sourceRows] of [...bySource.entries()].sort(([a], [b]) => a.localeCompare(b))) {
@@ -5697,6 +5698,7 @@ export function buildNonApiAiHandoffLifecycleMarkdown(currentNodeIds, reportWind
     `- Detailed receipts: ${lifecycles.length} shown · ${detailedRetained} retained for this report window · ${detailedOmitted} retained receipt(s) omitted by the ${limit}-row report cap · lifecycle source currently retains ${sourceRetained}/${sourceLimit} row(s) · ${sourceEvicted} earlier receipt(s) evicted by the source cap${activeRecovered ? ` · ${activeRecovered} live receipt(s) restored from the active registry` : ''}.`,
     `- Cumulative registry (this process window): ${aggregateIssued} issued · ${aggregateNumber('settled')} settled (accepted ${aggregateNumber('accepted')} · cancelled ${aggregateNumber('cancelled')} · stepped back ${aggregateNumber('steppedBack')} · failed ${aggregateNumber('failed')}) · ${aggregateNumber('rejectionAttempts')} rejection attempt(s) across ${aggregateNumber('requestsEverRejected')} request(s) · ${aggregateNumber('acceptedAfterRejection')} rejected request(s) later accepted · ${aggregateNumber('pendingAfterRejection')} still pending after rejection.`,
     `- Cancelled handoffs by cause: ${cancelledByCause}.`,
+    ...(Object.keys(aggregate.failedByCause || {}).length ? [`- Failed handoffs by task and cause: ${Object.entries(aggregate.failedByCause).map(([cause, count]) => `${cause}=${boardDiagnosticNumber(count) ?? 0}`).join(', ')}.`] : []),
   ];
   const failureSummary = (item) => {
     const failures = Array.isArray(item?.failures) ? item.failures.slice(-8) : [];
@@ -5841,7 +5843,7 @@ export function buildNonApiAiHandoffLifecycleMarkdown(currentNodeIds, reportWind
     const otherRejections = Math.max(0, totalRejected - codeMismatches);
     if (otherRejections > 0) retries.push(`${otherRejections} paste rejection(s)`);
     if (boardDiagnosticValue(item, 'reissues')) retries.push(`${boardDiagnosticValue(item, 'reissues')} reissued`);
-    if (boardDiagnosticValue(item, 'replays')) retries.push(`${boardDiagnosticValue(item, 'replays')} replayed after dialog remount`);
+    if (boardDiagnosticValue(item, 'replays')) retries.push(`${boardDiagnosticValue(item, 'replays')} delivered to the dock again`);
     if (boardDiagnosticValue(item, 'escalated') === 'rejection_cap') {
       const after = boardDiagnosticNumber(boardDiagnosticValue(item, 'escalatedAfterRejections'));
       retries.push(`**returned to the person** (\`rejection_cap\`: one cause kept failing in the worker's answers${after != null ? `, after ${after} rejection(s)` : ''})`);
@@ -9251,7 +9253,8 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
   } else {
     lines.push(telemetryAmbiguity
       ? `\n### Scoring\n- (not attributed: ${telemetryAmbiguity}. Scoring counters are not summed across hubs.)`
-      : '\n### Scoring\n- (no scoring recorded in this app process)');
+      : appHas('jobSearch') ? '\n### Scoring\n- (no scoring recorded in this app process)'
+        : '\n### Scoring\n- (a Job Board scores listings in its intake steps; see Listing intake under Job Board work)');
   }
 
   // Competitive salary check (contract: jobsTelemetry.compensation, stamped by

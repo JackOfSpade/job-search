@@ -45,6 +45,25 @@ export function reuseLiveBoardCards(rows, liveCards) {
   return result;
 }
 
+// Each pair is one result: a changed half carries both, an unchanged pair leaves the build's own.
+const LOOKUP_PAIRS = [['officialPosting', 'postedBy'], ['listingLiveness', 'boardClosed']];
+
+/**
+ * Generate stays usable during a build and checks its own posting. What it wrote
+ * on a card is newer than this build's row, so the card keeps it.
+ */
+export function carryLookupsMadeDuringBuild(rows, cardsAtStart, liveCards) {
+  const before = new Map(cardsAtStart.map(card => [card.id, card.data || {}]));
+  const live = new Map(liveCards.map(card => [card.id, card.data || {}]));
+  return rows.map((row) => {
+    const start = before.get(row?.reuseCardId);
+    const now = live.get(row?.reuseCardId);
+    if (!start || !now) return row;
+    const changed = LOOKUP_PAIRS.filter(pair => pair.some(field => JSON.stringify(start[field]) !== JSON.stringify(now[field]))).flat();
+    return changed.length ? { ...row, ...Object.fromEntries(changed.map(field => [field, now[field]])) } : row;
+  });
+}
+
 function groupsOf(nodes, hubId) {
   const groups = new Map(nodes.filter(n => n?.type === 'jobgroup' && n.data?.hubId === hubId).map(n => [n.id, n]));
   const parent = new Map();

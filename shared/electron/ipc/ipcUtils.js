@@ -301,14 +301,15 @@ export function nodeCancellationError(cause = null) {
   return cancellationError('Node deleted', cause);
 }
 
-function nodeTaskCancellationEntries(nodeId, sender, { manualAiRunIds = [] } = {}) {
-  const local = [...(senderTaskMap(sender)?.get(nodeId)?.entries() || [])];
+function nodeTaskCancellationEntries(nodeId, sender, { manualAiRunIds = [], keepChannels = [] } = {}) {
+  const local = [...(senderTaskMap(sender)?.get(nodeId)?.entries() || [])].filter(([, meta]) => !keepChannels.includes(meta.channel));
   const runIds = new Set(normalizedManualAiRunIds(manualAiRunIds));
   for (const [, meta] of local) if (meta.manualAiRunId) runIds.add(meta.manualAiRunId);
   for (const runId of acknowledgedManualAiRunIds.get(sender)?.get(nodeId) || []) runIds.add(runId);
   const entries = [];
   for (const [owner, tasks] of nodeTasks) {
     for (const [controller, meta] of tasks.get(nodeId) || []) {
+      if (keepChannels.includes(meta.channel)) continue;
       if (sender && owner !== sender) {
         const lifecycle = senderTaskRendererLifecycle.get(controller);
         if (!lifecycle?.mcp || !meta.manualAiRunId) continue;

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { assert } from './testHelpers.js';
 import { createModuleRunQueue } from '../../shared/src/utils/moduleRunQueue.js';
-import { beginOfficialPostingPreparation, getOfficialPostingPreparation, projectOfficialPostingGenerationJob,
+import { beginOfficialPostingPreparation, boardClaimBlockingGeneration, getOfficialPostingPreparation, projectOfficialPostingGenerationJob,
   officialPostingPreparationSourceKey, officialPostingPreparationNeedsRefresh } from '../../shared/src/utils/officialPostingPreparation.js';
 import { hasLinkedLocalApplicationOutput, queuedLocalApplicationStartDecision, savedApplicationPointer } from '../../shared/src/utils/localAiApplicationLifecycle.js';
 import { resolveApplicationCareerSnapshotId } from '../../shared/src/utils/jobBoardCareerOverride.js';
@@ -136,7 +136,7 @@ export default [
           getDismissedApplicationBundles: () => new Set(),
           hasLinkedLocalApplicationOutput, queuedLocalApplicationStartDecision,
           normalizeJobListingExternalUrl: job => job.url || 'https://example.test/job',
-          beginOfficialPostingPreparation, getOfficialPostingPreparation, projectOfficialPostingGenerationJob, officialPostingPreparationSourceKey, officialPostingPreparationNeedsRefresh,
+          beginOfficialPostingPreparation, boardClaimBlockingGeneration, getOfficialPostingPreparation, projectOfficialPostingGenerationJob, officialPostingPreparationSourceKey, officialPostingPreparationNeedsRefresh,
           acquireModuleRun: options => queue.acquireModuleRun({
             ...options,
             onStart: info => {
@@ -221,7 +221,7 @@ export default [
           getDismissedApplicationBundles: () => new Set(),
           hasLinkedLocalApplicationOutput, queuedLocalApplicationStartDecision,
           normalizeJobListingExternalUrl: job => job.url || 'https://example.test/job',
-          beginOfficialPostingPreparation, getOfficialPostingPreparation, projectOfficialPostingGenerationJob, officialPostingPreparationSourceKey, officialPostingPreparationNeedsRefresh,
+          beginOfficialPostingPreparation, boardClaimBlockingGeneration, getOfficialPostingPreparation, projectOfficialPostingGenerationJob, officialPostingPreparationSourceKey, officialPostingPreparationNeedsRefresh,
           acquireModuleRun: options => queue.acquireModuleRun(options),
         });
         await callback('resume');

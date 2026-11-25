@@ -3288,7 +3288,7 @@ export default [
         const replay = await ipcMain.__getInvokeHandler('replay-pending-non-api-ai-requests')({ sender });
         assert(forced && result.success === false && sent.length === 0 && replay.count === 0
           && snapshot.aggregate.issued === 1 && snapshot.aggregate.settled === 1
-          && snapshot.aggregate.failed === 1 && snapshot.aggregate.accepted === 0
+          && snapshot.aggregate.failed === 1 && Object.values(snapshot.aggregate.failedByCause).join() === '1' && snapshot.aggregate.accepted === 0
           && snapshot.aggregate.pendingAfterRejection === 0 && snapshot.lifecycles.length === 1
           && snapshot.lifecycles[0].outcome === 'failed' && snapshot.lifecycles[0].settledAt
           && markdown.includes('Cumulative registry (this process window): 1 issued · 1 settled')
@@ -3412,7 +3412,7 @@ export default [
         && markdown.includes('"Sent to local dock" is renderer delivery only, not')
         && markdown.includes('1 paste rejection(s)')
         && markdown.includes('1 reissued')
-        && markdown.includes('1 replayed after dialog remount')
+        && markdown.includes('1 delivered to the dock again')
         && markdown.includes('**partial-row recovery** from 24-item root batch')
         && markdown.includes('workflow run scope missing')
         && markdown.includes('**accepted** in')

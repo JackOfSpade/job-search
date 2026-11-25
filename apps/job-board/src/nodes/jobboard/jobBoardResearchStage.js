@@ -1,6 +1,6 @@
 import { isResearchEligible, RESEARCH_MIN_FIT_SCORE } from '../../../../../shared/electron/ipc/researchGate.js';
 import { COMPANY_RESEARCH_VERSION } from '../../../../../shared/electron/ipc/companyResearchVersion.js';
-import { normalizeOfficialPosting, officialPostingExhausted } from '../../../../../shared/electron/ipc/officialPostingFields.js';
+import { normalizeListingLiveness, normalizeOfficialPosting, officialPostingExhausted, officialPostingResearchInconclusive } from '../../../../../shared/electron/ipc/officialPostingFields.js';
 import { officialPostingPreparationSourceKey, projectOfficialPostingGenerationJob } from '../../../../../shared/src/utils/officialPostingPreparation.js';
 import { refreshBoardOfficialPostingJobs } from '../../../../../shared/src/utils/jobBoardOfficialPostingRefresh.js';
 import { officialPostingNeedsRefresh } from '../../../../../shared/src/utils/officialPostingDisplay.js';
@@ -20,9 +20,20 @@ const finishedLookup = value => {
   const posting = normalizeOfficialPosting(value);
   return posting && !officialPostingNeedsRefresh({ officialPosting: posting }) ? posting : null;
 };
-/** What a later Combine needs to skip re-researching a row this Board removed, or null. */
+// One attempt that ended without a conclusion. It is researched again, but a
+// removed row has no card to remember the attempt, so without this every build
+// was a first attempt and the two-attempt limit never came.
+const attemptedLookup = value => {
+  const posting = normalizeOfficialPosting(value);
+  return posting && officialPostingResearchInconclusive(posting) ? posting : null;
+};
+/** What a later Combine needs to skip or continue researching a row this Board removed, or null. */
 export async function removedLookupEntry(job) {
-  const posting = finishedLookup(job?.officialPosting);
+  if (!finishedLookup(job?.officialPosting)) {
+    const attempt = attemptedLookup(job?.officialPosting);
+    return attempt ? { key: await sourceDigest(job), officialPosting: attempt, postedBy: job.postedBy } : null;
+  }
+  const posting = finishedLookup(job.officialPosting);
   return posting ? { key: await sourceDigest(job), officialPosting: posting, postedBy: job.postedBy, ...removedByResearch(job) } : null;
 }
 // Finished company research that removed the job. Asked again, it can come back
@@ -34,21 +45,36 @@ function removedByResearch(job) {
 }
 const ruleKeys = assessment => (Array.isArray(assessment?.matches) ? assessment.matches : []).map(match => `${match?.preferenceId}\u0000${match?.criterion}\u0000${match?.strict === true}`).sort().join('\u0001');
 
+/** How long a recheck that found a listing open stands before its page is visited again. */
+export const BOARD_OPEN_RECHECK_MS = 6 * 60 * 60 * 1000;
+function recentlyOpen(job, now) {
+  const liveness = normalizeListingLiveness(job?.listingLiveness);
+  const age = liveness?.verdict === 'open' ? now - Date.parse(liveness.at) : NaN;
+  return age >= 0 && age < BOARD_OPEN_RECHECK_MS;
+}
+
 /**
  * Accepted Board work on a card for this exact source: a rescore of the same
  * official text on the same career record, and finished company research on the
  * same rules from the current research version. An edited brief owes its new
  * company rules their own research, and older research is asked again.
  */
-export function carryBoardRescores(jobs, cards) {
+export function carryBoardRescores(jobs, cards, now = Date.now()) {
   const bySource = new Map();
   for (const card of Array.isArray(cards) ? cards : []) {
-    if (card?.type === 'jobcard' && (card.data?.officialRescore?.contentHash || card.data?.preferenceAssessment)) bySource.set(sourceKey(card.data), card.data);
+    if (card?.type === 'jobcard' && (card.data?.officialRescore?.contentHash || card.data?.preferenceAssessment || recentlyOpen(card.data, now))) bySource.set(sourceKey(card.data), card.data);
   }
   return (Array.isArray(jobs) ? jobs : []).map(job => {
     const card = bySource.size ? bySource.get(sourceKey(job)) : null;
     if (!card) return job;
     let carried = job;
+    // The stream's row stays pending, so each build visited and judged the same page again.
+    // A closed marker seen after that check still owes one.
+    const pending = normalizeListingLiveness(job?.listingLiveness);
+    const openedAt = recentlyOpen(card, now) ? Date.parse(card.listingLiveness.at) : NaN;
+    if (pending?.verdict === 'pending' && Date.parse(pending.at) <= openedAt && !(Date.parse(job.boardClosed?.at) > openedAt)) {
+      carried = { ...carried, listingLiveness: card.listingLiveness, boardClosed: card.boardClosed };
+    }
     if (job?.preferenceAssessment?.companyResearchPending && card.preferenceAssessment && !card.preferenceAssessment.companyResearchPending
       && card.preferenceAssessment.companyResearchVersion === COMPANY_RESEARCH_VERSION
       && ruleKeys(card.preferenceAssessment) === ruleKeys(job.preferenceAssessment)) {
@@ -90,7 +116,11 @@ export async function runBoardResearchStage(union, {
       if (cardKeys.has(sourceKey(rows[index]))) continue;
       const saved = savedRemovals.get(await sourceDigest(rows[index]));
       const posting = finishedLookup(saved?.officialPosting);
-      if (!posting) continue;
+      if (!posting) {
+        const attempt = attemptedLookup(saved?.officialPosting);
+        if (attempt && !rows[index].officialPosting) rows[index] = { ...rows[index], officialPosting: attempt, postedBy: saved.postedBy };
+        continue;
+      }
       const { preferenceAssessment } = removedByResearch(saved);
       const sameRules = preferenceAssessment && rows[index].preferenceAssessment?.companyResearchPending
         && ruleKeys(preferenceAssessment) === ruleKeys(rows[index].preferenceAssessment);
@@ -122,9 +152,10 @@ export async function runBoardResearchStage(union, {
   const eligible = new Set(eligibleIndexes);
   const nextRemovedLookups = [];
   for (const index of removed) {
-    const posting = eligible.has(index) ? finishedLookup(settled.jobs[index]?.officialPosting) : null;
-    if (!posting || nextRemovedLookups.length >= MAX_BOARD_REMOVED_LOOKUPS) continue;
-    nextRemovedLookups.push({ key: await sourceDigest(rows[index]), officialPosting: posting, postedBy: settled.jobs[index].postedBy, ...removedByResearch(settled.jobs[index]) });
+    if (!eligible.has(index) || nextRemovedLookups.length >= MAX_BOARD_REMOVED_LOOKUPS) continue;
+    const entry = await removedLookupEntry(settled.jobs[index]);
+    // Keyed by the row as it entered: settling can change its source.
+    if (entry) nextRemovedLookups.push({ ...entry, key: await sourceDigest(rows[index]) });
   }
   return { jobs: settled.jobs.filter((_job, index) => !removed.has(index)), counts: settled.counts, removed: removed.size,
     pausedRetries: eligibleIndexes.length - lookupIndexes.length - reusedIndexes.size,

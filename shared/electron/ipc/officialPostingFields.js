@@ -362,7 +362,7 @@ const INTERRUPTED_RESEARCH_TRAIL = Object.freeze(RESEARCH_UNSETTLED_TRAIL.filter
  * the match, or both searches found nothing to judge. A failed download or an
  * interrupted worker can recover by itself, so it is excluded. A verification
  * still standing counts only once a recheck has failed. */
-function officialPostingResearchInconclusive(value) {
+export function officialPostingResearchInconclusive(value) {
   const posting = normalizeOfficialPosting(value);
   if (!posting || posting.fetchFailures?.length) return false;
   const trail = posting.trail || [];

@@ -12,7 +12,7 @@ import { MAX_JOB_ANALYSIS_ARTIFACT_BYTES } from '../../../../../shared/electron/
 import { jobAnalysisOperationAuthorityReceipt, withCurrentJobAnalysisOperationAuthority } from '../../../../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 import { buildScoredJob } from '../../../../../shared/electron/ipc/jobBatchReconcile.js';
 import { JOB_GAP_REVIEW_BATCH_SIZE, JOB_GAP_REVIEW_SCHEMA, JOB_GAP_REVIEW_TASK } from '../../../../../shared/electron/ipc/jobGapReview.js';
-import { confirmSimilarJobLocationPairs } from '../jobLocationConsolidation.js';
+import { confirmSimilarJobLocationPairs, createLocationPairMemo } from '../jobLocationConsolidation.js';
 import { COMPANY_RESEARCH_VERSION } from '../../../../../shared/electron/ipc/companyResearchVersion.js';
 import { researchDeferredJobPreferences } from '../../../../../shared/electron/ipc/jobPreferences.js';
 import { SOURCE_HEALTH_WARNING_CODE } from '../../../../../shared/electron/ipc/jobSourceHealth.js';
@@ -284,6 +284,8 @@ export const __boardHistoryAuthorityForTests = {
   pendingCount: () => pendingHistoryWrites.size,
 };
 
+const locationPairMemo = createLocationPairMemo();
+
 export function registerBoardHandlers(ctx) {
   const { dependencies, handleSafe, resolvePinnedScoringInputForHandler, runScoreBatch, runGapReview, runBoardTaxonomy, resolveBoardCompensationCareerInputs, callListingLiveness, listingLivenessCalibrationStore, settleBoardClosedRowsForHandler } = ctx;
   // ── Jobs history (60-day rolling CSV next to the canvas JSON) ─────────────
@@ -483,12 +485,13 @@ export function registerBoardHandlers(ctx) {
       postingJob,
       signal,
       callText: callLLMText,
+      memo: locationPairMemo,
       onProgress: ({ completed, total, batch, batchTotal }) => {
         logger.info(`[Jobs][${nodeId}] Location consolidation confirmation ${completed}/${total} pair(s), batch ${batch}/${batchTotal}`);
       },
     });
     if (result.candidateCount > 0) {
-      logger.info(`[Jobs][${nodeId}] Location consolidation confirmed ${result.confirmedPairIds.length}/${result.candidateCount} similar pair(s) across ${result.batchCount} handoff batch(es)`);
+      logger.info(`[Jobs][${nodeId}] Location consolidation confirmed ${result.confirmedPairIds.length}/${result.candidateCount} similar pair(s) across ${result.batchCount} handoff batch(es)${result.reusedCount ? `, ${result.reusedCount} answered earlier` : ''}`);
     }
     return result;
   });

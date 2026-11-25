@@ -44,7 +44,8 @@ import { JobBoardStreamStatus } from './jobboard/JobBoardStreamStatus.jsx';
 import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLinks.js';
 import { holdJobBoardIntake, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
 import { approvedJobBoardCareerOverrideSnapshotId as boardOwnCareerSnapshotId } from '../../../../shared/src/utils/jobBoardCareerOverride.js';
-import { carryBoardFilters, carryBoardTreeView, reuseLiveBoardCards } from './jobboard/carryBoardView.js';
+import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, reuseLiveBoardCards } from './jobboard/carryBoardView.js';
+import { getRunningApplicationDocument } from '../../../../shared/src/utils/applicationDocumentRuns.js';
 import { JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs } from '../utils/jobBoardStreamIntake.js';
 import { ACTIVE_JOB_SEARCH_STATES, attachCompensationRemoteResidences, unionScoredJobs, moduleCombineFingerprint, combineSignature, normalizeJobMatchScore, staleReason, isLegacyCombineSignature, emptyReplacementIneligibilityReason, shouldKeepCompletedBoardSnapshotVisible } from '../../../../shared/src/nodes/jobboard/mergeJobs';
 import { runBoardResearchStage, removedLookupEntry, MAX_BOARD_REMOVED_LOOKUPS } from './jobboard/jobBoardResearchStage.js';
@@ -1825,7 +1826,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         if (!options?.fromListingStream) addToast({ title: 'Official posting lookup running', description: 'Finish or cancel the card lookup before combining this board.', type: 'info' });
         return { status: 'busy' };
       }
-      postingClaim = beginOfficialPostingPreparation({ canvasFilePath, nodeId: id, purpose: 'lookup' });
+      postingClaim = beginOfficialPostingPreparation({ canvasFilePath, nodeId: id, purpose: 'lookup', owner: 'board-build' });
       if (!postingClaim) return { status: 'busy' };
       // Take the input snapshot only after the shared lane starts. A search
       // ahead of this board can complete while it is queued; using the click-
@@ -2255,8 +2256,10 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // awaiting taxonomy/history. Its newly protected identity was not part
       // of the consolidation plan; rebuilding that plan would invalidate the
       // already validated taxonomy indices. Retry rather than delete its card.
+      // A Generate still checking its posting has no pointer on the card yet.
       const liveProtectedBoardCards = getNodes().filter(
-        node => node?.data?.hubId === id && isProtectedJobCard(node),
+        node => node?.data?.hubId === id && node.type === 'jobcard' && (isProtectedJobCard(node)
+          || getRunningApplicationDocument(node.id)),
       );
       // A card that already shows one of these rows is kept, so an application
       // started on it meanwhile is kept too. Only one with no row to belong to
@@ -2277,7 +2280,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         deletedOriginIdsAtCombine.push(...deletedDuringBuild.removed.map(job => job?.originHubId).filter(Boolean));
         EventLogger.log(`[JobBoard] combine left out ${deletedDuringBuild.removed.length} job(s) deleted while it ran id=${id}`);
       }
-      union = reuseLiveBoardCards(union, liveCardsAtFence);
+      union = carryLookupsMadeDuringBuild(reuseLiveBoardCards(union, liveCardsAtFence), existingBoardCards, liveCardsAtFence);
       const liveBoardCardIds = new Set(liveCardsAtFence.map(card => card.id));
       const reusedCardIds = new Set(union.map(job => job?.reuseCardId).filter(Boolean));
       if (protectedBoardCards.some(card => !liveBoardCardIds.has(card.id))
@@ -2376,6 +2379,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           // multi-location duplicates.
           mergeStats: {
             ...mergeStats,
+            resultCount: union.length,
             modules: completedAtCombine.length,
             perModule,
             locationVariantGroups: locationStats.candidateGroups,

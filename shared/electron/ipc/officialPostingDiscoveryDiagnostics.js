@@ -99,6 +99,18 @@ export function getOfficialPostingDiscoveryDiagnosticsSnapshot() {
   };
 }
 
+const judgeRejections = new Map();
+export function noteOfficialJudgeRejection({ rules, choice }) {
+  for (const rule of rules.length ? rules : ['other']) {
+    const key = `${rule} (choice ${choice})`;
+    if (judgeRejections.has(key) || judgeRejections.size < 40) judgeRejections.set(key, (judgeRejections.get(key) || 0) + 1);
+  }
+}
+/** Refused judge answers in this app process, by rule and the kind of answer: counts only. */
+function officialJudgeRejectionCounts() {
+  return [...judgeRejections].map(([cause, count]) => ({ cause, count })).sort((a, b) => b.count - a.count);
+}
+
 export function buildOfficialPostingDiscoveryMarkdown() {
   const snapshot = getOfficialPostingDiscoveryDiagnosticsSnapshot();
   const rows = snapshot.observations;
@@ -111,6 +123,8 @@ export function buildOfficialPostingDiscoveryMarkdown() {
     '> `worker-aborted` means the lookup was stopped from the app side (your Cancel, a removed card, or quitting the app), not that a worker failed; Non-API AI Handoff Lifecycle names the exact cancel cause.',
     `- Captured: ${new Date().toISOString()} · ${rows.length} input observation(s) retained`,
   ];
+  const refused = officialJudgeRejectionCounts();
+  if (refused.length) lines.push(`- Refused judge answers this process, by rule and kind of answer: ${refused.map(item => `${item.cause}=${item.count}`).join(', ')}. What each said is kept, bounded, in the official-postings folder's judgments.jsonl (entries with "rejected").`);
   if (!rows.length) {
     lines.push('- No discovery observation retained in this process. Saved card outcomes do not reconstruct which candidates were discovered or rejected.');
   } else {

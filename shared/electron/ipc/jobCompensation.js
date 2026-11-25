@@ -1315,8 +1315,11 @@ export function sourcesPresentInGroundedResearch(sources, groundedResearch) {
   const mentioned = new Set(metadataUrls);
   if (!hasMetadataAppendix) {
     for (const match of researchText.matchAll(/https?:\/\/[^\s<>"'`\])}]+/gi)) {
-      const canonical = canonicalHttpUrl(match[0].replace(/[.,;:!?]+$/, ''));
-      if (canonical) mentioned.add(canonical);
+      // The last dot can be the sentence's or the address's own (…/Snowflake_Inc.), so both count as given.
+      for (const candidate of [match[0], match[0].replace(/[.,;:!?]+$/, '')]) {
+        const canonical = canonicalHttpUrl(candidate);
+        if (canonical) mentioned.add(canonical);
+      }
     }
   }
   return (Array.isArray(sources) ? sources : []).flatMap((source) => {

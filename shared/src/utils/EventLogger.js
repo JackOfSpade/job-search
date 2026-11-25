@@ -240,7 +240,10 @@ export class EventLoggerSingleton {
 
   _trimToCeiling() {
     while (this.currentBytes > MAX_BYTES && this.logs.length > 0) {
-      this.currentBytes -= utf8ByteLength(this.logs.shift());
+      // Measurement rows carry the least: a big Board writes hundreds per rebuild
+      // and pushed out the app's own start. The newest row stays.
+      const at = this.logs.findIndex((line, index) => index < this.logs.length - 1 && line.includes('] node resized id='));
+      this.currentBytes -= utf8ByteLength(at > 0 ? this.logs.splice(at, 1)[0] : this.logs.shift());
       this.evictedCount++;
     }
   }

@@ -1403,7 +1403,8 @@ export default [
         && generateButton.includes('onClick={disabled ? undefined : (e) => { e.stopPropagation(); requestApplicationDocument(kind, { listingOverride: listingOverrideAvailable }); }}')
         && generateButton.includes('const disabled = state.disabled || lookupBusy || effectiveLock;')
         && card.includes('() => data.hubId ? getOfficialPostingPreparation(preparationCanvasFilePath, data.hubId) : null')
-        && generate.includes('getOfficialPostingPreparation(canvas, card.data.hubId)')
+        && generate.includes('boardClaimBlockingGeneration(canvas, card?.data?.hubId)')
+        && generateButton.includes('const lookupBusy = !!officialPostingLookup || generationHeldByBoard;')
         && generate.includes('if (boardPostingCheckActive(startingCard)) return;')
         && !generateButton.includes('job-search') && !generateButton.includes('activeRuns'),
       'dismiss, notes, and Generate must share the effective owning-board lock while Generate stays enabled during an unrelated active Job Search module');

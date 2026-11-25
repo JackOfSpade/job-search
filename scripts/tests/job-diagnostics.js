@@ -2193,7 +2193,7 @@ export default [
         && bounded.includes('per-array child budget')
         && bounded.includes('row budget')
         && bounded.includes('`dice`: 1000 in sample')
-        && bounded.includes('1000 retained row(s) in total'),
+        && bounded.includes('1000 inspected; the rest were not counted'),
       `a >5,000-item hostile array must be explicitly bounded, got:\n${bounded.slice(0, 3_000)}`);
       return { ordinaryNodes: ordinaryCanvas.length, ordinaryCards: 292, hostileItems: hostile.length };
     },

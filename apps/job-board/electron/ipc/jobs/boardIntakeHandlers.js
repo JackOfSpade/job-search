@@ -17,7 +17,7 @@ import { appendJobsHistory, dedupAgainstHistory, loadJobsHistory } from '../../.
 import { callLLMRaw, callLLMText } from '../../../../../shared/electron/ipc/llm.js';
 import { loadAppliedListingKeys } from '../../../../../shared/electron/ipc/savedApplicationReceipts.js';
 import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
-import { runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
+import { BOARD_INTAKE_LISTINGS_PER_BATCH, BOARD_INTAKE_BATCHES_AT_ONCE, boardRowJudgedByOtherPlan, runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
 import { appendBoardListingRecords, boardListingStorePath, compactBoardListingStore, loadBoardListingState, removeBoardListingStore, summarizeBoardListingState } from './boardListingStore.js';
 import { getScopedJobsTelemetry } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { UNSCORED_FALLBACK_SCORE, officialPostingConsumerJobs, restoreOfficialPostingConsumerIdentity, scoreRowsOnCareerRecord } from '../../../../../shared/electron/ipc/jobs/scoring.js';
@@ -30,6 +30,8 @@ const REEVALUATION_SELECTORS = Object.freeze({
     && (row.reason !== 'no-career' || !!(boardCareer || run?.careerSnapshotId)),
   all: row => ['scored', 'filtered', 'unscored'].includes(row.state),
 });
+
+const rejudgeNotBefore = new Map();
 
 function normalizedIds(value) {
   return [...new Set((Array.isArray(value) ? value : []).filter(id => typeof id === 'string' && id))];
@@ -149,11 +151,29 @@ export function registerBoardIntakeHandlers(ctx) {
     const record = { ts: startedAt, startedAt, running: true, reevaluation: !!(reevaluate && REEVALUATION_SELECTORS[reevaluate]), ...held(summarizeBoardListingState(state)) };
     telemetry.boardIntake = record;
     let result;
+    let rejudged = null;
+    let rejudgedLeft = 0;
     try {
     if (reevaluate && REEVALUATION_SELECTORS[reevaluate]) {
       result = await runBoardReevaluationStep({ state, select: (row, run) => REEVALUATION_SELECTORS[reevaluate](row, run, boardCareer), deletedKeys, careerSnapshotId: boardCareer, deps });
     } else {
       result = await runBoardIntakeStep({ streamIds: normalizedIds(streamIds), state, deletedKeys, careerSnapshotId: boardCareer, deps });
+      // New listings first; then one round of those judged by criteria that are not their run's.
+      // That second look must not undo the step that came before it, and one that fails waits half an hour.
+      if (result.done && !(Date.now() < rejudgeNotBefore.get(storePath))) try {
+        const again = await runBoardReevaluationStep({ state: await loadBoardListingState(storePath), select: boardRowJudgedByOtherPlan, keepScores: true,
+          deletedKeys, careerSnapshotId: boardCareer, deps, listingsPerStep: BOARD_INTAKE_LISTINGS_PER_BATCH * BOARD_INTAKE_BATCHES_AT_ONCE });
+        if (again.counts.read > 0) {
+          rejudged = again.counts;
+          rejudgedLeft = again.remaining;
+          for (const key of Object.keys(result.counts)) result.counts[key] += again.counts[key] || 0;
+          result.done = again.done;
+        }
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        rejudgeNotBefore.set(storePath, Date.now() + 30 * 60 * 1000);
+        logger.warn(`[BoardIntake][${nodeId}] judging earlier listings again failed and will be retried: ${error?.message || error}`);
+      }
     }
     } catch (error) {
       Object.assign(record, { ts: Date.now(), running: false, error: true, errorCode: error?.code || null });
@@ -172,8 +192,9 @@ export function registerBoardIntakeHandlers(ctx) {
       Object.assign(record, previous, held(summary), { caughtUp: result.done === true, newestStatusAt: record.newestStatusAt ?? previous.newestStatusAt ?? null });
     }
     if (worked) {
-      logger.info(`[BoardIntake][${nodeId}] step judged ${counts.read - counts.unchanged} listing(s) in ${record.durationMs}ms: ${counts.scored} scored, ${counts.filtered} filtered, ${counts.role} wrong role, ${counts.waiting} waiting, ${counts.unscored} unscored; ${result.done ? 'caught up' : 'more to read'}`);
+      logger.info(`[BoardIntake][${nodeId}] step judged ${counts.read - counts.unchanged} listing(s) in ${record.durationMs}ms: ${counts.scored} scored, ${counts.filtered} filtered, ${counts.role} wrong role, ${counts.waiting} waiting, ${counts.unscored} unscored, ${counts.seen} already seen, ${counts.applied} applied, ${counts.deleted} deleted, ${counts.language} other language; ${result.done ? 'caught up' : 'more to read'}`);
     }
+    if (rejudged) logger.info(`[BoardIntake][${nodeId}] of those, ${rejudged.read} were judged again by their search's own preferences: ${rejudged.scored} scored, ${rejudged.filtered} filtered, ${rejudged.role} wrong role; ${rejudgedLeft} left`);
     return { success: true, ...result, summary };
   }, { logTaskRegistration: false });
 

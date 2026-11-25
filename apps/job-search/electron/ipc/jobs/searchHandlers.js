@@ -1175,8 +1175,10 @@ export function registerSearchHandlers(ctx) {
       searchWindow: activeSearchWindow,
       sourceSearchWindows: activeSourceSearchWindows || null,
       careerSnapshotId: careerSnapshotId || null,
-      jobPreferences: typeof jobPreferences === 'string' ? jobPreferences : '',
-      jobPreferencePlan: jobPreferencePlan || null,
+      // A resumed run continues the preferences its manifest restored above, not
+      // what this request carried.
+      jobPreferences: activeJobPreferences,
+      jobPreferencePlan: activeJobPreferencePlan || null,
       resumed: resume === true,
     });
     // A resumed run sends the listings its earlier attempt saved. A reader that

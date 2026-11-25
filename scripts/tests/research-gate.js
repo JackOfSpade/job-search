@@ -36,7 +36,7 @@ import { runBoundedJobTaxonomy } from '../../shared/electron/ipc/jobTaxonomy.js'
 import { confirmSimilarJobLocationPairs } from '../../apps/job-board/electron/ipc/jobLocationConsolidation.js';
 import { findSimilarLocationCandidates } from '../../shared/src/utils/jobLocationConsolidation.js';
 import { refreshOfficialPostingEntries } from '../../apps/job-board/electron/ipc/officialPostingRefresh.js';
-import { normalizeOfficialPosting } from '../../shared/electron/ipc/officialPostingFields.js';
+import { normalizeOfficialPosting, officialPostingAfterRepeatAttempt } from '../../shared/electron/ipc/officialPostingFields.js';
 import { officialPostingDisplay } from '../../shared/src/utils/officialPostingDisplay.js';
 import { collectOfficialPostingReport } from '../../shared/src/utils/officialPostingReport.js';
 import { projectOfficialPostingGenerationJob } from '../../shared/src/utils/officialPostingPreparation.js';
@@ -693,13 +693,37 @@ export default [
       assert.deepEqual(carded.refreshed, ['Gone'], 'a live card outranks an old removal');
       const corrupt = await stage([row('Gone')], { drop: [], removedLookups: [{ ...first.outcome.removedLookups[0], officialPosting: { trail: ['not-a-code'] } }] });
       assert.deepEqual(corrupt.refreshed, ['Gone'], 'an unreadable saved lookup is researched');
-      const incomplete = await stage([row('Gone')], { drop: [0], result: uncertain });
-      assert.deepEqual(incomplete.outcome.removedLookups, [], 'an incomplete lookup is never saved');
+      const incomplete = await stage([row('Gone')], { drop: [0], result: { ...uncertain, trail: ['worker-timeout'] } });
+      assert.deepEqual(incomplete.outcome.removedLookups, [], 'an interrupted lookup is never saved');
+      const attempt = { ...uncertain, trail: ['worker-research', 'semantic-uncertain'] };
+      const once = await stage([row('Gone')], { drop: [0], result: attempt });
+      assert.equal(once.outcome.removedLookups.length, 1, 'an attempt without a conclusion is remembered');
+      const entries = [];
+      const again = await runBoardResearchStage([row('Gone')], { nodeId: 'board', manualAiRunId: 'run-again', removedLookups: once.outcome.removedLookups,
+        refresh: async args => { entries.push(...args.entries); return { success: true, entries: args.entries.map(({ cardId }) => ({ cardId, officialPosting: officialPostingAfterRepeatAttempt(args.entries[0].job.officialPosting, attempt), postedBy: '' })) }; },
+        settle: async args => ({ success: true, counts: {}, jobs: args.jobs, dropped: [{ index: 0, reason: 'closed' }] }) });
+      assert.deepEqual(entries[0].job.officialPosting.trail, attempt.trail, 'the second attempt knows about the first');
+      const third = await stage([row('Gone')], { drop: [0], removedLookups: again.removedLookups });
+      assert.deepEqual(third.refreshed, [], 'two attempts settle it');
       const oldIncomplete = await stage([row('Gone')], { drop: [], removedLookups: [{ ...first.outcome.removedLookups[0], officialPosting: uncertain }] });
       assert.deepEqual(oldIncomplete.refreshed, ['Gone'], 'an incomplete saved lookup is researched again');
       assert.equal(oldIncomplete.outcome.reusedRemovals, 0);
       const below = await stage([{ ...rawRow('Low'), ...FIT_KINDS.belowThreshold }], { drop: [0] });
       assert.deepEqual(below.outcome.removedLookups, [], 'a row that never owed a lookup is not saved');
+    },
+  },
+  {
+    name: 'research gate [carryBoardRescores]: a recent open recheck stands for a pending row of the same source, then expires',
+    run() {
+      const liveness = (verdict, at) => ({ verdict, basis: 'ai', board: 'dice', at });
+      const now = Date.parse('2026-11-25T18:00:00.000Z');
+      const job = { ...rawRow('Open'), listingLiveness: liveness('pending', '2026-11-25T01:00:00.000Z') };
+      const card = (verdict, at) => [{ type: 'jobcard', data: { ...rawRow('Open'), listingLiveness: liveness(verdict, at) } }];
+      const carried = cards => carryBoardRescores([job], cards, now)[0].listingLiveness.verdict;
+      assert.equal(carried(card('open', '2026-11-25T17:00:00.000Z')), 'open');
+      assert.equal(carried(card('open', '2026-11-25T11:00:00.000Z')), 'pending');
+      assert.equal(carried(card('unclear', '2026-11-25T17:00:00.000Z')), 'pending');
+      assert.equal(carryBoardRescores([{ ...job, listingLiveness: liveness('pending', '2026-11-25T17:30:00.000Z') }], card('open', '2026-11-25T17:00:00.000Z'), now)[0].listingLiveness.verdict, 'pending', 'a marker seen after the check is checked again');
     },
   },
   {

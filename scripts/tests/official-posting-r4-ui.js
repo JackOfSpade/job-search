@@ -329,6 +329,9 @@ export default [
             await act(async () => { boardClaim = beginProbePreparation({ canvasFilePath: null, nodeId: 'board', purpose: 'lookup' }); });
             assert.equal(button(window, 'Retry lookup').disabled, true); assert.equal(button(window, 'Generate résumé').disabled, true);
             await act(async () => boardClaim.finish());
+            await act(async () => { boardClaim = beginProbePreparation({ canvasFilePath: null, nodeId: 'board', purpose: 'lookup', owner: 'board-build' }); });
+            assert.equal(button(window, 'Retry lookup').disabled, true); assert.equal(button(window, 'Generate résumé').disabled, false);
+            await act(async () => boardClaim.finish());
             assert.equal(button(window, 'Retry lookup').disabled, false);
             await act(async () => button(window, 'Retry lookup').click());
             assert.equal(lookups, 1); assert.equal(button(window, 'Checking official posting…').disabled, true);

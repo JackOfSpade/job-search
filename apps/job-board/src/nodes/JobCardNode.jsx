@@ -38,7 +38,7 @@ import { officialPostingDisplay } from '../../../../shared/src/utils/officialPos
 import { appendDeadSourceUrl, jobCardSourceLinks, jobSourceLinkMark, pickCurrentJobSourceLink } from '../../../../shared/src/utils/jobSourceLinks';
 import { normalizeOfficialPosting, officialPostingLookupStatus } from '../../../../shared/electron/ipc/officialPostingFields';
 import { jobCompensationDisplay } from '../../../../shared/src/utils/jobCompensationDisplay';
-import { beginOfficialPostingPreparation, getOfficialPostingPreparation, subscribeOfficialPostingPreparation,
+import { beginOfficialPostingPreparation, getOfficialPostingPreparation, boardClaimBlockingGeneration, subscribeOfficialPostingPreparation,
   projectOfficialPostingGenerationJob, officialPostingPreparationSourceKey, officialPostingPreparationNeedsRefresh } from '../../../../shared/src/utils/officialPostingPreparation';
 
 // Every card on a Board asks the same question on every store update, so the
@@ -539,6 +539,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
     () => data.hubId ? getOfficialPostingPreparation(preparationCanvasFilePath, data.hubId) : null,
     () => null,
   );
+  const generationHeldByBoard = !!boardPostingPreparation && boardPostingPreparation.owner !== 'board-build';
   // Local state is only the fast feedback for this mounted view. The global
   // snapshot is authoritative across a hidden-card unmount/remount, preventing
   // a remounted card from accidentally enqueueing a second application.
@@ -1389,7 +1390,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
     if (!queuedLocalApplicationStartDecision(startingCard, getLiveNode(startingCard.data?.hubId), documentScope).allowed) return;
     const boardPostingCheckActive = card => {
       const canvas = nav?.getCurrentFile ? nav.getCurrentFile() : nav?.currentFile ?? null;
-      return !!card?.data?.hubId && !!getOfficialPostingPreparation(canvas, card.data.hubId);
+      return !!boardClaimBlockingGeneration(canvas, card?.data?.hubId);
     };
     if (boardPostingCheckActive(startingCard)) return;
     const resolveLiveCareer = card => {
@@ -1863,7 +1864,10 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
             const decision = queuedLocalApplicationStartDecision(card, getLiveNode(card.data?.hubId), kind);
             // A locked card keeps its place. A document that came to exist, or a
             // card that is gone, has nothing left to wait for.
-            if (decision.reason === 'card-locked') {
+            // Nor may a refresh or lookup in the way use up the request.
+            const canvas = nav?.getCurrentFile ? nav.getCurrentFile() : nav?.currentFile ?? null;
+            if (decision.reason === 'card-locked' || decision.allowed
+              && (boardClaimBlockingGeneration(canvas, card.data?.hubId) || getOfficialPostingPreparation(canvas, nodeId))) {
               await new Promise(resolve => setTimeout(resolve, QUEUED_DOCUMENT_POLL_MS));
               continue;
             }
@@ -1880,7 +1884,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
         releaseApplicationDocumentWaiter(nodeId);
       }
     })();
-  }, [getLiveNode, updateGlobal]);
+  }, [getLiveNode, nav, updateGlobal]);
   useEffect(() => {
     if (data.queuedApplicationDocument) startQueuedDocumentWaiter();
   }, [data.queuedApplicationDocument, startQueuedDocumentWaiter]);
@@ -2644,7 +2648,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
               if (['official-lookup', 'official-closed'].includes(data.listingGenerationNotice?.basis)) refreshOfficialPosting();
               else requestApplicationDocument(data.listingGenerationNotice?.documentScope || BOTH_APPLICATION_DOCUMENTS);
             }}
-            disabled={effectiveLock || !!officialPostingLookup || !!boardPostingPreparation}
+            disabled={effectiveLock || !!officialPostingLookup || (['official-lookup', 'official-closed'].includes(data.listingGenerationNotice?.basis) ? !!boardPostingPreparation : generationHeldByBoard)}
             className={GENERATION_RECOVERY_SMALL_BUTTON_CLASS}
             title={['official-lookup', 'official-closed'].includes(data.listingGenerationNotice?.basis) ? 'Retry the official posting lookup.' : 'Check whether the listing is still open again.'}
           >
@@ -2660,7 +2664,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
         <div className="flex items-stretch gap-1.5">
           {[RESUME_BUTTON, applicationDocumentStarted(documentButtonState('resume')) || applicationDocumentStarted(documentButtonState('cover')) ? COVER_BUTTON : BOTH_BUTTON].map(({ kind, stateKind, label, savedLabel, noun }) => {
             const state = documentButtonState(stateKind);
-            const lookupBusy = !!officialPostingLookup || !!boardPostingPreparation;
+            const lookupBusy = !!officialPostingLookup || generationHeldByBoard;
             // A run being set up shows its live stage on its own button.
             const settingUp = state.inProgress && (runningDocument === kind || runningDocument === BOTH_APPLICATION_DOCUMENTS && stateKind === 'cover');
             const needsAttention = !state.disabled && !hasApplicationRun && localApplicationNeedsAttention && (localApplication?.documentScope || BOTH_APPLICATION_DOCUMENTS) === kind;

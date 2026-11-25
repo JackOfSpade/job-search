@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { isResearchEligible } from '../../../../shared/electron/ipc/researchGate.js';
 import { collector, templatesFor } from '../../../../shared/electron/ipc/validationLines.js';
 import { JOB_LOCATION_CONSOLIDATION_CONFIRMATION_SCHEMA } from '../../../../shared/electron/ipc/aiSchemas.js';
@@ -36,6 +37,26 @@ function listingForConfirmation(job) {
     location: String(job?.location || '').trim(),
     source: String(job?.source || '').trim(),
     description: compactDescription(job),
+  };
+}
+
+/** One answer per pair of listing texts, whichever side each is on and whatever row they hold now. */
+export function locationPairDigest(left, right) {
+  const sides = [left, right].map(job => JSON.stringify(listingForConfirmation(job))).sort();
+  return crypto.createHash('sha256').update(JSON.stringify(sides)).digest('hex');
+}
+
+const MEMO_LIMIT = 2_000;
+/** Answers already given in this process: the Board rebuilds every few minutes and asked the same pairs each time. */
+export function createLocationPairMemo() {
+  const answers = new Map();
+  return {
+    get: digest => answers.get(digest),
+    set(digest, sameJob) {
+      answers.delete(digest);
+      answers.set(digest, sameJob);
+      if (answers.size > MEMO_LIMIT) answers.delete(answers.keys().next().value);
+    },
   };
 }
 
@@ -88,19 +109,25 @@ export async function confirmSimilarJobLocationPairs(jobs, {
   onProgress = null,
   postingJob = job => job,
   checkFits = checkPromptFits,
+  memo = null,
 } = {}) {
   if (typeof callText !== 'function') throw new TypeError('confirmSimilarJobLocationPairs requires callText.');
   const input = Array.isArray(jobs) ? jobs : [];
   // A pair with no job at or above the fit threshold stays as two cards.
-  const candidates = findSimilarLocationCandidates(input).filter(pair =>
+  const found = findSimilarLocationCandidates(input).filter(pair =>
     isResearchEligible(input[pair.leftIndex]) || isResearchEligible(input[pair.rightIndex])).map((pair) => ({
     ...pair,
     leftJob: postingJob(input[pair.leftIndex]),
     rightJob: postingJob(input[pair.rightIndex]),
   }));
-  if (candidates.length === 0) {
+  if (found.length === 0) {
     return { candidateCount: 0, batchCount: 0, confirmedPairIds: [] };
   }
+  const digests = new Map(memo ? found.map(pair => [pair.id, locationPairDigest(pair.leftJob, pair.rightJob)]) : []);
+  const answer = pair => memo?.get(digests.get(pair.id));
+  const candidates = found.filter(pair => answer(pair) === undefined);
+  const remembered = found.filter(pair => answer(pair) === true).map(pair => pair.id);
+  const reusedCount = found.length - candidates.length;
   const batches = Array.from(
     { length: Math.ceil(candidates.length / CONFIRMATION_BATCH_SIZE) },
     (_, index) => candidates.slice(index * CONFIRMATION_BATCH_SIZE, (index + 1) * CONFIRMATION_BATCH_SIZE),
@@ -135,6 +162,7 @@ export async function confirmSimilarJobLocationPairs(jobs, {
     });
     // Revalidate direct callers too: pair IDs still belong to the raw rows.
     validateConfirmation(response, batch);
+    for (const row of response.confirmations) memo?.set(digests.get(row.pairId), row.sameJob);
     completed += batch.length;
     onProgress?.({ completed, total: candidates.length, batch: index + 1, batchTotal: batches.length });
     return response.confirmations;
@@ -146,9 +174,10 @@ export async function confirmSimilarJobLocationPairs(jobs, {
     { signal },
   );
   return {
-    candidateCount: candidates.length,
+    candidateCount: found.length,
     batchCount: dispatched,
-    confirmedPairIds: results.flat().filter(row => row.sameJob).map(row => row.pairId),
+    ...(memo ? { reusedCount } : {}),
+    confirmedPairIds: [...remembered, ...results.flat().filter(row => row.sameJob).map(row => row.pairId)],
   };
 }
 

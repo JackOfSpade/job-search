@@ -69,6 +69,7 @@ import { NATIVE_READ_PLATFORMS } from './browser/nativeChromeReader.js';
 import {
   getJobSearchTransientKeysForSave,
   TRANSIENT_PROCESSING_HUB_STATES,
+  JOBBOARD_TRANSIENT_KEYS,
 } from '../../src/utils/persistenceTransientState.js';
 import { getHubDropLockReason, hubHasAcceptedInitialDrop } from '../../src/utils/hubDropEligibility.js';
 import { completionTimestampIso } from '../../src/utils/completionTimestamp.js';
@@ -845,6 +846,7 @@ function buildPersistedWorkspaceSnapshot(frontEndState) {
     offenders.push('  - `canvas`: Contains embedded `transientProgress` state on disk (should have been stripped/deleted immediately on load)');
   }
   let hubCount = 0;
+  let boardCount = 0;
   const walk = (nodes) => {
     if (!Array.isArray(nodes)) return;
     for (const n of nodes) {
@@ -877,6 +879,11 @@ function buildPersistedWorkspaceSnapshot(frontEndState) {
         if (n.type === 'sellhub' && d.platformFitPending) hits.push('platformFitPending=true');
         if (hits.length) offenders.push(`  - \`${reportCorrelationDigest(n.id)}\` (${n.type}): ${hits.join(', ')}`);
       }
+      if (n?.type === 'jobboard') {
+        boardCount++;
+        const hits = JOBBOARD_TRANSIENT_KEYS.filter(key => n.data?.[key] != null).map(key => `${key}=set`);
+        if (hits.length) offenders.push(`  - \`${reportCorrelationDigest(n.id)}\` (jobboard): ${hits.join(', ')}`);
+      }
       if (n?.type === 'group' && n.data?.canvasData?.nodes) walk(n.data.canvasData.nodes);
     }
   };
@@ -884,6 +891,7 @@ function buildPersistedWorkspaceSnapshot(frontEndState) {
 
   const verdict = offenders.length
     ? `⚠️ **${offenders.length} item(s) carry transient state on disk** — these replay on every auto-load (true persistence bug):\n${offenders.join('\n')}`
+    : hubCount + boardCount === 0 ? 'Nothing to check: the saved canvas holds no module or Job Board, and no embedded progress.'
     : '✅ Clean — no transient hub state (errorMessage / isRateLimit / scrapeWarnings / pendingJobs / mid-run hubState) or embedded progress is persisted.';
 
   return `
@@ -896,7 +904,7 @@ function buildPersistedWorkspaceSnapshot(frontEndState) {
 - File: \`${redactReportPath(filePath)}\` (mtime ${mtime})
 - Embedded progress state on disk: \`${parsed?.transientProgress ? 'Yes' : 'No'}\`
 - Legacy progress sidecar: \`${sidecarExists ? 'Present (will restore on load)' : 'None'}\`
-- Persisted hub nodes scanned: ${hubCount}
+- Persisted hub nodes scanned: ${hubCount} · Job Boards scanned: ${boardCount}
 - ${verdict}
 `;
 }
@@ -1178,7 +1186,7 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
           ` · then ${ms.locationVariantPostingsCollapsed ?? '?'} location-variant collapsed, ` +
           `${ms.researchRemoved ?? '?'} research-removed, ${ms.deletedRemoved ?? 0} deleted-by-user left out, ${ms.overrideRemoved ?? (d.jobBoardPreferenceOverride ? '?' : 0)} preference-override removed ` +
           `(${ms.preferenceFilteredSkipped ?? '?'} preference-filtered skipped before merge) → ` +
-          `${typeof d.resultCount === 'number' ? d.resultCount : '?'} cards`
+          `${Number.isFinite(ms.resultCount) ? ms.resultCount : '?'} cards at that Combine · ${typeof d.resultCount === 'number' ? d.resultCount : '?'} now`
         );
       }
       if (n.type === 'jobboard') {
@@ -1750,7 +1758,11 @@ function buildActiveTasksMarkdown(reportWindowId) {
         const newest = signals.reduce((a, b) => (b.ts > a.ts ? b : a));
         return { ms: Date.now() - newest.ts, label: newest.label };
       };
-      const rows = localTasks
+      // A Board lookup registers each row under a placeholder id so a card can
+      // cancel its own. They are one operation, owned by the Board's line.
+      const isLookupRow = t => /^official-row-\d+$/u.test(String(t.nodeId));
+      const lookupRows = localTasks.filter(isLookupRow).length;
+      const rows = localTasks.filter(t => !isLookupRow(t))
         .map(t => {
           const last = lastActivityForNode(t.nodeId);
           const matchingHandoffs = manualHandoffsByNode.get(t.nodeId) || [];
@@ -1794,7 +1806,7 @@ function buildActiveTasksMarkdown(reportWindowId) {
 | Node ID | Tasks | Oldest task age | Last node activity | Channel(s) |
 |---|---|---|---|---|
 ${rows}
-${statusQueueLine}
+${lookupRows ? `\n- Official posting lookup rows in progress: ${lookupRows} (part of the Board's refresh-official-postings task above).\n` : ''}${statusQueueLine}
 `;
     } else {
       activeTasksMarkdown = `
@@ -2426,7 +2438,7 @@ export function generateMarkdown(payload, reportWindowId = null, options = {}) {
   // Only include when this canvas actually has job nodes — don't bleed job
   // login state into a marketplace-only report.
   let jobSessionsMarkdown = '';
-  if (hasJobNodes || wantsAuthDiagnostics || isFullReport) try { jobSessionsMarkdown = buildJobSessionsMarkdown(sectionOmitted); }
+  if (appHas('jobSearch') && (hasJobNodes || wantsAuthDiagnostics || isFullReport)) try { jobSessionsMarkdown = buildJobSessionsMarkdown(sectionOmitted); }
   catch { /* never break the report on diagnostic failure */ }
 
   // ── Login verification timing ─────────────────────────────────────────────

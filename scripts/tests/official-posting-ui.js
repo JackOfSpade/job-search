@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { EventEmitter } from 'node:events';
 import electronPkg from 'electron';
 import { officialPostingDisplay, officialPostingNeedsRefresh } from '../../shared/src/utils/officialPostingDisplay.js';
-import { beginOfficialPostingPreparation, getOfficialPostingPreparation, projectOfficialPostingGenerationJob,
+import { beginOfficialPostingPreparation, boardClaimBlockingGeneration, getOfficialPostingPreparation, projectOfficialPostingGenerationJob,
   officialPostingPreparationSourceKey, officialPostingPreparationNeedsRefresh } from '../../shared/src/utils/officialPostingPreparation.js';
 import { OFFICIAL_POSTING_LABELS, normalizeOfficialPosting, officialPostingLookupStatus } from '../../shared/electron/ipc/officialPostingFields.js';
 import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
@@ -85,7 +85,7 @@ function harness({ prepare, data = row(), queueResult = { success: false }, abse
     getDismissedApplicationBundles: () => new Set(), hasLinkedLocalApplicationOutput, queuedLocalApplicationStartDecision,
     queuedLocalApplicationSettlement, replacedLocalApplicationForCleanup,
     requestApplicationHandoffFocus() {}, requestApplicationHandoffRefresh() {},
-    normalizeJobListingExternalUrl, beginOfficialPostingPreparation, getOfficialPostingPreparation, projectOfficialPostingGenerationJob,
+    normalizeJobListingExternalUrl, beginOfficialPostingPreparation, boardClaimBlockingGeneration, getOfficialPostingPreparation, projectOfficialPostingGenerationJob,
     officialPostingPreparationSourceKey, officialPostingPreparationNeedsRefresh, setTimeout: fn => { fn(); return 0; },
     acquireModuleRun: options => { leases++; laneLabel = options.label; return queue.acquireModuleRun(options); },
   };
@@ -315,6 +315,12 @@ export default [
       try {
         const generate = harness(); await generate.callback(); assert.equal(generate.calls.length, 0);
       } finally { generationClaim.finish(); }
+      const buildClaim = beginOfficialPostingPreparation({ canvasFilePath: '/project/canvas.json', nodeId: 'board', purpose: 'lookup', owner: 'board-build' });
+      try {
+        const duringBuild = harness({ prepare: { success: true, resolutionId: 'synthetic-during-build', officialPosting: posting() } });
+        await duringBuild.callback();
+        assert.equal(duringBuild.calls.some(call => call.kind === 'queue'), true, 'a background Board build does not hold back Generate');
+      } finally { buildClaim.finish(); }
       const queued = harness({ prepare: { success: true, resolutionId: 'synthetic-before-board-refresh', officialPosting: posting() } });
       const blocker = await queued.queue.acquireModuleRun({ nodeId: 'synthetic-blocker', kind: 'application', lane: 'application' });
       const pending = queued.callback(); await flushMicrotasks();

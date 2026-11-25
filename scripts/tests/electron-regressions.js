@@ -366,6 +366,32 @@ export default [
       electronPkg.ipcMain.removeHandler(channel);
     }
   } },
+  { name: 'IPC cancellation: stopping a Board build leaves a card application check running; other causes end it', async run() {
+    const channel = 'prepare-official-posting-for-generation'; const nodeId = 'board-build-cancel-node';
+    const previous = electronPkg.ipcMain.__getInvokeHandler(channel);
+    if (previous) electronPkg.ipcMain.removeHandler(channel);
+    const build = 'test-board-build-work'; const sender = senderEvent(); const signals = new Map(); const handlers = new Map();
+    for (const name of [channel, build]) handleSafe(name, async (_event, _args, signal) => {
+      signals.set(name, signal);
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      return {};
+    });
+    registerNetworkHandlers({ ipcMainInstance: { on() {}, handle: (name, fn) => handlers.set(name, fn) }, registerHandler() {} });
+    const pending = [channel, build].map(name => electronPkg.ipcMain.__getInvokeHandler(name)(sender, { nodeId, manualAiRunId: name }));
+    try {
+      await waitFor(() => signals.size === 2, 'both Board-owned tasks');
+      const cancel = handlers.get('cancel-node-task-and-wait');
+      const stopped = await cancel(sender, { nodeId, cause: 'board-run-cancelled' });
+      assert(stopped.abortedCount === 1 && signals.get(build).aborted && !signals.get(channel).aborted);
+      assert(!stopped.manualAiRunIds.includes(channel), 'the application run is not retired with the build');
+      await cancel(sender, { nodeId, cause: 'node-deleted' });
+      assert(signals.get(channel).aborted);
+    } finally {
+      abortNodeTasks(nodeId); await Promise.allSettled(pending);
+      for (const name of [channel, build]) electronPkg.ipcMain.removeHandler(name);
+      if (previous) electronPkg.ipcMain.handle(channel, previous);
+    }
+  } },
   { name: 'renderer recovery: crash receipts are bounded, restart-readable and contain no private crash text', run() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'renderer-crash-'));
     try {

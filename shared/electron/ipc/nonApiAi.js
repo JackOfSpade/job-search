@@ -148,6 +148,7 @@ function emptyHandoffLifecycleAggregate() {
     requestsEverWorkerRejected: 0,
     acceptedAfterWorkerRejection: 0,
     cancelledByCause: Object.fromEntries(SAFE_NON_API_AI_CANCEL_CAUSES.map(cause => [cause, 0])),
+    failedByCause: {},
   };
 }
 
@@ -222,7 +223,11 @@ function cumulativeHandoffLifecycleAggregate(windowId) {
   for (const aggregate of entries) {
     if (!aggregate) continue;
     for (const key of Object.keys(total)) {
-      if (key === 'cancelledByCause') {
+      if (key === 'failedByCause') {
+        for (const [cause, count] of Object.entries(aggregate.failedByCause || {})) {
+          total.failedByCause[cause] = Math.min(999_999, (total.failedByCause[cause] || 0) + count);
+        }
+      } else if (key === 'cancelledByCause') {
         for (const cause of SAFE_NON_API_AI_CANCEL_CAUSES) {
           total.cancelledByCause[cause] = Math.min(999_999,
             total.cancelledByCause[cause] + (aggregate.cancelledByCause?.[cause] || 0));
@@ -1264,7 +1269,14 @@ function updateHandoffLifecycle(record, update) {
       if (update.settled === 'accepted') incrementLifecycleAggregate(aggregate, 'accepted');
       else if (update.settled === 'cancelled') incrementLifecycleAggregate(aggregate, 'cancelled');
       else if (update.settled === 'stepped_back') incrementLifecycleAggregate(aggregate, 'steppedBack');
-      else incrementLifecycleAggregate(aggregate, 'failed');
+      else {
+        incrementLifecycleAggregate(aggregate, 'failed');
+        // Survives the receipt itself, which is usually evicted long before a report.
+        const failed = `${lifecycle.task || 'unknown'}: ${update.failCause || 'unknown'}`;
+        if (Object.hasOwn(aggregate.failedByCause, failed) || Object.keys(aggregate.failedByCause).length < 20) {
+          aggregate.failedByCause[failed] = Math.min(999_999, (aggregate.failedByCause[failed] || 0) + 1);
+        }
+      }
       if (update.settled === 'cancelled') {
         const cause = lifecycle.cancelCause || 'unknown';
         aggregate.cancelledByCause[cause] = Math.min(999_999, (aggregate.cancelledByCause[cause] || 0) + 1);
@@ -2293,7 +2305,7 @@ function settle(record, outcome) {
   // branch it fell through to 'failed' and every navigational Back click was
   // misreported as a genuine handoff failure in the bug-report lifecycle.
   updateHandoffLifecycle(record, { settled: outcome?.accepted ? 'accepted' : outcome?.cancelled ? 'cancelled' : outcome?.steppedBack ? 'stepped_back' : 'failed',
-    cancelCause: outcome?.cancelCause });
+    cancelCause: outcome?.cancelCause, failCause: outcome?.failCause });
   detachProgressRecord(record);
   send(record, 'non-api-ai-settled', { requestId: record.requestId, ...outcome });
   emitNonApiAiEvent();
@@ -2831,7 +2843,7 @@ export async function requestNonApiAi({
       // terminal receipt. Record the failed initial durable admission directly:
       // otherwise its issued aggregate/detail row would look permanently pending
       // after the reservation is released.
-      updateHandoffLifecycle(record, { settled: 'failed' });
+      updateHandoffLifecycle(record, { settled: 'failed', failCause: 'could-not-be-saved' });
       releaseHandoffLifecycleAggregateWindow(record.lifecycle?.windowId);
       unregisterProgressRecord(record);
       publishProgressScope(progressScope, record);
@@ -3002,7 +3014,7 @@ async function acceptNonApiAiResponse(record, args, { transport = 'local' } = {}
   if (record.comparisonGroup && (transport !== 'worker' || !comparisonProofValid(record.comparisonProof, record.comparisonRun))) {
     const error = comparisonError();
     await updateDurableStep(record, { status: 'failed', response: null, draft: '' });
-    settle(record, { accepted: false, failed: true });
+    settle(record, { accepted: false, failed: true, failCause: 'comparison-unavailable' });
     record.reject(error);
     return { accepted: false, reason: 'comparative_unavailable' };
   }
@@ -3099,7 +3111,7 @@ async function acceptNonApiAiResponse(record, args, { transport = 'local' } = {}
       await updateDurableStep(record, { status: record.comparisonInvalidCount >= 2 ? 'failed' : 'pending', response: null, draft: '',
         validationCorrectionDetails: record.validationCorrectionDetails, retryRejectionCount: 0, retryNotBefore: null });
       if (record.comparisonInvalidCount >= 2) {
-        settle(record, { accepted: false, failed: true });
+        settle(record, { accepted: false, failed: true, failCause: 'answer-refused-twice' });
         record.reject(comparisonError('INVALID'));
         return { accepted: false, reason: 'comparative_invalid' };
       }

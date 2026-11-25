@@ -7,7 +7,8 @@ import { runInNewContext } from 'node:vm';
 import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 import { carryBoardDeadSourceUrls } from '../../shared/src/utils/jobSourceLinks.js';
 import { replaceBoardDisplayChildren } from '../../apps/job-board/src/nodes/jobboard/replaceBoardDisplayChildren.js';
-import { carryBoardFilters, carryBoardTreeView, reuseLiveBoardCards } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
+import { claimRunningApplicationDocument, clearRunningApplicationDocument, getRunningApplicationDocument } from '../../shared/src/utils/applicationDocumentRuns.js';
+import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, reuseLiveBoardCards } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
 import { hubCardFilter } from '../../shared/src/utils/jobCardFilters.js';
 import { combineCommitMismatchReason } from '../../apps/job-board/src/nodes/jobboard/boardRecoveryNotice.js';
 import { finalSourceCountsOf } from '../../apps/job-board/src/nodes/jobboard/boardStageRerun.js';
@@ -135,7 +136,7 @@ async function startCombineCommitFixture({ unmatchedProtected = false } = {}) {
       && expected.every(entry => jobSearchOutcomeReceiptMatches(modules.find(item => item.id === entry.sourceId), entry)),
     combineCommitMismatchReason, describeReceiptMismatch, boardHistoryAuthorityAvailable, isProtectedJobCard, jobSearchShownRunPatch,
     normalizeJobBoardRecoveryTimestamp, buildJobTreeNodes, replaceBoardDisplayChildren, carryBoardDeadSourceUrls, finalSourceCountsOf,
-    carryBoardFilters, carryBoardTreeView, reuseLiveBoardCards, hubCardFilter, isJobBoardStreamRunId: runId => String(runId).startsWith('stream:'),
+    carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, getRunningApplicationDocument, existingBoardCards: [protectedCard, oldCard], reuseLiveBoardCards, hubCardFilter, isJobBoardStreamRunId: runId => String(runId).startsWith('stream:'),
     keepCompletedSnapshotDuringActiveSearch: () => true, hideBoardChildren() {},
     autoResumedManualAiRunRef: { current: 'board-manual-run' }, committedCombineRef: { current: null },
     committedCombineManualAiRunIdsRef: { current: new Set() }, rememberBoundedRunId: (set, runId) => set.add(runId),
@@ -243,6 +244,28 @@ export default [
         assert(!fixture.getEdges().some(edge => edge.id === 'old-edge'));
         assert(fixture.getEdges().some(edge => edge.target === 'protected-card'), 'the new hierarchy must reference the retained card');
         assert.equal(fixture.calls.history.length, 1, 'only the successfully displayed replacement records seen history');
+      }
+    },
+  },
+  {
+    name: 'Board build keeps a card whose Generate started meanwhile, with the posting that Generate found',
+    async run() {
+      for (const hasRow of [true, false]) {
+        const fixture = await startCombineCommitFixture();
+        const cardId = hasRow ? 'old-card' : 'stray-card';
+        if (!hasRow) fixture.env.setNodes(nodes => nodes.concat({ id: cardId, type: 'jobcard', position: { x: 0, y: 0 },
+          data: { hubId: 'board', title: 'Unrelated', company: 'Elsewhere', url: 'https://example.com/unrelated' } }));
+        const found = { level: 'L1', outcome: 'found', employer: 'Found During Build' };
+        claimRunningApplicationDocument(cardId, 'resume');
+        try {
+          fixture.updateGlobal(cardId, { officialPosting: found, postedBy: 'Poster' });
+          fixture.releaseHistory();
+          assert.equal((await fixture.execution).status, hasRow ? 'completed' : 'superseded');
+          fixture.releaseDeletion();
+          await new Promise(resolve => setImmediate(resolve));
+          const card = fixture.getNodes().find(node => node.id === cardId);
+          assert.deepEqual([card.data.officialPosting, card.data.postedBy], [found, 'Poster'], 'the row read at build start must not overwrite the newer check');
+        } finally { clearRunningApplicationDocument(cardId); }
       }
     },
   },

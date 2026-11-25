@@ -24,7 +24,7 @@ import { snapshotOfficialPostingLeads, trimOfficialPostingSnapshots } from './of
 import { createOfficialPostingRenderSession, renderOfficialPostingPage } from './officialPostingRenderedPage.js';
 import { buildOfficialPostingJudgeRequest, decideOfficialPostingJudgments, rankJudgeCitations, validateOfficialPostingJudgeResponse, MAX_JUDGE_LEADS, UNREADABLE_PAGE_TEXT_CHARS } from './officialPostingJudge.js';
 import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from './officialPostingNegativePolicy.js';
-import { officialPostingHandoffFailureCause, officialPostingHandoffFailureCode, recordOfficialPostingDiscovery } from './officialPostingDiscoveryDiagnostics.js';
+import { noteOfficialJudgeRejection, officialPostingHandoffFailureCause, officialPostingHandoffFailureCode, recordOfficialPostingDiscovery } from './officialPostingDiscoveryDiagnostics.js';
 
 const OFFICIAL_POSTING_HANDOFF_TIMEOUT_MS = 20 * 60 * 1_000;
 export const OFFICIAL_POSTING_HANDOFF_ASSIGNMENT_TIMEOUT_MS = 20 * 60 * 1_000;
@@ -358,6 +358,26 @@ async function recordJudgment(store, entry) {
   } catch { /* Diagnostics must not affect the lookup. */ }
 }
 
+/** What a refused judge answer said, bounded: enough to see why its rule refused it. */
+export function officialJudgeRejection(raw, error) {
+  let answer = raw;
+  if (typeof raw === 'string') { try { answer = JSON.parse(raw); } catch { answer = null; } }
+  const value = answer && typeof answer === 'object' && !Array.isArray(answer) ? answer : {};
+  const text = (item, max = 500) => (typeof item === 'string' ? item.slice(0, max) : null);
+  const list = item => (Array.isArray(item) ? item.slice(0, 12) : []);
+  const choice = /^P[1-8]$/u.test(value.choice) ? 'lead' : ['other', 'none', 'uncertain'].includes(value.choice) ? value.choice : 'unreadable';
+  return {
+    rules: [...new Set((Array.isArray(error?.correctionRuleIds) ? error.correctionRuleIds : []).filter(rule => typeof rule === 'string' && rule))].slice(0, 12),
+    details: list(error?.correctionDetails).map(item => text(item)).filter(Boolean),
+    choice, lead: text(value.choice, 20), status: text(value.status, 20), statusQuote: text(value.statusQuote), postingUrl: text(value.postingUrl, 2000),
+    employerLinked: value.employerLinked === true, title: text(value.title, 200), employer: text(value.employer, 120),
+    conflicts: list(value.conflicts).map(item => text(item)).filter(Boolean),
+    evidence: list(value.evidence).map(pair => ({ scrapedQuote: text(pair?.scrapedQuote), officialQuote: text(pair?.officialQuote) })),
+    keys: Object.keys(value).slice(0, 30).map(key => key.slice(0, 60)), descriptionChars: text(value.description, 1e6)?.length || 0,
+    responseChars: typeof raw === 'string' ? raw.length : JSON.stringify(raw ?? null).length,
+  };
+}
+
 /** Per-row snapshot counts from every snapshot the judges were given. A page that answered
  * not found (404, 410 or closed) was reached, so it is counted apart from pages that could not be read. */
 function tallySnapshots(counts, snapshots) {
@@ -518,6 +538,19 @@ export async function resolveOfficialPostings(jobs, {
     counts.judgeRounds += 1;
     const runJudge = async run => {
       const request = buildOfficialPostingJudgeRequest({ job: member.job, leads, run, round, snapshots });
+      // A refused answer is otherwise gone once corrected, and only its rule's name is logged.
+      let recording = Promise.resolve();
+      const check = raw => {
+        try { return validateOfficialPostingJudgeResponse(raw, { job: member.job, leads }); }
+        catch (error) {
+          const rejected = officialJudgeRejection(raw, error);
+          noteOfficialJudgeRejection(rejected);
+          recording = recording.then(() => recordJudgment(store, { at: new Date(clock()).toISOString(), card: member.id, title: String(member.job?.title || '').slice(0, 200),
+            company: String(member.job?.company || '').slice(0, 120), round, run, rejected }));
+          throw error;
+        }
+      };
+      request.responseValidator = check;
       const attempts = callMatch === callLLMRaw ? 1 : 2;
       let correction = {}; let failure = null; let failureClass = null; let failureCause = null; let answer;
       // The registry reports the actual restored/adopted route if reached,
@@ -530,9 +563,9 @@ export async function resolveOfficialPostings(jobs, {
       for (let attempt = 0; attempt < attempts; attempt += 1) {
         try {
           counts.judgeCalls += 1;
-          answer = validateOfficialPostingJudgeResponse(await handoff({ ...request, ...correction,
+          answer = check(await handoff({ ...request, ...correction,
             manualHandoff: { ...request.manualHandoff, onRoute } },
-            { itemCount: 1, optionCount: leads.length, comparisonRun: run }, true), { job: member.job, leads });
+            { itemCount: 1, optionCount: leads.length, comparisonRun: run }, true));
           counts.comparisonRuns += 1;
           failure = null;
           await recordJudgment(store, { at: new Date(clock()).toISOString(), card: member.id, title: String(member.job?.title || '').slice(0, 200),
@@ -553,6 +586,7 @@ export async function resolveOfficialPostings(jobs, {
           failure = comparativeFailureCode(error, signal);
         }
       }
+      await recording;
       if (failure) await recordJudgment(store, { at: new Date(clock()).toISOString(), card: member.id, title: String(member.job?.title || '').slice(0, 200),
         company: String(member.job?.company || '').slice(0, 120), round, run, route, manualRoutingReason, leads: leads.map(lead => lead.url), failure: failureClass,
         ...(failureCause ? { failureCause } : {}), snapshots: snapshotLog(snapshots) });

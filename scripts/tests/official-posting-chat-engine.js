@@ -1243,8 +1243,13 @@ export default [
         await resolveOfficialPostings([row], { store, now: () => time, snapshotFetch: offline, callRaw, callMatch });
         assert.equal(judgeCalls, 4, 'each parallel judge: the invalid answer receives one correction attempt');
         assert.ok(judgeLeadUrls.A.includes(POSTING) && judgeLeadUrls.B.includes(POSTING));
-        const entries = (await fs.readFile(path.join(store.rootDir, 'judgments.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
+        const logged = (await fs.readFile(path.join(store.rootDir, 'judgments.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
+        const entries = logged.filter(entry => !entry.rejected);
         entries.sort((left, right) => left.run.localeCompare(right.run));
+        const refused = logged.filter(entry => entry.rejected).map(entry => entry.rejected);
+        assert.equal(refused.length, 4, 'every refused answer is kept, corrected or not');
+        assert.deepEqual([refused[0].rules, refused[0].choice, refused[0].lead, refused[0].keys], [['LOOKUP_OFFICIAL_JUDGE_JSON'], 'lead', 'P1', ['choice']]);
+        assert.match(buildOfficialPostingDiscoveryMarkdown(), /Refused judge answers this process.*LOOKUP_OFFICIAL_JUDGE_JSON \(choice lead\)=/u);
         // Each judge sees the leads in its own order; the log lists them in the host's order.
         // The log also says what each judge was given, as flags and counts only.
         for (const entry of entries) {
@@ -1272,7 +1277,8 @@ export default [
         };
         await resolveOfficialPostings([job()], { store, snapshotFetch: offline, callRaw, callMatch,
           timeoutStartsOnAssignment: true });
-        const entries = (await fs.readFile(path.join(store.rootDir, 'judgments.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
+        const logged = (await fs.readFile(path.join(store.rootDir, 'judgments.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
+        const entries = logged.filter(entry => !entry.rejected);
         assert.equal(entries.length, 2, 'both parallel judges record their failure');
         for (const entry of entries) {
           assert.equal(entry.route, 'manual');
@@ -1302,7 +1308,8 @@ export default [
         const result = await resolveOfficialPostings([job()], { store, snapshotFetch: offline, callRaw, callMatch });
         assert.deepEqual([...calls].sort(), ['1A', '1B', '2A', '2B', '2B']);
         assert.ok(result.jobs[0].officialPosting.trail.includes('semantic-uncertain'));
-        const entries = (await fs.readFile(path.join(store.rootDir, 'judgments.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
+        const logged = (await fs.readFile(path.join(store.rootDir, 'judgments.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
+        const entries = logged.filter(entry => !entry.rejected);
         entries.sort((left, right) => left.round - right.round || left.run.localeCompare(right.run));
         assert.deepEqual(entries.map(({ round, run, failure }) => ({ round, run, failure })), [
           { round: 1, run: 'A', failure: undefined }, { round: 1, run: 'B', failure: undefined },
