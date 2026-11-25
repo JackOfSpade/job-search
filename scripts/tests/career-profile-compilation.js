@@ -2595,6 +2595,49 @@ export default [
     },
   },
   {
+    name: 'career snapshot: an identical publish retries when only ctime moves between the inspection and the open',
+    run: async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'career-snapshot-open-race-'));
+      const originalLstat = fs.promises.lstat;
+      try {
+        const corpus = buildCareerSourceCorpus(sourceFiles());
+        const snapshot = currentSnapshot(corpus, validProfile(corpus));
+        await writeCareerSnapshotAtomically(root, snapshot);
+        const leafName = `${snapshot.snapshotId}.json`;
+        let moved = 0;
+        fs.promises.lstat = async (target, ...rest) => {
+          const stat = await originalLstat.call(fs.promises, target, ...rest);
+          if (moved === 0 && path.basename(String(target)) === leafName) {
+            moved += 1;
+            // A second name coming and going is what a publisher's final unlink does.
+            await new Promise(resolve => setTimeout(resolve, 20));
+            await fs.promises.link(target, `${target}.other`);
+            await fs.promises.unlink(`${target}.other`);
+          }
+          return stat;
+        };
+        const again = await writeCareerSnapshotAtomically(root, snapshot);
+        assert(moved === 1 && again.created === false, 'a ctime-only change before the open is retried, not refused');
+        // Rewritten content is never treated as that harmless change.
+        moved = 0;
+        fs.promises.lstat = async (target, ...rest) => {
+          const stat = await originalLstat.call(fs.promises, target, ...rest);
+          if (path.basename(String(target)) === leafName) {
+            moved += 1;
+            await fs.promises.utimes(target, 1_700_000_000 + moved, 1_700_000_000 + moved);
+          }
+          return stat;
+        };
+        let refused = null;
+        try { await writeCareerSnapshotAtomically(root, snapshot); } catch (error) { refused = error; }
+        assert(refused?.code === 'CAREER_SNAPSHOT_STORAGE_UNSAFE' && moved === 1, 'a file modified before the open is refused at once');
+      } finally {
+        fs.promises.lstat = originalLstat;
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  },
+  {
     name: 'career snapshot: read rejects an in-place mutation after descriptor open',
     run: async () => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'career-snapshot-read-race-'));

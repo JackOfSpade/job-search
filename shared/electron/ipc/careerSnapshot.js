@@ -5698,7 +5698,15 @@ async function readTrustedSnapshotFile(directory, snapshotId) {
     const current = await handle.stat();
     if (!current.isFile() || current.dev !== initial.dev || current.ino !== initial.ino
       || current.size !== initial.size || current.mtimeMs !== initial.mtimeMs || current.ctimeMs !== initial.ctimeMs
-      || current.size > CAREER_SNAPSHOT_MAX_FILE_BYTES) throw unsafeStorageError('Career snapshot file changed or exceeded its safe size while it was being read.');
+      || current.size > CAREER_SNAPSHOT_MAX_FILE_BYTES) {
+      const changed = unsafeStorageError('Career snapshot file changed or exceeded its safe size while it was being read.');
+      // Only ctime moved on the same inode: a publisher's final unlink can land
+      // between the lstat and the open, exactly as it can during the read below.
+      changed.readRace = current.isFile() && current.dev === initial.dev && current.ino === initial.ino
+        && current.size === initial.size && current.mtimeMs === initial.mtimeMs
+        && current.size <= CAREER_SNAPSHOT_MAX_FILE_BYTES;
+      throw changed;
+    }
     const real = await fs.promises.realpath(filePath);
     if (real !== filePath || path.dirname(real) !== directory) throw unsafeStorageError('Career snapshot file resolved outside its verified private directory.');
     const text = await handle.readFile('utf8');
