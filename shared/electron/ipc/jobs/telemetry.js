@@ -194,7 +194,11 @@ export const BOARD_COMPENSATION_COUNTS = ['ts', 'scoredInput', 'eligible', 'preR
 export const BOARD_RESEARCH_COUNTS = ['ts', 'minFitScore', 'total', 'eligible', 'skippedBelowFit', 'skippedUnscored', 'officialLookups',
   'livenessVisited', 'livenessRechecked', 'livenessStillPending', 'officialDuplicatesDropped', 'closedDropped', 'belowFitClosedDropped',
   'rescoreAttempted', 'rescoreChanged', 'rescoreFellBelow', 'rescoreFailed',
-  'preferenceRows', 'preferenceRequests', 'preferenceFiltered', 'preferenceFailed'];
+  'preferenceRows', 'preferenceRequests', 'preferenceFiltered', 'preferenceFailed', 'preferenceReused'];
+
+// Counts and timings of the Board's latest intake step that had listings to judge.
+export const BOARD_INTAKE_COUNTS = ['ts', 'startedAt', 'durationMs', 'read', 'unchanged', 'scored', 'filtered', 'waiting', 'unscored', 'seen', 'applied',
+  'deleted', 'language', 'role', 'remaining', 'heldScored', 'heldFiltered', 'heldWaiting', 'heldUnscored', 'newestStatusAt'];
 
 export const BOARD_LOCATION_COUNTS = ['postings', 'jobs', 'handoffs', 'cacheHit', 'overflowPostings', 'noIdentityJobs',
   'resolved', 'foundUnresolved', 'rejected', 'notFound', 'failed', 'interrupted'];
@@ -265,6 +269,9 @@ export function getJobsBoardTelemetryForReport(boardIds, reportWindowId = null, 
         : null;
       return { boardNodeId, windowId: telemetry.windowId, bucketing, compensation,
         research: boardTelemetryStage(telemetry.boardResearch, BOARD_RESEARCH_COUNTS),
+        intake: telemetry.boardIntake ? { ...boardTelemetryStage(telemetry.boardIntake, BOARD_INTAKE_COUNTS),
+          running: telemetry.boardIntake.running === true, reevaluation: telemetry.boardIntake.reevaluation === true,
+          caughtUp: typeof telemetry.boardIntake.caughtUp === 'boolean' ? telemetry.boardIntake.caughtUp : null } : null,
         history: boardDisplay ? { boardDisplay } : null };
     });
 }

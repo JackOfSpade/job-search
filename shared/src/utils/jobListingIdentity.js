@@ -1,5 +1,6 @@
 // Listing identity shared by seen-history and Board dismissal. Keep both paths
 // on the same key so a dismissed consolidated card covers every posting variant.
+import { createListingCopyMatcher, isListingCopyKey, listingCopyKeys } from './jobListingCopies.js';
 import { googleJobsDocumentId } from './jobListingUrl.js';
 
 // Preserve a provider's listing identity while dropping search/session noise.
@@ -60,28 +61,73 @@ export function jobAndVariantKeys(item) {
 // leave matching rows out. A listing that still has a card on the Board is
 // never treated as deleted, so a card that came back another way (Undo, a
 // restored save) cannot be dropped by a stale key.
+// A listing also keeps its stream key: its link can change after the card was
+// deleted (a Google card later resolves to the employer's page).
+export function boardDeletionKeys(item) {
+  const streamKey = item?.listingStreamKey;
+  return [...jobAndVariantKeys(item), ...(typeof streamKey === 'string' && streamKey ? [`stream:${streamKey}`] : [])];
+}
+
 export function boardDeletedJobKeys(savedKeys, liveCards) {
-  const live = new Set((Array.isArray(liveCards) ? liveCards : [])
-    .flatMap(card => jobAndVariantKeys(card?.data)));
-  return [...new Set((Array.isArray(savedKeys) ? savedKeys : [])
+  const cards = Array.isArray(liveCards) ? liveCards : [];
+  const live = new Set(cards.flatMap(card => boardDeletionKeys(card?.data)));
+  const keys = [...new Set((Array.isArray(savedKeys) ? savedKeys : [])
     .filter(key => typeof key === 'string' && key && !live.has(key)))];
+  if (!keys.some(isListingCopyKey)) return keys;
+  // Deleting one of two cards for the same job must not take the other away.
+  const liveCopies = new Set(cards.flatMap(card => listingCopyKeys(card?.data)));
+  return keys.filter((key) => {
+    if (!isListingCopyKey(key)) return true;
+    if (liveCopies.has(key)) return false;
+    const isCopy = createListingCopyMatcher([key]);
+    return !cards.some(card => isCopy(card?.data));
+  });
 }
 
 export function addBoardDeletedJobKeys(savedKeys, deletedCards) {
   return [...new Set([
     ...(Array.isArray(savedKeys) ? savedKeys : []).filter(key => typeof key === 'string' && key),
-    ...(Array.isArray(deletedCards) ? deletedCards : []).flatMap(card => jobAndVariantKeys(card?.data)),
+    ...(Array.isArray(deletedCards) ? deletedCards : []).flatMap(card => [...boardDeletionKeys(card?.data), ...listingCopyKeys(card?.data)]),
   ])];
+}
+
+/** Reads the saved keys once; `copies: false` leaves out matches to another site's copy. */
+export function createBoardDeletedMatcher(deletedKeys) {
+  const deleted = new Set(Array.isArray(deletedKeys) ? deletedKeys : []);
+  const isCopy = createListingCopyMatcher([...deleted]);
+  return (job, { copies = true } = {}) => boardDeletionKeys(job).some(key => deleted.has(key)) || (copies && isCopy(job));
 }
 
 export function splitBoardDeletedJobs(jobs, deletedKeys) {
   const rows = Array.isArray(jobs) ? jobs : [];
-  const deleted = new Set(Array.isArray(deletedKeys) ? deletedKeys : []);
-  if (deleted.size === 0) return { kept: rows, removed: [] };
+  if (!Array.isArray(deletedKeys) || deletedKeys.length === 0) return { kept: rows, removed: [] };
+  const isDeleted = createBoardDeletedMatcher(deletedKeys);
   const kept = [];
   const removed = [];
-  for (const job of rows) {
-    (jobAndVariantKeys(job).some(key => deleted.has(key)) ? removed : kept).push(job);
-  }
+  for (const job of rows) (isDeleted(job) ? removed : kept).push(job);
   return { kept, removed };
+}
+
+/**
+ * Leave out of a finished build the rows whose cards the user deleted while it
+ * ran. Role groups point at rows by position, so they are renumbered. `usable`
+ * is false when the build cannot simply drop them: a row also stands for
+ * postings the user did not delete, or nothing is left. It is then built again.
+ */
+export function dropDeletedFromBuild(rows, bucketTree, deletedKeys) {
+  const { kept, removed } = splitBoardDeletedJobs(rows, deletedKeys);
+  if (removed.length === 0) return { rows, bucketTree, removed, usable: true };
+  const isDeleted = createBoardDeletedMatcher(deletedKeys);
+  const partly = removed.some(job => [job, ...(Array.isArray(job?.postingVariants) ? job.postingVariants : [])]
+    // A variant never carries the row's own listing key.
+    .some(posting => !isDeleted(posting === job ? { ...job, postingVariants: undefined }
+      : { ...job, listingStreamKey: undefined, url: undefined, googleCardUrl: undefined, ...posting, postingVariants: undefined })));
+  if (partly || kept.length === 0) return { rows, bucketTree, removed, usable: false };
+  const keptSet = new Set(kept);
+  const positions = new Map();
+  rows.forEach((job, index) => { if (keptSet.has(job)) positions.set(index, positions.size); });
+  const roles = bucketTree.roles
+    .map(role => ({ ...role, jobIndices: role.jobIndices.filter(index => positions.has(index)).map(index => positions.get(index)) }))
+    .filter(role => role.jobIndices.length > 0);
+  return { rows: kept, bucketTree: { ...bucketTree, roles }, removed, usable: true };
 }

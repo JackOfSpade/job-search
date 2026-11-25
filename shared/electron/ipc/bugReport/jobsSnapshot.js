@@ -4492,6 +4492,11 @@ function reportScoredJobsStandIn(data) {
 function connectedSourceDiagnosticSummary(source, selected, claimsByScope, scope, labelContext, boardId = null) {
   const sourceId = opaqueHubIdForCorrelation(boardDiagnosticValue(source, 'id'));
   if (!sourceId) return null;
+  // A link card holds no run of its own: the Board reads the Search's saved
+  // listing stream, so none of the run-admission rules below apply to it.
+  if (boardDiagnosticValue(source, 'type') === 'jobhublink') {
+    return `${boardDiagnosticIdList([sourceId], labelContext)} · selected=${selected.has(sourceId) ? 'yes' : 'no'} · reads a saved listing stream (run admission does not apply)`;
+  }
   const data = diagnosticSourceData(source);
   const admissionKind = sourceAdmissionKind(source, boardId);
   // Which Board first showed the current run (no ids: this Board, another
@@ -5226,7 +5231,7 @@ export function buildJobBoardDiagnostics(nodes, edges, nodeComponentStates = [])
     lines.push(`- Board \`${boardDiagnosticIdList([boardDiagnosticValue(board, 'id')], labelContext).replace(/`/g, '')}\`: scope=${scope} · state=\`${receiptIdentifier(boardDiagnosticValue(data, 'hubState'), 'not retained')}\` · results=${resultCount ?? 'not retained'} · groups=${groups} · cards=${cards} · hidden-children=${hiddenChildren} · stale=${boardStaleDiagnostic(data)} · hidden=${boardDiagnosticBoolean(boardDiagnosticValue(data, 'hidden') ?? boardDiagnosticValue(data, 'isHidden'))}${countQualification}${ownershipQualification}.`);
     lines.push(`  - Sources: selected=${boardDiagnosticIdList(selected, labelContext)} · connected=${boardDiagnosticIdList(connectedIds, labelContext)} · combined=${boardDiagnosticIdList(combined, labelContext)} · combine-source-runs=${combineSourceRuns.length}${combineSourceRuns.length ? ` (${boardDiagnosticIdList(combineSourceRuns.map(pair => pair.sourceHubId), labelContext)})` : ''} · combine-signature=${typeof boardDiagnosticValue(data, 'combineSignature') === 'string' ? 'present' : 'absent'} · combine-input=${typeof boardDiagnosticValue(resume, 'combineInputSignature') === 'string' ? 'present' : 'absent'}.`);
     const selectedIds = new Set(selected);
-    const savedScores = connectedNodes.slice(0, MAX_BOARD_DIAGNOSTIC_IDS).map(entry => boardDiagnosticSafely(
+    const savedScores = connectedNodes.filter(entry => boardDiagnosticValue(entry.node, 'type') !== 'jobhublink').slice(0, MAX_BOARD_DIAGNOSTIC_IDS).map(entry => boardDiagnosticSafely(
       () => `${boardDiagnosticIdList([entry.id], labelContext)}: ${savedSourceScoringSummary(entry.node)}`,
       null,
     )).filter(Boolean);
@@ -5871,11 +5876,15 @@ export function buildNonApiAiHandoffLifecycleMarkdown(currentNodeIds, reportWind
       : group.line);
   }
 
+  // Short answers (a few indexes, or none) repeat legitimately.
+  const IDENTICAL_RESPONSE_MIN_CHARS = 200;
   // Detect and flag duplicate response body collisions across accepted handoffs
   const acceptedByHash = new Map();
   for (const item of lifecycles) {
     const hash = boardDiagnosticValue(item, 'responseHash');
     const acceptedAt = boardDiagnosticValue(item, 'acceptedAt');
+    const responseChars = Number(boardDiagnosticValue(item, 'responseChars'));
+    if (responseChars > 0 && responseChars < IDENTICAL_RESPONSE_MIN_CHARS) continue;
     if (hash && (acceptedAt || boardDiagnosticValue(item, 'outcome') === 'accepted')) {
       if (!acceptedByHash.has(hash)) acceptedByHash.set(hash, []);
       acceptedByHash.get(hash).push(item);
@@ -6328,13 +6337,22 @@ function boardWorkTelemetryLines(records, ownership = {}) {
   if (ownership.topologyBounded) lines.push('- Live Board counters omitted because the Board ownership inventory was bounded; unique canvas-local ownership was not proven.');
   for (const record of records) {
     lines.push(`- Board \`${reportCorrelationDigest(record.boardNodeId)}\`:`);
+    const intake = record.intake;
+    if (intake) {
+      const at = value => (nonnegativeCount(value) == null ? 'not recorded' : new Date(value).toISOString());
+      const held = `held: ${count(intake.heldScored)} scored, ${count(intake.heldFiltered)} filtered, ${count(intake.heldWaiting)} waiting for a description, ${count(intake.heldUnscored)} unscored`;
+      const results = `read ${count(intake.read)} · unchanged ${count(intake.unchanged)} · scored ${count(intake.scored)} · filtered ${count(intake.filtered)} · wrong role ${count(intake.role)} · waiting ${count(intake.waiting)} · unscored ${count(intake.unscored)} · already seen ${count(intake.seen)} · applied ${count(intake.applied)} · deleted ${count(intake.deleted)} · other language ${count(intake.language)}`;
+      lines.push(intake.running
+        ? `  - Listing intake: a step has been running since ${at(intake.startedAt)}${intake.reevaluation ? ' (judging held listings again)' : ''}. ${held}.`
+        : `  - Listing intake${ago(intake.ts)}${intake.reevaluation ? ' (judging held listings again)' : ''}: ${intake.error ? `failed (${intake.errorCode || 'OTHER'})` : `${results} · took ${count(intake.durationMs)} ms`} · ${intake.caughtUp == null ? 'backlog not recorded' : intake.caughtUp ? 'caught up with the saved listings' : '⚠️ more saved listings still to read'} · newest search status ${at(intake.newestStatusAt)}. ${held}.`);
+    }
     const taxonomy = record.bucketing;
     if (taxonomy) lines.push(`  - Taxonomy${ago(taxonomy.ts)}: input ${count(taxonomy.input)} · placed ${count(taxonomy.placed)} · missing ${count(taxonomy.missing)} · duplicated ${count(taxonomy.duplicated)} · ${taxonomy.error || taxonomy.blocked ? 'failed or blocked' : 'stage recorded'}.`);
     const compensation = record.compensation;
     if (compensation) lines.push(`  - Compensation${ago(compensation.ts)}: input ${count(compensation.scoredInput)} · eligible ${count(compensation.eligible)} · assessed ${count(compensation.assessed)} · researched cohorts ${count(compensation.researched)} · failed cohorts ${count(compensation.failedCohorts)}${compensationSkipDetail(compensation)}.`);
     if (compensation) lines.push(...boardCompensationDetailLines(compensation));
     const research = record.research;
-    if (research) lines.push(`  - Research gate${ago(research.ts)}: at or above ${count(research.minFitScore)}: ${count(research.eligible)} of ${count(research.total)} · skipped below fit ${count(research.skippedBelowFit)} · skipped unscored ${count(research.skippedUnscored)} · official lookups ${count(research.officialLookups)} · official duplicates removed ${count(research.officialDuplicatesDropped)} · closed removed ${count(research.closedDropped)} · below-fit closed removed ${count(research.belowFitClosedDropped)} · listings rechecked ${count(research.livenessRechecked)} of ${count(research.livenessVisited)} visited, ${count(research.livenessStillPending)} still pending · rescored ${count(research.rescoreAttempted)} (changed ${count(research.rescoreChanged)}, fell below ${count(research.rescoreFellBelow)}, failed ${count(research.rescoreFailed)}) · company research ${count(research.preferenceRequests)} request(s) for ${count(research.preferenceRows)} job(s), ${count(research.preferenceFiltered)} removed by preferences, ${count(research.preferenceFailed)} failed${research.error ? ` · error ${research.errorCode || 'OTHER'}` : ''}`);
+    if (research) lines.push(`  - Research gate${ago(research.ts)}: at or above ${count(research.minFitScore)}: ${count(research.eligible)} of ${count(research.total)} · skipped below fit ${count(research.skippedBelowFit)} · skipped unscored ${count(research.skippedUnscored)} · official lookups ${count(research.officialLookups)} · official duplicates removed ${count(research.officialDuplicatesDropped)} · closed removed ${count(research.closedDropped)} · below-fit closed removed ${count(research.belowFitClosedDropped)} · listings rechecked ${count(research.livenessRechecked)} of ${count(research.livenessVisited)} visited, ${count(research.livenessStillPending)} still pending · rescored ${count(research.rescoreAttempted)} (changed ${count(research.rescoreChanged)}, fell below ${count(research.rescoreFellBelow)}, failed ${count(research.rescoreFailed)}) · company research ${count(research.preferenceRequests)} request(s) for ${count(research.preferenceRows)} job(s), ${count(research.preferenceFiltered)} removed by preferences, ${count(research.preferenceReused)} still removed by earlier research, ${count(research.preferenceFailed)} failed${research.error ? ` · error ${research.errorCode || 'OTHER'}` : ''}`);
     const history = record.history?.boardDisplay;
     if (history) lines.push(`  - Seen-history${ago(history.ts)}: ${history.error ? 'failed' : history.skipped ? 'deferred' : 'recorded'} · input ${count(history.input)} · eligible rows ${count(history.eligible)} · newly staged rows ${count(history.staged)} · committed rows ${count(history.written)}${seenHistoryGap(history)}. Staged rows remain unseen until source deletion or its next scrape.`);
   }

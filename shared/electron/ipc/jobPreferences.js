@@ -1539,8 +1539,6 @@ function companyResearchBatches(ordered) {
 }
 
 // Keep the raw-phase baseline calculation and cache fast path in lockstep.
-// Only a whole original batch can be treated as completed: a partial hit is
-// deliberately reissued as its stable root prompt.
 function cachedCompanyResearchValues(entries, preferenceFingerprint, cacheNow) {
   return entries.map(request => {
     const cached = preferenceResearchCache.get(preferenceResearchKey(
@@ -1556,13 +1554,15 @@ function cachedCompanyResearchValues(entries, preferenceFingerprint, cacheNow) {
 async function resolveCompanyResearchRawBatch(entries, index, batches, options, cacheNow) {
   throwIfAborted(options.signal);
   const start = index * RESEARCH_BATCH_SIZE;
-  // Resolve only a wholly cached batch. Its original membership and ordinal
-  // are still derived above, so losing this process-local cache on restart
-  // cannot shift any later durable prompt key. A partial hit deliberately
-  // reissues the complete stable batch rather than repartitioning it.
+  // Membership and ordinal are derived above from the whole request list, so a
+  // cached answer never shifts a later batch. Within a batch only the answers
+  // the cache lacks are researched: a Board rebuilds every few minutes, and
+  // asking again about a settled employer can return a different answer and
+  // bring back a job its strict rules already removed.
   const cachedValues = cachedCompanyResearchValues(entries, options.preferenceFingerprint, cacheNow);
-  if (cachedValues.every(Boolean)) return { start, values: cachedValues };
-  const researched = await researchCompanyResearchBatch(entries, {
+  const missing = entries.flatMap((_entry, position) => (cachedValues[position] ? [] : [position]));
+  if (missing.length === 0) return { start, values: cachedValues };
+  const researched = await researchCompanyResearchBatch(missing.map(position => entries[position]), {
     ...options,
     batchIndex: index + 1,
     batchTotal: batches.length,
@@ -1574,15 +1574,19 @@ async function resolveCompanyResearchRawBatch(entries, index, batches, options, 
     progressScopeId: options.progressScopeId,
     progressUnitId: `company-research-raw-${index + 1}`,
   });
-  if (researched.values) return { start, values: researched.values };
-  return { start, researched };
+  if (researched.values) {
+    const values = cachedValues.slice();
+    missing.forEach((position, index) => { values[position] = researched.values[index]; });
+    return { start, values };
+  }
+  return { start, researched, missing, cachedValues };
 }
 
 // An assessment receives only its own exact raw section, never a neighbour's
 // response or an out-of-order transient buffer.
-function assessmentEntriesFor(start, researched) {
+function assessmentEntriesFor({ start, researched, missing }) {
   return researched.batch.map((request, index) => ({
-    start: start + index,
+    start: start + missing[index],
     request,
     rawRequest: researched.rawRequests[index],
     groundedResearch: researched.sections.get(request.researchId),
@@ -1630,7 +1634,8 @@ async function runCompanyResearchPipeline({ rawWave, executeRawDescriptor, order
       result.values.forEach((value, index) => { freshResults[result.start + index] = value; });
       return;
     }
-    assessmentEntriesFor(result.start, result.researched).forEach(appendAssessmentEntry);
+    result.cachedValues.forEach((value, index) => { if (value) freshResults[result.start + index] = value; });
+    assessmentEntriesFor(result).forEach(appendAssessmentEntry);
   };
   const recordRawResult = (ordinal, result) => {
     resultsByOrdinal.set(ordinal, result);
@@ -1689,12 +1694,9 @@ async function runCompanyResearchPipeline({ rawWave, executeRawDescriptor, order
 async function assessCompletedCompanyResearch({ completed, ordered, options, signal, abortController }) {
   const results = new Array(ordered.length);
   const assessmentEntries = [];
-  completed.forEach(({ start, values, researched }) => {
-    if (values) {
-      values.forEach((value, index) => { results[start + index] = value; });
-      return;
-    }
-    assessmentEntries.push(...assessmentEntriesFor(start, researched));
+  completed.forEach((result) => {
+    (result.values || result.cachedValues).forEach((value, index) => { if (value) results[result.start + index] = value; });
+    if (!result.values) assessmentEntries.push(...assessmentEntriesFor(result));
   });
   const assessmentProgressScopeId = crypto.randomUUID();
   const assessmentBatches = [];
@@ -1816,13 +1818,9 @@ async function researchCompanyCriteria({ pool, rows, preferenceFingerprint, sign
   const rawCacheNow = Date.now();
   prunePreferenceResearchCache(rawCacheNow);
   // Cache hits have already completed their raw-research work. Count only
-  // batches that the resolver will wholly consume from that cache, using its
-  // exact TTL/key rule; a partial hit remains a prompt and contributes zero
-  // until its submission is accepted.
+  // answers the resolver will take from that cache, using its exact TTL/key rule.
   const rawCachedItemsDone = rawBatches.reduce((total, entries) => (
-    cachedCompanyResearchValues(entries, preferenceFingerprint, rawCacheNow).every(Boolean)
-      ? total + entries.length
-      : total
+    total + cachedCompanyResearchValues(entries, preferenceFingerprint, rawCacheNow).filter(Boolean).length
   ), 0);
   try {
     const executeRawDescriptor = descriptor => resolveCompanyResearchRawBatch(

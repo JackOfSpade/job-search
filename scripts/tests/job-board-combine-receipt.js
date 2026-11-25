@@ -25,7 +25,7 @@ import {
 } from '../../shared/src/utils/jobBoardSourceAdmission.js';
 import { terminalJobSearchOutcome } from '../../shared/src/utils/jobBoardPausedSourceContinuation.js';
 import { isJobSearchModuleNode } from '../../shared/src/utils/jobModuleLinks.js';
-import { boardDeletedJobKeys, jobAndVariantKeys, splitBoardDeletedJobs } from '../../shared/src/utils/jobListingIdentity.js';
+import { boardDeletedJobKeys, dropDeletedFromBuild, jobAndVariantKeys, splitBoardDeletedJobs } from '../../shared/src/utils/jobListingIdentity.js';
 import { planJobCardDeletionCleanup } from '../../shared/src/utils/jobCardDeletionCleanup.js';
 import { discardDeletedJobAnalysisSnapshots } from '../../shared/src/utils/canvasInteractions.js';
 
@@ -122,6 +122,7 @@ async function startCombineCommitFixture({ unmatchedProtected = false } = {}) {
     id: 'board', canvasFilePath: '/tmp/synthetic-board.json', union, completedAtCombine: [{ ...module }],
     protectedBoardCards: [protectedCard], sigAtCombine: inputSignature([module]), expectedSourceRuns: null,
     exactSourceRunsAtCombine, sourceRunsAtCombine: exactSourceRunsAtCombine, dismissedJobKeysAtCombine: [], deletedOriginIdsAtCombine: [],
+    boardDeletedJobKeys, dropDeletedFromBuild,
     manualAiRunId: 'board-manual-run', combineToken: Symbol('combine'), combineStartedAt: 1,
     bucketTree: { roles: [{ name: 'Synthetic role', jobIndices: [0, 1] }] }, mergeStats: {}, perModule: [], locationStats: {},
     getNode: nodeId => nodes.find(node => node.id === nodeId), getNodes: () => nodes, getEdges: () => edges,
@@ -361,6 +362,71 @@ export default [
         'Combine reads the listings the user deleted from this Board');
       assert(!boardSource.includes('dismissedJobKeys: dismissedJobKeysAtCombine'),
         'a Combine commit leaves the saved list alone, so a card deleted while it ran is still remembered');
+    },
+  },
+  {
+    name: 'a card deleted while a rebuild runs is not made again by it',
+    async run() {
+      const fixture = await startCombineCommitFixture();
+      const oldCard = fixture.getNodes().find(node => node.id === 'old-card');
+      fixture.env.setNodes(nodes => nodes.filter(node => node.id !== 'old-card'));
+      fixture.updateGlobal('board', { dismissedJobKeys: jobAndVariantKeys(oldCard.data) });
+      fixture.releaseHistory();
+      assert.equal((await fixture.execution).status, 'completed');
+      fixture.releaseDeletion();
+      await new Promise(resolve => setImmediate(resolve));
+      const cards = fixture.getNodes().filter(node => node.type === 'jobcard');
+      assert.deepEqual(cards.map(card => card.data.title), ['Synthetic protected job']);
+      assert.equal(fixture.getNodes().find(node => node.id === 'board').data.resultCount, 1);
+      const rows = ['a', 'b', 'c'].map(name => ({ title: name, company: 'x', url: `https://example.test/${name}` }));
+      const tree = { salaryRanges: [], roles: [{ name: 'one', jobIndices: [1] }, { name: 'two', jobIndices: [2, 0] }] };
+      const dropped = dropDeletedFromBuild(rows, tree, ['u:https://example.test/b']);
+      assert.deepEqual(dropped.bucketTree.roles, [{ name: 'two', jobIndices: [1, 0] }]);
+      assert.deepEqual(dropped.rows.map(row => row.title), ['a', 'c']);
+      const merged = [{ ...rows[0], postingVariants: [{ url: rows[0].url }, { url: rows[1].url }] }, rows[2]];
+      assert.equal(dropDeletedFromBuild(merged, tree, ['u:https://example.test/b']).usable, false,
+        'a row that also stands for a posting the user did not delete is built again, not lost');
+      assert.equal(dropDeletedFromBuild(merged, tree, ['u:https://example.test/a', 'u:https://example.test/b']).usable, true);
+      assert.equal(dropDeletedFromBuild(rows, tree, rows.map(row => jobAndVariantKeys(row)[0])).usable, false);
+    },
+  },
+  {
+    name: 'a deleted card stays deleted when its listing later gets a different link',
+    run: () => {
+      const board = { id: 'board', type: 'jobboard', data: {} };
+      const card = { id: 'card', type: 'jobcard', data: { hubId: 'board', title: 'T', company: 'C', listingStreamKey: 'k1', url: 'https://www.google.com/search?htidocid=abc' } };
+      const keys = planJobCardDeletionCleanup([card], [board], () => board).boardUpdates[0].stats.dismissedJobKeys;
+      const relinked = { title: 'T', company: 'C', listingStreamKey: 'k1', url: 'https://employer.test/jobs/1' };
+      assert.deepEqual(splitBoardDeletedJobs([relinked], keys).removed, [relinked]);
+      assert.deepEqual(splitBoardDeletedJobs([{ ...relinked, listingStreamKey: 'k2' }], keys).removed, []);
+    },
+  },
+  {
+    name: 'a deleted job stays off when another site lists it, and deleting a duplicate keeps the card that was kept',
+    run: () => {
+      const text = Array.from({ length: 300 }, (_, n) => `word${(n * 7919) % 251} item${n}`).join(' ');
+      const base = { title: 'Software Engineer', company: 'Acme, Inc.', location: 'Austin, TX', source: 'indeed', url: 'https://indeed.test/1', snippet: text };
+      const copy = { ...base, company: 'Acme', location: 'Austin, TX 78701', source: 'linkedin', url: 'https://linkedin.test/9', snippet: `${text} #LI-Remote Apply now.` };
+      const board = { id: 'board', type: 'jobboard', data: {} };
+      const node = data => ({ id: data.url, type: 'jobcard', data: { hubId: 'board', ...data } });
+      const keys = planJobCardDeletionCleanup([node(base)], [board], () => board).boardUpdates[0].stats.dismissedJobKeys;
+      const left = job => splitBoardDeletedJobs([job], boardDeletedJobKeys(keys, [])).removed.length === 1;
+      assert.equal(left(copy), true);
+      const different = { ...copy, snippet: Array.from({ length: 300 }, (_, n) => `other${n} thing${n % 17}`).join(' ') };
+      for (const [why, job] of [
+        ['another description', different], ['another title', { ...copy, title: 'Senior Software Engineer' }],
+        ['another company', { ...copy, company: 'Apex' }], ['another city', { ...copy, location: 'Dallas, TX' }],
+        ['the same city name in another state', { ...copy, location: 'Austin, MN' }], ['no location', { ...copy, location: '' }],
+        ['a short teaser', { ...copy, snippet: 'Great job.' }], ['a new listing on the same site', { ...copy, source: 'indeed' }],
+      ]) assert.equal(left(job), false, why);
+      // The person deleted the Indeed duplicate and kept the LinkedIn card.
+      assert.deepEqual(splitBoardDeletedJobs([base, copy], boardDeletedJobKeys(keys, [node(copy)])).kept, [copy]);
+      // Undo: the deleted card is back, so its copy is not blocked either.
+      assert.deepEqual(boardDeletedJobKeys(keys, [node(base)]), []);
+      // A multi-location card blocks copies at each of its locations.
+      const multi = { ...base, location: 'Multiple locations', postingVariants: [{ location: 'Austin, TX', url: 'https://indeed.test/1', source: 'indeed' }, { location: 'Dallas, TX', url: 'https://indeed.test/2', source: 'indeed' }] };
+      const multiKeys = planJobCardDeletionCleanup([node(multi)], [board], () => board).boardUpdates[0].stats.dismissedJobKeys;
+      assert.equal(splitBoardDeletedJobs([{ ...copy, location: 'Dallas, TX' }], multiKeys).removed.length, 1);
     },
   },
   {

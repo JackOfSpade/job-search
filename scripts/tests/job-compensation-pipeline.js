@@ -1,6 +1,9 @@
 import { runInNewContext } from 'node:vm';
 import { assert, canonicalizeGeneratedUntrustedBoundaryNonces, RESEARCH_MIN_FIT_SCORE, compensationAssessmentCacheMatchesResearch, compensationCohortAssessmentFits, compensationCohortAssessmentMaxTokens, compensationResearchFingerprint, buildRoleFamilyBatchResearchPrompt, getRoleFamilyExperienceBandCache, packCompensationAssessmentBatches, packCompensationResearchBatches, parseCompensationResearchSections, planRoleFamilyAssessmentBatches, planRoleFamilyResearchBatches, roleFamilyAssessmentMaxTokens, saveRoleFamilyExperienceBandsBatch, tryGetStore, validateCompensationEvidenceBatchSubmission, validateRoleFamilyExperienceBandsBatchSubmission } from '../test-dependencies.js';
 import { readFileSync } from 'node:fs';
+import { registerNonApiAiHandlers, submitWorkerResponse } from '../../shared/electron/ipc/nonApiAi.js';
+import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
+import { __processCompensationCohortBatchesForTests } from '../../apps/job-board/electron/ipc/jobs/compensationResearch.js';
 import { readJobsSource } from './jobsSourceFixture.mjs';
 import { JOB_COMPENSATION_METHOD_VERSION } from '../../shared/src/utils/jobCompensationVersion.js';
 import { buildCompensationAssessmentListings, buildCompensationPersonalSalaryEvidence, buildCompensationResearchPrompt, compensationContextForSalary, compensationPersonalizationSignature, compensationResearchCacheKey, COMPENSATION_RESEARCH_PROMPT_VERSION, researchCompensationAssessments, resolveCompensationCareerInputs } from '../../dev/electron/ipc/jobs.js';
@@ -601,6 +604,55 @@ export default [{
       && assessmentLater === entries.slice(MAX_COMPENSATION_COHORTS_PER_ASSESSMENT).map(entry => entry.researchId).join(','),
     'later raw and assessment handoff identities are derived from the full ordered plan, not a cache-filtered remainder');
     return { rawBatches: rawPlan.length, assessmentBatches: assessmentPlan.length };
+  },
+}, {
+  name: 'A new salary market is researched without asking again about markets already researched beside it',
+  run: async () => {
+    const sent = [];
+    const client = { id: 88231, isDestroyed: () => false, once() {}, on() {}, removeListener() {}, send(channel, payload) { sent.push({ channel, payload }); } };
+    registerNonApiAiHandlers();
+    const group = key => ({
+      key: `partial-cache-${key}`, role: 'Engineering', context: { seniority: 'mid', employmentType: 'employee' },
+      location: { display: `${key}, Texas, United States` }, experienceBand: { label: 'Intermediate' }, experienceBandSources: [],
+      jobs: [{ job: { title: 'Engineer', company: key, location: key }, offer: { usable: false }, marketCurrency: 'USD' }],
+    });
+    const requests = () => sent.filter(item => item.channel === 'non-api-ai-request').map(item => item.payload);
+    const seen = new Set();
+    const next = async (task) => {
+      for (let tries = 0; tries < 400; tries += 1) {
+        const request = requests().find(item => !seen.has(item.requestId) && item.task === task);
+        if (request) { seen.add(request.requestId); return request; }
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      throw new Error(`no ${task} prompt, got ${requests().map(item => item.task)}`);
+    };
+    const run = (keys, controller) => __runWithIpcRequestContextForTests({ sender: client, nodeId: 'partial-cache', channel: 'research-job-compensation' },
+      () => __processCompensationCohortBatchesForTests(new Map(keys.map(key => [key, group(key)])), { signal: controller.signal, nodeId: 'partial-cache', researchedAt: '' }));
+    const idsOf = request => [...new Set([...request.prompt.matchAll(/^BEGIN (?:REQUEST|COMPENSATION RESEARCH) ([0-9a-f]{24})$/gmu)].map(match => match[1]))];
+    const answer = async (request, response) => {
+      const result = await submitWorkerResponse({ requestId: request.requestId, handoffCode: request.handoffCode, allowTasks: new Set([request.task]), response: `Handoff: ${request.handoffCode}\n\n${response}` });
+      assert(result?.outcome === 'accepted', `answer refused: ${JSON.stringify(result)}`);
+    };
+    const raw = ids => ids.map(id => `BEGIN COMPENSATION RESEARCH ${id}\nNo salary source was found.\nEND COMPENSATION RESEARCH ${id}`).join('\n');
+    const stop = async (pending, controller) => { controller.abort(new Error('stop')); await pending.catch(() => null); };
+
+    let controller = new AbortController();
+    let pending = run(['Austin', 'Dallas'], controller);
+    const first = await next('job-compensation-research-batch');
+    assert(idsOf(first).length === 2, 'a fresh layout asks about every market');
+    await answer(first, raw(idsOf(first)));
+    await next('job-compensation-assessment-batch');
+    await stop(pending, controller);
+
+    controller = new AbortController();
+    pending = run(['Austin', 'Dallas', 'Houston'], controller);
+    const second = await next('job-compensation-research-batch');
+    const asked = idsOf(second);
+    await answer(second, raw(asked));
+    const assessment = await next('job-compensation-assessment-batch');
+    await stop(pending, controller);
+    assert(asked.length === 1 && !idsOf(first).includes(asked[0]), `only the new market is researched, got ${asked}`);
+    assert(idsOf(assessment).length === 3, 'markets never assessed are still assessed, from their saved research');
   },
 }, {
   name: 'Oversized compensation cohort researches its market once, then reuses it across bounded assessment batches',

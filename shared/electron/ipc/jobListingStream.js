@@ -267,6 +267,44 @@ export async function readJobListingStream(root, streamId, position, { limit = J
   return { records, position: current, atEnd };
 }
 
+/** How much of the newest file's end is searched for its last status. */
+const STATUS_TAIL_BYTES = 1024 * 1024;
+
+/**
+ * The newest status record in a stream (without its run inputs), or null. Only
+ * the end of each day file is read, newest first until one names a status, so a reader far
+ * behind can still say what the search is doing now.
+ */
+export async function readLatestJobListingStreamStatus(root, streamId) {
+  const dir = streamDir(root, streamId);
+  if (!dir) return null;
+  for (const day of (await dayFiles(dir)).reverse()) {
+    let handle;
+    try { handle = await fs.promises.open(path.join(dir, `${day}.jsonl`), 'r'); } catch { continue; }
+    let lines;
+    try {
+      const { size } = await handle.stat();
+      if (size === 0) continue;
+      const start = Math.max(0, size - STATUS_TAIL_BYTES);
+      const buffer = Buffer.alloc(size - start);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+      const text = buffer.toString('utf8', 0, bytesRead);
+      // Only complete lines: the first may be cut by the window, the last may still be being written.
+      lines = text.slice(start > 0 ? text.indexOf('\n') + 1 : 0, text.lastIndexOf('\n') + 1).split('\n');
+    } finally {
+      await handle.close();
+    }
+    for (const line of lines.reverse()) {
+      if (!line.includes('"type":"status"')) continue;
+      try {
+        const { run: _run, ...status } = JSON.parse(line);
+        if (status.type === 'status' && typeof status.code === 'string' && status.code) return status;
+      } catch { /* not a whole record */ }
+    }
+  }
+  return null;
+}
+
 /** Remove day files older than the retention age. Returns how many were removed. */
 export async function pruneJobListingStream(root, streamId, { now, maxAgeMs = JOB_LISTING_STREAM_RETENTION_MS } = {}) {
   const dir = streamDir(root, streamId);

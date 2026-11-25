@@ -703,6 +703,50 @@ export default [
     },
   },
   {
+    name: 'research gate [9 runBoardResearchStage]: a job company research removed stays removed on the next build without being asked about again',
+    async run() {
+      const finished = { level: 'L1', outcome: 'closed', employer: 'Synthetic Employer', sourceUrl: 'https://careers.example.test/gone',
+        trail: ['closed', 'closure-page-read', 'semantic-match-v1'], semanticMatch: { version: 1, inputHash: 'a'.repeat(64), sourceHash: 'b'.repeat(64) } };
+      const row = { ...rawRow('Staffing'), cardId: 'card', matchScore: RESEARCH_MIN_FIT_SCORE + 5, preferenceAssessment: pendingCompanyAssessment() };
+      const filtered = { ...pendingCompanyAssessment(), status: 'filtered', companyResearchPending: undefined, companyResearchVersion: COMPANY_RESEARCH_VERSION };
+      const stage = async (job, removedLookups, settle, existingCards = []) => {
+        let sent;
+        const outcome = await runBoardResearchStage([job], { nodeId: 'board', manualAiRunId: 'run', removedLookups, existingCards,
+          refresh: async ({ entries }) => ({ success: true, entries: entries.map(({ cardId }) => ({ cardId, officialPosting: finished, postedBy: 'Poster' })) }),
+          settle: async (args) => { sent = args; return settle(args); } });
+        return { outcome, sent };
+      };
+      const remove = args => ({ success: true, counts: {}, dropped: [{ index: 0, reason: 'preference-filtered' }], jobs: args.jobs.map(job => ({ ...job, preferenceAssessment: filtered })) });
+      const first = await stage(row, null, remove);
+      assert.equal(first.sent.researchRemovals, undefined);
+      assert.deepEqual(first.outcome.removedLookups[0].preferenceAssessment, filtered);
+      const saved = first.outcome.removedLookups;
+      // The real host drops it with no AI call: any handoff would hang this test's plain sender.
+      const sent = [];
+      __registerJobsHandlersForTests({ getOfficialPostingView: async job => ({ description: '', officialPosting: job.officialPosting }) });
+      try {
+        const host = args => ipcMain.__getInvokeHandler('settle-board-research')({ sender: sender(71968, sent) }, { ...args, nodeId: 'research-gate-removed' });
+        const second = await stage(row, saved, host);
+        assert.deepEqual(second.sent.researchRemovals, [0]);
+        assert.equal(second.outcome.removed, 1);
+        assert.deepEqual([second.outcome.counts.preferenceReused, second.outcome.counts.preferenceRequests], [1, 0]);
+        assert.equal(sent.some(item => item.channel === 'non-api-ai-request'), false);
+        assert.deepEqual(second.outcome.removedLookups, saved, 'it is still remembered for the build after');
+        // The host never drops a filtered row nobody named (a protected card, for example).
+        const unnamed = await host({ jobs: [{ ...row, preferenceAssessment: filtered }], manualAiRunId: 'run' });
+        assert.deepEqual(unnamed.dropped, []);
+      } finally { registerJobsHandlers(); }
+      const keep = args => ({ success: true, counts: {}, dropped: [], jobs: args.jobs });
+      const edited = { ...row, preferenceAssessment: { ...row.preferenceAssessment, matches: row.preferenceAssessment.matches.map(match => ({ ...match, criterion: 'An edited rule' })) } };
+      assert.equal((await stage(edited, saved, keep)).sent.researchRemovals, undefined, 'edited rules are researched');
+      const softened = { ...row, preferenceAssessment: { ...row.preferenceAssessment, matches: row.preferenceAssessment.matches.map(match => ({ ...match, strict: !match.strict })) } };
+      assert.equal((await stage(softened, saved, keep)).sent.researchRemovals, undefined, 'a rule that stopped being strict does not remove the job');
+      const older = [{ ...saved[0], preferenceAssessment: { ...filtered, companyResearchVersion: COMPANY_RESEARCH_VERSION - 1 } }];
+      assert.equal((await stage(row, older, keep)).sent.researchRemovals, undefined, 'older research is asked again');
+      assert.equal((await stage(row, saved, keep, [{ id: 'live', type: 'jobcard', data: row }])).sent.researchRemovals, undefined, 'a live card outranks an old removal');
+    },
+  },
+  {
     name: 'research gate [9 runBoardResearchStage]: a rescore already carried on a card is reused and the host makes no new scoring call',
     async run() {
       const scoreCalls = [];

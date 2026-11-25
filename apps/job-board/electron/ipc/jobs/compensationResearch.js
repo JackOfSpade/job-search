@@ -1293,15 +1293,15 @@ ${batch.map((entry) => `BEGIN COMPENSATION RESEARCH ${entry.researchId}\nCOHORT 
     // and let every dependent assessment resume from that same answer.
     if (rawBatch.refreshPromise) return rawBatch.refreshPromise;
     const refreshPromise = (async () => {
-      const ids = rawBatch.batch.map(entry => entry.researchId);
-      const researchText = await callLLMRaw(buildCompensationResearchPrompt(rawBatch.batch), {
+      const ids = rawBatch.missingEntries.map(entry => entry.researchId);
+      const researchText = await callLLMRaw(buildCompensationResearchPrompt(rawBatch.missingEntries), {
       displayOnlyPromptSuffix: COMPENSATION_SECTION_FORMAT_SUFFIX,
         signal,
         task: 'job-compensation-research-batch',
         grounding: true,
         hints: {
-          itemCount: rawBatch.batch.reduce((count, entry) => count + entry.group.jobs.length, 0),
-          cohortCount: rawBatch.batch.length,
+          itemCount: rawBatch.missingEntries.reduce((count, entry) => count + entry.group.jobs.length, 0),
+          cohortCount: rawBatch.missingEntries.length,
           batch: rawBatch.batchNumber,
           batchTotal: rawBatch.batchTotal,
         },
@@ -1345,6 +1345,8 @@ ${batch.map((entry) => `BEGIN COMPENSATION RESEARCH ${entry.researchId}\nCOHORT 
     }
     const missingEntries = batch.filter(entry => !entry.research);
     if (!missingEntries.length) return;
+    // Only markets not already researched are asked about: one new market must
+    // not pay again for every market beside it, on every Board rebuild.
     rawBatch.missingEntries = missingEntries;
     rawBatch.researchText = '';
     try {
@@ -1401,8 +1403,8 @@ ${batch.map((entry) => `BEGIN COMPENSATION RESEARCH ${entry.researchId}\nCOHORT 
         return;
       }
       await processAssessment(
-        batch,
-        new Map(batch.map(entry => [entry.researchId, entry.research])),
+        missingEntries,
+        new Map(missingEntries.map(entry => [entry.researchId, entry.research])),
         missingEntries,
         { batchNumber: assessmentBatchIndex + 1, batchTotal: stableAssessmentBatches.length },
       );
@@ -1999,4 +2001,4 @@ export function validateRoleFamilyExperienceBandsBatchSubmission(value, requests
   }
 }
 
-export { COMPENSATION_RESEARCH_PROMPT_VERSION, compensationResearchCacheKey, buildCompensationResearchPrompt, compensationCohortResearchIds, compensationRoleFamilyResearchIds };
+export { processCompensationCohortBatches as __processCompensationCohortBatchesForTests, COMPENSATION_RESEARCH_PROMPT_VERSION, compensationResearchCacheKey, buildCompensationResearchPrompt, compensationCohortResearchIds, compensationRoleFamilyResearchIds };

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { appendJobListingStreamRecords, readJobListingStream } from '../../shared/electron/ipc/jobListingStream.js';
+import { appendJobListingStreamRecords, readJobListingStream, readLatestJobListingStreamStatus } from '../../shared/electron/ipc/jobListingStream.js';
 import { createListingStreamEmitter } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
 import {
   appendBoardListingRecords,
@@ -14,7 +14,7 @@ import {
   summarizeBoardListingState,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
 import { runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
-import { jobAndVariantKeys } from '../../shared/src/utils/jobListingIdentity.js';
+import { addBoardDeletedJobKeys, jobAndVariantKeys } from '../../shared/src/utils/jobListingIdentity.js';
 
 const T0 = Date.UTC(2026, 10, 23, 12, 0, 0);
 const CAREER = 'c'.repeat(64);
@@ -317,6 +317,146 @@ export default [
         assert.equal(state.revision, before.all + 1);
         assert.equal(state.rowsRevision, before.rows, 'a status line does not resend the listings');
       } finally { fs.promises.readFile = realRead; fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: a backlog is judged in batches of 20, three at once, each saved as it finishes; a failed batch is the only one redone',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir);
+        const search = b.emitter();
+        await search.runStarted({ careerSnapshotId: CAREER });
+        await search.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: Array.from({ length: 130 }, (_, n) => job(n + 1)) });
+        const score = b.deps.score;
+        let running = 0;
+        let peak = 0;
+        let failing = true;
+        b.deps.score = async (args) => {
+          running += 1;
+          peak = Math.max(peak, running);
+          await new Promise(resolve => setTimeout(resolve, 10));
+          running -= 1;
+          if (failing && args.jobs.some(j => j.title === 'Engineer 21')) throw new Error('claude stopped');
+          return score(args);
+        };
+        await assert.rejects(b.step(), /claude stopped/u);
+        assert.equal(running, 0, 'nothing is left running behind a failed step');
+        assert.equal(peak, 3);
+        let state = await loadBoardListingState(b.storePath);
+        assert.equal(summarizeBoardListingState(state).scored, 40, 'the batches beside it finished and were saved');
+        assert.equal(state.positions.size, 0, 'the position stays behind the listings that were not judged');
+        failing = false;
+        const result = await b.drain();
+        assert.equal(result.done, true);
+        const titles = b.calls.score.flatMap(call => call.titles);
+        assert.equal(titles.length, 130);
+        assert.equal(new Set(titles).size, 130, 'no listing is scored twice');
+        assert.ok(b.calls.score.every(call => call.titles.length <= 20));
+        assert.equal(peak, 3);
+        state = await loadBoardListingState(b.storePath);
+        assert.equal(summarizeBoardListingState(state).scored, 130);
+        // Judging everything again goes the same way.
+        b.calls.score.length = 0;
+        const again = await runBoardReevaluationStep({ state, select: () => true, careerSnapshotId: CAREER, deps: b.deps });
+        assert.deepEqual({ read: again.counts.read, remaining: again.remaining }, { read: 120, remaining: 10 });
+        assert.deepEqual(b.calls.score.map(call => call.titles.length), Array(6).fill(20));
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: a listing two searches found is judged once per step, and one unreadable stream does not hold back the other',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir);
+        const first = b.emitter('run-a', 'search-1');
+        const second = b.emitter('run-b', 'search-2');
+        await first.runStarted({ careerSnapshotId: CAREER });
+        await second.runStarted({ careerSnapshotId: CAREER });
+        await first.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: [job(1), job(2)] });
+        await second.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: [job(1), job(2, { snippet: `${LONG} Edited.` }), job(3)] });
+        const streamIds = ['search-1', 'search-2'];
+        const read = b.deps.readStream;
+        b.deps.readStream = async (id, ...rest) => { if (id === 'search-1') throw new Error('busy'); return read(id, ...rest); };
+        await assert.rejects(b.step({ streamIds }), /busy/u);
+        assert.equal(summarizeBoardListingState(await loadBoardListingState(b.storePath)).scored, 3);
+        await removeBoardListingStore(b.storePath);
+        b.calls.score.length = 0;
+        b.deps.readStream = read;
+        let result = await b.step({ streamIds });
+        assert.equal(result.done, false, 'a different copy of a listing being judged waits for the next step');
+        assert.deepEqual(b.calls.score.map(call => call.titles), [['Engineer 1', 'Engineer 2']]);
+        result = await b.step({ streamIds });
+        assert.equal(result.done, true);
+        assert.deepEqual(b.calls.score.at(-1).titles, ['Engineer 2', 'Engineer 3']);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: a Board reading a backlog says what the search is doing now, not what it was doing back then',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir);
+        const search = b.emitter();
+        await search.runStarted({ careerSnapshotId: CAREER });
+        for (let page = 1; page <= 3; page += 1) await search.page({ sourceId: 'indeed', queryIndex: 0, page, jobs: [job(page)] });
+        await search.page({ sourceId: 'glassdoor', queryIndex: 4, page: 9, jobs: [job(4, { source: 'glassdoor' })] });
+        b.deps.readLatestStatus = id => readLatestJobListingStreamStatus(b.streamRoot, id);
+        const newest = await b.deps.readLatestStatus('search-1');
+        assert.deepEqual([newest.sourceId, newest.page, 'run' in newest], ['glassdoor', 9, false]);
+        assert.equal(await readLatestJobListingStreamStatus(b.streamRoot, 'no-such-search'), null);
+        const first = await b.step({ listingsPerStep: 1 });
+        assert.equal(first.done, false);
+        assert.deepEqual(first.streams['search-1'].status, newest);
+        let state = await loadBoardListingState(b.storePath);
+        assert.deepEqual(state.statuses.get('search-1'), newest);
+        // Older statuses met on the way never replace it, and the run's inputs are still kept.
+        await b.step({ listingsPerStep: 1 });
+        state = await loadBoardListingState(b.storePath);
+        assert.deepEqual(state.statuses.get('search-1'), newest);
+        assert.equal(state.runs.size, 1);
+        await b.drain();
+        assert.equal((await b.step()).streams['search-1'].status.page, 9);
+        // A half-written last line is not read.
+        const streamDir = path.join(b.streamRoot, fs.readdirSync(b.streamRoot)[0]);
+        fs.appendFileSync(path.join(streamDir, fs.readdirSync(streamDir).filter(name => name.endsWith('.jsonl')).sort().at(-1)), '{"v":1,"type":"status","code":"run-fin');
+        assert.deepEqual(await b.deps.readLatestStatus('search-1'), newest);
+        // A day that has only listings so far: the status before it is still the newest.
+        fs.writeFileSync(path.join(streamDir, '2099-01-01.jsonl'), `${JSON.stringify({ v: 1, type: 'listing', at: T0, key: 'k', job: { title: 'x' } })}\n`);
+        assert.deepEqual(await b.deps.readLatestStatus('search-1'), newest);
+        b.deps.readLatestStatus = async () => { throw new Error('busy'); };
+        assert.equal((await b.step()).done, true, 'an unreadable status never stops intake');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: another site\'s copy of a deleted job reaches no AI call, but a listing already on the Board is not dropped as a copy',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir);
+        const search = b.emitter();
+        await search.runStarted({ careerSnapshotId: CAREER });
+        const text = Array.from({ length: 200 }, (_, n) => `term${n} part${(n * 31) % 97}`).join(' ');
+        const deletedKeys = addBoardDeletedJobKeys([], [{ data: job(1, { source: 'linkedin', url: 'https://linkedin.test/1', snippet: text }) }]);
+        await search.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: [job(1, { snippet: text }), job(2)] });
+        const result = await b.drain({ deletedKeys });
+        assert.deepEqual({ deleted: result.counts.deleted, scored: result.counts.scored }, { deleted: 1, scored: 1 });
+        assert.deepEqual(b.calls.evaluate.map(call => call.titles), [['Engineer 2']]);
+        const kept = board(`${dir}-kept`);
+        fs.mkdirSync(`${dir}-kept`, { recursive: true });
+        try {
+          const s2 = kept.emitter();
+          await s2.runStarted({ careerSnapshotId: CAREER });
+          await s2.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: [job(1, { snippet: text })] });
+          await kept.drain();
+          await s2.update([job(1, { snippet: `${text} Edited.` })]);
+          const again = await kept.drain({ deletedKeys });
+          assert.deepEqual({ deleted: again.counts.deleted, scored: again.counts.scored }, { deleted: 0, scored: 1 });
+        } finally { fs.rmSync(`${dir}-kept`, { recursive: true, force: true }); }
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
 ];

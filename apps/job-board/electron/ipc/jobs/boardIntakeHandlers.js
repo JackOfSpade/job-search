@@ -2,15 +2,15 @@
  * The Job Board side's link to the saved listing streams.
  *
  * A Board calls `board-intake-step` again and again while any stream it reads
- * has unread records; each call takes a small batch (boardIntake.js), so the
- * first cards appear while a long scrape is still running and an interrupted
- * step redoes little. Nothing here starts, pauses or steers a search.
+ * has unread records; each call judges small batches, several at once, and
+ * saves each as it finishes (boardIntake.js), so the first cards appear while
+ * a long scrape is still running and an interrupted step redoes little. Nothing here starts, pauses or steers a search.
  */
 import { filterAppliedListings } from '../../../../../shared/src/utils/applicationBundleIdentity.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { filterNonEnglishJobs } from '../../../../../shared/src/utils/jobLanguage.js';
 import { logger } from '../../../../../shared/electron/logger.js';
-import { readJobListingStream } from '../../../../../shared/electron/ipc/jobListingStream.js';
+import { readJobListingStream, readLatestJobListingStreamStatus } from '../../../../../shared/electron/ipc/jobListingStream.js';
 import { evaluateJobPreferences, screenJobRolesByTitle } from '../../../../../shared/electron/ipc/jobPreferences.js';
 import { getJobRoleScreenVerdictStore } from '../../../../../shared/electron/ipc/jobRoleScreenVerdicts.js';
 import { appendJobsHistory, dedupAgainstHistory, loadJobsHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
@@ -19,6 +19,7 @@ import { loadAppliedListingKeys } from '../../../../../shared/electron/ipc/saved
 import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
 import { runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
 import { appendBoardListingRecords, boardListingStorePath, compactBoardListingStore, loadBoardListingState, removeBoardListingStore, summarizeBoardListingState } from './boardListingStore.js';
+import { getScopedJobsTelemetry } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { UNSCORED_FALLBACK_SCORE, officialPostingConsumerJobs, restoreOfficialPostingConsumerIdentity, scoreRowsOnCareerRecord } from '../../../../../shared/electron/ipc/jobs/scoring.js';
 import { hasResolvedJobDescription } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 
@@ -39,6 +40,7 @@ export function registerBoardIntakeHandlers(ctx) {
 
   const intakeDeps = ({ canvasFilePath, storePath, nodeId, signal }) => ({
     readStream: (streamId, position, options) => readJobListingStream(jobListingStreamRoot(), streamId, position, options),
+    readLatestStatus: streamId => readLatestJobListingStreamStatus(jobListingStreamRoot(), streamId),
     // One load per step: what was already shown on a Board, and what was applied to.
     loadSeen: async () => {
       const history = await loadJobsHistory(canvasFilePath);
@@ -139,15 +141,41 @@ export function registerBoardIntakeHandlers(ctx) {
     const deps = intakeDeps({ canvasFilePath, storePath, nodeId, signal });
     const state = await loadBoardListingState(storePath);
     const boardCareer = typeof careerSnapshotId === 'string' && careerSnapshotId ? careerSnapshotId : null;
+    const telemetry = getScopedJobsTelemetry();
+    const startedAt = Date.now();
+    const held = (summary) => ({ heldScored: summary.scored, heldFiltered: summary.filtered, heldWaiting: summary.waiting, heldUnscored: summary.unscored });
+    const newestStatusAt = streams => Math.max(0, ...Object.values(streams || {}).map(stream => Number(stream?.status?.at) || 0)) || null;
+    const previous = telemetry.boardIntake;
+    const record = { ts: startedAt, startedAt, running: true, reevaluation: !!(reevaluate && REEVALUATION_SELECTORS[reevaluate]), ...held(summarizeBoardListingState(state)) };
+    telemetry.boardIntake = record;
     let result;
+    try {
     if (reevaluate && REEVALUATION_SELECTORS[reevaluate]) {
       result = await runBoardReevaluationStep({ state, select: (row, run) => REEVALUATION_SELECTORS[reevaluate](row, run, boardCareer), deletedKeys, careerSnapshotId: boardCareer, deps });
     } else {
       result = await runBoardIntakeStep({ streamIds: normalizedIds(streamIds), state, deletedKeys, careerSnapshotId: boardCareer, deps });
     }
+    } catch (error) {
+      Object.assign(record, { ts: Date.now(), running: false, error: true, errorCode: error?.code || null });
+      throw error;
+    }
     await compactBoardListingStore(storePath, { now: Date.now() }).catch(() => false);
-    return { success: true, ...result, summary: summarizeBoardListingState(await loadBoardListingState(storePath)) };
-  });
+    const summary = summarizeBoardListingState(await loadBoardListingState(storePath));
+    const { counts } = result;
+    const worked = counts.read > counts.unchanged;
+    Object.assign(record, counts, held(summary), {
+      ts: Date.now(), durationMs: Date.now() - startedAt, running: false, caughtUp: result.done === true, newestStatusAt: newestStatusAt(result.streams),
+    });
+    // An idle check says nothing new: the report keeps the latest step that did something.
+    if (!worked && previous && !previous.running && !previous.error) {
+      // Written into the record itself: a build that started meanwhile already holds it.
+      Object.assign(record, previous, held(summary), { caughtUp: result.done === true, newestStatusAt: record.newestStatusAt ?? previous.newestStatusAt ?? null });
+    }
+    if (worked) {
+      logger.info(`[BoardIntake][${nodeId}] step judged ${counts.read - counts.unchanged} listing(s) in ${record.durationMs}ms: ${counts.scored} scored, ${counts.filtered} filtered, ${counts.role} wrong role, ${counts.waiting} waiting, ${counts.unscored} unscored; ${result.done ? 'caught up' : 'more to read'}`);
+    }
+    return { success: true, ...result, summary };
+  }, { logTaskRegistration: false });
 
   // What the Board holds now: the scored listings its cards are built from,
   // the listings preferences ruled out, the latest status of each stream.

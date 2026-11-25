@@ -39,7 +39,7 @@ import {
   waitForRendererCommitFrame,
 } from '../../../../shared/src/nodes/jobsearch/manualAiRunReceipts';
 import { deleteChildrenByHubId } from '../../../../shared/src/nodes/_shared/hubChildCleanup';
-import { boardDeletedJobKeys, splitBoardDeletedJobs } from '../../../../shared/src/utils/jobListingIdentity.js';
+import { boardDeletedJobKeys, dropDeletedFromBuild, splitBoardDeletedJobs } from '../../../../shared/src/utils/jobListingIdentity.js';
 import { JobBoardStreamStatus } from './jobboard/JobBoardStreamStatus.jsx';
 import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLinks.js';
 import { holdJobBoardIntake, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
@@ -1610,6 +1610,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   const intakeHoldReleaseRef = useRef(null);
   const [intakeNotice, setIntakeNotice] = useState(null);
   const [intakeChecking, setIntakeChecking] = useState(false);
+  // Saved listings are left to read: more jobs are on their way even if the search has stopped.
+  const [intakeBacklog, setIntakeBacklog] = useState(false);
   const intakeStreamKey = connectedModuleIds.join('\n');
   const boardCareerSnapshotIdForIntake = boardOwnCareerSnapshotId(data) || null;
   const dismissedKeysRef = useRef(data.dismissedJobKeys);
@@ -1683,6 +1685,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           if (stopped) return;
           if (!result?.success) throw new Error(result?.error || 'The Job Board could not take new listings.');
           done = result.done === true;
+          setIntakeBacklog(!done);
           failures = 0;
           setIntakeNotice(null);
           const changed = Object.entries(result.counts || {}).some(([key, value]) => key !== 'unchanged' && key !== 'read' && value > 0);
@@ -1693,6 +1696,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         if (stopped) return;
         failures += 1;
         done = true;
+        setIntakeBacklog(false);
         setIntakeNotice(String(error?.message || error).slice(0, 240));
         EventLogger.log(`[JobBoard] listing intake step failed id=${id} failures=${failures}`);
       } finally {
@@ -1702,7 +1706,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       if (!stopped) timer = setTimeout(tick, nextJobBoardIntakeDelayMs({ done, failures }));
     };
     refresh().catch(() => {}).finally(() => { if (!stopped) tick(); });
-    return () => { stopped = true; if (timer) clearTimeout(timer); };
+    return () => { stopped = true; if (timer) clearTimeout(timer); setIntakeBacklog(false); setIntakeChecking(false); };
   }, [boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, id, intakeStreamKey]);
 
   const handleCombine = useCallback(async (options = {}) => {
@@ -2258,6 +2262,21 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // started on it meanwhile is kept too. Only one with no row to belong to
       // (or a planned card that is gone) makes this plan unusable.
       const liveCardsAtFence = getNodes().filter(node => node?.type === 'jobcard' && node?.data?.hubId === id);
+      // A card the user deleted while this build ran must not be made again.
+      const deletedDuringBuild = dropDeletedFromBuild(union, bucketTree, boardDeletedJobKeys(getNode(id)?.data?.dismissedJobKeys, liveCardsAtFence));
+      if (!deletedDuringBuild.usable) {
+        autoResumedManualAiRunRef.current = null;
+        await completeManualAiRun(manualAiRunId);
+        EventLogger.log(`[JobBoard] combine superseded before commit id=${id} reason=cards-deleted-during-build rows=${deletedDuringBuild.removed.length}`);
+        return { status: 'superseded' };
+      }
+      if (deletedDuringBuild.removed.length > 0) {
+        union = deletedDuringBuild.rows;
+        bucketTree = deletedDuringBuild.bucketTree;
+        mergeStats.deletedRemoved = (mergeStats.deletedRemoved || 0) + deletedDuringBuild.removed.length;
+        deletedOriginIdsAtCombine.push(...deletedDuringBuild.removed.map(job => job?.originHubId).filter(Boolean));
+        EventLogger.log(`[JobBoard] combine left out ${deletedDuringBuild.removed.length} job(s) deleted while it ran id=${id}`);
+      }
       union = reuseLiveBoardCards(union, liveCardsAtFence);
       const liveBoardCardIds = new Set(liveCardsAtFence.map(card => card.id));
       const reusedCardIds = new Set(union.map(job => job?.reuseCardId).filter(Boolean));
@@ -2527,7 +2546,9 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     const delay = jobBoardRebuildDelayMs({
       behind: boardBehindListings,
       canBuild: boardCanBuildNow,
-      streamActive: anyStreamActive,
+      // Listings still being judged arrive like a live search's: without this a
+      // backlog rebuilt the whole Board seconds after each build ended.
+      streamActive: anyStreamActive || intakeChecking || intakeBacklog,
       lastBuildEndedAt: lastBuildEndedAtRef.current,
       failures: rebuildFailuresRef.current,
     });
@@ -2545,7 +2566,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     }, delay);
     return () => clearTimeout(timer);
     // intakeVersion restarts the quiet period each time a listing arrives.
-  }, [anyStreamActive, boardBehindListings, boardCanBuildNow, intakeVersion, liveSignature]);
+  }, [anyStreamActive, boardBehindListings, boardCanBuildNow, intakeBacklog, intakeChecking, intakeVersion, liveSignature]);
 
 
   // ── Single-stage reruns ─────────────────────────────────────────────────

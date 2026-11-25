@@ -13,6 +13,7 @@ import { jobAnalysisOperationAuthorityReceipt, withCurrentJobAnalysisOperationAu
 import { buildScoredJob } from '../../../../../shared/electron/ipc/jobBatchReconcile.js';
 import { JOB_GAP_REVIEW_BATCH_SIZE, JOB_GAP_REVIEW_SCHEMA, JOB_GAP_REVIEW_TASK } from '../../../../../shared/electron/ipc/jobGapReview.js';
 import { confirmSimilarJobLocationPairs } from '../jobLocationConsolidation.js';
+import { COMPANY_RESEARCH_VERSION } from '../../../../../shared/electron/ipc/companyResearchVersion.js';
 import { researchDeferredJobPreferences } from '../../../../../shared/electron/ipc/jobPreferences.js';
 import { SOURCE_HEALTH_WARNING_CODE } from '../../../../../shared/electron/ipc/jobSourceHealth.js';
 import { dedupAgainstHistory, stageDisplayedJobsHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
@@ -358,18 +359,28 @@ export function registerBoardHandlers(ctx) {
   // official text materially differs, and deferred company research. Rows below
   // the threshold pass through untouched; a confirmed-closed one is reported for
   // removal. Indexes are into the request, so the renderer can keep protected cards.
-  handleSafe('settle-board-research', async (event, { jobs, nodeId, manualAiRunId, officialLookups = 0 } = {}, signal) => {
+  handleSafe('settle-board-research', async (event, { jobs, nodeId, manualAiRunId, officialLookups = 0, researchRemovals = [] } = {}, signal) => {
     if (!Array.isArray(jobs)) throw new Error('Board research requires a jobs array.');
     const telemetry = getScopedJobsTelemetry();
     const rows = jobs.slice();
     const counts = { ...summarizeResearchEligibility(rows), officialLookups: Math.max(0, Number(officialLookups) || 0),
       livenessVisited: 0, livenessRechecked: 0, livenessStillPending: 0, officialDuplicatesDropped: 0, closedDropped: 0,
       belowFitClosedDropped: 0, rescoreAttempted: 0, rescoreChanged: 0, rescoreFellBelow: 0, rescoreFailed: 0,
-      preferenceRows: 0, preferenceRequests: 0, preferenceFiltered: 0, preferenceFailed: 0 };
+      preferenceRows: 0, preferenceRequests: 0, preferenceFiltered: 0, preferenceFailed: 0, preferenceReused: 0 };
     telemetry.boardResearch = { ts: Date.now(), ...counts };
     const dropped = new Map();
     try {
     const eligibleIndexes = () => rows.flatMap((job, index) => (!dropped.has(index) && isResearchEligible(job) ? [index] : []));
+
+    // Company research already removed this job in an earlier build of the same
+    // listings: it owes no further check.
+    const removedEarlier = new Set(Array.isArray(researchRemovals) ? researchRemovals : []);
+    for (const index of eligibleIndexes()) {
+      const assessment = removedEarlier.has(index) ? rows[index]?.preferenceAssessment : null;
+      if (assessment?.status !== 'filtered' || assessment.companyResearchPending || assessment.companyResearchVersion !== COMPANY_RESEARCH_VERSION) continue;
+      dropped.set(index, 'preference-filtered');
+      counts.preferenceReused += 1;
+    }
 
     if (eligibleIndexes().some(index => normalizeListingLiveness(rows[index]?.listingLiveness)?.verdict === 'pending')) {
       const indexes = eligibleIndexes();

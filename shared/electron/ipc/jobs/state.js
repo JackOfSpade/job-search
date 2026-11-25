@@ -95,6 +95,7 @@ export function createJobsTelemetry() {
   //   roleBandFailureDetails: [{ role, reason }] }  // detail lists capped at 5
   compensation: null,
   boardResearch: null,
+  boardIntake: null,
   bucketing: null, // { ts, input, categories, placed, missing, duplicated, model, strategy, blocked, capability, errorCode, error } — failure details distinguish an explicit capability denial from a provider error; neither produces a new board
   // Per-source job-source-progress event trail for the current search, captured
   // in the main process so it survives the source-card nodes being deleted (the
@@ -159,6 +160,7 @@ export const LEGACY_JOBS_TELEMETRY_CHANNELS = new Set([
   'research-job-compensation',
   'bucket-jobs',
   'settle-board-research',
+  'board-intake-step',
 ]);
 // One exported object, never replaced: reset reassigns its fields, so every
 // importer always reads the current maps. The request pins (boardByRequest,
@@ -196,8 +198,11 @@ export function boardJobsTelemetry(context, sender, nodeId) {
   if (!telemetry || context.channel === 'bucket-jobs') {
     // The research stage runs just before taxonomy within the same Combine.
     const boardResearch = telemetry?.boardResearch;
+    // Intake keeps running beside a build.
+    const boardIntake = telemetry?.boardIntake;
     telemetry = createJobsTelemetry();
     if (boardResearch) telemetry.boardResearch = boardResearch;
+    if (boardIntake) telemetry.boardIntake = boardIntake;
     telemetry.boardNodeId = nodeId;
     telemetry.windowId = sender.id ?? null;
     jobsTelemetryRegistry.boardCanvasScope.set(telemetry, canvasScope);

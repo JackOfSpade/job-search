@@ -3,9 +3,9 @@
  *
  * The Board never asks a Job Search for anything. It reads each stream from its
  * own saved position, judges what it reads, and saves the outcome
- * (boardListingStore.js). A step takes a small number of records so that an
- * interrupted step redoes little; the caller repeats steps until every stream
- * is at its end.
+ * (boardListingStore.js). A step judges its listings in small batches, several
+ * at once, and saves each batch as it finishes, so an interrupted step redoes
+ * little; the caller repeats steps until every stream is at its end.
  *
  * For each new or changed listing, in order:
  *   1. already decided and unchanged → nothing to do;
@@ -19,16 +19,53 @@
  * Every outside effect comes in through `deps`, so this file has no Electron or
  * AI imports and is tested with plain functions.
  */
-import { jobAndVariantKeys } from '../../../../../shared/src/utils/jobListingIdentity.js';
+import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobListingIdentity.js';
 import { listingHasText } from '../../../../../shared/src/utils/listingContent.js';
 import { boardListingMark } from './boardListingStore.js';
 
-/** Listings judged per step: about one scoring batch, so little is redone after an interruption. */
-export const BOARD_INTAKE_LISTINGS_PER_STEP = 20;
+/** Listings judged together: about one scoring batch. */
+export const BOARD_INTAKE_LISTINGS_PER_BATCH = 20;
+/** Batches judged at once. One fewer than the app's Claude task limit, so other work is not held up by a backlog. */
+export const BOARD_INTAKE_BATCHES_AT_ONCE = 3;
+/** Listings taken per step: several rounds of batches, so a slow batch rarely leaves the others idle. */
+export const BOARD_INTAKE_LISTINGS_PER_STEP = 120;
 /** Stream records read per step (status lines and unchanged re-reads cost nothing). */
 export const BOARD_INTAKE_RECORDS_PER_STEP = 400;
 
 const runKey = (streamId, runId) => `${streamId}\n${runId}`;
+
+/**
+ * Judge `entries` in batches, several at once, saving each batch's rows as soon
+ * as it finishes. After a failure no new batch starts, but batches already
+ * running finish and are saved before the failure is thrown.
+ */
+async function judgeInBatches({ entries, listingsPerBatch, batchesAtOnce, save, ...shared }) {
+  const size = Math.max(1, Math.floor(listingsPerBatch));
+  const batches = [];
+  const byStream = new Map();
+  for (const entry of entries) {
+    if (!byStream.has(entry.streamId)) byStream.set(entry.streamId, []);
+    byStream.get(entry.streamId).push(entry);
+  }
+  for (const list of byStream.values()) {
+    for (let start = 0; start < list.length; start += size) batches.push(list.slice(start, start + size));
+  }
+  let next = 0;
+  let failure = null;
+  const worker = async () => {
+    while (!failure && next < batches.length) {
+      const batch = batches[next++];
+      try {
+        const rows = await judgeListings({ ...shared, entries: batch, streamId: batch[0].streamId });
+        await save(rows);
+      } catch (error) {
+        failure ||= { error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, Math.floor(batchesAtOnce)), batches.length) }, worker));
+  if (failure) throw failure.error;
+}
 
 function emptyCounts() {
   return { read: 0, unchanged: 0, scored: 0, filtered: 0, waiting: 0, unscored: 0, seen: 0, applied: 0, deleted: 0, language: 0, role: 0 };
@@ -48,18 +85,26 @@ function emptyCounts() {
  * @param {function} args.deps.filterLanguage    (jobs) → jobs kept
  * @param {function} args.deps.evaluate          ({ jobs, run, streamId }) → { accepted, filtered, wrongRole }  wrongRole lists indexes; a row in none was not judged and is kept
  * @param {function} args.deps.score             ({ jobs, careerSnapshotId }) → scored rows, same order (a row may come back unscored)
+ * @param {function} [args.deps.readLatestStatus] (streamId) → the newest status in the stream, which a Board with a backlog has not reached yet
  * @param {function} args.deps.save              (records) → saves them durably, in order
  * @returns {{ counts, streams: { [streamId]: { position, atEnd, status } }, done: boolean }}
  */
 export async function runBoardIntakeStep({ streamIds, state, deletedKeys = [], careerSnapshotId = null, deps,
-  listingsPerStep = BOARD_INTAKE_LISTINGS_PER_STEP, recordsPerStep = BOARD_INTAKE_RECORDS_PER_STEP }) {
+  listingsPerStep = BOARD_INTAKE_LISTINGS_PER_STEP, listingsPerBatch = BOARD_INTAKE_LISTINGS_PER_BATCH,
+  batchesAtOnce = BOARD_INTAKE_BATCHES_AT_ONCE, recordsPerStep = BOARD_INTAKE_RECORDS_PER_STEP }) {
   const counts = emptyCounts();
   const streams = {};
-  const deleted = new Set(Array.isArray(deletedKeys) ? deletedKeys : []);
+  const isDeleted = createBoardDeletedMatcher(deletedKeys);
   const ids = [...new Set((Array.isArray(streamIds) ? streamIds : []).filter(id => typeof id === 'string' && id))];
   let seen = null;
   let done = true;
   let budget = Math.max(1, Math.floor(listingsPerStep));
+  // Listings taken from any stream in this step, so two searches that found the
+  // same one never have it judged twice at the same time.
+  const taken = new Map();
+  const reads = [];
+  const newRuns = new Map();
+  let readFailure = null;
 
   for (const streamId of ids) {
     const startPosition = state.positions.get(streamId) || null;
@@ -68,7 +113,14 @@ export async function runBoardIntakeStep({ streamIds, state, deletedKeys = [], c
       done = false;
       continue;
     }
-    const read = await deps.readStream(streamId, startPosition, { limit: recordsPerStep });
+    let read;
+    try {
+      read = await deps.readStream(streamId, startPosition, { limit: recordsPerStep });
+    } catch (error) {
+      // One unreadable stream does not hold back the others.
+      readFailure ||= { error };
+      continue;
+    }
     const records = [];
     const runs = new Map();
     let latestStatus = null;
@@ -93,21 +145,36 @@ export async function runBoardIntakeStep({ streamIds, state, deletedKeys = [], c
       if (!key || !job) { position = record.next; continue; }
       counts.read += 1;
       const mark = boardListingMark(job);
-      const known = candidates.get(key) || state.rows.get(key);
+      const known = taken.get(key) || state.rows.get(key);
       const decidedForGood = known?.state === 'dropped' && ['seen', 'applied', 'deleted'].includes(known.reason);
       // A copy without its text never replaces one the Board has read: a
       // throttled re-read would otherwise take a scored job back to waiting.
       const saysLess = !!known?.job && listingHasText(known.job) && !listingHasText(job);
-      if (saysLess || (!candidates.has(key) && (known?.mark === mark || decidedForGood))) {
+      if (saysLess || (!taken.has(key) && (known?.mark === mark || decidedForGood))) {
         counts.unchanged += 1;
         position = record.next;
         continue;
       }
+      const elsewhere = taken.get(key);
+      if (elsewhere && elsewhere.streamId !== streamId) {
+        if (elsewhere.mark === mark) { counts.unchanged += 1; position = record.next; continue; }
+        // Another search's copy says something else: left for the next step.
+        stoppedEarly = true;
+        break;
+      }
       if (!candidates.has(key) && candidates.size >= budget) { stoppedEarly = true; break; }
-      candidates.set(key, { key, job, mark, streamId, runId: typeof record.runId === 'string' ? record.runId : null, wasShown: state.rows.get(key)?.state === 'scored' });
+      const entry = { key, job, mark, streamId, runId: typeof record.runId === 'string' ? record.runId : null, wasShown: state.rows.get(key)?.state === 'scored' };
+      candidates.set(key, entry);
+      taken.set(key, entry);
       position = record.next;
     }
     budget -= candidates.size;
+    // A Board reading a backlog is hours behind, but what it says about the
+    // search must be what the search is doing now.
+    const newest = deps.readLatestStatus ? await Promise.resolve().then(() => deps.readLatestStatus(streamId)).catch(() => null) : null;
+    if (newest && !(Number(latestStatus?.at) > Number(newest.at))
+      && JSON.stringify(newest) !== JSON.stringify(state.statuses.get(streamId))) latestStatus = newest;
+    else if (newest && Number(latestStatus?.at) < Number(newest.at)) latestStatus = null;
 
     // Judging can take minutes, so what the search is doing is saved first. No
     // position moves here: an interruption reads these records again.
@@ -115,21 +182,26 @@ export async function runBoardIntakeStep({ streamIds, state, deletedKeys = [], c
       await deps.save([...records, ...(latestStatus ? [{ t: 'status', streamId, status: latestStatus }] : [])]);
       records.length = 0;
     }
-    const judged = await judgeListings({
-      entries: [...candidates.values()], streamId, counts, deleted, careerSnapshotId, deps,
-      runFor: runId => runs.get(runId) || state.runs.get(runKey(streamId, runId)) || {},
-      seenLoader: async () => (seen ||= await deps.loadSeen()),
-    });
-    records.push(...judged);
-    if (latestStatus && candidates.size === 0) records.push({ t: 'status', streamId, status: latestStatus });
+    for (const [runId, run] of runs) newRuns.set(runKey(streamId, runId), run);
+    reads.push({ streamId, startPosition, position, records, latestStatus, hasCandidates: candidates.size > 0, atEnd: !stoppedEarly && read.atEnd === true });
+  }
+
+  await judgeInBatches({
+    entries: [...taken.values()], listingsPerBatch, batchesAtOnce, save: deps.save, counts, isDeleted, careerSnapshotId, deps,
+    runFor: (runId, streamId) => newRuns.get(runKey(streamId, runId)) || state.runs.get(runKey(streamId, runId)) || {},
+    seenLoader: () => (seen ||= deps.loadSeen()),
+  });
+
+  for (const { streamId, startPosition, position, records, latestStatus, hasCandidates, atEnd } of reads) {
+    if (latestStatus && !hasCandidates) records.push({ t: 'status', streamId, status: latestStatus });
     const moved = JSON.stringify(position) !== JSON.stringify(startPosition);
-    // The position goes last: never ahead of the rows it covers.
+    // The position goes last, once every batch is saved: never ahead of the rows it covers.
     if (moved) records.push({ t: 'pos', streamId, position });
     if (records.length > 0) await deps.save(records);
-    const atEnd = !stoppedEarly && read.atEnd === true;
     if (!atEnd) done = false;
     streams[streamId] = { position, atEnd, status: latestStatus || state.statuses.get(streamId) || null };
   }
+  if (readFailure) throw readFailure.error;
   return { counts, streams, done };
 }
 
@@ -138,7 +210,7 @@ export async function runBoardIntakeStep({ streamIds, state, deletedKeys = [], c
  * stream intake above and by re-evaluation of listings the Board already holds.
  * Each entry: { key, job, mark, runId, wasShown }.
  */
-async function judgeListings({ entries, streamId, counts, deleted, careerSnapshotId, deps, runFor, seenLoader }) {
+async function judgeListings({ entries, streamId, counts, isDeleted, careerSnapshotId, deps, runFor, seenLoader }) {
   const pending = entries.map(entry => ({ ...entry, state: null, reason: null }));
   const decide = (entry, nextState, reason = null) => {
     entry.state = nextState;
@@ -149,7 +221,9 @@ async function judgeListings({ entries, streamId, counts, deleted, careerSnapsho
   const undecided = () => pending.filter(entry => entry.state == null);
 
   for (const entry of undecided()) {
-    if (jobAndVariantKeys(entry.job).some(key => deleted.has(key))) decide(entry, 'dropped', 'deleted');
+    // A listing already on this Board may be the copy the user kept; the
+    // Board's own build, which sees its cards, decides about those.
+    if (isDeleted({ ...entry.job, listingStreamKey: entry.key }, { copies: !entry.wasShown })) decide(entry, 'dropped', 'deleted');
   }
   // A listing already on this Board is being updated, not seen for the first
   // time: the record of having shown it must not remove it.
@@ -180,7 +254,7 @@ async function judgeListings({ entries, streamId, counts, deleted, careerSnapsho
     byRun.get(id).push(entry);
   }
   for (const [runId, group] of byRun) {
-    const run = runFor(runId);
+    const run = runFor(runId, group[0].streamId || streamId);
     const judged = await deps.evaluate({ jobs: group.map(entry => entry.job), run, streamId: group[0].streamId || streamId });
     // Rows come back as new objects; each names the position it was sent at.
     const acceptedAt = new Map((judged.accepted || []).map(item => [item.index, item.job]));
@@ -223,7 +297,8 @@ async function judgeListings({ entries, streamId, counts, deleted, careerSnapsho
  * a limited number per step; returns how many are left.
  */
 export async function runBoardReevaluationStep({ state, select, deletedKeys = [], careerSnapshotId = null, deps,
-  listingsPerStep = BOARD_INTAKE_LISTINGS_PER_STEP }) {
+  listingsPerStep = BOARD_INTAKE_LISTINGS_PER_STEP, listingsPerBatch = BOARD_INTAKE_LISTINGS_PER_BATCH,
+  batchesAtOnce = BOARD_INTAKE_BATCHES_AT_ONCE }) {
   const counts = emptyCounts();
   // Longest-waiting first, so listings that keep failing cannot hold back the rest.
   const chosen = [...state.rows.values()].filter(row => row.job && select(row, state.runs.get(runKey(row.streamId || '', row.runId)) || {}))
@@ -231,23 +306,13 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
   const batch = chosen.slice(0, Math.max(1, Math.floor(listingsPerStep)));
   if (batch.length === 0) return { counts, remaining: 0, done: true };
   let seen = null;
-  const byStream = new Map();
-  for (const row of batch) {
-    const id = row.streamId || '';
-    if (!byStream.has(id)) byStream.set(id, []);
-    byStream.get(id).push(row);
-  }
-  const records = [];
-  for (const [streamId, rows] of byStream) {
-    records.push(...await judgeListings({
-      entries: rows.map(row => ({ key: row.key, job: stripJudgement(row.job), mark: row.mark, runId: row.runId, streamId, wasShown: row.state === 'scored' })),
-      streamId, counts, deleted: new Set(Array.isArray(deletedKeys) ? deletedKeys : []), careerSnapshotId, deps,
-      runFor: runId => state.runs.get(runKey(streamId, runId)) || {},
-      seenLoader: async () => (seen ||= await deps.loadSeen()),
-    }));
-  }
+  await judgeInBatches({
+    entries: batch.map(row => ({ key: row.key, job: stripJudgement(row.job), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored' })),
+    listingsPerBatch, batchesAtOnce, save: deps.save, counts, isDeleted: createBoardDeletedMatcher(deletedKeys), careerSnapshotId, deps,
+    runFor: (runId, streamId) => state.runs.get(runKey(streamId, runId)) || {},
+    seenLoader: () => (seen ||= deps.loadSeen()),
+  });
   counts.read = batch.length;
-  if (records.length > 0) await deps.save(records);
   return { counts, remaining: chosen.length - batch.length, done: chosen.length === batch.length };
 }
 

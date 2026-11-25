@@ -23,9 +23,16 @@ const finishedLookup = value => {
 /** What a later Combine needs to skip re-researching a row this Board removed, or null. */
 export async function removedLookupEntry(job) {
   const posting = finishedLookup(job?.officialPosting);
-  return posting ? { key: await sourceDigest(job), officialPosting: posting, postedBy: job.postedBy } : null;
+  return posting ? { key: await sourceDigest(job), officialPosting: posting, postedBy: job.postedBy, ...removedByResearch(job) } : null;
 }
-const ruleKeys = assessment => (Array.isArray(assessment?.matches) ? assessment.matches : []).map(match => `${match?.preferenceId}\u0000${match?.criterion}`).sort().join('\u0001');
+// Finished company research that removed the job. Asked again, it can come back
+// unclear and bring back a job the strict rules already removed.
+function removedByResearch(job) {
+  const assessment = job?.preferenceAssessment;
+  return assessment?.status === 'filtered' && !assessment.companyResearchPending && assessment.companyResearchVersion === COMPANY_RESEARCH_VERSION
+    ? { preferenceAssessment: assessment } : {};
+}
+const ruleKeys = assessment => (Array.isArray(assessment?.matches) ? assessment.matches : []).map(match => `${match?.preferenceId}\u0000${match?.criterion}\u0000${match?.strict === true}`).sort().join('\u0001');
 
 /**
  * Accepted Board work on a card for this exact source: a rescore of the same
@@ -76,6 +83,7 @@ export async function runBoardResearchStage(union, {
   const eligibleIndexes = rows.flatMap((job, index) => (isResearchEligible(job) ? [index] : []));
   const savedRemovals = new Map((Array.isArray(removedLookups) ? removedLookups : []).map(entry => [entry?.key, entry]));
   const reusedIndexes = new Set();
+  const researchRemovals = [];
   if (savedRemovals.size) {
     const cardKeys = new Set(existingCards.filter(card => card?.type === 'jobcard' && card.data).map(card => sourceKey(card.data)));
     for (const index of eligibleIndexes) {
@@ -83,7 +91,11 @@ export async function runBoardResearchStage(union, {
       const saved = savedRemovals.get(await sourceDigest(rows[index]));
       const posting = finishedLookup(saved?.officialPosting);
       if (!posting) continue;
-      rows[index] = { ...rows[index], officialPosting: posting, postedBy: saved.postedBy };
+      const { preferenceAssessment } = removedByResearch(saved);
+      const sameRules = preferenceAssessment && rows[index].preferenceAssessment?.companyResearchPending
+        && ruleKeys(preferenceAssessment) === ruleKeys(rows[index].preferenceAssessment);
+      rows[index] = { ...rows[index], officialPosting: posting, postedBy: saved.postedBy, ...(sameRules ? { preferenceAssessment } : {}) };
+      if (sameRules) researchRemovals.push(index);
       reusedIndexes.add(index);
     }
   }
@@ -98,7 +110,8 @@ export async function runBoardResearchStage(union, {
   lookupIndexes.forEach((index, position) => { merged[index] = refreshed.jobs[position]; });
   if (cancelled()) return { cancelled: true };
   onProgress({ label: `Checking ${eligibleIndexes.length} researched job(s)` });
-  const settled = await settle({ jobs: merged, nodeId, manualAiRunId, officialLookups: lookupIndexes.length });
+  const settled = await settle({ jobs: merged, nodeId, manualAiRunId, officialLookups: lookupIndexes.length,
+    ...(researchRemovals.length ? { researchRemovals } : {}) });
   if (cancelled()) return { cancelled: true };
   if (!settled?.success || !Array.isArray(settled.jobs) || settled.jobs.length !== merged.length) {
     if (settled?.cancelled) return { cancelled: true };
@@ -111,7 +124,7 @@ export async function runBoardResearchStage(union, {
   for (const index of removed) {
     const posting = eligible.has(index) ? finishedLookup(settled.jobs[index]?.officialPosting) : null;
     if (!posting || nextRemovedLookups.length >= MAX_BOARD_REMOVED_LOOKUPS) continue;
-    nextRemovedLookups.push({ key: await sourceDigest(rows[index]), officialPosting: posting, postedBy: settled.jobs[index].postedBy });
+    nextRemovedLookups.push({ key: await sourceDigest(rows[index]), officialPosting: posting, postedBy: settled.jobs[index].postedBy, ...removedByResearch(settled.jobs[index]) });
   }
   return { jobs: settled.jobs.filter((_job, index) => !removed.has(index)), counts: settled.counts, removed: removed.size,
     pausedRetries: eligibleIndexes.length - lookupIndexes.length - reusedIndexes.size,

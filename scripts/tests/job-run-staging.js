@@ -2343,7 +2343,7 @@ export default [
     },
   },
   {
-    name: 'job preferences: a partial company-research cache hit preserves the stable employer batch',
+    name: 'job preferences: a settled employer is not researched again beside new ones in its batch',
     run: async () => {
       const plan = {
         version: 1, summary: '',
@@ -2384,13 +2384,15 @@ export default [
       const result = await evaluateJobPreferences({
         jobs, jobPreferences: 'Published learning stipend', preferencePlan: plan, callRaw, callText,
       });
-      assert(JSON.stringify(rawBatches.map(ids => ids.length)) === JSON.stringify([batchSize, 1])
-        && JSON.stringify(assessmentBatches.map(ids => ids.length)) === JSON.stringify([batchSize + 1])
-        && rawBatches[0].includes(primedId)
+      assert(JSON.stringify(rawBatches.map(ids => ids.length)) === JSON.stringify([batchSize - 1, 1])
+        && JSON.stringify(assessmentBatches.map(ids => ids.length)) === JSON.stringify([batchSize])
+        && primedId && !rawBatches.flat().includes(primedId) && !assessmentBatches.flat().includes(primedId)
+        && result.acceptedJobs.every(job => job.preferenceAssessment.matches[0].outcome === 'confirmed')
+        && result.acceptedJobs.every((job, index, all) => all.findIndex(other => other.preferenceAssessment.matches[0].sourceUrls[0] === job.preferenceAssessment.matches[0].sourceUrls[0]) === index)
         && JOB_PREFERENCE_RESEARCH_BATCH_ASSESSMENT_SCHEMA.properties.assessments.maxItems === JOB_PREFERENCE_RESEARCH_ASSESSMENT_MAX_ITEMS
         && result.acceptedJobs.length === batchSize + 1,
-      `a lone cache hit must reissue its complete stable ${batchSize}-item partition instead of shifting the other employers or response identities`);
-      return { batchSizes: rawBatches.map(ids => ids.length), retainedPrimedIdentity: true };
+      `a cached employer must keep its answer without shifting the other employers' batches, got ${JSON.stringify({ raw: rawBatches.map(ids => ids.length), assessed: assessmentBatches.map(ids => ids.length) })}`);
+      return { batchSizes: rawBatches.map(ids => ids.length), cachedEmployerSkipped: true };
     },
   },
   {
