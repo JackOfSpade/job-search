@@ -1,175 +1,134 @@
 /**
- * BigQuery side of the listing archive (the archive itself — its local index
- * and the reuse of past-date results — belongs to the Coordinator work).
+ * BigQuery side of the listing archive
+ * (docs/coordinator-only-scraping-and-listing-archive.md, "The BigQuery
+ * interface it needs"). The archive itself — keys, local index, serving
+ * rules, eviction — belongs to the Coordinator work and works without this.
  *
- * An archive key names one search: platform + query + location + search
- * filters, normalized and hashed. Three record kinds:
- *   coverage  a date range of that search that a run fully covered
- *   cards     results-page card data seen for that search
- *   details   a listing's detail (description) text, one row per distinct text
+ * Write: onArchiveAppend(records[]) after each batched archive write.
+ *   - append-only, idempotent (dedup_key = the record's recordId), non-blocking
+ *     (rows go to the local outbox; no network), best effort (never throws, a
+ *     bad record is skipped) and bounded (per call, and by the outbox size cap).
+ *   - a record with kind 'coverage' goes to `listing_coverage`, every other
+ *     record to `listing_archive`.
+ * Read: queryListingArchive / queryListingCoverage, batch queries for a manual
+ * rehydrate after a local wipe. Never on a run's path: rows reach BigQuery
+ * only when the outbox flushes (minutes).
  *
- * Writes are outbox rows (no network, never throw, no-op when the mirror is
- * off). Reads are batch queries against the permanent copy and see rows once
- * the outbox has flushed (minutes), so a run's own hot path should read the
- * local archive and use these for history beyond local retention.
+ * Record fields read (all others are kept verbatim in the `record` JSON):
+ *   recordId       required stable id, e.g. sha256(key + contentHash + scrapedAt)
+ *   schemaVersion  integer version of the record shape (default 1)
+ *   kind           'card' | 'detail' | 'sighting' | 'tombstone' | 'coverage' | ...
+ *   platform, searchKey, listingKey (or key), contentHash, scrapedAt
+ *   coveredFrom, coveredTo   ISO days, coverage records only
  */
-import crypto from 'node:crypto';
-import { buildBigQueryRow, enqueueBigQueryRows, isBigQueryOutboxConfigured, stableStringify } from './bigQueryOutbox.js';
+import { buildBigQueryRow, enqueueBigQueryRows, isBigQueryOutboxConfigured } from './bigQueryOutbox.js';
 import { getBigQueryClient } from './bigQueryClient.js';
 
+export const LISTING_ARCHIVE_TABLE = 'listing_archive';
+export const LISTING_COVERAGE_TABLE = 'listing_coverage';
+export const ARCHIVE_APPEND_MAX_RECORDS = 5000;
+
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const RECORD_ID = /^[A-Za-z0-9_.:-]{8,128}$/;
+const text = value => (value === undefined || value === null || value === '' ? null : String(value));
 const day = (value) => {
   if (typeof value === 'string' && ISO_DAY.test(value)) return value;
-  const time = value instanceof Date ? value.getTime() : Date.parse(value ?? '') || Number(value);
+  const time = typeof value === 'number' ? value : Date.parse(value ?? '');
   return Number.isFinite(time) && time > 0 ? new Date(time).toISOString().slice(0, 10) : null;
 };
-const text = value => (value === undefined || value === null || value === '' ? null : String(value));
-const norm = value => String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+const stamp = (value) => {
+  const time = typeof value === 'number' ? value : Date.parse(value ?? '');
+  return Number.isFinite(time) && time > 0 ? new Date(time).toISOString() : null;
+};
 
-/** Filters with empty values dropped and keys sorted, so equal searches compare equal. */
-export function normalizeArchiveFilters(filters) {
-  if (!filters || typeof filters !== 'object') return {};
-  const out = {};
-  for (const key of Object.keys(filters).sort()) {
-    const value = filters[key];
-    if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) continue;
-    out[key] = Array.isArray(value) ? [...value].map(String).sort() : value;
+let skipped = 0;
+/** Records skipped as malformed or over the per-call bound, since start (diagnostics). */
+export function archiveAppendSkipped() { return skipped; }
+
+function rowFor(record) {
+  const recordId = typeof record?.recordId === 'string' ? record.recordId.trim() : '';
+  if (!RECORD_ID.test(recordId)) return null;
+  const version = Number.isInteger(record.schemaVersion) && record.schemaVersion > 0 ? record.schemaVersion : 1;
+  const scrapedAt = stamp(record.scrapedAt);
+  const coverage = record.kind === 'coverage';
+  const table = coverage ? LISTING_COVERAGE_TABLE : LISTING_ARCHIVE_TABLE;
+  const columns = coverage
+    ? {
+      schema_version: version, platform: text(record.platform), search_key: text(record.searchKey),
+      covered_from: day(record.coveredFrom), covered_to: day(record.coveredTo), scraped_at: scrapedAt, record,
+    }
+    : {
+      schema_version: version, record_kind: text(record.kind), platform: text(record.platform),
+      search_key: text(record.searchKey), listing_key: text(record.listingKey ?? record.key),
+      content_hash: text(record.contentHash), scraped_at: scrapedAt, record,
+    };
+  const row = buildBigQueryRow(table, { identity: recordId, recordedAt: scrapedAt ?? undefined, columns });
+  // The archive's own id is the dedup key, so its repeats fold everywhere.
+  row.dedup_key = recordId.toLowerCase();
+  return { table, row };
+}
+
+/**
+ * Queue archive records for the permanent copy. Returns how many were queued
+ * (0 when the mirror is off). Never throws and never waits.
+ */
+export function onArchiveAppend(records) {
+  if (!isBigQueryOutboxConfigured() || !Array.isArray(records) || !records.length) return 0;
+  try {
+    const list = records.slice(0, ARCHIVE_APPEND_MAX_RECORDS);
+    skipped += records.length - list.length;
+    const byTable = { [LISTING_ARCHIVE_TABLE]: [], [LISTING_COVERAGE_TABLE]: [] };
+    for (const record of list) {
+      let built = null;
+      try { built = rowFor(record); } catch { built = null; }
+      if (!built) { skipped += 1; continue; }
+      byTable[built.table].push(built.row);
+    }
+    return enqueueBigQueryRows(LISTING_ARCHIVE_TABLE, byTable[LISTING_ARCHIVE_TABLE])
+      + enqueueBigQueryRows(LISTING_COVERAGE_TABLE, byTable[LISTING_COVERAGE_TABLE]);
+  } catch {
+    return 0;
   }
-  return out;
 }
 
-export function listingArchiveSearch({ platform, query, location, filters } = {}) {
-  const search = { platform: norm(platform), query: norm(query), location: norm(location), filters: normalizeArchiveFilters(filters) };
-  if (!search.platform) throw new Error('A listing archive search needs a platform.');
-  return search;
-}
+// ---------------------------------------------------------------- reads (manual rehydrate)
 
-/** Stable 32-hex id of one search (platform, query, location, filters). */
-export function listingArchiveKey(search) {
-  const normal = listingArchiveSearch(search);
-  return crypto.createHash('sha256').update(stableStringify(normal)).digest('hex').slice(0, 32);
-}
-
-const filtersHash = filters => crypto.createHash('sha256').update(stableStringify(filters)).digest('hex').slice(0, 16);
+const parse = value => { try { return JSON.parse(value); } catch { return null; } };
 
 /**
- * Record that a run fully covered [coveredFrom, coveredTo] (inclusive ISO
- * days) of a search. `complete: false` records a partial pass.
+ * Archive records of one search key scraped within [from, to] (ISO days or
+ * times, either open), one per recordId, oldest first. Returns the original
+ * records as published.
  */
-export function recordListingArchiveCoverage({ platform, query, location, filters, coveredFrom, coveredTo, runId = null, cardCount = null, complete = true, extra = null } = {}) {
-  if (!isBigQueryOutboxConfigured()) return 0;
-  try {
-    const search = listingArchiveSearch({ platform, query, location, filters });
-    const archiveKey = listingArchiveKey(search);
-    const from = day(coveredFrom);
-    const to = day(coveredTo);
-    if (!from || !to || from > to) throw new Error('Coverage needs coveredFrom <= coveredTo (ISO days).');
-    return enqueueBigQueryRows('listing_archive_coverage', [buildBigQueryRow('listing_archive_coverage', {
-      identity: { archiveKey, from, to, runId, complete: Boolean(complete) },
-      columns: {
-        archive_key: archiveKey, platform: search.platform, query: search.query || null, location: search.location || null,
-        filters: search.filters, filters_hash: filtersHash(search.filters), covered_from: from, covered_to: to,
-        run_id: text(runId), card_count: Number.isFinite(Number(cardCount)) && cardCount !== null ? Math.trunc(Number(cardCount)) : null,
-        complete: Boolean(complete), payload: extra && typeof extra === 'object' ? extra : null,
-      },
-    })]);
-  } catch { return 0; }
-}
-
-/**
- * Record results-page cards of a search. Each card: { listingKey, postedDate?,
- * page?, title?, company?, location?, url?, card (the full card object) }.
- * A card seen again with the same content on the same day is one row.
- */
-export function recordListingArchiveCards({ platform, query, location, filters, runId = null, seenAt = Date.now(), cards = [] } = {}) {
-  if (!isBigQueryOutboxConfigured()) return 0;
-  try {
-    const search = listingArchiveSearch({ platform, query, location, filters });
-    const archiveKey = listingArchiveKey(search);
-    const seenDate = day(seenAt);
-    const rows = (Array.isArray(cards) ? cards : []).filter(card => card && text(card.listingKey)).map(card => buildBigQueryRow('listing_archive_cards', {
-      identity: { archiveKey, listingKey: String(card.listingKey), seenDate, card: card.card ?? null },
-      recordedAt: seenAt,
-      columns: {
-        archive_key: archiveKey, platform: search.platform, listing_key: String(card.listingKey),
-        posted_date: day(card.postedDate), seen_date: seenDate, run_id: text(runId),
-        page: Number.isInteger(card.page) ? card.page : null, title: text(card.title), company: text(card.company),
-        location: text(card.location), url: text(card.url), card: card.card && typeof card.card === 'object' ? card.card : null,
-      },
-    }));
-    return enqueueBigQueryRows('listing_archive_cards', rows);
-  } catch { return 0; }
-}
-
-/** Record a listing's detail text; the same text for the same listing is one row. */
-export function recordListingArchiveDetail({ platform, listingKey, detailText, fetchedAt = Date.now(), extra = null } = {}) {
-  if (!isBigQueryOutboxConfigured()) return 0;
-  try {
-    const plat = norm(platform);
-    const key = text(listingKey);
-    const body = typeof detailText === 'string' ? detailText : '';
-    if (!plat || !key || !body) return 0;
-    const sha = crypto.createHash('sha256').update(body).digest('hex');
-    return enqueueBigQueryRows('listing_archive_details', [buildBigQueryRow('listing_archive_details', {
-      identity: { platform: plat, listingKey: key, sha },
-      recordedAt: fetchedAt,
-      columns: {
-        platform: plat, listing_key: key, detail_sha256: sha, detail_text: body,
-        fetched_at: new Date(Number(fetchedAt) || Date.parse(fetchedAt) || Date.now()).toISOString(),
-        payload: extra && typeof extra === 'object' ? extra : null,
-      },
-    })]);
-  } catch { return 0; }
-}
-
-// ---------------------------------------------------------------- reads (batch)
-
-/** Covered ranges of a search that overlap [from, to], oldest first. */
-export async function queryListingArchiveCoverage(search, { from = null, to = null, client = getBigQueryClient() } = {}) {
-  const archiveKey = listingArchiveKey(search);
+export async function queryListingArchive({ searchKey, from = null, to = null, kinds = null, limit = 100000, client = getBigQueryClient() } = {}) {
+  if (typeof searchKey !== 'string' || !searchKey) throw new Error('A search key is required.');
   const { rows } = await client.query({
-    query: `SELECT archive_key, covered_from, covered_to, run_id, card_count, complete, recorded_at
-      FROM ${client.tableRef('listing_archive_coverage_dedup')}
-      WHERE archive_key = @archiveKey AND complete
-        AND (@from IS NULL OR covered_to >= DATE(@from)) AND (@to IS NULL OR covered_from <= DATE(@to))
+    query: `SELECT TO_JSON_STRING(record) AS record
+      FROM ${client.tableRef(`${LISTING_ARCHIVE_TABLE}_dedup`)}
+      WHERE search_key = @searchKey
+        AND (@from IS NULL OR scraped_at >= TIMESTAMP(@from))
+        AND (@to IS NULL OR scraped_at < TIMESTAMP_ADD(TIMESTAMP(@to), INTERVAL 1 DAY))
+        AND (ARRAY_LENGTH(@kinds) = 0 OR record_kind IN UNNEST(@kinds))
+      ORDER BY scraped_at
+      LIMIT @limit`,
+    params: { searchKey, from: day(from), to: day(to), kinds: Array.isArray(kinds) ? kinds.map(String) : [], limit: Math.max(1, Math.min(1000000, Math.trunc(limit))) },
+    types: { from: 'STRING', to: 'STRING', kinds: ['STRING'] },
+  });
+  return rows.map(row => parse(row.record)).filter(Boolean);
+}
+
+/** Coverage records of one search key whose interval overlaps [from, to], oldest first. */
+export async function queryListingCoverage({ searchKey, from = null, to = null, client = getBigQueryClient() } = {}) {
+  if (typeof searchKey !== 'string' || !searchKey) throw new Error('A search key is required.');
+  const { rows } = await client.query({
+    query: `SELECT TO_JSON_STRING(record) AS record
+      FROM ${client.tableRef(`${LISTING_COVERAGE_TABLE}_dedup`)}
+      WHERE search_key = @searchKey
+        AND (@from IS NULL OR covered_to >= DATE(@from))
+        AND (@to IS NULL OR covered_from <= DATE(@to))
       ORDER BY covered_from, covered_to`,
-    params: { archiveKey, from: day(from), to: day(to) },
+    params: { searchKey, from: day(from), to: day(to) },
     types: { from: 'STRING', to: 'STRING' },
   });
-  return rows.map(row => ({ ...row, covered_from: row.covered_from?.value ?? row.covered_from, covered_to: row.covered_to?.value ?? row.covered_to }));
-}
-
-/** The newest card per listing of a search, optionally limited to a posted-date range. */
-export async function queryListingArchiveCards(search, { postedFrom = null, postedTo = null, limit = 5000, client = getBigQueryClient() } = {}) {
-  const archiveKey = listingArchiveKey(search);
-  const { rows } = await client.query({
-    query: `SELECT listing_key, posted_date, seen_date, title, company, location, url, TO_JSON_STRING(card) AS card
-      FROM ${client.tableRef('listing_archive_cards')}
-      WHERE archive_key = @archiveKey
-        AND (@postedFrom IS NULL OR posted_date >= DATE(@postedFrom)) AND (@postedTo IS NULL OR posted_date <= DATE(@postedTo))
-      QUALIFY ROW_NUMBER() OVER (PARTITION BY listing_key ORDER BY recorded_at DESC) = 1
-      ORDER BY posted_date DESC LIMIT @limit`,
-    params: { archiveKey, postedFrom: day(postedFrom), postedTo: day(postedTo), limit: Math.max(1, Math.min(100000, Math.trunc(limit))) },
-    types: { postedFrom: 'STRING', postedTo: 'STRING' },
-  });
-  return rows.map(row => ({
-    ...row,
-    posted_date: row.posted_date?.value ?? row.posted_date,
-    seen_date: row.seen_date?.value ?? row.seen_date,
-    card: row.card ? JSON.parse(row.card) : null,
-  }));
-}
-
-/** The newest detail text per listing key of a platform. */
-export async function queryListingArchiveDetails(platform, listingKeys, { client = getBigQueryClient() } = {}) {
-  const keys = [...new Set((Array.isArray(listingKeys) ? listingKeys : []).map(String))].slice(0, 10000);
-  if (!keys.length) return [];
-  const { rows } = await client.query({
-    query: `SELECT listing_key, detail_text, detail_sha256, fetched_at
-      FROM ${client.tableRef('listing_archive_details')}
-      WHERE platform = @platform AND listing_key IN UNNEST(@keys)
-      QUALIFY ROW_NUMBER() OVER (PARTITION BY listing_key ORDER BY fetched_at DESC) = 1`,
-    params: { platform: norm(platform), keys },
-  });
-  return rows.map(row => ({ ...row, fetched_at: row.fetched_at?.value ?? row.fetched_at }));
+  return rows.map(row => parse(row.record)).filter(Boolean);
 }

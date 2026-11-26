@@ -18,13 +18,7 @@ import { AI_REPLAY_MIRROR_PER_TASK_PER_DAY, boardListingEntries, mirrorAiReplayS
 import { BIGQUERY_TABLES, dedupViewSql } from '../../shared/electron/bigquery/bigQueryTables.js';
 import { createBigQueryClient } from '../../shared/electron/bigquery/bigQueryClient.js';
 import { runBigQueryBackfill } from '../../shared/electron/bigquery/bigQueryBackfill.js';
-import {
-  listingArchiveKey,
-  queryListingArchiveCoverage,
-  recordListingArchiveCards,
-  recordListingArchiveCoverage,
-  recordListingArchiveDetail,
-} from '../../shared/electron/bigquery/listingArchiveStore.js';
+import { onArchiveAppend, queryListingArchive, queryListingCoverage, ARCHIVE_APPEND_MAX_RECORDS } from '../../shared/electron/bigquery/listingArchiveStore.js';
 import { appendJobListingStreamRecords } from '../../shared/electron/ipc/jobListingStream.js';
 
 function scratch() { return fs.mkdtempSync(path.join(os.tmpdir(), 'bigquery-store-')); }
@@ -81,7 +75,7 @@ export default [{
     configureBigQueryOutbox({ root: null });
     assert.equal(enqueueBigQueryRows('records', [sampleRow(1)]), 0);
     assert.equal(mirrorListingStreamRecords('s', [{ v: 1, type: 'listing', at: 1, key: 'k', job: {} }]), 0);
-    assert.equal(recordListingArchiveDetail({ platform: 'indeed', listingKey: 'k', detailText: 'x' }), 0);
+    assert.equal(onArchiveAppend([{ recordId: 'a'.repeat(64), kind: 'card' }]), 0);
     assert.equal(await flushBigQueryBuffer(), 0);
   },
 }, {
@@ -255,34 +249,57 @@ export default [{
     });
   },
 }, {
-  name: 'bigquery: listing archive keys normalize the search and rows validate their ranges',
+  name: 'bigquery: onArchiveAppend routes archive and coverage records, folds repeats by recordId and skips bad records',
   async run() {
-    const key = listingArchiveKey({ platform: 'Indeed', query: ' AI  Engineer ', location: 'Toronto', filters: { remote: true, jobType: ['b', 'a'], empty: '' } });
-    assert.equal(key, listingArchiveKey({ platform: 'indeed', query: 'ai engineer', location: 'toronto', filters: { jobType: ['a', 'b'], remote: true } }));
-    assert.notEqual(key, listingArchiveKey({ platform: 'indeed', query: 'ai engineer', location: 'toronto', filters: { remote: false } }));
-    assert.throws(() => listingArchiveKey({ query: 'x' }), /platform/);
     await withOutbox(async () => {
-      const search = { platform: 'indeed', query: 'ai engineer', location: 'toronto' };
-      assert.equal(recordListingArchiveCoverage({ ...search, coveredFrom: '2026-11-02', coveredTo: '2026-11-01' }), 0);
-      assert.equal(recordListingArchiveCoverage({ ...search, coveredFrom: '2026-11-01', coveredTo: '2026-11-07', runId: 'r', cardCount: 40 }), 1);
-      assert.equal(recordListingArchiveCards({ ...search, runId: 'r', seenAt: '2026-11-07T12:00:00Z', cards: [{ listingKey: 'k1', postedDate: '2026-11-05', title: 'T', card: { a: 1 } }, { title: 'no key' }] }), 1);
-      assert.equal(recordListingArchiveDetail({ platform: 'indeed', listingKey: 'k1', detailText: 'Full text' }), 1);
-      assert.equal(recordListingArchiveDetail({ platform: 'indeed', listingKey: 'k1', detailText: 'Full text' }), 0, 'the same text is one row');
+      const id = n => `${n}`.padStart(64, 'a');
+      const card = { recordId: id(1), schemaVersion: 2, kind: 'card', platform: 'glassdoor', searchKey: 'sk1', key: 'L1', contentHash: 'h1', scrapedAt: '2026-11-20T10:00:00Z', card: { title: 'T' } };
+      const coverage = { recordId: id(2), kind: 'coverage', platform: 'glassdoor', searchKey: 'sk1', coveredFrom: '2026-11-01', coveredTo: '2026-11-07', scrapedAt: 1795000000000 };
+      assert.equal(onArchiveAppend([card, coverage, { kind: 'card' }, null, { recordId: 'short' }]), 2);
+      assert.equal(onArchiveAppend([card]), 0, 'a repeated recordId is dropped');
+      assert.equal(onArchiveAppend('not a list'), 0);
+      assert.equal(onArchiveAppend(Array.from({ length: ARCHIVE_APPEND_MAX_RECORDS + 3 }, (_, n) => ({ recordId: id(`9${n}`), kind: 'sighting' }))), ARCHIVE_APPEND_MAX_RECORDS, 'one call is bounded');
       const loader = fakeLoader();
       await flushBigQueryOutbox({ loader });
       const byTable = Object.fromEntries(loader.calls.map(call => [call.table, call.rows]));
-      assert.equal(byTable.listing_archive_coverage[0].covered_to, '2026-11-07');
-      assert.equal(byTable.listing_archive_cards[0].posted_date, '2026-11-05');
-      assert.equal(byTable.listing_archive_cards[0].archive_key, listingArchiveKey(search));
-      assert.match(byTable.listing_archive_details[0].detail_sha256, /^[0-9a-f]{64}$/);
+      const archived = byTable.listing_archive.find(row => row.dedup_key === id(1));
+      assert.equal(archived.schema_version, 2);
+      assert.equal(archived.listing_key, 'L1');
+      assert.equal(archived.record_kind, 'card');
+      assert.equal(archived.recorded_at, '2026-11-20T10:00:00.000Z');
+      assert.deepEqual(archived.record, card);
+      const [covered] = byTable.listing_coverage;
+      assert.equal(covered.dedup_key, id(2));
+      assert.equal(covered.schema_version, 1, 'schema version defaults to 1');
+      assert.deepEqual([covered.covered_from, covered.covered_to], ['2026-11-01', '2026-11-07']);
     });
     const seen = [];
-    const client = { tableRef: name => `\`p.d.${name}\``, async query(options) { seen.push(options); return { rows: [{ covered_from: { value: '2026-11-01' }, covered_to: { value: '2026-11-07' } }] }; } };
-    const ranges = await queryListingArchiveCoverage({ platform: 'indeed', query: 'x' }, { from: '2026-11-01', client });
-    assert.deepEqual(ranges.map(range => [range.covered_from, range.covered_to]), [['2026-11-01', '2026-11-07']]);
-    assert.match(seen[0].query, /listing_archive_coverage_dedup/);
-    assert.equal(seen[0].params.from, '2026-11-01');
-    assert.equal(seen[0].params.to, null);
+    const client = { tableRef: name => `\`p.d.${name}\``, async query(options) { seen.push(options); return { rows: [{ record: '{"recordId":"x"}' }] }; } };
+    assert.deepEqual(await queryListingArchive({ searchKey: 'sk1', from: '2026-11-01', kinds: ['card'], client }), [{ recordId: 'x' }]);
+    assert.match(seen[0].query, /listing_archive_dedup/);
+    assert.deepEqual([seen[0].params.from, seen[0].params.to, seen[0].params.kinds], ['2026-11-01', null, ['card']]);
+    await queryListingArchive({ searchKey: 'sk1', client });
+    assert.deepEqual(seen[1].params.kinds, [], 'no kind filter is an empty array (the client cannot type a null array)');
+    assert.deepEqual(await queryListingCoverage({ searchKey: 'sk1', to: '2026-11-30', client }), [{ recordId: 'x' }]);
+    assert.match(seen[2].query, /listing_coverage_dedup/);
+    await assert.rejects(queryListingArchive({ client }), /search key/);
+  },
+}, {
+  name: 'bigquery: the outbox stops growing at its size cap and counts what it dropped',
+  async run() {
+    const dir = scratch();
+    try {
+      configureBigQueryOutbox({ root: dir, app: 'test', now: () => 1800000000000, maxBytes: 3000 });
+      enqueueBigQueryRows('records', Array.from({ length: 40 }, (_, n) => sampleRow(n, { pad: 'x'.repeat(100) })));
+      const written = await flushBigQueryBuffer();
+      assert.ok(written > 0 && written < 40, `wrote ${written} of 40`);
+      const size = fs.readdirSync(path.join(dir, 'bigquery-outbox', 'open')).reduce((sum, name) => sum + fs.statSync(path.join(dir, 'bigquery-outbox', 'open', name)).size, 0);
+      assert.ok(size <= 3000, `outbox is ${size} bytes`);
+      assert.equal((await readBigQueryOutboxState()).droppedRows, 40 - written);
+    } finally {
+      configureBigQueryOutbox({ root: null });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   },
 }, {
   name: 'bigquery client: a lost load reply is recovered from the existing job; invalid rows are permanent',

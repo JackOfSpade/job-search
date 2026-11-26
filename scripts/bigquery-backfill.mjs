@@ -24,7 +24,8 @@ const sharedRoot = path.join(appSupport, 'infinite-canvas-shared');
 const userDataDirs = ['Job Search', 'Job Board', 'infinite-canvas'].map(name => path.join(appSupport, name));
 const aiTestRunsDirs = flag('--no-test-runs') ? [] : [path.join(appSupport, 'infinite-canvas', 'ai-test-runs')];
 
-configureBigQueryOutbox({ root: sharedRoot, app: 'backfill' });
+// A backfill queues everything first and then loads it, so it lifts the outbox size cap.
+configureBigQueryOutbox({ root: sharedRoot, app: 'backfill', maxBytes: Infinity });
 
 if (!flag('--load-only')) {
   const counts = await runBigQueryBackfill({

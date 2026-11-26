@@ -81,6 +81,11 @@ write site (local store) ──► mirror hook (sync, no network, never throws)
 - **Setup.** `ensureTables()` creates the dataset, tables and views when they
   are missing. It also adds new columns as NULLABLE, so schema changes only add
   columns.
+- **Size cap.** The outbox never holds more than 256 MB on disk, counting
+  open, sealed and failed files. Past the cap, rows are dropped and counted in
+  `state.droppedRows`; the source stores still hold them. The in-memory buffer
+  stops at 50,000 rows. The backfill script lifts the cap
+  (`maxBytes: Infinity`), because it queues everything before loading.
 - **Switch.** `INFINITE_CANVAS_BIGQUERY=0` turns the mirror off. It never runs
   in tests (the outbox is unconfigured, so every hook is a no-op) or in the
   background E2E runtime.
@@ -150,9 +155,8 @@ is lost when a typed column is missing.
 | `jobs_history` | `history_file, seen_date DATE, source, company, title, location, url, payload JSON` (v2's `brief`, `state` and `briefKey` are in `payload`) | `source` |
 | `records` | `store REQUIRED, record_type, record_id, source_path, payload JSON` | `store, record_type` |
 | `files` | `store, rel_path, content_sha256, size_bytes, modified_at, encoding` (utf8/base64), `chunk_index, chunk_count, content`. Files over 4 Mi characters are split; rebuild with `STRING_AGG(content, '' ORDER BY chunk_index)` | `store` |
-| `listing_archive_coverage` | `archive_key, platform, query, location, filters JSON, filters_hash, covered_from DATE, covered_to DATE, run_id, card_count, complete BOOL, payload JSON` | `platform, archive_key` |
-| `listing_archive_cards` | `archive_key, platform, listing_key, posted_date, seen_date, run_id, page, title, company, location, url, card JSON` | `platform, archive_key` |
-| `listing_archive_details` | `platform, listing_key, detail_sha256, detail_text, fetched_at, payload JSON` | `platform` |
+| `listing_archive` | `schema_version INT64 REQUIRED, record_kind, platform, search_key, listing_key, content_hash, scraped_at, record JSON`. `dedup_key` is the archive's `recordId` | `platform, search_key, record_kind` |
+| `listing_coverage` | `schema_version INT64 REQUIRED, platform, search_key, covered_from DATE, covered_to DATE, scraped_at, record JSON`. `dedup_key` is the `recordId` | `platform, search_key` |
 
 **Identity rules** (what makes a new row):
 
@@ -185,44 +189,56 @@ const { rows, bytesProcessed } = await queryBigQuery({
 
 ## Listing archive interface
 
-This interface is for the Coordinator session. That session builds the archive
-itself: the local index, and reusing covered past dates instead of
-re-scraping. This repo provides the tables and
-`shared/electron/bigquery/listingArchiveStore.js`.
+This interface is for the Coordinator session. Its archive spec is in
+docs/coordinator-only-scraping-and-listing-archive.md, under "The BigQuery
+interface it needs". That session owns the archive itself: keys, the local
+index, serving rules and eviction. The archive works with this interface
+absent or failing.
 
-An **archive key** is `sha256(stableStringify({ platform, query, location,
-filters }))[:32]`. Before hashing, each part is normalized:
-
-- strings are lowercased, trimmed and have whitespace collapsed;
-- filters are key-sorted, with empty values dropped and array values sorted.
-
-`listingArchiveKey(search)` and `listingArchiveSearch(search)` expose the key
-and the normalized search.
-
-**Writes** queue outbox rows. They need no network, never throw, and do nothing
-when the mirror is off.
+**Module:** `shared/electron/bigquery/listingArchiveStore.js`. Table names
+starting `listing_archive` or `listing_coverage` are reserved for the archive.
 
 ```js
-recordListingArchiveCoverage({ platform, query, location, filters,
-  coveredFrom: '2026-11-01', coveredTo: '2026-11-07',   // inclusive ISO days
-  runId, cardCount, complete: true, extra: {...} });
-recordListingArchiveCards({ platform, query, location, filters, runId, seenAt,
-  cards: [{ listingKey, postedDate, page, title, company, location, url, card: {...full card...} }] });
-recordListingArchiveDetail({ platform, listingKey, detailText, fetchedAt, extra });
+import { onArchiveAppend, queryListingArchive, queryListingCoverage } from '…/shared/electron/bigquery/listingArchiveStore.js';
+
+onArchiveAppend(records);   // after each batched archive write; returns rows queued
 ```
 
-**Reads** are async batch queries:
+**What a record carries:**
+
+- `recordId`: required, 8–128 characters of `[A-Za-z0-9_.:-]`, for example
+  `sha256(key + contentHash + scrapedAt)`. It becomes the `dedup_key`.
+- `schemaVersion`: an integer, default 1.
+- `kind`: `'coverage'` goes to `listing_coverage`; any other kind (card,
+  detail, sighting, tombstone…) goes to `listing_archive`.
+- Indexed into typed columns: `platform`, `searchKey`, `listingKey` (or
+  `key`), `contentHash`, `scrapedAt`, and for coverage `coveredFrom` /
+  `coveredTo`.
+- The whole record is also kept as JSON in `record`.
+
+**How `onArchiveAppend` behaves:**
+
+- **Append-only.** Rows are never rewritten.
+- **Idempotent.** A repeated `recordId` folds in the process, in the seen-key
+  files and in the `_dedup` views.
+- **Non-blocking.** It is synchronous and queues to the local outbox without
+  touching the network. It never throws; malformed records are skipped and
+  counted.
+- **Bounded.** One call takes at most 5,000 records. The outbox has a 256 MB
+  disk cap; rows past it are dropped and counted.
+- **Off is a no-op.** It does nothing when the mirror is off (tests,
+  `INFINITE_CANVAS_BIGQUERY=0`).
+
+**Manual rehydrate after a local wipe.** These queries never run on a run's
+path; rows reach BigQuery only after a flush, which takes minutes.
 
 ```js
-await queryListingArchiveCoverage(search, { from, to });            // complete ranges overlapping [from, to]
-await queryListingArchiveCards(search, { postedFrom, postedTo, limit }); // newest card per listing
-await queryListingArchiveDetails(platform, listingKeys);            // newest text per listing
+await queryListingArchive({ searchKey, from: '2026-11-01', to: '2026-11-30', kinds: ['card'] }); // records scraped in [from, to], oldest first
+await queryListingCoverage({ searchKey, from, to });                                           // coverage overlapping [from, to]
 ```
 
-BigQuery sees rows only after a flush, which takes minutes. Keep the archive's
-own index on disk for the run's hot path. Use these reads to rebuild that index
-or to reach dates past local retention. Merging overlapping coverage ranges is
-the caller's job; rows are never rewritten.
+Both return the original records as published. Rehydrated rows must pass the
+archive's own serving rules.
 
 ## Cost (free tier: 10 GiB storage, 1 TiB queries a month; batch loads free)
 
@@ -290,7 +306,7 @@ The $1/month budget alert reports any spend.
 | Crash mid-split | original batch and some parts both present | duplicates share dedup keys; `_dedup` views hide them |
 | Seen file lost | some rows re-sent | `_dedup` views hide them |
 | Two apps flushing | `flush.lock` lets one run; the other skips | automatic |
-| Outbox grows while offline for long | disk use ≈ rows queued (~50–100 MB/day at most) | loads when back online |
+| Outbox grows while offline for long | it stops at `OUTBOX_MAX_BYTES` (256 MB, counting open + sealed + failed); further rows are dropped and counted in `state.droppedRows` / `lastDropAt` | loads when back online; re-queue dropped rows with the backfill (idempotent) |
 | Accidental table drop | data lost beyond 7-day fail-safe | contact Google support within 7 days; time travel restores within 48 h (`FOR SYSTEM_TIME AS OF`) |
 
 ## Backfill result
@@ -318,4 +334,11 @@ the number of distinct `dedup_key` values, so there are no duplicates.
 | `records` | 54,728 | 2026-08-16 |
 | `files` | 3,577 | 2026-10-07 |
 
-The archive tables are empty and wait for the Coordinator work.
+The archive tables `listing_archive` and `listing_coverage` are empty and wait
+for the Coordinator work. Three earlier provisional archive tables, which never
+held rows, were dropped when the archive spec settled on these two.
+
+**Disk.** During the recovery the outbox briefly held about 513 MB: the
+backfill queue plus the six broken batches. The broken batches were deleted
+once their rows were verified loaded. The outbox is now about 3 MB, mostly
+seen-key files.

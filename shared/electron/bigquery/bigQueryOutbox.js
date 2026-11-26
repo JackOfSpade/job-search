@@ -32,13 +32,21 @@ const BUFFER_MAX_ROWS = 2000;
 const SEAL_MAX_BYTES = 64 * 1024 * 1024;
 const NEWLINE = Buffer.from('\n');
 const SEEN_KEEP = 300000;
+// The outbox never grows past this on disk (open + sealed + failed): rows
+// offered beyond it are dropped and counted (state.droppedRows); the source
+// stores still hold them and a later backfill can re-queue them.
+export const OUTBOX_MAX_BYTES = 256 * 1024 * 1024;
+const BUFFER_HARD_MAX_ROWS = 50000;
+const SIZE_RECHECK_MS = 30000;
 const BACKOFF_BASE_MS = 60 * 1000;
 const BACKOFF_MAX_MS = 6 * 60 * 60 * 1000;
 // A flush can run long (a backfill); a dead owner is still detected by its pid.
 const FLUSH_LOCK = { staleMs: 6 * 60 * 60 * 1000, timeoutMs: 2000 };
 const APPEND_LOCK = { staleMs: 30000, timeoutMs: 15000 };
 
-let config = null; // { dir, app, now }
+let config = null; // { dir, app, now, maxBytes }
+let outboxSize = { bytes: 0, at: -Infinity };
+let droppedSinceState = 0;
 let buffer = new Map(); // table -> rows[]
 let bufferRows = 0;
 let bufferTimer = null;
@@ -72,14 +80,16 @@ function toTimestamp(value, fallback) {
   return fallback;
 }
 
-export function configureBigQueryOutbox({ root, app = null, now = () => Date.now() } = {}) {
+export function configureBigQueryOutbox({ root, app = null, now = () => Date.now(), maxBytes = OUTBOX_MAX_BYTES } = {}) {
   if (bufferTimer) { clearTimeout(bufferTimer); bufferTimer = null; }
   buffer = new Map();
   bufferRows = 0;
   seen.clear();
   queuedKeys.clear();
+  outboxSize = { bytes: 0, at: -Infinity };
+  droppedSinceState = 0;
   config = typeof root === 'string' && path.isAbsolute(root)
-    ? { dir: path.join(root, 'bigquery-outbox'), app, now }
+    ? { dir: path.join(root, 'bigquery-outbox'), app, now, maxBytes }
     : null;
   return config ? config.dir : null;
 }
@@ -160,6 +170,7 @@ export function enqueueBigQueryRows(table, rows) {
   for (const row of rows) {
     if (!row || typeof row.dedup_key !== 'string') continue;
     if (queuedKeys.get(table)?.has(row.dedup_key) || loaded?.has(row.dedup_key)) continue;
+    if (bufferRows >= BUFFER_HARD_MAX_ROWS) { droppedSinceState += 1; continue; }
     rememberQueued(table, row.dedup_key);
     if (!buffer.has(table)) buffer.set(table, []);
     buffer.get(table).push(row);
@@ -174,7 +185,30 @@ export function enqueueBigQueryRows(table, rows) {
   return queued;
 }
 
-/** Append the in-memory rows to the open outbox files. */
+async function outboxBytes() {
+  if (Date.now() - outboxSize.at < SIZE_RECHECK_MS) return outboxSize.bytes;
+  let bytes = 0;
+  for (const dir of ['open', 'sealed', 'failed']) {
+    for (const name of await fs.promises.readdir(sub(dir)).catch(() => [])) {
+      bytes += (await fs.promises.stat(sub(dir, name)).catch(() => null))?.size || 0;
+    }
+  }
+  outboxSize = { bytes, at: Date.now() };
+  return bytes;
+}
+
+async function recordDropped() {
+  if (!droppedSinceState) return;
+  const count = droppedSinceState;
+  droppedSinceState = 0;
+  await updateBigQueryOutboxState((s) => {
+    s.droppedRows = (Number(s.droppedRows) || 0) + count;
+    s.lastDropAt = config.now();
+    return s;
+  }).catch(() => { droppedSinceState += count; });
+}
+
+/** Append the in-memory rows to the open outbox files (up to the outbox size cap). */
 export async function flushBigQueryBuffer() {
   if (!config) return 0;
   if (bufferTimer) { clearTimeout(bufferTimer); bufferTimer = null; }
@@ -191,9 +225,19 @@ export async function flushBigQueryBuffer() {
         const known = await seenFor(table);
         const fresh = rows.filter(row => !known.has(row.dedup_key));
         if (!fresh.length) continue;
-        const text = fresh.map(row => JSON.stringify(row)).join('\n') + '\n';
-        await fs.promises.appendFile(sub('open', `${table}.ndjson`), text, { encoding: 'utf8', mode: 0o600 });
-        written += fresh.length;
+        const lines = [];
+        let size = await outboxBytes();
+        for (const row of fresh) {
+          const line = JSON.stringify(row);
+          const bytes = Buffer.byteLength(line) + 1;
+          if (size + bytes > config.maxBytes) { droppedSinceState += 1; continue; }
+          size += bytes;
+          lines.push(line);
+        }
+        if (!lines.length) continue;
+        await fs.promises.appendFile(sub('open', `${table}.ndjson`), `${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+        outboxSize = { bytes: size, at: outboxSize.at };
+        written += lines.length;
       }
     }, APPEND_LOCK);
   } catch (error) {
@@ -205,6 +249,7 @@ export async function flushBigQueryBuffer() {
     }
     throw error;
   }
+  await recordDropped();
   return written;
 }
 
@@ -375,6 +420,7 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
         for (const key of keys) known.add(key);
         seen.get(table).set = trimSet(known);
         await fs.promises.rm(filePath, { force: true });
+        outboxSize.at = -Infinity;
         result.loadedBatches += 1;
         result.loadedRows += rows.length;
         result.remainingBatches -= 1;

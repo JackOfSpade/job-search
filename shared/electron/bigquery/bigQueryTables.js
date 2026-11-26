@@ -77,38 +77,30 @@ export const BIGQUERY_TABLES = Object.freeze({
       col('encoding'), col('chunk_index', 'INT64'), col('chunk_count', 'INT64'), col('content'),
     ],
   },
-  // Listing archive (built by the Coordinator work; this repo only provides the
-  // tables and listingArchiveStore.js). An archive key names one search:
-  // platform + query + location + search filters.
-  listing_archive_coverage: {
-    description: 'Listing archive: date ranges a search (platform, query, location, filters) fully covered.',
-    clustering: ['platform', 'archive_key'],
+  // Listing archive (docs/coordinator-only-scraping-and-listing-archive.md).
+  // The archive itself is built by the Coordinator work; it publishes here
+  // through listingArchiveStore.onArchiveAppend and never reads back at
+  // runtime. Tables named listing_archive* / listing_coverage* are reserved
+  // for it. dedup_key is the archive's own recordId
+  // (sha256(key + contentHash + scrapedAt)); `record` is the full record.
+  listing_archive: {
+    description: 'Listing archive records (cards, details, sightings, tombstones), one row per recordId.',
+    clustering: ['platform', 'search_key', 'record_kind'],
     fields: [
       ...ENVELOPE,
-      col('archive_key', 'STRING', 'REQUIRED'), col('platform', 'STRING', 'REQUIRED'),
-      col('query'), col('location'), col('filters', 'JSON'), col('filters_hash'),
-      col('covered_from', 'DATE', 'REQUIRED'), col('covered_to', 'DATE', 'REQUIRED'),
-      col('run_id'), col('card_count', 'INT64'), col('complete', 'BOOL'), col('payload', 'JSON'),
+      col('schema_version', 'INT64', 'REQUIRED'), col('record_kind'), col('platform'),
+      col('search_key'), col('listing_key'), col('content_hash'), col('scraped_at', 'TIMESTAMP'),
+      col('record', 'JSON'),
     ],
   },
-  listing_archive_cards: {
-    description: 'Listing archive: results-page card data, one row per card observed for an archive key.',
-    clustering: ['platform', 'archive_key'],
+  listing_coverage: {
+    description: 'Listing archive coverage claims: a search key fully walked over a date interval.',
+    clustering: ['platform', 'search_key'],
     fields: [
       ...ENVELOPE,
-      col('archive_key', 'STRING', 'REQUIRED'), col('platform', 'STRING', 'REQUIRED'),
-      col('listing_key', 'STRING', 'REQUIRED'), col('posted_date', 'DATE'), col('seen_date', 'DATE'),
-      col('run_id'), col('page', 'INT64'), col('title'), col('company'), col('location'), col('url'),
-      col('card', 'JSON'),
-    ],
-  },
-  listing_archive_details: {
-    description: 'Listing archive: detail (full description) text per listing, one row per distinct text.',
-    clustering: ['platform'],
-    fields: [
-      ...ENVELOPE,
-      col('platform', 'STRING', 'REQUIRED'), col('listing_key', 'STRING', 'REQUIRED'),
-      col('detail_sha256'), col('detail_text'), col('fetched_at', 'TIMESTAMP'), col('payload', 'JSON'),
+      col('schema_version', 'INT64', 'REQUIRED'), col('platform'), col('search_key'),
+      col('covered_from', 'DATE'), col('covered_to', 'DATE'), col('scraped_at', 'TIMESTAMP'),
+      col('record', 'JSON'),
     ],
   },
 });
