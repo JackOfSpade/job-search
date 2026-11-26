@@ -391,7 +391,7 @@ export default [
         syncIndeedSessionStatusFromScrape: async () => {},
         filterProvablyOutsideCountryScope: items => ({ jobs: items, dropped: 0 }),
         filterJobsByPostedSince: items => items,
-        loadJobsHistory: async () => ({}), dedupAgainstHistory: items => ({ kept: items, removed: 0, samples: [] }),
+        loadJobsHistory: async () => ({}), loadSoloSeenHistory: async () => [], dedupAgainstHistory: items => ({ kept: items, removed: 0, samples: [] }),
         loadAppliedListingKeys: async () => new Set(), filterAppliedListings: items => ({ kept: items, removed: 0, samples: [] }),
         repairJobsMojibake: () => {}, normalizeJobsMarkup: () => {},
         filterJobsByDescriptionEvidence, scoreSafeRowsWithBoardClosed, filterNonEnglishJobs, sourceHealthWarningForRows: () => null,

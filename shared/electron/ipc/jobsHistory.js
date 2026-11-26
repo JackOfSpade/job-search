@@ -517,7 +517,9 @@ export function createCrossPlatformShownMatcher(historyRows) {
     byKey.set(key, entries);
   }
   if (byKey.size === 0) return () => null;
-  return (card, sourceId) => {
+  // `peek` answers without spending the history row's claim (a caller that may
+  // still decide not to drop the card asks again without it to commit).
+  return (card, sourceId, { peek = false } = {}) => {
     const key = crossKey(card);
     if (!key) return null;
     const own = String(card?.source || sourceId || '').trim().toLowerCase();
@@ -528,7 +530,7 @@ export function createCrossPlatformShownMatcher(historyRows) {
     const hit = (byKey.get(key) || []).find(entry => entry.source !== own
       && (!entry.claimedBy.has(own) || entry.claimedBy.get(own) === cardKey));
     if (!hit) return null;
-    hit.claimedBy.set(own, cardKey);
+    if (!peek) hit.claimedBy.set(own, cardKey);
     return { matched: true, historySource: hit.historySource };
   };
 }
@@ -707,6 +709,8 @@ function v2RowFor(job, today, { brief, briefKey, state }) {
 // one (the appended row is the newer); the same state and key is a duplicate,
 // and a judged row never downgrades a shown row of the same key.
 function v2Action(existing, incoming) {
+  // A shown row counts whatever the brief says now, so no judged row replaces it.
+  if (existing.state === 'shown' && incoming.state === 'judged') return 'skip';
   if (existing.briefKey !== incoming.briefKey) return 'replace';
   if (existing.state === incoming.state) return 'skip';
   return incoming.state === 'shown' ? 'replace' : 'skip';

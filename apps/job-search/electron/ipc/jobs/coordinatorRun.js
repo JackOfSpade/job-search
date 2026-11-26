@@ -24,7 +24,8 @@ import { MAX_COORDINATOR_MEMBERS, MAX_COORDINATOR_PAIRS, coordinatorRunLimits, c
 import { needsRoleScreen } from '../../../../../shared/electron/ipc/jobs/pageTitleScreen.js';
 import { roleScreenTargetsKey } from '../../../../../shared/electron/ipc/jobRoleScreenVerdicts.js';
 import { sanitizeCoordinatorMembers } from '../../../../../shared/electron/ipc/jobRunStaging.js';
-import { coordinatorSeenMatcher, loadCoordinatorHistory, partitionCoordinatorSeen, recordCoordinatorJudged } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
+import { coordinatorSeenMatcher, loadCoordinatorHistory, partitionCoordinatorSeen, recordCoordinatorJudged, soloSeenRows } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
+import { createCrossPlatformShownMatcher } from '../../../../../shared/electron/ipc/jobsHistory.js';
 
 /** Contract 0.3: the feature gate, read in the main process. */
 export function isCoordinatorGateOn(env = process.env) {
@@ -317,11 +318,13 @@ export function memberStatesForJob(members, job, sourceId, now = new Date()) {
   return Object.keys(out).length > 0 ? out : null;
 }
 
-function settingsDropFor(member, job, sourceId, now) {
+function settingsDropFor(member, job, sourceId, now, readKeys = null) {
   if (!memberUsesSource(member, sourceId)) return 'platform';
   if (filterProvablyOutsideCountryScope([job], member.canonicalLocation).jobs.length === 0) return 'country';
   const since = memberPostedSince(member, sourceId);
   if (since != null && filterJobsByPostedSince([job], since, now).length === 0) return 'window';
+  // The member read this listing on an earlier blocked run, so its own search leaves it unopened.
+  if (readKeys?.has(sourceJobKey(job?.source ? job : { ...job, source: sourceId }))) return 'read';
   return null;
 }
 
@@ -350,10 +353,17 @@ export function applyMemberSettingsDrops(rows, ctx, { now = new Date() } = {}) {
     const limit = resolveJobsPerPlatform(normalizeJobCollectionLimits(member.collectionLimits));
     const own = pairsOf.get(member.memberId);
     const countedBySource = new Map();
+    const readKeysBySource = ctx.memberReadKeys?.[member.memberId];
+    const readSets = new Map();
+    const readKeysOf = (sourceId) => {
+      if (!Array.isArray(readKeysBySource?.[sourceId])) return null;
+      if (!readSets.has(sourceId)) readSets.set(sourceId, new Set(readKeysBySource[sourceId]));
+      return readSets.get(sourceId);
+    };
     for (const job of list) {
       const sourceId = String(job?.source || '?');
       const key = rowKeyOf(job);
-      const drop = settingsDropFor(member, job, sourceId, now);
+      const drop = settingsDropFor(member, job, sourceId, now, readKeysOf(sourceId));
       if (drop) { note(key, member.memberId, drop); continue; }
       const fromOwnPair = !Array.isArray(job?.pairIndexes) || job.pairIndexes.length === 0
         || job.pairIndexes.some(index => own.has(index));
@@ -456,15 +466,31 @@ export async function suggestMemberQueryRewordings(entries, ctx, { callText, sig
   return out;
 }
 
-/** The `{ [memberId]: { roleScreen?, drop? } }` a member-outcomes record carries for one row. */
-export function memberOutcomeFor(job, ctx, outcomes) {
+/**
+ * The `{ [memberId]: { roleScreen?, drop? } }` a member-outcomes record carries for one row.
+ *
+ * Options mirror what a single Job Search does alone:
+ *   - `seenBy` (coordinatorSeenMatcher over the history as the run started): a
+ *     member that already showed or judged the listing gets nothing. A single
+ *     search checks history before it screens, so a listing it already showed
+ *     never reaches the Board again and a card the Board holds is never
+ *     demoted by a later run's screen, cap or window.
+ *   - `admitted(memberId, job)` (the stream emitter): a 'cap' drop is not told
+ *     to a member whose own arrival-ordered allowance already let the row
+ *     through, because a single search never tells the Board about a row its
+ *     stream admitted.
+ */
+export function memberOutcomeFor(job, ctx, outcomes, { seenBy = null, admitted = null } = {}) {
   const drops = outcomes.get(rowKeyOf(job)) || {};
+  const unseen = seenBy ? new Set(seenBy(job).unseenMembers) : null;
   const out = {};
   for (const member of ctx.members) {
+    if (unseen && !unseen.has(member.memberId)) continue;
     const state = {};
     const verdict = job?.roleScreens?.[member.memberId];
     if (verdict?.outcome) state.roleScreen = { outcome: verdict.outcome, ...(verdict.reason ? { reason: verdict.reason } : {}), ...(verdict.via ? { via: verdict.via } : {}) };
-    if (drops[member.memberId]?.drop) state.drop = drops[member.memberId].drop;
+    const drop = drops[member.memberId]?.drop;
+    if (drop && !(drop === 'cap' && typeof admitted === 'function' && admitted(member.memberId, job))) state.drop = drop;
     if (Object.keys(state).length > 0) out[member.memberId] = state;
   }
   return out;
@@ -485,22 +511,63 @@ export async function coordinatorHistoryHook(rows, ctx, canvasFilePath) {
   return { kept, removed: removed.length, samples: [], perMemberUnseen: unseenByRow };
 }
 
-/** Pre-open matcher: a card is skipped only when every member has seen it. */
-export async function coordinatorSeenListingMatcher(ctx, canvasFilePath) {
-  const seenBy = coordinatorSeenMatcher(ctx.members, await loadCoordinatorHistory(canvasFilePath));
+/**
+ * Pre-open matcher: a card is skipped only when every member has seen it.
+ * A member's judged (role or country) rows count only with `includeJudged`:
+ * a single search keeps re-collecting a rejected card, and that card takes one
+ * of its jobs-per-platform slots, so a run where some member has an explicit
+ * cap must open it too or its cap would fill differently.
+ */
+export async function coordinatorSeenListingMatcher(ctx, canvasFilePath, { includeJudged = true, history = null } = {}) {
+  const seenBy = coordinatorSeenMatcher(ctx.members, history || await loadCoordinatorHistory(canvasFilePath), { shownOnly: !includeJudged });
   return card => seenBy(card).seen;
+}
+
+/** Whether any member has an explicit jobs-per-platform number (Auto is no cap). */
+export function anyMemberHasExplicitCap(ctx) {
+  return (ctx?.members || []).some(member => normalizeJobCollectionLimits(member.collectionLimits).jobsPerPlatform != null);
+}
+
+/**
+ * G2 for a Coordinator run: "shown earlier on another platform". Each member
+ * asks what a single search of its own node would (the legacy rows plus its own
+ * shown rows), and the listing counts as shown elsewhere only when every member
+ * says so. Same `(card, sourceId) => { matched, historySource } | null` shape.
+ * Built fresh per use: each matcher remembers which card a history row stood in for.
+ */
+export function coordinatorShownElsewhereMatcher(ctx, history) {
+  const members = Array.isArray(ctx?.members) ? ctx.members : [];
+  const matchers = members.map(member => createCrossPlatformShownMatcher(soloSeenRows(history, member.memberId)));
+  if (matchers.length === 0) return () => null;
+  return (card, sourceId) => {
+    // Ask without spending claims first: a member's history row stands in for one
+    // card, so it is spent only when every member matched and the card is dropped.
+    for (const match of matchers) {
+      if (match(card, sourceId, { peek: true })?.matched !== true) return null;
+    }
+    let first = null;
+    for (const match of matchers) {
+      const hit = match(card, sourceId);
+      if (hit?.matched !== true) return null;
+      first ||= hit;
+    }
+    return first;
+  };
 }
 
 /**
  * Record each member's verdicts that depend on the listing (a role mismatch, a
  * country drop) so later runs need not open it again for that member. Window,
  * platform and cap drops depend on the run, so they are never recorded.
+ * With `seenBy`, a member that had already shown or judged the listing is skipped.
  */
-export async function recordCoordinatorRunVerdicts(rows, ctx, outcomes, canvasFilePath) {
+export async function recordCoordinatorRunVerdicts(rows, ctx, outcomes, canvasFilePath, { seenBy = null } = {}) {
   const entries = [];
   for (const job of Array.isArray(rows) ? rows : []) {
     const drops = outcomes?.get?.(rowKeyOf(job)) || {};
+    const unseen = seenBy ? new Set(seenBy(job).unseenMembers) : null;
     for (const member of ctx.members) {
+      if (unseen && !unseen.has(member.memberId)) continue;
       if (job?.roleScreens?.[member.memberId]?.outcome === 'mismatch') entries.push({ job, member, kind: 'role' });
       else if (drops[member.memberId]?.drop === 'country') entries.push({ job, member, kind: 'country' });
     }

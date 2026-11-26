@@ -111,8 +111,8 @@ export default [
       assert.match(source, /createCrossPlatformShownMatcher\(historyRows\)/u);
       assert.match(source, /alreadyReadBySource\[sourceId\] = walkerAlreadyReadTest\(reasonHook\);/u);
       assert.match(source, /glassdoorCardSalaryCarryover\(card, allJobs\[at\]\)/u);
-      // G2 is single-search only: a Coordinator run reads its per-brief history.
-      assert.match(source, /if \(memberCtx\) \{\n\s+seenListing = await coordinatorSeenListingMatcher[\s\S]{0,200}shownElsewhere = createCrossPlatformShownMatcher/u);
+      // G2 runs in a Coordinator run too: a card is left unopened only when every member's own history has it shown elsewhere.
+      assert.match(source, /if \(memberCtx\) \{[\s\S]{0,700}seenListing = await coordinatorSeenListingMatcher[\s\S]{0,300}shownElsewhere = coordinatorShownElsewhereMatcher\(memberCtx, runHistory\)/u);
       // G3.
       assert.match(source, /dedupByTitleCompany\(preferDescribedRows\(platformCap\.jobs\)/u);
       assert.match(source, /const preferredLivenessOrder = preferDescribedRows\(livenessOrderInput\);/u);

@@ -43,6 +43,9 @@ export function memberPendingCoverage(pending, snapshot, local) {
     locationKey: local?.locationKey || '',
     readContextKey: local?.readContextKey || '',
     readKeysBySource,
+    // A Skip saves the platform's unread listings as owed, as on a solo card.
+    skippedSourceIds: (Array.isArray(pending.skippedSourceIds) ? pending.skippedSourceIds : [])
+      .filter(sourceId => own.has(sourceId)),
     walkCompleteSourceIds: (Array.isArray(pending.walkCompleteSourceIds) ? pending.walkCompleteSourceIds : [])
       .filter(sourceId => own.has(sourceId)),
     participatingSourceIds: [...own],

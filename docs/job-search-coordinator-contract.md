@@ -22,6 +22,11 @@ The design is `docs/job-search-coordinator-design.md`. This contract fixes the i
      - `search-jobs` refuses a `members` payload;
      - an existing `jobcoordinator` node in a saved canvas renders as a disabled placeholder and is never deleted.
 
+4. **Known, accepted difference from a solo run: a wrong-role Dice listing the early text read skipped.**
+   - Dice's list carries no text. A solo search's early Dice read leaves a role-mismatched row out of its text pass and removes it from its results, but never tells the Board, so that row stays `waiting` (no text, never a card).
+   - A Coordinator run carries the same early verdict for the member (S3a), so the Board names that row a role drop and records a `role` judged row.
+   - No card, score or later-run listing differs: the row is not visible on either Board, and a `judged` row is ignored by a solo run's history. `scripts/tests/job-coordinator-solo-equivalence.js` tolerates exactly this pair.
+
 ## 1. Member snapshot (frozen at run start)
 
 ```js

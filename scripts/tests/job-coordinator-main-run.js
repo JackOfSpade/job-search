@@ -7,10 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { appendJobListingStreamRecords, jobListingStreamKeyFor, readJobListingStream } from '../../shared/electron/ipc/jobListingStream.js';
 import { createListingStreamEmitter, sendListingsToStream } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
-import { fetchLinkedInJobs } from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import { buildGeoTermSet, fetchLinkedInJobs, filterWholeFeedJobsByTitleRelevance } from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import { sourceJobKey } from '../../shared/src/utils/jobIdentity.js';
+import { coordinatorSeenMatcher, memberHistoryKey } from '../../shared/electron/ipc/jobCoordinatorHistory.js';
 import { buildJobTasks, selectIndeedResumePlan, __queryFanOutForTests } from '../../apps/job-search/electron/ipc/jobs/collection.js';
 import { createPageTitleScreen, partitionByPageTitleScreen } from '../../shared/electron/ipc/jobs/pageTitleScreen.js';
 import {
+  anyMemberHasExplicitCap, coordinatorSeenListingMatcher, coordinatorShownElsewhereMatcher,
   applyMemberSettingsDrops, buildCoordinatorContext, coordinatorHistoryHook, coordinatorManifestArgs, createPairProvenanceIndex, foldDuplicateOutcomes,
   foldPairProvenance, isCoordinatorGateOn, memberOutcomeFor, memberStatesForJob, pairSourceEligibility, restrictPlanToEligible, rowKeyOf,
   screenRowsByTitleGroup, stampPairProvenance, suggestMemberQueryRewordings, titleGroupsOf, withoutPairProvenance,
@@ -248,6 +251,35 @@ export default [
       assert.deepEqual(drops(rows[1]), { m2: { drop: 'country' } });
       assert.deepEqual(drops(rows[2]), { m1: { drop: 'platform' } });
       assert.deepEqual(pass.kept.map(row => row.title), ['Engineer 1', 'Engineer 2', 'Engineer 3', 'Engineer 4']);
+    },
+  },
+  {
+    name: 'a member that read a listing earlier drops it as read even when another member opens it; the other member keeps it',
+    async run() {
+      const base = ctxOf([member('m1', { enabledSourceIds: ['indeed'] }), member('m2', { enabledSourceIds: ['indeed'] })]);
+      const rows = [job(1), job(2)];
+      const key = sourceJobKey(rows[0]);
+      const ctx = { ...base, memberReadKeys: { m1: { indeed: [key] } } };
+      const pass = applyMemberSettingsDrops(rows, ctx, { now: new Date(T0) });
+      assert.deepEqual(memberOutcomeFor(rows[0], ctx, pass.outcomes), { m1: { drop: 'read' } });
+      assert.equal(memberOutcomeFor(rows[1], ctx, pass.outcomes).m1, undefined);
+      assert.deepEqual(pass.kept.map(row => row.title), ['Engineer 1', 'Engineer 2'], 'm2 still takes it');
+    },
+  },
+  {
+    name: 'a whole-feed row is stamped with the pairs whose query kept it, so a member is handed only its own',
+    async run() {
+      const feed = [{ title: 'Nurse Manager', url: 'u1' }, { title: 'Software Engineer', url: 'u2' }];
+      const none = new Set();
+      const out = filterWholeFeedJobsByTitleRelevance(feed, ['software engineer', 'nurse manager'], [none, none]);
+      assert.deepEqual(out.items.map(row => [row.title, row.pairIndexes]), [['Nurse Manager', [1]], ['Software Engineer', [0]]]);
+      // A single search (one location set) is unchanged: no stamp.
+      assert.equal('pairIndexes' in filterWholeFeedJobsByTitleRelevance(feed, ['software engineer']).items[0], false);
+      const ctx = ctxOf([member('m1', { enabledSourceIds: ['remoteok'] }), member('m2', { enabledSourceIds: ['remoteok'], collectionLimits: { jobsPerPlatform: 1 } })]);
+      const rows = out.items.map(row => ({ ...row, source: 'remoteok', company: 'C', location: '' }));
+      const pass = applyMemberSettingsDrops(rows, { ...ctx, pairMembers: [['m1'], ['m2']] }, { now: new Date(T0) });
+      // m2's cap of one counts only the row its own pair found.
+      assert.equal(memberOutcomeFor(rows[1], { ...ctx, pairMembers: [['m1'], ['m2']] }, pass.outcomes).m2, undefined);
     },
   },
   {
@@ -553,10 +585,28 @@ export default [
     async run() {
       const dir = tempDir();
       try {
-        const emitter = createListingStreamEmitter({ root: dir, streamId: 's1', runId: 'r1', jobsPerPlatform: 3, members: [member('m1'), member('m2')], now: () => T0 });
+        const caps = (n) => ({ collectionLimits: { jobsPerPlatform: n, pagesPerPlatform: 2 } });
+        const emitter = createListingStreamEmitter({ root: dir, streamId: 's1', runId: 'r1', jobsPerPlatform: 3, members: [member('m1', caps(1)), member('m2', caps(2))], now: () => T0 });
         await emitter.page({ sourceId: 'indeed', jobs: [1, 2, 3, 4, 5].map(n => job(n)) });
         assert.equal(emitter.counts().listings, 3);
         assert.equal(emitter.counts().overLimit, 2);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'emitter summed limit never hides a row a member own allowance admits',
+    async run() {
+      const dir = tempDir();
+      try {
+        const caps = { collectionLimits: { jobsPerPlatform: 2, pagesPerPlatform: 2 } };
+        const emitter = createListingStreamEmitter({
+          root: dir, streamId: 's1', runId: 'r1', jobsPerPlatform: 4, members: [member('m1', caps), member('m2', caps)], pairMembers: [['m1'], ['m2']], now: () => T0,
+        });
+        // m2's pair fills the summed limit first; m1's later rows are still m1's own first two.
+        await emitter.page({ sourceId: 'indeed', jobs: [1, 2, 3, 4].map(n => job(n, { pairIndexes: [1] })) });
+        const sent = await emitter.page({ sourceId: 'indeed', jobs: [5, 6, 7].map(n => job(n, { pairIndexes: [0] })) });
+        assert.deepEqual(sent.map(row => row.title), ['Engineer 5', 'Engineer 6'], 'm1 keeps the two rows it would have streamed alone; its third is over its allowance');
+        assert.equal(emitter.counts().overLimit, 1);
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
@@ -688,6 +738,137 @@ export default [
       const handlersSource = fs.readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/searchHandlers.js', import.meta.url), 'utf8');
       assert.match(handlersSource, /for \(const entry of \[\.\.\.finalDedupDrops, \.\.\.\(officialResolution\.officialDedupDrops \|\| \[\]\)\]\) foldDuplicateOutcomes\(memberDrops, entry, memberCtx\)/u);
       assert.match(handlersSource, /reported\.filter\(job => !heldNow\.has\(job\)\)/u);
+    },
+  },
+  {
+    name: 'one member reads G2 history as a solo search of its node does, and several members must all have the listing shown elsewhere',
+    async run() {
+      const shownRow = (brief, extra = {}) => ({ seen_date: '2026-11-01', source: 'linkedin', company: 'Co 1', title: 'Engineer 1', location: 'Austin, TX', url: 'https://www.linkedin.com/jobs/view/1', ...(brief ? { brief, state: 'shown', briefKey: 'k' } : {}), ...extra });
+      const card = job(1); // the same job on Indeed, another URL
+      const hit = (ctx, history) => coordinatorShownElsewhereMatcher(ctx, history)(card, 'indeed');
+      // A legacy row counts for every member.
+      assert.equal(hit({ members: [member('m1')] }, { legacy: [shownRow(null)], v2: [] })?.matched, true);
+      // One member: its own v2 shown row counts, whatever its brief key says; another member's row does not.
+      assert.equal(hit({ members: [member('m1')] }, { legacy: [], v2: [shownRow('m1')] })?.matched, true);
+      assert.equal(hit({ members: [member('m1')] }, { legacy: [], v2: [shownRow('m2')] }), null);
+      // Several members: skipped only when each has it.
+      const both = { members: [member('m1'), member('m2')] };
+      assert.equal(hit(both, { legacy: [], v2: [shownRow('m1')] }), null);
+      assert.equal(hit(both, { legacy: [], v2: [shownRow('m1'), shownRow('m2')] })?.matched, true);
+      assert.equal(hit(both, { legacy: [shownRow(null)], v2: [] })?.matched, true);
+      // A member's claim on a history row is spent only when the card is really dropped (every member matched).
+      const matcher = coordinatorShownElsewhereMatcher(both, { legacy: [], v2: [shownRow('m1')] });
+      assert.equal(matcher(card, 'indeed'), null, 'm2 did not match, so the card stays');
+      const twin = { ...card, url: 'https://www.indeed.com/viewjob?jk=9999999999999999' };
+      const matcherBoth = coordinatorShownElsewhereMatcher(both, { legacy: [], v2: [shownRow('m1'), shownRow('m2')] });
+      assert.equal(matcherBoth(card, 'indeed')?.matched, true);
+      assert.equal(matcherBoth(twin, 'indeed'), null, 'one shown row stands in for one card per platform');
+      const spent = coordinatorShownElsewhereMatcher(both, { legacy: [], v2: [shownRow('m1'), shownRow('m2', { title: 'Engineer 1' })] });
+      assert.equal(spent(card, 'indeed')?.matched, true);
+      // Same platform is never "elsewhere".
+      assert.equal(coordinatorShownElsewhereMatcher({ members: [member('m1')] }, { legacy: [shownRow(null)], v2: [] })(job(1, { source: 'linkedin' }), 'linkedin'), null);
+      const source = fs.readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/searchHandlers.js', import.meta.url), 'utf8');
+      // Wired for the card hook and for the post-gather drop of API rows; the solo history reads include the node's own shown rows.
+      assert.match(source, /shownElsewhere = coordinatorShownElsewhereMatcher\(memberCtx, runHistory\)/u);
+      assert.match(source, /\} else if \(memberCtx && canvasFilePath\) \{[\s\S]{0,300}dropShownElsewhere\(screenPool, coordinatorShownElsewhereMatcher\(memberCtx/u);
+      assert.equal(/\bloadJobsHistory\(/u.test(source), false, 'no solo history read is brief-less any more');
+      assert.ok((source.match(/loadSoloSeenHistory\(canvasFilePath, nodeId\)/gu) || []).length >= 5);
+    },
+  },
+  {
+    name: 'the pre-open skip uses judged rows only when no member has an explicit cap, so cap fill matches a solo search',
+    async run() {
+      const m1 = member('m1');
+      const row = { seen_date: '2026-11-01', source: 'indeed', company: 'Co 1', title: 'Engineer 1', location: 'Austin, TX', url: job(1).url, brief: 'm1', state: 'judged', briefKey: memberHistoryKey('role', m1) };
+      const history = { legacy: [], v2: [row] };
+      const ctx = { members: [m1] };
+      assert.equal(await (await coordinatorSeenListingMatcher(ctx, null, { history }))(job(1)), true);
+      assert.equal(await (await coordinatorSeenListingMatcher(ctx, null, { history, includeJudged: false }))(job(1)), false);
+      assert.equal(anyMemberHasExplicitCap(ctx), true);
+      assert.equal(anyMemberHasExplicitCap({ members: [member('m1', { collectionLimits: { jobsPerPlatform: null, pagesPerPlatform: null } })] }), false);
+      // A shown row always skips the card.
+      const shown = { legacy: [], v2: [{ ...row, state: 'shown' }] };
+      assert.equal(await (await coordinatorSeenListingMatcher(ctx, null, { history: shown, includeJudged: false }))(job(1)), true);
+    },
+  },
+  {
+    name: 'whole-feed boards read each pair location: one member equals solo, and a row stays when any pair keeps it',
+    async run() {
+      const rows = [{ title: 'Account Manager Denver', url: 'https://r.test/1', company: 'X' }, { title: 'Account Executive', url: 'https://r.test/2', company: 'Y' }];
+      const query = 'Account Executive Denver';
+      const denver = buildGeoTermSet(['Denver, CO']);
+      const solo = filterWholeFeedJobsByTitleRelevance(rows, [query], denver).items.map(row => row.url);
+      assert.deepEqual(solo, ['https://r.test/2'], 'the city word is not role evidence');
+      assert.deepEqual(filterWholeFeedJobsByTitleRelevance(rows, [query], [denver]).items.map(row => row.url), solo);
+      assert.equal(filterWholeFeedJobsByTitleRelevance(rows, [query], new Set()).items.length, 2, 'the run-level empty set let the city word count');
+      // Another member's pair without those location words keeps the row, so it is not excluded for everyone.
+      assert.equal(filterWholeFeedJobsByTitleRelevance(rows, [query, query], [denver, new Set()]).items.length, 2);
+      const collection = fs.readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/collection.js', import.meta.url), 'utf8');
+      assert.match(collection, /const wholeFeedGeoTerms = pairs && Array\.isArray\(pairs\.locations\)\s*\? queries\.map\(/u);
+    },
+  },
+  {
+    name: 'a cap outcome is not told for a row a member alone would have streamed, and is for one it would not',
+    async run() {
+      const dir = tempDir();
+      try {
+        const m1 = member('m1', { collectionLimits: { jobsPerPlatform: 2, pagesPerPlatform: 2 } });
+        const m2 = member('m2');
+        const ctx = { members: [m1, m2], pairMembers: [['m1'], ['m2']] };
+        const emitter = createListingStreamEmitter({ root: dir, streamId: 's1', runId: 'r1', jobsPerPlatform: 7, members: [m1, m2], pairMembers: ctx.pairMembers, now: () => T0 });
+        // m2's own pair finds one row first; it takes none of m1's allowance.
+        await emitter.page({ sourceId: 'indeed', queryIndex: 1, jobs: [job(9, { pairIndexes: [1] })] });
+        await emitter.page({ sourceId: 'indeed', queryIndex: 0, jobs: [1, 2, 3, 4, 5].map(n => job(n, { pairIndexes: [0] })) });
+        assert.deepEqual([1, 2, 3, 4, 5, 9].map(n => emitter.admittedFor('m1', job(n))), [true, true, false, false, false, false]);
+        assert.equal(emitter.admittedFor('m2', job(9)), true);
+        // The final order differs from arrival: 3 and 4 fill the final cap, 1 and 2 fall out of it.
+        const finalOrder = [3, 4, 5, 1, 2].map(n => job(n, { pairIndexes: [0] }));
+        const { outcomes } = applyMemberSettingsDrops(finalOrder, ctx, { now: new Date(T0) });
+        const told = n => memberOutcomeFor(job(n), ctx, outcomes, { admitted: (id, row) => emitter.admittedFor(id, row) }).m1?.drop;
+        assert.equal(memberOutcomeFor(job(1), ctx, outcomes).m1?.drop, 'cap', 'without the allowance the cap would be reported');
+        assert.deepEqual([1, 2].map(told), [undefined, undefined], 'the Board keeps what the stream admitted, as solo does');
+        assert.deepEqual([3, 4].map(told), [undefined, undefined], 'a row inside the final cap is never dropped');
+        // A capped row the member alone would never have streamed is still dropped.
+        assert.equal(told(5), 'cap');
+        const late = applyMemberSettingsDrops([3, 4, 5, 6].map(n => job(n, { pairIndexes: [0] })), ctx, { now: new Date(T0) }).outcomes;
+        assert.equal(memberOutcomeFor(job(6), ctx, late, { admitted: (id, row) => emitter.admittedFor(id, row) }).m1?.drop, 'cap');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'member outcomes leave out members that already showed or judged the listing, so a later run cannot demote a card',
+    async run() {
+      const ctx = ctxOf();
+      const row = job(1, { roleScreens: { m1: { outcome: 'mismatch', reason: 'no' }, m2: { outcome: 'match' } } });
+      const outcomes = new Map([[rowKeyOf(row), { m1: { drop: 'cap' }, m2: { drop: 'window' } }]]);
+      const base = memberOutcomeFor(row, ctx, outcomes);
+      assert.deepEqual(Object.keys(base), ['m1', 'm2']);
+      const history = (rows) => coordinatorSeenMatcher(ctx.members, rows);
+      const shownRow = brief => ({ seen_date: '2026-11-01', source: 'indeed', company: 'Co 1', title: 'Engineer 1', location: 'Austin, TX', url: row.url, ...(brief ? { brief, state: 'shown', briefKey: 'k' } : {}) });
+      // m1 showed it: it hears nothing, m2 still does.
+      assert.deepEqual(Object.keys(memberOutcomeFor(row, ctx, outcomes, { seenBy: history({ legacy: [], v2: [shownRow('m1')] }) })), ['m2']);
+      // A brief-less (solo) row counts for every member: no record at all, as a solo history drop sends nothing.
+      assert.deepEqual(memberOutcomeFor(row, ctx, outcomes, { seenBy: history({ legacy: [shownRow(null)], v2: [] }) }), {});
+      assert.deepEqual(Object.keys(memberOutcomeFor(row, ctx, outcomes, { seenBy: history({ legacy: [], v2: [] }) })), ['m1', 'm2']);
+      const source = fs.readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/searchHandlers.js', import.meta.url), 'utf8');
+      assert.equal((source.match(/memberOutcomeFor\(job, memberCtx, memberDrops, memberOutcomeOptions\)/gu) || []).length, 3);
+    },
+  },
+  {
+    name: 'recovered rows sent to the stream are judged by the run window only, while page rows keep each platform window',
+    async run() {
+      const dir = tempDir();
+      try {
+        const windowed = member('m1', { sourceSearchWindows: { indeed: { startTimestamp: T0 - 86400000 } } });
+        const posted = new Date(T0 - 3 * 86400000).toISOString();
+        await sendListingsToStream({ root: dir, streamId: 'rec', runId: 'r1', jobs: [job(1, { posted })], members: [windowed], now: () => T0 });
+        const recovered = (await readJobListingStream(dir, 'rec', null)).records.find(record => record.type === 'listing');
+        assert.equal(recovered.members, undefined, 'solo Solve filters by the run window, which this row passes');
+        const emitter = createListingStreamEmitter({ root: dir, streamId: 'page', runId: 'r1', members: [windowed], now: () => T0 });
+        await emitter.page({ sourceId: 'indeed', jobs: [job(1, { posted })] });
+        const page = (await readJobListingStream(dir, 'page', null)).records.find(record => record.type === 'listing');
+        assert.deepEqual(page.members, { m1: { drop: 'window' } });
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
 ];

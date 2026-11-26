@@ -3,16 +3,20 @@
  * or judged a listing. Built on the v2 history file (jobsHistory.js).
  *
  * A listing counts as already seen for a member when a legacy (brief-less)
- * row covers it, which counts for every brief, or when a v2 row for that
- * member carries one of the member's CURRENT keys. So editing a brief
- * re-opens listings the new wording never judged. Used by the Search run, by
- * source recovery and by Board intake.
+ * row covers it, which counts for every brief; when a v2 'shown' row for that
+ * member covers it, whatever the member's brief now says (solo's history is
+ * brief-less too, so editing a brief never re-shows a listing); or when a v2
+ * 'judged' row for that member carries one of the member's CURRENT keys, so
+ * editing a brief re-opens listings the new wording never judged. Used by the
+ * Search run, by source recovery and by Board intake.
  */
+import fs from 'node:fs';
 import {
   appendJudgedJobsHistory,
   appendShownJobsHistoryV2,
   briefKeyFor,
   createBriefSeenMatcher,
+  historyPathV2ForCanvas,
   loadJobsHistory,
   loadJobsHistoryV2,
 } from './jobsHistory.js';
@@ -46,22 +50,52 @@ const memberIdOf = member => (typeof member?.memberId === 'string' ? member.memb
 
 /** Both history files, read once. Fails open: unreadable history hides nothing. */
 export async function loadCoordinatorHistory(canvasFilePath) {
+  // A canvas that never ran a Coordinator has no v2 file: skip the v2 read, which
+  // takes a cross-process lock and writes lock files in the (synced) canvas folder.
+  const v2Path = historyPathV2ForCanvas(canvasFilePath);
+  const hasV2 = v2Path ? await fs.promises.access(v2Path).then(() => true, () => false) : false;
   const [legacy, v2] = await Promise.all([
     loadJobsHistory(canvasFilePath).catch(() => []),
-    loadJobsHistoryV2(canvasFilePath).catch(() => []),
+    hasV2 ? loadJobsHistoryV2(canvasFilePath).catch(() => []) : [],
   ]);
   return { legacy: Array.isArray(legacy) ? legacy : [], v2: Array.isArray(v2) ? v2 : [] };
 }
 
 /**
- * job => { seen, unseenMembers } where `seen` means every member has seen it.
- * Only v2 rows whose key is still current for their member count.
+ * The history rows a SOLO run of Job Search node `nodeId` must treat as seen:
+ * the legacy rows plus the v2 'shown' rows the Coordinator recorded for that
+ * node (a member id is its Job Search node id), so a member detached from its
+ * Coordinator does not forget what the Coordinator showed. 'judged' rows stay
+ * out: they are brief-keyed and a solo run never records them.
  */
-export function coordinatorSeenMatcher(members, { legacy = [], v2 = [] } = {}) {
+export function soloSeenRows({ legacy = [], v2 = [] } = {}, nodeId) {
+  const base = Array.isArray(legacy) ? legacy : [];
+  if (typeof nodeId !== 'string' || !nodeId) return base;
+  const shown = (Array.isArray(v2) ? v2 : []).filter(row => row?.brief === nodeId && row.state === 'shown')
+    .map(({ seen_date, source, company, title, location, url }) => ({ seen_date, source, company, title, location, url }));
+  return shown.length > 0 ? [...base, ...shown] : base;
+}
+
+/** loadSoloSeenHistory(canvasFilePath, nodeId) => rows a solo run of that node treats as seen (see soloSeenRows). */
+export async function loadSoloSeenHistory(canvasFilePath, nodeId) {
+  return soloSeenRows(await loadCoordinatorHistory(canvasFilePath), nodeId);
+}
+
+/**
+ * job => { seen, unseenMembers } where `seen` means every member has seen it.
+ * A member's 'shown' rows always count; its 'judged' rows only while their key
+ * is still current for it. `shownOnly` ignores 'judged' rows (a listing the Board
+ * already holds is not hidden by an earlier verdict about its older content);
+ * `judgedKinds` keeps only those kinds of 'judged' row.
+ */
+export function coordinatorSeenMatcher(members, { legacy = [], v2 = [] } = {}, { shownOnly = false, judgedKinds = null } = {}) {
   const list = (Array.isArray(members) ? members : []).filter(memberIdOf);
-  const keysByMember = new Map(list.map(member => [member.memberId, memberHistoryKeys(member)]));
+  // `judgedKinds` (['role']) narrows which kinds of 'judged' row still count.
+  const keysByMember = new Map(list.map(member => [member.memberId, Array.isArray(judgedKinds)
+    ? new Set(judgedKinds.map(kind => memberHistoryKey(kind, member)).filter(Boolean))
+    : memberHistoryKeys(member)]));
   const currentRows = v2
-    .filter(row => keysByMember.get(row.brief)?.has(row.briefKey))
+    .filter(row => keysByMember.has(row.brief) && !(shownOnly && row.state !== 'shown') && (row.state === 'shown' || keysByMember.get(row.brief).has(row.briefKey)))
     .map(row => ({ ...row, briefKey: CURRENT }));
   const match = createBriefSeenMatcher(legacy, currentRows, list.map(member => ({ brief: member.memberId, briefKey: CURRENT })));
   return job => {

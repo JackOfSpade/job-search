@@ -157,4 +157,18 @@ export default [
       assert.equal(carryUnrunGroups(blocked.warning, []), blocked.warning);
     },
   },
+  {
+    name: 'coordinator Solve and Resume filter by the run window only, as a single search does',
+    async run() {
+      const now = new Date('2026-06-10T00:00:00Z');
+      const run = Date.parse('2026-06-05T00:00:00Z');
+      const own = Date.parse('2026-06-09T00:00:00Z');
+      const windowed = { memberId: 'w', canonicalLocation: '', enabledSourceIds: [], searchWindow: { startTimestamp: run }, sourceSearchWindows: { google: { startTimestamp: own } } };
+      const between = row(5, 'Austin, TX', { source: 'google', posted: '2026-06-07T00:00:00Z' });
+      // The platform's own narrower bookmark does not drop it; the member's run window still would.
+      assert.deepEqual(applyMemberVerdicts([between], [windowed], { sourceId: 'google', now }).jobs[0].members, { w: {} });
+      const older = row(6, 'Austin, TX', { source: 'google', posted: '2026-06-01T00:00:00Z' });
+      assert.equal(applyMemberVerdicts([older], [windowed], { sourceId: 'google', now }).jobs.length, 0);
+    },
+  },
 ];

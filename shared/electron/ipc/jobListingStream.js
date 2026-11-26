@@ -134,7 +134,7 @@ async function ensureStreamMeta(dir, streamId, label, at) {
 }
 
 const MAX_RECORD_MEMBERS = 64;
-const MEMBER_OUTCOME_DROPS = new Set(['country', 'window', 'platform', 'cap']);
+const MEMBER_OUTCOME_DROPS = new Set(['country', 'window', 'platform', 'cap', 'read']);
 
 /**
  * A Coordinator record names each member brief and what the search already

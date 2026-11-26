@@ -109,7 +109,10 @@ export function applyMemberVerdicts(rows, members, options = {}) {
       let drop = null;
       // With a platform, the main run's own settings check applies (platform, country,
       // then the member's date window); without one, only the country backstop is known.
-      if (sourceId) drop = memberStatesForJob([member], row, sourceId, now)?.[member.memberId]?.drop || null;
+      // Solve and Resume of a single search filter by the run's one window only (a
+      // platform's own narrower bookmark applies to the main gather, never here), so a
+      // member's per-platform windows are left out of this check and its run window decides.
+      if (sourceId) drop = memberStatesForJob([{ ...member, sourceSearchWindows: null }], row, sourceId, now)?.[member.memberId]?.drop || null;
       else if (!countryKeeps(cleanString(member.canonicalLocation)).has(row)) drop = 'country';
       if (!drop && typeof memberHistoryDrop === 'function' && memberHistoryDrop(row, member)) drop = 'history';
       if (!drop) {

@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import { listingContentText, listingHasText } from '../../../../../shared/src/utils/listingContent.js';
 import { normalizeJobsMarkup, repairJobsMojibake } from '../../../../../shared/src/utils/textEncoding.js';
 import { appendJobListingStreamRecords, jobListingStreamKeyFor, readJobListingStream } from '../../../../../shared/electron/ipc/jobListingStream.js';
+import { normalizeJobCollectionLimits, resolveJobsPerPlatform } from '../../../../../shared/src/utils/jobCollectionLimits.js';
 import { anyMemberKeepsCountry, memberStatesForJob, withoutPairProvenance } from './coordinatorRun.js';
 
 /** Status codes the Search side writes. Fixed, so a reader can show them as text it owns. */
@@ -62,7 +63,10 @@ export async function sendListingsToStream({ root, streamId, runId, jobs = [], r
     atEnd = read.atEnd || read.records.length === 0;
   }
   const records = [];
-  const memberList = Array.isArray(members) && members.length > 0 ? members : null;
+  // Rows sent here (a Solve or Resume, a run's end) are judged by each member's run
+  // window only, as a single search's recovery is: a platform's own narrower
+  // bookmark applies to the main gather's pages, not to recovered rows.
+  const memberList = Array.isArray(members) && members.length > 0 ? members.map(member => ({ ...member, sourceSearchWindows: null })) : null;
   let listings = 0;
   let updates = 0;
   for (const job of cleaned(jobs)) {
@@ -110,11 +114,15 @@ function boundedText(value, max = 200) {
  * @param {object[]} [options.members]         Coordinator runs: the frozen member snapshots. The country and window
  *                                             filters then drop a row only when every member's scope drops it, each
  *                                             record carries `members`, and the limit is the summed cap the caller gives
+ * @param {number[][]} [options.pairMembers]   Coordinator runs: the member ids that asked for each pair, index-aligned to a row's `pairIndexes`.
+ *                                             With it the emitter also replays each member's OWN arrival-ordered allowance
+ *                                             (`admittedFor`), which is the set of rows a single search of that member would
+ *                                             have streamed
  * @param {function} [options.now]
  * @param {function} [options.append]          test seam; defaults to the durable stream append
  */
 export function createListingStreamEmitter({
-  root, streamId, runId, label = '', location = null, postedSinceFor = null, jobsPerPlatform = null, members = null,
+  root, streamId, runId, label = '', location = null, postedSinceFor = null, jobsPerPlatform = null, members = null, pairMembers = null,
   now = () => Date.now(), append = appendJobListingStreamRecords,
 } = {}) {
   const memberList = Array.isArray(members) && members.length > 0 ? members : null;
@@ -133,6 +141,29 @@ export function createListingStreamEmitter({
     const states = memberList ? memberStatesForJob(memberList, job, sourceId, new Date(now())) : null;
     return states ? { members: states } : {};
   };
+  // Coordinator runs: each member's own arrival-ordered allowance. A single
+  // search streams the first `limit` unique rows its own queries return (inside
+  // its own country and window), whatever the final order turns out to be, and
+  // never tells the Board about the rest. The run-level stream above uses the
+  // summed cap; this replays the per-member one so the post-gather cap can tell
+  // a member only about rows its own search would not have streamed.
+  const memberLimit = new Map((memberList || []).map(member => [member.memberId, resolveJobsPerPlatform(normalizeJobCollectionLimits(member.collectionLimits))]));
+  const admittedByMember = new Map();
+  const ownPairsOf = new Map((memberList || []).map(member => [member.memberId, Array.isArray(pairMembers)
+    ? new Set(pairMembers.map((ids, index) => (Array.isArray(ids) && ids.includes(member.memberId) ? index : -1)).filter(index => index >= 0))
+    : null]));
+  const trackMemberAllowance = (job, key, sourceId, at) => {
+    for (const member of memberList || []) {
+      if (memberStatesForJob([member], job, sourceId, at)?.[member.memberId]?.drop) continue;
+      const own = ownPairsOf.get(member.memberId);
+      if (own && Array.isArray(job?.pairIndexes) && job.pairIndexes.length > 0 && !job.pairIndexes.some(index => own.has(index))) continue;
+      const bySource = admittedByMember.get(member.memberId) || new Map();
+      admittedByMember.set(member.memberId, bySource);
+      const admitted = bySource.get(sourceId) || new Set();
+      bySource.set(sourceId, admitted);
+      if (!admitted.has(key) && admitted.size < memberLimit.get(member.memberId)) admitted.add(key);
+    }
+  };
   const sentFor = (sourceId) => {
     let sent = sentKeysBySource.get(sourceId);
     if (!sent) { sent = new Map(); sentKeysBySource.set(sourceId, sent); }
@@ -142,6 +173,13 @@ export function createListingStreamEmitter({
   return {
     enabled,
     counts: () => ({ ...counts }),
+
+    /** Coordinator runs: whether the member's own arrival-ordered allowance already admitted this listing. */
+    admittedFor(memberId, job) {
+      const key = job ? jobListingStreamKeyFor(job) : null;
+      const sourceId = typeof job?.source === 'string' ? job.source : null;
+      return !!key && !!sourceId && admittedByMember.get(memberId)?.get(sourceId)?.has(key) === true;
+    },
 
     /** The run's inputs, so a reader can judge each listing by the search that found it. */
     async runStarted(run = {}) {
@@ -168,6 +206,7 @@ export function createListingStreamEmitter({
         const key = jobListingStreamKeyFor(job);
         if (!key) { counts.unreadable += 1; continue; }
         const mark = contentMark(job);
+        if (memberList) trackMemberAllowance(job, key, sourceId, new Date(now()));
         if (sent.has(key)) {
           // The same listing read again. Unchanged: nothing to say. Changed (a
           // description that was owed has arrived): the reader gets an update.
@@ -179,8 +218,10 @@ export function createListingStreamEmitter({
           records.push({ type: 'update', key, runId, sourceId, ...membersField(job, sourceId), job: withoutPairProvenance(job) });
           continue;
         }
-        // The run's final rows already obey its limit.
-        if (!final && sent.size >= limit) { counts.overLimit += 1; continue; }
+        // The run's final rows already obey its limit. In a Coordinator run the summed
+        // limit never hides a row some member's own allowance admits: that member's
+        // single search would have streamed it.
+        if (!final && sent.size >= limit && !(memberList && memberList.some(member => admittedByMember.get(member.memberId)?.get(sourceId)?.has(key)))) { counts.overLimit += 1; continue; }
         sent.set(key, mark);
         if (listingHasText(job)) withText.add(key);
         if (seedOnly) continue;

@@ -27,6 +27,7 @@ import { createRunOwnershipGuard } from '../../utils/runOwnership';
 import { admitCoordinatorMembers } from './admission';
 import { buildResumePayload, changedBriefMemberIds, COORDINATOR_BRIEF_CHANGED_NOTE, coordinatorQuitDisposition, frozenResumeMembers, isOwnIncompleteOffer } from './recovery';
 import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource } from './coverage';
+import { planMemberCooldowns, describeCooldownPlan } from './cooldown';
 import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity, memberLabel, memberRunSettings, unionSourceWindows } from './memberSnapshot';
 
 const outcome = (status, extra = {}) => ({ status, ...extra });
@@ -328,9 +329,37 @@ export function useCoordinatorRun({
         failRun(admission.error, priorState);
         return outcome('not-ready', { error: admission.error, memberId: admission.memberId });
       }
-      const admitted = admission.members;
+      // The 24-hour per-platform cooldown, member by member as a solo click
+      // decides it. A member with nothing due sits the run out; nothing due
+      // anywhere refuses the run like a solo click would.
+      const cooldown = await planMemberCooldowns(admission.members, {
+        compareCareerSnapshots: window.electronAPI?.compareCareerSnapshots
+          ? (args) => window.electronAPI.compareCareerSnapshots(args)
+          : null,
+        isCurrent: (memberId, memberData) => getNode(memberId)?.data?.careerSnapshotId === memberData.careerSnapshotId,
+        log: EventLogger.log,
+      });
+      if (cancelled()) return outcome('cancelled');
+      for (const line of describeCooldownPlan(cooldown, admission.members.map(member => member.memberId))) {
+        EventLogger.log(`[JobCoordinator][${id}] ${line}`);
+      }
+      if (cooldown.unionDue.length === 0) {
+        const nextAt = new Date(cooldown.earliestNextEligibleAt).toLocaleString();
+        addToast({
+          title: 'Already searched in the last 24 hours',
+          description: `Every selected job site finished a search in the last 24 hours. The next one can run after ${nextAt}.${cooldown.careerChangeNote}`,
+          type: 'info',
+        });
+        EventLogger.log(`[JobCoordinator][${id}] Every member's platforms were scraped in the last 24 hours — nothing scraped`);
+        return outcome('not-ready', {
+          reason: 'platforms-recently-scraped',
+          error: 'Every selected job platform finished a scrape in the last 24 hours. '
+            + `The next one can run after ${nextAt}.${cooldown.careerChangeNote}`,
+        });
+      }
+      const admitted = admission.members.filter(member => (cooldown.dueByMember[member.memberId] || []).length > 0);
       const unionIds = coordinatorUnionSources(admitted.map(member => ({
-        enabledSourceIds: memberRunSettings(member.data).sourceIds,
+        enabledSourceIds: cooldown.dueByMember[member.memberId],
       })));
 
       // Sign-in checks come before anything is spent or claimed.
@@ -388,6 +417,7 @@ export function useCoordinatorRun({
 
       const built = prepared.prepared.map(({ member, prep, data: memberData }) => buildMemberSnapshot({
         memberId: member.memberId, data: memberData, careerSnapshotId: member.careerSnapshotId, prep,
+        sourceIds: cooldown.dueByMember[member.memberId],
       }));
       const snapshots = built.map(entry => entry.snapshot);
       const locals = built.map(entry => entry.local);
@@ -401,7 +431,7 @@ export function useCoordinatorRun({
         operationAuthority: operation.authorityFor(capability), snapshots,
         profileLocations: [...new Set(admitted.flatMap(member => member.data.resumeProfile?.locations || []))],
         initialLookbackDays: Math.max(...locals.map(local => local.lookbackDays || 0)) || null,
-        runOrigin,
+        runOrigin, carryOvers: built.map(entry => entry.carry),
       });
       if (payload.queries.length === 0) {
         failRun('None of the connected Job Searches produced a search query.', priorState);
@@ -457,7 +487,7 @@ export function useCoordinatorRun({
       // A run that ended unfinished (or was refused for a saved one) leaves a checkpoint to offer.
       void refreshResumeOffer();
     }
-  }, [canvasFilePath, cards, data, epoch, failRun, refreshResumeOffer, settleSearch, getEdges, getNode, getNodes, id, moduleRunQueue, operation, prepareMembers, updateGlobal, write, guard, jobRunIdRef]);
+  }, [addToast, canvasFilePath, cards, data, epoch, failRun, refreshResumeOffer, settleSearch, getEdges, getNode, getNodes, id, moduleRunQueue, operation, prepareMembers, updateGlobal, write, guard, jobRunIdRef]);
 
   /**
    * Continue the saved run with the briefs it started with, or finish it with

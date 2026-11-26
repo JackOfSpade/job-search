@@ -1166,7 +1166,13 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
   // Whole-feed remote boards cannot receive a location parameter. Exclude the
   // requested-location words from their title matcher so an incidental city
   // suffix cannot become role evidence for an otherwise unrelated listing.
-  const wholeFeedGeoTerms = buildGeoTermSet(location ? [location] : []);
+  // A Coordinator run has no run-level location: each pair carries its own, so each
+  // query is matched with its own pair's location words (one set per query), and a
+  // row is kept when any pair's query keeps it. One member then reads exactly what
+  // its own search would.
+  const wholeFeedGeoTerms = pairs && Array.isArray(pairs.locations)
+    ? queries.map((_query, index) => buildGeoTermSet(typeof pairs.locations[index] === 'string' && pairs.locations[index].trim() ? [pairs.locations[index].trim()] : (location ? [location] : [])))
+    : buildGeoTermSet(location ? [location] : []);
 
   // Pure-HTTP sources ONLY — no browser, no shared profile, so they run fully
   // concurrent with each other AND with the serialized browser driver. Indeed is

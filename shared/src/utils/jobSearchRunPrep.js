@@ -13,6 +13,7 @@ import {
   normalizeJobSearchInitialLookbackDays,
   resolveJobSearchDateWindow,
 } from './jobSearchDateWindow.js';
+import { getSearchLocation, normalizeRemoteResidences } from './jobSearchLocations.js';
 import { buildPinnedTitleQueryBundle, flattenJobSearchQueries } from './jobSearchQueries.js';
 
 export function initialJobSearchLookbackDays(data) {
@@ -299,6 +300,12 @@ export async function prepareMemberRun({
     canonicalLocation,
     canonicalCountry,
     resumeFingerprint,
+    // The locations this run was configured with, refreshed at run start as a
+    // solo run does; the Board's pay research reads them, not later edits.
+    locationSnapshot: {
+      searchLocation: getSearchLocation(data),
+      remoteResidences: normalizeRemoteResidences(data?.remoteResidences),
+    },
     ...(locationResolutionRecord ? { locationResolution: locationResolutionRecord } : {}),
   };
   return {

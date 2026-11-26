@@ -1914,9 +1914,13 @@ export function jobRelevanceMatch(roleText, query, geoTerms = EMPTY_GEO) {
  */
 export function filterWholeFeedJobsByTitleRelevance(jobs, queries, geoTerms = EMPTY_GEO, traceExtrasForJob = null) {
   const providerRows = Array.isArray(jobs) ? jobs : [];
-  const roleQueries = (Array.isArray(queries) ? queries : [queries])
-    .map(query => decodeHtmlEntities(String(query || '')))
-    .filter(query => query.trim());
+  // `geoTerms` is one set for every query, or (a Coordinator run, where each query
+  // has its own pair's location) an array of sets aligned with `queries`.
+  const geoByQuery = Array.isArray(geoTerms) ? geoTerms : null;
+  const queryEntries = (Array.isArray(queries) ? queries : [queries])
+    .map((query, index) => ({ index, query: decodeHtmlEntities(String(query || '')), geo: geoByQuery ? (geoByQuery[index] || EMPTY_GEO) : geoTerms }))
+    .filter(entry => entry.query.trim());
+  const roleQueries = queryEntries.map(entry => entry.query);
   const items = [];
   const rejectedCandidates = [];
   const relevanceTrace = [];
@@ -1932,7 +1936,7 @@ export function filterWholeFeedJobsByTitleRelevance(jobs, queries, geoTerms = EM
     // value only feeds the admission decision and its diagnostic sample, and
     // normal pipeline markup cleanup still owns the persisted job fields.
     const title = decodeHtmlEntities(repairMojibake(String(job?.title || '')));
-    const decisions = roleQueries.map(query => computeJobRelevanceDecision(title, query, geoTerms));
+    const decisions = queryEntries.map(entry => computeJobRelevanceDecision(title, entry.query, entry.geo));
     const matched = decisions
       .map((decision, index) => relevanceEvidenceFromDecision(decision, roleQueries[index]))
       .filter(Boolean);
@@ -1947,7 +1951,12 @@ export function filterWholeFeedJobsByTitleRelevance(jobs, queries, geoTerms = EM
       continue;
     }
 
-    items.push(job);
+    // Per-query location sets mean the queries are a Coordinator run's pairs: stamp
+    // the row with the pairs whose query kept it, so a member is handed only the
+    // rows its own query keeps (as its own search would), not another member's.
+    items.push(geoByQuery
+      ? { ...job, pairIndexes: decisions.map((decision, index) => (relevanceEvidenceFromDecision(decision, roleQueries[index]) ? queryEntries[index].index : null)).filter(index => index !== null) }
+      : job);
     if (relevanceTrace.length < 20) {
       const extras = typeof traceExtrasForJob === 'function'
         ? traceExtrasForJob(job)

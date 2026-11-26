@@ -426,6 +426,100 @@ export default [
     },
   },
   {
+    name: 'board intake: preference-filtered verdicts are not recorded; a role verdict is, only after its rows are saved',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir, { filterFor: { a: ['Engineer 1'] } });
+        const events = [];
+        const save = b.deps.save;
+        b.deps.save = async (records) => { events.push('save'); return save(records); };
+        b.deps.recordJudged = async (entries) => { events.push(`judged:${entries.map(e => `${e.kind}:${e.member.memberId}`).join()}`); };
+        const evaluate = b.deps.evaluate;
+        b.deps.evaluate = async (args) => {
+          const out = await evaluate(args);
+          // Member B's brief finds Engineer 2 the wrong role.
+          if (args.run.jobPreferences === 'b') return { ...out, accepted: out.accepted.filter(e => e.job.title !== 'Engineer 2'), wrongRole: [out.accepted.find(e => e.job.title === 'Engineer 2')?.index].filter(i => i != null) };
+          return out;
+        };
+        await b.append([
+          { type: 'status', code: 'run-started', runId: 'run-c', run: b.run },
+          { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(1), members: { A: {} } },
+          { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(2), members: { B: {} } },
+        ]);
+        await b.step({ connectedMembers: ['A', 'B'] });
+        assert.equal(verdictSummary(await b.row(1)).A, 'filtered');
+        assert.equal(verdictSummary(await b.row(2)).B, 'dropped:role');
+        const judgedAt = events.findIndex(e => e.startsWith('judged'));
+        assert.ok(judgedAt > 0 && events.slice(0, judgedAt).includes('save'), `recorded after a save: ${events}`);
+        assert.deepEqual(events.filter(e => e.startsWith('judged')), ['judged:role:B'], 'no preference row');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: an update to a held listing is not dropped as seen by a judged row, and nothing is recorded when the step fails before saving',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir, { filterFor: { a: ['Engineer 1'] } });
+        const recorded = [];
+        b.deps.recordJudged = async (entries) => { recorded.push(...entries); };
+        // Memberships report each member unseen on a first sight; for a held row only a judged row would hide it.
+        b.deps.loadMemberSeen = async () => (_job, members, options) => (options?.shownOnly ? members.map(m => m.memberId) : []);
+        await b.append([
+          { type: 'status', code: 'run-started', runId: 'run-c', run: b.run },
+          { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(1), members: { A: {} } },
+        ]);
+        b.deps.loadMemberSeen = async () => (_job, members) => members.map(m => m.memberId);
+        await b.step({ connectedMembers: ['A'] });
+        assert.equal(verdictSummary(await b.row(1)).A, 'filtered');
+        // The same listing comes back with new text: the Board holds a row for it, so a judged row cannot hide it.
+        await b.append([{ type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(1, { snippet: `${LONG} Updated.` }), members: { A: {} } }], 1000);
+        b.deps.loadMemberSeen = async () => (_job, members, options) => (options?.shownOnly ? members.map(m => m.memberId) : []);
+        await b.step({ connectedMembers: ['A'] });
+        assert.notEqual(verdictSummary(await b.row(1)).A, 'dropped:seen');
+        // A step that fails while scoring records nothing.
+        const fresh = board(tempDir());
+        fresh.deps.recordJudged = async (entries) => { recorded.push(...entries); };
+        fresh.deps.score = async () => { throw new Error('scoring down'); };
+        const before = recorded.length;
+        await fresh.append([
+          { type: 'status', code: 'run-started', runId: 'run-c', run: fresh.run },
+          { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(5), members: { A: {} } },
+        ]);
+        await assert.rejects(() => fresh.step({ connectedMembers: ['A'] }), /scoring down/);
+        assert.equal(recorded.length, before);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: a solo Board treats the Coordinator\'s shown rows for that Search as seen',
+    async run() {
+      const dir = tempDir();
+      try {
+        configureSharedAppDataRoot(dir);
+        const handlers = new Map();
+        registerBoardIntakeHandlers({ handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null });
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        fs.writeFileSync(canvasFilePath, '{}');
+        const { recordCoordinatorShown } = await import('../../shared/electron/ipc/jobCoordinatorHistory.js');
+        const member = { memberId: 'solo-1', jobPreferences: 'p', jobPreferencePlan: { titles: ['Engineer'] } };
+        await recordCoordinatorShown(canvasFilePath, [{ job: job(1), member }]);
+        const streamRoot = path.join(dir, 'job-listing-streams');
+        const { jobListingStreamRoot } = await import('../../shared/electron/ipc/sharedAppData.js');
+        await appendJobListingStreamRecords(jobListingStreamRoot(), 'solo-1', [
+          { type: 'status', code: 'run-started', runId: 'r', run: { careerSnapshotId: CAREER, jobPreferences: 'p', jobPreferencePlan: { titles: ['Engineer'] } } },
+          { type: 'listing', runId: 'r', sourceId: 'indeed', job: job(1) },
+          { type: 'listing', runId: 'r', sourceId: 'indeed', job: job(2, { snippet: 'short' }) },
+        ], { now: T0 });
+        void streamRoot;
+        const result = await handlers.get('board-intake-step')({}, { canvasFilePath, nodeId: 'board-1', streamIds: ['solo-1'] }, new AbortController().signal);
+        assert.equal(result.success, true);
+        assert.equal(result.counts.seen, 1, 'the listing the Coordinator showed for this Search is already seen');
+      } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
     name: 'board intake handlers: a Coordinator stream status is shown on its members, and a member keeps its own',
     async run() {
       const dir = tempDir();

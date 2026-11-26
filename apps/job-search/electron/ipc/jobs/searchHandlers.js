@@ -22,7 +22,7 @@ import { filterJobsByPostedSince, parsePostedDate } from '../../../../../shared/
 import { normalizeJobPreferencePlan, screenJobRolesByTitle } from '../../../../../shared/electron/ipc/jobPreferences.js';
 import { createListingStreamEmitter, sendListingsToStream } from './listingStreamEmitter.js';
 import { createCoordinatorSavingsRecorder } from './coordinatorSavings.js';
-import { admitCoordinatorRequest, admitCoordinatorSnapshots, buildCoordinatorContext, rowKeyOf, applyMemberSettingsDrops, coordinatorHistoryHook, coordinatorManifestArgs, anyMemberKeepsCountry, coordinatorSeenListingMatcher, memberStatesForJob, recordCoordinatorRunVerdicts, coordinatorRefusal, foldDuplicateOutcomes, isCoordinatorGateOn, memberOutcomeFor, pairSourceEligibility, restrictPlanToEligible, createPairProvenanceIndex, screenRowsByTitleGroup, stampPairProvenance, suggestMemberQueryRewordings } from './coordinatorRun.js';
+import { admitCoordinatorRequest, admitCoordinatorSnapshots, buildCoordinatorContext, rowKeyOf, applyMemberSettingsDrops, coordinatorHistoryHook, coordinatorManifestArgs, anyMemberKeepsCountry, coordinatorSeenListingMatcher, coordinatorShownElsewhereMatcher, anyMemberHasExplicitCap, memberStatesForJob, recordCoordinatorRunVerdicts, coordinatorRefusal, foldDuplicateOutcomes, isCoordinatorGateOn, memberOutcomeFor, pairSourceEligibility, restrictPlanToEligible, createPairProvenanceIndex, screenRowsByTitleGroup, stampPairProvenance, suggestMemberQueryRewordings } from './coordinatorRun.js';
 import { memberRunInputs } from '../../../../../shared/src/utils/jobCoordinatorPlan.js';
 import { sanitizeCoordinatorMembers } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
@@ -30,7 +30,8 @@ import { PAGE_TITLE_SCREEN_SOURCE_IDS, createPageTitleScreen, needsRoleScreen, o
 import { getJobRoleScreenVerdictStore } from '../../../../../shared/electron/ipc/jobRoleScreenVerdicts.js';
 import { activateRunForResume, clearRunWithResult, collectionCompletedAtForManifest, computeResumeStartPagesByQuery, finishRunWithSavedListings, isJobRunAutomaticRecoveryEligible, isRunCollectionFinishedWithSavedListings, markProviderGathered, markSourceStatus, normalizeJobRunProfileFingerprint, pauseRunForManualResume, readRunState, rebindRunOperationAuthority, recordSourcePage, setStage as setJobRunStage, startRun as startJobRun } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { SOURCE_HEALTH_WARNING_CODE, assessSourceHealth, descriptionsNotFetchedWarning, sourceHealthWarning } from '../../../../../shared/electron/ipc/jobSourceHealth.js';
-import { createCrossPlatformShownMatcher, createSeenListingMatcher, dedupAgainstHistory, finalizeDisplayedJobsHistory, historyPathForCanvas, loadJobsHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
+import { createCrossPlatformShownMatcher, createSeenListingMatcher, dedupAgainstHistory, finalizeDisplayedJobsHistory, historyPathForCanvas } from '../../../../../shared/electron/ipc/jobsHistory.js';
+import { coordinatorSeenMatcher, loadCoordinatorHistory, loadSoloSeenHistory } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
 import { callLLMText } from '../../../../../shared/electron/ipc/llm.js';
 import { loadAppliedListingKeys } from '../../../../../shared/electron/ipc/savedApplicationReceipts.js';
 import { findOfficialPostingTextForCard } from '../../../../../shared/electron/ipc/officialPostingStore.js';
@@ -113,7 +114,7 @@ export function finishedWithSavedSourceWarning(priorStatus) {
 export function registerSearchHandlers(ctx) {
   const { handleSafe, resolveRequiredPinnedCareerInputForHandler, runHttpSources, beforeSearchStageWrite, afterSearchProviderResult, settleScrapedRowsForScoring } = ctx;
   // ── Search Jobs (Multi-Source Phase 2) ────────────────────────────────────
-  handleSafe('search-jobs', async (event, { queries: rawQueries, nodeId, careerSnapshotId, operationAuthority = null, lastCompletedRunAt = null, initialLookbackDays = null, searchWindow: requestedSearchWindow = null, sourceSearchWindows = null, canvasFilePath, preferredLocation, rawLocation, collectionLimits, enabledSourceIds, jobPreferences = '', jobPreferencePlan = null, jobPreferencesInterpretation = null, countryScope = '', resume = false, resumeRunId = null, finishWithStaged = false, providerPhaseOnly: requestedProviderPhaseOnly = false, profileFingerprint = null, manualAiPreSearchRecovery = null, sourceFinishedQueries = null, sourceReadKeys = null, sourceOwedKeys = null, runOrigin, profileInputMode, members = null, queryLocations = null, queryCountries = null, queryMembers = null }, signal) => {
+  handleSafe('search-jobs', async (event, { queries: rawQueries, nodeId, careerSnapshotId, operationAuthority = null, lastCompletedRunAt = null, initialLookbackDays = null, searchWindow: requestedSearchWindow = null, sourceSearchWindows = null, canvasFilePath, preferredLocation, rawLocation, collectionLimits, enabledSourceIds, jobPreferences = '', jobPreferencePlan = null, jobPreferencesInterpretation = null, countryScope = '', resume = false, resumeRunId = null, finishWithStaged = false, providerPhaseOnly: requestedProviderPhaseOnly = false, profileFingerprint = null, manualAiPreSearchRecovery = null, sourceFinishedQueries = null, sourceReadKeys = null, sourceOwedKeys = null, memberReadKeys = null, runOrigin, profileInputMode, members = null, queryLocations = null, queryCountries = null, queryMembers = null }, signal) => {
     // Coordinator runs (coordinatorRun.js): `memberCtx` is null for every other run.
     const coordinator = members == null ? null : admitCoordinatorRequest({ members, queries: rawQueries, queryLocations, queryCountries, queryMembers });
     if (coordinator?.refusal) return coordinator.refusal;
@@ -904,6 +905,13 @@ export function registerSearchHandlers(ctx) {
     // read list is honoured under the same conditions as the finished queries
     // above; the shown list applies to every run.
     const alreadyReadBySource = {};
+    // Coordinator runs: both history files as the run started, read once. The
+    // pre-open skip, the cross-platform check and the member outcomes all judge
+    // against it, so a listing this very run shows is never "seen earlier".
+    let runHistoryLoad = null;
+    const coordinatorRunHistory = () => (runHistoryLoad ||= loadCoordinatorHistory(canvasFilePath));
+    // Coordinator runs: what the member-outcomes records leave out (see memberOutcomeFor).
+    let memberOutcomeOptions = {};
     // The reason-returning form of the same tests: what each skipped card was
     // skipped for, including the two cross-platform reasons the walkers only see
     // as 'saved' (alreadyReadBySource hands them walkerAlreadyReadTest's form).
@@ -946,15 +954,19 @@ export function registerSearchHandlers(ctx) {
     };
     if (!skipProviderCollection) {
       let seenListing = null;
-      // G2: the same job shown on an earlier run from another platform. Single
-      // searches only: a Coordinator run's per-brief history governs there.
+      // G2: the same job shown on an earlier run from another platform.
       let shownElsewhere = null;
       if (canvasFilePath) {
         try {
           if (memberCtx) {
-            seenListing = await coordinatorSeenListingMatcher(memberCtx, canvasFilePath);
+            // G2 too: a listing is left unopened only when every member's own history
+            // (legacy rows plus its shown rows) has it, as each would alone. Judged
+            // rows skip a card only when no member has an explicit cap (see the matcher).
+            const runHistory = await coordinatorRunHistory();
+            seenListing = await coordinatorSeenListingMatcher(memberCtx, canvasFilePath, { includeJudged: !anyMemberHasExplicitCap(memberCtx), history: runHistory });
+            shownElsewhere = coordinatorShownElsewhereMatcher(memberCtx, runHistory);
           } else {
-            const historyRows = await loadJobsHistory(canvasFilePath);
+            const historyRows = await loadSoloSeenHistory(canvasFilePath, nodeId);
             seenListing = createSeenListingMatcher(historyRows);
             shownElsewhere = createCrossPlatformShownMatcher(historyRows);
           }
@@ -965,6 +977,11 @@ export function registerSearchHandlers(ctx) {
       }
       const readKeysAllowed = !resume && !resumeStartPages && !recoveredPreSearchWindow
         && sourceReadKeys && typeof sourceReadKeys === 'object';
+      // Coordinator runs: a member that read a listing earlier is not handed it again
+      // just because another member opens it (see applyMemberSettingsDrops).
+      if (memberCtx && !resume && !resumeStartPages && !recoveredPreSearchWindow && memberReadKeys && typeof memberReadKeys === 'object') {
+        memberCtx = { ...memberCtx, memberReadKeys };
+      }
       // A resumed run starts the walk's in-run "seen" set empty, so a listing
       // this same run already saved (with its description) before the pause or
       // quit would be opened again wherever it reappears: in the query that is
@@ -1364,7 +1381,7 @@ export function registerSearchHandlers(ctx) {
       postedSinceFor,
       // Coordinator runs: the summed cap, and each member's own scope.
       jobsPerPlatform: resolveJobsPerPlatform(normalizedCollectionLimits),
-      ...(memberCtx ? { members: memberCtx.members } : {}),
+      ...(memberCtx ? { members: memberCtx.members, pairMembers: memberCtx.pairMembers } : {}),
     });
     // A status line is for the reader's display only; failing to write one
     // must never fail the search.
@@ -1828,7 +1845,7 @@ export function registerSearchHandlers(ctx) {
         // Coordinator runs keep the brief-less history OFF (phase 4's per-brief skip takes its place).
         let open = memberCtx
           ? (await coordinatorHistoryHook(candidates, memberCtx, canvasFilePath)).kept
-          : dedupAgainstHistory(candidates, await loadJobsHistory(canvasFilePath)).kept;
+          : dedupAgainstHistory(candidates, await loadSoloSeenHistory(canvasFilePath, nodeId)).kept;
         if (memberCtx) {
           const screened = await screenDiceRowsByTitleGroup(open);
           open = screened.rows;
@@ -2707,9 +2724,30 @@ export function registerSearchHandlers(ctx) {
     let historyDropped = 0;
     let historyDropSamples = [];
     let historyAppliedBeforeScreen = false;
+    // G2 over an API source's rows (Dice, LinkedIn and the like): a job an earlier
+    // run showed from another platform leaves the pool, which still saves its score.
+    // Browser sources were left unopened before their panels were read (see the hooks above).
+    const dropShownElsewhere = (pool, shownOn) => {
+      const shownBySource = {};
+      const rows = pool.filter(job => {
+        const sourceId = String(job?.source || '');
+        if (!sourceId || BROWSER_SCRAPE_ORDER.includes(sourceId)) return true;
+        if (shownOn(job, sourceId)?.matched !== true) return true;
+        shownBySource[sourceId] = (shownBySource[sourceId] || 0) + 1;
+        return false;
+      });
+      let dropped = 0;
+      for (const [sourceId, count] of Object.entries(shownBySource)) {
+        dropped += count;
+        if (sourceResults[sourceId]) sourceResults[sourceId].shownElsewhereDropped = (Number(sourceResults[sourceId].shownElsewhereDropped) || 0) + count;
+        logger.info(`[Jobs][${nodeId}] ${sourceId}: dropped ${count} listing(s) an earlier run showed from another platform`);
+      }
+      return { rows, dropped };
+    };
+    let memberShownElsewhereDropped = 0;
     if (!memberCtx && canvasFilePath) {
       await assertSearchCurrent();
-      const history = await loadJobsHistory(canvasFilePath);
+      const history = await loadSoloSeenHistory(canvasFilePath, nodeId);
       await assertSearchCurrent();
       logger.info(`[Jobs][${nodeId}] History: ${history.length} entries loaded from ${path.basename(historyPathForCanvas(canvasFilePath) || canvasFilePath)}`);
       // Current-run display receipts never enter this CSV. Resume must retain
@@ -2728,29 +2766,24 @@ export function registerSearchHandlers(ctx) {
       } catch (error) {
         logger.warn(`[Jobs][${nodeId}] Applied-listing filter unavailable: ${error?.message || error}`);
       }
-      // G2: an API source's row (Dice, LinkedIn and the like) for a job an
-      // earlier run showed from another platform is dropped here, which still
-      // saves its score and a duplicate Board card. Browser sources were left
-      // unopened before their panels were read (see the hooks above).
+      // G2 (see dropShownElsewhere).
       try {
-        const shownOn = createCrossPlatformShownMatcher(history);
-        const shownBySource = {};
-        screenPool = screenPool.filter(job => {
-          const sourceId = String(job?.source || '');
-          if (!sourceId || BROWSER_SCRAPE_ORDER.includes(sourceId)) return true;
-          if (shownOn(job, sourceId)?.matched !== true) return true;
-          shownBySource[sourceId] = (shownBySource[sourceId] || 0) + 1;
-          return false;
-        });
-        for (const [sourceId, count] of Object.entries(shownBySource)) {
-          historyDropped += count;
-          if (sourceResults[sourceId]) sourceResults[sourceId].shownElsewhereDropped = (Number(sourceResults[sourceId].shownElsewhereDropped) || 0) + count;
-          logger.info(`[Jobs][${nodeId}] ${sourceId}: dropped ${count} listing(s) an earlier run showed from another platform`);
-        }
+        const shown = dropShownElsewhere(screenPool, createCrossPlatformShownMatcher(history));
+        screenPool = shown.rows;
+        historyDropped += shown.dropped;
       } catch (error) {
         logger.warn(`[Jobs][${nodeId}] Cross-platform shown check unavailable: ${error?.message || error}`);
       }
       historyAppliedBeforeScreen = true;
+    } else if (memberCtx && canvasFilePath) {
+      // A Coordinator run drops the row only when every member has it shown elsewhere.
+      try {
+        const shown = dropShownElsewhere(screenPool, coordinatorShownElsewhereMatcher(memberCtx, await coordinatorRunHistory()));
+        screenPool = shown.rows;
+        memberShownElsewhereDropped = shown.dropped;
+      } catch (error) {
+        logger.warn(`[Jobs][${nodeId}] Cross-platform shown check unavailable: ${error?.message || error}`);
+      }
     }
     // Rows the early Dice read already judged a mismatch leave here, counted
     // with the role drops (single searches; a Coordinator run drops a row only
@@ -2844,6 +2877,13 @@ export function registerSearchHandlers(ctx) {
         }));
         logger.info(`[Jobs][${nodeId}] AI role screen over ${memberCtx.titleGroups.length} title group(s) for ${memberCtx.members.length} member(s): kept ${roleScreened.length}, dropped ${roleDropped}`);
       }
+      // A listing a member already showed or judged tells that member nothing: a
+      // single search drops it by history before it screens, so it never reaches
+      // the Board again and never demotes a card the Board already holds.
+      memberOutcomeOptions = {
+        seenBy: canvasFilePath ? coordinatorSeenMatcher(memberCtx.members, await coordinatorRunHistory()) : null,
+        admitted: (memberId, job) => listingStream.admittedFor(memberId, job),
+      };
       if (listingStream.enabled) {
         // The Board applies a drop and never lifts one, so a drop written for a
         // surviving row cannot be corrected by a later record. A row some member
@@ -2855,14 +2895,14 @@ export function registerSearchHandlers(ctx) {
         const heldNow = new Set(roleScreened.filter(hasMemberDrop));
         heldMemberOutcomeRows = [...heldNow];
         flushHeldMemberOutcomes = heldNow.size > 0
-          ? () => listingStream.memberOutcomes(heldMemberOutcomeRows.map(job => ({ job, members: memberOutcomeFor(job, memberCtx, memberDrops) })))
+          ? () => listingStream.memberOutcomes(heldMemberOutcomeRows.map(job => ({ job, members: memberOutcomeFor(job, memberCtx, memberDrops, memberOutcomeOptions) })))
           : null;
-        await listingStream.memberOutcomes(reported.filter(job => !heldNow.has(job)).map(job => ({ job, members: memberOutcomeFor(job, memberCtx, memberDrops) })))
+        await listingStream.memberOutcomes(reported.filter(job => !heldNow.has(job)).map(job => ({ job, members: memberOutcomeFor(job, memberCtx, memberDrops, memberOutcomeOptions) })))
           .catch(error => logger.warn(`[Jobs][${nodeId}] member outcomes not written: ${error?.message || error}`));
       }
       savings?.recordScreened(roleScreened, (job, memberId) => !!memberDrops?.get?.(rowKeyOf(job))?.[memberId]?.drop);
       if (canvasFilePath) {
-        await recordCoordinatorRunVerdicts([...screenedDropped, ...memberPass.droppedForAll, ...roleScreened], memberCtx, memberDrops, canvasFilePath)
+        await recordCoordinatorRunVerdicts([...screenedDropped, ...memberPass.droppedForAll, ...roleScreened], memberCtx, memberDrops, canvasFilePath, { seenBy: memberOutcomeOptions.seenBy })
           .catch(error => logger.warn(`[Jobs][${nodeId}] member verdicts not recorded in seen history: ${error?.message || error}`));
       }
     }
@@ -2871,7 +2911,7 @@ export function registerSearchHandlers(ctx) {
     let kept = roleScreened;
     if (canvasFilePath && !historyAppliedBeforeScreen) {
       await assertSearchCurrent();
-      const history = await loadJobsHistory(canvasFilePath);
+      const history = await loadSoloSeenHistory(canvasFilePath, nodeId);
       await assertSearchCurrent();
       logger.info(`[Jobs][${nodeId}] History: ${history.length} entries loaded from ${path.basename(historyPathForCanvas(canvasFilePath) || canvasFilePath)}`);
       // Current-run display receipts never enter this CSV. Resume must retain
@@ -2882,7 +2922,7 @@ export function registerSearchHandlers(ctx) {
         ? await coordinatorHistoryHook(roleScreened, memberCtx, canvasFilePath)
         : dedupAgainstHistory(roleScreened, history);
       kept = result.kept;
-      historyDropped = result.removed;
+      historyDropped = result.removed + memberShownElsewhereDropped;
       historyDropSamples = result.samples || [];
       try {
         const applied = filterAppliedListings(kept, await loadAppliedListingKeys(canvasFilePath));
@@ -3445,7 +3485,7 @@ export function registerSearchHandlers(ctx) {
     if (memberCtx && memberDrops) {
       for (const entry of [...finalDedupDrops, ...(officialResolution.officialDedupDrops || [])]) foldDuplicateOutcomes(memberDrops, entry, memberCtx);
       if (listingStream.enabled && heldMemberOutcomeRows.length > 0) {
-        await listingStream.memberOutcomes(heldMemberOutcomeRows.map(job => ({ job, members: memberOutcomeFor(job, memberCtx, memberDrops) })))
+        await listingStream.memberOutcomes(heldMemberOutcomeRows.map(job => ({ job, members: memberOutcomeFor(job, memberCtx, memberDrops, memberOutcomeOptions) })))
           .catch(error => logger.warn(`[Jobs][${nodeId}] member outcomes not written: ${error?.message || error}`));
       }
       heldMemberOutcomeRows = [];
@@ -4377,7 +4417,7 @@ export function registerSearchHandlers(ctx) {
     // straight into history dedup, matching the main search path.
     let kept = capped;
     if (canvasFilePath) {
-      const history = await loadJobsHistory(canvasFilePath);
+      const history = await loadSoloSeenHistory(canvasFilePath, nodeId);
       const result = dedupAgainstHistory(capped, history);
       kept = result.kept;
       try {

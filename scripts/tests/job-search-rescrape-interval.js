@@ -35,16 +35,14 @@ export default [
       assert(gate.includes('if (!recoveredPreSearchContext) {'),
         'recovery runs must bypass the gate entirely');
       assert(gate.indexOf('if (!recoveredPreSearchContext) {')
-        < gate.indexOf('partitionSourcesByRescrapeAge('),
+        < gate.indexOf('partitionSourcesWithCareerComparison('),
       'the recovery fence wraps the partition itself');
-      assert(gate.includes([
-        'const rescrapePartition = partitionSourcesByRescrapeAge(',
-        '          laneTurnData,',
-        '          runActiveEnabledSourceIds,',
-        '          new Date(),',
-        '          { careerDifferences },',
-        '        );',
-      ].join('\n')), 'the gate partitions the runnable platform ids as of now, with any measured career-data change');
+      assert(gate.includes('const rescrapePartition = await partitionSourcesWithCareerComparison(laneTurnData, runActiveEnabledSourceIds, {'),
+        'the gate partitions the runnable platform ids through the helper the Coordinator shares');
+      const coverage = readSource('../../shared/src/utils/jobSearchSourceCoverage.js');
+      const helper = coverage.slice(coverage.indexOf('export async function partitionSourcesWithCareerComparison('));
+      assert(helper.slice(0, 1600).includes('partitionSourcesByRescrapeAge(data, sourceIds, now(), { careerDifferences })'),
+        'the shared helper partitions the platform ids as of now, with any measured career-data change');
       assert(start > search.indexOf('runActiveEnabledSourceIds = getRunnableJobSourceIds('),
         'the gate runs after the runnable platform ids are computed');
       assert(start < search.indexOf('const resolvedSourceWindows = recoveredPreSearchContext'),

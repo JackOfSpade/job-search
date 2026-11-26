@@ -14,8 +14,8 @@ import { readJobListingStream, readLatestJobListingStreamStatus } from '../../..
 import { evaluateJobPreferences, screenJobRolesByTitle } from '../../../../../shared/electron/ipc/jobPreferences.js';
 import { needsRoleScreen } from '../../../../../shared/electron/ipc/jobs/pageTitleScreen.js';
 import { getJobRoleScreenVerdictStore } from '../../../../../shared/electron/ipc/jobRoleScreenVerdicts.js';
-import { appendJobsHistory, dedupAgainstHistory, loadJobsHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
-import { coordinatorSeenMatcher, loadCoordinatorHistory, recordCoordinatorJudged, recordCoordinatorShown } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
+import { appendJobsHistory, dedupAgainstHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
+import { coordinatorSeenMatcher, loadCoordinatorHistory, recordCoordinatorJudged, recordCoordinatorShown, soloSeenRows } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
 import { callLLMRaw, callLLMText } from '../../../../../shared/electron/ipc/llm.js';
 import { loadAppliedListingKeys } from '../../../../../shared/electron/ipc/savedApplicationReceipts.js';
 import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
@@ -46,15 +46,22 @@ function normalizedIds(value) {
   return [...new Set((Array.isArray(value) ? value : []).filter(id => typeof id === 'string' && id))];
 }
 
-export function registerBoardIntakeHandlers(ctx) {
-  const { handleSafe, resolvePinnedScoringInputForHandler, runScoreBatch, runGapReview } = ctx;
-
-  const intakeDeps = ({ canvasFilePath, storePath, nodeId, signal }) => ({
-    readStream: (streamId, position, options) => readJobListingStream(jobListingStreamRoot(), streamId, position, options),
-    readLatestStatus: streamId => readLatestJobListingStreamStatus(jobListingStreamRoot(), streamId),
-    // One load per step: what was already shown on a Board, and what was applied to.
+/**
+ * The Board's seen-history loaders, shared by the handlers and the solo-equivalence test.
+ * `loadSeen` is one load per step: what was already shown on a Board, and what was applied to.
+ * `loadMemberSeen` is for Coordinator listings only: which member briefs have not seen a listing yet.
+ */
+export function boardSeenLoaders({ canvasFilePath, nodeId = null }) {
+  return {
     loadSeen: async () => {
-      const history = await loadJobsHistory(canvasFilePath);
+      // A solo Search's listings also count as seen when a Coordinator showed them for that Search.
+      const history = await loadCoordinatorHistory(canvasFilePath);
+      const rowsByStream = new Map();
+      const historyFor = (streamId) => {
+        if (typeof streamId !== 'string' || !streamId) return history.legacy;
+        if (!rowsByStream.has(streamId)) rowsByStream.set(streamId, soloSeenRows(history, streamId));
+        return rowsByStream.get(streamId);
+      };
       let appliedKeys = new Set();
       try {
         appliedKeys = await loadAppliedListingKeys(canvasFilePath);
@@ -62,8 +69,8 @@ export function registerBoardIntakeHandlers(ctx) {
         logger.warn(`[BoardIntake][${nodeId}] applied-listing check unavailable: ${error?.message || error}`);
       }
       return {
-        dropSeen(jobs) {
-          const afterHistory = new Set(dedupAgainstHistory(jobs, history).kept);
+        dropSeen(jobs, streamId = null) {
+          const afterHistory = new Set(dedupAgainstHistory(jobs, historyFor(streamId)).kept);
           const notSeen = jobs.filter(job => afterHistory.has(job));
           const afterApplied = new Set(filterAppliedListings(notSeen, appliedKeys).kept);
           return {
@@ -73,11 +80,20 @@ export function registerBoardIntakeHandlers(ctx) {
         },
       };
     },
-    // Coordinator listings only: which member briefs have not seen a listing yet.
     loadMemberSeen: async () => {
       const history = await loadCoordinatorHistory(canvasFilePath);
-      return (job, members) => coordinatorSeenMatcher(members, history)(job).unseenMembers;
+      return (job, members, options) => coordinatorSeenMatcher(members, history, options)(job).unseenMembers;
     },
+  };
+}
+
+export function registerBoardIntakeHandlers(ctx) {
+  const { handleSafe, resolvePinnedScoringInputForHandler, runScoreBatch, runGapReview } = ctx;
+
+  const intakeDeps = ({ canvasFilePath, storePath, nodeId, signal }) => ({
+    readStream: (streamId, position, options) => readJobListingStream(jobListingStreamRoot(), streamId, position, options),
+    readLatestStatus: streamId => readLatestJobListingStreamStatus(jobListingStreamRoot(), streamId),
+    ...boardSeenLoaders({ canvasFilePath, nodeId }),
     recordJudged: entries => recordCoordinatorJudged(canvasFilePath, entries).catch(error => {
       logger.warn(`[BoardIntake][${nodeId}] member verdicts not recorded in seen history: ${error?.message || error}`);
     }),

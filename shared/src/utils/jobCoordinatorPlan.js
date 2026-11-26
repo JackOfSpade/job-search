@@ -137,6 +137,13 @@ export function coordinatorLastCompletedRunAt(members) {
   return min;
 }
 
+/** What a solo run carries for a member with no usable interpretation: an empty plan, not "interpret again". */
+function emptyMemberPlan() {
+  return { version: 1, summary: '', direction: { summary: '', roleDirections: [], avoidDirections: [], explorationEnabled: false }, softPreferences: [], strictRequirements: [], warnings: [], settingConflicts: [], titles: [] };
+}
+
+const planObject = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
+
 /** The per-member inputs a Board judges a Coordinator listing by (`run.members`). */
 export function memberRunInputs(members) {
   const out = {};
@@ -144,7 +151,9 @@ export function memberRunInputs(members) {
     if (typeof member?.memberId !== 'string' || !member.memberId) continue;
     out[member.memberId] = {
       jobPreferences: typeof member.jobPreferences === 'string' ? member.jobPreferences : '',
-      jobPreferencePlan: member.jobPreferencePlan && typeof member.jobPreferencePlan === 'object' ? member.jobPreferencePlan : null,
+      // A solo run's run-started record always carries a plan object (normalizeJobPreferencePlan), so the Board
+      // never interprets the brief again; a valid empty plan reaches the Board as an empty plan, never as null.
+      jobPreferencePlan: planObject(member.jobPreferencePlan) || planObject(member.jobPreferencesInterpretation) || emptyMemberPlan(),
       careerSnapshotId: typeof member.careerSnapshotId === 'string' ? member.careerSnapshotId : null,
       canonicalLocation: typeof member.canonicalLocation === 'string' ? member.canonicalLocation : '',
       countryScope: typeof member.countryScope === 'string' ? member.countryScope : '',

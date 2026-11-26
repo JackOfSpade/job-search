@@ -108,7 +108,7 @@ import {
   buildCollectionEvidenceCommitPatch,
   buildSourceCoverageCommitPatch,
   latestSourceCompletedAt,
-  partitionSourcesByRescrapeAge,
+  partitionSourcesWithCareerComparison,
   resolveJobSearchSourceWindows,
   serializeJobSearchWindow,
   sourcesBehindLatest,
@@ -3530,28 +3530,16 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       if (!recoveredPreSearchContext) {
         // Platforms searched with other career data skip the cooldown when
         // today's career files are more than half different from those.
-        const comparedCareerSnapshotIds = coolingCareerSnapshotIds(laneTurnData, runActiveEnabledSourceIds, new Date(), { unsavedOnly: true });
-        let careerDifferences = null;
-        if (comparedCareerSnapshotIds.length > 0 && window.electronAPI?.compareCareerSnapshots) {
-          try {
-            const comparison = await window.electronAPI.compareCareerSnapshots({
-              currentSnapshotId: laneTurnData.careerSnapshotId,
-              previousSnapshotIds: comparedCareerSnapshotIds,
-            });
-            // Only for the career data the comparison was made against.
-            if (getNode(currentId)?.data?.careerSnapshotId === laneTurnData.careerSnapshotId) {
-              careerDifferences = comparison?.differences || null;
-            }
-          } catch (error) {
+        const rescrapePartition = await partitionSourcesWithCareerComparison(laneTurnData, runActiveEnabledSourceIds, {
+          compareCareerSnapshots: window.electronAPI?.compareCareerSnapshots
+            ? (args) => window.electronAPI.compareCareerSnapshots(args)
+            : null,
+          isCurrent: () => getNode(currentId)?.data?.careerSnapshotId === laneTurnData.careerSnapshotId,
+          onCompareError: (error) => {
             EventLogger.log(`[JobSearch][${currentId}] Career data comparison failed; the 24-hour cooldown applies: ${error?.message || error}`);
-          }
-        }
-        const rescrapePartition = partitionSourcesByRescrapeAge(
-          laneTurnData,
-          runActiveEnabledSourceIds,
-          new Date(),
-          { careerDifferences },
-        );
+          },
+        });
+        const { careerDifferences } = rescrapePartition;
         if (rescrapePartition.careerChanged.length > 0) {
           EventLogger.log(
             `[JobSearch][${currentId}] Career data changed since the last search, so the 24-hour cooldown is lifted for: `

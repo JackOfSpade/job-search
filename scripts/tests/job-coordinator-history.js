@@ -185,4 +185,10 @@ export default [
     assert.equal(briefKeyFor('country', m).length, 40);
     assert.equal(briefKeyFor('language', m), 'lang');
   } },
+  { name: 'history v2: a judged row under another key never replaces a shown row', async run() {
+    const c = canvasIn(dir());
+    await appendShownJobsHistoryV2(c, [job(1)], A);
+    assert.equal((await appendJudgedJobsHistory(c, [job(1)], { brief: 'a', briefKey: 'role-key' })).written, 0);
+    assert.deepEqual((await loadJobsHistoryV2(c)).map(r => r.state), ['shown']);
+  } },
 ];

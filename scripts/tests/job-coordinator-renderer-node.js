@@ -37,6 +37,16 @@ import {
   frozenResumeMembers,
   isOwnIncompleteOffer,
 } from '../../apps/job-search/src/nodes/jobcoordinator/recovery.js';
+import { planMemberCooldowns } from '../../apps/job-search/src/nodes/jobcoordinator/cooldown.js';
+import {
+  buildSourceCoverageCommitPatch,
+  partitionSourcesByRescrapeAge,
+  sourceFinishedQueriesForRun,
+  sourceOwedKeysForRun,
+  sourceReadContextKey,
+  sourceReadKeysForRun,
+} from '../../shared/src/utils/jobSearchSourceCoverage.js';
+import { getSearchLocation, normalizeRemoteResidences } from '../../shared/src/utils/jobSearchLocations.js';
 import { sanitizeNodesForSave } from '../../shared/src/utils/serializationUtils.js';
 import { jobWorkflowNeedsQuitPause, savedWorkflowQuitPausePatch } from '../../shared/src/utils/quitWorkflowPause.js';
 import { buildSourceCardElements } from '../../apps/job-search/src/nodes/jobcoordinator/spawnCards.js';
@@ -491,6 +501,141 @@ export default [
       const save = data => sanitizeNodesForSave([{ id: 'c', type: 'jobcoordinator', position: { x: 0, y: 0 }, data }])[0].data.hubState;
       assert.equal(save({ hubState: 'searching', scoredJobs: [], lastRunSummary: { runId: 'old' } }), 'done');
       assert.equal(save({ hubState: 'searching', scoredJobs: [] }), 'empty');
+    },
+  },
+  {
+    name: 'carry-over: a one-member Coordinator sends exactly the owed keys, read keys and finished queries a solo run computes',
+    async run() {
+      const ctx = sourceReadContextKey('data roles');
+      const base = memberData({ enabledSourceIds: ['linkedin', 'indeed'] });
+      // A run that was blocked part-way: linkedin finished one query and read two listings, indeed was skipped with one listing unread.
+      const runPending = {
+        runId: 'r1', collectionStartedAt: Date.parse('2026-11-20T00:00:00Z'), collectionCompletedAt: Date.parse('2026-11-20T01:00:00Z'),
+        completedSourceIds: ['indeed'], skippedSourceIds: ['indeed', 'other'], walkCompleteSourceIds: ['indeed'],
+        sourceQueryProgress: {
+          linkedin: { finishedQueries: ['Data Analyst'], unreadListings: [] },
+          indeed: { finishedQueries: ['Data Analyst'], unreadListings: [{ key: 'o1', title: 't', company: 'c', url: 'u' }] },
+        },
+        readKeysBySource: { linkedin: ['k1', 'k2'] },
+      };
+      const snapshot0 = { memberId: 'm1', careerSnapshotId: A, queries: ['Data Analyst'], enabledSourceIds: ['linkedin', 'indeed'] };
+      const local0 = { memberId: 'm1', locationKey: 'Toronto, Ontario, Canada', readContextKey: ctx };
+      const slice = memberPendingCoverage(runPending, snapshot0, local0);
+      assert.deepEqual(slice.skippedSourceIds, ['indeed'], 'a Skip is carried, for the member\'s own platforms only');
+      const soloPatch = buildSourceCoverageCommitPatch(base, { ...slice, knownSourceIds: ['linkedin', 'indeed'] }, 'm1');
+      const data = { ...base, ...soloPatch };
+      const prep = { jobPreferences: 'data roles', plan: null, flatQueries: ['Data Analyst'], canonicalLocation: 'Toronto, ON', canonicalCountry: 'Canada' };
+      const { snapshot, local, carry } = buildMemberSnapshot({ memberId: 'm1', data, careerSnapshotId: A, prep, now: new Date('2026-11-26T12:00:00Z') });
+      const payload = buildCoordinatorSearchPayload({
+        coordinatorId: 'c1', canvasFilePath: '/c.json', manualAiRunId: 'r', identity: { careerSnapshotId: A, profileFingerprint: FP },
+        operationAuthority: {}, snapshots: [snapshot], carryOvers: [carry],
+      });
+      const loc = snapshot.rawLocation;
+      assert.equal(loc, local.locationKey);
+      const soloOwed = sourceOwedKeysForRun(data, snapshot.enabledSourceIds, loc);
+      const soloRead = sourceReadKeysForRun(data, snapshot.enabledSourceIds, loc, local.readContextKey);
+      const soloFinished = sourceFinishedQueriesForRun(data, snapshot.enabledSourceIds, loc);
+      assert.deepEqual(soloOwed, { indeed: ['o1'] });
+      assert.deepEqual(soloRead, { linkedin: ['k1', 'k2'] });
+      assert.deepEqual(soloFinished, { linkedin: ['Data Analyst'] });
+      assert.deepEqual(payload.sourceOwedKeys, soloOwed);
+      assert.deepEqual(payload.sourceReadKeys, soloRead);
+      assert.deepEqual(payload.sourceFinishedQueries, soloFinished);
+      // A resume replays its saved ledger and carries nothing.
+      const resume = buildCoordinatorSearchPayload({
+        coordinatorId: 'c1', canvasFilePath: '/c.json', manualAiRunId: 'r', identity: { careerSnapshotId: A, profileFingerprint: FP },
+        operationAuthority: {}, snapshots: [snapshot], runOrigin: 'crash-resume',
+      });
+      assert.equal(resume.sourceOwedKeys, null);
+      assert.equal(resume.sourceReadKeys, null);
+      assert.equal(resume.sourceFinishedQueries, null);
+    },
+  },
+  {
+    name: 'carry-over: several members union owed keys but share read keys and finished queries only where every asking member holds them',
+    async run() {
+      const mk = (memberId, enabledSourceIds, queries, location = 'Toronto') => ({
+        memberId, careerSnapshotId: A, queries, canonicalLocation: location, countryScope: 'Canada', enabledSourceIds,
+        collectionLimits: null, searchWindow: { startTimestamp: 1 }, sourceSearchWindows: {}, lastCompletedRunAt: null, profileFingerprint: FP,
+      });
+      const snapshots = [
+        mk('a', ['linkedin', 'indeed'], ['Analyst', 'BI']),
+        mk('b', ['linkedin'], ['Analyst']),
+        mk('c', ['indeed'], ['BI'], 'Denver'),
+      ];
+      const carries = [
+        { memberId: 'a', owedKeys: { linkedin: ['o1'], indeed: ['o9'] }, readKeys: { linkedin: ['r1', 'r2'], indeed: ['x1'] }, finishedQueries: { linkedin: ['Analyst', 'BI'], indeed: ['Analyst', 'BI'] } },
+        { memberId: 'b', owedKeys: { linkedin: ['o2'] }, readKeys: { linkedin: ['r2', 'r3'] }, finishedQueries: { linkedin: ['Analyst'] } },
+        { memberId: 'c', owedKeys: {}, readKeys: {}, finishedQueries: { indeed: ['BI'] } },
+      ];
+      const payload = buildCoordinatorSearchPayload({
+        coordinatorId: 'k', canvasFilePath: '/c.json', manualAiRunId: 'r', identity: { careerSnapshotId: A, profileFingerprint: FP },
+        operationAuthority: {}, snapshots, carryOvers: carries,
+      });
+      assert.deepEqual(payload.sourceOwedKeys, { linkedin: ['o1', 'o2'], indeed: ['o9'] }, 'an owed listing is opened for whoever owes it');
+      // linkedin: a and b hold r2 in common. indeed: member c holds none, so nothing is skipped.
+      assert.deepEqual(payload.sourceReadKeys, { linkedin: ['r2'] });
+      // Each member also keeps its own read keys (less what it owes), so a listing another member opens is not handed to it again.
+      assert.deepEqual(payload.memberReadKeys, { a: { linkedin: ['r1', 'r2'], indeed: ['x1'] }, b: { linkedin: ['r2', 'r3'] } });
+      // linkedin: Analyst is finished by both a and b; BI only has a asking (b has no BI pair) and a holds it.
+      // indeed: the BI text has two pairs (Toronto: a, Denver: c); a does not hold... a does, c does; Analyst has only a asking and a holds it.
+      assert.deepEqual(payload.sourceFinishedQueries.linkedin.sort(), ['Analyst', 'BI']);
+      assert.deepEqual(payload.sourceFinishedQueries.indeed.sort(), ['Analyst', 'BI']);
+      // A member that has not finished the text keeps it walked for everyone.
+      carries[2].finishedQueries = {};
+      const withoutC = buildCoordinatorSearchPayload({
+        coordinatorId: 'k', canvasFilePath: '/c.json', manualAiRunId: 'r', identity: { careerSnapshotId: A, profileFingerprint: FP },
+        operationAuthority: {}, snapshots, carryOvers: carries,
+      });
+      assert.deepEqual(withoutC.sourceFinishedQueries.indeed, ['Analyst']);
+      assert.deepEqual(withoutC.sourceFinishedQueries.linkedin.sort(), ['Analyst', 'BI']);
+    },
+  },
+  {
+    name: 'cooldown: each member keeps only the platforms a solo click would scrape; nothing due anywhere refuses the run',
+    async run() {
+      const now = new Date('2026-11-26T12:00:00Z');
+      const threeHoursAgo = now.getTime() - 3 * 3600 * 1000;
+      const coverage = { linkedin: { coverageStartedAt: threeHoursAgo - 1000, completedAt: threeHoursAgo, runId: 'r0', careerSnapshotId: A } };
+      const fresh = memberData({ sourceCoverage: coverage });
+      const stale = memberData();
+      const members = [{ memberId: 'a', data: fresh }, { memberId: 'b', data: stale }];
+      const plan = await planMemberCooldowns(members, { now: () => now });
+      const solo = partitionSourcesByRescrapeAge(fresh, ['linkedin', 'indeed'], now);
+      assert.deepEqual(plan.dueByMember.a, solo.due);
+      assert.deepEqual(plan.dueByMember.a, ['indeed']);
+      assert.deepEqual([...plan.dueByMember.b].sort(), ['indeed', 'linkedin']);
+      assert.deepEqual(plan.unionDue.sort(), ['indeed', 'linkedin']);
+      // The member snapshot drops the fresh platform from its run and windows.
+      const prep = { jobPreferences: 'data roles', plan: null, flatQueries: ['X'], canonicalLocation: 'Toronto, ON', canonicalCountry: 'Canada' };
+      const built = buildMemberSnapshot({ memberId: 'a', data: fresh, careerSnapshotId: A, prep, now, sourceIds: plan.dueByMember.a });
+      assert.deepEqual(built.snapshot.enabledSourceIds, ['indeed']);
+      assert.deepEqual(Object.keys(built.snapshot.sourceSearchWindows), ['indeed']);
+      // Both platforms fresh for the only member: nothing due, like a solo refusal.
+      const bothFresh = memberData({ sourceCoverage: { ...coverage, indeed: { ...coverage.linkedin } } });
+      const refused = await planMemberCooldowns([{ memberId: 'a', data: bothFresh }], { now: () => now });
+      assert.deepEqual(refused.unionDue, []);
+      assert.equal(refused.earliestNextEligibleAt, threeHoursAgo + 24 * 3600 * 1000);
+      // A career change lifts it through the same comparison a solo run asks for.
+      const older = 'd'.repeat(64);
+      const changed = memberData({ sourceCoverage: { linkedin: { ...coverage.linkedin, careerSnapshotId: older } } });
+      const lifted = await planMemberCooldowns([{ memberId: 'a', data: changed }], {
+        now: () => now, compareCareerSnapshots: async () => ({ differences: { [older]: 0.9 } }),
+      });
+      assert.deepEqual([...lifted.dueByMember.a].sort(), ['indeed', 'linkedin']);
+      assert.equal(lifted.careerChangedByMember.a.length, 1);
+    },
+  },
+  {
+    name: 'member prep: the member\'s locationSnapshot is refreshed from its live data at run start, as a solo run does',
+    async run() {
+      const data = memberData({ remoteResidences: { usa: 'Colorado' }, locationSnapshot: { searchLocation: { kind: 'place', text: 'Old' }, remoteResidences: {} } });
+      const out = await prepareMemberRun(prepArgs(data, fakeApi()));
+      assert.deepEqual(out.memberPatch.locationSnapshot, {
+        searchLocation: getSearchLocation(data),
+        remoteResidences: normalizeRemoteResidences(data.remoteResidences),
+      });
+      assert.notDeepEqual(out.memberPatch.locationSnapshot.searchLocation, data.locationSnapshot.searchLocation);
     },
   },
 ];

@@ -157,6 +157,37 @@ export function partitionSourcesByRescrapeAge(data, sourceIds, now = Date.now(),
 }
 
 /**
+ * The 24-hour cooldown for one card's data: asks how much the career data
+ * differs from what cooling platforms were searched with (when a comparison is
+ * available), then splits the platforms into due and fresh. A Job Search run
+ * and every Coordinator member share this one decision.
+ * `compareCareerSnapshots` is the injected IPC call (or null); `isCurrent`
+ * tells whether the comparison still belongs to the card's career data.
+ */
+export async function partitionSourcesWithCareerComparison(
+  data,
+  sourceIds,
+  { now = () => new Date(), compareCareerSnapshots = null, isCurrent = () => true, onCompareError = () => {} } = {},
+) {
+  const comparedCareerSnapshotIds = coolingCareerSnapshotIds(data, sourceIds, now(), { unsavedOnly: true });
+  let careerDifferences = null;
+  if (comparedCareerSnapshotIds.length > 0 && compareCareerSnapshots) {
+    try {
+      const comparison = await compareCareerSnapshots({
+        currentSnapshotId: data?.careerSnapshotId,
+        previousSnapshotIds: comparedCareerSnapshotIds,
+      });
+      // Only for the career data the comparison was made against.
+      if (isCurrent()) careerDifferences = comparison?.differences || null;
+    } catch (error) {
+      onCompareError(error);
+    }
+  }
+  const partition = partitionSourcesByRescrapeAge(data, sourceIds, now(), { careerDifferences });
+  return { ...partition, careerDifferences };
+}
+
+/**
  * The career snapshots, other than the card's current one, that cooling
  * platforms were last searched with. The run asks the main process how much
  * each differs from the current career data before it applies the cooldown.

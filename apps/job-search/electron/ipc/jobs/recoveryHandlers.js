@@ -10,7 +10,7 @@ import { canReadFromEmployerPostings, readListingsFromEmployerPostings } from '.
 import { buildJobAnalysisSnapshot } from '../../../../../shared/electron/ipc/jobs/scoring.js';
 import { canPerformJobSourceAction, canWriteJobResolveTelemetry, jobSourceActionAuthorization, nativeChallengeTerminalDisposition, nextResolvePassTrail, recordJobSourceProgress, recordJobSourceResolvePass, recordJobSourceResumeAttempt, recordLinkedinEnrichPass, recordLinkedinResolveAttempt, recordResolveMergeOutcome, recordResumeAttemptTelemetry, recordSourceResolvedAfterGather, summarizeIndeedResumeEnrichment, syncIndeedSessionStatusFromScrape } from '../../../../../shared/electron/ipc/jobs/telemetry.js';
 import { createOfficialPostingRecoveryPassResolver } from '../../../../../shared/electron/ipc/officialPostingService.js';
-import { dedupAgainstHistory, loadJobsHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
+import { dedupAgainstHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
 import { effectiveJobSearchWindow, getEgressIp, runCooldownProbe } from './collection.js';
 import { enrichLinkedInDescriptionsBrowser } from '../../extractors/apiExtractors.js';
 import { fetchIndeedListingsBrowser } from '../../extractors/indeedBrowser.js';
@@ -29,7 +29,7 @@ import { readStatusCache, runPlatformLoginFlow } from '../../../../../shared/ele
 import { readRunState } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { reconcileGlassdoorSalaryFromDescription } from '../../../src/utils/jobSalaryReconciliation.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
-import { loadCoordinatorHistory, partitionCoordinatorSeen } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
+import { loadCoordinatorHistory, loadSoloSeenHistory, partitionCoordinatorSeen } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
 
 function coordinatorSeenPartition(rows, members, history) {
   const { kept, removed } = partitionCoordinatorSeen(rows, members, history);
@@ -799,7 +799,7 @@ export function registerRecoveryHandlers(ctx) {
           } else {
             candidates = filterJobsByPostedSince(providerRows, activeSearchWindow.startTimestamp);
             if (canvasFilePath && candidates.length > 0) {
-              const history = await loadJobsHistory(canvasFilePath);
+              const history = await loadSoloSeenHistory(canvasFilePath, nodeId);
               candidates = dedupAgainstHistory(candidates, history).kept;
               try {
                 const applied = filterAppliedListings(candidates, await loadAppliedListingKeys(canvasFilePath));
@@ -1109,7 +1109,7 @@ export function registerRecoveryHandlers(ctx) {
       // shown or judged it; the Board judges the rest per member.
       const deduped = coordinatorRun
         ? coordinatorSeenPartition(ageFiltered, coordinatorRun.members, await loadCoordinatorHistory(canvasFilePath))
-        : dedupAgainstHistory(ageFiltered, await loadJobsHistory(canvasFilePath));
+        : dedupAgainstHistory(ageFiltered, await loadSoloSeenHistory(canvasFilePath, nodeId));
       items = deduped.kept;
       historyDropped = deduped.removed;
       historyDropSamples = deduped.samples || [];
@@ -1835,7 +1835,7 @@ export function registerRecoveryHandlers(ctx) {
       // shown or judged it; the Board judges the rest per member.
       const deduped = coordinatorRun
         ? coordinatorSeenPartition(ageFiltered, coordinatorRun.members, await loadCoordinatorHistory(canvasFilePath))
-        : dedupAgainstHistory(ageFiltered, await loadJobsHistory(canvasFilePath));
+        : dedupAgainstHistory(ageFiltered, await loadSoloSeenHistory(canvasFilePath, nodeId));
       items = deduped.kept;
       historyDropped = deduped.removed;
       historyDropSamples = deduped.samples || [];

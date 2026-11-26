@@ -16,8 +16,8 @@ import {
 import { getCoordinatorMembers, getMemberCoordinatorId } from '../../shared/src/utils/jobCoordinatorTopology.js';
 import { isJobSearchRunOwnerType } from '../../shared/src/utils/jobRunOwner.js';
 import { withCrossProcessLock } from '../../shared/electron/utils/crossProcessLock.js';
-import { coordinatorSeenMatcher, loadCoordinatorHistory, partitionCoordinatorSeen, recordCoordinatorJudged, recordCoordinatorShown } from '../../shared/electron/ipc/jobCoordinatorHistory.js';
-import { appendJobsHistory } from '../../shared/electron/ipc/jobsHistory.js';
+import { coordinatorSeenMatcher, loadCoordinatorHistory, loadSoloSeenHistory, partitionCoordinatorSeen, recordCoordinatorJudged, recordCoordinatorShown, soloSeenRows } from '../../shared/electron/ipc/jobCoordinatorHistory.js';
+import { appendJobsHistory, dedupAgainstHistory, historyPathV2ForCanvas } from '../../shared/electron/ipc/jobsHistory.js';
 import { createCoordinatorSavingsRecorder } from '../../apps/job-search/electron/ipc/jobs/coordinatorSavings.js';
 
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
@@ -132,6 +132,70 @@ export default [
     },
   },
 
+  {
+    name: 'coordinator history: a member\'s shown rows count whatever its brief says now; judged rows stay brief-keyed; a solo run of that node reads the shown rows',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coord-history-solo-'));
+      const canvas = path.join(dir, 'canvas.json');
+      fs.writeFileSync(canvas, '{}');
+      try {
+        const shown = { source: 'indeed', company: 'Acme', title: 'Data Analyst', location: 'Austin, TX', url: 'https://www.indeed.com/viewjob?jk=11' };
+        const judged = { ...shown, title: 'Carpenter', url: 'https://www.indeed.com/viewjob?jk=12' };
+        const a = { memberId: 'A', jobPreferences: 'a', jobPreferencePlan: { titles: ['Data Analyst'] }, countryScope: 'US', canonicalLocation: '' };
+        const b = { memberId: 'B', jobPreferences: 'b', jobPreferencePlan: { titles: ['Carpenter'] }, countryScope: 'US', canonicalLocation: '' };
+        await recordCoordinatorShown(canvas, [{ job: shown, member: a }]);
+        await recordCoordinatorJudged(canvas, [{ job: judged, member: a, kind: 'role' }]);
+        const history = await loadCoordinatorHistory(canvas);
+        const aEdited = { ...a, jobPreferences: 'a, now different', jobPreferencePlan: { titles: ['Data Analyst', 'Analyst'], summary: 'new' } };
+        assert.equal(coordinatorSeenMatcher([aEdited], history)(shown).seen, true, 'a brief edit does not re-show it');
+        assert.equal(coordinatorSeenMatcher([aEdited], history)(judged).seen, false, 'a judged row follows its key');
+        assert.equal(coordinatorSeenMatcher([a], history)(judged).seen, true);
+        assert.equal(coordinatorSeenMatcher([aEdited, b], history)(shown).seen, false, 'still new to the other member');
+        // A solo run of node A sees the shown row (not the judged one); B and other nodes do not.
+        const soloA = await loadSoloSeenHistory(canvas, 'A');
+        assert.deepEqual(dedupAgainstHistory([shown, judged], soloA).kept, [judged]);
+        assert.deepEqual(dedupAgainstHistory([shown], await loadSoloSeenHistory(canvas, 'B')).kept, [shown]);
+        assert.deepEqual(soloSeenRows(history, 'A').length, 1);
+        assert.deepEqual(soloSeenRows(history, ''), history.legacy);
+        await appendJobsHistory(canvas, [judged]);
+        assert.equal((await loadSoloSeenHistory(canvas, 'B')).length, 1, 'legacy rows are always included');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'a solo history read with no v2 file takes no v2 lock and writes no lock files',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coord-history-nov2-'));
+      const canvas = path.join(dir, 'canvas.json');
+      fs.writeFileSync(canvas, '{}');
+      try {
+        const row = { source: 'indeed', company: 'Acme', title: 'Data Analyst', location: 'Austin, TX', url: 'https://www.indeed.com/viewjob?jk=21' };
+        await appendJobsHistory(canvas, [row]);
+        const v2Path = historyPathV2ForCanvas(canvas);
+        assert.equal(fs.existsSync(v2Path), false);
+        // Another process holds the v2 lock: a read that took it would wait; this one must not.
+        fs.writeFileSync(`${v2Path}.lock`, JSON.stringify({ pid: process.pid, t: Date.now(), token: 'held' }));
+        const started = Date.now();
+        const rows = await loadSoloSeenHistory(canvas, 'A');
+        assert.ok(Date.now() - started < 2000, 'no wait on the v2 lock');
+        assert.equal(rows.length, 1);
+        assert.equal(fs.existsSync(v2Path), false, 'no v2 file is created by a read');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'coordinator plan: a valid empty member plan reaches the Board as an empty plan, not null',
+    async run() {
+      const out = memberRunInputs([
+        { memberId: 'e', jobPreferences: 'x', jobPreferencePlan: null, jobPreferencesInterpretation: null },
+        { memberId: 'f', jobPreferences: 'x', jobPreferencePlan: null, jobPreferencesInterpretation: { titles: ['T'] } },
+        { memberId: 'g', jobPreferences: 'x', jobPreferencePlan: { titles: ['U'] } },
+      ]);
+      assert.deepEqual(out.e.jobPreferencePlan, { version: 1, summary: '', direction: { summary: '', roleDirections: [], avoidDirections: [], explorationEnabled: false }, softPreferences: [], strictRequirements: [], warnings: [], settingConflicts: [], titles: [] });
+      assert.deepEqual(out.f.jobPreferencePlan.titles, ['T']);
+      assert.deepEqual(out.g.jobPreferencePlan.titles, ['U']);
+    },
+  },
   {
     name: 'coordinator savings: shared opens count once, each member is credited only its own reach, extras and overlap are reported',
     async run() {

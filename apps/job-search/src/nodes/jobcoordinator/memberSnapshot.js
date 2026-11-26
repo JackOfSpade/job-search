@@ -11,7 +11,10 @@ import { getSearchLocation, locationToLegacyText } from '../../../../../shared/s
 import {
   coverageSourceIdsForLocation,
   resolveJobSearchSourceWindows,
+  sourceFinishedQueriesForRun,
+  sourceOwedKeysForRun,
   sourceReadContextKey,
+  sourceReadKeysForRun,
 } from '../../../../../shared/src/utils/jobSearchSourceCoverage.js';
 import {
   coordinatorLastCompletedRunAt,
@@ -55,8 +58,11 @@ export function coordinatorLabel(data) {
  * per-member coverage commit needs (the member's own location key and read
  * context); it is saved beside the snapshot but never sent to the search.
  */
-export function buildMemberSnapshot({ memberId, data, careerSnapshotId, prep, now = new Date() }) {
+export function buildMemberSnapshot({ memberId, data, careerSnapshotId, prep, now = new Date(), sourceIds = null }) {
   const settings = memberRunSettings(data);
+  // The platforms this member is due for after the 24-hour cooldown; a fresh
+  // one is out of its windows, its run and its coverage commit.
+  if (Array.isArray(sourceIds)) settings.sourceIds = settings.sourceIds.filter(sourceId => sourceIds.includes(sourceId));
   const windows = resolveJobSearchSourceWindows(
     data, memberId, settings.sourceIds, now, initialJobSearchLookbackDays(data),
   );
@@ -83,7 +89,75 @@ export function buildMemberSnapshot({ memberId, data, careerSnapshotId, prep, no
     readContextKey: sourceReadContextKey(data?.jobPreferences),
     lookbackDays: initialJobSearchLookbackDays(data),
   };
-  return { snapshot, local };
+  // What the member's earlier runs left for this one, as its solo run reads
+  // them: its own location and read context, over the platforms it takes part in.
+  const carry = {
+    memberId,
+    owedKeys: sourceOwedKeysForRun(data, settings.sourceIds, settings.locationText),
+    readKeys: sourceReadKeysForRun(data, settings.sourceIds, settings.locationText, local.readContextKey),
+    finishedQueries: sourceFinishedQueriesForRun(data, settings.sourceIds, settings.locationText),
+  };
+  return { snapshot, local, carry };
+}
+
+const carryQueryText = (value) => (typeof value === 'string' ? value.normalize('NFC').replace(/\s+/gu, ' ').trim() : '');
+
+/**
+ * Merge the members' carried-over state into the run's three maps. Owed
+ * listings are opened whatever their date, so any member owing one is enough
+ * (a union per platform). Read listings and finished queries are skipped work,
+ * so they pass only where EVERY member that takes the platform (for a query:
+ * every member of every pair with that text) holds them.
+ */
+export function mergeCoordinatorCarryOvers(snapshots, carries, pairs) {
+  const carryOf = new Map((Array.isArray(carries) ? carries : []).map(carry => [carry.memberId, carry]));
+  const takes = (snapshot, sourceId) => Array.isArray(snapshot.enabledSourceIds) && snapshot.enabledSourceIds.includes(sourceId);
+  const sourceIds = new Set();
+  for (const snapshot of snapshots) for (const sourceId of snapshot.enabledSourceIds || []) sourceIds.add(sourceId);
+
+  const sourceOwedKeys = {};
+  const sourceReadKeys = {};
+  const sourceFinishedQueries = {};
+  for (const sourceId of sourceIds) {
+    const askers = snapshots.filter(snapshot => takes(snapshot, sourceId));
+    const owed = new Set();
+    for (const snapshot of askers) for (const key of carryOf.get(snapshot.memberId)?.owedKeys?.[sourceId] || []) owed.add(key);
+    if (owed.size > 0) sourceOwedKeys[sourceId] = [...owed];
+
+    const readLists = askers.map(snapshot => carryOf.get(snapshot.memberId)?.readKeys?.[sourceId] || []);
+    if (readLists.length > 0 && readLists.every(list => list.length > 0)) {
+      const shared = readLists[0].filter(key => readLists.every(list => list.includes(key)));
+      if (shared.length > 0) sourceReadKeys[sourceId] = shared;
+    }
+
+    const byText = new Map();
+    pairs.queries.forEach((text, index) => {
+      const pairAskers = (pairs.queryMembers[index] || [])
+        .map(memberId => snapshots.find(snapshot => snapshot.memberId === memberId))
+        .filter(snapshot => snapshot && takes(snapshot, sourceId));
+      const entry = byText.get(text) || { ok: true, asked: false };
+      for (const snapshot of pairAskers) {
+        entry.asked = true;
+        const finished = carryOf.get(snapshot.memberId)?.finishedQueries?.[sourceId] || [];
+        if (!finished.some(candidate => carryQueryText(candidate) === text)) entry.ok = false;
+      }
+      byText.set(text, entry);
+    });
+    const finishedHere = [...byText].filter(([, entry]) => entry.ok && entry.asked).map(([text]) => text);
+    if (finishedHere.length > 0) sourceFinishedQueries[sourceId] = finishedHere;
+  }
+  // Per member: the listings it read earlier and does not owe. A member's solo run
+  // never opens them, so another member's need to open one must not hand it to this one.
+  const memberReadKeys = {};
+  for (const snapshot of snapshots) {
+    const carry = carryOf.get(snapshot.memberId);
+    for (const sourceId of snapshot.enabledSourceIds || []) {
+      const owedHere = new Set(carry?.owedKeys?.[sourceId] || []);
+      const keys = (carry?.readKeys?.[sourceId] || []).filter(key => !owedHere.has(key));
+      if (keys.length > 0) (memberReadKeys[snapshot.memberId] ||= {})[sourceId] = keys;
+    }
+  }
+  return { sourceOwedKeys, sourceReadKeys, sourceFinishedQueries, memberReadKeys };
 }
 
 /** The run's date window: on every platform the earliest start any member needs. */
@@ -121,9 +195,14 @@ export async function coordinatorRunIdentity(snapshots, hash = sha256Hex) {
  */
 export function buildCoordinatorSearchPayload({
   coordinatorId, canvasFilePath, manualAiRunId, identity, operationAuthority, snapshots, profileLocations = [],
-  initialLookbackDays = null, runOrigin = 'initial',
+  initialLookbackDays = null, runOrigin = 'initial', carryOvers = null,
 }) {
   const pairs = mergeCoordinatorQueries(snapshots);
+  // A fresh run carries what its members' earlier blocked runs left; a resume
+  // replays its saved ledger instead and passes none.
+  const carried = Array.isArray(carryOvers)
+    ? mergeCoordinatorCarryOvers(snapshots, carryOvers, pairs)
+    : { sourceOwedKeys: null, sourceReadKeys: null, sourceFinishedQueries: null, memberReadKeys: null };
   const windows = unionSourceWindows(snapshots);
   return {
     queries: pairs.queries,
@@ -153,9 +232,10 @@ export function buildCoordinatorSearchPayload({
     jobPreferencesInterpretation: null,
     profileFingerprint: identity.profileFingerprint,
     manualAiPreSearchRecovery: null,
-    sourceFinishedQueries: null,
-    sourceReadKeys: null,
-    sourceOwedKeys: null,
+    sourceFinishedQueries: carried.sourceFinishedQueries,
+    sourceReadKeys: carried.sourceReadKeys,
+    sourceOwedKeys: carried.sourceOwedKeys,
+    memberReadKeys: carried.memberReadKeys,
     runOrigin,
     profileInputMode: 'stored-profile',
   };

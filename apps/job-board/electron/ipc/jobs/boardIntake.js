@@ -65,6 +65,8 @@ async function judgeInBatches({ entries, listingsPerBatch, batchesAtOnce, save, 
       try {
         const rows = await judgeListings({ ...shared, entries: batch, streamId: batch[0].streamId });
         await save(rows);
+        // Remembered only once the batch's rows are saved: a step cut off before that judges the listing again.
+        if (rows.judged?.length > 0 && shared.deps?.recordJudged) await Promise.resolve().then(() => shared.deps.recordJudged(rows.judged)).catch(() => {});
       } catch (error) {
         failure ||= { error };
       }
@@ -97,7 +99,7 @@ function connectedMembersMark(connected) {
  *                                         listing is scored on the career data of the search that found it
  * @param {object}   args.deps
  * @param {function} args.deps.readStream        (streamId, position, { limit }) → { records, position, atEnd }
- * @param {function} args.deps.loadSeen          () → { dropSeen(jobs) → { kept, seen, applied } }  one load per step
+ * @param {function} args.deps.loadSeen          () → { dropSeen(jobs, streamId) → { kept, seen, applied } }  one load per step
  * @param {function} args.deps.hasDescription    (job) → boolean
  * @param {function} args.deps.filterLanguage    (jobs) → jobs kept
  * @param {function} args.deps.evaluate          ({ jobs, run, streamId }) → { accepted, filtered, wrongRole }  wrongRole lists indexes; a row in none was not judged and is kept
@@ -213,6 +215,8 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
       const entry = {
         key, job, mark, streamId, runId: typeof record.runId === 'string' ? record.runId : null, wasShown: stored?.state === 'scored',
         ...(memberOutcomes ? {
+          // A row the Board already holds is updated, not seen for the first time: only what was shown can hide it.
+          heldRow: !!stored,
           members: pendingMembers,
           connected,
           memberOrder: Object.keys(memberOutcomes),
@@ -273,7 +277,11 @@ async function judgeListings(args) {
   const legacyEntries = args.entries.filter(entry => !Array.isArray(entry.members));
   const rows = [];
   if (legacyEntries.length > 0) rows.push(...await judgeSingleBriefListings({ ...args, entries: legacyEntries }));
-  if (memberEntries.length > 0) rows.push(...await judgeMemberListings({ ...args, entries: memberEntries }));
+  if (memberEntries.length > 0) {
+    const judgedRows = await judgeMemberListings({ ...args, entries: memberEntries });
+    rows.push(...judgedRows);
+    if (judgedRows.judged?.length > 0) rows.judged = judgedRows.judged;
+  }
   return rows;
 }
 
@@ -297,7 +305,7 @@ async function judgeSingleBriefListings({ entries, streamId, counts, isDeleted, 
   const fresh = undecided().filter(entry => !entry.wasShown);
   if (fresh.length > 0) {
     const seen = await seenLoader();
-    const result = seen.dropSeen(fresh.map(entry => entry.job));
+    const result = seen.dropSeen(fresh.map(entry => entry.job), streamId);
     const seenSet = new Set(result.seen || []);
     const appliedSet = new Set(result.applied || []);
     for (const entry of fresh) {
@@ -376,7 +384,7 @@ async function judgeSingleBriefListings({ entries, streamId, counts, isDeleted, 
   }));
 }
 
-const MEMBER_DROP_REASONS = new Set(['country', 'window', 'platform', 'cap']);
+const MEMBER_DROP_REASONS = new Set(['country', 'window', 'platform', 'cap', 'read']);
 
 /** The member briefs a stream record names, or null for a single Job Search. */
 function recordMemberOutcomes(record) {
@@ -497,17 +505,35 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
   // listing is not asked again (a legacy brief-less row was already applied above).
   const memberSeen = deps.loadMemberSeen ? await deps.loadMemberSeen() : null;
   const memberSnapshot = (memberId, memberRun) => ({ memberId, ...memberRun });
+  // A listing the search itself judged the wrong role (a judged row of the member's current
+  // role key, with no shown or legacy row) is a role drop, as it is on a solo Board; only a
+  // shown or legacy row, or another kind of judgement, makes it seen.
+  const roleJudgedOnly = new Map();
+  const judgedAsRole = (item, memberId, run) => {
+    if (!memberSeen) return false;
+    if (!roleJudgedOnly.has(item)) {
+      const asMembers = item.members.map(id => memberSnapshot(id, boardMemberRun(run, id)));
+      const notShown = new Set(memberSeen(item.job, asMembers, { shownOnly: true }));
+      const notRoleJudged = new Set(memberSeen(item.job, asMembers, { judgedKinds: ['role'] }));
+      roleJudgedOnly.set(item, new Set(item.members.filter(id => notShown.has(id) && !notRoleJudged.has(id))));
+    }
+    return roleJudgedOnly.get(item).has(memberId);
+  };
   const groups = new Map();
   for (const item of work) {
     const run = runFor(item.runId || '', item.streamId || streamId);
     const unseen = memberSeen && !item.shared && !item.wasShown && !item.held
-      ? new Set(memberSeen(item.job, item.members.map(memberId => memberSnapshot(memberId, boardMemberRun(run, memberId)))))
+      ? new Set(memberSeen(item.job, item.members.map(memberId => memberSnapshot(memberId, boardMemberRun(run, memberId))), { shownOnly: !!item.heldRow }))
       : null;
     for (const memberId of item.members) {
       const memberRun = boardMemberRun(run, memberId);
       const outcome = item.memberOutcomes?.[memberId] || {};
       if (item.shared) {
         item.verdicts[memberId] = { ...verdictBase(item, memberRun), state: item.shared.state, ...(item.shared.reason ? { reason: item.shared.reason } : {}) };
+        continue;
+      }
+      if (unseen && !unseen.has(memberId) && judgedAsRole(item, memberId, run)) {
+        item.verdicts[memberId] = { ...verdictBase(item, memberRun), state: 'dropped', reason: 'role' };
         continue;
       }
       if (unseen && !unseen.has(memberId)) {
@@ -578,20 +604,19 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
   }
 
   // What depends on the listing itself is remembered per brief, so a later run
-  // need not open it again for that member: a wrong role, a preference rule-out.
+  // need not open it again for that member: a wrong role. A preference rule-out
+  // is not: the listing may be edited, and solo never hides it either. The
+  // caller records these once the batch's rows are saved.
+  const judgedEntries = [];
   if (deps.recordJudged) {
-    const judged = [];
     for (const group of groups.values()) {
       for (const { item, members } of group.items.values()) {
         for (const memberId of members) {
           const verdict = item.verdicts[memberId];
-          const member = memberSnapshot(memberId, group.memberRun);
-          if (verdict?.state === 'dropped' && verdict.reason === 'role') judged.push({ job: item.base, member, kind: 'role' });
-          else if (verdict?.state === 'filtered') judged.push({ job: item.base, member, kind: 'preference' });
+          if (verdict?.state === 'dropped' && verdict.reason === 'role') judgedEntries.push({ job: item.base, member: memberSnapshot(memberId, group.memberRun), kind: 'role' });
         }
       }
     }
-    if (judged.length > 0) await Promise.resolve().then(() => deps.recordJudged(judged)).catch(() => {});
   }
 
   for (const [career, byKey] of toScore) {
@@ -608,7 +633,7 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
     });
   }
 
-  return work.map((item) => {
+  const rows = work.map((item) => {
     // A card already on the Board is not taken away by a second look that came to no answer.
     for (const memberId of item.members) {
       const prior = item.priorVerdicts?.[memberId];
@@ -625,6 +650,8 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
     counts[bucket] = (counts[bucket] || 0) + 1;
     return record;
   });
+  if (judgedEntries.length > 0) rows.judged = judgedEntries;
+  return rows;
 }
 
 /**
