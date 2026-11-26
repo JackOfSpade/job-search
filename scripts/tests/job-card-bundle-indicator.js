@@ -50,8 +50,10 @@ function fallbackManagerFixture(api) {
   return {
     attachCard: () => { nodes = [{ id: 'card', type: 'jobcard', data: { localApplication: { id: 'job', status: 'completed' } } }]; },
     async finish() {
-      for (let attempt = 0; refs[7].current && attempt < 30; attempt++) await new Promise(resolve => setImmediate(resolve));
-      assert.equal(refs[7].current, false, 'the actual fallback tick must settle');
+      // refs[] follows the hook's useRef declaration order; index 6 is the
+      // tick-busy flag, which must be clear once the measured tick settles.
+      for (let attempt = 0; refs[6].current && attempt < 30; attempt++) await new Promise(resolve => setImmediate(resolve));
+      assert.equal(refs[6].current, false, 'the actual fallback tick must settle');
       assert.equal(typeof tick, 'function');
     },
     stop: () => cleanups.forEach(cleanup => cleanup?.()),
@@ -179,7 +181,7 @@ export default [
     },
   },
   {
-    name: 'a Save As during application generation keeps receipt lookup, reveal, and save-failure recovery on the handoff owner',
+    name: 'a Save As during application generation keeps receipt lookup and save-failure recovery on the handoff owner',
     async run() {
       const source = readNodeSource();
       const start = source.indexOf('const importCompletedLocalApplication = useCallback(');
@@ -223,8 +225,6 @@ export default [
           idRef: { current: 'card' },
           data: { title: 'Role', location: 'Toronto' },
           EventLogger: { log() {}, error() {} },
-          revealSavedLocalApplicationOutputOnce: request => calls.push(['reveal', request.canvasFilePath]),
-          localAiOutputRevealedRef: { current: new Set() },
           brokenLocalAiJobDriveState: () => null,
           localSaveFailedHashesRef: { current: new Map() },
           addToast() {},
@@ -232,7 +232,7 @@ export default [
         });
         await callback('job', 'a'.repeat(64));
         assert.deepStrictEqual(calls.filter(([operation]) => operation !== 'save').map(([, canvas]) => canvas),
-          saveSucceeds ? [originalCanvas, originalCanvas, originalCanvas] : [originalCanvas, originalCanvas],
+          [originalCanvas, originalCanvas],
           'every job/receipt operation retains the queued canvas after Save As');
         assert.strictEqual(calls.find(([operation]) => operation === 'save')?.[1], activeCanvas,
           'the existing save destination behavior remains unchanged');
@@ -241,9 +241,15 @@ export default [
         if (saveSucceeds) assert.strictEqual(localApplication.receipt, receipt, 'the saved card receives its terminal receipt');
       }
       const fallback = fs.readFileSync(new URL('../../shared/src/hooks/useLocalAiFallbackManager.js', import.meta.url), 'utf8');
-      assert.ok(fallback.includes('const jobCanvasFilePath = local.canvasFilePath || saveCanvasFilePath;')
-        && fallback.includes('jobId, canvasFilePath: jobCanvasFilePath, revealedRef: revealedOutputRef.current'),
-      'the unmounted-card driver reveals through the same handoff owner');
+      // Saving no longer opens the finished folder on its own — the person
+      // opens it with the card's Open folder action — so neither the mounted
+      // card nor the unmounted-card driver may keep the one-shot reveal.
+      assert.ok(!source.includes('revealSavedLocalApplicationOutputOnce')
+        && !fallback.includes('revealSavedLocalApplicationOutputOnce')
+        && !localAiFallback.revealSavedLocalApplicationOutputOnce,
+      'no driver reveals a just-saved bundle, automatically or through the handoff owner');
+      assert.ok(!fallback.includes('revealedOutputRef'),
+        'the unmounted-card driver keeps no reveal guard for a reveal it no longer performs');
     },
   },
   {

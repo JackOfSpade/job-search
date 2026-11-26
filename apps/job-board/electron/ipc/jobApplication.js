@@ -26,7 +26,6 @@ import { applicationSyncConfig, applicationSyncStatusSnapshot, registerApplicati
 import { replaceApplicationBundleAtomically } from './applicationFileTransaction.js';
 import { logGeneratedBundle, logSavedBundle } from './applicationEditLog.js';
 import { ensureDirectoryWithinRoot, isRendererPrivateAppPath, isWithinDirectory, registerRendererPrivateAppRoot } from '../../../../shared/electron/utils/pathSafety.js';
-import { isBackgroundE2E } from '../../../../shared/electron/utils/backgroundE2e.js';
 import {
   checkCompoundHyphenation,
   checkModifierAttachment,
@@ -51,7 +50,7 @@ import { normalizeCareerDataText } from '../../../../shared/electron/ipc/resumeP
 import { provideReportSource } from '../../../../shared/electron/ipc/reportSources.js';
 export { careerDataProjectProvenanceHeadingForName, resumeProjectProvenanceFailures } from '../../../../shared/electron/ipc/resumeProjectProvenance.js';
 
-const { app, shell } = electronPkg;
+const { app } = electronPkg;
 
 /**
  * The renderer names the canvas file whose directory anchors an export. That
@@ -2303,11 +2302,15 @@ export function registerJobApplicationHandlers() {
   });
 
   // Write the generated documents into
-  // "Applied Jobs/<company>/<location>/<job>" next to the SAVED canvas file,
-  // then open that folder in Finder. No picker — the location is deterministic
-  // so the user's applications stay organized with the project. Cleans up the
-  // temp working directory afterward.
-  handleSafe('save-application', async (event, { resumeHtmlPath, resumePdfPath, coverLetterPdfPath, jobListingPath, generationAuditPath, generationLogPath, scrapedListingPath, workDir, jobTitle, location, canvasFilePath, suppressReveal = false }) => {
+  // "Applied Jobs/<company>/<location>/<job>" next to the SAVED canvas file.
+  // No picker — the location is deterministic so the user's applications stay
+  // organized with the project. Saving never opens that folder: the card's
+  // Open folder action is the only reveal. Cleans up the temp working
+  // directory afterward.
+  //
+  // Callers still pass `suppressReveal`, which is accepted and ignored — there
+  // is no automatic reveal left for it to suppress.
+  handleSafe('save-application', async (event, { resumeHtmlPath, resumePdfPath, coverLetterPdfPath, jobListingPath, generationAuditPath, generationLogPath, scrapedListingPath, workDir, jobTitle, location, canvasFilePath }) => {
     const { resolvedWorkDir, pending } = resolvePendingApplicationWorkspaceForOwner(
       workDir, pendingApplicationArtifacts, event.sender.id,
     );
@@ -2746,25 +2749,19 @@ export function registerJobApplicationHandlers() {
       catch (error) { logger.warn(`[JobApplication] Post-cleanup save observer failed: ${error?.message || error}`); }
     }
 
-    // A visible card save reveals its destination as a convenience.  An
-    // orphaned Local AI handoff has no card (and may finish while the user is
-    // working elsewhere), so its recovery path explicitly suppresses this
-    // focus-stealing side effect.
-    const revealSkipped = suppressReveal || isBackgroundE2E();
-    let openErr = '';
-    if (!revealSkipped) {
-      try { openErr = await shell.openPath(dir); }
-      catch (error) { openErr = String(error?.message || error); }
-    }
-    if (openErr) logger.warn(`[JobApplication] Could not open ${dir}: ${openErr}`);
-
+    // Saving never opens the finished folder. The automatic
+    // Finder/Explorer window stole focus from whatever the person was doing,
+    // and an orphaned Local AI handoff could pop one up while they worked
+    // elsewhere. The card's Open folder action is the only reveal now, so the
+    // telemetry keeps its shape and reports every save as skipped and never
+    // attempted.
     updateApplicationTelemetryForAttempt(pending.attemptId, {
       applicationExport: {
         status: 'saved', destination: dir, savedAt: Date.now(), manifest,
         bundleError,
-        revealSucceeded: revealSkipped ? null : !openErr,
-        revealError: openErr || null,
-        revealSkipped,
+        revealSucceeded: null,
+        revealError: null,
+        revealSkipped: true,
         integrityVerified: manifest.every(item => item.integrityVerified),
         sync: {
           registered: true,

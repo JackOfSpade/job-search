@@ -14,7 +14,7 @@ import { useModuleRunQueue } from '../../../../shared/src/contexts/useModuleRunQ
 import { computeJobTreeView, isCompensationRecommendationCurrent, JOB_TREE_LAYOUT_RESTORE_KEY, normalizeCompensationAssessment, shouldReflowMeasuredJobCard } from '../../../../shared/src/nodes/jobsearch/buildJobTree';
 import { salaryCurrencyChipLabel } from '../../../../shared/src/utils/salaryCurrency';
 import { summarizeJobListingUrl } from '../../../../shared/src/utils/jobListingUrl';
-import { brokenLocalAiJobDriveState, LOCAL_AI_CARD_POLL_IDLE_STATUSES, LOCAL_AI_RESULT_SETTLE_MS, LOCAL_AI_STATUS_ERROR_STREAK_LIMIT, registerMountedJobCard, revealSavedLocalApplicationOutputOnce, unregisterMountedJobCard } from '../../../../shared/src/utils/localAiFallback';
+import { brokenLocalAiJobDriveState, LOCAL_AI_CARD_POLL_IDLE_STATUSES, LOCAL_AI_RESULT_SETTLE_MS, LOCAL_AI_STATUS_ERROR_STREAK_LIMIT, registerMountedJobCard, unregisterMountedJobCard } from '../../../../shared/src/utils/localAiFallback';
 import { hubCardFilter, isUnscoredPlaceholderCard, jobCardClosedAtMostOfficialSource } from '../../../../shared/src/utils/jobCardFilters';
 import { showBlockingNotice } from '../../../../shared/src/utils/blockingNotices';
 import { BOTH_APPLICATION_DOCUMENTS, applicationDocumentButtonState, applicationDocumentMustWait, canRegenerateLocalApplication, canSaveImportedLocalApplication, hasLinkedLocalApplicationOutput, localApplicationAfterDiscard, localApplicationBlocksOfficialPostingLookup, queuedLocalApplicationSettlement, queuedLocalApplicationStartDecision, replacedLocalApplicationForCleanup, savedApplicationDocuments, savedApplicationPointer } from '../../../../shared/src/utils/localAiApplicationLifecycle';
@@ -519,11 +519,6 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
   // Bumped when the bundle folder (or a parent) changes on disk, so the poll
   // effect below re-runs its one-shot saved probe for this card.
   const [savedFolderRecheck, setSavedFolderRecheck] = useState(0);
-  // jobId → already asked main to open this saved bundle's output folder.
-  // A poll tick keeps re-observing 'saved' long after the one save that
-  // earned it, so this guards the one-time reveal the same way the fallback
-  // manager guards its own terminal write (savedTerminalRef there).
-  const localAiOutputRevealedRef = useRef(new Set());
   // React state does not disable a button until the next render. Keep a
   // synchronous latch too, so two click events in the same render frame cannot
   // enqueue duplicate applications for this one card.
@@ -908,10 +903,9 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
         jobTitle: data.title,
         location: data.location,
         canvasFilePath,
-        // This card owns its own explicit, once-guarded reveal below (via the
-        // durable-record-resolving open-local-application-output IPC), so the
-        // generic save path must not also open Finder/Explorer for the exact
-        // same completed save.
+        // Saving never opens the output folder: the reveal used to steal focus
+        // from whatever the person was doing. They open it with the card's
+        // Open folder action instead.
         suppressReveal: true,
       });
       if (!saved?.success || !saved.saved) {
@@ -919,13 +913,6 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
         if (saved?.errorCode) saveError.code = saved.errorCode;
         throw saveError;
       }
-      // Reveal regardless of mount state: the save already completed, so a
-      // card dismissed while it was resolving must not forfeit the folder
-      // reveal a still-open Finder window elsewhere might be waiting on.
-      revealSavedLocalApplicationOutputOnce({
-        jobId, canvasFilePath: jobCanvasFilePath, revealedRef: localAiOutputRevealedRef.current,
-        onError: (error) => EventLogger.log(`[LocalAI] could not open saved bundle folder job=${jobId}: ${error}`),
-      });
       let savedReceipt = null;
       try {
         const status = await window.electronAPI?.getLocalApplicationStatus?.({ jobId, canvasFilePath: jobCanvasFilePath });

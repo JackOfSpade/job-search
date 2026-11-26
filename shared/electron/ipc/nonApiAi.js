@@ -111,10 +111,14 @@ const HANDOFF_LIFECYCLE_REPORT_LIMIT = 20;
 // are only main-process ownership ids; cap inactive windows so a succession of
 // closed canvases cannot make this process-local diagnostic unbounded.
 const HANDOFF_LIFECYCLE_AGGREGATE_WINDOW_LIMIT = 64;
+// A card's official-posting Cancel is a deliberate user label, not a deleted
+// card: without it in this set the supplied cause fell outside the allowlist
+// and the bug report recorded a plain Cancel as cancelled(node-deleted).
 export const SAFE_NON_API_AI_CANCEL_CAUSES = Object.freeze([
   'app-quit', 'manual-ai-cancelled', 'job-board-cancelled', 'board-run-cancelled',
   'node-deleted', 'sender-destroyed', 'worker-aborted', 'worker-timeout',
-  'worker-unavailable', 'comparative-unavailable', 'unknown',
+  'worker-unavailable', 'comparative-unavailable', 'official-posting-cancelled',
+  'unknown',
 ]);
 const SAFE_NON_API_AI_CANCEL_CAUSE_SET = new Set(SAFE_NON_API_AI_CANCEL_CAUSES);
 // A single bad paste can be retried indefinitely, but an in-memory diagnostic
@@ -2323,7 +2327,15 @@ function abortPending(record, reason) {
         : error?.code === 'comparative-unavailable' ? 'comparative-unavailable'
           : error?.code === 'worker-aborted' ? 'worker-aborted'
             : null;
-  const cancelCause = SAFE_NON_API_AI_CANCEL_CAUSE_SET.has(error?.cancelCause) ? error.cancelCause
+  // A supplied cause is a deliberate caller label (a card's Cancel sends
+  // 'official-posting-cancelled'), so it decides the recorded cause by itself.
+  // Only a label from the frozen safe set may reach the bug report; anything
+  // else is recorded as 'unknown' instead of being guessed from the generic
+  // 'Node deleted' sentinel message, which a card cancel also carries — that
+  // inference is for the no-cause case only, where nothing named the reason.
+  const suppliedCancelCause = typeof error?.cancelCause === 'string' && error.cancelCause ? error.cancelCause : null;
+  const cancelCause = suppliedCancelCause
+    ? (SAFE_NON_API_AI_CANCEL_CAUSE_SET.has(suppliedCancelCause) ? suppliedCancelCause : 'unknown')
     : codeCause || (error?.message === 'Node deleted' ? 'node-deleted' : 'unknown');
   settle(record, { accepted: false, cancelled: true, cancelCause, error: error.message });
   record.reject(error);

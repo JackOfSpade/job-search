@@ -6127,28 +6127,25 @@ export default [
 
         const fallbackSource = await fs.promises.readFile(path.resolve('shared/src/hooks/useLocalAiFallbackManager.js'), 'utf8');
         const saveSource = await fs.promises.readFile(path.resolve('apps/job-board/electron/ipc/jobApplication.js'), 'utf8');
-        // The manager now owns its own explicit, once-guarded, durable-record
-        // reveal (revealSavedLocalApplicationOutputOnce, gated on !isOrphan) in
-        // place of the generic save path's implicit reveal, so it always
-        // suppresses that generic one — including for a truly orphaned save,
-        // which still gets no reveal at all because the explicit call is
-        // skipped for isOrphan.
+        // Saving never opens the finished folder (owner request 2026-11-26):
+        // neither the manager nor the generic save path reveals it, whether a
+        // card still exists or the save is an orphaned recovery. The person
+        // opens it with the card's Open folder action.
         assert(fallbackSource.includes('discoverLocalApplications')
           && fallbackSource.includes('selectOrphanedLocalAiJobs')
           && fallbackSource.includes('suppressReveal: true')
-          && fallbackSource.includes('if (!isOrphan) {')
-          && fallbackSource.includes('revealSavedLocalApplicationOutputOnce({'),
-        'the mounted canvas manager discovers deleted-card jobs, always suppresses the generic save reveal, and only asks for its own explicit reveal when a card still exists');
+          && !fallbackSource.includes('revealSavedLocalApplicationOutputOnce')
+          && !fallbackSource.includes('openLocalApplicationOutput'),
+        'the mounted canvas manager discovers deleted-card jobs and never asks to open a saved bundle folder');
         assert(fallbackSource.includes("if (next.status === 'failed') {")
           && fallbackSource.includes('await retireFailedOrphan(jobId, canvasFilePath, generation);')
           && fallbackSource.includes('window.electronAPI.discardLocalApplication({ jobId, canvasFilePath })')
           && fallbackSource.includes('if (!orphanedIds.has(jobId)) failedOrphanSinceRef.current.delete(jobId);')
           && /retireFailedOrphan = async[\s\S]*?hasLiveJobCardOwner\(jobId\)\) return;[\s\S]*?discardLocalApplication/.test(fallbackSource),
         'only an orphan read as failed is retired, through the bridge-notifying discard, after re-checking for a live card, and its clock resets whenever a card owns the job again');
-        assert(saveSource.includes('const revealSkipped = suppressReveal || isBackgroundE2E()')
-          && saveSource.includes('if (!revealSkipped)')
-          && saveSource.includes('await shell.openPath(dir)'),
-        'save-application skips Finder/Explorer for recovery and background smoke mode, while preserving normal explicit-save reveals');
+        assert(!saveSource.includes('shell.openPath(')
+          && saveSource.includes('revealSkipped: true'),
+        'save-application never opens Finder/Explorer and records every save reveal as skipped');
         return { discovered: discovered.map((job) => job.id), orphaned: orphaned.map((job) => job.id) };
       } finally {
         await fs.promises.rm(project.root, { recursive: true, force: true });

@@ -206,6 +206,7 @@ import non_api_ai from './tests/non-api-ai.js';
 import non_api_ai_adoption from './tests/non-api-ai-adoption.js';
 import non_api_ai_cross_run from './tests/non-api-ai-cross-run.js';
 import non_api_ai_route_diagnostics from './tests/non-api-ai-route-diagnostics.js';
+import non_api_ai_cancel_cause from './tests/non-api-ai-cancel-cause.js';
 import job_workflow_documentation from './tests/job-workflow-documentation.js';
 import job_run_staging from './tests/job-run-staging.js';
 import job_autoresume_recovery from './tests/job-autoresume-recovery.js';
@@ -507,6 +508,7 @@ const testGroups = [
   ['non-api-ai-adoption.js', non_api_ai_adoption],
   ['non-api-ai-cross-run.js', non_api_ai_cross_run],
   ['non-api-ai-route-diagnostics.js', non_api_ai_route_diagnostics],
+  ['non-api-ai-cancel-cause.js', non_api_ai_cancel_cause],
   ['job-workflow-documentation.js', job_workflow_documentation],
   ['job-run-staging.js', job_run_staging],
   ['job-autoresume-recovery.js', job_autoresume_recovery],

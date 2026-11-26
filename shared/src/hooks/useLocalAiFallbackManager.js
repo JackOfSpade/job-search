@@ -14,7 +14,6 @@ import {
   LOCAL_AI_FAILED_ORPHAN_RETIRE_MS,
   LOCAL_AI_STATUS_ERROR_STREAK_LIMIT,
   isJobCardMounted,
-  revealSavedLocalApplicationOutputOnce,
   selectFallbackLocalAiJobs,
   selectOrphanedLocalAiJobs,
 } from '../utils/localAiFallback';
@@ -62,10 +61,6 @@ export function useLocalAiFallbackManager({ navigation, getCurrentFile, addToast
   // terminal 'failed'. driveJob re-asserts from this map until the write
   // sticks or the card is gone.
   const savedTerminalRef = useRef(new Map());
-  // jobId → already asked main to open this saved bundle's output folder.
-  // driveJob re-asserts the terminal 'saved' patch above every tick until it
-  // sticks, which would otherwise ask again on every retry of that write.
-  const revealedOutputRef = useRef(new Set());
   // jobId → this session has completed a hidden/unmounted 'saved' card check.
   // selectFallbackLocalAiJobs deliberately skips idle 'saved' cards (a healthy
   // save is terminal and must not be polled forever), but the saved bundle
@@ -322,14 +317,10 @@ export function useLocalAiFallbackManager({ navigation, getCurrentFile, addToast
           jobTitle: isOrphan ? local.job?.title : liveNode.data?.title,
           location: isOrphan ? local.job?.location : liveNode.data?.location,
           canvasFilePath: saveCanvasFilePath,
-          // This manager owns its own explicit, once-guarded reveal below (via
-          // the durable-record-resolving open-local-application-output IPC)
-          // for a card that still exists, so the generic save path must never
-          // also open Finder/Explorer for the same completed save. A truly
-          // orphaned recovery (no card left to look at it) still gets no
-          // reveal at all — an automatic recovery must not steal focus from
-          // the work the user is doing merely because its deleted card's
-          // handoff completed.
+          // Saving never opens the output folder: an automatic reveal stole
+          // focus from whatever the person was doing, and a hidden-card or
+          // orphaned recovery has no card on screen to explain the window.
+          // The person opens the folder with the card's Open folder action.
           suppressReveal: true,
         });
         if (!saved?.success || !saved.saved) {
@@ -338,12 +329,6 @@ export function useLocalAiFallbackManager({ navigation, getCurrentFile, addToast
           throw saveError;
         }
         if (!isCurrentQuitGeneration(generation)) return;
-        if (!isOrphan) {
-          revealSavedLocalApplicationOutputOnce({
-            jobId, canvasFilePath: jobCanvasFilePath, revealedRef: revealedOutputRef.current,
-            onError: (error) => EventLogger.log(`[LocalAI] could not open saved bundle folder job=${jobId}: ${error}`),
-          });
-        }
         const savedPatch = {
           status: 'saved',
           savedDir: saved.dir,
