@@ -315,6 +315,44 @@ export async function readJobListingStream(root, streamId, position, { limit = J
   return { records, position: current, atEnd };
 }
 
+/**
+ * Where a bounded report read should start so it covers the newest records:
+ * the oldest of the newest `maxDays` day files that still fits `maxBytes` in
+ * total, or, when the newest file alone is larger, a line start near its end.
+ * Returns `{ position, complete }` (`complete` is true when the window begins
+ * at the start of the oldest kept file), or null for an empty or missing stream.
+ */
+export async function jobListingStreamTailPosition(root, streamId, { maxDays = 3, maxBytes = 32 * 1024 * 1024 } = {}) {
+  const dir = streamDir(root, streamId);
+  if (!dir) return null;
+  const days = await dayFiles(dir);
+  if (days.length === 0) return null;
+  let total = 0;
+  let chosen = null;
+  for (let i = days.length - 1; i >= 0 && days.length - i <= maxDays; i -= 1) {
+    let size;
+    try { size = (await fs.promises.stat(path.join(dir, `${days[i]}.jsonl`))).size; } catch { continue; }
+    if (chosen !== null && total + size > maxBytes) break;
+    if (chosen === null && size > maxBytes) {
+      // One oversized newest file: start at the first line start inside its last `maxBytes`.
+      const handle = await fs.promises.open(path.join(dir, `${days[i]}.jsonl`), 'r');
+      try {
+        const from = size - maxBytes;
+        const buffer = Buffer.alloc(Math.min(1024 * 1024, maxBytes));
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, from);
+        const newline = buffer.subarray(0, bytesRead).indexOf(0x0a);
+        return { position: { day: days[i], offset: newline === -1 ? size : from + newline + 1 }, complete: false };
+      } finally {
+        await handle.close();
+      }
+    }
+    total += size;
+    chosen = i;
+  }
+  if (chosen === null) return null;
+  return { position: { day: days[chosen], offset: 0 }, complete: chosen === 0 };
+}
+
 /** How much of the newest file's end is searched for its last status. */
 const STATUS_TAIL_BYTES = 1024 * 1024;
 

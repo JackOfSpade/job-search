@@ -13,7 +13,7 @@
  * markdown builder itself is synchronous and states plainly when the evidence
  * was not collected.
  */
-import { readJobListingStream, readLatestJobListingStreamStatus } from '../jobListingStream.js';
+import { readJobListingStream, readLatestJobListingStreamStatus, jobListingStreamTailPosition } from '../jobListingStream.js';
 import { reportCorrelationDigest } from './helpers.js';
 import { getCoordinatorMembers, JOB_COORDINATOR_TYPE } from '../../../src/utils/jobCoordinatorTopology.js';
 import { jobSearchRescrapeAvailability } from '../../../src/utils/jobSearchSourceCoverage.js';
@@ -66,37 +66,59 @@ export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, 
     const streamId = node.id;
     try {
       const status = await readLatestJobListingStreamStatus(root, streamId);
-      const records = [];
-      let position = null;
-      let truncated = false;
-      for (let atEnd = false; !atEnd;) {
+      const tail = await jobListingStreamTailPosition(root, streamId);
+      let position = tail?.position ?? null;
+      // The newest status names the latest run when it can; otherwise the last run-started seen does.
+      const statusRunId = typeof status?.runId === 'string' && status.runId ? status.runId : null;
+      let latestRunId = statusRunId;
+      // Only the latest run's tallies are kept: per member, the FINAL entry for each row (listing, update and
+      // member-outcomes records of one row all carry `members`; the last one is what the member got).
+      let finals = new Map();
+      let listingKeys = new Set();
+      let runsInWindow = 0;
+      let read = 0;
+      let truncated = tail ? !tail.complete : false;
+      for (let atEnd = !tail; !atEnd;) {
         const batch = await readJobListingStream(root, streamId, position, { limit: READ_PAGE });
-        records.push(...batch.records);
+        for (const record of batch.records) {
+          read += 1;
+          if (record.type === 'status' && record.code === 'run-started') {
+            runsInWindow += 1;
+            if (statusRunId === null && record.runId !== latestRunId) {
+              latestRunId = record.runId ?? null;
+              finals = new Map();
+              listingKeys = new Set();
+            }
+            continue;
+          }
+          if (latestRunId === null || record.runId !== latestRunId) continue;
+          if (record.type === 'listing' && typeof record.key === 'string') listingKeys.add(record.key);
+          if (!record.members || typeof record.members !== 'object' || typeof record.key !== 'string') continue;
+          for (const [memberId, outcome] of Object.entries(record.members)) {
+            finals.set(`${memberId}\u0000${record.key}`, {
+              memberId,
+              drop: outcome?.drop ? safeCode(outcome.drop) : null,
+              role: outcome?.roleScreen?.outcome ? safeCode(outcome.roleScreen.outcome) : null,
+            });
+          }
+        }
         position = batch.position;
         atEnd = batch.atEnd || batch.records.length === 0;
-        if (records.length >= maxRecords && !atEnd) { truncated = true; break; }
+        if (read >= maxRecords && !atEnd) { truncated = true; break; }
       }
-      const runStarts = records.filter(record => record.type === 'status' && record.code === 'run-started');
-      const latestRunId = runStarts.at(-1)?.runId ?? null;
       const members = {};
-      let listings = 0;
-      for (const record of records) {
-        if (latestRunId !== null && record.runId !== latestRunId) continue;
-        if (record.type === 'listing') listings += 1;
-        if (!record.members || typeof record.members !== 'object') continue;
-        for (const [memberId, outcome] of Object.entries(record.members)) {
-          const entry = members[memberId] || (members[memberId] = { drops: {}, roleScreen: {}, rows: 0 });
-          entry.rows += 1;
-          if (outcome?.drop) countBy(entry.drops, safeCode(outcome.drop));
-          if (outcome?.roleScreen?.outcome) countBy(entry.roleScreen, safeCode(outcome.roleScreen.outcome));
-        }
+      for (const { memberId, drop, role } of finals.values()) {
+        const entry = members[memberId] || (members[memberId] = { drops: {}, roleScreen: {}, rows: 0 });
+        entry.rows += 1;
+        if (drop) countBy(entry.drops, drop);
+        if (role) countBy(entry.roleScreen, role);
       }
       evidence[streamId] = {
-        status: status ? { code: safeCode(status.code), at: Number.isFinite(status.at) ? status.at : null, runId: typeof status.runId === 'string' ? status.runId : null } : null,
+        status: status ? { code: safeCode(status.code), at: Number.isFinite(status.at) ? status.at : null, runId: statusRunId } : null,
         runId: latestRunId,
-        runsInStream: runStarts.length,
-        records: records.length,
-        listings,
+        runsInStream: runsInWindow,
+        records: read,
+        listings: listingKeys.size,
         members,
         truncated,
       };
@@ -175,7 +197,7 @@ export function buildJobCoordinatorReport(nodes, edges, evidence = null, { now =
       lines.push(`  - Stream: could not be read (\`${run.error}\`).`);
     } else {
       const status = run.status;
-      lines.push(`  - Stream: newest status ${status ? `\`${status.code}\` at ${timestamp(status.at)}` : 'none'} · latest run ${run.runId ? digest(run.runId) : 'none'} · runs in stream ${run.runsInStream} · records read ${run.records}${run.truncated ? ' (read limit reached; later records not counted)' : ''} · listings in latest run ${run.listings}.`);
+      lines.push(`  - Stream: newest status ${status ? `\`${status.code}\` at ${timestamp(status.at)}` : 'none'} · latest run ${run.runId ? digest(run.runId) : 'none'} · runs in the read window ${run.runsInStream} · records read ${run.records}${run.truncated ? ' (older records were outside the bounded read)' : ''} · listings in latest run ${run.listings}.`);
     }
   }
   return `${lines.join('\n')}\n`;

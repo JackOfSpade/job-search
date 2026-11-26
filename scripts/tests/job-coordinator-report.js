@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { generateMarkdown } from '../../shared/electron/ipc/bugReport.js';
+import { jobListingStreamTailPosition } from '../../shared/electron/ipc/jobListingStream.js';
 import { buildJobCoordinatorReport, collectJobCoordinatorStreamEvidence } from '../../shared/electron/ipc/bugReport/jobCoordinatorSnapshot.js';
 import { requestContextLines } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
 import { appendJobListingStreamRecords } from '../../shared/electron/ipc/jobListingStream.js';
@@ -93,6 +94,32 @@ export default [
         const text = buildJobCoordinatorReport(nodes, edges, evidence, { now: T0 });
         assert.ok(!text.includes('free text never printed'));
         assert.deepEqual(await collectJobCoordinatorStreamEvidence(nodes, edges, { root: null }), {}, 'no root, no evidence, no failure');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'coordinator report: one row seen as listing, update and member-outcomes counts once, by its final outcome; reads stay bounded',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coordinator-report-'));
+      try {
+        const { nodes, edges } = canvas();
+        const base = n => ({ key: `linkedin|${n}`, runId: 'r1', sourceId: 'linkedin' });
+        await appendJobListingStreamRecords(dir, 'coord-1', [
+          { type: 'status', code: 'run-started', runId: 'r1' },
+          { type: 'listing', ...base(1), query: 'q', queryIndex: 0, page: 1, members: { 'm-a': { drop: 'cap' } }, job: { title: 'T1', url: 'https://x.test/1', source: 'linkedin' } },
+          { type: 'update', ...base(1), members: { 'm-a': { drop: 'cap' } }, job: { title: 'T1', url: 'https://x.test/1', source: 'linkedin' } },
+          { type: 'member-outcomes', ...base(1), members: { 'm-a': { roleScreen: { outcome: 'match' } } } },
+          { type: 'status', code: 'run-finished', runId: 'r1' },
+        ], { now: T0 });
+        const run = (await collectJobCoordinatorStreamEvidence(nodes, edges, { root: dir }))['coord-1'];
+        assert.equal(run.members['m-a'].rows, 1, 'one row, counted once');
+        assert.deepEqual(run.members['m-a'].drops, {}, 'a row the member finally kept is not a drop');
+        assert.deepEqual(run.members['m-a'].roleScreen, { match: 1 });
+        const whole = await jobListingStreamTailPosition(dir, 'coord-1');
+        assert.deepEqual(whole, { position: { day: whole.position.day, offset: 0 }, complete: true });
+        const tiny = await jobListingStreamTailPosition(dir, 'coord-1', { maxBytes: 200 });
+        assert.equal(tiny.complete, false, 'an oversized newest file is read from a line start near its end');
+        assert.ok(tiny.position.offset > 0);
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
