@@ -58,6 +58,7 @@ import { ABSENT_DOCUMENT_FIT, applicationDocumentLabel, evidenceResumeForLetter,
 import { WRITE_VERIFY_PROTOCOL, WRITE_VERIFY_STAGES, WRITE_VERIFY_MAX_CORRECTIONS, WRITE_VERIFY_MAX_FIT_CORRECTIONS, acceptedWriteVerifyCandidates, droppedCandidateFindings, factCorrectionTransition, fullApprovedHand, initialWriteVerifyState, isWriteVerifyJob, appendWriteVerifyRejection, writeVerifyRankingErrors, writeVerifyRankingShapeError, writeVerifyRankingReasonErrors, writeVerifyCandidateCount, writeVerifyNextAfterCandidate, writeVerifyPrompt, writeVerifySourcePrompt, writeVerifySkillIndex, writeVerifyDroppedSkillErrors, writeVerifyStageKey, writeVerifyFactFindingErrors, writeVerifyChangedFindingErrors, writeVerifyDocumentsForPrompt } from './applicationWriteVerify.js';
 import { applicationProtocolSetting } from '../../../../shared/electron/ipc/applicationProtocolSetting.js';
 import { targetIdentityNameLicensed, validateSharedApplicationContent } from './applicationTruthGates.js';
+import { SESSION_DUE_COUNT, improvementSessionCount } from './applicationEditLog.js';
 import { targetEmploymentFrames } from './applicationEmploymentGuard.js';
 export { targetEmploymentFrames } from './applicationEmploymentGuard.js';
 import { v2RejectionEvidencePaths } from './applicationV2RejectionEvidence.js';
@@ -16160,11 +16161,30 @@ export async function withApplicationDocumentStart({ canvasFilePath, nodeId, doc
   } finally { applicationDocumentStartsInFlight.delete(key); }
 }
 
+export const APPLICATION_IMPROVEMENT_SESSION_DUE = 'APPLICATION_IMPROVEMENT_SESSION_DUE';
+
+function improvementSessionDueError(count) {
+  const error = new Error(`Nothing was generated. ${count} bundle${count === 1 ? ' has' : 's have'} been edited since the last application improvement session, and the limit is ${SESSION_DUE_COUNT}. New bundles stay blocked until a session is run from Claude Code.`);
+  error.code = APPLICATION_IMPROVEMENT_SESSION_DUE;
+  error.sessionDue = { count, limit: SESSION_DUE_COUNT };
+  return error;
+}
+
+// The last refusal before a job spends usage, for a card that skipped or
+// outran the renderer's gate. Only edited, noted or rejected bundles count
+// (improvementSessionCount), and a new job is born unedited, so jobs still in
+// flight cannot carry the count past the limit and are not counted.
+async function withImprovementSessionAdmission(start) {
+  const count = await improvementSessionCount(app.getPath('userData'));
+  if (count >= SESSION_DUE_COUNT) throw improvementSessionDueError(count);
+  return start();
+}
+
 export async function queueLocalApplicationJob(args = {}, signal = null) {
   throwIfAborted(signal);
   return withApplicationDocumentStart({ canvasFilePath: args.canvasFilePath, nodeId: args.nodeId,
     documentScope: normalizeApplicationDocumentScope(args.documentScope), priorLocalApplicationId: args.priorLocalApplicationId ?? null },
-  () => queueLocalApplicationJobForPin(args, signal));
+  () => withImprovementSessionAdmission(() => queueLocalApplicationJobForPin(args, signal)));
 }
 
 async function queueLocalApplicationJobForPin(args, signal) {

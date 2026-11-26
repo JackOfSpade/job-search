@@ -2738,7 +2738,7 @@ ${APPLICATION_EDIT_NOTES_RUNTIME}
 ${APPLICATION_EDIT_NOTES_RESTORE}
       if (improvementDue && body.success && body.due) {
         showImprovementBanner('due', 'Improvement session due',
-          body.count + ' new samples since last session. Run it from Claude Code or Codex.');
+          body.count + ' edited bundles since the last session. Run it from Claude Code or Codex.');
       } else if (improvementDue && body.success && body.earlyDue && body.recurring && body.recurring[0]) {
         var recurring = body.recurring[0];
         showImprovementBanner('early', 'Improvement session suggested early',

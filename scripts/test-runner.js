@@ -11,6 +11,8 @@ import job_board_telemetry from './tests/job-board-telemetry.js';
 import job_board_reporting from './tests/job-board-reporting.js';
 import job_board_official_posting_refresh from './tests/job-board-official-posting-refresh.js';
 import fs from 'node:fs';
+import path from 'node:path';
+import electronPkg from 'electron';
 import base64 from './tests/base64.js';
 import stealth_plugins from './tests/stealth-plugins.js';
 import atomic_write from './tests/atomic-write.js';
@@ -725,6 +727,10 @@ async function run() {
   for (const [file, tests] of groups) {
     let groupPassed = 0;
     for (const test of tests) {
+      // Every test shares the stub userData. Bundles saved by earlier tests
+      // raise the application improvement counter, and the queue refuses new
+      // jobs once it reaches the session limit, so each test starts at zero.
+      fs.rmSync(path.join(electronPkg.app.getPath('userData'), 'application-improvement'), { recursive: true, force: true });
       const capturedConsole = captureTestConsole();
       try {
         const details = await runTestWithWatchdog(test, { file, timeoutMs });

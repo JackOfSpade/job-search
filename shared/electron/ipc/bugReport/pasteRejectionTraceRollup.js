@@ -77,6 +77,9 @@ const PASTE_REJECTION_REASONS = new Set([
 ]);
 
 function boundedInt(value, max) {
+  // Number(null) and Number('') are 0: an unrecorded value (the write-verify
+  // path never stores a rejection streak) must stay unrecorded, not print as 0.
+  if (value === null || value === undefined || value === '') return null;
   const n = Number(value);
   return Number.isInteger(n) && n >= 0 && n <= max ? n : null;
 }

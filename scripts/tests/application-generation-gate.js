@@ -10,6 +10,7 @@ import {
   editSummaries,
   editedPairsSinceSession,
   improvementStatus,
+  logBundleEditNotes,
   logGeneratedBundle,
   logSavedBundle,
   readGenerationGate,
@@ -258,13 +259,19 @@ export default [{
     'a rejected gate check still completes its non-API AI run');
   },
 }, {
-  name: 'generation gate: a due improvement session blocks with no AI call, at whatever SESSION_DUE_COUNT is, and clears on reset',
+  name: 'generation gate: a due improvement session blocks with no AI call, at whatever SESSION_DUE_COUNT is, counts only reviewable bundles, and clears on reset',
   run: async () => withRoot(async root => {
     const { calls, callText } = fakeCallText([]);
-    for (let index = 0; index < SESSION_DUE_COUNT - 1; index += 1) await addBundle(root, index, { edited: false });
+    // 2026-11-26 (user decision): bundles sent as generated never make a session due.
+    for (let index = 0; index < SESSION_DUE_COUNT + 2; index += 1) await addBundle(root, 100 + index, { edited: false });
     let result = await evaluateApplicationGenerationGate({ root, callText });
+    assert.deepEqual([result.blocked, result.reason], [false, 'fewer-than-three-edited-bundles'], 'unedited bundles never reach the limit');
+    // Notes alone make a bundle reviewable without a content edit, so the recurrence check stays below its floor.
+    const noted = async index => logBundleEditNotes({ root, workspaceDir: await addBundle(root, index, { edited: false }), editNotes: 'a reason', document: 'resume' });
+    for (let index = 0; index < SESSION_DUE_COUNT - 1; index += 1) await noted(index);
+    result = await evaluateApplicationGenerationGate({ root, callText });
     assert.deepEqual([result.blocked, result.reason], [false, 'fewer-than-three-edited-bundles'], 'one below the limit still generates');
-    await addBundle(root, SESSION_DUE_COUNT - 1, { edited: false });
+    await noted(SESSION_DUE_COUNT - 1);
     result = await evaluateApplicationGenerationGate({ root, callText });
     assert.deepEqual([result.blocked, result.checked, result.reason, result.sessionDue, calls.length],
       [true, false, 'session-due', { count: SESSION_DUE_COUNT, limit: SESSION_DUE_COUNT }, 0]);

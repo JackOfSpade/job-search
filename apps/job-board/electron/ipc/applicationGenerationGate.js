@@ -8,8 +8,8 @@
  * improvement session show one kind of change recurring in at least
  * GATE_RECURRENCE_MIN of them. If so, generation is refused until a session
  * runs; the session's counter reset clears the stored result. Generation is
- * also refused, with no AI call, once the bundle counter since the last
- * session reaches SESSION_DUE_COUNT.
+ * also refused, with no AI call, once the edited, noted or rejected bundles
+ * since the last session reach SESSION_DUE_COUNT; unedited bundles never count.
  *
  * Cost: the check runs at most once per input digest (edited pair ids, save
  * times, note times, last session) and not at all below
@@ -26,6 +26,7 @@ import {
   SESSION_DUE_COUNT,
   generationGateInputDigest,
   generationGateInputs,
+  reviewableBundleCount,
   writeGenerationGate,
 } from './applicationEditLog.js';
 
@@ -103,11 +104,12 @@ function fromRecord(record, reason) {
 
 export async function evaluateApplicationGenerationGate({ root, callText, signal, now = () => new Date().toISOString() }) {
   const { state, editedPairs, gate } = await generationGateInputs(root);
-  // A due improvement session also refuses generation: past the limit, each
-  // new bundle adds unreviewed output. Decided from the counter alone, before
-  // the recurrence handoff, so it costs no AI call. The limit is read from
-  // SESSION_DUE_COUNT, the same constant the status command reports `due` by.
-  const sessionCount = state.countSinceSession || 0;
+  // A due improvement session also refuses generation: past the limit, edits
+  // wait unreviewed. Counted from reviewable bundles only (edited, noted or
+  // rejected; reviewableBundleCount), before the recurrence handoff, so it
+  // costs no AI call. The limit is read from SESSION_DUE_COUNT, the same
+  // constant the status command reports `due` by.
+  const sessionCount = reviewableBundleCount(state);
   if (sessionCount >= SESSION_DUE_COUNT) {
     return { blocked: true, checked: false, patterns: [], editedBundleCount: editedPairs.length,
       reason: 'session-due', sessionDue: { count: sessionCount, limit: SESSION_DUE_COUNT } };

@@ -1667,7 +1667,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
           showBlockingNotice({
             title: 'Generation stopped: improvement session due',
             detail: jobName,
-            message: 'Nothing was generated. ' + gate.sessionDue?.count + ' bundles have been generated since the last application improvement session, and the limit is '
+            message: 'Nothing was generated. ' + gate.sessionDue?.count + ' bundles have been edited since the last application improvement session, and the limit is '
               + gate.sessionDue?.limit + '. New bundles stay blocked until a session is run from Claude Code.',
           });
           return;
@@ -1740,6 +1740,17 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
         reasoning: cardBeforeQueue.data?.reasoning,
         matchScore: cardBeforeQueue.data?.matchScore,
       });
+      // The main process checks the session limit again before the job spends
+      // usage. Same popup as the gate's own refusal.
+      if (queued?.errorCode === 'APPLICATION_IMPROVEMENT_SESSION_DUE') {
+        EventLogger.log('[JobCard] generation blocked by due improvement session at queue id=' + idRef.current);
+        showBlockingNotice({
+          title: 'Generation stopped: improvement session due',
+          detail: [cardBeforeQueue.data?.title, cardBeforeQueue.data?.company].filter(Boolean).join(' at '),
+          message: queued.error,
+        });
+        return;
+      }
       if (!queued?.success || !queued.localJob) {
         const error = new Error(queued?.error || 'Could not prepare the local application job.');
         if (queued?.errorCode) error.code = queued.errorCode;

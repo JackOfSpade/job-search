@@ -15,6 +15,7 @@ import { careerSnapshotRoot, configureCareerSnapshotDataRoot } from '../../share
 import { buildApplicationCareerAuthority } from '../../shared/electron/ipc/applicationCareerAuthority.js';
 import { WRITE_VERIFY_DROPPED_FINDINGS_HEADING, WRITE_VERIFY_MAX_CORRECTIONS } from '../../apps/job-board/electron/ipc/applicationWriteVerify.js';
 import { hasLinkedLocalApplicationOutput } from '../../shared/src/utils/localAiApplicationLifecycle.js';
+import { SESSION_DUE_COUNT, modelLabel } from '../../apps/job-board/electron/ipc/applicationEditLog.js';
 
 async function createCanvasProject() {
   const root = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'local-ai-canvas-')));
@@ -432,6 +433,40 @@ export default [
             `${oldField}: reporting an older job leaves the existing manifest untouched`);
         }
       } finally { await fs.promises.rm(project.root, { recursive: true, force: true }); }
+    },
+  },
+  {
+    // 2026-11-26 (user decision): only edited, noted or rejected bundles count
+    // toward the improvement session limit; bundles sent as generated never do.
+    name: 'queue refuses at the session limit of edited bundles and ignores bundles sent unedited',
+    run: async () => {
+      const project = await createCanvasProject();
+      const stateDir = path.join(electronPkg.app.getPath('userData'), 'application-improvement');
+      const page = text => `<main class="page"><p>${text}</p></main>`;
+      const pairs = edited => Array.from({ length: SESSION_DUE_COUNT }, (_, index) => ({
+        id: `pair-${index}`, workspaceId: `ws-${index}`, generatedAt: new Date(Date.UTC(2026, 10, 26, 0, index)).toISOString(),
+        generated: { resume: page('draft line'), letter: null, letterRemoved: false },
+        saved: { resume: page(edited ? 'draft line trimmed' : 'draft line'), letter: null, letterRemoved: false } }));
+      const seed = async edited => {
+        await fs.promises.mkdir(stateDir, { recursive: true });
+        await fs.promises.writeFile(path.join(stateDir, 'state.json'), JSON.stringify({
+          version: 1, modelLabel: modelLabel(), countSinceSession: SESSION_DUE_COUNT, pairs: pairs(edited), summaries: [] }));
+      };
+      try {
+        await seed(false);
+        const unedited = await queueDiscardFixture(project);
+        assert(unedited.status === 'queued', 'bundles sent as generated never make a session due');
+        await discardLocalApplicationJob(unedited.id, project.canvasFilePath);
+        await seed(true);
+        const refused = await queueDiscardFixture(project).then(() => null, error => error);
+        assert(refused?.code === 'APPLICATION_IMPROVEMENT_SESSION_DUE'
+          && refused.sessionDue?.count === SESSION_DUE_COUNT && refused.sessionDue?.limit === SESSION_DUE_COUNT
+          && /been edited since the last application improvement session/u.test(refused.message),
+        'edited bundles at the limit refuse a new job before it starts');
+      } finally {
+        await fs.promises.rm(stateDir, { recursive: true, force: true });
+        await fs.promises.rm(project.root, { recursive: true, force: true });
+      }
     },
   },
 

@@ -300,6 +300,52 @@ export async function writeGenerationGate(root, record) {
   });
 }
 
+const hasEditNotes = pair => (typeof pair?.editNotes === 'string' && pair.editNotes.trim() !== '')
+  || Object.values(pair?.editNotesByDocument || {}).some(text => typeof text === 'string' && text.trim() !== '');
+
+/**
+ * Bundles since the last session that a session can learn from, the count
+ * SESSION_DUE_COUNT is measured against (user decision, 2026-11-26): a bundle
+ * the user edited or wrote edit notes on, or a same-build regeneration (a
+ * rejected generation). A bundle sent as generated is "kept" evidence for the
+ * watch list only; five of them gave a session nothing to review and, under
+ * the window-extension rule, blocked generation with no way to clear it.
+ * `countSinceSession` still counts every bundle, for information.
+ */
+export function reviewableBundleCount(state) {
+  const since = sinceSession(state);
+  const ids = new Set();
+  for (const pair of state?.pairs || []) {
+    if (!(Date.parse(pair.generatedAt) >= since)) continue;
+    if (pair.supersededAt) { if (pair.supersededReason === 'same-build') ids.add(pair.id); continue; }
+    if (hasEditNotes(pair) || editDiffs(pair.generated, pair.saved).length > 0) ids.add(pair.id);
+  }
+  // Summary rows outlive the 100-pair retention, so an edit whose full pair
+  // was pruned by later bundles still counts. They also outlive a model
+  // change, which resets the count like a session does.
+  const modelChangedAt = Date.parse(state?.modelChangedAt);
+  const summariesSince = Number.isFinite(modelChangedAt) ? Math.max(since, modelChangedAt) : since;
+  for (const row of state?.summaries || []) {
+    if (!(Date.parse(row.at) >= summariesSince)) continue;
+    if (EDIT_OPS.has(row.op) || (row.op === 'regenerated' && row.reason === 'same-build')) ids.add(row.id);
+  }
+  return ids.size;
+}
+
+/**
+ * Reviewable bundles since the last session (reviewableBundleCount). A model
+ * change resets the store the same way generationGateInputs does, so the two
+ * never disagree about whether a session is due.
+ */
+export async function improvementSessionCount(root) {
+  return serialize(async () => {
+    const stored = await read(root);
+    const state = await alignModel(root, stored);
+    if (state !== stored) await write(root, state);
+    return reviewableBundleCount(state);
+  });
+}
+
 /** Read the state and its edited pairs in one consistent snapshot. */
 export async function generationGateInputs(root) {
   return serialize(async () => {
@@ -319,7 +365,7 @@ async function alignModel(root, state) {
     await fs.promises.mkdir(archive, { recursive: true, mode: 0o700 });
     await fs.promises.writeFile(path.join(archive, `${Date.now()}-${crypto.randomUUID()}.json`), JSON.stringify({ modelLabel: state.modelLabel, pairs: state.pairs }), { mode: 0o600 });
   }
-  return { ...state, modelLabel: label, countSinceSession: 0, pairs: [] };
+  return { ...state, modelLabel: label, countSinceSession: 0, pairs: [], modelChangedAt: new Date().toISOString() };
 }
 function prune(state) {
   state.pairs = (state.pairs || []).slice(-MAX_PAIRS);
@@ -462,7 +508,8 @@ export async function logSavedBundle({ root, workspaceDir, html, letterRemoved =
   });
 }
 
-// Review after SESSION_DUE_COUNT bundles; collect more if the evidence is
+// Review after SESSION_DUE_COUNT reviewable (edited, noted or rejected)
+// bundles; collect more if the evidence is
 // insufficient for a supported change. A separate signal reads recurrence
 // rather than volume: one section of one document edited in
 // RECURRING_MIN_BUNDLES of the last RECURRING_WINDOW accepted bundles logged
@@ -499,7 +546,7 @@ export async function improvementStatus(root) {
   return serialize(async () => {
     const state = await alignModel(root, await read(root));
     await write(root, state);
-    const count = state.countSinceSession || 0;
+    const count = reviewableBundleCount(state);
     const recurring = recurringEditSections(state);
     const gate = normalizeGate(state.generationGate);
     const generationGate = gate
@@ -508,7 +555,7 @@ export async function improvementStatus(root) {
     const careerDataHistory = await careerImportStatus(root);
     // A damaged watch list must not hide the counter; the session CLI reports the parse error itself.
     const watchlist = await watchlistStatus(root).catch(() => ({ unreadable: true }));
-    return { count, due: count >= SESSION_DUE_COUNT, earlyDue: recurring.length > 0, recurring, modelLabel: state.modelLabel, generationGate, careerDataHistory, watchlist };
+    return { count, bundlesSinceSession: state.countSinceSession || 0, due: count >= SESSION_DUE_COUNT, earlyDue: recurring.length > 0, recurring, modelLabel: state.modelLabel, generationGate, careerDataHistory, watchlist };
   });
 }
 

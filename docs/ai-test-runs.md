@@ -6424,3 +6424,115 @@ Recorded cost so far: $29.35.
 Recorded cost so far: $0.921.
 - Note: Columns: n = fact-correction calls, valid = accepted, failed = rejected, cost = fact-correction stage cost. Same inputs, concurrent arms, same day. Both arms had at least 3 correction calls. Fact-check findings differ between arms (6 vs 11) on the same inputs, so exposure is not matched job by job.
 <!-- /ai-test-run:2026-11-21T05-26-36-770Z-score-fact-live-266548 -->
+
+<!-- ai-test-run:2026-11-26T06-18-14-768Z-claude-effort-ladderrun-c62237 -->
+### 2026-11-26 06:18 UTC · claude-effort-ladder run · editorial-plan · opus:xhigh
+
+- Status: **finished** (updated 2026-11-26 06:24:00 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/planner`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/planner-records.jsonl --configs opus:xhigh --reps 3 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/planner --concurrency 6`
+- Records: 10 from ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/planner-records.jsonl
+- Reps: 3
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| editorial-plan opus:xhigh | 30 | 30 | 0 | $13.86 |  |
+
+Recorded cost so far: $13.86.
+<!-- /ai-test-run:2026-11-26T06-18-14-768Z-claude-effort-ladderrun-c62237 -->
+
+<!-- ai-test-run:2026-11-26T06-24-08-828Z-claude-effort-ladderrun-c2994a -->
+### 2026-11-26 06:24 UTC · claude-effort-ladder run · write · opus:low
+
+- Status: **finished** (updated 2026-11-26 06:27:20 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/writer`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/writer-records.jsonl --configs opus:low --reps 1 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/writer --concurrency 6`
+- Records: 30 from ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/writer-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| write opus:low | 30 | 30 | 0 | $12.22 |  |
+
+Recorded cost so far: $12.22.
+<!-- /ai-test-run:2026-11-26T06-24-08-828Z-claude-effort-ladderrun-c2994a -->
+
+<!-- ai-test-run:2026-11-26T06-27-46-207Z-claude-effort-ladderrun-e09729 -->
+### 2026-11-26 06:27 UTC · claude-effort-ladder run · editorial-plan · opus:xhigh
+
+- Status: **finished** (updated 2026-11-26 06:31:11 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/planner-2`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/planner-records-2.jsonl --configs opus:xhigh --reps 3 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/planner-2 --concurrency 6`
+- Records: 5 from ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/planner-records-2.jsonl
+- Reps: 3
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| editorial-plan opus:xhigh | 15 | 15 | 0 | $7.123 |  |
+
+Recorded cost so far: $7.123.
+<!-- /ai-test-run:2026-11-26T06-27-46-207Z-claude-effort-ladderrun-e09729 -->
+
+<!-- ai-test-run:2026-11-26T06-28-00-294Z-claude-effort-ladderrun-ad265b -->
+### 2026-11-26 06:28 UTC · claude-effort-ladder run · improvement-panel · sonnet:high
+
+- Status: **finished** (updated 2026-11-26 06:28:39 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/panel-new`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/panel-records-new.jsonl --configs sonnet:high --reps 1 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/panel-new --concurrency 8`
+- Records: 30 from ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/panel-records-new.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel sonnet:high | 30 | 30 | 0 | $0.570 |  |
+
+Recorded cost so far: $0.570.
+<!-- /ai-test-run:2026-11-26T06-28-00-294Z-claude-effort-ladderrun-ad265b -->
+
+<!-- ai-test-run:2026-11-26T06-31-12-215Z-claude-effort-ladderrun-c61b4d -->
+### 2026-11-26 06:31 UTC · claude-effort-ladder run · write · opus:low
+
+- Status: **finished** (updated 2026-11-26 06:32:55 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/writer-2`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/writer-records-2.jsonl --configs opus:low --reps 1 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/writer-2 --concurrency 6`
+- Records: 15 from ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/writer-records-2.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| write opus:low | 15 | 15 | 0 | $6.152 |  |
+
+Recorded cost so far: $6.152.
+<!-- /ai-test-run:2026-11-26T06-31-12-215Z-claude-effort-ladderrun-c61b4d -->
+
+<!-- ai-test-run:2026-11-26T06-33-00-863Z-claude-effort-ladderrun-a5e37b -->
+### 2026-11-26 06:33 UTC · claude-effort-ladder run · improvement-panel · sonnet:high
+
+- Status: **finished** (updated 2026-11-26 06:33:44 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/panel-new2`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/panel-records-new2.jsonl --configs sonnet:high --reps 1 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/panel-new2 --concurrency 8`
+- Records: 30 from ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/panel-records-new2.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel sonnet:high | 30 | 30 | 0 | $0.577 |  |
+
+Recorded cost so far: $0.577.
+<!-- /ai-test-run:2026-11-26T06-33-00-863Z-claude-effort-ladderrun-a5e37b -->
+
+<!-- ai-test-run:2026-11-26T06-33-58-005Z-claude-effort-ladderrun-f7193b -->
+### 2026-11-26 06:33 UTC · claude-effort-ladder run · improvement-panel · sonnet:high
+
+- Status: **finished** (updated 2026-11-26 06:34:36 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/panel-new-vs-new2`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/panel-records-new-vs-new2.jsonl --configs sonnet:high --reps 1 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/panel-new-vs-new2 --concurrency 8`
+- Records: 30 from ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-26-improvement-session/panel-records-new-vs-new2.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel sonnet:high | 30 | 30 | 0 | $0.573 |  |
+
+Recorded cost so far: $0.573.
+<!-- /ai-test-run:2026-11-26T06-33-58-005Z-claude-effort-ladderrun-f7193b -->

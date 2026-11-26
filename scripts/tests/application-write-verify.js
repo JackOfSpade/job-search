@@ -223,7 +223,7 @@ export default [
   {
     name: 'write-verify brief frames the letter as a persuasive essay with a hedged thesis, point-first body paragraphs and an argued close',
     run() {
-      assert.equal(WRITE_VERIFY_BRIEF_MAX_CHARS, 1554, 'the brief budget is fixed at 1554 characters (raised on 2026-11-16 for anchored past-work references, the role\'s need and shared work told as we; on 2026-11-15 for the close\'s link to this job and the past-employer naming rule; earlier raised on 2026-11-07 for naming where proof comes from and on 2026-10-21 for the explicit-link, link-pattern and need-it-meets wording)');
+      assert.equal(WRITE_VERIFY_BRIEF_MAX_CHARS, 1624, 'the brief budget is fixed at 1624 characters (raised on 2026-11-26 for a general thesis; earlier on 2026-11-16 for anchored past-work references, the role\'s need and shared work told as we; on 2026-11-15 for the close\'s link to this job and the past-employer naming rule; earlier raised on 2026-11-07 for naming where proof comes from and on 2026-10-21 for the explicit-link, link-pattern and need-it-meets wording)');
       assert.ok(WRITE_VERIFY_BRIEF.includes('first naming the job or project they come from'), 'the brief asks the proof to name the job or project it comes from');
       assert.ok(WRITE_VERIFY_BRIEF.includes('Close in first person on what your past work taught you'), 'the close is in first person on past work');
       assert.equal(WRITE_VERIFY_BRIEF.includes('this proof'), false, 'the old this-proof wording is gone');
@@ -234,13 +234,13 @@ export default [
       assert.ok(WRITE_VERIFY_JUDGE_RUBRIC.includes('a date range or city is not needed'), 'the rubric marks down proof with no named job or project');
       assert.ok(WRITE_VERIFY_BRIEF.length <= WRITE_VERIFY_BRIEF_MAX_CHARS, `the brief is ${WRITE_VERIFY_BRIEF.length} characters`);
       assert.match(WRITE_VERIFY_BRIEF, /as the cover letter a persuasive essay to the hiring manager/u, 'the letter is written as an essay to a named reader');
-      assert.ok(WRITE_VERIFY_BRIEF.includes(" Open on a thesis: the role's main need as you read the posting, framed once as your reading, not a probability, then that you meet it, stated as fact. "), 'the thesis is the writer\u2019s reading, framed once and not as a probability, then the claim of meeting it as fact');
+      assert.ok(WRITE_VERIFY_BRIEF.includes(" Open on a thesis: the role's main need as you read the posting, framed once as your reading, not a probability, then that you meet it, stated as fact, in general terms that leave each job, project and detail to the body. "), 'the thesis is the writer\u2019s reading, framed once and not as a probability, then the claim of meeting it as fact');
       assert.ok(WRITE_VERIFY_BRIEF.includes(' Start each body paragraph with its full point in one or two sentences'), 'each body paragraph leads with its full point');
       assert.ok(WRITE_VERIFY_BRIEF.includes('Start each body paragraph with its full point in one or two sentences, the kind of work you did and, stated outright for a reader who has not memorized the posting, which need of this role it meets, as the role\'s need rather than the reader\'s interest, then prove it with specific examples, first naming the job or project they come from. Do not open consecutive paragraphs with the same word or link two paragraphs to the job with the same sentence pattern.'), 'the point states the kind of work and, outright, which of this job\u2019s needs it meets, proved with specific examples, then the paragraph-opener rule');
       assert.equal(WRITE_VERIFY_BRIEF.split("which need of this role it meets, as the role's need rather than the reader's interest").length, 2, 'the need-it-meets phrase appears exactly once');
       assert.ok(WRITE_VERIFY_BRIEF.includes('Do not open consecutive paragraphs with the same word or link two paragraphs to the job with the same sentence pattern.'), 'the brief forbids consecutive paragraphs opening with the same word');
       assert.equal(WRITE_VERIFY_BRIEF.includes('where this job needs it'), false, 'the old where-this-job-needs-it wording is gone (user decision, 2026-10-20)');
-      assert.equal(WRITE_VERIFY_BRIEF.length, 1554, 'the brief is exactly 1554 characters after the anchored past-work, role\'s-need and shared-work wording (2026-11-16)');
+      assert.equal(WRITE_VERIFY_BRIEF.length, 1624, 'the brief is exactly 1624 characters after the general-thesis wording (2026-11-26)');
       assert.equal(WRITE_VERIFY_BRIEF.includes('the need it serves'), false, 'the need-it-serves wording was replaced so the point says the work meets the need (user decision, 2026-10-21)');
       assert.equal(WRITE_VERIFY_BRIEF.includes('in plain words'), false, 'the plain-words wording was replaced by the explicit-link wording (user decision, 2026-10-21)');
       assert.equal(WRITE_VERIFY_BRIEF.includes('a claim about your work this job needs'), false, 'the implicit-link wording is gone');

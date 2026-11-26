@@ -708,7 +708,9 @@ export default [
       const reqDir = path.join(dir, '.local-ai', 'jobs', reqJobId);
       fs.mkdirSync(reqDir, { recursive: true });
       fs.writeFileSync(path.join(reqDir, 'Paste Rejections.json'), JSON.stringify([{
-        at: '2026-10-15T06:51:00.000Z', stage: 'requirements-audit', reason: 'VALIDATION_FAILED', revision: 4, checkIds: ['redundancy'] }]));
+        at: '2026-10-15T06:51:00.000Z', stage: 'requirements-audit', reason: 'VALIDATION_FAILED', revision: 4, checkIds: ['redundancy'] },
+        // The write-verify path never records a streak; a receipt carries it as null (2026-11-26 report printed "streak 0").
+        { at: '2026-10-15T06:52:00.000Z', stage: 'convert', reason: 'VALIDATION_FAILED', revision: 5, rejectionStreak: null }]));
       try {
         const markdown = buildPasteRejectionTraceMarkdown(canvas, [
           { nodeId: 'a', localApplication: { id: emptyJobId, canvasFilePath: canvas, status: 'saved' } },
@@ -719,6 +721,8 @@ export default [
         `an empty but trusted receipt must not read as unreadable, got: ${markdown}`);
         assert(markdown.includes('stage `requirements-audit` · VALIDATION_FAILED · revision 4'),
           `a requirements-stage rejection row must render, got: ${markdown}`);
+        assert(markdown.includes('stage `convert` · VALIDATION_FAILED · revision 5') && !markdown.includes('streak 0'),
+          `an unrecorded rejection streak must not render as 0, got: ${markdown}`);
         return { emptyReceipt: true };
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });

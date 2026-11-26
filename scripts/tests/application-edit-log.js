@@ -56,7 +56,8 @@ export default [{
         let status = await improvementStatus(root);
         assert.equal(status.earlyDue, false, `${career}: three of eight is below the floor`);
         assert.deepEqual(status.recurring, []);
-        assert.equal(status.due, true, 'eight bundles exceed the five-bundle review threshold');
+        assert.equal(status.due, false, 'three edited bundles of eight are below the five-bundle review threshold: unedited bundles never count');
+        assert.equal(status.bundlesSinceSession, 8, 'every bundle is still counted for information');
         // A fourth edit in the same section inside the window flips it.
         await logSavedBundle({ root, workspaceDir: path.join(root, 'b7'), html: html(resume('Skills', `${career} draft b7 trimmed`), `<p>${career} letter</p>`) });
         status = await improvementStatus(root);
@@ -93,7 +94,8 @@ export default [{
         const workspaceDir = path.join(root, `bundle-${index}`);
         await logGeneratedBundle({ root, workspaceDir, html: html(`<p>${career} draft</p>`, `<p>${career} letter</p>`), posting: `Synthetic ${career} posting`, appVersion: 'test' });
         const status = await improvementStatus(root);
-        assert.equal(status.count, index + 1, 'review preserves the collection counter');
+        assert.equal(status.count, index, 'an unedited new bundle is not counted; the earlier edited ones are');
+        assert.equal(status.bundlesSinceSession, index + 1, 'review preserves the collection counter');
         assert.equal(status.due, false, 'review is not due below five bundles');
         await logSavedBundle({ root, workspaceDir, html: html(`<p>${career} first edit</p>`, `<p>${career} letter edit</p>`) });
         await logSavedBundle({ root, workspaceDir, html: html(`<p>${career} final edit</p>`, `<p>${career} final letter</p>`) });
@@ -127,10 +129,12 @@ export default [{
       for (let i = 3; i < 105; i++) {
         if (i === 4 || i === 5) {
           const status = await improvementStatus(root);
-          assert.equal(status.count, i, 'a status review preserves the collection counter');
-          assert.equal(status.due, i >= 5, 'review is due at five bundles and not before');
+          assert.equal(status.count, i, 'a status review counts each edited bundle');
+          assert.equal(status.due, i >= 5, 'review is due at five edited bundles and not before');
         }
-        await logGeneratedBundle({ root, workspaceDir: path.join(root, `bundle-${i}`), html: html('<p>resume</p>', '<p>letter</p>'), posting: 'Synthetic role', appVersion: 'test' });
+        const workspaceDir = path.join(root, `bundle-${i}`);
+        await logGeneratedBundle({ root, workspaceDir, html: html('<p>resume</p>', '<p>letter</p>'), posting: 'Synthetic role', appVersion: 'test' });
+        if (i < 5) await logSavedBundle({ root, workspaceDir, html: html('<p>resume edited</p>', '<p>letter</p>') });
       }
       state = JSON.parse(await fs.readFile(path.join(root, 'application-improvement/state.json'), 'utf8'));
       assert.equal(state.pairs.length, 100);
@@ -140,7 +144,8 @@ export default [{
       assert.equal((await improvementStatus(root)).count, 0);
       await logGeneratedBundle({ root, workspaceDir: path.join(root, 'repeat'), html: html('<p>first</p>', '<p>letter</p>'), posting: 'Synthetic repeat', appVersion: 'test' });
       await logGeneratedBundle({ root, workspaceDir: path.join(root, 'repeat'), html: html('<p>second</p>', '<p>letter</p>'), posting: 'Synthetic repeat', appVersion: 'test' });
-      assert.equal((await improvementStatus(root)).count, 2, 'regeneration in one folder counts as two bundles');
+      assert.equal((await improvementStatus(root)).bundlesSinceSession, 2, 'regeneration in one folder counts as two bundles');
+      assert.equal((await improvementStatus(root)).count, 1, 'a same-build regeneration is a rejection a session reviews; the unedited replacement is not');
       state = JSON.parse(await fs.readFile(path.join(root, 'application-improvement/state.json'), 'utf8'));
       const repeats = state.pairs.filter(pair => pair.posting === 'Synthetic repeat');
       assert(repeats[0].supersededAt, 'the overwritten generation is marked superseded, not sent unchanged');
