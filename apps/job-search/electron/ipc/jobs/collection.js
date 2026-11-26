@@ -1063,6 +1063,21 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
   // Rows LinkedIn already checkpointed per query. The whole-source stage at
   // the end writes only the rest, so a finished query's rows are appended once.
   const linkedInCheckpointed = new Set();
+  // The query fan-out sources (USAJobs, Dice) otherwise emit only their start
+  // and end, so their card read "0 of N" for the whole fetch. Count each query
+  // as it settles. Sent before the source's terminal event, because the
+  // fan-out resolves only after every query has settled.
+  const countQueries = (sourceId, fetcher) => {
+    let settled = 0;
+    return async (query, signal) => {
+      try {
+        return await fetcher(query, signal);
+      } finally {
+        settled += 1;
+        if (!signal?.aborted) send({ nodeId, sourceId, status: 'searching', completed: Math.min(settled, queryTotal), total: queryTotal });
+      }
+    };
+  };
   const apiTasks = [
     // LinkedIn alone may be given fewer queries: the ones a blocked earlier run
     // already finished are left out (see carriedFinishedQueries in search-jobs),
@@ -1104,7 +1119,7 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
     } },
     // USAJobs now walks its pager to the provider's own reported total, which
     // for a broad keyword is ~1000 rows rather than the old single 150-row page.
-    { sourceId: 'usajobs',       fn: (s) => queryFanOut(queries, (q, sig) => fetchUSAJobs(q, apiKey, email, sig, daysForSource('usajobs'), location, usajobsRowBudget), s, Infinity, 0, 'USAJobs API') },
+    { sourceId: 'usajobs',       fn: (s) => queryFanOut(queries, countQueries('usajobs', (q, sig) => fetchUSAJobs(q, apiKey, email, sig, daysForSource('usajobs'), location, usajobsRowBudget)), s, Infinity, 0, 'USAJobs API') },
     { sourceId: 'remoteok',      fn: (s) => fetchRemoteOKJobs(queries, s, wholeFeedGeoTerms) },
     { sourceId: 'weworkremotely',fn: (s) => fetchWeWorkRemotelyJobs(queries, s, wholeFeedGeoTerms) },
     { sourceId: 'dice',          fn: async (s) => {
@@ -1117,7 +1132,7 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
       // only fetch descriptions for jobs that will actually be scored/shown.
       await warmDiceApiKey(s);
       logger.info(`[Dice API] Fan-out starting: ${queries.length} queries, 350ms interval`);
-      return queryFanOut(queries, (q, sig) => fetchDiceListings(q, location, sig, daysForSource('dice'), limits), s, 4, 350, 'Dice API');
+      return queryFanOut(queries, countQueries('dice', (q, sig) => fetchDiceListings(q, location, sig, daysForSource('dice'), limits)), s, 4, 350, 'Dice API');
     }},
   ].filter(task => ACTIVE_SOURCE_ID_SET.has(task.sourceId) && (!onlySources || onlySources.has(task.sourceId)));
 

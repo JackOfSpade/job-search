@@ -146,6 +146,20 @@ export default [
     },
   },
   {
+    name: 'USAJobs: the card counts each finished query before the source ends',
+    async run() {
+      const events = [];
+      const empty = { SearchResult: { SearchResultCount: 0, SearchResultCountAll: 0, SearchResultItems: [] } };
+      await withFetch(() => respond(empty, { json: true }), () => __fetchHttpSourcesForTests(
+        ['it specialist', 'analyst', 'engineer'], null, null, 'node-1', 30, '', new Set(['usajobs']), (payload) => events.push(payload),
+      ));
+      const usajobs = events.filter(event => event.sourceId === 'usajobs');
+      assert.deepEqual(usajobs.map(event => [event.status, event.completed, event.total]), [
+        ['searching', 0, 3], ['searching', 1, 3], ['searching', 2, 3], ['searching', 3, 3], ['done', 3, 3],
+      ]);
+    },
+  },
+  {
     name: 'Dice: a 200 with no data array alarms through the real fetch and the fan-out; an empty data array does not',
     async run() {
       const broken = await fetchDiceListings('engineer', '', null, null, null, dicePage({ error: 'gone', status: 'moved' }));
