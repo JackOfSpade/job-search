@@ -38,6 +38,15 @@ const SEEN_KEEP = 300000;
 export const OUTBOX_MAX_BYTES = 256 * 1024 * 1024;
 const BUFFER_HARD_MAX_ROWS = 50000;
 const SIZE_RECHECK_MS = 30000;
+// Batches BigQuery cannot load even when told to skip bad rows are kept in
+// failed/ for diagnosis, newest first, up to this many bytes; older ones are
+// deleted (each is recorded in state.failedBatches and the log first).
+export const FAILED_KEEP_BYTES = 32 * 1024 * 1024;
+let warn = () => {};
+/** Where outbox problems are logged (the app logger feeds bug reports). */
+export function setBigQueryOutboxLogger(logger) {
+  warn = typeof logger?.warn === 'function' ? message => { try { logger.warn(message); } catch { /* never throw */ } } : () => {};
+}
 const BACKOFF_BASE_MS = 60 * 1000;
 const BACKOFF_MAX_MS = 6 * 60 * 60 * 1000;
 // A flush can run long (a backfill); a dead owner is still detected by its pid.
@@ -208,6 +217,18 @@ async function recordDropped() {
   }).catch(() => { droppedSinceState += count; });
 }
 
+async function endsWithoutNewline(file) {
+  let handle;
+  try {
+    handle = await fs.promises.open(file, 'r');
+    const { size } = await handle.stat();
+    if (!size) return false;
+    const last = Buffer.alloc(1);
+    await handle.read(last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } catch { return false; } finally { await handle?.close().catch(() => {}); }
+}
+
 /** Append the in-memory rows to the open outbox files (up to the outbox size cap). */
 export async function flushBigQueryBuffer() {
   if (!config) return 0;
@@ -235,7 +256,11 @@ export async function flushBigQueryBuffer() {
           lines.push(line);
         }
         if (!lines.length) continue;
-        await fs.promises.appendFile(sub('open', `${table}.ndjson`), `${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+        // A crash can leave the open file without its last newline; start on a
+        // fresh line so the torn line swallows none of these rows.
+        const openFile = sub('open', `${table}.ndjson`);
+        const separator = await endsWithoutNewline(openFile) ? '\n' : '';
+        await fs.promises.appendFile(openFile, `${separator}${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
         outboxSize = { bytes: size, at: outboxSize.at };
         written += lines.length;
       }
@@ -358,11 +383,70 @@ function loadJobId(table, batchHash, attempt) {
 }
 
 /**
+ * What a crash, a quit mid-flush or a failed load can leave behind, cleaned up
+ * before loading (runs under flush.lock):
+ *   sealed/*.partial      an interrupted split; its original batch still exists
+ *   state.json.*.tmp      an interrupted state write
+ *   failed/ over its cap  oldest quarantined batches
+ */
+async function recoverLeftovers() {
+  for (const name of await fs.promises.readdir(sub('sealed')).catch(() => [])) {
+    if (name.endsWith('.partial')) await fs.promises.rm(sub('sealed', name), { force: true });
+  }
+  for (const name of await fs.promises.readdir(config.dir).catch(() => [])) {
+    if (/^state\.json\..+\.tmp$/.test(name)) await fs.promises.rm(sub(name), { force: true });
+  }
+  await trimFailed();
+}
+
+async function trimFailed() {
+  const entries = [];
+  for (const name of await fs.promises.readdir(sub('failed')).catch(() => [])) {
+    const stat = await fs.promises.stat(sub('failed', name)).catch(() => null);
+    if (stat?.isFile()) entries.push({ name, size: stat.size, mtime: stat.mtimeMs });
+  }
+  entries.sort((x, y) => y.mtime - x.mtime);
+  let kept = 0;
+  for (const entry of entries) {
+    kept += entry.size;
+    if (kept > FAILED_KEEP_BYTES) await fs.promises.rm(sub('failed', entry.name), { force: true });
+  }
+}
+
+/**
+ * A batch's loadable lines: each must parse as a JSON object with a
+ * dedup_key. A torn last line (crash mid-append) or any other broken line is
+ * dropped and counted; the batch file is rewritten without it.
+ */
+async function sanitizeBatch(filePath) {
+  const text = await fs.promises.readFile(filePath, 'utf8');
+  const lines = text.split('\n').filter(Boolean);
+  const good = [];
+  for (const line of lines) {
+    try { const row = JSON.parse(line); if (row && typeof row === 'object' && typeof row.dedup_key === 'string') good.push(line); } catch { /* torn */ }
+  }
+  const dropped = lines.length - good.length;
+  if (dropped) {
+    const tmp = `${filePath}.${process.pid}.clean`;
+    await fs.promises.writeFile(tmp, good.length ? `${good.join('\n')}\n` : '', { mode: 0o600 });
+    await fs.promises.rename(tmp, filePath);
+  }
+  const clean = dropped ? (good.length ? `${good.join('\n')}\n` : '') : text;
+  return { text: clean, rows: good, dropped };
+}
+
+/**
  * Seal open rows and load every sealed batch with `loader`:
- *   loader.load({ table, filePath, jobId }) -> { ok: true } | throws
- * A thrown error with `permanent: true` means BigQuery rejected the batch's
- * rows; the batch moves to failed/ and is kept. Any other error is transient:
- * the flush stops, backs off and retries later. `force` ignores the backoff.
+ *   loader.load({ table, filePath, jobId, maxBadRecords }) -> { ok, badRecords? } | throws
+ *
+ * - Leftovers from a crash are cleaned up first, and broken lines are dropped
+ *   before a load. Every batch is deleted once its load is confirmed.
+ * - A thrown error with `permanent: true` means BigQuery rejected rows. The
+ *   batch is retried once, letting BigQuery skip the bad rows. If even that
+ *   fails, the batch is logged and recorded, moved to failed/ (capped at
+ *   FAILED_KEEP_BYTES) and the queue moves on.
+ * - Any other error is transient: the flush stops, backs off and retries
+ *   later. `force` ignores the backoff (app start uses it).
  */
 export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes = SEAL_MAX_BYTES } = {}) {
   if (!config) return { skipped: 'not-configured' };
@@ -373,48 +457,80 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
   if (!force && Number(state.nextAttemptAt) > config.now()) return { skipped: 'backoff', nextAttemptAt: state.nextAttemptAt };
   try {
     return await withCrossProcessLock(sub('flush.lock'), async () => {
+      await recoverLeftovers();
       await sealOpenFiles();
       const names = [];
       for (const name of (await fs.promises.readdir(sub('sealed'))).filter(entry => entry.endsWith('.ndjson')).sort()) {
         names.push(...await splitOversizedBatch(name, maxBatchBytes));
       }
-      const result = { loadedBatches: 0, loadedRows: 0, failedBatches: 0, remainingBatches: names.length };
+      const result = { loadedBatches: 0, loadedRows: 0, failedBatches: 0, droppedLines: 0, skippedBadRows: 0, remainingBatches: names.length };
+      const recordFailure = async (name, table, rowCount, error, extra = {}) => {
+        const message = String(error?.message || error).slice(0, 2000);
+        warn(`[bigquery] batch ${name} (${rowCount} rows of ${table}) could not be loaded: ${message}`);
+        await updateBigQueryOutboxState((s) => {
+          s.failedBatches = [...(s.failedBatches || []), { name, table, rows: rowCount, at: config.now(), error: message, ...extra }].slice(-200);
+          s.lastError = { at: config.now(), message, permanent: true };
+          return s;
+        });
+      };
       for (const name of names) {
         const table = name.split('__')[0];
         const filePath = sub('sealed', name);
-        const text = await fs.promises.readFile(filePath, 'utf8');
-        const rows = text.split('\n').filter(Boolean);
+        const { text, rows, dropped } = await sanitizeBatch(filePath);
+        if (dropped) {
+          result.droppedLines += dropped;
+          warn(`[bigquery] batch ${name}: dropped ${dropped} broken line(s) (a crash mid-write)`);
+          await updateBigQueryOutboxState((s) => { s.droppedBrokenLines = (Number(s.droppedBrokenLines) || 0) + dropped; return s; });
+        }
+        if (!rows.length) {
+          await fs.promises.rm(filePath, { force: true });
+          result.remainingBatches -= 1;
+          continue;
+        }
         const batchHash = hashHex(text, 40);
         const attempts = Number(state.batchAttempts?.[batchHash]) || 1;
+        let outcome = null;
+        let failure = null;
         try {
-          await loader.load({ table, filePath, jobId: loadJobId(table, batchHash, attempts), rowCount: rows.length });
+          outcome = await loader.load({ table, filePath, jobId: loadJobId(table, batchHash, attempts), rowCount: rows.length });
         } catch (error) {
+          failure = error;
           if (error?.permanent) {
-            await fs.promises.rename(filePath, sub('failed', name));
-            result.failedBatches += 1;
-            result.remainingBatches -= 1;
+            // Retry once letting BigQuery skip the rows it cannot read.
+            try {
+              outcome = await loader.load({ table, filePath, jobId: `${loadJobId(table, batchHash, attempts)}_skipbad`, rowCount: rows.length, maxBadRecords: rows.length });
+              await recordFailure(name, table, rows.length, error, { loadedSkippingBadRows: true, badRecords: Number(outcome?.badRecords) || null });
+              result.skippedBadRows += Number(outcome?.badRecords) || 0;
+            } catch (again) {
+              if (again?.permanent) {
+                await fs.promises.rename(filePath, sub('failed', name));
+                await trimFailed();
+                outboxSize.at = -Infinity;
+                result.failedBatches += 1;
+                result.remainingBatches -= 1;
+                await recordFailure(name, table, rows.length, again);
+                continue;
+              }
+              failure = again;
+            }
+          }
+          if (!outcome) {
+            const error = failure;
+            if (error?.retryWithNewJobId) {
+              await updateBigQueryOutboxState((s) => { s.batchAttempts = { ...(s.batchAttempts || {}), [batchHash]: attempts + 1 }; return s; });
+            }
             await updateBigQueryOutboxState((s) => {
-              s.failedBatches = [...(s.failedBatches || []), { name, table, rows: rows.length, at: config.now(), error: String(error.message || error).slice(0, 2000) }].slice(-200);
-              s.lastError = { at: config.now(), message: String(error.message || error).slice(0, 2000), permanent: true };
+              s.failures = (Number(s.failures) || 0) + 1;
+              s.nextAttemptAt = config.now() + bigQueryBackoffMs(s.failures);
+              s.lastError = { at: config.now(), message: String(error?.message || error).slice(0, 2000), code: error?.code ?? null };
               return s;
             });
-            continue;
+            result.error = String(error?.message || error);
+            return result;
           }
-          if (error?.retryWithNewJobId) {
-            await updateBigQueryOutboxState((s) => { s.batchAttempts = { ...(s.batchAttempts || {}), [batchHash]: attempts + 1 }; return s; });
-          }
-          await updateBigQueryOutboxState((s) => {
-            s.failures = (Number(s.failures) || 0) + 1;
-            s.nextAttemptAt = config.now() + bigQueryBackoffMs(s.failures);
-            s.lastError = { at: config.now(), message: String(error?.message || error).slice(0, 2000), code: error?.code ?? null };
-            return s;
-          });
-          result.error = String(error?.message || error);
-          return result;
         }
-        // Loaded: remember its keys, then drop the local batch (the source
-        // stores keep their own data; BigQuery now holds the copy).
-        const keys = rows.map(line => { try { return JSON.parse(line).dedup_key; } catch { return null; } }).filter(Boolean);
+        // Loaded: remember its keys, then delete the local batch.
+        const keys = rows.map(line => JSON.parse(line).dedup_key);
         await fs.promises.appendFile(sub('seen', `${table}.keys`), keys.join('\n') + '\n', { mode: 0o600 });
         const known = await seenFor(table);
         for (const key of keys) known.add(key);

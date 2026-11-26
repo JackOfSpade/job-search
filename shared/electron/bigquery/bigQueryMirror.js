@@ -17,11 +17,14 @@ import {
   flushBigQueryOutbox,
   isBigQueryOutboxConfigured,
   readBigQueryOutboxState,
+  setBigQueryOutboxLogger,
 } from './bigQueryOutbox.js';
 
 export const FILE_CHUNK_CHARS = 4 * 1024 * 1024;
 const DEFAULT_FLUSH_INTERVAL_MS = 10 * 60 * 1000;
-const FIRST_FLUSH_DELAY_MS = 60 * 1000;
+// At app start, whatever a crash or an earlier failure left in the outbox is
+// retried soon, ignoring any backoff the earlier session recorded.
+const FIRST_FLUSH_DELAY_MS = 5 * 1000;
 
 let flushTimer = null;
 let firstFlushTimer = null;
@@ -50,24 +53,25 @@ export function bigQueryMirrorDisabledByEnv(env = process.env) {
  * Start the mirror in an app's main process: configure the shared outbox and
  * flush it periodically. `loader` defaults to the real BigQuery client.
  */
-export async function startBigQueryMirror({ root, app, loader = null, intervalMs = DEFAULT_FLUSH_INTERVAL_MS, logger = null } = {}) {
+export async function startBigQueryMirror({ root, app, loader = null, intervalMs = DEFAULT_FLUSH_INTERVAL_MS, firstFlushDelayMs = FIRST_FLUSH_DELAY_MS, logger = null } = {}) {
   if (bigQueryMirrorDisabledByEnv()) return false;
   if (logger?.warn) warn = message => logger.warn(message);
   if (!configureBigQueryOutbox({ root, app })) return false;
+  setBigQueryOutboxLogger(logger);
   if (!loader) {
     const { getBigQueryClient } = await import('./bigQueryClient.js');
     loader = getBigQueryClient();
   }
   activeLoader = loader;
-  const tick = async () => {
+  const tick = async ({ force = false } = {}) => {
     try {
-      const result = await flushBigQueryOutbox({ loader: activeLoader });
+      const result = await flushBigQueryOutbox({ loader: activeLoader, force });
       if (result?.error) warn(`[bigquery] flush will retry: ${result.error}`);
     } catch (error) {
       warn(`[bigquery] flush failed: ${error?.message || error}`);
     }
   };
-  firstFlushTimer = setTimeout(tick, FIRST_FLUSH_DELAY_MS);
+  firstFlushTimer = setTimeout(() => { firstFlushTimer = null; void tick({ force: true }); }, firstFlushDelayMs);
   firstFlushTimer.unref?.();
   flushTimer = setInterval(tick, intervalMs);
   flushTimer.unref?.();

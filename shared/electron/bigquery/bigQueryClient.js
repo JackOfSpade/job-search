@@ -109,7 +109,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
   }
 
   /** Outbox loader: one sealed NDJSON batch -> one load job with a content-derived id. */
-  async function load({ table, filePath, jobId }) {
+  async function load({ table, filePath, jobId, maxBadRecords = 0 }) {
     if (!BIGQUERY_TABLES[table]) throw loadError(`Unknown table ${table}`, { permanent: true });
     try {
       await ensureTables();
@@ -126,7 +126,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
         writeDisposition: 'WRITE_APPEND',
         createDisposition: 'CREATE_NEVER',
         schema: { fields: BIGQUERY_TABLES[table].fields },
-        maxBadRecords: 0,
+        maxBadRecords: Math.max(0, Math.trunc(Number(maxBadRecords) || 0)),
       });
       metadata = await waitForJob(bq, job.id);
     } catch (error) {
@@ -148,7 +148,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
       // The job ran and failed for another reason: retry under a new id.
       throw loadError(message, { retryWithNewJobId: true });
     }
-    return { ok: true, outputRows: Number(metadata?.statistics?.load?.outputRows) || 0 };
+    return { ok: true, outputRows: Number(metadata?.statistics?.load?.outputRows) || 0, badRecords: Number(metadata?.statistics?.load?.badRecords) || 0 };
   }
 
   /**

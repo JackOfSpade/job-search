@@ -13,7 +13,8 @@ import {
   readBigQueryOutboxState,
   stableStringify,
 } from '../../shared/electron/bigquery/bigQueryOutbox.js';
-import { fileRows, jobsHistoryRows, listingStreamRows, mirrorListingStreamRecords, parseCsv } from '../../shared/electron/bigquery/bigQueryMirror.js';
+import { fileRows, jobsHistoryRows, listingStreamRows, mirrorListingStreamRecords, parseCsv, startBigQueryMirror, stopBigQueryMirror } from '../../shared/electron/bigquery/bigQueryMirror.js';
+import { spawn } from 'node:child_process';
 import { AI_REPLAY_MIRROR_PER_TASK_PER_DAY, boardListingEntries, mirrorAiReplaySample, mirrorRoleScreenVerdicts, roleScreenVerdictEntries, researchCacheEntries } from '../../shared/electron/bigquery/bigQueryStoreHooks.js';
 import { BIGQUERY_TABLES, dedupViewSql } from '../../shared/electron/bigquery/bigQueryTables.js';
 import { createBigQueryClient } from '../../shared/electron/bigquery/bigQueryClient.js';
@@ -379,6 +380,111 @@ export default [{
     });
   },
 }, {
+  name: 'bigquery: on app start, a crash-left outbox is loaded and emptied (torn lines dropped, leftovers removed)',
+  async run() {
+    const dir = scratch();
+    const outbox = path.join(dir, 'bigquery-outbox');
+    try {
+      for (const sub of ['open', 'sealed', 'failed', 'seen']) fs.mkdirSync(path.join(outbox, sub), { recursive: true });
+      const line = n => JSON.stringify(sampleRow(n));
+      // Open rows whose last append was torn by a crash, a sealed batch never loaded,
+      // an interrupted split part and an interrupted state write.
+      fs.writeFileSync(path.join(outbox, 'open', 'records.ndjson'), `${line(1)}\n${line(2).slice(0, 40)}`);
+      fs.writeFileSync(path.join(outbox, 'sealed', 'records__2026-11-26T00-00-00-000Z__aaaa.ndjson'), `${line(3)}\n${line(4)}\n`);
+      fs.writeFileSync(path.join(outbox, 'sealed', 'records__2026-11-26T00-00-00-000Z__bbbb.ndjson.partial'), line(5).slice(0, 10));
+      fs.writeFileSync(path.join(outbox, 'state.json'), JSON.stringify({ failures: 7, nextAttemptAt: Date.now() + 3600000 }));
+      fs.writeFileSync(path.join(outbox, 'state.json.999.abcd.tmp'), '{');
+      const loader = fakeLoader();
+      const warnings = [];
+      assert.equal(await startBigQueryMirror({ root: dir, app: 'test', loader, firstFlushDelayMs: 1, logger: { warn: m => warnings.push(m) } }), true);
+      // The app keeps writing after the crash: the new row starts on a fresh line.
+      enqueueBigQueryRows('records', [sampleRow(6)]);
+      for (let i = 0; i < 100 && loader.calls.length < 2; i += 1) await new Promise(resolve => setTimeout(resolve, 20));
+      await flushBigQueryOutbox({ loader, force: true });
+      await stopBigQueryMirror();
+      const loadedIds = loader.calls.flatMap(call => call.rows.map(row => row.record_id)).sort();
+      assert.deepEqual(loadedIds, ['1', '3', '4', '6'], 'every whole row loads once, despite the backoff the crashed session left');
+      for (const sub of ['open', 'sealed', 'failed']) assert.deepEqual(fs.readdirSync(path.join(outbox, sub)), [], `${sub}/ is empty`);
+      assert.ok(!fs.existsSync(path.join(outbox, 'state.json.999.abcd.tmp')));
+      const state = JSON.parse(fs.readFileSync(path.join(outbox, 'state.json'), 'utf8'));
+      assert.equal(state.droppedBrokenLines, 1);
+      assert.equal(state.failures, 0);
+      assert.ok(warnings.some(m => /broken line/.test(m)));
+    } finally {
+      await stopBigQueryMirror();
+      configureBigQueryOutbox({ root: null });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+}, {
+  name: 'bigquery: two apps starting at once load each outbox batch once',
+  async run() {
+    const dir = scratch();
+    const outbox = path.join(dir, 'bigquery-outbox');
+    try {
+      fs.mkdirSync(path.join(outbox, 'sealed'), { recursive: true });
+      for (const id of ['a', 'b', 'c']) fs.writeFileSync(path.join(outbox, 'sealed', `records__2026-11-26T00-00-00-000Z__${id}.ndjson`), `${JSON.stringify(sampleRow(id.charCodeAt(0)))}\n`);
+      const moduleUrl = new URL('../../shared/electron/bigquery/bigQueryOutbox.js', import.meta.url).href;
+      const child = path.join(dir, 'app.mjs');
+      const log = path.join(dir, 'loads.log');
+      fs.writeFileSync(child, `
+        import fs from 'node:fs';
+        const { configureBigQueryOutbox, flushBigQueryOutbox } = await import(${JSON.stringify(moduleUrl)});
+        configureBigQueryOutbox({ root: process.argv[2] });
+        const loader = { async load({ jobId }) { await new Promise(r => setTimeout(r, 150)); fs.appendFileSync(process.argv[3], jobId + '\\n'); return { ok: true }; } };
+        const result = await flushBigQueryOutbox({ loader, force: true });
+        process.stdout.write(JSON.stringify(result));
+      `);
+      const run = () => new Promise((resolve, reject) => {
+        const proc = spawn(process.execPath, [child, dir, log], { stdio: ['ignore', 'pipe', 'pipe'] });
+        let out = ''; let err = '';
+        proc.stdout.on('data', d => { out += d; });
+        proc.stderr.on('data', d => { err += d; });
+        proc.on('exit', code => (code === 0 ? resolve(JSON.parse(out)) : reject(new Error(err))));
+      });
+      const results = await Promise.all([run(), run()]);
+      const jobs = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+      assert.equal(jobs.length, 3, `loads: ${jobs.join(', ')}; results: ${JSON.stringify(results)}`);
+      assert.equal(new Set(jobs).size, 3);
+      assert.deepEqual(fs.readdirSync(path.join(outbox, 'sealed')), []);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  },
+}, {
+  name: 'bigquery: a permanently failing batch never wedges the queue',
+  async run() {
+    await withOutbox(async (dir) => {
+      const outbox = path.join(dir, 'bigquery-outbox');
+      fs.mkdirSync(path.join(outbox, 'sealed'), { recursive: true });
+      const batch = (id, n) => fs.writeFileSync(path.join(outbox, 'sealed', `records__2026-11-26T00-00-00-000Z__${id}.ndjson`), `${JSON.stringify(sampleRow(n))}\n`);
+      batch('a-bad', 1);
+      batch('b-skipbad', 2);
+      batch('c-good', 3);
+      const loads = [];
+      const loader = {
+        async load({ filePath, jobId, maxBadRecords }) {
+          loads.push({ name: path.basename(filePath), jobId, maxBadRecords });
+          if (filePath.includes('a-bad')) throw Object.assign(new Error('JSON parsing error'), { permanent: true });
+          if (filePath.includes('b-skipbad') && !maxBadRecords) throw Object.assign(new Error('invalid row'), { permanent: true });
+          return { ok: true, badRecords: filePath.includes('b-skipbad') ? 1 : 0 };
+        },
+      };
+      const result = await flushBigQueryOutbox({ loader });
+      assert.equal(result.error, undefined);
+      assert.equal(result.loadedBatches, 2, 'the batch after the bad one still loads');
+      assert.equal(result.failedBatches, 1);
+      assert.equal(result.skippedBadRows, 1);
+      assert.deepEqual(loads.filter(l => l.name.includes('a-bad')).map(l => Boolean(l.maxBadRecords)), [false, true], 'retried once skipping bad rows');
+      assert.match(loads.find(l => l.maxBadRecords)?.jobId, /_skipbad$/);
+      assert.deepEqual(fs.readdirSync(path.join(outbox, 'sealed')), []);
+      assert.deepEqual(fs.readdirSync(path.join(outbox, 'failed')), ['records__2026-11-26T00-00-00-000Z__a-bad.ndjson'], 'kept aside for diagnosis, inside its cap');
+      const state = await readBigQueryOutboxState();
+      assert.equal(state.failedBatches.length, 2, 'both problems are recorded');
+      assert.ok(state.failedBatches.some(entry => entry.loadedSkippingBadRows));
+      const again = await flushBigQueryOutbox({ loader });
+      assert.equal(again.loadedBatches + again.failedBatches, 0, 'the failed batch is not retried forever');
+    });
+  },
+}, {
   name: 'bigquery: the outbox stops growing at its size cap and counts what it dropped',
   async run() {
     const dir = scratch();
@@ -413,7 +519,7 @@ export default [{
     });
     jobs.set('j1', { status: { state: 'DONE' }, statistics: { load: { outputRows: '3' } } });
     const recovered = createBigQueryClient({ destination: { projectId: 'p', datasetId: 'd', location: 'US' }, bigquery: fakeBigQuery(() => { throw Object.assign(new Error('Already Exists'), { code: 409 }); }) });
-    assert.deepEqual(await recovered.load({ table: 'records', filePath: '/x', jobId: 'j1' }), { ok: true, outputRows: 3 });
+    assert.deepEqual(await recovered.load({ table: 'records', filePath: '/x', jobId: 'j1' }), { ok: true, outputRows: 3, badRecords: 0 });
 
     jobs.set('j2', { status: { state: 'DONE', errorResult: { reason: 'invalid', message: 'bad' }, errors: [{ message: 'row 1' }] } });
     const invalid = createBigQueryClient({ destination: { projectId: 'p', datasetId: 'd', location: 'US' }, bigquery: fakeBigQuery(() => [{ id: 'j2' }]) });

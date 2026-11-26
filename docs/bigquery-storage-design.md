@@ -70,9 +70,27 @@ write site (local store) ──► mirror hook (sync, no network, never throws)
   records `failures`, `lastError` and `nextAttemptAt`. Backoff is 1 min × 2^n
   with ±25 % jitter, capped at 6 h. A job that ran and failed for a non-row
   reason retries under the next attempt id.
-- **Rejected rows.** If BigQuery rejects a batch's rows (`invalid`), the batch
-  moves to `failed/`. It is kept and listed in `state.failedBatches`, never
-  deleted.
+- **Rejected rows.** If BigQuery rejects a batch's rows (`invalid` or a parse
+  error), the batch is retried once with `maxBadRecords` equal to its row
+  count, so the good rows load and BigQuery skips the bad ones. If even that
+  fails, the batch is logged through the app logger (which feeds bug reports)
+  and recorded in `state.failedBatches`. It then moves to `failed/`, which keeps
+  the newest batches up to 32 MB and deletes older ones, and the queue moves
+  on. A failed batch never blocks the queue.
+- **Recovery on app start (both apps).** About 5 s after start, a forced flush
+  ignores any backoff left by the last session. Under `flush.lock` it:
+  1. deletes interrupted split parts (`sealed/*.partial`) and interrupted state
+     writes (`state.json.*.tmp`);
+  2. seals rows a crash left in `open/`;
+  3. drops broken lines, such as a torn last line or anything that does not
+     parse as a row with a `dedup_key`, and records them in
+     `state.droppedBrokenLines`;
+  4. loads every batch and deletes each one once its load is confirmed.
+
+  New appends always start on a fresh line, so a torn line never swallows the
+  next row. Two apps starting together take turns on `flush.lock`, and each
+  batch is loaded once; content-derived job ids and dedup keys cover anything
+  else. Rows still in the ≤2 s in-memory buffer at a hard crash are lost.
 - **Credentials.** The client is `@google-cloud/bigquery` in the Electron main
   process, kept external to the bundle (`vite.main-externals.js`). It uses
   Google application-default credentials from `gcloud auth
@@ -377,9 +395,10 @@ The $1/month budget alert reports any spend.
 | ADC missing or expired | same as offline; `state.lastError` names the auth error | `gcloud auth application-default login`, then wait or run `--load-only` |
 | Load reply lost after success | retry gets 409 → reads the existing job → success | automatic; nothing is loaded twice |
 | Job failed (backend) | retries under `_<attempt+1>` | automatic |
-| Rows rejected (schema/JSON) | batch moved to `failed/`, listed in `state.failedBatches` | fix the cause, move the file back to `sealed/`, run `--load-only` |
+| Rows rejected (schema/JSON) | retried skipping bad rows; if that fails too, the batch is logged and recorded, then kept in `failed/` (32 MB cap) | the queue continues; to load a kept batch after fixing the cause, move it back to `sealed/` and run `--load-only` |
 | App crash between buffer and append | up to ~2 s of rows not in the outbox | the source stores still hold them; rerun the backfill (idempotent) |
-| Crash mid-split | original batch and some parts both present | duplicates share dedup keys; `_dedup` views hide them |
+| Crash mid-split | original batch and some parts both present | unrenamed `.partial` parts are deleted at start; renamed parts and the original share dedup keys, and the `_dedup` views hide duplicates |
+| Crash mid-append | the open file ends in a torn line | the next append starts on a fresh line; the torn line is dropped before loading and counted |
 | Seen file lost | some rows re-sent | `_dedup` views hide them |
 | Two apps flushing | `flush.lock` lets one run; the other skips | automatic |
 | Outbox grows while offline for long | it stops at `OUTBOX_MAX_BYTES` (256 MB, counting open + sealed + failed); further rows are dropped and counted in `state.droppedRows` / `lastDropAt` | loads when back online; re-queue dropped rows with the backfill (idempotent) |
