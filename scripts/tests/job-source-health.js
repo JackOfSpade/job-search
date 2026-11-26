@@ -4,11 +4,12 @@ import { assessSourceHealth, DESCRIPTIONS_NOT_FETCHED_CODE, descriptionsNotFetch
 import { collectionScopeCaveatsFromSourceResults, describeSourceHealthFailures, normalizeCollectionScopeCaveats, sourceHealthCaveats } from '../../shared/src/utils/jobCollectionScopeCaveats.js';
 import { AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS, automaticDescriptionSolveDue, EMPLOYER_POSTING_READ_SOURCE_IDS, employerPostingReadOnSkip, isJobSourceWarningGating } from '../../shared/src/utils/jobSourceWarningPolicy.js';
 import { EMPLOYER_POSTING_READ_MAX_LISTINGS, readListingsFromEmployerPostings } from '../../apps/job-search/electron/ipc/jobs/employerPostingRead.js';
-import { indeedResumeWalkComplete, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes } from '../../shared/electron/ipc/jobs/sourceRules.js';
+import { browserQueryProgress, indeedResumeWalkComplete, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedReadKeysForResume, stagedUnreadQueryIndexes } from '../../shared/electron/ipc/jobs/sourceRules.js';
 import { applyResolvedListingsToPendingCoverage, applySourceSolveToPendingCoverage, buildSourceCoverageCommitPatch, sourceOwedKeysForRun, sourcesWithoutDateProgress } from '../../shared/src/utils/jobSearchSourceCoverage.js';
 import { sourceJobKey } from '../../shared/src/utils/jobIdentity.js';
 import { filterJobsByPostedSince } from '../../shared/electron/ipc/jobDateFilter.js';
 import { appendWalkGuard, CHALLENGE_ESCALATE_MS, descriptionPanelPacing, DETAIL_BLOCK_MAX_TOTAL_REPROBES, detailBlockCooldownMs, panelWindowWaitMs, revealLowGrowthStop, selectManualSourcePageJobs, WALK_GUARD_MAX } from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
+import { partitionAlreadyReadJobs } from '../../shared/electron/ipc/browser/manualScraper/walkRules.js';
 import { linkedInEnrichedRow } from '../../apps/job-search/electron/extractors/apiExtractors.js';
 import { indeedPanelDescription, indeedPanelShowsJob, selectIndeedPageRows } from '../../apps/job-search/electron/extractors/indeedBrowser.js';
 
@@ -696,6 +697,34 @@ export default [
       assert.equal(patch.sourceReadLedger.glassdoor.keys.length, 3, 'the three read Glassdoor listings are not opened again');
       assert.equal(patch.sourceCoverage.glassdoor.coverageStartedAt, start - 86_400_000, 'the stopped platform keeps its date');
       assert.equal(patch.sourceCoverage.ziprecruiter.coverageStartedAt, start, 'a platform that finished before the pause moves');
+    },
+  },
+  {
+    name: 'A resumed run does not open again the listings it already saved with a description',
+    run() {
+      const read = row('glassdoor', { url: 'https://www.glassdoor.ca/job-listing/a?jl=1001' });
+      const deferred = row('glassdoor', { url: 'https://www.glassdoor.ca/job-listing/b?jl=1002', descriptionDeferredReason: 'block-cooldown' });
+      const bare = row('glassdoor', { url: 'https://www.glassdoor.ca/job-listing/c?jl=1003', snippet: '' });
+      const indeed = row('indeed', { url: 'https://www.indeed.com/viewjob?jk=abc' });
+      const keys = stagedReadKeysForResume([read, deferred, bare, indeed, null, { title: 'no source' }]);
+      assert.deepEqual([...keys.glassdoor], [sourceJobKey(read)], 'deferred and description-less rows are still opened');
+      assert.deepEqual([...keys.indeed], [sourceJobKey(indeed)]);
+      assert.deepEqual(stagedReadKeysForResume(undefined), {});
+      const verdicts = new Map([[read, 'saved'], [indeed, 'read']]);
+      const split = partitionAlreadyReadJobs([read, indeed, bare], job => verdicts.get(job) || false);
+      assert.deepEqual(split.open, [bare]);
+      assert.equal(split.savedEarlier, 1);
+      assert.equal(split.readEarlier, 1, 'a saved row is not counted as read by an earlier run');
+    },
+  },
+  {
+    name: 'A browser walk counts the queries before the one it is on as finished',
+    run() {
+      assert.deepEqual(browserQueryProgress({ queryIndex: 7, queryTotal: 8 }, 8), { completed: 6, total: 8 });
+      assert.deepEqual(browserQueryProgress({ queryIndex: 1 }, 8), { completed: 0, total: 8 });
+      assert.deepEqual(browserQueryProgress({ queryIndex: 12 }, 8), { completed: 8, total: 8 }, 'never past the total');
+      assert.deepEqual(browserQueryProgress({ status: 'Pausing 106s' }, 8), {}, 'a beat without a query keeps the last counters');
+      assert.deepEqual(browserQueryProgress({ queryIndex: 3 }, 0), {});
     },
   },
 ];

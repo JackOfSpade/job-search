@@ -281,18 +281,23 @@ export function selectManualSourcePageJobs(newJobs, existingJobs, jobsPerPlatfor
  */
 export function partitionAlreadyReadJobs(jobs, isAlreadyRead) {
   const rows = Array.isArray(jobs) ? jobs : [];
-  if (typeof isAlreadyRead !== 'function') return { open: rows, readEarlier: 0, shownEarlier: 0 };
+  if (typeof isAlreadyRead !== 'function') return { open: rows, readEarlier: 0, shownEarlier: 0, savedEarlier: 0 };
   const open = [];
   let readEarlier = 0;
   let shownEarlier = 0;
+  let savedEarlier = 0;
   for (const job of rows) {
     let verdict = null;
     try { verdict = isAlreadyRead(job); } catch { verdict = null; }
     if (verdict === 'shown') shownEarlier++;
     else if (verdict === 'read' || verdict === true) readEarlier++;
+    // Saved by this same run before a pause or quit: its saved copy is already
+    // in the run's results, so it is neither opened nor counted as read
+    // elsewhere (that count is added to the description check's denominator).
+    else if (verdict === 'saved') savedEarlier++;
     else open.push(job);
   }
-  return { open, readEarlier, shownEarlier };
+  return { open, readEarlier, shownEarlier, savedEarlier };
 }
 
 /** The rows of a page that still have to be opened. */

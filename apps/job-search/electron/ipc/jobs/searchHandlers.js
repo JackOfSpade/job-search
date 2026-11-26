@@ -35,7 +35,7 @@ import { getJobsSettings } from '../../../../../shared/electron/ipc/settings.js'
 import { CANCEL_CAUSE_LABELS, CHECKPOINT_PRESERVING_ABORT_CAUSES, JobOperationSupersededError, admitContinuationProviderWork, checkpointContinuationBeforeReply, claimExactJobRunExecution, isJobOperationSupersededError, normalizeCareerSnapshotIdentifier, requireSavedJobRecoveryCanvas, shouldDiscardJobRunAfterAbort } from '../../../../../shared/electron/ipc/jobs/analysisStore.js';
 import { abortableDelay, authoritativeFreshJobSearchWindow, buildJobTasks, completedJobSourceIds, effectiveJobSearchWindow, enrichLinkedInDescriptionsLocked, getEgressIp, glassdoorPostedBucket, listWalkStoppedByProviderBlock, manualAiPreSearchRecoveryWindow, narrowJobSearchSourceWindows, runCooldownProbe, selectIndeedResumePlan, withFreshManualScraperTelemetry } from './collection.js';
 import { reconcileSearchFunnel, validateExactResumeRun } from '../../../../../shared/electron/ipc/jobs/scoring.js';
-import { ACTIVE_SOURCE_IDS, ACTIVE_SOURCE_ID_SET, BROWSER_SCRAPE_ORDER, EXACT_RESUME_PROVIDER_ONLY_SOURCE_IDS, JOB_SOURCE_DISPLAY_NAMES, WALK_GUARD_WARNING_CODE, acceptProviderSearchResults, boundedDedupProvenance, boundedRecoveryBlockedUrls, canRecoverGatheredRunDirectly, capPlatformJobsAfterWindow, dedupByTitleCompany, extractExecutedGoogleQueryStrings, filterAndDedupJobsByPostedSince, filterJobsByDescriptionEvidence, getCompletedQueriesFromDetail, getEffectiveSourceWarning, getQueryProgressTotal, hasResolvedJobDescription, jobSourceAuthPreflightScope, jobSourceRecoveryDisposition, linkedInBrowserUnavailableWarning, linkedInShortDescriptionWarning, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes, mergeJobSourceCollectionCap, mergeRoleScreenedJobs, orderedBlockedManualSourceUrls, reconcileTitleRelevanceFunnel, refreshManualSourceUrlIndex, sanitizeWalkGuards, synthScrapeWarning, walkGuardWarning } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
+import { ACTIVE_SOURCE_IDS, ACTIVE_SOURCE_ID_SET, BROWSER_SCRAPE_ORDER, EXACT_RESUME_PROVIDER_ONLY_SOURCE_IDS, JOB_SOURCE_DISPLAY_NAMES, WALK_GUARD_WARNING_CODE, acceptProviderSearchResults, boundedDedupProvenance, boundedRecoveryBlockedUrls, canRecoverGatheredRunDirectly, capPlatformJobsAfterWindow, dedupByTitleCompany, extractExecutedGoogleQueryStrings, filterAndDedupJobsByPostedSince, filterJobsByDescriptionEvidence, browserQueryProgress, getCompletedQueriesFromDetail, getEffectiveSourceWarning, getQueryProgressTotal, hasResolvedJobDescription, stagedReadKeysForResume, jobSourceAuthPreflightScope, jobSourceRecoveryDisposition, linkedInBrowserUnavailableWarning, linkedInShortDescriptionWarning, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes, mergeJobSourceCollectionCap, mergeRoleScreenedJobs, orderedBlockedManualSourceUrls, reconcileTitleRelevanceFunnel, refreshManualSourceUrlIndex, sanitizeWalkGuards, synthScrapeWarning, walkGuardWarning } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 import { clearLinkedInCeiling, jobsTelemetry, linkedinCeiling, rememberLinkedInCeiling } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { canWriteJobResolveTelemetry, indeedPreflightObservationNote, indeedWarningRequiresManualVerification, recordHistoryWrite, recordJobSourceDispatch, recordJobSourceProgress, recordJobsSourceScope, recordLinkedinEnrichPass, restoreJobsTelemetryIfCurrentRun, syncIndeedSessionStatusFromScrape } from '../../../../../shared/electron/ipc/jobs/telemetry.js';
 import electronPkg from 'electron';
@@ -837,21 +837,35 @@ export function registerSearchHandlers(ctx) {
       }
       const readKeysAllowed = !resume && !resumeStartPages && !recoveredPreSearchWindow
         && sourceReadKeys && typeof sourceReadKeys === 'object';
+      // A resumed run starts the walk's in-run "seen" set empty, so a listing
+      // this same run already saved (with its description) before the pause or
+      // quit would be opened again wherever it reappears: in the query that is
+      // replayed from page 1 (Glassdoor's load-more view cannot jump to a page)
+      // and in every later query it overlaps. Its saved copy is already put back
+      // into the run's results below, so it need not be opened again. A saved
+      // row without a description is still opened.
+      const stagedReadKeysBySource = resumeScope ? stagedReadKeysForResume(recoveredStaged) : {};
       for (const sourceId of activeSourceIds) {
         if (!BROWSER_SCRAPE_ORDER.includes(sourceId)) continue;
         const readKeys = readKeysAllowed && Object.hasOwn(sourceReadKeys, sourceId) && Array.isArray(sourceReadKeys[sourceId])
           ? new Set(sourceReadKeys[sourceId].filter(key => typeof key === 'string' && key))
           : null;
-        if (!seenListing && !(readKeys?.size > 0)) continue;
+        const stagedKeys = resumeScope?.has(sourceId) ? stagedReadKeysBySource[sourceId] || null : null;
+        if (!seenListing && !(readKeys?.size > 0) && !(stagedKeys?.size > 0)) continue;
         // A card read off the page carries no platform name yet, and both
         // lookups key on it, so name the platform before asking.
         alreadyReadBySource[sourceId] = (job) => {
           const card = job?.source ? job : { ...job, source: sourceId };
-          if (readKeys?.has(sourceJobKey(card)) === true) return 'read';
+          const key = sourceJobKey(card);
+          if (readKeys?.has(key) === true) return 'read';
+          if (stagedKeys?.has(key) === true) return 'saved';
           return seenListing?.(card) === true ? 'shown' : false;
         };
         if (readKeys?.size > 0) {
           logger.info(`[Jobs][${nodeId}] ${sourceId}: ${readKeys.size} listing(s) an earlier blocked run already read will not be opened again`);
+        }
+        if (stagedKeys?.size > 0) {
+          logger.info(`[Jobs][${nodeId}] ${sourceId}: ${stagedKeys.size} listing(s) this run already saved before it stopped will not be opened again`);
         }
       }
     }
@@ -1504,6 +1518,10 @@ export function registerSearchHandlers(ctx) {
                 // mergeSourceProgress keeps the last known count instead of
                 // blanking a card that already showed one.
                 ...(beat.count != null ? { count: beat.count } : {}),
+                // Finished queries: without this the card's "Search tasks"
+                // stayed at 0 of N until the whole source ended — a day-long
+                // Glassdoor walk read "0 of 8" with six queries done.
+                ...browserQueryProgress(beat, sourceTaskIds[activitySourceId]?.length),
                 detail: beat.status || null,
                 url: sourceFirstUrl[activitySourceId] || null,
               });

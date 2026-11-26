@@ -1264,3 +1264,36 @@ export function selectTopAcrossSources(jobs, n) {
   }
   return picked;
 }
+
+/**
+ * Keys of the listings an interrupted run already saved WITH a description,
+ * per platform. A resumed browser walk treats them as read, so it does not
+ * open them again (the saved copies are put back into the run's results).
+ * Rows without a description, or deferred for later, are left out: those
+ * still need opening.
+ */
+export function stagedReadKeysForResume(stagedJobs) {
+  const bySource = {};
+  for (const job of Array.isArray(stagedJobs) ? stagedJobs : []) {
+    const sourceId = typeof job?.source === 'string' ? job.source : '';
+    if (!sourceId || job.descriptionDeferredReason || !hasResolvedJobDescription(job)) continue;
+    const key = sourceJobKey(job);
+    if (!key) continue;
+    (bySource[sourceId] || (bySource[sourceId] = new Set())).add(key);
+  }
+  return bySource;
+}
+
+/**
+ * Finished-query counters for a browser walk's mid-walk activity beat. The
+ * beat names its 1-based query within this run's tasks for the platform;
+ * every query before it is finished. Empty when the beat names no query, so
+ * the card keeps its last counters instead of being reset.
+ */
+export function browserQueryProgress(beat, taskTotal) {
+  const total = Number(taskTotal);
+  const queryIndex = Number(beat?.queryIndex);
+  if (!Number.isSafeInteger(total) || total <= 0) return {};
+  if (!Number.isSafeInteger(queryIndex) || queryIndex < 1) return {};
+  return { completed: Math.min(total, queryIndex - 1), total };
+}
