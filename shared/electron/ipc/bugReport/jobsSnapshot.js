@@ -9582,6 +9582,12 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
   if (Object.values(listingProbeCounts).some(value => value > 0)) {
     lines.push('\n### Generate listing checks (this process)');
     lines.push(`- Counts: ${Object.entries(listingProbeCounts).map(([key, value]) => `${key}=${Math.max(0, Math.floor(Number(value) || 0))}`).join(', ')}.`);
+    // Fixed board:reason codes from the probe; anything else is dropped here.
+    const unreadable = Object.entries(callReportSource('listingProbe', 'getListingLivenessProbeUnknownReasons') || {})
+      .filter(([key, value]) => /^[a-z][a-z0-9-]{0,39}:[a-z][a-z0-9-]{0,39}$/u.test(key) && Number(value) > 0);
+    lines.push(unreadable.length
+      ? `- Listing pages not read (board:reason): ${unreadable.map(([key, value]) => `${key}=${Math.floor(Number(value))}`).join(', ')}.`
+      : '- Listing pages not read: none recorded.');
   }
   if (scopedApplication) {
     const a = scopedApplication;

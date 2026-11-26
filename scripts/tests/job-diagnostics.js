@@ -429,6 +429,8 @@ export default [
         assert(report.includes('Listing liveness (per board, counts only): `linkedin` observed=2, structuralClosed=1'));
         assert(report.includes('expiryOnlyClosedCopies=1'));
         assert(report.includes('### Generate listing checks (this process)') && report.includes('unobservable='));
+        assert(/- Listing pages not read \(board:reason\): [^\n]*remoteok:synthetic-wall=[1-9]/u.test(report),
+          'a listing page the Generate check could not read names its board and reason');
         assert(!report.includes('bad/board'));
       } finally {
         for (const key of Object.keys(telemetry)) delete telemetry[key];

@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import electronPkg from 'electron';
 import {
   checkListingForGeneration, createListingLivenessProbe, decideGenerationListingCheck,
-  getListingLivenessProbeCounts, isProbeableListingHost, normalizeListingAudit,
+  getListingLivenessProbeCounts, getListingLivenessProbeUnknownReasons, isProbeableListingHost, normalizeListingAudit,
+  waitForIndeedVerification,
 } from '../../apps/job-board/electron/ipc/listingLivenessProbe.js';
 import {
   getPreparedOfficialPosting, prepareOfficialPostingForGeneration, registerOfficialPostingGenerationHandlers,
@@ -795,6 +796,58 @@ export default [
       assert.equal(tail.listingCheck.action, 'hold');
       assert.equal(getListingLivenessProbeCounts().held, before + 3);
       });
+    },
+  },
+  {
+    name: "Indeed's auto-clearing verification page is waited out, while a hard wall or a lasting 403 ends the wait",
+    async run() {
+      const response = status => ({ status: () => status });
+      let clock = 0;
+      const now = () => clock;
+      const page = { waitForFunction: async () => {} };
+      // The check page (403) reloads into the listing (200) on its own.
+      let latest = null;
+      let polls = 0;
+      const cleared = await waitForIndeedVerification(page, response(403), {
+        now, pollMs: 250, settleMs: 15_000, latestResponse: () => latest,
+        isHardWall: async () => { polls += 1; clock += 250; if (polls === 3) latest = response(200); return false; },
+      });
+      assert.equal(cleared.status(), 200, 'the listing that the check reloaded into is the one read');
+      // A hard wall needs a person: stop at once, no 15 s wait.
+      clock = 0;
+      let wallPolls = 0;
+      const walled = await waitForIndeedVerification(page, response(403), {
+        now, settleMs: 15_000, isHardWall: async () => { wallPolls += 1; return true; },
+      });
+      assert.equal(walled.status(), 403);
+      assert.equal(wallPolls, 1, 'a hard wall ends the wait on its first look');
+      assert.equal(clock, 0, 'no time is spent waiting on a hard wall');
+      // A 403 that never clears ends at the settle limit.
+      clock = 0;
+      const stuck = await waitForIndeedVerification(page, response(403), {
+        now, pollMs: 1_000, settleMs: 3_000, isHardWall: async () => { clock += 1_000; return false; },
+      });
+      assert.equal(stuck.status(), 403);
+      assert.ok(clock >= 3_000 && clock <= 4_000, 'the wait is bounded by settleMs');
+      // A first answer that is not a 403 is read straight away.
+      let looked = false;
+      const direct = await waitForIndeedVerification(page, response(200), { isHardWall: async () => { looked = true; return false; } });
+      assert.equal(direct.status(), 200);
+      assert.equal(looked, false, 'an ordinary page never enters the verification wait');
+    },
+  },
+  {
+    name: 'a Generate visit that cannot read its listing records the board and reason',
+    async run() {
+      const before = getListingLivenessProbeUnknownReasons()['linkedin:challenge'] || 0;
+      const checked = await checkListingForGeneration({ job: job(), posting: miss(),
+        probe: { probe: async () => ({ unknown: 'challenge' }) }, now: () => AT });
+      assert.equal(checked.listingCheck.action, 'hold');
+      assert.equal(getListingLivenessProbeUnknownReasons()['linkedin:challenge'], before + 1);
+      const odd = getListingLivenessProbeUnknownReasons()['linkedin:other'] || 0;
+      await checkListingForGeneration({ job: job(), posting: miss(),
+        probe: { probe: async () => ({ unknown: 'Not A Code!' }) }, now: () => AT });
+      assert.equal(getListingLivenessProbeUnknownReasons()['linkedin:other'], odd + 1, 'free text is never recorded as a reason');
     },
   },
 ];

@@ -36,7 +36,20 @@ const GENERIC_HTML_HOSTS = new Set(['remoteok', 'weworkremotely']);
 const countNames = ['checked', 'proceedOfficial', 'refusedFinal', 'refusedRetry', 'refusedPossiblyClosed', 'held', 'override', 'unobservable'];
 const counts = Object.fromEntries(countNames.map(key => [key, 0]));
 
+// Why a Generate visit could not read its listing, by board. Without it a held
+// application only said "unknown"; the 2026-11-26 Indeed holds were a stealth
+// launch walled by Cloudflare, which only a live visit could show.
+const UNKNOWN_REASON_RE = /^[a-z][a-z0-9-]{0,39}$/u;
+const MAX_UNKNOWN_REASON_KEYS = 64;
+const unknownReasons = new Map();
+function recordUnknownReason(board, reason) {
+  const key = `${UNKNOWN_REASON_RE.test(board) ? board : 'listing'}:${UNKNOWN_REASON_RE.test(reason) ? reason : 'other'}`;
+  if (!unknownReasons.has(key) && unknownReasons.size >= MAX_UNKNOWN_REASON_KEYS) return;
+  unknownReasons.set(key, (unknownReasons.get(key) || 0) + 1);
+}
 export function getListingLivenessProbeCounts() { return { ...counts }; }
+/** `{ 'indeed:challenge': 2, ... }` for this process; fixed codes only. */
+export function getListingLivenessProbeUnknownReasons() { return Object.fromEntries(unknownReasons); }
 export function recordGenerationFallbackHold(result) {
   if (result?.listingCheck?.action === 'hold') counts.held += 1;
   return result;
@@ -170,11 +183,49 @@ async function defaultZipRecruiterVisit(url, options) {
   }
 }
 
+// Indeed's Cloudflare front first answers a fresh visit with a short
+// "Performing additional browser verification..." page (HTTP 403) and then
+// reloads into the listing by itself. Measured 2026-11-26 on a viewjob link:
+// the plain launch reached the listing about 2 s after that page; the stealth
+// launch drew the "Additional Verification Required" wall and never cleared in
+// 16 s. Reading the page the moment the first load ended saw only the 403, so
+// every Generate check on Indeed came back unknown and held the application.
+// Cloudflare can also answer with the "Additional Verification Required" wall,
+// which waits for a person and never clears by itself (seen on about half of
+// rapid fresh-profile visits the same day); a wall stops the wait at once.
+const INDEED_VERIFICATION_SETTLE_MS = 15_000;
+const INDEED_VERIFICATION_POLL_MS = 250;
+
+/** Follows the committed main-frame documents of `page` (via `latestResponse`)
+ * until the verification page has reloaded into a non-403 answer or `settleMs`
+ * passes. Returns that response (the first one when nothing newer committed). */
+export async function waitForIndeedVerification(page, firstResponse, {
+  signal, settleMs = INDEED_VERIFICATION_SETTLE_MS, pollMs = INDEED_VERIFICATION_POLL_MS,
+  now = Date.now, latestResponse = () => null, isHardWall = async () => false,
+} = {}) {
+  let response = latestResponse() || firstResponse;
+  const until = now() + Math.max(0, settleMs);
+  const walled = async () => { try { return await abortable(Promise.resolve(isHardWall()), signal) === true; } catch { aborted(signal); return false; } };
+  while (statusOf(response) === 403 && now() < until) {
+    if (await walled()) break;
+    await delay(Math.min(pollMs, Math.max(1, until - now())), signal);
+    response = latestResponse() || response;
+  }
+  if (statusOf(response) !== 403) {
+    // The reload's response arrives before its document exists; let it parse.
+    await abortable(page.waitForFunction(() => document.readyState !== 'loading', {
+      timeout: Math.max(1, Math.min(5_000, until - now() + 5_000)),
+    }).catch(() => {}), signal);
+  }
+  return response;
+}
+
 async function defaultIndeedVisit(url, { signal, job, rules }) {
   const { closeOwnedBrowserProcess, closeStealthBrowser,
     findSharedProfileChromePath, getUserDataDir, launchWithProfileLockRetry,
     reserveSharedProfile } = await import('../../../../shared/electron/ipc/stealthBrowser.js');
   const { getChallengeSignals: getIndeedChallengeSignals } = await import('../../../../shared/electron/extractors/indeedChallenge.js');
+  const { scrapeFingerprintPolicy } = await import('../../../../shared/electron/ipc/browser/manualScraper/scrapeBrowser.js');
   let releaseReservation; let browser; let page;
   try {
     await closeStealthBrowser(false);
@@ -188,9 +239,39 @@ async function defaultIndeedVisit(url, { signal, job, rules }) {
       args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled',
         '--disable-infobars', '--window-size=1400,900', '--lang=en-US,en'],
       defaultViewport: { width: 1400, height: 900 }, ignoreHTTPSErrors: true, signal,
+      // The same measured per-source launch as the Indeed scrapes: the stealth
+      // layer is what drew the verification wall that never cleared.
+      plainAutomation: scrapeFingerprintPolicy('indeed').plain,
     }), 'listing-liveness-indeed', url);
     page = await abortable(createBackgroundScrapePage(browser, { width: 1400, height: 900 }), signal);
-    const response = await abortable(page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }), signal);
+    // A response arrives with its headers, before its document replaces the
+    // check page, and a redirect hop is not a document at all. Only a final
+    // main-frame response whose document has committed (framenavigated) may
+    // end the wait; otherwise the read would land on the old check page.
+    let arrivedMainFrameResponse = null;
+    let committedMainFrameResponse = null;
+    page.on?.('response', candidate => {
+      try {
+        const status = statusOf(candidate);
+        if (status >= 300 && status < 400) return;
+        if (candidate.request().isNavigationRequest() && candidate.frame() === page.mainFrame()) arrivedMainFrameResponse = candidate;
+      } catch { /* A response from a closing page cannot change the read. */ }
+    });
+    page.on?.('framenavigated', frame => {
+      try {
+        if (frame === page.mainFrame() && arrivedMainFrameResponse) committedMainFrameResponse = arrivedMainFrameResponse;
+      } catch { /* A closing page cannot change the read. */ }
+    });
+    const firstResponse = await abortable(page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }), signal);
+    const response = await waitForIndeedVerification(page, firstResponse, {
+      signal, latestResponse: () => committedMainFrameResponse,
+      // Only the wall that needs a person ends the wait; the auto-clearing
+      // check page carries no challenge reason.
+      isHardWall: async () => {
+        const challenge = await getIndeedChallengeSignals(page);
+        return Boolean(challenge?.reason && !challenge.autoProgressing);
+      },
+    });
     const finalUrl = page.url() || url;
     const httpStatus = statusOf(response);
     if ([404, 410].includes(httpStatus)) return { requestedUrl: url, finalUrl, httpStatus, title: '', chromeText: '' };
@@ -416,6 +497,7 @@ export async function checkListingForGeneration({
     throw error;
   }
   const kind = hostKind(job.url);
+  if (evidence?.unknown) recordUnknownReason(kind, String(evidence.unknown));
   if (evidence?.unknown) return GENERIC_HTML_HOSTS.has(kind)
     ? finish(job, 'unobservable', 'unobservable') : finish(job, 'unknown', storedBasis);
   const ruleKey = ruleKeyForHost(kind) || 'generic';
@@ -536,4 +618,4 @@ export async function checkPostingVariantsForGeneration({
   return retained;
 }
 
-provideReportSource('listingProbe', { getListingLivenessProbeCounts });
+provideReportSource('listingProbe', { getListingLivenessProbeCounts, getListingLivenessProbeUnknownReasons });
