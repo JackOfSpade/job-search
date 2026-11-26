@@ -26,6 +26,7 @@ import { buildOfficialPostingJudgeRequest, decideOfficialPostingJudgments, rankJ
 import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from './officialPostingNegativePolicy.js';
 import { noteOfficialJudgeRejection, officialPostingHandoffFailureCause, officialPostingHandoffFailureCode, recordOfficialPostingDiscovery } from './officialPostingDiscoveryDiagnostics.js';
 import { mirrorOfficialPostingJudgment } from '../bigquery/bigQueryStoreHooks.js';
+import { isBigQueryMirrorActive } from '../bigquery/bigQueryMirror.js';
 
 const OFFICIAL_POSTING_HANDOFF_TIMEOUT_MS = 20 * 60 * 1_000;
 export const OFFICIAL_POSTING_HANDOFF_ASSIGNMENT_TIMEOUT_MS = 20 * 60 * 1_000;
@@ -352,11 +353,12 @@ async function recordJudgment(store, entry) {
     // A forced first refresh can skip cache reads, which normally prepare the
     // store. Keep its earliest failures diagnosable before any result is saved.
     await ensureDirectoryWithinRoot(path.dirname(store.rootDir), store.rootDir, { label: 'Official posting store' });
+    // BigQuery-only while the mirror runs; the local log is the fallback when it is off.
+    if (isBigQueryMirrorActive()) { mirrorOfficialPostingJudgment(entry); return; }
     const file = path.join(store.rootDir, 'judgments.jsonl');
     const size = await fs.stat(file).then(stat => stat.size, () => 0);
     if (size > JUDGMENT_LOG_BYTES) await fs.rename(file, `${file}.1`);
     await fs.appendFile(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
-    mirrorOfficialPostingJudgment(entry);
   } catch { /* Diagnostics must not affect the lookup. */ }
 }
 

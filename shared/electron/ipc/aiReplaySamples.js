@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mirrorAiReplaySample, mirrorAiUsageRow } from '../bigquery/bigQueryStoreHooks.js';
+import { isBigQueryMirrorActive } from '../bigquery/bigQueryMirror.js';
 
 const AI_REPLAY_SAMPLES_DIR = 'ai-replay-samples';
 export const AI_USAGE_FILE = 'claude-task-usage.jsonl';
@@ -104,12 +105,17 @@ export function recordAiReplaySample(sample) {
       outcome: sample.outcome === 'accepted' || sample.outcome === 'rejected' ? sample.outcome : null,
       validationCode: stringOrNull(sample.validationCode),
     };
+    // BigQuery-only while the mirror runs (sampled per task per day); the
+    // local folder is the fallback when it is off.
+    if (isBigQueryMirrorActive()) {
+      mirrorAiReplaySample(`${at.replace(/[:.]/gu, '-')}-${hash}.json`, row);
+      return null;
+    }
     const samplesRoot = path.join(root, AI_REPLAY_SAMPLES_DIR);
     const taskDir = path.join(samplesRoot, task);
     ensurePrivateDir(taskDir);
     // The capture time is the file prefix, so a lexicographic sort is chronological.
     const file = writeUnique(taskDir, `${at.replace(/[:.]/gu, '-')}-${hash}`, `${JSON.stringify(row)}\n`);
-    if (file) mirrorAiReplaySample(file, row);
     pruneTaskDir(taskDir);
     return file;
   } catch {
@@ -122,11 +128,11 @@ export function recordAiUsage(row) {
   try {
     const root = recordingRoot;
     if (!root || !row || typeof row !== 'object') return null;
+    if (isBigQueryMirrorActive()) { mirrorAiUsageRow({ ...row, at: isoTime(row.at) }); return null; }
     try { fs.mkdirSync(root, { recursive: true }); } catch { /* an existing userData needs no chmod */ }
     const file = path.join(root, AI_USAGE_FILE);
     const line = `${JSON.stringify({ ...row, at: isoTime(row.at) })}\n`;
     fs.appendFileSync(file, line, { mode: 0o600 });
-    mirrorAiUsageRow({ ...row, at: isoTime(row.at) });
     try { fs.chmodSync(file, 0o600); } catch { /* mode is best-effort hardening */ }
     return file;
   } catch {

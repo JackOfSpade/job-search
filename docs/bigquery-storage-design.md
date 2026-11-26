@@ -113,19 +113,19 @@ a hook at their write site and were backfilled once.
 | App presence | `<shared>/apps/<role>.json` | bytes | every few seconds | Disk only (hot) | — |
 | Run staging / manifest / last-run | `<canvasDir>/<base>.jobs-staging*.jsonl`, `.jobs-run*.json`, `.jobs-last-run*.json` | transient | many writes per run; deleted on clean finish | Disk only (in-flight; raw rows reach job streams) | — |
 | Board listing store | `<canvasDir>/<base>.board-listings.<h>.<h>.jsonl` | ~20 MB | appended per judged batch; compacted | **Disk + BQ** (rows, run, status; `pos` stays local) | `records` / `board-listings` |
-| AI usage log | `<userData>/claude-task-usage.jsonl` | 0.3–4.2 MB | one line per AI call (≈260–4,100/day) | **Disk + BQ** | `records` / `claude-task-usage` |
-| AI replay samples | `<userData>/ai-replay-samples/<task>/*.json` | 1.6–46 MB | one ~51 KB file per AI call; local keeps 24/task | **Disk + BQ, sampled** (≤24/task/day/app) | `records` / `ai-replay-samples` |
-| Official postings | `<userData>/official-postings/{aliases,texts,judgments.jsonl}` | 27–28 MB | per resolved posting / per judge call | **Disk + BQ** | `records` / `official-posting-records`, `official-posting-judgments`; `files` / `official-posting-texts` |
+| AI usage log | was `<userData>/claude-task-usage.jsonl` | 0.3–4.2 MB (moved) | one line per AI call (≈260–4,100/day) | **BigQuery only** | `records` / `claude-task-usage` |
+| AI replay samples | was `<userData>/ai-replay-samples/<task>/*.json` | 1.6–46 MB (moved) | one ~51 KB sample per AI call | **BigQuery only, sampled** (≤12/task/day/app) | `records` / `ai-replay-samples` |
+| Official postings | `<userData>/official-postings/{aliases,texts}` (judge log: BigQuery only) | 27–28 MB | per resolved posting / per judge call | **Disk + BQ**; judge log **BigQuery only** | `records` / `official-posting-records`, `official-posting-judgments`; `files` / `official-posting-texts` |
 | Application improvement | `<userData>/application-improvement/` | 8 MB | per generate/save | **Disk + BQ** | `records` / `application-edit-pairs`, `-summaries`, `career-imports`; backfill also copies archive/reviews files |
 | Requirements carry | `<userData>/local-ai-requirements-carry/<job>.json` | 0.6 MB | per converged audit; 30-day retention | **Disk + BQ** | `files` / `local-ai-requirements-carry` |
 | Authority anchors | `<userData>/local-ai-authority-anchors/` | 0.5 MB | per application; holds `.integrity-key` (a secret) | **Disk only** (secret material) | — |
 | Glassdoor location ids | `<userData>/config.json` → `jobs.glassdoorLocIds` | <1 KB | per new location | **Disk + BQ** | `records` / `glassdoor-location-ids` |
 | Settings, scrape budgets/verification, liveness calibration | `<userData>/config.json`, `scrape-*.json`, `listing-liveness-calibration.json` | <50 KB | EMA counters rewritten per run | Disk only (aggregate state) | — |
-| Bug reports | `<userData>/bug-reports/*.md` | 0.5–8 MB | per user action; pruned | **Disk + BQ** | `files` / `bug-reports` |
+| Bug reports | `<userData>/bug-reports/*.md` | 0.5–8 MB | per user action; pruned | **Disk only** (the bug-report workflow reads them; no longer copied up) | — (36 earlier copies stay in `files`) |
 | Non-API AI handoffs | `<userData>/non-api-ai-handoffs.json` (+ backups) | 1–8 MB | per durable step | Disk only (workflow state) | — |
 | Canvas saves + journals | user's `*.json` canvas, `<userData>/renderer-workspace-write-journal/` | varies | per autosave | Disk only (hot) | — |
 | Recovery backups | `infinite-canvas/recovery-backups/` | 251 MB | legacy canvas copies | Disk only (copies of saves) | — |
-| AI test runs | `infinite-canvas/ai-test-runs/` (dev scripts) | 530 MB | per measurement session | **Disk + BQ (backfill)** | `files` / `ai-test-runs` |
+| AI test runs | `infinite-canvas/ai-test-runs/` (dev scripts) | 530 MB (moved) | per measurement session | **BigQuery only** once quiet 6 h (in-flight runs stay local) | `files` / `ai-test-runs` |
 | Browser profiles, caches, GPU caches, practice models | `browser-data/`, `*Cache/`, `practice-models/`, `indeed-browser-session/` | 0.6–1.3 GB | constant churn | Disk only (not data) | — |
 | Read-elsewhere registry, employer location lookup | in memory | — | — | Not persisted | — |
 | Interview-helper answer banks | written by a separate repository | — | — | Out of scope | — |
@@ -134,6 +134,59 @@ a hook at their write site and were backfilled once.
 `<userData>` is each app's folder (`Job Search`, `Job Board`, and the legacy
 `infinite-canvas`). The backfill reads all three userData folders, the shared
 root, the canvas folder (`--canvas-dir`), and the legacy `ai-test-runs`.
+
+## BigQuery-only stores
+
+On 2026-11-26 the user ruled that no data is kept in two places. Stores no
+app reads at runtime moved to BigQuery as their only home:
+
+- AI usage logs
+- AI replay samples
+- the official-posting judge log
+- finished AI test runs
+- the legacy `infinite-canvas` folder's copies of all of these
+
+Bug reports stay local and are no longer copied up, because the bug-report
+workflow reads the files.
+
+**While the mirror runs** (`isBigQueryMirrorActive()`), the apps write those
+stores to the outbox only; no local file is written. With the mirror off
+(tests, `INFINITE_CANVAS_BIGQUERY=0`), they write locally as before, so
+nothing is lost.
+
+**`node scripts/bigquery-move-cold.mjs`** moves what is already on disk.
+- **Order of work:** it renames append logs aside first, queues and loads
+  every row, then looks up every row's `dedup_key` in BigQuery. A file is
+  deleted only when all its rows are found.
+- **In-flight runs stay:** test-run folders touched in the last 6 h are
+  skipped.
+- **Symlinks are left alone,** such as test-run links into a canvas folder's
+  live `.local-ai/claude-runs`.
+- **Safe to repeat.**
+- **First run (2026-11-26):** 3,680 files, all found in BigQuery and deleted,
+  635.6 MB freed.
+
+**Reading them back:**
+- `node scripts/ai-spend-report.mjs --bigquery [--app job-board]` reads the
+  usage log.
+- Replay samples are `records_dedup WHERE store = 'ai-replay-samples'`. The
+  prompt is `payload.text` and the answer `payload.answer`.
+- A test-run file is `files_dedup WHERE store = 'ai-test-runs' AND rel_path =
+  …`, with the chunks joined in `chunk_index` order.
+
+**Hot stores (pending).** These are the stores runs read: job streams,
+seen-jobs history, Board listing state, career snapshots, the verdict,
+research and official-posting caches, and application-edit state. The user
+ruled that network dependency does not matter, and that temporary local data
+plus one push at the end is acceptable to avoid delays during processing. The
+plan:
+- each run loads what it needs from BigQuery at start;
+- it keeps working state on local disk while it runs;
+- it pushes once at the end;
+- it then deletes the local copy.
+
+That rework touches the run and intake paths the Coordinator session owns, and
+is scheduled with it.
 
 ## Schemas
 

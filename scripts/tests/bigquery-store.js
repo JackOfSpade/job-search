@@ -20,6 +20,8 @@ import { createBigQueryClient } from '../../shared/electron/bigquery/bigQueryCli
 import { runBigQueryBackfill } from '../../shared/electron/bigquery/bigQueryBackfill.js';
 import { onArchiveAppend, queryListingArchive, queryListingArchiveSnapshot, queryListingCoverage, ARCHIVE_APPEND_MAX_RECORDS } from '../../shared/electron/bigquery/listingArchiveStore.js';
 import { appendJobListingStreamRecords } from '../../shared/electron/ipc/jobListingStream.js';
+import { moveColdStores, TEST_RUN_QUIET_MS } from '../../shared/electron/bigquery/bigQueryColdMove.js';
+import { configureAiRecording, recordAiReplaySample, recordAiUsage } from '../../shared/electron/ipc/aiReplaySamples.js';
 
 function scratch() { return fs.mkdtempSync(path.join(os.tmpdir(), 'bigquery-store-')); }
 
@@ -316,6 +318,65 @@ export default [{
     assert.equal((await queryListingArchiveSnapshot({ listingKeys: ['a'], client: ok })).ok, false, 'a platform is required');
     assert.equal((await queryListingArchiveSnapshot({ platform: 'x', client: ok })).byListingKey.size, 0);
     assert.equal(seen.length, 1, 'no keys means no query');
+  },
+}, {
+  name: 'bigquery: cold stores move off disk only once every row is found in BigQuery',
+  async run() {
+    await withOutbox(async (dir) => {
+      const userData = path.join(dir, 'Job Board');
+      const runs = path.join(dir, 'ai-test-runs');
+      fs.mkdirSync(path.join(userData, 'ai-replay-samples', 'job-scoring'), { recursive: true });
+      fs.mkdirSync(path.join(userData, 'official-postings'), { recursive: true });
+      fs.writeFileSync(path.join(userData, 'claude-task-usage.jsonl'), `${JSON.stringify({ at: '2026-11-25T00:00:00Z', task: 'a' })}\n`);
+      fs.writeFileSync(path.join(userData, 'official-postings', 'judgments.jsonl'), `${JSON.stringify({ at: 1, choice: 'x' })}\n`);
+      fs.writeFileSync(path.join(userData, 'ai-replay-samples', 'job-scoring', 's1.json'), `${JSON.stringify({ at: '2026-11-25T00:00:00Z', task: 'job-scoring', text: 't' })}\n`);
+      fs.mkdirSync(path.join(runs, 'old-run'), { recursive: true });
+      fs.mkdirSync(path.join(runs, 'live-run'), { recursive: true });
+      fs.writeFileSync(path.join(runs, 'old-run', 'results.jsonl'), 'r\n');
+      fs.writeFileSync(path.join(runs, 'live-run', 'results.jsonl'), 'r\n');
+      const now = Date.now();
+      const old = (now - TEST_RUN_QUIET_MS - 60000) / 1000;
+      fs.utimesSync(path.join(runs, 'old-run', 'results.jsonl'), old, old);
+      const loaded = new Set();
+      const loader = { async load({ filePath }) { for (const line of fs.readFileSync(filePath, 'utf8').split('\n').filter(Boolean)) loaded.add(JSON.parse(line).dedup_key); return { ok: true }; } };
+      // The first verification finds one row missing (a lost load): that file must stay.
+      let dropOne = true;
+      const client = {
+        tableRef: name => name,
+        async query({ params }) {
+          const rows = params.keys.filter(key => loaded.has(key)).map(key => ({ dedup_key: key }));
+          if (dropOne) { dropOne = false; rows.pop(); }
+          return { rows };
+        },
+      };
+      const first = await moveColdStores({ userDataDirs: [userData], aiTestRunsDirs: [runs], loader, client, now });
+      assert.equal(first.files, 4, 'usage, judgments, sample and the quiet run file');
+      assert.equal(first.kept, 1);
+      assert.equal(first.deleted, 3);
+      assert.ok(fs.existsSync(path.join(runs, 'live-run', 'results.jsonl')), 'a run touched recently stays');
+      assert.ok(!fs.existsSync(path.join(userData, 'claude-task-usage.jsonl')));
+      const second = await moveColdStores({ userDataDirs: [userData], aiTestRunsDirs: [runs], loader, client, now });
+      assert.equal(second.kept, 0);
+      assert.equal(second.deleted, 1, 'the kept file goes once its rows are found');
+      assert.ok(!fs.existsSync(path.join(runs, 'old-run')), 'emptied run folders are removed');
+    });
+  },
+}, {
+  name: 'bigquery: while the mirror runs, AI usage and replay samples are written to BigQuery only',
+  async run() {
+    await withOutbox(async (dir) => {
+      const userData = path.join(dir, 'Job Search');
+      fs.mkdirSync(userData, { recursive: true });
+      configureAiRecording({ userData });
+      try {
+        assert.equal(recordAiUsage({ at: '2026-11-25T00:00:00Z', task: 'job-scoring' }), null);
+        assert.equal(recordAiReplaySample({ at: '2026-11-25T00:00:00Z', task: 'job-scoring', text: 'prompt', answer: 'a' }), null);
+        assert.deepEqual(fs.readdirSync(userData), [], 'no local file');
+        const loader = fakeLoader();
+        await flushBigQueryOutbox({ loader });
+        assert.deepEqual(loader.calls[0].rows.map(row => row.store).sort(), ['ai-replay-samples', 'claude-task-usage']);
+      } finally { configureAiRecording({ userData: null }); }
+    });
   },
 }, {
   name: 'bigquery: the outbox stops growing at its size cap and counts what it dropped',

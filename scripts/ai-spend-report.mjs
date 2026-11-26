@@ -138,6 +138,19 @@ function readUsageRows(file) {
   try { return parseJsonl(fs.readFileSync(file, 'utf8')); } catch { return []; }
 }
 
+/** The usage log lives in BigQuery while the apps mirror (docs/bigquery-storage-design.md). */
+async function readBigQueryUsageRows({ app = null } = {}) {
+  const { getBigQueryClient } = await import('../shared/electron/bigquery/bigQueryClient.js');
+  const client = getBigQueryClient();
+  const { rows } = await client.query({
+    query: `SELECT TO_JSON_STRING(payload) AS row FROM ${client.tableRef('records_dedup')}
+      WHERE store = 'claude-task-usage' AND (@app IS NULL OR app = @app) ORDER BY recorded_at`,
+    params: { app },
+    types: { app: 'STRING' },
+  });
+  return parseJsonl(rows.map(row => row.row).join('\n'));
+}
+
 /** Every run-log row of the directory, recursively, that carries a stage. */
 function readRunRows(dir) {
   const rows = [];
@@ -171,12 +184,14 @@ const isEntryPoint = (() => {
 if (isEntryPoint) {
   const userData = argument('--user-data');
   const runsDir = argument('--runs-dir');
-  if (!userData) {
-    process.stderr.write('usage: node scripts/ai-spend-report.mjs --user-data <dir> [--runs-dir <canvas>/.local-ai/claude-runs]\n');
+  const fromBigQuery = process.argv.includes('--bigquery');
+  if (!userData && !fromBigQuery) {
+    process.stderr.write('usage: node scripts/ai-spend-report.mjs (--bigquery [--app job-search|job-board] | --user-data <dir>) [--runs-dir <canvas>/.local-ai/claude-runs]\n');
     process.exitCode = 1;
   } else {
+    const usageRows = fromBigQuery ? await readBigQueryUsageRows({ app: argument('--app') }) : readUsageRows(path.join(userData, AI_USAGE_FILE));
     const summary = summarizeAiSpend({
-      usageRows: readUsageRows(path.join(userData, AI_USAGE_FILE)),
+      usageRows,
       runRows: runsDir ? readRunRows(runsDir) : [],
     });
     const lines = ['AI spend per call, annualized'];

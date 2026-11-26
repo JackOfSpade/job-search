@@ -33,6 +33,15 @@ function safely(fn) {
   try { return fn(); } catch (error) { try { warn(`[bigquery] mirror skipped a record: ${error?.message || error}`); } catch { /* never throw */ } return 0; }
 }
 
+/**
+ * True while the mirror runs in this process. Stores that live only in
+ * BigQuery (docs/bigquery-storage-design.md, "BigQuery-only stores") write no
+ * local file while it is true.
+ */
+export function isBigQueryMirrorActive() {
+  return isBigQueryOutboxConfigured();
+}
+
 export function bigQueryMirrorDisabledByEnv(env = process.env) {
   return env.INFINITE_CANVAS_BIGQUERY === '0';
 }
