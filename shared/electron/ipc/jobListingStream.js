@@ -25,6 +25,10 @@
  *   update   { key, runId, sourceId, job }
  *            The same listing with more known about it (a description that
  *            arrived later, for example). The reader re-evaluates that card.
+ *   member-outcomes { key, runId, sourceId, members }
+ *            Coordinator runs only. What the post-gather screen decided for
+ *            each member brief about a listing already written (or dropped
+ *            from the run). It has no `job`; a reader that expects one skips it.
  *   status   { code, runId?, sourceId?, ... }
  *            What the Search side is doing ("Glassdoor query 3 of 10", "Indeed
  *            stopped for a check"). Shown read-only by the reader; never a
@@ -47,7 +51,7 @@ import crypto from 'node:crypto';
 import { sourceJobKey } from '../../src/utils/jobIdentity.js';
 
 export const JOB_LISTING_STREAM_VERSION = 1;
-export const JOB_LISTING_STREAM_RECORD_TYPES = Object.freeze(['listing', 'update', 'status']);
+export const JOB_LISTING_STREAM_RECORD_TYPES = Object.freeze(['listing', 'update', 'status', 'member-outcomes']);
 /** Day files older than this are removed (about 30 days). */
 export const JOB_LISTING_STREAM_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 /** Most records one read returns, so a long backlog is taken in steps. */
@@ -129,6 +133,36 @@ async function ensureStreamMeta(dir, streamId, label, at) {
   await fs.promises.rename(tmp, metaPath);
 }
 
+const MAX_RECORD_MEMBERS = 64;
+const MEMBER_OUTCOME_DROPS = new Set(['country', 'window', 'platform', 'cap']);
+
+/**
+ * A Coordinator record names each member brief and what the search already
+ * decided for it (its page title screen, a settings drop). Anything else in
+ * the field is not kept, and the field stays small.
+ */
+export function normalizeJobListingStreamMembers(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const [memberId, outcome] of Object.entries(value).slice(0, MAX_RECORD_MEMBERS)) {
+    if (typeof memberId !== 'string' || !memberId || memberId.length > 300) continue;
+    const source = outcome && typeof outcome === 'object' && !Array.isArray(outcome) ? outcome : {};
+    const role = source.roleScreen && typeof source.roleScreen === 'object' && !Array.isArray(source.roleScreen)
+      && typeof source.roleScreen.outcome === 'string'
+      ? {
+          outcome: source.roleScreen.outcome.slice(0, 40),
+          ...(typeof source.roleScreen.reason === 'string' ? { reason: source.roleScreen.reason.slice(0, 400) } : {}),
+          ...(typeof source.roleScreen.via === 'string' ? { via: source.roleScreen.via.slice(0, 40) } : {}),
+        }
+      : null;
+    out[memberId] = {
+      ...(role ? { roleScreen: role } : {}),
+      ...(MEMBER_OUTCOME_DROPS.has(source.drop) ? { drop: source.drop } : {}),
+    };
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 function normalizeRecord(record, at) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
   if (!JOB_LISTING_STREAM_RECORD_TYPES.includes(record.type)) return null;
@@ -137,6 +171,17 @@ function normalizeRecord(record, at) {
     if (typeof record.code !== 'string' || !record.code) return null;
     const { v: _v, type: _type, at: _at, ...rest } = record;
     return { ...base, ...rest };
+  }
+  if (record.type === 'member-outcomes') {
+    const members = normalizeJobListingStreamMembers(record.members);
+    if (!members || typeof record.key !== 'string' || !record.key) return null;
+    return {
+      ...base,
+      key: record.key,
+      runId: typeof record.runId === 'string' ? record.runId : null,
+      sourceId: typeof record.sourceId === 'string' ? record.sourceId : null,
+      members,
+    };
   }
   const job = record.job && typeof record.job === 'object' && !Array.isArray(record.job) ? record.job : null;
   if (!job) return null;
@@ -155,6 +200,7 @@ function normalizeRecord(record, at) {
       queryIndex: Number.isSafeInteger(record.queryIndex) ? record.queryIndex : null,
       page: Number.isSafeInteger(record.page) ? record.page : null,
     } : {}),
+    ...(normalizeJobListingStreamMembers(record.members) ? { members: normalizeJobListingStreamMembers(record.members) } : {}),
     job,
   };
 }

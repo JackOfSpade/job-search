@@ -5,6 +5,8 @@ import { filterJobsByPostedSince } from '../jobDateFilter.js';
 import { getScopedJobSourceIds } from '../../../src/utils/jobSourceScope.js';
 import { sourceJobKey, dedupJobsAcrossSources } from '../../../src/utils/jobIdentity.js';
 import { officialPostingAliases, officialPostingRecordMatchesScrapedIdentity } from '../officialPostingStore.js';
+import { needsRoleScreen } from './pageTitleScreen.js';
+import { listingSourceTier } from '../officialSourceHosts.js';
 import { listingStateRank, normalizeBoardClosed, normalizeListingLiveness, normalizeOfficialPosting } from '../officialPostingFields.js';
 
 // A walker reports a walk guard when it stopped a walk for lack of real progress
@@ -160,7 +162,9 @@ export function mergeRoleScreenedJobs(jobs, roleScreen) {
   let freshIndex = 0;
   const kept = [];
   for (const job of pool) {
-    if (job?.roleScreen) {
+    // A stamped-unclear row (page screen could not tell) takes the fresh verdict;
+    // the caller's filter uses the same predicate so indexes line up.
+    if (!needsRoleScreen(job)) {
       kept.push(job);
       continue;
     }
@@ -350,6 +354,85 @@ export function listingsReadElsewhere(sourceId, jobsBySource) {
     if (key && !kept.has(job)) keys.add(key);
   }
   return keys;
+}
+
+// Strict identity text for a skip that cannot be undone: case, accents and
+// punctuation are ignored, but no word is guessed at.
+const strictIdentityText = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/gu, '')
+  .toLowerCase().replace(/[^a-z0-9]+/gu, ' ').trim();
+
+/**
+ * Rows already read (with a description) on earlier platforms in this run, so a
+ * later platform can skip opening a panel for the same job. The match is
+ * stricter than the cross-source dedup (`dedupJobsAcrossSources`): title,
+ * company and location must all be present and equal, because the dedup's
+ * "either location unknown" leniency is too loose for a skip nobody reviews.
+ * A weak or missing match returns null and the card is opened as before.
+ */
+export function createReadElsewhereRegistry() {
+  const byKey = new Map(); // title|company|location -> [{ source, row }]
+  const keyOf = job => {
+    const title = strictIdentityText(job?.title);
+    const company = strictIdentityText(job?.company);
+    const location = strictIdentityText(job?.location);
+    return title && company && location ? `${title}|${company}|${location}` : '';
+  };
+  return {
+    add(sourceId, rows) {
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row || row.descriptionDeferredReason || !hasResolvedJobDescription(row)) continue;
+        const key = keyOf(row);
+        const source = String(row.source || sourceId || '').toLowerCase();
+        if (!key || !source) continue;
+        const entries = byKey.get(key) || [];
+        if (!entries.some(entry => entry.source === source)) entries.push({ source, row, claimedBy: new Map() });
+        byKey.set(key, entries);
+      }
+    },
+    match(card, sourceId) {
+      const key = keyOf(card);
+      if (!key) return null;
+      const own = String(card?.source || sourceId || '').toLowerCase();
+      // One copy stands in for one card per platform, as cross-source dedup
+      // does: a second distinct posting with the same title, company and place
+      // on that platform is a different opening and is opened.
+      const cardKey = sourceJobKey({ ...card, source: own }) || key;
+      const hit = (byKey.get(key) || []).find(entry => entry.source !== own
+        && (!entry.claimedBy.has(own) || entry.claimedBy.get(own) === cardKey));
+      if (!hit) return null;
+      hit.claimedBy.set(own, cardKey);
+      return { matched: true, kept: hit.row };
+    },
+  };
+}
+
+/**
+ * The Glassdoor card shows a salary the kept (earlier-platform) copy lacks.
+ * Skipping the Glassdoor panel would otherwise lose it, so copy it onto the
+ * kept row. A kept row that already has a salary is returned unchanged.
+ */
+export function glassdoorCardSalaryCarryover(card, kept) {
+  if (!kept || String(card?.source || '').toLowerCase() !== 'glassdoor') return kept;
+  const cardSalary = String(card?.salary || '').trim();
+  if (!cardSalary || String(kept.salary || '').trim()) return kept;
+  return { ...kept, salary: cardSalary, ...(card.salaryProvenance ? { salaryProvenance: card.salaryProvenance } : {}) };
+}
+
+/**
+ * `preferOpenRows` order (official tier, then liveness rank) with one more
+ * tie-break: within the same tier and rank, a copy that already carries full
+ * text goes first, so first-wins dedup keeps it and LinkedIn enrichment does
+ * not spend a page load re-reading text another board supplied. Otherwise
+ * arrival order. Returns the same array when nothing moves.
+ */
+export function preferDescribedRows(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (list.length < 2) return list;
+  const ranked = list.map((row, index) => ({
+    row, index, tier: listingSourceTier(row), rank: listingStateRank(row), bare: hasResolvedJobDescription(row) ? 0 : 1,
+  }));
+  const sorted = [...ranked].sort((a, b) => a.tier - b.tier || a.rank - b.rank || a.bare - b.bare || a.index - b.index);
+  return sorted.every((item, at) => item === ranked[at]) ? list : sorted.map(item => item.row);
 }
 
 export function hasResolvedJobDescription(job) {

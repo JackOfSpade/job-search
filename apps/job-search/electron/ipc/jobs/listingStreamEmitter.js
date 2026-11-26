@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import { listingContentText, listingHasText } from '../../../../../shared/src/utils/listingContent.js';
 import { normalizeJobsMarkup, repairJobsMojibake } from '../../../../../shared/src/utils/textEncoding.js';
 import { appendJobListingStreamRecords, jobListingStreamKeyFor, readJobListingStream } from '../../../../../shared/electron/ipc/jobListingStream.js';
+import { anyMemberKeepsCountry, memberStatesForJob, withoutPairProvenance } from './coordinatorRun.js';
 
 /** Status codes the Search side writes. Fixed, so a reader can show them as text it owns. */
 export const LISTING_STREAM_STATUS_CODES = Object.freeze([
@@ -39,7 +40,7 @@ function contentMark(job) {
  * and a changed one becomes an update. Returns how many listings this run has
  * sent in all.
  */
-export async function sendListingsToStream({ root, streamId, runId, jobs = [], run = null, finished = false, now = () => Date.now() }) {
+export async function sendListingsToStream({ root, streamId, runId, jobs = [], run = null, finished = false, members = null, now = () => Date.now() }) {
   const marks = new Map();
   const withText = new Set();
   const sentByRun = new Set();
@@ -51,6 +52,8 @@ export async function sendListingsToStream({ root, streamId, runId, jobs = [], r
         if (record.code === 'run-started' && record.runId === runId) runKnown = true;
         continue;
       }
+      // A member-outcomes record names a listing but carries none.
+      if (!record.job) continue;
       marks.set(record.key, contentMark(record.job));
       if (listingHasText(record.job)) withText.add(record.key);
       if (record.runId === runId) sentByRun.add(record.key);
@@ -59,6 +62,7 @@ export async function sendListingsToStream({ root, streamId, runId, jobs = [], r
     atEnd = read.atEnd || read.records.length === 0;
   }
   const records = [];
+  const memberList = Array.isArray(members) && members.length > 0 ? members : null;
   let listings = 0;
   let updates = 0;
   for (const job of cleaned(jobs)) {
@@ -70,7 +74,9 @@ export async function sendListingsToStream({ root, streamId, runId, jobs = [], r
     if (type === 'listing') listings += 1; else updates += 1;
     marks.set(key, mark);
     sentByRun.add(key);
-    records.push({ type, key, runId, sourceId: typeof job.source === 'string' ? job.source : null, job });
+    const sourceId = typeof job.source === 'string' ? job.source : null;
+    const states = memberList ? memberStatesForJob(memberList, job, sourceId, new Date(now())) : null;
+    records.push({ type, key, runId, sourceId, ...(states ? { members: states } : {}), job: withoutPairProvenance(job) });
   }
   // The reader judges a listing by the run that found it, so the run comes first.
   if (records.length > 0 && !runKnown && run && typeof run === 'object') records.unshift({ type: 'status', code: 'run-started', runId, run });
@@ -101,13 +107,17 @@ function boundedText(value, max = 200) {
  * @param {*}        [options.location]        the search location (country backstop)
  * @param {function} [options.postedSinceFor]  sourceId → inclusive start timestamp of that platform's date window
  * @param {number}   [options.jobsPerPlatform] listing limit per platform; none when not a positive number
+ * @param {object[]} [options.members]         Coordinator runs: the frozen member snapshots. The country and window
+ *                                             filters then drop a row only when every member's scope drops it, each
+ *                                             record carries `members`, and the limit is the summed cap the caller gives
  * @param {function} [options.now]
  * @param {function} [options.append]          test seam; defaults to the durable stream append
  */
 export function createListingStreamEmitter({
-  root, streamId, runId, label = '', location = null, postedSinceFor = null, jobsPerPlatform = null,
+  root, streamId, runId, label = '', location = null, postedSinceFor = null, jobsPerPlatform = null, members = null,
   now = () => Date.now(), append = appendJobListingStreamRecords,
 } = {}) {
+  const memberList = Array.isArray(members) && members.length > 0 ? members : null;
   const enabled = typeof root === 'string' && !!root && typeof streamId === 'string' && !!streamId;
   const limit = Number.isFinite(Number(jobsPerPlatform)) && Number(jobsPerPlatform) > 0 ? Math.floor(Number(jobsPerPlatform)) : Infinity;
   const sentKeysBySource = new Map();
@@ -117,6 +127,11 @@ export function createListingStreamEmitter({
   const write = async (records) => {
     if (!enabled || records.length === 0) return { appended: 0, skipped: 0 };
     return append(root, streamId, records, { now: now(), label });
+  };
+  // Coordinator runs: each member's page screen and settings drop for the row.
+  const membersField = (job, sourceId) => {
+    const states = memberList ? memberStatesForJob(memberList, job, sourceId, new Date(now())) : null;
+    return states ? { members: states } : {};
   };
   const sentFor = (sourceId) => {
     let sent = sentKeysBySource.get(sourceId);
@@ -142,7 +157,7 @@ export function createListingStreamEmitter({
     async page({ sourceId, query = '', queryIndex = null, queryTotal = null, page = null, jobs = [], seedOnly = false, final = false } = {}) {
       const rows = cleaned(jobs);
       if (rows.length === 0) return [];
-      const inCountry = filterProvablyOutsideCountryScope(rows, location).jobs;
+      const inCountry = memberList ? anyMemberKeepsCountry(memberList, rows) : filterProvablyOutsideCountryScope(rows, location).jobs;
       counts.outsideCountry += rows.length - inCountry.length;
       const since = typeof postedSinceFor === 'function' ? postedSinceFor(sourceId) : null;
       const inWindow = filterJobsByPostedSince(inCountry, since, new Date(now()));
@@ -161,7 +176,7 @@ export function createListingStreamEmitter({
           if (sent.get(key) === mark || seedOnly || (withText.has(key) && !listingHasText(job))) { counts.repeated += 1; continue; }
           if (listingHasText(job)) withText.add(key);
           sent.set(key, mark);
-          records.push({ type: 'update', key, runId, sourceId, job });
+          records.push({ type: 'update', key, runId, sourceId, ...membersField(job, sourceId), job: withoutPairProvenance(job) });
           continue;
         }
         // The run's final rows already obey its limit.
@@ -169,7 +184,7 @@ export function createListingStreamEmitter({
         sent.set(key, mark);
         if (listingHasText(job)) withText.add(key);
         if (seedOnly) continue;
-        records.push({ type: 'listing', key, runId, sourceId, query: boundedText(query), queryIndex, page, job });
+        records.push({ type: 'listing', key, runId, sourceId, query: boundedText(query), queryIndex, page, ...membersField(job, sourceId), job: withoutPairProvenance(job) });
       }
       if (seedOnly) return [];
       if (records.length > 0 || Number.isSafeInteger(queryIndex)) {
@@ -204,10 +219,34 @@ export function createListingStreamEmitter({
         if (sent.get(key) === mark || (withText.has(key) && !listingHasText(job))) continue; // nothing new to say
         if (listingHasText(job)) withText.add(key);
         sent.set(key, mark);
-        records.push({ type: 'update', key, runId, sourceId, job });
+        records.push({ type: 'update', key, runId, sourceId, ...membersField(job, sourceId), job: withoutPairProvenance(job) });
       }
       await write(records);
       counts.updates += records.length;
+      return records.length;
+    },
+
+    /**
+     * Coordinator runs: what the post-gather screen decided for each member
+     * about listings already written (or dropped from the run since). One
+     * record per row, `{ type: 'member-outcomes', key, runId, sourceId, members }`.
+     * It bypasses the content-mark dedup on purpose: a screen verdict is not
+     * listing content, and the reader must still hear it. A row this run never
+     * sent has nothing for a reader to update, so it is skipped.
+     * `entries` are `{ job, members }`. Returns how many records were written.
+     */
+    async memberOutcomes(entries = []) {
+      const records = [];
+      for (const entry of Array.isArray(entries) ? entries : []) {
+        const job = entry?.job;
+        const key = job ? jobListingStreamKeyFor(job) : null;
+        const sourceId = typeof job?.source === 'string' ? job.source : null;
+        if (!key || !sourceId || !sentKeysBySource.get(sourceId)?.has(key)) continue;
+        if (!entry.members || Object.keys(entry.members).length === 0) continue;
+        records.push({ type: 'member-outcomes', key, runId, sourceId, members: entry.members });
+      }
+      await write(records);
+      if (records.length > 0) counts.memberOutcomes = (counts.memberOutcomes || 0) + records.length;
       return records.length;
     },
 

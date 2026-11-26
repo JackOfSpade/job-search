@@ -60,6 +60,7 @@ export function appRoleHas(role, feature) {
 const MODULE_FEATURE = Object.freeze({
   jobhub: 'jobSearch',
   jobsourcecard: 'jobSearch',
+  jobcoordinator: 'jobSearch',
   jobboard: 'jobBoard',
   jobcard: 'jobBoard',
   jobgroup: 'jobBoard',

@@ -5,7 +5,7 @@
  * One append-only file per Board. Each line is one record; the newest record
  * for a key wins:
  *
- *   row     { key, streamId, runId, state, reason?, mark, planKey?, job? }
+ *   row     { key, streamId, runId, state, reason?, mark, planKey?, job?, verdicts?, scores?, originMemberId? }
  *           A listing and what the Board decided about it:
  *             scored    judged and scored; `job` is the scored row a card is built from
  *             filtered  the search's (or the Board's) preferences ruled it out; `job` kept
@@ -17,6 +17,12 @@
  *           `mark` is what the listing said when it was judged, so the same
  *           listing arriving again unchanged costs nothing and a changed one is
  *           judged again.
+ *           A listing from a Job Search Coordinator is judged once per member
+ *           brief: `verdicts` holds each member's own result, `scores` each
+ *           career snapshot's score, and the row-level state is derived from
+ *           the verdicts (scored > filtered > waiting > unscored > dropped).
+ *           Rows from a single Job Search carry no `verdicts`; rowVerdicts()
+ *           folds them to one entry keyed by their stream.
  *   pos     { streamId, position }   how far this Board has read that stream
  *   run     { streamId, runId, run } the inputs of a search run (its preferences,
  *                                    career data, location), kept so a listing can be
@@ -35,9 +41,80 @@ import { listingContentText } from '../../../../../shared/src/utils/listingConte
 import { normalizeJobListingStreamPosition } from '../../../../../shared/electron/ipc/jobListingStream.js';
 
 export const BOARD_LISTING_STATES = Object.freeze(['scored', 'filtered', 'waiting', 'unscored', 'dropped']);
-export const BOARD_LISTING_DROP_REASONS = Object.freeze(['seen', 'applied', 'deleted', 'language', 'role']);
+export const BOARD_LISTING_DROP_REASONS = Object.freeze(['seen', 'applied', 'deleted', 'language', 'role', 'settings']);
 /** States whose listing text is kept, because it may be judged again. */
 const STATES_WITH_JOB = new Set(['scored', 'filtered', 'waiting', 'unscored']);
+/** A row's state when its member verdicts disagree: the most useful one wins. */
+export const BOARD_VERDICT_STATE_ORDER = Object.freeze(['scored', 'filtered', 'waiting', 'unscored', 'dropped']);
+const MAX_VERDICT_MEMBERS = 64;
+const MAX_SCORE_SNAPSHOTS = 16;
+const SNAPSHOT_ID = /^[a-f0-9]{64}$/u;
+
+const shortString = (value, max = 300) => (typeof value === 'string' && value && value.length <= max ? value : null);
+
+/** One member's verdict, kept only when it is well formed. */
+function normalizeVerdict(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (!BOARD_LISTING_STATES.includes(value.state)) return null;
+  const objectOrNull = item => (item && typeof item === 'object' && !Array.isArray(item) ? item : null);
+  const verdict = {
+    state: value.state,
+    reason: shortString(value.reason, 80),
+    mark: shortString(value.mark, 80),
+    streamId: shortString(value.streamId),
+    runId: shortString(value.runId),
+    planKey: shortString(value.planKey, 80),
+    targetsKey: shortString(value.targetsKey, 80),
+    settingsKey: shortString(value.settingsKey, 80),
+    careerSnapshotId: typeof value.careerSnapshotId === 'string' && SNAPSHOT_ID.test(value.careerSnapshotId) ? value.careerSnapshotId : null,
+    preferenceAssessment: objectOrNull(value.preferenceAssessment),
+    roleScreen: objectOrNull(value.roleScreen),
+  };
+  return Object.fromEntries(Object.entries(verdict).filter(([, item]) => item != null));
+}
+
+export function normalizeBoardVerdicts(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const entries = Object.entries(value).slice(0, MAX_VERDICT_MEMBERS)
+    .map(([memberId, verdict]) => [shortString(memberId), normalizeVerdict(verdict)])
+    .filter(([memberId, verdict]) => memberId && verdict);
+  return entries.length > 0 ? Object.fromEntries(entries) : null;
+}
+
+export function normalizeBoardScores(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const entries = Object.entries(value).slice(0, MAX_SCORE_SNAPSHOTS)
+    .filter(([snapshotId, score]) => SNAPSHOT_ID.test(snapshotId) && score && typeof score === 'object' && !Array.isArray(score)
+      && Number.isFinite(Number(score.matchScore)));
+  return entries.length > 0 ? Object.fromEntries(entries) : null;
+}
+
+/**
+ * Each member's verdict on a row. A row from a single Job Search has none
+ * saved; it is read as one verdict, keyed by the stream that delivered it.
+ */
+export function rowVerdicts(row) {
+  if (!row || typeof row !== 'object') return {};
+  if (row.verdicts && typeof row.verdicts === 'object') return row.verdicts;
+  const memberId = row.streamId || '';
+  return {
+    [memberId]: {
+      state: row.state,
+      ...(row.reason ? { reason: row.reason } : {}),
+      ...(row.mark ? { mark: row.mark } : {}),
+      ...(row.streamId ? { streamId: row.streamId } : {}),
+      ...(row.runId ? { runId: row.runId } : {}),
+      ...(row.planKey ? { planKey: row.planKey } : {}),
+      ...(row.job?.careerSnapshotId ? { careerSnapshotId: row.job.careerSnapshotId } : {}),
+    },
+  };
+}
+
+/** The row-level state of a set of member verdicts. */
+export function derivedBoardRowState(verdicts) {
+  const states = new Set(Object.values(verdicts || {}).map(verdict => verdict?.state).filter(Boolean));
+  return BOARD_VERDICT_STATE_ORDER.find(state => states.has(state)) || 'dropped';
+}
 
 /**
  * A resumed search announces its run again. Earlier builds left the preference
@@ -98,6 +175,9 @@ function applyRecord(state, record) {
       reason: typeof record.reason === 'string' ? record.reason : null,
       mark: typeof record.mark === 'string' ? record.mark : null,
       ...(typeof record.planKey === 'string' ? { planKey: record.planKey } : {}),
+      ...(normalizeBoardVerdicts(record.verdicts) ? { verdicts: normalizeBoardVerdicts(record.verdicts) } : {}),
+      ...(normalizeBoardScores(record.scores) ? { scores: normalizeBoardScores(record.scores) } : {}),
+      ...(shortString(record.originMemberId) ? { originMemberId: record.originMemberId } : {}),
       job: STATES_WITH_JOB.has(record.state) && record.job && typeof record.job === 'object' ? record.job : null,
       at: Number(record.at) || 0,
     });
@@ -204,7 +284,10 @@ export async function compactBoardListingStore(storePath, { now, minRecords = 20
     }
     for (const row of state.rows.values()) {
       lines.push({ t: 'row', key: row.key, streamId: row.streamId, runId: row.runId, state: row.state,
-        ...(row.reason ? { reason: row.reason } : {}), mark: row.mark, ...(row.planKey ? { planKey: row.planKey } : {}), ...(row.job ? { job: row.job } : {}), at: row.at || at });
+        ...(row.reason ? { reason: row.reason } : {}), mark: row.mark, ...(row.planKey ? { planKey: row.planKey } : {}),
+        ...(row.verdicts ? { verdicts: row.verdicts } : {}), ...(row.scores ? { scores: row.scores } : {}),
+        ...(row.originMemberId ? { originMemberId: row.originMemberId } : {}),
+        ...(row.job ? { job: row.job } : {}), at: row.at || at });
     }
     for (const [streamId, status] of state.statuses) lines.push({ t: 'status', streamId, status, at });
     // Positions last, as in every append: never a position ahead of its rows.

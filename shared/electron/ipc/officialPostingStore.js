@@ -376,3 +376,23 @@ export async function officialPostingView(job, { store, refetch, requireSemantic
     description, officialPosting: posting,
   };
 }
+
+/**
+ * Read-only: the full official text already stored for a scraped card, or null.
+ * Uses the same alias lookup and scraped-identity check as the official view,
+ * and returns text only for a found record at a full-text level. Nothing is
+ * written, fetched or repaired here. Pass `store` in tests; otherwise the
+ * host's shared store is used.
+ */
+export async function findOfficialPostingTextForCard(card, { store } = {}) {
+  try {
+    if (!store) store = (await import('./officialPostingService.js')).getOfficialPostingStore();
+    if (typeof store?.find !== 'function' || typeof store?.readText !== 'function') return null;
+    const record = await store.find(card);
+    if (!record || !officialPostingRecordMatchesScrapedIdentity(card, record)) return null;
+    const posting = normalizeOfficialPosting(record.officialPosting);
+    if (!posting || posting.outcome !== 'found' || !TEXT_LEVELS.has(posting.level) || !posting.contentHash) return null;
+    const text = await store.readText(posting.contentHash);
+    return typeof text === 'string' && text.trim() ? { text, record } : null;
+  } catch { return null; }
+}

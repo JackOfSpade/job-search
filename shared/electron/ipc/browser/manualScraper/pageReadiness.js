@@ -92,6 +92,16 @@ export function describeRefusedChecks(sourceId) {
     ? `kept reloading its verification page by itself (${CHALLENGE_SELF_RELOAD_MAX} times in a row) and never offered a check to solve`
     : `served its verification check again after ${CHALLENGE_LOOP_MAX_ATTEMPTS} solved attempts`;
 }
+/**
+ * Why the site's check wait ended in a skip: 'reloading-without-a-check' (the
+ * check page kept reloading itself and offered nothing to solve),
+ * 'refused-after-input' (solved attempts were served the check again) or null
+ * when no refusal is remembered. Warnings carry it as `cause` so a reader can
+ * tell the two apart under the one 'session-blocked' code.
+ */
+export function refusedCheckCause(sourceId) {
+  return challengeLoopRemembered(sourceId) ? (challengeLoopSeenAt.get(sourceId)?.cause || null) : null;
+}
 /** True when this source's last check wait ended because the site kept refusing solved checks. */
 export function sourceRefusedSolvedChecks(sourceId) {
   return challengeLoopRemembered(sourceId);

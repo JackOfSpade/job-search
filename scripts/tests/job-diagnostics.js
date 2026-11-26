@@ -284,6 +284,51 @@ export default [
     },
   },
   {
+    name: 'Official posting audit totals cover every card and the sample keeps missed lookups ahead of settled cards',
+    run() {
+      // A complete found record, as research-gate.js builds one, so it reads as verified (settled).
+      const found = (i) => ({ id: `synthetic-tot-found-${i}`, type: 'jobcard', data: { officialPosting: {
+        level: 'L2', outcome: 'found', employer: 'Northwind Labs', title: 'Platform Engineer',
+        sourceUrl: `https://careers.northwind.example.test/jobs/${i}`, officialApplyUrl: `https://careers.northwind.example.test/jobs/${i}/apply`,
+        ats: 'ashby', tenant: 'northwind-synthetic', fetchedAt: '2026-01-01T00:00:00.000Z', contentHash: String(i).padStart(64, '0'),
+        trail: ['careers-page', 'semantic-match-v1'], semanticMatch: { version: 1, inputHash: 'a'.repeat(64), sourceHash: 'b'.repeat(64) } } } });
+      const absent = Array.from({ length: 5 }, (_, i) => ({ id: `synthetic-tot-absent-${i}`, type: 'jobcard', data: {} }));
+      const snapshot = collectOfficialPostingReport([...Array.from({ length: 1100 }, (_, i) => found(i)), ...absent]);
+      assert(snapshot.rows.length === 1000, 'the sample is capped');
+      const shownIds = new Set(snapshot.rows.map(row => row.id));
+      assert(absent.every(card => shownIds.has(card.id)), 'a lookup that is due but missing survives 1100 settled cards');
+      assert(snapshot.totals.record.absent === 5 && snapshot.totals.record.valid === 1100);
+      const report = buildOfficialPostingSnapshot([], snapshot);
+      assert(report.includes('All cards records: valid=1100 · absent=5 · invalid=0'), report);
+      assert(report.includes('All cards outcomes:') && report.includes('found=1100') && report.includes('none=5') && report.includes('verified=1100'),
+        'cards without a record are counted in the levels and outcomes totals too');
+      const hostile = buildOfficialPostingSnapshot([], { rows: [], totals: { record: { valid: 'PRIVATE_X', PRIVATE_KEY: 5 } } });
+      assert(!hostile.includes('PRIVATE_'), 'renderer totals are limited to known codes and integers');
+    },
+  },
+  {
+    name: 'Salary audit totals cover every card and the sample keeps verdict cards first',
+    run() {
+      const plain = Array.from({ length: 1003 }, (_, i) => ({ id: `synthetic-pay-plain-${i}`, type: 'jobcard', data: {} }));
+      const verdict = { id: 'synthetic-pay-verdict', type: 'jobcard', data: { compensationAssessment: {
+        status: 'competitive', reasonCode: 'compared', offered: { min: 100000, max: 130000, currency: 'CAD', period: 'annual' },
+        competitiveRange: { min: 90000, max: 120000, currency: 'CAD', period: 'annual' } } } };
+      const snapshot = collectJobCompensationReport([...plain, verdict]);
+      assert(snapshot.rows.length === 1000 && snapshot.inspectedCards === 1004);
+      assert(Object.values(snapshot.totals.status).reduce((a, b) => a + b, 0) === 1004, 'tallies span all cards');
+      const notEvaluated = snapshot.totals.status.not_evaluated || 0;
+      const kept = snapshot.rows.filter(row => row.status !== 'not_evaluated').length;
+      assert(kept === 1004 - notEvaluated, 'every non-not_evaluated card must be in the sample');
+      const report = buildJobCompensationSnapshot([], snapshot);
+      assert(report.includes('All cards verdicts:') && report.includes(`not_evaluated=${notEvaluated}`));
+      const hostile = buildJobCompensationSnapshot([], { rows: [], totals: { status: { PRIVATE_S: 4, uncertain: 'x' } } });
+      assert(!hostile.includes('PRIVATE_'));
+      assert(hostile.includes('unlisted=4'), 'an unknown code is counted as one unlisted sum, never named');
+      const fallback = buildJobCompensationSnapshot([], { rows: [], totals: { reason: { other: 3 }, offerReason: { unknown: 2 } } });
+      assert(fallback.includes('other=3') && fallback.includes('unknown=2'), 'the collector fallback codes are shown, so each line adds up');
+    },
+  },
+  {
     name: 'Official posting audit bounds cyclic and oversized graphs and reports omitted cards',
     run() {
       const nodes = Array.from({ length: 20_001 }, (_, index) => ({ id: `synthetic-bounded-${index}`, type: 'jobcard', data: {} }));
@@ -523,6 +568,28 @@ export default [
       assert(manualSelection.map(job => job.jobId).join(',') === 'fresh-manual-a,fresh-manual-b',
         'the live manual walker backfills past old and duplicate cards before reaching its source cap');
       return { google: google.length, indeed: indeed.length, overflow: result.sourceStats.google.capDropped, manual: manualSelection.length };
+    },
+  },
+  {
+    name: 'Paste handoff receipts carry the same one-way job digest as APPCORRECT, so interleaved jobs are distinguishable',
+    run: async () => {
+      const { applicationJobDigest } = await import('../../shared/electron/ipc/applicationCorrectionDiagnostics.js');
+      _resetPasteHandoffDiagnostics();
+      try {
+        recordPasteHandoffDiagnostic({ jobId: 'RAW_JOB_ALPHA', stage: 'convert', outcome: 'accepted', revision: 14, logCount: 14 });
+        recordPasteHandoffDiagnostic({ jobId: 'RAW_JOB_BETA', stage: 'pick', outcome: 'accepted', revision: 15, logCount: 15 });
+        recordPasteHandoffDiagnostic({ stage: 'write', outcome: 'accepted', revision: 0, logCount: 1 });
+        const markdown = buildPasteHandoffDiagnosticsMarkdown();
+        const a = applicationJobDigest('RAW_JOB_ALPHA');
+        const b = applicationJobDigest('RAW_JOB_BETA');
+        assert(/^[0-9a-f]{10}$/.test(a) && a !== b, 'digest is 10 hex and differs per job');
+        assert(markdown.includes(`job #${a} · stage \`convert\``) && markdown.includes(`job #${b} · stage \`pick\``),
+          'each row names its job digest');
+        assert(!markdown.includes('job #unknown') && !markdown.includes('RAW_JOB'), 'a row with no job id prints no digest and no raw id appears');
+        assert(markdown.includes('raw job IDs'), 'the privacy header says only raw ids are withheld');
+      } finally {
+        _resetPasteHandoffDiagnostics();
+      }
     },
   },
   {
@@ -4507,6 +4574,33 @@ export default [
     },
   },
 {
+    name: 'job recovery diagnostics total the per-source already-handled-elsewhere counters into one receipt line',
+    run: () => {
+      const telemetry = getJobsTelemetry();
+      const savedPipeline = telemetry.pipeline;
+      const dir = fs.mkdtempSync(path.join('/tmp', 'ic-job-elsewhere-receipt-'));
+      const canvas = path.join(dir, 'canvas.json');
+      const nodeId = 'elsewhere-hub';
+      try {
+        telemetry.pipeline = null;
+        fs.writeFileSync(path.join(dir, 'canvas.jobs-last-run.json'), JSON.stringify({
+          runId: 'run-elsewhere', nodeId, startedAt: 1_700_100_000_000, completedAt: 1_700_100_093_000,
+          terminal: { status: 'completed', outcome: 'populated' }, stagingStarted: true, cleanup: { attempted: true, cleared: true },
+          funnel: { raw: 5, relevanceDropped: 0, deduped: 5, ageDropped: 0, roleDropped: 0, historyDropped: 0, descriptionEvidenceDropped: 0, kept: 5 },
+          sources: {
+            indeed: { count: 3, readElsewhereSkipped: 40, officialPostingSkipped: 2 },
+            linkedin: { count: 2, readElsewhereSkipped: 5, shownElsewhereDropped: 7 },
+          },
+        }), 'utf8');
+        const recovery = buildJobRecoverySnapshot(canvas, new Set([nodeId]));
+        assert(recovery.includes('Listings not re-read: 45 read on another platform this run · 7 shown earlier on another platform · 2 official posting text already saved'), recovery);
+      } finally {
+        telemetry.pipeline = savedPipeline;
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+{
     name: 'job recovery diagnostics retain a redacted prior-process terminal receipt and call absence unknown',
     run: () => {
       const telemetry = getJobsTelemetry();
@@ -6290,6 +6384,13 @@ export default [
           && extractorSource.includes('applyGuestFallback')
           && extractorSource.includes('const attempted = attemptedIndexes.size'),
         'LinkedIn enrichment must prefer the verified profile page, fall back once to the guest SEO page when needed, and report unique attempted jobs rather than a rotation-sensitive index');
+        assert(extractorSource.includes('AUTH_FALLBACK_THRESHOLD = 3')
+          && extractorSource.includes('beginRowGuest')
+          && extractorSource.includes('endRowGuest')
+          && extractorSource.includes('guestFallbackTrail')
+          && extractorSource.includes('evalMsg')
+          && extractorSource.includes('closedRows'),
+        'One failing authenticated LinkedIn row must get a per-row guest fetch and only a run of failures may demote the pass; the fallback reason/row/time, eval-error message and closed-row count must be recorded');
         assert(jobsSource.includes('sameIp.skip && !preferAuthenticated')
           && snapshotSource.includes('profile session → guest fallback'),
         'A previous guest wall must not suppress a verified-session Solve, and the report must disclose an authenticated-to-guest fallback');
@@ -8454,12 +8555,46 @@ export default [
           && report.includes('2 Google keyword query/queries issued (values withheld)')
           && !report.includes('Camera Operator') && !report.includes('Toronto, ON'),
           'report retains query counts without exporting role or location input');
-        assert(report.includes('Per source (provider returned → retained before target-role/history/evidence gates): google=3 → 2')
+        assert(report.includes('Per source (provider returned → kept after relevance screen, same-platform dedup and cap; age, cross-platform, role, history and evidence stages count at their own cut-points): google=3 → 2')
           && !report.includes('Per source (raw gathered)'),
         'per-source counts distinguish provider-returned candidates from the pre-target-role/history/evidence-gate rows');
         assert(report.includes('Found (raw): 3 → title-relevance-dropped 1 → after dedup: 2 → age-dropped: 0 → history-dropped: 0 → **new: 2**')
           && !report.includes('→ deduped 2 → age-dropped 0 → already-seen/history 0'),
         'funnel labels make survivor counts and dropped counts unambiguous');
+      } finally {
+        Object.assign(telemetry, saved);
+      }
+      return { ok: true };
+    },
+  },
+{
+    name: 'job pipeline report: a checkpoint-restored source and a stopped stage are not rendered as 0 -> N or completed',
+    run: () => {
+      const telemetry = getJobsTelemetry();
+      const saved = {
+        nodeId: telemetry.nodeId, windowId: telemetry.windowId, search: telemetry.search, resolves: telemetry.resolves,
+        indeedSession: telemetry.indeedSession,
+      };
+      Object.assign(telemetry, {
+        nodeId: 'restored-row-diagnostics', windowId: null, resolves: {},
+        search: {
+          ts: Date.now(), queries: 1, raw: 5, relevanceDropped: 0, deduped: 5, ageDropped: 0, historyDropped: 0, kept: 5,
+          bySource: {
+            ziprecruiter: { count: 371, providerGathered: 0, restoredRows: 371 },
+            dice: { count: 4 },
+          },
+        },
+        indeedSession: { ts: Date.now(), recordedAt: Date.now(), preflightStatus: 'authenticated' },
+      });
+      try {
+        const report = buildJobsPipelineSnapshot(new Set(['restored-row-diagnostics']), null, null);
+        assert(report.includes('ziprecruiter=traversal unavailable (this attempt 0 + 371 restored from checkpoint) → 371')
+          && !report.includes('ziprecruiter=0 → 371')
+          && report.includes('dice=n/a → 4'),
+        'per-source row keeps this-attempt traversal and restored rows separate and never falls back to the retained count');
+        assert(report.includes('Browser session preflight — Indeed · recorded')
+          && report.includes('preflight start time not captured'),
+        'preflight heading says when the result was recorded, not that the preflight ran then');
       } finally {
         Object.assign(telemetry, saved);
       }
@@ -8642,8 +8777,8 @@ export default [
           }],
         }), 'utf8');
         const staleReport = buildJobsPipelineSnapshot(new Set(['snapshot-correlation-diagnostics']), null, null);
-        assert(staleReport.includes('Per source (provider returned → retained before target-role/history/evidence gates): weworkremotely=100 → 0')
-          && !staleReport.includes('provider returned → retained before target-role/history/evidence gates): (none)'),
+        assert(staleReport.includes('Per source (provider returned → kept after relevance screen, same-platform dedup and cap; age, cross-platform, role, history and evidence stages count at their own cut-points): weworkremotely=100 → 0')
+          && !staleReport.includes('provider returned → kept after relevance screen, same-platform dedup and cap; age, cross-platform, role, history and evidence stages count at their own cut-points): (none)'),
         'whole-feed provider rows remain visible even when title admission retains none');
         assert(staleReport.includes('Saved scrape snapshot does not match the current search run')
           && staleReport.includes('Snippet, salary, and field-quality checks were skipped')

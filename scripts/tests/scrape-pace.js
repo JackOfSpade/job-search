@@ -17,7 +17,7 @@ import {
   sourceRefusedSolvedChecks,
   waitForReady,
 } from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
-import { describeRefusedChecks } from '../../shared/electron/ipc/browser/manualScraper/pageReadiness.js';
+import { describeRefusedChecks, refusedCheckCause } from '../../shared/electron/ipc/browser/manualScraper/pageReadiness.js';
 import { notePaceListCheckStop, notePaceTitleScreen } from '../../shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js';
 import { readFileSync } from 'node:fs';
 import { buildJobsPipelineSnapshot, renderScrapePaceLines } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
@@ -386,7 +386,9 @@ export default [{
     assert(painted.some(state => /reloading its check by itself and has not offered anything to click \(2 of 5 reloads/u.test(state.status)), 'the person is told there is nothing to click');
     assert.match(describeRefusedChecks(SOURCE), /kept reloading its verification page by itself \(5 times in a row\) and never offered a check to solve/u);
     assert.match(JSON.stringify(report()), /challenge-loop ZipRecruiter.*ended=reloading-without-a-check reloaded-itself-untouched=5/u);
+    assert.equal(refusedCheckCause(SOURCE), 'reloading-without-a-check', 'the skip warning can carry the cause');
     resetChallengeLoopMemory();
+    assert.equal(refusedCheckCause(SOURCE), null);
     assert.match(describeRefusedChecks(SOURCE), /served its verification check again after 3 solved attempts/u);
   },
 }, {
@@ -489,5 +491,22 @@ export default [{
     for (const call of ["resetScrapePace('indeed'", "notePaceListPage('indeed'", "notePaceTitleScreen('indeed'", "notePaceListCheckStop('indeed'"]) {
       assert.ok(indeed.includes(call), call);
     }
+  },
+}, {
+  name: 'Indeed records its own source, query and challenge rows and the preflight time',
+  async run() {
+    const src = readFileSync(new URL('../../apps/job-search/electron/extractors/indeedBrowser.js', import.meta.url), 'utf8');
+    for (const phase of ["phase: 'source-start'", "phase: 'query-start'", "phase: 'challenge-detected'", "phase: 'source-finished'", 'preflightAt']) {
+      assert.ok(src.includes(phase), phase);
+    }
+    const { getChallengeSignals } = await import('../../shared/electron/extractors/indeedChallenge.js');
+    const page = {
+      url: () => 'https://www.indeed.com/jobs?q=x',
+      evaluate: async () => ({ bodyChallenge: true, reason: 'cf-verify-text', interactive: false, normalContent: false, bodyTextLength: 120 }),
+    };
+    const signals = await getChallengeSignals(page);
+    assert.equal(signals.reason, 'cf-verify-text');
+    assert.equal(signals.normalContent, false);
+    assert.equal(signals.bodyTextLength, 120);
   },
 }];

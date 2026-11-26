@@ -624,6 +624,9 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
     // the live hub token here: an old rendered card with no token must not
     // become authorized merely because a newer Board pause uses that hub.
     const hubDataAtClick = getNode(data.hubId)?.data || {};
+    // A Coordinator's pairs each carry their own location, so its source
+    // cards send no single location (the main process reads the pair's).
+    const ownerIsCoordinator = getNode(data.hubId)?.type === 'jobcoordinator';
     if (hubDataAtClick.providerPhaseAwaitingResume === true || sourceActionRecoveryFenced) {
       addToast({
         title: providerRecoveryReadiness.status === 'pending' ? 'Checking Saved Recovery' : 'Resume Job Search First',
@@ -793,7 +796,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
             resumeState,
             collectionLimits: normalizeJobCollectionLimits(hubData.collectionLimits),
             enabledSourceIds: hubData.enabledSourceIds,
-            preferredLocation: hubData.canonicalLocation || '',
+            preferredLocation: ownerIsCoordinator ? '' : (hubData.canonicalLocation || ''),
           }
         : {
             sourceId: data.sourceId,
@@ -814,7 +817,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         operation: continuationOperation,
         sourceId: data.sourceId,
         searchWindow: hubData.searchWindow || null,
-        canonicalLocation: hubData.canonicalLocation || hubData.preferredLocation || '',
+        canonicalLocation: ownerIsCoordinator ? '' : (hubData.canonicalLocation || hubData.preferredLocation || ''),
         generationFingerprint: `${hubData.resultDisposition || ''}:${moduleFingerprint(hubData.scoredJobs)}:${moduleFingerprint(hubData.pendingJobs)}`,
         ...(!continuationIntent?.intentId || continuationIntent.operationInputFingerprint
           ? { operationInput: continuationOperationInput }
@@ -873,7 +876,12 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           allowManualResume: true,
         });
         if (begun?.success !== true || begun?.ok !== true || !begun?.intent?.intentId) {
-          throw new Error('This source recovery restart checkpoint could not be committed.');
+          // Carry the host's fixed refusal code into the error so the event
+          // log and bug report show WHY (e.g. parent-artifact-too-large).
+          const refusal = typeof begun?.reason === 'string' && /^[a-z0-9-]{1,64}$/.test(begun.reason)
+            ? begun.reason
+            : (typeof begun?.error === 'string' ? 'ipc-error' : 'unknown');
+          throw new Error(`This source recovery restart checkpoint could not be committed (${refusal}).`);
         }
         continuationIntent = begun.intent;
         // Public intents contain durable identity hashes, not the canvas path.
@@ -973,6 +981,8 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           jobRunId,
           operationAuthority: continuationIntent.operationAuthority,
           preferredLocation: getNode(data.hubId)?.data?.canonicalLocation || '',
+          // Placed after the line above so a Coordinator's pairs keep their own locations.
+          ...(ownerIsCoordinator ? { preferredLocation: '' } : {}),
           // Legacy snapshot/display data only — the deterministic post-search
           // title gate this used to feed (jobTitleMatch.js) is gone. Role
           // screening now happens once per run via screenJobRolesByTitle
@@ -1004,6 +1014,8 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           jobRunId,
           operationAuthority: continuationIntent.operationAuthority,
           preferredLocation: getNode(data.hubId)?.data?.canonicalLocation || '',
+          // Placed after the line above so a Coordinator's pairs keep their own locations.
+          ...(ownerIsCoordinator ? { preferredLocation: '' } : {}),
           secondTabUrl: pendingWarning?.openSecondTab ? pendingUrl : null,
           continuationIntentId: continuationIntent.intentId,
           continuationLeaseToken,
@@ -1992,7 +2004,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
             style={{ width: `${progressDisplay.percent}%`, backgroundColor: accentColor }}
           />
         </div>}
-        {liveProgress?.detail && <div className="mt-1 text-[8px] leading-snug text-white/40 break-words">
+        {liveProgress?.detail && <div className="mt-1 min-h-[22px] line-clamp-2 text-[8px] leading-snug text-white/40 break-words">
           {liveProgress.detail}
         </div>}
       </div>}

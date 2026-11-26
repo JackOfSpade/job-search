@@ -1,4 +1,5 @@
 import { normalizeJobAnalysisClearRunId } from './jobAnalysisRecovery.js';
+import { isJobSearchRunOwnerType } from './jobRunOwner.js';
 import { jobBoardCareerOverrideRunIds } from './jobBoardCareerOverride.js';
 import { INTERVIEW_RUN_ID_RE, MAX_RETIREMENT_RECEIPTS } from './interviewRunIdGrammar.js';
 
@@ -638,7 +639,7 @@ export function restoreJobWorkflowSnapshots(liveNodes, snapshotNodes, workflowNo
     'evaluating-preferences', 'scoring',
   ]);
   const stableLiveSearchIds = new Set((Array.isArray(liveNodes) ? liveNodes : [])
-    .filter(node => node?.type === 'jobhub'
+    .filter(node => isJobSearchRunOwnerType(node?.type)
       && workflowIds.has(node.id)
       && !transientSearchStates.has(node.data?.hubState))
     .map(node => node.id));
@@ -654,7 +655,7 @@ export function restoreJobWorkflowSnapshots(liveNodes, snapshotNodes, workflowNo
     // preflight snapshot is no longer authoritative for those cards: restoring
     // it would resurrect warnings/progress that the exact rollback removed.
     if (node.type === 'jobsourcecard' && stableLiveSearchIds.has(node.data?.hubId)) return node;
-    if (node.type !== 'jobhub') return snapshot;
+    if (!isJobSearchRunOwnerType(node.type)) return snapshot;
     // Exact Board rollback and re-analysis cancellation both publish a stable
     // live state. Prefer it to the mid-run preflight snapshot.
     if (!transientSearchStates.has(node.data?.hubState)) return node;
@@ -694,7 +695,7 @@ export function collectDeletedJobRunDiscards(nodes, canvasFilePath) {
   const discards = [];
   const seen = new Set();
   walkCanvasNodesBounded(nodes, node => {
-      if (node?.type === 'jobhub') {
+      if (isJobSearchRunOwnerType(node?.type)) {
         const nodeId = node.id || null;
         const runId = node.data?.jobRunId || null;
         const key = `${nodeId || ''}\u0000${runId || ''}`;
@@ -772,7 +773,7 @@ export function collectDeletedJobAnalysisDiscards(nodes, canvasFilePath, cleared
   const discards = [];
   const seen = new Set();
   walkCanvasNodesBounded(nodes, node => {
-      if (node?.type === 'jobhub') {
+      if (isJobSearchRunOwnerType(node?.type)) {
         const nodeId = typeof node.id === 'string' && node.id ? node.id : null;
         const rawRunId = node.data?.jobRunId || null;
         // A malformed persisted run token must not turn an otherwise safe

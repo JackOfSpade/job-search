@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  coordinatorLastCompletedRunAt,
+  coordinatorRunLimits,
+  coordinatorSnapshotSetId,
+  coordinatorUnionSources,
+  isJobCoordinatorEnabled,
+  memberRunInputs,
+  mergeCoordinatorQueries,
+  pairPageLimit,
+} from '../../shared/src/utils/jobCoordinatorPlan.js';
+import { getCoordinatorMembers, getMemberCoordinatorId } from '../../shared/src/utils/jobCoordinatorTopology.js';
+import { isJobSearchRunOwnerType } from '../../shared/src/utils/jobRunOwner.js';
+import { withCrossProcessLock } from '../../shared/electron/utils/crossProcessLock.js';
+import { coordinatorSeenMatcher, loadCoordinatorHistory, partitionCoordinatorSeen, recordCoordinatorJudged, recordCoordinatorShown } from '../../shared/electron/ipc/jobCoordinatorHistory.js';
+import { appendJobsHistory } from '../../shared/electron/ipc/jobsHistory.js';
+import { createCoordinatorSavingsRecorder } from '../../apps/job-search/electron/ipc/jobs/coordinatorSavings.js';
+
+const sha = text => crypto.createHash('sha256').update(text).digest('hex');
+const A = 'a'.repeat(64);
+const B = 'b'.repeat(64);
+
+export default [
+  {
+    name: 'coordinator plan: queries merge only when text and location both match, keeping who asked',
+    async run() {
+      const merged = mergeCoordinatorQueries([
+        { memberId: 'm1', canonicalLocation: 'Toronto, ON', countryScope: 'Canada', queries: ['Data Analyst', 'Sr. Data Analyst'] },
+        { memberId: 'm2', canonicalLocation: 'toronto, on', countryScope: 'Canada', queries: ['data  analyst', 'Senior Data Analyst'] },
+        { memberId: 'm3', canonicalLocation: '', countryScope: '', queries: ['Data Analyst'] },
+      ]);
+      assert.deepEqual(merged.queries, ['Data Analyst', 'Sr. Data Analyst', 'Senior Data Analyst', 'Data Analyst']);
+      assert.deepEqual(merged.queryMembers, [['m1', 'm2'], ['m1'], ['m2'], ['m3']]);
+      assert.deepEqual(merged.queryLocations, ['Toronto, ON', 'Toronto, ON', 'toronto, on', '']);
+    },
+  },
+  {
+    name: 'coordinator plan: limits sum rows, take the deepest pages, and any Auto member makes it Auto',
+    async run() {
+      const a = { memberId: 'a', collectionLimits: { jobsPerPlatform: 100, pagesPerPlatform: 3 } };
+      const b = { memberId: 'b', collectionLimits: { jobsPerPlatform: 50, pagesPerPlatform: 5 } };
+      const auto = { memberId: 'c', collectionLimits: { jobsPerPlatform: null, pagesPerPlatform: null } };
+      assert.deepEqual(coordinatorRunLimits([a, b]), { jobsPerPlatform: 150, pagesPerPlatform: 5 });
+      assert.deepEqual(coordinatorRunLimits([a, auto]), { jobsPerPlatform: null, pagesPerPlatform: null });
+      assert.equal(pairPageLimit([a, b], ['a']), 3);
+      assert.equal(pairPageLimit([a, b], ['a', 'b']), 5);
+      assert.equal(pairPageLimit([a, auto], ['a', 'c']), null);
+    },
+  },
+  {
+    name: 'coordinator plan: snapshot-set id, union sources, earliest anchor and Board run inputs',
+    async run() {
+      const members = [
+        { memberId: 'x', careerSnapshotId: B, enabledSourceIds: ['indeed', 'dice'], lastCompletedRunAt: 200, jobPreferences: 'p' },
+        { memberId: 'y', careerSnapshotId: A, enabledSourceIds: ['dice', 'linkedin'], lastCompletedRunAt: 100 },
+        { memberId: 'z', careerSnapshotId: A, enabledSourceIds: [], lastCompletedRunAt: 300 },
+      ];
+      assert.equal(coordinatorSnapshotSetId(members, sha), sha(`${A}\n${B}`));
+      assert.deepEqual(coordinatorUnionSources(members), ['indeed', 'dice', 'linkedin']);
+      assert.equal(coordinatorLastCompletedRunAt(members), 100);
+      assert.equal(coordinatorLastCompletedRunAt([...members, { memberId: 'w' }]), null, 'a first-run member means a full lookback');
+      assert.equal(memberRunInputs(members).x.jobPreferences, 'p');
+      assert.equal(isJobCoordinatorEnabled({ jobCoordinator: true }), true);
+      assert.equal(isJobCoordinatorEnabled(undefined), false);
+    },
+  },
+  {
+    name: 'coordinator topology: members are Job Searches joined by an edge either way; owners include the Coordinator',
+    async run() {
+      const nodes = [
+        { id: 'c', type: 'jobcoordinator' }, { id: 'h1', type: 'jobhub' }, { id: 'h2', type: 'jobhub' },
+        { id: 'b', type: 'jobboardlink' },
+      ];
+      const edges = [{ source: 'c', target: 'h1' }, { source: 'h2', target: 'c' }, { source: 'c', target: 'b' }, { source: 'h1', target: 'c' }];
+      assert.deepEqual(getCoordinatorMembers('c', nodes, edges), ['h1', 'h2']);
+      assert.equal(getMemberCoordinatorId('h2', nodes, edges), 'c');
+      assert.equal(getMemberCoordinatorId('b', nodes, edges), null);
+      assert.equal(isJobSearchRunOwnerType('jobcoordinator'), true);
+      assert.equal(isJobSearchRunOwnerType('jobboard'), false);
+    },
+  },
+  {
+    name: 'cross-process lock: one holder at a time, and a dead owner\'s lock is taken over',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xproc-lock-'));
+      const lock = path.join(dir, 'x.lock');
+      try {
+        const order = [];
+        await Promise.all([1, 2, 3].map(n => withCrossProcessLock(lock, async () => {
+          order.push(`in${n}`);
+          await new Promise(r => setTimeout(r, 20));
+          order.push(`out${n}`);
+        }, { pollMs: 5 })));
+        for (let i = 0; i < order.length; i += 2) assert.equal(order[i].slice(2), order[i + 1].slice(3), `holders must not overlap: ${order}`);
+        assert.equal(fs.existsSync(lock), false, 'the lock is released');
+        fs.writeFileSync(lock, JSON.stringify({ pid: 999999999, t: Date.now(), token: 'dead' }));
+        assert.equal(await withCrossProcessLock(lock, async () => 'ran', { pollMs: 5, timeoutMs: 500 }), 'ran');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+
+  {
+    name: 'coordinator history: a member\'s judged or shown listing is skipped only for that member, and only while its key is current',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coord-history-'));
+      const canvas = path.join(dir, 'canvas.json');
+      fs.writeFileSync(canvas, '{}');
+      try {
+        const listing = { source: 'indeed', company: 'Acme', title: 'Data Analyst', location: 'Austin, TX', url: 'https://www.indeed.com/viewjob?jk=1' };
+        const other = { ...listing, title: 'Carpenter', url: 'https://www.indeed.com/viewjob?jk=2' };
+        const a = { memberId: 'A', jobPreferences: 'a', jobPreferencePlan: { titles: ['Data Analyst'] }, countryScope: 'US', canonicalLocation: '' };
+        const b = { memberId: 'B', jobPreferences: 'b', jobPreferencePlan: { titles: ['Carpenter'] }, countryScope: 'US', canonicalLocation: '' };
+        await recordCoordinatorJudged(canvas, [{ job: listing, member: b, kind: 'role' }]);
+        await recordCoordinatorShown(canvas, [{ job: listing, member: a }]);
+        let history = await loadCoordinatorHistory(canvas);
+        assert.deepEqual(coordinatorSeenMatcher([a, b], history)(listing), { seen: true, unseenMembers: [] });
+        assert.deepEqual(coordinatorSeenMatcher([a, b], history)(other).unseenMembers.sort(), ['A', 'B']);
+        // B edits its titles: its old role verdict no longer counts.
+        const bEdited = { ...b, jobPreferencePlan: { titles: ['Carpenter', 'Data Analyst'] } };
+        assert.deepEqual(coordinatorSeenMatcher([a, bEdited], history)(listing).unseenMembers, ['B']);
+        const parts = partitionCoordinatorSeen([listing, other], [a, bEdited], history);
+        assert.equal(parts.removed.length, 0, 'a listing one member has not seen stays in the run');
+        // A legacy brief-less row counts for every member.
+        await appendJobsHistory(canvas, [other]);
+        history = await loadCoordinatorHistory(canvas);
+        assert.equal(coordinatorSeenMatcher([a, bEdited], history)(other).seen, true);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+
+  {
+    name: 'coordinator savings: shared opens count once, each member is credited only its own reach, extras and overlap are reported',
+    async run() {
+      // Pair 0: both members asked. Pair 1: only A. Pair 2: only B.
+      const ctx = {
+        members: [
+          { memberId: 'A', collectionLimits: { jobsPerPlatform: null, pagesPerPlatform: null } },
+          { memberId: 'B', collectionLimits: { jobsPerPlatform: 1, pagesPerPlatform: 1 } },
+        ],
+        pairMembers: [['A', 'B'], ['A'], ['B']],
+        titleGroups: [{ key: 'ga', memberIds: ['A'] }, { key: 'gb', memberIds: ['B'] }],
+      };
+      const row = (n, pairs, roleScreens = {}) => ({ title: `T${n}`, company: 'C', location: 'L', url: `https://www.glassdoor.com/job-listing/x?jl=${n}`, pairIndexes: pairs, roleScreens });
+      const rec = createCoordinatorSavingsRecorder(ctx);
+      rec.recordPage({ sourceId: 'glassdoor', page: 1, jobs: [row(1, [0]), row(2, [0], { B: { outcome: 'mismatch' } })] });
+      rec.recordPage({ sourceId: 'glassdoor', page: 2, jobs: [row(3, [0])] });
+      rec.recordPage({ sourceId: 'glassdoor', page: 1, jobs: [row(4, [1], { A: { outcome: 'mismatch' } })] });
+      const g = rec.summary({ complete: true }).platforms.glassdoor;
+      assert.equal(g.detailActual, 4);
+      // A alone: rows 1, 2, 3 (its pairs, not rejected) = 3. B alone: rows 1, 3 but capped at 1 = 1.
+      assert.equal(g.detailSolo, 4);
+      // Row 4 was opened only for B (A rejected it), and B never asked for pair 1.
+      assert.equal(g.extraDetail, 1);
+      // Pages: pair 0 returned 2, pair 1 returned 1. A alone: 2 + 1. B alone: min(1, 2).
+      assert.equal(g.resultsPagesActual, 3);
+      assert.equal(g.resultsPagesSolo, 4);
+      rec.recordScreened([
+        { ...row(1, [0]), source: 'glassdoor', roleScreens: { A: { outcome: 'match' }, B: { outcome: 'match' } } },
+        { ...row(4, [1]), source: 'glassdoor', roleScreens: { A: { outcome: 'mismatch' }, B: { outcome: 'match' } } },
+      ]);
+      const sum = rec.summary({ complete: true });
+      assert.deepEqual(sum.extraCoverage, { A: 0, B: 1 });
+      assert.deepEqual(sum.overlap, { passedListings: 2, multiMember: 1, share: 0.5 });
+      assert.equal(sum.hint, false);
+      assert.ok(sum.extraAiLines >= 1);
+      assert.equal(sum.complete, true);
+    },
+  },
+
+  {
+    name: 'coordinator savings: a pair whose copy the dedup dropped still gets its page and its stake; a title-less member passes',
+    async run() {
+      const ctx = {
+        members: [{ memberId: 'A', collectionLimits: {} }, { memberId: 'B', collectionLimits: {} }],
+        pairMembers: [['A'], ['B']],
+        titleGroups: [{ key: 'ga', memberIds: ['A'] }],
+      };
+      const card = { title: 'Engineer', company: 'C', location: 'L', url: 'https://www.indeed.com/viewjob?jk=0000000000000001' };
+      const rec = createCoordinatorSavingsRecorder(ctx);
+      rec.recordSighting({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: [card] });
+      rec.recordPage({ sourceId: 'indeed', page: 1, jobs: [{ ...card, pairIndexes: [0] }] });
+      // Pair 1 showed the same card; the dedup kept it from staging there.
+      rec.recordSighting({ sourceId: 'indeed', queryIndex: 1, page: 1, jobs: [card] });
+      const g = rec.summary({ complete: true }).platforms.indeed;
+      assert.equal(g.resultsPagesActual, 2);
+      assert.equal(g.detailActual, 1);
+      assert.equal(g.detailSolo, 2, 'A and B alone would each have opened it');
+      assert.equal(g.extraDetail, 0);
+      // B has no titles: no verdict, not dropped, so it passed.
+      rec.recordScreened([{ ...card, source: 'indeed', pairIndexes: [0], roleScreens: { A: { outcome: 'match' } } }]);
+      const sum = rec.summary({ complete: true });
+      assert.equal(sum.overlap.multiMember, 1);
+      // A member whose settings dropped the row did not pass it.
+      const rec2 = createCoordinatorSavingsRecorder(ctx);
+      rec2.recordScreened([{ ...card, source: 'indeed', pairIndexes: [0], roleScreens: { A: { outcome: 'match' } } }], (_job, memberId) => memberId === 'B');
+      assert.equal(rec2.summary().overlap.multiMember, 0);
+    },
+  },
+];

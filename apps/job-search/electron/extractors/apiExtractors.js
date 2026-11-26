@@ -401,6 +401,13 @@ export async function fetchLinkedInJobs(queries, signal = null, maxAgeDays = nul
   // Request-pacing policy. Production always uses the guest-API cadence; the
   // unit suite passes a no-wait policy so a multi-query walk runs instantly.
   requestPacing = linkedInApiRequestPacing,
+  // Coordinator runs: each query's own location, index-aligned to `queries`.
+  // Without it every query uses `location`.
+  locations = null,
+  // Coordinator runs: called with `{ queryIndex, jobs }` (this call's own query
+  // position) for a card a LATER query returns again. The repeat is dropped
+  // below, so without this the pair that found it again is never recorded.
+  onSighting = null,
 } = {}) {
   const locParam = String(location || '').trim();
   const queryList = Array.isArray(queries) ? queries : [queries];
@@ -483,7 +490,8 @@ export async function fetchLinkedInJobs(queries, signal = null, maxAgeDays = nul
       // Target location → LinkedIn guest API's `location` filter. Without it a
       // location-free query searched nationwide (how Miami corporate roles
       // surfaced for a Denver search). Empty → omitted (nationwide).
-      if (locParam) params.set('location', locParam);
+      const queryLocParam = Array.isArray(locations) && typeof locations[qi] === 'string' ? locations[qi].trim() : locParam;
+      if (queryLocParam) params.set('location', queryLocParam);
       // LinkedIn's "Time Posted" filter takes seconds (`r604800` = past week)
       if (maxAgeDays && maxAgeDays > 0) {
         params.set('f_TPR', `r${Math.floor(maxAgeDays * 86400)}`);
@@ -591,7 +599,12 @@ export async function fetchLinkedInJobs(queries, signal = null, maxAgeDays = nul
             seenInThisQuery.add(url);
             newToThisQuery++;
           }
-          if (url && seenUrls.has(url)) continue; // cross-query dedup by job URL
+          if (url && seenUrls.has(url)) { // cross-query dedup by job URL
+            if (typeof onSighting === 'function') {
+              try { onSighting({ queryIndex: qi, jobs: [{ title, url, source: 'linkedin' }] }); } catch { /* a bookkeeping hook never fails the walk */ }
+            }
+            continue;
+          }
           if (url) seenUrls.add(url);
 
           // LinkedIn cards occasionally include a short description excerpt in
@@ -817,16 +830,20 @@ export function linkedInUndescribedRow(job, decision, evidence = null) {
  *
  * @param {Array}       jobs   — deduped job objects from fetchLinkedInJobs
  * @param {AbortSignal} signal — propagated abort signal
+ * @param {object} [options] — { preferAuthenticated, onProgress, runtime, onCheckpoint(rows) }
+ *   onCheckpoint is called (awaited) after every 10 successful enrichments with the
+ *   rows enriched since the previous checkpoint; null/dropped rows are never passed.
+ *   The result also carries partialJobs (all described rows) and uncheckpointedJobs.
  * @returns {Promise<{ jobs: Array, loginWall: boolean, loginWallUrl: string|null }>}
  *   jobs       — same jobs array with description + snippet where extractable
  *   loginWall  — true if enrichment was stopped by a LinkedIn auth redirect
  *   loginWallUrl — the redirect URL that triggered the wall (for error surfacing)
  */
-export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAuthenticated = false, onProgress = null, runtime = null } = {}) {
+export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAuthenticated = false, onProgress = null, onCheckpoint = null, runtime = null } = {}) {
   if (!jobs?.length) return { jobs, loginWall: false, loginWallUrl: null };
   const cancelledResult = () => ({
     jobs, loginWall: false, loginWallUrl: null, cancelled: true,
-    successCount: 0, attempted: 0, contextRotations: 0,
+    successCount: 0, attempted: 0, contextRotations: 0, partialJobs: [],
   });
   if (signal?.aborted) return cancelledResult();
 
@@ -949,8 +966,44 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
     jobsThisContext = 0;
     return true;
   };
-  const applyGuestFallback = async (reason) => {
+  // A single authenticated row that fails (a closed or unrendered listing, one
+  // transient evaluate error) says nothing about the user's session, so it gets
+  // ONE guest fetch and the pass then returns to the authenticated page. Only
+  // this many consecutive authenticated failures demote the whole pass: guest
+  // pacing (15s every 3 requests) is ~3x slower and is the mode LinkedIn
+  // soft-blocks, so demoting on one row discarded the verified session.
+  const AUTH_FALLBACK_THRESHOLD = 3;
+  let consecutiveAuthFailures = 0;
+  let rowGuestIndex = null; // row currently being fetched in a temporary guest context
+  const guestFallbackTrail = []; // { scope: 'row'|'pass', reason, index, at } — capped
+  let rowGuestFallbacks = 0;
+  const recordGuestFallback = (scope, reason, index) => {
+    if (scope === 'row') rowGuestFallbacks++;
+    if (guestFallbackTrail.length < 20) guestFallbackTrail.push({ scope, reason, index: index + 1, at: new Date().toISOString() });
+  };
+  // Fetch just this row as a guest, keeping the authenticated page open.
+  const beginRowGuest = async (reason, index) => {
+    if (mode !== 'authenticated' || !authenticatedPage) return false;
+    logger.info(`[LinkedIn/Browser] authenticated page failed on job ${index + 1} (${reason}); fetching this row from the guest SEO context, then returning to the profile session`);
+    recordGuestFallback('row', reason, index);
+    mode = 'guest';
+    page = null;
+    if (!(await rotateContext())) { mode = 'authenticated'; page = authenticatedPage; return false; }
+    rowGuestIndex = index;
+    return true;
+  };
+  const endRowGuest = async () => {
+    if (rowGuestIndex === null) return;
+    rowGuestIndex = null;
+    const guestContext = isolatedCtx;
+    isolatedCtx = null;
+    mode = 'authenticated';
+    page = authenticatedPage;
+    await guestContext?.close().catch(() => {});
+  };
+  const applyGuestFallback = async (reason, index = null) => {
     if (mode !== 'authenticated') return false;
+    recordGuestFallback('pass', reason, index ?? 0);
     logger.info(`[LinkedIn/Browser] authenticated description path unavailable (${reason}); falling back to guest SEO context`);
     await authenticatedPage?.close().catch(() => {});
     authenticatedPage = null;
@@ -993,6 +1046,13 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
   }
 
   const enriched = [...jobs];
+  // Rows that got a real description this pass, and the ones not yet handed to
+  // onCheckpoint. A Stop or crash otherwise throws away every description read
+  // so far (they only live in `enriched` until the pass returns), so the caller
+  // can stage them every CHECKPOINT_EVERY rows and, on cancel, from partialJobs.
+  const CHECKPOINT_EVERY = 10;
+  const describedRows = [];
+  let uncheckpointedRows = [];
   const structuralDroppedKeys = new Set();
   let successCount = 0;
   let navErrors = 0;
@@ -1005,6 +1065,10 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
   let noDescSoftBlock = 0; // title="" && 0 JSON-LD — gutted page, retryable
   let noDescGenuine = 0;   // had JSON-LD / a title but no description text — permanent
   let evalErrors = 0;
+  // Rows LinkedIn reported closed (404/410 or a structural closure). They were
+  // attempted but are neither enriched nor failures, so without their own bucket
+  // the log line's counts stop short of `attempted - enriched`.
+  let closedRows = 0;
   // Dead-egress detection. A run of network-level nav failures (15s timeouts /
   // net::ERR_*) means the VPN IP went offline mid-pass — NOT a LinkedIn wall. We
   // probe to confirm, then stop with noInternet so we don't silently grind every
@@ -1025,6 +1089,7 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
   // is still the jobs/view URL at that moment. 3+ in a row = stop.
   let consecutiveEvalErrors = 0;
   const JS_REDIRECT_WALL_THRESHOLD = 3;
+  const evalRetriedIndexes = new Set(); // rows already given their one same-context eval retry
   // Count unique candidate rows that were actually navigated. The former
   // index-based value excluded the walling row, included URL-less rows, and
   // became misleading after a context rotation retried the same URL.
@@ -1067,6 +1132,9 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
   try {
     for (let i = 0; i < enriched.length; i++) {
       if (signal?.aborted) break;
+      // The guest detour was for one row only; every later row starts back on
+      // the authenticated page.
+      if (rowGuestIndex !== null && rowGuestIndex !== i) await endRowGuest();
       const job = enriched[i];
       if (!job.url) continue;
 
@@ -1115,7 +1183,7 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
 
         // HTTP-redirect login wall: LinkedIn changed the URL to an auth page.
         if (LOGIN_WALL_RE.test(finalUrl)) {
-          if (await applyGuestFallback('authenticated session redirected to an auth page')) {
+          if (await applyGuestFallback('authenticated session redirected to an auth page', i)) {
             i--; continue;
           }
           if (contextSetupError || signal?.aborted) break;
@@ -1138,12 +1206,14 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
             recordListingEvidence(job, structuralEvidence);
             structuralDroppedKeys.add(sourceJobKey(job));
             enriched[i] = null;
+            closedRows++;
             jobsThisContext++;
             continue;
           }
           if (structuralEvidence.finalHostClass === 'aggregator' && structuralDecision.verdict === 'closed') {
             enriched[i] = linkedInUndescribedRow(job, structuralDecision, structuralEvidence);
             recordListingEvidence(enriched[i], structuralEvidence);
+            closedRows++;
             jobsThisContext++;
             continue;
           }
@@ -1222,11 +1292,11 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
           return { ok: false, pageTitle, ldCount: ldScripts.length, ldTypes };
         };
 
-        const evalCatch = () => {
+        const evalCatch = (err) => {
           // page.evaluate() throwing means LinkedIn's JS navigated away mid-call.
           // Capture page.url() synchronously to see the redirect target.
           const postEvalUrl = page.url();
-          return { ok: false, pageTitle: '(eval error)', evalFailed: true, postEvalUrl };
+          return { ok: false, pageTitle: '(eval error)', evalFailed: true, postEvalUrl, evalMsg: String(err?.message || err || '').replace(/\s+/g, ' ').slice(0, 120) };
         };
 
         // Guest/SEO page: description is server-rendered in JSON-LD at
@@ -1253,6 +1323,7 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
           recordListingEvidence(job, evidence);
           structuralDroppedKeys.add(sourceJobKey(job));
           enriched[i] = null;
+          closedRows++;
           jobsThisContext++;
           continue;
         }
@@ -1261,23 +1332,50 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
           enriched[i] = linkedInEnrichedRow(job, result.text, decision, evidence, result.salary);
           if (decision && decision.verdict !== 'unknown') recordListingEvidence(enriched[i], evidence);
           successCount++;
+          describedRows.push(enriched[i]);
+          uncheckpointedRows.push(enriched[i]);
+          if (uncheckpointedRows.length >= CHECKPOINT_EVERY) {
+            const batch = uncheckpointedRows;
+            uncheckpointedRows = [];
+            try {
+              // Awaited so a staging write finishes before the next navigation;
+              // a failing callback must never break enrichment.
+              await onCheckpoint?.(batch);
+            } catch (err) {
+              // Kept for the next checkpoint (or the cancel stage) to retry.
+              uncheckpointedRows = batch.concat(uncheckpointedRows);
+              logger.warn(`[LinkedIn/Browser] onCheckpoint failed: ${err?.message || err}`);
+            }
+          }
           consecutiveEvalErrors = 0; // reset streak on success
+          if (mode === 'authenticated') consecutiveAuthFailures = 0;
         } else if (result.evalFailed) {
+          const jsRedirectWall = LOGIN_WALL_RE.test(result.postEvalUrl || '');
+          // A navigation race ("Execution context was destroyed") is transient:
+          // retry the row once on the same page before counting it as failed.
+          if (!jsRedirectWall && !evalRetriedIndexes.has(i) && /context was destroyed|navigat|target closed/i.test(result.evalMsg || '')) {
+            evalRetriedIndexes.add(i);
+            i--; continue;
+          }
+          if (mode === 'authenticated' && !jsRedirectWall) {
+            // One failing authenticated row gets a guest fetch; only a run of
+            // them demotes the pass (mirrors JS_REDIRECT_WALL_THRESHOLD).
+            consecutiveAuthFailures++;
+            const reason = `authenticated page evaluation failed${result.evalMsg ? ` (${result.evalMsg})` : ''}`;
+            const switched = consecutiveAuthFailures >= AUTH_FALLBACK_THRESHOLD
+              ? await applyGuestFallback(`${reason}, ${consecutiveAuthFailures} in a row`, i)
+              : await beginRowGuest(reason, i);
+            if (switched) { i--; continue; }
+          }
           evalErrors++;
           consecutiveEvalErrors++;
           if (firstFailNote === null) {
-            firstFailNote = `eval-error · post-eval URL: ${(result.postEvalUrl || '?').slice(0, 80)} · job: ${finalUrl.slice(0, 60)}`;
-          }
-          // A profile-page execution failure is enough to abandon that
-          // representation for this pass. Waiting for three failures would
-          // leave the first two candidates stranded until a later Solve.
-          if (mode === 'authenticated' && await applyGuestFallback('authenticated page evaluation failed')) {
-            i--; continue;
+            firstFailNote = `eval-error${result.evalMsg ? ` (${result.evalMsg})` : ''} · post-eval URL: ${(result.postEvalUrl || '?').slice(0, 80)} · job: ${finalUrl.slice(0, 60)}`;
           }
           if (contextSetupError || signal?.aborted) break;
           // JS-redirect login wall: LinkedIn redirected mid-evaluate.
-          if (LOGIN_WALL_RE.test(result.postEvalUrl || '')) {
-            if (await applyGuestFallback('authenticated session redirected while reading the page')) {
+          if (jsRedirectWall) {
+            if (await applyGuestFallback('authenticated session redirected while reading the page', i)) {
               i--; continue;
             }
             if (contextSetupError || signal?.aborted) break;
@@ -1288,7 +1386,7 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
           // treat as a systematic wall; rotate-and-retry (handleWall stops if a
           // fresh context fails too).
           if (consecutiveEvalErrors >= JS_REDIRECT_WALL_THRESHOLD) {
-            if (await applyGuestFallback('authenticated page evaluation repeatedly failed')) {
+            if (await applyGuestFallback('authenticated page evaluation repeatedly failed', i)) {
               i--; continue;
             }
             if (contextSetupError || signal?.aborted) break;
@@ -1297,11 +1395,16 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
           }
         } else {
           // The profile page rendered but never exposed a usable description.
-          // Try the guest SEO representation once before classifying the row as
-          // genuinely description-less; otherwise a logged-in user receives no
-          // benefit from their session and the report never explains why.
-          if (mode === 'authenticated' && await applyGuestFallback('no usable rendered description')) {
-            i--; continue;
+          // Try the guest SEO representation for THIS row once before classifying
+          // it as genuinely description-less, then return to the profile page.
+          // Only a run of such rows demotes the whole pass.
+          if (mode === 'authenticated') {
+            consecutiveAuthFailures++;
+            const reason = 'no usable rendered description';
+            const switched = consecutiveAuthFailures >= AUTH_FALLBACK_THRESHOLD
+              ? await applyGuestFallback(`${reason}, ${consecutiveAuthFailures} in a row`, i)
+              : await beginRowGuest(reason, i);
+            if (switched) { i--; continue; }
           }
           if (contextSetupError || signal?.aborted) break;
           enriched[i] = linkedInUndescribedRow(job, decision, evidence);
@@ -1372,22 +1475,32 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
   if (navErrors > 0) failParts.push(`${navErrors} nav-err`);
   if (evalErrors > 0) failParts.push(`${evalErrors} eval-err`);
   if (noDesc > 0) failParts.push(`${noDesc} no-desc [${noDescSoftBlock} soft-block, ${noDescGenuine} genuine]`);
+  if (closedRows > 0) failParts.push(`${closedRows} closed`);
   const failSuffix = failParts.length ? ` (${failParts.join(', ')})` : '';
   const wallSuffix = loginWallAt !== null ? ` — login wall at job ${loginWallAt + 1}, ${Math.max(0, enriched.length - attempted)} remaining` : '';
   const offlineSuffix = noInternet ? ` — STOPPED: egress offline at job ${(stoppedNoInternetAt ?? 0) + 1}, ${enriched.length - (stoppedNoInternetAt ?? enriched.length) - 1} unattempted` : '';
   const rotateSuffix = contextRotations > 0 ? ` — ${contextRotations} context rotation(s)` : '';
+  const fallbackSuffix = guestFallbackTrail.length
+    ? ` — guest fallback: ${rowGuestFallbacks} row(s)${guestFallbackTrail.some(f => f.scope === 'pass') ? ', pass demoted' : ''} [${guestFallbackTrail.slice(0, 5).map(f => `${f.scope} job ${f.index} @${f.at.slice(11, 19)}: ${f.reason}`).join('; ')}]`
+    : '';
   const firstFailSuffix = firstFailNote !== null ? ` — first fail: ${firstFailNote}` : '';
-  logger.info(`[LinkedIn/Browser] ${successCount}/${attempted} descriptions enriched${failSuffix}${rotateSuffix}${wallSuffix}${offlineSuffix}${firstFailSuffix}`);
+  logger.info(`[LinkedIn/Browser] ${successCount}/${attempted} descriptions enriched${failSuffix}${rotateSuffix}${fallbackSuffix}${wallSuffix}${offlineSuffix}${firstFailSuffix}`);
   return {
     jobs: enriched.filter(Boolean), structuralDroppedKeys: [...structuralDroppedKeys],
     loginWall: loginWallAt !== null, loginWallUrl, successCount, attempted, contextRotations, noInternet,
     cancelled: !!signal?.aborted,
+    // Every row enriched with a description this pass (also in `jobs`), plus the
+    // subset not yet passed to onCheckpoint, so a cancelled caller can stage them.
+    partialJobs: describedRows, uncheckpointedJobs: uncheckpointedRows,
     browserUnavailable: !!contextSetupError,
     profileReserved: false,
     retryable: !!contextSetupError,
     browserError: contextSetupError?.message || null,
     usedAuthenticated: preferAuthenticated,
     authenticatedFallback,
+    // Why/where/when each guest fallback happened (row-level detours and a pass
+    // demotion), and how many rows were detoured, for the enrichment trail.
+    guestFallbackTrail, rowGuestFallbacks, closedRows,
     // Failure breakdown so a caller can categorise the residual still-empty jobs.
     // noDesc splits into soft-block (gutted page — recoverable on a later pass)
     // vs genuine (real page, no description — permanent). The continuous loop uses

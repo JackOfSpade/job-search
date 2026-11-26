@@ -13,6 +13,7 @@ import {
   getJobSearchTransientKeysForSave,
 } from './persistenceTransientState.js';
 import { remapCopiedJobModuleReferences } from './jobBoardSearchSelection.js';
+import { isJobCoordinatorEnabled } from './jobCoordinatorPlan.js';
 
 /**
  * Read the user's last-applied text/link customization from settings so that
@@ -107,6 +108,19 @@ function createJobBoardNode(position, extra = {}) {
   };
 }
 
+// Job Search Coordinator: runs its member Job Searches as one search. Members are
+// the Job Searches joined to it by an edge, so a new one has none and no run state.
+function createJobCoordinatorNode(position, extra = {}) {
+  return {
+    id: generateId(), type: 'jobcoordinator', position,
+    data: {
+      hubState: 'empty',
+      collectionLimits: { ...JOB_COLLECTION_LIMITS_DEFAULT },
+      ...extra,
+    },
+  };
+}
+
 /** Centralized factory lookup — avoids duplicated maps across hooks. */
 export const NODE_FACTORIES = {
   text: createTextNode,
@@ -114,6 +128,11 @@ export const NODE_FACTORIES = {
   group: createGroupNode,
   jobhub: createJobSearchNode,
   jobboard: createJobBoardNode,
+  // Offered only while the Coordinator gate is on, so the factory, palette and context menu agree.
+  get jobcoordinator() {
+    return isJobCoordinatorEnabled(typeof window !== 'undefined' ? window.electronAPI?.featureFlags : null)
+      ? createJobCoordinatorNode : undefined;
+  },
   sellhub: createSellHubNode,
   marketplacestatus: createMarketplaceStatusNode,
 };
@@ -196,6 +215,24 @@ function sanitizeJobHubClone(data) {
   delete data.inputLocked;
 }
 
+// A duplicated Coordinator has no edges, so it has no members, and it never
+// carries the original's run: the run belongs to the original's frozen members.
+const CLONED_JOB_COORDINATOR_RUN_KEYS = [
+  'members', 'memberSnapshots', 'runMembers', 'jobRunId', 'analysisOperation', 'resumeFingerprint',
+  'careerSnapshotId', 'finalSourceCounts', 'scoredJobs', 'pendingJobs', 'resultDisposition',
+  'searchWindow', 'enabledSourceIds', 'lastRun', 'lastRunSummary',
+];
+
+function sanitizeJobCoordinatorClone(data) {
+  if (!data || typeof data !== 'object') return;
+  sanitizeJobHubClone(data);
+  data.hubState = 'empty';
+  for (const key of [...getJobSearchTransientKeysForSave('sources-ready'), ...CLONED_JOB_HUB_RUN_KEYS, ...CLONED_JOB_COORDINATOR_RUN_KEYS]) {
+    delete data[key];
+  }
+  delete data.inputLocked;
+}
+
 /**
  * Create a clean, safe clone of an existing node for duplication.
  * - Assigns a new random ID.
@@ -261,6 +298,8 @@ export function cloneNode(original, dx = 40, dy = 40) {
   // cleanup above; Sell Hub retains its existing draft recovery behavior.
   if (clone.type === 'jobhub') {
     sanitizeJobHubClone(clone.data);
+  } else if (clone.type === 'jobcoordinator') {
+    sanitizeJobCoordinatorClone(clone.data);
   } else if (clone.type === 'interviewhelper') {
     // A helper rail is bound to a particular Job Search node and immutable
     // snapshot. A duplicate (including a nested-group duplicate) has a new

@@ -2,6 +2,7 @@ import { getJobSourceResolveConfig } from './sourceResolveConfig.js';
 import { ACTIVE_SOURCE_IDS, acceptProviderSearchResults, buildResolvedDescriptionWarning, consumeRecoveryBlockedUrl, filterJobsByDescriptionEvidence, hasResolvedJobDescription, indeedResumeWalkComplete, linkedInBrowserUnavailableWarning, listingReadProgress, mergeDescriptionRecoverySourceJobs, mergeResolvedDescriptionRecoveryCandidate, nextDescriptionRecoveryGuidance, overlayResolvedRecoveryRows, partitionResolvedDescriptionRecoveryCandidates, reconcileResolvedDescriptionRecovery, recoveryBlockedUrlsForSource, resolveSourceLabel, retiredListingKeys, snapshotDescriptionRecoveryJobs, sourceHealthWarningForRows } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 import { GOOGLE_APPLY_LINKS_RATE_LIMITED_CODE, buildPhysicalCardWalkPlan, enrichResolvedJobDescriptions, googleApplyLinksRateLimitedWarning, normalizeGoogleApplyOptions, preloadResolvedJobList, selectGoogleApplyUrl, withoutGlassdoorJobPageUrl } from '../browser/manualScraper.js';
 import { JOB_SEARCH_TEST_MODE } from '../../../../../shared/src/utils/jobSourceScope.js';
+import { applyMemberVerdicts, carryUnrunGroups, groupResumeByLocation, indeedGroupEndsResume, memberVerdictStamps, mergeIndeedGroupResults, readCoordinatorRecoveryContext, restampMemberVerdicts } from './coordinatorRecovery.js';
 import { RECENT_INDEED_LOGIN_MS, clearLinkedInCeiling, indeedLoginStamp, jobsTelemetry, linkedInSameIpRetryDecision, linkedinCeiling, rememberLinkedInCeiling } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { admitContinuationProviderWork, assessDescriptionRecoveryCheckpoint, checkpointContinuationBeforeReply, descriptionRecoveryNotReadyWarning, descriptionRecoveryPersistenceWarning, loadDescriptionRecoveryCheckpoint, loadJobAnalysisSnapshot, requireDescriptionRecoveryCheckpointPersisted, requireSavedJobRecoveryCanvas, saveDescriptionRecoverySnapshotIfCurrent, withDescriptionRecoveryLock } from '../../../../../shared/electron/ipc/jobs/analysisStore.js';
 import { boardClosedRetirement, scoreSafeRowsWithBoardClosed } from '../../../../../shared/electron/ipc/officialPostingBoardClosed.js';
@@ -28,6 +29,12 @@ import { readStatusCache, runPlatformLoginFlow } from '../../../../../shared/ele
 import { readRunState } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { reconcileGlassdoorSalaryFromDescription } from '../../../src/utils/jobSalaryReconciliation.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
+import { loadCoordinatorHistory, partitionCoordinatorSeen } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
+
+function coordinatorSeenPartition(rows, members, history) {
+  const { kept, removed } = partitionCoordinatorSeen(rows, members, history);
+  return { kept, removed: removed.length, samples: [] };
+}
 import { withSharedProfileLock } from '../../../../../shared/electron/ipc/sharedProfileLock.js';
 
 /**
@@ -134,6 +141,9 @@ export function registerRecoveryHandlers(ctx) {
       logger.info(`[Jobs][${nodeId}] ${sourceId} Solve ignored: its durable run is no longer current`);
       return { resolved: false, staleRun: true, items: [], nextBlockedUrl: null };
     }
+    // A Coordinator run's manifest carries its frozen members; every filter
+    // below then becomes per-member verdict data. Null for a plain Job Search.
+    const coordinatorRun = await readCoordinatorRecoveryContext(readRunState, canvasFilePath, nodeId, jobRunId);
 
     // LinkedIn "Solve" = re-fetch descriptions, NOT log in. Descriptions come
     // from ANONYMOUS guest pages (the cookieless JSON-LD; the logged-in SPA has
@@ -1073,7 +1083,10 @@ export function registerRecoveryHandlers(ctx) {
     const resolveLocation = String(
       preferredLocation || (typeof resolveSnapshotLocation === 'string' ? resolveSnapshotLocation : ''),
     ).trim();
-    const extracted = filterProvablyOutsideCountryScope(admittedRows, resolveLocation).jobs;
+    // Members judge country by their own location at the cap step below.
+    const extracted = coordinatorRun
+      ? admittedRows
+      : filterProvablyOutsideCountryScope(admittedRows, resolveLocation).jobs;
     const enrichmentMeta = result?.diag?.postprocessMeta || null;
     const relevanceDropped = 0;
     const relevanceRejected = [];
@@ -1092,8 +1105,11 @@ export function registerRecoveryHandlers(ctx) {
     let historyDropped = 0;
     let historyDropSamples = [];
     if (canvasFilePath) {
-      const history = await loadJobsHistory(canvasFilePath);
-      const deduped = dedupAgainstHistory(ageFiltered, history);
+      // A Coordinator run drops a listing only when every member has already
+      // shown or judged it; the Board judges the rest per member.
+      const deduped = coordinatorRun
+        ? coordinatorSeenPartition(ageFiltered, coordinatorRun.members, await loadCoordinatorHistory(canvasFilePath))
+        : dedupAgainstHistory(ageFiltered, await loadJobsHistory(canvasFilePath));
       items = deduped.kept;
       historyDropped = deduped.removed;
       historyDropSamples = deduped.samples || [];
@@ -1108,9 +1124,19 @@ export function registerRecoveryHandlers(ctx) {
         logger.warn(`[Jobs][${nodeId}] Applied-listing filter unavailable: ${error?.message || error}`);
       }
     }
-    items = normalizedCollectionLimits.jobsPerPlatform == null
-      ? items
-      : items.slice(0, normalizedCollectionLimits.jobsPerPlatform);
+    let memberStamps = null;
+    if (coordinatorRun) {
+      const verdicts = applyMemberVerdicts(items, coordinatorRun.members, { queryMembers: coordinatorRun.queryMembers, sourceId });
+      items = verdicts.jobs;
+      memberStamps = memberVerdictStamps(items, sourceJobKey);
+      if (verdicts.dropped > 0) {
+        logger.info(`[Jobs][${nodeId}] Resolve member filters dropped ${verdicts.dropped} listing(s) every member dropped`);
+      }
+    } else {
+      items = normalizedCollectionLimits.jobsPerPlatform == null
+        ? items
+        : items.slice(0, normalizedCollectionLimits.jobsPerPlatform);
+    }
     // Mirror the main search's final text cleanup and majority-English filter.
     // Resolve rows otherwise bypassed the single normalization chokepoint and
     // could carry raw markup or mojibake into scoring, cards, history, and
@@ -1342,6 +1368,8 @@ export function registerRecoveryHandlers(ctx) {
       && remaining.length === 0) {
       recordSourceResolvedAfterGather(sourceId);
     }
+    // Later steps may rebuild rows; the stream write needs each member's verdict.
+    items = restampMemberVerdicts(items, memberStamps, sourceJobKey);
     // JobSourceCardNode's onResolved handler already reads `warning` off this
     // return to re-derive the hub's ScrapeWarningsPanel.
     return {
@@ -1395,6 +1423,8 @@ export function registerRecoveryHandlers(ctx) {
       logger.info(`[Jobs][${nodeId}] Indeed Continue ignored: its durable run is no longer current`);
       return { resolved: false, staleRun: true, items: [] };
     }
+    // Null for a plain Job Search; see resolve-job-source.
+    const coordinatorRun = await readCoordinatorRecoveryContext(readRunState, canvasFilePath, nodeId, jobRunId);
     const canWriteTelemetry = () => canWriteJobResolveTelemetry(nodeId, jobRunId);
     // `observed` carries only fixed, enumerated observations for the durable
     // receipt (today: the native verification window's terminal value). It is
@@ -1736,14 +1766,43 @@ export function registerRecoveryHandlers(ctx) {
       && effectiveResumeState.queryIndexes.every(index => Number.isSafeInteger(index) && index >= 0)
       ? effectiveResumeState.queryIndexes.slice()
       : remainingQueries.map((_query, index) => index);
+    // A Coordinator card sends no location: each pair carries its own, so the
+    // remaining queries walk in one run per location.
     const location = String(preferredLocation || '').trim();
-    logger.info(`[Jobs][${nodeId}] Resuming Indeed: ${remainingQueries.length} remaining queries from pages [${resumeStartPages.map(page => page + 1).join(', ')}] (location=${location || 'none'})`);
+    logger.info(`[Jobs][${nodeId}] Resuming Indeed: ${remainingQueries.length} remaining queries from pages [${resumeStartPages.map(page => page + 1).join(', ')}] (location=${location || (coordinatorRun ? 'per pair' : 'none')})`);
+    // Pairs each row's group could have come from, for the member cap and stamps.
+    const rowPairs = new Map();
     // Same shared-profile lock — a "Continue" click could land while a full
     // search is still scraping; serialize this Indeed browser against them.
-    const result = await withSharedProfileLock(() => fetchIndeedListingsBrowser(
-      remainingQueries, signal, ageDays, null, null, resumeStartPages, null, location,
-      normalizedCollectionLimits, resumePageBudgets, true, resumeQueryIndexes, activeSearchWindow.startTimestamp,
-    ), signal, 'job Indeed resume scrape');
+    const result = coordinatorRun
+      ? await withSharedProfileLock(async () => {
+        const groups = groupResumeByLocation({
+          queries: remainingQueries, startPages: resumeStartPages, pageBudgets: resumePageBudgets, queryIndexes: resumeQueryIndexes,
+        }, coordinatorRun.queryLocations);
+        const results = [];
+        for (let g = 0; g < groups.length; g++) {
+          const group = groups[g];
+          const groupResult = await fetchIndeedListingsBrowser(
+            group.queries, signal, ageDays, null, null, group.startPages, null, group.location,
+            normalizedCollectionLimits, group.pageBudgets, true, group.queryIndexes, activeSearchWindow.startTimestamp,
+          );
+          for (const item of Array.isArray(groupResult?.items) ? groupResult.items : []) {
+            // A listing several location groups return belongs to every group's pairs.
+            const pairKey = sourceJobKey({ ...item, source: sourceId });
+            rowPairs.set(pairKey, [...new Set([...(rowPairs.get(pairKey) || []), ...group.queryIndexes])]);
+          }
+          if (indeedGroupEndsResume(groupResult) && g < groups.length - 1) {
+            results.push({ ...groupResult, warning: carryUnrunGroups(groupResult.warning, groups.slice(g + 1)) });
+            break;
+          }
+          results.push(groupResult);
+        }
+        return mergeIndeedGroupResults(results);
+      }, signal, 'job Indeed resume scrape')
+      : await withSharedProfileLock(() => fetchIndeedListingsBrowser(
+        remainingQueries, signal, ageDays, null, null, resumeStartPages, null, location,
+        normalizedCollectionLimits, resumePageBudgets, true, resumeQueryIndexes, activeSearchWindow.startTimestamp,
+      ), signal, 'job Indeed resume scrape');
     // Observation of the session this resumed scrape actually ran with (see
     // BUG 3/4), plus BUG 5's cache truth check — a warning proving the
     // session is dead must downgrade the cached "connected" status.
@@ -1757,7 +1816,10 @@ export function registerRecoveryHandlers(ctx) {
     // initial search's `gatheredCount`.
     const gathered = Math.max(0, Number(extracted.length) || 0);
     // Same conservative country backstop as the main search path.
-    const countryScope = filterProvablyOutsideCountryScope(extracted, location);
+    // Members judge country by their own location at the cap step below.
+    const countryScope = coordinatorRun
+      ? { jobs: extracted, dropped: 0 }
+      : filterProvablyOutsideCountryScope(extracted, location);
     if (countryScope.dropped > 0) {
       logger.info(`[Jobs][${nodeId}] Resume country scope dropped ${countryScope.dropped} listing(s) outside ${location}`);
     }
@@ -1769,8 +1831,11 @@ export function registerRecoveryHandlers(ctx) {
     let historyDropped = 0;
     let historyDropSamples = [];
     if (canvasFilePath) {
-      const history = await loadJobsHistory(canvasFilePath);
-      const deduped = dedupAgainstHistory(ageFiltered, history);
+      // A Coordinator run drops a listing only when every member has already
+      // shown or judged it; the Board judges the rest per member.
+      const deduped = coordinatorRun
+        ? coordinatorSeenPartition(ageFiltered, coordinatorRun.members, await loadCoordinatorHistory(canvasFilePath))
+        : dedupAgainstHistory(ageFiltered, await loadJobsHistory(canvasFilePath));
       items = deduped.kept;
       historyDropped = deduped.removed;
       historyDropSamples = deduped.samples || [];
@@ -1785,9 +1850,23 @@ export function registerRecoveryHandlers(ctx) {
         logger.warn(`[Jobs][${nodeId}] Applied-listing filter unavailable: ${error?.message || error}`);
       }
     }
-    items = normalizedCollectionLimits.jobsPerPlatform == null
-      ? items
-      : items.slice(0, normalizedCollectionLimits.jobsPerPlatform);
+    let memberStamps = null;
+    if (coordinatorRun) {
+      const verdicts = applyMemberVerdicts(items, coordinatorRun.members, {
+        queryMembers: coordinatorRun.queryMembers,
+        sourceId,
+        pairIndexesOf: row => rowPairs.get(sourceJobKey(row)) || null,
+      });
+      items = verdicts.jobs;
+      memberStamps = memberVerdictStamps(items, sourceJobKey);
+      if (verdicts.dropped > 0) {
+        logger.info(`[Jobs][${nodeId}] Resume member filters dropped ${verdicts.dropped} listing(s) every member dropped`);
+      }
+    } else {
+      items = normalizedCollectionLimits.jobsPerPlatform == null
+        ? items
+        : items.slice(0, normalizedCollectionLimits.jobsPerPlatform);
+    }
     // Keep the recovery path on the same last-mile contract as a normal search:
     // source text must be clean and complete before it reaches scoring, cards,
     // or the seen-history writer. A native challenge resume used to skip all of
@@ -1940,6 +2019,8 @@ export function registerRecoveryHandlers(ctx) {
       && warning?.severity !== 'throttle') {
       recordSourceResolvedAfterGather(sourceId);
     }
+    // Later steps may rebuild rows; the stream write needs each member's verdict.
+    items = restampMemberVerdicts(items, memberStamps, sourceJobKey);
     return {
       resolved,
       items,

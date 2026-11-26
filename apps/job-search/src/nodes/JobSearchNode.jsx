@@ -84,7 +84,6 @@ import { hasCheckpointedPostCollectionAnalysis } from '../utils/jobBoardRecovery
 import { hasStoredPreferenceVerdicts, mergeScoredJobs, splitKeptScores } from '../../../../shared/src/utils/jobSearchPreferenceReevaluation';
 import { CopyBriefButton } from './jobsearch/CopyBriefButton';
 import {
-  createPrefixedManualAiRunId,
   normalizeManualAiCleanupReceipts,
   rememberBoundedRunId,
   removeManualAiCleanupReceipt,
@@ -103,9 +102,7 @@ import {
 } from '../../../../shared/src/utils/jobContinuationReceipt';
 import {
   jobSearchHistoricalAnchor,
-  jobSearchNextAnchor,
   normalizeJobSearchInitialLookbackDays,
-  resolveJobSearchDateWindow,
 } from '../../../../shared/src/utils/jobSearchDateWindow';
 import {
   buildCollectionEvidenceCommitPatch,
@@ -124,6 +121,10 @@ import {
   sourceReadKeysForRun,
   sourcesWithoutDateProgress, coolingCareerSnapshotIds, sourceCoverageCareerStampPatch, savedCareerDifferences, careerCooldownComparisonPatch } from '../../../../shared/src/utils/jobSearchSourceCoverage';
 import { backgroundJobResumeRequest } from '../../../../shared/src/utils/workspaceStartupRecovery';
+import { getMemberCoordinatorId } from '../../../../shared/src/utils/jobCoordinatorTopology';
+import { isJobCoordinatorEnabled } from '../../../../shared/src/utils/jobCoordinatorPlan';
+import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
+import { createManualAiRunId, careerDerivedStateMatches, deriveSearchTitles, hasResolvedRoleLock, buildLocationResolutionKey, readLocationResolutionCache, buildLocationResolutionRecord, initialJobSearchLookbackDays, nextJobSearchWindow, normalizeResumeProfileFingerprint, roleLockMatchesBrief, terminalFinalizationError, terminalResultDisposition } from '../../../../shared/src/utils/jobSearchRunPrep';
 import {
   canvasCareerImportCandidates,
   careerCanvasImportAdmissionSucceeded,
@@ -156,25 +157,6 @@ const PROCESSING_STATES = ['queued', 'parsing', 'interpreting-preferences', 'que
 const BOARD_BUSY_SEARCH_STATES = new Set(PROCESSING_STATES);
 const SOURCE_CARD_DISMISS_GRACE_MS = 10_000;
 
-function initialJobSearchLookbackDays(data) {
-  // A canvas saved before this dedicated field existed may still have its
-  // pre-first-run preference in the retired maxAgeDays slot. Migrate on read;
-  // new edits persist only initialLookbackDays.
-  return normalizeJobSearchInitialLookbackDays(data?.initialLookbackDays ?? data?.maxAgeDays);
-}
-
-function nextJobSearchWindow(data, nodeId) {
-  const anchor = jobSearchNextAnchor(data, nodeId);
-  return {
-    anchor,
-    window: resolveJobSearchDateWindow(
-      anchor.timestamp,
-      new Date(),
-      initialJobSearchLookbackDays(data),
-    ),
-  };
-}
-
 // Clearing career input removes jobRunId, but older completed hubs may have
 // recorded their only usable scan history in that id or in the run window.
 // Promote only a conservative coverage boundary before the clear. A legacy run
@@ -186,10 +168,6 @@ function materializedSearchHistoryOnCareerClear(data, nodeId) {
   return coverageStartedAt == null && coverageAnchor != null
     ? { lastSearchCoverageStartedAt: coverageAnchor }
     : {};
-}
-
-function createManualAiRunId(nodeId) {
-  return createPrefixedManualAiRunId('job-search', nodeId);
 }
 
 function hasCancellationPendingManualAiCleanup(data) {
@@ -325,77 +303,11 @@ function reanalysisInputFingerprint(data) {
   });
 }
 
-// --- Title derivation: one AI-determined list, one consumer ---------------
-//
-// `preferencePlan.titles` is the AI's role determination for this brief (see
-// jobPreferences.js): if the free-text brief itself names job titles, the AI
-// keeps them verbatim inside this list and expands around them (adjacent/
-// related titles worth searching too); if the brief names no titles at all,
-// the AI works out suitable titles from the brief plus the career profile.
-// Either way there is exactly one resolved list, and it drives exactly one
-// thing — the search QUERIES. There is no deterministic post-search title
-// filter anymore (the old two-mode 'brief'-verbatim-gate/'generated'-gate-off
-// split, and jobs.js's applyPinnedTitleGate, are both gone). Role relevance
-// is now judged per-listing by the AI role screen that runs inside the
-// preference evaluation batch call (main process — see
-// shared/electron/ipc/jobPreferences.js). That screen fails OPEN, deliberately
-// UNLIKE its siblings in the same call: a strict preference item fails CLOSED
-// (an `unverified` outcome drops the job, because an unproven hard
-// requirement is not a satisfied one), whereas an `unclear` role verdict
-// KEEPS the job. The asymmetry is the whole point — the gate this replaced
-// was removed for over-dropping, so the thing replacing it must never
-// discard a listing merely because the model could not tell.
-// The structured plan titles are authoritative and are never comma-split.
-function deriveSearchTitles(preferencePlan) {
-  return Array.isArray(preferencePlan?.titles)
-    ? preferencePlan.titles.filter(t => typeof t === 'string' && t.trim())
-    : [];
-}
-
-// FIX 2 (defence-in-depth): `resolvedRoles.length > 0` used to be the lock-
-// existence sentinel everywhere in this module. A resolution that
-// legitimately yields ZERO titles (a valid outcome — see resolveSearchRoles)
-// still WRITES `resolvedRoles: []`, which that sentinel cannot distinguish
-// from "this hub has never locked". Every future scan then re-pays the
-// expensive two-pass interpretation handoff (a human copy/paste with no
-// timeout) FOREVER, and settingsFrozen never engages. `resolvedRolesMeta` is
-// written IFF a resolution actually ran (see freshRoleLockPatch below), so it
-// is the one sentinel that is true exactly when the lock exists, empty result
-// or not. Every lock-existence check in this module must go through this
-// helper instead of re-deriving `resolvedRoles.length > 0` inline.
-function hasResolvedRoleLock(source) {
-  return !!(source && typeof source === 'object'
-    && source.resolvedRolesMeta && typeof source.resolvedRolesMeta === 'object');
-}
-
-// A role lock is reusable only for the exact normalized brief that produced
-// it. The sentinel above still controls the UI's non-brief setting freeze;
-// this separate check lets an edited completed brief invalidate just its role
-// plan for a direct re-scan.
-function roleLockMatchesBrief(source, careerSnapshotId) {
-  return hasResolvedRoleLock(source)
-    && careerSnapshotBindingMatches(source.resolvedRolesMeta, careerSnapshotId)
-    && typeof source.resolvedRolesMeta?.briefFingerprint === 'string'
-    && source.resolvedRolesMeta.briefFingerprint === String(source.jobPreferences || '').trim();
-}
-
-function careerDerivedStateMatches(source, careerSnapshotId) {
-  return careerSnapshotBindingMatches({ careerSnapshotId: source?.careerDerivedSnapshotId }, careerSnapshotId);
-}
-
 function pausedCareerInputMatches(source) {
   return careerSnapshotBindingMatches(
     { careerSnapshotId: source?.pendingCareerSnapshotId },
     source?.careerSnapshotId,
   );
-}
-
-// The main process accepts only this full-input parse fingerprint for durable
-// recovery. Treat missing, legacy, or malformed values as non-recoverable;
-// never synthesize identity from the mutable stored profile object.
-function normalizeResumeProfileFingerprint(value) {
-  const fingerprint = typeof value === 'string' ? value.trim() : '';
-  return /^[a-f0-9]{64}$/.test(fingerprint) ? fingerprint : '';
 }
 
 // The main process owns the AI/web-research semantics. This deliberately only
@@ -572,30 +484,6 @@ function isSavedAnalysisForCurrentHub(snapshot, meta, currentHubId, currentCanva
     && !!savedCareerSnapshotId
     && savedCareerSnapshotId === liveCareerSnapshotId
     && isJobAnalysisSnapshotAfterClear(snapshot, meta, jobAnalysisClearedAt, jobAnalysisClearedRunId);
-}
-
-// A saved canvas has a durable run manifest until `complete-job-run` records a
-// receipt and clears it. Never silently present a terminal result when that
-// finalization failed: the data is still recoverable from the sidecars, but the
-// user needs an explicit explanation instead of discovering a surprise Resume
-// offer after restarting.
-function terminalFinalizationError(runId, canvasFilePath, completion) {
-  if (!runId || !canvasFilePath) return null;
-  // `ok` means the completion receipt write itself succeeded. The manifest is
-  // no longer recoverable only when cleanup was also verified; `{ ok: true,
-  // cleared: false }` deliberately reports a partial terminal transaction.
-  if (completion?.ok === true && completion?.cleared === true) return null;
-  return 'The job search reached a terminal state, but durable job-run finalization did not complete. '
-    + 'Recovery data was kept; see Job Recovery Diagnostics before restarting or re-running.';
-}
-
-function terminalResultDisposition(terminalOutcome) {
-  if (terminalOutcome === 'zero') return 'empty-complete';
-  if (terminalOutcome === 'populated') return 'scored';
-  if (terminalOutcome === 'collection-only') return 'collection-only';
-  if (terminalOutcome === 'preference-filtered') return 'preference-filtered';
-  if (terminalOutcome === 'incomplete') return 'incomplete';
-  return typeof terminalOutcome === 'string' && terminalOutcome ? terminalOutcome : null;
 }
 
 // The inverse of terminalResultDisposition: a stored result disposition back to
@@ -1567,6 +1455,14 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   const lastDroppedPathsRef = useRef(null);
 
   const hubState = data.hubState || 'empty';
+  // A member runs through its Coordinator while attached: its own Run is off,
+  // and says why. Everything else about the card stays editable.
+  const attachedCoordinatorLabel = useStore(useCallback((state) => {
+    if (!isJobCoordinatorEnabled(window.electronAPI?.featureFlags)) return null;
+    const coordinatorId = getMemberCoordinatorId(id, state.nodes, state.edges);
+    return coordinatorId ? coordinatorLabel(state.nodes.find(node => node.id === coordinatorId)?.data) : null;
+  }, [id]));
+  const runsThroughCoordinatorReason = attachedCoordinatorLabel ? `Runs through ${attachedCoordinatorLabel}` : null;
   // A cancelled run is rerunnable only once parsing has produced this persisted
   // profile. Before then, cancelling must return the hub to a true first-drop
   // state rather than leaving it locked with nothing usable to rerun.
@@ -4114,6 +4010,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         laneTurnData.queryCacheKey === queryCacheKey
       );
       let queriesResult = null;
+      let locationResolutionKey = null;
+      let locationResolutionRecord = null;
       if (canReuseQueries) {
         queriesResult = {
           success: true,
@@ -4131,13 +4029,22 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         // per brief-driven run, since every AI call in this app is a manual
         // paste-back with no timeout. Still resolve the location separately
         // — that is a location-only operation.
-        const locationResult = await window.electronAPI.resolveJobSearchLocation({
+        // The resolver answers from the location text alone (or the pinned
+        // career snapshot when blank), so an unchanged key reuses the stored
+        // answer instead of repeating the call on every brief edit.
+        locationResolutionKey = buildLocationResolutionKey({
+          preferredLocation: activePreferredLocation,
+          careerSnapshotId: pinnedCareerSnapshotId,
+        });
+        const cachedLocation = readLocationResolutionCache(laneTurnData, locationResolutionKey);
+        const locationResult = cachedLocation || await window.electronAPI.resolveJobSearchLocation({
           profile,
           careerSnapshotId: pinnedCareerSnapshotId,
           nodeId: currentId,
           manualAiRunId: effectiveManualAiRunId,
           preferredLocation: activePreferredLocation,
         });
+        if (!cachedLocation) locationResolutionRecord = buildLocationResolutionRecord(locationResolutionKey, locationResult);
         if (cancelled()) return searchRunOutcome('cancelled', { runId: jobRunIdRef.current });
         if (!pinnedCareerSnapshotStillCurrent()) return searchRunOutcome('superseded', { runId: jobRunIdRef.current });
         if (!locationResult.success) {
@@ -4204,6 +4111,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         careerDerivedSnapshotId: pinnedCareerSnapshotId,
         canonicalLocation,
         canonicalCountry,
+        ...(locationResolutionRecord ? { locationResolution: locationResolutionRecord } : {}),
         resumeFingerprint,
         collectionScopeCaveats: [],
         };
@@ -11437,9 +11345,11 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                        scores the listings as they arrive. */
                     <button
                       type="button"
-                      className="nodrag mt-3 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25 text-[10px] border border-emerald-500/25 transition-colors"
+                      className="nodrag mt-3 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25 text-[10px] border border-emerald-500/25 transition-colors disabled:cursor-not-allowed disabled:opacity-45"
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => { e.stopPropagation(); handleRerun({ frameSourceCards: false }); }}
+                      disabled={!!runsThroughCoordinatorReason}
+                      title={runsThroughCoordinatorReason || undefined}
                     >Run Search</button>
                   )}
                   {/* Not gated on hasReusableCareerProfile — a partially-wedged
@@ -11674,7 +11584,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
               locked={controlsLocked}
               connectedToJobBoard={connectedToJobBoard}
               listingsSent={data.listingsSent ?? null}
-              onSearchAgain={controlsLocked ? null : () => handleRerun({ frameSourceCards: false })}
+              onSearchAgain={controlsLocked || runsThroughCoordinatorReason ? null : () => handleRerun({ frameSourceCards: false })}
               onClearCareerFiles={handleClearCareerData}
               savedJobCount={listedSavedJobCount}
               careerCleared={careerReplacementPending}

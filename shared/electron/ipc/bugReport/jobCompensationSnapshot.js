@@ -2,6 +2,37 @@ import { reportDigestHex } from './helpers.js';
 import { collectJobCompensationReport, COMPENSATION_REPORT_STATUSES, COMPENSATION_THRESHOLD_CHECKS, COMPENSATION_RECOMMENDATION_STATUSES, COMPENSATION_RECOMMENDATION_CHECKS } from '../../../src/utils/jobCompensationReport.js';
 import { COMPENSATION_COMPARISON_REASONS, COMPENSATION_OFFER_REASONS } from '../../../src/utils/jobCompensationDisplay.js';
 
+const TOTAL_KEYS = [
+  ['status', 'verdicts', COMPENSATION_REPORT_STATUSES],
+  ['reason', 'reasons', COMPENSATION_COMPARISON_REASONS],
+  ['offerReason', 'offers', COMPENSATION_OFFER_REASONS],
+  ['thresholdCheck', 'verdict checks', COMPENSATION_THRESHOLD_CHECKS],
+  ['recommendationStatus', 'personal guidance', COMPENSATION_RECOMMENDATION_STATUSES],
+  ['recommendationCheck', 'guidance checks', COMPENSATION_RECOMMENDATION_CHECKS],
+];
+
+// Renderer-supplied: only known codes with safe-integer counts survive.
+function wholePopulationLines(totals) {
+  if (!totals || typeof totals !== 'object') return [];
+  const lines = [];
+  for (const [key, label, allowed] of TOTAL_KEYS) {
+    const source = totals[key];
+    if (!source || typeof source !== 'object') continue;
+    // The collector's own fallback codes ('other', 'unknown') are counted too, and
+    // anything else is shown as one 'unlisted' sum, so each line adds up to every card.
+    const codes = [...new Set([...allowed, 'other', 'unknown'])];
+    const count = code => (Number.isSafeInteger(source[code]) && source[code] > 0 ? Math.min(source[code], 1_000_000) : 0);
+    const parts = codes.filter(code => count(code) > 0).map(code => `${code}=${count(code)}`);
+    const listed = new Set(codes);
+    const unlisted = Object.entries(source)
+      .filter(([code, value]) => !listed.has(code) && Number.isSafeInteger(value) && value > 0)
+      .reduce((sum, [, value]) => sum + Math.min(value, 1_000_000), 0);
+    if (unlisted > 0) parts.push(`unlisted=${Math.min(unlisted, 1_000_000)}`);
+    lines.push(`- All cards ${label}: ${parts.join(' · ') || 'none'}.`);
+  }
+  return lines;
+}
+
 export function buildJobCompensationSnapshot(nodes, snapshot = null) {
   const report = snapshot && Array.isArray(snapshot.rows) ? snapshot : collectJobCompensationReport(nodes);
   const rows = report.rows.slice(0, 1000);
@@ -28,7 +59,9 @@ export function buildJobCompensationSnapshot(nodes, snapshot = null) {
     const gapText = gap === null ? '' : ` · posted max ${gap > 0 ? '+' : ''}${gap}% vs typical`;
     return `- card #${id} · ${status} · reason ${reason} · advertised pay ${row?.advertised === true ? 'present' : 'absent'} · offer ${offerReason} · market range ${row?.marketRange === true ? 'present' : 'absent'} · market sources ${sources} · location receipt ${row?.locationReceipt === true ? 'yes' : 'no'} · verdict check ${threshold}${gapText} · personal guidance ${recommendationStatus}/${recommendationCheck} · career pin ${row?.recommendationCareerPin === true ? 'present' : 'absent'} · cited evidence ${evidenceCount}`;
   });
-  lines.push(`- Shown verdicts: ${Object.entries(totals).map(([status, n]) => `${status}=${n}`).join(' · ')}.`,
+  lines.push(...wholePopulationLines(report.totals),
+    '- Per-card lines below are a sample: verdicts, inconsistencies and invalid guidance first, then not_evaluated cards.',
+    `- Shown verdicts: ${Object.entries(totals).map(([status, n]) => `${status}=${n}`).join(' · ')}.`,
     `- Shown personal guidance: ${Object.entries(recommendationTotals).map(([status, n]) => `${status}=${n}`).join(' · ')}.`, ...details);
   return lines.join('\n') + '\n';
 }

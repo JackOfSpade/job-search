@@ -2337,7 +2337,8 @@ export default [
         && unverifiedProvenanceMatch.source === 'web'
         && unverifiedProvenanceMatch.sourceUrls.length === 0
         && unverifiedProvenanceSecond.acceptedJobs.length === 1
-        && unverifiedProvenanceRawCalls === 2,
+        // An unverified web answer is remembered briefly (negative cache), so the identical second run does not research again.
+        && unverifiedProvenanceRawCalls === 1,
       `fresh company research must issue deterministic ${batchSize}-item batches with isolated evidence, got ${JSON.stringify({ batchRawCalls, batchAssessmentCalls, counts: batched.counts })}`);
       return { blankBypassed: true, strictResearchAttempted: groundedCalls, unsupportedQuoteFailsClosed: true, batchedResearch: batchRawCalls.map(call => call.ids.length) };
     },
@@ -3211,9 +3212,12 @@ export default [
       // from a fresh interpretation.
       assert(lockBlock.includes('const activeSearchTitles = deriveSearchTitles(jobPreferencesInterpretation);'),
         'activeSearchTitles must be derived from jobPreferencesInterpretation, which is the locked searchBriefPlan on a reused-lock run');
-      const deriveStart = search.indexOf('function deriveSearchTitles(preferencePlan) {');
-      const deriveEnd = search.indexOf('\n}', deriveStart);
-      const deriveBody = search.slice(deriveStart, deriveEnd);
+      const runPrep = await fs.promises.readFile(path.resolve('shared/src/utils/jobSearchRunPrep.js'), 'utf8');
+      assert(/import\s*\{[^}]*\bderiveSearchTitles\b[^}]*\}\s*from\s*'[^']*jobSearchRunPrep'/.test(search), 'JobSearchNode imports deriveSearchTitles from jobSearchRunPrep');
+      const deriveStart = runPrep.indexOf('function deriveSearchTitles(preferencePlan) {');
+      const deriveEnd = runPrep.indexOf('\n}', deriveStart);
+      assert(deriveStart >= 0 && deriveEnd > deriveStart, 'deriveSearchTitles lives in jobSearchRunPrep');
+      const deriveBody = runPrep.slice(deriveStart, deriveEnd);
       assert(deriveBody.includes('Array.isArray(preferencePlan?.titles)') && deriveBody.includes('preferencePlan.titles.filter'),
         'deriveSearchTitles must read its titles from preferencePlan.titles — i.e. the locked plan — not any other source');
       assert(!deriveBody.includes('targetRole') && !deriveBody.includes('const role ='),
@@ -5233,7 +5237,7 @@ export default [
       const stage = source.slice(stageStart, stageEnd);
       assert(stageStart >= 0 && stageEnd > stageStart, 'could not locate the search-jobs bulk role-screen stage -- has it been renamed or restructured?');
 
-      const unscreenedAt = stage.indexOf('const roleUnscreened = deduped.filter(job => !job?.roleScreen);');
+      const unscreenedAt = stage.indexOf('const roleUnscreened = screenPool.filter(job => needsRoleScreen(job));');
       const guardAt = stage.indexOf('if (roleScreenTitles.length > 0 && roleUnscreened.length > 0) {', unscreenedAt);
       const callAt = stage.indexOf('const roleScreen = await screenJobRolesByTitle({', guardAt);
       const jobsArgAt = stage.indexOf('jobs: roleUnscreened,', callAt);
@@ -5249,7 +5253,7 @@ export default [
 
       const rebuildBlockEnd = stage.indexOf('roleDropped = Number(roleScreen?.counts?.dropped)', rebuildAt);
       const rebuild = stage.slice(rebuildAt, rebuildBlockEnd);
-      assert(rebuild.includes('mergeRoleScreenedJobs(deduped, roleScreen)')
+      assert(rebuild.includes('mergeRoleScreenedJobs(screenPool, roleScreen)')
         && !rebuild.includes('sourceJobKey('),
       'the rebuild must consume the screen\'s positional verdicts instead of joining through non-global provider ids');
 
@@ -5321,8 +5325,10 @@ export default [
         assert(section.includes('cancelled()'),
           `${label} must discard a stale terminal update when Reset/unmount lands during finalization`);
       }
-      assert(source.includes('function terminalFinalizationError(')
-        && source.includes('Recovery data was kept; see Job Recovery Diagnostics'),
+      const runPrepSource = await fs.promises.readFile(path.resolve('shared/src/utils/jobSearchRunPrep.js'), 'utf8');
+      assert(runPrepSource.includes('function terminalFinalizationError(')
+        && /import\s*\{[^}]*\bterminalFinalizationError\b[^}]*\}\s*from\s*'[^']*jobSearchRunPrep'/.test(source)
+        && runPrepSource.includes('Recovery data was kept; see Job Recovery Diagnostics'),
       'a failed durable finalization must be explicitly surfaced while its sidecars remain recoverable');
       return { awaitedTerminalPaths: awaited.length };
     },
@@ -5361,12 +5367,17 @@ export default [
       'only a successful search response may stage pendingCollectionCompletion');
       const freshSearchPayload = source.slice(searchResultAt, stageCallAt);
       const searchHandlerStart = backend.indexOf("handleSafe('search-jobs'");
+      // The whole search-jobs handler, up to the next registered handler. A fixed
+      // character window broke whenever code was added near the top of it.
+      const searchHandlerEnd = backend.indexOf("handleSafe('", searchHandlerStart + 1);
+      const searchHandler = backend.slice(searchHandlerStart, searchHandlerEnd > searchHandlerStart ? searchHandlerEnd : undefined);
+      assert(searchHandlerStart >= 0 && searchHandler.length > 1_000, 'the search-jobs handler is located');
       assert(freshSearchPayload.includes('initialLookbackDays: initialJobSearchLookbackDays(laneTurnData)')
         && freshSearchPayload.includes('searchWindow: runSearchWindow')
         && searchHandlerStart >= 0
-        && backend.slice(searchHandlerStart, searchHandlerStart + 8_000).includes('initialLookbackDays = null')
-        && backend.slice(searchHandlerStart, searchHandlerStart + 8_000).includes('searchWindow: requestedSearchWindow = null')
-        && backend.slice(searchHandlerStart, searchHandlerStart + 8_000).includes('authoritativeFreshJobSearchWindow(')
+        && searchHandler.includes('initialLookbackDays = null')
+        && searchHandler.includes('searchWindow: requestedSearchWindow = null')
+        && searchHandler.includes('authoritativeFreshJobSearchWindow(')
         && backend.includes("const appliedInitialLookbackDays = !resume"),
       'the renderer must send its persisted first-scan range and frozen window, and the fresh IPC handler must validate and apply both');
 

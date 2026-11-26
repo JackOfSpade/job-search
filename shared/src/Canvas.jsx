@@ -28,6 +28,8 @@ import { sanitizeEdgesForSave } from './utils/serializationUtils';
 import {CustomizeDialog} from './components/CustomizeDialog';
 
 import { createTextNode } from './utils/nodeFactory';
+import { canDetachCoordinatorEdges } from './utils/jobCoordinatorConnection.js';
+import { isJobCoordinatorEnabled } from './utils/jobCoordinatorPlan.js';
 import { Sidebar } from './components/Sidebar';
 import { getStats, getStatsSignature } from './utils/dashboardStats';
 import { ContextMenu } from './components/ContextMenu';
@@ -102,6 +104,8 @@ const nodeTypes = {
   // Job modules: this app's own (shared/src/appNodeTypes.js); one that belongs to the other app is a plain box.
   jobhub: OtherAppNode,
   jobsourcecard: OtherAppNode,
+  // The Job Search Coordinator: the Job Search app overrides this; elsewhere (or with the gate off) it is a placeholder, never deleted.
+  jobcoordinator: OtherAppNode,
   jobboard: OtherAppNode,
   jobcard: OtherAppNode,
   jobgroup: OtherAppNode,
@@ -656,6 +660,21 @@ export function Canvas() {
     updateNodeDataGlobally: navigation.updateNodeDataGlobally,
   });
 
+  // A Coordinator's member edge can't be removed while its run is unfinished.
+  // Edges that go away with a deleted node are not judged, and a canvas with no
+  // Coordinator never reaches the refusal.
+  const onBeforeDeleteGuarded = useCallback(async (request) => {
+    const verdict = canDetachCoordinatorEdges(request?.edges, getNodes(), {
+      enabled: isJobCoordinatorEnabled(window.electronAPI?.featureFlags),
+      deletedNodeIds: (request?.nodes || []).map(node => node?.id),
+    });
+    if (!verdict.ok) {
+      addToast({ title: 'Can’t disconnect', description: verdict.label, type: 'info' });
+      return false;
+    }
+    return onBeforeDelete(request);
+  }, [onBeforeDelete, getNodes, addToast]);
+
   const { onConnect, onDragStart, clearCanvas, duplicateNodes, copyNodes, cutNodes, pasteNodes } = useCanvasActions({
     moveNodesToActiveLevel: navigation.moveNodesToActiveLevel,
     takeSnapshot,
@@ -957,7 +976,7 @@ export function Canvas() {
             edges={edges}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
-            onBeforeDelete={onBeforeDelete}
+            onBeforeDelete={onBeforeDeleteGuarded}
             onNodesDelete={onNodesDelete}
             onNodeDragStart={onNodeDragStart}
             onNodeDrag={onNodeDrag}

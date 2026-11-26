@@ -24,8 +24,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { logger } from '../logger.js';
 import { dedupKeysFor } from '../../src/utils/jobListingIdentity.js';
+import { sourceJobKey } from '../../src/utils/jobIdentity.js';
 import { createKeyedLock } from './asyncMutex.js';
 import { atomicWriteFile } from '../utils/atomicWrite.js';
+import { withCrossProcessLock } from '../utils/crossProcessLock.js';
+import { roleScreenTargetsKey } from './jobRoleScreenVerdicts.js';
+import crypto from 'node:crypto';
 export { dedupKeysFor } from '../../src/utils/jobListingIdentity.js';
 
 // "Already seen" retention window for suppressing re-shown jobs. Deliberately a
@@ -295,7 +299,7 @@ export async function stageDisplayedJobsHistory(canvasFilePath, sources) {
   });
 }
 
-export async function finalizeDisplayedJobsHistory(canvasFilePath, hubId, { excludeRunId = null, deleted = false } = {}) {
+export async function finalizeDisplayedJobsHistory(canvasFilePath, hubId, { excludeRunId = null, deleted = false, discardRun = null } = {}) {
   const filePath = historyPathForCanvas(canvasFilePath);
   if (!filePath || typeof hubId !== 'string' || !hubId) return { written: 0, finalized: 0 };
   return withHistoryLock(filePath, async () => {
@@ -306,10 +310,17 @@ export async function finalizeDisplayedJobsHistory(canvasFilePath, hubId, { excl
     else if (excludeRunId) closed.delete(hubId);
     const markerChanged = JSON.stringify([...closed]) !== JSON.stringify(data.closedHubs || []);
     data.closedHubs = [...closed];
+    // A receipt `discardRun` names is dropped without being written: a
+    // Coordinator listing shown under a member was already recorded for the
+    // briefs that matched it, and a brief-less row would hide it from the rest.
+    const discarded = typeof discardRun === 'function'
+      ? data.sources.filter(source => source.hubId === hubId && source.runId !== excludeRunId && discardRun(source.runId))
+      : [];
+    if (discarded.length) data.sources = data.sources.filter(source => !discarded.includes(source));
     const selected = data.sources.filter(source => source.hubId === hubId && source.runId !== excludeRunId);
     if (!selected.length) {
-      if (markerChanged) await atomicWriteHistory(pendingPath, JSON.stringify(data));
-      return { written: 0, finalized: 0 };
+      if (markerChanged || discarded.length) await atomicWriteHistory(pendingPath, JSON.stringify(data));
+      return { written: 0, finalized: 0, discarded: discarded.length };
     }
     const rows = selected.flatMap(source => source.rows);
     const result = await appendJobsHistoryLocked(canvasFilePath, filePath, rows);
@@ -476,6 +487,52 @@ export function createSeenListingMatcher(historyRows) {
   });
 }
 
+const crossText = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/gu, '')
+  .toLowerCase().replace(/[^a-z0-9]+/gu, ' ').trim();
+const crossKey = row => {
+  const title = crossText(row?.title);
+  const company = crossText(row?.company);
+  // The whole place, not just its first segment: "Portland, OR" and
+  // "Portland, ME" are different places and must never hide each other.
+  const place = crossText(String(row?.location ?? ''));
+  return title && company && place ? `${title}|${company}|${place}` : '';
+};
+
+/**
+ * "Shown on an earlier run, on another platform." Matches a card against
+ * history rows whose source differs, on title, company and city, all known and
+ * equal. Anything unclear (a missing field, no source on the history row, the
+ * same source) is no match, so a listing is never hidden on weak evidence.
+ * Same-source repeats stay with `createSeenListingMatcher`.
+ */
+export function createCrossPlatformShownMatcher(historyRows) {
+  const rows = Array.isArray(historyRows) ? historyRows : [];
+  const byKey = new Map();
+  for (const row of rows) {
+    const key = crossKey(row);
+    const source = String(row?.source || '').trim().toLowerCase();
+    if (!key || !source) continue;
+    const entries = byKey.get(key) || [];
+    if (!entries.some(entry => entry.source === source)) entries.push({ source, historySource: String(row.source).trim(), claimedBy: new Map() });
+    byKey.set(key, entries);
+  }
+  if (byKey.size === 0) return () => null;
+  return (card, sourceId) => {
+    const key = crossKey(card);
+    if (!key) return null;
+    const own = String(card?.source || sourceId || '').trim().toLowerCase();
+    if (!own) return null;
+    // One shown row stands in for one card per platform, so a second distinct
+    // opening with the same title, company and place is still shown.
+    const cardKey = sourceJobKey({ ...card, source: own }) || key;
+    const hit = (byKey.get(key) || []).find(entry => entry.source !== own
+      && (!entry.claimedBy.has(own) || entry.claimedBy.get(own) === cardKey));
+    if (!hit) return null;
+    hit.claimedBy.set(own, cardKey);
+    return { matched: true, historySource: hit.historySource };
+  };
+}
+
 export function dedupAgainstHistory(jobs, historyRows) {
   // Retain every matching history row as well as its key. A URL collision is
   // conclusive only when source/title/company/location also agree; otherwise
@@ -517,4 +574,252 @@ export function dedupAgainstHistory(jobs, historyRows) {
     kept.push(job);
   }
   return { kept, removed, samples };
+}
+
+// ---------------------------------------------------------------------------
+// Seen history v2 (Job Search Coordinator). A separate file whose rows carry the
+// brief that judged or showed a listing and the key of what that verdict
+// depended on, so one listing can be seen by one brief and still new to
+// another. The legacy file above is never touched here: old builds keep using
+// it, and its rows count for every brief when reading.
+// ---------------------------------------------------------------------------
+const SUFFIX_V2 = '.jobs-history.v2.csv';
+const HEADER_V2 = 'seen_date,source,company,title,location,url,brief,state,briefKey';
+const V2_STATES = new Set(['shown', 'judged']);
+
+export function historyPathV2ForCanvas(canvasFilePath) {
+  if (!canvasFilePath || typeof canvasFilePath !== 'string') return null;
+  if (sharedHistoryRoot) return path.join(sharedHistoryRoot, `jobs${SUFFIX_V2}`);
+  const dir = path.dirname(canvasFilePath);
+  const base = path.basename(canvasFilePath).replace(/\.json$/i, '');
+  return path.join(dir, `${base}${SUFFIX_V2}`);
+}
+
+// Job Search and Job Board are separate processes, so the in-process queue alone
+// cannot stop both rewriting the file from the same baseline. Take the queue
+// first, then the file lock, always in that order. Reads that suppress take it
+// too, so they never see a half-finished pending/CSV pair.
+export function withHistoryV2Lock(filePath, fn) {
+  return withHistoryLock(filePath, () => withCrossProcessLock(`${filePath}.lock`, fn));
+}
+
+const sha1 = (text) => crypto.createHash('sha1').update(String(text)).digest('hex');
+
+function stableJson(value) {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+/**
+ * The key of the thing a verdict depended on, per kind of drop. A row counts
+ * only while its key still matches, so editing a brief re-opens listings the
+ * new wording never judged. Preference uses a hash of the raw text plus the
+ * plan because the preference module's own fingerprint is not exported.
+ */
+export function briefKeyFor(kind, member = {}) {
+  if (kind === 'role') return roleScreenTargetsKey(member.plan?.titles ?? member.titles);
+  if (kind === 'preference') {
+    return sha1(stableJson({ raw: String(member.jobPreferences || '').trim(), plan: member.jobPreferencePlan ?? member.plan ?? null }));
+  }
+  if (kind === 'country') return sha1(`${member.countryScope || ''}|${member.canonicalLocation || ''}`);
+  if (kind === 'language') return 'lang';
+  return '';
+}
+
+function parseHistoryV2(content) {
+  const lines = String(content || '').split(/\r?\n/).filter(l => l.length > 0);
+  const out = [];
+  for (let i = lines[0]?.toLowerCase().startsWith('seen_date') ? 1 : 0; i < lines.length; i++) {
+    const cols = parseCsvLine(lines[i]);
+    if (cols.length < 9 || !cols[6] || !cols[8] || !V2_STATES.has(cols[7])) continue;
+    out.push({ seen_date: cols[0], source: cols[1], company: cols[2], title: cols[3], location: cols[4], url: cols[5], brief: cols[6], state: cols[7], briefKey: cols[8] });
+  }
+  return out;
+}
+
+async function readHistoryV2(filePath, { requireReadable = false } = {}) {
+  try {
+    return parseHistoryV2(await fs.promises.readFile(filePath, 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') return [];
+    if (requireReadable) throw err;
+    logger.warn('[JobsHistory] v2 read failed:', err.message);
+    return [];
+  }
+}
+
+export async function loadJobsHistoryV2(canvasFilePath) {
+  const filePath = historyPathV2ForCanvas(canvasFilePath);
+  if (!filePath) return [];
+  try {
+    const rows = await withHistoryV2Lock(filePath, () => readHistoryV2(filePath));
+    return rows.filter(row => isWithinAge(row.seen_date));
+  } catch (err) {
+    // Suppression reads fail open: showing a listing twice is the cheaper error.
+    logger.warn('[JobsHistory] v2 load failed:', err?.message || String(err));
+    return [];
+  }
+}
+
+function buildKeyIndex(rows) {
+  const index = new Map();
+  for (const row of rows) {
+    for (const key of dedupKeysFor(row)) {
+      const list = index.get(key) || [];
+      list.push(row);
+      index.set(key, list);
+    }
+  }
+  return index;
+}
+
+// Rows of the same listing that an index holds. A URL key is conclusive only
+// when the visible fields agree too, as in the legacy matcher.
+function indexMatches(index, job, isLive = () => true) {
+  const found = [];
+  for (const key of dedupKeysFor(job)) {
+    for (const row of index.get(key) || []) {
+      if (!isLive(row) || found.includes(row)) continue;
+      if (key.startsWith('u:') && !appearsToBeSameListing(row, job)) continue;
+      found.push(row);
+    }
+  }
+  return found;
+}
+
+function v2RowFor(job, today, { brief, briefKey, state }) {
+  return {
+    seen_date: today,
+    source: String(job.source || ''),
+    company: String(job.company || ''),
+    title: String(job.title || ''),
+    location: String(job.location || ''),
+    url: String(job.url || job.googleCardUrl || ''),
+    brief, state, briefKey,
+  };
+}
+
+// What to do with a listing this brief already has a row for. A shown row
+// replaces a judged one; a row written under a newer briefKey replaces an older
+// one (the appended row is the newer); the same state and key is a duplicate,
+// and a judged row never downgrades a shown row of the same key.
+function v2Action(existing, incoming) {
+  if (existing.briefKey !== incoming.briefKey) return 'replace';
+  if (existing.state === incoming.state) return 'skip';
+  return incoming.state === 'shown' ? 'replace' : 'skip';
+}
+
+async function appendHistoryV2(canvasFilePath, rows, { brief, briefKey } = {}, state) {
+  const filePath = historyPathV2ForCanvas(canvasFilePath);
+  if (!filePath) return { written: 0, pruned: 0, replaced: 0, skipped: 'no-canvas-path' };
+  const cleanBrief = typeof brief === 'string' ? brief : '';
+  const cleanKey = typeof briefKey === 'string' ? briefKey : '';
+  if (!cleanBrief || !cleanKey) return { written: 0, pruned: 0, replaced: 0, refused: 'missing-brief-key' };
+  const jobs = Array.isArray(rows) ? rows.filter(Boolean) : [];
+  if (jobs.length === 0) return { written: 0, pruned: 0, replaced: 0 };
+  try {
+    await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+    return await withHistoryV2Lock(filePath, async () => {
+      const existing = await readHistoryV2(filePath, { requireReadable: true });
+      const fresh = existing.filter(row => isWithinAge(row.seen_date));
+      const pruned = existing.length - fresh.length;
+      const removed = new Set();
+      const live = row => !removed.has(row);
+      // Only this brief's rows can decide: another brief's verdict never
+      // suppresses or replaces this one's.
+      const index = buildKeyIndex(fresh.filter(row => row.brief === cleanBrief));
+      const today = new Date().toISOString().slice(0, 10);
+      const added = [];
+      let replaced = 0;
+      for (const job of jobs) {
+        if (dedupKeysFor(job).length === 0) continue;
+        const incoming = v2RowFor(job, today, { brief: cleanBrief, briefKey: cleanKey, state });
+        const matched = indexMatches(index, job, live);
+        if (matched.length) {
+          if (matched.every(row => v2Action(row, incoming) === 'skip')) continue;
+          matched.forEach(row => removed.add(row));
+          replaced += 1;
+        }
+        added.push(incoming);
+        for (const key of dedupKeysFor(incoming)) {
+          const list = index.get(key) || [];
+          list.push(incoming);
+          index.set(key, list);
+        }
+      }
+      if (added.length === 0 && pruned === 0) return { written: 0, pruned: 0, replaced: 0 };
+      const all = [...fresh.filter(live), ...added.filter(live)];
+      const body = all
+        .map(r => [r.seen_date, r.source, r.company, r.title, r.location || '', r.url, r.brief, r.state, r.briefKey].map(csvEscape).join(','))
+        .join('\n');
+      await atomicWriteHistory(filePath, `${HEADER_V2}\n${body}\n`);
+      return { written: added.length, pruned, replaced };
+    });
+  } catch (err) {
+    logger.warn('[JobsHistory] v2 append failed:', err?.message || String(err));
+    return { written: 0, pruned: 0, replaced: 0, error: err?.message || String(err) };
+  }
+}
+
+/** A listing one brief judged and dropped. It must not be shown again for that brief, but stays new to the others. */
+export function appendJudgedJobsHistory(canvasFilePath, rows, options) {
+  return appendHistoryV2(canvasFilePath, rows, options, 'judged');
+}
+
+/** A listing one brief showed. Unlike v1 there is no preference-filtered guard: a judged-out row is a legitimate verdict here. */
+export function appendShownJobsHistoryV2(canvasFilePath, rows, options) {
+  return appendHistoryV2(canvasFilePath, rows, options, 'shown');
+}
+
+/**
+ * Which members have not yet seen a listing. A legacy row counts for every
+ * brief. A v2 row counts only for its own brief while its briefKey still
+ * matches. The matcher returns `{ seen, unseenMembers }`; a listing is seen
+ * only when no member is left unseen.
+ */
+export function createBriefSeenMatcher(legacyRows, v2Rows, members) {
+  const list = (Array.isArray(members) ? members : []).filter(m => m && typeof m.brief === 'string' && m.brief);
+  const legacyIndex = buildKeyIndex(Array.isArray(legacyRows) ? legacyRows : []);
+  const byBrief = new Map();
+  for (const row of Array.isArray(v2Rows) ? v2Rows : []) {
+    if (!V2_STATES.has(row?.state)) continue;
+    const rows = byBrief.get(row.brief) || [];
+    rows.push(row);
+    byBrief.set(row.brief, rows);
+  }
+  const indexes = new Map();
+  const indexFor = (brief) => {
+    if (!indexes.has(brief)) indexes.set(brief, buildKeyIndex(byBrief.get(brief) || []));
+    return indexes.get(brief);
+  };
+  return (job) => {
+    if (list.length === 0) return { seen: false, unseenMembers: [] };
+    const legacySeen = indexMatches(legacyIndex, job).length > 0;
+    const unseenMembers = legacySeen ? [] : list
+      .filter(member => !indexMatches(indexFor(member.brief), job).some(row => row.briefKey === member.briefKey))
+      .map(member => member.brief);
+    return { seen: unseenMembers.length === 0, unseenMembers };
+  };
+}
+
+export function dedupAgainstBriefHistory(jobs, legacyRows, v2Rows, members) {
+  const matcher = createBriefSeenMatcher(legacyRows, v2Rows, members);
+  const kept = [];
+  const perMemberUnseen = new Map();
+  const samples = [];
+  let removed = 0;
+  for (const job of jobs) {
+    const { seen, unseenMembers } = matcher(job);
+    if (seen) {
+      removed++;
+      if (samples.length < MAX_DEDUP_SAMPLES) samples.push({ dropped: collisionJobDiagnostic(job) });
+      continue;
+    }
+    kept.push(job);
+    perMemberUnseen.set(job, unseenMembers);
+  }
+  return { kept, removed, samples, perMemberUnseen };
 }

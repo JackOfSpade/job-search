@@ -14,6 +14,7 @@
 // No React imports — pure functions only, unit-testable without a renderer.
 
 import { hasActiveExternalRunState } from './undoNonRestorableState.js';
+import { isJobSearchRunOwnerType } from './jobRunOwner.js';
 
 // Only a nested canvas cannot be absorbed into another nested canvas — that is the
 // recursion limit the original exclusion comment actually justified. Module nodes
@@ -174,7 +175,13 @@ const ARRAY_ID_REF_FIELDS = [
 const ENTRY_ID_REF_FIELDS = [
   { nodeType: 'jobhub', field: 'scoredJobs', targetType: 'jobhub' },
   { nodeType: 'jobhub', field: 'preferenceCandidatePool', targetType: 'jobhub' },
+  // A Coordinator's results carry the same per-row owner ids.
+  { nodeType: 'jobcoordinator', field: 'scoredJobs', targetType: 'jobhub' },
+  { nodeType: 'jobcoordinator', field: 'preferenceCandidatePool', targetType: 'jobhub' },
 ];
+
+// A 'jobhub' target means whoever owns the run: a Job Search or a Coordinator.
+const refTargetMatches = (type, targetType) => (targetType === 'jobhub' ? isJobSearchRunOwnerType(type) : type === targetType);
 
 /**
  * Peer references the move would break, for the warning label. Scans every
@@ -232,7 +239,7 @@ export function findSeveredRelations(movedIds, allNodes, edges) {
       if (node.type !== nodeType) continue;
       const refId = data[field];
       if (typeof refId !== 'string' || !refId) continue;
-      if (nodeById.get(refId)?.type !== targetType) continue;
+      if (!refTargetMatches(nodeById.get(refId)?.type, targetType)) continue;
       addSevered(node.id, refId, field);
     }
 
@@ -240,7 +247,7 @@ export function findSeveredRelations(movedIds, allNodes, edges) {
       if (node.type !== nodeType || !Array.isArray(data[field])) continue;
       for (const refId of data[field]) {
         if (typeof refId !== 'string' || !refId) continue;
-        if (nodeById.get(refId)?.type !== targetType) continue;
+        if (!refTargetMatches(nodeById.get(refId)?.type, targetType)) continue;
         addSevered(node.id, refId, field);
       }
     }
@@ -250,7 +257,7 @@ export function findSeveredRelations(movedIds, allNodes, edges) {
       for (const entry of data[field]) {
         const refId = entry?.originHubId;
         if (typeof refId !== 'string' || !refId) continue;
-        if (nodeById.get(refId)?.type !== targetType) continue;
+        if (!refTargetMatches(nodeById.get(refId)?.type, targetType)) continue;
         addSevered(node.id, refId, field);
       }
     }

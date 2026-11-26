@@ -1,0 +1,653 @@
+/**
+ * The Coordinator's run: one lane turn, every member prepared under it, one
+ * search-jobs call for the union, and a collection-only end (the Board does the
+ * judging). See docs/job-search-coordinator-design.md and the contract.
+ *
+ *   gate -> admit members -> lane lease -> re-admit at the turn -> claim
+ *   authority -> prepare members one at a time -> merge -> source cards ->
+ *   search-jobs -> stage coverage -> (blocked? pause in sources-ready) ->
+ *   finishRun: send listings, complete the run, commit each member's coverage.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { waitForJobRendererCommit } from '../../utils/jobRendererCommit';
+import { getJobAuthPreflightSourceIds } from '../../utils/jobAuthPreflight';
+import { JOB_SOURCE_BY_ID } from '../../../../../shared/src/utils/constants';
+import { EventLogger } from '../../../../../shared/src/utils/EventLogger';
+import { waitForRendererCommitFrame } from '../../../../../shared/src/nodes/jobsearch/manualAiRunReceipts';
+import { careerSnapshotBindingMatches, canClaimJobRunCollectionCompletion, normalizedJobCareerSnapshotId } from '../../../../../shared/src/utils/jobCareerSnapshotBinding';
+import { isJobWorkflowDeletionPending } from '../../../../../shared/src/utils/nodeDeletionLifecycle';
+import { isJobSourceWarningGating, reconcileJobSourceWarnings } from '../../../../../shared/src/utils/jobSourceWarningPolicy';
+import { normalizeCollectionScopeCaveats } from '../../../../../shared/src/utils/jobCollectionScopeCaveats';
+import { getCoordinatorMembers } from '../../../../../shared/src/utils/jobCoordinatorTopology';
+import { coordinatorRunLimits, coordinatorUnionSources, isJobCoordinatorEnabled, memberRunInputs } from '../../../../../shared/src/utils/jobCoordinatorPlan';
+import { createManualAiRunId, normalizeResumeProfileFingerprint, prepareMemberRun, terminalFinalizationError } from '../../../../../shared/src/utils/jobSearchRunPrep';
+import { isNodeDeletedAbort } from '../../../../../shared/src/hooks/useEpochCancellation';
+import { applySourceSkipToPendingCoverage } from '../../../../../shared/src/utils/jobSearchSourceCoverage';
+import { createRunOwnershipGuard } from '../../utils/runOwnership';
+import { admitCoordinatorMembers } from './admission';
+import { buildResumePayload, changedBriefMemberIds, COORDINATOR_BRIEF_CHANGED_NOTE, coordinatorQuitDisposition, frozenResumeMembers, isOwnIncompleteOffer } from './recovery';
+import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource } from './coverage';
+import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity, memberLabel, memberRunSettings, unionSourceWindows } from './memberSnapshot';
+
+const outcome = (status, extra = {}) => ({ status, ...extra });
+
+export function useCoordinatorRun({
+  id, data, canvasFilePath, getNode, getNodes, getEdges, updateGlobal, moduleRunQueue, addToast, cards, operation, epoch, jobRunIdRef,
+}) {
+  const [guard] = useState(createRunOwnershipGuard);
+  const admissionRef = useRef(false);
+  const finishingRef = useRef(false);
+  const [prepStatus, setPrepStatus] = useState(null);
+  const [resumeOffer, setResumeOffer] = useState(null);
+  // Synchronous sources of truth for a Solve or Skip that lands before React commits.
+  const scrapeWarningsRef = useRef([]);
+  const pendingJobsRef = useRef(null);
+  const gatheredCountRef = useRef(0);
+  const hubStateRef = useRef('empty');
+  useEffect(() => { hubStateRef.current = data.hubState || 'empty'; }, [data.hubState]);
+  const warningOverridesRef = useRef(new Map());
+  const skippedDuringSearchRef = useRef({ runId: null, sourceIds: new Set() });
+  const finishRunRef = useRef(null);
+  // Member preparation runs under each member's own id, so Stop has to name them.
+  const preparingRef = useRef({ memberIds: [], manualAiRunId: null });
+
+  const write = useCallback((patch) => {
+    if (patch && typeof patch === 'object' && patch.hubState) hubStateRef.current = patch.hubState;
+    updateGlobal(id, patch);
+  }, [id, updateGlobal]);
+
+  /** Everything this Coordinator ends up with reaches the stream, however it got there. */
+  const sendListings = useCallback(async ({ jobs, jobRunId, finished = false }) => {
+    if (!canvasFilePath || !jobRunId || !window.electronAPI?.sendSearchListings) return null;
+    const live = getNode(id)?.data || {};
+    const members = Array.isArray(live.memberSnapshots) ? live.memberSnapshots : [];
+    const result = await window.electronAPI.sendSearchListings({
+      canvasFilePath, nodeId: id, runId: jobRunId, jobs, finished,
+      members,
+      run: {
+        careerSnapshotId: live.careerSnapshotId || null,
+        jobPreferences: '',
+        jobPreferencePlan: null,
+        canonicalLocation: '',
+        locationSnapshot: null,
+        members: memberRunInputs(members),
+      },
+    });
+    if (result?.success === false) throw new Error(result.error || 'The listings could not be sent to the Job Board.');
+    EventLogger.log(`[JobCoordinator][${id}] listings sent run=${jobRunId} new=${result?.listings ?? '?'} updated=${result?.updates ?? '?'} total=${result?.sent ?? '?'}`);
+    return result;
+  }, [canvasFilePath, getNode, id]);
+
+  /**
+   * The end of a run. Reads everything from the node and the refs, so the same
+   * function finishes a run that collected cleanly and one that sat in
+   * sources-ready until the last block cleared.
+   */
+  const finishRun = useCallback(async ({ reason = 'collected' } = {}) => {
+    if (finishingRef.current) return null;
+    finishingRef.current = true;
+    try {
+      const node = getNode(id)?.data || {};
+      const runId = typeof node.jobRunId === 'string' ? node.jobRunId : '';
+      const snapshotSetId = normalizedJobCareerSnapshotId(node.careerSnapshotId);
+      if (!runId || !snapshotSetId) return outcome('superseded', { runId: runId || null });
+      const jobs = Array.isArray(pendingJobsRef.current) ? pendingJobsRef.current : (Array.isArray(node.pendingJobs) ? node.pendingJobs : []);
+      const warnings = scrapeWarningsRef.current || node.scrapeWarnings || [];
+      const authority = operation.authorityFor();
+      let sent = null;
+      try {
+        sent = await sendListings({ jobs, jobRunId: runId, finished: true });
+      } catch (error) {
+        // A run whose listings did not reach the Board must not look finished.
+        EventLogger.error(`[JobCoordinator][${id}] Listings were not sent:`, error);
+        // Straight after a collection the caller's own failure path restores the
+        // card; a run waiting in sources-ready stays there with the reason shown.
+        if (reason === 'collected') throw error;
+        write({ errorMessage: error?.message || 'The listings could not be sent to the Job Board.' });
+        return outcome('failed', { runId, error: error?.message });
+      }
+      const completion = canvasFilePath ? await window.electronAPI?.completeJobRun?.({
+        canvasFilePath, nodeId: id, runId, terminalStatus: 'completed', terminalOutcome: 'collection-only',
+        scoreReadyCount: 0, careerSnapshotId: snapshotSetId, operationAuthority: authority,
+      }) : null;
+      const finalizationError = terminalFinalizationError(runId, canvasFilePath, completion);
+      const receiptRecorded = !canvasFilePath || (completion?.ok === true && completion?.cleared === true);
+      const live = getNode(id)?.data || {};
+      const fullCollection = reason !== 'user-finished-partial'
+        && live.pendingCollectionCompletion?.runId === runId
+        && live.partialCollectionRunId !== runId
+        && !warnings.some(isJobSourceWarningGating);
+      if (receiptRecorded) {
+        // Each frozen member gets the commit a solo run would have made.
+        commitMemberCoverage({
+          snapshots: live.memberSnapshots,
+          locals: live.runMembers,
+          pending: live.pendingSourceCoverage?.runId === runId ? live.pendingSourceCoverage : null,
+          completion: live.pendingCollectionCompletion?.runId === runId ? live.pendingCollectionCompletion : null,
+          fullCollection,
+          applyPatch: updateGlobal,
+        });
+      }
+      // The manifest is gone once the receipt is recorded; a resume offer read
+      // while the run waited in sources-ready would otherwise outlive it.
+      if (receiptRecorded) setResumeOffer(null);
+      write({
+        hubState: 'done',
+        jobRunId: runId,
+        scoredJobs: [],
+        pendingJobs: null,
+        finalSourceCounts: countJobsBySource(jobs),
+        resultCount: 0,
+        totalScoredCount: 0,
+        scrapedCount: jobs.length,
+        gatheredCount: Number.isFinite(Number(gatheredCountRef.current)) ? gatheredCountRef.current : jobs.length,
+        collectionOnly: true,
+        aiSkipped: false,
+        listingsSent: sent?.sent ?? null,
+        resultDisposition: 'collection-only',
+        scrapeWarnings: warnings,
+        pendingCareerSnapshotId: null,
+        ...(receiptRecorded ? { pendingCollectionCompletion: null, pendingSourceCoverage: null, partialCollectionRunId: null } : {}),
+        lastRunSummary: {
+          runId, completedAt: Date.now(), memberCount: (live.memberSnapshots || []).length,
+          gatheredCount: jobs.length, listingsSent: sent?.sent ?? null, fullCollection,
+        },
+        rerunOutcome: null,
+        errorMessage: finalizationError,
+      });
+      return finalizationError
+        ? outcome('recovery-finalization-failed', { runId, resultDisposition: 'collection-only', error: finalizationError })
+        : outcome('completed', { runId, resultDisposition: 'collection-only' });
+    } finally {
+      finishingRef.current = false;
+    }
+  }, [canvasFilePath, getNode, id, operation, sendListings, updateGlobal, write]);
+  useEffect(() => { finishRunRef.current = finishRun; }, [finishRun]);
+
+  const failRun = useCallback((message, priorState) => {
+    write({
+      hubState: priorState, queuedModuleRun: null, errorMessage: message,
+    });
+    addToast({ title: 'Job Search Coordinator', description: message, type: 'error' });
+  }, [addToast, write]);
+
+  /** Prepare each member in turn: a member's AI step may be a manual hand-off, one at a time. */
+  const prepareMembers = useCallback(async (admitted, { manualAiRunId, cancelled }) => {
+    const prepared = [];
+    preparingRef.current = { memberIds: admitted.map(member => member.memberId), manualAiRunId };
+    for (let index = 0; index < admitted.length; index += 1) {
+      const member = admitted[index];
+      const live = getNode(member.memberId)?.data || member.data;
+      setPrepStatus({ index, total: admitted.length, label: memberLabel(live) });
+      write({ hubState: 'interpreting-preferences' });
+      const prep = await prepareMemberRun({
+        data: live,
+        nodeId: member.memberId,
+        careerSnapshotId: member.careerSnapshotId,
+        profile: live.resumeProfile,
+        careerData: live.careerData || '',
+        resumeFingerprint: live.resumeFingerprint || '',
+        preferredLocation: member.preferredLocation,
+        manualAiRunId,
+        api: window.electronAPI,
+        isCancelled: cancelled,
+        isCurrent: () => careerSnapshotBindingMatches({ careerSnapshotId: getNode(member.memberId)?.data?.careerSnapshotId }, member.careerSnapshotId),
+        log: EventLogger.log,
+      });
+      if (prep.cancelled) return { cancelled: true };
+      if (prep.superseded) return { superseded: true, memberId: member.memberId };
+      // The member's own card shows the role lock and queries a solo run would leave.
+      updateGlobal(member.memberId, (node) => (
+        careerSnapshotBindingMatches({ careerSnapshotId: node?.data?.careerSnapshotId }, member.careerSnapshotId)
+          ? prep.memberPatch : null));
+      prepared.push({ member, prep, data: { ...live, ...prep.memberPatch } });
+    }
+    return { prepared };
+  }, [getNode, updateGlobal, write]);
+
+  /** The Coordinator's own unfinished saved run, if any. Null when there is none or it is not ours. */
+  const refreshResumeOffer = useCallback(async () => {
+    if (!canvasFilePath || !window.electronAPI?.peekJobRun) { setResumeOffer(null); return null; }
+    try {
+      const info = await window.electronAPI.peekJobRun({ canvasFilePath, nodeId: id });
+      const own = isOwnIncompleteOffer(info, id) ? info : null;
+      setResumeOffer(own);
+      return own;
+    } catch (error) {
+      EventLogger.error(`[JobCoordinator][${id}] Could not inspect the saved run:`, error);
+      return null;
+    }
+  }, [canvasFilePath, id]);
+
+  // A restart, or a run that ended without finishing, leaves its manifest on disk
+  // and the card at rest. Looking when the card mounts is what makes that run reachable.
+  // (The workspace startup hook plans a Coordinator manifest as awaiting-mounted-recovery
+  // but exposes that state to no node, so this peek is the whole recovery trigger.)
+  useEffect(() => {
+    // Deferred a tick so the peek never sets state inside the effect itself.
+    const timer = setTimeout(() => { void refreshResumeOffer(); }, 0);
+    return () => clearTimeout(timer);
+  }, [refreshResumeOffer]);
+
+  /**
+   * Everything after search-jobs answers, for a fresh run and a resumed one:
+   * stage the coverage, pause in sources-ready on a block, otherwise finish.
+   */
+  const settleSearch = useCallback(async ({ result, careerSnapshotId, enabledSourceIds, cancelled, finishReason = 'collected' }) => {
+    const runId = typeof result.runId === 'string' ? result.runId : '';
+    jobRunIdRef.current = runId || null;
+
+    // Stage the collection's coverage. The run token is claimed in the same
+    // write, and only while the node is still the searching one that began it.
+    const staged = buildStagedCollectionPatch(result, {
+      runId, careerSnapshotId, participatingSourceIds: enabledSourceIds,
+    });
+    // A source skipped while the search was still running had no staged
+    // coverage to change then; apply it now. The ref's run id is null during
+    // the search, because the run's id arrives only with the result.
+    const early = skippedDuringSearchRef.current;
+    const skippedEarly = early.runId == null || early.runId === runId ? [...early.sourceIds] : [];
+    const stagedWithSkips = skippedEarly.length > 0 && staged.pendingSourceCoverage
+      ? { ...staged, pendingSourceCoverage: skippedEarly.reduce(applySourceSkipToPendingCoverage, staged.pendingSourceCoverage) }
+      : staged;
+    updateGlobal(id, (node) => (cancelled() || !runId || !canClaimJobRunCollectionCompletion(node?.data, {
+      runId, careerSnapshotId, hubState: 'searching',
+    }) ? null : stagedWithSkips));
+    const warnings = reconcileJobSourceWarnings(Array.isArray(result.scrapeWarnings) ? result.scrapeWarnings : [], warningOverridesRef.current);
+    const blocking = warnings.filter(isJobSourceWarningGating);
+    const foundJobs = Array.isArray(result.jobs) ? result.jobs : [];
+    const gatheredCount = result.gatheredCount ?? result.rawCount ?? foundJobs.length;
+    scrapeWarningsRef.current = warnings;
+    pendingJobsRef.current = foundJobs;
+    gatheredCountRef.current = gatheredCount;
+    const caveats = normalizeCollectionScopeCaveats(result.collectionScopeCaveats);
+    const savings = result.coordinatorSavings && typeof result.coordinatorSavings === 'object' ? result.coordinatorSavings : null;
+    const stagedWrite = {
+      ...(savings ? { lastRunSavings: { ...savings, runId } } : {}),
+      scrapeWarnings: warnings, collectionScopeCaveats: caveats, jobRunId: runId, jobCount: foundJobs.length, gatheredCount,
+    };
+    if (blocking.length > 0 && finishReason !== 'user-finished-partial') {
+      write({
+        ...stagedWrite, hubState: 'sources-ready', pendingJobs: foundJobs, pendingCareerSnapshotId: careerSnapshotId,
+      });
+      cards.ensureBlockedSourceCards(blocking, enabledSourceIds);
+      return outcome('paused', { runId, error: 'Resolve or skip the blocked job sources before this search can finish.' });
+    }
+    write(stagedWrite);
+    // The staged write above must be observable before the end of the run reads it back.
+    if (!await waitForJobRendererCommit({
+      isCurrent: () => !cancelled(),
+      isCommitted: () => getNode(id)?.data?.jobRunId === runId
+        && (getNode(id)?.data?.pendingCollectionCompletion != null || getNode(id)?.data?.partialCollectionRunId === runId),
+      waitForFrame: waitForRendererCommitFrame,
+    })) return outcome('superseded', { runId });
+    return await finishRun({ reason: finishReason });
+  }, [cards, finishRun, getNode, id, updateGlobal, write, jobRunIdRef]);
+
+  const run = useCallback(async ({ runOrigin = 'initial' } = {}) => {
+    if (!isJobCoordinatorEnabled(window.electronAPI?.featureFlags)) {
+      return outcome('not-ready', { error: 'Job Search Coordinators are not enabled.' });
+    }
+    if (!window.electronAPI?.searchJobs) return outcome('failed', { error: 'Job Search processing is unavailable.' });
+    if (isJobWorkflowDeletionPending(id)) return outcome('cancelled', { error: 'This Coordinator is pending deletion.' });
+    const live = getNode(id)?.data || data;
+    if (live.locked) return outcome('not-ready', { error: 'Unlock this Coordinator to run it.' });
+    // A run paused in sources-ready owns the gathered listings; a fresh run would wipe them.
+    if (live.hubState === 'sources-ready' || hubStateRef.current === 'sources-ready') {
+      return outcome('not-ready', { error: 'Finish or stop the paused search before starting another.' });
+    }
+    if (guard.active || admissionRef.current) return outcome('busy', { error: 'This Coordinator is already running.' });
+    if (!canvasFilePath) return outcome('not-ready', { error: 'Save the canvas before running a Coordinator.' });
+    const priorState = live.hubState === 'done' ? 'done' : 'empty';
+    const early = admitCoordinatorMembers(getCoordinatorMembers(id, getNodes(), getEdges()), getNode);
+    if (!early.ok) {
+      failRun(early.error, priorState);
+      return outcome('not-ready', { error: early.error, memberId: early.memberId });
+    }
+    const cancelled = epoch.start();
+    admissionRef.current = true;
+    let lease = null;
+    let token = null;
+    try {
+      const showQueue = ({ position }) => write({ hubState: 'queued', queuedModuleRun: { label: 'Job search', position } });
+      lease = await moduleRunQueue.acquireModuleRun({
+        nodeId: id, kind: 'jobsearch', lane: 'job-search', label: 'Job search',
+        onQueued: showQueue,
+        onQueueUpdate: showQueue,
+        onStart: () => { if (cancelled() || isJobWorkflowDeletionPending(id)) throw new Error('Node deleted'); },
+      });
+      write({ queuedModuleRun: null });
+      const turn = getNode(id)?.data;
+      if (!turn || turn.locked || isJobWorkflowDeletionPending(id)) {
+        failRun('This Coordinator became unavailable while it was queued.', priorState);
+        return outcome('not-ready');
+      }
+      // Members are frozen here, at the turn, and every one is checked again.
+      const admission = admitCoordinatorMembers(getCoordinatorMembers(id, getNodes(), getEdges()), getNode);
+      if (!admission.ok) {
+        failRun(admission.error, priorState);
+        return outcome('not-ready', { error: admission.error, memberId: admission.memberId });
+      }
+      const admitted = admission.members;
+      const unionIds = coordinatorUnionSources(admitted.map(member => ({
+        enabledSourceIds: memberRunSettings(member.data).sourceIds,
+      })));
+
+      // Sign-in checks come before anything is spent or claimed.
+      const loginIds = getJobAuthPreflightSourceIds(ids => ids.filter(platformId => unionIds.includes(platformId)));
+      const notLoggedIn = (await Promise.all(loginIds.map(async (platformId) => {
+        const res = await window.electronAPI.checkJobPlatformAuth?.({ platformId });
+        return res?.connected ? null : (JOB_SOURCE_BY_ID[platformId]?.name || platformId);
+      }))).filter(Boolean);
+      if (cancelled()) return outcome('cancelled');
+      if (notLoggedIn.length > 0) {
+        throw new Error(`Log in to ${notLoggedIn.join(', ')} first (Settings → Job Platform Logins)`);
+      }
+
+      token = guard.start();
+      if (!token) return outcome('busy');
+      const identity = await coordinatorRunIdentity(admitted.map(member => ({
+        memberId: member.memberId,
+        careerSnapshotId: member.careerSnapshotId,
+        profileFingerprint: normalizeResumeProfileFingerprint(member.data.resumeFingerprint),
+      })));
+      const capability = await operation.claim(runOrigin, identity.careerSnapshotId);
+      if (!capability) return outcome('superseded', { error: 'A newer Job Search operation was admitted first.' });
+      if (cancelled()) return outcome('cancelled');
+
+      // A fresh run starts clean: the previous run's staging and results go.
+      scrapeWarningsRef.current = [];
+      pendingJobsRef.current = null;
+      gatheredCountRef.current = 0;
+      jobRunIdRef.current = null;
+      warningOverridesRef.current.clear();
+      skippedDuringSearchRef.current = { runId: null, sourceIds: new Set() };
+      document.dispatchEvent(new CustomEvent('job-source-progress-reset', { detail: { hubId: id } }));
+      write({
+        hubState: 'interpreting-preferences',
+        errorMessage: null, rerunOutcome: null, rerunNotice: null, resultDisposition: null,
+        briefsFrozenNote: null, lastRunSavings: null,
+        jobRunId: null, scoredJobs: [], pendingJobs: null, pendingCollectionCompletion: null,
+        pendingSourceCoverage: null, partialCollectionRunId: null, scrapeWarnings: [],
+        finalSourceCounts: {}, collectionScopeCaveats: [], providerPhaseAwaitingResume: false,
+        careerSnapshotId: identity.careerSnapshotId,
+        resumeFingerprint: identity.profileFingerprint,
+        canonicalLocation: '',
+      });
+      const manualAiRunId = createManualAiRunId(id);
+      const prepared = await prepareMembers(
+        admitted.map(member => ({ ...member, preferredLocation: memberRunSettings(member.data).locationText })),
+        { manualAiRunId, cancelled },
+      );
+      if (prepared.cancelled || cancelled()) return outcome('cancelled');
+      if (prepared.superseded) {
+        const message = 'A member\'s career data changed while the run was being prepared.';
+        failRun(message, priorState);
+        return outcome('superseded', { error: message, memberId: prepared.memberId });
+      }
+
+      const built = prepared.prepared.map(({ member, prep, data: memberData }) => buildMemberSnapshot({
+        memberId: member.memberId, data: memberData, careerSnapshotId: member.careerSnapshotId, prep,
+      }));
+      const snapshots = built.map(entry => entry.snapshot);
+      const locals = built.map(entry => entry.local);
+      const finalIdentity = await coordinatorRunIdentity(snapshots);
+      if (finalIdentity.careerSnapshotId !== identity.careerSnapshotId) {
+        failRun('A member\'s career data changed while the run was being prepared.', priorState);
+        return outcome('superseded');
+      }
+      const payload = buildCoordinatorSearchPayload({
+        coordinatorId: id, canvasFilePath, manualAiRunId, identity: finalIdentity,
+        operationAuthority: operation.authorityFor(capability), snapshots,
+        profileLocations: [...new Set(admitted.flatMap(member => member.data.resumeProfile?.locations || []))],
+        initialLookbackDays: Math.max(...locals.map(local => local.lookbackDays || 0)) || null,
+        runOrigin,
+      });
+      if (payload.queries.length === 0) {
+        failRun('None of the connected Job Searches produced a search query.', priorState);
+        return outcome('not-ready');
+      }
+      let searchingCommitted = false;
+      const runLimits = coordinatorRunLimits(snapshots);
+      updateGlobal(id, (node) => {
+        if (cancelled() || !careerSnapshotBindingMatches({ careerSnapshotId: node?.data?.careerSnapshotId }, identity.careerSnapshotId)) return null;
+        searchingCommitted = true;
+        hubStateRef.current = 'searching';
+        return {
+          hubState: 'searching',
+          memberSnapshots: snapshots,
+          runMembers: locals,
+          queryCount: payload.queries.length,
+          queries: payload.queries,
+          enabledSourceIds: payload.enabledSourceIds,
+          collectionLimits: runLimits,
+          searchWindow: unionSourceWindows(snapshots).searchWindow,
+          collectionScopeCaveats: [],
+        };
+      });
+      setPrepStatus(null);
+      if (!await waitForJobRendererCommit({
+        isCurrent: () => !cancelled(),
+        isCommitted: () => searchingCommitted && getNode(id)?.data?.hubState === 'searching',
+        waitForFrame: waitForRendererCommitFrame,
+      })) return outcome('superseded');
+
+      cards.ensureSourceCards({ sourceIds: payload.enabledSourceIds, frameSourceCards: true });
+      const result = await window.electronAPI.searchJobs(payload);
+      if (cancelled()) return outcome('cancelled', { runId: jobRunIdRef.current });
+      if (result?.operationSuperseded === true) return outcome('superseded', { runId: jobRunIdRef.current });
+      if (!result?.success) {
+        if (Array.isArray(result?.notLoggedIn) && result.notLoggedIn.length > 0) {
+          throw new Error(`Log in to ${result.notLoggedIn.map(loginId => JOB_SOURCE_BY_ID[loginId]?.name || loginId).join(', ')} first (Settings → Job Platform Logins)`);
+        }
+        throw new Error(result?.error || 'Job search failed');
+      }
+      return await settleSearch({ result, careerSnapshotId: identity.careerSnapshotId, enabledSourceIds: payload.enabledSourceIds, cancelled });
+    } catch (error) {
+      if (cancelled() || isNodeDeletedAbort(error)) return outcome('cancelled');
+      EventLogger.error(`[JobCoordinator][${id}] Run failed:`, error);
+      failRun(error?.message || 'The Coordinator run failed.', priorState);
+      return outcome('failed', { error: error?.message || String(error) });
+    } finally {
+      setPrepStatus(null);
+      preparingRef.current = { memberIds: [], manualAiRunId: null };
+      admissionRef.current = false;
+      if (token) guard.finish(token);
+      lease?.release?.();
+      // A run that ended unfinished (or was refused for a saved one) leaves a checkpoint to offer.
+      void refreshResumeOffer();
+    }
+  }, [canvasFilePath, cards, data, epoch, failRun, refreshResumeOffer, settleSearch, getEdges, getNode, getNodes, id, moduleRunQueue, operation, prepareMembers, updateGlobal, write, guard, jobRunIdRef]);
+
+  /**
+   * Continue the saved run with the briefs it started with, or finish it with
+   * the listings already saved. Members come from the manifest's frozen set,
+   * never from the member nodes as they are now.
+   */
+  const resumeRun = useCallback(async ({ offer: requested = null, finishWithSavedListings = false, onVerified = null } = {}) => {
+    if (!isJobCoordinatorEnabled(window.electronAPI?.featureFlags)) return outcome('not-ready', { error: 'Job Search Coordinators are not enabled.' });
+    if (!window.electronAPI?.searchJobs || !window.electronAPI?.peekJobRun) return outcome('failed', { error: 'Job Search processing is unavailable.' });
+    if (isJobWorkflowDeletionPending(id)) return outcome('cancelled', { error: 'This Coordinator is pending deletion.' });
+    const live = getNode(id)?.data || data;
+    if (live.locked) return outcome('not-ready', { error: 'Unlock this Coordinator to resume it.' });
+    if (guard.active || admissionRef.current) return outcome('busy', { error: 'This Coordinator is already running.' });
+    if (!canvasFilePath) return outcome('not-ready', { error: 'Save the canvas before resuming a Coordinator.' });
+    const offered = requested || resumeOffer;
+    if (!isOwnIncompleteOffer(offered, id)) return outcome('not-found');
+    const priorState = live.hubState === 'done' ? 'done' : 'empty';
+    const cancelled = epoch.start();
+    admissionRef.current = true;
+    let lease = null;
+    let token = null;
+    try {
+      const showQueue = ({ position }) => write({ hubState: 'queued', queuedModuleRun: { label: 'Resume job search', position } });
+      lease = await moduleRunQueue.acquireModuleRun({
+        nodeId: id, kind: 'jobsearch', lane: 'job-search', label: 'Resume job search',
+        onQueued: showQueue,
+        onQueueUpdate: showQueue,
+        onStart: () => { if (cancelled() || isJobWorkflowDeletionPending(id)) throw new Error('Node deleted'); },
+      });
+      write({ queuedModuleRun: null });
+      // The offer can be replaced while this waits its turn; bind to the saved run as it is now.
+      const offer = await window.electronAPI.peekJobRun({ canvasFilePath, nodeId: id });
+      if (cancelled()) return outcome('cancelled');
+      if (!isOwnIncompleteOffer(offer, id) || offer.runId !== offered.runId) {
+        failRun('The saved search changed while it was waiting. Look at it again before resuming.', priorState);
+        return outcome('not-ready', { error: 'The saved search changed.' });
+      }
+      const turn = getNode(id)?.data || {};
+      const snapshots = frozenResumeMembers(offer, turn);
+      if (snapshots.length === 0) {
+        failRun('This saved search has no saved Job Searches to resume with. Its checkpoint was kept.', priorState);
+        return outcome('not-ready', { error: 'No frozen members.' });
+      }
+      token = guard.start();
+      if (!token) return outcome('busy');
+      const manualAiRunId = createManualAiRunId(id);
+      const { identity, payload: base } = await buildResumePayload({
+        coordinatorId: id, canvasFilePath, manualAiRunId, offer, snapshots, operationAuthority: null, finishWithSavedListings,
+      });
+      if (identity.careerSnapshotId !== offer.careerSnapshotId) {
+        failRun('This saved search belongs to different career data than its saved Job Searches. Its checkpoint was kept.', priorState);
+        return outcome('superseded', { error: 'Snapshot set mismatch.' });
+      }
+      const capability = await operation.claim('crash-resume', identity.careerSnapshotId, {
+        runId: offer.runId, predecessor: offer.operationAuthority || null,
+      });
+      if (!capability) {
+        failRun('The saved search could not claim its recovery receipt. Its listings were kept; try Resume again.', priorState);
+        return outcome('superseded', { error: 'A newer Job Search operation was admitted first.' });
+      }
+      if (cancelled()) return outcome('cancelled');
+      const payload = { ...base, operationAuthority: operation.authorityFor(capability) };
+      const changed = changedBriefMemberIds(snapshots, memberId => getNode(memberId)?.data);
+      onVerified?.(offer.runId);
+      const finishReason = finishWithSavedListings || offer.collectionDisposition === 'user-finished-partial' ? 'user-finished-partial' : 'collected';
+      const unfinished = new Set(offer.unfinishedSourceIds || []);
+      if (finishReason !== 'user-finished-partial' && unfinished.size > 0) {
+        document.dispatchEvent(new CustomEvent('job-source-progress-reset', {
+          detail: { hubId: id, sourceIds: [...unfinished], clearPersistedProgress: true, preserveRunGeneration: true },
+        }));
+      }
+      scrapeWarningsRef.current = [];
+      pendingJobsRef.current = null;
+      gatheredCountRef.current = 0;
+      jobRunIdRef.current = offer.runId;
+      warningOverridesRef.current.clear();
+      skippedDuringSearchRef.current = { runId: null, sourceIds: new Set() };
+      let searchingCommitted = false;
+      updateGlobal(id, (node) => {
+        if (cancelled()) return null;
+        searchingCommitted = true;
+        hubStateRef.current = 'searching';
+        const showsEarlierRun = typeof node?.data?.jobRunId === 'string' && node.data.jobRunId && node.data.jobRunId !== offer.runId;
+        return {
+          hubState: 'searching',
+          errorMessage: null,
+          providerPhaseAwaitingResume: false,
+          careerSnapshotId: identity.careerSnapshotId,
+          resumeFingerprint: identity.profileFingerprint,
+          memberSnapshots: snapshots,
+          queryCount: payload.queries.length,
+          queries: payload.queries,
+          enabledSourceIds: payload.enabledSourceIds,
+          collectionLimits: payload.collectionLimits,
+          searchWindow: payload.searchWindow,
+          briefsFrozenNote: changed.length > 0 ? COORDINATOR_BRIEF_CHANGED_NOTE : null,
+          ...(showsEarlierRun ? { jobRunId: null } : {}),
+        };
+      });
+      setResumeOffer(null);
+      if (!await waitForJobRendererCommit({
+        isCurrent: () => !cancelled(),
+        isCommitted: () => searchingCommitted && getNode(id)?.data?.hubState === 'searching',
+        waitForFrame: waitForRendererCommitFrame,
+      })) return outcome('superseded', { runId: offer.runId });
+      if (finishReason !== 'user-finished-partial') cards.ensureSourceCards({ sourceIds: payload.enabledSourceIds, frameSourceCards: false });
+      const result = await window.electronAPI.searchJobs(payload);
+      if (cancelled()) return outcome('cancelled', { runId: offer.runId });
+      if (result?.operationSuperseded === true) return outcome('superseded', { runId: offer.runId });
+      if (!result?.success) {
+        if (Array.isArray(result?.notLoggedIn) && result.notLoggedIn.length > 0) {
+          throw new Error(`Log in to ${result.notLoggedIn.map(loginId => JOB_SOURCE_BY_ID[loginId]?.name || loginId).join(', ')} first (Settings → Job Platform Logins)`);
+        }
+        throw new Error(result?.error || 'Resuming the saved search failed');
+      }
+      return await settleSearch({
+        result, careerSnapshotId: identity.careerSnapshotId, enabledSourceIds: payload.enabledSourceIds, cancelled, finishReason,
+      });
+    } catch (error) {
+      if (cancelled() || isNodeDeletedAbort(error)) return outcome('cancelled');
+      EventLogger.error(`[JobCoordinator][${id}] Resume failed:`, error);
+      failRun(error?.message || 'Resuming the saved search failed.', priorState);
+      return outcome('failed', { error: error?.message || String(error) });
+    } finally {
+      admissionRef.current = false;
+      if (token) guard.finish(token);
+      lease?.release?.();
+      void refreshResumeOffer();
+    }
+  }, [canvasFilePath, cards, data, epoch, failRun, getNode, guard, id, jobRunIdRef, moduleRunQueue, operation, refreshResumeOffer, resumeOffer, settleSearch, updateGlobal, write]);
+
+  /** Stop: durable pause on the backend, then back to rest. The saved run stays on disk. */
+  const stop = useCallback(async ({ cause = 'user-stopped' } = {}) => {
+    const live = getNode(id)?.data || {};
+    epoch.bump();
+    if (moduleRunQueue.cancelQueuedRunsOwnedByNode?.(id, 'Queued Job Search Coordinator cancelled')) {
+      write({ queuedModuleRun: null, hubState: live.lastRunSummary ? 'done' : 'empty' });
+      return { success: true };
+    }
+    // Member preparation runs under each member's own id, which the pause below
+    // does not reach: a manual hand-off there would stay open and hold the AI lane.
+    const preparing = preparingRef.current;
+    if (preparing.memberIds.length > 0 && window.electronAPI?.cancelNodeTaskAndWait) {
+      await Promise.allSettled(preparing.memberIds.map(memberId => (
+        window.electronAPI.cancelNodeTaskAndWait(memberId, cause, preparing.manualAiRunId ? [preparing.manualAiRunId] : [])
+      )));
+    }
+    const authority = operation.authorityFor();
+    try {
+      const acknowledgement = await window.electronAPI?.pauseJobRunAndCancel?.({
+        canvasFilePath, nodeId: id, runId: jobRunIdRef.current || null, cause, operationAuthority: authority,
+      });
+      if (acknowledgement?.settled !== true) throw new Error('The Coordinator did not confirm that its saved work had stopped. Try Stop again.');
+    } catch (error) {
+      addToast({ title: 'Stop not confirmed', description: error?.message || 'Try Stop again.', type: 'error' });
+      return { success: false, error: error?.message };
+    }
+    operation.revoke();
+    setPrepStatus(null);
+    write({ hubState: live.lastRunSummary ? 'done' : 'empty', queuedModuleRun: null, errorMessage: null });
+    // The stopped run is now a saved one: offer to continue it.
+    void refreshResumeOffer();
+    return { success: true };
+  }, [addToast, canvasFilePath, epoch, getNode, id, moduleRunQueue, operation, refreshResumeOffer, write, jobRunIdRef]);
+
+  /** Quit: a Coordinator holding a run pauses it durably, like a Job Search card does. */
+  const pauseForQuit = useCallback(async (options = {}) => {
+    const disposition = coordinatorQuitDisposition({
+      active: guard.active || admissionRef.current,
+      hubState: hubStateRef.current,
+      forceSavedRecovery: options?.forceSavedRecovery === true,
+    });
+    if (disposition === 'idle') return { success: true, idle: true };
+    const result = await stop({ cause: 'app-quit' });
+    return result?.success === true ? { success: true } : { success: false, error: result?.error };
+  }, [guard, stop]);
+
+  /** After a reload, or whenever no run is active, the saved node is the truth the refs mirror. */
+  const syncRefsFromNode = useCallback((node) => {
+    if (guard.active) return;
+    scrapeWarningsRef.current = Array.isArray(node.scrapeWarnings) ? node.scrapeWarnings : [];
+    pendingJobsRef.current = Array.isArray(node.pendingJobs) ? node.pendingJobs : null;
+    gatheredCountRef.current = node.gatheredCount || 0;
+    jobRunIdRef.current = node.jobRunId || null;
+  }, [guard, jobRunIdRef]);
+
+  return {
+    syncRefsFromNode,
+    run, stop, resumeRun, pauseForQuit, resumeOffer, refreshResumeOffer, finishRun, finishRunRef, guard, prepStatus,
+    refs: { scrapeWarningsRef, pendingJobsRef, gatheredCountRef, jobRunIdRef, hubStateRef, warningOverridesRef, skippedDuringSearchRef },
+    sendListings,
+  };
+}

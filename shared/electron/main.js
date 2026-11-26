@@ -675,7 +675,8 @@ function createWindow(initSpec = { mode: 'auto' }) {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       // Tells the window which of the three apps it belongs to.
-      additionalArguments: [`--app-role=${appRole()}`],
+      // The Job Search Coordinator gate is read here and handed to the window as an argument.
+      additionalArguments: [`--app-role=${appRole()}`, `--job-coordinator=${process.env.INFINITE_CANVAS_COORDINATOR === '1' ? '1' : '0'}`],
       nodeIntegration: false,
       contextIsolation: true,
       // Never throttle: this app runs long renderer-driven work (job pipelines,

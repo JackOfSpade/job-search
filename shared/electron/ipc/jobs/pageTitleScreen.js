@@ -16,17 +16,21 @@
 // before. 'unclear' rows are opened and left unstamped, so the post-gather
 // screen still runs its title and snippet passes on them.
 //
+// An 'unclear' answer is stamped roleScreen { outcome: 'unclear', via:
+// 'page-title', titlePassDone: true } so the post-gather screen can skip the
+// title pass; readers must use needsRoleScreen, not !job.roleScreen.
+//
 // Speed: Glassdoor waits for the verdicts (a page takes minutes under its panel
 // window, the screen seconds). ZipRecruiter waits a short budget (its job pages
-// take seconds each). Indeed never waits: its card loop skips a card only when
-// the verdict is already in, so the screen never slows it down.
+// take seconds each). Indeed and Google never wait: their card loops skip a card
+// only when the verdict is already in, so the screen never slows them down.
 
 import { logger } from '../../logger.js';
 import { JOB_QUERY_REWORDING_SCHEMA } from '../aiSchemas.js';
 import { wrapUntrustedText } from '../promptSafety.js';
 
 /** Platforms whose detail step the page screen can skip. */
-export const PAGE_TITLE_SCREEN_SOURCE_IDS = Object.freeze(['glassdoor', 'ziprecruiter', 'indeed']);
+export const PAGE_TITLE_SCREEN_SOURCE_IDS = Object.freeze(['glassdoor', 'ziprecruiter', 'indeed', 'google']);
 
 /** Longest one page's screen may run before the page is opened unscreened. */
 export const PAGE_TITLE_SCREEN_CALL_TIMEOUT_MS = 120_000;
@@ -35,12 +39,18 @@ export const PAGE_TITLE_SCREEN_CALL_TIMEOUT_MS = 120_000;
  * How long a walk waits for a page's verdicts before opening it anyway.
  * Glassdoor: up to the call timeout (one panel already costs ~30 s of its
  * rate-limit window). ZipRecruiter: one job page costs ~4-9 s, so a short wait
- * pays back after one or two skipped rows. Indeed: no wait (see above).
+ * pays back after one or two skipped rows. Indeed and Google: no wait (see
+ * above). Google's cards open one panel each in a fast scroll walk, so the
+ * screen only skips panels whose verdict is already in (a cached verdict, or
+ * one that landed while earlier cards were read) and never slows the walk.
  */
 export const PAGE_TITLE_SCREEN_WAIT_MS = Object.freeze({
   glassdoor: PAGE_TITLE_SCREEN_CALL_TIMEOUT_MS,
   ziprecruiter: 30_000,
   indeed: 0,
+  // Google decides which panels to open in one pass, before any verdict could
+  // arrive with no wait, so it waits briefly for the batch (panels cost ~0.85 s each).
+  google: 3_000,
 });
 
 /** Off-target queries: at least this many screened titles, this share removed. */
@@ -78,22 +88,67 @@ function delay(ms) {
  *   - waitMs: this platform's wait budget
  * The handle never rejects.
  */
-export function createPageTitleScreen({ screenTitles, signal = null, callTimeoutMs = PAGE_TITLE_SCREEN_CALL_TIMEOUT_MS } = {}) {
+export function createPageTitleScreen({ screenTitles, titleGroups = null, wantsAll = false, signal = null, callTimeoutMs = PAGE_TITLE_SCREEN_CALL_TIMEOUT_MS } = {}) {
+  // Coordinator runs: one screen per distinct title list. `titleGroups` is
+  // [{ key, memberIds, screenTitles }], each with its own bound screen call;
+  // the groups run in parallel on every page. `wantsAll` is set when a member
+  // is in no group (no titles): it wants every listing, so the combined verdict
+  // can never be 'mismatch' and the card is opened. Without it (every other run)
+  // the single `screenTitles` path below is unchanged.
+  const groups = Array.isArray(titleGroups) && titleGroups.length > 0
+    ? titleGroups.filter(group => group && typeof group.screenTitles === 'function' && Array.isArray(group.memberIds) && group.memberIds.length > 0)
+    : null;
+  const screenAny = groups && groups.length > 0 ? screenGroups : screenTitles;
   const bySource = {};
   const sourceStats = sourceId => {
     bySource[sourceId] ||= { pages: 0, screened: 0, mismatched: 0, matched: 0, unclear: 0, pendingAtOpen: 0, failedPages: 0, consecutiveFailures: 0, byQuery: {} };
     return bySource[sourceId];
   };
 
+  // One call per title group, in parallel. A group that fails or times out
+  // fails the whole page open (the page screen's fail-open rule), so the
+  // breaker still counts pages, not groups. The row's combined verdict is
+  // 'mismatch' only when every group says mismatch, 'match' when any group
+  // does, and 'unclear' otherwise.
+  async function screenGroups(jobs, { signal: callSignal }) {
+    const answers = await Promise.all(groups.map(group => group.screenTitles(jobs, { signal: callSignal })));
+    const combined = [];
+    const perRow = [];
+    jobs.forEach((_job, index) => {
+      const row = {};
+      let mismatches = 0;
+      let matched = false;
+      let firstReason = '';
+      groups.forEach((group, at) => {
+        const verdict = answers[at]?.verdictsByIndex?.[index];
+        const outcome = verdict?.outcome === 'match' || verdict?.outcome === 'mismatch' ? verdict.outcome : 'unclear';
+        const reason = outcome === 'mismatch' ? String(verdict?.reason || '') : '';
+        if (outcome === 'mismatch') { mismatches += 1; firstReason ||= reason; }
+        if (outcome === 'match') matched = true;
+        for (const memberId of group.memberIds) row[memberId] = { outcome, ...(reason ? { reason } : {}), via: 'page-title' };
+      });
+      const outcome = matched ? 'match' : (mismatches === groups.length && !wantsAll ? 'mismatch' : 'unclear');
+      combined.push({ outcome, reason: outcome === 'mismatch' ? firstReason : '' });
+      perRow.push(row);
+    });
+    return { combined, perRow };
+  }
+
   const forSource = (sourceId) => {
-    if (!PAGE_TITLE_SCREEN_SOURCE_IDS.includes(sourceId) || typeof screenTitles !== 'function') return null;
+    if (!PAGE_TITLE_SCREEN_SOURCE_IDS.includes(sourceId) || typeof screenAny !== 'function') return null;
     const platformWaitMs = PAGE_TITLE_SCREEN_WAIT_MS[sourceId] ?? 0;
     return (rows, context = {}) => {
       const jobs = Array.isArray(rows) ? rows : [];
       const verdicts = new Array(jobs.length).fill('pending');
       const reasons = new Array(jobs.length).fill('');
+      // True once the screen call answered for the row. A failed or timed-out
+      // call leaves 'unclear' too, but the title pass never ran, so it is not
+      // stamped as done.
+      const answered = new Array(jobs.length).fill(false);
+      // Per group, per row (Coordinator runs only).
+      const groupResults = groups ? new Array(jobs.length).fill(null) : null;
       if (jobs.length === 0) {
-        return { verdictAt: () => 'unclear', reasonAt: () => '', wait: async () => {}, waitMs: 0, settled: Promise.resolve(), recordPartition: () => {} };
+        return { verdictAt: () => 'unclear', titlePassRanAt: () => false, reasonAt: () => '', memberVerdictsAt: () => null, wait: async () => {}, waitMs: 0, settled: Promise.resolve(), recordPartition: () => {} };
       }
       const stats = sourceStats(sourceId);
       // After repeated failures the walk stops waiting (see the breaker above).
@@ -109,13 +164,24 @@ export function createPageTitleScreen({ screenTitles, signal = null, callTimeout
       const callSignal = runSignal ? AbortSignal.any([runSignal, controller.signal]) : controller.signal;
       const settled = (async () => {
         try {
-          const result = await screenTitles(jobs, { signal: callSignal });
-          const byIndex = result?.verdictsByIndex || {};
-          jobs.forEach((job, index) => {
-            const outcome = byIndex[index]?.outcome;
-            verdicts[index] = outcome === 'match' || outcome === 'mismatch' ? outcome : 'unclear';
-            reasons[index] = verdicts[index] === 'mismatch' ? String(byIndex[index]?.reason || '') : '';
-          });
+          if (groups) {
+            const { combined, perRow } = await screenGroups(jobs, { signal: callSignal });
+            jobs.forEach((_job, index) => {
+              verdicts[index] = combined[index].outcome;
+              reasons[index] = combined[index].reason;
+              groupResults[index] = perRow[index];
+              answered[index] = true;
+            });
+          } else {
+            const result = await screenTitles(jobs, { signal: callSignal });
+            const byIndex = result?.verdictsByIndex || {};
+            jobs.forEach((job, index) => {
+              const outcome = byIndex[index]?.outcome;
+              verdicts[index] = outcome === 'match' || outcome === 'mismatch' ? outcome : 'unclear';
+              reasons[index] = verdicts[index] === 'mismatch' ? String(byIndex[index]?.reason || '') : '';
+              answered[index] = true;
+            });
+          }
         } catch (error) {
           // Fail open: every row is opened as before.
           verdicts.fill('unclear');
@@ -158,6 +224,12 @@ export function createPageTitleScreen({ screenTitles, signal = null, callTimeout
       return {
         verdictAt: index => verdicts[index] || 'unclear',
         reasonAt: index => reasons[index] || '',
+        // Did the screen call answer for this row (as opposed to failing or
+        // still pending)? Only then is an 'unclear' verdict a finished title pass.
+        titlePassRanAt: index => answered[index] === true,
+        // Coordinator runs: each member's own verdict for the row, once its
+        // group's screen has answered (null before, and always null without groups).
+        memberVerdictsAt: index => groupResults?.[index] || null,
         wait: ms => Promise.race([settled, delay(ms)]),
         waitMs,
         settled,
@@ -187,14 +259,60 @@ export function partitionByPageTitleScreen(rows, handle) {
     if (verdict === 'mismatch') {
       skipped.push(job);
       skippedIndexes.add(index);
+    } else if (handle?.memberVerdictsAt?.(index)) {
+      // Coordinator runs: one stamp per member brief, not one for the row. A
+      // member whose own screen did not answer 'match' carries its verdict
+      // (or none), so its later screen still judges it.
+      const verdicts = handle.memberVerdictsAt(index);
+      const roleScreens = {};
+      for (const [memberId, answer] of Object.entries(verdicts)) {
+        if (answer.outcome === 'match' || answer.outcome === 'mismatch') {
+          roleScreens[memberId] = { outcome: answer.outcome, reason: answer.reason || '', via: 'page-title' };
+        } else if (answer.outcome === 'unclear' && handle.titlePassRanAt?.(index)) {
+          // The title pass ran and could not tell. Stamped so the later screen
+          // skips straight to the snippet pass, but needsRoleScreen still
+          // treats it as unscreened.
+          roleScreens[memberId] = { outcome: 'unclear', via: 'page-title', titlePassDone: true };
+        }
+      }
+      open.push(Object.keys(roleScreens).length > 0 ? { ...job, roleScreens: { ...(job.roleScreens || {}), ...roleScreens } } : job);
     } else if (verdict === 'match') {
       open.push({ ...job, roleScreen: { outcome: 'match', reason: '', via: 'page-title' } });
+    } else if (verdict === 'unclear' && handle?.titlePassRanAt?.(index)) {
+      open.push({ ...job, roleScreen: { outcome: 'unclear', via: 'page-title', titlePassDone: true } });
     } else {
       open.push(job);
     }
   });
   handle?.recordPartition?.(skippedIndexes);
   return { open, skipped };
+}
+
+function stampFor(job, memberId) {
+  const stamp = memberId ? job?.roleScreens?.[memberId] : job?.roleScreen;
+  return stamp && typeof stamp === 'object' ? stamp : null;
+}
+
+/**
+ * Does this row still need a role screen? True with no stamp, or with an
+ * 'unclear' stamp (the page screen could not tell, so the later screen must
+ * still judge it). `memberId` reads a Coordinator member's own stamp in
+ * `roleScreens` instead of the single-search `roleScreen`.
+ */
+export function needsRoleScreen(job, memberId = null) {
+  const stamp = stampFor(job, memberId);
+  // Only an early stamp (page screen, Dice early read) is provisional. An
+  // unclear verdict from the full screen is final: screening it again costs a
+  // new AI call and could flip a kept row into a drop.
+  return !stamp || (stamp.outcome === 'unclear' && stamp.titlePassDone === true);
+}
+
+/**
+ * Did the page screen already run the title pass on this row (and leave it
+ * unclear)? The later screen can then go straight to the snippet pass.
+ */
+export function titlePassDone(job, memberId = null) {
+  return stampFor(job, memberId)?.titlePassDone === true;
 }
 
 /**
@@ -215,7 +333,7 @@ export function offTargetQueries(stats, { minScreened = OFF_TARGET_QUERY_MIN_SCR
   return out;
 }
 
-const PLATFORM_NAMES = { glassdoor: 'Glassdoor', ziprecruiter: 'ZipRecruiter', indeed: 'Indeed' };
+const PLATFORM_NAMES = { glassdoor: 'Glassdoor', ziprecruiter: 'ZipRecruiter', indeed: 'Indeed', google: 'Google' };
 
 /** Longest the rewording call may run; on expiry the warning has no suggestion. */
 export const QUERY_REWORDING_TIMEOUT_MS = 60_000;

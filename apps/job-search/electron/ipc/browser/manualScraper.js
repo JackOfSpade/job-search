@@ -78,6 +78,8 @@ import {
   manualPageCapForTasks,
   selectManualSourcePageJobs,
   partitionAlreadyReadJobs,
+  applyPrefilledPostings,
+  splitPrefilledPostings,
   didDetailBlockReprobeRecover,
   composeDetailBlockReprobeResult,
   CONTENT_SELECTORS,
@@ -183,6 +185,7 @@ import { createBackgroundScrapePage } from '../../../../../shared/electron/ipc/b
 import {
   CHALLENGE_LOOP_MEMORY_MS,
   describeRefusedChecks,
+  refusedCheckCause,
   resetChallengeLoopMemory,
   sourceRefusedSolvedChecks,
   waitForReady,
@@ -656,6 +659,9 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
       let sourceAlreadyReadSkipped = 0;
       // The part of that count an earlier blocked run of this platform read.
       let sourceReadEarlierSkipped = 0;
+      // Cards kept without opening their page because the employer's own
+      // posting text was already saved (task.options.prefillCards).
+      let sourceOfficialPostingSkipped = 0;
       // Every task for a source is built from the same persisted hub limits.
       // Keep the aggregate job limit at source scope so several role queries
       // cannot each consume a separate allowance.
@@ -1141,16 +1147,25 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
           break;
         }
         if (readyState === 'skip') {
-          // Reached only when the session is fully blocked (the resume URL re-serves
-          // a challenge the instant we return to it — solving can't unblock it), NOT
-          // a timeout: a solvable challenge is now waited on indefinitely.
-          logger.warn(`[BrowserScraper] ${srcName}: session blocked (resume URL re-challenged) — skipping to next source`);
+          // Reached when the wait gave up on a check: either solved attempts
+          // were served the check again, or the check page kept reloading
+          // itself with nothing to solve. Neither says the login is bad, so the
+          // text follows what the wait recorded rather than assuming a session
+          // fault; not a timeout, since a solvable challenge is waited on.
+          const refusedCause = refusedCheckCause(sourceId);
+          const selfReload = refusedCause === 'reloading-without-a-check';
+          logger.warn(`[BrowserScraper] ${srcName}: ${refusedCause ? `${describeRefusedChecks(sourceId)} (${refusedCause})` : 'check wait gave up'} — skipping to next source`);
           if (!sourceSiteChangedWarning) {
             sourceSiteChangedWarning = {
               code:       'session-blocked',
               severity:   'block',
-              evidence:   `${srcName} re-served a bot challenge the moment we returned to the results URL, so the session is blocked and the source was skipped.`,
-              suggestion: `Open ${srcName} in a normal Chrome tab, ensure you are logged in and unblocked, then run the search again.`,
+              cause:      refusedCause || 'unknown',
+              evidence:   refusedCause
+                ? `${srcName} ${describeRefusedChecks(sourceId)}, so the source was skipped.`
+                : `${srcName} kept serving a bot check that could not be passed, so the source was skipped.`,
+              suggestion: selfReload
+                ? `This is the site's automatic check failing, not a login problem. Open ${srcName} in a normal Chrome tab to confirm it loads, then run the search again after a wait.`
+                : `Open ${srcName} in a normal Chrome tab, confirm it loads without a check, then run the search again.`,
             };
           }
           sourceSkipped = true;
@@ -1786,6 +1801,11 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
             : extracted.length;
           const newJobs = [];
           let newProviderRows = 0;
+          // Coordinator runs: report every card this page showed before the
+          // cross-query dedup below, so savings credit each pair that found it.
+          if (typeof task.options?.onSightings === 'function') {
+            try { task.options.onSightings({ sourceId, queryIndex: task.queryIndex, page: pageNum, jobs: extracted }); } catch { /* statistics only */ }
+          }
           for (const job of extracted) {
             // One listing can surface in two role queries. Google embeds that
             // query in `q`/the fragment, so raw URL equality misses an exact
@@ -1847,7 +1867,12 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
           // opened again. It is left out of this run's rows altogether: the
           // history step would drop a shown one, and a read one was already
           // judged by the run that read it.
-          const alreadyRead = partitionAlreadyReadJobs(selectedPageJobs, task.options?.isAlreadyRead);
+          // A card whose employer posting text is already saved is looked up
+          // first (one awaited call per page) and carries that text as its
+          // description. It still goes through the partition and the title
+          // screen below; only its detail open is skipped.
+          const prefill = await applyPrefilledPostings(selectedPageJobs, task.options?.prefillCards);
+          const alreadyRead = partitionAlreadyReadJobs(prefill.jobs, task.options?.isAlreadyRead);
           let jobsToExpand = alreadyRead.open;
           // AI title screen before any detail is opened (pageTitleScreen.js).
           // Rows it removes are never opened and never staged; it fails open.
@@ -1871,6 +1896,13 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
           }
           sourceAlreadyReadSkipped += alreadyRead.readEarlier + alreadyRead.shownEarlier;
           sourceReadEarlierSkipped += alreadyRead.readEarlier;
+          const prefilledSplit = splitPrefilledPostings(jobsToExpand, prefill.keys);
+          const prefilledPageRows = prefilledSplit.prefilled;
+          jobsToExpand = prefilledSplit.open;
+          if (prefilledPageRows.length > 0) {
+            sourceOfficialPostingSkipped += prefilledPageRows.length;
+            logger.info(`[BrowserScraper] ${srcName} q${qi + 1} p${pageNum}: kept ${prefilledPageRows.length} card(s) without opening them — the employer's posting text was already saved`);
+          }
           const walkPlan = buildPhysicalCardWalkPlan(extracted, jobsToExpand);
           walkPlan.detailPacing = sourceDetailPacing;
           await updateOverlay(page, {
@@ -2128,7 +2160,8 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
 
           // Glassdoor's as-linked job-page address only serves this scrape's
           // description route; rows leave the scraper without it.
-          const savedPageRows = sourceId === 'glassdoor' ? enhanced.map(withoutGlassdoorJobPageUrl) : enhanced;
+          const pageRowsOut = [...prefilledPageRows, ...enhanced];
+          const savedPageRows = sourceId === 'glassdoor' ? pageRowsOut.map(withoutGlassdoorJobPageUrl) : pageRowsOut;
           allJobs.push(...savedPageRows);
 
           // Per-page recovery flush is a durability boundary: checkpoint even
@@ -2730,6 +2763,7 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
         warning:     (sourceSiteChangedWarning?.code === 'session-blocked' && sourceRefusedSolvedChecks(sourceId)
           ? {
             ...sourceSiteChangedWarning,
+            cause: refusedCheckCause(sourceId) || sourceSiteChangedWarning.cause || 'refused-after-input',
             evidence: `${srcName} ${describeRefusedChecks(sourceId)}, so it could not be passed from the scraper's browser. Every listing collected before that was kept and the rest of this source was skipped.`,
             suggestion: `The site's refusal usually clears within about an hour of the last attempt. Retry unlocks after that wait; Skip continues now with the listings already collected, and the next search resumes ${srcName} at its unfinished queries.`,
             // An earlier retry is refused again and renews the site's refusal,
@@ -2775,6 +2809,7 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
         windowDropped: Math.max(0, Number(sourceWindowDropStats.windowDropped) || 0),
         alreadyReadSkipped: sourceAlreadyReadSkipped,
         readEarlierSkipped: sourceReadEarlierSkipped,
+        officialPostingSkipped: sourceOfficialPostingSkipped,
         unavailableDetailDropped: sourceUnavailableDetailDropped,
         // Rows an aggregator board reported closed but that stay in `data`, flagged
         // for the official-posting resolver. NOT part of unavailableDetailDropped.

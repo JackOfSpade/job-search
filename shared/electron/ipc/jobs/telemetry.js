@@ -198,7 +198,7 @@ export const BOARD_RESEARCH_COUNTS = ['ts', 'minFitScore', 'total', 'eligible', 
 
 // Counts and timings of the Board's latest intake step that had listings to judge.
 export const BOARD_INTAKE_COUNTS = ['ts', 'startedAt', 'durationMs', 'read', 'unchanged', 'scored', 'filtered', 'waiting', 'unscored', 'seen', 'applied',
-  'deleted', 'language', 'role', 'remaining', 'heldScored', 'heldFiltered', 'heldWaiting', 'heldUnscored', 'newestStatusAt'];
+  'deleted', 'language', 'role', 'settings', 'remaining', 'heldScored', 'heldFiltered', 'heldWaiting', 'heldUnscored', 'newestStatusAt'];
 
 export const BOARD_LOCATION_COUNTS = ['postings', 'jobs', 'handoffs', 'cacheHit', 'overflowPostings', 'noIdentityJobs',
   'resolved', 'foundUnresolved', 'rejected', 'notFound', 'failed', 'interrupted'];
@@ -534,6 +534,11 @@ export function buildJobRunCompletionReceipt(runId, completedAt = Date.now(), te
         // dropped, and which field checks failed.
         windowDropped: source?.windowDropped,
         alreadyReadSkipped: source?.alreadyReadSkipped,
+        // Cards left unopened, or rows dropped, because the same listing was already
+        // read, shown or saved with official text elsewhere (counts only).
+        readElsewhereSkipped: source?.readElsewhereSkipped,
+        shownElsewhereDropped: source?.shownElsewhereDropped,
+        officialPostingSkipped: source?.officialPostingSkipped,
         ...(sanitizePageTitleScreenReceipt(source?.pageTitleScreen) ? {
           pageTitleScreen: sanitizePageTitleScreenReceipt(source.pageTitleScreen),
         } : {}),
@@ -1315,7 +1320,10 @@ export function nativeChallengeTerminalDisposition(outcome) {
 export function stampIndeedSessionTelemetry(sessionDiagnostics, ownership = null) {
   if (!sessionDiagnostics
     || (ownership && !canWriteJobResolveTelemetry(ownership.nodeId, ownership.jobRunId))) return;
-  jobsTelemetry.indeedSession = { ts: Date.now(), ...sessionDiagnostics };
+  // ts/recordedAt is when the extractor's result was stamped (after the scrape),
+  // not when the preflight ran; an extractor-supplied preflightAt passes through.
+  const recordedAt = Date.now();
+  jobsTelemetry.indeedSession = { ts: recordedAt, recordedAt, ...sessionDiagnostics };
 }
 
 /** Whether an initial Indeed result requires a later user-operated native handoff. */

@@ -1,0 +1,152 @@
+/**
+ * The Coordinator card's body for each state. Presentational only: the node
+ * passes in what to show and what each button does.
+ */
+import React, { useMemo } from 'react';
+import { buildSavingsView } from './savingsView';
+import { Layers, ShieldAlert, Square, Play, FastForward } from 'lucide-react';
+
+const stop = (event) => event.stopPropagation();
+
+export function MemberList({ members, preparing }) {
+  if (members.length === 0) {
+    return <p className="px-3 py-2 text-center text-[10px] leading-snug text-white/40">Connect Job Searches to this Coordinator with an edge. It runs them as one search.</p>;
+  }
+  return (
+    <ul className="w-full space-y-1 px-3 py-2" aria-label="Member Job Searches">
+      {members.map((member, index) => (
+        <li key={member.memberId} className="flex items-center justify-between gap-2 rounded border border-white/10 bg-white/5 px-2 py-1 text-[10px] text-white/70">
+          <span className="truncate">{member.label}</span>
+          {preparing?.index === index && <span className="shrink-0 text-blue-300/70">preparing</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function RunButton({ label, onClick, disabled, reason }) {
+  return (
+    <button
+      type="button"
+      className="nodrag mx-3 mb-3 flex items-center justify-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/15 px-3 py-1 text-[10px] text-emerald-200 transition-colors hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-45"
+      onPointerDown={stop}
+      onClick={(event) => { event.stopPropagation(); onClick(); }}
+      disabled={disabled}
+      title={disabled ? reason : undefined}
+    >
+      <Play size={10} />{label}
+    </button>
+  );
+}
+
+export function ProcessingPanel({ stateLabel, detail, onStop }) {
+  return (
+    <div className="flex w-full flex-col items-center gap-1.5 px-3 py-3">
+      <p className="text-[11px] text-white/60" role="status" aria-live="polite">{stateLabel}</p>
+      {detail && <p className="text-center text-[10px] text-white/35">{detail}</p>}
+      <button
+        type="button"
+        className="nodrag mt-1 flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[10px] text-white/60 hover:bg-white/10"
+        onPointerDown={stop}
+        onClick={(event) => { event.stopPropagation(); onStop(); }}
+      >
+        <Square size={10} />Stop
+      </button>
+    </div>
+  );
+}
+
+export function SourcesReadyPanel({
+  blockedCount, solvableCount, jobsAvailable, locked, solveAll, onSolveAll, onStopSolveAll, onFinish,
+}) {
+  return (
+    <div className="flex w-full flex-col items-center gap-1.5 px-3 py-4">
+      <ShieldAlert size={20} className="text-amber-400/80" />
+      <div className="text-sm font-semibold text-amber-400/90">{`${blockedCount} source${blockedCount === 1 ? '' : 's'} blocked`}</div>
+      <p className="text-center text-[11px] leading-snug text-white/50">
+        {jobsAvailable > 0 ? `${jobsAvailable} listing${jobsAvailable === 1 ? '' : 's'} gathered so far.` : 'No listings gathered yet.'}
+      </p>
+      <p className="px-2 text-center text-[10px] leading-snug text-white/30">
+        Resolve or skip each source card, or finish with what was gathered. The Job Board judges the listings.
+      </p>
+      {solveAll.running ? (
+        <>
+          <button type="button" onClick={onStopSolveAll} onPointerDown={stop}
+            className="nodrag mt-2 flex w-full items-center justify-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 py-1.5 text-[11px] text-white/60 hover:bg-white/10">
+            <Square size={10} />{solveAll.progress?.stopping ? 'Stopping…' : 'Stop solving'}
+          </button>
+          <p className="px-2 text-center text-[10px] text-white/35" role="status" aria-live="polite">
+            {`Solving ${solveAll.progress.sourceId}, source ${Math.min(solveAll.progress.index + 1, solveAll.progress.total)} of ${solveAll.progress.total}. Stay on the browser window and clear each challenge.`}
+          </p>
+        </>
+      ) : !locked && solvableCount > 0 && (
+        <button type="button" onClick={onSolveAll} onPointerDown={stop}
+          className="nodrag mt-2 flex w-full items-center justify-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25">
+          <Play size={10} />{`Solve all ${solvableCount} blocked source${solvableCount === 1 ? '' : 's'}`}
+        </button>
+      )}
+      {!locked && !solveAll.running && (
+        <button type="button" onClick={onFinish} onPointerDown={stop}
+          className="nodrag flex w-full items-center justify-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 py-1.5 text-[11px] text-white/60 hover:bg-white/10">
+          <FastForward size={10} />Finish with listings gathered
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function DonePanel({ summary, resultText }) {
+  return (
+    <div className="flex w-full flex-col items-center gap-1 px-3 py-2">
+      <Layers size={18} className="text-emerald-400/60" />
+      <p className="text-[11px] text-white/60">{resultText}</p>
+      {summary && <p className="text-[10px] text-white/35">{summary}</p>}
+    </div>
+  );
+}
+
+/** A saved run this Coordinator left unfinished: continue it, or finish with what it saved. */
+export function ResumePanel({ gatheredCount, doneSources, totalSources, finishedWithSaved, locked, onResume, onFinishWithSaved }) {
+  const progress = totalSources > 0 ? ` ${doneSources} of ${totalSources} platforms were done.` : '';
+  return (
+    <div className="flex w-full flex-col items-center gap-1.5 px-3 py-3" role="status">
+      <p className="text-center text-[11px] leading-snug text-white/60">
+        {`An unfinished search was saved with ${gatheredCount} listing${gatheredCount === 1 ? '' : 's'}.${progress}`}
+      </p>
+      {!locked && (
+        <button type="button" onClick={onResume} onPointerDown={stop}
+          className="nodrag flex w-full items-center justify-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/15 px-2 py-1.5 text-[11px] text-emerald-200 hover:bg-emerald-500/25">
+          <Play size={10} />{finishedWithSaved ? 'Finish the saved search' : 'Resume'}
+        </button>
+      )}
+      {!locked && !finishedWithSaved && gatheredCount > 0 && (
+        <button type="button" onClick={onFinishWithSaved} onPointerDown={stop}
+          className="nodrag flex w-full items-center justify-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 py-1.5 text-[11px] text-white/60 hover:bg-white/10">
+          <FastForward size={10} />Finish with saved listings
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** What the run saved against running each Job Search alone. An estimate; shown only for a complete run. */
+export function SavingsPanel({ savings, memberLabels }) {
+  const view = useMemo(() => buildSavingsView(savings, memberLabels), [savings, memberLabels]);
+  if (!view) return null;
+  const lines = [...view.platformLines, view.totalLine, ...view.extraDetailLines, view.extraAiLine, ...view.extraCoverageLines, view.overlapLine].filter(Boolean);
+  if (lines.length === 0 && !view.hint) return null;
+  return (
+    <section className="mx-3 mb-2 w-[calc(100%-1.5rem)] rounded border border-white/10 bg-white/5 px-2 py-1.5" aria-label="Savings (estimate)">
+      <h4 className="text-[10px] font-medium leading-snug text-white/60">Savings vs. running each search alone (estimate)</h4>
+      <ul className="mt-1 space-y-0.5 text-[10px] leading-snug text-white/55">
+        {lines.map(line => <li key={line}>{line}</li>)}
+      </ul>
+      {view.hint && <p className="mt-1 text-[10px] leading-snug text-amber-200/70">{view.hint}</p>}
+      {view.caveats.length > 0 && (
+        <ul className="mt-1 list-disc space-y-0.5 pl-3 text-[9px] leading-snug text-white/30">
+          {view.caveats.map(caveat => <li key={caveat}>{caveat}</li>)}
+        </ul>
+      )}
+    </section>
+  );
+}

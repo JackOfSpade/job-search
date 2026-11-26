@@ -56,7 +56,9 @@ import { JOB_PREFERENCE_CRITERION_MAX_LENGTH, JOB_PREFERENCE_TITLE_MAX_LENGTH } 
 import { rawCanvasRecoveryPath, resolveCanvasRecoveryPath, withCanvasRecoveryRead } from './canvasRecoveryPaths.js';
 import { getJobDescriptionRecoveryCheckpointPath } from './jobAnalysisPaths.js';
 import { jobAnalysisOperationAuthorityReceipt, withCurrentJobAnalysisOperationAuthority } from './jobAnalysisOperationAuthorityStore.js';
+import { MAX_JOB_ANALYSIS_ARTIFACT_BYTES } from './jobAnalysisArtifactLimits.js';
 import { fsyncDirectory } from '../utils/pathSafety.js';
+import { MAX_COORDINATOR_PAIRS } from '../../src/utils/jobCoordinatorPlan.js';
 import { sanitizePageTitleScreenReceipt } from './jobs/pageTitleScreen.js';
 
 const MANIFEST_VERSION = 2;
@@ -64,7 +66,7 @@ const MANIFEST_VERSION = 2;
 // subject to the small metadata-only discovery bound. Keep adoption aligned
 // with the maximum recovery artifact size accepted by Save As, while still
 // refusing an unbounded read from the canvas-adjacent user-writable folder.
-const MAX_DESCRIPTION_RECOVERY_CHECKPOINT_ADOPTION_BYTES = 64 * 1024 * 1024;
+const MAX_DESCRIPTION_RECOVERY_CHECKPOINT_ADOPTION_BYTES = MAX_JOB_ANALYSIS_ARTIFACT_BYTES;
 // An explicit user choice to stop collection and carry the durable ledger into
 // preference/scoring.  This is intentionally distinct from `stage: 'gathered'`:
 // the latter normally means every provider completed, while this marker means
@@ -312,7 +314,8 @@ const MAX_REBIND_JSON_SIDECAR_BYTES = 8 * 1024 * 1024;
 // A healthy staged search can contain thousands of raw rows. Keep an explicit
 // cap for hostile/corrupt files, but it must exceed real recovery ledgers (the
 // migration copies bytes exactly; it does not parse listing payloads).
-const MAX_REBIND_STAGING_BYTES = 64 * 1024 * 1024;
+// A 35-hour run staged 130 MB, so 64 MiB refused Save As for a real ledger.
+const MAX_REBIND_STAGING_BYTES = 512 * 1024 * 1024;
 
 async function readSafeRebindSidecar(filePath) {
   const stat = await fs.promises.lstat(filePath);
@@ -677,6 +680,11 @@ function sanitizeReceiptSource(rawSource) {
     ...(receiptNumber(source.windowDropped) > 0 ? { windowDropped: receiptNumber(source.windowDropped) } : {}),
     // Cards left unopened because an earlier run already read or showed them.
     ...(receiptNumber(source.alreadyReadSkipped) > 0 ? { alreadyReadSkipped: receiptNumber(source.alreadyReadSkipped) } : {}),
+    // Listings not re-read because another platform already read them this run,
+    // history showed them from another platform, or a saved official posting had the text.
+    ...(receiptNumber(source.readElsewhereSkipped) > 0 ? { readElsewhereSkipped: receiptNumber(source.readElsewhereSkipped) } : {}),
+    ...(receiptNumber(source.shownElsewhereDropped) > 0 ? { shownElsewhereDropped: receiptNumber(source.shownElsewhereDropped) } : {}),
+    ...(receiptNumber(source.officialPostingSkipped) > 0 ? { officialPostingSkipped: receiptNumber(source.officialPostingSkipped) } : {}),
     // Counts and off-target query slots only (pageTitleScreen.js).
     ...(sanitizePageTitleScreenReceipt(source.pageTitleScreen) ? {
       pageTitleScreen: sanitizePageTitleScreenReceipt(source.pageTitleScreen),
@@ -1256,12 +1264,89 @@ export function sanitizeJobSearchSourceWindows(value) {
   return out;
 }
 
+const MAX_MANIFEST_MEMBERS = 16;
+const MAX_MANIFEST_PAIRS = MAX_COORDINATOR_PAIRS;
+
+function manifestMemberLimits(value) {
+  const one = raw => (Number.isFinite(Number(raw)) && Number(raw) >= 1 ? Math.min(Math.floor(Number(raw)), 10_000) : null);
+  const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  return { jobsPerPlatform: one(source.jobsPerPlatform), pagesPerPlatform: one(source.pagesPerPlatform) };
+}
+
+/**
+ * The frozen member snapshots of a Coordinator run, bounded for the manifest:
+ * at most 16 members, each field capped like the single-brief equivalents.
+ * Anything that is not a plain object with a member id is left out.
+ */
+export function sanitizeCoordinatorMembers(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of value) {
+    if (out.length >= MAX_MANIFEST_MEMBERS) break;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const memberId = manifestText(raw.memberId, 300);
+    if (!memberId || seen.has(memberId)) continue;
+    seen.add(memberId);
+    const interpretation = raw.jobPreferencesInterpretation && typeof raw.jobPreferencesInterpretation === 'object' && !Array.isArray(raw.jobPreferencesInterpretation)
+      ? sanitizeJobPreferencePlan(raw.jobPreferencesInterpretation)
+      : null;
+    const lastCompletedRunAt = Number(raw.lastCompletedRunAt);
+    out.push({
+      memberId,
+      careerSnapshotId: normalizeCareerSnapshotId(raw.careerSnapshotId),
+      jobPreferences: sanitizeJobPreferences(raw.jobPreferences),
+      jobPreferencePlan: sanitizeJobPreferencePlan(raw.jobPreferencePlan),
+      jobPreferencesInterpretation: interpretation,
+      queries: manifestTextList(raw.queries, { maxItems: 100, maxItemLength: 300 }),
+      canonicalLocation: manifestText(raw.canonicalLocation, 300),
+      countryScope: manifestText(raw.countryScope, 100),
+      rawLocation: manifestText(raw.rawLocation, 300),
+      collectionLimits: manifestMemberLimits(raw.collectionLimits),
+      enabledSourceIds: manifestTextList(raw.enabledSourceIds, { maxItems: 25, maxItemLength: 40 }),
+      searchWindow: sanitizeJobSearchWindow(raw.searchWindow),
+      sourceSearchWindows: sanitizeJobSearchSourceWindows(raw.sourceSearchWindows),
+      lastCompletedRunAt: Number.isFinite(lastCompletedRunAt) && lastCompletedRunAt > 0 ? lastCompletedRunAt : null,
+      profileFingerprint: normalizeJobRunProfileFingerprint(raw.profileFingerprint),
+    });
+  }
+  return out;
+}
+
+/** Index-aligned text list of a Coordinator run's pairs (locations, countries). */
+function sanitizeManifestPairTexts(value, max) {
+  return (Array.isArray(value) ? value : []).slice(0, MAX_MANIFEST_PAIRS)
+    .map(item => (typeof item === 'string' ? item.trim().slice(0, max) : ''));
+}
+
+function sanitizeManifestPairMembers(value) {
+  return (Array.isArray(value) ? value : []).slice(0, MAX_MANIFEST_PAIRS)
+    .map(list => manifestTextList(list, { maxItems: MAX_MANIFEST_MEMBERS, maxItemLength: 300 }));
+}
+
+/**
+ * The extra manifest inputs a Coordinator run records. Empty for every other
+ * run, so a single-brief manifest is exactly what it was.
+ */
+function coordinatorManifestInputs({ members, queryLocations, queryCountries, queryMembers, memberSnapshotIds }) {
+  const cleaned = sanitizeCoordinatorMembers(members);
+  if (cleaned.length === 0) return {};
+  return {
+    members: cleaned,
+    queryLocations: sanitizeManifestPairTexts(queryLocations, 300),
+    queryCountries: sanitizeManifestPairTexts(queryCountries, 100),
+    queryMembers: sanitizeManifestPairMembers(queryMembers),
+    memberSnapshotIds: [...new Set((Array.isArray(memberSnapshotIds) ? memberSnapshotIds : cleaned.map(member => member.careerSnapshotId))
+      .map(normalizeCareerSnapshotId).filter(Boolean))].sort(),
+  };
+}
+
 /**
  * Begin a run: write a fresh manifest (stage='searching') and truncate any prior
  * staging file. `runId`/`startedAt` are passed in (callers stamp time, since the
  * test runner forbids Date.now()). Returns the manifest, or null if no canvas.
  */
-async function startRunRaw(canvasFilePath, { runId, startedAt, queries = [], profileFingerprint = null, careerSnapshotId = null, jobPreferences = '', jobPreferencePlan = null, canonicalLocation = '', searchWindow = null, sourceSearchWindows = null, maxAgeDays = null, collectionLimits = null, nodeId = null, sourceIds = [], operationAuthority = null, __testOnlyAllowUnpinned = false }) {
+async function startRunRaw(canvasFilePath, { runId, startedAt, queries = [], profileFingerprint = null, careerSnapshotId = null, jobPreferences = '', jobPreferencePlan = null, canonicalLocation = '', searchWindow = null, sourceSearchWindows = null, maxAgeDays = null, collectionLimits = null, nodeId = null, sourceIds = [], operationAuthority = null, members = null, queryLocations = null, queryCountries = null, queryMembers = null, memberSnapshotIds = null, __testOnlyAllowUnpinned = false }) {
   const ownerNodeId = normalizeNodeId(nodeId);
   const files = runFilesForCanvas(canvasFilePath, ownerNodeId);
   if (!files) return null;
@@ -1296,6 +1381,10 @@ async function startRunRaw(canvasFilePath, { runId, startedAt, queries = [], pro
       // Main validated this compact host-issued receipt immediately before
       // creating the manifest. Resume/provider paths compare it exactly.
       operationAuthority,
+      // Coordinator runs only (empty otherwise): the frozen member snapshots
+      // and the index-aligned (query, location) pairs, so a resume uses them
+      // as they were when the run began.
+      ...coordinatorManifestInputs({ members, queryLocations, queryCountries, queryMembers, memberSnapshotIds }),
     },
     sources,
   };

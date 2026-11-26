@@ -7844,7 +7844,7 @@ function missingPasteReviewDeltaEntries(delta, required, { currentAuthority = fa
 async function recordWriteVerifyRoundDiagnostics({ root, dir, jobId, state, rawText, errors, checkIdsOverride = null }) {
   const responseChars = rawText.length;
   if (!errors.length) {
-    recordPasteHandoffDiagnostic({ stage: state.stage, outcome: 'accepted', responseChars,
+    recordPasteHandoffDiagnostic({ jobId, stage: state.stage, outcome: 'accepted', responseChars,
       revision: state.revision, logCount: state.logCount });
     return;
   }
@@ -7854,7 +7854,7 @@ async function recordWriteVerifyRoundDiagnostics({ root, dir, jobId, state, rawT
   const checkFingerprints = checkIdsOverride ? {} : named.checkFingerprints;
   const uncodedErrors = checkIdsOverride ? 0 : named.uncodedErrors;
   const reason = pasteRejectionReason({ envelopeMismatch: false, validationErrors: errors, checkIds });
-  recordPasteHandoffDiagnostic({ stage: state.stage, outcome: 'rejected', reason, responseChars,
+  recordPasteHandoffDiagnostic({ jobId, stage: state.stage, outcome: 'rejected', reason, responseChars,
     revision: state.revision, logCount: state.logCount,
     errorCount: errors.length, checkIds, uncodedErrors, checkFingerprints });
   try {
@@ -7986,7 +7986,7 @@ async function submitWriteVerifyHandoff({ root, jobId, dir, manifest, input, fro
         await holdWriteVerifyRender({ dir, jobId, state, stage: outgoingStage, candidateId: outgoingCandidateId, rawText, renderFault: gate.renderFault });
         // A host event spends a log sequence only; the answer and revision stay held.
         const sequence = (state.logCount || 0) + 1;
-        recordPasteHandoffDiagnostic({ stage: outgoingStage, outcome: 'held', reason: 'RENDER_UNAVAILABLE', revision: state.revision, logCount: sequence });
+        recordPasteHandoffDiagnostic({ jobId, stage: outgoingStage, outcome: 'held', reason: 'RENDER_UNAVAILABLE', revision: state.revision, logCount: sequence });
         await appendPasteGenerationLog(dir, { type: 'write-verify-render-held', jobId, sequence, revision: state.revision, stage: outgoingStage,
           reason: 'RENDER_UNAVAILABLE', faults: gate.renderFault.faults.map(({ document, code }) => ({ document, code })), hostRenders: gate.renderFault.hostRenders });
         await atomicJson(path.join(dir, 'manifest.json'), { ...manifest, paste: { ...manifest.paste, logCount: sequence } });
@@ -8256,7 +8256,7 @@ export async function submitLocalApplicationHandoff({ jobId, canvasFilePath, han
       // is even parsed, so no envelope has been echoed yet to compare;
       // echoMatch is intentionally omitted rather than reported as false.
       recordPasteHandoffDiagnostic({
-        stage: state.stage, outcome: 'rejected', reason: 'STALE_HANDOFF_ARGUMENT', responseChars,
+        jobId, stage: state.stage, outcome: 'rejected', reason: 'STALE_HANDOFF_ARGUMENT', responseChars,
         revision: state.revision, logCount: state.logCount,
       });
       throw new Error('That handoff code is stale. Copy the current prompt and try again.');
@@ -8277,7 +8277,7 @@ export async function submitLocalApplicationHandoff({ jobId, canvasFilePath, han
     } catch (error) {
       const validationErrors = [error?.message || 'Paste one valid JSON object.'];
       recordPasteHandoffDiagnostic({
-        stage: state.stage, outcome: 'rejected',
+        jobId, stage: state.stage, outcome: 'rejected',
         reason: error?.code === 'RESPONSE_TOO_LARGE' ? 'RESPONSE_TOO_LARGE' : 'INVALID_JSON',
         responseChars, ...error?.pasteDiagnostic,
         revision: state.revision, logCount: state.logCount,
@@ -8410,7 +8410,7 @@ export async function submitLocalApplicationHandoff({ jobId, canvasFilePath, han
       const reason = pasteRejectionReason({ envelopeMismatch: false, validationErrors, checkIds });
       const { streak: rejectionStreak, escalatedIds } = await bumpPasteRejectionStreak(jobId, state.stage, checkIds, root, dir, state.revision);
       recordPasteHandoffDiagnostic({
-        stage: state.stage, outcome: 'rejected', reason, responseChars,
+        jobId, stage: state.stage, outcome: 'rejected', reason, responseChars,
         revision: state.revision, logCount: state.logCount, echoMatch: pasteEnvelopeEchoMatch(envelopeEcho),
         errorCount: validationErrors.length, checkIds, uncodedErrors, checkFingerprints,
         rejectionStreak, escalated: escalatedIds.length > 0,
@@ -8463,7 +8463,7 @@ export async function submitLocalApplicationHandoff({ jobId, canvasFilePath, han
         errors: validationErrors, checkIds, answerSha256: canonicalAnswerSha256({ rawText: typeof response === 'string' ? response : '', parsed: rejectionParsed }), route });
       const { escalatedIds } = peekRuleTallyEscalation(rejectionPlan ? { ...state, ruleTally: rejectionPlan.tally } : state);
       recordPasteHandoffDiagnostic({
-        stage: state.stage, outcome: 'rejected', reason, responseChars,
+        jobId, stage: state.stage, outcome: 'rejected', reason, responseChars,
         revision: state.revision, logCount: state.logCount, echoMatch: pasteEnvelopeEchoMatch(envelopeEcho),
         errorCount: validationErrors.length, checkIds, uncodedErrors, checkFingerprints,
         rejectionStreak, escalated: escalatedIds.length > 0,
@@ -8533,7 +8533,7 @@ export async function submitLocalApplicationHandoff({ jobId, canvasFilePath, han
       const rejectionPlan = planApplicationRejection({ state, stage: state.stage, subject: ruleTallyStepOf(state.stage, state)?.subject,
         errors: validationErrors, checkIds, answerSha256: canonicalAnswerSha256({ rawText: typeof response === 'string' ? response : '', parsed: rejectionParsed }), route });
       const { escalatedIds } = peekRuleTallyEscalation(rejectionPlan ? { ...state, ruleTally: rejectionPlan.tally } : state);
-      recordPasteHandoffDiagnostic({ stage: state.stage, outcome: 'rejected', reason, responseChars, revision: state.revision, logCount: state.logCount, echoMatch: pasteEnvelopeEchoMatch(envelopeEcho), errorCount: validationErrors.length, checkIds, uncodedErrors, checkFingerprints, rejectionStreak, escalated: escalatedIds.length > 0, ...(pasteDeltaDiagnostic || {}) });
+      recordPasteHandoffDiagnostic({ jobId, stage: state.stage, outcome: 'rejected', reason, responseChars, revision: state.revision, logCount: state.logCount, echoMatch: pasteEnvelopeEchoMatch(envelopeEcho), errorCount: validationErrors.length, checkIds, uncodedErrors, checkFingerprints, rejectionStreak, escalated: escalatedIds.length > 0, ...(pasteDeltaDiagnostic || {}) });
       return applicationRejectionResult({ jobId, dir, manifest, input, state, response, parsed: rejectionParsed, validationErrors, route, rejectionPlan });
     }
     const persistedAuthorityStore = isCurrentAuthorityProtocol(input) && state.authorityStore ? authorityStoreReceipt(state.authorityStore) : null;
@@ -8861,7 +8861,7 @@ export async function submitLocalApplicationHandoff({ jobId, canvasFilePath, han
         // fault below is unrelated to the round's own envelope.
         if (isJobIntegrityFault(error)) {
           recordPasteHandoffDiagnostic({
-            stage: state.stage, outcome: 'rejected', reason: 'JOB_INTEGRITY_FAULT', responseChars,
+            jobId, stage: state.stage, outcome: 'rejected', reason: 'JOB_INTEGRITY_FAULT', responseChars,
             revision: state.revision, logCount: state.logCount, echoMatch: pasteEnvelopeEchoMatch(envelopeEcho),
             ...(pasteDeltaDiagnostic || {}),
           });
@@ -8871,7 +8871,7 @@ export async function submitLocalApplicationHandoff({ jobId, canvasFilePath, han
         const records = validationFailureRecords(error);
         const details = records.map(record => record.message);
         recordPasteHandoffDiagnostic({
-          stage: state.stage, outcome: 'rejected', reason: 'DOMAIN_VALIDATION_FAILED', responseChars,
+          jobId, stage: state.stage, outcome: 'rejected', reason: 'DOMAIN_VALIDATION_FAILED', responseChars,
           revision: state.revision, logCount: state.logCount, echoMatch: pasteEnvelopeEchoMatch(envelopeEcho),
           // The review stage is the most expensive round to lose, and a host
           // rejection here names REVIEW CRITERIA — often the only ids in the
@@ -9034,7 +9034,7 @@ export async function submitLocalApplicationHandoff({ jobId, canvasFilePath, han
       catch (carryError) { logger.warn(`[LocalAI] could not record reusable requirements for job ${jobId}: ${carryError?.message || carryError}`); }
     }
     recordPasteHandoffDiagnostic({
-      stage: state.stage, outcome: 'accepted', responseChars,
+      jobId, stage: state.stage, outcome: 'accepted', responseChars,
       // The only reason value an accepted outcome carries: a rejection
       // reports what was wrong, an acceptance reports nothing except the one
       // case where this app silently repaired the pasted envelope.

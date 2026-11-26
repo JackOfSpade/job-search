@@ -12,12 +12,15 @@ import { filterNonEnglishJobs } from '../../../../../shared/src/utils/jobLanguag
 import { logger } from '../../../../../shared/electron/logger.js';
 import { readJobListingStream, readLatestJobListingStreamStatus } from '../../../../../shared/electron/ipc/jobListingStream.js';
 import { evaluateJobPreferences, screenJobRolesByTitle } from '../../../../../shared/electron/ipc/jobPreferences.js';
+import { needsRoleScreen } from '../../../../../shared/electron/ipc/jobs/pageTitleScreen.js';
 import { getJobRoleScreenVerdictStore } from '../../../../../shared/electron/ipc/jobRoleScreenVerdicts.js';
 import { appendJobsHistory, dedupAgainstHistory, loadJobsHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
+import { coordinatorSeenMatcher, loadCoordinatorHistory, recordCoordinatorJudged, recordCoordinatorShown } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
 import { callLLMRaw, callLLMText } from '../../../../../shared/electron/ipc/llm.js';
 import { loadAppliedListingKeys } from '../../../../../shared/electron/ipc/savedApplicationReceipts.js';
 import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
-import { BOARD_INTAKE_LISTINGS_PER_BATCH, BOARD_INTAKE_BATCHES_AT_ONCE, boardRowJudgedByOtherPlan, runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
+import { coordinatorIdsForStreams, jobCoordinatorGateOn, readJobCoordinatorRegistry } from '../../../../../shared/electron/ipc/jobCoordinatorRegistry.js';
+import { BOARD_INTAKE_LISTINGS_PER_BATCH, BOARD_INTAKE_BATCHES_AT_ONCE, boardMemberRun, boardRowJudgedByOtherPlan, boardRowMatchedMembers, runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
 import { appendBoardListingRecords, boardListingStorePath, compactBoardListingStore, loadBoardListingState, removeBoardListingStore, summarizeBoardListingState } from './boardListingStore.js';
 import { getScopedJobsTelemetry } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { UNSCORED_FALLBACK_SCORE, officialPostingConsumerJobs, restoreOfficialPostingConsumerIdentity, scoreRowsOnCareerRecord } from '../../../../../shared/electron/ipc/jobs/scoring.js';
@@ -32,6 +35,12 @@ const REEVALUATION_SELECTORS = Object.freeze({
 });
 
 const rejudgeNotBefore = new Map();
+
+/** Each Coordinator's published members, for scoping its re-read trigger. */
+async function coordinatorMemberLists(coordinatorIds) {
+  const registry = await readJobCoordinatorRegistry().catch(() => null);
+  return Object.fromEntries(coordinatorIds.map(id => [id, registry?.coordinators?.[id]?.members || []]));
+}
 
 function normalizedIds(value) {
   return [...new Set((Array.isArray(value) ? value : []).filter(id => typeof id === 'string' && id))];
@@ -64,6 +73,14 @@ export function registerBoardIntakeHandlers(ctx) {
         },
       };
     },
+    // Coordinator listings only: which member briefs have not seen a listing yet.
+    loadMemberSeen: async () => {
+      const history = await loadCoordinatorHistory(canvasFilePath);
+      return (job, members) => coordinatorSeenMatcher(members, history)(job).unseenMembers;
+    },
+    recordJudged: entries => recordCoordinatorJudged(canvasFilePath, entries).catch(error => {
+      logger.warn(`[BoardIntake][${nodeId}] member verdicts not recorded in seen history: ${error?.message || error}`);
+    }),
     hasDescription: hasResolvedJobDescription,
     filterLanguage: jobs => filterNonEnglishJobs(jobs).jobs,
     // Judged by the preferences of the search run that found the listing.
@@ -81,7 +98,7 @@ export function registerBoardIntakeHandlers(ctx) {
       let pool = jobs;
       // Listings the search's own per-page title check did not judge.
       const unscreened = [];
-      pool.forEach((job, at) => { if (!job?.roleScreen) unscreened.push({ job, at }); });
+      pool.forEach((job, at) => { if (needsRoleScreen(job)) unscreened.push({ job, at }); });
       if (titles.length > 0 && unscreened.length > 0) {
         const screen = await screenJobRolesByTitle({
           jobs: await officialPostingConsumerJobs(unscreened.map(entry => entry.job)),
@@ -154,15 +171,23 @@ export function registerBoardIntakeHandlers(ctx) {
     let rejudged = null;
     let rejudgedLeft = 0;
     try {
+    // A member this Board is connected to may also be on a Coordinator's
+    // stream: that stream is read too, but judged only for the connected members.
+    const connectedIds = normalizedIds(streamIds);
+    const coordinatorIds = await coordinatorIdsForStreams(connectedIds).catch(() => []);
     if (reevaluate && REEVALUATION_SELECTORS[reevaluate]) {
-      result = await runBoardReevaluationStep({ state, select: (row, run) => REEVALUATION_SELECTORS[reevaluate](row, run, boardCareer), deletedKeys, careerSnapshotId: boardCareer, deps });
+      result = await runBoardReevaluationStep({ state, select: (row, run) => REEVALUATION_SELECTORS[reevaluate](row, run, boardCareer), deletedKeys, careerSnapshotId: boardCareer, deps,
+        ...(coordinatorIds.length > 0 ? { connectedMembers: connectedIds } : {}) });
     } else {
-      result = await runBoardIntakeStep({ streamIds: normalizedIds(streamIds), state, deletedKeys, careerSnapshotId: boardCareer, deps });
+      result = await runBoardIntakeStep({
+        streamIds: coordinatorIds.length > 0 ? normalizedIds([...connectedIds, ...coordinatorIds]) : connectedIds,
+        ...(coordinatorIds.length > 0 ? { connectedMembers: connectedIds, coordinatorMembers: await coordinatorMemberLists(coordinatorIds) } : {}),
+        state, deletedKeys, careerSnapshotId: boardCareer, deps });
       // New listings first; then one round of those judged by criteria that are not their run's.
       // That second look must not undo the step that came before it, and one that fails waits half an hour.
       if (result.done && !(Date.now() < rejudgeNotBefore.get(storePath))) try {
         const again = await runBoardReevaluationStep({ state: await loadBoardListingState(storePath), select: boardRowJudgedByOtherPlan, keepScores: true,
-          deletedKeys, careerSnapshotId: boardCareer, deps, listingsPerStep: BOARD_INTAKE_LISTINGS_PER_BATCH * BOARD_INTAKE_BATCHES_AT_ONCE });
+          ...(coordinatorIds.length > 0 ? { connectedMembers: connectedIds } : {}), deletedKeys, careerSnapshotId: boardCareer, deps, listingsPerStep: BOARD_INTAKE_LISTINGS_PER_BATCH * BOARD_INTAKE_BATCHES_AT_ONCE });
         if (again.counts.read > 0) {
           rejudged = again.counts;
           rejudgedLeft = again.remaining;
@@ -192,7 +217,7 @@ export function registerBoardIntakeHandlers(ctx) {
       Object.assign(record, previous, held(summary), { caughtUp: result.done === true, newestStatusAt: record.newestStatusAt ?? previous.newestStatusAt ?? null });
     }
     if (worked) {
-      logger.info(`[BoardIntake][${nodeId}] step judged ${counts.read - counts.unchanged} listing(s) in ${record.durationMs}ms: ${counts.scored} scored, ${counts.filtered} filtered, ${counts.role} wrong role, ${counts.waiting} waiting, ${counts.unscored} unscored, ${counts.seen} already seen, ${counts.applied} applied, ${counts.deleted} deleted, ${counts.language} other language; ${result.done ? 'caught up' : 'more to read'}`);
+      logger.info(`[BoardIntake][${nodeId}] step judged ${counts.read - counts.unchanged} listing(s) in ${record.durationMs}ms: ${counts.scored} scored, ${counts.filtered} filtered, ${counts.role} wrong role, ${counts.waiting} waiting, ${counts.unscored} unscored, ${counts.seen} already seen, ${counts.applied} applied, ${counts.deleted} deleted, ${counts.language} other language, ${counts.settings || 0} dropped by search settings; ${result.done ? 'caught up' : 'more to read'}`);
     }
     if (rejudged) logger.info(`[BoardIntake][${nodeId}] of those, ${rejudged.read} were judged again by their search's own preferences: ${rejudged.scored} scored, ${rejudged.filtered} filtered, ${rejudged.role} wrong role; ${rejudgedLeft} left`);
     return { success: true, ...result, summary };
@@ -207,8 +232,24 @@ export function registerBoardIntakeHandlers(ctx) {
     // Copying every listing to the window for nothing freezes it for a moment each time.
     const revision = { id: state.id, all: state.revision, rows: state.rowsRevision };
     if (known?.id === revision.id && known.all === revision.all) return { success: true, unchanged: true, revision };
+    // A Coordinator's stream status is its members' status: the Board shows it on each member box.
+    const statuses = Object.fromEntries(state.statuses);
+    if (jobCoordinatorGateOn() && state.statuses.size > 0) {
+      const { coordinators } = await readJobCoordinatorRegistry().catch(() => ({ coordinators: {} }));
+      for (const [coordinatorId, entry] of Object.entries(coordinators)) {
+        if (!statuses[coordinatorId]) continue;
+        for (const memberId of entry.members) if (!statuses[memberId]) statuses[memberId] = statuses[coordinatorId];
+      }
+    }
     const rowsUnchanged = known?.id === revision.id && known.rows === revision.rows;
-    const withOrigin = row => ({ ...row.job, originHubId: row.streamId, listingStreamKey: row.key });
+    // originHubId is the stream that delivered the row; for a Coordinator row it
+    // is the origin member (the first passing member this Board is connected
+    // to), so the Board groups the card under the member box it already shows.
+    // originMemberId names the same member for per-member readers.
+    const withOrigin = row => ({
+      ...row.job, originHubId: (row.verdicts && row.originMemberId) || row.streamId, listingStreamKey: row.key,
+      ...(row.verdicts ? { originMemberId: row.originMemberId || null, matchedMembers: boardRowMatchedMembers(row) } : {}),
+    });
     const rows = includeRows && !rowsUnchanged ? [...state.rows.values()].filter(row => row.state === 'scored' && row.job).map(withOrigin) : [];
     const filtered = includeRows && !rowsUnchanged ? [...state.rows.values()].filter(row => row.state === 'filtered' && row.job).map(withOrigin) : [];
     return {
@@ -216,7 +257,7 @@ export function registerBoardIntakeHandlers(ctx) {
       revision,
       rowsUnchanged,
       summary: summarizeBoardListingState(state),
-      statuses: Object.fromEntries(state.statuses),
+      statuses,
       rows,
       filtered,
     };
@@ -232,14 +273,23 @@ export function registerBoardIntakeHandlers(ctx) {
     const state = await loadBoardListingState(storePath);
     const text = value => (typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim().slice(0, 2000) : '');
     const rows = [];
+    const memberShown = [];
     let refused = 0;
     for (const entry of Array.isArray(shown) ? shown.slice(0, 10000) : []) {
-      if (state.rows.get(entry?.key)?.state !== 'scored') { refused += 1; continue; }
+      const stored = state.rows.get(entry?.key);
+      if (stored?.state !== 'scored') { refused += 1; continue; }
       for (const row of Array.isArray(entry.rows) ? entry.rows.slice(0, 50) : []) {
         const next = { source: text(row?.source), company: text(row?.company), title: text(row?.title), location: text(row?.location), url: text(row?.url) };
-        if (next.title || next.url) rows.push(next);
+        if (!next.title && !next.url) continue;
+        // A Coordinator listing is shown for the briefs that matched it, not for
+        // every brief: a brief-less row would hide it from the others for good.
+        if (stored.verdicts) {
+          const run = state.runs.get(`${stored.streamId || ''}\n${stored.runId}`) || {};
+          for (const memberId of boardRowMatchedMembers(stored)) memberShown.push({ job: next, member: { memberId, ...boardMemberRun(run, memberId) } });
+        } else rows.push(next);
       }
     }
+    if (memberShown.length > 0) await recordCoordinatorShown(canvasFilePath, memberShown);
     const result = rows.length > 0 ? await appendJobsHistory(canvasFilePath, rows) : { written: 0, pruned: 0 };
     if (refused > 0) logger.warn(`[BoardIntake][${nodeId}] ${refused} shown listing(s) were not in this Board's record and were not marked seen`);
     return { success: true, written: Number(result?.written) || 0, refused };

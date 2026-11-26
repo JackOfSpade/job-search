@@ -20,8 +20,16 @@ export async function getChallengeSignals(page) {
       else if (challengeShell) reason = 'challenge-shell';
       else if (cfFrame)  reason = 'cloudflare-challenge-frame';
       else if (cfText)   reason = 'cf-verify-text';
-      return { bodyChallenge: !!(reason || (!normalContent && (challengeShell || cfFrame))), reason, interactive: challengeShell || cfFrame };
-    }).then(({ bodyChallenge, reason, interactive }) => {
+      // normalContent and bodyTextLength ride along so a report can tell a real
+      // interstitial from cf-verify-text firing on a page that also had results.
+      return {
+        bodyChallenge: !!(reason || (!normalContent && (challengeShell || cfFrame))),
+        reason,
+        interactive: challengeShell || cfFrame,
+        normalContent,
+        bodyTextLength: (document.body?.innerText || '').length,
+      };
+    }).then(({ bodyChallenge, reason, interactive, normalContent, bodyTextLength }) => {
       const finalReason = reason || (challengeUrl ? 'cloudflare-challenge-url' : null);
       // URL-only CF hops can complete automatically; a text-only CF hard wall
       // cannot. `cf-verify-text` is deliberately not auto-progressing.
@@ -30,6 +38,8 @@ export async function getChallengeSignals(page) {
         reason: finalReason,
         interactive,
         autoProgressing: challengeUrl && !reason,
+        normalContent: !!normalContent,
+        bodyTextLength: bodyTextLength ?? null,
       };
     });
   } catch {

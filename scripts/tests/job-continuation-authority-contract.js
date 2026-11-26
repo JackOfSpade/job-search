@@ -342,6 +342,52 @@ async function runRepeatedSolveRetirementContract() {
   }
 }
 
+// Reported 2026-11-26: a 35-hour run published a 108 MB snapshot (under the
+// writer's 128 MiB bound), but the continuation reader kept its own 64 MiB
+// cap, so every Solve was refused as "superseded" before it could start.
+export async function runLargeParentArtifactContract() {
+  const careerSnapshotId = 'a'.repeat(64);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-continuation-large-'));
+  const canvas = path.join(dir, 'canvas.json');
+  const nodeId = 'hub-large';
+  const parentRunId = 'run-large';
+  const base = {
+    kind: 'search', careerSnapshotId, runId: null, analysisRevisionId: null,
+    fingerprint: null, continuationId: null, sourceArtifactFingerprint: null,
+  };
+  try {
+    await fs.writeFile(canvas, '{}\n');
+    const claim = await claimJobAnalysisOperationAuthority({
+      canvasFilePath: canvas, hubId: nodeId, operationId: 'large-s1', semanticBase: base,
+    });
+    assert.equal(claim.admitted, true, 'authority claim must succeed');
+    const snapshot = {
+      nodeId, sourceHubId: nodeId, runId: parentRunId, careerSnapshotId, operationAuthority: claim.receipt,
+      padding: 'x'.repeat(70 * 1024 * 1024),
+    };
+    const serialized = `${JSON.stringify(snapshot)}\n`;
+    assert.ok(Buffer.byteLength(serialized) > 64 * 1024 * 1024, 'fixture must exceed the old 64 MiB cap');
+    const digest = sha(serialized);
+    const paths = getJobAnalysisPaths(canvas, null, nodeId);
+    await withCurrentJobAnalysisOperationAuthority({ canvasFilePath: canvas, hubId: nodeId, ...claim.receipt }, async (_record, stage) => {
+      await stage({ publications: [{ slot: 'current', digest }] });
+      await fs.writeFile(paths.jsonPath, serialized, { mode: 0o600 });
+      return { ok: true };
+    });
+    const started = await beginJobContinuation(canvas, {
+      nodeId, parentRunId, profileFingerprint: 'c'.repeat(64), kind: 'source-recovery',
+      operation: 'resolve-job-source', sourceId: 'indeed', careerSnapshotId,
+      operationAuthority: claim.receipt, parentArtifactFingerprint: digest,
+      searchWindow: { startTimestamp: 1, endTimestamp: 2 }, canonicalLocation: 'Toronto',
+      generationFingerprint: 'generation-large', recoveryMode: 'manual', allowManualResume: true,
+      now: Date.now(),
+    });
+    assert.equal(started.ok, true, `a >64 MiB published parent must admit Solve: ${JSON.stringify(started)}`);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
 export default [{
   name: 'job continuation authority contract: renderer claim scope, sealed parent, exact S1→S2→S3, and late checkpoint fence',
   run: runJobContinuationAuthorityContract,
@@ -351,11 +397,15 @@ export default [{
 }, {
   name: 'repeated Solves on one source retire superseded saved results instead of overflowing the continuation file',
   run: runRepeatedSolveRetirementContract,
+}, {
+  name: 'Solve admits a published parent snapshot larger than 64 MiB (writer bound is 128 MiB)',
+  run: runLargeParentArtifactContract,
 }];
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await runJobContinuationAuthorityContract();
   await runSourceRecoveryPublicationContract();
   await runRepeatedSolveRetirementContract();
+  await runLargeParentArtifactContract();
   console.log('job continuation authority contract passed, including all 4 renderer claim paths');
 }

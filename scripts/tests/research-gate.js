@@ -380,7 +380,10 @@ export default [
       const source = readJobsSource('recoveryHandlers');
       const handler = between(source, "handleSafe('resume-job-source',", "checkpointContinuationBeforeReply('resume-job-source')");
       assert.doesNotMatch(handler, RESEARCH_IDENTIFIERS, 'the whole resume handler names no research function');
-      const slice = between(handler, 'const result = await withSharedProfileLock(() => fetchIndeedListingsBrowser(', 'const enrichment = {');
+      // The resume scrape now branches on a Coordinator run; a plain Job Search (coordinatorRun null) takes the
+      // single-location `: await withSharedProfileLock(() => fetchIndeedListingsBrowser(` arm, which is the slice under test.
+      assert.ok(handler.includes(': await withSharedProfileLock(() => fetchIndeedListingsBrowser(\n        remainingQueries,'), 'the plain resume still runs one Indeed scrape under the shared profile lock');
+      const slice = between(handler, 'const rowPairs = new Map();', 'const enrichment = {');
       const settleCalls = [];
       const { calls, context } = researchTrapContext({
         withSharedProfileLock: run => run(),
@@ -393,6 +396,7 @@ export default [
         repairJobsMojibake: () => {}, normalizeJobsMarkup: () => {},
         filterJobsByDescriptionEvidence, scoreSafeRowsWithBoardClosed, filterNonEnglishJobs, sourceHealthWarningForRows: () => null,
         settleScrapedRowsForScoring: async (rows, options) => { settleCalls.push({ rows, options }); return { jobs: rows }; },
+        coordinatorRun: null, sourceJobKey: row => `${row.source}|${row.url}`,
         remainingQueries: ['platform engineer'], resumeStartPages: [0], resumePageBudgets: null, resumeQueryIndexes: [0],
         ageDays: 30, location: '', normalizedCollectionLimits: { jobsPerPlatform: null }, activeSearchWindow: { startTimestamp: 0 },
         canvasFilePath: '/synthetic/canvas.json', nodeId: 'hub', jobRunId: 'run', sourceId: 'indeed', signal: new AbortController().signal,
@@ -1016,6 +1020,11 @@ export default [
       assert.equal(rows['below-verified'].retryable, false);
       assert.equal(rows['below-incomplete'].state, 'not-researched', 'an unfinished lookup below the threshold is not outstanding work');
       assert.equal(rows['below-incomplete'].retryable, false);
+      const ran = collectOfficialPostingReport([card('below-ambiguous', { ...FIT_KINDS.belowThreshold,
+        officialPosting: { level: 'L5', outcome: 'ambiguous', employer: 'Northwind Labs', trail: ['worker-research', 'comparative-a-p1', 'semantic-uncertain'] } })]).rows[0];
+      assert.equal(ran.state, 'incomplete', 'a lookup that ran below the gate is not reported as never researched');
+      assert.equal(ran.retryable, false, 'the gate still keeps it out of the Retry count');
+      assert.equal(ran.record, 'valid');
     },
   },
   // ── 16: the gate itself ──────────────────────────────────────────────────

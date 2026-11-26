@@ -32,7 +32,10 @@ function sourceLinkCounts(rawLinks) {
 export function collectJobCompensationReport(nodes, { flat = false } = {}) {
   const pending = [nodes];
   const visited = new WeakSet();
-  const rows = [];
+  const interesting = [];
+  const plain = [];
+  const totals = { status: {}, reason: {}, offerReason: {}, thresholdCheck: {}, recommendationStatus: {}, recommendationCheck: {} };
+  const finish = (scanTruncated) => ({ rows: [...interesting, ...plain].slice(0, 1000), inspectedCards, scanTruncated, totals });
   let inspectedNodes = 0;
   let inspectedCards = 0;
   while (pending.length && inspectedNodes < 20_000) {
@@ -40,11 +43,10 @@ export function collectJobCompensationReport(nodes, { flat = false } = {}) {
     if (!Array.isArray(level) || visited.has(level)) continue;
     visited.add(level);
     for (const node of level) {
-      if (inspectedNodes++ >= 20_000) return { rows, inspectedCards, scanTruncated: true };
+      if (inspectedNodes++ >= 20_000) return finish(true);
       if (!flat && node?.data?.canvasData?.nodes) pending.push(node.data.canvasData.nodes);
       if (node?.type !== 'jobcard') continue;
       inspectedCards++;
-      if (rows.length >= 1000) continue;
       const job = node.data || {};
       const assessment = normalizeCompensationAssessment(job.compensationAssessment);
       const display = jobCompensationDisplay(job, assessment);
@@ -63,7 +65,7 @@ export function collectJobCompensationReport(nodes, { flat = false } = {}) {
       const links = sourceLinkCounts(rawAssessment && typeof rawAssessment === 'object'
         ? rawAssessment.sourceLinks ?? rawAssessment.sources ?? rawAssessment.evidence : null);
       const rawPersonal = job.compensationAssessment?.personalRecommendation;
-      rows.push({
+      const row = {
         id: typeof node.id === 'string' ? node.id.slice(0, 256) : '',
         status: assessment.status,
         reason: COMPENSATION_COMPARISON_REASONS.has(assessment.reasonCode) ? assessment.reasonCode : 'other',
@@ -82,8 +84,15 @@ export function collectJobCompensationReport(nodes, { flat = false } = {}) {
         recommendationCareerPin: /^[a-f0-9]{64}$/.test(personal?.careerSnapshotId || ''),
         recommendationEvidenceCount: Array.isArray(rawPersonal?.evidenceIds)
           ? new Set(rawPersonal.evidenceIds.slice(0, 6).filter(id => typeof id === 'string' && id.trim() && id.length <= 80)).size : 0,
-      });
+      };
+      // Whole-population tallies come first; the row cap below only limits detail.
+      for (const key of Object.keys(totals)) totals[key][row[key]] = (totals[key][row[key]] || 0) + 1;
+      // Verdicts, inconsistencies and invalid guidance outrank the common
+      // below-threshold case when the 1000-row sample fills.
+      const notable = row.status !== 'not_evaluated' || row.thresholdCheck === 'inconsistent' || row.recommendationCheck === 'invalid_saved_guidance';
+      const bucket = notable ? interesting : plain;
+      if (bucket.length < 1000) bucket.push(row);
     }
   }
-  return { rows, inspectedCards, scanTruncated: pending.length > 0 };
+  return finish(pending.length > 0);
 }

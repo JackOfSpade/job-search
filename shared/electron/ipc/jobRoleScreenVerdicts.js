@@ -25,6 +25,8 @@ import crypto from 'node:crypto';
 import electronPkg from 'electron';
 import { createFifoLock } from './asyncMutex.js';
 import { atomicWriteFile } from '../utils/atomicWrite.js';
+import { withCrossProcessLock } from '../utils/crossProcessLock.js';
+import { sharedAppDataRoot } from './sharedAppData.js';
 
 const FILE_NAME = 'job-role-screen-verdicts.json';
 // 3: the screen also removes test/placeholder postings, so a 'match' saved
@@ -38,6 +40,12 @@ const ROLE_SCREEN_MISMATCH_MIN_COMPANIES = 2;
 // the row written to disk.
 const COMPANY_FINGERPRINT_CAP = 3;
 const OUTCOMES = new Set(['match', 'mismatch']);
+// Snippet-pass entries (one listing's own description opening) also remember
+// 'unclear': the AI read the opening and kept the listing, which is an answer
+// worth not asking for again.
+const SNIPPET_OUTCOMES = new Set(['match', 'mismatch', 'unclear']);
+const SNIPPET_KEY_PREFIX = 'snippet\u0002';
+const LEGACY_MERGED_SUFFIX = '.merged-into-shared';
 
 export function normalizeRoleScreenTitle(title) {
   return String(title ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -62,6 +70,63 @@ export function roleScreenTargetsKey(titles) {
 
 function entryKey(targetsKey, title) { return `${targetsKey}\u0001${title}`; }
 
+// A snippet-pass outcome belongs to ONE listing and the exact opening the AI
+// read: the key is the listing's sourceJobKey plus a hash of the snippet text,
+// so an edited description is judged again. The targets key is part of the
+// entry key as for titles.
+export function roleScreenSnippetKey(sourceJobKey, snippet) {
+  const text = String(snippet ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  const id = String(sourceJobKey ?? '').trim();
+  if (!id || !text) return '';
+  return `${id}\u0002${crypto.createHash('sha256').update(text).digest('hex').slice(0, 20)}`;
+}
+function snippetEntryKey(targetsKey, snippetKey) { return `${targetsKey}\u0001${SNIPPET_KEY_PREFIX}${snippetKey}`; }
+function isSnippetKey(key) { return key.includes(`\u0001${SNIPPET_KEY_PREFIX}`); }
+
+// Two rows for one key (another process's, or the old per-app file's): the
+// same outcome keeps the newer use time and unions the employers; different
+// outcomes keep the newer row.
+function mergeEntries(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  if (a.outcome !== b.outcome) return a.usedAt >= b.usedAt ? a : b;
+  const newer = a.usedAt >= b.usedAt ? a : b;
+  const companies = cleanFingerprints([...a.companies, ...b.companies]);
+  return { outcome: a.outcome, reason: newer.reason || a.reason || b.reason, usedAt: Math.max(a.usedAt, b.usedAt), companies };
+}
+
+async function readEntriesFile(file, { keepOnError = null, requireReadable = false } = {}) {
+  const entries = new Map();
+  try {
+    const doc = JSON.parse(await fs.readFile(file, 'utf8'));
+    // Any other version (including the pre-companies version 1) starts
+    // empty: its rows cannot express the two-employer rule.
+    if (doc?.version === VERSION && Array.isArray(doc.entries)) {
+      for (const row of doc.entries) {
+        if (!Array.isArray(row) || row.length < 4) continue;
+        const [key, outcome, reason, usedAt] = row;
+        if (typeof key !== 'string') continue;
+        if (!(isSnippetKey(key) ? SNIPPET_OUTCOMES : OUTCOMES).has(outcome)) continue;
+        entries.set(key, {
+          outcome,
+          reason: outcome === 'mismatch' ? String(reason || '').slice(0, 200) : '',
+          usedAt: Number(usedAt) || 0,
+          companies: outcome === 'mismatch' ? cleanFingerprints(row[4]) : [],
+        });
+      }
+    }
+  } catch (error) {
+    // Missing or unreadable: start empty. The screen still works; it just
+    // sends every title to the AI. A file that exists but cannot be read keeps
+    // the copy already in memory instead.
+    // A read-for-write must not treat a transient fs failure as an empty file:
+    // writing that back would erase every saved verdict, so it aborts instead.
+    if (requireReadable && error?.code && error.code !== 'ENOENT') throw error;
+    if (keepOnError && error?.code !== 'ENOENT') return keepOnError;
+  }
+  return entries;
+}
+
 function cleanFingerprints(value) {
   const out = [];
   for (const fingerprint of Array.isArray(value) ? value : []) {
@@ -80,37 +145,27 @@ function isReplayable(entry) {
   return entry.outcome === 'mismatch' && entry.companies.length >= ROLE_SCREEN_MISMATCH_MIN_COMPANIES;
 }
 
-export function createJobRoleScreenVerdictStore(dir, { maxEntries = ROLE_SCREEN_VERDICT_MAX_ENTRIES } = {}) {
+export function createJobRoleScreenVerdictStore(dir, { maxEntries = ROLE_SCREEN_VERDICT_MAX_ENTRIES, legacyDir = null } = {}) {
   const file = path.join(dir, FILE_NAME);
+  const legacyFile = legacyDir && path.resolve(legacyDir) !== path.resolve(dir) ? path.join(legacyDir, FILE_NAME) : null;
+  const lockPath = `${file}.lock`;
   const lock = createFifoLock({ name: 'job-role-screen-verdicts' });
   let tempSequence = 0;
   let cache = null;
+  let cacheStamp = '';
+  let migrated = !legacyFile;
 
-  async function read() {
-    if (cache) return cache;
-    const entries = new Map();
-    try {
-      const doc = JSON.parse(await fs.readFile(file, 'utf8'));
-      // Any other version (including the pre-companies version 1) starts
-      // empty: its rows cannot express the two-employer rule.
-      if (doc?.version === VERSION && Array.isArray(doc.entries)) {
-        for (const row of doc.entries) {
-          if (!Array.isArray(row) || row.length < 4) continue;
-          const [key, outcome, reason, usedAt] = row;
-          if (typeof key !== 'string' || !OUTCOMES.has(outcome)) continue;
-          entries.set(key, {
-            outcome,
-            reason: outcome === 'mismatch' ? String(reason || '').slice(0, 200) : '',
-            usedAt: Number(usedAt) || 0,
-            companies: outcome === 'mismatch' ? cleanFingerprints(row[4]) : [],
-          });
-        }
-      }
-    } catch {
-      // Missing or unreadable: start empty. The screen still works; it just
-      // sends every title to the AI.
-    }
-    cache = entries;
+  async function stamp() {
+    try { const stat = await fs.stat(file); return `${stat.mtimeMs}:${stat.size}`; } catch { return 'missing'; }
+  }
+
+  // The file is shared with another process, so a cached copy is trusted only
+  // while the file is unchanged.
+  async function read({ requireReadable = false } = {}) {
+    const now = await stamp();
+    if (cache && cacheStamp === now) return cache;
+    cache = await readEntriesFile(file, { keepOnError: cache, requireReadable });
+    cacheStamp = now;
     return cache;
   }
 
@@ -131,6 +186,39 @@ export function createJobRoleScreenVerdictStore(dir, { maxEntries = ROLE_SCREEN_
       tempPath: () => `${file}.${process.pid}.${++tempSequence}.tmp`,
       cleanup: 'rm',
     });
+    cache = entries;
+    cacheStamp = await stamp();
+  }
+
+  // Read-modify-write under the cross-process lock: the file is re-read INSIDE
+  // the lock, `mutate` changes that fresh copy, and the result is written
+  // atomically, so another process's rows written in between are kept.
+  async function withFreshEntries(mutate) {
+    await fs.mkdir(dir, { recursive: true });
+    return withCrossProcessLock(lockPath, async () => {
+      // Force a fresh read without dropping the cached copy, and refuse to
+      // continue when the file exists but cannot be read.
+      cacheStamp = '';
+      const entries = await read({ requireReadable: true });
+      let changed = false;
+      if (!migrated) {
+        // One time: fold the old per-app file into the shared one, then set it
+        // aside so it is never merged twice. A failed rename only repeats a
+        // harmless merge; a failed write leaves `migrated` false so it is retried.
+        const legacy = await readEntriesFile(legacyFile);
+        for (const [key, value] of legacy) entries.set(key, mergeEntries(entries.get(key), value));
+        changed = legacy.size > 0;
+        // Marked done only once the merged rows are saved, so a failed write
+        // retries the merge on the next call instead of skipping it.
+        if (changed) {
+          await write(entries);
+          await fs.rename(legacyFile, `${legacyFile}${LEGACY_MERGED_SUFFIX}`).catch(() => {});
+        }
+        migrated = true;
+      }
+      const result = await mutate(entries);
+      return { result, changed };
+    });
   }
 
   // Returns Map(normalizedTitle -> {outcome, reason}) for saved titles that
@@ -139,21 +227,29 @@ export function createJobRoleScreenVerdictStore(dir, { maxEntries = ROLE_SCREEN_
   // use time untouched) so the title goes to the AI again.
   async function lookup(targetsKey, normalizedTitles, { now = Date.now() } = {}) {
     return lock.withLock(async () => {
+      if (!migrated) { try { await withFreshEntries(() => null); } catch { /* migration retries on the next write */ } }
       const entries = await read();
       const found = new Map();
       for (const title of new Set(normalizedTitles)) {
         const hit = entries.get(entryKey(targetsKey, title));
         if (!hit || !isReplayable(hit)) continue;
-        hit.usedAt = now;
         found.set(title, { outcome: hit.outcome, reason: hit.reason });
       }
-      // Persist the use times so eviction keeps the titles that keep coming back.
-      // This is best effort: a failed write must not discard the verdicts found.
-      if (found.size > 0) {
-        try { await write(entries); } catch { /* use times are only an eviction hint */ }
-      }
+      await touchUseTimes([...found.keys()].map(title => entryKey(targetsKey, title)), now);
       return found;
     });
+  }
+
+  // Persist the use times so eviction keeps the titles that keep coming back.
+  // This is best effort: a failed write must not discard the verdicts found.
+  async function touchUseTimes(keys, now) {
+    if (keys.length === 0) return;
+    try {
+      await withFreshEntries(async (entries) => {
+        for (const key of keys) { const row = entries.get(key); if (row) row.usedAt = now; }
+        await write(entries);
+      });
+    } catch { /* use times are only an eviction hint */ }
   }
 
   // `answers`: [{ title (normalized), outcome: 'match'|'mismatch'|'unclear',
@@ -164,7 +260,6 @@ export function createJobRoleScreenVerdictStore(dir, { maxEntries = ROLE_SCREEN_
   // disagreement or 'unclear' deletes a saved entry instead.
   async function record(targetsKey, answers, { now = Date.now() } = {}) {
     return lock.withLock(async () => {
-      const entries = await read();
       const byTitle = new Map();
       for (const answer of Array.isArray(answers) ? answers : []) {
         const title = answer?.title;
@@ -181,38 +276,88 @@ export function createJobRoleScreenVerdictStore(dir, { maxEntries = ROLE_SCREEN_
         if (!prior.reason && reason) prior.reason = reason;
         if (fingerprint && !prior.companies.includes(fingerprint) && prior.companies.length < COMPANY_FINGERPRINT_CAP) prior.companies.push(fingerprint);
       }
-      let saved = 0; let forgotten = 0;
-      for (const [title, value] of byTitle) {
-        const key = entryKey(targetsKey, title);
-        if (value.outcome === 'unclear') {
-          if (entries.delete(key)) forgotten += 1;
-          continue;
-        }
-        if (value.outcome === 'match') {
-          entries.set(key, { outcome: 'match', reason: '', usedAt: now, companies: [] });
+      const { result } = await withFreshEntries(async (entries) => {
+        let saved = 0; let forgotten = 0;
+        for (const [title, value] of byTitle) {
+          const key = entryKey(targetsKey, title);
+          if (value.outcome === 'unclear') {
+            if (entries.delete(key)) forgotten += 1;
+            continue;
+          }
+          if (value.outcome === 'match') {
+            entries.set(key, { outcome: 'match', reason: '', usedAt: now, companies: [] });
+            saved += 1;
+            continue;
+          }
+          const existing = entries.get(key);
+          const companies = existing?.outcome === 'mismatch' ? [...existing.companies] : [];
+          for (const fingerprint of value.companies) {
+            if (companies.length >= COMPANY_FINGERPRINT_CAP) break;
+            if (!companies.includes(fingerprint)) companies.push(fingerprint);
+          }
+          entries.set(key, { outcome: 'mismatch', reason: value.reason, usedAt: now, companies });
           saved += 1;
-          continue;
         }
-        const existing = entries.get(key);
-        const companies = existing?.outcome === 'mismatch' ? [...existing.companies] : [];
-        for (const fingerprint of value.companies) {
-          if (companies.length >= COMPANY_FINGERPRINT_CAP) break;
-          if (!companies.includes(fingerprint)) companies.push(fingerprint);
-        }
-        entries.set(key, { outcome: 'mismatch', reason: value.reason, usedAt: now, companies });
-        saved += 1;
-      }
-      await write(entries);
-      return { saved, forgotten };
+        await write(entries);
+        return { saved, forgotten };
+      });
+      return result;
     });
   }
 
-  return Object.freeze({ file, lookup, record });
+  // Snippet-pass outcomes, per listing. `snippetKeys` come from
+  // roleScreenSnippetKey. Returns Map(snippetKey -> {outcome, reason}) for
+  // every key with a saved outcome; any saved outcome is replayable because
+  // the key already names one listing and the exact text that was read.
+  async function lookupSnippets(targetsKey, snippetKeys, { now = Date.now() } = {}) {
+    return lock.withLock(async () => {
+      if (!migrated) { try { await withFreshEntries(() => null); } catch { /* retried on the next write */ } }
+      const entries = await read();
+      const found = new Map();
+      for (const snippetKey of new Set((Array.isArray(snippetKeys) ? snippetKeys : []).filter(Boolean))) {
+        const hit = entries.get(snippetEntryKey(targetsKey, snippetKey));
+        if (hit) found.set(snippetKey, { outcome: hit.outcome, reason: hit.reason });
+      }
+      await touchUseTimes([...found.keys()].map(snippetKey => snippetEntryKey(targetsKey, snippetKey)), now);
+      return found;
+    });
+  }
+
+  // `answers`: [{ snippetKey, outcome: 'match'|'mismatch'|'unclear', reason }].
+  // Only rows the AI actually answered belong here: a batch that failed must
+  // not be saved as "kept".
+  async function recordSnippets(targetsKey, answers, { now = Date.now() } = {}) {
+    return lock.withLock(async () => {
+      const rows = (Array.isArray(answers) ? answers : []).filter(answer => answer?.snippetKey && SNIPPET_OUTCOMES.has(answer.outcome));
+      if (rows.length === 0) return { saved: 0 };
+      await withFreshEntries(async (entries) => {
+        for (const answer of rows) {
+          entries.set(snippetEntryKey(targetsKey, answer.snippetKey), {
+            outcome: answer.outcome,
+            reason: answer.outcome === 'mismatch' ? String(answer.reason || '').slice(0, 200) : '',
+            usedAt: now,
+            companies: [],
+          });
+        }
+        await write(entries);
+      });
+      return { saved: rows.length };
+    });
+  }
+
+  return Object.freeze({ file, lookup, record, lookupSnippets, recordSnippets });
 }
 
 let productionStore = null;
+// The verdicts live under the shared app-data root so Job Search and Job Board
+// reuse each other's answers. Without a shared root the app's own userData
+// folder is used, as before. The old per-app file is merged in once.
 export function getJobRoleScreenVerdictStore() {
-  if (!productionStore) productionStore = createJobRoleScreenVerdictStore(electronPkg.app.getPath('userData'));
+  if (!productionStore) {
+    const userData = electronPkg.app.getPath('userData');
+    const shared = sharedAppDataRoot();
+    productionStore = shared ? createJobRoleScreenVerdictStore(shared, { legacyDir: userData }) : createJobRoleScreenVerdictStore(userData);
+  }
   return productionStore;
 }
 export function __setJobRoleScreenVerdictStoreForTests(store) {

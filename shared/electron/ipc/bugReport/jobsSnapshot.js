@@ -95,6 +95,14 @@ export function jobSourceHealthAlarmItems(search) {
   return items;
 }
 
+// Skip reasons written by the cross-platform and official-text shortcuts, keyed
+// by the telemetry counter that carries each one.
+const ALREADY_HANDLED_ELSEWHERE_LABELS = [
+  ['readElsewhereSkipped', 'read on another platform this run'],
+  ['shownElsewhereDropped', 'shown earlier on another platform'],
+  ['officialPostingSkipped', 'official posting text already saved'],
+];
+
 /**
  * Funnel parts that explain cards dropped before scoring, plus structured
  * per-source health failures. Counts and known field names only; absent
@@ -109,6 +117,12 @@ export function sourceReceiptWindowParts(source) {
   const alreadyReadSkipped = nonnegativeCount(source?.alreadyReadSkipped);
   if (alreadyReadSkipped != null && alreadyReadSkipped > 0) {
     parts.push(`${alreadyReadSkipped} card(s) left unopened because an earlier run already read or showed them`);
+  }
+  // Reasons a card was left unopened because the same listing was already
+  // handled elsewhere in this run (plain labels, counts only).
+  for (const [field, label] of ALREADY_HANDLED_ELSEWHERE_LABELS) {
+    const count = nonnegativeCount(source?.[field]);
+    if (count != null && count > 0) parts.push(`${count} card(s): ${label}`);
   }
   const titleScreen = source?.pageTitleScreen;
   if (titleScreen && typeof titleScreen === 'object' && nonnegativeCount(titleScreen.screened) > 0) {
@@ -1181,6 +1195,14 @@ function formatLastRunReceipt(receiptState, currentNodeIds, livePipeline, label 
       // explain this receipt only when the live pipeline run IS this receipt.
       preferences: liveRunId && liveRunId === receipt.runId ? livePreferences : null,
     })}`);
+    // These counters live per source (the run funnel does not carry them), so
+    // total them across sources.
+    const sourceEntries = Object.values(receipt.sources || {});
+    const handledElsewhere = ALREADY_HANDLED_ELSEWHERE_LABELS
+      .map(([field, label]) => [sourceEntries.reduce((total, source) => total + (nonnegativeCount(source?.[field]) || 0), 0), label])
+      .filter(([count]) => count > 0)
+      .map(([count, label]) => `${count} ${label}`);
+    if (handledElsewhere.length > 0) lines.push(`  - Listings not re-read: ${handledElsewhere.join(' · ')}`);
     const evidenceBySource = Object.entries(funnel.descriptionEvidenceBySource || {});
     if (evidenceBySource.length > 0) {
       lines.push(`  - Description-evidence drops by site: ${evidenceBySource.map(([source, counts]) => `\`${source}\` ${counts.empty || 0} empty, ${counts.deferred || 0} deferred, ${counts.short || 0} brief`).join(' · ')}`);
@@ -4185,8 +4207,13 @@ ${scoreReadyDiffLine}- Reanalysis scoring: ${completion ? `input ${completionInp
     // exhaustion receipt — but state the two facts that WERE observed, so a
     // reader can weigh the walk instead of being told only what is unknown.
     if (source.total == null) {
+      // Same guard as the receipt line: fewer traversed than retained means the
+      // retained rows came from a checkpoint, not this walk.
+      const traversalInconsistent = source.gathered != null && source.retained != null && source.gathered < source.retained;
       const observed = [
-        source.gathered != null ? `${source.gathered} traversed` : null,
+        traversalInconsistent
+          ? `traversal unavailable (${source.retained} usable row(s) retained, only ${source.gathered} traversed this attempt)`
+          : source.gathered != null ? `${source.gathered} traversed` : null,
         source.stopReason ? `walk ended at \`${source.stopReason}\`` : null,
       ].filter(Boolean);
       return `\`${source.id}\` reported no candidate corpus size — coverage unproven${observed.length ? ` (${observed.join('; ')})` : ''}`;
@@ -6342,8 +6369,11 @@ function boardWorkTelemetryLines(records, ownership = {}) {
     const intake = record.intake;
     if (intake) {
       const at = value => (nonnegativeCount(value) == null ? 'not recorded' : new Date(value).toISOString());
+      // Older records have no settings field; skip the term rather than print a
+      // misleading 0 or ?.
+      const settingsTerm = nonnegativeCount(intake.settings) == null ? '' : ` · dropped by search settings ${intake.settings}`;
       const held = `held: ${count(intake.heldScored)} scored, ${count(intake.heldFiltered)} filtered, ${count(intake.heldWaiting)} waiting for a description, ${count(intake.heldUnscored)} unscored`;
-      const results = `read ${count(intake.read)} · unchanged ${count(intake.unchanged)} · scored ${count(intake.scored)} · filtered ${count(intake.filtered)} · wrong role ${count(intake.role)} · waiting ${count(intake.waiting)} · unscored ${count(intake.unscored)} · already seen ${count(intake.seen)} · applied ${count(intake.applied)} · deleted ${count(intake.deleted)} · other language ${count(intake.language)}`;
+      const results = `read ${count(intake.read)} · unchanged ${count(intake.unchanged)} · scored ${count(intake.scored)} · filtered ${count(intake.filtered)} · wrong role ${count(intake.role)} · waiting ${count(intake.waiting)} · unscored ${count(intake.unscored)} · already seen ${count(intake.seen)} · applied ${count(intake.applied)} · deleted ${count(intake.deleted)} · other language ${count(intake.language)}${settingsTerm}`;
       lines.push(intake.running
         ? `  - Listing intake: a step has been running since ${at(intake.startedAt)}${intake.reevaluation ? ' (judging held listings again)' : ''}. ${held}.`
         : `  - Listing intake${ago(intake.ts)}${intake.reevaluation ? ' (judging held listings again)' : ''}: ${intake.error ? `failed (${intake.errorCode || 'OTHER'})` : `${results} · took ${count(intake.durationMs)} ms`} · ${intake.caughtUp == null ? 'backlog not recorded' : intake.caughtUp ? 'caught up with the saved listings' : '⚠️ more saved listings still to read'} · newest search status ${at(intake.newestStatusAt)}. ${held}.`);
@@ -6626,7 +6656,7 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
     // every retained stamp is post-completion the older passes were evicted and
     // the real total is higher. Say so rather than printing a floor as a fact.
     const recoveryCountLabel = `${postCompletionRecovery.atLeast ? 'at least ' : ''}${supersedingRecoveries}`;
-    lines.push(`- ${state} · phase: **${p.phase || 'unknown'}**${p.active && elapsedLabel != null ? ` · run age ${elapsedLabel}` : ''}${!p.active && durationLabel != null ? ` · completed in ${durationLabel}` : ''}${supersedingRecoveries > 0 ? ` · superseded by ${recoveryCountLabel} post-completion recovery attempt${supersedingRecoveries === 1 && !postCompletionRecovery.atLeast ? '' : 's'}` : ''}${stageAge == null ? '' : ` · last heartbeat ${Math.round(stageAge / 1000)}s ago`}`);
+    lines.push(`- ${state} · phase: **${p.phase || 'unknown'}**${p.active && elapsedLabel != null ? ` · run age ${elapsedLabel}` : ''}${!p.active && durationLabel != null ? ` · ${String(p.phase || '').toLowerCase() === 'completed' ? 'completed in' : 'stopped after'} ${durationLabel}${p.runOrigin === 'crash-resume' ? ' since resume' : ''}` : ''}${supersedingRecoveries > 0 ? ` · superseded by ${recoveryCountLabel} post-completion recovery attempt${supersedingRecoveries === 1 && !postCompletionRecovery.atLeast ? '' : 's'}` : ''}${stageAge == null ? '' : ` · last heartbeat ${Math.round(stageAge / 1000)}s ago`}`);
     if (p.runOrigin || p.profileInputMode) {
       const runOriginLabel = {
         initial: 'Initial career-file run',
@@ -7118,9 +7148,33 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
         const count = Number(raw);
         return Number.isFinite(count) ? Math.max(0, count) : 0;
       };
+      // No cross-stage fallback: a missing traversal count is "n/a", never the
+      // retained count, and a traversal smaller than the retained rows is
+      // checkpoint-restored rows rather than a "0 → N" funnel.
+      const traversalCount = (v) => {
+        const raw = v?.providerGathered ?? v?.gathered;
+        if (raw == null) return null;
+        const n = Number(raw);
+        return Number.isFinite(n) ? Math.max(0, n) : null;
+      };
       const providerReturnedRows = entries
         .filter(([, v]) => providerReturned(v) > 0 || Number(v?.count || 0) > 0)
-        .map(([k, v]) => `${k}=${providerReturned(v)} → ${Math.max(0, Number(v?.count) || 0)}`);
+        .map(([k, v]) => {
+          const retained = Math.max(0, Number(v?.count) || 0);
+          const traversed = traversalCount(v);
+          const restored = Math.max(0, Number(v?.restoredRows) || 0);
+          const head = traversed == null
+            ? `${k}=n/a → ${retained}`
+            : traversed < retained
+              ? `${k}=traversal unavailable (this attempt ${traversed}${restored > 0 ? ` + ${restored} restored from checkpoint` : ''}) → ${retained}`
+              : `${k}=${traversed} → ${retained}`;
+          const extras = [
+            Number(v?.windowDropped) > 0 ? `${v.windowDropped} window-dropped in scraper` : null,
+            Number(v?.relevanceDropped) > 0 ? `${v.relevanceDropped} relevance-dropped` : null,
+            Number.isFinite(Number(v?.unique)) && Number(v?.unique) > 0 && Number(v.unique) !== retained ? `${v.unique} unique` : null,
+          ].filter(Boolean);
+          return extras.length ? `${head} (${extras.join(', ')})` : head;
+        });
       // Preserve a terminal post-search resume outcome when the original row
       // still says 0/0. This prevents a genuine resolved source from becoming
       // the misleading `(none)` fallback until the main process is restarted.
@@ -7133,7 +7187,7 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
           return `${sourceId}=${label}${recovery.count == null ? '' : ` → ${recovery.count}`}`;
         });
       const renderedSources = [...providerReturnedRows, ...resumed];
-      lines.push(`- Per source (provider returned → retained before target-role/history/evidence gates): ${renderedSources.length ? renderedSources.join(', ') : '(none)'}`);
+      lines.push(`- Per source (provider returned → kept after relevance screen, same-platform dedup and cap; age, cross-platform, role, history and evidence stages count at their own cut-points): ${renderedSources.length ? renderedSources.join(', ') : '(none)'}`);
       for (const [sourceId, value] of entries) {
         const enrichment = value?.enrichment;
         if (!enrichment || !(Number(enrichment.attempted) > 0)) continue;
@@ -8043,7 +8097,12 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
   // only: which URL the scrape landed on, whether the session cookie was
   // present, and which binary/profile ran it — never an asserted cause.
   if (t.indeedSession) {
-    lines.push(`\n### Browser session preflight — Indeed${ago(t.indeedSession.ts)}`);
+    // `ts` is when the result was RECORDED (after the scrape returned), not when
+    // the preflight ran; only an extractor-supplied preflightAt is the latter.
+    const preflightWhen = t.indeedSession.preflightAt
+      ? `preflight${ago(t.indeedSession.preflightAt)}, recorded${ago(t.indeedSession.recordedAt ?? t.indeedSession.ts)}`
+      : `recorded${ago(t.indeedSession.ts)} (preflight start time not captured)`;
+    lines.push(`\n### Browser session preflight — Indeed · ${preflightWhen}`);
     lines.push('> Was the browser that ran the scrape actually logged in, and which profile/binary did it use? Observations only — never an asserted cause.');
     lines.push(...indeedSessionPreflightLines(t.indeedSession));
   }

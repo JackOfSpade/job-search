@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { serializeWorkspaceForSave, serializeWorkspaceForSaveOffThread } from '../../shared/electron/ipc/filesystem.js';
-import { performanceDiagnosticsMarkdown } from '../../shared/electron/ipc/perfDiagnostics.js';
+import { performanceDiagnosticsMarkdown, recordMainPerf } from '../../shared/electron/ipc/perfDiagnostics.js';
 import { fingerprint, persistenceContentFingerprint } from '../../shared/src/utils/serializationUtils.js';
 import { undoHistoryLimit } from '../../shared/src/utils/undoMemoryBudget.js';
 
@@ -259,5 +259,12 @@ export default [
     assert.match(report, /Window could not respond[^\n]*newest first · each time is when the stall ended:/u);
     assert.match(report, /longest single blocked stretch/u);
     assert.doesNotMatch(report, /start to confirmed write|does not block\)\n.*start/u);
+  } },
+
+  { name: 'PERF keeps the worst app-process entry visible after newer small ones evict it from the ring', run() {
+    recordMainPerf('save-request', 34655, 108);
+    for (let i = 0; i < 40; i++) recordMainPerf('save-request', 5);
+    const line = performanceDiagnosticsMarkdown().split('\n').find(row => row.startsWith('  - worst: ') && row.includes('34655 ms')) || '';
+    assert.match(line, /worst: \d{4}-\d\d-\d\dT[^ ]+ · 34655 ms · 108 MB/u);
   } },
 ];

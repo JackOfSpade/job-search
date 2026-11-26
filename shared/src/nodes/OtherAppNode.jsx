@@ -1,7 +1,7 @@
 import React from 'react';
 import { NodeHandles } from './_shared/NodeHandles';
 
-const OWNER = { jobhub: 'Job Search', jobsourcecard: 'Job Search', jobboard: 'Job Board', jobcard: 'Job Board', jobgroup: 'Job Board' };
+const OWNER = { jobhub: 'Job Search', jobsourcecard: 'Job Search', jobcoordinator: 'Job Search', jobboard: 'Job Board', jobcard: 'Job Board', jobgroup: 'Job Board' };
 
 /** A saved module that belongs to the other app. Its data is kept exactly as saved. */
 export const OtherAppNode = React.memo(function OtherAppNode({ type, data }) {

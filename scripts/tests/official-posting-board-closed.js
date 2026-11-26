@@ -859,7 +859,7 @@ const pureTests = [
       const recoveryBlock = (start, end) => recoverySource.slice(recoverySource.indexOf(start), recoverySource.indexOf(end, recoverySource.indexOf(start)));
       const main = block("handleSafe('search-jobs',", "handleSafe('peek-job-run',");
       assert.ok(main.indexOf('const boardClosedAside = boardClosedSetAside(descriptionEvidence);') > main.indexOf('const descriptionEvidence = filterJobsByDescriptionEvidence(kept);'));
-      assert.ok(main.indexOf('const preferredLivenessOrder = preferOpenRows(livenessOrderInput);') < main.indexOf('const finalDeduped = dedupByTitleCompany(kept'));
+      assert.ok(main.indexOf('const preferredLivenessOrder = preferDescribedRows(livenessOrderInput);') < main.indexOf('const finalDeduped = dedupByTitleCompany(kept'));
       assert.match(main, /const livenessReordered = preferredLivenessOrder !== livenessOrderInput;/u);
       assert.match(main, /if \(livenessReordered\) kept\.sort\(\(a, b\) => postedMs\(b\) - postedMs\(a\)\);/u);
       assert.match(main, /job\?\.postedBy, job\?\.officialPosting, job\?\.boardClosed, job\?\.listingLiveness/u,
@@ -867,7 +867,7 @@ const pureTests = [
       assert.match(main, /finalDeduped\[index\]\?\.boardClosed, finalDeduped\[index\]\?\.listingLiveness/u);
       assert.ok(main.indexOf('const finalDeduped = dedupByTitleCompany(kept') < main.indexOf('await settleScrapedRowsForScoring(kept,'));
       assert.equal(readAllJobsSources().includes('resolveScoreSafePostings'), false, 'the research-before-scoring resolver is gone');
-      assert.match(main, /dedupByTitleCompany\(preferOpenRows\(platformCap\.jobs\)/u, 'the admission dedup also prefers open rows');
+      assert.match(main, /dedupByTitleCompany\(preferDescribedRows\(platformCap\.jobs\)/u, 'the admission dedup also prefers open rows (and described copies within a tie)');
       assert.match(main, /\? \{ boardClosedSetAside: boardClosedAside\.length, boardClosedDropped \}/u);
       const single = block("handleSafe('search-jobs-single-source',", 'registerRecoveryHandlers(ctx);');
       assert.match(single, /kept = scoreSafeRowsWithBoardClosed\(descriptionEvidence\);/u);

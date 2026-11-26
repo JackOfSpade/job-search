@@ -1,5 +1,8 @@
+import { applicationJobDigest } from './applicationCorrectionDiagnostics.js';
+
 // Process-local, privacy-safe receipts for the Local Application JSON
-// copy/paste handoff. Do not add prompts, responses, job identifiers, handoff
+// copy/paste handoff. Do not add prompts, responses, job identifiers (only the one-way digest `job`, the same one APPCORRECT
+// shows, so interleaved jobs can be told apart), handoff
 // codes, validation text, or field names here: this data is exported in bug
 // reports. The one exception is echoMatch below: its four keys are the fixed
 // protocol envelope's own names (jobId, stage, handoffCode, baseHashes —
@@ -184,6 +187,7 @@ function boundedCheckFingerprints(value) {
  * This does not persist across restart.
  */
 export function recordPasteHandoffDiagnostic({
+  jobId,
   stage,
   outcome,
   reason,
@@ -206,6 +210,7 @@ export function recordPasteHandoffDiagnostic({
 } = {}) {
   const item = {
     at: Date.now(),
+    job: applicationJobDigest(jobId),
     stage: SAFE_STAGES.has(stage) ? stage : 'unknown',
     outcome: SAFE_OUTCOMES.has(outcome) ? outcome : 'rejected',
     // The parser's own truncation diagnostic decides this regardless of what
@@ -286,7 +291,7 @@ export function buildPasteHandoffDiagnosticsMarkdown() {
     : ` · ${snapshot.receipts.length} of ${snapshot.total} process receipt(s) shown`;
   const lines = [
     '## Local Application Paste Handoff Lifecycle',
-    '> Process-local, metadata-only receipts. Prompts, pasted responses, handoff codes, job IDs, validation text, contact details, and source quotes are never retained here.',
+    '> Process-local, metadata-only receipts. Prompts, pasted responses, handoff codes, raw job IDs (a one-way `job #digest` is shown per row), validation text, contact details, and source quotes are never retained here.',
     // `log N` is the job's own Generation Log sequence number, and that
     // sequence is shared with entries this list does not show — a
     // host-authored `host-fit-revision-requested` consumes an index exactly
@@ -358,7 +363,8 @@ export function buildPasteHandoffDiagnosticsMarkdown() {
     // rising streak number on their own.
     const streak = item.outcome === 'rejected' && Number.isInteger(item.rejectionStreak)
       ? ` · streak ${item.rejectionStreak}${item.escalated ? ' (escalation sent)' : ''}` : '';
-    lines.push(`- ${at} · stage \`${item.stage}\` · ${item.outcome}${reason}${size}${revision}${logCount}${delta}${echo}${errorCount}${checks}${uncoded}${streak}${location}${artifacts}`);
+    const job = item.job && item.job !== 'unknown' ? ` · job #${item.job}` : '';
+    lines.push(`- ${at}${job} · stage \`${item.stage}\` · ${item.outcome}${reason}${size}${revision}${logCount}${delta}${echo}${errorCount}${checks}${uncoded}${streak}${location}${artifacts}`);
   }
   return `\n${lines.join('\n')}\n`;
 }

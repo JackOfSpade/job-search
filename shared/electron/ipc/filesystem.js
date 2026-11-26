@@ -28,6 +28,7 @@ import {
   resolveMissingPreviewPath,
 } from './missingPreviewRelink.js';
 import { isProductImageExtension } from '../../src/utils/fileExtensions.js';
+import { isJobSearchRunOwnerType } from '../../src/utils/jobRunOwner.js';
 import {
   isWithinDirectory,
   isExistingFileAsync,
@@ -3393,7 +3394,7 @@ function extractSidecarData(nodes) {
   const cards = [];
 
   traverseCanvasNodes(nodes, (n) => {
-    if (n.type === 'jobhub' && n.data?.hubState === 'sources-ready') {
+    if (isJobSearchRunOwnerType(n.type) && n.data?.hubState === 'sources-ready') {
       const d = n.data;
       hubs.push({
         id: n.id,
@@ -3433,7 +3434,7 @@ function mergeSidecarData(nodes, sidecarData) {
   const cardsMap = new Map((sidecarData.cards || []).map(c => [c.id, c]));
 
   traverseCanvasNodes(nodes, (n) => {
-    if (n.type === 'jobhub' && hubsMap.has(n.id)) {
+    if (isJobSearchRunOwnerType(n.type) && hubsMap.has(n.id)) {
       const sidecarHub = hubsMap.get(n.id);
       n.data = n.data || {};
       n.data.hubState = sidecarHub.hubState || 'sources-ready';

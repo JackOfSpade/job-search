@@ -41,7 +41,9 @@ export function compensationRowsFromCards(cards, modules) {
   }
   let matched = 0;
   const rows = cards.map(card => {
-    const origin = byModule.get(card.data.originHubId);
+    // A Coordinator card's settings live on its origin member; its rows on the Coordinator.
+    const origin = byModule.get(card.data.originHubId) || byModule.get(card.data.originMemberId);
+    const settings = byModule.get(card.data.originMemberId) || origin;
     const source = origin?.rows.get(cardSourceKey(card.data));
     if (source) matched++;
     // Combine researches a row rescored on official text without the
@@ -51,8 +53,8 @@ export function compensationRowsFromCards(cards, modules) {
     return {
       ...data,
       ...(context ? { compensationContext: context } : {}),
-      compensationRemoteResidences: origin?.remoteResidences || {},
-      ...(origin?.searchCountryCode ? { compensationSearchCountry: origin.searchCountryCode } : {}),
+      compensationRemoteResidences: settings?.remoteResidences || {},
+      ...(settings?.searchCountryCode ? { compensationSearchCountry: settings.searchCountryCode } : {}),
     };
   });
   return { rows, matched };

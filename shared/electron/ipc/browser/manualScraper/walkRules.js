@@ -8,6 +8,7 @@
 import { JOB_COLLECTION_AUTO_LIMITS, normalizeJobCollectionLimits, resolveBrowserPageBudgets } from '../../../../src/utils/jobCollectionLimits.js';
 import { filterJobsByPostedSince } from '../../jobDateFilter.js';
 import { sourceJobKey } from '../../../../src/utils/jobIdentity.js';
+import { normalizeOfficialPosting } from '../../officialPostingFields.js';
 
 // ── Timing ────────────────────────────────────────────────────────────────────
 export const NAV_SETTLE_MS          = 2000;          // settle after navigation before first action
@@ -298,6 +299,60 @@ export function partitionAlreadyReadJobs(jobs, isAlreadyRead) {
     else open.push(job);
   }
   return { open, readEarlier, shownEarlier, savedEarlier };
+}
+
+/**
+ * The row for a listing whose employer posting text is already saved: the card
+ * with that text as its description, tagged exactly as a row read from the
+ * employer's own posting (employerPostingRead.js), so nothing downstream can
+ * tell it from one read that way. Null when the lookup gave no usable text.
+ */
+export function prefilledPostingRow(card, found) {
+  const text = typeof found?.text === 'string' ? found.text.trim() : '';
+  if (!card || !text) return null;
+  const posting = normalizeOfficialPosting(found?.record?.officialPosting);
+  const row = {
+    ...card,
+    snippet: text,
+    descriptionSource: 'employer-posting',
+    ...(posting ? { officialPosting: posting } : {}),
+  };
+  delete row.descriptionDeferredReason;
+  return row;
+}
+
+/**
+ * Ask the run's saved-posting lookup (task.options.prefillCards, async) about
+ * one results page, before any partition or screen. Cards it answers come back
+ * as their prefilled rows in place, and `keys` names them so the walk can skip
+ * only their detail open: they still go through the already-read partition and
+ * the title screen like any other card. A missing, slow or throwing lookup
+ * changes nothing, so a fault costs one detail open, never a listing.
+ */
+export async function applyPrefilledPostings(jobs, prefillCards) {
+  const rows = Array.isArray(jobs) ? jobs : [];
+  const keys = new Set();
+  if (typeof prefillCards !== 'function' || rows.length === 0) return { jobs: rows, keys };
+  let found = null;
+  try { found = await prefillCards(rows); } catch { found = null; }
+  if (!(found instanceof Map) || found.size === 0) return { jobs: rows, keys };
+  const next = rows.map((job, index) => {
+    const row = prefilledPostingRow(job, found.get(index));
+    if (!row) return job;
+    keys.add(sourceJobKey(row));
+    return row;
+  });
+  return { jobs: next, keys };
+}
+
+/** Split a page's rows into those prefilled from a saved posting and the rest. */
+export function splitPrefilledPostings(jobs, keys) {
+  const rows = Array.isArray(jobs) ? jobs : [];
+  if (!(keys instanceof Set) || keys.size === 0) return { prefilled: [], open: rows };
+  const prefilled = [];
+  const open = [];
+  for (const job of rows) (keys.has(sourceJobKey(job)) ? prefilled : open).push(job);
+  return { prefilled, open };
 }
 
 /** The rows of a page that still have to be opened. */

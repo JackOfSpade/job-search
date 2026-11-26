@@ -7,14 +7,14 @@
  * First-time setup: open Settings → Job Platform Logins → Indeed and log in.
  */
 
-import { partitionAlreadyReadJobs } from '../../../../shared/electron/ipc/browser/manualScraper/walkRules.js';
+import { applyPrefilledPostings, partitionAlreadyReadJobs } from '../../../../shared/electron/ipc/browser/manualScraper/walkRules.js';
 import puppeteer from 'puppeteer-extra';
 import { createStealthPlugins } from '../../../../shared/electron/ipc/browser/stealthPlugins.js';
 import path from 'path';
 import electronPkg from 'electron';
 import { logger } from '../../../../shared/electron/logger.js';
 import { partitionByPageTitleScreen } from '../../../../shared/electron/ipc/jobs/pageTitleScreen.js';
-import { notePaceListCheckStop, notePaceListPage, notePaceTitleScreen, resetScrapePace } from '../../../../shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js';
+import { notePaceListCheckStop, notePaceListPage, notePaceTitleScreen, recordManualScraperTelemetry, resetScrapePace } from '../../../../shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js';
 import { measurementPacingOff, measurementPacingScale } from '../../../../shared/electron/ipc/browser/scrapeMeasurement.js';
 import { scrapeFingerprintPolicy } from '../../../../shared/electron/ipc/browser/manualScraper/scrapeBrowser.js';
 import { findSharedProfileChromePath, getUserDataDir, getSharedProfileReservationInfo, launchWithProfileLockRetry, reserveSharedProfile } from '../../../../shared/electron/ipc/stealthBrowser.js';
@@ -948,9 +948,10 @@ export function resolveIndeedPageBudgets(queryCount, collectionLimits, resumePag
  * @param {Function|null} [isAlreadyRead] — 'read'/'shown' for a card an earlier run already handled
  * @param {Function|null} [isOwed] — true for a card still owed from before Indeed's date moved
  * @param {Function|null} [screenTitles] — the run's page title screen for Indeed (pageTitleScreen.js)
+ * @param {string[]|null} [queryLocations] — Coordinator runs: each ORIGINAL query position's own location (and so its own Indeed host); null uses `location` for every query
  * @returns {Promise<{ items: object[], warning: object|null, gathered: number }>}
  */
-export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeDays = null, profileDir = null, onProgress = null, startPage = 0, onPageJobs = null, location = '', collectionLimits = null, resumePageBudgets = null, isResume = false, originalQueryIndexes = null, collectionStartTimestamp = null, isAlreadyRead = null, isOwed = null, screenTitles = null) {
+export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeDays = null, profileDir = null, onProgress = null, startPage = 0, onPageJobs = null, location = '', collectionLimits = null, resumePageBudgets = null, isResume = false, originalQueryIndexes = null, collectionStartTimestamp = null, isAlreadyRead = null, isOwed = null, screenTitles = null, queryLocations = null, onSightings = null, prefillCards = null) {
   if (isBackgroundE2E()) {
     const disabled = backgroundE2EDisabledError('Indeed browser extraction');
     return {
@@ -1104,6 +1105,7 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
     const hasCfBm = cookies.some(c => c.name === '__cf_bm');
     const cookieNameList = cookies.map(c => c.name);
     const allCookieNames = cookieNameList.join(', ') || '(none)';
+    const preflightAt = Date.now();
     const preflightSignals = await getChallengeSignals(page);
     const preflight = classifyIndeedSessionPreflight({
       hasPPID,
@@ -1117,6 +1119,9 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
     // right after the preflight classification — nothing below changes these
     // values.
     const sessionDiagnostics = {
+      // When the preflight ran. The telemetry stamp is written after the scrape
+      // returns, so without this the report shows the scrape's end as the check time.
+      preflightAt,
       landedUrl,
       preflightStatus: preflight.status,
       preflightReason: preflight.reason || null,
@@ -1208,6 +1213,9 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
     // and the part of that count an earlier blocked Indeed run read.
     let alreadyReadSkipped = 0;
     let readEarlierSkipped = 0;
+    // Cards kept without opening them because the employer's own posting text
+    // was already saved (prefillCards).
+    let officialPostingSkipped = 0;
     let pagesWalked = 0;
     let autoPageBudgetReached = false;
     let explicitPageBudgetReached = false;
@@ -1305,6 +1313,13 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
 
     // Report only: this walk's own page counts (a resumed walk starts again).
     resetScrapePace('indeed', { srcName: 'Indeed', queryTotal: queryList.length });
+    // Indeed does not go through manualScraper.js, so it records its own source
+    // and query boundaries; otherwise the report's timeline has no Indeed rows.
+    recordManualScraperTelemetry({
+      phase: 'source-start',
+      srcName: 'Indeed',
+      queryTotal: queryList.length,
+    });
     let wi = 0;
     outer:
     while (wi < workList.length) {
@@ -1325,6 +1340,14 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
 
       const { q, qi, maxPages } = entry;
       let queryCollected = 0;
+      recordManualScraperTelemetry({
+        phase: 'query-start',
+        srcName: 'Indeed',
+        queryIndex: qi + 1,
+        queryTotal: queryList.length,
+        query: q,
+        startPage: entry.startPage + 1,
+      });
 
       const overlayBase = {
         srcName:  'Indeed',
@@ -1333,12 +1356,19 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
         qText:    q,
       };
 
+      // A Coordinator run carries each query's own location, and Indeed runs
+      // one site per country, so the search URL's host follows the query.
+      const queryLocation = Array.isArray(queryLocations) && typeof queryLocations[queryIndexes[qi]] === 'string'
+        ? queryLocations[queryIndexes[qi]].trim() : null;
+      const searchLocParam = queryLocation == null ? locParam : (queryLocation ? `&l=${encodeURIComponent(queryLocation)}` : '');
+      const searchHost = queryLocation == null ? host : indeedHostForLocation(queryLocation);
+
       for (let p = entry.startPage; p < maxPages; p++) {
         if (signal?.aborted) break outer;
         if (queryCollected >= resultCap) { queryRetrievalBudgetReached = true; break; }
 
         const start = p * 10;
-        const url   = `https://${host}/jobs?q=${encodeURIComponent(q)}${locParam}&fromage=${days}${start > 0 ? `&start=${start}` : ''}`;
+        const url   = `https://${searchHost}/jobs?q=${encodeURIComponent(q)}${searchLocParam}&fromage=${days}${start > 0 ? `&start=${start}` : ''}`;
 
         try {
           await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -1380,6 +1410,23 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
           stopForIndeedChallenge({
             q, qi, p, reason: signals.reason, label: `Cloudflare challenge q="${q}" p=${p + 1}`,
           });
+          // Evidence for judging a real interstitial against a text false
+          // positive; the log line above is in a ring that ages out.
+          recordManualScraperTelemetry({
+            phase: 'challenge-detected',
+            srcName: 'Indeed',
+            queryIndex: qi + 1,
+            queryTotal: queryList.length,
+            pageNum: p + 1,
+            reason: signals.reason,
+            rayId,
+            bodyTextLength: signals.bodyTextLength ?? null,
+            url: manualChallenge?.challengeUrl || null,
+            pageState: { interactive: !!signals.interactive, normalContent: !!signals.normalContent },
+            endpointScopedBlock: !!manualChallenge?.endpointScopedBlock,
+            manualChallengeStatus: manualChallenge?.status || null,
+            resumeMode: manualChallenge?.nativeHandoff ? 'native-challenge' : 'retry-later',
+          }, { updateActive: false });
           break outer;
         }
 
@@ -1400,6 +1447,11 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
           } catch { return null; }
         }).catch(() => null);
         const rawPageJobs = extractIndeedJobsFromHtml(html, windowMosaicResults);
+        // Coordinator runs: every card this page showed, before the cross-query
+        // dedup, so savings statistics credit each pair that found it.
+        if (typeof onSightings === 'function') {
+          try { onSightings({ sourceId: 'indeed', queryIndex: queryIndexes[qi], page: p + 1, jobs: rawPageJobs }); } catch { /* statistics only */ }
+        }
         // Every distinct returned row is a candidate. The AI page title
         // screen (pageTitleScreen.js) may skip a card's click below; it is a
         // semantic judgement, not the old local word-match gate.
@@ -1414,8 +1466,12 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
         // A listing an earlier run already read, or already showed, is not
         // opened again and is left out of this run's rows (same rule as the
         // other browser platforms).
+        // A card whose employer posting text is already saved is looked up
+        // first and carries that text; it still passes the partition and the
+        // title screen, only its click is skipped.
+        const prefill = await applyPrefilledPostings(newProviderCandidates.map(candidate => candidate.job), prefillCards);
         const alreadyRead = selectIndeedPageRows(
-          newProviderCandidates.map(candidate => candidate.job),
+          prefill.jobs,
           collectionStartTimestamp,
           isAlreadyRead,
           isOwed,
@@ -1429,8 +1485,9 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
           ? screenTitles(pageJobs, { query: q, queryIndex: queryIndexes[qi], page: p + 1 })
           : null;
         const titleScreenIndex = new Map(pageJobs.map((job, index) => [job, index]));
-        const skipByTitle = titleScreen
-          ? job => titleScreen.verdictAt(titleScreenIndex.get(job) ?? -1) === 'mismatch'
+        const skipByTitle = titleScreen || prefill.keys.size > 0
+          ? job => prefill.keys.has(sourceJobKey(job))
+            || (titleScreen ? titleScreen.verdictAt(titleScreenIndex.get(job) ?? -1) === 'mismatch' : false)
           : null;
 
         // Soft block: Indeed returns a tiny near-empty page instead of a hard challenge.
@@ -1523,6 +1580,11 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
             logger.info(`[Indeed/Browser] q="${q}" p=${p + 1}: title screen removed ${screened.skipped.length} of ${pageJobs.length} card(s)`);
           }
           pageJobs = screened.open;
+        }
+        if (prefill.keys.size > 0) {
+          const prefilledKept = pageJobs.filter(job => prefill.keys.has(sourceJobKey(job))).length;
+          officialPostingSkipped += prefilledKept;
+          if (prefilledKept > 0) logger.info(`[Indeed/Browser] q="${q}" p=${p + 1}: kept ${prefilledKept} card(s) without opening them — the employer's posting text was already saved`);
         }
 
         const pageAdded = [];
@@ -1769,6 +1831,16 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
       };
     }
 
+    recordManualScraperTelemetry({
+      phase: 'source-finished',
+      srcName: 'Indeed',
+      queryIndex: null,
+      queryTotal: null,
+      pageNum: null,
+      count: inWindow.length,
+      stopReason: manualChallenge ? `challenge:${manualChallenge.reason}` : loginWallHit ? 'login-wall' : (warning?.code || 'finished'),
+    });
+
     return {
       items: inWindow,
       warning,
@@ -1776,6 +1848,7 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
       unavailableDetailDropped: officialClosedKeys.size,
       providerGathered: providerSeenKeys.size,
       alreadyReadSkipped,
+      officialPostingSkipped,
       readEarlierSkipped,
       pagesFetched: pagesWalked,
       stopReasons: [

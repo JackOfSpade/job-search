@@ -212,6 +212,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Which of the three apps this window belongs to (shared/src/utils/appRoleRules.js).
   appRole: ((typeof process !== 'undefined' && Array.isArray(process.argv) ? process.argv : [])
     .find(argument => typeof argument === 'string' && argument.startsWith('--app-role=')) || '').slice('--app-role='.length) || 'all',
+  // Feature gates read by the main process (INFINITE_CANVAS_COORDINATOR=1) and passed as argv.
+  featureFlags: {
+    jobCoordinator: (typeof process !== 'undefined' && Array.isArray(process.argv) ? process.argv : []).includes('--job-coordinator=1'),
+  },
+  // The Job Search app publishes a Coordinator's members for the Board (gated).
+  publishJobCoordinator: (args) => ipcRenderer.invoke('publish-job-coordinator', args),
   scoreBoardPreferenceJobs: (args) => ipcRenderer.invoke('score-board-preference-jobs', args),
   // A Job Board taking listings from the saved streams it reads.
   boardIntakeStep: (args) => ipcRenderer.invoke('board-intake-step', args),

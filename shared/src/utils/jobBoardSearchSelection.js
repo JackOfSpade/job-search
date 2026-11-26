@@ -1,3 +1,4 @@
+import { isJobSearchRunOwnerType } from './jobRunOwner.js';
 import { isJobBoardModuleNode, isJobSearchModuleNode } from './jobModuleLinks.js';
 import { combineSignature, moduleCombineFingerprint, parseCombineSignature } from '../nodes/jobboard/mergeJobs.js';
 
@@ -225,7 +226,7 @@ export function remapCopiedJobModuleReferences(originalNodes, clonedNodes, oldId
   // still read career data from the original module.
   const provenanceRemappedClones = clonedNodes.map((clone) => {
     const original = originalsById.get(oldIdByNewId.get(clone?.id));
-    if (clone?.type !== 'jobhub' || !original) return clone;
+    if (!isJobSearchRunOwnerType(clone?.type) || !original) return clone;
     let remappedData = clone.data;
     for (const field of ['scoredJobs', 'preferenceCandidatePool']) {
       if (!Array.isArray(clone.data?.[field])) continue;
@@ -234,8 +235,8 @@ export function remapCopiedJobModuleReferences(originalNodes, clonedNodes, oldId
         if (!job || typeof job !== 'object' || typeof job.originHubId !== 'string') return job;
         const copiedOriginId = oldIdToNewId.get(job.originHubId);
         if (
-          originalsById.get(job.originHubId)?.type !== 'jobhub'
-          || rawClonesById.get(copiedOriginId)?.type !== 'jobhub'
+          !isJobSearchRunOwnerType(originalsById.get(job.originHubId)?.type)
+          || !isJobSearchRunOwnerType(rawClonesById.get(copiedOriginId)?.type)
         ) return job;
         changed = true;
         return { ...job, originHubId: copiedOriginId };
@@ -269,8 +270,10 @@ export function remapCopiedJobModuleReferences(originalNodes, clonedNodes, oldId
 
   const copiedOwnerId = (ownerId, ownerType) => {
     const copiedId = oldIdToNewId.get(ownerId);
-    return originalsById.get(ownerId)?.type === ownerType
-      && clonesById.get(copiedId)?.type === ownerType
+    // A 'jobhub' owner is whoever owns the run: a Job Search or a Coordinator.
+    const isOwnerType = type => (ownerType === 'jobhub' ? isJobSearchRunOwnerType(type) : type === ownerType);
+    return isOwnerType(originalsById.get(ownerId)?.type)
+      && isOwnerType(clonesById.get(copiedId)?.type)
       ? copiedId
       : null;
   };

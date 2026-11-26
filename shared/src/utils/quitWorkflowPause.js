@@ -1,10 +1,13 @@
 import { TRANSIENT_PROCESSING_HUB_STATES } from './persistenceTransientState.js';
 import { createManualAiPreSearchRecovery } from './manualAiRecovery.js';
 
+// A Job Search card and a Coordinator both own a search run; they pause the same way.
+const isSearchRunOwner = node => node?.type === 'jobhub' || node?.type === 'jobcoordinator';
+
 export function jobWorkflowNeedsQuitPause(node) {
   const data = node?.data || {};
   if (node?.type === 'jobboard') return !!(data.boardScanResume || data.manualAiResume || data.boardCancellation || data.queuedModuleRun);
-  if (node?.type !== 'jobhub') return false;
+  if (!isSearchRunOwner(node)) return false;
   return TRANSIENT_PROCESSING_HUB_STATES.includes(data.hubState) || data.hubState === 'sources-ready'
     || !!(data.manualAiResume || data.queuedModuleRun || data.pendingJobs || data.terminalFinalizationRecovery)
     || data.careerImportCompilation?.status === 'compiling';
@@ -37,8 +40,8 @@ export function savedWorkflowQuitPausePatch(node, acknowledgement = {}, now = Da
   // Keep the full sources-ready universe intact. Transient processing labels
   // cannot own a worker after shutdown; the existing rows remain its restore
   // state and the exact manual/provider receipt remains its continuation.
-  if (node.type === 'jobhub' && TRANSIENT_PROCESSING_HUB_STATES.includes(data.hubState)) {
-    patch.hubState = Array.isArray(data.pendingJobs) ? 'sources-ready' : data.scoredJobs?.length ? 'done' : 'empty';
+  if (isSearchRunOwner(node) && TRANSIENT_PROCESSING_HUB_STATES.includes(data.hubState)) {
+    patch.hubState = Array.isArray(data.pendingJobs) ? 'sources-ready' : (data.scoredJobs?.length || (node.type === 'jobcoordinator' && data.lastRunSummary)) ? 'done' : 'empty';
   }
   return patch;
 }
@@ -57,18 +60,18 @@ export function createQuitWorkflowPauseCoordinator({ enumerateNodes, updateNode,
     active = (async () => {
       // Mounted refs can own admitted work before its first React patch. Ask
       // every owner; idle owners acknowledge without changing the canvas.
-      const planned = enumerateNodes().filter(node => ['jobhub', 'jobboard'].includes(node.type));
+      const planned = enumerateNodes().filter(node => ['jobhub', 'jobcoordinator', 'jobboard'].includes(node.type));
       const results = new Map();
       const pauseNode = nodeId => {
         if (results.has(nodeId)) return results.get(nodeId);
         const node = enumerateNodes().find(candidate => candidate.id === nodeId);
         if (!isCurrent()) return Promise.resolve({ success: false, error: 'This quit request was released.' });
-        if (!node || !['jobhub', 'jobboard'].includes(node.type)) return Promise.resolve({ success: true, idle: true });
+        if (!node || !['jobhub', 'jobcoordinator', 'jobboard'].includes(node.type)) return Promise.resolve({ success: true, idle: true });
         const task = (async () => {
           let result;
           let offer = null;
           const inspectSavedRun = async () => {
-            if (node.type !== 'jobhub' || !currentFile() || !api.peekJobRun) return null;
+            if (!isSearchRunOwner(node) || !currentFile() || !api.peekJobRun) return null;
             const inspected = await api.peekJobRun({ canvasFilePath: currentFile(), nodeId: node.id });
             if (!isCurrent()) throw new Error('This quit request was released.');
             if (inspected?.success === false) throw new Error(inspected.error || 'Could not inspect saved Job Search progress.');
@@ -140,7 +143,7 @@ export function createQuitWorkflowPauseCoordinator({ enumerateNodes, updateNode,
       const owners = [];
       // Board pausers install their children’s saved-pause controls before
       // fencing the parent, so no child can mistake quit for Board rollback.
-      for (const node of [...planned.filter(node => node.type === 'jobboard'), ...planned.filter(node => node.type === 'jobhub')]) {
+      for (const node of [...planned.filter(node => node.type === 'jobboard'), ...planned.filter(isSearchRunOwner)]) {
         if (!isCurrent()) return { success: false, settled: false, requiresCanvasSave: true, requestId };
         owners.push({ nodeId: node.id, task: pauseNode(node.id) });
       }

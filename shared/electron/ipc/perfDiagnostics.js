@@ -43,14 +43,18 @@ export function recordMainPerf(kind, ms, megabytes = null, reason = null) {
   if (!ring || !Number.isFinite(duration) || duration < 0) return;
   const total = totals.get(kind);
   total.count += 1;
-  total.worstMs = Math.max(total.worstMs, duration);
+  // The ring keeps only the newest entries, so hundreds of small stalls push
+  // the biggest one out; keep its time and size apart so it can be located.
   const code = MAIN_KIND_REASONS[kind]?.includes(reason) ? reason : null;
   if (code) total.reasons[code] = (total.reasons[code] || 0) + 1;
-  ring.push({
+  const entry = {
     at: Date.now(), ms: duration,
     ...(Number.isFinite(megabytes) ? { mb: Math.round(megabytes * 10) / 10 } : {}),
     ...(code ? { reason: code } : {}),
-  });
+  };
+  if (duration > total.worstMs || !total.worst) total.worst = entry;
+  total.worstMs = Math.max(total.worstMs, duration);
+  ring.push(entry);
   if (ring.length > KEEP_PER_KIND) ring.shift();
 }
 
@@ -103,7 +107,11 @@ function kindLines(label, total, records, endedNote = '') {
   const count = Number.isInteger(total?.count) && total.count >= 0 ? total.count : rows.length;
   const worst = Number.isFinite(total?.worstMs) ? Math.round(total.worstMs) : 0;
   if (!count) return [`- **${label}:** none recorded.`];
-  return [`- **${label}:** ${count} recorded · worst ${worst} ms${reasonSummary(total?.reasons)} · newest first${endedNote}:`, ...rows.map(row => `  - ${row.text}`)];
+  // The worst entry is printed outside the newest-8 window so it stays visible
+  // after newer small entries have evicted it from the ring.
+  const worstRow = cleanRecord(total?.worst);
+  const worstLine = worstRow ? [`  - worst: ${worstRow.text}`] : [];
+  return [`- **${label}:** ${count} recorded · worst ${worst} ms${reasonSummary(total?.reasons)} · newest first${endedNote}:`, ...worstLine, ...rows.map(row => `  - ${row.text}`)];
 }
 
 const minutes = ms => (Number.isFinite(ms) && ms >= 0 ? `${Math.round(ms / 60000)} min` : 'unknown time');

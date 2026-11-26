@@ -10,6 +10,7 @@ import { getRunnableJobSourceIds, normalizeEnabledJobSourceIds } from './jobPlat
 import { ACTIVE_JOB_SOURCES } from './constants.js';
 import { moduleFingerprint } from '../nodes/jobboard/mergeJobs.js';
 import { findJobContinuationAppliedReceipt } from './jobContinuationReceipt.js';
+import { isJobSearchRunOwnerType } from './jobRunOwner.js';
 
 /**
  * Build a read-only nested workspace index. Nodes below a group are not
@@ -81,6 +82,7 @@ export function isNestedStartupRecoveryCandidate(node) {
   if (!node || node.data?.locked) return false;
   switch (node.type) {
     case 'jobhub':
+    case 'jobcoordinator':
       return isPotentialJobSearchRecovery(node);
     case 'sellhub':
       return isRestorableMarketplaceRecovery(node.data?.marketplaceRunResume);
@@ -120,7 +122,7 @@ function buildWorkspaceStartupRecoverySignature(rootNodes) {
   const { nodes, edges } = collectNestedStartupRecoveryGraph(rootNodes);
   const nodeSnapshot = nodes.map((node) => {
     const data = node?.data || {};
-    if (node.type === 'jobhub') return {
+    if (isJobSearchRunOwnerType(node.type)) return {
       id: node.id, type: node.type,
       locked: !!data.locked,
       jobRunId: data.jobRunId || null,
@@ -562,6 +564,27 @@ export function createWorkspaceStartupRecoveryCoordinator({
       // cleared/reset node is not represented as a recovery candidate itself.
       const canProbeMarketplaceSidecar = node.type === 'sellhub' || node.type === 'marketplacestatus';
       if ((!isNestedStartupRecoveryCandidate(node) && !canProbeMarketplaceSidecar) || data.locked || hasManualStop(data)) continue;
+
+      // A Coordinator run is frozen from its members at start, so a hidden canvas
+      // must never rebuild one from node data: its mounted node resumes it from
+      // the manifest. Only a found, incomplete run is planned, and never as ready.
+      if (node.type === 'jobcoordinator') {
+        if (typeof peekJobRun !== 'function') continue;
+        try {
+          const offer = await peekJobRun({ canvasFilePath, nodeId: node.id });
+          if (
+            offer?.found === true
+            && offer.incomplete === true
+            && offer.nodeId === node.id
+            && typeof offer.runId === 'string'
+            && offer.runId
+            && offer.autoResumeEligible !== false
+          ) planned.push({ kind: 'jobhub', nodeId: node.id, runId: offer.runId, offer, state: 'awaiting-mounted-recovery' });
+        } catch {
+          planned.push({ kind: 'jobhub', nodeId: node.id, state: 'sidecar-unavailable' });
+        }
+        continue;
+      }
 
       if (node.type === 'jobhub') {
         if (typeof listJobContinuations === 'function') {

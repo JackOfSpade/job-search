@@ -5,6 +5,12 @@ import {
   OFFICIAL_REPORT_MAX_NODES, OFFICIAL_REPORT_MAX_CARDS, OFFICIAL_REPORT_STATES, OFFICIAL_REPORT_FETCH_CODES,
 } from '../../../src/utils/officialPostingReport.js';
 
+// Renderer-supplied: only known codes with safe-integer counts survive.
+function allCardsLine(label, source, allowed) {
+  if (!source || typeof source !== 'object') return [];
+  return [`- All cards ${label}: ${allowed.map(code => `${code}=${Number.isSafeInteger(source[code]) && source[code] > 0 ? Math.min(source[code], 1_000_000) : 0}`).join(' · ')}.`];
+}
+
 export function buildOfficialPostingSnapshot(nodes, snapshot = null) {
   const report = snapshot && Array.isArray(snapshot.rows) ? snapshot : collectOfficialPostingReport(nodes);
   const rows = report.rows.slice(0, OFFICIAL_REPORT_MAX_CARDS).map(sanitizeOfficialPostingReportRow);
@@ -16,6 +22,12 @@ export function buildOfficialPostingSnapshot(nodes, snapshot = null) {
   const lines = ['\n## Official Posting Card Audit (OFFICIAL)',
     '> Current card-held results, including collapsed cards and nested canvases. Restored fields remain available after a restart without a current search; this live snapshot does not prove a disk save. Fixed codes and counts only. No listing identity, prose, URLs, prompts or proof hashes. These are the latest retained results, not a history of every lookup attempt. An absent semantic proof identifies a legacy or unproved result; proof presence alone does not revalidate the posting.',
     `- Cards: ${count} inspected · ${rows.length} shown · ${count - rows.length} omitted · scan truncated: ${scanTruncated ? 'yes' : 'no'}.`,
+    ...allCardsLine('records', report.totals?.record, ['valid', 'absent', 'invalid']),
+    ...allCardsLine('states', report.totals?.state, OFFICIAL_REPORT_STATES),
+    ...(Number.isSafeInteger(report.totals?.retryable) && report.totals.retryable >= 0 ? [`- All cards retryable=${Math.min(report.totals.retryable, 1_000_000)}.`] : []),
+    ...allCardsLine('levels', report.totals?.level, [...OFFICIAL_POSTING_LEVELS, 'none']),
+    ...allCardsLine('outcomes', report.totals?.outcome, [...OFFICIAL_POSTING_OUTCOMES, 'none']),
+    '- Per-card lines below are a sample: researched cards first, then absent and not-researched ones.',
     `- Shown records: ${summary('record', ['valid', 'absent', 'invalid'])}.`,
     `- Shown states: ${summary('state', OFFICIAL_REPORT_STATES)} · retryable=${rows.filter(row => row.retryable).length}.`,
     `- Shown levels: ${summary('level', OFFICIAL_POSTING_LEVELS)}.`,

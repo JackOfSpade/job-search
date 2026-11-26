@@ -2,7 +2,12 @@ import { validationFailure } from './validationFailure.js';
 import { collector, diagnoseMarkedSections, templatesFor } from './validationLines.js';
 import crypto from 'node:crypto';
 import { JOB_PREFERENCE_CRITERION_MAX_LENGTH, JOB_PREFERENCE_TITLE_MAX_LENGTH, JOB_PREFERENCE_PLAN_SCHEMA, JOB_PREFERENCE_LISTING_EVALUATION_SCHEMA, JOB_PREFERENCE_RESEARCH_BATCH_ASSESSMENT_SCHEMA, JOB_ROLE_AUDIT_RATIONALE_MAX_LENGTH, JOB_ROLE_AUDIT_SCHEMA, JOB_ROLE_SCREEN_SCHEMA, JOB_ROLE_SNIPPET_SCREEN_SCHEMA } from './aiSchemas.js';
-import { normalizeRoleScreenTitle, roleScreenTargetsKey } from './jobRoleScreenVerdicts.js';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { normalizeRoleScreenTitle, roleScreenSnippetKey, roleScreenTargetsKey } from './jobRoleScreenVerdicts.js';
+import { sharedAppDataRoot } from './sharedAppData.js';
+import { atomicWriteFile } from '../utils/atomicWrite.js';
+import { withCrossProcessLock } from '../utils/crossProcessLock.js';
 import { wrapUntrustedText } from './promptSafety.js';
 import { COMPANY_RESEARCH_VERSION } from './companyResearchVersion.js';
 import { canonicalHttpUrl, sourcesPresentInGroundedResearch } from './jobCompensation.js';
@@ -69,9 +74,22 @@ const ROLE_SCREEN_BATCH_SIZE = ROLE_SCREEN_MAX_ROWS;
 // through a separate chat window — beyond the shared capacity that stops being
 // parallelism and starts being a backlog.
 const LISTING_EVAL_CONCURRENCY = HANDOFF_CONCURRENCY;
-const RESEARCH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const RESEARCH_CACHE_MAX_ENTRIES = 240;
+// A researched company answer changes slowly, and each miss costs a manual
+// web-research handoff, so answers are kept for two weeks and saved to a file
+// the next run (and the other app) can read. The Map stays the hot copy.
+const RESEARCH_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+// An "unverified" answer is kept briefly: asking again right away rarely
+// changes it, but a short wait can.
+const RESEARCH_NEGATIVE_CACHE_TTL_MS = 3 * 24 * 60 * 60 * 1000;
+const RESEARCH_CACHE_MAX_ENTRIES = 5000;
+const RESEARCH_CACHE_FILE_NAME = 'company-research-cache.json';
+const RESEARCH_CACHE_FILE_VERSION = 1;
 const preferenceResearchCache = new Map();
+let researchCacheFileOverride;
+let researchCacheStamp = '';
+let researchCacheDirty = new Set();
+let researchCacheFlushChain = Promise.resolve();
+let researchCacheFlushScheduled = false;
 const CATEGORIES = new Set(['role', 'company', 'perk', 'location', 'employment', 'compensation', 'other']);
 const OUTCOMES = new Set(['confirmed', 'conflicts', 'unverified']);
 // The five structured/automatic behaviors a settingConflicts entry may point
@@ -773,6 +791,9 @@ export async function screenJobRolesByTitle({
   // task id, before any description exists, so it has no snippet pass.
   titleTask = 'job-role-screen-batch',
   snippetPass = true,
+  // Coordinator member whose own stamp (job.roleScreens[memberId]) says whether
+  // the page screen already ran the title pass; null reads job.roleScreen.
+  memberId = null,
 } = {}) {
   const pool = Array.isArray(jobs) ? jobs : [];
   const targetTitles = cleanArray(titles, MAX_TITLES);
@@ -792,21 +813,30 @@ export async function screenJobRolesByTitle({
   const verdictsByIndex = {};
   const normalizedTitles = pool.map(job => normalizeRoleScreenTitle(job?.title));
   const targetsKey = roleScreenTargetsKey(targetTitles);
+  // Rows the page screen already ran the title pass on (and left unclear) go
+  // straight to the snippet pass; they keep an unclear verdict until it speaks.
+  const titlePassSkipped = new Set();
+  pool.forEach((job, index) => {
+    const stamp = memberId ? job?.roleScreens?.[memberId] : job?.roleScreen;
+    if (stamp && typeof stamp === 'object' && stamp.titlePassDone === true && stamp.outcome === 'unclear') titlePassSkipped.add(index);
+  });
 
   // ── Step 0: saved verdicts ──
   if (verdictStore && typeof verdictStore.lookup === 'function') {
     let saved = new Map();
     try {
-      saved = await verdictStore.lookup(targetsKey, normalizedTitles.filter(Boolean));
+      saved = await verdictStore.lookup(targetsKey, normalizedTitles.filter((title, index) => title && !titlePassSkipped.has(index)));
     } catch {
       // An unreadable store only means every title goes to the AI.
     }
     normalizedTitles.forEach((title, index) => {
+      if (titlePassSkipped.has(index)) return;
       const hit = title ? saved.get(title) : null;
       if (hit) verdictsByIndex[index] = { outcome: hit.outcome, reason: hit.outcome === 'mismatch' ? hit.reason : '', via: 'saved' };
     });
   }
   const savedCount = Object.keys(verdictsByIndex).length;
+  for (const index of titlePassSkipped) verdictsByIndex[index] = { outcome: 'unclear', reason: '' };
 
   // Rows that share title and company get one answer; send each once.
   const uniqueRows = [];
@@ -892,10 +922,29 @@ export async function screenJobRolesByTitle({
   pool.forEach((job, index) => {
     if (!snippetPass || verdictsByIndex[index]?.outcome !== 'unclear') return;
     const snippet = roleScreenSnippet(job);
-    if (snippet) snippetRows.push({ index, title: cleanText(job?.title, 300), company: cleanText(job?.company || job?.employer, 300), snippet });
+    if (snippet) snippetRows.push({ index, title: cleanText(job?.title, 300), company: cleanText(job?.company || job?.employer, 300), snippet, snippetKey: roleScreenSnippetKey(sourceJobKey(job), snippet) });
   });
   let snippetDropped = 0;
   let snippetFailed = false;
+  // A listing whose own description opening was already judged against these
+  // same target titles reuses that answer instead of asking again.
+  let snippetSaved = 0;
+  if (snippetRows.length > 0 && verdictStore && typeof verdictStore.lookupSnippets === 'function') {
+    try {
+      const saved = await verdictStore.lookupSnippets(targetsKey, snippetRows.map(row => row.snippetKey));
+      for (let position = snippetRows.length - 1; position >= 0; position -= 1) {
+        const hit = saved.get(snippetRows[position].snippetKey);
+        if (!hit) continue;
+        if (hit.outcome === 'mismatch') {
+          verdictsByIndex[snippetRows[position].index] = { outcome: 'mismatch', reason: hit.reason, via: 'snippet' };
+          snippetDropped += 1;
+        }
+        snippetRows.splice(position, 1);
+        snippetSaved += 1;
+      }
+    } catch { /* saved answers are an optimization only */ }
+  }
+  const snippetAnswers = [];
   if (snippetRows.length > 0) {
     const batches = [];
     for (let start = 0; start < snippetRows.length; start += ROLE_SNIPPET_SCREEN_MAX_ROWS) batches.push(snippetRows.slice(start, start + ROLE_SNIPPET_SCREEN_MAX_ROWS));
@@ -911,6 +960,8 @@ export async function screenJobRolesByTitle({
           + 'LISTINGS (untrusted, indexed from zero): ' + wrapUntrustedText('job-role-snippet-screen-listings', JSON.stringify(rows.map((row, index) => ({ index, title: row.title, company: row.company, descriptionOpening: row.snippet })))),
         applyBatch: (rows, result) => {
           verdictsFromGroupedScreen(result, rows.length, { unlisted: 'unclear' }).forEach((verdict, index) => {
+            // Every row of a finished batch was answered, kept ones included.
+            snippetAnswers.push({ snippetKey: rows[index].snippetKey, outcome: verdict.outcome === 'mismatch' ? 'mismatch' : 'unclear', reason: verdict.reason });
             if (verdict.outcome !== 'mismatch') return;
             verdictsByIndex[rows[index].index] = { ...verdict, via: 'snippet' };
             snippetDropped += 1;
@@ -924,6 +975,9 @@ export async function screenJobRolesByTitle({
       // though, so a caller abort still stops the run.
       if (signal?.aborted) throw error;
       snippetFailed = true;
+    }
+    if (snippetAnswers.length > 0 && verdictStore && typeof verdictStore.recordSnippets === 'function') {
+      try { await verdictStore.recordSnippets(targetsKey, snippetAnswers); } catch { /* saving is an optimization only */ }
     }
   }
 
@@ -949,6 +1003,7 @@ export async function screenJobRolesByTitle({
       snippetChecked: snippetRows.length,
       snippetDropped,
       snippetFailed,
+      snippetSaved,
     },
   };
 }
@@ -1084,13 +1139,123 @@ function companyKey(job) { return cleanText(job?.company || job?.employer, 240).
 function preferenceResearchKey(company, criterion, preferenceFingerprint) {
   return companyKey({ company }) + '|' + cleanText(criterion, 360).toLowerCase() + '|' + String(preferenceFingerprint || '');
 }
-function prunePreferenceResearchCache(now = Date.now()) {
-  for (const [key, value] of preferenceResearchCache) {
-    if (!value || now - value.cachedAt > RESEARCH_CACHE_TTL_MS) preferenceResearchCache.delete(key);
+function researchCacheTtl(entry) { return entry?.negative ? RESEARCH_NEGATIVE_CACHE_TTL_MS : RESEARCH_CACHE_TTL_MS; }
+function researchCacheExpired(entry, now) { return !entry || !Number.isFinite(entry.cachedAt) || now - entry.cachedAt > researchCacheTtl(entry); }
+function prunePreferenceResearchMap(map, now = Date.now()) {
+  for (const [key, value] of map) {
+    if (researchCacheExpired(value, now)) map.delete(key);
   }
-  if (preferenceResearchCache.size <= RESEARCH_CACHE_MAX_ENTRIES) return;
-  const oldest = [...preferenceResearchCache.entries()].sort((a, b) => a[1].cachedAt - b[1].cachedAt);
-  for (const [key] of oldest.slice(0, preferenceResearchCache.size - RESEARCH_CACHE_MAX_ENTRIES)) preferenceResearchCache.delete(key);
+  if (map.size <= RESEARCH_CACHE_MAX_ENTRIES) return;
+  const oldest = [...map.entries()].sort((a, b) => a[1].cachedAt - b[1].cachedAt);
+  for (const [key] of oldest.slice(0, map.size - RESEARCH_CACHE_MAX_ENTRIES)) map.delete(key);
+}
+function prunePreferenceResearchCache(now = Date.now()) { prunePreferenceResearchMap(preferenceResearchCache, now); }
+
+// The file path, or null when no shared root is known (memory only, as before).
+function researchCacheFile() {
+  if (researchCacheFileOverride !== undefined) return researchCacheFileOverride;
+  const root = sharedAppDataRoot();
+  return root ? path.join(root, RESEARCH_CACHE_FILE_NAME) : null;
+}
+/** Tests name the cache file (or null for memory only) and start from an empty hot cache. */
+export function __setPreferenceResearchCacheFileForTests(file) {
+  researchCacheFileOverride = file;
+  researchCacheStamp = '';
+  researchCacheDirty = new Set();
+  preferenceResearchCache.clear();
+}
+function validPersistedResearchEntry(entry) {
+  const result = entry?.result;
+  return entry && Number.isFinite(entry.cachedAt) && result && typeof result === 'object'
+    && result.source === 'web' && OUTCOMES.has(result.outcome) && Array.isArray(result.sourceUrls)
+    && (entry.negative ? result.outcome === 'unverified' : result.sourceUrls.length > 0);
+}
+async function readPersistedResearchEntries(file) {
+  const entries = new Map();
+  try {
+    const doc = JSON.parse(await fs.readFile(file, 'utf8'));
+    // Answers from another research version are not reused (see COMPANY_RESEARCH_VERSION).
+    if (doc?.version === RESEARCH_CACHE_FILE_VERSION && doc.researchVersion === COMPANY_RESEARCH_VERSION && Array.isArray(doc.entries)) {
+      for (const row of doc.entries) {
+        if (!Array.isArray(row) || typeof row[0] !== 'string' || !validPersistedResearchEntry(row[1])) continue;
+        entries.set(row[0], row[1]);
+      }
+    }
+  } catch { /* missing or unreadable: start empty */ }
+  return entries;
+}
+async function researchCacheFileStamp(file) {
+  try { const stat = await fs.stat(file); return `${stat.mtimeMs}:${stat.size}`; } catch { return 'missing'; }
+}
+/** Loads saved answers into the hot cache when the file changed. A failure leaves the cache as it was. */
+export async function loadPersistedPreferenceResearchCache() {
+  const file = researchCacheFile();
+  if (!file) return 0;
+  try {
+    const stamp = await researchCacheFileStamp(file);
+    if (stamp === researchCacheStamp) return preferenceResearchCache.size;
+    const persisted = await readPersistedResearchEntries(file);
+    const now = Date.now();
+    for (const [key, entry] of persisted) {
+      if (researchCacheExpired(entry, now)) continue;
+      const current = preferenceResearchCache.get(key);
+      if (!current || current.cachedAt < entry.cachedAt) preferenceResearchCache.set(key, entry);
+    }
+    prunePreferenceResearchCache(now);
+    researchCacheStamp = stamp;
+  } catch { /* the cache is an optimization */ }
+  return preferenceResearchCache.size;
+}
+async function flushPersistedResearchCache() {
+  const file = researchCacheFile();
+  const keys = [...researchCacheDirty];
+  researchCacheDirty = new Set();
+  if (!file || keys.length === 0) return;
+  try {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await withCrossProcessLock(`${file}.lock`, async () => {
+      // Re-read under the lock so another process's answers are kept, then
+      // add ours (the newer answer wins per key).
+      const merged = await readPersistedResearchEntries(file);
+      for (const key of keys) {
+        const entry = preferenceResearchCache.get(key);
+        if (!entry) continue;
+        const other = merged.get(key);
+        if (!other || other.cachedAt <= entry.cachedAt) merged.set(key, entry);
+      }
+      prunePreferenceResearchMap(merged);
+      // What the other app wrote reaches this process too: our stamp now
+      // matches the file, so the next load would skip it.
+      for (const [key, entry] of merged) {
+        const current = preferenceResearchCache.get(key);
+        if (!current || current.cachedAt < entry.cachedAt) preferenceResearchCache.set(key, entry);
+      }
+      prunePreferenceResearchCache();
+      const doc = { version: RESEARCH_CACHE_FILE_VERSION, researchVersion: COMPANY_RESEARCH_VERSION, entries: [...merged.entries()] };
+      await atomicWriteFile(file, `${JSON.stringify(doc)}\n`, {
+        fs, mkdir: true, flag: null, tempPath: () => `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`, cleanup: 'rm',
+      });
+      researchCacheStamp = await researchCacheFileStamp(file);
+    });
+  } catch {
+    // Keep the answers for a later flush instead of losing them.
+    for (const key of keys) researchCacheDirty.add(key);
+  }
+}
+/** Resolves once every answer cached so far has been written (best effort). */
+export function flushPreferenceResearchCache() {
+  researchCacheFlushChain = researchCacheFlushChain.then(flushPersistedResearchCache);
+  return researchCacheFlushChain;
+}
+function rememberPreferenceResearch(key, result, { negative = false } = {}) {
+  preferenceResearchCache.set(key, { cachedAt: Date.now(), verifiedAt: result.verifiedAt || '', ...(negative ? { negative: true } : {}), result });
+  prunePreferenceResearchCache();
+  if (!researchCacheFile()) return;
+  researchCacheDirty.add(key);
+  if (researchCacheFlushScheduled) return;
+  researchCacheFlushScheduled = true;
+  // One write for the answers of a whole batch.
+  setTimeout(() => { researchCacheFlushScheduled = false; void flushPreferenceResearchCache(); }, 50).unref?.();
 }
 const isCompanyResearchPending = match => match.strict && match.outcome === 'unverified' && ['company', 'perk'].includes(match.category);
 // Posting identities travel with the request so research can tell same-named
@@ -1104,6 +1269,7 @@ function researchPosting(job) {
     excerpt: cleanText(job?.snippet || job?.description).slice(0, 300),
   };
 }
+function researchRuleKey(criterion) { return cleanText(criterion, 360).toLowerCase(); }
 function groupResearchRequests(jobs, rows) {
   const groups = new Map();
   jobs.forEach((job, index) => {
@@ -1111,8 +1277,11 @@ function groupResearchRequests(jobs, rows) {
     if (!company || !key) return;
     for (const match of rows[index] || []) {
       if (!isCompanyResearchPending(match)) continue;
-      const groupKey = key + '|' + match.preferenceId + '|' + match.criterion;
-      if (!groups.has(groupKey)) groups.set(groupKey, { company, match, jobIndexes: [], postings: [] });
+      // Grouped by the rule's text, not its id: the same rule under two ids
+      // (a Board combining Searches) is one research question. The answer is
+      // copied back to every id in researchCopyBack.
+      const groupKey = key + '|' + researchRuleKey(match.criterion);
+      if (!groups.has(groupKey)) groups.set(groupKey, { company, match, jobIndexes: [], postings: [], ruleKey: researchRuleKey(match.criterion) });
       const group = groups.get(groupKey);
       group.jobIndexes.push(index);
       if (group.postings.length < RESEARCH_POSTING_LIMIT) group.postings.push(researchPosting(job));
@@ -1383,10 +1552,10 @@ function normalizeBatchedResearchResult(row, request, groundedResearch, preferen
     verifiedAt: new Date().toISOString(),
   }, request.match, 'web');
   const key = preferenceResearchKey(request.company, request.match.criterion, preferenceFingerprint);
-  if (result.source === 'web' && result.sourceUrls.length > 0) {
-    preferenceResearchCache.set(key, { cachedAt: Date.now(), result });
-    prunePreferenceResearchCache();
-  }
+  if (result.source === 'web' && result.sourceUrls.length > 0) rememberPreferenceResearch(key, result);
+  // Only an answer the model itself gave as unverified is remembered as such;
+  // a confident claim downgraded for missing evidence is asked again next time.
+  else if (result.source === 'web' && result.outcome === 'unverified' && !unsupportedClaim) rememberPreferenceResearch(key, result, { negative: true });
   return result;
 }
 
@@ -1546,7 +1715,7 @@ function cachedCompanyResearchValues(entries, preferenceFingerprint, cacheNow) {
       request.match.criterion,
       preferenceFingerprint,
     ));
-    if (!cached || cacheNow - cached.cachedAt > RESEARCH_CACHE_TTL_MS) return null;
+    if (!cached || researchCacheExpired(cached, cacheNow)) return null;
     return { ...cached.result, sourceUrls: [...cached.result.sourceUrls] };
   });
 }
@@ -1808,6 +1977,7 @@ function evaluationEnvelope(result, candidatePool) {
 async function researchCompanyCriteria({ pool, rows, preferenceFingerprint, signal, callRaw, callText, companyResearchPipelineEligible }) {
   // Opaque identities are derived once for the full request list so they stay
   // stable across batch boundaries and across a restart.
+  await loadPersistedPreferenceResearchCache();
   const requests = withResearchIds(groupResearchRequests(pool, rows), preferenceFingerprint);
   const researched = new Array(requests.length);
   const rawBatches = companyResearchBatches(requests);
@@ -1876,8 +2046,14 @@ async function researchCompanyCriteria({ pool, rows, preferenceFingerprint, sign
     throw error;
   }
   requests.forEach((request, index) => request.jobIndexes.forEach(jobIndex => {
-    const matchIndex = rows[jobIndex].findIndex(match => match.preferenceId === researched[index].preferenceId);
-    if (matchIndex >= 0) rows[jobIndex][matchIndex] = researched[index];
+    // The answer belongs to every still-pending rule with this text; each row
+    // keeps its own preference id, criterion, category and strictness.
+    rows[jobIndex].forEach((match, matchIndex) => {
+      if (!isCompanyResearchPending(match) || researchRuleKey(match.criterion) !== request.ruleKey) return;
+      rows[jobIndex][matchIndex] = match.preferenceId === researched[index].preferenceId
+        ? researched[index]
+        : { ...researched[index], preferenceId: match.preferenceId, criterion: match.criterion, category: match.category, strict: match.strict, sourceUrls: [...researched[index].sourceUrls] };
+    });
   }));
   return requests.length;
 }

@@ -153,10 +153,12 @@ export function attachCompensationRemoteResidences(jobs, residencesByOrigin = {}
     // The country its Job Search was for. With the listing's own board site it
     // tells the pay check which dollar a bare "$" is when the place names no
     // country. Transient, like the residences.
-    const searchCountry = searchCountryByOrigin?.[job?.originHubId];
+    // A Coordinator row's settings are its origin member's, not the Coordinator's.
+    const originId = job?.originMemberId || job?.originHubId;
+    const searchCountry = searchCountryByOrigin?.[originId];
     return {
       ...job,
-      compensationRemoteResidences: residencesByOrigin?.[job?.originHubId] || {},
+      compensationRemoteResidences: residencesByOrigin?.[originId] || {},
       ...(typeof searchCountry === 'string' && searchCountry ? { compensationSearchCountry: searchCountry } : {}),
     };
   });

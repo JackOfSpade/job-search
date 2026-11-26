@@ -1,7 +1,8 @@
 import React from 'react';
-import { Briefcase, LayoutGrid } from 'lucide-react';
+import { Briefcase, LayoutGrid, Layers } from 'lucide-react';
 import { DraggableModuleCard } from './DraggableModuleCard';
 import { appAllowsModule } from '../../utils/appRole.js';
+import { isJobCoordinatorEnabled } from '../../utils/jobCoordinatorPlan.js';
 
 export const JobsTab = React.memo(function JobsTab({ handleModuleDragStart }) {
   return (
@@ -15,6 +16,17 @@ export const JobsTab = React.memo(function JobsTab({ handleModuleDragStart }) {
         subInstructions="Its listings are saved as it reads them; a Job Board scores and shows them"
         hoverBorderClass="hover:border-blue-500/30"
         hoverBgClass="hover:bg-blue-500/5"
+        handleModuleDragStart={handleModuleDragStart}
+      />}
+      {appAllowsModule('jobcoordinator') && isJobCoordinatorEnabled(window.electronAPI?.featureFlags) && <DraggableModuleCard
+        title="Job Search Coordinator"
+        nodeType="jobcoordinator"
+        icon={<Layers size={22} className="text-sky-400/50" />}
+        moduleName="Job Search Coordinator Module"
+        instructions="Connect Job Searches to run them together as one search"
+        subInstructions="Shared queries are read once; each Job Search keeps its own brief and results"
+        hoverBorderClass="hover:border-sky-500/30"
+        hoverBgClass="hover:bg-sky-500/5"
         handleModuleDragStart={handleModuleDragStart}
       />}
       {appAllowsModule('jobboard') && <DraggableModuleCard

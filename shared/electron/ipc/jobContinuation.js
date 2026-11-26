@@ -30,6 +30,7 @@ import {
   jobAnalysisOperationAuthorityReceipt,
   withCurrentJobAnalysisOperationAuthority,
 } from './jobAnalysisOperationAuthorityStore.js';
+import { MAX_JOB_ANALYSIS_ARTIFACT_BYTES } from './jobAnalysisArtifactLimits.js';
 import { fsyncDirectory } from '../utils/pathSafety.js';
 import { atomicWriteFile } from '../utils/atomicWrite.js';
 import { stableJson } from '../../src/utils/stableJson.js';
@@ -43,7 +44,9 @@ const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_TERMINAL_RESULT_BYTES = 12 * 1024 * 1024;
 // Parent snapshots legitimately retain a whole recovery candidate universe.
 // This is intentionally independent of the much smaller intent sidecar cap.
-const MAX_PARENT_ARTIFACT_BYTES = 64 * 1024 * 1024;
+// It must equal the bound the snapshot writer accepts: a 64 MiB copy of it
+// refused every Solve on a 108 MB published snapshot as "superseded".
+const MAX_PARENT_ARTIFACT_BYTES = MAX_JOB_ANALYSIS_ARTIFACT_BYTES;
 const KINDS = new Set(['late-source-refresh', 'source-recovery']);
 const OPERATIONS = new Set(['search-jobs-single-source', 'resolve-job-source', 'resume-job-source']);
 const RECOVERY_MODES = new Set(['automatic', 'manual']);
@@ -352,18 +355,25 @@ function normalizeIntent(value, nodeId) {
   };
 }
 
-async function readBoundedNoFollowRegularFile(filePath) {
+async function readBoundedNoFollowRegularFileResult(filePath) {
   let handle = null;
   try {
     handle = await fs.promises.open(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
     const before = await handle.stat();
-    if (!before.isFile() || before.size < 1 || before.size > MAX_PARENT_ARTIFACT_BYTES) return null;
+    if (!before.isFile() || before.size < 1) return { bytes: null, reason: 'parent-artifact-unavailable' };
+    if (before.size > MAX_PARENT_ARTIFACT_BYTES) return { bytes: null, reason: 'parent-artifact-too-large' };
     const bytes = await handle.readFile();
     const after = await handle.stat();
     return after.isFile() && after.dev === before.dev && after.ino === before.ino
-      && after.size === before.size && bytes.length === before.size ? bytes : null;
-  } catch { return null; }
+      && after.size === before.size && bytes.length === before.size
+      ? { bytes, reason: null }
+      : { bytes: null, reason: 'parent-artifact-unstable' };
+  } catch { return { bytes: null, reason: 'parent-artifact-unavailable' }; }
   finally { await handle?.close().catch(() => {}); }
+}
+
+async function readBoundedNoFollowRegularFile(filePath) {
+  return (await readBoundedNoFollowRegularFileResult(filePath)).bytes;
 }
 
 function recordReceipt(record) {
@@ -393,7 +403,11 @@ async function validateStoredParentArtifact(canvasFilePath, record, intent) {
     ? paths?.jsonPath
     : getJobDescriptionRecoveryCheckpointPath(canvasFilePath, intent.parentRunId, null);
   if (!filePath) return { ok: false, reason: 'parent-artifact-unavailable' };
-  const bytes = await readBoundedNoFollowRegularFile(filePath);
+  const read = await readBoundedNoFollowRegularFileResult(filePath);
+  const bytes = read.bytes;
+  // An unreadable parent is not proof it was superseded. Name the actual
+  // reason so a refused Solve can be diagnosed from the log and report.
+  if (!bytes && read.reason && read.reason !== 'parent-artifact-unavailable') return { ok: false, reason: read.reason };
   const digest = bytes && crypto.createHash('sha256').update(bytes).digest('hex');
   const permitted = [{ digest: intent.parentArtifactFingerprint, receipt: embedded }, ...(intent.parentArtifactUpdates || [])];
   const publication = [record?.publications?.[intent.parentArtifactSlot], record?.pendingPublications?.[intent.parentArtifactSlot]]
@@ -415,6 +429,7 @@ async function validateStoredParentArtifact(canvasFilePath, record, intent) {
 async function deriveParentArtifactUnderAuthority(canvasFilePath, record, identity) {
   const candidates = Object.entries({ ...(record?.publications || {}), ...(record?.pendingPublications || {}) })
     .filter(([slot]) => slot === 'current' || /^checkpoint:[a-f0-9]{24}$/.test(slot));
+  const reasons = new Set();
   for (const [slot, publication] of candidates) {
     const candidate = {
       ...identity,
@@ -427,8 +442,10 @@ async function deriveParentArtifactUnderAuthority(canvasFilePath, record, identi
     };
     const valid = await validateStoredParentArtifact(canvasFilePath, record, candidate);
     if (valid.ok) return { ok: true, slot, receipt: publication.receipt, digest: publication.digest };
+    if (valid.reason && valid.reason !== 'parent-artifact-superseded') reasons.add(valid.reason);
   }
-  return { ok: false, reason: 'parent-artifact-superseded' };
+  // Prefer a specific cause (too large, unstable, mismatch) over the generic one.
+  return { ok: false, reason: [...reasons][0] || 'parent-artifact-superseded' };
 }
 
 /**
@@ -658,7 +675,11 @@ export async function beginJobContinuation(canvasFilePath, args = {}) {
     }
     });
   });
-  return admitted.admitted ? admitted.value : { ok: false, operationSuperseded: true, reason: admitted.reason };
+  const result = admitted.admitted ? admitted.value : { ok: false, operationSuperseded: true, reason: admitted.reason };
+  if (result?.ok !== true) {
+    logger.warn(`[JobContinuation] begin refused for ${provisionalIdentity.operation}/${provisionalIdentity.sourceId}: ${result?.reason || 'unknown'}`);
+  }
+  return result;
 }
 
 export async function listJobContinuations(canvasFilePath, nodeId) {

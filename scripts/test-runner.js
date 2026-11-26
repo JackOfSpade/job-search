@@ -94,6 +94,9 @@ import official_posting_r1_parsing from './tests/official-posting-r1-parsing.js'
 import official_posting_r1_legacy_binding from './tests/official-posting-r1-legacy-binding.js';
 import official_posting_amendment3 from './tests/official-posting-amendment3.js';
 import official_posting_board_closed from './tests/official-posting-board-closed.js';
+import gs_helpers from './tests/gs-helpers.js';
+import gs_wave2_search from './tests/gs-wave2-search.js';
+import gs_wave2_readers from './tests/gs-wave2-readers.js';
 import listing_liveness from './tests/listing-liveness.js';
 import listing_liveness_linkedin_dice from './tests/listing-liveness-linkedin-dice.js';
 import listing_liveness_telemetry from './tests/listing-liveness-telemetry.js';
@@ -224,6 +227,17 @@ import job_search_clear_ui from './tests/job-search-clear-ui.js';
 import job_board_combine_receipt from './tests/job-board-combine-receipt.js';
 import job_listing_stream from './tests/job-listing-stream.js';
 import job_board_intake from './tests/job-board-intake.js';
+import gs_linkedin from './tests/gs-linkedin.js';
+import gs_ai_caches from './tests/gs-ai-caches.js';
+import gs_location_cache from './tests/gs-location-cache.js';
+import gs_page_screen from './tests/gs-page-screen.js';
+import job_coordinator_board from './tests/job-coordinator-board.js';
+import job_coordinator_gate_shared from './tests/job-coordinator-gate-shared.js';
+import job_coordinator_history from './tests/job-coordinator-history.js';
+import job_coordinator_main_run from './tests/job-coordinator-main-run.js';
+import job_coordinator_recovery from './tests/job-coordinator-recovery.js';
+import job_coordinator_renderer_node from './tests/job-coordinator-renderer-node.js';
+import job_coordinator_shared from './tests/job-coordinator-shared.js';
 import job_board_intake_cache from './tests/job-board-intake-cache.js';
 import job_board_stream_intake from './tests/job-board-stream-intake.js';
 import app_role from './tests/app-role.js';
@@ -391,6 +405,9 @@ const testGroups = [
   ['official-posting-r1-legacy-binding.js', official_posting_r1_legacy_binding],
   ['official-posting-amendment3.js', official_posting_amendment3],
   ['official-posting-board-closed.js', official_posting_board_closed],
+  ['gs-helpers.js', gs_helpers],
+  ['gs-wave2-search.js', gs_wave2_search],
+  ['gs-wave2-readers.js', gs_wave2_readers],
   ['listing-liveness.js', listing_liveness],
   ['listing-liveness-linkedin-dice.js', listing_liveness_linkedin_dice],
   ['listing-liveness-telemetry.js', listing_liveness_telemetry],
@@ -526,6 +543,17 @@ const testGroups = [
   ['job-board-combine-receipt.js', job_board_combine_receipt],
   ['job-listing-stream.js', job_listing_stream],
   ['job-board-intake.js', job_board_intake],
+  ['gs-linkedin.js', gs_linkedin],
+  ['gs-ai-caches.js', gs_ai_caches],
+  ['gs-location-cache.js', gs_location_cache],
+  ['gs-page-screen.js', gs_page_screen],
+  ['job-coordinator-board.js', job_coordinator_board],
+  ['job-coordinator-gate-shared.js', job_coordinator_gate_shared],
+  ['job-coordinator-history.js', job_coordinator_history],
+  ['job-coordinator-main-run.js', job_coordinator_main_run],
+  ['job-coordinator-recovery.js', job_coordinator_recovery],
+  ['job-coordinator-renderer-node.js', job_coordinator_renderer_node],
+  ['job-coordinator-shared.js', job_coordinator_shared],
   ['job-board-carry-view.js', job_board_carry_view],
   ['job-board-intake-cache.js', job_board_intake_cache],
   ['job-board-stream-intake.js', job_board_stream_intake],

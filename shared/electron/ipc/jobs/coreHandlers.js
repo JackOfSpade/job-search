@@ -23,6 +23,7 @@ import { forgetIndeedLoginConfirmation, jobsTelemetry } from './state.js';
 import { getJobRoleScreenVerdictStore } from '../jobRoleScreenVerdicts.js';
 import { logCareerDataImport, readPreviousCareerImportSnapshot } from '../careerImportLog.js';
 import { logger } from '../../logger.js';
+import { needsRoleScreen } from './pageTitleScreen.js';
 import { mapAutomaticHandoffs } from '../../../src/utils/handoffScheduler.js';
 import { readCareerIncrementalState, writeCareerIncrementalState } from '../careerIncrementalStore.js';
 import { resolveJobSearchLocation } from './searchLocation.js';
@@ -416,7 +417,7 @@ export function registerCoreHandlers(ctx) {
     // assessment cannot otherwise explain (see jobsSnapshot.js).
     let backstopLateArrivals = 0;
     const unscreened = [];
-    screenedJobs.forEach((job, at) => { if (!job?.roleScreen) unscreened.push({ job, at }); });
+    screenedJobs.forEach((job, at) => { if (needsRoleScreen(job)) unscreened.push({ job, at }); });
     if (backstopTitles.length > 0 && unscreened.length > 0) {
       const backstopMeta = {};
       const backstop = await screenJobRolesByTitle({

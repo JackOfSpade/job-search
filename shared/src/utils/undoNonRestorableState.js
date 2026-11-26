@@ -1,3 +1,4 @@
+import { isJobSearchRunOwnerType } from './jobRunOwner.js';
 import { TRANSIENT_PROCESSING_HUB_STATES } from './persistenceTransientState.js';
 import { hasActiveJobBoardCareerOverrideRun } from './jobBoardCareerOverride.js';
 import { INTERVIEW_RUN_ID_RE, MAX_RETIREMENT_RECEIPTS } from './interviewRunIdGrammar.js';
@@ -32,6 +33,16 @@ const JOB_SEARCH_RUN_FIELDS = [
   'terminalFinalizationRecovery',
   'queuedModuleRun',
   '_boardRollbackSourceProgressFence',
+];
+
+// A Coordinator's frozen member snapshot and run identity belong to the run, so
+// Undo can never rewind them under a live run.
+const JOB_COORDINATOR_RUN_FIELDS = [
+  ...JOB_SEARCH_RUN_FIELDS,
+  'jobRunId',
+  'members',
+  'memberSnapshots',
+  'runMembers',
 ];
 
 const JOB_SOURCE_RUN_FIELDS = [
@@ -264,7 +275,7 @@ export function hasActiveExternalRunState(nodes, { recursive = true } = {}) {
       || hasManualAiOrQueuedRun(data)
       || hasActiveJobBoardCareerOverrideRun(data)
     )) return true;
-    if (node?.type === 'jobhub' && hasExternallyOwnedJobSearchState(data)) return true;
+    if (isJobSearchRunOwnerType(node?.type) && hasExternallyOwnedJobSearchState(data)) return true;
     if (node?.type === 'sellhub' && hasExternallyOwnedSellHubState(data)) return true;
     if (node?.type === 'interviewhelper' && hasExternallyOwnedInterviewHelperState(data)) return true;
     // marketplacestatus is deliberately NOT guarded here: it has no unmount
@@ -302,6 +313,7 @@ export function hasActiveExternalRunState(nodes, { recursive = true } = {}) {
 function nonRestorableFields(node) {
   if (node?.type === 'marketplacecard') return MARKETPLACE_STATUS_FIELDS;
   if (node?.type === 'jobboard') return JOB_BOARD_RUN_FIELDS;
+  if (node?.type === 'jobcoordinator') return JOB_COORDINATOR_RUN_FIELDS;
   if (node?.type === 'jobhub') return JOB_SEARCH_RUN_FIELDS;
   if (node?.type === 'jobsourcecard') return JOB_SOURCE_RUN_FIELDS;
   if (node?.type === 'interviewhelper') return INTERVIEW_HELPER_EXTERNAL_FIELDS;
@@ -323,7 +335,7 @@ function pickNonRestorableData(node) {
   const picked = {
     fields,
     values: pickFields(nodeData, fields),
-    ...((node?.type === 'jobhub' || node?.type === 'interviewhelper') ? { completeData: nodeData } : {}),
+    ...((isJobSearchRunOwnerType(node?.type) || node?.type === 'interviewhelper') ? { completeData: nodeData } : {}),
   };
   // Store an entry even when every field is absent. Absence in the live node is
   // authoritative: Undo must delete a marker found only in the old snapshot.
@@ -331,7 +343,7 @@ function pickNonRestorableData(node) {
 }
 
 export function stripNonRestorableNodeDataForUndo(node) {
-  if (node?.type === 'jobhub') {
+  if (isJobSearchRunOwnerType(node?.type)) {
     return pickFields(node.data || {}, JOB_SEARCH_UNDOABLE_SETTING_FIELDS);
   }
   if (node?.type === 'interviewhelper') {
@@ -443,10 +455,10 @@ function mergeNonRestorableData(nodes, byId) {
     let nextNode = node;
     const liveData = node?.id ? byId.get(node.id) : null;
     const fields = liveData?.fields || nonRestorableFields(node);
-    const restoredActiveJobSearch = node?.type === 'jobhub'
+    const restoredActiveJobSearch = isJobSearchRunOwnerType(node?.type)
       && hasExternallyOwnedJobSearchState(node.data);
 
-    if (node?.type === 'jobhub' && liveData?.completeData) {
+    if (isJobSearchRunOwnerType(node?.type) && liveData?.completeData) {
       // The live Search owns the entire run/result/career identity atomically.
       // Overlay only settings the user can legitimately undo. This covers not
       // just visibly processing states, but a retired `sources-ready` snapshot
@@ -553,7 +565,7 @@ export function mergeNonRestorableEdgesFromLive(restoredEdges, liveEdges, restor
   const nodeIds = new Set((Array.isArray(restoredNodes) ? restoredNodes : []).map(node => node?.id));
   const liveHubIds = new Set(
     (Array.isArray(liveNodes) ? liveNodes : [])
-      .filter(node => node?.type === 'jobhub' && nodeIds.has(node.id))
+      .filter(node => isJobSearchRunOwnerType(node?.type) && nodeIds.has(node.id))
       .map(node => node.id),
   );
   const liveSourceCardIds = new Set(
@@ -623,17 +635,17 @@ function reconcileJobSearchSourceTopology(mergedNodes, liveNodes, originalRestor
   // ids; matching target cards retain their historical position, newly-live
   // cards are appended, and retired cards are never resurrected.
   const restoredHubIds = new Set(
-    recursivelyMerged.filter(node => node?.type === 'jobhub').map(node => node.id),
+    recursivelyMerged.filter(node => isJobSearchRunOwnerType(node?.type)).map(node => node.id),
   );
   const liveHubIds = new Set(
     liveList
-      .filter(node => node?.type === 'jobhub' && restoredHubIds.has(node.id))
+      .filter(node => isJobSearchRunOwnerType(node?.type) && restoredHubIds.has(node.id))
       .map(node => node.id),
   );
   const unsafeDeletedHubIds = new Set(
     originalList
       .filter(node => (
-        node?.type === 'jobhub'
+        isJobSearchRunOwnerType(node?.type)
         && !liveHubIds.has(node.id)
         && hasExternallyOwnedJobSearchState(node.data)
       ))

@@ -34,7 +34,8 @@ export default [
       });
       const forGlassdoor = screen.forSource('glassdoor');
       assert.equal(typeof forGlassdoor, 'function');
-      assert.equal(screen.forSource('google'), null, 'Google panels are cheap; not screened');
+      assert.equal(typeof screen.forSource('google'), 'function', 'Google is screened too, with no wait (S1)');
+      assert.equal(screen.forSource('linkedin'), null, 'other platforms are not screened');
       const rows = [job('Product Engineer'), job('Mechanical Engineer'), job('Engineer')];
       const handle = forGlassdoor(rows, { query: 'Product Engineer', queryIndex: 0, page: 1 });
       assert.equal(handle.waitMs, PAGE_TITLE_SCREEN_WAIT_MS.glassdoor);
@@ -44,7 +45,7 @@ export default [
       assert.deepEqual(skipped.map(j => j.title), ['Mechanical Engineer']);
       assert.deepEqual(open.map(j => j.title), ['Product Engineer', 'Engineer']);
       assert.deepEqual(open[0].roleScreen, { outcome: 'match', reason: '', via: 'page-title' });
-      assert.equal(open[1].roleScreen, undefined, 'an unsure row stays unstamped for the post-gather title and snippet passes');
+      assert.deepEqual(open[1].roleScreen, { outcome: 'unclear', via: 'page-title', titlePassDone: true }, 'an unsure row is stamped unclear so the post-gather screen skips only its title pass');
       const stats = screen.stats().glassdoor;
       assert.equal(stats.screened, 3);
       assert.equal(stats.mismatched, 1);
@@ -146,7 +147,7 @@ export default [
     run() {
       const manual = read('apps/job-search/electron/ipc/browser/manualScraper.js');
       assert(!manual.includes('app must not impose a second exact-ish title admission policy'));
-      assert.match(manual, /let jobsToExpand = alreadyRead\.open;[\s\S]{0,400}task\.options\.screenTitles\(jobsToExpand,[\s\S]{0,900}jobsToExpand = screened\.open;[\s\S]{0,600}const walkPlan = buildPhysicalCardWalkPlan\(extracted, jobsToExpand\);/u);
+      assert.match(manual, /let jobsToExpand = alreadyRead\.open;[\s\S]{0,400}task\.options\.screenTitles\(jobsToExpand,[\s\S]{0,900}jobsToExpand = screened\.open;[\s\S]{0,1100}const walkPlan = buildPhysicalCardWalkPlan\(extracted, jobsToExpand\);/u);
       const indeed = read('apps/job-search/electron/extractors/indeedBrowser.js');
       assert(!indeed.includes('Keep every distinct returned row instead of applying a'));
       assert.match(indeed, /if \(skipJob\?\.\(job\)\) continue;/u);
@@ -156,7 +157,7 @@ export default [
       assert.match(search, /titleTask: 'job-role-screen-page',\s+snippetPass: false,/u);
       assert.match(search, /result\.preCapRelevanceDropped = \(Number\(result\.preCapRelevanceDropped\) \|\| 0\) \+ mismatched;/u,
         'skipped cards stay in the funnel as relevance drops');
-      assert.match(search, /titleScreenBySource\.indeed \|\| null\);/u);
+      assert.match(search, /titleScreenBySource\.indeed \|\| null,\s*memberCtx \? memberCtx\.locations : null,\s*memberCtx \? recordSightings : null,\s*prefillBySource\.indeed \|\| null\);/u);
     },
   },
   {

@@ -18,6 +18,7 @@
 // platform-utils.js -- so these tests exercise the REAL current behavior,
 // not a paraphrase of it in prose.
 import { assert, buildPinnedTitleQueryBundle, flattenJobSearchQueries, fs, mergeNonRestorableNodeDataFromLive, normalizeJobPreferencePlan, redactReportEventHistoryLine, resolveSearchRoles, sanitizeJobPreferencePlan, screenJobRolesByTitle, validateJobRoleAuditSubmission } from '../test-dependencies.js';
+import { buildLocationResolutionKey, readLocationResolutionCache, buildLocationResolutionRecord } from '../../shared/src/utils/jobSearchRunPrep.js';
 import { ROLE_SCREEN_MAX_ROWS } from '../../shared/electron/ipc/resultCaps.js';
 import { JOB_ROLE_AUDIT_RATIONALE_MAX_LENGTH } from '../../shared/electron/ipc/aiSchemas.js';
 import { buildJobCareerQueryCacheKey, careerSnapshotBindingMatches, normalizedJobCareerSnapshotId } from '../../shared/src/utils/jobCareerSnapshotBinding.js';
@@ -532,7 +533,9 @@ export default [
     name: 'REGRESSION: structured search titles drive the search; malformed plans remain safe',
     run: async () => {
       const search = await fs.promises.readFile('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
-      const body = extractFunction(search, 'function deriveSearchTitles(preferencePlan) {', 'deriveSearchTitles');
+      const prep = await fs.promises.readFile('shared/src/utils/jobSearchRunPrep.js', 'utf8');
+      assert(/import\s*\{[^}]*\b(deriveSearchTitles|hasResolvedRoleLock|careerDerivedStateMatches)\b[^}]*\}\s*from\s*'[^']*jobSearchRunPrep'/.test(search), 'JobSearchNode must import the run-prep helpers from jobSearchRunPrep');
+      const body = extractFunction(prep, 'function deriveSearchTitles(preferencePlan) {', 'deriveSearchTitles');
       const deriveSearchTitles = new Function(`${body}\nreturn deriveSearchTitles;`)();
 
       assert(JSON.stringify(deriveSearchTitles({ titles: ['Product Manager', 'Senior Product Manager'] })) === JSON.stringify(['Product Manager', 'Senior Product Manager']),
@@ -551,7 +554,9 @@ export default [
     name: 'REGRESSION: fourteen structured titles produce fourteen literal platform queries',
     async run() {
       const search = await fs.promises.readFile('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
-      const body = extractFunction(search, 'function deriveSearchTitles(preferencePlan) {', 'deriveSearchTitles');
+      const prep = await fs.promises.readFile('shared/src/utils/jobSearchRunPrep.js', 'utf8');
+      assert(/import\s*\{[^}]*\b(deriveSearchTitles|hasResolvedRoleLock|careerDerivedStateMatches)\b[^}]*\}\s*from\s*'[^']*jobSearchRunPrep'/.test(search), 'JobSearchNode must import the run-prep helpers from jobSearchRunPrep');
+      const body = extractFunction(prep, 'function deriveSearchTitles(preferencePlan) {', 'deriveSearchTitles');
       const deriveSearchTitles = new Function(`${body}\nreturn deriveSearchTitles;`)();
       const titles = ['Software Engineer, AI Features', ...Array.from({ length: 13 }, (_, index) => `Synthetic Engineering Role ${index + 1}`)];
       const preferencePlan = { titles };
@@ -563,14 +568,16 @@ export default [
       const runQueries = new Function('deps', `return (async () => {
         const { canReuseQueries, activeSearchTitles,
           buildPinnedTitleQueryBundle, flattenJobSearchQueries, window, EventLogger, profile, currentId,
+          buildLocationResolutionKey, readLocationResolutionCache, buildLocationResolutionRecord,
           pinnedCareerSnapshotId, effectiveManualAiRunId, activePreferredLocation, cancelled,
-          pinnedCareerSnapshotStillCurrent } = deps;
+          pinnedCareerSnapshotStillCurrent, laneTurnData } = deps;
         ${search.slice(start, end)}
         return { allQueries, queriesResult };
       })();`);
       const result = await runQueries({
-        canReuseQueries: false, activeSearchTitles,
+        canReuseQueries: false, activeSearchTitles, laneTurnData: {},
         buildPinnedTitleQueryBundle, flattenJobSearchQueries,
+        buildLocationResolutionKey, readLocationResolutionCache, buildLocationResolutionRecord,
         window: { electronAPI: {
           resolveJobSearchLocation: async () => { locationCalls++; return { success: true, canonicalLocation: 'Synthetic Region' }; },
           generateJobQueries: async () => { throw new Error('structured titles must not trigger query generation'); },
@@ -591,9 +598,11 @@ export default [
     name: 'REGRESSION: reanalysis replacing locked [A,B] with [A,C] rebuilds the next scan queries in title order',
     async run() {
       const search = await fs.promises.readFile('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
-      const deriveSearchTitles = new Function(`${extractFunction(search, 'function deriveSearchTitles(preferencePlan) {', 'deriveSearchTitles')}\nreturn deriveSearchTitles;`)();
+      const prep = await fs.promises.readFile('shared/src/utils/jobSearchRunPrep.js', 'utf8');
+      assert(/import\s*\{[^}]*\b(deriveSearchTitles|hasResolvedRoleLock|careerDerivedStateMatches)\b[^}]*\}\s*from\s*'[^']*jobSearchRunPrep'/.test(search), 'JobSearchNode must import the run-prep helpers from jobSearchRunPrep');
+      const deriveSearchTitles = new Function(`${extractFunction(prep, 'function deriveSearchTitles(preferencePlan) {', 'deriveSearchTitles')}\nreturn deriveSearchTitles;`)();
       const careerDerivedStateMatches = new Function('careerSnapshotBindingMatches',
-        `${extractFunction(search, 'function careerDerivedStateMatches(source, careerSnapshotId) {', 'careerDerivedStateMatches')}\nreturn careerDerivedStateMatches;`)(careerSnapshotBindingMatches);
+        `${extractFunction(prep, 'function careerDerivedStateMatches(source, careerSnapshotId) {', 'careerDerivedStateMatches')}\nreturn careerDerivedStateMatches;`)(careerSnapshotBindingMatches);
       const pinnedCareerSnapshotId = 'a'.repeat(64);
       const resumeFingerprint = 'b'.repeat(64);
       const activeJobPreferences = 'Synthetic engineering roles';
@@ -628,6 +637,7 @@ export default [
         const { buildJobCareerQueryCacheKey, pinnedCareerSnapshotId, resumeFingerprint, activeJobPreferences,
           activePreferredLocation, activeSearchTitles, laneTurnData, profile, careerDerivedStateMatches,
           careerSnapshotBindingMatches, buildPinnedTitleQueryBundle,
+          buildLocationResolutionKey, readLocationResolutionCache, buildLocationResolutionRecord,
           flattenJobSearchQueries, window, EventLogger } = deps;
         const currentId = 'synthetic-reanalysis-hub';
         const effectiveManualAiRunId = 'synthetic-run';
@@ -645,6 +655,7 @@ export default [
           activePreferredLocation, activeSearchTitles: deriveSearchTitles(laneTurnData.searchBriefPlan),
           laneTurnData, profile: {}, careerDerivedStateMatches, careerSnapshotBindingMatches,
           buildPinnedTitleQueryBundle, flattenJobSearchQueries,
+          buildLocationResolutionKey, readLocationResolutionCache, buildLocationResolutionRecord,
           window: { electronAPI: {
             resolveJobSearchLocation: async () => { locationCalls++; return { success: true, canonicalLocation: activePreferredLocation }; },
             generateJobQueries: async () => { throw new Error('pinned titles must build their queries locally'); },
@@ -680,7 +691,9 @@ export default [
     name: 'REGRESSION FIX2: hasResolvedRoleLock (and its JobSearchDoneState.jsx duplicate) treats a zero-title resolution as LOCKED (resolvedRolesMeta-keyed, not resolvedRoles.length)',
     run: async () => {
       const search = await fs.promises.readFile('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
-      const body = extractFunction(search, 'function hasResolvedRoleLock(source) {', 'hasResolvedRoleLock');
+      const prep = await fs.promises.readFile('shared/src/utils/jobSearchRunPrep.js', 'utf8');
+      assert(/import\s*\{[^}]*\b(deriveSearchTitles|hasResolvedRoleLock|careerDerivedStateMatches)\b[^}]*\}\s*from\s*'[^']*jobSearchRunPrep'/.test(search), 'JobSearchNode must import the run-prep helpers from jobSearchRunPrep');
+      const body = extractFunction(prep, 'function hasResolvedRoleLock(source) {', 'hasResolvedRoleLock');
       const hasResolvedRoleLock = new Function(`${body}\nreturn hasResolvedRoleLock;`)();
 
       // The exact failure mode: a resolution ran and legitimately produced

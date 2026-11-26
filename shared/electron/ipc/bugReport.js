@@ -1226,12 +1226,17 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
       // report). Surfacing src-count here makes that mismatch obvious without
       // expanding the full JSON and counting sourceIds by hand.
       if (Array.isArray(d.scrapeWarnings) && d.scrapeWarnings.length) {
-        const blocks = d.scrapeWarnings.filter(w => w?.severity === 'block');
+        // Count gating warnings (block AND throttle), the same predicate the
+        // reconciliation section uses, so the two sections cannot disagree.
+        const gatingWarnings = d.scrapeWarnings.filter(isJobSourceWarningGating);
         const bySource = {};
-        for (const w of blocks) { const s = w?.sourceId || '?'; bySource[s] = (bySource[s] || 0) + 1; }
+        for (const w of gatingWarnings) { const s = w?.sourceId || '?'; bySource[s] = (bySource[s] || 0) + 1; }
         const srcIds = Object.keys(bySource);
         const breakdown = srcIds.map(s => bySource[s] > 1 ? `${s}×${bySource[s]}` : s).join(',');
-        previewParts.push(`warnings: ${d.scrapeWarnings.length} (${blocks.length} block / ${srcIds.length} src${breakdown ? `: ${breakdown}` : ''})`);
+        const severityCounts = {};
+        for (const w of d.scrapeWarnings) { const sev = w?.severity || '?'; severityCounts[sev] = (severityCounts[sev] || 0) + 1; }
+        const mix = Object.entries(severityCounts).map(([sev, n]) => `${n} ${sev}`).join(' / ');
+        previewParts.push(`warnings: ${d.scrapeWarnings.length} (${mix}; ${srcIds.length} gating src${breakdown ? `: ${breakdown}` : ''})`);
       }
       // sellhub explicitly nulls imagePaths (vs. never setting it) when a
       // cancel/dismiss clears dropped photos — same ambiguity as jobhub's

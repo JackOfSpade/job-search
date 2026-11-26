@@ -3,6 +3,11 @@ import { createHash } from 'node:crypto';
 // Project host validation messages to a closed vocabulary immediately. The
 // cause rows below never retain prompts, answers, prose, citation IDs, paths or
 // the messages themselves.
+// One-way job digest shared by every application diagnostic that must tell jobs
+// apart without retaining the raw id.
+export function applicationJobDigest(jobId) {
+  return typeof jobId === 'string' && jobId ? createHash('sha256').update(jobId).digest('hex').slice(0, 10) : 'unknown';
+}
 const rows = [];
 // The messages themselves, kept apart from the cause rows and never rendered
 // with them. A rejection message quotes the sentence it rejects, so it is
@@ -38,7 +43,7 @@ export function recordApplicationCorrectionCheck({ jobId, stage, errors = [] }) 
     if (!matched) counts.other = (counts.other || 0) + 1;
   }
   rows.push({ at: new Date().toISOString(), stage,
-    job: typeof jobId === 'string' && jobId ? createHash('sha256').update(jobId).digest('hex').slice(0, 10) : 'unknown',
+    job: applicationJobDigest(jobId),
     outcome: unique.length ? 'rejected' : 'passed',
     findings: unique.length, repeated: errors.length - unique.length, counts });
   if (rows.length > 60) rows.shift();
@@ -68,7 +73,7 @@ export function recordApplicationRejectionText({ jobId, stage, errors = [] }) {
   const unique = [...new Set((Array.isArray(errors) ? errors : []).filter(error => typeof error === 'string' && error))];
   if (!unique.length || typeof stage !== 'string' || !stage) return;
   pushRejectionText({ at: new Date().toISOString(), stage: stage.slice(0, 40),
-    job: typeof jobId === 'string' && jobId ? createHash('sha256').update(jobId).digest('hex').slice(0, 10) : 'unknown', unique });
+    job: applicationJobDigest(jobId), unique });
 }
 
 /** Newest first. Copies, so a renderer cannot change what the ring holds. */

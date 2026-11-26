@@ -2121,7 +2121,8 @@ export default [
           && canvas.includes('canvasFilePath: currentFile,\n    addToast,')
           && canvas.includes('enumerateAllNodes: navigation.enumerateAllNodes,')
           && canvas.includes('getNodes,\n    getEdges,\n    setNodes,')
-          && canvas.includes('onBeforeDelete={onBeforeDelete}')
+          && canvas.includes('onBeforeDelete={onBeforeDeleteGuarded}')
+          && canvas.includes('    return onBeforeDelete(request);\n  }, [onBeforeDelete, getNodes, addToast]);')
           && promptStart >= 0 && abortResolve > promptStart && abortReturn > abortResolve
           && deletionTextSettle > abortReturn
           && boardCancellation > deletionTextSettle

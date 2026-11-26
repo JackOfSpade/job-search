@@ -7,6 +7,8 @@
 // second Delete/Clear request while the first OS confirmation is still open).
 // Reference counts ensure settling one transaction cannot wake recovery while
 // another transaction still owns the deletion guard.
+import { isJobSearchRunOwnerType } from './jobRunOwner.js';
+
 const pendingJobWorkflowDeletions = new Map();
 const deletionLifecycleSubscribers = new Set();
 let deletionLifecycleRevision = 0;
@@ -95,7 +97,7 @@ export function collectJobBoardsAffectedByDeletion(nodes, edges, deletedWorkflow
     allNodes.push(node);
   });
   const deletedSearchIds = new Set(allNodes
-    .filter(node => node?.type === 'jobhub' && workflowIds.has(node.id))
+    .filter(node => isJobSearchRunOwnerType(node?.type) && workflowIds.has(node.id))
     .map(node => node.id));
   const liveEdges = Array.isArray(edges) ? edges : [];
   return allNodes.filter((node) => {
@@ -121,14 +123,14 @@ export function getClearCanvasRetainedNodes(nodes) {
   const items = Array.isArray(nodes) ? nodes : [];
   const lockedWorkflowIds = new Set(items
     .filter(node => (
-      (node?.type === 'jobhub' || node?.type === 'jobboard')
+      (isJobSearchRunOwnerType(node?.type) || node?.type === 'jobboard')
       && node.data?.locked
       && node.id
     ))
     .map(node => node.id));
   const removedWorkflowIds = new Set(items
     .filter(node => (
-      (node?.type === 'jobhub' || node?.type === 'jobboard')
+      (isJobSearchRunOwnerType(node?.type) || node?.type === 'jobboard')
       && !node.data?.locked
       && node.id
     ))
@@ -236,7 +238,7 @@ function settlePending(counts, ids) {
 }
 
 export function markJobWorkflowDeletionPending(nodes) {
-  return markPending(pendingJobWorkflowDeletions, nodes, ['jobhub', 'jobboard']);
+  return markPending(pendingJobWorkflowDeletions, nodes, ['jobhub', 'jobcoordinator', 'jobboard']);
 }
 
 export function settleJobWorkflowDeletion(ids) {
@@ -265,7 +267,7 @@ export function isJobWorkflowDeletionPending(nodeId) {
 const pendingJobWorkflowRelocations = new Map();
 
 export function markJobWorkflowRelocationPending(nodes) {
-  return markPending(pendingJobWorkflowRelocations, nodes, ['jobhub', 'jobboard', 'sellhub']);
+  return markPending(pendingJobWorkflowRelocations, nodes, ['jobhub', 'jobcoordinator', 'jobboard', 'sellhub']);
 }
 
 export function settleJobWorkflowRelocation(ids) {

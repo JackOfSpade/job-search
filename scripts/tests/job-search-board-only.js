@@ -39,7 +39,7 @@ export default [
       assert(search.includes('>Run Search</button>'), 'a compiled card offers Run Search');
       assert(search.includes("title: 'Already searched in the last 24 hours'"), 'a search refused by the 24-hour rule says so');
       assert(!search.includes('>Connect a Job Board to search.</p>'), 'the connect-a-Board hint is gone');
-      assert(search.includes("onSearchAgain={controlsLocked ? null : () => handleRerun({ frameSourceCards: false })}"),
+      assert(search.includes("onSearchAgain={controlsLocked || runsThroughCoordinatorReason ? null : () => handleRerun({ frameSourceCards: false })}"),
         'a finished card can search again');
       const done = readSource('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx');
       assert(done.includes('Search for new jobs') && done.includes('onSearchAgain'), 'the finished state renders the button');

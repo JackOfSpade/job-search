@@ -12,6 +12,7 @@ import { isRestorableMarketplaceRecovery } from './marketplaceRunRecovery.js';
 import { consolidateBoardCascadeNodes } from './jobLocationConsolidation.js';
 import { isLegacyUnscoredPlaceholder, UNSCORED_SCORE_STATUS } from './jobCardFilters.js';
 import { cyrb53 } from './cyrb53.js';
+import { isJobSearchRunOwnerType } from './jobRunOwner.js';
 import { OFFICIAL_POSTING_ROW_FIELDS } from '../../electron/ipc/officialPostingFields.js';
 
 // 53-bit string hash (cyrb53). A node's undo signature can run to tens of
@@ -135,7 +136,7 @@ const JOBCARD_SCORED_FIELDS = [
   'reasoning', 'careerDirection', 'requirementAssessments', 'materialGaps',
   'strengths', 'experienceAssessment', 'confidence', 'fitAssessment', 'rawScore',
   'adjustedScore', 'adjustments', 'calibration', 'scoreStatus', 'source', 'url', 'posted',
-  'language', 'resumeProfile', 'googleCardUrl', 'sourceJobKey', 'applySource', 'originHubId', 'careerSnapshotId',
+  'language', 'resumeProfile', 'googleCardUrl', 'sourceJobKey', 'applySource', 'originHubId', 'originMemberId', 'matchedMembers', 'careerSnapshotId',
   ...OFFICIAL_POSTING_ROW_FIELDS,
   // These arrived after the original on-canvas jobcard shape but can occur in
   // an unversioned/exported legacy canvas. Preserve them during the broad
@@ -802,7 +803,7 @@ export function sanitizeNodesForSave(nodes) {
   // being saved mid-run keep the older warned-only behavior.
   const hubStateById = new Map();
   for (const n of nodes) {
-    if (n.type === 'jobhub' || n.type === 'sellhub') hubStateById.set(n.id, n.data?.hubState || 'empty');
+    if (isJobSearchRunOwnerType(n.type) || n.type === 'sellhub') hubStateById.set(n.id, n.data?.hubState || 'empty');
   }
   let changed = false;
   const out = [];
@@ -907,7 +908,8 @@ export function sanitizeNodesForSave(nodes) {
     // is preserved across reload — like SellHub's 'comps-ready' — so the user
     // can resume. Its recovery buffers (pendingJobs / scrapeWarnings) are kept
     // by the conditional key list below; only the error banner is stripped.
-    const isJobSearch = n.type === 'jobhub';
+    // A Coordinator owns a run and its source cards like a Job Search, so its stuck states reset the same way.
+    const isJobSearch = isJobSearchRunOwnerType(n.type);
     const isJobBoard = n.type === 'jobboard';
     const isSellHub = n.type === 'sellhub';
     const isHub = isJobSearch || isSellHub;
@@ -918,8 +920,10 @@ export function sanitizeNodesForSave(nodes) {
     // empty card that hides those same results. Fresh searches still have no
     // scoredJobs and follow the normal empty-state recovery path below.
     const hasPersistedJobResults = isJobSearch
-      && Array.isArray(n.data?.scoredJobs)
-      && n.data.scoredJobs.length > 0;
+      && ((Array.isArray(n.data?.scoredJobs) && n.data.scoredJobs.length > 0)
+        // A Coordinator keeps no scoredJobs; its finished run is lastRunSummary,
+        // which the quit-pause and re-run resets already treat as results.
+        || (n.type === 'jobcoordinator' && !!n.data?.lastRunSummary));
     // Same idea for SellHub: 'researching' (price research in flight) still
     // has an already-confirmed data.product draft sitting on the node. Mirror
     // resetHandler's own manual-cancel branch (SellHubNode.jsx) so an

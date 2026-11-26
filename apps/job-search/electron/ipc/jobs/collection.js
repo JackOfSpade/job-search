@@ -19,6 +19,7 @@ import { makeJobPageStop } from '../jobPageStop.js';
 import { resolveIndeedPageBudgets } from '../../extractors/indeedBrowser.js';
 import { getJobsSettings } from '../../../../../shared/electron/ipc/settings.js';
 import { isJobOperationSupersededError } from '../../../../../shared/electron/ipc/jobs/analysisStore.js';
+import { foldPairProvenance, stampPairProvenance } from './coordinatorRun.js';
 export { resolveJobSearchLocation } from '../../../../../shared/electron/ipc/jobs/searchLocation.js';
 
 const DEFAULT_MAX_AGE_DAYS = 21;
@@ -302,6 +303,67 @@ export async function enrichLinkedInDescriptionsLocked(jobs, signal, options = {
   );
 }
 
+/**
+ * The per-platform "do not open this card" test a browser walk calls for every
+ * card before its detail is opened. Answers, in order: 'read' (an earlier
+ * blocked run of this platform read it), 'saved' (this run saved it before a
+ * pause), 'shown' (an earlier run showed it on this platform),
+ * 'read-on-another-platform' (this run already read the same job, with its
+ * text, on an earlier platform; G1) and 'shown-earlier-on-another-platform' (an
+ * earlier run showed it on another platform; G2). Anything else: false, open it.
+ *
+ * `readElsewhere` is createReadElsewhereRegistry(); `shownElsewhere` is
+ * createCrossPlatformShownMatcher(history). `allowReadElsewhere(card, kept)` lets
+ * the run veto a G1 skip whose kept copy is not a safe stand-in (outside the
+ * window or scope, or a platform some member does not use). `onSkip(reason,
+ * card, hit)` is told of each cross-platform skip so the run can count it.
+ */
+export function buildAlreadyReadHook({
+  sourceId, keyOf, readKeys = null, stagedKeys = null, seenListing = null,
+  readElsewhere = null, shownElsewhere = null, allowReadElsewhere = null, onSkip = null,
+} = {}) {
+  return (job) => {
+    // A card read off the page carries no platform name yet, and every lookup
+    // keys on it, so name the platform before asking.
+    const card = job?.source ? job : { ...job, source: sourceId };
+    const key = keyOf(card);
+    if (readKeys?.has(key) === true) return 'read';
+    if (stagedKeys?.has(key) === true) return 'saved';
+    if (seenListing?.(card) === true) return 'shown';
+    if (readElsewhere) {
+      const hit = readElsewhere.match(card, sourceId);
+      if (hit?.matched === true && (typeof allowReadElsewhere !== 'function' || allowReadElsewhere(card, hit.kept) === true)) {
+        onSkip?.('read-on-another-platform', card, hit);
+        return 'read-on-another-platform';
+      }
+    }
+    if (typeof shownElsewhere === 'function') {
+      const hit = shownElsewhere(card, sourceId);
+      if (hit?.matched === true) {
+        onSkip?.('shown-earlier-on-another-platform', card, hit);
+        return 'shown-earlier-on-another-platform';
+      }
+    }
+    return false;
+  };
+}
+
+/**
+ * The walkers (manualScraper.js, indeedBrowser.js, walkRules.js) know four
+ * verdicts. The two cross-platform reasons are counted by the run itself, so
+ * the walker sees them as 'saved': leave the card unopened, count it neither as
+ * read nor as shown by an earlier run (those counts feed the description-health
+ * denominator). The run hands the walkers this form of the hook and keeps the
+ * reason-returning form for its own use.
+ */
+export function walkerAlreadyReadTest(hook) {
+  if (typeof hook !== 'function') return hook;
+  return (job) => {
+    const verdict = hook(job);
+    return verdict === 'read-on-another-platform' || verdict === 'shown-earlier-on-another-platform' ? 'saved' : verdict;
+  };
+}
+
 // Focused concurrency seam: callers run their browser pass under the exact
 // lock used by production LinkedIn enrichment. Kept small so the unit suite
 // can prove cross-window exclusion without launching Chromium.
@@ -551,7 +613,11 @@ export function glassdoorPostedBucket(days) {
 // result view per query and skips a query whose view is already durable.
 // Glassdoor's load-more UI has no random-access URL, so it deliberately
 // replays its view and relies on staged rows/dedup rather than claiming a jump.
-export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', collectionLimits = null, countryScope = '') {
+// `pairs` (Coordinator runs only): the merged (query, location) pairs, index-
+// aligned to `queries`: { locations, countries, pageLimits, eligible }. Each
+// task then takes its own pair's location, country, page depth and source
+// eligibility; without it every task uses `location` and `countryScope` as before.
+export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', collectionLimits = null, countryScope = '', pairs = null) {
   const {
     onlySources = null,
     startPageBySource = null,
@@ -565,6 +631,13 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
     owedBySource = null,
     // sourceId → the run's AI page title screen (pageTitleScreen.js).
     titleScreenBySource = null,
+    // sourceId → async per-page lookup of saved employer posting text for the
+    // page's cards (task.options.prefillCards): those cards are kept without
+    // opening their page.
+    prefillBySource = null,
+    // Coordinator runs only: every card a results page showed, before the
+    // cross-query dedup, so savings statistics credit each pair that found it.
+    onSightings = null,
   } = opts;
   const limits = normalizeJobCollectionLimits(collectionLimits);
   const days = Math.max(1, Math.floor(maxAgeDays || DEFAULT_MAX_AGE_DAYS));
@@ -580,11 +653,21 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
   // one, while the market a board serves still has to be pinned. Falls back to
   // the filter's own country when both are present.
   const country = String(countryScope || '').trim();
-  const glassdoorCountry = normalizeLocationInput(loc || country).countryCode;
-  const glassdoorHost = glassdoorCountry === 'CA'
-    ? 'www.glassdoor.ca'
-    : 'www.glassdoor.com';
-  const locParam = (name) => loc ? `&${name}=${encodeURIComponent(loc)}` : '';
+  // Where a query searches. Single-brief runs have one answer; a Coordinator
+  // run has one per pair (its own location, country and Glassdoor host).
+  const buildWhere = (placeLoc, placeCountry) => {
+    const placeGlassdoorCountry = normalizeLocationInput(placeLoc || placeCountry).countryCode;
+    return {
+      loc: placeLoc,
+      country: placeCountry,
+      glassdoorHost: placeGlassdoorCountry === 'CA' ? 'www.glassdoor.ca' : 'www.glassdoor.com',
+      locParam: (name) => placeLoc ? `&${name}=${encodeURIComponent(placeLoc)}` : '',
+    };
+  };
+  const baseWhere = buildWhere(loc, country);
+  const whereFor = (queryIndex) => (pairs && Array.isArray(pairs.locations)
+    ? buildWhere(String(pairs.locations[queryIndex] ?? '').trim(), String(pairs.countries?.[queryIndex] ?? '').trim())
+    : baseWhere);
   // Browser pool extractors — only platforms that REQUIRE local browser rendering.
   // Indeed runs as a browser source in the search-jobs driver (not here); RemoteOK
   // and WeWorkRemotely are pure-HTTP and live in fetchHttpSources.
@@ -616,12 +699,19 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
   // the manual trio runs ZipRecruiter → Google → Glassdoor (Indeed runs first, but
   // it's a separate launcher handled in the search-jobs browser driver, not here).
   const pageCeiling = resolvePageCeiling(limits);
-  const pageBudgets = resolveBrowserPageBudgets(limits, queries.length);
-  const unlimitedPages = isUnlimitedPages(limits);
+  // A pair's depth is the deepest of the members that asked for it (null = Auto,
+  // which takes Auto's own per-query share of the run's queries).
+  const pairPageLimits = pairs && Array.isArray(pairs.pageLimits) ? pairs.pageLimits : null;
+  const autoPageBudgets = pairPageLimits ? resolveBrowserPageBudgets(null, queries.length) : null;
+  const pageBudgets = pairPageLimits
+    ? queries.map((_query, index) => pairPageLimits[index] ?? autoPageBudgets[index])
+    : resolveBrowserPageBudgets(limits, queries.length);
+  const unlimitedPagesFor = (queryIndex) => (pairPageLimits ? pairPageLimits[queryIndex] == null : isUnlimitedPages(limits));
+  const limitsFor = (queryIndex) => (pairPageLimits ? { ...limits, pagesPerPlatform: pairPageLimits[queryIndex] ?? null } : limits);
   const extractors = {
     ziprecruiter:    { extractor: ZIPRECRUITER_EXTRACTOR, config: ZIPRECRUITER_CONFIG, paginates: true,
                        urlPaginated: true, // first URL can jump to an arbitrary page → supports per-page resume
-                       urlFn: (q, page, sourceDays = days) => `https://www.ziprecruiter.com/jobs-search${page > 0 ? `/${page + 1}` : ''}?search=${encodeURIComponent(q)}${locParam('location')}&days=${sourceDays}` },
+                       urlFn: (q, page, sourceDays = days, where = baseWhere) => `https://www.ziprecruiter.com/jobs-search${page > 0 ? `/${page + 1}` : ''}?search=${encodeURIComponent(q)}${where.locParam('location')}&days=${sourceDays}` },
     // Glassdoor migrated to Next.js with infinite-scroll "Show more" pagination —
     // the old ?p=N URL param is silently ignored (every "page" returns page 1).
     // One URL load + the configured page count minus one button clicks replaces the old N-page walk.
@@ -637,9 +727,9 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
                        // source never under-fetches the requested window; the
                        // global client filter trims the extra tail. Above its
                        // largest bucket, omit fromAge and rely on the client.
-                       urlFn: (q, _page, sourceDays = days) => {
+                       urlFn: (q, _page, sourceDays = days, where = baseWhere) => {
                          const bucket = sourceDays === days ? glassdoorDays : glassdoorPostedBucket(sourceDays);
-                         return `https://${glassdoorHost}/Job/jobs.htm?sc.keyword=${encodeURIComponent(q)}${bucket ? `&fromAge=${bucket}` : ''}`;
+                         return `https://${where.glassdoorHost}/Job/jobs.htm?sc.keyword=${encodeURIComponent(q)}${bucket ? `&fromAge=${bucket}` : ''}`;
                        },
                        loadMoreSelector: '[data-test="load-more"]' },
     // Google Jobs: single-page scroll-loaded panel (ibp=htl;jobs). No pagination —
@@ -665,7 +755,7 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
                        // remote search was silently answered with jobs near
                        // whatever IP the run left from. The country is the correct
                        // scope precisely here, because remote IS nationwide.
-                       urlFn: (q) => `https://www.google.com/search?q=${encodeURIComponent(googleKeywordWithLocation(q, loc || country))}&udm=8` },
+                       urlFn: (q, _page, _sourceDays, where = baseWhere) => `https://www.google.com/search?q=${encodeURIComponent(googleKeywordWithLocation(q, where.loc || where.country))}&udm=8` },
   };
 
   const tasks = [];
@@ -698,6 +788,11 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
     let idx = 0;
     for (const q of querySubset) {
       const queryIndex = idx++;
+      // A source runs only for the pairs whose location it can serve.
+      if (typeof pairs?.eligible === 'function' && !pairs.eligible(sourceId, queryIndex)) continue;
+      const where = whereFor(queryIndex);
+      const unlimitedPages = unlimitedPagesFor(queryIndex);
+      const queryLimits = limitsFor(queryIndex);
       const queryPlan = startPageBySourceQuery?.[sourceId]?.[queryIndex];
       // Compatibility with callers/tests that supplied a text-keyed map before
       // the durable ledger became index-keyed. New recovery always uses the
@@ -718,7 +813,7 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
       // Do not even open a browser tab for a URL-paginated query whose durable
       // cursor has exhausted its original per-query allocation.
       if (urlPaginated && queryPlan?.durable === true && startPage > queryPageBudget) continue;
-      const base = { id: `${sourceId}-${queryIndex}`, sourceId, url: urlFn(q, startPage - 1, sourceDays), extractorJS: extractor, query: q, queryIndex };
+      const base = { id: `${sourceId}-${queryIndex}`, sourceId, url: urlFn(q, startPage - 1, sourceDays, where), extractorJS: extractor, query: q, queryIndex };
       // Glassdoor's location filter needs a numeric locId (its locKeyword text is
       // ignored). The scraper resolves it in-browser (CF-gated) just before nav and
       // appends &locId=&locT= to the URL — see resolveGlassdoorLocId.
@@ -737,14 +832,14 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
       // country you asked for — a header or label check would pass it. The
       // scraper records that caveat rather than reporting a country filter it
       // cannot deliver; see the nation-tier warning in manualScraper.js.
-      if (sourceId === 'glassdoor' && (loc || country)) {
-        base.resolveGlassdoorLocation = loc || country;
+      if (sourceId === 'glassdoor' && (where.loc || where.country)) {
+        base.resolveGlassdoorLocation = where.loc || where.country;
         // A location the user actually asked for is a HARD boundary: if its
         // locId cannot be verified the source is skipped rather than silently
         // widened to nationwide. A bare country on a REMOTE search is only a
         // market hint — nationwide is already the correct result there — so a
         // failed lookup must not turn a working Glassdoor run into zero rows.
-        if (!loc) base.glassdoorLocationSoftScope = true;
+        if (!where.loc) base.glassdoorLocationSoftScope = true;
       }
       // Fresh onPageScraped per query — makeJobPageStop's streak state
       // (outOfWindowStreak/staleStreak/seenKeys) must never be shared across
@@ -767,14 +862,16 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
           maxPages: queryPageBudget,
           unlimitedPages,
           maxAgeDays: sourceDays,
-          collectionLimits: limits,
+          collectionLimits: queryLimits,
           collectionStartTimestamp: sourceCollectionStartTimestamp,
           ...(typeof alreadyReadBySource?.[sourceId] === 'function' ? { isAlreadyRead: alreadyReadBySource[sourceId] } : {}),
           ...(typeof owedBySource?.[sourceId] === 'function' ? { isOwed: owedBySource[sourceId] } : {}),
           ...(typeof titleScreenBySource?.[sourceId] === 'function' ? { screenTitles: titleScreenBySource[sourceId] } : {}),
+          ...(typeof prefillBySource?.[sourceId] === 'function' ? { prefillCards: prefillBySource[sourceId] } : {}),
           startPageNum: startPage,
-          nextUrl: (page) => urlFn(q, page, sourceDays),
+          nextUrl: (page) => urlFn(q, page, sourceDays, where),
           onPageScraped,
+          ...(typeof onSightings === 'function' ? { onSightings } : {}),
           pageDelayMs: PAGE_DELAY_MS,
           ...(loadMoreSelector ? { loadMoreSelector } : {}),
         };
@@ -787,11 +884,14 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
           maxPages: queryPageBudget,
           unlimitedPages,
           maxAgeDays: sourceDays,
-          collectionLimits: limits,
+          collectionLimits: queryLimits,
           collectionStartTimestamp: sourceCollectionStartTimestamp,
           ...(typeof alreadyReadBySource?.[sourceId] === 'function' ? { isAlreadyRead: alreadyReadBySource[sourceId] } : {}),
           ...(typeof owedBySource?.[sourceId] === 'function' ? { isOwed: owedBySource[sourceId] } : {}),
+          ...(typeof titleScreenBySource?.[sourceId] === 'function' ? { screenTitles: titleScreenBySource[sourceId] } : {}),
+          ...(typeof prefillBySource?.[sourceId] === 'function' ? { prefillCards: prefillBySource[sourceId] } : {}),
           onPageScraped,
+          ...(typeof onSightings === 'function' ? { onSightings } : {}),
         };
       }
       tasks.push(base);
@@ -801,9 +901,13 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
 }
 
 /** Preserve original Indeed query positions/budgets while omitting terminal/exhausted slots. */
-export function selectIndeedResumePlan(queries, resumePlans, collectionLimits = null) {
+export function selectIndeedResumePlan(queries, resumePlans, collectionLimits = null, pairPageLimits = null) {
   const queryList = Array.isArray(queries) ? queries : [];
-  const originalBudgets = resolveIndeedPageBudgets(queryList.length, collectionLimits);
+  // Coordinator runs: each pair's own depth (null = Auto's share of the queries).
+  const autoBudgets = Array.isArray(pairPageLimits) ? resolveIndeedPageBudgets(queryList.length, null) : null;
+  const originalBudgets = Array.isArray(pairPageLimits)
+    ? queryList.map((_query, index) => pairPageLimits[index] ?? autoBudgets[index])
+    : resolveIndeedPageBudgets(queryList.length, collectionLimits);
   const indexes = queryList.map((_query, index) => index)
     .filter(index => resumePlans?.[index]?.terminal !== true && originalBudgets[index] > 0);
   return {
@@ -852,7 +956,7 @@ async function queryFanOut(queries, fetcher, signal, concurrency = Infinity, min
   if (!isFinite(concurrency) || concurrency >= queries.length) {
     // Fast path — all concurrent (original behaviour for most sources)
     results = await Promise.all(
-      queries.map(q => fetcher(q, signal).catch(err => onQueryError(q, err)))
+      queries.map((q, index) => fetcher(q, signal, index).catch(err => onQueryError(q, err)))
     );
   } else {
     results = new Array(queries.length);
@@ -877,12 +981,14 @@ async function queryFanOut(queries, fetcher, signal, concurrency = Infinity, min
           // of the rate-limit interval.
           if (waitMs > 0) await abortableDelay(waitMs, signal);
         }
-        results[idx] = await fetcher(queries[idx], signal).catch(err => onQueryError(queries[idx], err));
+        results[idx] = await fetcher(queries[idx], signal, idx).catch(err => onQueryError(queries[idx], err));
       }
     }
     await Promise.all(Array.from({ length: Math.min(concurrency, queries.length) }, worker));
   }
-  const items = dedupJobsAcrossSources(results.flatMap(r => r?.items || []));
+  // Coordinator runs stamp each row with the pair that found it; the copies
+  // of one listing share every pair before dedup keeps one of them.
+  const items = dedupJobsAcrossSources(foldPairProvenance(results.flatMap(r => r?.items || [])));
   // Severity-ranked, matching how the per-source rollup picks a card warning.
   // Taking the LAST query's warning let a `block` raised by query 1 be masked
   // by a trailing `info`, so a source that was actually walled could report a
@@ -1016,11 +1122,19 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
   // Only LinkedIn consumes it here: a query whose ledger entry is terminal was
   // already walked and checkpointed by this run, so it is not fetched again.
   queryPlansBySource = null,
+  // Coordinator runs only: { locations, eligible(sourceId, pairIndex), pageLimits },
+  // index-aligned to `queries`. Each query then searches its own pair's
+  // location, a source skips the pairs it cannot serve, and the rows of the
+  // fan-out sources are stamped with the pair that found them.
+  pairs = null,
   // Per-query durable checkpoint (the browser sources' page hook). LinkedIn
   // calls it once per cleanly finished query with that query's rows.
   stageQuery = null,
   // Unit-test seam only (request pacing); production never passes it.
   linkedInFetchOptions = null,
+  // Coordinator runs only: a card a later LinkedIn query returned again, which
+  // the cross-query dedup drops, so pair provenance credits that query too.
+  onSightings = null,
 } = {}) {
   // Route progress through the caller's recorder (emitProgress) so the five
   // pure-HTTP sources appear in jobsTelemetry.sourceEvents — without this they
@@ -1060,6 +1174,18 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
   // LinkedIn's walk plan, as { query, index } entries in the run's own query
   // positions so a checkpoint lands on the same ledger key a resume reads.
   const linkedInPlan = buildLinkedInQueryPlan(queries, queriesBySource?.linkedin, queryPlansBySource?.linkedin);
+  if (typeof pairs?.eligible === 'function') {
+    linkedInPlan.entries = linkedInPlan.entries.filter(entry => !Number.isSafeInteger(entry.index) || pairs.eligible('linkedin', entry.index));
+  }
+  // The pair's own location for a fan-out query (the run's location otherwise).
+  const pairLocationAt = (index) => (pairs && Array.isArray(pairs.locations) && typeof pairs.locations[index] === 'string'
+    ? pairs.locations[index].trim() : location);
+  const pairLimitsAt = (index) => (pairs && Array.isArray(pairs.pageLimits) ? { ...limits, pagesPerPlatform: pairs.pageLimits[index] ?? null } : limits);
+  const pairFetch = (sourceId, fetcher) => async (query, sig, index) => {
+    if (pairs && typeof pairs.eligible === 'function' && !pairs.eligible(sourceId, index)) return { items: [] };
+    const result = await fetcher(query, sig, pairLocationAt(index), pairLimitsAt(index));
+    return pairs && result && Array.isArray(result.items) ? { ...result, items: stampPairProvenance(result.items, index) } : result;
+  };
   // Rows LinkedIn already checkpointed per query. The whole-source stage at
   // the end writes only the rest, so a finished query's rows are appended once.
   const linkedInCheckpointed = new Set();
@@ -1069,9 +1195,9 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
   // fan-out resolves only after every query has settled.
   const countQueries = (sourceId, fetcher) => {
     let settled = 0;
-    return async (query, signal) => {
+    return async (query, signal, index) => {
       try {
-        return await fetcher(query, signal);
+        return await fetcher(query, signal, index);
       } finally {
         settled += 1;
         if (!signal?.aborted) send({ nodeId, sourceId, status: 'searching', completed: Math.min(settled, queryTotal), total: queryTotal });
@@ -1094,6 +1220,13 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
       send({ nodeId, sourceId: 'linkedin', status: 'searching', count, detail, completed: completed + linkedInPlan.skipped.length, total: queryTotal });
       }, {
         ...(linkedInFetchOptions && typeof linkedInFetchOptions === 'object' ? linkedInFetchOptions : {}),
+        ...(pairs && Array.isArray(pairs.locations) ? { locations: linkedInPlan.entries.map(entry => (Number.isSafeInteger(entry.index) ? pairLocationAt(entry.index) : location)) } : {}),
+        ...(typeof onSightings === 'function' ? {
+          onSighting: ({ queryIndex, jobs }) => {
+            const entry = linkedInPlan.entries[queryIndex];
+            if (Number.isSafeInteger(entry?.index)) onSightings({ sourceId: 'linkedin', queryIndex: entry.index, jobs });
+          },
+        } : {}),
         onQueryFinished: typeof stageQuery === 'function'
           ? async ({ queryIndex, query, jobs, pages }) => {
             const entry = linkedInPlan.entries[queryIndex];
@@ -1119,7 +1252,7 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
     } },
     // USAJobs now walks its pager to the provider's own reported total, which
     // for a broad keyword is ~1000 rows rather than the old single 150-row page.
-    { sourceId: 'usajobs',       fn: (s) => queryFanOut(queries, countQueries('usajobs', (q, sig) => fetchUSAJobs(q, apiKey, email, sig, daysForSource('usajobs'), location, usajobsRowBudget)), s, Infinity, 0, 'USAJobs API') },
+    { sourceId: 'usajobs',       fn: (s) => queryFanOut(queries, countQueries('usajobs', pairFetch('usajobs', (q, sig, where) => fetchUSAJobs(q, apiKey, email, sig, daysForSource('usajobs'), where, usajobsRowBudget))), s, Infinity, 0, 'USAJobs API') },
     { sourceId: 'remoteok',      fn: (s) => fetchRemoteOKJobs(queries, s, wholeFeedGeoTerms) },
     { sourceId: 'weworkremotely',fn: (s) => fetchWeWorkRemotelyJobs(queries, s, wholeFeedGeoTerms) },
     { sourceId: 'dice',          fn: async (s) => {
@@ -1132,7 +1265,7 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
       // only fetch descriptions for jobs that will actually be scored/shown.
       await warmDiceApiKey(s);
       logger.info(`[Dice API] Fan-out starting: ${queries.length} queries, 350ms interval`);
-      return queryFanOut(queries, countQueries('dice', (q, sig) => fetchDiceListings(q, location, sig, daysForSource('dice'), limits)), s, 4, 350, 'Dice API');
+      return queryFanOut(queries, countQueries('dice', pairFetch('dice', (q, sig, where, queryLimits) => fetchDiceListings(q, where, sig, daysForSource('dice'), queryLimits))), s, 4, 350, 'Dice API');
     }},
   ].filter(task => ACTIVE_SOURCE_ID_SET.has(task.sourceId) && (!onlySources || onlySources.has(task.sourceId)));
 
