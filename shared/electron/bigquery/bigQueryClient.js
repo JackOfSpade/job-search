@@ -76,6 +76,10 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
           const have = new Set((metadata.schema?.fields || []).map(field => field.name));
           const missing = spec.fields.filter(field => !have.has(field.name)).map(field => ({ ...field, mode: 'NULLABLE' }));
           if (missing.length) await table.setMetadata({ schema: { fields: [...(metadata.schema?.fields || []), ...missing] } });
+          // Clustering can change in place; it applies to data written afterwards.
+          if (JSON.stringify(metadata.clustering?.fields || []) !== JSON.stringify(spec.clustering)) {
+            await table.setMetadata({ clustering: { fields: spec.clustering } });
+          }
         }
         const view = dataset.table(`${name}_dedup`);
         const [viewExists] = await view.exists();
@@ -155,7 +159,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
    * nothing. Read the *_dedup views for one row per record.
    * Returns { rows, bytesProcessed }.
    */
-  async function query({ query: sql, params, types, maximumBytesBilled = DEFAULT_MAX_BYTES_BILLED, dryRun = false } = {}) {
+  async function query({ query: sql, params, types, maximumBytesBilled = DEFAULT_MAX_BYTES_BILLED, dryRun = false, jobTimeoutMs = null } = {}) {
     if (typeof sql !== 'string' || !sql.trim()) throw new Error('A query is required.');
     const bq = await client();
     const [job] = await bq.createQueryJob({
@@ -166,6 +170,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
       useLegacySql: false,
       dryRun,
       maximumBytesBilled: String(maximumBytesBilled),
+      ...(jobTimeoutMs ? { jobTimeoutMs: String(jobTimeoutMs) } : {}),
       labels: { app: 'job-search-store' },
     });
     const [metadata] = await job.getMetadata();

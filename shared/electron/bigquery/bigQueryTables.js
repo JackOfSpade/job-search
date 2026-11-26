@@ -85,7 +85,8 @@ export const BIGQUERY_TABLES = Object.freeze({
   // (sha256(key + contentHash + scrapedAt)); `record` is the full record.
   listing_archive: {
     description: 'Listing archive records (cards, details, sightings, tombstones), one row per recordId.',
-    clustering: ['platform', 'search_key', 'record_kind'],
+    // Clustered for the run-start snapshot: platform, then listing key.
+    clustering: ['platform', 'listing_key', 'search_key', 'record_kind'],
     fields: [
       ...ENVELOPE,
       col('schema_version', 'INT64', 'REQUIRED'), col('record_kind'), col('platform'),

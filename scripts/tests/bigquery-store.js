@@ -18,7 +18,7 @@ import { AI_REPLAY_MIRROR_PER_TASK_PER_DAY, boardListingEntries, mirrorAiReplayS
 import { BIGQUERY_TABLES, dedupViewSql } from '../../shared/electron/bigquery/bigQueryTables.js';
 import { createBigQueryClient } from '../../shared/electron/bigquery/bigQueryClient.js';
 import { runBigQueryBackfill } from '../../shared/electron/bigquery/bigQueryBackfill.js';
-import { onArchiveAppend, queryListingArchive, queryListingCoverage, ARCHIVE_APPEND_MAX_RECORDS } from '../../shared/electron/bigquery/listingArchiveStore.js';
+import { onArchiveAppend, queryListingArchive, queryListingArchiveSnapshot, queryListingCoverage, ARCHIVE_APPEND_MAX_RECORDS } from '../../shared/electron/bigquery/listingArchiveStore.js';
 import { appendJobListingStreamRecords } from '../../shared/electron/ipc/jobListingStream.js';
 
 function scratch() { return fs.mkdtempSync(path.join(os.tmpdir(), 'bigquery-store-')); }
@@ -283,6 +283,39 @@ export default [{
     assert.deepEqual(await queryListingCoverage({ searchKey: 'sk1', to: '2026-11-30', client }), [{ recordId: 'x' }]);
     assert.match(seen[2].query, /listing_coverage_dedup/);
     await assert.rejects(queryListingArchive({ client }), /search key/);
+  },
+}, {
+  name: 'bigquery: the archive snapshot returns the latest record per listing key and fails open on error or timeout',
+  async run() {
+    const seen = [];
+    const ok = { tableRef: name => `\`p.d.${name}\``, async query(options) { seen.push(options); return { rows: [{ listing_key: 'L1', record: '{"recordId":"r1"}' }, { listing_key: 'L2', record: 'not json' }] }; } };
+    const snap = await queryListingArchiveSnapshot({ platform: 'glassdoor', listingKeys: ['L1', 'L1', 'L2'], since: '2026-11-01', client: ok });
+    assert.equal(snap.ok, true);
+    assert.deepEqual([...snap.byListingKey.entries()], [['L1', { recordId: 'r1' }]]);
+    assert.deepEqual(seen[0].params.listingKeys, ['L1', 'L2']);
+    assert.deepEqual(seen[0].params.searchKeys, []);
+    assert.equal(seen[0].params.since, '2026-11-01T00:00:00.000Z');
+    assert.match(seen[0].query, /PARTITION BY listing_key ORDER BY scraped_at DESC/);
+    assert.ok(seen[0].jobTimeoutMs >= 1000 && seen[0].maximumBytesBilled > 0, 'the query is bounded server-side too');
+
+    const failing = { tableRef: n => n, async query() { throw new Error('Could not load the default credentials'); } };
+    const failed = await queryListingArchiveSnapshot({ platform: 'glassdoor', searchKeys: ['sk'], client: failing });
+    assert.equal(failed.ok, false);
+    assert.equal(failed.byListingKey.size, 0);
+    assert.match(failed.error, /credentials/);
+
+    const hanging = { tableRef: n => n, query: () => new Promise(() => {}) };
+    const started = Date.now();
+    const slow = await queryListingArchiveSnapshot({ platform: 'glassdoor', listingKeys: ['L1'], timeoutMs: 50, client: hanging });
+    assert.equal(slow.ok, false);
+    assert.match(slow.error, /timed out/);
+    assert.ok(Date.now() - started < 2000);
+
+    const throwingRef = { tableRef() { throw new Error('boom'); }, query: async () => ({ rows: [] }) };
+    assert.equal((await queryListingArchiveSnapshot({ platform: 'x', listingKeys: ['a'], client: throwingRef })).ok, false, 'never throws');
+    assert.equal((await queryListingArchiveSnapshot({ listingKeys: ['a'], client: ok })).ok, false, 'a platform is required');
+    assert.equal((await queryListingArchiveSnapshot({ platform: 'x', client: ok })).byListingKey.size, 0);
+    assert.equal(seen.length, 1, 'no keys means no query');
   },
 }, {
   name: 'bigquery: the outbox stops growing at its size cap and counts what it dropped',

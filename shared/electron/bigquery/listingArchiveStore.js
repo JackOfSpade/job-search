@@ -132,3 +132,67 @@ export async function queryListingCoverage({ searchKey, from = null, to = null, 
   });
   return rows.map(row => parse(row.record)).filter(Boolean);
 }
+
+// ---------------------------------------------------------------- run-start snapshot
+
+export const ARCHIVE_SNAPSHOT_TIMEOUT_MS = 10000;
+export const ARCHIVE_SNAPSHOT_MAX_KEYS = 20000;
+export const ARCHIVE_SNAPSHOT_MAX_ROWS = 200000;
+const SNAPSHOT_MAX_BYTES_BILLED = 5 * 1024 ** 3;
+
+const emptySnapshot = (error, startedAt) => ({ ok: false, byListingKey: new Map(), rows: 0, error, durationMs: Date.now() - startedAt });
+
+/**
+ * The run-start read: the latest archive record per listing key of one
+ * platform, for the given listing keys and/or search keys, scraped since
+ * `since` (ISO day or time; null = all time). One batched query.
+ *
+ * Fails open: never throws, and on a timeout (default 10 s), a query error, no
+ * credentials or no network it returns { ok: false, byListingKey: empty Map,
+ * error } so the run reads everything live. On success { ok: true,
+ * byListingKey: Map<listingKey, record>, rows, durationMs }. Records written
+ * minutes ago may not be loaded yet; callers treat a miss as "read live".
+ */
+export async function queryListingArchiveSnapshot({
+  platform, listingKeys = [], searchKeys = [], since = null,
+  timeoutMs = ARCHIVE_SNAPSHOT_TIMEOUT_MS, client = null,
+} = {}) {
+  const startedAt = Date.now();
+  try {
+    const plat = text(platform);
+    const keys = [...new Set((Array.isArray(listingKeys) ? listingKeys : []).map(text).filter(Boolean))];
+    const searches = [...new Set((Array.isArray(searchKeys) ? searchKeys : []).map(text).filter(Boolean))];
+    if (!plat) return emptySnapshot('A platform is required.', startedAt);
+    if (!keys.length && !searches.length) return { ok: true, byListingKey: new Map(), rows: 0, durationMs: 0 };
+    if (keys.length > ARCHIVE_SNAPSHOT_MAX_KEYS || searches.length > ARCHIVE_SNAPSHOT_MAX_KEYS) return emptySnapshot('Too many keys for one snapshot.', startedAt);
+    const bq = client || getBigQueryClient();
+    let timer = null;
+    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve('timeout'), Math.max(1, timeoutMs)); timer.unref?.(); });
+    const request = bq.query({
+      query: `SELECT listing_key, TO_JSON_STRING(record) AS record
+        FROM ${bq.tableRef(LISTING_ARCHIVE_TABLE)}
+        WHERE platform = @platform
+          AND (@since IS NULL OR recorded_at >= TIMESTAMP(@since))
+          AND listing_key IS NOT NULL
+          AND (listing_key IN UNNEST(@listingKeys) OR search_key IN UNNEST(@searchKeys))
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY listing_key ORDER BY scraped_at DESC, ingested_at DESC) = 1
+        LIMIT @maxRows`,
+      params: { platform: plat, since: stamp(since) ?? day(since), listingKeys: keys, searchKeys: searches, maxRows: ARCHIVE_SNAPSHOT_MAX_ROWS },
+      types: { since: 'STRING', listingKeys: ['STRING'], searchKeys: ['STRING'] },
+      maximumBytesBilled: SNAPSHOT_MAX_BYTES_BILLED,
+      jobTimeoutMs: Math.max(1000, timeoutMs),
+    }).then(result => ({ result }), error => ({ error }));
+    const outcome = await Promise.race([request, timeout]);
+    clearTimeout(timer);
+    if (outcome === 'timeout') return emptySnapshot(`Archive snapshot timed out after ${timeoutMs} ms.`, startedAt);
+    if (outcome.error) return emptySnapshot(String(outcome.error?.message || outcome.error).slice(0, 500), startedAt);
+    const byListingKey = new Map();
+    for (const row of outcome.result?.rows || []) {
+      const record = parse(row.record);
+      if (record && row.listing_key) byListingKey.set(row.listing_key, record);
+    }
+    return { ok: true, byListingKey, rows: byListingKey.size, durationMs: Date.now() - startedAt };
+  } catch (error) {
+    return emptySnapshot(String(error?.message || error).slice(0, 500), startedAt);
+  }
+}

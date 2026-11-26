@@ -240,6 +240,29 @@ await queryListingCoverage({ searchKey, from, to });                            
 Both return the original records as published. Rehydrated rows must pass the
 archive's own serving rules.
 
+**Run-start snapshot.** The archive is BigQuery-only, so a run reads it once
+at start:
+
+```js
+const snap = await queryListingArchiveSnapshot({ platform, listingKeys, searchKeys, since });
+// { ok, byListingKey: Map<listingKey, latestRecord>, rows, durationMs, error? }
+```
+
+- **One batched query** over `listing_archive`: one platform, rows with a
+  matching listing key or search key, `recorded_at >= since`. It keeps the
+  latest record per listing key, ordered by `scraped_at`, then `ingested_at`.
+- **Inputs are bounded:** each key list takes at most 20,000 keys.
+- **Fails open.** It never throws. After a 10 s timeout (`timeoutMs`), or on
+  any query, credential or network error, it returns
+  `{ ok: false, byListingKey: new Map() }`, and the run reads everything live.
+  - **Server-side bounds:** the job is cancelled after the same timeout and is
+    capped at 5 GB billed.
+  - **Lag:** records from the last few minutes may not be loaded yet, so a miss
+    always means "read live".
+- **Cost.** The table is clustered by `platform, listing_key, search_key,
+  record_kind` and partitioned by day, so `since` and `platform` prune the
+  scan. A live call against the empty table took 1.2 s.
+
 ## Cost (free tier: 10 GiB storage, 1 TiB queries a month; batch loads free)
 
 The free storage allowance is per month and covers the dataset's billed bytes.
