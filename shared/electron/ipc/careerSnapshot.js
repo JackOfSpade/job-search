@@ -41,6 +41,7 @@ import { calculateDatedTenure } from './jobFitAssessment.js';
 import { HANDOFF_CONCURRENCY, runAutomaticHandoffWorkers } from '../../src/utils/handoffScheduler.js';
 import { MAX_SOURCE_GROUNDING_QUOTE_CHARS } from './applicationSourceLimits.js';
 import { sha256Hex } from '../utils/sha256Hex.js';
+import { mirrorFile } from '../bigquery/bigQueryMirror.js';
 
 export {
   CAREER_PROFILE_AUDIT_SCHEMA, CAREER_PROFILE_COMPILE_SCHEMA, CAREER_PROFILE_MERGED_PAGE_SCHEMA, CAREER_PROFILE_PAGE_SCHEMA, CAREER_PROFILE_ACTIVE_CONTEXT_SCAN_SCHEMA,
@@ -5792,6 +5793,7 @@ export async function writeCareerSnapshotAtomically(root, snapshot) {
     // both unnecessary and unsafe: an attacker able to replace the final name
     // between link and chmod could redirect chmod through a symlink.
     await syncDirectory(directory);
+    mirrorFile('career-snapshots', destination, { content: bytes });
     return { snapshotId: snapshot.snapshotId, path: destination, created: true };
   } finally {
     await handle?.close().catch(() => {});

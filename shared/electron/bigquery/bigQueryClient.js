@@ -1,0 +1,193 @@
+/**
+ * The network side of the permanent BigQuery copy: a loader for the outbox
+ * (free batch load jobs, never streaming inserts), table setup, and a read API
+ * for batch queries.
+ *
+ * Credentials are Google application-default credentials
+ * (`gcloud auth application-default login`, kept outside the repo in
+ * ~/.config/gcloud). No key file is read or written by this code.
+ */
+import { BIGQUERY_DESTINATION, BIGQUERY_TABLES, dedupViewSql } from './bigQueryTables.js';
+
+const DEFAULT_MAX_BYTES_BILLED = 50 * 1024 ** 3; // 50 GB per query: a runaway guard well inside the free 1 TB/month.
+
+let BigQueryClass = null;
+async function bigQueryClass() {
+  if (!BigQueryClass) ({ BigQuery: BigQueryClass } = await import('@google-cloud/bigquery'));
+  return BigQueryClass;
+}
+
+/** Errors that mean BigQuery read the batch and rejected its rows. */
+export function isPermanentLoadError(error) {
+  const reasons = [
+    error?.errors?.[0]?.reason,
+    error?.response?.data?.error?.errors?.[0]?.reason,
+    error?.errorResult?.reason,
+  ].filter(Boolean);
+  return reasons.some(reason => reason === 'invalid' || reason === 'invalidQuery');
+}
+
+function loadError(message, { permanent = false, retryWithNewJobId = false, cause = null } = {}) {
+  const error = new Error(message);
+  error.permanent = permanent;
+  error.retryWithNewJobId = retryWithNewJobId;
+  if (cause) error.cause = cause;
+  error.code = cause?.code ?? null;
+  return error;
+}
+
+export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigquery = null } = {}) {
+  const { projectId, datasetId, location } = destination;
+  let clientPromise = null;
+  let ensured = null;
+
+  const client = () => {
+    if (bigquery) return Promise.resolve(bigquery);
+    if (!clientPromise) clientPromise = bigQueryClass().then(BigQuery => new BigQuery({ projectId, location }));
+    return clientPromise;
+  };
+
+  /** Create the dataset, tables and dedup views if missing; add new columns. Idempotent. */
+  async function ensureTables() {
+    if (ensured) return ensured;
+    ensured = (async () => {
+      const bq = await client();
+      const dataset = bq.dataset(datasetId);
+      const [datasetExists] = await dataset.exists();
+      if (!datasetExists) {
+        await bq.createDataset(datasetId, {
+          location,
+          storageBillingModel: 'PHYSICAL',
+          description: 'Job Search permanent append-only store (docs/bigquery-storage-design.md)',
+        });
+      }
+      for (const [name, spec] of Object.entries(BIGQUERY_TABLES)) {
+        const table = dataset.table(name);
+        const [exists] = await table.exists();
+        if (!exists) {
+          await dataset.createTable(name, {
+            schema: { fields: spec.fields },
+            timePartitioning: { type: 'DAY', field: 'recorded_at' },
+            clustering: { fields: spec.clustering },
+            description: spec.description,
+          });
+        } else {
+          const [metadata] = await table.getMetadata();
+          const have = new Set((metadata.schema?.fields || []).map(field => field.name));
+          const missing = spec.fields.filter(field => !have.has(field.name)).map(field => ({ ...field, mode: 'NULLABLE' }));
+          if (missing.length) await table.setMetadata({ schema: { fields: [...(metadata.schema?.fields || []), ...missing] } });
+        }
+        const view = dataset.table(`${name}_dedup`);
+        const [viewExists] = await view.exists();
+        if (!viewExists) {
+          await dataset.createTable(`${name}_dedup`, {
+            view: { query: dedupViewSql(name, { projectId, datasetId }), useLegacySql: false },
+            description: `${name}, one row per dedup_key (the first one loaded).`,
+          });
+        }
+      }
+    })();
+    try { await ensured; } catch (error) { ensured = null; throw error; }
+    return ensured;
+  }
+
+  async function jobOutcome(bq, jobId) {
+    const [metadata] = await bq.job(jobId, { location }).getMetadata();
+    return metadata;
+  }
+
+  async function waitForJob(bq, jobId) {
+    for (let delay = 1000; ; delay = Math.min(delay * 2, 15000)) {
+      const metadata = await jobOutcome(bq, jobId);
+      if (metadata?.status?.state === 'DONE') return metadata;
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+  }
+
+  /** Outbox loader: one sealed NDJSON batch -> one load job with a content-derived id. */
+  async function load({ table, filePath, jobId }) {
+    if (!BIGQUERY_TABLES[table]) throw loadError(`Unknown table ${table}`, { permanent: true });
+    try {
+      await ensureTables();
+    } catch (error) {
+      throw loadError(`BigQuery setup failed: ${error?.message || error}`, { cause: error });
+    }
+    const bq = await client();
+    let metadata;
+    try {
+      const [job] = await bq.dataset(datasetId).table(table).createLoadJob(filePath, {
+        jobId,
+        location,
+        sourceFormat: 'NEWLINE_DELIMITED_JSON',
+        writeDisposition: 'WRITE_APPEND',
+        createDisposition: 'CREATE_NEVER',
+        schema: { fields: BIGQUERY_TABLES[table].fields },
+        maxBadRecords: 0,
+      });
+      metadata = await waitForJob(bq, job.id);
+    } catch (error) {
+      const status = error?.code ?? error?.response?.status;
+      if (status === 409) {
+        // This batch's job already exists: an earlier reply was lost.
+        metadata = await waitForJob(bq, jobId).catch((inner) => { throw loadError(inner?.message || String(inner), { cause: inner }); });
+      } else if (isPermanentLoadError(error)) {
+        throw loadError(error?.message || String(error), { permanent: true, cause: error });
+      } else {
+        throw loadError(error?.message || String(error), { cause: error });
+      }
+    }
+    const failure = metadata?.status?.errorResult;
+    if (failure) {
+      const detail = (metadata.status.errors || []).slice(0, 5).map(item => item.message).join(' | ');
+      const message = `${failure.message || failure.reason}${detail ? ` — ${detail}` : ''}`;
+      if (failure.reason === 'invalid') throw loadError(message, { permanent: true });
+      // The job ran and failed for another reason: retry under a new id.
+      throw loadError(message, { retryWithNewJobId: true });
+    }
+    return { ok: true, outputRows: Number(metadata?.statistics?.load?.outputRows) || 0 };
+  }
+
+  /**
+   * Read API for batch work. `query` is GoogleSQL; name tables as
+   * tableRef('<table>'). `params` are named @params; `types` gives the type of
+   * a param that may be null. Pass dates as strings typed 'STRING' and cast in
+   * SQL (TIMESTAMP(@since)): a string typed 'TIMESTAMP' silently matches
+   * nothing. Read the *_dedup views for one row per record.
+   * Returns { rows, bytesProcessed }.
+   */
+  async function query({ query: sql, params, types, maximumBytesBilled = DEFAULT_MAX_BYTES_BILLED, dryRun = false } = {}) {
+    if (typeof sql !== 'string' || !sql.trim()) throw new Error('A query is required.');
+    const bq = await client();
+    const [job] = await bq.createQueryJob({
+      query: sql,
+      params,
+      ...(types ? { types } : {}),
+      location,
+      useLegacySql: false,
+      dryRun,
+      maximumBytesBilled: String(maximumBytesBilled),
+      labels: { app: 'job-search-store' },
+    });
+    const [metadata] = await job.getMetadata();
+    const bytesProcessed = Number(metadata?.statistics?.totalBytesProcessed) || 0;
+    if (dryRun) return { rows: [], bytesProcessed };
+    const [rows] = await job.getQueryResults();
+    return { rows, bytesProcessed };
+  }
+
+  const tableRef = name => `\`${projectId}.${datasetId}.${name}\``;
+
+  return { ensureTables, load, query, tableRef, destination: { projectId, datasetId, location } };
+}
+
+let shared = null;
+/** The process-wide client for the configured destination. */
+export function getBigQueryClient() {
+  if (!shared) shared = createBigQueryClient();
+  return shared;
+}
+
+/** Read API: one batch query against the permanent copy (see createBigQueryClient().query). */
+export function queryBigQuery(options) {
+  return getBigQueryClient().query(options);
+}

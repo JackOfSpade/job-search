@@ -21,6 +21,7 @@
 import electronPkg from 'electron';
 import fs from 'fs';
 import path from 'path';
+import { mirrorBugReport } from '../../bigquery/bigQueryStoreHooks.js';
 
 const { app } = electronPkg;
 
@@ -167,6 +168,7 @@ export async function writeSavedBugReport(markdown) {
   const dir = savedBugReportDir();
   await fs.promises.mkdir(dir, { recursive: true });
   const filePath = await writeCollisionFreeReport(dir, new Date(), markdown);
+  mirrorBugReport(filePath, markdown);
 
   // The report just landed successfully. Retention cleanup is best-effort, so
   // a transient directory/listing failure cannot turn that success into a

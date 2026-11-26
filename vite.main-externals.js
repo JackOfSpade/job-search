@@ -18,6 +18,9 @@ export const MAIN_PROCESS_EXTERNALS = [
   // destructure '__extends'" at main.cjs load) — resolve it from
   // node_modules at runtime like the other externals.
   'pdf-lib',
+  // The BigQuery client (google-auth-library, gaxios, teeny-request) reads
+  // package files at runtime; keep it in node_modules like the others.
+  '@google-cloud/bigquery',
 ]
 
 // Rollup's array form matches exact ids only, so a deep import such as

@@ -39,6 +39,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { listingContentText } from '../../../../../shared/src/utils/listingContent.js';
 import { normalizeJobListingStreamPosition } from '../../../../../shared/electron/ipc/jobListingStream.js';
+import { mirrorBoardListingRecords } from '../../../../../shared/electron/bigquery/bigQueryStoreHooks.js';
 
 export const BOARD_LISTING_STATES = Object.freeze(['scored', 'filtered', 'waiting', 'unscored', 'dropped']);
 export const BOARD_LISTING_DROP_REASONS = Object.freeze(['seen', 'applied', 'deleted', 'language', 'role', 'settings']);
@@ -261,6 +262,7 @@ export async function appendBoardListingRecords(storePath, records, { now } = {}
       await handle.close();
     }
     for (const record of stamped) applyRecord(state, record);
+    mirrorBoardListingRecords(storePath, stamped);
     cache.set(storePath, { signature: await fileSignature(storePath), state });
     return state;
   });

@@ -7,6 +7,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { mirrorAiReplaySample, mirrorAiUsageRow } from '../bigquery/bigQueryStoreHooks.js';
 
 const AI_REPLAY_SAMPLES_DIR = 'ai-replay-samples';
 export const AI_USAGE_FILE = 'claude-task-usage.jsonl';
@@ -108,6 +109,7 @@ export function recordAiReplaySample(sample) {
     ensurePrivateDir(taskDir);
     // The capture time is the file prefix, so a lexicographic sort is chronological.
     const file = writeUnique(taskDir, `${at.replace(/[:.]/gu, '-')}-${hash}`, `${JSON.stringify(row)}\n`);
+    if (file) mirrorAiReplaySample(file, row);
     pruneTaskDir(taskDir);
     return file;
   } catch {
@@ -124,6 +126,7 @@ export function recordAiUsage(row) {
     const file = path.join(root, AI_USAGE_FILE);
     const line = `${JSON.stringify({ ...row, at: isoTime(row.at) })}\n`;
     fs.appendFileSync(file, line, { mode: 0o600 });
+    mirrorAiUsageRow({ ...row, at: isoTime(row.at) });
     try { fs.chmodSync(file, 0o600); } catch { /* mode is best-effort hardening */ }
     return file;
   } catch {

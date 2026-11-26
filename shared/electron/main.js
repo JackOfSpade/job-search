@@ -3,7 +3,8 @@ const { app, BrowserWindow, Menu, protocol, nativeImage } = electronPkg;
 import path from 'path';
 import { registerFilesystemHandlers } from './ipc/filesystem.js';
 import { appHas, appRole } from './appRole.js';
-import { appJobHandlerDefaults, appJobHandlerGroups, appModules, runAppModules } from './appModules.js';
+import { addAppModule, appJobHandlerDefaults, appJobHandlerGroups, appModules, runAppModules } from './appModules.js';
+import { startBigQueryMirror, stopBigQueryMirror } from './bigquery/bigQueryMirror.js';
 import { configureCareerSnapshotDataRoot } from './ipc/jobs/careerInput.js';
 import { registerJobsHandlersWithDependencies } from './ipc/jobs/registration.js';
 import { recheckClaudeUsageAfterWake } from './ipc/claudePause.js';
@@ -1339,6 +1340,12 @@ if (!gotTheLock) {
         configureSharedJobsHistoryRoot(sharedRoot);
         // Lets the other app grey the boxes for this app's modules while it is closed.
         stopAppPresence = startAppPresence(sharedRoot, appRole());
+        // Permanent append-only BigQuery copy of the job data (docs/bigquery-storage-design.md).
+        // Local files stay the runtime store; this only queues rows in a shared outbox.
+        if (!isBackgroundE2E) {
+          void startBigQueryMirror({ root: sharedRoot, app: appRole(), logger }).catch(error => logger.warn(`[bigquery] mirror not started: ${error?.message || error}`));
+          addAppModule({ shutdown: () => stopBigQueryMirror() });
+        }
       }
     }
     handleSafe('is-other-app-running', async (_event, { role } = {}) => ({

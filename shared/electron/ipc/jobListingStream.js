@@ -49,6 +49,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { sourceJobKey } from '../../src/utils/jobIdentity.js';
+import { mirrorListingStreamRecords } from '../bigquery/bigQueryMirror.js';
 
 export const JOB_LISTING_STREAM_VERSION = 1;
 export const JOB_LISTING_STREAM_RECORD_TYPES = Object.freeze(['listing', 'update', 'status', 'member-outcomes']);
@@ -238,6 +239,7 @@ export async function appendJobListingStreamRecords(root, streamId, records, { n
     } finally {
       await handle.close();
     }
+    mirrorListingStreamRecords(streamId, good);
     return { appended: good.length, skipped };
   });
 }

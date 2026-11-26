@@ -47,6 +47,7 @@ import {
   isParallelLimitSignal, isParallelToolName, noteParallelLimit, parallelBlocked, parallelExhaustedError, parallelMcpServers,
   parallelPlainLeads, parallelSearchNotice, PARALLEL_EXHAUSTED_CODE, readParallelKey, resetParallelLimit,
 } from './parallelSearch.js';
+import { mirrorAiUsageRow } from '../bigquery/bigQueryStoreHooks.js';
 
 export const CLAUDE_TASK_CONCURRENCY = 4;
 export const CLAUDE_TASK_USAGE_FILE = 'claude-task-usage.jsonl';
@@ -659,7 +660,7 @@ export function startClaudeTaskWorker({ userData, nativeImage = null, getAllWind
     onActivityChange: snapshot => broadcast(withStandaloneActivity(snapshot)),
     onUsageLimit: reportClaudeUsageLimit,
     recordUsage: (row) => {
-      if (usageFile) void fs.promises.appendFile(usageFile, `${JSON.stringify(row)}\n`, { mode: 0o600 }).catch(() => {});
+      if (usageFile) void fs.promises.appendFile(usageFile, `${JSON.stringify(row)}\n`, { mode: 0o600 }).then(() => mirrorAiUsageRow(row), () => {});
     },
   });
   const worker = Object.freeze({

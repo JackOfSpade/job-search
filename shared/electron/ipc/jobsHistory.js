@@ -30,6 +30,7 @@ import { atomicWriteFile } from '../utils/atomicWrite.js';
 import { withCrossProcessLock } from '../utils/crossProcessLock.js';
 import { roleScreenTargetsKey } from './jobRoleScreenVerdicts.js';
 import crypto from 'node:crypto';
+import { mirrorJobsHistoryCsv } from '../bigquery/bigQueryMirror.js';
 export { dedupKeysFor } from '../../src/utils/jobListingIdentity.js';
 
 // "Already seen" retention window for suppressing re-shown jobs. Deliberately a
@@ -455,6 +456,7 @@ async function appendJobsHistoryLocked(canvasFilePath, filePath, jobs) {
     const content = `${HEADER}\n${body}\n`;
 
     await atomicWriteHistory(filePath, content);
+    mirrorJobsHistoryCsv(filePath, content);
 
     return { written: newRows.length, pruned, unreadable, skips };
   } catch (err) {
@@ -760,6 +762,7 @@ async function appendHistoryV2(canvasFilePath, rows, { brief, briefKey } = {}, s
         .map(r => [r.seen_date, r.source, r.company, r.title, r.location || '', r.url, r.brief, r.state, r.briefKey].map(csvEscape).join(','))
         .join('\n');
       await atomicWriteHistory(filePath, `${HEADER_V2}\n${body}\n`);
+      mirrorJobsHistoryCsv(filePath, `${HEADER_V2}\n${body}\n`);
       return { written: added.length, pruned, replaced };
     });
   } catch (err) {

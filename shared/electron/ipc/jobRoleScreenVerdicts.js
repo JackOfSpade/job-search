@@ -27,6 +27,7 @@ import { createFifoLock } from './asyncMutex.js';
 import { atomicWriteFile } from '../utils/atomicWrite.js';
 import { withCrossProcessLock } from '../utils/crossProcessLock.js';
 import { sharedAppDataRoot } from './sharedAppData.js';
+import { mirrorRoleScreenVerdicts } from '../bigquery/bigQueryStoreHooks.js';
 
 const FILE_NAME = 'job-role-screen-verdicts.json';
 // 3: the screen also removes test/placeholder postings, so a 'match' saved
@@ -188,6 +189,7 @@ export function createJobRoleScreenVerdictStore(dir, { maxEntries = ROLE_SCREEN_
     });
     cache = entries;
     cacheStamp = await stamp();
+    mirrorRoleScreenVerdicts(doc.entries);
   }
 
   // Read-modify-write under the cross-process lock: the file is re-read INSIDE

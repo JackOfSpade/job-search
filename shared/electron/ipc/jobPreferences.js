@@ -23,6 +23,7 @@ import {
 import { sourceJobKey } from '../../src/utils/jobIdentity.js';
 import { createDependencyReadyQueue, HANDOFF_CONCURRENCY, mapAutomaticHandoffs, runAutomaticHandoffWorkers } from '../../src/utils/handoffScheduler.js';
 import { checkPromptFits } from './llm.js';
+import { mirrorResearchCacheEntries } from '../bigquery/bigQueryStoreHooks.js';
 
 const PREFERENCE_PLAN_UNIQUENESS_SUFFIX = "--- UNIQUENESS CHECK ---\nNo two preferences, soft and strict combined, may have the same criterion text, ignoring case; every preference id must be unique across softPreferences and strictRequirements.";
 const PREFERENCE_LISTING_CORRECTION_TEMPLATES = templatesFor('listing.');
@@ -1236,6 +1237,7 @@ async function flushPersistedResearchCache() {
         fs, mkdir: true, flag: null, tempPath: () => `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`, cleanup: 'rm',
       });
       researchCacheStamp = await researchCacheFileStamp(file);
+      mirrorResearchCacheEntries(keys.map(key => [key, merged.get(key)]));
     });
   } catch {
     // Keep the answers for a later flush instead of losing them.

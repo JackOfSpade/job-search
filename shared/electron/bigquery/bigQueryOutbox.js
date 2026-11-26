@@ -1,0 +1,434 @@
+/**
+ * Local outbox for the permanent BigQuery copy.
+ *
+ * Writers never wait on the network: a mirrored record becomes one NDJSON row
+ * in memory, is appended to `<outbox>/open/<table>.ndjson` within a few
+ * seconds, and a flusher later seals each open file and loads it with a free
+ * batch load job. Both apps share the outbox, so every file operation runs under
+ * a cross-process lock.
+ *
+ *   <shared>/bigquery-outbox/
+ *     open/<table>.ndjson                 rows not yet sealed (append-only)
+ *     sealed/<table>__<stamp>__<id>.ndjson  batches waiting for a load job
+ *     failed/<same name>                  batches BigQuery rejected (kept, never deleted)
+ *     seen/<table>.keys                   dedup keys already loaded (recent ones)
+ *     state.json                          backoff, last error, totals, backfill marks
+ *     append.lock / flush.lock            cross-process locks
+ *
+ * Idempotency: each row carries a dedup_key; a key already loaded or already
+ * queued in this process is dropped, and the *_dedup views hide any duplicate
+ * that slips through (two processes, a lost seen file). Each load job's id is
+ * derived from its batch's content, so a load whose reply was lost is found
+ * again instead of loaded twice.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { withCrossProcessLock } from '../utils/crossProcessLock.js';
+import { BIGQUERY_TABLES, isBigQueryTable } from './bigQueryTables.js';
+
+const BUFFER_FLUSH_MS = 2000;
+const BUFFER_MAX_ROWS = 2000;
+const SEAL_MAX_BYTES = 64 * 1024 * 1024;
+const NEWLINE = Buffer.from('\n');
+const SEEN_KEEP = 300000;
+const BACKOFF_BASE_MS = 60 * 1000;
+const BACKOFF_MAX_MS = 6 * 60 * 60 * 1000;
+// A flush can run long (a backfill); a dead owner is still detected by its pid.
+const FLUSH_LOCK = { staleMs: 6 * 60 * 60 * 1000, timeoutMs: 2000 };
+const APPEND_LOCK = { staleMs: 30000, timeoutMs: 15000 };
+
+let config = null; // { dir, app, now }
+let buffer = new Map(); // table -> rows[]
+let bufferRows = 0;
+let bufferTimer = null;
+const seen = new Map(); // table -> { set: Set of loaded keys, loaded: boolean }
+const queuedKeys = new Map(); // table -> Set of keys this process queued
+
+function hashHex(text, length = 32) {
+  return crypto.createHash('sha256').update(text).digest('hex').slice(0, length);
+}
+
+/** Canonical JSON: object keys sorted, so equal content hashes equally. */
+export function stableStringify(value) {
+  if (value === undefined) return 'null';
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  const keys = Object.keys(value).filter(key => value[key] !== undefined).sort();
+  return `{${keys.map(key => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
+}
+
+export function bigQueryDedupKey(table, identity) {
+  return hashHex(`${table}\n${stableStringify(identity)}`);
+}
+
+function toTimestamp(value, fallback) {
+  if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString();
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return new Date(value).toISOString();
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+  }
+  return fallback;
+}
+
+export function configureBigQueryOutbox({ root, app = null, now = () => Date.now() } = {}) {
+  if (bufferTimer) { clearTimeout(bufferTimer); bufferTimer = null; }
+  buffer = new Map();
+  bufferRows = 0;
+  seen.clear();
+  queuedKeys.clear();
+  config = typeof root === 'string' && path.isAbsolute(root)
+    ? { dir: path.join(root, 'bigquery-outbox'), app, now }
+    : null;
+  return config ? config.dir : null;
+}
+
+export function bigQueryOutboxDir() {
+  return config?.dir || null;
+}
+
+export function isBigQueryOutboxConfigured() {
+  return Boolean(config);
+}
+
+const sub = (...parts) => path.join(config.dir, ...parts);
+
+async function ensureDirs() {
+  for (const name of ['open', 'sealed', 'failed', 'seen']) {
+    await fs.promises.mkdir(sub(name), { recursive: true, mode: 0o700 });
+  }
+}
+
+// Keys already loaded (read once from seen/<table>.keys, then kept current).
+async function seenFor(table) {
+  let entry = seen.get(table);
+  if (entry?.loaded) return entry.set;
+  if (!entry) { entry = { set: new Set(), loaded: false }; seen.set(table, entry); }
+  try {
+    const text = await fs.promises.readFile(sub('seen', `${table}.keys`), 'utf8');
+    for (const key of text.split('\n').filter(Boolean).slice(-SEEN_KEEP)) entry.set.add(key);
+  } catch { /* no seen file yet */ }
+  entry.loaded = true;
+  return entry.set;
+}
+
+function trimSet(set) {
+  if (set.size <= SEEN_KEEP * 2) return set;
+  return new Set([...set].slice(-SEEN_KEEP));
+}
+
+// Keys queued by this process, so a store rewritten whole re-queues only what changed.
+function rememberQueued(table, key) {
+  const set = queuedKeys.get(table) || new Set();
+  set.add(key);
+  queuedKeys.set(table, trimSet(set));
+}
+
+/**
+ * Build one table row: the envelope plus `columns`. `identity` is what makes
+ * the record itself (usually its natural id plus its content); `recordedAt` is
+ * the store's own time for it.
+ */
+export function buildBigQueryRow(table, { identity, recordedAt, columns = {}, app } = {}) {
+  if (!isBigQueryTable(table)) throw new Error(`Unknown BigQuery table: ${table}`);
+  const nowIso = new Date(config?.now?.() ?? Date.now()).toISOString();
+  const row = {
+    dedup_key: bigQueryDedupKey(table, identity ?? columns),
+    recorded_at: toTimestamp(recordedAt, nowIso),
+    ingested_at: nowIso,
+    app: app ?? config?.app ?? null,
+  };
+  const known = new Set(BIGQUERY_TABLES[table].fields.map(field => field.name));
+  for (const [name, value] of Object.entries(columns)) {
+    if (!known.has(name)) throw new Error(`Column ${name} is not in BigQuery table ${table}`);
+    if (value === undefined) continue;
+    row[name] = value;
+  }
+  return row;
+}
+
+/**
+ * Queue rows for the permanent copy. Never throws to the caller and never
+ * waits on the network; returns how many rows were queued (0 when the outbox
+ * is not configured, e.g. in tests or with the mirror switched off).
+ */
+export function enqueueBigQueryRows(table, rows) {
+  if (!config || !isBigQueryTable(table) || !Array.isArray(rows) || !rows.length) return 0;
+  let queued = 0;
+  const loaded = seen.get(table)?.set;
+  for (const row of rows) {
+    if (!row || typeof row.dedup_key !== 'string') continue;
+    if (queuedKeys.get(table)?.has(row.dedup_key) || loaded?.has(row.dedup_key)) continue;
+    rememberQueued(table, row.dedup_key);
+    if (!buffer.has(table)) buffer.set(table, []);
+    buffer.get(table).push(row);
+    bufferRows += 1;
+    queued += 1;
+  }
+  if (bufferRows >= BUFFER_MAX_ROWS) void flushBigQueryBuffer().catch(() => {});
+  else if (queued && !bufferTimer) {
+    bufferTimer = setTimeout(() => { bufferTimer = null; void flushBigQueryBuffer().catch(() => {}); }, BUFFER_FLUSH_MS);
+    bufferTimer.unref?.();
+  }
+  return queued;
+}
+
+/** Append the in-memory rows to the open outbox files. */
+export async function flushBigQueryBuffer() {
+  if (!config) return 0;
+  if (bufferTimer) { clearTimeout(bufferTimer); bufferTimer = null; }
+  if (!bufferRows) return 0;
+  const pending = buffer;
+  buffer = new Map();
+  bufferRows = 0;
+  let written = 0;
+  try {
+    await ensureDirs();
+    await withCrossProcessLock(sub('append.lock'), async () => {
+      for (const [table, rows] of pending) {
+        // Drop rows a seen file (another process, an earlier session) already holds.
+        const known = await seenFor(table);
+        const fresh = rows.filter(row => !known.has(row.dedup_key));
+        if (!fresh.length) continue;
+        const text = fresh.map(row => JSON.stringify(row)).join('\n') + '\n';
+        await fs.promises.appendFile(sub('open', `${table}.ndjson`), text, { encoding: 'utf8', mode: 0o600 });
+        written += fresh.length;
+      }
+    }, APPEND_LOCK);
+  } catch (error) {
+    // Put the rows back so a later flush retries them.
+    for (const [table, rows] of pending) {
+      if (!buffer.has(table)) buffer.set(table, []);
+      buffer.get(table).unshift(...rows);
+      bufferRows += rows.length;
+    }
+    throw error;
+  }
+  return written;
+}
+
+const batchName = (table) => `${table}__${new Date(config.now()).toISOString().replace(/[:.]/g, '-')}__${crypto.randomBytes(4).toString('hex')}.ndjson`;
+
+/**
+ * Seal every non-empty open file into a batch: a rename, so the append lock is
+ * held only for an instant. Oversized batches are split later, outside it.
+ */
+async function sealOpenFiles() {
+  const sealed = [];
+  await withCrossProcessLock(sub('append.lock'), async () => {
+    const names = await fs.promises.readdir(sub('open')).catch(() => []);
+    for (const name of names) {
+      if (!name.endsWith('.ndjson')) continue;
+      const table = name.slice(0, -'.ndjson'.length);
+      if (!isBigQueryTable(table)) continue;
+      const source = sub('open', name);
+      const stat = await fs.promises.stat(source).catch(() => null);
+      if (!stat?.size) continue;
+      const target = batchName(table);
+      await fs.promises.rename(source, sub('sealed', target));
+      sealed.push(target);
+    }
+  }, APPEND_LOCK);
+  return sealed;
+}
+
+/**
+ * Stream-split a sealed batch larger than maxBytes into line-aligned batches.
+ * Splits on the byte 0x0A only: readline would also split on U+2028/U+2029,
+ * which JSON.stringify leaves unescaped inside strings.
+ */
+async function splitOversizedBatch(name, maxBytes = SEAL_MAX_BYTES) {
+  const source = sub('sealed', name);
+  const stat = await fs.promises.stat(source).catch(() => null);
+  if (!stat || stat.size <= maxBytes) return [name];
+  const table = name.split('__')[0];
+  const parts = [];
+  let out = null;
+  let bytes = 0;
+  const close = async () => { if (out) { await new Promise((resolve, reject) => out.end(error => (error ? reject(error) : resolve()))); out = null; } };
+  const writeLine = async (line) => {
+    if (!line.length) return;
+    const size = line.length + 1;
+    if (out && bytes + size > maxBytes) await close();
+    if (!out) {
+      const part = batchName(table);
+      parts.push(part);
+      out = fs.createWriteStream(sub('sealed', `${part}.partial`), { mode: 0o600, flags: 'wx' });
+      bytes = 0;
+    }
+    if (!out.write(Buffer.concat([line, NEWLINE]))) await new Promise(resolve => out.once('drain', resolve));
+    bytes += size;
+  };
+  let carry = Buffer.alloc(0);
+  for await (const chunk of fs.createReadStream(source)) {
+    let data = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+    let start = 0;
+    for (let index = data.indexOf(0x0a); index !== -1; index = data.indexOf(0x0a, start)) {
+      await writeLine(data.subarray(start, index));
+      start = index + 1;
+    }
+    carry = Buffer.from(data.subarray(start));
+    data = null;
+  }
+  await writeLine(carry);
+  await close();
+  // Publish the parts, then drop the original: a crash before the rm leaves
+  // both, and the duplicate rows share dedup keys.
+  for (const part of parts) await fs.promises.rename(sub('sealed', `${part}.partial`), sub('sealed', part));
+  await fs.promises.rm(source, { force: true });
+  return parts;
+}
+
+export async function readBigQueryOutboxState() {
+  if (!config) return null;
+  try { return JSON.parse(await fs.promises.readFile(sub('state.json'), 'utf8')); } catch { return {}; }
+}
+
+async function writeState(state) {
+  const tmp = sub(`state.json.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
+  await fs.promises.writeFile(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
+  await fs.promises.rename(tmp, sub('state.json'));
+}
+
+/** Update state.json under the append lock (both apps write it). */
+export async function updateBigQueryOutboxState(mutate) {
+  if (!config) return null;
+  await ensureDirs();
+  return withCrossProcessLock(sub('append.lock'), async () => {
+    const state = (await readBigQueryOutboxState()) || {};
+    const next = mutate(state) || state;
+    await writeState(next);
+    return next;
+  }, APPEND_LOCK);
+}
+
+export function bigQueryBackoffMs(failures) {
+  const exp = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.max(0, failures - 1));
+  return Math.round(exp * (0.75 + Math.random() * 0.5));
+}
+
+function loadJobId(table, batchHash, attempt) {
+  return `outbox_${table}_${batchHash}_${attempt}`;
+}
+
+/**
+ * Seal open rows and load every sealed batch with `loader`:
+ *   loader.load({ table, filePath, jobId }) -> { ok: true } | throws
+ * A thrown error with `permanent: true` means BigQuery rejected the batch's
+ * rows; the batch moves to failed/ and is kept. Any other error is transient:
+ * the flush stops, backs off and retries later. `force` ignores the backoff.
+ */
+export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes = SEAL_MAX_BYTES } = {}) {
+  if (!config) return { skipped: 'not-configured' };
+  if (!loader || typeof loader.load !== 'function') return { skipped: 'no-loader' };
+  await flushBigQueryBuffer().catch(() => {});
+  await ensureDirs();
+  const state = (await readBigQueryOutboxState()) || {};
+  if (!force && Number(state.nextAttemptAt) > config.now()) return { skipped: 'backoff', nextAttemptAt: state.nextAttemptAt };
+  try {
+    return await withCrossProcessLock(sub('flush.lock'), async () => {
+      await sealOpenFiles();
+      const names = [];
+      for (const name of (await fs.promises.readdir(sub('sealed'))).filter(entry => entry.endsWith('.ndjson')).sort()) {
+        names.push(...await splitOversizedBatch(name, maxBatchBytes));
+      }
+      const result = { loadedBatches: 0, loadedRows: 0, failedBatches: 0, remainingBatches: names.length };
+      for (const name of names) {
+        const table = name.split('__')[0];
+        const filePath = sub('sealed', name);
+        const text = await fs.promises.readFile(filePath, 'utf8');
+        const rows = text.split('\n').filter(Boolean);
+        const batchHash = hashHex(text, 40);
+        const attempts = Number(state.batchAttempts?.[batchHash]) || 1;
+        try {
+          await loader.load({ table, filePath, jobId: loadJobId(table, batchHash, attempts), rowCount: rows.length });
+        } catch (error) {
+          if (error?.permanent) {
+            await fs.promises.rename(filePath, sub('failed', name));
+            result.failedBatches += 1;
+            result.remainingBatches -= 1;
+            await updateBigQueryOutboxState((s) => {
+              s.failedBatches = [...(s.failedBatches || []), { name, table, rows: rows.length, at: config.now(), error: String(error.message || error).slice(0, 2000) }].slice(-200);
+              s.lastError = { at: config.now(), message: String(error.message || error).slice(0, 2000), permanent: true };
+              return s;
+            });
+            continue;
+          }
+          if (error?.retryWithNewJobId) {
+            await updateBigQueryOutboxState((s) => { s.batchAttempts = { ...(s.batchAttempts || {}), [batchHash]: attempts + 1 }; return s; });
+          }
+          await updateBigQueryOutboxState((s) => {
+            s.failures = (Number(s.failures) || 0) + 1;
+            s.nextAttemptAt = config.now() + bigQueryBackoffMs(s.failures);
+            s.lastError = { at: config.now(), message: String(error?.message || error).slice(0, 2000), code: error?.code ?? null };
+            return s;
+          });
+          result.error = String(error?.message || error);
+          return result;
+        }
+        // Loaded: remember its keys, then drop the local batch (the source
+        // stores keep their own data; BigQuery now holds the copy).
+        const keys = rows.map(line => { try { return JSON.parse(line).dedup_key; } catch { return null; } }).filter(Boolean);
+        await fs.promises.appendFile(sub('seen', `${table}.keys`), keys.join('\n') + '\n', { mode: 0o600 });
+        const known = await seenFor(table);
+        for (const key of keys) known.add(key);
+        seen.get(table).set = trimSet(known);
+        await fs.promises.rm(filePath, { force: true });
+        result.loadedBatches += 1;
+        result.loadedRows += rows.length;
+        result.remainingBatches -= 1;
+        await updateBigQueryOutboxState((s) => {
+          s.failures = 0;
+          s.nextAttemptAt = 0;
+          s.lastSuccessAt = config.now();
+          s.loadedRows = (Number(s.loadedRows) || 0) + rows.length;
+          s.loadedRowsByTable = { ...(s.loadedRowsByTable || {}), [table]: (Number(s.loadedRowsByTable?.[table]) || 0) + rows.length };
+          if (s.batchAttempts) delete s.batchAttempts[batchHash];
+          return s;
+        });
+      }
+      await compactSeenFiles();
+      return result;
+    }, FLUSH_LOCK);
+  } catch (error) {
+    if (error?.code === 'CROSS_PROCESS_LOCK_TIMEOUT') return { skipped: 'another-flush-running' };
+    throw error;
+  }
+}
+
+async function compactSeenFiles() {
+  const names = await fs.promises.readdir(sub('seen')).catch(() => []);
+  for (const name of names) {
+    const file = sub('seen', name);
+    const stat = await fs.promises.stat(file).catch(() => null);
+    if (!stat || stat.size < SEEN_KEEP * 2 * 33) continue;
+    const lines = (await fs.promises.readFile(file, 'utf8')).split('\n').filter(Boolean);
+    const tmp = `${file}.${process.pid}.tmp`;
+    await fs.promises.writeFile(tmp, lines.slice(-SEEN_KEEP).join('\n') + '\n', { mode: 0o600 });
+    await fs.promises.rename(tmp, file);
+  }
+}
+
+async function countLines(file) {
+  let total = 0;
+  try {
+    for await (const chunk of fs.createReadStream(file)) {
+      for (let i = 0; i < chunk.length; i += 1) if (chunk[i] === 0x0a) total += 1;
+    }
+  } catch { /* gone meanwhile */ }
+  return total;
+}
+
+/** Rows waiting locally (open + sealed + failed), for diagnostics and tests. */
+export async function countBigQueryOutboxRows() {
+  if (!config) return { open: 0, sealed: 0, failed: 0, buffered: bufferRows };
+  const count = async (dir) => {
+    let total = 0;
+    for (const name of await fs.promises.readdir(sub(dir)).catch(() => [])) {
+      if (name.endsWith('.ndjson')) total += await countLines(sub(dir, name));
+    }
+    return total;
+  };
+  return { open: await count('open'), sealed: await count('sealed'), failed: await count('failed'), buffered: bufferRows };
+}

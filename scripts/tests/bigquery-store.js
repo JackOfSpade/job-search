@@ -1,0 +1,315 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  bigQueryDedupKey,
+  buildBigQueryRow,
+  configureBigQueryOutbox,
+  countBigQueryOutboxRows,
+  enqueueBigQueryRows,
+  flushBigQueryBuffer,
+  flushBigQueryOutbox,
+  readBigQueryOutboxState,
+  stableStringify,
+} from '../../shared/electron/bigquery/bigQueryOutbox.js';
+import { fileRows, jobsHistoryRows, listingStreamRows, mirrorListingStreamRecords, parseCsv } from '../../shared/electron/bigquery/bigQueryMirror.js';
+import { AI_REPLAY_MIRROR_PER_TASK_PER_DAY, boardListingEntries, mirrorAiReplaySample, mirrorRoleScreenVerdicts, roleScreenVerdictEntries, researchCacheEntries } from '../../shared/electron/bigquery/bigQueryStoreHooks.js';
+import { BIGQUERY_TABLES, dedupViewSql } from '../../shared/electron/bigquery/bigQueryTables.js';
+import { createBigQueryClient } from '../../shared/electron/bigquery/bigQueryClient.js';
+import { runBigQueryBackfill } from '../../shared/electron/bigquery/bigQueryBackfill.js';
+import {
+  listingArchiveKey,
+  queryListingArchiveCoverage,
+  recordListingArchiveCards,
+  recordListingArchiveCoverage,
+  recordListingArchiveDetail,
+} from '../../shared/electron/bigquery/listingArchiveStore.js';
+import { appendJobListingStreamRecords } from '../../shared/electron/ipc/jobListingStream.js';
+
+function scratch() { return fs.mkdtempSync(path.join(os.tmpdir(), 'bigquery-store-')); }
+
+function fakeLoader({ fail = null } = {}) {
+  const calls = [];
+  return {
+    calls,
+    async load({ table, filePath, jobId }) {
+      const rows = fs.readFileSync(filePath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+      calls.push({ table, jobId, rows });
+      if (fail) { const error = fail(calls.length); if (error) throw error; }
+      return { ok: true };
+    },
+  };
+}
+
+const sampleRow = (n, extra = {}) => buildBigQueryRow('records', {
+  identity: { n }, recordedAt: 1700000000000 + n, columns: { store: 'test', record_id: String(n), payload: { n, ...extra } },
+});
+
+async function withOutbox(fn) {
+  const dir = scratch();
+  try {
+    configureBigQueryOutbox({ root: dir, app: 'test', now: () => 1800000000000 });
+    return await fn(dir);
+  } finally {
+    configureBigQueryOutbox({ root: null });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export default [{
+  name: 'bigquery: dedup keys ignore object key order; rows carry the envelope and reject unknown columns',
+  run() {
+    assert.equal(stableStringify({ b: 1, a: [2, { d: 1, c: 2 }] }), '{"a":[2,{"c":2,"d":1}],"b":1}');
+    assert.equal(bigQueryDedupKey('records', { a: 1, b: 2 }), bigQueryDedupKey('records', { b: 2, a: 1 }));
+    assert.notEqual(bigQueryDedupKey('records', { a: 1 }), bigQueryDedupKey('files', { a: 1 }));
+    const row = sampleRow(1);
+    assert.match(row.dedup_key, /^[0-9a-f]{32}$/);
+    assert.equal(row.recorded_at, new Date(1700000000001).toISOString());
+    assert.ok(row.ingested_at);
+    assert.throws(() => buildBigQueryRow('records', { columns: { store: 'x', nope: 1 } }), /not in BigQuery table/);
+    assert.throws(() => buildBigQueryRow('no_such_table', {}), /Unknown BigQuery table/);
+    for (const [name, spec] of Object.entries(BIGQUERY_TABLES)) {
+      assert.deepEqual(spec.fields.slice(0, 4).map(field => field.name), ['dedup_key', 'recorded_at', 'ingested_at', 'app'], name);
+      assert.ok(spec.clustering.every(field => spec.fields.some(f => f.name === field)), `${name} clusters on its own columns`);
+    }
+    assert.match(dedupViewSql('records', { projectId: 'p', datasetId: 'd' }), /PARTITION BY dedup_key/);
+  },
+}, {
+  name: 'bigquery: hooks are no-ops until the outbox is configured',
+  async run() {
+    configureBigQueryOutbox({ root: null });
+    assert.equal(enqueueBigQueryRows('records', [sampleRow(1)]), 0);
+    assert.equal(mirrorListingStreamRecords('s', [{ v: 1, type: 'listing', at: 1, key: 'k', job: {} }]), 0);
+    assert.equal(recordListingArchiveDetail({ platform: 'indeed', listingKey: 'k', detailText: 'x' }), 0);
+    assert.equal(await flushBigQueryBuffer(), 0);
+  },
+}, {
+  name: 'bigquery: rows go buffer -> open file -> sealed batch -> load; loaded keys are never queued again',
+  async run() {
+    await withOutbox(async (dir) => {
+      assert.equal(enqueueBigQueryRows('records', [sampleRow(1), sampleRow(2), sampleRow(1)]), 2, 'a duplicate in the same process is dropped');
+      assert.equal(await flushBigQueryBuffer(), 2);
+      assert.deepEqual(await countBigQueryOutboxRows(), { open: 2, sealed: 0, failed: 0, buffered: 0 });
+      const loader = fakeLoader();
+      const result = await flushBigQueryOutbox({ loader });
+      assert.equal(result.loadedRows, 2);
+      assert.equal(loader.calls.length, 1);
+      assert.match(loader.calls[0].jobId, /^outbox_records_[0-9a-f]{40}_1$/);
+      assert.deepEqual(await countBigQueryOutboxRows(), { open: 0, sealed: 0, failed: 0, buffered: 0 });
+      const state = await readBigQueryOutboxState();
+      assert.equal(state.loadedRowsByTable.records, 2);
+      // A new process (fresh in-memory state) offering the same rows again.
+      configureBigQueryOutbox({ root: dir, app: 'test', now: () => 1800000000000 });
+      enqueueBigQueryRows('records', [sampleRow(1), sampleRow(3)]);
+      assert.equal(await flushBigQueryBuffer(), 1, 'the seen file drops the row already loaded');
+      await flushBigQueryOutbox({ loader });
+      assert.deepEqual(loader.calls[1].rows.map(row => row.record_id), ['3']);
+    });
+  },
+}, {
+  name: 'bigquery: a transient failure keeps the batch and backs off; a retry reuses the same job id',
+  async run() {
+    await withOutbox(async () => {
+      enqueueBigQueryRows('records', [sampleRow(1)]);
+      const loader = fakeLoader({ fail: call => (call === 1 ? Object.assign(new Error('offline'), { code: 'ENOTFOUND' }) : null) });
+      const first = await flushBigQueryOutbox({ loader });
+      assert.equal(first.error, 'offline');
+      const state = await readBigQueryOutboxState();
+      assert.equal(state.failures, 1);
+      assert.ok(state.nextAttemptAt > 1800000000000);
+      assert.equal(state.lastError.message, 'offline');
+      assert.equal((await countBigQueryOutboxRows()).sealed, 1);
+      assert.equal((await flushBigQueryOutbox({ loader })).skipped, 'backoff');
+      const second = await flushBigQueryOutbox({ loader, force: true });
+      assert.equal(second.loadedRows, 1);
+      assert.equal(loader.calls[0].jobId, loader.calls[1].jobId, 'a lost reply is found again, not loaded twice');
+      assert.equal((await readBigQueryOutboxState()).failures, 0);
+    });
+  },
+}, {
+  name: 'bigquery: a rejected batch moves to failed/ and is kept; a failed job retries under a new id',
+  async run() {
+    await withOutbox(async (dir) => {
+      enqueueBigQueryRows('records', [sampleRow(1)]);
+      const rejecting = fakeLoader({ fail: () => Object.assign(new Error('bad row'), { permanent: true }) });
+      const result = await flushBigQueryOutbox({ loader: rejecting });
+      assert.equal(result.failedBatches, 1);
+      assert.equal(fs.readdirSync(path.join(dir, 'bigquery-outbox', 'failed')).length, 1);
+      assert.equal((await readBigQueryOutboxState()).failedBatches[0].rows, 1);
+
+      enqueueBigQueryRows('records', [sampleRow(2)]);
+      const retrying = fakeLoader({ fail: call => (call === 1 ? Object.assign(new Error('backend'), { retryWithNewJobId: true }) : null) });
+      await flushBigQueryOutbox({ loader: retrying });
+      await flushBigQueryOutbox({ loader: retrying, force: true });
+      assert.match(retrying.calls[0].jobId, /_1$/);
+      assert.match(retrying.calls[1].jobId, /_2$/);
+    });
+  },
+}, {
+  name: 'bigquery: an oversized batch is split on line boundaries before loading',
+  async run() {
+    await withOutbox(async () => {
+      // U+2028/U+2029 stay raw inside JSON strings; a split must not break on them.
+      enqueueBigQueryRows('records', Array.from({ length: 30 }, (_, n) => sampleRow(n, { pad: 'x'.repeat(200), text: 'a\u2028b\u2029c\r' })));
+      const loader = fakeLoader();
+      const result = await flushBigQueryOutbox({ loader, maxBatchBytes: 2000 });
+      assert.ok(loader.calls.length > 3, `split into ${loader.calls.length} batches`);
+      assert.equal(result.loadedRows, 30);
+      assert.equal(new Set(loader.calls.flatMap(call => call.rows.map(row => row.record_id))).size, 30);
+      assert.ok(loader.calls.every(call => call.rows.every(row => row.payload.text === 'a\u2028b\u2029c\r')));
+    });
+  },
+}, {
+  name: 'bigquery: job-stream rows fold re-emitted listings but keep every status line',
+  run() {
+    const listing = { v: 1, type: 'listing', at: 10, key: 'k1', runId: 'r', sourceId: 'indeed', query: 'q', queryIndex: 0, page: 2, job: { title: 'T', company: 'C', location: 'L', url: 'u' } };
+    const [a] = listingStreamRows('s', [listing]);
+    const [b] = listingStreamRows('s', [{ ...listing, at: 99 }]);
+    const [c] = listingStreamRows('s', [{ ...listing, job: { ...listing.job, title: 'T2' } }]);
+    assert.equal(a.dedup_key, b.dedup_key);
+    assert.notEqual(a.dedup_key, c.dedup_key);
+    assert.equal(a.title, 'T');
+    assert.equal(a.page, 2);
+    assert.equal(a.payload, listing);
+    const status = { v: 1, type: 'status', at: 1, code: 'source-progress' };
+    assert.notEqual(listingStreamRows('s', [status])[0].dedup_key, listingStreamRows('s', [{ ...status, at: 2 }])[0].dedup_key);
+  },
+}, {
+  name: 'bigquery: jobs-history CSV rows parse quoted fields and keep their seen day',
+  run() {
+    assert.deepEqual(parseCsv('a,b\n"x, y","he said ""hi"""\r\n'), [['a', 'b'], ['x, y', 'he said "hi"']]);
+    const rows = jobsHistoryRows('jobs.jobs-history.csv', 'seen_date,source,company,title,location,url\n2026-10-06,indeed,"Acme, Inc.",Dev,"Toronto,ON",https://x\n');
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].seen_date, '2026-10-06');
+    assert.equal(rows[0].recorded_at, '2026-10-06T00:00:00.000Z');
+    assert.equal(rows[0].company, 'Acme, Inc.');
+  },
+}, {
+  name: 'bigquery: store adapters ignore touch-only fields and keep position bookkeeping local',
+  async run() {
+    const [one] = roleScreenVerdictEntries([['t|title', 'match', 'ok', 1, null]]);
+    const [two] = roleScreenVerdictEntries([['t|title', 'match', 'ok', 2, null]]);
+    assert.deepEqual(one.identity, two.identity);
+    assert.equal(roleScreenVerdictEntries([['snippet\u0002x', 'unclear', '', 1]])[0].type, 'snippet');
+    assert.equal(researchCacheEntries([['k', { cachedAt: 5, result: { a: 1 } }]])[0].recordedAt, 5);
+    assert.deepEqual(boardListingEntries([{ t: 'row', key: 'k' }, { t: 'pos', position: {} }]).map(entry => entry.type), ['row']);
+    await withOutbox(async () => {
+      assert.equal(mirrorRoleScreenVerdicts([['t|title', 'match', 'ok', 1, null]]), 1);
+      assert.equal(mirrorRoleScreenVerdicts([['t|title', 'match', 'ok', 2, null]]), 0, 'a rewrite that only moved usedAt queues nothing');
+      assert.equal(mirrorRoleScreenVerdicts([['t|title', 'mismatch', 'no', 3, null]]), 1);
+      const day = Date.parse('2026-11-25T12:00:00Z');
+      let queued = 0;
+      for (let n = 0; n < AI_REPLAY_MIRROR_PER_TASK_PER_DAY + 5; n += 1) queued += mirrorAiReplaySample(`/s/${n}.json`, { task: 'cap-test', at: day, text: String(n) }, { now: day });
+      assert.equal(queued, AI_REPLAY_MIRROR_PER_TASK_PER_DAY, 'replay samples are capped per task per day');
+      assert.equal(mirrorAiReplaySample('/s/next.json', { task: 'cap-test', at: day, text: 'next' }, { now: day + 86400000 }), 1, 'a new day starts a new allowance');
+    });
+  },
+}, {
+  name: 'bigquery: large files split into ordered chunks that rebuild the file',
+  run() {
+    const body = 'abcdefghij'.repeat(25);
+    const rows = fileRows('bug-reports', 'r.md', body, { chunkChars: 100, modifiedAt: 5 });
+    assert.equal(rows.length, 3);
+    assert.deepEqual(rows.map(row => row.chunk_index), [0, 1, 2]);
+    assert.ok(rows.every(row => row.chunk_count === 3 && row.encoding === 'utf8' && row.size_bytes === 250));
+    assert.equal(rows.map(row => row.content).join(''), body);
+    const binary = fileRows('x', 'b.bin', Buffer.from([0, 1, 2]));
+    assert.equal(binary[0].encoding, 'base64');
+    assert.equal(Buffer.from(binary[0].content, 'base64').length, 3);
+  },
+}, {
+  name: 'bigquery: the job-stream write site mirrors what it appended',
+  async run() {
+    await withOutbox(async (dir) => {
+      const records = [{ type: 'listing', key: 'k1', runId: 'r', sourceId: 'indeed', job: { title: 'A' } }];
+      await appendJobListingStreamRecords(path.join(dir, 'job-streams'), 'stream-1', records, { now: 1800000000000 });
+      await flushBigQueryBuffer();
+      const loader = fakeLoader();
+      await flushBigQueryOutbox({ loader });
+      const [row] = loader.calls[0].rows;
+      assert.equal(loader.calls[0].table, 'listing_events');
+      assert.equal(row.stream_id, 'stream-1');
+      assert.equal(row.listing_key, 'k1');
+      assert.equal(row.title, 'A');
+    });
+  },
+}, {
+  name: 'bigquery: backfill queues local stores with the same keys as the live hooks',
+  async run() {
+    await withOutbox(async (dir) => {
+      const shared = path.join(dir, 'shared');
+      const userData = path.join(dir, 'Job Board');
+      fs.mkdirSync(path.join(shared, 'job-streams', 'abc'), { recursive: true });
+      fs.writeFileSync(path.join(shared, 'job-streams', 'abc', 'stream.json'), JSON.stringify({ streamId: 'stream-1' }));
+      fs.writeFileSync(path.join(shared, 'job-streams', 'abc', '2026-11-24.jsonl'), `${JSON.stringify({ v: 1, type: 'listing', at: 1, key: 'k1', job: {} })}\n{torn`);
+      fs.writeFileSync(path.join(shared, 'jobs.jobs-history.csv'), 'seen_date,source,company,title,location,url\n2026-10-06,indeed,A,B,C,https://x\n');
+      fs.mkdirSync(path.join(userData, 'bug-reports'), { recursive: true });
+      fs.writeFileSync(path.join(userData, 'bug-reports', 'bug-report-1.md'), '# report');
+      fs.writeFileSync(path.join(userData, 'job-role-screen-verdicts.json'), JSON.stringify({ version: 3, entries: [['t|x', 'match', 'r', 1, null]] }));
+      const counts = await runBigQueryBackfill({ sharedRoot: shared, userDataDirs: [userData] });
+      assert.deepEqual(counts, { listing_events: 1, jobs_history: 1, files: 1, records: 1 });
+      // The live hook offering the same verdict afterwards queues nothing new.
+      assert.equal(mirrorRoleScreenVerdicts([['t|x', 'match', 'r', 9, null]]), 0);
+      assert.ok((await readBigQueryOutboxState()).backfill.lastRunAt);
+    });
+  },
+}, {
+  name: 'bigquery: listing archive keys normalize the search and rows validate their ranges',
+  async run() {
+    const key = listingArchiveKey({ platform: 'Indeed', query: ' AI  Engineer ', location: 'Toronto', filters: { remote: true, jobType: ['b', 'a'], empty: '' } });
+    assert.equal(key, listingArchiveKey({ platform: 'indeed', query: 'ai engineer', location: 'toronto', filters: { jobType: ['a', 'b'], remote: true } }));
+    assert.notEqual(key, listingArchiveKey({ platform: 'indeed', query: 'ai engineer', location: 'toronto', filters: { remote: false } }));
+    assert.throws(() => listingArchiveKey({ query: 'x' }), /platform/);
+    await withOutbox(async () => {
+      const search = { platform: 'indeed', query: 'ai engineer', location: 'toronto' };
+      assert.equal(recordListingArchiveCoverage({ ...search, coveredFrom: '2026-11-02', coveredTo: '2026-11-01' }), 0);
+      assert.equal(recordListingArchiveCoverage({ ...search, coveredFrom: '2026-11-01', coveredTo: '2026-11-07', runId: 'r', cardCount: 40 }), 1);
+      assert.equal(recordListingArchiveCards({ ...search, runId: 'r', seenAt: '2026-11-07T12:00:00Z', cards: [{ listingKey: 'k1', postedDate: '2026-11-05', title: 'T', card: { a: 1 } }, { title: 'no key' }] }), 1);
+      assert.equal(recordListingArchiveDetail({ platform: 'indeed', listingKey: 'k1', detailText: 'Full text' }), 1);
+      assert.equal(recordListingArchiveDetail({ platform: 'indeed', listingKey: 'k1', detailText: 'Full text' }), 0, 'the same text is one row');
+      const loader = fakeLoader();
+      await flushBigQueryOutbox({ loader });
+      const byTable = Object.fromEntries(loader.calls.map(call => [call.table, call.rows]));
+      assert.equal(byTable.listing_archive_coverage[0].covered_to, '2026-11-07');
+      assert.equal(byTable.listing_archive_cards[0].posted_date, '2026-11-05');
+      assert.equal(byTable.listing_archive_cards[0].archive_key, listingArchiveKey(search));
+      assert.match(byTable.listing_archive_details[0].detail_sha256, /^[0-9a-f]{64}$/);
+    });
+    const seen = [];
+    const client = { tableRef: name => `\`p.d.${name}\``, async query(options) { seen.push(options); return { rows: [{ covered_from: { value: '2026-11-01' }, covered_to: { value: '2026-11-07' } }] }; } };
+    const ranges = await queryListingArchiveCoverage({ platform: 'indeed', query: 'x' }, { from: '2026-11-01', client });
+    assert.deepEqual(ranges.map(range => [range.covered_from, range.covered_to]), [['2026-11-01', '2026-11-07']]);
+    assert.match(seen[0].query, /listing_archive_coverage_dedup/);
+    assert.equal(seen[0].params.from, '2026-11-01');
+    assert.equal(seen[0].params.to, null);
+  },
+}, {
+  name: 'bigquery client: a lost load reply is recovered from the existing job; invalid rows are permanent',
+  async run() {
+    const jobs = new Map();
+    const fakeBigQuery = (behavior) => ({
+      dataset: () => ({
+        exists: async () => [true],
+        table: (name) => ({
+          exists: async () => [true],
+          getMetadata: async () => [{ schema: { fields: BIGQUERY_TABLES[name.replace(/_dedup$/, '')]?.fields || [] } }],
+          setMetadata: async () => {},
+          createLoadJob: async (_file, metadata) => behavior(metadata),
+        }),
+      }),
+      job: id => ({ getMetadata: async () => [jobs.get(id)] }),
+    });
+    jobs.set('j1', { status: { state: 'DONE' }, statistics: { load: { outputRows: '3' } } });
+    const recovered = createBigQueryClient({ destination: { projectId: 'p', datasetId: 'd', location: 'US' }, bigquery: fakeBigQuery(() => { throw Object.assign(new Error('Already Exists'), { code: 409 }); }) });
+    assert.deepEqual(await recovered.load({ table: 'records', filePath: '/x', jobId: 'j1' }), { ok: true, outputRows: 3 });
+
+    jobs.set('j2', { status: { state: 'DONE', errorResult: { reason: 'invalid', message: 'bad' }, errors: [{ message: 'row 1' }] } });
+    const invalid = createBigQueryClient({ destination: { projectId: 'p', datasetId: 'd', location: 'US' }, bigquery: fakeBigQuery(() => [{ id: 'j2' }]) });
+    await assert.rejects(invalid.load({ table: 'records', filePath: '/x', jobId: 'j2' }), error => error.permanent === true && /row 1/.test(error.message));
+
+    jobs.set('j3', { status: { state: 'DONE', errorResult: { reason: 'backendError', message: 'try later' } } });
+    const backend = createBigQueryClient({ destination: { projectId: 'p', datasetId: 'd', location: 'US' }, bigquery: fakeBigQuery(() => [{ id: 'j3' }]) });
+    await assert.rejects(backend.load({ table: 'records', filePath: '/x', jobId: 'j3' }), error => !error.permanent && error.retryWithNewJobId === true);
+  },
+}];

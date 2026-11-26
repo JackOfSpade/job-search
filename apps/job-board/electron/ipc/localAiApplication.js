@@ -102,6 +102,7 @@ export function __setApplicationV2PagePngForTests(impl) {
 import { MAX_REQUIREMENTS_REEPOCHS, requirementsAdjudicationBindings, requirementsAuditCapReached, requirementsBindingErrors, requirementsAuditCapTerminal, requirementsSingletonBinding } from './applicationRequirementsAuditPolicy.js';
 import { JOB_ID_RE, MAX_RESULT_BYTES, MAX_SAVED_APPLICATION_HTML_BYTES, contentHash, localAiHandoffReceiptsRoot, readLocalAiTerminalReceipt, readOwnedFile, readSavedApplicationDocuments, readVerifiedSavedApplicationBundles, resolveCanvasProject, resolveTrustedSavedApplicationOutputDirectory } from '../../../../shared/electron/ipc/savedApplicationReceipts.js';
 import { provideReportSource } from '../../../../shared/electron/ipc/reportSources.js';
+import { mirrorRequirementsCarry } from '../../../../shared/electron/bigquery/bigQueryStoreHooks.js';
 export { loadAppliedListingKeys } from '../../../../shared/electron/ipc/savedApplicationReceipts.js';
 
 const { shell, app } = electronPkg;
@@ -2941,6 +2942,7 @@ async function writeRequirementsJobCarry({ store, input }) {
   const record = { ...payload, pages, mac: requirementsJobCarryMac(key, payload) };
   if (Buffer.byteLength(JSON.stringify(record), 'utf8') > REQUIREMENTS_JOB_CARRY_MAX_BYTES) return null;
   await atomicWriteJson(path.join(root, `${input.jobId}.json`), record, { mode: 0o600, pretty: false, ensureDir: false });
+  mirrorRequirementsCarry(path.join(root, `${input.jobId}.json`), record);
   // Bounded housekeeping: a letter follows its résumé within days.
   const cutoff = Date.now() - REQUIREMENTS_JOB_CARRY_RETENTION_MS;
   for (const entry of await fs.promises.readdir(root, { withFileTypes: true }).catch(() => [])) {

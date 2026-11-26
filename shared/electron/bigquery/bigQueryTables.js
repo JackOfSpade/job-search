@@ -1,0 +1,125 @@
+/**
+ * The permanent BigQuery copy of the apps' job-search data: where it lives and
+ * the shape of every table. Local disk stays the runtime store; these tables are
+ * an append-only archive that is never deleted (docs/bigquery-storage-design.md).
+ *
+ * Every table shares one envelope:
+ *   dedup_key    128-bit hex digest of the record's identity and content. The
+ *                same record loaded twice has the same key; the *_dedup views
+ *                keep one row per key.
+ *   recorded_at  when the record happened (the store's own timestamp), else
+ *                when it was mirrored. Tables are partitioned by its day.
+ *   ingested_at  when the record entered the local outbox.
+ *   app          'job-search' | 'job-board' | 'backfill' | another writer name.
+ */
+
+export const BIGQUERY_DESTINATION = Object.freeze({
+  projectId: 'job-search-store-57140e',
+  datasetId: 'job_search',
+  location: 'US',
+});
+
+const ENVELOPE = [
+  { name: 'dedup_key', type: 'STRING', mode: 'REQUIRED' },
+  { name: 'recorded_at', type: 'TIMESTAMP', mode: 'REQUIRED' },
+  { name: 'ingested_at', type: 'TIMESTAMP', mode: 'REQUIRED' },
+  { name: 'app', type: 'STRING', mode: 'NULLABLE' },
+];
+
+const col = (name, type = 'STRING', mode = 'NULLABLE') => ({ name, type, mode });
+
+export const BIGQUERY_TABLES = Object.freeze({
+  // One row per job-stream event (listing / update / status) as written to
+  // <shared>/job-streams/<stream>/<day>.jsonl. `payload` is the whole event.
+  listing_events: {
+    description: 'Job-stream events: every listing, update and status line a scrape wrote.',
+    clustering: ['source_id', 'event_type'],
+    fields: [
+      ...ENVELOPE,
+      col('stream_id'), col('run_id'), col('event_type'), col('source_id'),
+      col('listing_key'), col('query'), col('query_index', 'INT64'), col('page', 'INT64'),
+      col('title'), col('company'), col('location'), col('url'),
+      col('payload', 'JSON'),
+    ],
+  },
+  // One row per jobs-history CSV row (the de-duplication history of listings seen).
+  jobs_history: {
+    description: 'Jobs-history CSV rows: the first day each listing was seen, by source.',
+    clustering: ['source'],
+    fields: [
+      ...ENVELOPE,
+      col('history_file'), col('seen_date', 'DATE'), col('source'), col('company'),
+      col('title'), col('location'), col('url'), col('payload', 'JSON'),
+    ],
+  },
+  // Structured records of every other mirrored store, one row per record:
+  // role-screen verdicts, coordinator history, run manifests, Board listings,
+  // research results, usage logs, JSONL lines of test runs, and so on.
+  records: {
+    description: 'Structured records of every other mirrored store; `store` names the source.',
+    clustering: ['store', 'record_type'],
+    fields: [
+      ...ENVELOPE,
+      col('store', 'STRING', 'REQUIRED'), col('record_type'), col('record_id'),
+      col('source_path'), col('payload', 'JSON'),
+    ],
+  },
+  // Whole files of file-shaped stores (career snapshots, bug reports, posting
+  // texts, AI replay samples, test-run outputs). A file over the cell limit is
+  // split into ordered chunks; concatenate `content` by chunk_index to rebuild it.
+  files: {
+    description: 'Whole-file copies of file-shaped stores; large files split into ordered chunks.',
+    clustering: ['store'],
+    fields: [
+      ...ENVELOPE,
+      col('store', 'STRING', 'REQUIRED'), col('rel_path', 'STRING', 'REQUIRED'),
+      col('content_sha256'), col('size_bytes', 'INT64'), col('modified_at', 'TIMESTAMP'),
+      col('encoding'), col('chunk_index', 'INT64'), col('chunk_count', 'INT64'), col('content'),
+    ],
+  },
+  // Listing archive (built by the Coordinator work; this repo only provides the
+  // tables and listingArchiveStore.js). An archive key names one search:
+  // platform + query + location + search filters.
+  listing_archive_coverage: {
+    description: 'Listing archive: date ranges a search (platform, query, location, filters) fully covered.',
+    clustering: ['platform', 'archive_key'],
+    fields: [
+      ...ENVELOPE,
+      col('archive_key', 'STRING', 'REQUIRED'), col('platform', 'STRING', 'REQUIRED'),
+      col('query'), col('location'), col('filters', 'JSON'), col('filters_hash'),
+      col('covered_from', 'DATE', 'REQUIRED'), col('covered_to', 'DATE', 'REQUIRED'),
+      col('run_id'), col('card_count', 'INT64'), col('complete', 'BOOL'), col('payload', 'JSON'),
+    ],
+  },
+  listing_archive_cards: {
+    description: 'Listing archive: results-page card data, one row per card observed for an archive key.',
+    clustering: ['platform', 'archive_key'],
+    fields: [
+      ...ENVELOPE,
+      col('archive_key', 'STRING', 'REQUIRED'), col('platform', 'STRING', 'REQUIRED'),
+      col('listing_key', 'STRING', 'REQUIRED'), col('posted_date', 'DATE'), col('seen_date', 'DATE'),
+      col('run_id'), col('page', 'INT64'), col('title'), col('company'), col('location'), col('url'),
+      col('card', 'JSON'),
+    ],
+  },
+  listing_archive_details: {
+    description: 'Listing archive: detail (full description) text per listing, one row per distinct text.',
+    clustering: ['platform'],
+    fields: [
+      ...ENVELOPE,
+      col('platform', 'STRING', 'REQUIRED'), col('listing_key', 'STRING', 'REQUIRED'),
+      col('detail_sha256'), col('detail_text'), col('fetched_at', 'TIMESTAMP'), col('payload', 'JSON'),
+    ],
+  },
+});
+
+export const BIGQUERY_TABLE_NAMES = Object.freeze(Object.keys(BIGQUERY_TABLES));
+
+export function isBigQueryTable(name) {
+  return Object.prototype.hasOwnProperty.call(BIGQUERY_TABLES, name);
+}
+
+/** `CREATE VIEW` text for a table's one-row-per-dedup_key view. */
+export function dedupViewSql(table, { projectId, datasetId } = BIGQUERY_DESTINATION) {
+  return `SELECT * EXCEPT(_rank) FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) AS _rank FROM \`${projectId}.${datasetId}.${table}\`) WHERE _rank = 1`;
+}

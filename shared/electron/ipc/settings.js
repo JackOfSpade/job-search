@@ -5,6 +5,7 @@ import { normalizeMarketplaceWatchUrls } from '../../src/utils/marketplaceWatchU
 import { isValidCompensationExperienceBandLadder } from './jobCompensation.js';
 import { logger } from '../logger.js';
 import { applicationProtocolSetting, V2_APPLICATION_PROTOCOL_SETTING } from './applicationProtocolSetting.js';
+import { mirrorGlassdoorLocIds } from '../bigquery/bigQueryStoreHooks.js';
 
 const { BrowserWindow, safeStorage } = electronPkg;
 
@@ -367,6 +368,7 @@ export function saveGlassdoorLocId(locationKey, value) {
   }
   map[key] = entry;
   store.set('jobs.glassdoorLocIds', map);
+  mirrorGlassdoorLocIds({ [key]: entry });
 }
 
 // Persisted, compact role-family → experience-band research. Salary-market

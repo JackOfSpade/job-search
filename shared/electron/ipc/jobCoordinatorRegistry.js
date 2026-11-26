@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sharedAppDataRoot } from './sharedAppData.js';
 import { withCrossProcessLock } from '../utils/crossProcessLock.js';
+import { mirrorCoordinatorRegistry } from '../bigquery/bigQueryStoreHooks.js';
 
 export const JOB_COORDINATOR_REGISTRY_FILE = 'job-coordinators.json';
 const MAX_COORDINATORS = 200;
@@ -76,6 +77,7 @@ export async function publishJobCoordinator({ coordinatorId, members } = {}) {
       await fs.promises.rm(temp, { force: true }).catch(() => {});
       throw error;
     }
+    mirrorCoordinatorRegistry(registry);
     return registry;
   });
 }
