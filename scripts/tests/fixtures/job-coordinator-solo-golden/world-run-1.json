@@ -1,0 +1,782 @@
+{
+  "handler": {
+    "jobs": [
+      {
+        "source": "linkedin",
+        "title": "Data Analyst",
+        "company": "Acme",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/101",
+        "posted": "@base-86400000",
+        "salary": "",
+        "description": "",
+        "snippet": "Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "remoteok",
+        "title": "Data Analyst (Remote)",
+        "company": "Orbit",
+        "location": "Remote",
+        "url": "https://remoteok.com/remote-jobs/r1",
+        "posted": "@base-86400000",
+        "salary": "",
+        "description": "Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "dice",
+        "title": "Business Analyst",
+        "company": "Pearl",
+        "location": "Austin, TX",
+        "url": "https://www.dice.com/job-detail/d5",
+        "posted": "@base-86400000",
+        "salary": "",
+        "description": "Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "linkedin",
+        "title": "Data Reporting Analyst",
+        "company": "Ember",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/105",
+        "posted": "@base-172800000",
+        "salary": "",
+        "description": "",
+        "snippet": "Data Reporting Analyst at Ember. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Reporting Analyst at Ember. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "linkedin",
+        "title": "Data Analyst Lead",
+        "company": "Falcon",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/106",
+        "posted": "@base-172800000",
+        "salary": "",
+        "description": "",
+        "snippet": "Data Analyst Lead at Falcon. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst Lead at Falcon. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "remoteok",
+        "title": "Business Analyst Denver",
+        "company": "Slate",
+        "location": "Remote",
+        "url": "https://remoteok.com/remote-jobs/r5",
+        "posted": "@base-172800000",
+        "salary": "",
+        "description": "Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "dice",
+        "title": "Data Quality Analyst",
+        "company": "Mica",
+        "location": "Austin, TX",
+        "url": "https://www.dice.com/job-detail/d3",
+        "posted": "@base-172800000",
+        "salary": "",
+        "description": "Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "linkedin",
+        "title": "Data Insights Analyst",
+        "company": "Granite",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/107",
+        "posted": "@base-259200000",
+        "salary": "",
+        "description": "",
+        "snippet": "Data Insights Analyst at Granite. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Insights Analyst at Granite. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      }
+    ],
+    "descriptionRecoveryJobs": [
+      {
+        "source": "linkedin",
+        "title": "Data Analyst",
+        "company": "Acme",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/101",
+        "posted": "@base-86400000",
+        "salary": "",
+        "description": "",
+        "snippet": "Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "remoteok",
+        "title": "Data Analyst (Remote)",
+        "company": "Orbit",
+        "location": "Remote",
+        "url": "https://remoteok.com/remote-jobs/r1",
+        "posted": "@base-86400000",
+        "salary": "",
+        "description": "Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "dice",
+        "title": "Business Analyst",
+        "company": "Pearl",
+        "location": "Austin, TX",
+        "url": "https://www.dice.com/job-detail/d5",
+        "posted": "@base-86400000",
+        "salary": "",
+        "description": "Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "linkedin",
+        "title": "Data Reporting Analyst",
+        "company": "Ember",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/105",
+        "posted": "@base-172800000",
+        "salary": "",
+        "description": "",
+        "snippet": "Data Reporting Analyst at Ember. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Reporting Analyst at Ember. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "linkedin",
+        "title": "Data Analyst Lead",
+        "company": "Falcon",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/106",
+        "posted": "@base-172800000",
+        "salary": "",
+        "description": "",
+        "snippet": "Data Analyst Lead at Falcon. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst Lead at Falcon. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "remoteok",
+        "title": "Business Analyst Denver",
+        "company": "Slate",
+        "location": "Remote",
+        "url": "https://remoteok.com/remote-jobs/r5",
+        "posted": "@base-172800000",
+        "salary": "",
+        "description": "Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "dice",
+        "title": "Data Quality Analyst",
+        "company": "Mica",
+        "location": "Austin, TX",
+        "url": "https://www.dice.com/job-detail/d3",
+        "posted": "@base-172800000",
+        "salary": "",
+        "description": "Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      },
+      {
+        "source": "linkedin",
+        "title": "Data Insights Analyst",
+        "company": "Granite",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/107",
+        "posted": "@base-259200000",
+        "salary": "",
+        "description": "",
+        "snippet": "Data Insights Analyst at Granite. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Insights Analyst at Granite. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "roleScreen": {
+          "outcome": "match",
+          "reason": ""
+        }
+      }
+    ],
+    "rawCount": 23,
+    "gatheredCount": 22,
+    "completedSourceIds": [
+      "dice",
+      "linkedin",
+      "remoteok"
+    ],
+    "intentionallyUnfinishedSourceIds": [],
+    "hasUnfinishedSources": false,
+    "collectionDisposition": null,
+    "scrapeWarnings": [],
+    "collectionScopeCaveats": [],
+    "searchWindow": {
+      "startTimestamp": {
+        "localMidnightDaysBeforeBaseDay": 21
+      },
+      "capped": true,
+      "capReason": "no-completion"
+    },
+    "sourceSearchWindows": {
+      "linkedin": {
+        "localMidnightDaysBeforeBaseDay": 21
+      },
+      "remoteok": {
+        "localMidnightDaysBeforeBaseDay": 21
+      },
+      "dice": {
+        "localMidnightDaysBeforeBaseDay": 21
+      }
+    },
+    "sourceReadKeysReported": {
+      "linkedin": [
+        "https://www.linkedin.com/jobs/view/101",
+        "https://www.linkedin.com/jobs/view/105",
+        "https://www.linkedin.com/jobs/view/106",
+        "https://www.linkedin.com/jobs/view/107"
+      ]
+    },
+    "sourceResults": {
+      "linkedin": {
+        "jobs": [
+          "https://www.linkedin.com/jobs/view/101",
+          "https://www.linkedin.com/jobs/view/102",
+          "https://www.linkedin.com/jobs/view/105",
+          "https://www.linkedin.com/jobs/view/106",
+          "https://www.linkedin.com/jobs/view/107",
+          "https://www.linkedin.com/jobs/view/108"
+        ],
+        "warning": null,
+        "gathered": 14
+      },
+      "remoteok": {
+        "jobs": [
+          "https://remoteok.com/remote-jobs/r1",
+          "https://remoteok.com/remote-jobs/r2",
+          "https://remoteok.com/remote-jobs/r5"
+        ],
+        "warning": null,
+        "gathered": 4
+      },
+      "dice": {
+        "jobs": [
+          "https://www.dice.com/job-detail/d1",
+          "https://www.dice.com/job-detail/d2",
+          "https://www.dice.com/job-detail/d3",
+          "https://www.dice.com/job-detail/d5"
+        ],
+        "warning": null,
+        "gathered": 4
+      }
+    }
+  },
+  "delivered": [
+    {
+      "key": "https://remoteok.com/remote-jobs/r1",
+      "job": {
+        "source": "remoteok",
+        "title": "Data Analyst (Remote)",
+        "company": "Orbit",
+        "location": "Remote",
+        "url": "https://remoteok.com/remote-jobs/r1",
+        "posted": "@base-86400000",
+        "salary": "",
+        "description": "Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions."
+      },
+      "drop": null,
+      "roleScreen": null
+    },
+    {
+      "key": "https://remoteok.com/remote-jobs/r2",
+      "job": {
+        "source": "remoteok",
+        "title": "Data Analyst",
+        "company": "Acme",
+        "location": "Austin, TX",
+        "url": "https://remoteok.com/remote-jobs/r2",
+        "posted": "@base-86400000",
+        "salary": "",
+        "description": "Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions."
+      },
+      "drop": null,
+      "roleScreen": null
+    },
+    {
+      "key": "https://remoteok.com/remote-jobs/r5",
+      "job": {
+        "source": "remoteok",
+        "title": "Business Analyst Denver",
+        "company": "Slate",
+        "location": "Remote",
+        "url": "https://remoteok.com/remote-jobs/r5",
+        "posted": "@base-172800000",
+        "salary": "",
+        "description": "Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions."
+      },
+      "drop": null,
+      "roleScreen": null
+    },
+    {
+      "key": "https://www.dice.com/job-detail/d1",
+      "job": {
+        "source": "dice",
+        "title": "Data Analyst",
+        "company": "Acme",
+        "location": "Austin, TX",
+        "url": "https://www.dice.com/job-detail/d1",
+        "posted": "@base-86400000",
+        "salary": "",
+        "description": "Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions."
+      },
+      "drop": null,
+      "roleScreen": null
+    },
+    {
+      "key": "https://www.dice.com/job-detail/d2",
+      "job": {
+        "source": "dice",
+        "title": "Clinical Nurse",
+        "company": "Bayside Health",
+        "location": "Austin, TX",
+        "url": "https://www.dice.com/job-detail/d2",
+        "posted": "@base-86400000",
+        "salary": "",
+        "description": "",
+        "snippet": ""
+      },
+      "drop": null,
+      "roleScreen": null
+    },
+    {
+      "key": "https://www.dice.com/job-detail/d3",
+      "job": {
+        "source": "dice",
+        "title": "Data Quality Analyst",
+        "company": "Mica",
+        "location": "Austin, TX",
+        "url": "https://www.dice.com/job-detail/d3",
+        "posted": "@base-172800000",
+        "salary": "",
+        "description": "Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions."
+      },
+      "drop": null,
+      "roleScreen": null
+    },
+    {
+      "key": "https://www.dice.com/job-detail/d5",
+      "job": {
+        "source": "dice",
+        "title": "Business Analyst",
+        "company": "Pearl",
+        "location": "Austin, TX",
+        "url": "https://www.dice.com/job-detail/d5",
+        "posted": "@base-86400000",
+        "salary": "",
+        "description": "Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+        "snippet": "Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions."
+      },
+      "drop": null,
+      "roleScreen": null
+    },
+    {
+      "key": "https://www.linkedin.com/jobs/view/101",
+      "job": {
+        "source": "linkedin",
+        "title": "Data Analyst",
+        "company": "Acme",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/101",
+        "posted": "@base-86400000",
+        "salary": "",
+        "description": "",
+        "snippet": "Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions."
+      },
+      "drop": null,
+      "roleScreen": null
+    },
+    {
+      "key": "https://www.linkedin.com/jobs/view/102",
+      "job": {
+        "source": "linkedin",
+        "title": "Registered Nurse",
+        "company": "Bayside Health",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/102",
+        "posted": "@base-86400000",
+        "salary": "",
+        "description": "",
+        "snippet": "Registered Nurse at Bayside Health. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Registered Nurse at Bayside Health. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions."
+      },
+      "drop": null,
+      "roleScreen": null
+    },
+    {
+      "key": "https://www.linkedin.com/jobs/view/105",
+      "job": {
+        "source": "linkedin",
+        "title": "Data Reporting Analyst",
+        "company": "Ember",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/105",
+        "posted": "@base-172800000",
+        "salary": "",
+        "description": "",
+        "snippet": "Data Reporting Analyst at Ember. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Reporting Analyst at Ember. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions."
+      },
+      "drop": null,
+      "roleScreen": null
+    },
+    {
+      "key": "https://www.linkedin.com/jobs/view/106",
+      "job": {
+        "source": "linkedin",
+        "title": "Data Analyst Lead",
+        "company": "Falcon",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/106",
+        "posted": "@base-172800000",
+        "salary": "",
+        "description": "",
+        "snippet": "Data Analyst Lead at Falcon. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst Lead at Falcon. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions."
+      },
+      "drop": null,
+      "roleScreen": null
+    },
+    {
+      "key": "https://www.linkedin.com/jobs/view/107",
+      "job": {
+        "source": "linkedin",
+        "title": "Data Insights Analyst",
+        "company": "Granite",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/107",
+        "posted": "@base-259200000",
+        "salary": "",
+        "description": "",
+        "snippet": "Data Insights Analyst at Granite. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Insights Analyst at Granite. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions."
+      },
+      "drop": null,
+      "roleScreen": null
+    },
+    {
+      "key": "https://www.linkedin.com/jobs/view/108",
+      "job": {
+        "source": "linkedin",
+        "title": "Data Analyst G",
+        "company": "Harbor",
+        "location": "Austin, TX",
+        "url": "https://www.linkedin.com/jobs/view/108",
+        "posted": "@base-259200000",
+        "salary": "",
+        "description": "",
+        "snippet": "Data Analyst G at Harbor. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst G at Harbor. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions."
+      },
+      "drop": null,
+      "roleScreen": null
+    }
+  ],
+  "board": [
+    [
+      "https://remoteok.com/remote-jobs/r1",
+      {
+        "state": "scored",
+        "reason": null,
+        "job": {
+          "source": "remoteok",
+          "title": "Data Analyst (Remote)",
+          "company": "Orbit",
+          "location": "Remote",
+          "url": "https://remoteok.com/remote-jobs/r1",
+          "posted": "@base-86400000",
+          "salary": "",
+          "description": "Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "snippet": "Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst (Remote) at Orbit. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "matchScore": 76
+        }
+      }
+    ],
+    [
+      "https://remoteok.com/remote-jobs/r2",
+      {
+        "state": "scored",
+        "reason": null,
+        "job": {
+          "source": "remoteok",
+          "title": "Data Analyst",
+          "company": "Acme",
+          "location": "Austin, TX",
+          "url": "https://remoteok.com/remote-jobs/r2",
+          "posted": "@base-86400000",
+          "salary": "",
+          "description": "Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "snippet": "Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "matchScore": 67
+        }
+      }
+    ],
+    [
+      "https://remoteok.com/remote-jobs/r5",
+      {
+        "state": "scored",
+        "reason": null,
+        "job": {
+          "source": "remoteok",
+          "title": "Business Analyst Denver",
+          "company": "Slate",
+          "location": "Remote",
+          "url": "https://remoteok.com/remote-jobs/r5",
+          "posted": "@base-172800000",
+          "salary": "",
+          "description": "Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "snippet": "Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst Denver at Slate. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "matchScore": 78
+        }
+      }
+    ],
+    [
+      "https://www.dice.com/job-detail/d1",
+      {
+        "state": "scored",
+        "reason": null,
+        "job": {
+          "source": "dice",
+          "title": "Data Analyst",
+          "company": "Acme",
+          "location": "Austin, TX",
+          "url": "https://www.dice.com/job-detail/d1",
+          "posted": "@base-86400000",
+          "salary": "",
+          "description": "Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "snippet": "Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "matchScore": 67
+        }
+      }
+    ],
+    [
+      "https://www.dice.com/job-detail/d2",
+      {
+        "state": "waiting",
+        "reason": null,
+        "job": {
+          "source": "dice",
+          "title": "Clinical Nurse",
+          "company": "Bayside Health",
+          "location": "Austin, TX",
+          "url": "https://www.dice.com/job-detail/d2",
+          "posted": "@base-86400000",
+          "salary": "",
+          "description": "",
+          "snippet": "",
+          "matchScore": null
+        }
+      }
+    ],
+    [
+      "https://www.dice.com/job-detail/d3",
+      {
+        "state": "scored",
+        "reason": null,
+        "job": {
+          "source": "dice",
+          "title": "Data Quality Analyst",
+          "company": "Mica",
+          "location": "Austin, TX",
+          "url": "https://www.dice.com/job-detail/d3",
+          "posted": "@base-172800000",
+          "salary": "",
+          "description": "Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "snippet": "Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Quality Analyst at Mica. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "matchScore": 75
+        }
+      }
+    ],
+    [
+      "https://www.dice.com/job-detail/d5",
+      {
+        "state": "scored",
+        "reason": null,
+        "job": {
+          "source": "dice",
+          "title": "Business Analyst",
+          "company": "Pearl",
+          "location": "Austin, TX",
+          "url": "https://www.dice.com/job-detail/d5",
+          "posted": "@base-86400000",
+          "salary": "",
+          "description": "Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "snippet": "Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Business Analyst at Pearl. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "matchScore": 71
+        }
+      }
+    ],
+    [
+      "https://www.linkedin.com/jobs/view/101",
+      {
+        "state": "scored",
+        "reason": null,
+        "job": {
+          "source": "linkedin",
+          "title": "Data Analyst",
+          "company": "Acme",
+          "location": "Austin, TX",
+          "url": "https://www.linkedin.com/jobs/view/101",
+          "posted": "@base-86400000",
+          "salary": "",
+          "description": "",
+          "snippet": "Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst at Acme. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "matchScore": 67
+        }
+      }
+    ],
+    [
+      "https://www.linkedin.com/jobs/view/102",
+      {
+        "state": "dropped",
+        "reason": "role",
+        "job": null
+      }
+    ],
+    [
+      "https://www.linkedin.com/jobs/view/105",
+      {
+        "state": "scored",
+        "reason": null,
+        "job": {
+          "source": "linkedin",
+          "title": "Data Reporting Analyst",
+          "company": "Ember",
+          "location": "Austin, TX",
+          "url": "https://www.linkedin.com/jobs/view/105",
+          "posted": "@base-172800000",
+          "salary": "",
+          "description": "",
+          "snippet": "Data Reporting Analyst at Ember. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Reporting Analyst at Ember. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "matchScore": 77
+        }
+      }
+    ],
+    [
+      "https://www.linkedin.com/jobs/view/106",
+      {
+        "state": "scored",
+        "reason": null,
+        "job": {
+          "source": "linkedin",
+          "title": "Data Analyst Lead",
+          "company": "Falcon",
+          "location": "Austin, TX",
+          "url": "https://www.linkedin.com/jobs/view/106",
+          "posted": "@base-172800000",
+          "salary": "",
+          "description": "",
+          "snippet": "Data Analyst Lead at Falcon. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst Lead at Falcon. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "matchScore": 72
+        }
+      }
+    ],
+    [
+      "https://www.linkedin.com/jobs/view/107",
+      {
+        "state": "scored",
+        "reason": null,
+        "job": {
+          "source": "linkedin",
+          "title": "Data Insights Analyst",
+          "company": "Granite",
+          "location": "Austin, TX",
+          "url": "https://www.linkedin.com/jobs/view/107",
+          "posted": "@base-259200000",
+          "salary": "",
+          "description": "",
+          "snippet": "Data Insights Analyst at Granite. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Insights Analyst at Granite. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "matchScore": 76
+        }
+      }
+    ],
+    [
+      "https://www.linkedin.com/jobs/view/108",
+      {
+        "state": "scored",
+        "reason": null,
+        "job": {
+          "source": "linkedin",
+          "title": "Data Analyst G",
+          "company": "Harbor",
+          "location": "Austin, TX",
+          "url": "https://www.linkedin.com/jobs/view/108",
+          "posted": "@base-259200000",
+          "salary": "",
+          "description": "",
+          "snippet": "Data Analyst G at Harbor. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions. Data Analyst G at Harbor. You will build and maintain reporting, dashboards and recurring analyses for the business, working with stakeholders to define metrics, clean and join data sets, and explain the results in plain language. Strong SQL and spreadsheet skills are expected, along with curiosity about how the numbers connect to decisions.",
+          "matchScore": 69
+        }
+      }
+    ]
+  ],
+  "shown": 11,
+  "seenHistory": [
+    "dice|Acme|Data Analyst|Austin, TX|https://www.dice.com/job-detail/d1",
+    "dice|Harbor|Data Analyst G|Austin, TX|https://www.dice.com/job-detail/harbor-g",
+    "dice|Mica|Data Quality Analyst|Austin, TX|https://www.dice.com/job-detail/d3",
+    "dice|Pearl|Business Analyst|Austin, TX|https://www.dice.com/job-detail/d5",
+    "linkedin|Acme|Data Analyst|Austin, TX|https://www.linkedin.com/jobs/view/101",
+    "linkedin|Ember|Data Reporting Analyst|Austin, TX|https://www.linkedin.com/jobs/view/105",
+    "linkedin|Falcon|Data Analyst Lead|Austin, TX|https://www.linkedin.com/jobs/view/106",
+    "linkedin|Granite|Data Insights Analyst|Austin, TX|https://www.linkedin.com/jobs/view/107",
+    "linkedin|Harbor|Data Analyst G|Austin, TX|https://www.linkedin.com/jobs/view/108",
+    "remoteok|Acme|Data Analyst|Austin, TX|https://remoteok.com/remote-jobs/r2",
+    "remoteok|Orbit|Data Analyst (Remote)|Remote|https://remoteok.com/remote-jobs/r1",
+    "remoteok|Slate|Business Analyst Denver|Remote|https://remoteok.com/remote-jobs/r5"
+  ]
+}

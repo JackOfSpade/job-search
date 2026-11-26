@@ -1,0 +1,71 @@
+{
+  "queries": [
+    "data analyst",
+    "business analyst"
+  ],
+  "lastCompletedRunAt": null,
+  "initialLookbackDays": 21,
+  "searchWindow": {
+    "startTimestamp": {
+      "localMidnightDaysBeforeBaseDay": 21
+    },
+    "anchorTimestamp": {
+      "localMidnightDaysBeforeBaseDay": 21
+    },
+    "completionTimestamp": null,
+    "capped": true,
+    "capReason": "no-completion",
+    "providerLookbackDays": 22,
+    "anchorSource": "initial-lookback"
+  },
+  "collectionLimits": {
+    "jobsPerPlatform": 6,
+    "pagesPerPlatform": 2
+  },
+  "enabledSourceIds": [
+    "linkedin"
+  ],
+  "preferredLocation": "Toronto, ON, Canada",
+  "rawLocation": "Toronto, Ontario, Canada",
+  "profileLocations": [
+    "Austin, TX"
+  ],
+  "jobPreferences": "data and business analyst roles",
+  "jobPreferencePlan": {
+    "version": 1,
+    "titles": [
+      "Data Analyst",
+      "Business Analyst"
+    ]
+  },
+  "jobPreferencesInterpretation": {
+    "version": 1,
+    "titles": [
+      "Data Analyst",
+      "Business Analyst"
+    ]
+  },
+  "countryScope": "CA",
+  "sourceSearchWindows": {
+    "linkedin": {
+      "startTimestamp": {
+        "localMidnightDaysBeforeBaseDay": 21
+      },
+      "anchorTimestamp": {
+        "localMidnightDaysBeforeBaseDay": 21
+      },
+      "completionTimestamp": null,
+      "capped": true,
+      "capReason": "no-completion",
+      "providerLookbackDays": 22,
+      "anchorSource": "initial-lookback"
+    }
+  },
+  "sourceFinishedQueries": {},
+  "sourceReadKeys": {},
+  "sourceOwedKeys": {},
+  "runOrigin": "initial",
+  "profileInputMode": "stored-profile",
+  "careerSnapshotId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "profileFingerprint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+}

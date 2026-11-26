@@ -1,0 +1,167 @@
+// Phase 0 safety net for coordinator-only scraping: what a bug report says about a Coordinator, the discrete
+// request parameters a search records, and the role-screen verdict cap.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { generateMarkdown } from '../../shared/electron/ipc/bugReport.js';
+import { buildJobCoordinatorReport, collectJobCoordinatorStreamEvidence } from '../../shared/electron/ipc/bugReport/jobCoordinatorSnapshot.js';
+import { requestContextLines } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
+import { appendJobListingStreamRecords } from '../../shared/electron/ipc/jobListingStream.js';
+import { redactNodeForIssueReport } from '../../shared/src/utils/issueReportRedaction.js';
+import { applyBugReportCode } from '../../shared/src/utils/bugReportCodes.js';
+import { DICE_REQUEST_PARAMETERS, LINKEDIN_SORT_BY, describeSearchRequestContext, diceIncludesRemote } from '../../apps/job-search/electron/ipc/jobs/searchRequestParameters.js';
+
+const read = relative => fs.readFileSync(new URL(`../../${relative}`, import.meta.url), 'utf8');
+const T0 = Date.UTC(2026, 10, 25, 12, 0, 0);
+const HOUR = 3600000;
+
+const SECRET_BRIEF = 'zebra-wrangler brief that must never print';
+const canvas = () => ({
+  nodes: [
+    { id: 'coord-1', type: 'jobcoordinator', data: {
+      hubState: 'done', locked: false,
+      lastRunSavings: { complete: true, runId: 'run-abc', platforms: { glassdoor: { resultsPagesActual: 4, resultsPagesSolo: 9, detailActual: 30, detailSolo: 60 } }, overlap: { passedListings: 40, multiMember: 12, share: 0.3 } },
+    } },
+    { id: 'm-a', type: 'jobhub', data: {
+      hubState: 'done', jobPreferences: SECRET_BRIEF, searchLocation: 'United States', enabledSourceIds: ['linkedin', 'remoteok'],
+      sourceCoverage: { remoteok: { coverageStartedAt: T0 - 3 * HOUR, completedAt: T0 - 2 * HOUR, runId: 'r1' } },
+    } },
+    { id: 'm-b', type: 'jobhub', data: { hubState: 'empty', searchLocation: 'United States', enabledSourceIds: ['linkedin'] } },
+    { id: 'lonely', type: 'jobhub', data: { hubState: 'empty' } },
+  ],
+  edges: [{ id: 'e1', source: 'coord-1', target: 'm-a' }, { id: 'e2', source: 'm-b', target: 'coord-1' }],
+});
+
+export default [
+  {
+    name: 'coordinator report: members, per-member cooldown plan, drop and verdict counts, savings and stream status, with no brief text',
+    async run() {
+      const { nodes, edges } = canvas();
+      const evidence = { 'coord-1': {
+        status: { code: 'run-finished', at: T0, runId: 'run-abc' }, runId: 'run-abc', runsInStream: 2, records: 12, listings: 9, truncated: false,
+        members: { 'm-a': { rows: 9, drops: { cap: 2, window: 1 }, roleScreen: { match: 5, mismatch: 3 } } },
+      } };
+      const text = buildJobCoordinatorReport(nodes, edges, evidence, { now: T0 });
+      assert.match(text, /## Job Search Coordinators \(COORDINATOR\)/);
+      assert.match(text, /members 2/);
+      assert.ok(!text.includes('lonely'), 'a Job Search without a Coordinator is not listed');
+      assert.match(text, /settings drops: cap 2, window 1 · role screen: match 5, mismatch 3/);
+      assert.match(text, /fresh \(skipped this run\) remoteok until /);
+      assert.match(text, /Latest run: no member outcome rows/, 'a member with no outcome rows says so');
+      assert.match(text, /Last-run savings: complete yes/);
+      assert.match(text, /`glassdoor`: .*detailSolo 60/);
+      assert.match(text, /newest status `run-finished`/);
+      assert.ok(!text.includes(SECRET_BRIEF) && !text.includes('run-abc') && !text.includes('coord-1') && !text.includes('m-a'), 'briefs and raw ids stay out');
+    },
+  },
+  {
+    name: 'coordinator report: no Coordinator, omitted nodes and missing stream evidence are each stated plainly',
+    async run() {
+      assert.match(buildJobCoordinatorReport([{ id: 'x', type: 'jobhub', data: {} }], []), /No Job Search Coordinator on this canvas/);
+      assert.match(buildJobCoordinatorReport(undefined, []), /Canvas nodes were not included/);
+      const { nodes, edges } = canvas();
+      assert.match(buildJobCoordinatorReport(nodes, edges, null), /Stream: evidence not collected/);
+      assert.match(buildJobCoordinatorReport(nodes, edges, { 'coord-1': { error: 'EIO' } }), /Stream: could not be read/);
+    },
+  },
+  {
+    name: 'coordinator report: stream evidence counts only the latest run, per member, from the real stream',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coordinator-report-'));
+      try {
+        const { nodes, edges } = canvas();
+        const listing = (n, runId, members) => ({ type: 'listing', key: `linkedin|${n}`, runId, sourceId: 'linkedin', query: 'q', queryIndex: 0, page: 1, members, job: { title: `T${n}`, url: `https://x.test/${n}`, source: 'linkedin' } });
+        await appendJobListingStreamRecords(dir, 'coord-1', [
+          { type: 'status', code: 'run-started', runId: 'old' },
+          listing(1, 'old', { 'm-a': { drop: 'cap' } }),
+          { type: 'status', code: 'run-started', runId: 'new' },
+          listing(2, 'new', { 'm-a': { drop: 'window', roleScreen: { outcome: 'match' } } }),
+          listing(3, 'new', { 'm-a': { roleScreen: { outcome: 'mismatch', reason: 'free text never printed' } } }),
+          { type: 'member-outcomes', key: 'linkedin|3', runId: 'new', sourceId: 'linkedin', members: { 'm-b': { drop: 'country' } } },
+          { type: 'status', code: 'run-finished', runId: 'new' },
+        ], { now: T0 });
+        const evidence = await collectJobCoordinatorStreamEvidence(nodes, edges, { root: dir });
+        const run = evidence['coord-1'];
+        assert.equal(run.runId, 'new');
+        assert.equal(run.runsInStream, 2);
+        assert.equal(run.listings, 2);
+        assert.deepEqual(run.members['m-a'].drops, { window: 1 });
+        assert.deepEqual(run.members['m-a'].roleScreen, { match: 1, mismatch: 1 });
+        assert.deepEqual(run.members['m-b'].drops, { country: 1 });
+        assert.equal(run.status.code, 'run-finished');
+        const text = buildJobCoordinatorReport(nodes, edges, evidence, { now: T0 });
+        assert.ok(!text.includes('free text never printed'));
+        assert.deepEqual(await collectJobCoordinatorStreamEvidence(nodes, edges, { root: null }), {}, 'no root, no evidence, no failure');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'coordinator report: FULL and COORDINATOR reports carry the section, an unrelated code does not, and the code is known',
+    async run() {
+      const { nodes, edges } = canvas();
+      const base = { description: 'coordinator report check', nodes, edges, drawings: [], frontEndState: {}, nodeInternals: [], nodeComponentStates: [], eventLogs: [] };
+      for (const filterCode of ['FULL', 'COORDINATOR']) {
+        const report = generateMarkdown({ ...base, filterCode }, null, { jobCoordinatorEvidence: { 'coord-1': { error: 'EIO' } } }).markdown;
+        assert.match(report, /## Job Search Coordinators \(COORDINATOR\)/, filterCode);
+      }
+      assert.ok(!generateMarkdown({ ...base, filterCode: 'JOBPAY' }).markdown.includes('## Job Search Coordinators (COORDINATOR)'));
+      const filter = applyBugReportCode(['unrelated'], {}, 'COORDINATOR');
+      assert.equal(filter.unknownCodes.length, 0);
+      assert.ok(!filter.sectionExclusions.has('nodes'), 'the Coordinator section needs the canvas nodes');
+    },
+  },
+  {
+    name: 'coordinator report: the redacted node drops the paused run\'s listings, and the Coordinator counts as a run owner',
+    async run() {
+      const node = { id: 'c', type: 'jobcoordinator', data: { hubState: 'sources-ready', pendingJobs: [{ title: 'a listing' }, { title: 'b' }], lastRunSavings: { complete: true } } };
+      const redacted = redactNodeForIssueReport(node);
+      assert.equal(redacted.data.pendingJobs, undefined);
+      assert.equal(redacted.data.pendingJobsCount, 2);
+      assert.deepEqual(redacted.data.lastRunSavings, { complete: true });
+      const hook = read('shared/src/hooks/useIssueReporter.js');
+      assert.ok(hook.includes("isJobSearchRunOwnerType(node?.type)"), 'recovery owners include a Coordinator');
+      assert.ok(read('apps/job-search/src/nodes/JobCoordinatorNode.jsx').includes('jobRecoveryOffer'), 'the Coordinator registers its recovery offer state');
+    },
+  },
+  {
+    name: 'request context: radius, remote, job type, sort and country are discrete fields built from the same constants the URL builders use',
+    async run() {
+      const context = describeSearchRequestContext({
+        sourceIds: ['dice', 'linkedin', 'indeed'],
+        places: [{ location: 'Austin, TX', country: 'US' }, { location: '', country: 'US' }, { location: 'austin, tx', country: 'US' }],
+      });
+      assert.equal(context.places.length, 2, 'the same place is described once');
+      const located = context.places[0].sources;
+      assert.deepEqual(located.dice, { radius: 30, radiusUnit: 'mi', remote: 'platform-default', jobType: null, sort: 'relevance', country: 'US' });
+      assert.equal(context.places[1].sources.dice.remote, 'included', 'Dice asks for remote only when no location is sent');
+      assert.equal(located.linkedin.sort, LINKEDIN_SORT_BY);
+      assert.deepEqual(located.indeed, { radius: null, radiusUnit: null, remote: null, jobType: null, sort: null, country: 'US' });
+      assert.equal(diceIncludesRemote('Austin'), false);
+      assert.equal(DICE_REQUEST_PARAMETERS.radius, '30');
+      const extractors = read('apps/job-search/electron/extractors/apiExtractors.js');
+      assert.ok(extractors.includes('radius: DICE_REQUEST_PARAMETERS.radius') && extractors.includes('sortBy: LINKEDIN_SORT_BY') && extractors.includes('diceIncludesRemote(location)'),
+        'the builders take their values from the shared constants, so the record cannot drift from the request');
+      const handler = read('apps/job-search/electron/ipc/jobs/searchHandlers.js');
+      assert.equal(handler.split('requestContext: runRequestContext').length - 1, 2, 'both the launch intent and the funnel stamp carry it');
+    },
+  },
+  {
+    name: 'request context: the bug report prints fixed codes and never the location text',
+    async run() {
+      const context = describeSearchRequestContext({ sourceIds: ['dice'], places: [{ location: 'Secretville, ZZ', country: 'US' }] });
+      const text = requestContextLines(context).join('\n');
+      assert.match(text, /Request parameters sent/);
+      assert.match(text, /location sent \(withheld\)/);
+      assert.match(text, /`dice`: radius 30 · radiusUnit mi · remote platform-default · jobType not sent · sort relevance · country US/);
+      assert.ok(!text.includes('Secretville'));
+      assert.deepEqual(requestContextLines(null), []);
+    },
+  },
+  {
+    name: 'role-screen verdict store holds up to 50,000 entries',
+    async run() {
+      assert.match(read('shared/electron/ipc/jobRoleScreenVerdicts.js'), /const ROLE_SCREEN_VERDICT_MAX_ENTRIES = 50_000;/);
+    },
+  },
+];

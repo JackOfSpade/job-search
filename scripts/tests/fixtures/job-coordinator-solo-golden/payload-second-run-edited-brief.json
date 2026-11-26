@@ -1,0 +1,126 @@
+{
+  "queries": [
+    "business analyst"
+  ],
+  "lastCompletedRunAt": {
+    "baseOffsetMs": -259200000
+  },
+  "initialLookbackDays": 21,
+  "searchWindow": {
+    "startTimestamp": {
+      "localMidnightDaysBeforeBaseDay": 3
+    },
+    "anchorTimestamp": {
+      "localMidnightDaysBeforeBaseDay": 3
+    },
+    "completionTimestamp": {
+      "baseOffsetMs": -259200000
+    },
+    "capped": false,
+    "capReason": null,
+    "providerLookbackDays": 4,
+    "anchorSource": "source-coverage"
+  },
+  "collectionLimits": {
+    "jobsPerPlatform": 6,
+    "pagesPerPlatform": 2
+  },
+  "enabledSourceIds": [
+    "dice",
+    "google",
+    "indeed",
+    "linkedin"
+  ],
+  "preferredLocation": "Austin, TX",
+  "rawLocation": "Austin, Texas, United States",
+  "profileLocations": [
+    "Austin, TX"
+  ],
+  "jobPreferences": "business analyst roles, no senior",
+  "jobPreferencePlan": {
+    "version": 1,
+    "titles": [
+      "Business Analyst"
+    ]
+  },
+  "jobPreferencesInterpretation": {
+    "version": 1,
+    "titles": [
+      "Business Analyst"
+    ]
+  },
+  "countryScope": "US",
+  "sourceSearchWindows": {
+    "google": {
+      "startTimestamp": {
+        "localMidnightDaysBeforeBaseDay": 2
+      },
+      "anchorTimestamp": {
+        "localMidnightDaysBeforeBaseDay": 2
+      },
+      "completionTimestamp": {
+        "baseOffsetMs": -172800000
+      },
+      "capped": false,
+      "capReason": null,
+      "providerLookbackDays": 3,
+      "anchorSource": "last-completed"
+    },
+    "indeed": {
+      "startTimestamp": {
+        "localMidnightDaysBeforeBaseDay": 2
+      },
+      "anchorTimestamp": {
+        "localMidnightDaysBeforeBaseDay": 2
+      },
+      "completionTimestamp": {
+        "baseOffsetMs": -172800000
+      },
+      "capped": false,
+      "capReason": null,
+      "providerLookbackDays": 3,
+      "anchorSource": "last-completed"
+    },
+    "linkedin": {
+      "startTimestamp": {
+        "localMidnightDaysBeforeBaseDay": 3
+      },
+      "anchorTimestamp": {
+        "localMidnightDaysBeforeBaseDay": 3
+      },
+      "completionTimestamp": {
+        "baseOffsetMs": -259200000
+      },
+      "capped": false,
+      "capReason": null,
+      "providerLookbackDays": 4,
+      "anchorSource": "source-coverage"
+    },
+    "dice": {
+      "startTimestamp": {
+        "localMidnightDaysBeforeBaseDay": 3
+      },
+      "anchorTimestamp": {
+        "localMidnightDaysBeforeBaseDay": 3
+      },
+      "completionTimestamp": {
+        "baseOffsetMs": -259200000
+      },
+      "capped": false,
+      "capReason": null,
+      "providerLookbackDays": 4,
+      "anchorSource": "source-coverage"
+    }
+  },
+  "sourceFinishedQueries": {},
+  "sourceReadKeys": {},
+  "sourceOwedKeys": {
+    "google": [
+      "google:7"
+    ]
+  },
+  "runOrigin": "initial",
+  "profileInputMode": "stored-profile",
+  "careerSnapshotId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "profileFingerprint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+}

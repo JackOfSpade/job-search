@@ -239,6 +239,7 @@ import job_coordinator_main_run from './tests/job-coordinator-main-run.js';
 import job_coordinator_recovery from './tests/job-coordinator-recovery.js';
 import job_coordinator_renderer_node from './tests/job-coordinator-renderer-node.js';
 import job_coordinator_shared from './tests/job-coordinator-shared.js';
+import job_coordinator_report from './tests/job-coordinator-report.js';
 import job_coordinator_solo_equivalence from './tests/job-coordinator-solo-equivalence.js';
 import job_board_intake_cache from './tests/job-board-intake-cache.js';
 import job_board_stream_intake from './tests/job-board-stream-intake.js';
@@ -557,6 +558,7 @@ const testGroups = [
   ['job-coordinator-recovery.js', job_coordinator_recovery],
   ['job-coordinator-renderer-node.js', job_coordinator_renderer_node],
   ['job-coordinator-shared.js', job_coordinator_shared],
+  ['job-coordinator-report.js', job_coordinator_report],
   ['job-coordinator-solo-equivalence.js', job_coordinator_solo_equivalence],
   ['job-board-carry-view.js', job_board_carry_view],
   ['job-board-intake-cache.js', job_board_intake_cache],

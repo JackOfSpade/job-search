@@ -29,6 +29,7 @@ import { withListingClosed, withListingLiveness } from '../../../../shared/elect
 import { classifyListingLiveness, evidenceFromHtml, finalizeListingEvidence, listingLivenessPageProbe, LISTING_LIVENESS_RULES } from '../../../../shared/electron/ipc/listingLiveness.js';
 import { recordListingEvidence } from '../../../../shared/electron/ipc/listingLivenessStore.js';
 import { getCurrentIpcRequestContext } from '../../../../shared/electron/ipc/ipcUtils.js';
+import { DICE_REQUEST_PARAMETERS, LINKEDIN_SORT_BY, diceIncludesRemote } from '../ipc/jobs/searchRequestParameters.js';
 import { LINKEDIN_LOGIN_WALL_RE, linkedInDescriptionPacing } from '../../../../shared/electron/extractors/linkedInPageRules.js';
 import { DESKTOP_CHROME_UA, apiTimeout, compsFromAlgoliaHits, createTimeoutSignal, extractAlgoliaHits } from '../../../../shared/electron/extractors/marketplaceApi.js';
 export { extractAlgoliaHits, fetchAptDecoComps, fetchPriceChartingComps, fetchReverbListings, filterPriceChartingByRelevance, parsePriceChartingHtml, reverbListingsToComps } from '../../../../shared/electron/extractors/marketplaceApi.js';
@@ -485,7 +486,7 @@ export async function fetchLinkedInJobs(queries, signal = null, maxAgeDays = nul
       const params = new URLSearchParams({
         keywords: query,
         start: String(start),
-        sortBy: 'R', // explicit relevance (= LinkedIn's default; the value its own UI sends, so anti-bot-neutral)
+        sortBy: LINKEDIN_SORT_BY, // explicit relevance (= LinkedIn's default; the value its own UI sends, so anti-bot-neutral)
       });
       // Target location → LinkedIn guest API's `location` filter. Without it a
       // location-free query searched nationwide (how Miami corporate roles
@@ -3596,9 +3597,9 @@ export async function fetchDiceListings(query, location = '', signal = null, max
     : 350;
   const baseParams = new URLSearchParams({
     q: query,
-    countryCode2: 'US',
-    radius: '30',
-    radiusUnit: 'mi',
+    countryCode2: DICE_REQUEST_PARAMETERS.countryCode2,
+    radius: DICE_REQUEST_PARAMETERS.radius,
+    radiusUnit: DICE_REQUEST_PARAMETERS.radiusUnit,
     pageSize: String(pageSize),
     // Default page sizing differs by date mode: a server bucket makes the
     // relevance ranking almost entirely in-window, so its normal 400-row page
@@ -3606,7 +3607,7 @@ export async function fetchDiceListings(query, location = '', signal = null, max
     // and uses 1000. A finite jobs-per-platform setting above intentionally
     // overrides either default with a cap-sized request, avoiding a large page
     // that the caller has already said it will not keep.
-    sortBy: 'relevance', // explicit (= Dice's default) so an API default change can't silently flip us off relevance
+    sortBy: DICE_REQUEST_PARAMETERS.sortBy, // explicit (= Dice's default) so an API default change can't silently flip us off relevance
     ...(location ? { location } : {}),
     // Dice EXCLUDES remote postings by default (`meta.includeRemote` comes back
     // false, and flipping this took a live "Systems Architect" probe from 422 to
@@ -3615,7 +3616,7 @@ export async function fetchDiceListings(query, location = '', signal = null, max
     // drops the very postings the search wants. A LOCATED search keeps the
     // default so a city filter is not quietly widened, which would undo the
     // location-adherence work.
-    ...(location ? {} : { includeRemote: 'true' }),
+    ...(diceIncludesRemote(location) ? { includeRemote: 'true' } : {}),
   });
   // Coarse server-side date bound — only when the window exactly matches a bucket.
   // The client-side filterJobsByAge below still runs (a no-op when the bucket already

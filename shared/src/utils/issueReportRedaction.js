@@ -132,6 +132,19 @@ function redactNode(node, depth) {
 
   if (node.type === 'interviewhelper') return redactInterviewHelperNode(node, depth);
 
+  // A Coordinator holds the run's gathered listings while a search is paused; they are listings, not diagnostics.
+  if (node.type === 'jobcoordinator') {
+    const { pendingJobs, scoredJobs, ...restData } = node.data;
+    return redactNestedCanvas({
+      ...node,
+      data: {
+        ...restData,
+        ...(Array.isArray(pendingJobs) ? { pendingJobsCount: pendingJobs.length } : {}),
+        ...(Array.isArray(scoredJobs) ? { scoredJobsCount: scoredJobs.length } : {}),
+      },
+    }, depth);
+  }
+
   if (node.type !== 'jobhub') {
     if (Array.isArray(node.data.scoredJobs)) {
       const { scoredJobs, ...restData } = node.data;

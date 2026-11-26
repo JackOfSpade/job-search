@@ -5329,6 +5329,28 @@ function recoveryOfferReasons(value) {
  * intentionally lives beside durable recovery diagnostics so RECOVERY and FULL
  * can distinguish a stale manifest from a peek/UI-admission failure.
  */
+const REQUEST_CONTEXT_FIELDS = ['radius', 'radiusUnit', 'remote', 'jobType', 'sort', 'country'];
+
+/**
+ * The discrete request parameters a run sent per place and platform (radius, remote, job type, sort, country),
+ * as fixed codes and numbers. The location text itself stays out; only whether one was sent is stated.
+ */
+export function requestContextLines(context, indent = '') {
+  const places = Array.isArray(context?.places) ? context.places.slice(0, 16) : [];
+  if (places.length === 0) return [];
+  const value = entry => (entry == null || entry === '' ? 'not sent' : receiptIdentifier(String(entry), 'other'));
+  const lines = [`${indent}- Request parameters sent (version ${nonnegativeCount(context.version) ?? '?'}; \`not sent\` = the platform's own default applies):`];
+  places.forEach((place, index) => {
+    lines.push(`${indent}  - Place ${index + 1}: location ${place?.location ? 'sent (withheld)' : 'none (nationwide or remote)'} · country scope ${value(place?.country)}`);
+    for (const sourceId of Object.keys(place?.sources || {}).sort().slice(0, 12)) {
+      const fields = place.sources[sourceId] || {};
+      lines.push(`${indent}    - \`${receiptIdentifier(sourceId, 'unknown')}\`: ${REQUEST_CONTEXT_FIELDS.map(field => `${field} ${value(fields[field])}`).join(' · ')}`);
+    }
+  });
+  if (nonnegativeCount(context.placesOmitted) > 0) lines.push(`${indent}  - ${context.placesOmitted} more place(s) omitted`);
+  return lines;
+}
+
 export function buildJobRecoveryOfferSnapshot(states = []) {
   if (!Array.isArray(states) || states.length === 0) return '';
   const rows = states
@@ -6771,6 +6793,7 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
     const s = t.search;
     lines.push(`### ${postCompletionRecoveryAttempts > 0 ? 'Initial Search Pass' : 'Search'}${ago(s.ts)}`);
     lines.push(`- Queries: ${s.queries}`);
+    lines.push(...requestContextLines(s.requestContext));
     const relevanceStage = s.relevanceDropped > 0
       ? ` → title-relevance-dropped ${s.relevanceDropped}`
       : '';
@@ -8062,6 +8085,7 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
       lines.push(`- ⚠️ This search launched but never reached the funnel stage${intentPhase ? ` (live search stage: \`${intentPhase}\`)` : ''}, so no raw/deduped/kept counts exist. Its structural inputs were retained:`);
       lines.push(`  - Run \`${reportOpaqueIdentifier(intent.runId)}\` · origin \`${receiptIdentifier(intent.runOrigin, 'unknown')}\` · career input \`${receiptIdentifier(intent.profileInputMode, 'unknown')}\``);
       lines.push(`  - ${nonnegativeCount(intent.queries) ?? '?'} quer${intent.queries === 1 ? 'y' : 'ies'} (values withheld)`);
+      lines.push(...requestContextLines(intent.requestContext, '  '));
       lines.push(`  - ${intentSources.length} selected source(s)${intentSources.length ? `: ${intentSources.map(id => `\`${id}\``).join(', ')}` : ''}`);
       const intentCollectionLimitsLine = formatCollectionLimitsLine(intent.collectionLimits);
       if (intentCollectionLimitsLine) lines.push(`  - ${intentCollectionLimitsLine}`);

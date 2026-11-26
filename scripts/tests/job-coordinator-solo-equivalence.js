@@ -62,6 +62,51 @@ const NODE = 'm1'; // The Job Search node; as a Coordinator member its id is the
 const COORDINATOR = 'coord-1';
 const BOARD = 'board-1';
 
+// ───────────────────────── FROZEN SOLO GOLDENS ─────────────────────────
+// The solo route is the oracle this file was written against. Its results are frozen as checked-in JSON so the
+// one-member Coordinator is compared with the golden, and the solo route can be deleted without losing the proof.
+// A golden changes only by an explicit written decision in the commit message. Regenerate with
+// UPDATE_COORDINATOR_GOLDENS=1 (never to make a failing test pass).
+const GOLDEN_DIR = new URL('./fixtures/job-coordinator-solo-golden/', import.meta.url);
+const UPDATING_GOLDENS = process.env.UPDATE_COORDINATOR_GOLDENS === '1';
+const ISO_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u;
+
+/** Clock-dependent values become offsets from a base instant, so the fixture is stable across runs, days and time zones. */
+function canonicalize(value, base = clock) {
+  if (typeof value === 'string' && ISO_STAMP.test(value)) return `@base${Date.parse(value) - base >= 0 ? '+' : ''}${Date.parse(value) - base}`;
+  if (typeof value === 'number' && value > 1e12 && value < 4e12) {
+    // A window start is a local midnight: name it by whole calendar days before the base day (stable across days and DST).
+    const midnight = new Date(value);
+    if (midnight.getHours() === 0 && midnight.getMinutes() === 0 && midnight.getSeconds() === 0 && midnight.getMilliseconds() === 0) {
+      const today = new Date(base); today.setHours(0, 0, 0, 0);
+      return { localMidnightDaysBeforeBaseDay: Math.round((today.getTime() - value) / DAY) };
+    }
+    return { baseOffsetMs: value - base };
+  }
+  if (Array.isArray(value)) return value.map(entry => canonicalize(entry, base));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, canonicalize(entry, base)]));
+  return value;
+}
+
+function readGolden(name) {
+  const file = new URL(`${name}.json`, GOLDEN_DIR);
+  assert.ok(fs.existsSync(file), `golden ${name}.json is missing; it is frozen from the solo route (UPDATE_COORDINATOR_GOLDENS=1 once, then reviewed)`);
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+/** Writes the golden when updating, otherwise asserts the solo route still equals it; returns the golden. */
+function checkGolden(name, soloActual, base = clock) {
+  const canonical = JSON.parse(JSON.stringify(canonicalize(soloActual, base)));
+  if (UPDATING_GOLDENS) {
+    fs.mkdirSync(GOLDEN_DIR, { recursive: true });
+    fs.writeFileSync(new URL(`${name}.json`, GOLDEN_DIR), `${JSON.stringify(canonical, null, 2)}\n`);
+    return canonical;
+  }
+  const golden = readGolden(name);
+  assert.deepEqual(canonical, golden, `solo route drifted from golden ${name}.json (a golden changes only by a written decision)`);
+  return golden;
+}
+
 const read = (relative) => fs.readFileSync(new URL(`../../${relative}`, import.meta.url), 'utf8');
 
 async function withGate(value, work) {
@@ -237,7 +282,7 @@ function coordinatorComparable(payload) {
 
 const sortedIds = ids => [...ids].sort();
 
-async function assertPayloadsEqual(name, data, prep) {
+async function assertPayloadsEqual(name, data, prep, goldenName = null) {
   const solo = await soloSearchPayload({ data, nodeId: NODE, prep, now: RENDER_NOW });
   const coordinator = await coordinatorSearchPayload({ data, memberId: NODE, prep, now: RENDER_NOW });
   if (solo.refused || coordinator.refused) {
@@ -248,6 +293,11 @@ async function assertPayloadsEqual(name, data, prep) {
   // The route-specific fields are removed from the solo side, except the two the member carries.
   const left = soloComparable(solo);
   const right = coordinatorComparable(coordinator);
+  // The one-member Coordinator must equal the frozen solo payload (the solo route above stays as a second check).
+  if (goldenName) {
+    const golden = checkGolden(goldenName, { ...left, enabledSourceIds: sortedIds(left.enabledSourceIds) }, rnow);
+    assert.deepEqual(canonicalize({ ...right, enabledSourceIds: sortedIds(right.enabledSourceIds) }, rnow), golden, `${name}: the Coordinator payload differs from the frozen solo golden`);
+  }
   // The platform order is the order the run walks them in on the main side, which re-derives it
   // from the active-platform list; only the SET of platforms is a result.
   assert.deepEqual(sortedIds(right.enabledSourceIds), sortedIds(left.enabledSourceIds), `${name}: platforms`);
@@ -699,7 +749,7 @@ export default [
     name: 'solo equivalence (a): a one-member Coordinator builds the solo search payload, first run',
     async run() {
       const snapshot = 'a'.repeat(64);
-      const { solo, coordinator } = await assertPayloadsEqual('first run', nodeData(snapshot), prepFor(nodeData(snapshot)));
+      const { solo, coordinator } = await assertPayloadsEqual('first run', nodeData(snapshot), prepFor(nodeData(snapshot)), 'payload-first-run');
       assert.deepEqual(sortedIds(solo.enabledSourceIds), ['dice', 'google', 'indeed', 'linkedin', 'remoteok']);
       assert.deepEqual(solo.sourceFinishedQueries, {});
       assert.deepEqual(coordinator.sourceOwedKeys, {});
@@ -711,7 +761,7 @@ export default [
     async run() {
       const snapshot = 'a'.repeat(64);
       const data = nodeData(snapshot, second());
-      const { solo } = await assertPayloadsEqual('second run, same brief', data, prepFor(data));
+      const { solo } = await assertPayloadsEqual('second run, same brief', data, prepFor(data), 'payload-second-run-same-brief');
       // The platform finished 2 hours ago is out of the run; what blocked runs left is carried; reads survive the same brief.
       assert.equal(solo.enabledSourceIds.includes('remoteok'), false);
       assert.deepEqual(solo.sourceOwedKeys.google, ['google:7']);
@@ -724,7 +774,7 @@ export default [
     async run() {
       const snapshot = 'a'.repeat(64);
       const data = nodeData(snapshot, { ...second(), jobPreferences: 'business analyst roles, no senior' });
-      const { solo } = await assertPayloadsEqual('second run, edited brief', data, prepFor(data, { plan: { version: 1, titles: ['Business Analyst'] }, flatQueries: ['business analyst'] }));
+      const { solo } = await assertPayloadsEqual('second run, edited brief', data, prepFor(data, { plan: { version: 1, titles: ['Business Analyst'] }, flatQueries: ['business analyst'] }), 'payload-second-run-edited-brief');
       assert.equal(solo.sourceReadKeys.dice, undefined, 'reads are reused only under the brief that judged them');
       assert.equal(solo.sourceReadKeys.indeed, undefined);
     },
@@ -739,7 +789,7 @@ export default [
       } });
       assert.deepEqual(await assertPayloadsEqual('all fresh', allFresh, prepFor(allFresh)), { refused: 'platforms-recently-scraped' });
       const canada = nodeData(snapshot, { searchLocation: 'Toronto, ON, Canada', preferredLocation: 'Toronto, ON, Canada', enabledSourceIds: ['dice', 'linkedin'] });
-      const { solo } = await assertPayloadsEqual('canada', canada, prepFor(canada, { canonicalLocation: 'Toronto, ON, Canada', canonicalCountry: 'CA' }));
+      const { solo } = await assertPayloadsEqual('canada', canada, prepFor(canada, { canonicalLocation: 'Toronto, ON, Canada', canonicalCountry: 'CA' }), 'payload-canada');
       assert.equal(solo.enabledSourceIds.includes('dice'), false);
     },
   },
@@ -766,21 +816,38 @@ export default [
           // (b) what each route delivered: the solo stream is the set the Board is offered; the Coordinator's, once its
           // own member drops are mapped, must be the same set.
           const [soloDelivered, coordinatorDelivered] = await Promise.all([deliveredFor(world, 'solo'), deliveredFor(world, 'coordinator')]);
-          const mapped = new Map([...coordinatorDelivered].filter(([, entry]) => !entry.drop).map(([key, entry]) => [key, entry.job]));
-          for (const [key, entry] of soloDelivered) {
-            assert.ok(mapped.has(key), `${label}: ${entry.job.title} was delivered by the solo route and not by the Coordinator`);
+          const soloBoard = await boardCards(world, 'solo');
+          const shownSolo = await markShown(world, 'solo');
+          const soloHistory = await seenHistory(world, 'solo');
+          // The frozen solo results of this run: the oracle the Coordinator is compared with.
+          const golden = checkGolden(`world-run-${runNumber + 1}`, {
+            handler: resultView(handlerResults.solo),
+            delivered: [...soloDelivered.values()].sort((a, b) => a.key.localeCompare(b.key)),
+            board: [...soloBoard.entries()].sort(([a], [b]) => a.localeCompare(b)),
+            shown: shownSolo,
+            seenHistory: soloHistory,
+          });
+          assert.deepEqual(canonicalize(resultView(handlerResults.coordinator)), golden.handler, `${label}: the Coordinator handler result differs from the frozen solo golden`);
+          const goldenDelivered = new Map(golden.delivered.map(entry => [entry.key, entry]));
+          const mapped = new Map([...coordinatorDelivered].filter(([, entry]) => !entry.drop).map(([key, entry]) => [key, canonicalize(entry.job)]));
+          for (const [key, entry] of goldenDelivered) {
+            assert.ok(mapped.has(key), `${label}: ${entry.job.title} was delivered by solo (golden) and not by the Coordinator`);
             assert.deepEqual(mapped.get(key), entry.job, `${label}: ${entry.job.title} content differs`);
           }
-          for (const [key] of mapped) assert.ok(soloDelivered.has(key), `${label}: ${coordinatorDelivered.get(key).job.title} was delivered by the Coordinator and never by the solo route`);
+          for (const [key] of mapped) assert.ok(goldenDelivered.has(key), `${label}: ${coordinatorDelivered.get(key).job.title} was delivered by the Coordinator and never by the solo golden`);
           // (d) the cards, scores, verdicts.
           for (const [key, entry] of coordinatorDelivered) if (entry.roleScreen?.outcome === 'mismatch') roleMismatchKeys.add(key);
-          compareBoards(label, await boardCards(world, 'solo'), await boardCards(world, 'coordinator'), roleMismatchKeys);
+          const coordinatorBoard = await boardCards(world, 'coordinator');
+          compareBoards(label, new Map(golden.board), new Map([...coordinatorBoard].map(([key, card]) => [key, canonicalize(card)])), roleMismatchKeys);
           // The history each route leaves for the next run.
-          const shownSolo = await markShown(world, 'solo');
           const shownCoordinator = await markShown(world, 'coordinator');
-          assert.equal(shownCoordinator, shownSolo, `${label}: the same number of cards is shown`);
-          assert.deepEqual(await seenHistory(world, 'coordinator'), await seenHistory(world, 'solo'), `${label}: the seen history the next run reads differs`);
-          assert.ok(shownSolo > 0, `${label}: the fixtures must show some cards`);
+          assert.equal(shownCoordinator, golden.shown, `${label}: the same number of cards is shown`);
+          assert.deepEqual(await seenHistory(world, 'coordinator'), golden.seenHistory, `${label}: the seen history the next run reads differs`);
+          assert.ok(golden.shown > 0, `${label}: the fixtures must show some cards`);
+          // The solo route kept as a second check.
+          compareBoards(`${label} (live solo)`, soloBoard, coordinatorBoard, roleMismatchKeys);
+          assert.equal(shownCoordinator, shownSolo);
+          assert.deepEqual(await seenHistory(world, 'coordinator'), soloHistory);
         }
         // The Boards end the same, and hold what the fixtures were written to produce.
         const cards = await boardCards(world, 'solo');

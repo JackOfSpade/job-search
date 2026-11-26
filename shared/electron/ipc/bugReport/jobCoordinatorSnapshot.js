@@ -1,0 +1,182 @@
+/**
+ * Job Search Coordinator section of a bug report.
+ *
+ * A Coordinator owns the scrape, so "why did a member get these listings" can
+ * only be answered with the Coordinator's own facts: who its members are, what
+ * each member dropped and how its role screen judged, which platforms were
+ * inside their 24-hour cooldown, the saved last-run savings record and where the
+ * listing stream stands. Counts, fixed codes and one-way digests only: no brief
+ * text, query text, listing titles, links or companies.
+ *
+ * The stream half is read asynchronously by the report handlers
+ * (collectJobCoordinatorStreamEvidence) and handed in as `evidence`; the
+ * markdown builder itself is synchronous and states plainly when the evidence
+ * was not collected.
+ */
+import { readJobListingStream, readLatestJobListingStreamStatus } from '../jobListingStream.js';
+import { reportCorrelationDigest } from './helpers.js';
+import { getCoordinatorMembers, JOB_COORDINATOR_TYPE } from '../../../src/utils/jobCoordinatorTopology.js';
+import { jobSearchRescrapeAvailability } from '../../../src/utils/jobSearchSourceCoverage.js';
+import { completionTimestampIso } from '../../../src/utils/completionTimestamp.js';
+
+/** The most stream records one report reads per Coordinator. */
+export const COORDINATOR_REPORT_MAX_STREAM_RECORDS = 40_000;
+const READ_PAGE = 5000;
+const MAX_COORDINATORS = 20;
+const MAX_MEMBERS = 64;
+const SAFE_CODE = /^[A-Za-z0-9._:-]{1,60}$/u;
+
+const digest = value => `#${reportCorrelationDigest(value)}`;
+const safeCode = value => (typeof value === 'string' && SAFE_CODE.test(value) ? value : 'other');
+const timestamp = value => completionTimestampIso(value) || 'not recorded';
+
+/** Every Coordinator on the canvas, nested canvases included, with the edges of its own canvas level. */
+export function findCoordinatorLevels(nodes, edges) {
+  const out = [];
+  const pending = [{ nodes, edges }];
+  const visited = new WeakSet();
+  let scanned = 0;
+  while (pending.length && scanned < 20_000) {
+    const level = pending.pop();
+    if (!Array.isArray(level?.nodes) || visited.has(level.nodes)) continue;
+    visited.add(level.nodes);
+    for (const node of level.nodes) {
+      scanned += 1;
+      if (Array.isArray(node?.data?.canvasData?.nodes)) pending.push({ nodes: node.data.canvasData.nodes, edges: node.data.canvasData.edges });
+      if (node?.type === JOB_COORDINATOR_TYPE && typeof node.id === 'string' && node.id && out.length < MAX_COORDINATORS) {
+        out.push({ node, nodes: level.nodes, edges: Array.isArray(level.edges) ? level.edges : [] });
+      }
+    }
+  }
+  return out;
+}
+
+function countBy(target, key) {
+  target[key] = (target[key] || 0) + 1;
+}
+
+/**
+ * What the Coordinator's stream holds for its latest run: the newest status, and per member the settings drops
+ * and role-screen outcomes. Bounded; a failure to read one stream never fails the report.
+ */
+export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, maxRecords = COORDINATOR_REPORT_MAX_STREAM_RECORDS } = {}) {
+  const evidence = {};
+  if (typeof root !== 'string' || !root) return evidence;
+  for (const { node } of findCoordinatorLevels(nodes, edges)) {
+    const streamId = node.id;
+    try {
+      const status = await readLatestJobListingStreamStatus(root, streamId);
+      const records = [];
+      let position = null;
+      let truncated = false;
+      for (let atEnd = false; !atEnd;) {
+        const batch = await readJobListingStream(root, streamId, position, { limit: READ_PAGE });
+        records.push(...batch.records);
+        position = batch.position;
+        atEnd = batch.atEnd || batch.records.length === 0;
+        if (records.length >= maxRecords && !atEnd) { truncated = true; break; }
+      }
+      const runStarts = records.filter(record => record.type === 'status' && record.code === 'run-started');
+      const latestRunId = runStarts.at(-1)?.runId ?? null;
+      const members = {};
+      let listings = 0;
+      for (const record of records) {
+        if (latestRunId !== null && record.runId !== latestRunId) continue;
+        if (record.type === 'listing') listings += 1;
+        if (!record.members || typeof record.members !== 'object') continue;
+        for (const [memberId, outcome] of Object.entries(record.members)) {
+          const entry = members[memberId] || (members[memberId] = { drops: {}, roleScreen: {}, rows: 0 });
+          entry.rows += 1;
+          if (outcome?.drop) countBy(entry.drops, safeCode(outcome.drop));
+          if (outcome?.roleScreen?.outcome) countBy(entry.roleScreen, safeCode(outcome.roleScreen.outcome));
+        }
+      }
+      evidence[streamId] = {
+        status: status ? { code: safeCode(status.code), at: Number.isFinite(status.at) ? status.at : null, runId: typeof status.runId === 'string' ? status.runId : null } : null,
+        runId: latestRunId,
+        runsInStream: runStarts.length,
+        records: records.length,
+        listings,
+        members,
+        truncated,
+      };
+    } catch (error) {
+      evidence[streamId] = { error: safeCode(error?.code || 'read-failed') };
+    }
+  }
+  return evidence;
+}
+
+const countText = counts => {
+  const entries = Object.entries(counts || {}).sort(([a], [b]) => a.localeCompare(b));
+  return entries.length > 0 ? entries.map(([code, count]) => `${code} ${count}`).join(', ') : 'none';
+};
+
+/** Only numbers and fixed platform ids from the saved savings record. */
+function savingsLines(savings) {
+  if (!savings || typeof savings !== 'object') return ['  - Last-run savings: not recorded.'];
+  const lines = [`  - Last-run savings: complete ${savings.complete === true ? 'yes' : 'no'} · run ${digest(savings.runId)}.`];
+  const platforms = savings.platforms && typeof savings.platforms === 'object' ? savings.platforms : {};
+  for (const sourceId of Object.keys(platforms).sort()) {
+    const entry = platforms[sourceId];
+    if (!entry || typeof entry !== 'object') continue;
+    const numbers = Object.entries(entry).filter(([, value]) => typeof value === 'number' && Number.isFinite(value))
+      .map(([key, value]) => `${safeCode(key)} ${Math.round(value * 100) / 100}`);
+    lines.push(`    - \`${safeCode(sourceId)}\`: ${numbers.join(' · ') || 'no numbers'}`);
+  }
+  const overlap = savings.overlap && typeof savings.overlap === 'object' ? savings.overlap : null;
+  if (overlap) {
+    lines.push(`    - overlap: passed ${Number(overlap.passedListings) || 0} · in more than one member ${Number(overlap.multiMember) || 0}`);
+  }
+  return lines;
+}
+
+export function buildJobCoordinatorReport(nodes, edges, evidence = null, { now = Date.now() } = {}) {
+  const lines = ['\n## Job Search Coordinators (COORDINATOR)',
+    '> Observation-only. A Coordinator is the only place a Job Search scrape starts. Per member: its platforms and 24-hour cooldown (from saved bookmarks; the career-data comparison that can lift a cooldown is not re-run here), and, from the Coordinator\'s listing stream for its latest run, how many rows each member dropped for each fixed settings reason and how its role screen judged. Counts and fixed codes only; module ids are one-way digests.'];
+  if (!Array.isArray(nodes)) {
+    lines.push('- Canvas nodes were not included in this report (omitted by the report filter), so Coordinators could not be listed.');
+    return `${lines.join('\n')}\n`;
+  }
+  const levels = findCoordinatorLevels(nodes, edges);
+  if (levels.length === 0) {
+    lines.push('- No Job Search Coordinator on this canvas.');
+    return `${lines.join('\n')}\n`;
+  }
+  for (const { node, nodes: levelNodes, edges: levelEdges } of levels) {
+    const data = node.data || {};
+    const memberIds = getCoordinatorMembers(node.id, levelNodes, levelEdges).slice(0, MAX_MEMBERS);
+    const byId = new Map(levelNodes.map(entry => [entry?.id, entry]));
+    lines.push(`- Coordinator \`${digest(node.id)}\` · hubState \`${safeCode(data.hubState || 'unknown')}\` · members ${memberIds.length} · locked ${data.locked ? 'yes' : 'no'}.`);
+    const run = evidence?.[node.id] || null;
+    for (const memberId of memberIds) {
+      const memberData = byId.get(memberId)?.data || {};
+      let availability = null;
+      try { availability = jobSearchRescrapeAvailability(memberData, now); } catch { availability = null; }
+      lines.push(`  - Member \`${digest(memberId)}\` · hubState \`${safeCode(memberData.hubState || 'empty')}\``
+        + (availability
+          ? ` · platforms ${availability.sourceIds.join(', ') || 'none'}`
+          : ' · platforms not readable'));
+      if (availability) {
+        const fresh = availability.fresh.map(entry => `${safeCode(entry.sourceId)} until ${timestamp(entry.nextEligibleAt)}`);
+        lines.push(`    - Cooldown plan: due ${availability.due.join(', ') || 'none'} · fresh (skipped this run) ${fresh.join('; ') || 'none'}.`);
+      }
+      const outcome = run?.members?.[memberId] || null;
+      if (outcome) {
+        lines.push(`    - Latest run rows with a member outcome ${outcome.rows} · settings drops: ${countText(outcome.drops)} · role screen: ${countText(outcome.roleScreen)}.`);
+      } else if (run && !run.error) {
+        lines.push('    - Latest run: no member outcome rows in the stream.');
+      }
+    }
+    lines.push(...savingsLines(data.lastRunSavings));
+    if (!run) {
+      lines.push('  - Stream: evidence not collected for this report.');
+    } else if (run.error) {
+      lines.push(`  - Stream: could not be read (\`${run.error}\`).`);
+    } else {
+      const status = run.status;
+      lines.push(`  - Stream: newest status ${status ? `\`${status.code}\` at ${timestamp(status.at)}` : 'none'} · latest run ${run.runId ? digest(run.runId) : 'none'} · runs in stream ${run.runsInStream} · records read ${run.records}${run.truncated ? ' (read limit reached; later records not counted)' : ''} · listings in latest run ${run.listings}.`);
+    }
+  }
+  return `${lines.join('\n')}\n`;
+}

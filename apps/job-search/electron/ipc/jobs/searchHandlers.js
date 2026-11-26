@@ -39,6 +39,7 @@ import { boardClosedSetAside, scoreSafeRowsWithBoardClosed } from '../../../../.
 import { getVerificationSnapshot, markManualSolveRequired, orderBrowserSources, recordVerificationOutcome, resetManualSolveTracking, wasManualSolveRequired } from '../../../../../shared/electron/ipc/scrapeVerification.js';
 import { getJobsSettings } from '../../../../../shared/electron/ipc/settings.js';
 import { CANCEL_CAUSE_LABELS, CHECKPOINT_PRESERVING_ABORT_CAUSES, JobOperationSupersededError, admitContinuationProviderWork, checkpointContinuationBeforeReply, claimExactJobRunExecution, isJobOperationSupersededError, normalizeCareerSnapshotIdentifier, requireSavedJobRecoveryCanvas, shouldDiscardJobRunAfterAbort } from '../../../../../shared/electron/ipc/jobs/analysisStore.js';
+import { describeSearchRequestContext } from './searchRequestParameters.js';
 import { abortableDelay, authoritativeFreshJobSearchWindow, buildAlreadyReadHook, buildJobTasks, completedJobSourceIds, effectiveJobSearchWindow, enrichLinkedInDescriptionsLocked, getEgressIp, glassdoorPostedBucket, listWalkStoppedByProviderBlock, manualAiPreSearchRecoveryWindow, narrowJobSearchSourceWindows, runCooldownProbe, selectIndeedResumePlan, walkerAlreadyReadTest, withFreshManualScraperTelemetry } from './collection.js';
 import { reconcileSearchFunnel, validateExactResumeRun } from '../../../../../shared/electron/ipc/jobs/scoring.js';
 import { ACTIVE_SOURCE_IDS, ACTIVE_SOURCE_ID_SET, BROWSER_SCRAPE_ORDER, EXACT_RESUME_PROVIDER_ONLY_SOURCE_IDS, JOB_SOURCE_DISPLAY_NAMES, WALK_GUARD_WARNING_CODE, acceptProviderSearchResults, boundedDedupProvenance, boundedRecoveryBlockedUrls, canRecoverGatheredRunDirectly, capPlatformJobsAfterWindow, dedupByTitleCompany, extractExecutedGoogleQueryStrings, filterAndDedupJobsByPostedSince, filterJobsByDescriptionEvidence, browserQueryProgress, getCompletedQueriesFromDetail, getEffectiveSourceWarning, getQueryProgressTotal, hasResolvedJobDescription, stagedReadKeysForResume, createReadElsewhereRegistry, glassdoorCardSalaryCarryover, preferDescribedRows, jobSourceAuthPreflightScope, jobSourceRecoveryDisposition, linkedInBrowserUnavailableWarning, linkedInShortDescriptionWarning, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes, mergeJobSourceCollectionCap, mergeRoleScreenedJobs, orderedBlockedManualSourceUrls, reconcileTitleRelevanceFunnel, refreshManualSourceUrlIndex, sanitizeWalkGuards, synthScrapeWarning, walkGuardWarning } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
@@ -840,6 +841,13 @@ export function registerSearchHandlers(ctx) {
     // where the inputs matter most. Record the INTENT under its own key: it
     // must not be `search`, because that key means "the funnel produced these
     // counts" and is a run-correlation token everywhere downstream.
+    // The discrete request parameters (radius, remote, job type, sort, country) per place and platform, as data.
+    const runRequestContext = describeSearchRequestContext({
+      sourceIds: activeSourceIds,
+      places: memberCtx
+        ? memberCtx.locations.map((pairLocation, index) => ({ location: pairLocation, country: memberCtx.countries?.[index] || '' }))
+        : [{ location, country: typeof countryScope === 'string' ? countryScope : '' }],
+    });
     jobsTelemetry.searchIntent = {
       ts: Date.now(),
       runId: activeRunId,
@@ -855,6 +863,7 @@ export function registerSearchHandlers(ctx) {
       maxAgeDays: ageDays,
       collectionLimits: normalizedCollectionLimits,
       location: location || '',
+      requestContext: runRequestContext,
       ...(collectionDisposition ? { collectionDisposition } : {}),
     };
 
@@ -3826,6 +3835,7 @@ export function registerSearchHandlers(ctx) {
     jobsTelemetry.pipeline = { ...(jobsTelemetry.pipeline || {}), phase: 'finalizing-search', ts: Date.now(), active: true, pendingSources: [] };
     jobsTelemetry.search = {
       ts: Date.now(),
+      requestContext: runRequestContext,
       runId: activeRunId,
       runOrigin: normalizedRunOrigin,
       profileInputMode: normalizedProfileInputMode,

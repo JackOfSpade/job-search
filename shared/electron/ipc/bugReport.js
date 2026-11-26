@@ -33,6 +33,9 @@ import { workspaceIoDiagnosticsMarkdown } from './workspaceIoDiagnostics.js';
 import { performanceDiagnosticsMarkdown } from './perfDiagnostics.js';
 import { buildJobCompensationSnapshot } from './bugReport/jobCompensationSnapshot.js';
 import { buildJobSearchDateHistory } from './bugReport/jobSearchDates.js';
+import { jobListingStreamRoot } from './sharedAppData.js';
+import { isJobSearchRunOwnerType } from '../../src/utils/jobRunOwner.js';
+import { buildJobCoordinatorReport, collectJobCoordinatorStreamEvidence } from './bugReport/jobCoordinatorSnapshot.js';
 import { buildOfficialPostingSnapshot } from './bugReport/officialPostingSnapshot.js';
 import { buildOfficialPostingDiscoveryMarkdown } from './officialPostingDiscoveryDiagnostics.js';
 import { applicationCitationDiagnosticsMarkdown } from './applicationCitationDiagnostics.js';
@@ -2554,7 +2557,7 @@ export function generateMarkdown(payload, reportWindowId = null, options = {}) {
   }
   const collectCurrentJobHubIds = (items) => {
     for (const node of Array.isArray(items) ? items : []) {
-      if (node?.type === 'jobhub' && typeof node.id === 'string' && node.id) currentJobHubIds.add(node.id);
+      if (isJobSearchRunOwnerType(node?.type) && typeof node.id === 'string' && node.id) currentJobHubIds.add(node.id);
       if (node?.type === 'jobboard' && typeof node.id === 'string' && node.id) liveBoardCounts.set(node.id, (liveBoardCounts.get(node.id) || 0) + 1);
       collectCurrentJobHubIds(node?.data?.canvasData?.nodes);
     }
@@ -2688,6 +2691,13 @@ export function generateMarkdown(payload, reportWindowId = null, options = {}) {
   if (isFullReport || reportCodes.has('JOBDATES')) {
     try { jobSearchDateHistoryMarkdown = buildJobSearchDateHistory(nodes); }
     catch { jobSearchDateHistoryMarkdown = diagnosticRenderFailureMarkdown('Job Search Date History (JOBDATES)', new Error('could not inspect saved date decisions')); }
+  }
+  // Coordinator-only scraping: the Coordinator's members, cooldown plan, drop and verdict counts, savings and
+  // stream status. The stream half arrives from the report handlers (main-side read, never from the renderer).
+  let jobCoordinatorMarkdown = '';
+  if (isFullReport || reportCodes.has('JOBS') || reportCodes.has('COORDINATOR') || reportCodes.has('JOBDATES') || reportCodes.has('RECOVERY')) {
+    try { jobCoordinatorMarkdown = buildJobCoordinatorReport(nodes, edges, options?.jobCoordinatorEvidence || null); }
+    catch { jobCoordinatorMarkdown = diagnosticRenderFailureMarkdown('Job Search Coordinators (COORDINATOR)', new Error('could not inspect Coordinator state')); }
   }
   if (isFullReport || reportCodes.has('RECOVERY') || reportCodes.has('JOBRESOLVE') || reportCodes.has('JOBRECOVERY') || reportCodes.has('JOBDATES')) {
     try { jobRecoveryOfferMarkdown = buildJobRecoveryOfferSnapshot(payload.jobRecoveryOfferStates); }
@@ -2917,7 +2927,7 @@ ${viewportBlock}
 - Runtime: Electron ${systemInfo.electronVersion || '?'} · Chromium ${systemInfo.chromiumVersion || '?'} · Node ${systemInfo.nodeVersion || '?'}
 - OS release: ${systemInfo.osRelease}
 - Report generated: ${systemInfo.generatedAt} · timezone ${systemInfo.timezone} · UTC offset ${systemInfo.utcOffsetMinutes >= 0 ? '+' : ''}${systemInfo.utcOffsetMinutes} min
-${buildRendererCrashMarkdown(app.getPath('userData'))}${(isFullReport || reportCodes.has('WSIO') || reportCodes.has('SAVE')) ? workspaceIoDiagnosticsMarkdown() : ''}${(isFullReport || reportCodes.has('PERF')) ? performanceDiagnosticsMarkdown(payload.perf) : ''}${buildFreshnessMarkdown}${pointerProbeMarkdown}${persistedWorkspaceMarkdown}${missingPreviewRelinkMarkdown}${activeTasksMarkdown}${sellHubResolveMarkdown}${aiConfigMarkdown}${jobsConfigMarkdown}${jobCompletionAssessmentMarkdown}${jobBoardDiagnosticsMarkdown}${jobCompensationMarkdown}${officialPostingMarkdown}${officialPostingDiscoveryMarkdown}${nonApiHandoffMarkdown}${(isFullReport || reportCodes.has('CLAUDEPAUSE')) ? claudePauseDiagnosticsMarkdown({ current: claudeUsageLimit() }) : ''}${pasteHandoffMarkdown}${applicationCitationsMarkdown}${applicationCorrectionsMarkdown}${applicationRejectionTextMarkdown}${pasteRejectionTraceMarkdown}${applicationOutputMarkdown}${(isFullReport || reportCodes.has('APPLINK')) ? callReportSource('application', 'savedApplicationLinkDiagnosticsMarkdown') || '' : ''}${jobLinkMarkdown}${jobSearchDateHistoryMarkdown}${jobRecoveryOfferMarkdown}${jobRecoveryMarkdown}${issueReporterDraftMarkdown}${jobsPipelineMarkdown}${marketplacePipelineMarkdown}${marketplaceModuleRollupMarkdown}${sellHubPriceDropRollupMarkdown}${sessionPersistenceMarkdown}${marketplaceSessionsMarkdown}${jobSessionsMarkdown}${verifyTimingMarkdown}${authWindowMarkdown}${(isFullReport || reportCodes.has('BTABS')) ? browserTabRestoreDiagnosticsMarkdown() : ''}${scraperAdaptationMarkdown}${activeEditableMarkdown}${lastSaveErrorMarkdown}${nodeDiagMarkdown}${mediaMarkdown}${imageMarkdown}
+${buildRendererCrashMarkdown(app.getPath('userData'))}${(isFullReport || reportCodes.has('WSIO') || reportCodes.has('SAVE')) ? workspaceIoDiagnosticsMarkdown() : ''}${(isFullReport || reportCodes.has('PERF')) ? performanceDiagnosticsMarkdown(payload.perf) : ''}${buildFreshnessMarkdown}${pointerProbeMarkdown}${persistedWorkspaceMarkdown}${missingPreviewRelinkMarkdown}${activeTasksMarkdown}${sellHubResolveMarkdown}${aiConfigMarkdown}${jobsConfigMarkdown}${jobCompletionAssessmentMarkdown}${jobBoardDiagnosticsMarkdown}${jobCompensationMarkdown}${officialPostingMarkdown}${officialPostingDiscoveryMarkdown}${nonApiHandoffMarkdown}${(isFullReport || reportCodes.has('CLAUDEPAUSE')) ? claudePauseDiagnosticsMarkdown({ current: claudeUsageLimit() }) : ''}${pasteHandoffMarkdown}${applicationCitationsMarkdown}${applicationCorrectionsMarkdown}${applicationRejectionTextMarkdown}${pasteRejectionTraceMarkdown}${applicationOutputMarkdown}${(isFullReport || reportCodes.has('APPLINK')) ? callReportSource('application', 'savedApplicationLinkDiagnosticsMarkdown') || '' : ''}${jobLinkMarkdown}${jobSearchDateHistoryMarkdown}${jobCoordinatorMarkdown}${jobRecoveryOfferMarkdown}${jobRecoveryMarkdown}${issueReporterDraftMarkdown}${jobsPipelineMarkdown}${marketplacePipelineMarkdown}${marketplaceModuleRollupMarkdown}${sellHubPriceDropRollupMarkdown}${sessionPersistenceMarkdown}${marketplaceSessionsMarkdown}${jobSessionsMarkdown}${verifyTimingMarkdown}${authWindowMarkdown}${(isFullReport || reportCodes.has('BTABS')) ? browserTabRestoreDiagnosticsMarkdown() : ''}${scraperAdaptationMarkdown}${activeEditableMarkdown}${lastSaveErrorMarkdown}${nodeDiagMarkdown}${mediaMarkdown}${imageMarkdown}
 `;
 
   const events = payload.eventLogs || [];
@@ -2947,6 +2957,13 @@ ${buildRendererCrashMarkdown(app.getPath('userData'))}${(isFullReport || reportC
 }
 
 // ── IPC handlers ──────────────────────────────────────────────────────────────
+/** The Coordinator stream facts a report prints, read here in the main process and never taken from the renderer. */
+async function coordinatorEvidenceOptions(payload) {
+  try {
+    return { jobCoordinatorEvidence: await collectJobCoordinatorStreamEvidence(payload?.nodes, payload?.edges, { root: jobListingStreamRoot() }) };
+  } catch { return {}; }
+}
+
 export function registerBugReportHandlers() {
 
   // Save report to a file chosen by the user via a native save dialog.
@@ -2958,7 +2975,7 @@ export function registerBugReportHandlers() {
     const descriptionValidation = validateIssueReportDescription(payload?.description);
     if (!descriptionValidation.ok) throw new TypeError(descriptionValidation.error);
     const safePayload = { ...payload, description: descriptionValidation.value };
-    const { markdown: markdownContent } = generateMarkdown(safePayload, event.sender?.id ?? null);
+    const { markdown: markdownContent } = generateMarkdown(safePayload, event.sender?.id ?? null, await coordinatorEvidenceOptions(safePayload));
 
     const { canceled, filePath } = await dialog.showSaveDialog({
       title: 'Save Bug Report',
@@ -2985,7 +3002,8 @@ export function registerBugReportHandlers() {
     const descriptionValidation = validateIssueReportDescription(payload?.description);
     if (!descriptionValidation.ok) throw new TypeError(descriptionValidation.error);
     const safePayload = { ...payload, description: descriptionValidation.value };
-    const full = generateMarkdown(safePayload, event.sender?.id ?? null); // UNCAPPED — the file is the artifact
+    const coordinatorEvidence = await coordinatorEvidenceOptions(safePayload);
+    const full = generateMarkdown(safePayload, event.sender?.id ?? null, coordinatorEvidence); // UNCAPPED — the file is the artifact
 
     // Mirror filterSummary.js's own read of these two payload fields (see
     // buildFilterSummaryMarkdown) instead of re-deriving them from inside
@@ -3023,7 +3041,7 @@ export function registerBugReportHandlers() {
       // (full disk, permissions, unwritable userData, ...), so fall back to
       // the old capped-inline clipboard content rather than surfacing a bare
       // error with no report at all.
-      const capped = generateMarkdown(safePayload, event.sender?.id ?? null, { maxChars: CLIPBOARD_BUG_REPORT_MAX_CHARS });
+      const capped = generateMarkdown(safePayload, event.sender?.id ?? null, { ...coordinatorEvidence, maxChars: CLIPBOARD_BUG_REPORT_MAX_CHARS });
       // Whether the fallback ACTUALLY lost anything is a measurement, not an
       // assumption: passing maxChars also switches on routine node-row sampling
       // inside buildNodeDiagnosticsMarkdown, which `truncated`/`hardTruncated`

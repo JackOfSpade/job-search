@@ -438,6 +438,13 @@ export const CODE_DEFINITIONS = {
     excludeSections: ['edges', 'drawings', 'nodeInternals', 'nodeComponentStates', 'imageState', 'mediaState', 'sessionTraces', 'jobAuditDetail'],
   },
 
+  COORDINATOR: {
+    label: 'Job Search Coordinator',
+    description: 'Job Search Coordinator audit — each Coordinator\'s members, per-member platform cooldown plan, settings-drop and role-screen counts for the latest run, saved last-run savings, and listing-stream status. Counts and fixed codes only; module ids are one-way digests. Included in FULL.',
+    logFilter: line => /\[JobCoordinator\]|\[JobSearch\]|\[Jobs\]|coordinator|job.?run|scrape|collection/i.test(line),
+    excludeSections: ['drawings', 'nodeInternals', 'imageState', 'mediaState', 'sessionTraces', 'jobAuditDetail'],
+  },
+
   JOBRESOLVE: {
     label: 'Job Source Solve & Continue',
     description: 'Job Search source-card Solve/Continue/retry audit — the visible resolver launch, current-run description-recovery snapshot ownership/readiness, bounded per-source/run Solve outcomes (including retry/Skip recommendation and checkpoint result), per-source progress, returned-item merge, and relevant task lifecycle. Use when a Job Search source card says Solve/Continue did nothing, reopened repeatedly, or reports that its recovery snapshot belongs to another hub/run. Keeps the compact job pipeline/recovery evidence while dropping heavy canvas, media, session-trace, and per-job audit detail. This is separate from the SellHub-only RESOLVE code.',

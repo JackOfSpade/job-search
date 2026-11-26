@@ -33,8 +33,10 @@ const FILE_NAME = 'job-role-screen-verdicts.json';
 // 3: the screen also removes test/placeholder postings, so a 'match' saved
 // under the older rules for such a title must not be replayed.
 const VERSION = 3;
-// Least recently used entries go first past this count, across all lists.
-const ROLE_SCREEN_VERDICT_MAX_ENTRIES = 20_000;
+// Least recently used entries go first past this count, across all lists. 50,000 (about 6 MB on disk): the
+// saved store had reached 19,058 entries under the old 20,000 cap, so a busy month began evicting verdicts that
+// were still being replayed.
+const ROLE_SCREEN_VERDICT_MAX_ENTRIES = 50_000;
 // A replayed mismatch needs this many DISTINCT employers behind it.
 const ROLE_SCREEN_MISMATCH_MIN_COMPANIES = 2;
 // Enough to prove a title is not one employer's quirk, few enough to bound

@@ -13,6 +13,7 @@ import { collectJobCompensationReport } from '../utils/jobCompensationReport';
 import { collectOfficialPostingReport } from '../utils/officialPostingReport';
 import { collectPointerProbes } from '../utils/pointerOcclusionProbe';
 import { useIsMountedRef } from './useIsMountedRef';
+import { isJobSearchRunOwnerType } from '../utils/jobRunOwner';
 
 function reportBoardCount(value) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
@@ -225,7 +226,7 @@ export function useIssueReporter({
       // index above for generic "still on this canvas" correlation, but do
       // not make every board/card/document id probe the same legacy snapshot.
       const currentJobHubIds = [...new Set((allNodesDeep || [])
-        .filter(node => node?.type === 'jobhub')
+        .filter(node => isJobSearchRunOwnerType(node?.type))
         .map(node => typeof node?.id === 'string' ? node.id : null)
         .filter(Boolean))];
       // Job Board staleness is a consumer-stage completion fact, not a heavy
@@ -311,7 +312,7 @@ export function useIssueReporter({
         .filter(state => typeof state?.id === 'string')
         .map(state => [state.id, state]));
       const jobRecoveryOfferStates = (allNodesDeep || [])
-        .filter(node => node?.type === 'jobhub' && typeof node?.id === 'string')
+        .filter(node => isJobSearchRunOwnerType(node?.type) && typeof node?.id === 'string')
         .map(node => {
           const liveState = liveNodeStateById.get(node.id);
           return {

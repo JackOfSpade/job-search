@@ -21,6 +21,7 @@ import { isJobSourceWarningGating, canAutomaticallyResolveJobSourceWarning } fro
 import { isJobWorkflowDeletionPending, isJobWorkflowRelocationPending } from '../../../../shared/src/utils/nodeDeletionLifecycle';
 import { useJobSearchCoordinator } from '../../../../shared/src/contexts/useJobSearchCoordinator';
 import { useUnmountEffect } from '../../../../shared/src/hooks/useUnmountEffect';
+import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { useCoordinatorOperation } from './jobcoordinator/useCoordinatorOperation';
 import { useCoordinatorRun } from './jobcoordinator/useCoordinatorRun';
 import { useCoordinatorSolveAll } from './jobcoordinator/useCoordinatorSolveAll';
@@ -120,6 +121,27 @@ function EnabledCoordinator({ id, data }) {
   const handleFinish = useCallback(() => { void coordinatorRun.finishRun({ reason: 'user-finished-partial' }); }, [coordinatorRun]);
   const { resumeRun, resumeOffer } = coordinatorRun;
   const handleResume = useCallback(() => { void resumeRun({ onVerified: resumeSourceProgress }); }, [resumeRun, resumeSourceProgress]);
+  // What a bug report can say about this card's recovery offer (fixed codes only; see buildJobRecoveryOfferSnapshot).
+  const resumeFound = !!resumeOffer;
+  const resumeStage = ['searching', 'gathered'].includes(resumeOffer?.stage) ? resumeOffer.stage : 'unknown';
+  const resumeFinishedWithSaved = resumeOffer?.collectionDisposition === 'user-finished-partial';
+  const resumeVisible = resumeFound && (hubState === 'empty' || hubState === 'done');
+  useEffect(() => {
+    EventLogger.registerNodeState(id, {
+      jobRecoveryOffer: {
+        peek: 'resolved',
+        found: resumeFound,
+        owner: resumeFound ? 'current-hub' : 'none',
+        stage: resumeStage,
+        finishedWithSavedListings: resumeFinishedWithSaved,
+        resumeVisible,
+        resumeEnabled: resumeVisible && !data.locked,
+        finishVisible: resumeVisible,
+        finishEnabled: resumeVisible && !data.locked,
+      },
+    });
+    return () => EventLogger.unregisterNodeState(id);
+  }, [data.locked, id, resumeFinishedWithSaved, resumeFound, resumeStage, resumeVisible]);
   const handleFinishWithSaved = useCallback(() => {
     void resumeRun({ finishWithSavedListings: true, onVerified: resumeSourceProgress });
   }, [resumeRun, resumeSourceProgress]);
