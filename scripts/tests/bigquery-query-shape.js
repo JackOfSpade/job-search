@@ -187,7 +187,7 @@ function fakeFolderBigQuery() {
       const mine = rows.filter(row => row._table === FOLDER_FILES_TABLE && row.store === params.store);
       if (query.includes('UNNEST(@keys)')) return { rows: mine.filter(row => params.keys.includes(row.dedup_key)).map(row => ({ dedup_key: row.dedup_key })) };
       if (query.startsWith('-- files:contents')) return { rows: mine.filter(row => params.shas.includes(row.content_sha256)) };
-      return { rows: mine.map(({ content, ...meta }) => meta) };
+      return { rows: mine.map(row => { const meta = { ...row }; delete meta.content; return meta; }) };
     },
   };
 }
