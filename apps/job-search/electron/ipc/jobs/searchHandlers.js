@@ -46,6 +46,7 @@ import { reconcileSearchFunnel, validateExactResumeRun } from '../../../../../sh
 import { ACTIVE_SOURCE_IDS, ACTIVE_SOURCE_ID_SET, BROWSER_SCRAPE_ORDER, EXACT_RESUME_PROVIDER_ONLY_SOURCE_IDS, JOB_SOURCE_DISPLAY_NAMES, WALK_GUARD_WARNING_CODE, acceptProviderSearchResults, boundedDedupProvenance, boundedRecoveryBlockedUrls, canRecoverGatheredRunDirectly, capPlatformJobsAfterWindow, dedupByTitleCompany, extractExecutedGoogleQueryStrings, filterJobsByDescriptionEvidence, browserQueryProgress, getCompletedQueriesFromDetail, getEffectiveSourceWarning, getQueryProgressTotal, hasResolvedJobDescription, stagedReadKeysForResume, createReadElsewhereRegistry, glassdoorCardSalaryCarryover, preferDescribedRows, jobSourceAuthPreflightScope, jobSourceRecoveryDisposition, linkedInBrowserUnavailableWarning, linkedInShortDescriptionWarning, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes, mergeJobSourceCollectionCap, orderedBlockedManualSourceUrls, reconcileTitleRelevanceFunnel, refreshManualSourceUrlIndex, sanitizeWalkGuards, synthScrapeWarning, walkGuardWarning } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 import { clearLinkedInCeiling, jobsTelemetry, linkedinCeiling, rememberLinkedInCeiling } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { canWriteJobResolveTelemetry, indeedPreflightObservationNote, indeedWarningRequiresManualVerification, recordHistoryWrite, recordJobSourceDispatch, recordJobSourceProgress, recordJobsSourceScope, recordLinkedinEnrichPass, restoreJobsTelemetryIfCurrentRun, syncIndeedSessionStatusFromScrape } from '../../../../../shared/electron/ipc/jobs/telemetry.js';
+import { startRunTelemetry } from '../../../../../shared/electron/bigquery/runTelemetry.js';
 import electronPkg from 'electron';
 
 const { shell } = electronPkg;
@@ -149,6 +150,8 @@ export function registerSearchHandlers(ctx) {
     let searchSuperseded = false;
     let ownPipelineStartedAt = null;
     let pipelineFailure = null;
+    // One counts-only BigQuery row for this call, queued in the finally (runTelemetry.js).
+    const runTelemetry = startRunTelemetry();
     const searchIsCurrent = async () => currentJobAnalysisOperationAuthority({
       canvasFilePath,
       hubId: nodeId,
@@ -1452,6 +1455,20 @@ export function registerSearchHandlers(ctx) {
     // must never fail the search.
     const listingStreamStatus = (code, detail) => listingStream.status(code, detail)
       .catch(error => logger.warn(`[Jobs][${nodeId}] listing stream status ${code} not written: ${error?.message || error}`));
+    // From here the call is a run: its telemetry row reads these parts as they stand when it ends.
+    runTelemetry.attach({
+      runId: () => activeRunId,
+      runOrigin: () => normalizedRunOrigin,
+      // The funnel receipt only once this call stamped it.
+      search: () => (jobsTelemetry.search?.runId === activeRunId && Number(jobsTelemetry.search?.ts) >= runTelemetry.startedAt ? jobsTelemetry.search : null),
+      members: () => memberCtx.members.length,
+      queries: () => queries.length,
+      platformIds: () => activeSourceIds,
+      savings: () => savings.summary(),
+      archive: () => archiveRun.summary(),
+      coverage: () => coverageRun.summary(),
+      stream: () => listingStream.counts(),
+    });
     await listingStream.runStarted({
       queries,
       sourceIds: activeSourceIds,
@@ -2588,6 +2605,7 @@ export function registerSearchHandlers(ctx) {
     // source's scrape `url` so the block gate can re-seed a Solve target if the
     // blocked source's card was lost during the run (see ensureBlockedSourceCards).
     const scrapeWarnings = [];
+    runTelemetry.attach({ warnings: () => scrapeWarnings });
     for (const [sourceId, data] of Object.entries(sourceResults)) {
       for (const w of data.warnings || []) {
         const effectiveWarning = getEffectiveSourceWarning(w, data.jobs.length) || w;
@@ -4100,6 +4118,7 @@ export function registerSearchHandlers(ctx) {
     await Promise.race([coveragePlanPromise, new Promise((resolve) => { const timer = setTimeout(resolve, 1500); timer.unref?.(); })]);
     const archiveSummary = { ...archiveRun.summary(), coverage: coverageRun.summary() };
     archiveRun.close();
+    runTelemetry.note({ archive: archiveSummary, coverage: archiveSummary.coverage, completedSourceIds, unfinishedSourceIds: [...finalGatingSourceIds] });
     const completedAt = Date.now();
     const pausedSourceIds = [...finalGatingSourceIds];
     jobsTelemetry.pipeline = {
@@ -4196,6 +4215,16 @@ export function registerSearchHandlers(ctx) {
           ts: Date.now(),
           active: false,
         };
+      }
+      // The run's telemetry row, once, as the call ends (a no-op with the mirror off).
+      {
+        const own = ownPipelineStartedAt != null && jobsTelemetry.pipeline?.startedAt === ownPipelineStartedAt;
+        runTelemetry.finish({
+          resume: resume === true,
+          endPhase: own ? jobsTelemetry.pipeline?.phase : 'superseded',
+          failed: pipelineFailure != null && !signal?.aborted,
+          sourceEvents: own ? jobsTelemetry.sourceEvents : null,
+        });
       }
       exactExecution?.release?.();
       recoveryLease.release();

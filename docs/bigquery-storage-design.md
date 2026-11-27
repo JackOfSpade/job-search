@@ -1651,3 +1651,45 @@ summary over both (39 call ids).
 - *`scripts/bigquery-move-hot.mjs`* needed no edit: it reaches `folder_files`
   through `folderQueries`, `lazyFolderQueries` and `readFolderRowsFromBigQuery`.
 
+
+## Run telemetry
+
+Built 2026-11-27 for docs/bigquery-free-tier-report.md 4.5: one compact row
+per scrape run, so scraper health, savings and AI spend become a time series.
+
+- **What a row is.** One `search-jobs` call (`searchHandlers.js`): a fresh run
+  and each resume of it are separate rows (same `run_id`, `resume` true on a
+  resume; the dedup identity is run id + call start + resume). Only a call that
+  reached collection writes one; a refused or superseded-before-start call
+  writes nothing. It is queued once, in the handler's `finally`, so a completed,
+  paused, blocked, aborted or failed call is recorded with its `end_phase`.
+- **Where.** Table `run_telemetry`, DAY partitions on `recorded_at` (the call's
+  end), clustered `app, end_phase`, through the shared outbox (free batch
+  loads). BigQuery only: with the mirror off nothing is written anywhere, and
+  nothing is added on disk. `lastRunSavings` on the Coordinator card is
+  unchanged.
+- **Columns.** Counts, durations, fixed codes and ids only (no listing text,
+  briefs, query strings, URLs or warning evidence): members, queries,
+  platforms (all / completed / unfinished), results pages and detail loads
+  (from the savings recorder), archive snapshot rows, lookups, hits, served,
+  audits, audit mismatches and records written, coverage pairs, claims,
+  lowered platforms and plan time, raw and kept listings, listings and updates
+  sent to the Board, AI calls and cost, warnings and gating warnings, duration;
+  JSON `drops` (funnel drops by reason), `send_drops` (stream drops by reason),
+  `platform_stats` (the same counts per platform, plus its last status and
+  milliseconds from run start to its finish), `ai_by_task`, `warning_codes`.
+- **AI calls** are the usage rows this app's Claude task worker recorded
+  between the call's start and end (`noteAiUsageForRunTelemetry`), so a call
+  made for another card in that window counts too; `ai_by_task` separates them.
+  The Board's judging runs in the Job Board app after the run and is not in
+  the row; "cards shown" is the listings sent to the Board.
+- **Size and cost.** About 1.4 KB per row (measured on the solo-equivalence
+  runs through the real handler). The daily read `RUN_TELEMETRY_DAILY_SQL`
+  (`queryRunTelemetryDaily`, in `scripts/bigquery-dry-run-check.mjs`) filters
+  the partition before its `QUALIFY`; its 30-day dry-run bound is 0 B today
+  (empty table), so each run bills the 10 MiB minimum: a daily schedule is
+  about 300 MiB/month.
+- **Code.** `shared/electron/bigquery/runTelemetry.js` (`startRunTelemetry`,
+  `runTelemetryRow`, `mirrorRunTelemetry`, `RUN_TELEMETRY_DAILY_SQL`);
+  `bigQueryTables.js` (`run_telemetry`); `claudeTaskWorker.js` (`recordUsage`
+  feeds the AI tally); test `scripts/tests/bigquery-run-telemetry.js`.

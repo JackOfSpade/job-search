@@ -24,6 +24,7 @@ import { recordSetQueries } from '../shared/electron/bigquery/bigQueryRecordSet.
 import { roleScreenVerdictRecordSetSpec } from '../shared/electron/bigquery/roleScreenVerdictRecordSet.js';
 import { boardListingRecordSetSpec } from '../apps/job-board/electron/ipc/jobs/boardListingRecordSet.js';
 import { queryListingArchive, queryListingArchiveSnapshot, queryListingCoverage, queryListingCoverageSnapshot } from '../shared/electron/bigquery/listingArchiveStore.js';
+import { queryRunTelemetryDaily } from '../shared/electron/bigquery/runTelemetry.js';
 import { readBigQueryUsageRows } from './ai-spend-report.mjs';
 
 export const DRY_RUN_LIMIT_BYTES = DEFAULT_MAX_BYTES_BILLED / 2;
@@ -80,6 +81,8 @@ export async function dryRunEverything(client = getBigQueryClient()) {
   await queryListingCoverage({ searchKey: 'x', client: dryRunClient(client, results, 'listing_coverage rehydrate') });
   // The usage report.
   await readBigQueryUsageRows({ client: dryRunClient(client, results, 'ai-spend-report') });
+  // Run telemetry: the daily summary over 30 days (report 4.6; no runtime reader).
+  await queryRunTelemetryDaily({ from: new Date(month.lo).toISOString().slice(0, 10), to: new Date(day + 86400000).toISOString().slice(0, 10), client: dryRunClient(client, results, 'run_telemetry daily 30d') });
   return results;
 }
 

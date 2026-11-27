@@ -48,6 +48,7 @@ import {
   parallelPlainLeads, parallelSearchNotice, PARALLEL_EXHAUSTED_CODE, readParallelKey, resetParallelLimit,
 } from './parallelSearch.js';
 import { mirrorAiUsageRow } from '../bigquery/bigQueryStoreHooks.js';
+import { noteAiUsageForRunTelemetry } from '../bigquery/runTelemetry.js';
 import { isBigQueryMirrorActive } from '../bigquery/bigQueryMirror.js';
 
 export const CLAUDE_TASK_CONCURRENCY = 4;
@@ -661,6 +662,8 @@ export function startClaudeTaskWorker({ userData, nativeImage = null, getAllWind
     onActivityChange: snapshot => broadcast(withStandaloneActivity(snapshot)),
     onUsageLimit: reportClaudeUsageLimit,
     recordUsage: (row) => {
+      // Counted for the run telemetry row of a scrape running now (counts only).
+      noteAiUsageForRunTelemetry(row);
       // BigQuery-only while the mirror runs; the local log is the fallback when it is off.
       if (isBigQueryMirrorActive()) mirrorAiUsageRow(row);
       else if (usageFile) void fs.promises.appendFile(usageFile, `${JSON.stringify(row)}\n`, { mode: 0o600 }).catch(() => {});

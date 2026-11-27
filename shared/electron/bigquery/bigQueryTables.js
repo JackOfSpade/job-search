@@ -165,6 +165,31 @@ export const BIGQUERY_TABLES = Object.freeze({
       col('record', 'JSON'),
     ],
   },
+  // One compact row per scrape run (one search-jobs call; a resume is its own
+  // row), written once at its end by runTelemetry.js. Counts, durations and
+  // fixed codes only: no listing text, briefs, queries or URLs
+  // (docs/bigquery-free-tier-report.md 4.5). A few KB per run.
+  run_telemetry: {
+    description: 'Per-run scrape telemetry: counts per run (platforms, pages, details, archive, coverage, AI, drops, warnings).',
+    // Readers filter on the day partition, then by app and how the run ended.
+    clustering: ['app', 'end_phase'],
+    fields: [
+      ...ENVELOPE,
+      col('schema_version', 'INT64', 'REQUIRED'), col('run_id'), col('run_origin'), col('resume', 'BOOL'),
+      col('end_phase'), col('failed', 'BOOL'), col('started_at', 'TIMESTAMP'), col('duration_ms', 'INT64'),
+      col('members', 'INT64'), col('queries', 'INT64'),
+      col('platforms', 'INT64'), col('platforms_completed', 'INT64'), col('platforms_unfinished', 'INT64'),
+      col('results_pages', 'INT64'), col('detail_loads', 'INT64'),
+      col('archive_snapshot_rows', 'INT64'), col('archive_lookups', 'INT64'), col('archive_hits', 'INT64'),
+      col('archive_served', 'INT64'), col('archive_audits', 'INT64'), col('archive_audit_mismatches', 'INT64'),
+      col('archive_written', 'INT64'),
+      col('coverage_pairs', 'INT64'), col('coverage_claims', 'INT64'), col('coverage_lowered', 'INT64'), col('coverage_ms', 'INT64'),
+      col('raw_listings', 'INT64'), col('kept_listings', 'INT64'), col('listings_sent', 'INT64'), col('listing_updates_sent', 'INT64'),
+      col('ai_calls', 'INT64'), col('ai_cost_usd', 'FLOAT64'),
+      col('warnings', 'INT64'), col('blocking_warnings', 'INT64'),
+      col('drops', 'JSON'), col('send_drops', 'JSON'), col('platform_stats', 'JSON'), col('ai_by_task', 'JSON'), col('warning_codes', 'JSON'),
+    ],
+  },
 });
 
 /** The table of the BigQuery-only folders (stores named `folder:*`). */
