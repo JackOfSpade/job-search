@@ -25,6 +25,7 @@ import { roleScreenVerdictRecordSetSpec } from '../shared/electron/bigquery/role
 import { boardListingRecordSetSpec } from '../apps/job-board/electron/ipc/jobs/boardListingRecordSet.js';
 import { queryListingArchive, queryListingArchiveSnapshot, queryListingCoverage, queryListingCoverageSnapshot } from '../shared/electron/bigquery/listingArchiveStore.js';
 import { queryRunTelemetryDaily } from '../shared/electron/bigquery/runTelemetry.js';
+import { runCostCheck, runDailyChecks } from '../shared/electron/bigquery/runTelemetryChecks.js';
 import { readBigQueryUsageRows } from './ai-spend-report.mjs';
 
 export const DRY_RUN_LIMIT_BYTES = DEFAULT_MAX_BYTES_BILLED / 2;
@@ -83,6 +84,10 @@ export async function dryRunEverything(client = getBigQueryClient()) {
   await readBigQueryUsageRows({ client: dryRunClient(client, results, 'ai-spend-report') });
   // Run telemetry: the daily summary over 30 days (report 4.6; no runtime reader).
   await queryRunTelemetryDaily({ from: new Date(month.lo).toISOString().slice(0, 10), to: new Date(day + 86400000).toISOString().slice(0, 10), client: dryRunClient(client, results, 'run_telemetry daily 30d') });
+  // The app-start checks (report 4.6, 4.13): 7-day summary, TimesFM 2.5 anomalies over 56 + 1 days, monthly cost.
+  const checks = dryRunClient(client, results, 'bigquery checks');
+  await runDailyChecks({ client: checks, now: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' });
+  await runCostCheck({ client: checks, now: Date.now() });
   return results;
 }
 

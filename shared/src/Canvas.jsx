@@ -63,6 +63,7 @@ import { useCanvasNavigation } from './hooks/useCanvasNavigation';
 import { useLocalAiFallbackManager } from './hooks/useLocalAiFallbackManager';
 import { useApplicationHandoffDock } from './hooks/useApplicationHandoffDock';
 import { useScrapeAlarms } from './hooks/useScrapeAlarms';
+import { useBigQueryCheckAlerts } from './hooks/useBigQueryCheckAlerts';
 import { useSettings } from './hooks/useSettings';
 import { useToast } from './components/ToastProvider';
 import { useCanvasWASD } from './hooks/useCanvasWASD';
@@ -444,6 +445,7 @@ export function Canvas() {
   // from the Local AI fallback manager above.
   useApplicationHandoffDock({ navigation, getCurrentFile, addToast });
   useScrapeAlarms(addToast);
+  useBigQueryCheckAlerts(addToast);
 
   // ── Initial canvas population on mount ──────────────────────────────────
   // Each window is told what to show via the loaded URL's `init` query param,

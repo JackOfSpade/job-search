@@ -1693,3 +1693,60 @@ per scrape run, so scraper health, savings and AI spend become a time series.
   `runTelemetryRow`, `mirrorRunTelemetry`, `RUN_TELEMETRY_DAILY_SQL`);
   `bigQueryTables.js` (`run_telemetry`); `claudeTaskWorker.js` (`recordUsage`
   feeds the AI tally); test `scripts/tests/bigquery-run-telemetry.js`.
+
+## Run telemetry checks
+
+Built 2026-11-27 for docs/bigquery-free-tier-report.md 4.6 and 4.13: a daily
+summary and anomaly check over `run_telemetry`, and a weekly cost check.
+
+- **When.** In the Job Search app only, 90 s after the BigQuery folders are
+  ready at start (`startBigQueryChecks`, `shared/electron/ipc/bigQueryChecks.js`).
+  The daily check runs when its last success is 24 h old or more, the cost check
+  when it is 7 days old or more, so most starts send no query. A failed check
+  keeps its last good result, records the error and retries at the next start.
+  No BigQuery scheduled query is used: they would need a destination table
+  (derived data) and bill the same bytes, while the in-app check costs nothing
+  extra.
+- **Daily summary.** `RUN_TELEMETRY_DAILY_SQL` over the last 7 UTC days,
+  totalled (runs, failed, kept, sent, AI calls and cost, warnings).
+- **Anomalies.** `RUN_TELEMETRY_ANOMALY_SQL` (`runTelemetryChecks.js`): per local
+  day (the machine's time zone), per-run means per app (failed share, kept,
+  sent, results pages, detail pages, blocking warnings, AI cost) and per
+  platform (listings, detail loads, from `platform_stats` via `JSON_KEYS`),
+  built inline (no summary table is stored), fed to `AI.DETECT_ANOMALIES` with
+  `model => 'TimesFM 2.5'` pinned, `anomaly_prob_threshold => 0.99`, history the
+  56 days before the target and target the full days since the last check
+  (normally yesterday, at most 7). A series needs 14 history days. A flagged
+  point is reported only when it is also at least 25 % (of max(|band middle|,
+  a per-metric floor)) outside the band: PROVISIONAL, to be measured once weeks
+  of runs exist.
+- **Verified 2026-11-27.** The function page (last updated 2026-11-10) lists
+  `TimesFM 2.5` as the default and `TimesFM 3.0` as Preview; the `model`,
+  `id_cols`, `anomaly_prob_threshold` and two-query syntax are as used; it is in
+  every BQML location; it is billed at the BQML prediction rate, which the
+  pricing page says is inside the free 1 TiB. TimesFM 3.0 moves to token pricing
+  from 2026-12-01. A literal-data run in this project (US) returned the expected
+  anomaly and billed 0 B; the real query on the empty table billed 0 B. No
+  plain-SQL fallback was needed.
+- **Cost.** `BIGQUERY_COST_SQL` on `region-us`.INFORMATION_SCHEMA.JOBS_BY_PROJECT,
+  `creation_time` from the Pacific billing month's start: bytes billed, jobs, by
+  source (`app` label, MCP label, unlabelled) and the top 5 by the query's
+  leading `-- tag` comment (never query text). Project only: the 1 TiB is per
+  billing account. First run: 4,575,985,664 B (4.26 GiB, 0.42 %) billed this
+  month over 162 jobs.
+- **Surfaced.** Alerts are fixed text with counts: one sticky toast for the
+  day's anomalies, one for cost when the month passes half of 1 TiB or its pace
+  passes 1 TiB (`useBigQueryCheckAlerts`). The bug report gains a short
+  "BigQuery Checks" section after Scrape Alarms. Results live in
+  `<userData>/bigquery-checks.json` (check results, not a copy of data), so a
+  restart shows the same toasts.
+
+| Query | Dry-run upper bound (2026-11-27) | Billed per run | Runs per month | Per month |
+|---|---|---|---|---|
+| `run_telemetry:daily` (7 days) | 0 B (table empty) | 0 B now; 10 MiB minimum once rows exist | 30 | about 300 MiB |
+| `run_telemetry:anomalies` (57 days) | 0 B (table empty) | 0 B now; 10 MiB minimum (about 1.4 KB per run, so under the minimum for years) | 30 | about 300 MiB |
+| `bigquery:cost-check` | 856,398 B | 20 MiB (measured; 211,171 B processed) | 4-5 | about 100 MiB |
+| **Total** | | | | **about 0.7 GiB (0.07 % of 1 TiB)** |
+
+All three are in `scripts/bigquery-dry-run-check.mjs`. Tests:
+`scripts/tests/bigquery-run-telemetry-checks.js`.

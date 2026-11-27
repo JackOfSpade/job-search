@@ -5,6 +5,7 @@ import { handleSafe, abortNodeTasks, abortNodeTasksAndWait, nodeCancellationErro
 import electronPkg from 'electron';
 import { decodeHtmlEntities } from '../../src/utils/textEncoding.js';
 import { listScrapeAlarms } from './scrapeAlarms.js';
+import { listBigQueryCheckAlerts } from './bigQueryChecks.js';
 const { ipcMain } = electronPkg;
 
 /** Pre-compiled once at module level to avoid recompilation on every fetch. */
@@ -64,6 +65,7 @@ export function registerNetworkHandlers({ onNodeDeleted = null, ipcMainInstance 
   });
 
   registerHandler('get-scrape-alarms', async () => ({ alarms: listScrapeAlarms() }));
+  registerHandler('get-bigquery-check-alerts', async () => ({ alerts: listBigQueryCheckAlerts() }));
 
   registerHandler('fetch-url-title', async (event, url, signal) => {
     try {

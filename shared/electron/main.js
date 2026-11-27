@@ -6,6 +6,7 @@ import { registerFilesystemHandlers } from './ipc/filesystem.js';
 import { appHas, appRole } from './appRole.js';
 import { addAppModule, appJobHandlerDefaults, appJobHandlerGroups, appModules, runAppModules } from './appModules.js';
 import { bigQueryMirrorDisabledByEnv, startBigQueryMirror, stopBigQueryMirror } from './bigquery/bigQueryMirror.js';
+import { startBigQueryChecks } from './ipc/bigQueryChecks.js';
 import { openJobAppBigQueryFolders, releaseBigQueryFolders } from './bigquery/bigQueryFolderStore.js';
 import { QUIT_RELEASE_BACKSTOP_MS, QUIT_WORK_BACKSTOP_MS, createQuitWorkGate } from './quitWorkGate.js';
 import { createQuitSavingWindow } from './quitSavingWindow.js';
@@ -1381,6 +1382,8 @@ if (!gotTheLock) {
               })).response === 0 ? 'retry' : 'quit',
             }).then(ready => { if (!ready) app.quit(); return ready; });
             void bigQueryFoldersReady.then(ready => (ready ? boundListingStreams() : null));
+            // Daily anomaly and weekly cost checks over BigQuery, each only when due (Job Search only).
+            if (appRole() === 'job-search') void bigQueryFoldersReady.then(ready => (ready ? startBigQueryChecks() : null));
           }
           addAppModule({ shutdown: async () => {
             // A write after a store's release is refused, so running work stops first.
