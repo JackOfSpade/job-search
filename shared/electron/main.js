@@ -7,6 +7,7 @@ import { appHas, appRole } from './appRole.js';
 import { addAppModule, appJobHandlerDefaults, appJobHandlerGroups, appModules, runAppModules } from './appModules.js';
 import { bigQueryMirrorDisabledByEnv, startBigQueryMirror, stopBigQueryMirror } from './bigquery/bigQueryMirror.js';
 import { openJobAppBigQueryFolders, releaseBigQueryFolders } from './bigquery/bigQueryFolderStore.js';
+import { createQuitWorkGate } from './quitWorkGate.js';
 import { configureCareerSnapshotDataRoot } from './ipc/jobs/careerInput.js';
 import { registerJobsHandlersWithDependencies } from './ipc/jobs/registration.js';
 import { recheckClaudeUsageAfterWake } from './ipc/claudePause.js';
@@ -72,6 +73,9 @@ const execFile = promisify(execFileCb);
 const isBackgroundE2E = isBackgroundE2ERuntime();
 // Resolves true once the folders kept only in BigQuery are on disk (bigquery/bigQueryFolderStore.js).
 let bigQueryFoldersReady = Promise.resolve(true);
+// At quit, the BigQuery stores are released only after running work stopped (bounded; quitWorkGate.js).
+const QUIT_BACKSTOP_MS = 25000;
+const quitWorkGate = createQuitWorkGate({ backstopMs: QUIT_BACKSTOP_MS });
 // Unlike background smoke this remains a visible, focusable, fully featured
 // application.  It suppresses only the native menu for the disposable
 // computer-use acceptance fixture (see acceptanceNoNativeMenu.js).
@@ -1377,8 +1381,10 @@ if (!gotTheLock) {
             void bigQueryFoldersReady.then(ready => (ready ? boundListingStreams() : null));
           }
           addAppModule({ shutdown: async () => {
+            // A write after a store's release is refused, so running work stops first.
+            await quitWorkGate.wait();
             await releaseBigQueryFolders({
-              budgetMs: 20000, log: line => logger.warn(line),
+              budgetMs: quitWorkGate.releaseBudgetMs(), log: line => logger.warn(line),
               otherAppRunning: () => ['job-search', 'job-board'].some(role => role !== appRole() && isAppRunning(sharedRoot, role)),
             });
             await stopBigQueryMirror();
@@ -1583,17 +1589,20 @@ app.on('before-quit', async (event) => {
     // Cleanup with safety timeout
     try {
       const cleanup = async () => {
+        quitWorkGate.begin();
         const claudeRunnerStop = shutdownAppModules();
         // Visible login/native-auth windows own the same persistent profile.
         // Close and await them first so the singleton cannot race their final
         // cookie checkpoint during quit.
         await closeAllAuthWindows();
-        await Promise.allSettled([
+        // Closing the pages and browsers stops running searches; the BigQuery
+        // release (in shutdownAppModules) waits for that, so their last writes are kept.
+        const workClosers = Promise.allSettled([
           closeAllPages(),
           closeStealthBrowser(true),
           stopAppModules(),
-          claudeRunnerStop,
-        ]);
+        ]).finally(() => quitWorkGate.workStopped());
+        await Promise.allSettled([workClosers, claudeRunnerStop]);
       };
 
       // A Chrome profile shutdown is a durability boundary for login cookies.
@@ -1605,7 +1614,7 @@ app.on('before-quit', async (event) => {
       try {
         await Promise.race([
           cleanup(),
-          new Promise(resolve => { forceQuitTimeoutId = setTimeout(resolve, 25000); }),
+          new Promise(resolve => { forceQuitTimeoutId = setTimeout(resolve, QUIT_BACKSTOP_MS); }),
         ]);
       } finally {
         if (forceQuitTimeoutId) clearTimeout(forceQuitTimeoutId);

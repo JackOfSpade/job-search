@@ -103,8 +103,8 @@ if (measure) {
     for (const [name, options] of Object.entries(q)) {
       try {
         const { bytesProcessed } = await client.query({ ...options, dryRun: true });
-        console.log(`hot_records ${spec.store}/${spec.scope || '-'} ${name}: ${bytesProcessed} bytes processed (dry run)`);
-      } catch (error) { console.log(`hot_records ${spec.store}/${spec.scope || '-'} ${name}: dry run failed: ${error?.message || error}`); }
+        console.log(`${spec.table || 'hot_records'} ${spec.store}/${spec.scope || '-'} ${name}: ${bytesProcessed} bytes processed (dry run)`);
+      } catch (error) { console.log(`${spec.table || 'hot_records'} ${spec.store}/${spec.scope || '-'} ${name}: dry run failed: ${error?.message || error}`); }
     }
   }
   process.exit(0);

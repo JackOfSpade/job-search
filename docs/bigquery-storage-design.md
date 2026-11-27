@@ -727,6 +727,21 @@ store disappears behind the stray file. Two guards, both required:
   - the day files a reader has fetched.
   These exist from fetch or creation until the last app's confirmed release.
   Days that are never read never come back to disk.
+- **Review fixes (2026-11-27).**
+  - *Segment partition.* An append segment is recorded in its chain's first
+    day (`state.roots`; `modified_at` still names the write time), so a
+    chain appended over many days sits in one partition. The send index is
+    eager and append-only, and before this a cold open's fetch of it scanned
+    every day since its last whole rewrite (up to about 37 days). Dry runs
+    on 2026-11-27 of the streams `files:contents` query: one day 1.5–21.9 MB
+    (bills the 10 MiB minimum up to 22 MB); the eight days 2026-11-20 to
+    2026-11-27, 173.8 MB.
+  - *Quit order.* The BigQuery release at quit waits (up to 6 s,
+    `shared/electron/quitWorkGate.js`) for the page and browser closers that
+    stop running searches, and its budget is what is left of the 25 s quit
+    backstop (at most 20 s). The streams release first lets appends already
+    queued finish (`drainJobListingStreamWrites`, at most 5 s), so a run's last
+    status reaches the push instead of being refused after the release.
 - **Cost.**
   - Open: 10 MiB.
   - A day fetch bills about that day's size, at most about 40 MB. A typical
@@ -896,6 +911,31 @@ store disappears behind the stray file. Two guards, both required:
   A retention rule, such as keeping no job body for filtered or dropped rows
   older than N days, would change what the Board can re-judge, so the owner
   has to choose it. This design works unchanged under any rule chosen.
+
+- **Review fixes (2026-11-27).**
+  - *Table split.* Boards write to their own table `hot_board_records`
+    (same schema and clustering as `hot_records`; `spec.table`). The
+    verdict rebuild at every app start therefore never scans the Boards'
+    job bodies, whatever clustering prunes.
+  - *Generations query.* Marker rows carry `gen_started_ms` and `gen_count`
+    columns, so the query reads no `text`, and it reads only partitions from
+    the state's `genStartedAt` on (`recorded_at >= @since`; a marker is
+    recorded after its generation starts). Without a state file it reads
+    from 0 once, on the small columns only.
+  - *Pending rows.* A release keeps every earlier unconfirmed row named in
+    `pending` until a newer row for the same record is queued over it or
+    BigQuery confirms it. A release that sends nothing (deadline passed, a
+    failed load) no longer forgets rows that may still load from the outbox.
+  - *G0.2 sign.* Every open clears `pushedAt`, so a file an `in-use` release
+    keeps on disk (other app starting, no lease) is not taken as stray.
+  - *Stray merge crash.* `hydrating.stray` marks a stray merge; a crash
+    during it keeps the file (the stray file, or the merged file that
+    replaced it whole) and merges it again, instead of deleting it.
+  - Dry runs still not recorded: neither table exists yet (the first load
+    creates them). Expected after the fixes: generations bill the 10 MiB
+    minimum; the verdict rebuild bills the verdict rows only (KB, so 10
+    MiB); a Board rebuild bills the Boards' text since that Board's
+    generation start (at most about 3x the live set per Board).
 
 ### Local data over time (all four stores)
 
@@ -1108,7 +1148,7 @@ of each batch.
 | Seen file lost | some rows re-sent | `_dedup` views hide them |
 | Two apps flushing | `flush.lock` lets one run; the other skips | automatic |
 | Outbox grows while offline for long | it stops at `OUTBOX_MAX_BYTES` (256 MB, counting open + sealed + failed); further rows are dropped and counted in `state.droppedRows` / `lastDropAt` | loads when back online; re-queue dropped rows with the backfill (idempotent) |
-| BigQuery unreadable at app start | a folder kept only in BigQuery cannot be rebuilt | the app asks Retry / Quit and never opens an empty folder |
+| BigQuery unreadable at app start | a folder kept only in BigQuery cannot be rebuilt | the app asks Retry / Quit and never opens an empty folder; stray files (G0.2) are read and BigQuery is read before anything is removed, and their bytes are kept in `<state>.stray` until the open is recorded |
 | Quit push unconfirmed (deadline, load error) | the folder stays on disk; its keys are recorded | the next start uses the disk copy; the next quit adopts the push if it loaded, else pushes again |
 | Accidental table drop | data lost beyond 7-day fail-safe | contact Google support within 7 days; time travel restores within 48 h (`FOR SYSTEM_TIME AS OF`) |
 

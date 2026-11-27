@@ -342,6 +342,33 @@ export default [{
     });
   },
 }, {
+  name: 'seen history (G0.2): a failed BigQuery read or a crash during the stray merge never loses the stray rows',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      await openBigQueryFolder(spec, { client, pid: 51, isAlive });
+      await writeSomeHistory();
+      await releaseBigQueryFolder(spec, { client, pid: 51, isAlive });
+      const today = new Date().toISOString().slice(0, 10);
+      const strayV1 = `seen_date,source,company,title,location,url\n${today},linkedin,Company 90,Engineer 90,Remote,https://example.com/jobs/90\n`;
+      fs.writeFileSync(path.join(spec.dir, V1), strayV1);
+      // A transient failure: the open fails and the stray file is untouched.
+      const failing = { ...client, query: async () => { throw new Error('transient 503'); } };
+      await assert.rejects(openBigQueryFolder(spec, { client: failing, pid: 52, isAlive, log: () => {} }), /transient 503/);
+      assert.equal(fs.readFileSync(path.join(spec.dir, V1), 'utf8'), strayV1, 'nothing was removed before BigQuery was read');
+      // A crash in the merge itself: the next open restores the stray file from its copy.
+      const crashing = { ...spec, mergeStray: async () => { throw new Error('killed'); } };
+      await assert.rejects(openBigQueryFolder(crashing, { client, pid: 53, isAlive, log: () => {} }), /killed/);
+      assert.equal(JSON.parse(fs.readFileSync(folderStateFile(spec), 'utf8')).hydrating?.stray, true);
+      assert.ok(fs.existsSync(`${folderStateFile(spec)}.stray`));
+      const opened = await openBigQueryFolder(spec, { client, pid: 54, isAlive, log: () => {} });
+      assert.equal(opened.source, 'bigquery+stray');
+      assert.ok(fs.readFileSync(path.join(spec.dir, V1), 'utf8').includes('Company 90'), 'the stray seen row is kept');
+      assert.equal(fs.existsSync(`${folderStateFile(spec)}.stray`), false, 'the copy goes once the open is recorded');
+      await releaseBigQueryFolder(spec, { client, pid: 54, isAlive });
+    });
+  },
+}, {
   name: 'seen history: the app-start open includes it, and the quit releases verdicts, then history, then the other folders',
   async run() {
     await withShared(async ({ dir, sharedRoot, spec }) => {

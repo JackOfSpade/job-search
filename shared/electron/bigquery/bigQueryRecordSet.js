@@ -27,7 +27,8 @@
  * (continued over later quits if it does not fit) and ends it with a `__gen`
  * marker; rebuilds read only from the newest complete generation onward.
  *
- * A spec is { store, scope, file, codec, shared?, fileLock?, withFile?, rank? }:
+ * A spec is { store, scope, file, codec, shared?, fileLock?, withFile?, rank?, table? }
+ * (`table`: the BigQuery table, default `hot_records`):
  *   codec.decode(text) -> [{ type, id, text }] in file order (throws on a file
  *                         it cannot read, which keeps the file)
  *   codec.encode(records) -> file text, or null for "no file"
@@ -57,6 +58,9 @@ import {
 
 export const RECORD_SET_SCHEMA = 1;
 export const HOT_RECORDS_TABLE = 'hot_records';
+// Boards' job bodies are large and grow every day; they get their own table, so
+// a verdict rebuild (every app start) never scans their partitions.
+export const HOT_BOARD_RECORDS_TABLE = 'hot_board_records';
 export const GENERATION_MARKER_TYPE = '__gen';
 const STATE_LOCK = { staleMs: 10 * 60 * 1000, timeoutMs: 10 * 60 * 1000 };
 // The runtime's own lock on the store file (crossProcessLock defaults).
@@ -68,6 +72,7 @@ const GENERATION_FACTOR = 2;
 const sha256 = data => crypto.createHash('sha256').update(data).digest('hex');
 const textHash = text => sha256(text).slice(0, 32);
 const scopeOf = spec => String(spec.scope ?? '');
+const tableOf = spec => spec.table || HOT_RECORDS_TABLE;
 const setKey = spec => `${spec.store}\n${scopeOf(spec)}`;
 const idKey = (type, id) => `${type}\n${id}`;
 const splitId = (key) => { const at = key.indexOf('\n'); return { type: key.slice(0, at), id: key.slice(at + 1) }; };
@@ -165,11 +170,14 @@ function sameAsManifest(records, manifest) {
 
 // ---------------------------------------------------------------- BigQuery reads
 
+// Reads no `text`, and only the partitions from the newest generation start the
+// state knows (a marker is recorded after its generation started), so it stays
+// small however long the table grows.
 const GENERATIONS_SQL = table => `-- hot_records:generations
-SELECT generation, MIN(SAFE_CAST(JSON_VALUE(text, '$.startedAt') AS INT64)) AS started_ms,
-  MIN(SAFE_CAST(JSON_VALUE(text, '$.count') AS INT64)) AS live
+SELECT generation, MIN(gen_started_ms) AS started_ms, MIN(gen_count) AS live
 FROM ${table}
 WHERE store = @store AND scope = @scope AND record_type = '${GENERATION_MARKER_TYPE}'
+  AND recorded_at >= TIMESTAMP_MILLIS(@since)
 GROUP BY generation
 ORDER BY generation DESC`;
 
@@ -191,11 +199,11 @@ WHERE store = @store AND scope = @scope
   AND dedup_key IN UNNEST(@keys)`;
 
 /** Every recurring query this module runs, for dry runs (scripts/bigquery-move-hot.mjs --measure). */
-export function recordSetQueries(client, spec, { since = 0, gen = -1, lo = 0, hi = 0, keys = ['x'] } = {}) {
-  const table = client.tableRef(HOT_RECORDS_TABLE);
+export function recordSetQueries(client, spec, { since = 0, genSince = 0, gen = -1, lo = 0, hi = 0, keys = ['x'] } = {}) {
+  const table = client.tableRef(tableOf(spec));
   const base = { store: spec.store, scope: scopeOf(spec) };
   return {
-    generations: { query: GENERATIONS_SQL(table), params: base },
+    generations: { query: GENERATIONS_SQL(table), params: { ...base, since: genSince } },
     rebuild: { query: REBUILD_SQL(table), params: { ...base, since, gen } },
     present: { query: PRESENT_SQL(table), params: { ...base, lo, hi, keys } },
   };
@@ -223,11 +231,13 @@ function takeRow(best, row) {
 
 /**
  * The store as BigQuery (plus the outbox) holds it: { records (seq order,
- * no tombstones), since, generation, maxRev, maxSeq, maxGen }.
+ * no tombstones), since, generation, maxRev, maxSeq, maxGen }. `genSince`:
+ * the start of the newest generation known to be complete (the state's
+ * genStartedAt); generation markers older than it are not read.
  */
-export async function readBigQueryRecordSet(spec, { client }) {
+export async function readBigQueryRecordSet(spec, { client, genSince = 0 }) {
   await flushBigQueryBuffer();
-  const { generations: genQuery, rebuild } = recordSetQueries(client, spec);
+  const { generations: genQuery, rebuild } = recordSetQueries(client, spec, { genSince: Number(genSince) || 0 });
   const { rows: markers } = await client.query(genQuery);
   const candidates = markers
     .map(row => ({ generation: num(row.generation), startedAt: num(row.started_ms), live: num(row.live) }))
@@ -253,7 +263,7 @@ export async function readBigQueryRecordSet(spec, { client }) {
     // queued after all of them were confirmed, so this is a second check.
     if (marker.generation >= 0 && inGen < marker.live) continue;
     // Rows still waiting in the outbox win when their rev is higher.
-    const pending = await readBigQueryOutboxRows(HOT_RECORDS_TABLE, row => row.store === spec.store && String(row.scope ?? '') === scopeOf(spec)
+    const pending = await readBigQueryOutboxRows(tableOf(spec), row => row.store === spec.store && String(row.scope ?? '') === scopeOf(spec)
       && row.record_type !== GENERATION_MARKER_TYPE && atMs(row.recorded_at) >= marker.startedAt, { hint: `"store":${JSON.stringify(spec.store)}` });
     for (const row of pending) {
       takeRow(best, row);
@@ -341,7 +351,15 @@ export async function openBigQueryRecordSet(spec, { client, pid = process.pid, i
     if (others.length) source = 'shared';
     else {
       // A rebuild that crashed part way: its file came from BigQuery, so it is redone.
-      if (state.hydrating) { await removeLocal(spec); delete state.hydrating; }
+      // A stray merge that crashed part way is not: its file (the stray file, or
+      // the merged one that replaced it whole) holds the stray records, which are
+      // nowhere else, so it is merged again (the codec's merge keeps what it has).
+      let redoStray = false;
+      if (state.hydrating) {
+        if (state.hydrating.stray && fs.existsSync(spec.file)) redoStray = true;
+        else await removeLocal(spec);
+        delete state.hydrating;
+      }
       // A delete that crashed part way: a file that still matches the manifest is in BigQuery.
       if (state.deleting) {
         const left = await readLocal(spec).catch(() => null);
@@ -349,7 +367,7 @@ export async function openBigQueryRecordSet(spec, { client, pid = process.pid, i
         delete state.deleting;
       }
       const onDisk = fs.existsSync(spec.file);
-      const stray = onDisk && isStray(state);
+      const stray = onDisk && (redoStray || isStray(state));
       if (onDisk && !stray) source = 'disk';
       else {
         let strayRecords = null;
@@ -357,11 +375,11 @@ export async function openBigQueryRecordSet(spec, { client, pid = process.pid, i
           if (typeof spec.codec.merge !== 'function') throw new Error(`${spec.store}: ${spec.file} was written by a process that did not open the store, and it cannot be merged.`);
           strayRecords = (await withFileLock(spec, () => readLocal(spec)))?.records || [];
         }
-        const built = await readBigQueryRecordSet(spec, { client });
+        const built = await readBigQueryRecordSet(spec, { client, genSince: state.genStartedAt });
         raiseCounters(state, built);
         state.manifest = manifestOf(built.records);
         const records = stray ? spec.codec.merge(built.records, strayRecords) : built.records;
-        state.hydrating = { files: [spec.file] };
+        state.hydrating = { files: [spec.file], ...(stray ? { stray: true } : {}) };
         await writeState(file, state);
         await withFileLock(spec, () => writeLocal(spec, records));
         delete state.hydrating;
@@ -370,6 +388,10 @@ export async function openBigQueryRecordSet(spec, { client, pid = process.pid, i
         source = stray ? 'bigquery+stray' : 'bigquery';
       }
     }
+    // G0.2's sign is a push and delete since the last open: from here on a
+    // file on disk is this open's (a later release that keeps it, 'in-use',
+    // must not leave it looking stray).
+    delete state.pushedAt;
     state.file = spec.file;
     state.schema = RECORD_SET_SCHEMA;
     if (app) state.openedBy = { ...(state.openedBy || {}), [app]: RECORD_SET_SCHEMA };
@@ -384,12 +406,14 @@ export async function openBigQueryRecordSet(spec, { client, pid = process.pid, i
 // ---------------------------------------------------------------- release
 
 function rowOf(spec, plan) {
-  return buildBigQueryRow(HOT_RECORDS_TABLE, {
+  return buildBigQueryRow(tableOf(spec), {
     identity: { store: spec.store, scope: scopeOf(spec), type: plan.type, id: plan.id, rev: plan.rev, generation: plan.gen },
     recordedAt: plan.at,
     columns: {
       store: spec.store, scope: scopeOf(spec), record_type: plan.type, record_id: plan.id,
       seq: plan.seq, rev: plan.rev, generation: plan.gen, deleted: plan.deleted, text: plan.text,
+      // A generation marker's numbers, read without `text` (GENERATIONS_SQL).
+      ...(plan.marker ? { gen_started_ms: plan.marker.startedAt, gen_count: plan.marker.count } : {}),
     },
   });
 }
@@ -449,7 +473,7 @@ async function sendPlans(spec, client, state, stateFile, plans, deadline) {
     // keys the next release re-sends unchanged or confirms.
     for (const { plan } of slice) state.pending.rows[`${plan.type}\n${plan.id}`] = pendingEntry(plan);
     await writeState(stateFile, state);
-    enqueueBigQueryRows(HOT_RECORDS_TABLE, slice.map(item => item.row));
+    enqueueBigQueryRows(tableOf(spec), slice.map(item => item.row));
     await flushBigQueryBuffer();
     handed.push(...slice.map(item => item.plan));
     index += slice.length;
@@ -556,7 +580,10 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
         else plans.push({ type, id: recordId, text: null, sha: null, seq: null, rev: ++state.revMax, gen: rowGen, at: stamp, deleted: true });
       }
 
-      state.pending = { rows: {} };
+      // Earlier rows not confirmed yet stay named until a newer row for the same
+      // record is queued over them or BigQuery confirms them: they may still load
+      // from the outbox, and only the state knows a newer value must follow.
+      state.pending = { rows: Object.fromEntries(Object.entries(candidates).filter(([, entry]) => entry?.key)) };
       let pushed = 0;
       let confirmedAll = true;
       if (plans.length) {
@@ -571,6 +598,7 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
         const marker = {
           type: GENERATION_MARKER_TYPE, id: String(gen), seq: null, rev: 0, gen, at: stamp, deleted: false, sha: null,
           text: JSON.stringify({ generation: gen, startedAt: state.genInProgress.startedAt, count: local.records.length }),
+          marker: { startedAt: state.genInProgress.startedAt, count: local.records.length },
         };
         const sent = await sendPlans(spec, client, state, file, [marker], deadline);
         if (sent.confirmed.size === 1) {

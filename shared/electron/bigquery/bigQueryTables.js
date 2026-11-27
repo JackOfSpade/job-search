@@ -96,6 +96,21 @@ export const BIGQUERY_TABLES = Object.freeze({
       col('store', 'STRING', 'REQUIRED'), col('scope'), col('record_type'), col('record_id'),
       col('seq', 'INT64'), col('rev', 'INT64'), col('generation', 'INT64'), col('deleted', 'BOOL'),
       col('text'),
+      // Generation markers only (record_type '__gen'): read without `text`.
+      col('gen_started_ms', 'INT64'), col('gen_count', 'INT64'),
+    ],
+  },
+  // The same rows for the Boards' listing state (Store 4), kept apart so their
+  // large, daily-growing job bodies never share a partition with the verdicts.
+  hot_board_records: {
+    description: 'Board listing state kept only in BigQuery between app sessions: one row per changed record.',
+    clustering: ['store', 'scope', 'record_type', 'record_id'],
+    fields: [
+      ...ENVELOPE,
+      col('store', 'STRING', 'REQUIRED'), col('scope'), col('record_type'), col('record_id'),
+      col('seq', 'INT64'), col('rev', 'INT64'), col('generation', 'INT64'), col('deleted', 'BOOL'),
+      col('text'),
+      col('gen_started_ms', 'INT64'), col('gen_count', 'INT64'),
     ],
   },
   // Listing archive (docs/coordinator-only-scraping-and-listing-archive.md).

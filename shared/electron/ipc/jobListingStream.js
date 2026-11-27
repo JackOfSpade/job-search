@@ -167,6 +167,11 @@ export function normalizeJobListingStreamPosition(position) {
 // One append at a time per stream directory within this process. Another
 // process never writes the same stream (one writer per stream).
 const appendChains = new Map();
+/** Resolves once every append queued so far has settled (the streams' release waits for it at quit). */
+export async function drainJobListingStreamWrites() {
+  for (let round = 0; appendChains.size && round < 100; round += 1) await Promise.allSettled([...appendChains.values()]);
+}
+
 function serialized(dir, work) {
   const previous = appendChains.get(dir) || Promise.resolve();
   const next = previous.catch(() => {}).then(work);

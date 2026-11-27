@@ -112,6 +112,8 @@ export function jobStreamsFolderSpec({ sharedRoot }) {
   // Loaded on use: jobStreamFolderStore.js imports ipc/jobListingStream.js, which installs the read hooks.
   spec.onOpen = async ({ client }) => (await import('./jobStreamFolderStore.js')).installJobStreamStorage(spec, { client });
   spec.onClose = async () => (await import('./jobStreamFolderStore.js')).uninstallJobStreamStorage(spec);
+  // Appends already queued (a run's last status at quit) land before the push.
+  spec.beforeRelease = async () => (await import('../ipc/jobListingStream.js')).drainJobListingStreamWrites();
   return spec;
 }
 
@@ -367,13 +369,41 @@ async function writeFileAtomic(full, data) {
  */
 async function hydrate(spec, client, { only = null, beforeWrite = async () => {} } = {}) {
   const files = await readBigQueryFolderFiles(spec, { client, only });
-  const manifest = {};
   if (files.size) await beforeWrite([...files.keys()]);
+  return writeFolderFiles(spec, files);
+}
+
+/** Write files read from BigQuery into the folder; returns their manifest (relPath -> sha). */
+async function writeFolderFiles(spec, files) {
+  const manifest = {};
   for (const [rel, data] of files) {
     await writeFileAtomic(path.join(spec.dir, ...rel.split('/')), data);
     manifest[rel] = sha256(data);
   }
   return manifest;
+}
+
+// G0.2: the stray files' bytes, kept beside the state file while their merge runs.
+const strayCopyFile = stateFile => `${stateFile}.stray`;
+
+async function saveStrayCopy(stateFile, strayFiles) {
+  const copy = Object.fromEntries([...strayFiles].map(([rel, data]) => [rel, Buffer.from(data).toString('base64')]));
+  await writeFileAtomic(strayCopyFile(stateFile), `${JSON.stringify(copy)}\n`);
+}
+
+/** Puts the saved stray files back in the folder; false when there is no readable copy. */
+async function restoreStrayCopy(spec, stateFile) {
+  let copy;
+  try { copy = JSON.parse(await fs.promises.readFile(strayCopyFile(stateFile), 'utf8')); } catch { return false; }
+  if (!copy || typeof copy !== 'object') return false;
+  let restored = false;
+  for (const [rel, base64] of Object.entries(copy)) {
+    if (typeof base64 !== 'string' || rel.split('/').includes('..') || path.isAbsolute(rel)) continue;
+    if (spec.files && !spec.files.includes(rel)) continue;
+    await writeFileAtomic(path.join(spec.dir, ...rel.split('/')), Buffer.from(base64, 'base64'));
+    restored = true;
+  }
+  return restored;
 }
 
 async function removeRel(spec, rel) {
@@ -417,12 +447,16 @@ export async function openBigQueryFolder(spec, { client, pid = process.pid, isAl
     const state = await readState(file, spec);
     const others = liveLeases(state.leases, isAlive).filter(lease => lease.pid !== pid);
     let source;
+    let strayCopyDone = false;
     if (others.length) source = 'shared';
     else {
-      const stray = isStray(state);
+      let stray = isStray(state);
       // A rebuild that crashed part way: its files came from BigQuery, so it is redone (G1.2).
       if (state.hydrating) {
         for (const rel of Array.isArray(state.hydrating.files) ? state.hydrating.files : []) await removeRel(spec, String(rel));
+        // A stray merge that crashed part way: its stray files are back from their
+        // saved copy and merged again, so they are never lost.
+        if (state.hydrating.stray && await restoreStrayCopy(spec, file)) stray = true;
         delete state.hydrating;
       }
       // A delete that crashed part way (G1.3): a file that still matches the
@@ -453,10 +487,17 @@ export async function openBigQueryFolder(spec, { client, pid = process.pid, isAl
           if (data) strayFiles.set(rel, data);
         }
         log(`[bigquery] ${spec.store}: ${[...strayFiles.keys()].join(', ')} was written by a process that did not open the store; rebuilding and merging it in.`);
-        state.hydrating = { files: [...new Set([...(spec.files || []), ...strayFiles.keys()])] };
+        // BigQuery is read before the stray files are touched: a failed read
+        // leaves them where they are, and the next open merges them again.
+        const fromBigQuery = await readBigQueryFolderFiles(spec, { client });
+        // A copy beside the state file until the open is recorded: a crash from
+        // here on restores them from it (above) and merges them again.
+        await saveStrayCopy(file, strayFiles);
+        strayCopyDone = true;
+        state.hydrating = { files: [...new Set([...(spec.files || []), ...strayFiles.keys(), ...fromBigQuery.keys()])], stray: true };
         await writeState(file, state);
         for (const rel of strayFiles.keys()) await removeRel(spec, rel);
-        state.manifest = await hydrate(spec, client);
+        state.manifest = await writeFolderFiles(spec, fromBigQuery);
         await spec.mergeStray({ dir: spec.dir, stray: strayFiles, log });
         delete state.hydrating;
         state.hydratedAt = now();
@@ -474,6 +515,7 @@ export async function openBigQueryFolder(spec, { client, pid = process.pid, isAl
     if (app) state.openedBy = { ...(state.openedBy || {}), [app]: FOLDER_SCHEMA };
     state.leases = [...others, { pid, at: now(), ...(app ? { app } : {}) }];
     await writeState(file, state);
+    if (strayCopyDone) await fs.promises.rm(strayCopyFile(file), { force: true });
     return { store: spec.store, source, files: Object.keys(state.manifest).length };
   }, FOLDER_LOCK);
   opened.set(spec.store, spec);
@@ -520,6 +562,15 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
  * after BigQuery confirmed the push and before anything is deleted; false keeps the files.
  */
 export async function releaseBigQueryFolder(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, deadline = Infinity, log = () => {}, otherAppRunning = () => false, verify = null } = {}) {
+  // Writes already under way finish first, so they are in what is pushed (bounded by the deadline).
+  if (typeof spec.beforeRelease === 'function') {
+    let timer;
+    await Promise.race([
+      Promise.resolve().then(() => spec.beforeRelease()).catch(() => {}),
+      new Promise((resolve) => { timer = setTimeout(resolve, Math.max(0, Math.min(deadline - Date.now(), 5000))); }),
+    ]);
+    clearTimeout(timer);
+  }
   if (spec.lazy) return releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, log, otherAppRunning, verify });
   const { file, lock } = statePaths(spec);
   return withCrossProcessLock(lock, async () => {
@@ -779,9 +830,12 @@ function chunkText(body, size) {
  * Rows for an append-only file: the bytes after `offset` on top of version
  * `base` (a segment), or the whole file (`base` null). The identity is
  * content-derived, without pushId (G1.6); `epoch` counts the file's earlier
- * tombstones, so a file re-created after one is a new row.
+ * tombstones, so a file re-created after one is a new row. `recordedAt` (the
+ * partition) defaults to the file's mtime; a segment is given its chain's
+ * first time, so a whole chain sits in one day partition and a fetch of it
+ * scans that day only, however many days it was appended over.
  */
-export function appendSegmentRows(store, relPath, data, { base = null, offset = 0, epoch = 0, modifiedAt = null, chunkChars = FILE_CHUNK_CHARS } = {}) {
+export function appendSegmentRows(store, relPath, data, { base = null, offset = 0, epoch = 0, modifiedAt = null, recordedAt = modifiedAt, chunkChars = FILE_CHUNK_CHARS } = {}) {
   const segment = base ? data.subarray(offset) : data;
   const asText = segment.toString('utf8');
   const utf8 = !segment.includes(0) && Buffer.from(asText, 'utf8').equals(segment);
@@ -791,7 +845,7 @@ export function appendSegmentRows(store, relPath, data, { base = null, offset = 
   const fileSha = sha256(data);
   return parts.map((content, index) => buildBigQueryRow('files', {
     identity: { store, relPath, base, offset: base ? offset : 0, segment: segmentSha, epoch, index },
-    recordedAt: modifiedAt,
+    recordedAt,
     columns: {
       store,
       rel_path: relPath,
@@ -915,15 +969,20 @@ async function openLazyFolder(spec, { client, pid, isAlive, now, app, log }) {
       meta = meta.filter(row => row.store === undefined || row.store === spec.store);
       const manifest = {};
       const sizes = {};
+      const roots = {};
       for (const [rel, reps] of appendVersions(meta)) {
         if (rel.split('/').includes('..') || path.isAbsolute(rel)) continue;
         const winner = winnerOf(reps);
         if (!winner || winner.encoding === TOMBSTONE_ENCODING) continue;
         manifest[rel] = winner.sha;
         sizes[rel] = winner.size;
+        if (spec.appendOnly?.test(rel)) {
+          try { roots[rel] = Math.min(...chainFor(spec, rel, reps, winner.sha)[0].times); } catch { /* winnerOf checked the chain */ }
+        }
       }
       state.manifest = manifest;
       state.sizes = sizes;
+      state.roots = roots;
       state.removed = (Array.isArray(state.removed) ? state.removed : []).filter(rel => manifest[rel]);
       const local = await listLocal(spec);
       // G0.2: files written after the last holder pushed and deleted
@@ -994,7 +1053,7 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
       return { store: spec.store, outcome: 'in-use', pushed: 0, deleted: 0, kept: 0 };
     }
     const inManifest = manifest => rel => !!manifest[rel];
-    let base = { manifest: state.manifest, sizes: state.sizes || {}, epochs: state.epochs || {} };
+    let base = { manifest: state.manifest, sizes: state.sizes || {}, epochs: state.epochs || {}, roots: state.roots || {} };
     let carried = null;
     // An earlier push that missed its quit: adopted when it has loaded since;
     // when its rows are still in the outbox, this push builds on it (its rows
@@ -1002,21 +1061,22 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
     if (state.pending?.keys?.length) {
       const present = await presentKeys(client, spec.store, state.pending.keys, state.pending).catch(() => null);
       if (present && state.pending.keys.every(key => present.has(key))) {
-        base = { manifest: state.pending.manifest, sizes: state.pending.sizes || {}, epochs: state.pending.epochs || {} };
+        base = { manifest: state.pending.manifest, sizes: state.pending.sizes || {}, epochs: state.pending.epochs || {}, roots: state.pending.roots || state.roots || {} };
         state.manifest = base.manifest;
         state.sizes = base.sizes;
         state.epochs = base.epochs;
+        state.roots = base.roots;
       } else if (present) {
         const missing = state.pending.keys.filter(key => !present.has(key));
         const queued = new Set((await readBigQueryOutboxRows('files', row => row.store === spec.store, { hint: spec.store })).map(row => row.dedup_key));
         if (missing.every(key => queued.has(key))) {
-          base = { manifest: state.pending.manifest, sizes: state.pending.sizes || {}, epochs: state.pending.epochs || {} };
+          base = { manifest: state.pending.manifest, sizes: state.pending.sizes || {}, epochs: state.pending.epochs || {}, roots: state.pending.roots || state.roots || {} };
           carried = { keys: state.pending.keys, lo: state.pending.lo, hi: state.pending.hi };
         }
       }
       if (present) delete state.pending;
     }
-    const next = { manifest: { ...base.manifest }, sizes: { ...base.sizes }, epochs: { ...base.epochs } };
+    const next = { manifest: { ...base.manifest }, sizes: { ...base.sizes }, epochs: { ...base.epochs }, roots: { ...base.roots } };
     const removed = (Array.isArray(state.removed) ? state.removed : []).filter(inManifest(base.manifest));
     const pushId = `${now()}-${pid}-${crypto.randomBytes(4).toString('hex')}`;
     const rows = [];
@@ -1032,6 +1092,7 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
       for (const rel of removed) {
         delete next.manifest[rel];
         delete next.sizes[rel];
+        delete next.roots[rel];
         next.epochs[rel] = (Number(next.epochs[rel]) || 0) + 1;
       }
     }
@@ -1047,10 +1108,14 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
       const sha = sha256(data);
       seen.set(rel, { size: stat.size, mtimeMs: stat.mtimeMs, sha });
       if (next.manifest[rel] === sha) continue;
-      const fileRowsOut = spec.appendOnly?.test(rel)
+      const appendOnly = spec.appendOnly?.test(rel);
+      const segment = appendOnly && extendsVersion(data, next.manifest[rel], next.sizes[rel]);
+      // A segment joins its chain's partition; a whole push starts a new chain at its mtime.
+      const recordedAt = segment && Number.isFinite(next.roots[rel]) ? next.roots[rel] : stat.mtimeMs;
+      const fileRowsOut = appendOnly
         ? appendSegmentRows(spec.store, rel, data, {
-          ...(extendsVersion(data, next.manifest[rel], next.sizes[rel]) ? { base: next.manifest[rel], offset: next.sizes[rel] } : {}),
-          epoch: Number(next.epochs[rel]) || 0, modifiedAt: stat.mtimeMs,
+          ...(segment ? { base: next.manifest[rel], offset: next.sizes[rel] } : {}),
+          epoch: Number(next.epochs[rel]) || 0, modifiedAt: stat.mtimeMs, recordedAt,
         })
         : fileRows(spec.store, rel, data, { modifiedAt: stat.mtimeMs, identityExtra: { pushId } });
       // G1.5: never let the outbox caps drop a row; what does not fit stays local for the next release.
@@ -1060,6 +1125,7 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
       rows.push(...fileRowsOut);
       next.manifest[rel] = sha;
       next.sizes[rel] = data.length;
+      if (appendOnly) next.roots[rel] = recordedAt;
     }
     const keys = [...(carried?.keys || []), ...rows.map(row => row.dedup_key)];
     let outcome = 'unchanged';
@@ -1080,7 +1146,7 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
       const present = error ? new Set() : await presentKeys(client, spec.store, keys, range).catch(() => new Set());
       if (!keys.every(key => present.has(key))) {
         log(`[bigquery] ${spec.store}: push not confirmed${error ? ` (${error})` : ''}; the local copy stays and is pushed again next quit.`);
-        state.pending = { manifest: next.manifest, sizes: next.sizes, epochs: next.epochs, keys, ...range };
+        state.pending = { manifest: next.manifest, sizes: next.sizes, epochs: next.epochs, roots: next.roots, keys, ...range };
         delete state.cleared;
         await writeState(file, state);
         return { store: spec.store, outcome: 'kept', pushed: 0, deleted: 0, kept: local.size };
@@ -1090,6 +1156,7 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
     state.manifest = next.manifest;
     state.sizes = next.sizes;
     state.epochs = next.epochs;
+    state.roots = next.roots;
     state.removed = (Array.isArray(state.removed) ? state.removed : []).filter(rel => !removed.includes(rel) && next.manifest[rel]);
     state.pushedAt = now();
     delete state.pending;

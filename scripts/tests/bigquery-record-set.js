@@ -10,9 +10,12 @@ import {
   bigQueryRecordSetNeedsOpen,
   forgetBigQueryRecordSet,
   GENERATION_MARKER_TYPE,
+  HOT_BOARD_RECORDS_TABLE,
+  HOT_RECORDS_TABLE,
   isBigQueryRecordSetOpen,
   openBigQueryRecordSet,
   readBigQueryRecordSet,
+  recordSetQueries,
   recordSetStateFile,
   releaseBigQueryRecordSet,
 } from '../../shared/electron/bigquery/bigQueryRecordSet.js';
@@ -28,6 +31,8 @@ import {
   roleScreenTargetsKey,
 } from '../../shared/electron/ipc/jobRoleScreenVerdicts.js';
 import { configureSharedAppDataRoot } from '../../shared/electron/ipc/sharedAppData.js';
+import { ROLE_SCREEN_VERDICT_FILE_VERSION } from '../../shared/electron/ipc/jobRoleScreenVerdicts.js';
+import { BIGQUERY_TABLES } from '../../shared/electron/bigquery/bigQueryTables.js';
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bigquery-record-set-'));
 const ms = value => Date.parse(value?.value ?? value);
@@ -45,23 +50,26 @@ export function fakeHotBigQuery({ frozenVerdictKeys = [] } = {}) {
     tableRef: table => `\`${table}\``,
     async load({ table, filePath }) {
       if (fake.failLoad) throw fake.failLoad();
-      if (table === 'hot_records') rows.push(...fs.readFileSync(filePath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)));
+      if (table === 'hot_records' || table === 'hot_board_records') rows.push(...fs.readFileSync(filePath, 'utf8').split('\n').filter(Boolean).map(line => ({ ...JSON.parse(line), _table: table })));
       return { ok: true };
     },
     async query({ query, params }) {
       queries.push({ kind: query.split('\n')[0], params });
-      const mine = rows.filter(row => row.store === params.store && (row.scope ?? '') === params.scope);
+      // Each table answers only for its own rows.
+      const table = /FROM `(\w+)`/.exec(query)?.[1];
+      const mine = rows.filter(row => (row._table ?? 'hot_records') === table && row.store === params.store && (row.scope ?? '') === params.scope);
       if (query.startsWith('-- hot_records:present')) {
         if (fake.failPresent) throw fake.failPresent();
         const keys = new Set(params.keys);
         return { rows: [...new Set(mine.filter(row => keys.has(row.dedup_key) && ms(row.recorded_at) >= params.lo && ms(row.recorded_at) <= params.hi).map(row => row.dedup_key))].map(dedup_key => ({ dedup_key })) };
       }
       if (query.startsWith('-- hot_records:generations')) {
+        // As the SQL: marker columns only (no `text`), from @since on.
+        assert.ok(!/\btext\b/.test(query), 'the generations query reads no text');
         const byGen = new Map();
-        for (const row of mine.filter(item => item.record_type === GENERATION_MARKER_TYPE)) {
-          const marker = JSON.parse(row.text);
+        for (const row of mine.filter(item => item.record_type === GENERATION_MARKER_TYPE && ms(item.recorded_at) >= params.since)) {
           const current = byGen.get(row.generation);
-          byGen.set(row.generation, { generation: row.generation, started_ms: Math.min(current?.started_ms ?? Infinity, marker.startedAt), live: Math.min(current?.live ?? Infinity, marker.count) });
+          byGen.set(row.generation, { generation: row.generation, started_ms: Math.min(current?.started_ms ?? Infinity, row.gen_started_ms), live: Math.min(current?.live ?? Infinity, row.gen_count) });
         }
         return { rows: [...byGen.values()].sort((a, b) => b.generation - a.generation) };
       }
@@ -124,6 +132,158 @@ async function screen(store, targets, now) {
 async function lookups(store, targetsKey) {
   return [...(await store.lookup(targetsKey, ['carpenter', 'designer', 'nurse', 'analyst', 'welder'], { now: 1 })).entries()];
 }
+
+
+// A verdict file written directly: [[id, outcome], ...] in file order.
+const writeVerdicts = (spec, entries) => fs.writeFileSync(spec.file, `${JSON.stringify({ version: ROLE_SCREEN_VERDICT_FILE_VERSION, entries: entries.map(([id, outcome]) => [`t\u0001${id}`, outcome, '', 5, []]) })}\n`);
+const verdictsOnDisk = spec => JSON.parse(fs.readFileSync(spec.file, 'utf8')).entries.map(row => [row[0].split('\u0001')[1], row[1]]);
+const fillers = Array.from({ length: 40 }, (_, n) => [`filler-${n}`, 'match']);
+
+export const reviewFixTests = [{
+  name: 'record set: an earlier unconfirmed row stays named in pending when a release sends nothing, so a later quit writes over it',
+  async run() {
+    await withShared(async ({ spec, now }) => {
+      const client = fakeHotBigQuery();
+      const at = pid => ({ client, pid, isAlive: other => other === pid, now });
+      await openBigQueryRecordSet(spec, at(1));
+      writeVerdicts(spec, [...fillers, ['k', 'match']]);
+      assert.equal((await releaseBigQueryRecordSet(spec, at(1))).outcome, 'pushed');
+      // Session 1: k changes; the quit's load fails, so its row waits in the outbox.
+      assert.equal((await openBigQueryRecordSet(spec, at(2))).source, 'bigquery');
+      writeVerdicts(spec, [...fillers, ['k', 'mismatch']]);
+      client.failLoad = () => new Error('network down');
+      assert.equal((await releaseBigQueryRecordSet(spec, at(2))).outcome, 'kept');
+      const r1 = readState(spec).pending.rows['verdict\nt\u0001k'];
+      assert.ok(r1?.key);
+      client.failLoad = null;
+      // Session 2: k changes back; the shared quit deadline has already passed.
+      assert.equal((await openBigQueryRecordSet(spec, at(3))).source, 'disk');
+      writeVerdicts(spec, [...fillers, ['k', 'match']]);
+      assert.equal((await releaseBigQueryRecordSet(spec, { ...at(3), deadline: Date.now() - 1 })).outcome, 'kept');
+      assert.equal(readState(spec).pending.rows['verdict\nt\u0001k']?.key, r1.key, 'the queued row is still named');
+      // The start-up retry loads the stale row.
+      await flushBigQueryOutbox({ loader: client, force: true });
+      assert.ok(client.rows.some(row => row.dedup_key === r1.key));
+      // Session 3 changes nothing: the newer value is still pushed over the stale row.
+      assert.equal((await openBigQueryRecordSet(spec, at(4))).source, 'disk');
+      assert.equal((await releaseBigQueryRecordSet(spec, at(4))).outcome, 'pushed');
+      assert.equal(fs.existsSync(spec.file), false);
+      assert.equal((await openBigQueryRecordSet(spec, at(5))).source, 'bigquery');
+      assert.deepEqual(verdictsOnDisk(spec), [...fillers, ['k', 'match']], 'the restart shows what the user had');
+      await releaseBigQueryRecordSet(spec, at(5));
+    });
+  },
+}, {
+  name: 'record set: a record added unconfirmed and removed in a quit that sent nothing gets its tombstone later',
+  async run() {
+    await withShared(async ({ spec, now }) => {
+      const client = fakeHotBigQuery();
+      const at = pid => ({ client, pid, isAlive: other => other === pid, now });
+      await openBigQueryRecordSet(spec, at(1));
+      writeVerdicts(spec, fillers);
+      await releaseBigQueryRecordSet(spec, at(1));
+      await openBigQueryRecordSet(spec, at(2));
+      writeVerdicts(spec, [...fillers, ['j', 'match']]);
+      client.failLoad = () => new Error('network down');
+      assert.equal((await releaseBigQueryRecordSet(spec, at(2))).outcome, 'kept');
+      client.failLoad = null;
+      await openBigQueryRecordSet(spec, at(3));
+      writeVerdicts(spec, fillers);
+      assert.equal((await releaseBigQueryRecordSet(spec, { ...at(3), deadline: Date.now() - 1 })).outcome, 'kept');
+      await flushBigQueryOutbox({ loader: client, force: true });
+      await openBigQueryRecordSet(spec, at(4));
+      assert.equal((await releaseBigQueryRecordSet(spec, at(4))).outcome, 'pushed');
+      assert.equal(client.rows.filter(row => row.deleted && row.record_id === 't\u0001j').length, 1, 'j is tombstoned');
+      await openBigQueryRecordSet(spec, at(5));
+      assert.deepEqual(verdictsOnDisk(spec), fillers, 'j does not come back after restart');
+      await releaseBigQueryRecordSet(spec, at(5));
+    });
+  },
+}, {
+  name: 'record set (G0.2): a file kept by an in-use release is not taken as stray by the next open',
+  async run() {
+    await withShared(async ({ spec, now }) => {
+      const client = fakeHotBigQuery();
+      const isAlive = () => true;
+      await openBigQueryRecordSet(spec, { client, pid: 1, isAlive, now });
+      writeVerdicts(spec, [['k', 'match']]);
+      await releaseBigQueryRecordSet(spec, { client, pid: 1, isAlive, now });
+      assert.equal((await openBigQueryRecordSet(spec, { client, pid: 2, isAlive, now })).source, 'bigquery');
+      writeVerdicts(spec, [['j', 'match']]);
+      // The other job app is starting: presence, but no lease yet.
+      assert.equal((await releaseBigQueryRecordSet(spec, { client, pid: 2, isAlive, now, otherAppRunning: () => true })).outcome, 'in-use');
+      assert.deepEqual(readState(spec).leases, []);
+      assert.equal((await openBigQueryRecordSet(spec, { client, pid: 3, isAlive, now })).source, 'disk');
+      assert.deepEqual(verdictsOnDisk(spec), [['j', 'match']], 'the forgotten verdict stays forgotten');
+      await releaseBigQueryRecordSet(spec, { client, pid: 3, isAlive, now });
+    });
+  },
+}, {
+  name: 'record set (G0.2): a crash during the stray merge, before or after the merged file is written, keeps the stray records',
+  async run() {
+    for (const crashAfterWrite of [false, true]) {
+      await withShared(async ({ spec, now }) => {
+        const client = fakeHotBigQuery();
+        const options = { client, pid: 51, isAlive: () => true, now };
+        await openBigQueryRecordSet(spec, options);
+        writeVerdicts(spec, [['a', 'match'], ['b', 'match']]);
+        await releaseBigQueryRecordSet(spec, options);
+        // A lease-less writer leaves a stray file.
+        writeVerdicts(spec, [['welder', 'match']]);
+        // The open dies at its write of the merged file (the second file step).
+        let steps = 0;
+        const crashing = { ...spec, fileLock: undefined, withFile: async (fn) => {
+          steps += 1;
+          if (steps < 2) return fn();
+          if (crashAfterWrite) await fn();
+          throw new Error('killed');
+        } };
+        await assert.rejects(openBigQueryRecordSet(crashing, options), /killed/);
+        forgetBigQueryRecordSet(spec);
+        assert.equal(readState(spec).hydrating?.stray, true);
+        const reopened = await openBigQueryRecordSet(spec, { ...options, pid: 52 });
+        assert.equal(reopened.source, 'bigquery+stray');
+        assert.deepEqual(verdictsOnDisk(spec), [['a', 'match'], ['b', 'match'], ['welder', 'match']], `crash ${crashAfterWrite ? 'after' : 'before'} the write`);
+        assert.equal(readState(spec).hydrating, undefined);
+        await releaseBigQueryRecordSet(spec, { ...options, pid: 52 });
+      });
+    }
+  },
+}, {
+  name: 'record set: the generations query reads no text and starts at the newest generation the state knows; Boards have their own table',
+  async run() {
+    await withShared(async ({ spec, now }) => {
+      const client = fakeHotBigQuery();
+      const options = { client, pid: 71, isAlive: () => true, now };
+      await openBigQueryRecordSet(spec, options);
+      writeVerdicts(spec, [['a', 'match'], ['b', 'match']]);
+      await releaseBigQueryRecordSet(spec, { ...options, forceGeneration: true });
+      const state = readState(spec);
+      assert.equal(state.generation, 1);
+      assert.ok(state.genStartedAt > 0);
+      const marker = client.rows.find(row => row.record_type === GENERATION_MARKER_TYPE);
+      assert.equal(marker.gen_started_ms, state.genStartedAt);
+      assert.equal(marker.gen_count, 2);
+      client.queries.length = 0;
+      await openBigQueryRecordSet(spec, options);
+      const generations = client.queries.find(query => query.kind === '-- hot_records:generations');
+      assert.equal(generations.params.since, state.genStartedAt, 'older partitions are not read');
+      assert.equal(client.queries.find(query => query.kind === '-- hot_records:rebuild').params.gen, 1);
+      assert.deepEqual(verdictsOnDisk(spec), [['a', 'match'], ['b', 'match']]);
+      await releaseBigQueryRecordSet(spec, options);
+      // Verdicts and Boards query different tables; both tables carry the marker columns.
+      const verdictQueries = recordSetQueries(client, spec);
+      assert.ok(Object.values(verdictQueries).every(query => query.query.includes(`\`${HOT_RECORDS_TABLE}\``)));
+      const boardQueries = recordSetQueries(client, { store: 'board-listings', scope: 'x.jsonl', table: HOT_BOARD_RECORDS_TABLE });
+      assert.ok(Object.values(boardQueries).every(query => query.query.includes(`\`${HOT_BOARD_RECORDS_TABLE}\``)));
+      for (const table of [HOT_RECORDS_TABLE, HOT_BOARD_RECORDS_TABLE]) {
+        assert.ok(['gen_started_ms', 'gen_count'].every(name => BIGQUERY_TABLES[table].fields.some(field => field.name === name)));
+      }
+      assert.ok(!/JSON_VALUE\(text/.test(verdictQueries.generations.query));
+      assert.match(verdictQueries.generations.query, /recorded_at >= TIMESTAMP_MILLIS\(@since\)/);
+    });
+  },
+}];
 
 export default [{
   name: 'record set: the verdict codec round-trips the runtime file byte for byte',
@@ -531,4 +691,4 @@ export default [{
       assert.ok(fs.existsSync(copy));
     });
   },
-}];
+}, ...reviewFixTests];

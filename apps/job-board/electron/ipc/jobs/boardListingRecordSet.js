@@ -1,7 +1,7 @@
 /**
  * A Board's listing state as a hot record set (docs/bigquery-storage-design.md,
  * "Store 4: Board listing state"). Between app sessions it lives only in
- * BigQuery (table `hot_records`, store 'board-listings', one scope per Board);
+ * BigQuery (table `hot_board_records`, store 'board-listings', one scope per Board);
  * while the Job Board app has the Board open, the runtime keeps using its
  * `.jsonl` file beside the canvas exactly as before (boardListingStore.js).
  *
@@ -35,6 +35,7 @@ import { BIGQUERY_STORES } from '../../../../../shared/electron/bigquery/bigQuer
 import {
   bigQueryRecordSetNeedsOpen,
   forgetBigQueryRecordSet,
+  HOT_BOARD_RECORDS_TABLE,
   isBigQueryRecordSetOpen,
   openBigQueryRecordSet,
   releaseBigQueryRecordSet,
@@ -129,6 +130,7 @@ export function boardListingRecordSetSpec(storePath) {
   return {
     store: BIGQUERY_STORES.boardListings,
     scope: path.basename(storePath),
+    table: HOT_BOARD_RECORDS_TABLE,
     file: storePath,
     shared: false,
     rank: BOARD_RELEASE_RANK,

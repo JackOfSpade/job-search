@@ -38,6 +38,7 @@ import {
   runJobListingStreamMaintenance,
 } from '../../shared/electron/ipc/jobListingStream.js';
 import { sendListingsToStream } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
+import { createQuitWorkGate } from '../../shared/electron/quitWorkGate.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 10, 20, 12, 0, 0);
@@ -577,5 +578,90 @@ export default [{
       // Safe to repeat: nothing left to move.
       assert.equal((await moveJobStreamsToBigQuery({ sharedRoot, client, pid: 95, isAlive: pid => pid === 95 })).reason, 'nothing to move');
     });
+  },
+}, {
+  name: 'job streams: a send index appended over many days sits in one partition, so a cold open scans one day for it',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      const options = { client, pid: 91, isAlive };
+      const dir = streamDir(spec);
+      for (let n = 0; n < 6; n += 1) {
+        await openBigQueryFolder(spec, options);
+        const at = T0 + n * DAY;
+        await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(n + 1)], { now: at, label: 'Product roles' });
+        // Every file was last written that day.
+        for (const name of fs.readdirSync(dir)) fs.utimesSync(path.join(dir, name), new Date(at), new Date(at));
+        assert.equal((await releaseBigQueryFolder(spec, options)).outcome, 'pushed');
+      }
+      const index = `${jobListingStreamKey('search-1')}/${JOB_LISTING_STREAM_INDEX_FILE}`;
+      const indexRows = client.rows.filter(row => row.rel_path === index);
+      assert.ok(indexRows.filter(row => row.base_sha256).length >= 5, 'appended as segments');
+      assert.equal(new Set(indexRows.map(row => day(ms(row.recorded_at)))).size, 1, 'every segment is in its chain\'s first day');
+      assert.ok(indexRows.every(row => ms(row.modified_at) >= T0), 'modified_at still says when each was written');
+      client.queries.length = 0;
+      assert.equal((await openBigQueryFolder(spec, options)).source, 'bigquery');
+      const contents = client.queries.filter(query => query.kind === '-- files:contents');
+      assert.equal(contents.length, 1);
+      const ranges = Object.keys(contents[0].params).filter(key => /^lo\d+$/.test(key)).map(key => [contents[0].params[key], contents[0].params[`hi${key.slice(2)}`]]);
+      assert.deepEqual(ranges, [[Date.UTC(2026, 10, 20), Date.UTC(2026, 10, 21) - 1]], 'one day partition, not six');
+      assert.deepEqual((await readAll(spec.dir, 'search-1')).map(record => record.job.title), [1, 2, 3, 4, 5, 6].map(n => `Engineer ${n}`));
+      await releaseBigQueryFolder(spec, options);
+    });
+  },
+}, {
+  name: 'job streams: an append already queued when the quit releases the streams is in what is pushed',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      await openBigQueryFolder(spec, { client, pid: 91, isAlive });
+      await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(1)], { now: T0 });
+      await releaseBigQueryFolder(spec, { client, pid: 91, isAlive });
+      // The day is only in BigQuery now, and its fetch is slow.
+      const query = client.query;
+      client.query = async (options) => {
+        if (options.query.startsWith('-- files:contents')) await new Promise(resolve => setTimeout(resolve, 200));
+        return query(options);
+      };
+      await openBigQueryFolder(spec, { client, pid: 92, isAlive });
+      // A run's last status, still being written (its day still being fetched) as the quit starts.
+      const last = appendJobListingStreamRecords(spec.dir, 'search-1', [{ type: 'status', code: 'source-stopped', runId: 'run-1' }], { now: T0 + 1000 });
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const released = await releaseBigQueryFolders({ client, pid: 92, isAlive, budgetMs: 5000 });
+      await last;
+      assert.equal(released.find(result => result.store === spec.store).outcome, 'pushed');
+      assert.equal(fs.existsSync(spec.dir), false);
+      await openBigQueryFolder(spec, { client, pid: 93, isAlive });
+      assert.equal((await readLatestJobListingStreamStatus(spec.dir, 'search-1'))?.code, 'source-stopped', 'the restart shows the stopped status');
+      await releaseBigQueryFolder(spec, { client, pid: 93, isAlive });
+    });
+  },
+}, {
+  name: 'quit: the BigQuery release waits (bounded) for running work to stop, inside the quit backstop',
+  async run() {
+    let clock = 0;
+    const gate = createQuitWorkGate({ waitMs: 50, backstopMs: 25000, now: () => clock });
+    await gate.wait();
+    assert.equal(gate.releaseBudgetMs(), 20000, 'no quit begun: no wait, the full budget');
+    gate.begin();
+    let done = false;
+    const waiting = gate.wait().then(() => { done = true; });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(done, false, 'waits while work is stopping');
+    gate.workStopped();
+    await waiting;
+    clock = 6000;
+    assert.equal(gate.releaseBudgetMs(), 17500, 'what is left of the backstop, less a margin');
+    clock = 24000;
+    assert.equal(gate.releaseBudgetMs(), 5000);
+    const timed = createQuitWorkGate({ waitMs: 20 });
+    timed.begin();
+    const started = Date.now();
+    await timed.wait();
+    assert.ok(Date.now() - started < 1000, 'a stuck closer does not hold the release');
+    const main = fs.readFileSync(path.resolve('shared/electron/main.js'), 'utf8');
+    assert.match(main, /addAppModule\(\{ shutdown: async \(\) => \{[\s\S]*?await quitWorkGate\.wait\(\);[\s\S]*?await releaseBigQueryFolders\(\{\s*budgetMs: quitWorkGate\.releaseBudgetMs\(\)/);
+    assert.match(main, /quitWorkGate\.begin\(\);\s*const claudeRunnerStop = shutdownAppModules\(\);/);
+    assert.match(main, /closeAllPages\(\),\s*closeStealthBrowser\(true\),\s*stopAppModules\(\),\s*\]\)\.finally\(\(\) => quitWorkGate\.workStopped\(\)\);/);
   },
 }];

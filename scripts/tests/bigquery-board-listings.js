@@ -140,6 +140,9 @@ export default [{
       assert.ok(readState(spec).pushedAt);
       const bodies = dataRows(client).filter(row => row.record_type === BOARD_JOB_RECORD_TYPE);
       assert.equal(bodies.length, 4, 'each job body stored once');
+      // Boards have their own table, so a verdict rebuild never scans their job bodies.
+      assert.equal(spec.table, 'hot_board_records');
+      assert.ok(client.rows.every(row => row._table === 'hot_board_records'));
       // A Board released at quit is not opened again by this process.
       await assert.rejects(ensureBoardListingStore(storePath, { client }), /already saved to BigQuery/);
 
