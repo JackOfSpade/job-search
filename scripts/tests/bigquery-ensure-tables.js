@@ -317,6 +317,10 @@ export default [{
       assert.equal(tries, 1);
       assert.equal(isMissingSchemaError({ message: 'Not found: Job p:US.abc' , errors: [{ reason: 'notFound' }] }), false, 'a missing job is not a missing table');
       assert.equal(isMissingSchemaError({ message: 'Not found: Table p:d.hot_board_records was not found in location US' }), true);
+      // A missing column in a load is repaired by the setup; a changed type or mode is not, and must not clear the stored versions.
+      assert.equal(isMissingSchemaError({ message: 'Provided Schema does not match Table p:d.folder_files. Cannot add fields (field: base_sha256)' }), true);
+      assert.equal(isMissingSchemaError({ message: 'Provided Schema does not match Table p:d.folder_files. Field size_bytes has changed type from STRING to INTEGER' }), false);
+      assert.equal(isMissingSchemaError({ message: 'Provided Schema does not match Table p:d.records. Field store has changed mode from REQUIRED to NULLABLE' }), false);
     });
   },
 }, {

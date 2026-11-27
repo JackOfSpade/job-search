@@ -41,7 +41,11 @@ export function isPermanentLoadError(error) {
  */
 export function isMissingSchemaError(error) {
   const message = String(error?.message || '');
-  if (/Unrecognized name|Not found: (Table|Dataset)|Provided Schema does not match/i.test(message)) return true;
+  // A field whose type or mode changed is not missing: the setup only adds
+  // NULLABLE columns, so running it again cannot repair that, and clearing the
+  // stored versions would only make every app's start pay the full setup.
+  if (/Provided Schema does not match/i.test(message)) return !/has changed (type|mode)|changed type|changed mode/i.test(message);
+  if (/Unrecognized name|Not found: (Table|Dataset)/i.test(message)) return true;
   const reasons = [
     error?.reason,
     error?.errors?.[0]?.reason,
