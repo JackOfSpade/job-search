@@ -248,6 +248,16 @@ run: the role-screen verdict cache, seen history, the job listing streams and
 the Board listing state. Nothing here is built yet. Sizes come from the
 2026-11-27 survey of the live folders and tables.
 
+*Revised the same day after a review against the code.* The review added G0
+(writers that hold no lease), G1.6 (re-sent rows keep their keys) and G1.8
+(quit order). It also fixed several things: the `presentKeys` partition
+filter, `pending` covering only what was enqueued, record-set `rev`/`seq`
+and generation rules, and lazy-stream reads and releases that could skip or
+tombstone unfetched days. Start-up stream maintenance now waits for the
+open, `sendListingsToStream` gets an index, and the Board prefetch is limited
+to live Boards. The LRU-sort change and the `bigquery-store.js:661-664` edit
+were dropped. The migration now writes state files, and backfill is guarded.
+
 **Owner rules this design follows.**
 - BigQuery is the only lasting home of each store. There is no local fallback
   copy and no mirror next to a disk copy.
@@ -305,14 +315,52 @@ the Board listing state. Nothing here is built yet. Sizes come from the
 
 ### Shared groundwork (build first)
 
+**G0. Writers that hold no lease** (review finding; data loss without it).
+Several runtimes write the four stores in the real shared root without
+opening them: the background smoke test (`INFINITE_CANVAS_E2E_BACKGROUND=1`)
+and `INFINITE_CANVAS_BIGQUERY=0` skip the open (`main.js:1348`, `:1355`) but
+still configure the real shared root (`main.js:1340-1344`; `sharedAppDataRoot()`
+always resolves `<appData>/infinite-canvas-shared`, `sharedAppData.js:27-35`,
+and nothing calls `app.setPath`); the dev combined runtime registers the Board
+handlers (`dev/electron/ipc/jobs.js:45,55`); the legacy `infinite-canvas` app
+uses the same `job-streams` root; and an older build run after the cut-over
+sees none of the stores. Once the local copies are gone, any of these starts
+from nothing and writes a small fresh file. The next real start then opens it
+as `disk` (`bigQueryFolderStore.js:211`) and its release pushes it as the
+newest version (folder store), or diffs it against the full manifest and
+writes a tombstone for every missing record (record set). Either way the real
+store disappears behind the stray file. Two guards, both required:
+1. **No lease, no real root.** `main.js` points `configureSharedAppDataRoot`
+   at a throwaway folder under the OS temp dir whenever it will not open the
+   BigQuery stores (background smoke test, `INFINITE_CANVAS_BIGQUERY=0`), and
+   logs it. The production getters (`getJobRoleScreenVerdictStore`, the
+   history root, `jobListingStreamRoot`, `ensureBoardListingStore`) refuse to
+   write a hot store this process has not opened while a hot-store state file
+   for it exists. The `create*` factories that tests use are untouched.
+2. **Stray-file check at open.** A state file that exists, holds no lease
+   (live or dead), has no `pending`, `hydrating` or `deleting`, and records a
+   `pushedAt` means the last holder pushed and deleted the store. Local files
+   found then were written by a process that held no lease. The open does not
+   take them as `disk`: it rebuilds from BigQuery and folds the stray file in
+   with the store's own merge rule (verdicts: `mergeEntries`; seen history:
+   the stray rows through the normal append, which drops rows already
+   present; Board: the stray records appended after the rebuilt fold, newest
+   wins). Stream day files have no safe merge (byte offsets), so a stray day
+   file stops the open with the Retry/Quit dialog naming the file. A crash
+   leaves a dead lease, and a missed push leaves `pending`, so neither is
+   mistaken for a stray file.
+
 **G1. Folder-store fixes** (in `bigQueryFolderStore.js`). All folders benefit.
 1. **Two-phase rebuild.**
    - *Phase 1* reads metadata only: `rel_path, chunk_index, content_sha256,
      encoding, ingested_at, recorded_at`, without `content`. It picks each
      file's winning version.
    - *Phase 2* reads `content` only for the winners. It filters on
-     `recorded_at BETWEEN @lo AND @hi`, one range per winner day, so the
-     query reads only the partitions that hold the winners. Today's query
+     `recorded_at BETWEEN @lo AND @hi`, one range per distinct
+     `recorded_at` day of the winners' rows as phase 1 returned them (for an
+     append chain, every segment's day: segments of one day file are pushed
+     on different days, and folder rows carry the file's mtime, not the push
+     time), so the query reads only the partitions that hold them. Today's query
      reads `content` for every version of the store, which grows with history:
      the dry-run upper bound is 580 MB.
    - Each phase bills at least 10 MiB.
@@ -324,58 +372,111 @@ the Board listing state. Nothing here is built yet. Sizes come from the
      file is written, and clear it afterwards.
    - An open that finds `hydrating` with a dead lease deletes those files and
      rebuilds again. Every one of them is already in BigQuery.
-3. **Crash during the delete loop** (crash case 4). Write the new manifest
-   and `pushedAt` before deleting files, not after.
+3. **Crash during the delete loop** (crash case 4). Write the new manifest,
+   `pushedAt` and `deleting: true` before deleting files, and clear
+   `deleting` after. An open that finds `deleting` deletes the files that
+   still match the manifest (all are in BigQuery) and rebuilds; `deleting`
+   also keeps G0.2 from calling the leftovers stray.
 4. **Push confirmation** (`presentKeys`). Add `store = @store AND
-   recorded_at >= @pushStartedDay` so the check prunes by cluster and
-   partition instead of scanning all of `files.dedup_key`.
+   recorded_at BETWEEN @minRecordedAt AND @maxRecordedAt`, the smallest and
+   largest `recorded_at` of the rows being confirmed, so the check prunes by
+   cluster and partition instead of scanning all of `files.dedup_key`. A
+   filter on the push day would be wrong: folder rows carry the file's mtime
+   as `recorded_at` (`fileRows(..., {modifiedAt})`, `bigQueryFolderStore.js:273`),
+   so an older file's rows sit in older partitions and would never be found,
+   and the push would stay `kept` at every quit.
 5. **Outbox headroom.**
    - Before enqueueing, compare the push size with the outbox's free bytes
      (256 MB cap) and free buffer rows (50,000 cap).
    - If the push does not fit, enqueue it in slices: flush and wait between
-     slices until the deadline. Whatever is left keeps the local copy and is
-     recorded as `pending`.
+     slices until the deadline. Whatever is left keeps the local copy.
+   - **`pending.manifest` covers only what was enqueued.** Today it is every
+     local hash (`bigQueryFolderStore.js:299`) and the next release adopts it
+     whole once its keys are present (`:265`). With slices, that would mark
+     files or records that were never enqueued as held by BigQuery: the next
+     diff would skip them and the release after would delete them. Files or
+     records not fully enqueued keep their old manifest entry, so the next
+     release pushes them.
    - Rows are never silently dropped. This matters once no disk copy exists.
-6. **Paged results.** Add `client.queryPages()`, which uses `getQueryResults`
+6. **Re-sent rows reuse their keys.** `pushId` in every row identity
+   (`bigQueryFolderStore.js:269`, `:273`) means each re-push after an
+   unconfirmed or partial push (crash case 3, a sliced push, a generation
+   that spans quits) stores the content again. With 60 MB Board pushes and
+   day-file segments that is a lasting duplicate in BigQuery. Segment rows
+   (Store 3) and `hot_records` rows (G2) therefore use content-derived
+   identities without `pushId`, so a re-sent row is dropped by the outbox's
+   seen keys once loaded and `presentKeys` confirms the earlier copy.
+   Whole-file folder rows keep `pushId`: there an A→B→A change must make a
+   new newest row, and they are small.
+7. **Paged results.** Add `client.queryPages()`, which uses `getQueryResults`
    with `maxResults` and `pageToken`. Rebuilds write each page to the target
    file as it arrives instead of holding a whole store in the 4 GB shared
    heap. This is needed for streams and the Board.
+8. **Quit order and budget.** `releaseBigQueryFolders` releases one store at
+   a time against one 20 s deadline (`bigQueryFolderStore.js:333-341`), in
+   the order the opens finished (`opened.set` runs after the await, `:222`).
+   With Board pushes of about 60 MB a day and day-file segments of up to
+   about 37 MB (the measured first push took 14.2 s for 26 MB), a large
+   store could use up the budget before verdicts or seen history are pushed.
+   Release in a fixed order, smallest and most-shared first: verdicts, seen
+   history, the existing folders, streams, then Boards. A store that misses
+   the deadline ends `kept`, which is safe: the files stay, the next start
+   opens them as `disk`, and the next release adopts or finishes the push.
+   *Owner decision:* for the last app out, either let the quit run past 20 s
+   with a "Saving to BigQuery" note until every push confirms, or accept that
+   on heavy days a Board file stays on disk until the next quit.
 
 **G2. Hot record set** (new module
 `shared/electron/bigquery/bigQueryRecordSet.js`, new table `hot_records`).
 - **Table `hot_records`**: the envelope, plus `store STRING REQUIRED`,
   `scope STRING`, `record_type STRING`, `record_id STRING`, `seq INT64`,
-  `generation INT64`, `deleted BOOL` and `text STRING`.
+  `rev INT64`, `generation INT64`, `deleted BOOL` and `text STRING`.
   - DAY-partitioned on `recorded_at`, which is the push time.
   - Clustered by `[store, scope, record_type, record_id]`.
   - `text` holds the record's exact JSON text. The `JSON` type is avoided on
     purpose, because BigQuery does not keep object key order, and job objects
     are hashed and iterated by the app.
-  - `dedup_key` = hash of `{store, scope, type, id, sha256(text), deleted,
-    pushId}`.
+  - `dedup_key` = hash of `{store, scope, type, id, rev, generation}`, with
+    no `pushId` (G1.6). `rev` is a per-store counter (`revMax` in the state
+    file): a change gets `rev = ++revMax` when it is first queued, and a row
+    re-sent after an unconfirmed push keeps its `rev`, so it has the same key.
+    `generation` is in the key so that a generation rewrite of an unchanged
+    record is not dropped as already seen, which would leave the generation
+    incomplete for ever.
 - **Spec**: `{ store, scope, file, codec, shared? }`. The codec maps the
   local file to `{type, id} → {text, seq}` and back. Its `write(records)`
   must give the same in-app state as the file it came from.
 - **State file**: `<outbox>/records/<sha256(store+scope)[0:24]>.json`. It
   holds the same leases and cross-process lock as the folder store, plus
-  `manifest: {type\nid: sha256(text)}`, `seqMax`, `generation`,
-  `genStartedAt`, `liveBytes`, `deltaBytesSinceGen`, and `pending` /
-  `hydrating` as in G1.
+  `manifest: {type\nid: {sha: sha256(text), seq, rev}}`, `seqMax`, `revMax`,
+  `generation`, `genStartedAt`, `genInProgress`, `liveBytes`,
+  `deltaBytesSinceGen`, and `pending` / `hydrating` / `deleting` as in G1.
+  `pending` holds the queued rows' ids with their `rev`, never the whole
+  local manifest (G1.5).
 - **Open.** The source rules are the folder store's:
   - another live lease: `shared`;
-  - a local file exists: `disk`;
+  - a local file exists: `disk`, except for a stray file (G0.2);
   - otherwise rebuild from BigQuery. The rebuild runs two queries:
-    1. `SELECT MAX(recorded_at)` over `record_type = '__gen'` markers whose
-       `record_id` (the record count) matches a count query, which gives the
-       start T of the newest complete generation. These columns are tiny
-       (10 MiB billed).
-    2. `SELECT record_type, record_id, seq, deleted, text … WHERE store AND
-       scope AND recorded_at >= @T QUALIFY ROW_NUMBER() OVER (PARTITION BY
-       record_type, record_id ORDER BY ingested_at DESC) = 1`, paged
+    1. Find the start T of the newest complete generation: each `__gen`
+       marker row carries its generation g, its start time and the live
+       record count. Generation g counts as complete when
+       `COUNT(DISTINCT CONCAT(record_type, '\n', record_id))` over rows with
+       `generation = g AND recorded_at >= <its start>` equals that count
+       (DISTINCT, because an outbox retry can load a batch twice). No
+       complete marker, which is the case before the first generation, means
+       T = the beginning. These columns are tiny (10 MiB billed).
+    2. `SELECT record_type, record_id, seq, rev, deleted, text … WHERE store
+       AND scope AND recorded_at >= @T QUALIFY ROW_NUMBER() OVER (PARTITION
+       BY record_type, record_id ORDER BY rev DESC) = 1`, paged
        (`queryPages`). Deleted records are dropped, the rest are ordered by
        `seq`, `codec.write` runs, and the file is written atomically.
-  - Rows still waiting in the outbox win over BigQuery, as in the folder
-    store.
+       `revMax` and `seqMax` are raised to at least the largest values read,
+       so a state file that is behind (for example after the migration
+       script pushed) can never issue a `rev` lower than one in BigQuery.
+  - Rows still waiting in the outbox win over BigQuery when their `rev` is
+    higher. This needs the outbox reader to read `hot_records` batches;
+    today's `readPendingRows` reads only `files` batches
+    (`bigQueryFolderStore.js:148-150`).
   - If BigQuery cannot be read, open fails, the app shows Retry/Quit, and
     it never runs on an empty stand-in.
 - **Release** runs under the lock. Only the last lease holder pushes.
@@ -384,15 +485,26 @@ the Board listing state. Nothing here is built yet. Sizes come from the
      - a record that is gone becomes a `deleted = true` row (a tombstone).
        This covers forgotten verdicts, LRU evictions and pruned rows.
        Nothing in BigQuery is removed.
-  2. A new record gets `seq = ++seqMax` in file order, and an existing record
-     keeps its seq.
-  3. Enqueue the rows (with G1.5 slicing), flush, and confirm by `dedup_key`.
-  4. Write the state, then delete the file.
+  2. **Order (`seq`).** Walk the file in order with `last = -1`. A record
+     that is new, or whose kept `seq` is not above `last`, gets
+     `seq = ++seqMax` and is pushed even if its text is unchanged; otherwise
+     it keeps its `seq` and `last` becomes that `seq`. The rebuilt `seq` order
+     is then exactly the file's order. Map insertion order moves in two ways
+     today: a key deleted and set again goes to the end, and the LRU sort
+     above the cap reorders everything (then every record gets a new `seq`,
+     once).
+  3. Enqueue the rows (with G1.5 slicing), flush, and confirm by `dedup_key`
+     (`store`, `scope` and the push's `recorded_at` range, as in G1.4).
+  4. Write the state with `deleting`, then delete the file (G1.3).
   5. **Generation rule:** when `deltaBytesSinceGen > 2 × liveBytes`, the push
      instead writes every live record again as generation g+1 (with
      `recorded_at` = now) and ends with a `__gen` marker. Rebuilds then read
      only from T onward, so rebuild bytes stay at most about 3× the live size
-     however long the history gets. Old generations stay in BigQuery.
+     however long the history gets. Old generations stay in BigQuery. A
+     generation too big for one quit is recorded as `genInProgress` and
+     continued at the next release with the same `rev`s and generation, so
+     its rows are not stored twice; until its marker loads, rebuilds keep
+     using the previous T, which is still correct.
 - **Crash safety** follows the folder store:
   - a crash while running leaves the file, which opens as `disk` with the
     last confirmed manifest;
@@ -412,13 +524,15 @@ the Board listing state. Nothing here is built yet. Sizes come from the
 - **Codec.**
   - Each record: type `verdict`, id = the key, text =
     `JSON.stringify([key, outcome, reason, usedAt, companies])`.
-  - `write()` builds `{version: 3, entries}` in the module's own order.
-  - Make the LRU sort in `jobRoleScreenVerdicts.js:179` total, `(usedAt
-    desc, key asc)`, so the order of entries with the same `usedAt` is fixed
-    and a rebuilt file is byte-identical to the one that was pushed.
-  - Today ties keep insertion order. The fix changes only which of several
-    entries with the same millisecond is evicted at the 50,000 cap. The cache
-    holds 19,262 keys, so no current result changes.
+  - `write()` builds `{version: 3, entries}` in `seq` order, which is the
+    pushed file's entry order (G2 release step 2), so a rebuilt file is
+    byte-identical to the pushed one.
+  - **The LRU sort in `jobRoleScreenVerdicts.js:179` is NOT changed.** An
+    earlier draft made it total; that is unnecessary once `seq` keeps the
+    order, and it would change eviction: ties are common, not rare, because
+    `record()` stamps a whole batch with one `now`
+    (`jobRoleScreenVerdicts.js:265-305`), and the stable sort breaks them by
+    insertion order.
 - **Runtime code stays as it is:** the locks, the `mtime:size` cache, the
   legacy merge, eviction, `__setJobRoleScreenVerdictStoreForTests`, and the
   pinned line `const ROLE_SCREEN_VERDICT_MAX_ENTRIES = 50_000;`. The file
@@ -426,8 +540,15 @@ the Board listing state. Nothing here is built yet. Sizes come from the
 - **One change in `write()`:** drop the `mirrorRoleScreenVerdicts(doc.entries)`
   call, so the data is not written twice. The function stays exported for
   the backfill and for `bigquery-store.js:234-243` and `:284-296`.
-- **Exactness:** every entry, `usedAt` included, is part of the diff, so the
-  LRU order survives restarts exactly.
+- **Exactness:** every entry, `usedAt` included, is part of the diff, and
+  `seq` keeps the entry order, so the LRU order and its tie-breaks survive
+  restarts exactly.
+- **First runs on the new build, before the migration:** the shared file does
+  not exist, so the first open rebuilds from an empty `hot_records` and
+  writes no file (an empty record set leaves the file absent, as today); the
+  first lookup then merges that app's own userData file as today. That first
+  release pushes everything as ordinary rows, not a generation, and later
+  rebuilds read from the beginning until a generation exists.
 - **Local data:**
   - `<shared>/job-role-screen-verdicts.json` exists from the first app's open
     to the last app's confirmed release.
@@ -450,8 +571,13 @@ the Board listing state. Nothing here is built yet. Sizes come from the
   true }`.
   - It goes at the end of `jobAppBigQueryFolders`, after the research spec,
     so `.find(spec => spec.files)` still finds research first.
-  - Update the exclusion assertion at `bigquery-store.js:661-664`, which
-    currently pins that `jobs.jobs-history.csv` is left alone.
+  - The assertion at `bigquery-store.js:661-664` stays as it is and still
+    passes: it releases only the research spec, which lists only
+    `company-research-cache.json`, so `jobs.jobs-history.csv` is untouched by
+    that release whether or not a history spec exists. (An earlier draft said
+    to update it.) Its `openJobAppBigQueryFolders` calls at `:651` and `:657`
+    now also open the history spec against the fake client, which must answer
+    the phase-1 query.
 - **No change to how history is read or written.** The paths, the 60-day
   prune, v2 replace/skip, the receipt and every reader stay byte-for-byte as
   they are. Matching, cooldowns and the goldens therefore cannot change.
@@ -462,8 +588,14 @@ the Board listing state. Nothing here is built yet. Sizes come from the
 - **Not part of this design:** v1 and `.pending.json` still have no
   cross-process lock. Both apps keep sharing one disk copy, so the risk is
   the same as today. Fixing it is a separate, recommended task.
+- **Readers fail open** (`loadJobsHistory` returns `[]` on a read error, and
+  the v2 file is skipped when absent). That is why G0 matters most here: a
+  run against an unopened store would show every listing again, and its
+  first append would write a small v1 file that G0.2 must catch.
 - **Local data:** the three files and `jobs.jobs-history.v2.csv.lock` exist
-  from the first app's open to the last app's confirmed release.
+  from the first app's open to the last app's confirmed release. The new
+  build's first quit already pushes and deletes them (they open as `disk`),
+  so migration step 2 only verifies.
 - **Cost.**
   - Rebuild, with G1.1 pruning to the winners' days: about 10–20 MB billed,
     2–4 s.
@@ -481,55 +613,97 @@ the Board listing state. Nothing here is built yet. Sizes come from the
   <shared>/job-streams, shared: true, lazy: true, appendOnly: /\.jsonl$/ }`.
   It goes last in the list and has no `files` field.
 - **Lazy mode** is new in the folder store.
-  - Open runs the phase-1 metadata query only (10 MiB billed, about 1–2 s).
-    It stores a remote manifest `{rel: {sha, size, segments, local:false}}`
-    in the state file and downloads nothing.
-  - `ensureFolderFiles(spec, rels)` fetches the named files under the folder
-    lock, using phase 2 for exactly those files' partitions. It writes each
-    file atomically and marks it `local`. The other app reuses a file that is
-    already local after it takes the lock.
+  - Open runs the phase-1 metadata query (10 MiB billed, about 1–2 s) and
+    stores a remote manifest `{rel: {sha, size, segments, local:false}}` in
+    the state file. It downloads only the files that do not match
+    `spec.lazy` (here every `stream.json`, about 100 B each), because
+    `listJobListingStreams` and maintenance find streams by reading
+    `stream.json` (`jobListingStream.js:457-470`); day files stay remote.
+  - `ensureFolderFiles(spec, rels)` fetches the named files with phase 2 for
+    exactly those files' partitions. **The download runs outside the folder
+    lock**, into `<file>.partial`; the lock is taken only to check that the
+    file is still not local, rename it into place and mark it `local`.
+    Holding the lock for the download would make the other app's start-up
+    open wait (lock timeout 10 min, `bigQueryFolderStore.js:28`) behind a
+    fetch of up to about 1 GB. The other app reuses a file that is already
+    local.
   - `remoteFolderFiles(spec)` lists the files that exist only in BigQuery.
+  - **Release never tombstones a file just because it is not local.** Today
+    every manifest path missing locally gets a tombstone
+    (`bigQueryFolderStore.js:275-283`); in lazy mode that would erase every
+    day nobody fetched this session. A lazy manifest keeps `local:false`
+    entries as they are, and only paths in an explicit `removed` list (filled
+    by maintenance, below) get tombstones.
 - **Append segments** are new in the folder store.
   - At release, a day file whose local bytes start with the version BigQuery
     holds (the same sha over the first `size` bytes) is pushed as a segment:
     only the new bytes. The segment rows carry `segment_offset INT64` and
     `base_sha256 STRING`, new NULLABLE columns that `ensureTables` adds.
   - Anything else is pushed whole.
+  - A segment row's identity is `{store, rel, base_sha256, segment_offset,
+    sha256(segment)}` without `pushId` (G1.6), so re-sending it after a missed
+    quit stores nothing new.
   - A rebuild joins the segments in offset order and checks every sha in the
     chain.
   - The result: a day's content is stored once, however many quits it spans.
 - **Changes in `jobListingStream.js`.** The file stays where it is; no
   source-text test slices it.
-  - The read and position functions (`readJobListingStream`,
-    `readLatestJobListingStreamStatus`, `jobListingStreamTailPosition`) first
-    call a hook, installed by main.js, that runs `ensureFolderFiles` for the
-    day files they are about to open:
-    - the Board's intake: the saved position's day onward, one day at a time
-      as it reads, or from the oldest day when the position is null;
-    - the status read: the newest day;
-    - the bug report: the newest three days.
+  - **Day listing includes remote days.** `dayFiles` (`jobListingStream.js:247-251`)
+    is a `readdir`, and `readJobListingStream` uses its result to choose the
+    start day, to jump a position whose day is gone to the next kept day
+    (`:271-276`), and to decide which file is newest (torn last lines are
+    left only in the newest). It also passes over a missing file as empty on
+    `ENOENT` (`:280-285`). With local-only listing, a Board positioned on a
+    day that is only in BigQuery would be moved past it, and every listing in
+    it would never be judged. So `dayFiles` goes through a hook, installed
+    by main.js, that returns local plus remote days minus `removed` ones; the
+    default hook (tests, no BigQuery) is today's `readdir`.
+  - **Fetch inside the loop.** Each function calls a second hook,
+    `ensureDay(dir, day)` (it runs `ensureFolderFiles`), immediately before
+    each `readFile` of a day, not once up front: `readJobListingStream` per
+    day as it advances; `readLatestJobListingStreamStatus` newest first, as
+    far back as it reads; `jobListingStreamTailPosition` the newest three
+    days; `pruneJobListingStream` and maintenance never fetch. `ENOENT` is
+    then passed over only for a day in `removed`.
   - `appendJobListingStreamRecords` makes sure today's file is local before
     its first append, so an append never starts a new file over a day that
     exists only remotely.
   - `listJobListingStreams` and `runJobListingStreamMaintenance` work over
-    local plus remote days. Pruning a remote-only day records a tombstone in
-    the state file without downloading it, so age pruning, and "a reader
-    behind a removed day continues from the oldest kept day", behave exactly
-    as now.
-  - The pinned calls `runJobListingStreamMaintenance(jobListingStreamRoot()`
-    in `searchHandlers.js` and `main.js` stay.
+    local plus remote days (sizes for the opt-in byte cap come from the
+    manifest). Pruning a remote-only day adds it to `removed` in the state
+    file without downloading it, so age pruning, and "a reader behind a
+    removed day continues from the oldest kept day", behave exactly as now.
+  - **Start-up maintenance waits for the open.** Today `main.js:1352` starts
+    maintenance without awaiting, before the folder open at `:1356`, so it
+    would run before the remote manifest exists and race the open. It moves
+    into `bigQueryFoldersReady.then(...)`. The call keeps the pinned text
+    `runJobListingStreamMaintenance(jobListingStreamRoot()`
+    (`job-listing-archive.js:327-336`), as does the one in `searchHandlers.js`.
   - The call to `mirrorListingStreamRecords` in the append path is removed.
     `listingStreamRows` stays for the backfill and the tests. Update
     `bigquery-store.js:269-274`.
-- **`sendListingsToStream`** reads every kept day. That is 87 MB today: one
-  fetch of about 10 s the first time it runs in an app session, local after
-  that. It grows to about 1 GB at a full 30 days. *Follow-up:* keep its
-  content marks in a small `marks.json` in each stream folder, which the
-  folder store pushes like any other file, so it no longer needs every day
-  file.
+- **`sendListingsToStream` must not read every day (part of this step, not
+  a follow-up).** It reads the whole stream (`listingStreamEmitter.js:49-64`)
+  on every Solve, Resume and run end. In BigQuery-only that is a fetch of
+  87 MB now and about 1 GB at 30 days (about 2 minutes, and the same bytes
+  on disk and in the heap), on a user-visible path, and up to about 60 GB of
+  queries a month. What it uses from the read: `runKnown` and `sentByRun`
+  (records of this `runId` only), `marks` (only consulted for keys in
+  `sentByRun`, and always overwritten by this run's later record, so only
+  records from this run's first day on matter), and `withText` (any record
+  of the key, any run, any day). So each stream folder gets a small
+  `send-index.json`: `{version, runs: {runId: firstDay}, textKeys: {key:
+  lastDayWithText}}`, updated by `appendJobListingStreamRecords` in the same serialized step as
+  the append, and pushed by the folder store like any other file. The read
+  then starts at `{day: runs[runId], offset: 0}` and takes `withText` from
+  the `textKeys` whose day is still kept (a full read sees only kept days, so
+  a key whose last text record was pruned must drop out). A missing or other-version index, or a run not in it, falls
+  back to today's full read, and the index is rebuilt from it. A test runs
+  both paths over the same stream and requires identical records out.
 - **The legacy `infinite-canvas` app** resolves the same `job-streams` root
   and holds no lease. After the cut-over it must not be run against this root.
-  The migration script refuses to start while it runs.
+  The migration script refuses to start while it runs, and G0.2 stops the
+  next open if it wrote a day file anyway.
 - **Local data:**
   - `stream.json` for each stream;
   - today's day file once the Search appends;
@@ -541,8 +715,12 @@ the Board listing state. Nothing here is built yet. Sizes come from the
   - A day fetch bills about that day's size, at most about 40 MB. A typical
     session fetches one or two days: about 40–80 MB, roughly 5–10 GB a month
     across both apps.
-  - A full `sendListingsToStream` read is up to about 1 GB, once a session
-    where it is used.
+  - `sendListingsToStream` with the index reads from the run's first day
+    only: usually one or two days, already local in the session that
+    appended them.
+  - A new Board, a Board adding a stream, or a Coordinator whose members
+    changed (`boardIntake.js:140`, position reset to null) reads from the
+    oldest kept day: up to about 1 GB once, as today on disk.
   - Storage is the content once: about 0.5–1 GB logical on busy months,
     roughly 100–170 MB physical.
   - A row is one 4M-character chunk, as today.
@@ -560,12 +738,19 @@ the Board listing state. Nothing here is built yet. Sizes come from the
   (`recordCoordinatorJudged(canvasFilePath, entries)`, `...boardSeenLoaders({
   canvasFilePath, nodeId })`, `needsRoleScreen`, no gate strings) stay.
 - **Prefetch.** After the first window opens, the Job Board app opens in the
-  background every Board scope whose state file lists this canvas. Intake
-  usually finds the store ready.
+  background the Board scopes of the Board nodes present in the open canvas
+  (their ids give `boardListingStorePath`). It does not prefetch every scope
+  whose state file names this canvas: a deleted Board leaves its state file
+  behind, because no renderer code calls `board-intake-forget` with
+  `removeBoard` (the preload method at `shared/electron/preload.js:220` is
+  unused), so that would rebuild 150+ MB per dead Board at every start.
+  Intake usually finds the store ready.
   - The cards themselves live in `job-board.json` and appear at once.
   - Only intake and member-box counts wait for the rebuild.
-- **Release** happens at quit, inside the same budget, and when
-  `removeBoard` runs.
+- **Release** happens at quit, last in the quit order (G1.8), and when
+  `removeBoard` runs. After `removeBoard` deletes the file, the release
+  writes a tombstone for every record (nothing in BigQuery is removed) and
+  records the scope as removed, so neither prefetch nor G0.2 brings it back.
 - **Codec.** Add `compactedBoardListingRecords(state, at)` to
   `boardListingStore.js`, taken out of `compactBoardListingStore`.
   Compaction and the codec share it, so a rebuilt file is exactly a compacted
@@ -580,8 +765,17 @@ the Board listing state. Nothing here is built yet. Sizes come from the
   - **Job bodies** are separate records: type `job`, id = `sha256(job text)`.
     A `row` record carries `jobSha` instead of `job`. A re-judge that changes
     only `state` or `mark` pushes about 0.5 KB, not 16 KB.
-  - The `at` stamps of `run`, `status` and `pos` records are stored with
-    them, so a rebuild does not take `now`.
+  - The fold keeps no `at` for `run`, `status` and `pos` records
+    (`applyRecord`, `boardListingStore.js:186-195`), and compaction stamps
+    them with `now` (`:283-292`). Their text therefore leaves `at` out, or
+    every release would push every one of them again. A rebuilt file stamps
+    them with the rebuild time, which nothing reads. A `row` keeps its own
+    `at`, which the fold does keep.
+  - **Rebuild memory.** The rows refer to job bodies by `jobSha`, so the
+    rebuild reads the `job` records first into a Map (about 150 MB now),
+    then pages the other records and writes each line as it goes. That is
+    the same order of heap as today's cold `loadBoardListingState` of the
+    281 MB file.
 - **Drop the call to `mirrorBoardListingRecords`** in
   `appendBoardListingRecords`. `boardListingEntries` stays for the backfill
   and for the test at `bigquery-store.js:239`.
@@ -631,9 +825,9 @@ Those are queue and dedup data, not a copy of any store.
 |---|---|---|
 | Verdicts | about 1.2 GB | about 60 MB / 15 MB |
 | Seen history | about 1.2 GB | up to about 480 MB / 100 MB |
-| Streams | about 5–40 GB | about 0.5–1 GB / 100–170 MB |
+| Streams | about 5–15 GB (with `send-index.json`; without it up to about 60 GB more) | about 0.5–1 GB / 100–170 MB |
 | Board state | about 10–27 GB | about 1.5–2 GB / 300–500 MB (job bodies, row changes, generations) |
-| **Total** | **under 70 GB of 1 TiB** | **about 0.5–0.8 GB physical** |
+| **Total** | **under about 45 GB of 1 TiB** | **about 0.5–0.8 GB physical** |
 
 **Queries are far inside the 1 TiB limit.** **Storage is the real limit,**
 because nothing in BigQuery is deleted. The dataset bills PHYSICAL bytes and
@@ -645,7 +839,13 @@ has two options:
   storage.
 
 Whether the free 10 GiB is counted on physical bytes is still UNCONFIRMED
-(free-tier report). Build step 0 checks it.
+(free-tier report). Build step 0 checks it. Physical billing also counts
+time-travel and fail-safe bytes, but those come from changed or deleted rows,
+and these tables are append-only, so they should stay near zero; step 0
+records them too.
+
+The storage figures assume G1.6: with `pushId` in the identity, every missed
+quit would store the Board's day of job bodies (about 60 MB logical) again.
 
 ### Migration of on-disk data
 
@@ -655,8 +855,18 @@ A new script, `scripts/bigquery-move-hot.mjs`, follows the pattern of
   legacy `infinite-canvas` app is running, and when the outbox is not
   empty.
 - **Build check.** It also refuses until both apps have started once on the
-  new build, which shows as a state file with the new schema version.
-  Otherwise an old build could start, find nothing on disk and run empty.
+  new build, which shows as a state file with the new schema version, so
+  the G0 guards are in place before any local copy is deleted. (Old builds
+  and other lease-less writers are handled by G0, not by this check.) Note
+  that the new build's own first quit already pushes and deletes seen
+  history and the shared verdict file; the script verifies those and moves
+  what the apps never touch.
+- **State files.** Every push the script makes goes through the same
+  record-set or folder-store code under the store's lock and leaves the
+  store's state file as a release would (`manifest`, `seqMax`, `revMax`,
+  `generation`, `pushedAt`). Otherwise the next release would diff against a
+  stale manifest, and a `revMax` below the script's revs would make later
+  changes lose to older rows.
 - **Safety.** It is safe to repeat, and it uses `--dry-run` to list what it
   would move.
 - **Verify, then delete.** For every store, push, then rebuild from BigQuery
@@ -673,8 +883,9 @@ A new script, `scripts/bigquery-move-hot.mjs`, follows the pattern of
    - Union them with the module's own legacy-merge rules (exported from
      `jobRoleScreenVerdicts.js`). Today the union is 19,262 keys, every one
      already in `records`.
-   - Push the union as generation 1 of `hot_records` / `role-screen-verdicts`,
-     verify it, then delete all those files.
+   - Push the union as the next generation of `hot_records` /
+     `role-screen-verdicts`, with revs above the state's `revMax`, verify it,
+     then delete all those files.
    - The runtime legacy merge then has nothing left to merge. Its code and
      tests (`gs-ai-caches.js:31-35`, `:60-75`) stay.
 2. **Seen history.**
@@ -690,7 +901,8 @@ A new script, `scripts/bigquery-move-hot.mjs`, follows the pattern of
 3. **Streams.**
    - Push each day file whole, one day per slice to keep within the outbox
      cap: 87 MB in 3 files.
-   - Push `stream.json`.
+   - Push `stream.json`, and build and push `send-index.json` from one full
+     read.
    - Verify each file, then delete it.
    - The Board's saved byte offsets stay valid, because the bytes are
      identical.
@@ -708,6 +920,14 @@ A new script, `scripts/bigquery-move-hot.mjs`, follows the pattern of
      section's "Built" note).
    - Run `node scripts/bigquery-backfill.mjs` once in `--dry-run` to show it
      finds nothing left to backfill.
+   - **Backfill guard.** `runBigQueryBackfill` reads the stream day files,
+     both history CSVs, every verdict file and every Board file
+     (`bigQueryBackfill.js:67-96`, `:170-174`). Run while an app is open, it
+     would copy the temporary local copies into the frozen tables, which is
+     a second copy. `scripts/bigquery-backfill.mjs` therefore refuses while
+     Job Search or Job Board runs and skips the four hot stores unless given
+     `--include-hot-stores`. `runBigQueryBackfill` itself is unchanged,
+     because `bigquery-store.js:284-296` pins its counts.
 
 ### Build order
 
@@ -719,30 +939,44 @@ of each batch.
    `hot_records` queries on a test store, and a one-day stream fetch. Record
    `totalBytesBilled`. Confirm that partition pruning applies, and confirm
    the physical free-tier accounting.
-1. **G1 folder-store fixes**, with tests for:
+1. **G0 and G1**, with tests for:
+   - the throwaway shared root for the smoke test and
+     `INFINITE_CANVAS_BIGQUERY=0`, and the getters refusing unopened writes;
+   - stray-file detection (and that a crash, `pending` or `deleting` is not
+     taken for a stray file);
    - two-phase rebuild equivalence;
-   - `hydrating` recovery;
-   - state written before deletes;
-   - the pruned `presentKeys`;
-   - slicing and headroom.
+   - `hydrating` and `deleting` recovery;
+   - the pruned `presentKeys`, including rows whose mtime partition is older
+     than the push day;
+   - slicing and headroom, with `pending.manifest` limited to what was
+     enqueued;
+   - the fixed quit order.
+   `main.js` changes here, so also run `job-listing-archive.js` and
+   `job-coordinator-gate-shared.js`, which read its source.
 2. **Seen history on the folder store.**
    - Add the spec and drop the `mirrorJobsHistoryCsv` calls.
-   - Update `bigquery-store.js:661-664`.
+   - `bigquery-store.js:661-664` stays; check that `:651` and `:657` still
+     pass with the extra spec.
    - Run `job-coordinator-history.js`, `job-coordinator-solo-equivalence.js`,
      `job-coordinator-shared.js` and `job-run-staging.js`.
    - Migrate.
 3. **`hot_records` and `bigQueryRecordSet.js`, then verdicts.**
    - Add the table to `BIGQUERY_TABLES`.
-   - Write the codec, make the LRU sort total, add the eager open/release and
-     drop the mirror call.
+   - Write the codec (order kept by `seq`; the LRU sort is not touched), add
+     the eager open/release and drop the mirror call. `bigquery-record-set.js`
+     covers rev/seq rules, re-sent rows keeping their keys, generations that
+     span quits, tombstones, and a delete-then-re-add keeping file order.
    - Run `gs-ai-caches.js`, `job-role-lock-regressions.js`,
      `bigquery-store.js` and `job-coordinator-report.js`, plus a new
      `bigquery-record-set.js`, registered in `scripts/test-runner.js`.
    - Migrate.
 4. **Lazy folders and append segments, then streams.**
-   - Add the columns, `ensureFolderFiles`, the read and append hooks in
-     `jobListingStream.js`, and maintenance over remote days.
-   - Drop the `listing_events` mirror call.
+   - Add the columns, `ensureFolderFiles` (download outside the lock), the
+     day-listing and per-day fetch hooks in `jobListingStream.js`, release
+     without tombstones for unfetched days, maintenance over remote days and
+     after the open, and `send-index.json` with its equivalence test.
+   - Drop the `listing_events` mirror call and update the test at
+     `bigquery-store.js:264-277`.
    - Run `job-listing-stream.js`, `job-listing-archive.js`,
      `job-board-intake.js`, `job-coordinator-board.js`,
      `job-coordinator-report.js`, `job-coordinator-main-run.js` and the
@@ -750,8 +984,9 @@ of each batch.
    - Migrate.
 5. **Board state.**
    - Extract `compactedBoardListingRecords`, write the codec with job
-     bodies, add the lazy open in the handlers and the background prefetch,
-     and drop the mirror call.
+     bodies (no `at` in run/status/pos text), add the lazy open in the
+     handlers, the background prefetch of the canvas's own Board nodes, and
+     drop the mirror call.
    - Run `job-board-intake.js`, `job-coordinator-board.js`,
      `job-coordinator-solo-equivalence.js`, `app-split-move.js` and the
      source-text tests that read `boardIntakeHandlers.js`.
