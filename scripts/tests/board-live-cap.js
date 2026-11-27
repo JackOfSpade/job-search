@@ -315,9 +315,10 @@ export default [
     name: 'board live cap: one sticky toast per full episode, dismissed for good (a restart too), at most one new episode a day; member boxes say the Board is full',
     async run() {
       const episode = T0;
-      const capacity = { full: true, fullSince: episode, stopped: true, stopAtCap: true };
-      // Not full: nothing.
+      const capacity = { full: true, fullSince: episode - 1000, stopped: true, stoppedSince: episode, stopAtCap: true };
+      // Not stopped: nothing. At the cap while the Board still reads (before T2, under the ceiling): nothing either.
       assert.equal(boardFullToastPlan({ capacity: { full: false, fullSince: null } }).show, false);
+      assert.equal(boardFullToastPlan({ capacity: { full: true, fullSince: episode, stopped: false, stoppedSince: null, stopAtCap: false } }).show, false);
       // A first episode shows, and asks to be saved as shown.
       assert.deepEqual(boardFullToastPlan({ capacity, saved: null, now: T0 + 1 }), { show: true, episode, markShown: true });
       // Shown before (a restart, or the next poll): shows again without a new mark.
@@ -327,16 +328,16 @@ export default [
       const dismissed = { ...shown, dismissedAt: T0 + 2 };
       assert.equal(boardFullToastPlan({ capacity, saved: dismissed, now: T0 + 30 * DAY }).show, false);
       // A new episode the same day waits; a day after the last one shows.
-      const next = { ...capacity, fullSince: T0 + 3 * 60 * 60 * 1000 };
-      assert.equal(boardFullToastPlan({ capacity: next, saved: dismissed, now: next.fullSince + 1 }).show, false);
-      assert.deepEqual(boardFullToastPlan({ capacity: next, saved: dismissed, now: T0 + 1 + BOARD_FULL_TOAST_EVERY_MS }), { show: true, episode: next.fullSince, markShown: true });
-      // The words: the design's while the stop is on; before it, the Board says it still takes listings up to a hard limit.
+      const next = { ...capacity, stoppedSince: T0 + 3 * 60 * 60 * 1000 };
+      assert.equal(boardFullToastPlan({ capacity: next, saved: dismissed, now: next.stoppedSince + 1 }).show, false);
+      assert.deepEqual(boardFullToastPlan({ capacity: next, saved: dismissed, now: T0 + 1 + BOARD_FULL_TOAST_EVERY_MS }), { show: true, episode: next.stoppedSince, markShown: true });
+      // The words: the design's, shown only when new listings wait (at the ceiling before T2, so the same words).
       const on = boardFullToastContent(capacity);
       assert.deepEqual(on, {
         title: 'Board is full', type: 'warning',
         description: 'This Board holds as many listings as memory safely allows. Delete cards to make room. New listings wait in the job stream and are added, oldest first, once there is space.',
       });
-      assert.match(boardFullToastContent({ ...capacity, stopAtCap: false }).description, /still adds new listings up to a hard limit/u);
+      assert.deepEqual(boardFullToastContent({ ...capacity, stopAtCap: false }), on);
       // While full the renderer ticks slowly, and the member boxes are not "caught up".
       assert.equal(nextJobBoardIntakeDelayMs({ done: false, full: true }), 15_000);
       assert.equal(nextJobBoardIntakeDelayMs({ done: false }), 250);

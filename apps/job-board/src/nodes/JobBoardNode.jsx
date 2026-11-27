@@ -1778,7 +1778,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     () => (intakeStopped ? executionOrderedModules.map(jobBoardFullModuleStatus) : executionOrderedModules),
     [executionOrderedModules, intakeStopped],
   );
-  // The full Board's sticky toast: one per full episode, kept dismissed across a restart (boardFullToast.js).
+  // The sticky "Board is full" toast: one per episode in which new listings wait, kept dismissed across a restart (boardFullToast.js).
   const savedFullToast = data.boardFullToast;
   useEffect(() => {
     const key = boardFullToastKey(id);
@@ -1788,7 +1788,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       updateGlobal(id, node => ({ boardFullToast: { ...(node?.data?.boardFullToast || {}), episode: plan.episode, shownAt: Date.now() } }));
     }
     addToast({
-      ...boardFullToastContent(intakeCapacity),
+      ...boardFullToastContent(),
       dedupeKey: key,
       onDismiss: () => updateGlobal(id, node => ({ boardFullToast: { ...(node?.data?.boardFullToast || {}), dismissedAt: Date.now() } })),
     });

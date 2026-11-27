@@ -1834,8 +1834,8 @@ Each step stands on its own and can be committed and tested alone.
 4. The live-state measure, byte-based compaction, deletions that free space,
    the stream holds and the full toast (section 3). The admission stop is
    switched on only with T2, or when the owner accepts that the Board stops
-   taking listings within a day. Until then the Board measures, compacts,
-   and shows the toast at the cap, but keeps reading up to a hard ceiling of
+   taking listings within a day. Until then the Board measures and compacts
+   at the cap, but keeps reading up to a hard ceiling of
    240 MB (today's 208 MB plus the margin the measured peak allows, about
    1.9 GB of the 4,192 MB heap). Above the ceiling it stops exactly as
    described under "Admission". Today's Board (208 MB) therefore does not
@@ -2190,7 +2190,10 @@ delete still finds its row. This lowers `liveBytes` then.
   disappear at the next rebuild (simpler, but undo then only lasts until the
   next Combine).
 
-**Toast.** While full, the Job Board shows one sticky toast per Board:
+**Toast.** While full (new listings wait: the stop episode, at the ceiling
+until T2 and at the cap after; reaching the cap while the Board still reads
+raises none, so today's 208 MB Board does not toast on its first start), the
+Job Board shows one sticky toast per Board:
 `addToast({ title: 'Board is full', description: 'This Board holds as many
 listings as memory safely allows. Delete cards to make room. New listings
 wait in the job stream and are added, oldest first, once there is space.',
