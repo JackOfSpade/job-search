@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { enqueueBigQueryRows, flushBigQueryBuffer, flushBigQueryOutbox } from './bigQueryOutbox.js';
+import { MANUAL_MAX_BYTES_BILLED } from './bigQueryClient.js';
 import { fileRows, storeRecordRows } from './bigQueryMirror.js';
 import { BIGQUERY_STORES, aiReplaySampleEntries, logLineEntries } from './bigQueryStoreHooks.js';
 
@@ -104,16 +105,33 @@ export async function planColdMove({ userDataDirs = [], aiTestRunsDirs = [], now
   return plan;
 }
 
-/** dedup_keys present in BigQuery among `keys`, per table. */
-async function presentKeys(client, table, keys) {
+/**
+ * dedup_keys present in BigQuery among `rows` of one table, pruned by the
+ * rows' stores and their recorded_at range (both tables carry `store`).
+ */
+export const COLD_PRESENT_SQL = table => `-- cold-move:present
+SELECT DISTINCT dedup_key FROM ${table}
+WHERE store IN UNNEST(@stores)
+  AND recorded_at BETWEEN TIMESTAMP_MILLIS(@lo) AND TIMESTAMP_MILLIS(@hi)
+  AND dedup_key IN UNNEST(@keys)`;
+
+async function presentKeys(client, table, rows) {
   const present = new Set();
-  const list = [...new Set(keys)];
+  const list = [...new Map(rows.map(row => [row.dedup_key, row])).values()];
   for (let i = 0; i < list.length; i += 10000) {
-    const { rows } = await client.query({
-      query: `SELECT DISTINCT dedup_key FROM ${client.tableRef(table)} WHERE dedup_key IN UNNEST(@keys)`,
-      params: { keys: list.slice(i, i + 10000) },
+    const batch = list.slice(i, i + 10000);
+    const times = batch.map(row => Date.parse(row.recorded_at)).filter(Number.isFinite);
+    const { rows: found } = await client.query({
+      query: COLD_PRESENT_SQL(client.tableRef(table)),
+      params: {
+        stores: [...new Set(batch.map(row => String(row.store)))],
+        lo: (times.length ? Math.min(...times) : 0) - 1000,
+        hi: (times.length ? Math.max(...times) : Date.now()) + 1000,
+        keys: batch.map(row => row.dedup_key),
+      },
+      maximumBytesBilled: MANUAL_MAX_BYTES_BILLED,
     });
-    for (const row of rows) present.add(row.dedup_key);
+    for (const row of found) present.add(row.dedup_key);
   }
   return present;
 }
@@ -134,10 +152,10 @@ export async function moveColdStores({ userDataDirs = [], aiTestRunsDirs = [], l
   const byTable = new Map();
   for (const item of plan) for (const row of item.rows) {
     if (!byTable.has(item.table)) byTable.set(item.table, []);
-    byTable.get(item.table).push(row.dedup_key);
+    byTable.get(item.table).push(row);
   }
   const present = new Map();
-  for (const [table, keys] of byTable) present.set(table, await presentKeys(client, table, keys));
+  for (const [table, rows] of byTable) present.set(table, await presentKeys(client, table, rows));
   let deleted = 0;
   let kept = 0;
   let bytes = 0;

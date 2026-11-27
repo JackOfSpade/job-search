@@ -24,6 +24,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { withCrossProcessLock } from '../utils/crossProcessLock.js';
 import { countBigQueryOutboxRows } from './bigQueryOutbox.js';
+import { MANUAL_MAX_BYTES_BILLED } from './bigQueryClient.js';
 import { openBigQueryRecordSet, readBigQueryRecordSet, recordSetStateFile, releaseBigQueryRecordSet, forgetBigQueryRecordSet, RECORD_SET_SCHEMA } from './bigQueryRecordSet.js';
 import { roleScreenVerdictRecordSetSpec } from './roleScreenVerdictRecordSet.js';
 import { mergeRoleScreenVerdictDocs, roleScreenVerdictDocEntries, ROLE_SCREEN_VERDICT_FILE_NAME } from '../ipc/jobRoleScreenVerdicts.js';
@@ -51,6 +52,7 @@ async function keysInFrozenRecords(client, ids) {
       query: `-- records:verdict-keys
 SELECT DISTINCT record_id FROM ${client.tableRef('records')} WHERE store = @store AND record_id IN UNNEST(@ids)`,
       params: { store: BIGQUERY_STORES.roleScreenVerdicts, ids: ids.slice(i, i + 10000) },
+      maximumBytesBilled: MANUAL_MAX_BYTES_BILLED,
     });
     for (const row of rows) found.add(row.record_id);
   }
@@ -151,6 +153,7 @@ async function keysInJobsHistory(client, rows) {
 SELECT DISTINCT dedup_key FROM ${client.tableRef('jobs_history')}
 WHERE recorded_at BETWEEN TIMESTAMP_MILLIS(@lo) AND TIMESTAMP_MILLIS(@hi) AND dedup_key IN UNNEST(@keys)`,
       params: { lo: Math.min(...times) - 1000, hi: Math.max(...times) + 1000, keys: batch.map(row => row.dedup_key) },
+      maximumBytesBilled: MANUAL_MAX_BYTES_BILLED,
     });
     for (const row of hits) found.add(row.dedup_key);
   }

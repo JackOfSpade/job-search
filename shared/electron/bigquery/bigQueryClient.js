@@ -9,7 +9,12 @@
  */
 import { BIGQUERY_DESTINATION, BIGQUERY_TABLES, dedupViewSql } from './bigQueryTables.js';
 
-const DEFAULT_MAX_BYTES_BILLED = 50 * 1024 ** 3; // 50 GB per query: a runaway guard well inside the free 1 TB/month.
+// Per-query guards. BigQuery checks maximumBytesBilled against a query's upper
+// bound before cluster and JSON-path pruning, not against what it bills, so a
+// cap must sit above every recurring query's dry-run bound
+// (scripts/bigquery-dry-run-check.mjs keeps them under half of it).
+export const DEFAULT_MAX_BYTES_BILLED = 2 * 1024 ** 3; // 2 GiB: runtime reads.
+export const MANUAL_MAX_BYTES_BILLED = 5 * 1024 ** 3; // 5 GiB: backfill, moves and other manual scripts pass it explicitly.
 
 let BigQueryClass = null;
 async function bigQueryClass() {
@@ -156,7 +161,13 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
    * tableRef('<table>'). `params` are named @params; `types` gives the type of
    * a param that may be null. Pass dates as strings typed 'STRING' and cast in
    * SQL (TIMESTAMP(@since)): a string typed 'TIMESTAMP' silently matches
-   * nothing. Read the *_dedup views for one row per record.
+   * nothing. For one row per record, read the base table filtered on its
+   * partition and clustering columns and keep
+   * QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1,
+   * with filters on columns outside the key after it; never a *_dedup view
+   * (a filter cannot reach below the view's window, so it scans the table).
+   * A dry run returns the upper bound the cap is checked against, from the
+   * job-creation reply (a dry-run job is not stored, so it has no metadata to fetch).
    * Returns { rows, bytesProcessed }.
    */
   async function query({ query: sql, params, types, maximumBytesBilled = DEFAULT_MAX_BYTES_BILLED, dryRun = false, jobTimeoutMs = null } = {}) {
@@ -173,9 +184,9 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
       ...(jobTimeoutMs ? { jobTimeoutMs: String(jobTimeoutMs) } : {}),
       labels: { app: 'job-search-store' },
     });
+    if (dryRun) return { rows: [], bytesProcessed: Number(job?.metadata?.statistics?.totalBytesProcessed) || 0 };
     const [metadata] = await job.getMetadata();
     const bytesProcessed = Number(metadata?.statistics?.totalBytesProcessed) || 0;
-    if (dryRun) return { rows: [], bytesProcessed };
     const [rows] = await job.getQueryResults();
     return { rows, bytesProcessed };
   }
