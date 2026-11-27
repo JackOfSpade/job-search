@@ -742,6 +742,45 @@ store disappears behind the stray file. Two guards, both required:
     roughly 100–170 MB physical.
   - A row is one 4M-character chunk, as today.
 
+- **Built 2026-11-27** (`jobStreamsFolderSpec`, `openLazyFolder`/`releaseLazyFolder`,
+  `ensureFolderFiles`, `readBigQueryLazyFiles`, `appendSegmentRows` in
+  `bigQueryFolderStore.js`; hooks in `bigquery/jobStreamFolderStore.js`; tests
+  `scripts/tests/bigquery-job-streams.js`). Differences from the text above:
+  - The spec sits just before seen history (not last), so history stays last
+    and the existing order tests hold; its rank (3) still releases it after
+    every other folder.
+  - The index is `send-index.ndjson`, append-only (one line per append:
+    `{v, through, runs: {runId: [firstDay, lastDay]}, text: {day: [keys]}}`),
+    so it is pushed as segments like a day file instead of a whole JSON file
+    per quit; `.ndjson`, so the frozen backfill never reads it as listings. A
+    line a crash lost is made up by the next append (it scans from the last
+    `through`), and it is rewritten whole when unreadable or when it still
+    names days pruned more than 7 days before the oldest kept day.
+  - A run that the (caught-up) index does not name reads nothing instead of
+    falling back to the full read: with no record of the run kept, the full
+    read finds nothing that changes the result. A missing or broken index
+    still falls back. The equivalence test covers several runs and days,
+    late text, a torn line, a lost index line, pruning and a status-only run.
+  - A reader positioned at or past the end of a day only BigQuery holds moves
+    on without fetching it (nothing can be appended to a day that is not local).
+  - G0.2 for streams stops the open only for a local file that contradicts
+    BigQuery's version; a file BigQuery does not hold, or one that only
+    extends its version, is kept and pushed.
+  - A version counts as held only when all its chunks and its whole chain
+    have loaded; a re-push after an unconfirmed quit whose rows are still in
+    the outbox builds on them instead of making new ones.
+  - `readLatestJobListingStreamStatus` returns null when a day it needs cannot
+    be fetched, rather than an older day's status.
+  Dry runs, 2026-11-27, on the real `files` table (store has no rows yet):
+  phase 1 (open) 715 KB processed without the two new columns, which the first
+  load adds (each real query bills at least 10 MiB); a one-day content fetch
+  21.9 MB processed as an upper bound before clustering prunes. Migration: the
+  new build's quits push and delete the local streams (they open as `disk`; the
+  87 MB first push may span quits). `node scripts/bigquery-move-hot.mjs` step 3
+  builds missing send indexes, pushes the rest with no deadline, rebuilds every
+  file from BigQuery and compares byte for byte before the release deletes
+  anything. Not run against the real folders yet.
+
 ### Store 4: Board listing state
 
 - **Spec**, created per Board: `{ store: 'board-listings', scope:

@@ -28,8 +28,10 @@ import { openBigQueryRecordSet, readBigQueryRecordSet, recordSetStateFile, relea
 import { roleScreenVerdictRecordSetSpec } from './roleScreenVerdictRecordSet.js';
 import { mergeRoleScreenVerdictDocs, roleScreenVerdictDocEntries, ROLE_SCREEN_VERDICT_FILE_NAME } from '../ipc/jobRoleScreenVerdicts.js';
 import { BIGQUERY_STORES } from './bigQueryStoreHooks.js';
-import { FOLDER_SCHEMA, folderStateFile, openBigQueryFolder, readBigQueryFolderFiles, releaseBigQueryFolder, seenHistoryFolderSpec } from './bigQueryFolderStore.js';
+import crypto from 'node:crypto';
+import { FOLDER_SCHEMA, folderStateFile, forgetBigQueryFolder, jobStreamsFolderSpec, openBigQueryFolder, readBigQueryFolderFiles, readBigQueryLazyFiles, releaseBigQueryFolder, seenHistoryFolderSpec } from './bigQueryFolderStore.js';
 import { jobsHistoryRows } from './bigQueryMirror.js';
+import { JOB_LISTING_STREAM_INDEX_FILE, jobListingStreamKey, listJobListingStreams, refreshJobListingStreamIndex } from '../ipc/jobListingStream.js';
 
 const MERGED_SUFFIX = '.merged-into-shared';
 const REQUIRED_APPS = ['job-search', 'job-board'];
@@ -227,4 +229,91 @@ export async function moveSeenHistoryToBigQuery({ sharedRoot, client, dryRun = f
     deleted.push(file);
   }
   return { moved: true, deleted, kept, files: local.length, stale };
+}
+
+// ---------------------------------------------------------------- step 3: job listing streams
+
+const SCRATCH_FILE = /(\.tmp|\.lock|\.partial)$|^\.DS_Store$/;
+
+async function filesUnder(dir) {
+  const out = [];
+  const visit = async (current) => {
+    for (const entry of await fs.promises.readdir(current, { withFileTypes: true }).catch(() => [])) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) await visit(full);
+      else if (entry.isFile() && !SCRATCH_FILE.test(entry.name)) out.push(full);
+    }
+  };
+  await visit(dir);
+  return out.sort();
+}
+
+/**
+ * Move the job listing streams (docs/bigquery-storage-design.md, "Migration
+ * of on-disk data", step 3). The new build's first quit already pushes them
+ * (they open as 'disk'; a push too big for the 20 s quit stays on disk and
+ * finishes at a later quit), so this finishes or verifies:
+ *   - the same preconditions as steps 1 and 2;
+ *   - every stream gets its send index (one full read of its local days) if
+ *     it has none;
+ *   - the folder is opened and released through the folder-store code under
+ *     its lock: each day file goes whole (a later day as an append segment),
+ *     one file at a time within the outbox caps, with no deadline;
+ *   - before anything is deleted, every local file is rebuilt from BigQuery
+ *     and compared byte for byte; the release deletes the local copy only
+ *     after BigQuery returned every row and that comparison passed.
+ * The Board's saved byte offsets stay valid because the bytes are identical.
+ * Returns { moved, deleted, kept, files, indexed, reason? }.
+ */
+export async function moveJobStreamsToBigQuery({ sharedRoot, client, dryRun = false, appsRunning = () => [], log = () => {}, pid = process.pid, isAlive = undefined }) {
+  const spec = jobStreamsFolderSpec({ sharedRoot });
+  const refuse = reason => ({ moved: false, deleted: [], kept: [], files: 0, indexed: 0, reason });
+  const running = await appsRunning();
+  if (running.length) return refuse(`close ${running.join(', ')} first`);
+  const outbox = await countBigQueryOutboxRows();
+  if (outbox.open + outbox.sealed + outbox.buffered > 0) return refuse(`the outbox still holds ${outbox.open + outbox.sealed + outbox.buffered} rows; let an app load them (or run scripts/bigquery-backfill.mjs --load-only) first`);
+  const state = await readDoc(folderStateFile(spec)).catch(() => null);
+  const missing = REQUIRED_APPS.filter(app => !(Number(state?.openedBy?.[app]) >= FOLDER_SCHEMA));
+  if (missing.length) return refuse(`start ${missing.join(' and ')} once on this build first`);
+
+  const local = await filesUnder(spec.dir);
+  const bytes = (await Promise.all(local.map(file => fs.promises.stat(file).then(stat => stat.size).catch(() => 0)))).reduce((a, b) => a + b, 0);
+  log(`job streams: ${local.length} files on disk (${bytes} bytes)`);
+  if (!local.length) return { moved: true, deleted: [], kept: [], files: 0, indexed: 0, reason: 'nothing to move' };
+  if (dryRun) return { moved: false, deleted: [], kept: local, files: local.length, indexed: 0, reason: 'dry run' };
+
+  await openBigQueryFolder(spec, { client, pid, log, ...(isAlive ? { isAlive } : {}) });
+  let indexed = 0;
+  let released;
+  let pushed = local;
+  try {
+    for (const { streamId } of await listJobListingStreams(spec.dir)) {
+      const indexFile = path.join(spec.dir, jobListingStreamKey(streamId), JOB_LISTING_STREAM_INDEX_FILE);
+      if (fs.existsSync(indexFile)) continue;
+      if (await refreshJobListingStreamIndex(spec.dir, streamId)) indexed += 1;
+    }
+    pushed = await filesUnder(spec.dir);
+    released = await releaseBigQueryFolder(spec, {
+      client, pid, log, ...(isAlive ? { isAlive } : {}),
+      // Byte for byte: every local file, rebuilt from what BigQuery now holds.
+      verify: async (rels) => {
+        const targets = [];
+        const data = new Map();
+        for (const rel of rels) {
+          const bytes = await fs.promises.readFile(path.join(spec.dir, ...rel.split('/')));
+          data.set(rel, bytes);
+          targets.push([rel, crypto.createHash('sha256').update(bytes).digest('hex')]);
+        }
+        const rebuilt = await readBigQueryLazyFiles(spec, targets, { client });
+        return targets.every(([rel]) => rebuilt.get(rel)?.equals(data.get(rel)));
+      },
+    });
+  } finally {
+    await forgetBigQueryFolder(spec);
+  }
+  log(`job streams: release ${released.outcome}, ${released.pushed} rows, ${released.deleted} files deleted, ${indexed} send indexes built`);
+  const after = await filesUnder(spec.dir);
+  if (!released.deleted) return { moved: false, deleted: [], kept: after, files: local.length, indexed, reason: `release ${released.outcome}; nothing deleted` };
+  const left = new Set(after);
+  return { moved: true, deleted: pushed.filter(file => !left.has(file)), kept: after, files: local.length, indexed };
 }

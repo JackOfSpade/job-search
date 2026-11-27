@@ -35,8 +35,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { withCrossProcessLock } from '../utils/crossProcessLock.js';
-import { bigQueryOutboxDir, buildBigQueryRow, enqueueBigQueryRows, flushBigQueryBuffer, flushBigQueryOutbox } from './bigQueryOutbox.js';
-import { fileRows } from './bigQueryMirror.js';
+import { bigQueryOutboxDir, bigQueryOutboxHeadroom, buildBigQueryRow, enqueueBigQueryRows, flushBigQueryBuffer, flushBigQueryOutbox, readBigQueryOutboxRows } from './bigQueryOutbox.js';
+import { FILE_CHUNK_CHARS, fileRows } from './bigQueryMirror.js';
+import { folderStateFileIn, jobStreamsStore } from './bigQueryFolderPaths.js';
 import { forgetBigQueryRecordSet, openBigQueryRecordSet, openedBigQueryRecordSets, releaseBigQueryRecordSet } from './bigQueryRecordSet.js';
 import { roleScreenVerdictRecordSetSpec } from './roleScreenVerdictRecordSet.js';
 
@@ -57,7 +58,8 @@ export function jobAppBigQueryFolders({ sharedRoot, userData }) {
     { store: `folder:${shared}/company-research-cache.json`, dir: sharedRoot, files: ['company-research-cache.json'], shared: true },
     { store: `folder:${own}/official-postings`, dir: path.join(userData, 'official-postings') },
     { store: `folder:${own}/application-improvement`, dir: path.join(userData, 'application-improvement') },
-    // Last, so `.find(spec => spec.files)` still finds the research cache first.
+    // After the research cache, so `.find(spec => spec.files)` still finds it first.
+    jobStreamsFolderSpec({ sharedRoot }),
     seenHistoryFolderSpec({ sharedRoot }),
   ];
 }
@@ -87,6 +89,32 @@ export function seenHistoryFolderSpec({ sharedRoot }) {
   };
 }
 
+/** A job-stream day file (<streamKey>/<YYYY-MM-DD>.jsonl): fetched only when a reader needs it. */
+export const JOB_STREAM_DAY_FILE = /(^|\/)\d{4}-\d{2}-\d{2}\.jsonl$/;
+
+/**
+ * The job listing streams (Store 3, ipc/jobListingStream.js): a lazy folder.
+ * The open reads only metadata and fetches the small files (each stream.json
+ * and send-index.ndjson); a day file is fetched when a reader first needs it.
+ * Day files and the send index only grow, so a release pushes just the bytes
+ * appended since the version BigQuery holds (append segments). Released after
+ * the other folders (G1.8).
+ */
+export function jobStreamsFolderSpec({ sharedRoot }) {
+  const spec = {
+    store: jobStreamsStore(sharedRoot),
+    dir: path.join(sharedRoot, 'job-streams'),
+    shared: true,
+    lazy: JOB_STREAM_DAY_FILE,
+    appendOnly: /\.(jsonl|ndjson)$/,
+    rank: 3,
+  };
+  // Loaded on use: jobStreamFolderStore.js imports ipc/jobListingStream.js, which installs the read hooks.
+  spec.onOpen = async ({ client }) => (await import('./jobStreamFolderStore.js')).installJobStreamStorage(spec, { client });
+  spec.onClose = async () => (await import('./jobStreamFolderStore.js')).uninstallJobStreamStorage(spec);
+  return spec;
+}
+
 /**
  * The hot record sets the job apps keep only in BigQuery (bigQueryRecordSet.js),
  * opened beside the folders. A separate list, so the folder list and its order stay as they are.
@@ -100,7 +128,7 @@ export const FOLDER_SCHEMA = 1;
 /** Where a folder's state file lives (outboxDir defaults to the configured outbox). */
 export function folderStateFile(spec, outboxDir = bigQueryOutboxDir()) {
   if (!outboxDir) throw new Error('The BigQuery outbox is not configured.');
-  return path.join(outboxDir, 'folders', `${sha256(spec.store).slice(0, 24)}.json`);
+  return folderStateFileIn(spec.store, outboxDir);
 }
 
 function statePaths(spec) {
@@ -382,6 +410,7 @@ function isStray(state) {
  * BigQuery read fails, so the caller never works on an empty stand-in.
  */
 export async function openBigQueryFolder(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, app = null, log = () => {} } = {}) {
+  if (spec.lazy) return openLazyFolder(spec, { client, pid, isAlive, now, app, log });
   const { file, lock } = statePaths(spec);
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
   const result = await withCrossProcessLock(lock, async () => {
@@ -491,6 +520,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
  * after BigQuery confirmed the push and before anything is deleted; false keeps the files.
  */
 export async function releaseBigQueryFolder(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, deadline = Infinity, log = () => {}, otherAppRunning = () => false, verify = null } = {}) {
+  if (spec.lazy) return releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, log, otherAppRunning, verify });
   const { file, lock } = statePaths(spec);
   return withCrossProcessLock(lock, async () => {
     const state = await readState(file, spec);
@@ -583,6 +613,535 @@ export async function releaseBigQueryFolder(spec, { client, pid = process.pid, i
   }, FOLDER_LOCK);
 }
 
+// ---------------------------------------------------------------- lazy folders with append segments
+//
+// A spec with `lazy` (a RegExp of relPaths fetched on demand) is opened from
+// metadata only: the manifest (what BigQuery holds) and each file's size go in
+// the state file, the files that do not match `lazy` are fetched, and the rest
+// stay in BigQuery until ensureFolderFiles fetches them (the download runs
+// outside the folder lock). A release never writes a tombstone just because a
+// file is not local: only paths named in the state's `removed` list get one
+// (markFolderFilesRemoved). Files matching `appendOnly` are pushed as append
+// segments when their local bytes start with the version BigQuery holds; a
+// segment row's identity is content-derived (no pushId, G1.6), so re-sending
+// it after a missed quit stores nothing new.
+
+const APPEND_VERSIONS_SQL = (files, forRels = false) => `-- files:versions
+SELECT rel_path, chunk_index, chunk_count, encoding, content_sha256, size_bytes, base_sha256, segment_offset, ingested_at, recorded_at
+FROM ${files} WHERE store = @store${forRels ? ' AND rel_path IN UNNEST(@rels)' : ''}`;
+
+function appendContentsQuery(files, store, ranges, shas) {
+  const { query, params } = contentsQuery(files, store, ranges, shas);
+  return {
+    query: query
+      .replace('SELECT rel_path, chunk_index, content_sha256, ANY_VALUE(content)', 'SELECT rel_path, chunk_index, content_sha256, base_sha256, segment_offset, ANY_VALUE(content)')
+      .replace('GROUP BY rel_path, chunk_index, content_sha256', 'GROUP BY rel_path, chunk_index, content_sha256, base_sha256, segment_offset'),
+    params,
+  };
+}
+
+/** Every recurring query of a lazy folder, for dry runs (scripts/bigquery-move-hot.mjs --measure). */
+export function lazyFolderQueries(client, spec, { ranges = [{ lo: 0, hi: DAY_MS - 1 }], shas = ['x'], rels = ['x'] } = {}) {
+  const files = client.tableRef('files');
+  return {
+    versions: { query: APPEND_VERSIONS_SQL(files), params: { store: spec.store } },
+    versionsFor: { query: APPEND_VERSIONS_SQL(files, true), params: { store: spec.store, rels } },
+    contents: appendContentsQuery(files, spec.store, ranges, shas),
+  };
+}
+
+const repKey = (sha, base, offset) => `${sha}\n${base ?? ''}\n${base ? offset : ''}`;
+
+/** Metadata rows -> Map relPath -> Map repKey -> { sha, base, offset, encoding, chunkCount, size, ingestedAt, times }. */
+function appendVersions(rows) {
+  const byRel = new Map();
+  for (const row of rows) {
+    const rel = row.rel_path;
+    const base = row.base_sha256 ?? null;
+    const offset = base ? Number(row.segment_offset) : 0;
+    const key = repKey(row.content_sha256 ?? null, base, offset);
+    if (!byRel.has(rel)) byRel.set(rel, new Map());
+    const reps = byRel.get(rel);
+    let rep = reps.get(key);
+    if (!rep) {
+      rep = { sha: row.content_sha256 ?? null, base, offset, encoding: row.encoding, chunkCount: Number(row.chunk_count) || 1, size: Number(row.size_bytes) || 0, ingestedAt: 0, times: [], indexes: new Set(), key };
+      reps.set(key, rep);
+    }
+    rep.times.push(atMs(row.recorded_at));
+    rep.indexes.add(Number(row.chunk_index));
+    if (Number(row.chunk_index) === 0) rep.ingestedAt = Math.max(rep.ingestedAt, atMs(row.ingested_at));
+  }
+  return byRel;
+}
+
+const complete = rep => rep.indexes.size === rep.chunkCount && [...rep.indexes].every(index => index >= 0 && index < rep.chunkCount);
+
+/**
+ * The version BigQuery holds for one file: the newest pushed whose every
+ * chunk, and every chunk of its chain, has loaded (a version with a chunk
+ * still missing is not held yet, so its file is pushed again). A day file only
+ * grows, so a tie goes to the larger.
+ */
+function winnerOf(reps) {
+  let best = null;
+  for (const rep of reps.values()) {
+    if (!rep.ingestedAt || !complete(rep)) continue;
+    if (best && !(rep.ingestedAt > best.ingestedAt || (rep.ingestedAt === best.ingestedAt && rep.size > best.size))) continue;
+    if (rep.encoding !== TOMBSTONE_ENCODING) {
+      try { chainFor(null, null, reps, rep.sha); } catch { continue; }
+    }
+    best = rep;
+  }
+  return best;
+}
+
+/** The representations that rebuild version `sha`: a whole one, then segments in offset order. */
+function chainFor(spec, rel, reps, sha) {
+  const chain = [];
+  const visited = new Set();
+  for (let current = sha; ;) {
+    if (visited.has(current)) throw new Error(`BigQuery copy of ${spec?.store}/${rel} has a loop in its segments.`);
+    visited.add(current);
+    const candidates = [...(reps?.values() || [])].filter(rep => rep.sha === current && rep.encoding !== TOMBSTONE_ENCODING && complete(rep));
+    const rep = candidates.find(item => !item.base) || candidates.sort((a, b) => b.offset - a.offset)[0];
+    if (!rep) throw new Error(`BigQuery copy of ${spec?.store}/${rel} is missing version ${String(current).slice(0, 12)}.`);
+    chain.unshift(rep);
+    if (!rep.base) return chain;
+    current = rep.base;
+  }
+}
+
+/**
+ * Files of a lazy folder as BigQuery holds them: `targets` is [[relPath, sha]];
+ * resolves to Map relPath -> Buffer. Every sha in each append chain is checked.
+ * `meta` is the phase-1 rows of an earlier read, reused when it names the version.
+ */
+export async function readBigQueryLazyFiles(spec, targets, { client, meta = null } = {}) {
+  if (!client) throw new Error(`No BigQuery client to read ${spec.store}.`);
+  const out = new Map();
+  if (!targets.length) return out;
+  const files = client.tableRef('files');
+  const known = meta && targets.every(([rel, sha]) => meta.some(row => row.rel_path === rel && row.content_sha256 === sha));
+  let rows = known ? meta : null;
+  if (!rows) {
+    await client.ensureTables?.();
+    rows = (await client.query({ query: APPEND_VERSIONS_SQL(files, true), params: { store: spec.store, rels: targets.map(([rel]) => rel) } })).rows;
+  }
+  const versions = appendVersions(rows.filter(row => (row.store === undefined || row.store === spec.store) && targets.some(([rel]) => rel === row.rel_path)));
+  const chains = targets.map(([rel, sha]) => [rel, sha, chainFor(spec, rel, versions.get(rel), sha)]);
+  const reps = chains.flatMap(([, , chain]) => chain);
+  const chunks = new Map(reps.map(rep => [rep, new Map()]));
+  const { rows: contents } = await client.query(appendContentsQuery(files, spec.store, dayRanges(reps.flatMap(rep => rep.times)), [...new Set(reps.map(rep => rep.sha))]));
+  for (const [rel, , chain] of chains) {
+    for (const rep of chain) {
+      for (const row of contents) {
+        if (row.rel_path !== rel || row.content_sha256 !== rep.sha || repKey(row.content_sha256, row.base_sha256 ?? null, Number(row.segment_offset)) !== rep.key) continue;
+        chunks.get(rep).set(Number(row.chunk_index), row.content ?? '');
+      }
+    }
+  }
+  for (const [rel, sha, chain] of chains) {
+    let data = Buffer.alloc(0);
+    for (const rep of chain) {
+      const parts = [];
+      for (let index = 0; index < rep.chunkCount; index += 1) {
+        if (!chunks.get(rep).has(index)) throw new Error(`BigQuery copy of ${spec.store}/${rel} is missing chunk ${index}.`);
+        parts.push(chunks.get(rep).get(index));
+      }
+      const body = parts.join('');
+      const piece = rep.encoding === 'base64' ? Buffer.from(body, 'base64') : Buffer.from(body, 'utf8');
+      if (rep.base) {
+        if (data.length !== rep.offset) throw new Error(`BigQuery copy of ${spec.store}/${rel}: a segment starts at ${rep.offset}, not ${data.length}.`);
+        data = Buffer.concat([data, piece]);
+      } else data = piece;
+      if (sha256(data) !== rep.sha) throw new Error(`BigQuery copy of ${spec.store}/${rel} does not match its hash.`);
+    }
+    if (sha256(data) !== sha) throw new Error(`BigQuery copy of ${spec.store}/${rel} does not match its hash.`);
+    out.set(rel, data);
+  }
+  return out;
+}
+
+/** Chunks of a string, never splitting a surrogate pair. */
+function chunkText(body, size) {
+  const parts = [];
+  for (let start = 0; start < body.length || !parts.length;) {
+    let end = Math.min(body.length, start + size);
+    if (end < body.length && /[\uD800-\uDBFF]/.test(body[end - 1])) end -= 1;
+    parts.push(body.slice(start, end));
+    start = end;
+    if (start >= body.length) break;
+  }
+  return parts;
+}
+
+/**
+ * Rows for an append-only file: the bytes after `offset` on top of version
+ * `base` (a segment), or the whole file (`base` null). The identity is
+ * content-derived, without pushId (G1.6); `epoch` counts the file's earlier
+ * tombstones, so a file re-created after one is a new row.
+ */
+export function appendSegmentRows(store, relPath, data, { base = null, offset = 0, epoch = 0, modifiedAt = null, chunkChars = FILE_CHUNK_CHARS } = {}) {
+  const segment = base ? data.subarray(offset) : data;
+  const asText = segment.toString('utf8');
+  const utf8 = !segment.includes(0) && Buffer.from(asText, 'utf8').equals(segment);
+  const body = utf8 ? asText : segment.toString('base64');
+  const parts = chunkText(body, chunkChars);
+  const segmentSha = sha256(segment);
+  const fileSha = sha256(data);
+  return parts.map((content, index) => buildBigQueryRow('files', {
+    identity: { store, relPath, base, offset: base ? offset : 0, segment: segmentSha, epoch, index },
+    recordedAt: modifiedAt,
+    columns: {
+      store,
+      rel_path: relPath,
+      content_sha256: fileSha,
+      size_bytes: data.length,
+      modified_at: modifiedAt ? new Date(modifiedAt).toISOString() : null,
+      encoding: utf8 ? 'utf8' : 'base64',
+      chunk_index: index,
+      chunk_count: parts.length,
+      content,
+      base_sha256: base,
+      segment_offset: base ? offset : null,
+    },
+  }));
+}
+
+// Phase-1 rows this process read at its open, reused by ensureFolderFiles.
+const lazyMeta = new Map();
+// A lazy folder's state as readers see it, re-read when the state file changes.
+const viewCache = new Map();
+
+/** { manifest, sizes, removed: Set } of a lazy folder (read-only; cached on the state file's mtime). */
+export async function lazyFolderView(spec) {
+  const { file } = statePaths(spec);
+  const stat = await fs.promises.stat(file).catch(() => null);
+  const stamp = stat ? `${stat.mtimeMs}:${stat.size}` : 'none';
+  const cached = viewCache.get(spec.store);
+  if (cached?.stamp === stamp) return cached.view;
+  const state = await readState(file, spec);
+  const view = { manifest: state.manifest, sizes: state.sizes || {}, removed: new Set(Array.isArray(state.removed) ? state.removed : []) };
+  viewCache.set(spec.store, { stamp, view });
+  return view;
+}
+
+/** Record relPaths as removed (age or cap pruning, a deleted stream): their next release writes tombstones. */
+export async function markFolderFilesRemoved(spec, rels) {
+  const { file, lock } = statePaths(spec);
+  await withCrossProcessLock(lock, async () => {
+    const state = await readState(file, spec);
+    const removed = new Set(Array.isArray(state.removed) ? state.removed : []);
+    const before = removed.size;
+    for (const rel of rels) if (state.manifest[rel] && !removed.has(rel)) removed.add(rel);
+    if (removed.size !== before) {
+      state.removed = [...removed];
+      await writeState(file, state);
+    }
+  }, FOLDER_LOCK);
+  viewCache.delete(spec.store);
+}
+
+const fetching = new Map();
+
+/**
+ * Make the named files of a lazy folder local. A file already local, removed,
+ * or not in BigQuery is left as it is. The download runs outside the folder
+ * lock into `<file>.<random>.partial`; the lock is taken only to check that
+ * the file is still wanted and not local, and to rename it into place.
+ */
+export async function ensureFolderFiles(spec, rels, { client } = {}) {
+  const view = await lazyFolderView(spec);
+  const work = [];
+  for (const rel of rels) {
+    const full = path.join(spec.dir, ...rel.split('/'));
+    if (fs.existsSync(full)) continue;
+    const sha = view.manifest[rel];
+    if (!sha || view.removed.has(rel)) continue;
+    if (!fetching.has(full)) {
+      const job = fetchLazyFile(spec, rel, sha, full, client).finally(() => fetching.delete(full));
+      fetching.set(full, job);
+    }
+    work.push(fetching.get(full));
+  }
+  await Promise.all(work);
+}
+
+async function fetchLazyFile(spec, rel, sha, full, client) {
+  const { file, lock } = statePaths(spec);
+  const data = (await readBigQueryLazyFiles(spec, [[rel, sha]], { client, meta: lazyMeta.get(spec.store) })).get(rel);
+  await fs.promises.mkdir(path.dirname(full), { recursive: true, mode: 0o700 });
+  const partial = `${full}.${crypto.randomBytes(6).toString('hex')}.partial`;
+  await fs.promises.writeFile(partial, data, { mode: 0o600 });
+  try {
+    await withCrossProcessLock(lock, async () => {
+      const state = await readState(file, spec);
+      if (fs.existsSync(full) || state.manifest[rel] !== sha || (state.removed || []).includes(rel)) return;
+      await fs.promises.rename(partial, full);
+    }, FOLDER_LOCK);
+  } finally {
+    await fs.promises.rm(partial, { force: true });
+  }
+}
+
+/** True when `data` extends version `sha` of `size` bytes. */
+const extendsVersion = (data, sha, size) => !!sha && Number.isSafeInteger(size) && size < data.length && sha256(data.subarray(0, size)) === sha;
+
+async function openLazyFolder(spec, { client, pid, isAlive, now, app, log }) {
+  const { file, lock } = statePaths(spec);
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  let meta = null;
+  const result = await withCrossProcessLock(lock, async () => {
+    const state = await readState(file, spec);
+    const others = liveLeases(state.leases, isAlive).filter(lease => lease.pid !== pid);
+    let source = 'shared';
+    if (!others.length) {
+      const stray = isStray(state);
+      // A fetch of the small files that crashed part way is redone (G1.2).
+      if (state.hydrating) {
+        for (const rel of Array.isArray(state.hydrating.files) ? state.hydrating.files : []) await removeRel(spec, String(rel));
+        delete state.hydrating;
+      }
+      // A delete that crashed part way (G1.3): files that still match are in
+      // BigQuery. A missing file is no loss in a lazy folder (it is fetched when needed).
+      if (state.deleting) {
+        for (const [rel, item] of await hashLocal(await listLocal(spec))) if (state.manifest[rel] === item.sha) await removeRel(spec, rel);
+        delete state.deleting;
+      }
+      // Phase 1 only: what BigQuery holds, without content. The new columns
+      // are added first, so this read never names a column the table lacks.
+      await client.ensureTables?.();
+      ({ rows: meta } = await client.query({ query: APPEND_VERSIONS_SQL(client.tableRef('files')), params: { store: spec.store } }));
+      meta = meta.filter(row => row.store === undefined || row.store === spec.store);
+      const manifest = {};
+      const sizes = {};
+      for (const [rel, reps] of appendVersions(meta)) {
+        if (rel.split('/').includes('..') || path.isAbsolute(rel)) continue;
+        const winner = winnerOf(reps);
+        if (!winner || winner.encoding === TOMBSTONE_ENCODING) continue;
+        manifest[rel] = winner.sha;
+        sizes[rel] = winner.size;
+      }
+      state.manifest = manifest;
+      state.sizes = sizes;
+      state.removed = (Array.isArray(state.removed) ? state.removed : []).filter(rel => manifest[rel]);
+      const local = await listLocal(spec);
+      // G0.2: files written after the last holder pushed and deleted
+      // everything, by a process that held no lease. A file BigQuery does not
+      // hold, or one that only extends BigQuery's version, is taken as it is
+      // and pushed at the release. A day file that contradicts BigQuery's
+      // cannot be merged (readers keep byte offsets into it): the open stops.
+      if (stray && local.size) {
+        const conflicts = [];
+        for (const [rel, item] of await hashLocal(local)) {
+          if (!manifest[rel] || manifest[rel] === item.sha) continue;
+          if (spec.appendOnly?.test(rel) && extendsVersion(item.data, manifest[rel], sizes[rel])) continue;
+          conflicts.push(rel);
+        }
+        if (conflicts.length) {
+          throw new Error(`${spec.store}: ${conflicts.join(', ')} in ${spec.dir} was written by a process that did not open the store and differs from the copy in BigQuery. Move it out of that folder, then retry.`);
+        }
+        log(`[bigquery] ${spec.store}: ${[...local.keys()].join(', ')} was written by a process that did not open the store; kept (it does not contradict BigQuery).`);
+      }
+      const removed = new Set(state.removed);
+      const eager = Object.keys(manifest).filter(rel => !spec.lazy.test(rel) && !local.has(rel) && !removed.has(rel));
+      if (eager.length) {
+        state.hydrating = { files: eager };
+        await writeState(file, state);
+        const fetched = await readBigQueryLazyFiles(spec, eager.map(rel => [rel, manifest[rel]]), { client, meta });
+        for (const [rel, data] of fetched) await writeFileAtomic(path.join(spec.dir, ...rel.split('/')), data);
+        delete state.hydrating;
+      }
+      source = local.size ? 'disk' : 'bigquery';
+      state.hydratedAt = now();
+    }
+    delete state.cleared;
+    state.dir = spec.dir;
+    state.schema = FOLDER_SCHEMA;
+    if (app) state.openedBy = { ...(state.openedBy || {}), [app]: FOLDER_SCHEMA };
+    state.leases = [...others, { pid, at: now(), ...(app ? { app } : {}) }];
+    await writeState(file, state);
+    return { store: spec.store, source, files: Object.keys(state.manifest).length };
+  }, FOLDER_LOCK);
+  viewCache.delete(spec.store);
+  opened.set(spec.store, spec);
+  if (meta) lazyMeta.set(spec.store, meta);
+  await spec.onOpen?.({ client, log });
+  return result;
+}
+
+const jsonBytes = rows => rows.reduce((total, row) => total + Buffer.byteLength(JSON.stringify(row)) + 1, 0);
+
+/** G1.5: room in the outbox for `rows`, loading what is queued first when needed. */
+async function outboxRoomFor(rows, client, deadline) {
+  const bytes = jsonBytes(rows);
+  for (let attempt = 0; ; attempt += 1) {
+    const room = await bigQueryOutboxHeadroom();
+    if (rows.length <= room.rows && bytes <= room.bytes) return true;
+    if (attempt > 0 || Date.now() >= deadline || !client) return false;
+    await flushBigQueryBuffer().catch(() => {});
+    await flushBigQueryOutbox({ loader: client, force: true }).catch(() => null);
+  }
+}
+
+async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, log, otherAppRunning, verify }) {
+  const { file, lock } = statePaths(spec);
+  const result = await withCrossProcessLock(lock, async () => {
+    const state = await readState(file, spec);
+    state.leases = liveLeases(state.leases, isAlive).filter(lease => lease.pid !== pid);
+    if (state.leases.length || (spec.shared && otherAppRunning())) {
+      await writeState(file, state);
+      return { store: spec.store, outcome: 'in-use', pushed: 0, deleted: 0, kept: 0 };
+    }
+    const inManifest = manifest => rel => !!manifest[rel];
+    let base = { manifest: state.manifest, sizes: state.sizes || {}, epochs: state.epochs || {} };
+    let carried = null;
+    // An earlier push that missed its quit: adopted when it has loaded since;
+    // when its rows are still in the outbox, this push builds on it (its rows
+    // are not made again) and confirms them with its own.
+    if (state.pending?.keys?.length) {
+      const present = await presentKeys(client, spec.store, state.pending.keys, state.pending).catch(() => null);
+      if (present && state.pending.keys.every(key => present.has(key))) {
+        base = { manifest: state.pending.manifest, sizes: state.pending.sizes || {}, epochs: state.pending.epochs || {} };
+        state.manifest = base.manifest;
+        state.sizes = base.sizes;
+        state.epochs = base.epochs;
+      } else if (present) {
+        const missing = state.pending.keys.filter(key => !present.has(key));
+        const queued = new Set((await readBigQueryOutboxRows('files', row => row.store === spec.store, { hint: spec.store })).map(row => row.dedup_key));
+        if (missing.every(key => queued.has(key))) {
+          base = { manifest: state.pending.manifest, sizes: state.pending.sizes || {}, epochs: state.pending.epochs || {} };
+          carried = { keys: state.pending.keys, lo: state.pending.lo, hi: state.pending.hi };
+        }
+      }
+      if (present) delete state.pending;
+    }
+    const next = { manifest: { ...base.manifest }, sizes: { ...base.sizes }, epochs: { ...base.epochs } };
+    const removed = (Array.isArray(state.removed) ? state.removed : []).filter(inManifest(base.manifest));
+    const pushId = `${now()}-${pid}-${crypto.randomBytes(4).toString('hex')}`;
+    const rows = [];
+    const stamp = new Date(now()).toISOString();
+    const tombstones = removed.map(rel => buildBigQueryRow('files', {
+      identity: { store: spec.store, relPath: rel, deleted: true, pushId },
+      recordedAt: stamp,
+      columns: { store: spec.store, rel_path: rel, content_sha256: null, size_bytes: 0, modified_at: stamp, encoding: TOMBSTONE_ENCODING, chunk_index: 0, chunk_count: 1, content: null },
+    }));
+    if (tombstones.length) {
+      enqueueBigQueryRows('files', tombstones);
+      rows.push(...tombstones);
+      for (const rel of removed) {
+        delete next.manifest[rel];
+        delete next.sizes[rel];
+        next.epochs[rel] = (Number(next.epochs[rel]) || 0) + 1;
+      }
+    }
+    // A removed file that is local again (a prune raced a fetch) goes too.
+    for (const rel of removed) await removeRel(spec, rel);
+    const local = await listLocal(spec);
+    const seen = new Map();
+    let incomplete = false;
+    for (const [rel, full] of local) {
+      const stat = await fs.promises.stat(full).catch(() => null);
+      const data = stat ? await fs.promises.readFile(full).catch(() => null) : null;
+      if (!data) { incomplete = true; continue; }
+      const sha = sha256(data);
+      seen.set(rel, { size: stat.size, mtimeMs: stat.mtimeMs, sha });
+      if (next.manifest[rel] === sha) continue;
+      const fileRowsOut = spec.appendOnly?.test(rel)
+        ? appendSegmentRows(spec.store, rel, data, {
+          ...(extendsVersion(data, next.manifest[rel], next.sizes[rel]) ? { base: next.manifest[rel], offset: next.sizes[rel] } : {}),
+          epoch: Number(next.epochs[rel]) || 0, modifiedAt: stat.mtimeMs,
+        })
+        : fileRows(spec.store, rel, data, { modifiedAt: stat.mtimeMs, identityExtra: { pushId } });
+      // G1.5: never let the outbox caps drop a row; what does not fit stays local for the next release.
+      if (!(await outboxRoomFor(fileRowsOut, client, deadline))) { incomplete = true; continue; }
+      enqueueBigQueryRows('files', fileRowsOut);
+      await flushBigQueryBuffer();
+      rows.push(...fileRowsOut);
+      next.manifest[rel] = sha;
+      next.sizes[rel] = data.length;
+    }
+    const keys = [...(carried?.keys || []), ...rows.map(row => row.dedup_key)];
+    let outcome = 'unchanged';
+    if (keys.length) {
+      await flushBigQueryBuffer();
+      let error = null;
+      while (Date.now() < deadline) {
+        const flushed = await flushBigQueryOutbox({ loader: client, force: true }).catch(failure => ({ error: failure?.message || String(failure) }));
+        error = flushed?.error || null;
+        if (error) break;
+        if (!flushed?.skipped && !flushed?.remainingBatches) break;
+        await sleep(500);
+      }
+      const own = recordedRange(rows);
+      const los = [own.lo, carried?.lo].filter(Number.isFinite);
+      const his = [own.hi, carried?.hi].filter(Number.isFinite);
+      const range = los.length && his.length ? { lo: Math.min(...los), hi: Math.max(...his) } : {};
+      const present = error ? new Set() : await presentKeys(client, spec.store, keys, range).catch(() => new Set());
+      if (!keys.every(key => present.has(key))) {
+        log(`[bigquery] ${spec.store}: push not confirmed${error ? ` (${error})` : ''}; the local copy stays and is pushed again next quit.`);
+        state.pending = { manifest: next.manifest, sizes: next.sizes, epochs: next.epochs, keys, ...range };
+        delete state.cleared;
+        await writeState(file, state);
+        return { store: spec.store, outcome: 'kept', pushed: 0, deleted: 0, kept: local.size };
+      }
+      outcome = 'pushed';
+    }
+    state.manifest = next.manifest;
+    state.sizes = next.sizes;
+    state.epochs = next.epochs;
+    state.removed = (Array.isArray(state.removed) ? state.removed : []).filter(rel => !removed.includes(rel) && next.manifest[rel]);
+    state.pushedAt = now();
+    delete state.pending;
+    delete state.cleared;
+    if (incomplete || state.removed.length) {
+      // Some files did not fit this quit (or were removed during it): everything stays for the next release.
+      log(`[bigquery] ${spec.store}: part of the push did not fit this quit; the local copy stays and the rest is pushed next quit.`);
+      state.pending = { manifest: state.manifest, keys: [] };
+      await writeState(file, state);
+      return { store: spec.store, outcome: rows.length ? 'kept' : outcome, pushed: rows.length, deleted: 0, kept: local.size };
+    }
+    if (verify && !(await Promise.resolve(verify([...local.keys()])).catch(() => false))) {
+      log(`[bigquery] ${spec.store}: the copy in BigQuery did not verify; the local copy stays.`);
+      state.pending = { manifest: state.manifest, keys: [] };
+      await writeState(file, state);
+      return { store: spec.store, outcome: 'kept', pushed: rows.length, deleted: 0, kept: local.size };
+    }
+    state.deleting = true;
+    await writeState(file, state);
+    let deleted = 0;
+    let kept = 0;
+    const after = await listLocal(spec);
+    let same = after.size === seen.size;
+    for (const [rel, full] of after) {
+      if (!same) break;
+      const stat = await fs.promises.stat(full).catch(() => null);
+      const before = seen.get(rel);
+      same = !!stat && !!before && stat.size === before.size && stat.mtimeMs === before.mtimeMs && state.manifest[rel] === before.sha;
+    }
+    if (same) {
+      for (const rel of after.keys()) { await removeRel(spec, rel); deleted += 1; }
+      await fs.promises.rm(spec.dir, { recursive: true, force: true });
+      state.cleared = true;
+    } else {
+      kept = after.size;
+      state.pending = { manifest: state.manifest, keys: [] };
+    }
+    delete state.deleting;
+    await writeState(file, state);
+    return { store: spec.store, outcome, pushed: rows.length, deleted, kept };
+  }, FOLDER_LOCK);
+  viewCache.delete(spec.store);
+  return result;
+}
+
+/** Forget a folder this process opened without releasing it again (the migration's own open). */
+export async function forgetBigQueryFolder(spec) {
+  opened.delete(spec.store);
+  lazyMeta.delete(spec.store);
+  try { await spec.onClose?.(); } catch { /* the hooks only route reads */ }
+}
+
 /** Open every folder at once; resolves once all are on disk (rejects if any fails). */
 export async function openBigQueryFolders(specs, options = {}) {
   const settled = await Promise.allSettled(specs.map(spec => openBigQueryFolder(spec, options)));
@@ -613,7 +1172,12 @@ export async function releaseBigQueryFolders({ budgetMs = 20000, ...options } = 
     try {
       results.push(await (records ? releaseBigQueryRecordSet : releaseBigQueryFolder)(spec, { ...options, deadline }));
     } catch (error) { options.log?.(`[bigquery] ${spec.store}: release failed: ${error?.message || error}`); }
-    if (records) forgetBigQueryRecordSet(spec); else opened.delete(spec.store);
+    if (records) forgetBigQueryRecordSet(spec);
+    else {
+      opened.delete(spec.store);
+      lazyMeta.delete(spec.store);
+      try { await spec.onClose?.(); } catch { /* the hooks only route reads */ }
+    }
   }
   return results;
 }

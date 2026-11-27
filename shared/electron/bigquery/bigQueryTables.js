@@ -67,6 +67,9 @@ export const BIGQUERY_TABLES = Object.freeze({
   // Whole files of file-shaped stores (career snapshots, bug reports, posting
   // texts, AI replay samples, test-run outputs). A file over the cell limit is
   // split into ordered chunks; concatenate `content` by chunk_index to rebuild it.
+  // An append segment (job-stream day files, bigQueryFolderStore.js) holds only
+  // the bytes appended after `segment_offset` to the version `base_sha256`;
+  // `content_sha256` and `size_bytes` are those of the whole file after it.
   files: {
     description: 'Whole-file copies of file-shaped stores; large files split into ordered chunks.',
     clustering: ['store'],
@@ -75,6 +78,7 @@ export const BIGQUERY_TABLES = Object.freeze({
       col('store', 'STRING', 'REQUIRED'), col('rel_path', 'STRING', 'REQUIRED'),
       col('content_sha256'), col('size_bytes', 'INT64'), col('modified_at', 'TIMESTAMP'),
       col('encoding'), col('chunk_index', 'INT64'), col('chunk_count', 'INT64'), col('content'),
+      col('base_sha256'), col('segment_offset', 'INT64'),
     ],
   },
   // Hot record sets (bigQueryRecordSet.js; docs/bigquery-storage-design.md,

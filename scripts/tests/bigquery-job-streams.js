@@ -1,0 +1,581 @@
+// Job listing streams on the BigQuery folder store (docs/bigquery-storage-design.md,
+// "Hot stores: BigQuery only", Store 3): a lazy folder whose day files are
+// fetched only when a reader needs them, append segments stored once, no
+// tombstones for unfetched days, the day-listing and per-day fetch hooks, the
+// send index, the G0 guards, both apps open, crashes, and the migration.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { configureBigQueryOutbox, flushBigQueryOutbox } from '../../shared/electron/bigquery/bigQueryOutbox.js';
+import {
+  appendSegmentRows,
+  folderStateFile,
+  isBigQueryFolderOpen,
+  jobAppBigQueryFolders,
+  jobStreamsFolderSpec,
+  openBigQueryFolder,
+  openJobAppBigQueryFolders,
+  readBigQueryLazyFiles,
+  releaseBigQueryFolder,
+  releaseBigQueryFolders,
+} from '../../shared/electron/bigquery/bigQueryFolderStore.js';
+import { moveJobStreamsToBigQuery } from '../../shared/electron/bigquery/bigQueryHotMove.js';
+import {
+  JOB_LISTING_STREAM_INDEX_FILE,
+  JOB_LISTING_STREAM_RETENTION_MS,
+  appendJobListingStreamRecords,
+  configureJobListingStreamStorage,
+  jobListingStreamKey,
+  jobListingStreamTailPosition,
+  jobListingStreamWriteRefused,
+  listJobListingStreams,
+  pruneJobListingStream,
+  readJobListingStream,
+  readJobListingStreamIndex,
+  readLatestJobListingStreamStatus,
+  removeJobListingStream,
+  runJobListingStreamMaintenance,
+} from '../../shared/electron/ipc/jobListingStream.js';
+import { sendListingsToStream } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
+
+const DAY = 24 * 60 * 60 * 1000;
+const T0 = Date.UTC(2026, 10, 20, 12, 0, 0);
+const ms = value => Date.parse(value?.value ?? value);
+const isAlive = () => true;
+
+// An in-memory `files` table. Each query is recognised by its leading comment
+// and answered the way the SQL would, partition filters included, so a range
+// that misses a row's day misses the row.
+function fakeFilesBigQuery() {
+  const rows = [];
+  const queries = [];
+  const fake = {
+    rows,
+    queries,
+    failLoad: null,
+    failQuery: null,
+    ensured: 0,
+    tableRef: table => `\`${table}\``,
+    async ensureTables() { fake.ensured += 1; },
+    async load({ table, filePath }) {
+      if (fake.failLoad) throw fake.failLoad();
+      rows.push(...fs.readFileSync(filePath, 'utf8').split('\n').filter(Boolean).map(line => ({ ...JSON.parse(line), _table: table })));
+      return { ok: true };
+    },
+    async query({ query, params }) {
+      const kind = query.split('\n')[0];
+      queries.push({ kind, params, query });
+      if (fake.failQuery) throw fake.failQuery();
+      const files = rows.filter(row => row._table === 'files' && row.store === params.store);
+      const inRanges = (row) => {
+        const ranges = Object.keys(params).filter(key => /^lo\d+$/.test(key)).map(key => [params[key], params[`hi${key.slice(2)}`]]);
+        return ranges.some(([lo, hi]) => ms(row.recorded_at) >= lo && ms(row.recorded_at) <= hi);
+      };
+      if (kind === '-- files:versions') {
+        const rels = params.rels ? new Set(params.rels) : null;
+        return { rows: files.filter(row => !rels || rels.has(row.rel_path)).map(row => Object.fromEntries(Object.entries(row).filter(([key]) => !['content', '_table', 'dedup_key'].includes(key)))) };
+      }
+      if (kind === '-- files:contents') {
+        const shas = new Set(params.shas);
+        const grouped = new Map();
+        for (const row of files.filter(item => shas.has(item.content_sha256) && inRanges(item))) {
+          grouped.set([row.rel_path, row.chunk_index, row.content_sha256, row.base_sha256 ?? '', row.segment_offset ?? ''].join('\n'), row);
+        }
+        return { rows: [...grouped.values()].map(row => ({ rel_path: row.rel_path, chunk_index: row.chunk_index, content_sha256: row.content_sha256, base_sha256: row.base_sha256 ?? null, segment_offset: row.segment_offset ?? null, content: row.content })) };
+      }
+      if (kind === '-- files:present') {
+        const keys = new Set(params.keys);
+        const ranged = Number.isFinite(params.lo);
+        return { rows: [...new Set(files.filter(row => keys.has(row.dedup_key) && (!ranged || (ms(row.recorded_at) >= params.lo && ms(row.recorded_at) <= params.hi))).map(row => row.dedup_key))].map(dedup_key => ({ dedup_key })) };
+      }
+      if (kind.startsWith('-- hot_records')) return { rows: [] };
+      throw new Error(`unexpected query ${kind}`);
+    },
+  };
+  return fake;
+}
+
+async function withShared(fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bigquery-job-streams-'));
+  const sharedRoot = path.join(dir, 'infinite-canvas-shared');
+  fs.mkdirSync(sharedRoot, { recursive: true });
+  let clock = 1800000000000;
+  try {
+    configureBigQueryOutbox({ root: sharedRoot, app: 'test', now: () => (clock += 1000) });
+    return await fn({ dir, sharedRoot, spec: jobStreamsFolderSpec({ sharedRoot }) });
+  } finally {
+    await releaseBigQueryFolders({ client: { tableRef: t => t, query: async () => ({ rows: [] }) }, budgetMs: 1 }).catch(() => {});
+    configureJobListingStreamStorage(null);
+    configureBigQueryOutbox({ root: null });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const job = (n, extra = {}) => ({
+  title: `Engineer ${n}`, company: 'Example Co', location: 'Toronto, ON', source: 'indeed',
+  url: `https://www.indeed.com/viewjob?jk=${String(n).padStart(16, '0')}`, snippet: '', ...extra,
+});
+const listing = (n, runId = 'run-1', extra = {}) => ({ type: 'listing', runId, sourceId: 'indeed', query: 'Engineer', queryIndex: 0, page: 1, job: job(n), ...extra });
+
+/** Every file under the streams folder: relPath -> utf8 content. */
+const readTree = (root) => {
+  const out = {};
+  const visit = (current) => {
+    if (!fs.existsSync(current)) return;
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) visit(full); else out[path.relative(root, full).split(path.sep).join('/')] = fs.readFileSync(full, 'utf8');
+    }
+  };
+  visit(root);
+  return out;
+};
+
+/** What a Board sees: every record from the start, in pages, with its next position. */
+async function readAll(root, streamId, from = null) {
+  const out = [];
+  for (let position = from, atEnd = false; !atEnd;) {
+    const read = await readJobListingStream(root, streamId, position, { limit: 3 });
+    out.push(...read.records);
+    position = read.position;
+    atEnd = read.atEnd || read.records.length === 0;
+  }
+  return out;
+}
+
+async function writeTwoDays(root, streamId = 'search-1') {
+  await appendJobListingStreamRecords(root, streamId, [{ type: 'status', code: 'run-started', runId: 'run-1', run: { q: 1 } }, listing(1), listing(2)], { now: T0, label: 'Product roles' });
+  await appendJobListingStreamRecords(root, streamId, [listing(3, 'run-1', { job: job(3, { snippet: 'Builds things' }) })], { now: T0 + 1000 });
+  await appendJobListingStreamRecords(root, streamId, [listing(4, 'run-2'), { type: 'status', code: 'run-finished', runId: 'run-2' }], { now: T0 + DAY });
+}
+
+const streamDir = (spec, streamId = 'search-1') => path.join(spec.dir, jobListingStreamKey(streamId));
+const day = at => new Date(at).toISOString().slice(0, 10);
+
+export default [{
+  name: 'job streams: a lazy spec before seen history, shared, released after the other folders',
+  async run() {
+    const sharedRoot = '/x/infinite-canvas-shared';
+    const specs = jobAppBigQueryFolders({ sharedRoot, userData: '/x/Job Board' });
+    const streams = specs.find(spec => spec.store === 'folder:infinite-canvas-shared/job-streams');
+    assert.ok(streams);
+    assert.equal(streams.dir, path.join(sharedRoot, 'job-streams'));
+    assert.equal(streams.shared, true);
+    assert.equal(streams.rank, 3, 'after verdicts (0), seen history (1) and the other folders (2)');
+    assert.equal(streams.files, undefined);
+    assert.ok(streams.lazy.test('abc/2026-11-27.jsonl') && !streams.lazy.test('abc/stream.json') && !streams.lazy.test(`abc/${JOB_LISTING_STREAM_INDEX_FILE}`));
+    assert.ok(streams.appendOnly.test('abc/2026-11-27.jsonl') && streams.appendOnly.test(`abc/${JOB_LISTING_STREAM_INDEX_FILE}`) && !streams.appendOnly.test('abc/stream.json'));
+    assert.equal(specs[specs.length - 1].store, 'folder:infinite-canvas-shared/jobs-history', 'seen history stays last');
+  },
+}, {
+  name: 'job streams: pushed and deleted at quit; the next open fetches only stream.json and the index, and a Board reads exactly what it read before',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      const options = { client, pid: 11, isAlive };
+      assert.equal((await openBigQueryFolder(spec, options)).source, 'bigquery');
+      assert.equal(client.ensured, 1, 'new columns are added before phase 1 names them');
+      await writeTwoDays(spec.dir);
+      const before = readTree(spec.dir);
+      const seen = await readAll(spec.dir, 'search-1');
+      const position = seen[1].next;
+      const streams = await listJobListingStreams(spec.dir);
+      const status = await readLatestJobListingStreamStatus(spec.dir, 'search-1');
+      const released = await releaseBigQueryFolder(spec, options);
+      assert.equal(released.outcome, 'pushed');
+      assert.equal(fs.existsSync(spec.dir), false, 'nothing is left on disk once BigQuery holds it');
+
+      client.queries.length = 0;
+      assert.equal((await openBigQueryFolder(spec, options)).source, 'bigquery');
+      const opened = readTree(spec.dir);
+      const key = jobListingStreamKey('search-1');
+      assert.deepEqual(Object.keys(opened).sort(), [`${key}/${JOB_LISTING_STREAM_INDEX_FILE}`, `${key}/stream.json`], 'day files stay in BigQuery');
+      assert.deepEqual(await listJobListingStreams(spec.dir), streams);
+      assert.deepEqual(await readLatestJobListingStreamStatus(spec.dir, 'search-1'), status, 'the status read fetches the newest day');
+      assert.deepEqual(await readAll(spec.dir, 'search-1', position), seen.slice(2), 'a saved position reads on exactly as before');
+      assert.deepEqual(await readAll(spec.dir, 'search-1'), seen, 'and so does a new reader');
+      assert.deepEqual(readTree(spec.dir), before, 'every fetched file is byte for byte what was pushed');
+
+      // Restart again without reading anything: release changes nothing in BigQuery and deletes the local copy.
+      const rows = client.rows.length;
+      assert.equal((await releaseBigQueryFolder(spec, options)).outcome, 'unchanged');
+      await openBigQueryFolder(spec, options);
+      assert.equal(client.rows.length, rows);
+      assert.deepEqual(await readAll(spec.dir, 'search-1'), seen);
+    });
+  },
+}, {
+  name: 'job streams: a day that grows across sessions is pushed as append segments, stored once, and rebuilt through its chain',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      const options = { client, pid: 21, isAlive };
+      await openBigQueryFolder(spec, options);
+      await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(1), listing(2)], { now: T0 });
+      await releaseBigQueryFolder(spec, options);
+      for (let n = 3; n <= 5; n += 1) {
+        await openBigQueryFolder(spec, options);
+        await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(n)], { now: T0 + n * 1000 });
+        assert.equal((await releaseBigQueryFolder(spec, options)).outcome, 'pushed');
+      }
+      const rel = `${jobListingStreamKey('search-1')}/${day(T0)}.jsonl`;
+      const dayRows = client.rows.filter(row => row.rel_path === rel);
+      assert.equal(dayRows.filter(row => !row.base_sha256).length, 1, 'one whole push');
+      assert.equal(dayRows.filter(row => row.base_sha256).length, 3, 'then one segment per session');
+      await openBigQueryFolder(spec, options);
+      const rebuilt = await readAll(spec.dir, 'search-1');
+      assert.deepEqual(rebuilt.map(record => record.job.title), [1, 2, 3, 4, 5].map(n => `Engineer ${n}`));
+      const stored = dayRows.reduce((total, row) => total + Buffer.byteLength(row.content, 'utf8'), 0);
+      assert.equal(stored, fs.statSync(path.join(spec.dir, ...rel.split('/'))).size, 'each byte of the day is stored once');
+      assert.equal(new Set(client.rows.map(row => row.dedup_key)).size, client.rows.length, 'no row is stored twice');
+
+      // A broken chain is never served as the file.
+      const segment = client.rows.find(row => row.rel_path === rel && row.base_sha256);
+      const original = segment.content;
+      segment.content = original.replace('Engineer', 'EngineeR');
+      await assert.rejects(readBigQueryLazyFiles(spec, [[rel, JSON.parse(fs.readFileSync(folderStateFile(spec), 'utf8')).manifest[rel]]], { client }), /does not match its hash/);
+      segment.content = original;
+    });
+  },
+}, {
+  name: 'job streams: segment rows are content-derived (no pushId) and a segment only appends to the version it names',
+  run() {
+    const data = Buffer.from('a\nbb\nccc\n');
+    const whole = appendSegmentRows('s', 'k/2026-11-20.jsonl', data.subarray(0, 5), { modifiedAt: 5 });
+    const again = appendSegmentRows('s', 'k/2026-11-20.jsonl', data.subarray(0, 5), { modifiedAt: 9 });
+    assert.equal(whole[0].dedup_key, again[0].dedup_key, 're-sending the same bytes makes the same row key');
+    const seg = appendSegmentRows('s', 'k/2026-11-20.jsonl', data, { base: whole[0].content_sha256, offset: 5, modifiedAt: 9 });
+    assert.equal(seg[0].content, 'ccc\n');
+    assert.equal(seg[0].segment_offset, 5);
+    assert.equal(seg[0].size_bytes, data.length);
+    assert.notEqual(appendSegmentRows('s', 'k/2026-11-20.jsonl', data.subarray(0, 5), { epoch: 1 })[0].dedup_key, whole[0].dedup_key, 'a file re-created after a tombstone is a new row');
+    // Bytes that are not whole UTF-8 (a torn multi-byte character) travel as base64.
+    const torn = Buffer.concat([Buffer.from('x'), Buffer.from('é').subarray(0, 1)]);
+    assert.equal(appendSegmentRows('s', 'k/2026-11-21.jsonl', torn)[0].encoding, 'base64');
+    // Chunks never split a surrogate pair.
+    const emoji = Buffer.from('ab\u{1F600}cd\n');
+    const chunks = appendSegmentRows('s', 'k/2026-11-22.jsonl', emoji, { chunkChars: 3 });
+    assert.equal(chunks.map(row => row.content).join(''), emoji.toString('utf8'));
+    assert.ok(chunks.every(row => !/[\uD800-\uDBFF]$/.test(row.content)));
+  },
+}, {
+  name: 'job streams: a missed quit keeps the files; the re-push reuses the queued rows and stores nothing twice',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      const options = { client, pid: 31, isAlive };
+      await openBigQueryFolder(spec, options);
+      await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(1)], { now: T0 });
+      await releaseBigQueryFolder(spec, options);
+      await openBigQueryFolder(spec, options);
+      await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(2)], { now: T0 + 1000 });
+      client.failLoad = () => new Error('network down');
+      const kept = await releaseBigQueryFolder(spec, { ...options, deadline: Date.now() + 600 });
+      assert.equal(kept.outcome, 'kept');
+      assert.ok(fs.existsSync(streamDir(spec)), 'the local copy stays');
+      const state = JSON.parse(fs.readFileSync(folderStateFile(spec), 'utf8'));
+      assert.ok(state.pending.keys.length && state.pending.sizes);
+      client.failLoad = null;
+      // The next start opens the files as they are (a missed push is not stray).
+      assert.equal((await openBigQueryFolder(spec, options)).source, 'disk');
+      await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(3)], { now: T0 + 2000 });
+      assert.equal((await releaseBigQueryFolder(spec, options)).outcome, 'pushed');
+      assert.equal(new Set(client.rows.map(row => row.dedup_key)).size, client.rows.length, 'the queued rows loaded once');
+      const rel = `${jobListingStreamKey('search-1')}/${day(T0)}.jsonl`;
+      await openBigQueryFolder(spec, options);
+      const size = (await readAll(spec.dir, 'search-1')).length && fs.statSync(path.join(spec.dir, ...rel.split('/'))).size;
+      const stored = client.rows.filter(row => row.rel_path === rel).reduce((total, row) => total + Buffer.byteLength(row.content, 'utf8'), 0);
+      assert.equal(stored, size, 'the day is stored once although its push spanned two quits');
+      assert.deepEqual((await readAll(spec.dir, 'search-1')).map(record => record.job.title), ['Engineer 1', 'Engineer 2', 'Engineer 3']);
+
+      // A push that loaded after its quit is adopted, not repeated.
+      await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(4)], { now: T0 + 3000 });
+      client.failLoad = () => new Error('network down');
+      assert.equal((await releaseBigQueryFolder(spec, { ...options, deadline: Date.now() + 600 })).outcome, 'kept');
+      client.failLoad = null;
+      await flushBigQueryOutbox({ loader: client, force: true });
+      const rows = client.rows.length;
+      await openBigQueryFolder(spec, options);
+      const adopted = await releaseBigQueryFolder(spec, options);
+      assert.equal(adopted.outcome, 'unchanged');
+      assert.equal(client.rows.length, rows);
+      assert.equal(fs.existsSync(spec.dir), false);
+    });
+  },
+}, {
+  name: 'job streams: a release never tombstones a day nobody fetched; a pruned remote day is tombstoned without a download',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      const options = { client, pid: 41, isAlive };
+      await openBigQueryFolder(spec, options);
+      for (let d = 0; d < 3; d += 1) await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(d + 1)], { now: T0 + d * DAY });
+      await releaseBigQueryFolder(spec, options);
+      // A session that only appends today.
+      await openBigQueryFolder(spec, options);
+      await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(9)], { now: T0 + 3 * DAY });
+      assert.equal((await releaseBigQueryFolder(spec, options)).outcome, 'pushed');
+      assert.equal(client.rows.filter(row => row.encoding === 'deleted').length, 0, 'the three unfetched days are not tombstoned');
+      await openBigQueryFolder(spec, options);
+      assert.deepEqual((await readAll(spec.dir, 'search-1')).map(record => record.job.title), ['Engineer 1', 'Engineer 2', 'Engineer 3', 'Engineer 9']);
+      await releaseBigQueryFolder(spec, options);
+
+      // Age pruning of days only BigQuery holds: recorded, never downloaded.
+      await openBigQueryFolder(spec, options);
+      client.queries.length = 0;
+      const now = T0 + 1 * DAY + JOB_LISTING_STREAM_RETENTION_MS + DAY;
+      const pruned = await runJobListingStreamMaintenance(spec.dir, { now });
+      assert.equal(pruned.ageRemoved, 2);
+      assert.ok(pruned.bytesBefore > 0, 'remote days count at the size BigQuery holds');
+      assert.equal(client.queries.filter(query => query.kind === '-- files:contents').length, 0, 'nothing was fetched to prune');
+      // A reader behind the removed days continues from the oldest kept day, as on disk.
+      assert.deepEqual((await readJobListingStream(spec.dir, 'search-1', { day: day(T0), offset: 0 })).records.map(record => record.job.title), ['Engineer 3', 'Engineer 9']);
+      await releaseBigQueryFolder(spec, options);
+      assert.equal(client.rows.filter(row => row.encoding === 'deleted').length, 2);
+      await openBigQueryFolder(spec, options);
+      assert.deepEqual((await readAll(spec.dir, 'search-1')).map(record => record.job.title), ['Engineer 3', 'Engineer 9']);
+      // The byte cap removes the oldest remote day the same way.
+      const capped = await runJobListingStreamMaintenance(spec.dir, { now: T0 + 3 * DAY, maxBytes: 1 });
+      assert.equal(capped.capRemoved, 1, 'the newest day is never removed');
+      // A removed stream is tombstoned whole.
+      assert.equal(await removeJobListingStream(spec.dir, 'search-1'), true);
+      assert.equal(fs.existsSync(streamDir(spec)), false);
+      await releaseBigQueryFolder(spec, options);
+      await openBigQueryFolder(spec, options);
+      assert.deepEqual(await listJobListingStreams(spec.dir), []);
+      assert.deepEqual(await readAll(spec.dir, 'search-1'), []);
+    });
+  },
+}, {
+  name: 'job streams: a reader never moves past a day only BigQuery holds; at the end of one nothing is fetched',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      const options = { client, pid: 51, isAlive };
+      await openBigQueryFolder(spec, options);
+      await writeTwoDays(spec.dir);
+      const all = await readAll(spec.dir, 'search-1');
+      const endOfFirstDay = all[3].next;
+      await releaseBigQueryFolder(spec, options);
+      await openBigQueryFolder(spec, options);
+      client.queries.length = 0;
+      // Positioned at the end of day 1 (remote): continues into day 2 without fetching day 1.
+      const fetched = [];
+      const query = client.query;
+      client.query = async (options2) => { if (options2.query.startsWith('-- files:contents')) fetched.push(...options2.params.shas); return query(options2); };
+      const read = await readJobListingStream(spec.dir, 'search-1', endOfFirstDay);
+      assert.deepEqual(read.records.map(record => record.job?.title ?? record.code), ['Engineer 4', 'run-finished']);
+      assert.equal(fetched.length, 1, 'only day 2 was fetched');
+      assert.equal(fs.existsSync(path.join(streamDir(spec), `${day(T0)}.jsonl`)), false);
+      // A failed fetch throws; the reader stays where it was.
+      client.failQuery = () => new Error('offline');
+      await assert.rejects(readJobListingStream(spec.dir, 'search-1', null), /offline/);
+      assert.equal((await readLatestJobListingStreamStatus(spec.dir, 'search-1')).code, 'run-finished', 'day 2 is local now');
+      fs.rmSync(path.join(streamDir(spec), `${day(T0 + DAY)}.jsonl`));
+      assert.equal(await readLatestJobListingStreamStatus(spec.dir, 'search-1'), null, 'an unknown status is not guessed from an older day');
+      client.failQuery = null;
+      const tail = await jobListingStreamTailPosition(spec.dir, 'search-1');
+      assert.deepEqual(tail.position, { day: day(T0), offset: 0 }, 'tail sizes come from the manifest');
+      assert.equal((await readAll(spec.dir, 'search-1')).length, all.length);
+    });
+  },
+}, {
+  name: 'job streams: a crash mid-run reopens as disk; a crash mid-fetch or mid-delete never half-opens; .partial files are scratch',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      await openBigQueryFolder(spec, { client, pid: 61, isAlive });
+      await writeTwoDays(spec.dir);
+      const written = readTree(spec.dir);
+      // pid 61 dies with the files on disk.
+      assert.equal((await openBigQueryFolder(spec, { client, pid: 62, isAlive: pid => pid === 62 })).source, 'disk');
+      assert.deepEqual(readTree(spec.dir), written);
+      await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(7, 'run-2')], { now: T0 + DAY + 5 });
+      const grown = readTree(spec.dir);
+      assert.equal((await releaseBigQueryFolder(spec, { client, pid: 62, isAlive: pid => pid === 62 })).outcome, 'pushed');
+
+      // Crash while fetching the small files: the state still says hydrating.
+      const stateFile = folderStateFile(spec);
+      const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      const meta = `${jobListingStreamKey('search-1')}/stream.json`;
+      fs.mkdirSync(streamDir(spec), { recursive: true });
+      fs.writeFileSync(path.join(spec.dir, ...meta.split('/')), '{"half');
+      fs.writeFileSync(path.join(streamDir(spec), `${day(T0)}.jsonl.abc.partial`), 'scratch');
+      fs.writeFileSync(stateFile, JSON.stringify({ ...state, cleared: undefined, hydrating: { files: [meta] } }));
+      assert.equal((await openBigQueryFolder(spec, { client, pid: 63, isAlive: pid => pid === 63 })).source, 'bigquery', 'redone, not opened as disk');
+      assert.equal(readTree(spec.dir)[meta], grown[meta]);
+      assert.deepEqual((await readAll(spec.dir, 'search-1')).map(record => record.job?.title ?? record.code), ['run-started', 'Engineer 1', 'Engineer 2', 'Engineer 3', 'Engineer 4', 'run-finished', 'Engineer 7']);
+      await releaseBigQueryFolder(spec, { client, pid: 63, isAlive: pid => pid === 63 });
+
+      // Crash mid-delete: a file that still matches BigQuery goes; the store rebuilds.
+      const pushed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      fs.mkdirSync(streamDir(spec), { recursive: true });
+      fs.writeFileSync(path.join(spec.dir, ...meta.split('/')), grown[meta]);
+      fs.writeFileSync(stateFile, JSON.stringify({ ...pushed, cleared: undefined, leases: [], deleting: true }));
+      assert.equal((await openBigQueryFolder(spec, { client, pid: 64, isAlive: pid => pid === 64 })).source, 'bigquery');
+      assert.equal((await readAll(spec.dir, 'search-1')).length, 7);
+    });
+  },
+}, {
+  name: 'job streams: both apps open share one copy; a day one fetched the other reuses; only the last out pushes',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      await openBigQueryFolder(spec, { client, pid: 71, isAlive });
+      await writeTwoDays(spec.dir);
+      await releaseBigQueryFolder(spec, { client, pid: 71, isAlive });
+      assert.equal((await openBigQueryFolder(spec, { client, pid: 72, isAlive, app: 'job-search' })).source, 'bigquery');
+      client.queries.length = 0;
+      assert.equal((await openBigQueryFolder(spec, { client, pid: 73, isAlive, app: 'job-board' })).source, 'shared');
+      assert.deepEqual(client.queries, [], 'the second app reads nothing at open');
+      const seen = await readAll(spec.dir, 'search-1');
+      const contents = client.queries.filter(query => query.kind === '-- files:contents').length;
+      assert.equal((await readAll(spec.dir, 'search-1')).length, seen.length);
+      assert.equal(client.queries.filter(query => query.kind === '-- files:contents').length, contents, 'fetched once, then read from disk');
+      await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(8, 'run-3')], { now: T0 + 2 * DAY });
+      assert.equal((await releaseBigQueryFolder(spec, { client, pid: 73, isAlive })).outcome, 'in-use');
+      assert.ok(fs.existsSync(streamDir(spec)));
+      assert.equal((await releaseBigQueryFolder(spec, { client, pid: 72, isAlive, otherAppRunning: () => true })).outcome, 'in-use', 'an older build of the other app takes no lease');
+      assert.equal((await openBigQueryFolder(spec, { client, pid: 74, isAlive })).source, 'disk');
+      assert.equal((await releaseBigQueryFolder(spec, { client, pid: 74, isAlive })).outcome, 'pushed');
+      await openBigQueryFolder(spec, { client, pid: 75, isAlive });
+      assert.deepEqual((await readAll(spec.dir, 'search-1')).map(record => record.job?.title ?? record.code), [...seen.map(record => record.job?.title ?? record.code), 'Engineer 8']);
+    });
+  },
+}, {
+  name: 'job streams (G0): a process that did not open the store writes nothing; a contradicting stray day stops the open; BigQuery off works as before',
+  async run() {
+    await withShared(async ({ dir, sharedRoot, spec }) => {
+      const client = fakeFilesBigQuery();
+      assert.equal(jobListingStreamWriteRefused(spec.dir), false, 'no state file: never moved');
+      assert.equal(await openJobAppBigQueryFolders({ sharedRoot, userData: path.join(dir, 'Job Search'), client, app: 'job-search', ask: async () => 'quit' }), true);
+      assert.equal(isBigQueryFolderOpen(spec), true);
+      await writeTwoDays(spec.dir);
+      const results = await releaseBigQueryFolders({ client, budgetMs: 5000 });
+      const order = results.map(result => result.store);
+      assert.ok(order.indexOf(spec.store) > order.indexOf('folder:infinite-canvas-shared/jobs-history'));
+      assert.ok(order.indexOf(spec.store) > order.indexOf('folder:infinite-canvas-shared/career-snapshot-store'));
+      assert.equal(order.indexOf(spec.store), order.length - 1, 'streams go last');
+      // After the quit: writes are refused until the next open.
+      assert.equal(jobListingStreamWriteRefused(spec.dir), true);
+      await assert.rejects(appendJobListingStreamRecords(spec.dir, 'search-1', [listing(5)], { now: T0 + 2 * DAY }), /did not open/);
+      assert.deepEqual(await runJobListingStreamMaintenance(spec.dir, { now: T0 + 90 * DAY }), { ageRemoved: 0, capRemoved: 0, bytesBefore: 0, bytesAfter: 0, streams: 0 });
+      assert.equal(await removeJobListingStream(spec.dir, 'search-1'), false);
+      assert.equal(fs.existsSync(spec.dir), false, 'no fresh file in the real root');
+
+      // A lease-less writer (an older build) wrote a day BigQuery holds differently: the open stops, naming it.
+      const key = jobListingStreamKey('search-1');
+      fs.mkdirSync(path.join(spec.dir, key), { recursive: true });
+      fs.writeFileSync(path.join(spec.dir, key, `${day(T0)}.jsonl`), '{"v":1,"type":"listing"}\n');
+      await assert.rejects(openBigQueryFolder(spec, { client, pid: 81, isAlive }), new RegExp(`${key}/${day(T0)}\\.jsonl.*did not open the store`));
+      // One that only extends BigQuery's version (or a day it does not hold) is kept and pushed.
+      fs.rmSync(path.join(spec.dir, key, `${day(T0)}.jsonl`));
+      const later = day(T0 + 5 * DAY);
+      fs.writeFileSync(path.join(spec.dir, key, `${later}.jsonl`), `${JSON.stringify({ v: 1, type: 'status', at: T0 + 5 * DAY, code: 'run-finished', runId: 'x' })}\n`);
+      assert.equal((await openBigQueryFolder(spec, { client, pid: 81, isAlive, log: () => {} })).source, 'disk');
+      assert.equal((await readAll(spec.dir, 'search-1')).length, 7);
+      await releaseBigQueryFolder(spec, { client, pid: 81, isAlive });
+
+      // BigQuery off (INFINITE_CANVAS_BIGQUERY=0 runs in a throwaway shared root): no state file, no hooks, plain files.
+      configureJobListingStreamStorage(null);
+      const offRoot = path.join(dir, 'unleased', 'job-streams');
+      await writeTwoDays(offRoot);
+      assert.equal((await readAll(offRoot, 'search-1')).length, 6);
+      assert.equal((await pruneJobListingStream(offRoot, 'search-1', { now: T0 + DAY + JOB_LISTING_STREAM_RETENTION_MS })), 1);
+    });
+  },
+}, {
+  name: 'job streams: sendListingsToStream with the send index gives exactly what the full read gives',
+  async run() {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'job-streams-index-'));
+    try {
+      const root = path.join(base, 'a');
+      // Several runs over several days, updates, text arriving late, a torn line, a status-only run.
+      await appendJobListingStreamRecords(root, 's', [{ type: 'status', code: 'run-started', runId: 'r1', run: {} }, listing(1, 'r1'), listing(2, 'r1')], { now: T0 });
+      await appendJobListingStreamRecords(root, 's', [listing(2, 'r2', { job: job(2, { snippet: 'Has text' }) })], { now: T0 + DAY });
+      await appendJobListingStreamRecords(root, 's', [listing(3, 'r1')], { now: T0 + DAY + 10 });
+      fs.appendFileSync(path.join(root, jobListingStreamKey('s'), `${day(T0 + DAY)}.jsonl`), '{"v":1,"type":"listing","key":"torn"');
+      await appendJobListingStreamRecords(root, 's', [{ type: 'status', code: 'run-started', runId: 'r3', run: {} }], { now: T0 + 2 * DAY });
+      // A crash lost the index line of the last append: the next append (and every read) makes it up.
+      const indexFile = path.join(root, jobListingStreamKey('s'), JOB_LISTING_STREAM_INDEX_FILE);
+      const lines = fs.readFileSync(indexFile, 'utf8').split('\n').filter(Boolean);
+      fs.writeFileSync(indexFile, `${lines.slice(0, -1).join('\n')}\n`);
+      const cases = [
+        { runId: 'r1', jobs: [job(1), job(2), job(3, { snippet: 'new text' }), job(4)] },
+        { runId: 'r2', jobs: [job(2)], finished: true },
+        { runId: 'r3', jobs: [job(5)], run: { q: 3 } },
+        { runId: 'r9', jobs: [job(1)], run: { q: 9 } },
+      ];
+      for (const [i, item] of cases.entries()) {
+        const a = path.join(base, `case-${i}-index`);
+        const b = path.join(base, `case-${i}-full`);
+        fs.cpSync(root, a, { recursive: true });
+        fs.cpSync(root, b, { recursive: true });
+        const now = () => T0 + 2 * DAY + 100;
+        const viaIndex = await sendListingsToStream({ root: a, streamId: 's', ...item, now });
+        const viaFull = await sendListingsToStream({ root: b, streamId: 's', ...item, now, fullRead: true });
+        assert.deepEqual(viaIndex, viaFull, `${item.runId}: same counts`);
+        assert.deepEqual(await readAll(a, 's'), await readAll(b, 's'), `${item.runId}: same records written`);
+      }
+      // After pruning, a key whose only text record was pruned drops out, and a pruned run reads nothing.
+      await pruneJobListingStream(root, 's', { now: T0 + DAY + JOB_LISTING_STREAM_RETENTION_MS + 10 });
+      const index = await readJobListingStreamIndex(root, 's');
+      assert.equal(index.runStart('r1'), day(T0), 'r1 still has a kept record (its first day is pruned; the read continues from the oldest kept day)');
+      assert.ok(!index.keysWithText.has(listing(2).job && 'x'));
+      for (const runId of ['r1', 'r2', 'r3']) {
+        const a = path.join(base, `pruned-${runId}-index`);
+        const b = path.join(base, `pruned-${runId}-full`);
+        fs.cpSync(root, a, { recursive: true });
+        fs.cpSync(root, b, { recursive: true });
+        const now = () => T0 + 3 * DAY;
+        assert.deepEqual(await sendListingsToStream({ root: a, streamId: 's', runId, jobs: [job(2), job(3)], now }), await sendListingsToStream({ root: b, streamId: 's', runId, jobs: [job(2), job(3)], now, fullRead: true }));
+        assert.deepEqual(await readAll(a, 's'), await readAll(b, 's'));
+      }
+      // A broken index falls back to the full read (and the next append rewrites it).
+      fs.writeFileSync(indexFile, 'not json\n');
+      assert.equal(await readJobListingStreamIndex(root, 's'), null);
+      await appendJobListingStreamRecords(root, 's', [listing(6, 'r4')], { now: T0 + 3 * DAY });
+      assert.equal((await readJobListingStreamIndex(root, 's')).runStart('r4'), day(T0 + 3 * DAY));
+      assert.equal(fs.readFileSync(indexFile, 'utf8').split('\n').filter(Boolean).length, 1, 'rewritten whole');
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  },
+}, {
+  name: 'job streams migration: refuses until the apps are closed and opened it on this build; pushes whole, builds the index, verifies, then deletes',
+  async run() {
+    await withShared(async ({ spec, sharedRoot }) => {
+      const client = fakeFilesBigQuery();
+      // Streams from before the new build: no state file, no send index.
+      configureJobListingStreamStorage(null);
+      await writeTwoDays(spec.dir);
+      fs.rmSync(path.join(streamDir(spec), JOB_LISTING_STREAM_INDEX_FILE));
+      const before = readTree(spec.dir);
+      const seen = await readAll(spec.dir, 'search-1');
+      assert.match((await moveJobStreamsToBigQuery({ sharedRoot, client, appsRunning: () => ['Job Board'] })).reason, /close Job Board/);
+      assert.match((await moveJobStreamsToBigQuery({ sharedRoot, client })).reason, /start job-search and job-board once on this build/);
+      // Both builds started (and crashed: the files are still on disk).
+      await openBigQueryFolder(spec, { client, pid: 91, isAlive: pid => pid === 91, app: 'job-search' });
+      await openBigQueryFolder(spec, { client, pid: 92, isAlive: pid => pid === 92, app: 'job-board' });
+      configureJobListingStreamStorage(null);
+      const dry = await moveJobStreamsToBigQuery({ sharedRoot, client, dryRun: true, pid: 93, isAlive: pid => pid === 93 });
+      assert.equal(dry.reason, 'dry run');
+      assert.equal(dry.kept.length, 3);
+      assert.deepEqual(readTree(spec.dir), before, 'a dry run changes nothing');
+      const moved = await moveJobStreamsToBigQuery({ sharedRoot, client, pid: 93, isAlive: pid => pid === 93 });
+      assert.equal(moved.moved, true, moved.reason);
+      assert.equal(moved.indexed, 1, 'the missing send index was built');
+      assert.equal(moved.deleted.length, 4);
+      assert.equal(fs.existsSync(spec.dir), false);
+      await openBigQueryFolder(spec, { client, pid: 94, isAlive });
+      assert.deepEqual(await readAll(spec.dir, 'search-1'), seen, 'the moved streams read exactly as before');
+      const key = jobListingStreamKey('search-1');
+      for (const [rel, text] of Object.entries(before)) assert.equal(readTree(spec.dir)[rel], text, `${rel} byte for byte`);
+      assert.ok(readTree(spec.dir)[`${key}/${JOB_LISTING_STREAM_INDEX_FILE}`]);
+      await releaseBigQueryFolder(spec, { client, pid: 94, isAlive });
+      // Safe to repeat: nothing left to move.
+      assert.equal((await moveJobStreamsToBigQuery({ sharedRoot, client, pid: 95, isAlive: pid => pid === 95 })).reason, 'nothing to move');
+    });
+  },
+}];

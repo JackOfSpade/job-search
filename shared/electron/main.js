@@ -1359,7 +1359,10 @@ if (!gotTheLock) {
         if (!isBackgroundE2E) {
           void startBigQueryMirror({ root: sharedRoot, app: appRole(), logger }).catch(error => logger.warn(`[bigquery] mirror not started: ${error?.message || error}`));
           // The saved listing streams are bounded at startup (age, then a total byte cap) and after each search run.
-          void runJobListingStreamMaintenance(jobListingStreamRoot(), { now: Date.now() }).catch(() => {});
+          // They live in BigQuery between sessions, so the start-up pass waits for their open (it needs the
+          // remote day list, and must not race the open).
+          const boundListingStreams = () => runJobListingStreamMaintenance(jobListingStreamRoot(), { now: Date.now() }).catch(() => {});
+          if (bigQueryMirrorDisabledByEnv()) void boundListingStreams();
           // Folders kept only in BigQuery are rebuilt on disk before the first
           // window opens, and pushed once (then deleted) at quit.
           if (!bigQueryMirrorDisabledByEnv()) {
@@ -1371,6 +1374,7 @@ if (!gotTheLock) {
                 detail: String(error?.message || error),
               })).response === 0 ? 'retry' : 'quit',
             }).then(ready => { if (!ready) app.quit(); return ready; });
+            void bigQueryFoldersReady.then(ready => (ready ? boundListingStreams() : null));
           }
           addAppModule({ shutdown: async () => {
             await releaseBigQueryFolders({

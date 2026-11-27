@@ -262,7 +262,7 @@ export default [{
     assert.equal(Buffer.from(binary[0].content, 'base64').length, 3);
   },
 }, {
-  name: 'bigquery: the job-stream write site mirrors what it appended',
+  name: 'bigquery: the job-stream write site no longer mirrors to listing_events (the streams live in the files table, Store 3)',
   async run() {
     await withOutbox(async (dir) => {
       const records = [{ type: 'listing', key: 'k1', runId: 'r', sourceId: 'indeed', job: { title: 'A' } }];
@@ -270,8 +270,9 @@ export default [{
       await flushBigQueryBuffer();
       const loader = fakeLoader();
       await flushBigQueryOutbox({ loader });
-      const [row] = loader.calls[0].rows;
-      assert.equal(loader.calls[0].table, 'listing_events');
+      assert.deepEqual(loader.calls, [], 'nothing is queued: listing_events is a frozen archive');
+      // The row builder stays for the backfill and the frozen table's readers.
+      const [row] = listingStreamRows('stream-1', [{ v: 1, at: 1800000000000, ...records[0] }]);
       assert.equal(row.stream_id, 'stream-1');
       assert.equal(row.listing_key, 'k1');
       assert.equal(row.title, 'A');

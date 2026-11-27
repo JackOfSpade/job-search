@@ -19,7 +19,7 @@ import { filterJobsByPostedSince } from '../../../../../shared/electron/ipc/jobD
 import crypto from 'node:crypto';
 import { listingContentText, listingHasText } from '../../../../../shared/src/utils/listingContent.js';
 import { normalizeJobsMarkup, repairJobsMojibake } from '../../../../../shared/src/utils/textEncoding.js';
-import { appendJobListingStreamRecords, jobListingStreamKeyFor, readJobListingStream } from '../../../../../shared/electron/ipc/jobListingStream.js';
+import { appendJobListingStreamRecords, jobListingStreamKeyFor, readJobListingStream, readJobListingStreamIndex } from '../../../../../shared/electron/ipc/jobListingStream.js';
 import { normalizeJobCollectionLimits, resolveJobsPerPlatform } from '../../../../../shared/src/utils/jobCollectionLimits.js';
 import { anyMemberKeepsCountry, memberStatesForJob, withoutPairProvenance } from './coordinatorRun.js';
 
@@ -40,13 +40,25 @@ function contentMark(job) {
  * already holds is read first, so an unchanged listing is never written twice
  * and a changed one becomes an update. Returns how many listings this run has
  * sent in all.
+ *
+ * Only this run's records and which keys ever had text matter here, so the
+ * stream's send index lets the read start at the run's first day (a run with
+ * no record kept reads nothing); without a usable index the whole stream is
+ * read. Both give the same records (`fullRead` forces the second; tests).
  */
-export async function sendListingsToStream({ root, streamId, runId, jobs = [], run = null, finished = false, members = null, now = () => Date.now() }) {
+export async function sendListingsToStream({ root, streamId, runId, jobs = [], run = null, finished = false, members = null, now = () => Date.now(), fullRead = false }) {
   const marks = new Map();
   const withText = new Set();
   const sentByRun = new Set();
   let runKnown = false;
-  for (let position = null, atEnd = false; !atEnd;) {
+  const index = fullRead ? null : await readJobListingStreamIndex(root, streamId).catch(() => null);
+  let start = null;
+  if (index) {
+    for (const key of index.keysWithText) withText.add(key);
+    const day = index.runStart(runId);
+    start = day ? { day, offset: 0 } : false;
+  }
+  for (let position = start || null, atEnd = start === false; !atEnd;) {
     const read = await readJobListingStream(root, streamId, position, { limit: 5000 });
     for (const record of read.records) {
       if (record.type === 'status') {

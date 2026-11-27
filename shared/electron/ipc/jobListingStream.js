@@ -42,6 +42,20 @@
  * different positions. A reader whose position names a removed file continues
  * from the oldest file that is left.
  *
+ * Each stream folder also holds `send-index.ndjson`, a small append-only
+ * index the writer keeps beside its appends: for every run its first and last
+ * day, and for every day the listing keys that had text. A Solve or a run's
+ * end reads it instead of the whole stream (readJobListingStreamIndex).
+ *
+ * Between app sessions the streams live only in BigQuery (Store 3 in
+ * docs/bigquery-storage-design.md). While the folder is open in this process,
+ * bigquery/jobStreamFolderStore.js installs storage hooks: a day that is only
+ * in BigQuery is listed with the local ones and fetched just before it is
+ * read, and a removed day is recorded so its release writes a tombstone. A
+ * process that did not open the store writes nothing to the real root while
+ * the store's state file exists (G0.1). With no hooks (tests, BigQuery off)
+ * the streams are plain local files.
+ *
  * No Electron imports: the root is always passed in, so this is testable in
  * the plain-node test runner and usable from either app.
  */
@@ -49,7 +63,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { sourceJobKey } from '../../src/utils/jobIdentity.js';
-import { mirrorListingStreamRecords } from '../bigquery/bigQueryMirror.js';
+import { listingHasText } from '../../src/utils/listingContent.js';
+import { folderStateFileIn, jobStreamsStore } from '../bigquery/bigQueryFolderPaths.js';
 
 export const JOB_LISTING_STREAM_VERSION = 1;
 export const JOB_LISTING_STREAM_RECORD_TYPES = Object.freeze(['listing', 'update', 'status', 'member-outcomes']);
@@ -60,6 +75,51 @@ export const JOB_LISTING_STREAM_READ_LIMIT = 500;
 
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/u;
 const META_FILE = 'stream.json';
+/** The send index beside each stream's day files (see the header). */
+export const JOB_LISTING_STREAM_INDEX_FILE = 'send-index.ndjson';
+const INDEX_VERSION = 1;
+const dayName = day => `${day}.jsonl`;
+
+// ---------------------------------------------------------------- storage hooks
+
+let storage = null;
+
+/**
+ * Main process: route this root's reads through the BigQuery-only folder
+ * (bigquery/jobStreamFolderStore.js). `hooks` is { root, view(dir), ensure(dir,
+ * name), markRemoved(dir, names), markStreamRemoved(dir) }; null removes them.
+ */
+export function configureJobListingStreamStorage(hooks) {
+  storage = hooks && typeof hooks.root === 'string' ? hooks : null;
+}
+
+export function jobListingStreamStorageRoot() {
+  return storage?.root ?? null;
+}
+
+const hooksFor = dir => (storage && typeof dir === 'string' && dir.startsWith(`${storage.root}${path.sep}`) ? storage : null);
+
+/**
+ * G0.1: true when this process must not write the streams under `root`: it
+ * is the real shared root, the streams live in BigQuery there (the store's
+ * state file exists), and this process has not opened them.
+ */
+export function jobListingStreamWriteRefused(root) {
+  if (typeof root !== 'string' || path.basename(root) !== 'job-streams') return false;
+  if (storage && storage.root === root) return false;
+  const sharedRoot = path.dirname(root);
+  try { return fs.existsSync(folderStateFileIn(jobStreamsStore(sharedRoot), path.join(sharedRoot, 'bigquery-outbox'))); } catch { return false; }
+}
+
+let warnedRefused = false;
+function refuseWrite(root) {
+  if (!jobListingStreamWriteRefused(root)) return false;
+  if (!warnedRefused) {
+    warnedRefused = true;
+    console.warn('[JobListingStream] the listing streams live in BigQuery and this process did not open them; nothing is written.');
+  }
+  return true;
+}
 
 function validStreamId(streamId) {
   return typeof streamId === 'string' && streamId.trim().length > 0 && streamId.length <= 512;
@@ -220,7 +280,11 @@ export async function appendJobListingStreamRecords(root, streamId, records, { n
   const good = list.filter(Boolean);
   const skipped = list.length - good.length;
   if (good.length === 0) return { appended: 0, skipped };
+  if (refuseWrite(root)) throw new Error('The listing streams live in BigQuery and this process did not open them; not written.');
   return serialized(dir, async () => {
+    const hooks = hooksFor(dir);
+    // An append never starts a new file over one that is only in BigQuery.
+    if (hooks) for (const name of [META_FILE, dayName(jobListingStreamDay(at)), JOB_LISTING_STREAM_INDEX_FILE]) await hooks.ensure(dir, name);
     await ensureStreamMeta(dir, streamId, label, at);
     const filePath = path.join(dir, `${jobListingStreamDay(at)}.jsonl`);
     const handle = await fs.promises.open(filePath, 'a+', 0o600);
@@ -239,15 +303,80 @@ export async function appendJobListingStreamRecords(root, streamId, records, { n
     } finally {
       await handle.close();
     }
-    mirrorListingStreamRecords(streamId, good);
+    await updateSendIndex(dir);
     return { appended: good.length, skipped };
   });
 }
 
-async function dayFiles(dir) {
+/**
+ * The stream's kept days, oldest first: the local day files plus, while the
+ * streams live in BigQuery, the days only BigQuery holds, minus removed ones.
+ * `remote` (day -> size) and `removed` are null without storage hooks.
+ */
+async function streamDays(dir) {
   let names;
-  try { names = await fs.promises.readdir(dir); } catch { return []; }
-  return names.map(name => DAY_FILE.exec(name)?.[1]).filter(Boolean).sort();
+  try { names = await fs.promises.readdir(dir); } catch { names = []; }
+  const local = names.map(name => DAY_FILE.exec(name)?.[1]).filter(Boolean);
+  const hooks = hooksFor(dir);
+  if (!hooks) return { days: local.sort(), hooks: null, remote: null, removed: null };
+  const view = await hooks.view(dir);
+  const remote = new Map();
+  for (const [name, size] of view.remote) { const day = DAY_FILE.exec(name)?.[1]; if (day) remote.set(day, size); }
+  const removed = new Set([...view.removed].map(name => DAY_FILE.exec(name)?.[1]).filter(Boolean));
+  const days = [...new Set([...local, ...remote.keys()])].filter(day => !removed.has(day)).sort();
+  return { days, hooks, remote, removed };
+}
+
+/**
+ * A day only BigQuery holds, read from `offset` at or past its end: nothing
+ * new can be in it (an append makes the day local first), so a buffer of its
+ * size stands in without a fetch. Null when the day must be read.
+ */
+async function remoteOnlyAtEnd(dir, day, view, offset) {
+  if (!view.hooks || !view.remote?.has(day) || offset < view.remote.get(day)) return null;
+  if (await fs.promises.stat(path.join(dir, dayName(day))).catch(() => null)) return null;
+  return { length: view.remote.get(day), indexOf: () => -1, toString: () => '' };
+}
+
+/** A day's size: the local file's, else the one BigQuery holds; null when neither. */
+async function daySize(dir, day, view) {
+  const stat = await fs.promises.stat(path.join(dir, dayName(day))).catch(() => null);
+  if (stat) return stat.size;
+  return view.remote?.has(day) ? view.remote.get(day) : null;
+}
+
+/**
+ * A day file's bytes from `offset`, fetched first when only BigQuery holds it.
+ * A missing file reads as empty only when it is really gone: removed, or never
+ * in BigQuery. One BigQuery holds but that could not be fetched throws, so a
+ * reader never moves past listings nobody has read.
+ */
+async function readDay(dir, day, view, offset = 0) {
+  if (view.hooks) await view.hooks.ensure(dir, dayName(day));
+  const gone = (error) => {
+    if (error?.code !== 'ENOENT') throw error;
+    if (view.hooks && view.remote?.has(day) && !view.removed?.has(day)) throw new Error(`Listing stream day ${day} is in BigQuery but could not be fetched.`);
+    return Buffer.alloc(0);
+  };
+  if (offset <= 0) {
+    try { return await fs.promises.readFile(path.join(dir, dayName(day))); } catch (error) { return gone(error); }
+  }
+  let handle;
+  try { handle = await fs.promises.open(path.join(dir, dayName(day)), 'r'); } catch (error) { return gone(error); }
+  try {
+    const { size } = await handle.stat();
+    const from = Math.min(Math.max(0, offset), size);
+    const buffer = Buffer.alloc(size - from);
+    let read = 0;
+    while (read < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, read, buffer.length - read, from + read);
+      if (!bytesRead) break;
+      read += bytesRead;
+    }
+    return read === buffer.length ? buffer : buffer.subarray(0, read);
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
@@ -265,7 +394,8 @@ export async function readJobListingStream(root, streamId, position, { limit = J
   let current = normalizeJobListingStreamPosition(position);
   const records = [];
   if (!dir) return { records, position: current, atEnd: true };
-  const days = await dayFiles(dir);
+  const view = await streamDays(dir);
+  const { days } = view;
   if (days.length === 0) return { records, position: current, atEnd: true };
   // A position before the oldest kept file (first read, or its file was
   // removed by age) continues from the oldest file that is left.
@@ -276,13 +406,10 @@ export async function readJobListingStream(root, streamId, position, { limit = J
   while (records.length < max) {
     const day = days[index];
     const isNewest = index === days.length - 1;
-    let buffer;
-    try { buffer = await fs.promises.readFile(path.join(dir, `${day}.jsonl`)); } catch (error) {
-      // Only a file that is really gone is passed over. Any other failure must
-      // not move the position past listings nobody has read.
-      if (error?.code !== 'ENOENT') throw error;
-      buffer = Buffer.alloc(0);
-    }
+    // Only a file that is really gone is passed over (readDay). Any other
+    // failure must not move the position past listings nobody has read. A
+    // position already at the end of a day only BigQuery holds needs no fetch.
+    const buffer = await remoteOnlyAtEnd(dir, day, view, current.offset) ?? await readDay(dir, day, view);
     let offset = Math.min(current.offset, buffer.length);
     let fileDone = false;
     while (records.length < max) {
@@ -325,16 +452,19 @@ export async function readJobListingStream(root, streamId, position, { limit = J
 export async function jobListingStreamTailPosition(root, streamId, { maxDays = 3, maxBytes = 32 * 1024 * 1024 } = {}) {
   const dir = streamDir(root, streamId);
   if (!dir) return null;
-  const days = await dayFiles(dir);
+  const view = await streamDays(dir);
+  const { days } = view;
   if (days.length === 0) return null;
   let total = 0;
   let chosen = null;
   for (let i = days.length - 1; i >= 0 && days.length - i <= maxDays; i -= 1) {
-    let size;
-    try { size = (await fs.promises.stat(path.join(dir, `${days[i]}.jsonl`))).size; } catch { continue; }
+    // Sizes of days only BigQuery holds come from its manifest; nothing is fetched to size them.
+    const size = await daySize(dir, days[i], view);
+    if (size === null) continue;
     if (chosen !== null && total + size > maxBytes) break;
     if (chosen === null && size > maxBytes) {
       // One oversized newest file: start at the first line start inside its last `maxBytes`.
+      if (view.hooks) await view.hooks.ensure(dir, dayName(days[i]));
       const handle = await fs.promises.open(path.join(dir, `${days[i]}.jsonl`), 'r');
       try {
         const from = size - maxBytes;
@@ -364,7 +494,13 @@ const STATUS_TAIL_BYTES = 1024 * 1024;
 export async function readLatestJobListingStreamStatus(root, streamId) {
   const dir = streamDir(root, streamId);
   if (!dir) return null;
-  for (const day of (await dayFiles(dir)).reverse()) {
+  const view = await streamDays(dir);
+  for (const day of [...view.days].reverse()) {
+    // A day only BigQuery holds is fetched as the search goes back; if it
+    // cannot be, what the search is doing is not known (no older status is shown).
+    if (view.hooks) {
+      try { await view.hooks.ensure(dir, dayName(day)); } catch { return null; }
+    }
     let handle;
     try { handle = await fs.promises.open(path.join(dir, `${day}.jsonl`), 'r'); } catch { continue; }
     let lines;
@@ -391,17 +527,245 @@ export async function readLatestJobListingStreamStatus(root, streamId) {
   return null;
 }
 
+// ---------------------------------------------------------------- send index
+//
+// send-index.ndjson: one line per append (or one after a rewrite), each
+// { v, through: {day, offset}, runs: {runId: [firstDay, lastDay]}, text: {day: [keys]} }
+// covering the records between the previous line's `through` and its own.
+// `runs` names every run with a record in that span; `text` the listing keys
+// whose job had text, by the day file they are in. The writer adds a line in
+// the same serialized step as its append, scanning from the last `through`,
+// so a line a crash lost is made up by the next one. A missing, unreadable or
+// mismatched index makes readers fall back to the full read.
+
+const validPosition = value => typeof value?.day === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(value.day) && Number.isSafeInteger(value.offset) && value.offset >= 0;
+
+/**
+ * Records after `from` (null: from the start) to the end of the stream, read
+ * line for line the way readJobListingStream reads them. Returns
+ * { records: [{ record, day }], through } where `through` is the position
+ * after the last complete line.
+ */
+async function scanStreamFrom(dir, view, from) {
+  const { days } = view;
+  const records = [];
+  let through = from ? { day: from.day, offset: from.offset } : jobListingStreamStart();
+  let index = from ? days.findIndex(day => day >= from.day) : 0;
+  if (index === -1 || days.length === 0) return { records, through };
+  let offset = from && days[index] === from.day ? from.offset : 0;
+  for (; index < days.length; index += 1) {
+    const day = days[index];
+    const isNewest = index === days.length - 1;
+    const atEnd = await remoteOnlyAtEnd(dir, day, view, offset);
+    if (atEnd) offset = Math.min(offset, atEnd.length);
+    const buffer = atEnd ? Buffer.alloc(0) : await readDay(dir, day, view, offset);
+    let at = 0;
+    while (at < buffer.length) {
+      const end = buffer.indexOf(0x0a, at);
+      if (end === -1) {
+        // As readJobListingStream: an unterminated line waits in the newest file and is passed over in an older one.
+        if (!isNewest) at = buffer.length;
+        break;
+      }
+      const line = buffer.toString('utf8', at, end).trim();
+      at = end + 1;
+      if (!line) continue;
+      let parsed = null;
+      try { parsed = JSON.parse(line); } catch { parsed = null; }
+      if (parsed && JOB_LISTING_STREAM_RECORD_TYPES.includes(parsed.type)) records.push({ record: parsed, day });
+    }
+    through = { day, offset: offset + at };
+    offset = 0;
+  }
+  return { records, through };
+}
+
+function indexDelta(scanned) {
+  const runs = {};
+  const text = {};
+  for (const { record, day } of scanned) {
+    if (typeof record.runId === 'string' && record.runId) {
+      const known = runs[record.runId];
+      runs[record.runId] = known ? [known[0] < day ? known[0] : day, known[1] > day ? known[1] : day] : [day, day];
+    }
+    if (record.job && typeof record.key === 'string' && listingHasText(record.job)) (text[day] ||= new Set()).add(record.key);
+  }
+  return { runs, text: Object.fromEntries(Object.entries(text).map(([day, keys]) => [day, [...keys]])) };
+}
+
+/** Fold index lines (or deltas) into { runs: Map, text: Map(day -> Set), oldest }. */
+function foldIndex(into, entry) {
+  for (const [runId, span] of Object.entries(entry.runs || {})) {
+    if (!Array.isArray(span) || span.length !== 2) continue;
+    const known = into.runs.get(runId);
+    into.runs.set(runId, known ? [known[0] < span[0] ? known[0] : span[0], known[1] > span[1] ? known[1] : span[1]] : [span[0], span[1]]);
+    if (!into.oldest || span[0] < into.oldest) into.oldest = span[0];
+  }
+  for (const [day, keys] of Object.entries(entry.text || {})) {
+    if (!Array.isArray(keys)) continue;
+    if (!into.text.has(day)) into.text.set(day, new Set());
+    for (const key of keys) into.text.get(day).add(key);
+    if (!into.oldest || day < into.oldest) into.oldest = day;
+  }
+  return into;
+}
+
+const emptyIndex = () => ({ runs: new Map(), text: new Map(), oldest: null });
+
+async function readSendIndex(dir) {
+  let text;
+  try { text = await fs.promises.readFile(path.join(dir, JOB_LISTING_STREAM_INDEX_FILE), 'utf8'); } catch (error) {
+    if (error?.code === 'ENOENT') return { missing: true };
+    throw error;
+  }
+  const lines = text.split('\n');
+  const torn = lines[lines.length - 1] !== '';
+  const index = emptyIndex();
+  let through = null;
+  for (const line of lines.slice(0, -1)) {
+    if (!line.trim()) continue;
+    let entry;
+    try { entry = JSON.parse(line); } catch { return { invalid: true }; }
+    if (entry?.v !== INDEX_VERSION || !validPosition(entry.through)) return { invalid: true };
+    foldIndex(index, entry);
+    through = entry.through;
+  }
+  if (!through) return { missing: true };
+  return { ...index, through, torn };
+}
+
+/** The index's position is still inside the stream as it is now. */
+async function indexFits(dir, view, through) {
+  const { days } = view;
+  if (days.includes(through.day)) {
+    const size = await daySize(dir, through.day, view);
+    return size !== null && through.offset <= size;
+  }
+  // Its day was pruned: fine while a later day is kept (the scan continues there).
+  return days.length === 0 || through.day < days[days.length - 1];
+}
+
+const shiftDay = (day, days) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+
+// The writer's last view of each index (its stat, `through`, `oldest`), so an
+// append does not parse the whole index again when nobody else changed it.
+const indexHeads = new Map();
+const indexStamp = async file => {
+  const stat = await fs.promises.stat(file).catch(() => null);
+  return stat ? `${stat.size}:${stat.mtimeMs}` : null;
+};
+
+/** Inside the append's serialized step: bring the send index up to the stream's end. Never throws. */
+async function updateSendIndex(dir) {
+  const file = path.join(dir, JOB_LISTING_STREAM_INDEX_FILE);
+  try {
+    const view = await streamDays(dir);
+    const stamp = await indexStamp(file);
+    const head = indexHeads.get(dir);
+    let index = head && stamp && head.stamp === stamp ? { through: head.through, oldest: head.oldest, lazy: true } : await readSendIndex(dir);
+    let usable = !index.missing && !index.invalid && !index.torn && await indexFits(dir, view, index.through);
+    // Rewritten whole when unusable, and now and then to drop days pruned long ago.
+    const rewrite = !usable || (view.days.length > 0 && !!index.oldest && index.oldest < shiftDay(view.days[0], -7));
+    if (rewrite && index.lazy) {
+      index = await readSendIndex(dir);
+      usable = !index.missing && !index.invalid && !index.torn && await indexFits(dir, view, index.through);
+    }
+    const scanned = await scanStreamFrom(dir, view, usable ? index.through : null);
+    const delta = indexDelta(scanned.records);
+    if (rewrite) {
+      const merged = foldIndex(usable ? index : emptyIndex(), delta);
+      const oldest = view.days[0];
+      const runs = {};
+      for (const [runId, [first, last]] of merged.runs) if (!oldest || last >= oldest) runs[runId] = [oldest && first < oldest ? oldest : first, last];
+      const kept = new Set(view.days);
+      const text = {};
+      for (const [day, keys] of merged.text) if (kept.has(day)) text[day] = [...keys];
+      const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      await fs.promises.writeFile(tmp, `${JSON.stringify({ v: INDEX_VERSION, through: scanned.through, runs, text })}\n`, { encoding: 'utf8', mode: 0o600 });
+      await fs.promises.rename(tmp, file);
+      const oldestNow = [...Object.values(runs).map(span => span[0]), ...Object.keys(text)].sort()[0] || null;
+      indexHeads.set(dir, { stamp: await indexStamp(file), through: scanned.through, oldest: oldestNow });
+      return;
+    }
+    const moved = scanned.through.day !== index.through.day || scanned.through.offset !== index.through.offset;
+    if (!moved && !Object.keys(delta.runs).length && !Object.keys(delta.text).length) return;
+    await fs.promises.appendFile(file, `${JSON.stringify({ v: INDEX_VERSION, through: scanned.through, ...delta })}\n`, { encoding: 'utf8', mode: 0o600 });
+    const deltaOldest = [...Object.values(delta.runs).map(span => span[0]), ...Object.keys(delta.text)].sort()[0] || null;
+    const oldest = [index.oldest, deltaOldest].filter(Boolean).sort()[0] || null;
+    indexHeads.set(dir, { stamp: await indexStamp(file), through: scanned.through, oldest });
+  } catch {
+    // The next append scans from the last good line; readers fall back to a full read.
+    indexHeads.delete(dir);
+  }
+}
+
+/**
+ * Bring a stream's send index up to its end (building it from the whole
+ * stream when it is missing), in the writer's serialized step. The migration
+ * uses it for streams written before the index existed. Resolves true when the
+ * index exists afterwards.
+ */
+export async function refreshJobListingStreamIndex(root, streamId) {
+  const dir = streamDir(root, streamId);
+  if (!dir || refuseWrite(root)) return false;
+  await serialized(dir, () => updateSendIndex(dir));
+  return fs.existsSync(path.join(dir, JOB_LISTING_STREAM_INDEX_FILE));
+}
+
+/**
+ * What a sender needs from the whole stream, from its send index: `runStart(runId)`
+ * is the first kept day holding a record of that run (null: none is kept), and
+ * `keysWithText` the listing keys with a text record in a kept day. The index
+ * is brought up to the stream's end first. Null when there is no usable index
+ * (the caller then reads the whole stream).
+ */
+export async function readJobListingStreamIndex(root, streamId) {
+  const dir = streamDir(root, streamId);
+  if (!dir) return null;
+  const view = await streamDays(dir);
+  if (view.hooks) await view.hooks.ensure(dir, JOB_LISTING_STREAM_INDEX_FILE);
+  const index = await readSendIndex(dir);
+  if (index.missing || index.invalid || !(await indexFits(dir, view, index.through))) return null;
+  const scanned = await scanStreamFrom(dir, view, index.through);
+  const merged = foldIndex(index, indexDelta(scanned.records));
+  const kept = new Set(view.days);
+  const keysWithText = new Set();
+  for (const [day, keys] of merged.text) if (kept.has(day)) for (const key of keys) keysWithText.add(key);
+  const oldest = view.days[0] || null;
+  return {
+    runStart: (runId) => {
+      const span = merged.runs.get(runId);
+      return span && oldest && span[1] >= oldest ? span[0] : null;
+    },
+    keysWithText,
+  };
+}
+
 /** Remove day files older than the retention age. Returns how many were removed. */
 export async function pruneJobListingStream(root, streamId, { now, maxAgeMs = JOB_LISTING_STREAM_RETENTION_MS } = {}) {
   const dir = streamDir(root, streamId);
   const at = Number(now);
-  if (!dir || !Number.isFinite(at)) return 0;
+  if (!dir || !Number.isFinite(at) || refuseWrite(root)) return 0;
   const cutoffDay = jobListingStreamDay(at - Math.max(0, Number(maxAgeMs) || 0));
+  const view = await streamDays(dir);
+  // A day file is removed only once the whole day is older than the cutoff.
+  const old = view.days.filter(day => day < cutoffDay);
+  return removeDays(dir, old, view);
+}
+
+/**
+ * Remove day files; a day only BigQuery holds is recorded as removed (first,
+ * so no reader takes the gap for a fetch failure) without being downloaded.
+ * Returns how many days were removed.
+ */
+async function removeDays(dir, days, view) {
+  if (!days.length) return 0;
+  if (view.hooks) await view.hooks.markRemoved(dir, days.map(dayName));
   let removed = 0;
-  for (const day of await dayFiles(dir)) {
-    // A day file is removed only once the whole day is older than the cutoff.
-    if (day >= cutoffDay) continue;
-    try { await fs.promises.unlink(path.join(dir, `${day}.jsonl`)); removed += 1; } catch { /* already gone */ }
+  for (const day of days) {
+    try { await fs.promises.unlink(path.join(dir, dayName(day))); removed += 1; } catch {
+      if (view.remote?.has(day)) removed += 1; /* only in BigQuery, now removed */
+    }
   }
   return removed;
 }
@@ -422,7 +786,7 @@ export async function runJobListingStreamMaintenance(root, { now, maxAgeMs = JOB
   const result = { ageRemoved: 0, capRemoved: 0, bytesBefore: 0, bytesAfter: 0, streams: 0 };
   try {
     const at = Number(now);
-    if (!Number.isFinite(at)) return result;
+    if (!Number.isFinite(at) || refuseWrite(root)) return result;
     const streams = await listJobListingStreams(root);
     result.streams = streams.length;
     for (const { streamId } of streams) {
@@ -431,12 +795,14 @@ export async function runJobListingStreamMaintenance(root, { now, maxAgeMs = JOB
     const files = [];
     for (const { streamId } of streams) {
       const dir = streamDir(root, streamId);
-      const days = await dayFiles(dir);
+      const view = await streamDays(dir);
+      const { days } = view;
       for (let i = 0; i < days.length; i += 1) {
-        let size = 0;
-        try { size = (await fs.promises.stat(path.join(dir, `${days[i]}.jsonl`))).size; } catch { continue; }
+        // Days only BigQuery holds count at the size it holds; nothing is fetched.
+        const size = await daySize(dir, days[i], view);
+        if (size === null) continue;
         result.bytesBefore += size;
-        files.push({ dir, day: days[i], size, newest: i === days.length - 1 });
+        files.push({ dir, day: days[i], size, newest: i === days.length - 1, view });
       }
     }
     let total = result.bytesBefore;
@@ -446,7 +812,7 @@ export async function runJobListingStreamMaintenance(root, { now, maxAgeMs = JOB
     // Oldest first across all streams; the newest day of a stream stays.
     for (const file of files.filter(entry => !entry.newest).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : (a.dir < b.dir ? -1 : 1)))) {
       if (total <= limit) break;
-      try { await fs.promises.unlink(path.join(file.dir, `${file.day}.jsonl`)); total -= file.size; result.capRemoved += 1; } catch { /* already gone */ }
+      if (await removeDays(file.dir, [file.day], file.view).catch(() => 0)) { total -= file.size; result.capRemoved += 1; }
     }
     result.bytesAfter = Math.max(0, total);
   } catch { /* maintenance is best effort */ }
@@ -474,7 +840,8 @@ export async function listJobListingStreams(root) {
 /** Remove a stream entirely (its Search module was deleted). */
 export async function removeJobListingStream(root, streamId) {
   const dir = streamDir(root, streamId);
-  if (!dir) return false;
+  if (!dir || refuseWrite(root)) return false;
+  await hooksFor(dir)?.markStreamRemoved(dir);
   await fs.promises.rm(dir, { recursive: true, force: true });
   return true;
 }

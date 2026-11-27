@@ -17,6 +17,7 @@ import base64 from './tests/base64.js';
 import stealth_plugins from './tests/stealth-plugins.js';
 import atomic_write from './tests/atomic-write.js';
 import bigquery_store from './tests/bigquery-store.js';
+import bigquery_job_streams from './tests/bigquery-job-streams.js';
 import bigquery_record_set from './tests/bigquery-record-set.js';
 import bigquery_seen_history from './tests/bigquery-seen-history.js';
 import marketplace_monitor from './tests/marketplace-monitor.js';
@@ -334,6 +335,7 @@ const testGroups = [
   ['stealth-plugins.js', stealth_plugins],
   ['atomic-write.js', atomic_write],
   ['bigquery-store.js', bigquery_store],
+  ['bigquery-job-streams.js', bigquery_job_streams],
   ['bigquery-record-set.js', bigquery_record_set],
   ['bigquery-seen-history.js', bigquery_seen_history],
   ['marketplace-monitor.js', marketplace_monitor],
