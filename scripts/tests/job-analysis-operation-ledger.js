@@ -144,7 +144,7 @@ export default [
     name: 'renderer recovery admission failure preserves saved work and Board ownership',
     run: async () => {
       const source = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      for (const variable of ['resumeOperation', 'continuationOperation']) {
+      for (const variable of ['continuationOperation']) {
         const block = source.match(new RegExp(`if \\(!${variable}\\) \\{([\\s\\S]*?)\\n      \\}`));
         assert(block, `production ${variable} refusal block must exist`);
         const writes = [];

@@ -37,7 +37,7 @@ const refuse = (label) => ({ ok: false, label });
  * Whether the edge `params` ({ source, target }) may be drawn. Returns
  * `{ ok: true }` or `{ ok: false, label }`.
  */
-export function canConnectCoordinatorEdge(params, nodes, edges, { enabled = false } = {}) {
+export function canConnectCoordinatorEdge(params, nodes, edges) {
   const byId = nodeMap(nodes);
   const source = byId.get(params?.source);
   const target = byId.get(params?.target);
@@ -45,7 +45,6 @@ export function canConnectCoordinatorEdge(params, nodes, edges, { enabled = fals
   const isCoordinator = (node) => node.type === JOB_COORDINATOR_TYPE;
   if (!isCoordinator(source) && !isCoordinator(target)) return { ok: true };
 
-  if (!enabled) return refuse('Job Search Coordinators are turned off');
   if (isCoordinator(source) && isCoordinator(target)) return refuse('A Coordinator can’t connect to another Coordinator');
 
   const coordinator = isCoordinator(source) ? source : target;
@@ -70,8 +69,7 @@ export function canConnectCoordinatorEdge(params, nodes, edges, { enabled = fals
  * is frozen over those members. Edges that go away because their own node is
  * being deleted (`deletedNodeIds`) are never judged here.
  */
-export function canDetachCoordinatorEdges(removedEdges, nodes, { enabled = false, deletedNodeIds = [] } = {}) {
-  if (!enabled) return { ok: true };
+export function canDetachCoordinatorEdges(removedEdges, nodes, { deletedNodeIds = [] } = {}) {
   const byId = nodeMap(nodes);
   const deleted = new Set(deletedNodeIds);
   for (const edge of Array.isArray(removedEdges) ? removedEdges : []) {

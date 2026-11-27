@@ -19,14 +19,14 @@ import { isJobWorkflowDeletionPending } from '../../../../../shared/src/utils/no
 import { isJobSourceWarningGating, reconcileJobSourceWarnings } from '../../../../../shared/src/utils/jobSourceWarningPolicy';
 import { normalizeCollectionScopeCaveats } from '../../../../../shared/src/utils/jobCollectionScopeCaveats';
 import { getCoordinatorMembers } from '../../../../../shared/src/utils/jobCoordinatorTopology';
-import { coordinatorRunLimits, coordinatorUnionSources, isJobCoordinatorEnabled, memberRunInputs } from '../../../../../shared/src/utils/jobCoordinatorPlan';
+import { coordinatorRunLimits, coordinatorUnionSources, memberRunInputs } from '../../../../../shared/src/utils/jobCoordinatorPlan';
 import { createManualAiRunId, normalizeResumeProfileFingerprint, prepareMemberRun, terminalFinalizationError } from '../../../../../shared/src/utils/jobSearchRunPrep';
 import { isNodeDeletedAbort } from '../../../../../shared/src/hooks/useEpochCancellation';
 import { applySourceSkipToPendingCoverage } from '../../../../../shared/src/utils/jobSearchSourceCoverage';
 import { createRunOwnershipGuard } from '../../utils/runOwnership';
 import { admitCoordinatorMembers } from './admission';
 import { buildResumePayload, changedBriefMemberIds, COORDINATOR_BRIEF_CHANGED_NOTE, coordinatorQuitDisposition, frozenResumeMembers, isOwnIncompleteOffer } from './recovery';
-import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource } from './coverage';
+import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource, stalledMemberSources } from './coverage';
 import { planMemberCooldowns, describeCooldownPlan } from './cooldown';
 import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity, memberLabel, memberRunSettings, memberSearchWindows, unionSourceWindows } from './memberSnapshot';
 import { applyFrozenMemberWindows, buildPreSearchMarker, notePendingStep, preSearchProfileMismatch, readPreSearchMarker, resolvePreSearchRecovery, settlePendingStep } from './preSearchMarker';
@@ -123,6 +123,29 @@ export function useCoordinatorRun({
         && live.partialCollectionRunId !== runId
         && !warnings.some(isJobSourceWarningGating);
       if (receiptRecorded) {
+        // Read before the commit moves the dates: a platform whose date will not move re-reads the
+        // same days on every scan, so say so in a popup the person must dismiss.
+        const stalled = stalledMemberSources({
+          snapshots: live.memberSnapshots,
+          locals: live.runMembers,
+          pending: live.pendingSourceCoverage?.runId === runId ? live.pendingSourceCoverage : null,
+          getMemberData: (memberId) => getNode(memberId)?.data || null,
+        });
+        if (stalled.length > 0) {
+          const names = [...new Set(stalled.map(entry => JOB_SOURCE_BY_ID[entry.sourceId]?.name || entry.sourceId))];
+          EventLogger.error(
+            `[JobCoordinator][${id}] Scan date did not move run=${runId}: `
+            + stalled.map(entry => `${entry.sourceId} resumes ${entry.resumesFrom == null ? 'unset' : new Date(entry.resumesFrom).toISOString()}`
+              + ` (${entry.walkComplete ? 'fully walked' : 'not fully walked'}, ${entry.unreadListings} listing(s) unread)`).join(', '),
+          );
+          addToast({
+            title: `Scan date did not move: ${names.join(', ')}`,
+            description: `${names.length === 1 ? 'This platform' : 'These platforms'} did not finish for ${stalled.length === 1 ? 'a Job Search' : 'some Job Searches'}, so the next scan reads the same days again. Send a bug report so the cause can be fixed.`,
+            type: 'error',
+            duration: 0,
+            dedupeKey: `job-scan-date-stalled:${id}:${runId}`,
+          });
+        }
         // Each frozen member gets the commit a solo run would have made.
         commitMemberCoverage({
           snapshots: live.memberSnapshots,
@@ -166,7 +189,7 @@ export function useCoordinatorRun({
     } finally {
       finishingRef.current = false;
     }
-  }, [canvasFilePath, getNode, id, operation, sendListings, updateGlobal, write]);
+  }, [addToast, canvasFilePath, getNode, id, operation, sendListings, updateGlobal, write]);
   useEffect(() => { finishRunRef.current = finishRun; }, [finishRun]);
 
   const failRun = useCallback((message, priorState) => {
@@ -349,9 +372,6 @@ export function useCoordinatorRun({
   }, [cards, finishRun, getNode, id, updateGlobal, write, jobRunIdRef]);
 
   const run = useCallback(async ({ runOrigin = 'initial' } = {}) => {
-    if (!isJobCoordinatorEnabled(window.electronAPI?.featureFlags)) {
-      return outcome('not-ready', { error: 'Job Search Coordinators are not enabled.' });
-    }
     if (!window.electronAPI?.searchJobs) return outcome('failed', { error: 'Job Search processing is unavailable.' });
     if (isJobWorkflowDeletionPending(id)) return outcome('cancelled', { error: 'This Coordinator is pending deletion.' });
     const live = getNode(id)?.data || data;
@@ -598,7 +618,6 @@ export function useCoordinatorRun({
    * never from the member nodes as they are now.
    */
   const resumeRun = useCallback(async ({ offer: requested = null, finishWithSavedListings = false, onVerified = null } = {}) => {
-    if (!isJobCoordinatorEnabled(window.electronAPI?.featureFlags)) return outcome('not-ready', { error: 'Job Search Coordinators are not enabled.' });
     if (!window.electronAPI?.searchJobs || !window.electronAPI?.peekJobRun) return outcome('failed', { error: 'Job Search processing is unavailable.' });
     if (isJobWorkflowDeletionPending(id)) return outcome('cancelled', { error: 'This Coordinator is pending deletion.' });
     const live = getNode(id)?.data || data;

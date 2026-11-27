@@ -37,7 +37,6 @@ import {
   startRun,
 } from '../../shared/electron/ipc/jobRunStaging.js';
 import {
-  backgroundJobResumeRequest,
   createWorkspaceStartupRecoveryCoordinator,
   hiddenJobContinuationEntry,
   workspaceStartupRecoverySignature,
@@ -683,26 +682,8 @@ export default [
         }).discover({ canvasFilePath: canvas, rootNodes: [root] });
         assert(!nestedPlan.some(entry => entry.kind === 'jobhub' && entry.state === 'ready'),
           'hidden startup never launches human-ambiguous Google/Indeed/Glassdoor recovery');
-        assert(backgroundJobResumeRequest(node, offer, canvas) === null,
-          'the background request builder independently refuses a durable manual/legacy-blocked run');
-
-        const safeTitleOffer = {
-          ...offer,
-          autoResumeEligible: true,
-          unfinishedSourceIds: ['linkedin', 'remoteok', 'weworkremotely', 'dice', 'usajobs'],
-        };
-        const safeRequest = backgroundJobResumeRequest(node, safeTitleOffer, canvas);
-        assert(safeRequest?.providerPhaseOnly === true && safeRequest.resumeRunId === runId,
-          'title-bearing API-safe providers resume with the exact token and stop before semantic screening');
-        assert(backgroundJobResumeRequest(node, {
-          ...safeTitleOffer, unfinishedSourceIds: [],
-        }, canvas) === null,
-        'after safe providers finish, hidden startup pauses for the mounted role-screen/bridge');
-        const browserRequest = backgroundJobResumeRequest(node, {
-          ...safeTitleOffer, unfinishedSourceIds: ['google', 'indeed', 'ziprecruiter', 'glassdoor'],
-        }, canvas);
-        assert(browserRequest?.providerPhaseOnly === true && browserRequest.resumeRunId === runId,
-          'an auto-eligible interrupted browser source inherits the exact provider-only recovery capability');
+        assert(nestedPlan.every(entry => entry.kind !== 'jobhub' || (entry.state === 'awaiting-mounted-recovery' && entry.request === undefined)),
+          'a Job Search\'s own saved run is planned only for the mounted card (or not at all) and carries no provider request');
 
         const finish = await finishRunWithSavedListings(canvas, {
           expectedRunId: runId,
@@ -721,9 +702,9 @@ export default [
 
         const jobSearchSource = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
         const jobsMainSource = readJobsSources('jobs', 'searchHandlers');
-        assert(jobSearchSource.includes('>Finish with saved listings</button>')
-          && jobSearchSource.includes('Resume continues only remaining sources from their per-query checkpoints; an interrupted load-more query may replay from its first view'),
-        'mounting the sanitized card surfaces both exact Resume and Finish-with-saved actions');
+        assert(!jobSearchSource.includes('>Finish with saved listings</button>') && !jobSearchSource.includes('>Resume</button>')
+          && jobSearchSource.includes('Discard interrupted run'),
+        'mounting the card surfaces no Resume or Finish action: its saved run can only be discarded, and a Coordinator owns every search');
         assert(jobsMainSource.includes("if (priorSources[sid]?.status === 'done' || priorSources[sid]?.status === 'skipped') continue")
           && jobsMainSource.includes('skipProviderCollection = finishSavedRecoveryRequested || resumeGatheredOnly')
           && jobsMainSource.includes('BACKGROUND_PROVIDER_ONLY_SOURCE_IDS'),
@@ -740,7 +721,7 @@ export default [
     },
   },
   {
-    name: 'nested startup dispatches exact unfinished providers once and never replays terminal work',
+    name: 'nested startup never dispatches a Job Search\'s own unfinished providers; the saved run waits for the mounted card',
     run: async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-startup-provider-dispatch-'));
       const canvas = path.join(dir, 'workspace.json');
@@ -837,42 +818,26 @@ export default [
           && terminalPlan.some(entry => entry.kind === 'jobhub' && entry.state === 'awaiting-mounted-recovery'),
         'an all-terminal manifest must produce no startup search/resume dispatch');
 
-        // Replace the completed fixture with a new exact run: Indeed is
-        // terminal, while the HTTP-only RemoteOK source is the sole safe
-        // unfinished provider. This models a real crash after partial work.
+        // A partial run (one provider unfinished) is exactly what startup used to resume unattended.
+        // Searches now start only from a Job Search Coordinator, so a Job Search's own saved run is
+        // never replayed against a provider: every shape is planned for the mounted card, with no request.
         const reset = await clearRunWithResult(canvas, { expectedRunId: 'all-terminal', expectedNodeId: nodeId, expectedOperationAuthority: authorityForRun.get('all-terminal') });
         assert(reset?.cleared === true, 'the all-terminal fixture must clear before installing the partial run');
         await startCurrentFixtureRun('safe-partial', 200, ['remoteok', 'indeed']);
         await markSourceStatus(canvas, 'indeed', 'done', 201, { expectedRunId: 'safe-partial', nodeId, expectedOperationAuthority: authorityForRun.get('safe-partial') });
         const safePlan = await startup();
-        assert(dispatches.length === 1
-          && safePlan.filter(entry => entry.kind === 'jobhub' && entry.state === 'ready').length === 1
-          && dispatches[0].request?.resume === true
-          && dispatches[0].request?.resumeRunId === 'safe-partial'
-          && dispatches[0].request?.providerPhaseOnly === true
-          && JSON.stringify(dispatches[0].unfinishedSourceIds) === JSON.stringify(['remoteok']),
-        'startup must issue one exact provider-only request for the sole safe unfinished source, never the completed source');
-
-        // Persisting the terminal transition is the important second-startup
-        // boundary: a new coordinator must not replay the request it issued
-        // before the app stopped again.
-        await markSourceStatus(canvas, 'remoteok', 'done', 202, { expectedRunId: 'safe-partial', nodeId, expectedOperationAuthority: authorityForRun.get('safe-partial') });
-        const secondStartupPlan = await startup();
-        assert(dispatches.length === 1
-          && secondStartupPlan.some(entry => entry.kind === 'jobhub' && entry.state === 'awaiting-mounted-recovery'),
-        'after the safe source is durably done, a second startup must make zero provider calls');
+        assert(dispatches.length === 0
+          && safePlan.every(entry => entry.kind !== 'jobhub' || (entry.state === 'awaiting-mounted-recovery' && entry.request === undefined)),
+        'a partial run with a safe unfinished source gets no startup provider request');
 
         const safeReset = await clearRunWithResult(canvas, { expectedRunId: 'safe-partial', expectedNodeId: nodeId, expectedOperationAuthority: authorityForRun.get('safe-partial') });
         assert(safeReset?.cleared === true, 'the safe partial fixture must clear before installing the browser-only run');
         await startCurrentFixtureRun('browser-only', 300, ['google', 'indeed', 'ziprecruiter', 'glassdoor']);
         const browserPlan = await startup();
-        assert(dispatches.length === 2
-          && browserPlan.filter(entry => entry.kind === 'jobhub' && entry.state === 'ready').length === 1
-          && dispatches[1].request?.resumeRunId === 'browser-only'
-          && dispatches[1].request?.providerPhaseOnly === true
-          && JSON.stringify(dispatches[1].unfinishedSourceIds) === JSON.stringify(['google', 'indeed', 'ziprecruiter', 'glassdoor']),
-        'an auto-eligible browser-only unfinished run must receive one exact unattended provider recovery request');
-        return { terminalDispatches: 0, safeDispatches: 1, secondStartupDispatches: 0, browserDispatches: 1 };
+        assert(dispatches.length === 0
+          && browserPlan.every(entry => entry.kind !== 'jobhub' || (entry.state === 'awaiting-mounted-recovery' && entry.request === undefined)),
+        'a browser-only unfinished run gets no startup provider request either');
+        return { terminalDispatches: 0, safeDispatches: 0, secondStartupDispatches: 0, browserDispatches: 0 };
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
@@ -1089,12 +1054,9 @@ export default [
       assert(hookSource.includes('recoverySignature, updateNodeDataGlobally')
         && !hookSource.includes('moduleRunQueue, rootNodes, updateNodeDataGlobally'),
       'the effect is keyed by the recovery signature rather than ReactFlow array identity');
-      assert(hookSource.includes("const publishQueued = (position) =>")
-        && hookSource.includes("const publishRunning = () =>")
-        && hookSource.includes("const publishSettled = ({ providerSettled }) =>")
-        && hookSource.includes("onStart: publishRunning")
-        && hookSource.includes("providerPhaseAwaitingResume: true"),
-      'a hidden job-provider recovery publishes queued/running/settled card state, so a card mounted mid-run cannot queue a duplicate resume behind it');
+      assert(!hookSource.includes('searchJobs') && !hookSource.includes('publishQueued')
+        && !hookSource.includes("providerPhaseAwaitingResume: true"),
+      'hidden startup recovery never starts a Job Search provider pass: scraping starts only from a Coordinator');
       return { positionIgnored: true, recoveryChangeObserved: true };
     },
   },

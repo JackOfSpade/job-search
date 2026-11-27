@@ -8,7 +8,6 @@ import {
   coordinatorRunLimits,
   coordinatorSnapshotSetId,
   coordinatorUnionSources,
-  isJobCoordinatorEnabled,
   memberRunInputs,
   mergeCoordinatorQueries,
   pairPageLimit,
@@ -64,7 +63,6 @@ export default [
       assert.equal(coordinatorLastCompletedRunAt(members), 100);
       assert.equal(coordinatorLastCompletedRunAt([...members, { memberId: 'w' }]), null, 'a first-run member means a full lookback');
       assert.equal(memberRunInputs(members).x.jobPreferences, 'p');
-      assert.equal(isJobCoordinatorEnabled(undefined), true, 'the gate is removed: Coordinators are always enabled');
     },
   },
   {

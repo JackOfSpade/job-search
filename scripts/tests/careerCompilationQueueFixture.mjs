@@ -205,28 +205,6 @@ export default [
   } },
 
   {
-    name: 'A search takes its own queue turn unless its compile already holds one, and never needs a Job Board identity',
-    async run() {
-      const pipelineStart = source.indexOf('const runPipeline = useCallback');
-      const pipelineEnd = source.indexOf('const startProcessing = useCallback', pipelineStart);
-      const pipeline = source.slice(pipelineStart, pipelineEnd);
-      assert(!source.includes('A board-managed search requires an orchestrator node id.'));
-      const start = pipeline.indexOf('      if (!queueManagedExternally) {');
-      const end = pipeline.indexOf('\n\n      const laneTurnData', start);
-      assert(start >= 0 && end > start);
-      assert(pipeline.slice(end).includes('lease?.release();'), 'the turn is always given back');
-      const admit = async (queueManagedExternally) => {
-        let taken = 0;
-        await Function('queueManagedExternally', 'moduleRunQueue',
-          `return (async () => { let lease = null; const currentId = 'fixture'; const updateGlobal = () => {}; const cancelled = () => false; const isJobWorkflowDeletionPending = () => false; ${pipeline.slice(start, end)} })();`)(
-          queueManagedExternally, { acquireModuleRun: async ({ onStart, lane }) => { assert.equal(lane, 'job-search'); onStart(); taken += 1; } });
-        return taken;
-      };
-      assert.equal(await admit(false), 1);
-      assert.equal(await admit(true), 0);
-    },
-  },
-  {
     name: 'Queued Cancel preserves input and saved jobs and ignores clicks after work starts',
     async run() {
       const h = harness(); const first = h.hub('first'); const second = h.hub('second', { savedJobs: true });
@@ -249,8 +227,9 @@ export default [
       first.node.data.queuedModuleRun = { label: 'Compiling career files', position: 1 };
       first.cancelQueued();
       h.approve(0); await tick();
-      assert.equal(h.searches.length, 1, 'active compilation must still continue to providers');
-      h.searches[0].resolve({ status: 'completed' }); await tick();
+      // A drop ends at the compiled snapshot: no search follows (searches start from a Coordinator).
+      assert.equal(h.searches.length, 0, 'a compiled drop starts no search');
+      assert.equal(first.node.data.careerImportCompilation.status, 'approved', 'the active compilation still finished');
       assert.equal(h.queue.getSnapshot().activeRuns.length, 0);
     },
   },
@@ -270,7 +249,7 @@ export default [
     },
   },
   {
-    name: 'Sequential drops queue whole Job Search modules through compilation and provider completion',
+    name: 'Sequential drops queue whole Job Search modules through compilation only',
     async run() {
       const h = harness(); const first = h.hub('first'); const second = h.hub('second');
       assert(first.accept(['/fixture/first.md']));
@@ -280,19 +259,14 @@ export default [
       assert.equal(second.node.data.queuedModuleRun.position, 1);
       assert.equal(second.node.data.careerImportCompilation, undefined);
       h.approve(0); await tick();
-      assert.deepEqual(h.searches.map(s => s.id), ['first']);
-      assert.equal(h.parses.length, 1, 'second must wait through the first provider phase');
-      h.searches[0].resolve({ status: 'completed' }); await tick();
+      assert.deepEqual(h.searches, [], 'a compiled drop starts no search');
+      // The second module takes its turn as soon as the first compile ends.
       assert.deepEqual(h.parses.map(p => p.id), ['first', 'second']);
       assert.equal(second.node.data.queuedModuleRun, null);
-      h.approve(1); await tick(); h.searches[1].resolve({ status: 'completed' }); await tick();
+      h.approve(1); await tick();
       assert.equal(h.queue.getSnapshot().activeRuns.length, 0);
       assert.equal(first.node.data.careerImportCompilation.status, 'approved');
       assert.equal(second.node.data.careerImportCompilation.status, 'approved');
-      // Both real downstream runners skip only nested acquisition, preserving
-      // all normal standalone/Board-authority and cancellation checks.
-      assert(source.includes('if (!queueManagedExternally) {'));
-      assert(source.includes('if (!queueManagedExternally) lease = await moduleRunQueue.acquireModuleRun({'));
     },
   },
   {
@@ -309,7 +283,8 @@ export default [
       assert.equal(first.node.data.hubState, 'done');
       h.searches[0].resolve({ status: 'completed' }); await tick();
       assert.deepEqual(h.parses.map(p => p.id), ['first', 'second']);
-      h.approve(1); await tick(); h.searches[1].resolve({ status: 'completed' }); await tick();
+      h.approve(1); await tick();
+      assert.deepEqual(h.searches.map(entry => entry.id), ['first'], 'only the saved-jobs re-score runs; the plain drop starts no search');
       assert.equal(h.queue.getSnapshot().activeRuns.length, 0);
     },
   },

@@ -23,7 +23,6 @@ import { carriedJobsForTerminal, carriedTerminalRows, mergeCarriedJobs, withCarr
 import { boardCombinedSearchRun, searchRowsWithIncompleteLookups, summarizeSearchOfficialLookups } from '../../../../shared/src/utils/jobBoardOfficialPostingRefresh';
 import { getJobAuthPreflightSourceIds } from '../utils/jobAuthPreflight';
 import { mergeResolvedSourceItems } from '../utils/jobSourceResolveMerge';
-import { radialRadius, fitViewDuration } from '../../../../shared/src/utils/layoutGeometry';
 import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { useToast } from '../../../../shared/src/components/ToastProvider';
 import { buildJobHubCareerClearPatch, getHubDropLockReason, getHubDropRejectLabel, hubHasAcceptedInitialDrop } from '../../../../shared/src/utils/hubDropEligibility';
@@ -31,8 +30,8 @@ import { careerFilesCleanupNeedsWarning, isJobAnalysisSnapshotAfterClear, nextJo
 import { formatCompletionTimestamp, normalizeCompletionTimestamp } from '../../../../shared/src/utils/completionTimestamp';
 import { jobSearchDateDiagnosticPatch, jobSearchDateRetentionReason } from '../../../../shared/src/utils/jobSearchDateDiagnostics';
 import { filesToDropPayloads, summarizeFileExtensions } from '../../../../shared/src/utils/fileDropUtils';
-import { AUTOMATIC_DESCRIPTION_SOLVE_CODES, AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS, automaticDescriptionSolveDue, canAutomaticallyResolveJobSourceWarning, descriptionRecoveryCheckpointWriteFailureWarning, isDescriptionRecoverySourceWarning, isDescriptionRecoveryWarningCode, isJobSourceWarningGating, reconcileTerminalJobSourceWarningProjection, reconcileJobSourceWarnings } from '../../../../shared/src/utils/jobSourceWarningPolicy';
-import { collectionScopeCaveatsForSavedJobReanalysis, describeSourceHealthFailures, normalizeCollectionScopeCaveats, sourceHealthCaveats, sourceHealthSiteName } from '../../../../shared/src/utils/jobCollectionScopeCaveats';
+import { AUTOMATIC_DESCRIPTION_SOLVE_CODES, AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS, isDescriptionRecoveryWarningCode, isJobSourceWarningGating, reconcileTerminalJobSourceWarningProjection } from '../../../../shared/src/utils/jobSourceWarningPolicy';
+import { collectionScopeCaveatsForSavedJobReanalysis, normalizeCollectionScopeCaveats } from '../../../../shared/src/utils/jobCollectionScopeCaveats';
 import { createRunOwnershipGuard } from '../utils/runOwnership';
 import { createJobAnalysisOperationLedger, jobAnalysisOperationMatches } from '../utils/jobAnalysisOperationLedger';
 import { jobAnalysisInputDigest } from '../utils/jobAnalysisInputDigest';
@@ -50,23 +49,20 @@ import { useUnmountEffect } from '../../../../shared/src/hooks/useUnmountEffect'
 import { useEpochCancellation, isNodeDeletedAbort } from '../../../../shared/src/hooks/useEpochCancellation';
 import { useSourceProgress } from '../../../../shared/src/hooks/useSourceProgress';
 import { useIsMountedRef } from '../../../../shared/src/hooks/useIsMountedRef';
-import { pickEdgeHandles, structuralEdge } from '../../../../shared/src/nodes/_shared/edgeHelpers';
 import { deleteChildrenByHubId } from '../../../../shared/src/nodes/_shared/hubChildCleanup';
 import { JobCollectionLimitsControl } from '../components/JobCollectionLimitsControl';
 import { JobPlatformSelectionControl } from '../components/JobPlatformSelectionControl';
 import { normalizeJobCollectionLimits } from '../../../../shared/src/utils/jobCollectionLimits';
 import { getRunnableJobSourceIds, normalizeEnabledJobSourceIds } from '../../../../shared/src/utils/jobPlatformSelection';
-import { normalizeLocationInput } from '../../../../shared/src/utils/jobLocation';
 import {
   getSearchLocation,
-  hasRequiredLocations,
+  
   locationToLegacyText,
-  locationValidationMessage,
+  
   normalizeRemoteResidences,
   normalizeStructuredLocation,
   writeLastRemoteResidences,
 } from '../../../../shared/src/utils/jobSearchLocations';
-import { buildPinnedTitleQueryBundle, flattenJobSearchQueries } from '../../../../shared/src/utils/jobSearchQueries';
 import { JobSearchLocationFields } from '../components/JobSearchLocationFields';
 import { CareerCanvasFileImportDialog } from '../../../../shared/src/components/CareerCanvasFileImportDialog';
 import { TRANSIENT_PROCESSING_HUB_STATES } from '../../../../shared/src/utils/persistenceTransientState';
@@ -79,8 +75,6 @@ import {
   subscribeJobWorkflowDeletionLifecycle,
 } from '../../../../shared/src/utils/nodeDeletionLifecycle';
 import { isJobBoardUserCancellation } from '../../../../shared/src/utils/jobBoardAiProvider';
-import { isMergeableTerminalJobSearchOutcome, terminalJobSearchOutcome } from '../../../../shared/src/utils/jobBoardPausedSourceContinuation';
-import { hasCheckpointedPostCollectionAnalysis } from '../utils/jobBoardRecoveryAdmission';
 import { hasStoredPreferenceVerdicts, mergeScoredJobs, splitKeptScores } from '../../../../shared/src/utils/jobSearchPreferenceReevaluation';
 import { CopyBriefButton } from './jobsearch/CopyBriefButton';
 import {
@@ -93,8 +87,8 @@ import {
 import { buildJobHubCareerOnlyClearPatch, buildSavedJobsRescoreMarker, currentSavedJobsRescoreSkip, leftoverRunToDiscardOnClear, savedJobVersionsToCompare, savedJobsRescoreDecision, savedJobsRescoreSkipPatch, hubRetainsSavedJobs, isCareerClearedWithSavedJobs, pendingSavedJobsRescore, savedJobCount as countSavedJobs, savedJobsReevaluationKeepsScores, savedJobsRescoreCompletionPatch } from '../../../../shared/src/utils/jobSearchSplitClear';
 import { createJobCareerImportCapability } from '../../../../shared/src/utils/jobCareerImportCapability';
 import { isCareerCompilerTask } from '../../../../shared/src/utils/careerCompilerTasks';
-import { pausedCareerImportCompilation, restartCareerImportCompilationPatch, approveCareerImportCompilation, beginCareerImportCompilation, careerCompileResumeExplanation, careerImportCompilationAdmission, careerResumeBannerStatus, careerImportCompilationMatches, careerResumeInputPaths, currentApprovedCareerImportSnapshot, failCareerImportCompilation, resumableCareerImportCompilation } from '../../../../shared/src/utils/jobCareerCompilationReceipt';
-import { buildJobCareerQueryCacheKey, canClaimJobRunCollectionCompletion, careerSnapshotBindingMatches, exactJobRunCareerSnapshotBindingMatches, normalizedJobCareerSnapshotId } from '../../../../shared/src/utils/jobCareerSnapshotBinding';
+import { pausedCareerImportCompilation, restartCareerImportCompilationPatch, approveCareerImportCompilation, beginCareerImportCompilation, careerCompileResumeExplanation, careerResumeBannerStatus, careerImportCompilationMatches, careerResumeInputPaths, currentApprovedCareerImportSnapshot, failCareerImportCompilation, resumableCareerImportCompilation } from '../../../../shared/src/utils/jobCareerCompilationReceipt';
+import { careerSnapshotBindingMatches, exactJobRunCareerSnapshotBindingMatches, normalizedJobCareerSnapshotId } from '../../../../shared/src/utils/jobCareerSnapshotBinding';
 import { moduleFingerprint } from '../../../../shared/src/nodes/jobboard/mergeJobs';
 import {
   JOB_CONTINUATION_RECEIPTS_FIELD,
@@ -108,24 +102,22 @@ import {
   buildCollectionEvidenceCommitPatch,
   buildSourceCoverageCommitPatch,
   latestSourceCompletedAt,
-  partitionSourcesWithCareerComparison,
+  
   resolveJobSearchSourceWindows,
-  serializeJobSearchWindow,
+  
   sourcesBehindLatest,
   coverageSourceIdsForLocation,
-  sourceFinishedQueriesForRun,
+  
   applySourceSolveToPendingCoverage,
   applySourceSkipToPendingCoverage,
-  sourceOwedKeysForRun,
-  sourceReadContextKey,
-  sourceReadKeysForRun,
-  sourcesWithoutDateProgress, coolingCareerSnapshotIds, sourceCoverageCareerStampPatch, savedCareerDifferences, careerCooldownComparisonPatch } from '../../../../shared/src/utils/jobSearchSourceCoverage';
-import { backgroundJobResumeRequest } from '../../../../shared/src/utils/workspaceStartupRecovery';
+  
+  
+  
+  sourcesWithoutDateProgress, coolingCareerSnapshotIds, sourceCoverageCareerStampPatch, careerCooldownComparisonPatch } from '../../../../shared/src/utils/jobSearchSourceCoverage';
 import { getMemberCoordinatorId } from '../../../../shared/src/utils/jobCoordinatorTopology';
-import { isOrphanSoloManifest, orphanSoloManifestAction, orphanSoloManifestMessage } from '../../../../shared/src/utils/jobOrphanSoloManifest';
-import { isJobCoordinatorEnabled } from '../../../../shared/src/utils/jobCoordinatorPlan';
+import { isOrphanSoloManifest, orphanSoloManifestMessage } from '../../../../shared/src/utils/jobOrphanSoloManifest';
 import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
-import { createManualAiRunId, careerDerivedStateMatches, deriveSearchTitles, hasResolvedRoleLock, buildLocationResolutionKey, readLocationResolutionCache, buildLocationResolutionRecord, initialJobSearchLookbackDays, nextJobSearchWindow, normalizeResumeProfileFingerprint, roleLockMatchesBrief, terminalFinalizationError, terminalResultDisposition } from '../../../../shared/src/utils/jobSearchRunPrep';
+import { createManualAiRunId, deriveSearchTitles, hasResolvedRoleLock, initialJobSearchLookbackDays, nextJobSearchWindow, normalizeResumeProfileFingerprint, roleLockMatchesBrief, terminalFinalizationError, terminalResultDisposition } from '../../../../shared/src/utils/jobSearchRunPrep';
 import {
   canvasCareerImportCandidates,
   careerCanvasImportAdmissionSucceeded,
@@ -553,6 +545,14 @@ function isReconciliablePreSearchManualAiResume(resume, nodeId) {
   });
 }
 
+// Queue markers of the searches this card used to start itself (the card queues no search now).
+const MOVED_SEARCH_QUEUE_LABELS = new Set(['Job search', 'Resuming job search', 'Resuming saved job search', 'Refreshing USAJobs']);
+
+// A pre-search manual-AI hand-off with no staged run behind it: only the removed scrape could continue it.
+function isMovedPreSearchManualAiResume(resume, nodeId) {
+  return isReconciliablePreSearchManualAiResume(resume, nodeId);
+}
+
 function isExactStagedPreSearchReconciliation(offer, resume, nodeId) {
   return offer?.nodeId === nodeId
     && isProtectedIncompleteJobRunOffer(offer, nodeId)
@@ -661,14 +661,13 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
 
   // id is stable for this component's lifetime — ReactFlow never reuses
   // instances with different ids, so we can safely close over it in callbacks.
-  const { updateNodeData, getNode, getNodes, getEdges, addNodes, addEdges, deleteElements, fitView } = useReactFlow();
+  const { updateNodeData, getNode, getNodes, getEdges, deleteElements } = useReactFlow();
   // `getNodes()` is the current navigation level, but a reactive store
   // subscription is needed so the accessible canvas-file chooser updates when
   // a document card is added, removed, or renamed without touching this hub.
   const canvasNodes = useStore(useCallback((state) => state.nodes, []));
   const nav = useContext(CanvasNavigationContext);
   const updateGlobal = nav?.updateNodeDataGlobally || updateNodeData;
-  const addElementsGlobally = nav?.addElementsGlobally;
   const canvasFilePath = nav?.currentFile || null;
   const moduleRunQueue = useModuleRunQueue();
   const jobSearchCoordinator = useJobSearchCoordinator();
@@ -790,14 +789,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   // reference so callers above it can resume that exact branch without reading
   // a later `const` in their dependency arrays during render.
   const resumeSavedScrapeRef = useRef(null);
-  // Crash/quit recovery is late-bound for the same reason.
-  const resumeInterruptedRunRef = useRef(null);
-  // A mount may observe the same manifest through several React renders (peek,
-  // platform verification, graph hydration). Claim each exact run at most once
-  // locally; handleResumeRun and the shared lane repeat the durable ownership
-  // checks before any provider request.
-  const autoResumedInterruptedRunRef = useRef(null);
-  const interruptedRunAutoResumeAttemptRef = useRef(null);
   // The app-level dialog reports immutable manual run ids. Keep the currently
   // published request identity so a late cancellation for an older standalone
   // run cannot reset whichever workflow now owns this hub.
@@ -867,8 +858,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   const localQueueAdmissionRef = useRef(null);
   const standaloneCancellationRef = useRef(null);
   const initialDropAcceptedRef = useRef(false);
-  const pendingUSAJobsRefreshRef = useRef(false);
-  const autoClaimedJobContinuationIdsRef = useRef(new Set());
   const scrapeWarningsRef = useRef(data.scrapeWarnings);
   const hubStateRef = useRef(data.hubState);
   const pendingJobsRef = useRef(data.pendingJobs);
@@ -913,7 +902,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   // call then reaches its turn and exits at the identity/live-state fence.
   const scoringContinuationAdmissionRef = useRef(null);
   const isMountedRef = useIsMountedRef();
-  const settingsDebounceTimerRef = useRef(null);
   const sourceDismissTimerRef = useRef(null);
   const epoch = useEpochCancellation();
   const { addToast } = useToast();
@@ -1135,159 +1123,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       return null;
     }
   }, [addToast, canvasFilePath, getNode, id, operationAuthorityFor, updateGlobal]);
-  // Stage the scrape interval, but do not advance either durable timestamp
-  // until this exact run finishes its full terminal
-  // transaction. Scoring or finalization can still fail after collection; if
-  // that happens, the next fresh scan must retain the older successful anchor
-  // so none of the newly gathered-but-unpublished interval can be skipped.
-  // Older main processes lack `collectionCompletedAt`; receiving a successful
-  // search response still proves collection just completed, so Date.now() is a
-  // safe compatibility fallback.
-  const recordCollectionCompletion = useCallback((searchResult, isCancelled = () => false, careerSnapshotId = null, analysisOperation = null) => {
-    const runId = typeof searchResult?.runId === 'string' ? searchResult.runId.trim() : '';
-    const admittedCareerSnapshotId = normalizedJobCareerSnapshotId(careerSnapshotId);
-    const admittedHubState = getNode(id)?.data?.hubState;
-    // A fresh provider response arrives before its run token has been copied
-    // onto the renderer node.  Its atomic admission is therefore: exact
-    // snapshot + the searching state captured at dispatch + a null-or-matching
-    // run token; the same patch below claims `jobRunId`. A resume already has
-    // its token and must match it exactly.
-    const canPublish = (node) => !isCancelled?.()
-      && (!analysisOperation || canCommitAnalysisOperation(analysisOperation))
-      && canClaimJobRunCollectionCompletion(node?.data, {
-        runId,
-        careerSnapshotId: admittedCareerSnapshotId,
-        hubState: admittedHubState,
-      });
-    // A delayed collection response with no exact run/career owner is not
-    // allowed to stage coverage for whichever hub happens to be mounted.
-    if (!runId || !admittedCareerSnapshotId || !canPublish(getNode(id))) {
-      // This used to return silently, and a card whose dates never moved gave
-      // no trace of why. Fixed codes only.
-      const declined = !runId ? 'no-run-id'
-        : !admittedCareerSnapshotId ? 'no-career-snapshot'
-          : isCancelled?.() ? 'cancelled'
-            : getNode(id)?.data?.hubState !== admittedHubState || admittedHubState !== 'searching' ? 'hub-not-searching'
-              : 'owner-mismatch';
-      EventLogger.log(`[JobSearch][${id}] Collection completion not recorded on the card: ${declined}`);
-      return;
-    }
-    // "Finish with saved listings" is intentionally a partial collection:
-    // it must not advance the next full scan's coverage watermark and hide
-    // the interval left un-scraped. The normal terminal/scoring path still
-    // completes the saved run and cleans its sidecars.
-    if (
-      searchResult?.collectionDisposition === 'user-finished-partial'
-      || searchResult?.hasUnfinishedSources === true
-    ) {
-      // A prior attempt at this same run may already have staged a normal
-      // completion receipt before it paused on a later block/scoring step.
-      // This explicit partial finish supersedes that receipt: leaving it in
-      // place would let terminal cleanup incorrectly advance the next full
-      // scan's coverage watermark over sources the user deliberately skipped.
-      // Fence the removal to this exact run so an interleaved successor can
-      // never lose its own pending completion.
-      if (runId) {
-        // Same arithmetic as the full-collection branch below, so a partial
-        // finish still advances the platforms that did finish over exactly the
-        // interval their walk covered.
-        const partialCollectionCompletedAt = normalizeCompletionTimestamp(searchResult?.collectionCompletedAt)
-          ?? Date.now();
-        const partialCollectionStartedAt = normalizeCompletionTimestamp(searchResult?.collectionStartedAt)
-          ?? normalizeCompletionTimestamp(searchResult?.searchWindow?.startTimestamp)
-          ?? partialCollectionCompletedAt;
-        const partialSourceCoverage = Array.isArray(searchResult?.completedSourceIds)
-          ? {
-            runId,
-            careerSnapshotId: admittedCareerSnapshotId,
-            collectionStartedAt: partialCollectionStartedAt,
-            collectionCompletedAt: partialCollectionCompletedAt,
-            completedSourceIds: searchResult.completedSourceIds,
-            // Queries the unfinished platforms did finish, kept so their next
-            // run starts at the first query that never finished.
-            sourceQueryProgress: searchResult.sourceQueryProgress || null,
-            locationKey: searchResult.sourceQueryLocationKey || '',
-            readContextKey: searchResult.sourceReadContextKey || '',
-            readKeysBySource: searchResult.sourceReadKeysReported || null,
-            walkCompleteSourceIds: searchResult.sourceWalkCompleteIds || null,
-            participatingSourceIds: searchResult.participatingSourceIds || null,
-          }
-          : null;
-        const skippedEarly = sourcesSkippedDuringSearchRef.current;
-        const stagedSourceCoverage = partialSourceCoverage && skippedEarly.runId === runId
-          ? [...skippedEarly.sourceIds].reduce(applySourceSkipToPendingCoverage, partialSourceCoverage)
-          : partialSourceCoverage;
-        updateGlobal(id, (node) => {
-          if (!canPublish(node)) return null;
-          return {
-            ...(node?.data?.jobRunId == null ? { jobRunId: runId } : {}),
-            // This exact result has incomplete provider coverage. Persist it
-            // separately from the sidecar marker so a successful terminal
-            // cleanup cannot later make the timestamp embedded in `jobRunId`
-            // look like a legacy full-scan anchor.
-            partialCollectionRunId: runId,
-            ...jobSearchDateDiagnosticPatch(node?.data, {
-              event: 'collection', runId, searchResult,
-              reason: searchResult?.collectionDisposition === 'user-finished-partial'
-                ? 'user-finished-partial' : 'unfinished-sources',
-            }),
-            ...(node?.data?.pendingCollectionCompletion?.runId === runId
-              ? { pendingCollectionCompletion: null, pendingSourceCoverage: null }
-              : {}),
-            // ...but the platforms that DID finish this run keep their own
-            // bookmarks even though the hub watermark must not advance.
-            ...(stagedSourceCoverage ? { pendingSourceCoverage: stagedSourceCoverage } : {}),
-          };
-        });
-      }
-      return;
-    }
-    const collectionCompletedAt = normalizeCompletionTimestamp(searchResult?.collectionCompletedAt) ?? Date.now();
-    const collectionStartedAt = normalizeCompletionTimestamp(searchResult?.collectionStartedAt)
-      ?? normalizeCompletionTimestamp(searchResult?.searchWindow?.startTimestamp)
-      ?? collectionCompletedAt;
-    updateGlobal(id, (node) => (!canPublish(node) ? null : {
-      ...(node?.data?.jobRunId == null ? { jobRunId: runId } : {}),
-      // A normal gathered result is full provider coverage. Clear any old
-      // partial-run marker before its terminal completion makes a new anchor.
-      partialCollectionRunId: null,
-      ...jobSearchDateDiagnosticPatch(node?.data, {
-        event: 'collection', reason: 'full-collection-staged', runId,
-        searchResult: { ...searchResult, collectionStartedAt, collectionCompletedAt },
-      }),
-      pendingCollectionCompletion: {
-        runId,
-        careerSnapshotId: admittedCareerSnapshotId,
-        collectionStartedAt,
-        collectionCompletedAt,
-        // Prefer the main process's normalized receipt when available. Fresh
-        // runs already persist their renderer-computed window before provider
-        // work starts, so older main processes simply leave that value intact.
-        searchWindow: searchResult?.searchWindow && typeof searchResult.searchWindow === 'object'
-          ? searchResult.searchWindow
-          : null,
-      },
-      // Per-platform bookmarks staged alongside the hub receipt: the terminal
-      // commit advances only the platforms that actually finished.
-      ...(Array.isArray(searchResult?.completedSourceIds)
-        ? {
-          pendingSourceCoverage: {
-            runId,
-            careerSnapshotId: admittedCareerSnapshotId,
-            collectionStartedAt,
-            collectionCompletedAt,
-            completedSourceIds: searchResult.completedSourceIds,
-            sourceQueryProgress: searchResult.sourceQueryProgress || null,
-            locationKey: searchResult.sourceQueryLocationKey || '',
-            readContextKey: searchResult.sourceReadContextKey || '',
-            readKeysBySource: searchResult.sourceReadKeysReported || null,
-            walkCompleteSourceIds: searchResult.sourceWalkCompleteIds || null,
-            participatingSourceIds: searchResult.participatingSourceIds || null,
-          },
-        }
-        : {}),
-    }));
-  }, [canCommitAnalysisOperation, getNode, id, updateGlobal]);
   const retryTerminalFinalization = useCallback(async (descriptor, cancelled = () => false) => {
     const runId = typeof descriptor?.runId === 'string' ? descriptor.runId : '';
     const expectedDisposition = typeof descriptor?.resultDisposition === 'string'
@@ -1436,16 +1271,11 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   );
   useEffect(() => {
     return () => {
-      if (settingsDebounceTimerRef.current) {
-        clearTimeout(settingsDebounceTimerRef.current);
-      }
       if (sourceDismissTimerRef.current) {
         clearTimeout(sourceDismissTimerRef.current);
       }
     };
   }, []);
-  // Stable ref to startProcessing so handleDrop can call it without a stale closure.
-  const startProcessingRef = useRef(null);
   // File ingestion is an independent compiler phase. Keeping it behind a ref
   // lets legacy aliases enter that phase without letting runPipeline see paths.
   const compileCareerFilesRef = useRef(null);
@@ -1456,14 +1286,12 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   const lastDroppedPathsRef = useRef(null);
 
   const hubState = data.hubState || 'empty';
-  // A member runs through its Coordinator while attached: its own Run is off,
-  // and says why. Everything else about the card stays editable.
+  // Searches start only from a Job Search Coordinator. Attached, this card says which one runs it;
+  // not attached, it says it cannot scrape. Nothing here adds or connects a Coordinator.
   const attachedCoordinatorLabel = useStore(useCallback((state) => {
-    if (!isJobCoordinatorEnabled(window.electronAPI?.featureFlags)) return null;
     const coordinatorId = getMemberCoordinatorId(id, state.nodes, state.edges);
     return coordinatorId ? coordinatorLabel(state.nodes.find(node => node.id === coordinatorId)?.data) : null;
   }, [id]));
-  const runsThroughCoordinatorReason = attachedCoordinatorLabel ? `Runs through ${attachedCoordinatorLabel}` : null;
   // A cancelled run is rerunnable only once parsing has produced this persisted
   // profile. Before then, cancelling must return the hub to a true first-drop
   // state rather than leaving it locked with nothing usable to rerun.
@@ -1472,9 +1300,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     generation: data.careerImportGeneration,
   });
   const careerCompilationFailed = data.careerImportCompilation?.status === 'failed' && !pausedCareerImportCompilation(data);
-  // Retained paths/profile make clearing or retrying possible, but only a
-  // published-and-re-read snapshot receipt can enable a search affordance.
-  const hasRunnableCareerInput = !!approvedCareerCompilation && hasReusableCareerProfile;
   // The continuation acknowledgement pass needs only this persisted field. Keep
   // it as a simple dependency so an early ReactFlow hydration read can safely
   // fall back to this render's receipt snapshot without treating the entire
@@ -1610,7 +1435,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     progress: sourceProgress,
     lastActive: lastActiveSource,
     reset: resetSourceProgress,
-    resume: resumeSourceProgress,
   } = useSourceProgress(window.electronAPI?.onJobSourceProgress, id, {
     tokenAware: true,
     rejectReceipt: data._boardRollbackSourceProgressFence || null,
@@ -2176,90 +2000,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     ));
   }, [getNode, id, updateGlobal]);
 
-  const triggerUSAJobsBackgroundSearch = useCallback(async () => {
-    if (isJobWorkflowDeletionPending(id)) {
-      pendingUSAJobsRefreshRef.current = true;
-      return;
-    }
-    if (processingRunsRef.current.active) return;
-    const currentId = id;
-    // Product decision: only a Job Board starts a search. This refresh is an
-    // automatic credentials/continuation retry with no Board run behind it, so
-    // a card must not contact the provider itself; a connected Board owns every
-    // new search admission.
-    pendingUSAJobsRefreshRef.current = false;
-    updateGlobal(currentId, (node) => (
-      node?.data?.queuedModuleRun?.label === 'Refreshing USAJobs'
-        ? { queuedModuleRun: null }
-        : null
-    ));
-    EventLogger.log(
-      `[JobSearch][${id}] USAJobs background search dropped because searches run only from a Job Board.`,
-    );
-  }, [id, updateGlobal]);
-
-  const handleJobsSettingsChange = useCallback(async () => {
-    if (settingsDebounceTimerRef.current) {
-      clearTimeout(settingsDebounceTimerRef.current);
-    }
-    settingsDebounceTimerRef.current = setTimeout(async () => {
-      try {
-        const settings = await window.electronAPI.getSettings();
-        const usajobsKey = settings?.jobs?.usajobsApiKey;
-        const usajobsEmail = settings?.jobs?.usajobsEmail;
-        if (!usajobsKey || !usajobsEmail) {
-          return;
-        }
-
-        const hasConfigOrApiWarning = (data.scrapeWarnings || []).some(
-          w => w.sourceId === 'usajobs' && (
-            w.code === 'config-missing' ||
-            w.code === 'api-failed' ||
-            w.code === 'scrape-failed'
-          )
-        );
-
-        if (hasConfigOrApiWarning) {
-          EventLogger.log(`[JobSearch][${id}] USAJobs credentials detected/updated. Refreshing USAJobs...`);
-          if (processingRunsRef.current.active) {
-            pendingUSAJobsRefreshRef.current = true;
-            EventLogger.log(`[JobSearch][${id}] Pipeline is currently active. Queued USAJobs background refresh.`);
-          } else {
-            triggerUSAJobsBackgroundSearch();
-          }
-        }
-      } catch (err) {
-        EventLogger.error(`[JobSearch][${id}] Error handling jobs settings change:`, err);
-      }
-    }, 1000);
-  }, [id, data.scrapeWarnings, triggerUSAJobsBackgroundSearch]);
-
-  // React to settings changes (jobs section only — the 'ai' settings section
-  // was deleted along with all live LLM HTTP API support, so no event can
-  // ever carry it any more; the branch that used to log-only on 'ai' changes
-  // was removed as unreachable).
-  useEffect(() => {
-    if (!window.electronAPI?.onSettingsChanged) return;
-    const cleanup = window.electronAPI.onSettingsChanged((payload) => {
-      if (payload?.changedSections?.includes('jobs')) {
-        handleJobsSettingsChange();
-      }
-    });
-    return () => cleanup?.();
-  }, [handleJobsSettingsChange]);
-
-  // A credentials change may arrive while a recovered Board owns this Search.
-  // The intent is a latch, not a one-shot attempt: when that durable owner
-  // clears, retry against the then-live generation and platform selection.
-  useEffect(() => {
-    if (!pendingUSAJobsRefreshRef.current) return;
-    if (isJobWorkflowDeletionPending(id)) return;
-    if (processingRunsRef.current.active || localQueueAdmissionRef.current) return;
-    const liveData = getNode(id)?.data;
-    if (!liveData || liveData.terminalFinalizationRecovery || liveData.manualAiResume?.runId) return;
-    void triggerUSAJobsBackgroundSearch();
-  }, [data.manualAiResume, data.queuedModuleRun?.label, data.queuedModuleRun?.position, data.terminalFinalizationRecovery, deletionLifecycleRevision, getEdges, getNode, getNodes, hubState, id, triggerUSAJobsBackgroundSearch]);
-
   // Terminal provider results remain in the main-process continuation sidecar
   // until a later process observes their exact applied receipt in saved canvas
   // data. This generic pass also retires source-card description retries whose
@@ -2274,6 +2014,16 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           nodeId: id,
         });
         if (cancelled || listed?.success !== true) return;
+        // Main drops a saved late-source (USAJobs) refresh of the removed single-source search when it
+        // lists this card's continuations. It is never replayed against a provider: say so once.
+        if (Number(listed.discardedLegacySolo) > 0) {
+          addToast({
+            title: 'Saved source refresh dropped',
+            description: 'A saved USAJobs refresh from the old single-search flow was discarded. Searches now start from a Job Search Coordinator.',
+            type: 'info',
+            dedupeKey: `job-search-legacy-continuation-dropped:${id}`,
+          });
+        }
         const liveData = getNode(id)?.data || {
           [JOB_CONTINUATION_RECEIPTS_FIELD]: jobContinuationReceipts,
         };
@@ -2298,80 +2048,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       }
     })();
     return () => { cancelled = true; };
-  }, [canvasFilePath, getNode, id, jobContinuationReceipts]);
-
-  // Late provider work has its own main-process sidecar because the primary
-  // scrape manifest may already be gone by the time credentials arrive. On
-  // mount, claim exactly one automatic intent for this hub/run; the trigger
-  // revalidates profile, location/window, result fingerprint, Board ownership,
-  // and platform selection again after it owns the shared lane.
-  useEffect(() => {
-    if (
-      !canvasFilePath
-      || !window.electronAPI?.listJobContinuations
-      || !['done', 'sources-ready'].includes(hubState)
-      || processingRunsRef.current.active
-      || localQueueAdmissionRef.current
-      || data.manualAiResume?.runId
-      || data.terminalFinalizationRecovery
-      || isJobWorkflowDeletionPending(id)
-    ) return undefined;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const listed = await window.electronAPI.listJobContinuations({
-          canvasFilePath,
-          nodeId: id,
-        });
-        if (cancelled || listed?.success !== true) return;
-        const intent = (listed.intents || []).find(candidate => (
-          candidate?.kind === 'late-source-refresh'
-          && candidate?.operation === 'search-jobs-single-source'
-          && candidate?.sourceId === 'usajobs'
-          && candidate?.recoveryMode === 'automatic'
-          && candidate?.parentRunId === (getNode(id)?.data?.jobRunId || null)
-        ));
-        if (!intent || autoClaimedJobContinuationIdsRef.current.has(intent.intentId)) return;
-        const liveData = getNode(id)?.data || {};
-        const appliedReceipt = findJobContinuationAppliedReceipt(liveData, intent);
-        if (appliedReceipt) {
-          if (appliedReceipt.appliedProcessEpoch !== intent.processEpoch) {
-            await window.electronAPI.completeJobContinuation?.({
-              canvasFilePath,
-              nodeId: id,
-              careerSnapshotId: intent.careerSnapshotId,
-              operationAuthority: intent.operationAuthority,
-              parentArtifactFingerprint: intent.parentArtifactFingerprint,
-              parentRunId: intent.parentRunId,
-              intentId: intent.intentId,
-              operation: intent.operation,
-              expectedResultKey: appliedReceipt.resultKey,
-              appliedProcessEpoch: appliedReceipt.appliedProcessEpoch,
-            });
-          }
-          return;
-        }
-        autoClaimedJobContinuationIdsRef.current.add(intent.intentId);
-        EventLogger.log(`[JobSearch][${id}] Auto-resuming saved USAJobs continuation ${intent.intentId}`);
-        await triggerUSAJobsBackgroundSearch({ continuation: intent });
-      } catch (error) {
-        EventLogger.error(`[JobSearch][${id}] Could not inspect saved USAJobs continuation:`, error);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [
-    canvasFilePath,
-    data.jobRunId,
-    data.manualAiResume,
-    data.terminalFinalizationRecovery,
-    deletionLifecycleRevision,
-    getEdges,
-    getNode,
-    getNodes,
-    hubState,
-    id,
-    triggerUSAJobsBackgroundSearch,
-  ]);
+  }, [addToast, canvasFilePath, getNode, id, jobContinuationReceipts]);
 
   // (Results-cascade filters — score slider + per-source — moved to the Job Board
   // Module, which now owns the displayed cards. The Job Search Module has no cards
@@ -2469,72 +2146,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     moduleRunQueue.cancelQueuedRunsForNode(id);
   });
 
-  // ── Job-source platform cards (persistent, one per ACTIVE_JOB_SOURCE) ─────
-  // Replaces the orbital ring with real canvas nodes connected by edges. Cards
-  // are laid out in a circle around the hub — matches the SellHub →
-  // CompSourceCard pattern so edges fan to each card's nearest hub side
-  // instead of all bunching on one side. The user can drag any card anywhere
-  // afterward. Each card subscribes to its own progress events and falls back
-  // to the hub's `finalSourceCounts` between runs so the last-known count is
-  // shown. Shared by `ensureSourceCards` (idle spawn) and
-  // `ensureBlockedSourceCards` (post-run re-spawn for sources missing a card).
-  const spawnSourceCardsAround = useCallback((items, edgeColor) => {
-    if (items.length === 0) return 0;
-    const existing = getNodes().filter(n => n.type === 'jobsourcecard' && n.data?.hubId === id);
-    const hubPos = getNode(id)?.position || { x: 0, y: 0 };
-    const HUB_W = 260, HUB_H = 140, CARD_W = 140, CARD_H = 50;
-    const cx = hubPos.x + HUB_W / 2;
-    const cy = hubPos.y + HUB_H / 2;
-    const total = existing.length + items.length;
-    const stamp = Date.now();
-    // Radius scales with card count so cards never overlap as the source list
-    // grows (replaces a fixed 320 that only worked for ~12 sources).
-    const RADIUS = radialRadius({ count: total, cardW: CARD_W, cardH: CARD_H, hubW: HUB_W, hubH: HUB_H });
-
-    const newNodes = items.map(({ source, persistedProgress }, i) => {
-      // Angle the card across the full circle; first card at top (-π/2).
-      const angle = ((existing.length + i) / total) * 2 * Math.PI - Math.PI / 2;
-      return {
-        id: `js-${id}-${source.id}-${stamp}`,
-        type: 'jobsourcecard',
-        position: {
-          x: cx + Math.cos(angle) * RADIUS - CARD_W / 2,
-          y: cy + Math.sin(angle) * RADIUS - CARD_H / 2,
-        },
-        data: {
-          sourceId: source.id,
-          name:     source.name,
-          letter:   source.letter,
-          color:    source.color,
-          domain:   source.domain,
-          hubId:    id,
-          ...(persistedProgress ? { persistedProgress } : {}),
-        },
-      };
-    });
-
-    // pickEdgeHandles routes each hub→card edge to the hub's nearest side so
-    // edges don't all bunch on one side. Both ends render NodeHandles slots.
-    const newEdges = newNodes.map(n => ({
-      id: `edge-${id}-${n.id}`,
-      source: id,
-      target: n.id,
-      ...pickEdgeHandles(
-        { x: n.position.x + CARD_W / 2, y: n.position.y + CARD_H / 2 },
-        { x: cx,                        y: cy                       },
-      ),
-      ...structuralEdge(edgeColor),
-    }));
-
-    if (addElementsGlobally) {
-      addElementsGlobally(id, newNodes, newEdges, 'sibling');
-    } else {
-      addNodes(newNodes);
-      addEdges(newEdges);
-    }
-    return total;
-  }, [id, getNode, getNodes, addElementsGlobally, addNodes, addEdges]);
-
   const pruneDisabledSourceCards = useCallback(() => {
     const allowedSourceIds = new Set(activeEnabledSourceIds);
     const staleCards = getNodes().filter(
@@ -2547,89 +2158,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   useEffect(() => {
     pruneDisabledSourceCards();
   }, [pruneDisabledSourceCards]);
-
-  const ensureSourceCards = useCallback(({
-    frameSourceCards = true,
-    sourceIds = activeEnabledSourceIds,
-    sourceProgressById = null,
-  } = {}) => {
-    const existingCards = getNodes().filter(n => n.type === 'jobsourcecard' && n.data?.hubId === id);
-    const effectiveSourceIds = Array.isArray(sourceIds) ? sourceIds : activeEnabledSourceIds;
-    const allowedSourceIds = new Set(effectiveSourceIds);
-    const staleCards = existingCards.filter(n => !allowedSourceIds.has(n.data?.sourceId));
-    if (staleCards.length > 0) {
-      deleteElements({ nodes: staleCards.map(n => ({ id: n.id })) });
-    }
-    const existingSourceIds = new Set(
-      existingCards
-        .filter(n => allowedSourceIds.has(n.data?.sourceId))
-        .map(n => n.data?.sourceId),
-    );
-    const missing = effectiveSourceIds
-      .map(sid => JOB_SOURCE_BY_ID[sid])
-      .filter(s => s && !existingSourceIds.has(s.id));
-    if (missing.length === 0) return;
-
-    const total = spawnSourceCardsAround(
-      missing.map(source => ({
-        source,
-        persistedProgress: sourceProgressById?.[source.id] || null,
-      })),
-      'rgba(96,165,250,0.5)',
-    );
-
-    // requestAnimationFrame gives ReactFlow one tick to register the new nodes;
-    // a synchronous fitView would frame only the hub.
-    if (frameSourceCards) {
-      requestAnimationFrame(() => {
-        fitView({ duration: fitViewDuration(total), padding: 0.2 });
-      });
-    }
-  }, [id, getNodes, deleteElements, spawnSourceCardsAround, fitView, activeEnabledSourceIds]);
-
-  // Guarantee every blocked source has a visible, actionable card when we pause
-  // in 'sources-ready'. The block decision is finalized only at search END, but
-  // source cards come and go DURING the (now long, deep-paginating) run — a card
-  // can be gone by the time we pause, leaving "1 source blocked but nothing to
-  // Solve." For any blocked source missing a card, spawn one SEEDED with the
-  // failure (the live progress event already fired before this card existed, so
-  // the reason + Solve target must come from persisted state). Existing cards
-  // are synchronously promoted to the final derived warning; this matters when
-  // their last source-progress event was a clean `done` before final QA ran.
-  const ensureBlockedSourceCards = useCallback((blockingWarnings, sourceIds = activeEnabledSourceIds) => {
-    const blocks = (blockingWarnings || []).filter(w => isJobSourceWarningGating(w) && w.sourceId);
-    if (blocks.length === 0) return;
-    const allowedSourceIds = new Set(Array.isArray(sourceIds) ? sourceIds : activeEnabledSourceIds);
-    const existingSourceIds = new Set(
-      getNodes()
-        .filter(n => n.type === 'jobsourcecard' && n.data?.hubId === id)
-        .map(n => n.data?.sourceId),
-    );
-    blocks
-      .filter(w => existingSourceIds.has(w.sourceId))
-      .forEach(w => document.dispatchEvent(new CustomEvent('job-source-warning-sync', {
-        detail: { hubId: id, sourceId: w.sourceId, warning: w, jobRunId: jobRunIdRef.current || null },
-      })));
-    const missing = blocks.filter(w => allowedSourceIds.has(w.sourceId) && !existingSourceIds.has(w.sourceId));
-    if (missing.length === 0) return;
-
-    const items = missing.map(w => ({
-      source: JOB_SOURCE_BY_ID[w.sourceId] ||
-        { id: w.sourceId, name: w.sourceId, letter: (w.sourceId[0] || '?').toUpperCase(), color: '#ef4444', domain: '' },
-      persistedProgress: {
-        status:  'done',
-        // Spread the FULL warning so the re-spawned card keeps resumeState (Indeed
-        // 'Continue' resumes instead of full re-scrape), openSecondTab (Glassdoor
-        // 2-tab solve), and shortLabel (friendly chip) — not just the 4 base fields.
-        warning: { ...w },
-        url:     w.url || null,
-        count:   w.sourceJobCount || 0,
-        jobRunId: jobRunIdRef.current || null,
-      },
-    }));
-    spawnSourceCardsAround(items, 'rgba(239,68,68,0.6)');
-    EventLogger.log(`[JobSearch][${id}] Re-spawned ${missing.length} blocked source card(s) to resolve: ${missing.map(w => w.sourceId).join(', ')}`);
-  }, [id, getNodes, spawnSourceCardsAround, activeEnabledSourceIds]);
 
   // (Result-card filter re-apply + height-driven re-flow moved to the Job Board
   // Module along with the displayed cascade.)
@@ -2953,1727 +2481,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     });
   }, [id, updateGlobal, finishScoringAndSpawn, sendListings, appendJobsToDoneCanvas, completeManualAiRun, getNode, data.locationSnapshot, data.searchLocation, data.preferredLocation, data.canonicalLocation, data.remoteResidences, data.collectionScopeCaveats]);
 
-  /**
-   * Shared post-search disposition for the search + resume paths: pause in
-   * 'sources-ready' when a gating warning blocks (so the user Solves/Skips before
-   * we spend AI tokens), OR terminate 'done' when nothing was found. Returns
-   * `{ shouldScore, warnings }`, where `warnings` is the final reconciled list
-   * the caller must pass into every downstream terminal/scoring state. The
-   * block-gate MUST precede the empty terminal: a run can
-   * return 0 jobs *because* the only productive source was blocked, and those
-   * jobs only get scored via the 'sources-ready' auto-resume after Solve.
-   *
-   * Each caller passes its OWN inputs so the deliberate per-path differences are
-   * preserved: `warnings` (runPipeline passes already-resolved-filtered
-   * effectiveWarnings; resume passes raw), and `canvasFilePath` (runPipeline's
-   * live closure vs. resume's await-stable snapshot). The test-mode collect and
-   * the score handoff (with each path's own gatheredCount) stay with the caller.
-   */
-  const handlePostSearchResult = useCallback(async ({
-    currentId, foundJobs, warnings, blockingWarnings, profile,
-    activeJobPreferences = '', jobPreferencesInterpretation = null,
-    careerData = data.careerData, canvasFilePath: cfp,
-    careerSnapshotId = null,
-    jobRunId = null, locationSnapshot = null, descriptionRecoveryJobs = null, descriptionRecoveryState = null,
-    collectionScopeCaveats = [],
-    gatheredCount = null, cancelled = () => false, canCommit = () => true, sourceIds = activeEnabledSourceIds,
-    analysisOperation = null,
-  }) => {
-    jobRunIdRef.current = jobRunId;
-    for (const item of canCommit() && !cancelled() ? sourceHealthCaveats(collectionScopeCaveats) : []) {
-      addToast({ title: `${sourceHealthSiteName(item.sourceId)} results look broken`, description: `${describeSourceHealthFailures(item.failures)}. This site may have changed, so these results are incomplete. Send a bug report.`,
-        type: 'error', duration: 0, dedupeKey: `job-source-health:${currentId}:${item.sourceId}` });
-    }
-    const admittedCareerSnapshotId = normalizedJobCareerSnapshotId(careerSnapshotId);
-    const careerSnapshotIsStillCurrent = () => careerSnapshotBindingMatches(
-      { careerSnapshotId: getNode(currentId)?.data?.careerSnapshotId },
-      admittedCareerSnapshotId,
-    );
-    if (!canCommit() || !admittedCareerSnapshotId || !careerSnapshotIsStillCurrent()) {
-      return {
-        shouldScore: false,
-        warnings,
-        outcome: searchRunOutcome('superseded', { runId: jobRunId }),
-      };
-    }
-    if (blockingWarnings.length > 0 && !SKIP_AI_FOR_TESTING) {
-      // Publish the backend token before the first checkpoint await. React
-      // Flow's deletion callback receives node data, not this component ref; if
-      // the user deletes the hub during that write it needs the exact token to
-      // retire the manifest/checkpoint rather than stranding the canvas.
-      if (jobRunId) updateGlobal(currentId, { jobRunId });
-      cancelCleanSourceCardDismiss();
-      // These refs are the synchronous source of truth for an immediate
-      // Resolve/Skip click before React commits the update below.
-      pendingJobsRef.current = foundJobs;
-      scrapeWarningsRef.current = warnings;
-      gatheredCountRef.current = gatheredCount ?? foundJobs.length;
-      // Description-recovery Solve actions run before score-jobs writes its usual
-      // snapshot. Persist the current run's full recovery universe now; otherwise
-      // a Solve can load a prior same-hub snapshot or mistake the score-safe
-      // subset for a completed source.
-      //
-      // Must list every source whose Solve targets stranded description rows —
-      // i.e. JOB_SOURCE_RESOLVE_CONFIG's requiresDescriptionEnrichment set
-      // (google, ziprecruiter, glassdoor) plus LinkedIn's guest-wall recovery.
-      // Glassdoor earns its place now that a panel-429 blocks BEFORE scoring:
-      // without it that run would pause with no snapshot on disk at all, and
-      // its Solve would have nothing to target.
-      const descriptionRecoverySourceIds = new Set(
-        blockingWarnings.filter(isDescriptionRecoverySourceWarning).map(warning => warning.sourceId),
-      );
-      // Only Google and LinkedIn require the strict saved recovery universe.
-      // Glassdoor/ZipRecruiter can still use their ordinary visible-window
-      // resolver if that snapshot write fails.
-      const strictRecoverySourceIds = new Set(
-        [...descriptionRecoverySourceIds].filter(sourceId => sourceId === 'google' || sourceId === 'linkedin'),
-      );
-      const needsDescriptionRecoverySnapshot = descriptionRecoverySourceIds.size > 0;
-      let recoverySnapshotReady = true;
-      if (needsDescriptionRecoverySnapshot) {
-        try {
-          const saved = await window.electronAPI?.saveJobAnalysisSnapshot?.({
-            jobs: foundJobs,
-            descriptionRecoveryJobs,
-            descriptionRecoveryState,
-            profile,
-            careerData,
-            careerSnapshotId: admittedCareerSnapshotId,
-            nodeId: currentId,
-            jobPreferences: activeJobPreferences,
-            jobPreferencePlan: jobPreferencesInterpretation,
-            jobPreferencesInterpretation,
-            preferenceCandidatePool: foundJobs,
-            operationAuthority: operationAuthorityFor(analysisOperation),
-            // This is the sole pre-score write that must be recoverable by an
-            // exact hub/run Source Solve. Ordinary analysis snapshots are not
-            // promoted to the run-keyed recovery sidecar.
-            saveDescriptionRecoveryCheckpoint: true,
-            snapshotContext: {
-              sourceHubId: currentId,
-              runId: jobRunId,
-              canvasFilePath: cfp,
-              resumeSummary: buildResumeSummary(profile),
-              sourceGatheredCount: gatheredCount,
-              locationSnapshot,
-              searchLocation: locationSnapshot?.searchLocation || null,
-              remoteResidences: locationSnapshot?.remoteResidences || null,
-            },
-          });
-          // The handler is handleSafe: an I/O failure resolves to an error
-          // shape instead of throwing. A saved snapshot with no/mismatched run
-          // token is equally unsafe for a strict current-run description Solve.
-          recoverySnapshotReady = saved?.success === true
-            && saved?.saved === true
-            && saved?.recoveryCheckpointSaved === true
-            && !!jobRunId
-            && saved?.meta?.runId === jobRunId;
-          if (!recoverySnapshotReady) {
-            EventLogger.error(
-              `[JobSearch][${currentId}] Pre-score description recovery checkpoint was not saved for run ${jobRunId || 'missing'}: ${saved?.error || 'missing or mismatched snapshot receipt'}`,
-            );
-          }
-        } catch (err) {
-          recoverySnapshotReady = false;
-          EventLogger.error(`[JobSearch][${currentId}] Failed to save pre-score description recovery snapshot:`, err);
-        }
-      }
-      // A slow checkpoint write can settle after Reset/delete has cancelled its
-      // owning run. Never resurrect that run by publishing sources-ready.
-      if (cancelled() || !canCommit()) {
-        return {
-          shouldScore: false,
-          warnings,
-          outcome: searchRunOutcome('cancelled', { runId: jobRunId }),
-        };
-      }
-      if (!canCommit() || !careerSnapshotIsStillCurrent()) {
-        return {
-          shouldScore: false,
-          warnings,
-          outcome: searchRunOutcome('superseded', { runId: jobRunId }),
-        };
-      }
-      let latestWarnings = reconcileJobSourceWarnings(
-        warnings,
-        sourceWarningOverridesDuringSearchRef.current,
-      );
-      if (!recoverySnapshotReady) {
-        latestWarnings = latestWarnings.map(warning => (
-          strictRecoverySourceIds.has(warning?.sourceId)
-            ? descriptionRecoveryCheckpointWriteFailureWarning(warning)
-            : warning
-        ));
-      }
-      const latestBlockingWarnings = latestWarnings.filter(isJobSourceWarningGating);
-      // A Skip during the awaited write is safe and intentional. The backend's
-      // original block was reconciled above, so continue straight to scoring
-      // rather than restoring the skipped source in sources-ready.
-      scrapeWarningsRef.current = latestWarnings;
-      if (latestBlockingWarnings.length === 0) {
-        updateGlobal(currentId, () => canCommit() ? {
-          scrapeWarnings: latestWarnings,
-          collectionScopeCaveats: normalizeCollectionScopeCaveats(collectionScopeCaveats),
-        } : null);
-        return { shouldScore: true, warnings: latestWarnings };
-      }
-      // Do not publish the actionable sources-ready state until the current
-      // run's recovery snapshot has settled. Otherwise a very fast Solve can
-      // read an older run's sidecar before this async write reaches disk.
-      hubStateRef.current = 'sources-ready';
-      updateGlobal(currentId, () => canCommit() ? {
-        hubState: 'sources-ready',
-        pendingJobs: foundJobs,
-        pendingCareerSnapshotId: admittedCareerSnapshotId,
-        pendingJobPreferences: activeJobPreferences,
-        pendingJobPreferencePlan: jobPreferencesInterpretation,
-        pendingJobPreferencesInterpretation: jobPreferencesInterpretation,
-        pendingCareerData: careerData,
-        jobCount: foundJobs.length,
-        // Resume scoring must retain the source-card-aligned total from this
-        // search instead of deriving it later from the history-deduped pending
-        // rows.
-        gatheredCount: gatheredCount ?? foundJobs.length,
-        scrapeWarnings: latestWarnings,
-        collectionScopeCaveats: normalizeCollectionScopeCaveats(collectionScopeCaveats),
-        jobRunId,
-      } : null);
-      // Guarantee a Solve/Skip card for every blocked source — a card can be lost
-      // during the long run, stranding the user with "blocked but nothing to resolve".
-      ensureBlockedSourceCards(latestBlockingWarnings, sourceIds);
-      return {
-        shouldScore: false,
-        warnings: latestWarnings,
-        collectionScopeCaveats,
-        outcome: searchRunOutcome('paused', {
-          runId: jobRunId,
-          error: 'Resolve or skip the blocked job sources before this search can finish.',
-        }),
-      };
-    }
-
-    if (foundJobs.length === 0) {
-      // No blocked sources left to recover. This run owns the terminal result:
-      // replace any prior results and show a simple "0 new jobs" summary.
-      // Replace the prior analysis snapshot before exposing this terminal state:
-      // otherwise the bug reporter's snapshot-only snippet/salary diagnostics
-      // silently describe the PREVIOUS non-empty run. Await this small local
-      // write so a report opened immediately after the empty result is coherent.
-      try {
-        const saved = await window.electronAPI?.saveJobAnalysisSnapshot?.({
-          jobs: [],
-          profile,
-          careerData,
-          careerSnapshotId: admittedCareerSnapshotId,
-          nodeId: currentId,
-          operationAuthority: operationAuthorityFor(analysisOperation),
-          snapshotContext: {
-            sourceHubId: currentId,
-            runId: jobRunId,
-            canvasFilePath: cfp,
-            resumeSummary: buildResumeSummary(profile),
-            sourceGatheredCount: gatheredCount,
-            locationSnapshot,
-            searchLocation: locationSnapshot?.searchLocation || null,
-            remoteResidences: locationSnapshot?.remoteResidences || null,
-          },
-        });
-        if (saved && !saved.saved) {
-          EventLogger.error(`[JobSearch][${currentId}] Failed to save empty-run analysis snapshot: ${saved.error || 'unknown error'}`);
-        }
-      } catch (err) {
-        // Saving diagnostics must not prevent a real empty result from
-        // completing. The report's run-ID guard will suppress any older file.
-        EventLogger.error(`[JobSearch][${currentId}] Failed to save empty-run analysis snapshot:`, err);
-      }
-      if (!canCommit() || !careerSnapshotIsStillCurrent()) {
-        return {
-          shouldScore: false,
-          warnings,
-          outcome: searchRunOutcome('superseded', { runId: jobRunId }),
-        };
-      }
-      // Finalize before publishing `done`, otherwise a quit/reset in the old
-      // fire-and-forget window could leave this apparently-finished zero run
-      // resumable on the next launch.
-      const completion = jobRunId
-        ? await completeJobRun(jobRunId, 'completed', 'zero', cfp, 0, moduleFingerprint(carriedTerminalRows(getNode(id)?.data, { jobRunId: jobRunId, careerSnapshotId: admittedCareerSnapshotId })), cancelled, admittedCareerSnapshotId, canCommit, analysisOperation)
-        : null;
-      if (cancelled() || !canCommit() || !careerSnapshotIsStillCurrent()) {
-        return {
-          shouldScore: false,
-          warnings,
-          outcome: searchRunOutcome(cancelled() ? 'cancelled' : 'superseded', { runId: jobRunId }),
-        };
-      }
-      const finalizationError = terminalFinalizationError(jobRunId, cfp, completion);
-      // Reset slider range + counts so the done-state UI doesn't show stale values.
-      let emptyTerminalCommitAccepted = false;
-      updateGlobal(currentId, (node) => {
-        if (!canCommit() || !exactJobRunCareerSnapshotBindingMatches(node?.data, {
-          runId: jobRunId,
-          careerSnapshotId: admittedCareerSnapshotId,
-        })) return null;
-        emptyTerminalCommitAccepted = true;
-        return withCarriedJobsTerminalPatch(node?.data, {
-        hubState: 'done',
-        scoredJobs: [],
-        finalSourceCounts: {},
-        jobCount: 0,
-        resultCount: 0,
-        totalScoredCount: 0,
-        scrapedCount: 0,
-        // Preserve the backend funnel even when zero rows survive. Otherwise a
-        // clean 88 fetched → 88 relevance-filtered run looks identical to a
-        // source that returned no rows at all.
-        gatheredCount: gatheredCount ?? 0,
-        scoreRangeMin: 0,
-        scoreRangeMax: 100,
-        scoreThreshold: 0,
-        scrapeWarnings: warnings,
-        collectionScopeCaveats: normalizeCollectionScopeCaveats(collectionScopeCaveats),
-        pendingJobs: null,
-        jobRunId,
-        rerunOutcome: 'no-new-results',
-        rerunNotice: null,
-        resultDisposition: 'empty-complete',
-        errorMessage: finalizationError,
-        }, { careerSnapshotId: admittedCareerSnapshotId });
-      });
-      if (!await waitForJobRendererCommit({
-        isCurrent: () => !cancelled() && exactJobRunCareerSnapshotBindingMatches(getNode(id)?.data, {
-          runId: jobRunId, careerSnapshotId: admittedCareerSnapshotId,
-        }),
-        isCommitted: () => emptyTerminalCommitAccepted && getNode(id)?.data?.resultDisposition === 'empty-complete',
-        waitForFrame: waitForRendererCommitFrame,
-      })) {
-        return { shouldScore: false, warnings, outcome: searchRunOutcome('superseded', { runId: jobRunId }) };
-      }
-      pendingJobsRef.current = null;
-      scrapeWarningsRef.current = warnings;
-      hubStateRef.current = 'done';
-      return {
-        shouldScore: false,
-        warnings,
-        collectionScopeCaveats,
-        outcome: finalizationError
-          ? searchRunOutcome('recovery-finalization-failed', {
-            runId: jobRunId,
-            resultDisposition: 'empty-complete',
-            error: finalizationError,
-          })
-          : searchRunOutcome('completed', {
-            runId: jobRunId,
-            resultDisposition: 'empty-complete',
-          }),
-      };
-    }
-
-    return { shouldScore: true, warnings };
-  }, [activeEnabledSourceIds, addToast, updateGlobal, ensureBlockedSourceCards, cancelCleanSourceCardDismiss, data.careerData, completeJobRun, getNode, operationAuthorityFor, id]);
-
-  /**
-   * Drives the full pipeline. Pass `filePath` for a fresh resume parse, or
-   * `profile` to skip parsing and re-run from query construction onward.
-   * `filePath` takes precedence when both are provided.
-   */
-  const runPipeline = useCallback(async ({
-    filePath,
-    filePaths,
-    profile: providedProfile,
-    careerSnapshotId: suppliedCareerSnapshotId = null,
-    frameSourceCards = true,
-    runOrigin = 'initial',
-    manualAiRunId = null,
-    // A manual-AI handoff can occur before search-jobs has created its staging
-    // manifest. In that case the immutable *saved handoff marker* is the
-    // recovery checkpoint. It owns the descriptor and original inclusive date
-    // boundary, rather than letting a restart turn into a new scan from today.
-    manualAiPreSearchRecovery = null,
-    // A Job Board can own the queue entry for this work. The search module
-    // still executes the source-scoped pipeline (all IPC/staging identifiers
-    // must remain this hub's id), but it must not try to acquire the same lane
-    // again or the parent/child workflow would deadlock.
-    // The caller (a career compile that leads into this search) already holds
-    // the queue turn; taking another here would wait on itself for ever.
-    queueManagedExternally = false,
-    parentCancelled = null,
-  } = {}) => {
-    if (isJobWorkflowDeletionPending(id)) {
-      return searchRunOutcome('cancelled', { error: 'This Job Search is pending deletion.' });
-    }
-    // This card starts its own searches. A Job Board never does: it only reads
-    // the listings this run sends.
-    const liveData = getNode(id)?.data || data;
-    // Verify the immutable compiler receipt before *any* location, queue,
-    // Board, platform, auth, or source-card side effect.  A profile projection
-    // is never authority on its own once this hub has a current snapshot.
-    const earlyCareerSnapshotId = suppliedCareerSnapshotId || liveData.careerSnapshotId || null;
-    const earlyCompilation = careerImportCompilationAdmission(liveData, {
-      generation: liveData.careerImportGeneration,
-    });
-    if (earlyCareerSnapshotId) {
-      if (earlyCompilation.kind === 'compiling') {
-        return searchRunOutcome('deferred', { reason: 'career-compiling', error: 'Career files are still compiling.' });
-      }
-      if (earlyCompilation.kind !== 'approved'
-        || earlyCompilation.receipt.careerSnapshotId !== earlyCareerSnapshotId) {
-        return searchRunOutcome('not-ready', {
-          error: 'This Job Search has no current approved career compilation receipt.',
-        });
-      }
-    }
-    if (staleOrdinaryManualAiResumeBlocksAdmission(liveData.manualAiResume, {
-      manualAiRunId,
-      explicitResumeRunId: manualAiStaleRecoveryActionRunIdRef.current,
-    })) {
-      return searchRunOutcome('not-ready', {
-        error: 'Choose Resume for the saved manual-AI recovery, or use Clear career data to deliberately remove it before another search.',
-      });
-    }
-    if (hasPendingManualAiRetirement(liveData)) {
-      return searchRunOutcome('not-ready', {
-        error: 'Finish the older manual-AI cancellation cleanup before starting another search.',
-      });
-    }
-    if (!window.electronAPI) {
-      return searchRunOutcome('failed', { error: 'Job Search processing is unavailable.' });
-    }
-    // Do not claim authority for a refused click. The operation is claimed
-    // only after the lane has accepted this request below; until then a busy,
-    // invalid, or recovery-blocked S2 must leave a valid S1 untouched.
-    let analysisOperation = null;
-    const canCommitAnalysisOperation = () => analysisOperation == null || (
-      analysisOperationLedgerRef.current.canCommit(analysisOperation)
-      && jobAnalysisOperationMatches(getNode(id)?.data, analysisOperation)
-    );
-    if (processingRunsRef.current.active) {
-      return searchRunOutcome('busy', { error: 'This Job Search module is already running.' });
-    }
-    // Capture these once per run. A user may edit fields while a long scrape is
-    // in progress; compensation research must use the locations that were
-    // explicitly configured when this run began, not a later edit.
-    let runLocationSnapshot = {
-      searchLocation: getSearchLocation(liveData),
-      remoteResidences: normalizeRemoteResidences(liveData.remoteResidences),
-    };
-    let runCollectionLimits = collectionLimits;
-    let runEnabledSourceIds = enabledSourceIds;
-    let runActiveEnabledSourceIds = activeEnabledSourceIds;
-    const locationProblem = locationValidationMessage(runLocationSnapshot.searchLocation);
-    if (!hasRequiredLocations(runLocationSnapshot.searchLocation)) {
-      EventLogger.log(`[JobSearch][${id}] Run refused — error banner raised: ${locationProblem}`);
-      updateGlobal(id, { errorMessage: locationProblem, rerunOutcome: null, rerunNotice: null });
-      addToast({ title: 'Complete job locations', description: locationProblem, type: 'error' });
-      return searchRunOutcome('not-ready', { error: locationProblem });
-    }
-    if (activeEnabledSourceIds.length === 0) {
-      const message = 'Select at least one job platform before running the search.';
-      EventLogger.log(`[JobSearch][${id}] Run refused — error banner raised: ${message}`);
-      updateGlobal(id, { errorMessage: message, rerunOutcome: null, rerunNotice: null });
-      addToast({ title: 'Choose a Job Platform', description: message, type: 'error' });
-      return searchRunOutcome('not-ready', { error: message });
-    }
-    // Career data can come from one OR many dropped files; normalize to a list.
-    // A single `filePath` (canvas-created hub) still works as a one-element list.
-    const incomingPaths = (Array.isArray(filePaths) && filePaths.length)
-      ? filePaths.filter(Boolean)
-      : (filePath ? [filePath] : []);
-    if (incomingPaths.length > 0) {
-      return searchRunOutcome('not-ready', {
-        error: 'Career files must finish compiling before provider admission.',
-      });
-    }
-    // Provider work is intentionally path-free. File aliases are normalized by
-    // startProcessing into the compiler phase before they can reach here.
-    if (!providedProfile) {
-      return searchRunOutcome('not-ready', { error: 'This Job Search module has no career files or stored profile.' });
-    }
-    const currentId = id;
-    const effectiveManualAiRunId = manualAiRunId || createManualAiRunId(currentId);
-    const recoveredPreSearchContext = manualAiPreSearchRecovery
-      ? manualAiPreSearchRecoveryForResume(manualAiPreSearchRecovery, {
-        runId: effectiveManualAiRunId,
-        nodeId: currentId,
-      })
-      : null;
-    // Recovery must never silently fall through to a new, resume-day window.
-    // A missing/corrupt checkpoint stays visible for the explicit Clear career
-    // data choice instead of masquerading as a successful Resume.
-    if (manualAiPreSearchRecovery && !recoveredPreSearchContext) {
-      const error = 'This saved job-search recovery is missing its original search window. Use Clear career data if you intentionally want to remove it before choosing a new window.';
-      updateGlobal(currentId, { errorMessage: error, rerunOutcome: null, rerunNotice: null });
-      return searchRunOutcome('recovery-inspection-failed', { error });
-    }
-    // Every fresh admission gets its own exact, hub-scoped inspection before
-    // it can clear transient UI state below.  The load-time peek is intentionally
-    // asynchronous, and a user can click Re-scan (or drop fresh files) before
-    // that effect settles.  The backend would keep the staged ledger in that
-    // race, but the renderer would still look as though it had restarted.
-    // A valid pre-search manual-AI recovery is already an explicit continuation
-    // of its frozen window, not a fresh admission.
-    if (!recoveredPreSearchContext && canvasFilePath) {
-      if (!window.electronAPI?.peekJobRun) {
-        const error = 'Could not verify whether this Job Search has saved progress. It was left unchanged; try again in a moment.';
-        updateGlobal(currentId, { errorMessage: error, rerunOutcome: null, rerunNotice: null });
-        return searchRunOutcome('recovery-inspection-failed', { error });
-      }
-      try {
-        const currentOffer = await window.electronAPI.peekJobRun({ canvasFilePath, nodeId: currentId });
-        if (currentOffer?.success === false) {
-          throw new Error(currentOffer.error || 'Could not inspect the saved Job Search checkpoint.');
-        }
-        if (isProtectedIncompleteJobRunOffer(currentOffer, currentId)) {
-          setResumeOffer(currentOffer);
-          const error = 'This Job Search has saved progress. Resume it or finish with saved listings; Clear career data is the only way to remove it.';
-          EventLogger.log(`[JobSearch][${currentId}] Fresh admission blocked by saved checkpoint run=${currentOffer.runId || 'unknown'}`);
-          return searchRunOutcome('not-ready', { runId: currentOffer.runId || null, error });
-        }
-      } catch (error) {
-        const message = error?.message || 'Could not verify whether this Job Search has saved progress. It was left unchanged; try again in a moment.';
-        EventLogger.error(`[JobSearch][${currentId}] Fresh admission recovery inspection failed:`, error);
-        updateGlobal(currentId, { errorMessage: message, rerunOutcome: null, rerunNotice: null });
-        return searchRunOutcome('recovery-inspection-failed', { error: message });
-      }
-    }
-    let processingToken = null;
-    // Capture cancellation epoch at start; cancelled() returns true after
-    // any reset/unmount so we can drop late settlements without mutating
-    // freshly-reverted state.
-    const locallyCancelled = epoch.start();
-    const cancelled = () => locallyCancelled()
-      || (typeof parentCancelled === 'function' && parentCancelled())
-      || !canCommitAnalysisOperation();
-    let lease = null;
-    const ownsQueueTurn = !queueManagedExternally;
-    const queueAdmissionToken = Symbol(`job-search:${currentId}`);
-    if (ownsQueueTurn) {
-      // A second click while this search waits its turn must not queue another.
-      if (localQueueAdmissionRef.current) return searchRunOutcome('busy', { error: 'This Job Search module is already queued.' });
-      localQueueAdmissionRef.current = queueAdmissionToken;
-    }
-    try {
-      if (!queueManagedExternally) {
-        const showQueuePosition = ({ position }) => updateGlobal(currentId, { queuedModuleRun: { label: 'Job search', position } });
-        // Whole searches share one first-come queue: one browser profile, one
-        // AI hand-off at a time.
-        lease = await moduleRunQueue.acquireModuleRun({
-          nodeId: currentId, kind: 'jobsearch', lane: 'job-search', label: 'Job search',
-          onQueued: showQueuePosition,
-          onQueueUpdate: showQueuePosition,
-          onStart: () => {
-            if (cancelled() || isJobWorkflowDeletionPending(currentId)) throw new Error('Node deleted');
-          },
-        });
-      }
-      updateGlobal(currentId, { queuedModuleRun: null });
-
-      const laneTurnData = getNode(currentId)?.data || null;
-      if (
-        !laneTurnData
-        || laneTurnData.locked
-        || isJobWorkflowDeletionPending(currentId)
-        // Verification can begin while a request is waiting in the shared
-        // lane. Re-check at its actual turn before destructive setup;
-        // otherwise the stale queued callback can start provider work while
-        // the UI correctly says "Checking Connections".
-        || hasPendingManualAiRetirement(laneTurnData)
-        || staleOrdinaryManualAiResumeBlocksAdmission(laneTurnData.manualAiResume, {
-          manualAiRunId: effectiveManualAiRunId,
-          explicitResumeRunId: manualAiStaleRecoveryActionRunIdRef.current,
-        })
-      ) {
-        return searchRunOutcome('not-ready', {
-          error: 'This Job Search became unavailable while it was queued.',
-        });
-      }
-      if (platformsVerifyingRef.current) {
-        return searchRunOutcome('not-ready', {
-          error: 'Its selected platform connections are still being checked.',
-        });
-      }
-      runLocationSnapshot = {
-        searchLocation: getSearchLocation(laneTurnData),
-        remoteResidences: normalizeRemoteResidences(laneTurnData.remoteResidences),
-      };
-      const liveLocationProblem = locationValidationMessage(runLocationSnapshot.searchLocation);
-      if (!hasRequiredLocations(runLocationSnapshot.searchLocation)) {
-        return searchRunOutcome('not-ready', { error: liveLocationProblem });
-      }
-      runCollectionLimits = normalizeJobCollectionLimits(laneTurnData.collectionLimits);
-      runEnabledSourceIds = normalizeEnabledJobSourceIds(laneTurnData.enabledSourceIds);
-      runActiveEnabledSourceIds = getRunnableJobSourceIds(
-        runEnabledSourceIds,
-        ACTIVE_JOB_SOURCES,
-        runCollectionLimits,
-      );
-      if (runActiveEnabledSourceIds.length === 0) {
-        return searchRunOutcome('not-ready', {
-          error: 'Select at least one job platform before running the search.',
-        });
-      }
-      // The card shows a platform that cannot serve this country as unchecked
-      // while keeping the saved preference, so it returns if the country
-      // changes. The run must match what the card shows: leave those platforms
-      // out, so they raise no "skipped" notice and are never named. When
-      // nothing else is selected the list is kept and the run explains why.
-      {
-        const runCountryLocation = locationToLegacyText(runLocationSnapshot.searchLocation);
-        runActiveEnabledSourceIds = coverageSourceIdsForLocation(runActiveEnabledSourceIds, runCountryLocation);
-        runEnabledSourceIds = coverageSourceIdsForLocation(runEnabledSourceIds, runCountryLocation);
-      }
-      // A platform whose last COMPLETED scrape is younger than the interval
-      // must not be re-walked: its rows are already on this hub and would
-      // mostly be filtered by seen history. Only the due platforms take part
-      // in the window resolution and in the run itself, so re-runs target
-      // exactly the platforms that failed or were blocked. Recovery replays a
-      // frozen window and must never consult (or narrow) today's coverage.
-      if (!recoveredPreSearchContext) {
-        // Platforms searched with other career data skip the cooldown when
-        // today's career files are more than half different from those.
-        const rescrapePartition = await partitionSourcesWithCareerComparison(laneTurnData, runActiveEnabledSourceIds, {
-          compareCareerSnapshots: window.electronAPI?.compareCareerSnapshots
-            ? (args) => window.electronAPI.compareCareerSnapshots(args)
-            : null,
-          isCurrent: () => getNode(currentId)?.data?.careerSnapshotId === laneTurnData.careerSnapshotId,
-          onCompareError: (error) => {
-            EventLogger.log(`[JobSearch][${currentId}] Career data comparison failed; the 24-hour cooldown applies: ${error?.message || error}`);
-          },
-        });
-        const { careerDifferences } = rescrapePartition;
-        if (rescrapePartition.careerChanged.length > 0) {
-          EventLogger.log(
-            `[JobSearch][${currentId}] Career data changed since the last search, so the 24-hour cooldown is lifted for: `
-            + rescrapePartition.careerChanged
-              .map(entry => `${JOB_SOURCE_BY_ID[entry.sourceId]?.name || entry.sourceId} (${Math.round(entry.difference * 100)}% different)`)
-              .join(', '),
-          );
-        }
-        const keptCareerDifferences = Object.values({ ...savedCareerDifferences(laneTurnData), ...(careerDifferences || {}) }).filter(Number.isFinite);
-        const careerChangeNote = keptCareerDifferences.length > 0
-          ? ` Your career data is ${Math.round(Math.max(...keptCareerDifferences) * 100)}% different from the last search; more than 50% would allow an earlier search.`
-          : '';
-        if (rescrapePartition.fresh.length > 0) {
-          const freshSourceIds = rescrapePartition.fresh.map(entry => entry.sourceId);
-          const describeFresh = () => rescrapePartition.fresh
-            .map(entry => `${JOB_SOURCE_BY_ID[entry.sourceId]?.name || entry.sourceId}`
-              + ` (next eligible ${new Date(entry.nextEligibleAt).toISOString()})`)
-            .join(', ');
-          if (rescrapePartition.due.length === 0) {
-            const earliestNextEligibleAt = Math.min(
-              ...rescrapePartition.fresh.map(entry => entry.nextEligibleAt),
-            );
-            // Nothing else on the card says why a click did nothing.
-            addToast({
-              title: 'Already searched in the last 24 hours',
-              description: `Every selected job site finished a search in the last 24 hours. The next one can run after ${new Date(earliestNextEligibleAt).toLocaleString()}.${careerChangeNote}`,
-              type: 'info',
-            });
-            const existingOutcome = terminalJobSearchOutcome({ type: 'jobhub', data: laneTurnData });
-            if (isMergeableTerminalJobSearchOutcome({ type: 'jobhub', data: laneTurnData }, existingOutcome)) {
-              EventLogger.log(
-                `[JobSearch][${currentId}] Skipped recently scraped platforms: ${describeFresh()}`
-                + ` — reusing existing run ${laneTurnData.jobRunId || 'none'}`
-                + ` (earliest next eligible ${new Date(earliestNextEligibleAt).toISOString()})`,
-              );
-              return searchRunOutcome('completed', {
-                runId: laneTurnData.jobRunId || null,
-                resultDisposition: laneTurnData.resultDisposition || null,
-                reason: 'platforms-recently-scraped',
-              });
-            }
-            // Nothing mergeable to hand on (collection-only, Test Mode, an
-            // empty unscored run, ...): the platforms are still skipped. The
-            // 24-hour rule has no exceptions; the run stops without scraping.
-            EventLogger.log(
-              `[JobSearch][${currentId}] Skipped recently scraped platforms: ${describeFresh()}`
-              + ' — no saved result to hand on, nothing scraped'
-              + (keptCareerDifferences.length > 0
-                ? ` (career data ${keptCareerDifferences.map(value => `${Math.round(value * 100)}%`).join('/')} different; over 50% lifts the cooldown)`
-                : ''),
-            );
-            return searchRunOutcome('not-ready', {
-              reason: 'platforms-recently-scraped',
-              error: 'Every selected job platform finished a scrape in the last 24 hours. '
-                + `The next one can run after ${new Date(earliestNextEligibleAt).toLocaleString()}.${careerChangeNote}`,
-            });
-          } else {
-            runEnabledSourceIds = runEnabledSourceIds.filter(
-              sourceId => !freshSourceIds.includes(sourceId),
-            );
-            runActiveEnabledSourceIds = runActiveEnabledSourceIds.filter(
-              sourceId => !freshSourceIds.includes(sourceId),
-            );
-            EventLogger.log(
-              `[JobSearch][${currentId}] Skipped recently scraped platforms: ${describeFresh()}`,
-            );
-          }
-        }
-      }
-      // Recovery replays the exact window frozen before the interruption. A
-      // fresh run resolves one window per platform: the broadest of them is
-      // what the run must cover so no finished platform is re-scraped and no
-      // unfinished platform misses a day, while `sourceSearchWindows` tells the
-      // main process where each platform actually resumes from.
-      const resolvedSourceWindows = recoveredPreSearchContext
-        ? null
-        : resolveJobSearchSourceWindows(
-          laneTurnData,
-          currentId,
-          // The main process skips platforms that cannot serve this country;
-          // their never-moving bookmarks must not widen this run's window.
-          coverageSourceIdsForLocation(
-            runActiveEnabledSourceIds,
-            locationToLegacyText(runLocationSnapshot.searchLocation),
-          ),
-          new Date(),
-          initialJobSearchLookbackDays(laneTurnData),
-        );
-      const runSourceSearchWindows = resolvedSourceWindows
-        ? resolvedSourceWindows.sourceWindows
-        : null;
-      const runSourceQueryLocationKey = locationToLegacyText(runLocationSnapshot.searchLocation);
-      const runSourceFinishedQueries = recoveredPreSearchContext
-        ? null
-        : sourceFinishedQueriesForRun(laneTurnData, runActiveEnabledSourceIds, runSourceQueryLocationKey);
-      // Read listings are reused only under the job preferences they were judged by.
-      const runSourceReadContextKey = sourceReadContextKey(laneTurnData.jobPreferences);
-      const runSourceReadKeys = recoveredPreSearchContext
-        ? null
-        : sourceReadKeysForRun(laneTurnData, runActiveEnabledSourceIds, runSourceQueryLocationKey, runSourceReadContextKey);
-      if (runSourceReadKeys && Object.keys(runSourceReadKeys).length > 0) {
-        EventLogger.log(
-          `[JobSearch][${currentId}] Listings an earlier blocked run already read will not be opened again: `
-          + Object.entries(runSourceReadKeys).map(([sourceId, list]) => `${sourceId} ${list.length}`).join(', '),
-        );
-      }
-      if (runSourceFinishedQueries && Object.keys(runSourceFinishedQueries).length > 0) {
-        EventLogger.log(
-          `[JobSearch][${currentId}] Skipping queries finished by an earlier blocked run: `
-          + Object.entries(runSourceFinishedQueries).map(([sourceId, list]) => `${sourceId} ${list.length}`).join(', '),
-        );
-      }
-      const completionAnchor = recoveredPreSearchContext
-        ? {
-          timestamp: recoveredPreSearchContext.searchWindow.anchorTimestamp,
-          source: 'manual-ai-recovery',
-        }
-        : resolvedSourceWindows.runAnchor;
-      const resolvedSearchWindow = recoveredPreSearchContext
-        ? recoveredPreSearchContext.searchWindow
-        : resolvedSourceWindows.runWindow;
-      const runSearchWindow = recoveredPreSearchContext
-        ? serializeJobSearchWindow(resolvedSearchWindow, completionAnchor.source)
-        : resolvedSearchWindow;
-      EventLogger.log(
-        `[JobSearch][${currentId}] Search window start=${new Date(runSearchWindow.startTimestamp).toISOString()}`
-        + ` anchor=${completionAnchor.source} capped=${runSearchWindow.capped ? 'yes' : 'no'}`,
-      );
-
-      // Authenticate before spending a fresh-import capability. A rejected
-      // login preflight has not started a provider run or changed the career
-      // input, so it must leave the import available for the user to retry
-      // from its Job Board after signing in. Consuming below first would turn
-      // this recoverable setup failure into a permanent "Clear + import"
-      // state, leaving the Board action disabled even after login succeeds.
-      // LinkedIn is intentionally excluded: its job fetch and description
-      // enrichment use public guest endpoints.
-      const JOB_LOGIN_IDS = getJobAuthPreflightSourceIds(
-        ids => ids.filter(platformId => runActiveEnabledSourceIds.includes(platformId)),
-      );
-      const notLoggedIn = (await Promise.all(
-        JOB_LOGIN_IDS.map(async (platformId) => {
-          const res = await window.electronAPI.checkJobPlatformAuth?.({ platformId });
-          if (res?.connected) return null;
-          return JOB_SOURCE_BY_ID[platformId]?.name || platformId;
-        })
-      )).filter(Boolean);
-      if (cancelled()) return searchRunOutcome('cancelled', { runId: jobRunIdRef.current });
-      if (notLoggedIn.length > 0) {
-        throw Object.assign(
-          new Error(`Log in to ${notLoggedIn.join(', ')} first (Settings → Job Platform Logins)`),
-          { isLoginGate: true, notLoggedIn }
-        );
-      }
-
-
-
-      processingToken = processingRunsRef.current.start();
-      if (!processingToken) {
-        return searchRunOutcome('busy', { error: 'This Job Search module is already running.' });
-      }
-      // This is the true admission point: S2 now synchronously revokes S1
-      // before either operation can await another provider/main-process turn.
-      analysisOperation = await claimAnalysisOperation(runOrigin);
-      if (!analysisOperation) return searchRunOutcome('superseded', { error: 'A newer Job Search operation was admitted first.' });
-      if (cancelled()) return searchRunOutcome('cancelled');
-      activeManualAiRunIdRef.current = effectiveManualAiRunId;
-
-      // Destructive fresh-run setup belongs after queue admission. In
-      // particular, do not clear the prior token/recovery fields while a direct
-      // Search is merely waiting.
-      scrapeWarningsRef.current = [];
-      terminalSourceWarningProjectionRef.current.clear();
-      terminalSourceWarningProjectionOpenRef.current = true;
-      pendingJobsRef.current = null;
-      gatheredCountRef.current = 0;
-      jobRunIdRef.current = null;
-      setActiveResumeCheckpoint(null);
-      sourceWarningOverridesDuringSearchRef.current.clear();
-      updateGlobal(currentId, {
-        pendingJobs: null,
-        pendingCareerData: null,
-        pendingCareerSnapshotId: null,
-        pendingJobPreferences: null,
-        pendingJobPreferencePlan: null,
-        pendingJobPreferencesInterpretation: null,
-        // This run's own Step 2 (query construction) recomputes and
-        // re-freezes the real value via deriveSearchTitles before anything
-        // reads it. Without this clear, a pending Solve racing the very start
-        // of a fresh run could otherwise read the PRIOR run's title list for
-        // one tick.
-        pinnedTitles: [],
-        scrapeWarnings: [],
-        jobRunId: null,
-        // A staged collection belongs to one exact backend generation. A new
-        // fresh run deliberately abandons any failed predecessor, while the
-        // durable successful anchor above remains unchanged.
-        pendingCollectionCompletion: null,
-        // Retained `sourceCoverage` is module history (like
-        // `lastCompletedRunAt`), so only the transient staging is dropped here.
-        pendingSourceCoverage: null,
-        partialCollectionRunId: null,
-        // A previous collection-only/Test Mode completion is terminal, but its
-        // unscored provenance belongs only to that generation. Clear it at the
-        // fresh-run boundary so a later ordinary scored (or authoritative
-        // zero-result) run can supply a Job Board input.
-        aiSkipped: false,
-        collectionOnly: false,
-        testMode: false,
-        _boardRollbackSourceProgressFence: null,
-        rerunOutcome: null,
-        rerunNotice: null,
-        reanalysisNotice: null,
-        // Freeze this run's exact inclusive boundary before any provider or AI
-        // work. Paused-source recovery and crash resume reuse this receipt.
-        searchWindow: runSearchWindow,
-        // Decide now, and keep on the card, whether this run adds to the jobs
-        // its Board still shows or replaces them: a pause or restart must
-        // finish the run the same way.
-        // A resumed pre-search handoff re-enters here without its Board
-        // context: keep the decision the run already saved.
-        carriedResults: recoveredPreSearchContext
-          ? (laneTurnData.carriedResults ?? null)
-          : null,
-      });
-
-      cancelCleanSourceCardDismiss();
-      resetSourceProgress();
-      // The hub-side reset above only clears OUR aggregate hook. Source cards hold
-      // their own local count and a re-run keeps them on canvas, so broadcast a
-      // reset to make every card drop the previous run's count now (else they paint
-      // stale "{N} jobs" until each source's first fresh event arrives this run).
-      document.dispatchEvent(new CustomEvent('job-source-progress-reset', { detail: { hubId: id } }));
-
-      updateGlobal(currentId, {
-        errorMessage: null,
-        rerunOutcome: null,
-        rerunNotice: null,
-        reanalysisNotice: null,
-        testModeNote: null,
-        resultDisposition: null,
-        // Same reason as the ref above: a run reached through any entry point
-        // other than handleRerun must not carry the previous run's token.
-        jobRunId: null,
-        locationSnapshot: runLocationSnapshot,
-      });
-      let profile = providedProfile;
-      let resumeFingerprint = laneTurnData.resumeFingerprint || '';
-      // The React Flow `data` closure cannot observe the just-parsed value
-      // until a later render. Keep this run's career material local so every
-      // following AI step sees the fresh files immediately.
-      let activeCareerData = laneTurnData.careerData || '';
-      const compilationGeneration = laneTurnData.careerImportGeneration
-        || null
-        || null;
-
-      // Spawn (or reuse) one platform card per active job source only after the
-      // login gate passes. ensureSourceCards intentionally frames all source
-      // cards, which must not replace the user's zoom/pan for a login request.
-      ensureSourceCards({ frameSourceCards, sourceIds: runActiveEnabledSourceIds });
-
-      // Parsing is intentionally absent from this provider runner. All path
-      // aliases enter compileCareerFiles first and arrive here as a stored
-      // profile plus an approved immutable receipt.
-      updateGlobal(currentId, { hubState: 'querying' });
-
-      // The frozen pre-search checkpoint belongs to the parsed career profile
-      // that originally reached the manual handoff. Do not let a later profile
-      // edit resume it under different career material.
-      if (
-        recoveredPreSearchContext?.profileFingerprint
-        && normalizeResumeProfileFingerprint(resumeFingerprint) !== recoveredPreSearchContext.profileFingerprint
-      ) {
-        const error = 'The saved recovery belongs to a different career profile. Use Clear career data before deliberately starting a new search with this profile.';
-        updateGlobal(currentId, {
-          hubState: 'empty',
-          errorMessage: error,
-          rerunOutcome: null,
-          rerunNotice: null,
-        });
-        return searchRunOutcome('recovery-inspection-failed', { error });
-      }
-
-      // Provider admission is intentionally after compilation.  Never let a
-      // query, role resolver, scrape, or score call read a file path or a
-      // mutable renderer projection once a snapshot exists.
-      let providerData = getNode(currentId)?.data || laneTurnData;
-      let providerGeneration = providerData.careerImportGeneration || compilationGeneration;
-      let providerCompilation = careerImportCompilationAdmission(providerData, {
-        generation: providerGeneration,
-      });
-      // Older canvases that already hold an immutable snapshot predate the
-      // receipt.  Migrate that *snapshot id*, never their raw profile, before
-      // allowing another provider phase.
-      if (providerCompilation.kind === 'missing' && providerData.careerSnapshotId) {
-        providerGeneration ||= createJobCareerImportCapability(currentId);
-        const migration = beginCareerImportCompilation({
-          generation: providerGeneration,
-          manualAiRunId: effectiveManualAiRunId,
-        });
-        const approvedMigration = approveCareerImportCompilation(migration, {
-          generation: providerGeneration,
-          attemptId: migration?.attemptId,
-          careerSnapshotId: providerData.careerSnapshotId,
-          profileFingerprint: providerData.resumeFingerprint || resumeFingerprint,
-        });
-        updateGlobal(currentId, (node) => {
-          const current = node?.data || {};
-          if (current.careerSnapshotId !== providerData.careerSnapshotId) return null;
-          return {
-            careerImportGeneration: current.careerImportGeneration || providerGeneration,
-            careerImportCompilation: approvedMigration,
-          };
-        });
-        await waitForRendererCommitFrame();
-        providerData = getNode(currentId)?.data || {};
-        providerGeneration = providerData.careerImportGeneration || providerGeneration;
-        providerCompilation = careerImportCompilationAdmission(providerData, { generation: providerGeneration });
-      }
-      if (providerCompilation.kind === 'compiling') {
-        return searchRunOutcome('deferred', {
-          reason: 'career-compiling',
-          error: 'Career files are still compiling; provider work will start after the approved snapshot is ready.',
-        });
-      }
-      if (providerCompilation.kind === 'failed') {
-        return searchRunOutcome('not-ready', {
-          error: providerCompilation.receipt.error || 'Career compilation failed. Retry the career compilation before searching.',
-        });
-      }
-      if (providerCompilation.kind !== 'approved') {
-        return searchRunOutcome('not-ready', {
-          error: 'This Job Search has no approved immutable career snapshot. Import or recompile career files before searching.',
-        });
-      }
-      const pinnedCareerSnapshotId = providerCompilation.receipt.careerSnapshotId;
-      const pinnedCareerSnapshotStillCurrent = () => careerSnapshotBindingMatches(
-        { careerSnapshotId: getNode(currentId)?.data?.careerSnapshotId },
-        pinnedCareerSnapshotId,
-      );
-      if (suppliedCareerSnapshotId && suppliedCareerSnapshotId !== pinnedCareerSnapshotId) {
-        return searchRunOutcome('superseded', { error: 'Career snapshot changed before provider admission.' });
-      }
-
-      // Step 2: Query construction
-      // Freeze the raw preference text and the AI's interpretation for this
-      // run. A user may edit the textarea while scraping; that edit applies to
-      // their next run, never halfway through this one. (In practice a locked
-      // hub's brief is read-only anyway — see ROLE LOCKING below — but an
-      // unmigrated/unlocked hub can still be mid-edit at click time.)
-      const activeJobPreferences = String(laneTurnData.jobPreferences || '').trim();
-      // ROLE LOCKING: resolveSearchRoles' two-pass resolution is the single
-      // most expensive — and most important — AI work this module does, so it
-      // must happen exactly once per locked setup generation, and every later
-      // scan reuses its output verbatim (no re-interpretation, no re-audit,
-      // no variance between runs). `laneTurnData.resolvedRoles` is that
-      // durable lock:
-      // once non-empty it wins outright and this run spends zero
-      // interpretation calls. Only a hub that has never locked (fresh, or
-      // just had its career data cleared — see handleClearCareerFiles/
-      // resetHandler, the only two places allowed to blank these fields) pays
-      // for the resolver, which may itself spend a second handoff (the
-      // coverage/compliance audit) when the brief left titles for the AI to
-      // determine — see jobPreferences.js's resolveSearchRoles for why
-      // spending it here, once, amortized over every future re-scan, is the
-      // right trade.
-      let jobPreferencesInterpretation = null;
-      // FIX 2: keyed on resolvedRolesMeta (see hasResolvedRoleLock), not
-      // resolvedRoles.length — a legitimate zero-title resolution must still
-      // count as locked, or this hub re-pays the resolver on every future run.
-      const hasLockedRoles = roleLockMatchesBrief(laneTurnData, pinnedCareerSnapshotId);
-      if (hasLockedRoles) jobPreferencesInterpretation = laneTurnData.searchBriefPlan ?? null;
-      // Only set when THIS run performs the one-time resolution — merged into
-      // the freeze update below so a reused lock leaves these fields alone.
-      let freshRoleLockPatch = null;
-      if (!hasLockedRoles && window.electronAPI?.resolveSearchRoles) {
-        updateGlobal(currentId, () => cancelled() ? null : { hubState: 'interpreting-preferences' });
-        const resolveResult = await window.electronAPI.resolveSearchRoles({
-          jobPreferences: activeJobPreferences,
-          profile,
-          careerData: activeCareerData,
-          careerSnapshotId: pinnedCareerSnapshotId,
-          nodeId: currentId,
-          manualAiRunId: effectiveManualAiRunId,
-        });
-        if (cancelled()) return searchRunOutcome('cancelled', { runId: jobRunIdRef.current });
-        if (!pinnedCareerSnapshotStillCurrent()) return searchRunOutcome('superseded', { runId: jobRunIdRef.current });
-        if (resolveResult?.success === false) {
-          const err = new Error(resolveResult.error || 'Failed to understand Job Preferences');
-          throw err;
-        }
-        jobPreferencesInterpretation = resolveResult?.plan || null;
-        const lockedTitles = Array.isArray(jobPreferencesInterpretation?.titles)
-          ? jobPreferencesInterpretation.titles.filter(t => typeof t === 'string' && t.trim())
-          : [];
-        freshRoleLockPatch = {
-          searchBriefPlan: jobPreferencesInterpretation,
-          resolvedRoles: lockedTitles,
-          resolvedRolesMeta: {
-            derivedAt: new Date().toISOString(),
-            briefFingerprint: activeJobPreferences,
-            careerSnapshotId: pinnedCareerSnapshotId,
-            // Diagnostic evidence only — null when the brief itself was
-            // empty (pass 1's own aiSkipped short-circuit, so pass 2 never
-            // ran; see resolveSearchRoles in jobPreferences.js). Persisted
-            // because it can never be re-derived once locked: pass 2 never
-            // runs again for this hub.
-            roleAudit: resolveResult?.roleAudit || null,
-          },
-        };
-      }
-      // See deriveSearchTitles above: the locked plan's structured titles.
-      // There is no separate gate list, so this one derivation feeds both
-      // the search queries
-      // and (via `pinnedTitles` below) display. `activeSearchTitles` is also
-      // what's persisted as `data.pinnedTitles` — JobBoardNode's moduleLabel
-      // falls back to it (display/label purposes only) for a hub that hasn't
-      // locked resolvedRoles yet. Frozen here alongside
-      // activeJobPreferences and persisted so every later
-      // reader of this run (the USAJobs background refresh, a paused-source
-      // Solve/Resume) sees the same list this run started with.
-      const activeSearchTitles = deriveSearchTitles(jobPreferencesInterpretation);
-      let rolePlanCommitAccepted = false;
-      updateGlobal(currentId, (node) => {
-        if (cancelled() || !careerSnapshotBindingMatches({ careerSnapshotId: node?.data?.careerSnapshotId }, pinnedCareerSnapshotId)) return null;
-        rolePlanCommitAccepted = true;
-        return {
-          hubState: 'querying', activeJobPreferences,
-          jobPreferencePlan: jobPreferencesInterpretation,
-          jobPreferencesInterpretation, pinnedTitles: activeSearchTitles,
-          ...(freshRoleLockPatch || {}),
-        };
-      });
-      if (!await waitForJobRendererCommit({
-        isCurrent: () => !cancelled() && pinnedCareerSnapshotStillCurrent(),
-        isCommitted: () => rolePlanCommitAccepted && getNode(currentId)?.data?.hubState === 'querying',
-        waitForFrame: waitForRendererCommitFrame,
-      })) return searchRunOutcome('superseded', { runId: jobRunIdRef.current });
-      const activePreferredLocation = locationToLegacyText(runLocationSnapshot.searchLocation);
-      const queryCacheKey = buildJobCareerQueryCacheKey({
-        careerSnapshotId: pinnedCareerSnapshotId,
-        resumeFingerprint,
-        jobPreferences: activeJobPreferences,
-        preferredLocation: activePreferredLocation,
-        titles: activeSearchTitles,
-      });
-      const canReuseQueries = !!(
-        profile &&
-        careerDerivedStateMatches(laneTurnData, pinnedCareerSnapshotId) &&
-        careerSnapshotBindingMatches(
-          { careerSnapshotId: laneTurnData.queryCareerSnapshotId },
-          pinnedCareerSnapshotId,
-        ) &&
-        laneTurnData.queries &&
-        laneTurnData.queryCacheKey &&
-        laneTurnData.queryCacheKey === queryCacheKey
-      );
-      let queriesResult = null;
-      let locationResolutionKey = null;
-      let locationResolutionRecord = null;
-      if (canReuseQueries) {
-        queriesResult = {
-          success: true,
-          queries: laneTurnData.queries,
-          queryModel: laneTurnData.queryModel || null,
-        };
-        EventLogger.log(`[JobSearch][${currentId}] Resume/query inputs unchanged — reusing stored search queries`);
-      } else if (activeSearchTitles.length > 0) {
-        // Job Preferences interpretation already produced
-        // `titles` — either copied verbatim from the brief or worked out by
-        // the AI from the brief + career profile (deriveSearchTitles doesn't
-        // care which; both are searched the same way). Build the bundle
-        // locally instead of paying for a second model call
-        // (generateJobQueries): this removes one human copy/paste handoff
-        // per brief-driven run, since every AI call in this app is a manual
-        // paste-back with no timeout. Still resolve the location separately
-        // — that is a location-only operation.
-        // The resolver answers from the location text alone (or the pinned
-        // career snapshot when blank), so an unchanged key reuses the stored
-        // answer instead of repeating the call on every brief edit.
-        locationResolutionKey = buildLocationResolutionKey({
-          preferredLocation: activePreferredLocation,
-          careerSnapshotId: pinnedCareerSnapshotId,
-        });
-        const cachedLocation = readLocationResolutionCache(laneTurnData, locationResolutionKey);
-        const locationResult = cachedLocation || await window.electronAPI.resolveJobSearchLocation({
-          profile,
-          careerSnapshotId: pinnedCareerSnapshotId,
-          nodeId: currentId,
-          manualAiRunId: effectiveManualAiRunId,
-          preferredLocation: activePreferredLocation,
-        });
-        if (!cachedLocation) locationResolutionRecord = buildLocationResolutionRecord(locationResolutionKey, locationResult);
-        if (cancelled()) return searchRunOutcome('cancelled', { runId: jobRunIdRef.current });
-        if (!pinnedCareerSnapshotStillCurrent()) return searchRunOutcome('superseded', { runId: jobRunIdRef.current });
-        if (!locationResult.success) {
-          const err = new Error(locationResult.error || 'Failed to resolve search location');
-          throw err;
-        }
-        queriesResult = {
-          success: true,
-          queries: buildPinnedTitleQueryBundle(activeSearchTitles),
-          queryModel: null,
-          canonicalLocation: locationResult.canonicalLocation,
-          canonicalCountry: locationResult.canonicalCountry || '',
-        };
-        EventLogger.log(`[JobSearch][${currentId}] Job Preferences produced ${activeSearchTitles.length} title(s) — skipping query generation and searching them directly: ${activeSearchTitles.join(', ')}`);
-      } else {
-        queriesResult = await window.electronAPI.generateJobQueries({
-          profile, nodeId: currentId, preferredLocation: activePreferredLocation,
-          careerData: activeCareerData,
-          careerSnapshotId: pinnedCareerSnapshotId,
-          jobPreferences: activeJobPreferences,
-          preferencePlan: jobPreferencesInterpretation,
-          jobPreferencesInterpretation,
-          manualAiRunId: effectiveManualAiRunId,
-        });
-        if (cancelled()) return searchRunOutcome('cancelled', { runId: jobRunIdRef.current });
-        if (!pinnedCareerSnapshotStillCurrent()) return searchRunOutcome('superseded', { runId: jobRunIdRef.current });
-        if (!queriesResult.success) {
-          const err = new Error(queriesResult.error || 'Failed to generate queries');
-          throw err;
-        }
-      }
-      const allQueries = flattenJobSearchQueries(queriesResult.queries);
-      const queryModel = queriesResult.queryModel || null;
-      // The location resolver (or the exploratory query call when role is blank)
-      // normalizes free-form locations so board filters do not receive a typo.
-      // On a cache hit reuse the persisted canonical; raw input is the fallback.
-      const canonicalLocation =
-        (canReuseQueries ? laneTurnData.canonicalLocation : queriesResult.canonicalLocation)
-        || activePreferredLocation;
-      // A remote-only fresh result may deliberately have no country. Do not
-      // fall through to a retained country in that case: retained location
-      // data is admissible only with the same snapshot-bound query cache.
-      const canonicalCountry = canReuseQueries
-        ? (laneTurnData.canonicalCountry || '')
-        : (queriesResult.canonicalCountry || '');
-
-      // Step 3: Search
-      sourceWarningOverridesDuringSearchRef.current.clear();
-      let providerPhaseCommitAccepted = false;
-      updateGlobal(currentId, (node) => {
-        if (cancelled() || !careerSnapshotBindingMatches({ careerSnapshotId: node?.data?.careerSnapshotId }, pinnedCareerSnapshotId)) return null;
-        providerPhaseCommitAccepted = true;
-        return {
-        hubState: 'searching',
-        providerPhaseAwaitingResume: false,
-        queryCount: allQueries.length,
-        queries: queriesResult.queries,
-        queryModel,
-        queryCacheKey,
-        queryCareerSnapshotId: pinnedCareerSnapshotId,
-        // This single receipt binds the plan/evaluation/scoring generation to
-        // its approved immutable source. Individual fields below retain their
-        // own ids where they can be reused independently.
-        careerDerivedSnapshotId: pinnedCareerSnapshotId,
-        canonicalLocation,
-        canonicalCountry,
-        ...(locationResolutionRecord ? { locationResolution: locationResolutionRecord } : {}),
-        resumeFingerprint,
-        collectionScopeCaveats: [],
-        };
-      });
-      if (!await waitForJobRendererCommit({
-        isCurrent: () => !cancelled() && pinnedCareerSnapshotStillCurrent(),
-        isCommitted: () => providerPhaseCommitAccepted && getNode(currentId)?.data?.hubState === 'searching',
-        waitForFrame: waitForRendererCommitFrame,
-      })) return searchRunOutcome('superseded', { runId: jobRunIdRef.current });
-      const searchResult = await window.electronAPI.searchJobs({
-        queries: allQueries,
-        nodeId: currentId,
-        manualAiRunId: effectiveManualAiRunId,
-        careerSnapshotId: pinnedCareerSnapshotId,
-        operationAuthority: operationAuthorityFor(analysisOperation),
-        lastCompletedRunAt: completionAnchor.timestamp,
-        initialLookbackDays: initialJobSearchLookbackDays(laneTurnData),
-        searchWindow: runSearchWindow,
-        collectionLimits: runCollectionLimits,
-        enabledSourceIds: runEnabledSourceIds,
-        canvasFilePath,
-        preferredLocation: canonicalLocation,
-        // The user's ORIGINAL free-form input (e.g. "denvr") — telemetry only, so
-        // the bug report can show the typo-correction (denvr → Denver, CO) it
-        // can't otherwise see (only the canonical is used for the actual search).
-        rawLocation: activePreferredLocation,
-        // Candidate's own locations — the keyword-less company-board sources
-        // (Greenhouse/Lever/RemoteOK/WWR) must NOT treat the city baked into a
-        // job title as role relevance, or a Denver cinematographer pulls in
-        // every Denver SWE/sales posting at Datadog et al.
-        profileLocations: profile?.locations || [],
-        // There is no deterministic post-search title gate anymore —
-        // jobs.js's old applyPinnedTitleGate is gone, and this call no
-        // longer sends a `pinnedTitles` parameter. Role relevance for every
-        // source's gathered rows, gated or not before, is now judged the
-        // same way: the AI role screen inside per-listing preference
-        // evaluation (main process, fails open).
-        jobPreferences: activeJobPreferences,
-        jobPreferencePlan: jobPreferencesInterpretation,
-        preferencePlan: jobPreferencesInterpretation,
-        jobPreferencesInterpretation,
-        // Country only, kept separate from preferredLocation so a remote-only
-        // search still pins which country's market a board serves.
-        countryScope: canonicalCountry,
-        // The manifest stores this opaque full-parse fingerprint. It is the
-        // recovery identity for the exact career material used by this run.
-        profileFingerprint: normalizeResumeProfileFingerprint(resumeFingerprint),
-        // This is deliberately distinct from crash `resume:true`: there were
-        // no provider pages to resume before the manual handoff. The main
-        // process nevertheless receives the immutable original boundary and
-        // recomputes only its relative provider horizon at dispatch time.
-        manualAiPreSearchRecovery: recoveredPreSearchContext,
-        // Per-platform resume points for this fresh run. Recovery replays the
-        // frozen hub window instead, so it sends nothing here.
-        sourceSearchWindows: runSourceSearchWindows,
-        // Queries each platform finished in an earlier run that was blocked
-        // part-way, for this run to skip. Fresh runs only, like the windows.
-        sourceFinishedQueries: runSourceFinishedQueries,
-        // Listings those same platforms already read, to leave unopened.
-        sourceReadKeys: runSourceReadKeys,
-        // Listings still owed after a platform's date moved past them; their
-        // cards are opened whatever their date.
-        sourceOwedKeys: recoveredPreSearchContext
-          ? null
-          : sourceOwedKeysForRun(laneTurnData, runActiveEnabledSourceIds, runSourceQueryLocationKey),
-        runOrigin,
-        profileInputMode: 'stored-profile',
-      });
-      if (cancelled()) return searchRunOutcome('cancelled', { runId: jobRunIdRef.current });
-      if (searchResult?.operationSuperseded === true) return searchRunOutcome('superseded', { runId: jobRunIdRef.current });
-
-      // Dice API hard failure: retries exhausted on 5xx — abort entire pipeline.
-      if (!searchResult.success && searchResult.diceApiDown) {
-        throw new Error(searchResult.error || 'Dice API is unavailable — search cancelled');
-      }
-
-      // Backend login gate: if any browser-scraped platform isn't connected
-      // the search handler returns early with notLoggedIn instead of running.
-      if (!searchResult.success && Array.isArray(searchResult.notLoggedIn) && searchResult.notLoggedIn.length > 0) {
-        const names = searchResult.notLoggedIn.map(loginId => JOB_SOURCE_BY_ID[loginId]?.name || loginId);
-        throw Object.assign(
-          new Error(`Log in to ${names.join(', ')} first (Settings → Job Platform Logins)`),
-          { isLoginGate: true, notLoggedIn: searchResult.notLoggedIn }
-        );
-      }
-      // Any other failure shape (e.g. noPlatformsSelected, or a bare thrown error
-      // caught generically by handleSafe) must not fall through to foundJobs=[] —
-      // that reads identically to a genuine zero-result search and the error is lost.
-      if (!searchResult.success) {
-        throw new Error(searchResult.error || 'Job search failed');
-      }
-      if (searchResult.providerPhaseOnly === true) {
-        // A startup/Board recovery may advance unattended provider I/O, but it
-        // must stop before role screening, description enrichment, preference
-        // evaluation, or scoring. The durable manifest is now the visible
-        // Continue boundary for this exact Search generation.
-        terminalSourceWarningProjectionOpenRef.current = false;
-        terminalSourceWarningProjectionRef.current.clear();
-        const warnings = Array.isArray(searchResult.scrapeWarnings)
-          ? searchResult.scrapeWarnings
-          : [];
-        scrapeWarningsRef.current = warnings;
-        let refreshedOffer = null;
-        try {
-          refreshedOffer = await window.electronAPI?.peekJobRun?.({
-            canvasFilePath,
-            nodeId: currentId,
-          });
-        } catch { /* keep the provider receipt; the next mount re-probes it */ }
-        if (refreshedOffer?.found && refreshedOffer?.runId === searchResult.runId) {
-          setResumeOffer(refreshedOffer);
-        }
-        jobRunIdRef.current = searchResult.runId || null;
-        updateGlobal(currentId, {
-          hubState: ['done', 'sources-ready'].includes(liveData.hubState)
-            ? liveData.hubState
-            : 'empty',
-          // Provider-only recovery intentionally has no post-filter checkpoint.
-          // Keep source-card Solve disabled until the explicit Resume crosses
-          // that boundary rather than presenting a button the backend fences.
-          providerPhaseAwaitingResume: true,
-          scrapeWarnings: warnings,
-          errorMessage: null,
-        });
-        return searchRunOutcome('paused', {
-          runId: searchResult.runId || null,
-          gatheredCount: Math.max(0, Number(searchResult.gatheredCount) || 0),
-          reason: 'awaiting-explicit-ai-continue',
-        });
-      }
-      // The location these queries were run for travels with the result so
-      // saved query progress is only reused for the same search location.
-      searchResult.sourceQueryLocationKey = runSourceQueryLocationKey;
-      searchResult.sourceReadContextKey = runSourceReadContextKey;
-      // The platforms this run really used, so a date that fails to move is
-      // reported only for them (not for unchecked or still-fresh platforms).
-      searchResult.participatingSourceIds = runActiveEnabledSourceIds;
-      recordCollectionCompletion(searchResult, cancelled, pinnedCareerSnapshotId, analysisOperation);
-      const searchWarnings = Array.isArray(searchResult.scrapeWarnings) ? searchResult.scrapeWarnings : [];
-      // Reconcile the backend's stale final list with source actions that
-      // completed while it was still gathering. Failed attempts have no
-      // override, so they can never accidentally suppress this final warning.
-      const sourceWarningOverrides = sourceWarningOverridesDuringSearchRef.current;
-      const effectiveWarnings = reconcileJobSourceWarnings(searchWarnings, sourceWarningOverrides);
-      // The backend's response is now the final authority. Close and forget
-      // every provisional entry before any awaited checkpoint work leaves the
-      // visual hub in `searching`, so a late progress clear cannot remove a
-      // matching final warning.
-      terminalSourceWarningProjectionOpenRef.current = false;
-      terminalSourceWarningProjectionRef.current.clear();
-      scrapeWarningsRef.current = effectiveWarnings;
-      updateGlobal(currentId, { scrapeWarnings: effectiveWarnings });
-      const blockingWarnings = effectiveWarnings.filter(isJobSourceWarningGating);
-
-      // Merge backend's foundJobs with any jobs already resolved via paste during
-      // the search — they're in pendingJobsRef but absent from the backend result.
-      // Prefer an open copy while preserving a verified official posting over
-      // an unchecked replacement. Otherwise retain the resolved copy's enriched
-      // description, using the same survivor-aware merge as source continuations.
-      let foundJobs = (searchResult.success && Array.isArray(searchResult.jobs)) ? searchResult.jobs : [];
-      // `gatheredCount` is the source-card-aligned collection total. `rawCount`
-      // remains the broader provider funnel used only for diagnostics; retain it
-      // as a backwards-compatible fallback for an older main-process response.
-      const visibleGatheredCount = searchResult.gatheredCount ?? searchResult.rawCount ?? foundJobs.length;
-      if (sourceWarningOverrides.size > 0) {
-        const prevPending = Array.isArray(pendingJobsRef.current) ? pendingJobsRef.current : [];
-        const resolvedItems = prevPending.filter(j => sourceWarningOverrides.has(j?.source));
-        if (resolvedItems.length > 0) {
-          foundJobs = mergeResolvedSourceItems(resolvedItems, foundJobs).mergedPending;
-        }
-      }
-
-      // Disposition the search result: pause in 'sources-ready' on a gating
-      // warning, or terminate 'done' when empty (block-gate MUST precede empty —
-      // see handlePostSearchResult). Only proceed to score when neither fires.
-      const postSearchResult = await handlePostSearchResult({
-        currentId, foundJobs, warnings: effectiveWarnings, blockingWarnings,
-        profile, activeJobPreferences, jobPreferencesInterpretation,
-        careerData: activeCareerData, careerSnapshotId: pinnedCareerSnapshotId, canvasFilePath,
-        jobRunId: searchResult.runId || null,
-        locationSnapshot: runLocationSnapshot,
-        descriptionRecoveryJobs: Array.isArray(searchResult.descriptionRecoveryJobs)
-          ? searchResult.descriptionRecoveryJobs
-          : null,
-        descriptionRecoveryState: searchResult.descriptionRecoveryState || null,
-        collectionScopeCaveats: searchResult.collectionScopeCaveats,
-        gatheredCount: visibleGatheredCount,
-        sourceIds: runActiveEnabledSourceIds,
-        cancelled,
-        canCommit: canCommitAnalysisOperation,
-        analysisOperation,
-      });
-      if (!postSearchResult.shouldScore) {
-        if (postSearchResult.outcome?.status !== 'cancelled') {
-          await completeManualAiRun(effectiveManualAiRunId);
-        }
-        if (cancelled()) {
-          return searchRunOutcome('cancelled', { runId: searchResult.runId || null });
-        }
-        return postSearchResult.outcome || searchRunOutcome('failed', {
-          runId: searchResult.runId || null,
-          error: 'The search stopped without a terminal result.',
-        });
-      }
-      const finalWarnings = postSearchResult.warnings;
-      const finalCollectionScopeCaveats = normalizeCollectionScopeCaveats(searchResult.collectionScopeCaveats);
-
-      // This is the durable boundary between collection and preference
-      // filtering. In particular, a strict brief can legitimately reject
-      // every one of thousands of gathered listings; the raw candidate pool
-      // must survive that outcome so editing the brief can re-evaluate it
-      // after a restart without repeating the scrape. Do this BEFORE the
-      // filter, and do not allow a clean terminal receipt if it failed.
-      try {
-        const snapshotReceipt = await window.electronAPI?.saveJobAnalysisSnapshot?.({
-          jobs: foundJobs,
-          profile,
-          careerData: activeCareerData,
-          careerSnapshotId: pinnedCareerSnapshotId,
-          nodeId: currentId,
-          operationAuthority: operationAuthorityFor(analysisOperation),
-          jobPreferences: activeJobPreferences,
-          jobPreferencePlan: jobPreferencesInterpretation,
-          preferenceCandidatePool: foundJobs,
-          snapshotContext: {
-            sourceHubId: currentId,
-            runId: searchResult.runId || null,
-            canvasFilePath,
-            resumeSummary: buildResumeSummary(profile),
-            sourceGatheredCount: visibleGatheredCount,
-            searchLocation: runLocationSnapshot.searchLocation,
-            remoteResidences: runLocationSnapshot.remoteResidences,
-          },
-        });
-        if (snapshotReceipt?.saved !== true) {
-          throw new Error(snapshotReceipt?.error || 'The saved candidate snapshot was not confirmed.');
-        }
-      } catch (snapshotError) {
-        if (cancelled()) return searchRunOutcome('cancelled', { runId: searchResult.runId || null });
-        // Keep the exact gathered rows in a retryable scoring checkpoint. A
-        // generic pipeline error would fall back to a new scrape and could
-        // lose the only copy of these listings; retry instead re-enters
-        // resumeScoring and makes the snapshot write a hard precondition.
-        const message = `Could not save the gathered jobs for re-evaluation: ${snapshotError?.message || String(snapshotError)}`;
-        let candidateSaveFailureAccepted = false;
-        updateGlobal(currentId, (node) => {
-          if (cancelled() || !exactJobRunCareerSnapshotBindingMatches(node?.data, {
-            runId: searchResult.runId,
-            careerSnapshotId: pinnedCareerSnapshotId,
-          })) return null;
-          candidateSaveFailureAccepted = true;
-          return {
-          hubState: 'sources-ready',
-          pendingJobs: foundJobs,
-          pendingCareerSnapshotId: pinnedCareerSnapshotId,
-          pendingCareerData: activeCareerData,
-          pendingJobPreferences: activeJobPreferences,
-          pendingJobPreferencePlan: jobPreferencesInterpretation,
-          pendingJobPreferencesInterpretation: jobPreferencesInterpretation,
-          jobCount: foundJobs.length,
-          gatheredCount: visibleGatheredCount,
-          jobRunId: searchResult.runId || null,
-          scrapeWarnings: finalWarnings,
-          collectionScopeCaveats: finalCollectionScopeCaveats,
-          errorMessage: message,
-          retryOperation: 'resume-scoring',
-          retryOperationFor: message,
-          };
-        });
-        if (!await waitForJobRendererCommit({
-          isCurrent: () => !cancelled() && exactJobRunCareerSnapshotBindingMatches(getNode(currentId)?.data, {
-            runId: searchResult.runId, careerSnapshotId: pinnedCareerSnapshotId,
-          }),
-          isCommitted: () => candidateSaveFailureAccepted && getNode(currentId)?.data?.pendingJobs === foundJobs,
-          waitForFrame: waitForRendererCommitFrame,
-        })) return searchRunOutcome('superseded', { runId: searchResult.runId || null });
-        pendingJobsRef.current = foundJobs;
-        gatheredCountRef.current = visibleGatheredCount;
-        scrapeWarningsRef.current = finalWarnings;
-        EventLogger.error(`[JobSearch][${currentId}] ${message}`);
-        return searchRunOutcome('paused', {
-          runId: searchResult.runId || null,
-          gatheredCount: visibleGatheredCount,
-          error: message,
-        });
-      }
-
-      if (!exactJobRunCareerSnapshotBindingMatches(getNode(currentId)?.data, {
-        runId: searchResult.runId,
-        careerSnapshotId: pinnedCareerSnapshotId,
-      })) return searchRunOutcome('superseded', { runId: searchResult.runId || null });
-
-      const preferenceResult = await evaluatePreferencesForRun({ jobs: foundJobs });
-      if (cancelled()) return searchRunOutcome('cancelled', { runId: searchResult.runId || null });
-      if (!careerSnapshotBindingMatches(
-        { careerSnapshotId: getNode(currentId)?.data?.careerSnapshotId },
-        pinnedCareerSnapshotId,
-      )) return searchRunOutcome('superseded', { runId: searchResult.runId || null });
-      foundJobs = preferenceResult.jobs;
-      if (foundJobs.length === 0) {
-        // The pre-filter snapshot above is deliberately retained. Do not
-        // overwrite it with this empty score-ready set or discard it during
-        // clean completion: it is the restart-safe input for a later brief
-        // edit and saved-job re-evaluation.
-        if (cancelled()) return searchRunOutcome('cancelled', { runId: searchResult.runId || null });
-        const completion = searchResult.runId
-          ? await completeJobRun(searchResult.runId, 'completed', 'preference-filtered', canvasFilePath, 0, moduleFingerprint(carriedTerminalRows(getNode(id)?.data, { jobRunId: searchResult.runId, careerSnapshotId: pinnedCareerSnapshotId })), cancelled, pinnedCareerSnapshotId, canCommitAnalysisOperation, analysisOperation)
-          : null;
-        if (cancelled()) return searchRunOutcome('cancelled', { runId: searchResult.runId || null });
-        if (!exactJobRunCareerSnapshotBindingMatches(getNode(currentId)?.data, {
-          runId: searchResult.runId,
-          careerSnapshotId: pinnedCareerSnapshotId,
-        })) return searchRunOutcome('superseded', { runId: searchResult.runId || null });
-        const finalizationError = terminalFinalizationError(searchResult.runId, canvasFilePath, completion);
-        let emptyPreferenceCommitAccepted = false;
-        updateGlobal(currentId, (node) => {
-          if (!exactJobRunCareerSnapshotBindingMatches(node?.data, {
-            runId: searchResult.runId,
-            careerSnapshotId: pinnedCareerSnapshotId,
-          })) return null;
-          emptyPreferenceCommitAccepted = true;
-          return withCarriedJobsTerminalPatch(node?.data, {
-          hubState: 'done', scoredJobs: [], finalSourceCounts: {}, resultCount: 0,
-          totalScoredCount: 0, scrapedCount: 0, gatheredCount: visibleGatheredCount,
-          jobRunId: searchResult.runId || null,
-          preferenceMatchedCount: preferenceResult.matchedCount,
-          preferenceFilteredCount: preferenceResult.filteredCount,
-          preferenceEvaluation: preferenceResult.evaluation,
-          preferenceCandidatePool: preferenceResult.candidatePool,
-          preferenceCareerSnapshotId: pinnedCareerSnapshotId,
-          scoringCareerSnapshotId: pinnedCareerSnapshotId,
-          careerDerivedSnapshotId: pinnedCareerSnapshotId,
-          pendingJobs: null, scrapeWarnings: finalWarnings,
-          collectionScopeCaveats: normalizeCollectionScopeCaveats(finalCollectionScopeCaveats),
-          resultDisposition: 'preference-filtered',
-          errorMessage: finalizationError,
-          }, { careerSnapshotId: pinnedCareerSnapshotId });
-        });
-        if (!await waitForJobRendererCommit({
-          isCurrent: () => !cancelled() && exactJobRunCareerSnapshotBindingMatches(getNode(currentId)?.data, {
-            runId: searchResult.runId, careerSnapshotId: pinnedCareerSnapshotId,
-          }),
-          isCommitted: () => emptyPreferenceCommitAccepted && getNode(currentId)?.data?.resultDisposition === 'preference-filtered',
-          waitForFrame: waitForRendererCommitFrame,
-        })) return searchRunOutcome('superseded', { runId: searchResult.runId || null });
-        await completeManualAiRun(effectiveManualAiRunId);
-        if (cancelled()) return searchRunOutcome('cancelled', { runId: searchResult.runId || null });
-        return finalizationError
-          ? searchRunOutcome('recovery-finalization-failed', {
-            runId: searchResult.runId || null,
-            resultDisposition: 'preference-filtered',
-            error: finalizationError,
-          })
-          : searchRunOutcome('completed', {
-            runId: searchResult.runId || null,
-            resultDisposition: 'preference-filtered',
-          });
-      }
-
-      if (SKIP_AI_FOR_TESTING) {
-        try {
-          await window.electronAPI?.saveJobAnalysisSnapshot?.({
-            jobs: foundJobs,
-            profile,
-            careerData: activeCareerData,
-            careerSnapshotId: pinnedCareerSnapshotId,
-            nodeId: currentId,
-            operationAuthority: operationAuthorityFor(analysisOperation),
-            jobPreferences: activeJobPreferences,
-            jobPreferencePlan: jobPreferencesInterpretation,
-            preferenceEvaluation: preferenceResult.evaluation,
-            preferenceCandidatePool: preferenceResult.candidatePool,
-            snapshotContext: {
-              sourceHubId: currentId,
-              runId: searchResult.runId || null,
-              canvasFilePath,
-              resumeSummary: buildResumeSummary(profile),
-              sourceGatheredCount: visibleGatheredCount,
-              searchLocation: runLocationSnapshot.searchLocation,
-              remoteResidences: runLocationSnapshot.remoteResidences,
-              jobPreferences: activeJobPreferences,
-              jobPreferencePlan: jobPreferencesInterpretation,
-              preferenceCandidatePool: preferenceResult.candidatePool,
-            },
-          });
-        } catch (err) {
-          EventLogger.error(`[JobSearch][${currentId}] Failed to save test-mode prompt snapshot:`, err);
-        }
-        if (cancelled()) return searchRunOutcome('cancelled', { runId: searchResult.runId || null });
-        EventLogger.log(`[JobSearch][${currentId}] SKIP_AI_FOR_TESTING — ${foundJobs.length} jobs collected, stopping before AI scoring`);
-        // Collection-only runs do not create board cards, so they must not
-        // enter seen-history. A normal scored run is recorded by the Job Board
-        // only after its results have been displayed.
-        const completion = searchResult.runId
-          ? await completeJobRun(searchResult.runId, 'completed', 'collection-only', canvasFilePath, 0, moduleFingerprint([]), cancelled, pinnedCareerSnapshotId, canCommitAnalysisOperation, analysisOperation)
-          : null;
-        if (cancelled()) return searchRunOutcome('cancelled', { runId: searchResult.runId || null });
-        if (!exactJobRunCareerSnapshotBindingMatches(getNode(currentId)?.data, {
-          runId: searchResult.runId,
-          careerSnapshotId: pinnedCareerSnapshotId,
-        })) return searchRunOutcome('superseded', { runId: searchResult.runId || null });
-        const finalizationError = terminalFinalizationError(searchResult.runId, canvasFilePath, completion);
-        let collectionOnlyCommitAccepted = false;
-        updateGlobal(currentId, (node) => {
-          if (!exactJobRunCareerSnapshotBindingMatches(node?.data, {
-            runId: searchResult.runId,
-            careerSnapshotId: pinnedCareerSnapshotId,
-          })) return null;
-          collectionOnlyCommitAccepted = true;
-          return {
-          hubState: 'done',
-          scoredJobs: [],
-          finalSourceCounts: {},
-          resultCount: 0,
-          scrapedCount: foundJobs.length,
-          gatheredCount: visibleGatheredCount,
-          preferenceMatchedCount: preferenceResult.matchedCount,
-          preferenceFilteredCount: preferenceResult.filteredCount,
-          preferenceEvaluation: preferenceResult.evaluation,
-          preferenceCandidatePool: preferenceResult.candidatePool,
-          preferenceCareerSnapshotId: pinnedCareerSnapshotId,
-          scoringCareerSnapshotId: pinnedCareerSnapshotId,
-          careerDerivedSnapshotId: pinnedCareerSnapshotId,
-          testMode: true,
-          aiSkipped: true,
-          collectionOnly: true,
-          resultDisposition: 'collection-only',
-          totalScoredCount: 0,
-          scoreRangeMin: 0,
-          scoreRangeMax: 100,
-          scoreThreshold: 0,
-          scrapeWarnings: finalWarnings,
-          collectionScopeCaveats: normalizeCollectionScopeCaveats(finalCollectionScopeCaveats),
-          pendingJobs: null,
-          jobRunId: searchResult.runId || null,
-          testModeNote: `[Test mode] ${foundJobs.length} jobs collected — AI scoring disabled`,
-          rerunOutcome: null,
-          rerunNotice: null,
-          errorMessage: finalizationError,
-          };
-        });
-        if (!await waitForJobRendererCommit({
-          isCurrent: () => !cancelled() && exactJobRunCareerSnapshotBindingMatches(getNode(currentId)?.data, {
-            runId: searchResult.runId, careerSnapshotId: pinnedCareerSnapshotId,
-          }),
-          isCommitted: () => collectionOnlyCommitAccepted && getNode(currentId)?.data?.resultDisposition === 'collection-only',
-          waitForFrame: waitForRendererCommitFrame,
-        })) return searchRunOutcome('superseded', { runId: searchResult.runId || null });
-        await completeManualAiRun(effectiveManualAiRunId);
-        if (cancelled()) return searchRunOutcome('cancelled', { runId: searchResult.runId || null });
-        return finalizationError
-          ? searchRunOutcome('recovery-finalization-failed', {
-            runId: searchResult.runId || null,
-            resultDisposition: 'collection-only',
-            error: finalizationError,
-          })
-          : searchRunOutcome('completed', {
-            runId: searchResult.runId || null,
-            resultDisposition: 'collection-only',
-          });
-      }
-
-      return await runScoringAndSpawn({
-        profile,
-        careerData: activeCareerData,
-        careerSnapshotId: pinnedCareerSnapshotId,
-        jobs: foundJobs,
-        gatheredCount: visibleGatheredCount,
-        scrapeWarnings: finalWarnings,
-        collectionScopeCaveats: finalCollectionScopeCaveats,
-        activeJobPreferences,
-        jobPreferencesInterpretation,
-        preferenceMatchedCount: preferenceResult.matchedCount,
-        preferenceFilteredCount: preferenceResult.filteredCount,
-        preferenceEvaluation: preferenceResult.evaluation,
-        preferenceCandidatePool: preferenceResult.candidatePool,
-        jobRunId: searchResult.runId || null,
-        cancelled,
-        locationSnapshot: runLocationSnapshot,
-        manualAiRunId: effectiveManualAiRunId,
-        analysisOperation,
-        canCommit: canCommitAnalysisOperation,
-      });
-    } catch (error) {
-      if (error?.code === 'APP_QUIT_PAUSED' || error?.message === 'App paused for quit') {
-        return searchRunOutcome('paused', { runId: jobRunIdRef.current, reason: 'awaiting-explicit-ai-continue' });
-      }
-      // User cancelled (Reset) OR deleted the hub mid-pipeline. The
-      // Node-deleted branch handles the race where the backend abort
-      // settles BEFORE the unmount effect has bumped the epoch — without
-      // it, we'd write a useless errorMessage onto data that's about to
-      // be discarded and log a misleading "pipeline failed" line.
-      if (cancelled() || isNodeDeletedAbort(error)) {
-        return searchRunOutcome('cancelled', { runId: jobRunIdRef.current });
-      }
-      if (!error?.isLoginGate) EventLogger.error('JobSearchNode pipeline failed:', error);
-      // Revert to the logical step ('done' if any results exist on the
-      // canvas, else 'empty') and surface the failure via errorMessage so
-      // HubErrorBanner picks it up.
-      // "Has results" = scored jobs are stored (the cascade now lives on a Job
-      // Board Module, not as children of this hub), so a prior successful run
-      // keeps 'done' on a later error; a never-completed hub falls back to 'empty'.
-      // Results now live in the saved stream, so an earlier finished run counts too.
-      const hubHasResults = (getNode(currentId)?.data?.scoredJobs?.length || 0) > 0 || !!getNode(currentId)?.data?.lastCompletedRunAt;
-      // Without this the banner is the ONLY record of the failure: a later bug
-      // report shows the user clicking "Try Again" on a banner whose text was
-      // never written anywhere, leaving the original failure undiagnosable.
-      EventLogger.error(`[JobSearch][${currentId}] Pipeline failed — error banner raised (hubState → ${hubHasResults ? 'done' : 'empty'}): ${error?.message || String(error)}`);
-      updateGlobal(currentId, {
-        hubState: hubHasResults ? 'done' : 'empty',
-        resultDisposition: hubHasResults ? 'incomplete' : null,
-        errorMessage: error?.message || String(error),
-        retryOperationFor: error?.message || String(error),
-        // Explicit rather than relying on absence-of-field: a full pipeline
-        // failure retries as a full pipeline run.
-        retryOperation: 'rerun',
-        rerunOutcome: null,
-        rerunNotice: null,
-      });
-      return searchRunOutcome('failed', {
-        runId: jobRunIdRef.current,
-        resultDisposition: hubHasResults ? 'incomplete' : null,
-        error,
-      });
-    } finally {
-      if (activeManualAiRunIdRef.current === effectiveManualAiRunId) {
-        activeManualAiRunIdRef.current = null;
-      }
-      if (processingToken && isMountedRef.current && processingRunsRef.current.finish(processingToken)) {
-        if (
-          pendingUSAJobsRefreshRef.current
-          && !isJobWorkflowDeletionPending(currentId)
-        ) {
-          pendingUSAJobsRefreshRef.current = false;
-          setTimeout(() => {
-            if (isMountedRef.current) {
-              triggerUSAJobsBackgroundSearch();
-            }
-          }, 0);
-        }
-      }
-      if (localQueueAdmissionRef.current === queueAdmissionToken) localQueueAdmissionRef.current = null;
-      if (lease) await waitForRendererCommitFrame();
-      lease?.release();
-    }
-  }, [id, updateGlobal, getNode, canvasFilePath, data, collectionLimits, enabledSourceIds, activeEnabledSourceIds, ensureSourceCards, handlePostSearchResult, epoch, resetSourceProgress, runScoringAndSpawn, triggerUSAJobsBackgroundSearch, cancelCleanSourceCardDismiss, isMountedRef, addToast, claimAnalysisOperation, completeManualAiRun, completeJobRun, evaluatePreferencesForRun, operationAuthorityFor, recordCollectionCompletion, moduleRunQueue]);
-
-  const startProcessing = useCallback((fileOrFiles, {
-    frameSourceCards = true,
-    runOrigin = 'initial',
-    manualAiRunId = null,
-    parentCancelled = null,
-  } = {}) => {
-    const filePaths = Array.isArray(fileOrFiles) ? fileOrFiles : (fileOrFiles ? [fileOrFiles] : []);
-    const compile = compileCareerFilesRef.current;
-    if (!compile) return searchRunOutcome('failed', { error: 'Career-file compiler is unavailable.' });
-    return compile(filePaths, {
-      generation: null,
-      queueManagedExternally: false,
-      parentCancelled,
-      onCompiled: ({ profile, careerSnapshotId }, queueOptions) => runPipeline({
-        ...queueOptions,
-        profile,
-        careerSnapshotId,
-        frameSourceCards,
-        runOrigin,
-        manualAiRunId,
-        parentCancelled: () => queueOptions.parentCancelled()
-          || (typeof parentCancelled === 'function' && parentCancelled()),
-      }),
-    });
-  }, [runPipeline]);
-
   // A career-file drop creates the audited career snapshot before any job
   // provider is contacted. Startup connection checks must not turn that local
   // ingestion into a dead drop: compile the career material now, then leave the
@@ -4982,24 +2789,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   useEffect(() => {
     compileCareerFilesRef.current = compileCareerFiles;
   }, [compileCareerFiles]);
-  const startProcessingWithProfile = useCallback(
-    (profile, {
-      frameSourceCards = true,
-      runOrigin = 'initial',
-      manualAiRunId = null,
-      parentCancelled = null,
-      careerSnapshotId = null,
-    } = {}) => runPipeline({
-      profile,
-      frameSourceCards,
-      runOrigin,
-      manualAiRunId,
-      parentCancelled,
-      careerSnapshotId,
-    }),
-    [runPipeline],
-  );
-
   /**
    * Resume the pipeline from the paused 'sources-ready' state. Picks up the
    * partial search results stored in data.pendingJobs and re-enters scoring.
@@ -5560,23 +3349,11 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       if (ownsContinuationAdmission()) clearContinuationQueueMarker();
       if (ownsContinuationAdmission()) scoringContinuationAdmissionRef.current = null;
       if (activeManualAiRunIdRef.current === manualAiRunId) activeManualAiRunIdRef.current = null;
-      if (processingToken && isMountedRef.current && processingRunsRef.current.finish(processingToken)) {
-        if (
-          pendingUSAJobsRefreshRef.current
-          && !isJobWorkflowDeletionPending(currentId)
-        ) {
-          pendingUSAJobsRefreshRef.current = false;
-          setTimeout(() => {
-            if (isMountedRef.current) {
-              triggerUSAJobsBackgroundSearch();
-            }
-          }, 0);
-        }
-      }
+      if (processingToken && isMountedRef.current) processingRunsRef.current.finish(processingToken);
       if (lease) await waitForRendererCommitFrame();
       lease?.release();
     }
-  }, [id, data, canvasFilePath, epoch, getNode, runScoringAndSpawn, updateGlobal, triggerUSAJobsBackgroundSearch, moduleRunQueue, isMountedRef, canCommitAnalysisOperation, claimAnalysisOperation, completeJobRun, completeManualAiRun, evaluatePreferencesForRun, operationAuthorityFor]);
+  }, [id, data, canvasFilePath, epoch, getNode, runScoringAndSpawn, updateGlobal, moduleRunQueue, isMountedRef, canCommitAnalysisOperation, claimAnalysisOperation, completeJobRun, completeManualAiRun, evaluatePreferencesForRun, operationAuthorityFor]);
 
   useEffect(() => {
     resumeScoringRef.current = resumeScoring;
@@ -5611,38 +3388,9 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     && recoveryPeek?.status === 'resolved';
   const recoveryPeekHasProtectedCheckpoint = recoveryPeekResolved
     && recoveryPeek?.hasProtectedCheckpoint === true;
-  const activeResumeLocation = normalizeLocationInput(data.canonicalLocation || data.preferredLocation || '').boardReady;
-  const offeredResumeLocation = normalizeLocationInput(resumeOffer?.canonicalLocation || '').boardReady;
-  const canResumeOffer = !!resumeOffer?.locationRecorded && activeResumeLocation === offeredResumeLocation;
-  const activeResumeFingerprint = normalizeResumeProfileFingerprint(data.resumeFingerprint);
-  const offeredResumeFingerprint = normalizeResumeProfileFingerprint(resumeOffer?.profileFingerprint);
-  const resumeProfileMatches = !!activeResumeFingerprint
-    && !!offeredResumeFingerprint
-    && activeResumeFingerprint === offeredResumeFingerprint;
-  // canResumeOffer is only the LOCATION gate. Resuming also needs the persisted
-  // profile and the run's staged queries — handleResumeRun's `!profile ||
-  // queries.length === 0` branch silently discards the staged run, so a button
-  // offered without both is a trap that destroys what it promises to recover.
-  const resumeOfferEligible = canResumeOffer
-    && resumeOffer?.nodeId === id
-    && hasReusableCareerProfile
-    && resumeProfileMatches
-    && ((resumeOffer?.queries?.length ?? 0) > 0);
-  // A run this card started on its own, while a Job Search Coordinator now runs it: it is never
-  // continued against a job site. Only finishing with the saved listings or discarding stay (local).
-  const orphanSoloRun = !!runsThroughCoordinatorReason && isOrphanSoloManifest(resumeOffer, id);
-  const resumeRunActionable = resumeOfferEligible && !orphanSoloRun;
-  // The local finish keeps every check a Resume makes (location, profile, queries); only the provider part is gone.
-  const canFinishOrphanWithSaved = orphanSoloRun && resumeOfferEligible
-    && Math.max(0, Number(resumeOffer?.gatheredCount) || 0) > 0;
-  const canFinishWithSavedListings = resumeOfferEligible
-    && resumeOffer?.collectionDisposition !== 'user-finished-partial'
-    && Math.max(0, Number(resumeOffer?.gatheredCount) || 0) > 0;
-  const resumeOfferFinishedWithSavedListings = resumeOffer?.collectionDisposition === 'user-finished-partial';
-  const resumeOfferWindowStart = Number(resumeOffer?.searchWindow?.startTimestamp);
-  const resumeOfferWindowDate = Number.isFinite(resumeOfferWindowStart) && resumeOfferWindowStart > 0
-    ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(resumeOfferWindowStart))
-    : null;
+  // A run this card started on its own: searches now start only from a Job Search Coordinator,
+  // so it is never continued against a job site. Discarding it is local and stays the person's choice.
+  const orphanSoloRun = isOrphanSoloManifest(resumeOffer, id);
   useEffect(() => {
     // A canvas-less, newly-created card cannot have a canvas sidecar yet.  An
     // unavailable/failed inspection is deliberately *not* treated as clear:
@@ -5812,859 +3560,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     };
   }, [canvasFilePath, completeManualAiRun, data.manualAiResume, getNode, id, resumeOffer]);
 
-  const handleResumeRun = useCallback(async (options = {}) => {
-    const cfp = canvasFilePath;
-    // This is deliberately an exact-run continuation, not an alternate fresh
-    // search. The main process verifies the same manifest token before it
-    // skips any remaining provider work.
-    const finishWithSavedListings = options?.finishWithSavedListings === true;
-    const parentCancelled = options?.parentCancelled;
-    const currentId = id;
-    // An old manual marker still needs a deliberate user action, but an exact
-    // action must be allowed through every resume admission checkpoint.
-    const manualAiRunId = options?.manualAiRunId || createManualAiRunId(currentId);
-    const providerPhaseOnly = options?.providerPhaseOnly === true;
-    let resumeOperation = null;
-    const explicitManualAiResumeRunId = options?.explicitResumeRunId
-      || manualAiStaleRecoveryActionRunIdRef.current
-      || null;
-    if (isJobWorkflowDeletionPending(id)) {
-      return searchRunOutcome('cancelled', { error: 'This Job Search is pending deletion.' });
-    }
-    let offer = options?.offer || resumeOffer;
-    if (processingRunsRef.current.active || !offer) {
-      return searchRunOutcome(processingRunsRef.current.active ? 'busy' : 'not-found');
-    }
-    // An orphan run (see orphanSoloRun) never reaches a job site: only the local finish goes on.
-    if (runsThroughCoordinatorReason && isOrphanSoloManifest(offer, id) && options?.finishWithSavedListings !== true) {
-      return searchRunOutcome('not-ready', {
-        runId: offer.runId || null,
-        error: 'This search now runs through a Job Search Coordinator. Finish it with its saved listings or discard it.',
-      });
-    }
-    let liveData = getNode(id)?.data || data;
-    if (staleOrdinaryManualAiResumeBlocksAdmission(liveData.manualAiResume, {
-      manualAiRunId,
-      explicitResumeRunId: explicitManualAiResumeRunId,
-    })) {
-      return searchRunOutcome('not-ready', {
-        error: 'Choose Resume for the saved manual-AI recovery, or use Clear career data to deliberately remove it before resuming this search.',
-      });
-    }
-    const currentResumeLocation = normalizeLocationInput(
-      liveData.canonicalLocation || liveData.preferredLocation || '',
-    ).boardReady;
-    const offerResumeLocation = normalizeLocationInput(offer?.canonicalLocation || '').boardReady;
-    const offerLocationMatches = !!offer?.locationRecorded
-      && currentResumeLocation === offerResumeLocation;
-    // Resume is bound to the manifest's original source breadth, not today’s
-    // platform toggles. In particular, a fully gathered recovery can score its
-    // staged rows with every current platform disabled.
-    if (!offerLocationMatches) {
-      updateGlobal(id, {
-        errorMessage: offer.locationRecorded
-          ? `The unfinished run targeted ${offerResumeLocation || 'no location'}, while this hub now targets ${currentResumeLocation || 'no location'}. Its checkpoint was kept; use Clear career data before deliberately starting a new search.`
-          : 'This unfinished run is missing location-safe resume metadata. Its checkpoint was kept; use Clear career data before deliberately starting a new search.',
-        rerunOutcome: null,
-        rerunNotice: null,
-      });
-      return searchRunOutcome('not-ready', { error: 'The interrupted run targets a different location.' });
-    }
-    const currentResumeFingerprint = normalizeResumeProfileFingerprint(liveData.resumeFingerprint);
-    const offerResumeFingerprint = normalizeResumeProfileFingerprint(offer?.profileFingerprint);
-    if (!currentResumeFingerprint || !offerResumeFingerprint || currentResumeFingerprint !== offerResumeFingerprint) {
-      const error = !offerResumeFingerprint
-        ? 'This unfinished run is missing profile-safe resume metadata. Its checkpoint was kept; use Clear career data before deliberately starting with the current career profile.'
-        : !currentResumeFingerprint
-          ? 'This Job Search no longer has the profile fingerprint that created the unfinished run. Its checkpoint was kept; use Clear career data before deliberately starting a new search.'
-          : 'The career profile changed after this search was staged. Its checkpoint was kept; use Clear career data before deliberately starting a new search.';
-      updateGlobal(id, { errorMessage: error, rerunOutcome: null, rerunNotice: null });
-      return searchRunOutcome('not-ready', { runId: offer.runId || null, error });
-    }
-    const admittedResumeCareerSnapshotId = normalizedJobCareerSnapshotId(offer?.careerSnapshotId);
-    if (!admittedResumeCareerSnapshotId || !careerSnapshotBindingMatches(
-      { careerSnapshotId: liveData.careerSnapshotId },
-      admittedResumeCareerSnapshotId,
-    )) {
-      const error = 'The interrupted search is missing its exact approved career snapshot or that snapshot changed. Its checkpoint was kept; start a new search from the current career data.';
-      updateGlobal(id, { errorMessage: error, rerunOutcome: null, rerunNotice: null });
-      return searchRunOutcome('not-ready', { runId: offer.runId || null, error });
-    }
-    let profile = liveData.resumeProfile;
-    const queries = Array.isArray(offer.queries) ? offer.queries : [];
-    // Need a profile (persists in node data across restarts) + the run's queries.
-    if (!profile || queries.length === 0) {
-      // A failed eligibility check is not permission to erase the checkpoint.
-      // The person can restore the matching career data or deliberately use
-      // Clear career data; clicking Resume must never turn into data loss.
-      return searchRunOutcome('not-ready', {
-        error: 'The interrupted run is missing its matching career profile or queries. Its saved checkpoint was kept.',
-      });
-    }
-    if (hasCheckpointedPostCollectionAnalysis(offer)) {
-      if (providerPhaseOnly) return searchRunOutcome('paused', {
-        runId: offer.runId, reason: 'awaiting-explicit-ai-continue',
-        error: 'The recovered listings are saved. Choose Continue to send them to the Job Board.',
-      });
-      EventLogger.log(`[JobSearch][${id}] Restoring post-collection analysis from the saved scrape; providers will not be reopened`);
-      return resumeSavedScrapeRef.current?.({
-        manualAiRunId, parentCancelled,
-        expectedRunId: offer.runId, predecessor: offer.operationAuthority,
-      }) || searchRunOutcome('recovery-inspection-failed', { runId: offer.runId, error: 'Saved scrape recovery is unavailable.' });
-    }
-    const admissionToken = Symbol(`resume-job-search:${offer.runId || id}`);
-    if (localQueueAdmissionRef.current) return searchRunOutcome('busy');
-    localQueueAdmissionRef.current = admissionToken;
-    const locallyCancelled = epoch.start();
-    const cancelled = () => locallyCancelled()
-      || (typeof parentCancelled === 'function' && parentCancelled());
-    // Resume semantics come exclusively from the sidecar that owns the staged
-    // rows. Falling back to the editable hub values would silently apply a
-    // post-crash Job Preferences edit to the interrupted run.
-    // A crash-resumed run must keep the preference contract it originally
-    // started with. Editing the textarea while the offer is visible applies to
-    // the next fresh run, not the staged search.
-    const activeJobPreferences = typeof offer.jobPreferences === 'string' ? offer.jobPreferences : '';
-    let jobPreferencesInterpretation = offer.jobPreferencePlan ?? offer.preferencePlan ?? null;
-    let lease = null;
-    let processingToken = null;
-    let staleInterruptedResumeBlockedAtLaneStart = false;
-    // Kept outside the main body so an auth preflight failure can clear only
-    // the resume's unfinished cards. The manifest itself remains untouched:
-    // Retry must re-enter this exact run and its saved page checkpoints.
-    let resumedUnfinishedSourceIds = [];
-    try {
-      lease = await moduleRunQueue.acquireModuleRun({
-        nodeId: currentId,
-        kind: 'jobsearch',
-        lane: 'job-search',
-        label: 'Resume job search',
-        onQueued: ({ position }) => {
-          // Keep the last completed disposition mergeable until this turn
-          // actually starts. The queue receipt alone communicates waiting.
-          updateGlobal(currentId, {
-            queuedModuleRun: { label: 'Resuming job search', position },
-          });
-        },
-        onQueueUpdate: ({ position }) => {
-          updateGlobal(currentId, { queuedModuleRun: { label: 'Resuming job search', position } });
-        },
-        onStart: () => {
-          if (cancelled() || isJobWorkflowDeletionPending(currentId)) throw new Error('Node deleted');
-          if (staleOrdinaryManualAiResumeBlocksAdmission(getNode(currentId)?.data?.manualAiResume, {
-            manualAiRunId,
-            explicitResumeRunId: explicitManualAiResumeRunId,
-          })) {
-            staleInterruptedResumeBlockedAtLaneStart = true;
-            return;
-          }
-          updateGlobal(currentId, { queuedModuleRun: null });
-        },
-      });
-      // `onStart` clears the marker at the queue boundary, but ReactFlow
-      // node writes from an earlier queued-position callback may commit
-      // after it. `acquireModuleRun` resolves only after that start callback
-      // has run, so acknowledge the active lease once more before this
-      // recovery reads its durable offer or sends provider work.
-      updateGlobal(currentId, (node) => (
-        node?.data?.queuedModuleRun?.label === 'Resuming job search'
-          ? { queuedModuleRun: null }
-          : null
-      ));
-      if (staleInterruptedResumeBlockedAtLaneStart) {
-        updateGlobal(currentId, { queuedModuleRun: null });
-        return searchRunOutcome('not-ready', {
-          runId: offer.runId || null,
-          error: 'Choose Resume for the saved manual-AI recovery, or use Clear career data to deliberately remove it before resuming this search.',
-        });
-      }
-      // The offer can be replaced while this request waits behind another
-      // job transaction. Bind the resume to the exact still-current token.
-      const currentOffer = await window.electronAPI?.peekJobRun?.({ canvasFilePath: cfp, nodeId: currentId });
-      if (cancelled()) return searchRunOutcome('cancelled', { runId: offer.runId || null });
-      const recheckedOfferFingerprint = normalizeResumeProfileFingerprint(currentOffer?.profileFingerprint);
-      if (!recheckedOfferFingerprint || recheckedOfferFingerprint !== offerResumeFingerprint) {
-        updateGlobal(currentId, { queuedModuleRun: null });
-        return searchRunOutcome('not-ready', {
-          runId: offer.runId || null,
-          error: 'The interrupted search profile identity changed while it was queued. Its checkpoint was kept; use Clear career data before deliberately starting a new search.',
-        });
-      }
-      if (
-        !currentOffer?.found
-        || currentOffer?.incomplete !== true
-        || currentOffer?.nodeId !== currentId
-        || currentOffer?.runId !== offer.runId
-      ) {
-        if (currentOffer?.found && currentOffer?.incomplete === true && currentOffer?.nodeId === currentId) {
-          setResumeOffer(currentOffer);
-        }
-        updateGlobal(currentId, { queuedModuleRun: null });
-        return searchRunOutcome('not-ready', { error: 'The interrupted search changed while it was queued.' });
-      }
-
-      liveData = getNode(currentId)?.data || null;
-      if (staleOrdinaryManualAiResumeBlocksAdmission(liveData?.manualAiResume, {
-        manualAiRunId,
-        explicitResumeRunId: explicitManualAiResumeRunId,
-      })) {
-        return searchRunOutcome('not-ready', {
-          runId: offer.runId || null,
-          error: 'Choose Resume for the saved manual-AI recovery, or use Clear career data to deliberately remove it before resuming this search.',
-        });
-      }
-      const laneResumeLocation = normalizeLocationInput(
-        liveData?.canonicalLocation || liveData?.preferredLocation || '',
-      ).boardReady;
-      const laneResumeFingerprint = normalizeResumeProfileFingerprint(liveData?.resumeFingerprint);
-      if (
-        !liveData
-        || liveData.locked
-        || isJobWorkflowDeletionPending(currentId)
-        || hasPendingManualAiRetirement(liveData)
-        || laneResumeLocation !== offerResumeLocation
-        || !careerSnapshotBindingMatches(
-          { careerSnapshotId: liveData.careerSnapshotId },
-          admittedResumeCareerSnapshotId,
-        )
-        || !(liveData.resumeProfile && typeof liveData.resumeProfile === 'object')
-      ) {
-        return searchRunOutcome('not-ready', {
-          runId: offer.runId || null,
-          error: 'This interrupted Job Search became unavailable or changed while it was queued.',
-        });
-      }
-      if (!offerResumeFingerprint || !laneResumeFingerprint || laneResumeFingerprint !== offerResumeFingerprint) {
-        const error = !offerResumeFingerprint
-          ? 'This unfinished run is missing profile-safe resume metadata. Its checkpoint was kept; use Clear career data before deliberately starting with the current career profile.'
-          : !laneResumeFingerprint
-            ? 'This Job Search no longer has the profile fingerprint that created the unfinished run. Its checkpoint was kept; use Clear career data before deliberately starting a new search.'
-            : 'The career profile changed while this recovery was queued. Its checkpoint was kept; use Clear career data before deliberately starting a new search.';
-        return searchRunOutcome('not-ready', { runId: offer.runId || null, error });
-      }
-      if (platformsVerifyingRef.current) {
-        return searchRunOutcome('not-ready', {
-          runId: offer.runId || null,
-          error: 'Its selected platform connections are still being checked.',
-        });
-      }
-      profile = liveData.resumeProfile;
-
-      processingToken = processingRunsRef.current.start();
-      if (!processingToken) return searchRunOutcome('busy');
-      if (cancelled()) return searchRunOutcome('cancelled', { runId: offer.runId || null });
-      resumeOperation = await claimAnalysisOperation('crash-resume', {
-        runId: offer.runId || null,
-        fingerprint: offerResumeFingerprint || null,
-        predecessor: offer.operationAuthority || getNode(currentId)?.data?.analysisOperation?.authority || null,
-      });
-      if (!resumeOperation) {
-        const error = 'The saved search could not claim its recovery receipt. Its jobs and AI progress were kept; press Continue again.';
-        updateGlobal(currentId, { errorMessage: error, retryOperation: 'resume-run', retryOperationFor: error });
-        return searchRunOutcome('recovery-inspection-failed', { runId: offer.runId || null, error });
-      }
-      activeManualAiRunIdRef.current = manualAiRunId;
-      // Source progress and cancellation events are generation-scoped. A
-      // resumed scrape keeps its original backend run id, so publish that id
-      // to the renderer guard before the first resumed source event arrives.
-      const resumedSourceSummary = Array.isArray(offer.sourceSummary)
-        ? offer.sourceSummary.filter(source => (
-          source
-          && typeof source.id === 'string'
-          && source.id
-          && JOB_SOURCE_BY_ID[source.id]
-        ))
-        : [];
-      const resumedSourceIds = resumedSourceSummary.map(source => source.id);
-      resumedUnfinishedSourceIds = resumedSourceSummary
-        .filter(source => source.status !== 'done' && source.status !== 'skipped')
-        .map(source => source.id);
-      const resumingFinishedSavedListings = finishWithSavedListings
-        || offer?.collectionDisposition === 'user-finished-partial';
-      // Only restore durable terminal card progress. An unfinished source
-      // becomes visibly active from the hub's live searching state, then from
-      // its first backend event. Persisting a synthetic `searching` seed here
-      // would outlive an auth preflight rejection and leave a stopped card
-      // falsely active after the hub returns to idle.
-      const resumedSourceProgress = Object.fromEntries(resumedSourceSummary.flatMap(source => (
-        source.status === 'done' || source.status === 'skipped'
-          ? [[source.id, { status: source.status, jobRunId: offer.runId || null }]]
-          : []
-      )));
-      // Stop intentionally retired the original progress token. Resume is the
-      // one verified path that may reopen it; a normal fresh reset must keep
-      // every retired token fenced.
-      resumeSourceProgress(offer.runId || null);
-      // A source card persists its own last progress beat. Do not let a
-      // pre-crash captcha/login warning remain painted while this exact resume
-      // is already re-dispatching that unfinished provider: progress merges
-      // warnings stickily until a terminal event explicitly clears them. Keep
-      // the recovered run generation open, but clear only unfinished cards;
-      // durable done/skipped cards remain useful evidence of work we will not
-      // contact again.
-      if (!resumingFinishedSavedListings && resumedUnfinishedSourceIds.length > 0) {
-        document.dispatchEvent(new CustomEvent('job-source-progress-reset', {
-          detail: {
-            hubId: currentId,
-            sourceIds: resumedUnfinishedSourceIds,
-            clearPersistedProgress: true,
-            preserveRunGeneration: true,
-          },
-        }));
-      }
-      // "Finish with saved listings" must not imply that the unfinished
-      // providers are running. It moves directly to filtering/scoring, so
-      // leave their cards absent rather than painting them as searching.
-      if (!resumingFinishedSavedListings && resumedSourceIds.length > 0) {
-        ensureSourceCards({
-          frameSourceCards: false,
-          sourceIds: resumedSourceIds,
-          sourceProgressById: resumedSourceProgress,
-        });
-      }
-      jobRunIdRef.current = offer.runId || null;
-      setActiveResumeCheckpoint({
-        runId: offer.runId || null,
-        gatheredCount: Math.max(0, Number(offer.gatheredCount) || 0),
-        doneSources: Math.max(0, Number(offer.doneSources) || 0),
-        totalSources: Math.max(0, Number(offer.totalSources) || resumedSourceIds.length),
-        sourceSummary: resumedSourceSummary,
-        searchWindow: offer.searchWindow || null,
-        mode: resumingFinishedSavedListings ? 'finish-with-saved-listings' : 'resume',
-      });
-
-      // A malformed/future plan is sanitized to null on manifest read. The raw
-      // user preference text is still durable, so recover a plan rather than
-      // treating it as empty and accidentally admitting every staged job.
-      // ROLE LOCKING: the hub's own durable lock (liveData.searchBriefPlan,
-      // gated on hasResolvedRoleLock(liveData) — FIX 2: resolvedRolesMeta, not
-      // resolvedRoles.length, so a legitimate zero-title lock still counts)
-      // is authoritative AND free — prefer it over a fresh model call. It
-      // will match this run's own manifest plan in the normal case (the
-      // brief is frozen read-only once locked, so nothing can have diverged),
-      // and it is the only option that costs zero interpretation calls,
-      // exactly like every other post-lock reuse in this module. Only a hub
-      // that somehow never locked (a legacy manifest from before role
-      // locking shipped) falls through to re-interpreting the raw text — the
-      // sole remaining recovery fallback.
-      if (activeJobPreferences && !jobPreferencesInterpretation) {
-        if (hasResolvedRoleLock(liveData) && liveData.searchBriefPlan) {
-          jobPreferencesInterpretation = liveData.searchBriefPlan;
-        } else if (window.electronAPI?.interpretJobPreferences) {
-          updateGlobal(currentId, { hubState: 'interpreting-preferences' });
-          const interpretationResult = await window.electronAPI.interpretJobPreferences({
-            profile,
-            careerData: liveData.careerData,
-            careerSnapshotId: admittedResumeCareerSnapshotId,
-            nodeId: currentId,
-            manualAiRunId,
-            jobPreferences: activeJobPreferences,
-            searchLocation: liveData.locationSnapshot?.searchLocation || null,
-            remoteResidences: liveData.locationSnapshot?.remoteResidences || null,
-          });
-          if (cancelled()) return;
-          if (interpretationResult?.success === false) {
-            const err = new Error(interpretationResult.error || 'Failed to restore Job Preferences for this resumed search');
-            throw err;
-          }
-          jobPreferencesInterpretation = interpretationResult?.preferencePlan
-            ?? interpretationResult?.jobPreferencePlan
-            ?? interpretationResult?.jobPreferencesInterpretation
-            ?? null;
-        }
-      }
-      updateGlobal(currentId, (node) => {
-        const current = node?.data || {};
-        // A card can still show the results of an EARLIER completed run while
-        // this unfinished run is resumed (a search that followed a re-score,
-        // cut off by a quit). The resumed run can only commit on a card that
-        // no longer carries the earlier run's id, exactly like a fresh search;
-        // otherwise it finishes its whole scrape and is then dropped. Decide
-        // here, as a fresh search does, whether its jobs are added to the ones
-        // the Board still shows.
-        const showsEarlierRun = typeof current.jobRunId === 'string'
-          && !!current.jobRunId
-          && current.jobRunId !== offer.runId;
-        return {
-          hubState: 'searching',
-          providerPhaseAwaitingResume: false,
-          activeJobPreferences,
-          jobPreferencePlan: jobPreferencesInterpretation,
-          jobPreferencesInterpretation,
-          ...(showsEarlierRun ? {
-            jobRunId: null,
-            carriedResults: current.carriedResults ?? null,
-          } : {}),
-        };
-      });
-      terminalSourceWarningProjectionRef.current.clear();
-      terminalSourceWarningProjectionOpenRef.current = true;
-      if (cancelled()) return searchRunOutcome('cancelled', { runId: offer.runId || null });
-      // resume:true → search-jobs re-scrapes only the unfinished sources from their
-      // last completed page and reuses staged jobs from finished sources.
-      const searchResult = await window.electronAPI.searchJobs({
-        queries,
-        nodeId: currentId,
-        manualAiRunId,
-        careerSnapshotId: admittedResumeCareerSnapshotId,
-        operationAuthority: operationAuthorityFor(resumeOperation),
-        // Resume the exact boundary frozen into this staged generation. The
-        // manifest is authoritative; live hub data is only a compatibility
-        // fallback for early windows created before it was stored there.
-        searchWindow: offer.searchWindow || liveData.searchWindow || null,
-        collectionLimits,
-        enabledSourceIds,
-        canvasFilePath: cfp,
-        preferredLocation: liveData.canonicalLocation || liveData.preferredLocation || '',
-        rawLocation: liveData.preferredLocation || '',
-        profileLocations: profile?.locations || [],
-        // Recovery just needs to keep scraping the same manifest-frozen
-        // bundle (`queries` above).
-        jobPreferences: activeJobPreferences,
-        preferencePlan: jobPreferencesInterpretation,
-        countryScope: liveData.canonicalCountry || '',
-        resume: true,
-        // The offer is hub-scoped and can become stale if this hub starts
-        // another run before this click reaches the main process. Bind recovery
-        // to the exact manifest token so staged results never cross runs.
-        resumeRunId: offer.runId || null,
-        // An explicit user choice to stop collecting. This stays bound to the
-        // exact token above; it never falls back to a new search.
-        finishWithStaged: finishWithSavedListings,
-        profileFingerprint: laneResumeFingerprint,
-        runOrigin: 'crash-resume',
-        profileInputMode: 'stored-profile',
-        ...(providerPhaseOnly ? { providerPhaseOnly: true } : {}),
-      });
-      if (cancelled()) return;
-      if (searchResult?.operationSuperseded === true) return searchRunOutcome('superseded', { runId: offer.runId || null });
-      // Same failure handling as runPipeline — resume targets exactly the
-      // post-restart scenario where a browser session has expired, so an
-      // unhandled failure here must not read as a genuine empty search.
-      if (!searchResult?.success && searchResult?.diceApiDown) {
-        throw new Error(searchResult.error || 'Dice API is unavailable — search cancelled');
-      }
-      if (!searchResult?.success && Array.isArray(searchResult?.notLoggedIn) && searchResult.notLoggedIn.length > 0) {
-        const names = searchResult.notLoggedIn.map(loginId => JOB_SOURCE_BY_ID[loginId]?.name || loginId);
-        throw Object.assign(
-          new Error(`Log in to ${names.join(', ')} first (Settings → Job Platform Logins)`),
-          { isLoginGate: true, notLoggedIn: searchResult.notLoggedIn }
-        );
-      }
-      if (!searchResult?.success) {
-        throw new Error(searchResult?.error === 'coordinator-required' ? (searchResult.message || 'Searches now start from a Job Search Coordinator. Your saved search was not changed.') : (searchResult?.error || 'Job search failed'));
-      }
-      if (searchResult.providerPhaseOnly === true) {
-        // Main committed every page/source disposition before replying and
-        // deliberately stopped before role screening, browser description
-        // enrichment, preferences, or scoring. Restore the idle card and
-        // refresh its exact offer; the visible Continue/Resume action is the
-        // only path across that semantic handoff boundary.
-        terminalSourceWarningProjectionOpenRef.current = false;
-        terminalSourceWarningProjectionRef.current.clear();
-        const warnings = Array.isArray(searchResult.scrapeWarnings)
-          ? searchResult.scrapeWarnings
-          : [];
-        scrapeWarningsRef.current = warnings;
-        let refreshedOffer = null;
-        try {
-          refreshedOffer = await window.electronAPI?.peekJobRun?.({
-            canvasFilePath: cfp,
-            nodeId: currentId,
-          });
-        } catch { /* keep the already-proven offer visible */ }
-        if (!exactJobRunCareerSnapshotBindingMatches(getNode(currentId)?.data, {
-          runId: offer.runId,
-          careerSnapshotId: admittedResumeCareerSnapshotId,
-        })) return searchRunOutcome('superseded', { runId: offer.runId });
-        if (refreshedOffer?.found && refreshedOffer?.runId === offer.runId) {
-          setResumeOffer(refreshedOffer);
-        } else {
-          const unfinishedSourceIds = Array.isArray(searchResult.unfinishedSourceIds)
-            ? searchResult.unfinishedSourceIds
-            : [];
-          setResumeOffer(current => current?.runId === offer.runId ? {
-            ...current,
-            gatheredCount: Math.max(0, Number(searchResult.gatheredCount) || 0),
-            unfinishedSourceIds,
-          } : current);
-        }
-        const priorIdleState = ['empty', 'done', 'sources-ready'].includes(liveData.hubState)
-          ? liveData.hubState
-          : ((Array.isArray(liveData.scoredJobs) && liveData.scoredJobs.length > 0) ? 'done' : 'empty');
-        updateGlobal(currentId, (node) => {
-          if (!exactJobRunCareerSnapshotBindingMatches(node?.data, {
-            runId: offer.runId,
-            careerSnapshotId: admittedResumeCareerSnapshotId,
-          })) return null;
-          return {
-          hubState: priorIdleState,
-          // Same fence as the fresh provider-only path: the sidecar has raw
-          // provider rows but no final recovery checkpoint until Resume.
-          providerPhaseAwaitingResume: true,
-          scrapeWarnings: warnings,
-          errorMessage: null,
-          };
-        });
-        return searchRunOutcome('paused', {
-          runId: searchResult.runId || offer.runId || null,
-          gatheredCount: Math.max(0, Number(searchResult.gatheredCount) || 0),
-          reason: 'awaiting-explicit-ai-continue',
-        });
-      }
-      // A resumed provider response from an older main process can omit its
-      // run id even though the recovery offer is already exact. Retain that
-      // offer token when staging/completing the receipt; otherwise the scrape
-      // succeeds but cannot advance lastCompletedRunAt, causing the next
-      // scan to overlap this completed window.
-      const resumedRunId = searchResult?.runId || offer.runId || null;
-      recordCollectionCompletion({ ...searchResult, runId: resumedRunId }, cancelled, admittedResumeCareerSnapshotId, resumeOperation);
-      const foundJobs = Array.isArray(searchResult.jobs) ? searchResult.jobs : [];
-      // A crash-resume receives the same response shape as a fresh search.
-      // Prefer its source-card-aligned collection total; `rawCount` is only
-      // retained as the fallback for main processes from before `gatheredCount`.
-      const visibleGatheredCount = searchResult.gatheredCount ?? searchResult.rawCount ?? foundJobs.length;
-      const warnings = Array.isArray(searchResult?.scrapeWarnings) ? searchResult.scrapeWarnings : [];
-      terminalSourceWarningProjectionOpenRef.current = false;
-      terminalSourceWarningProjectionRef.current.clear();
-      scrapeWarningsRef.current = warnings;
-      updateGlobal(currentId, (node) => (
-        exactJobRunCareerSnapshotBindingMatches(node?.data, {
-          runId: resumedRunId,
-          careerSnapshotId: admittedResumeCareerSnapshotId,
-        }) ? { scrapeWarnings: warnings } : null
-      ));
-      const blockingWarnings = warnings.filter(isJobSourceWarningGating);
-      // Same post-search disposition as runPipeline (block-gate pause / empty terminal).
-      // Computed once from the live node snapshot captured at admission.
-      const locationSnapshot = liveData.locationSnapshot || {
-        searchLocation: getSearchLocation({
-          searchLocation: liveData.searchLocation,
-          preferredLocation: liveData.preferredLocation,
-          canonicalLocation: liveData.canonicalLocation,
-        }),
-        remoteResidences: normalizeRemoteResidences(liveData.remoteResidences),
-      };
-      const postSearchResult = await handlePostSearchResult({
-        currentId, foundJobs, warnings, blockingWarnings,
-        profile, activeJobPreferences, jobPreferencesInterpretation, canvasFilePath: cfp,
-        careerSnapshotId: admittedResumeCareerSnapshotId,
-        jobRunId: resumedRunId,
-        descriptionRecoveryJobs: Array.isArray(searchResult?.descriptionRecoveryJobs)
-          ? searchResult.descriptionRecoveryJobs
-          : null,
-        collectionScopeCaveats: searchResult?.collectionScopeCaveats,
-        gatheredCount: visibleGatheredCount,
-        locationSnapshot,
-        cancelled,
-        canCommit: () => canCommitAnalysisOperation(resumeOperation),
-        analysisOperation: resumeOperation,
-      });
-      if (!postSearchResult.shouldScore) {
-        await completeManualAiRun(manualAiRunId);
-        if (cancelled()) return searchRunOutcome('cancelled', { runId: searchResult?.runId || null });
-        return postSearchResult.outcome || searchRunOutcome('failed', {
-          runId: searchResult?.runId || null,
-          error: 'The resumed search stopped without a terminal result.',
-        });
-      }
-      const finalWarnings = postSearchResult.warnings;
-      const finalCollectionScopeCaveats = normalizeCollectionScopeCaveats(searchResult?.collectionScopeCaveats);
-      // Persist the raw gathered universe before preference filtering just as
-      // the fresh-search path does. A crash-resumed zero-match completion was
-      // previously the one path that completed cleanly with no restart-safe
-      // candidate snapshot, making a later brief edit require re-scraping.
-      try {
-        const snapshotReceipt = await window.electronAPI?.saveJobAnalysisSnapshot?.({
-          jobs: foundJobs,
-          profile,
-          careerData: liveData.careerData,
-          careerSnapshotId: admittedResumeCareerSnapshotId,
-          nodeId: currentId,
-          operationAuthority: operationAuthorityFor(resumeOperation),
-          jobPreferences: activeJobPreferences,
-          jobPreferencePlan: jobPreferencesInterpretation,
-          preferenceCandidatePool: foundJobs,
-          snapshotContext: {
-            sourceHubId: currentId,
-            runId: resumedRunId,
-            canvasFilePath: cfp,
-            resumeSummary: buildResumeSummary(profile),
-            sourceGatheredCount: visibleGatheredCount,
-            searchLocation: locationSnapshot.searchLocation,
-            remoteResidences: locationSnapshot.remoteResidences,
-          },
-        });
-        if (snapshotReceipt?.saved !== true) {
-          throw new Error(snapshotReceipt?.error || 'The saved candidate snapshot was not confirmed.');
-        }
-      } catch (snapshotError) {
-        if (cancelled()) return searchRunOutcome('cancelled', { runId: resumedRunId });
-        const message = `Could not save the gathered jobs for re-evaluation: ${snapshotError?.message || String(snapshotError)}`;
-        let resumedCandidateSaveFailureAccepted = false;
-        updateGlobal(currentId, (node) => {
-          if (cancelled() || !exactJobRunCareerSnapshotBindingMatches(node?.data, {
-            runId: resumedRunId,
-            careerSnapshotId: admittedResumeCareerSnapshotId,
-          })) return null;
-          resumedCandidateSaveFailureAccepted = true;
-          return {
-          hubState: 'sources-ready',
-          pendingJobs: foundJobs,
-          pendingCareerSnapshotId: admittedResumeCareerSnapshotId,
-          pendingCareerData: liveData.careerData,
-          pendingJobPreferences: activeJobPreferences,
-          pendingJobPreferencePlan: jobPreferencesInterpretation,
-          pendingJobPreferencesInterpretation: jobPreferencesInterpretation,
-          jobCount: foundJobs.length,
-          gatheredCount: visibleGatheredCount,
-          jobRunId: resumedRunId,
-          scrapeWarnings: finalWarnings,
-          collectionScopeCaveats: finalCollectionScopeCaveats,
-          errorMessage: message,
-          retryOperation: 'resume-scoring',
-          retryOperationFor: message,
-          };
-        });
-        if (!await waitForJobRendererCommit({
-          isCurrent: () => !cancelled() && exactJobRunCareerSnapshotBindingMatches(getNode(currentId)?.data, {
-            runId: resumedRunId, careerSnapshotId: admittedResumeCareerSnapshotId,
-          }),
-          isCommitted: () => resumedCandidateSaveFailureAccepted && getNode(currentId)?.data?.pendingJobs === foundJobs,
-          waitForFrame: waitForRendererCommitFrame,
-        })) return searchRunOutcome('superseded', { runId: resumedRunId });
-        pendingJobsRef.current = foundJobs;
-        gatheredCountRef.current = visibleGatheredCount;
-        scrapeWarningsRef.current = finalWarnings;
-        EventLogger.error(`[JobSearch][${currentId}] ${message}`);
-        return searchRunOutcome('paused', {
-          runId: resumedRunId,
-          gatheredCount: visibleGatheredCount,
-          error: message,
-        });
-      }
-      if (!exactJobRunCareerSnapshotBindingMatches(getNode(currentId)?.data, {
-        runId: resumedRunId,
-        careerSnapshotId: admittedResumeCareerSnapshotId,
-      })) return searchRunOutcome('superseded', { runId: resumedRunId });
-      const preferenceResult = await evaluatePreferencesForRun({ jobs: foundJobs });
-      if (cancelled()) return;
-      if (preferenceResult.jobs.length === 0) {
-        // Keep the pre-filter snapshot above through clean completion: it is
-        // the durable raw input for re-evaluation, not a transient recovery
-        // artifact to clear with the completed run receipt.
-        const completion = resumedRunId
-          ? await completeJobRun(resumedRunId, 'completed', 'preference-filtered', cfp, 0, moduleFingerprint(carriedTerminalRows(getNode(id)?.data, { jobRunId: resumedRunId, careerSnapshotId: admittedResumeCareerSnapshotId })), cancelled, admittedResumeCareerSnapshotId, () => !cancelled() && canCommitAnalysisOperation(resumeOperation), resumeOperation)
-          : null;
-        if (cancelled() || !exactJobRunCareerSnapshotBindingMatches(getNode(currentId)?.data, {
-          runId: resumedRunId,
-          careerSnapshotId: admittedResumeCareerSnapshotId,
-        })) return searchRunOutcome('superseded', { runId: resumedRunId });
-        let resumedPreferenceTerminalCommitAccepted = false;
-        updateGlobal(currentId, (node) => {
-          if (!exactJobRunCareerSnapshotBindingMatches(node?.data, {
-            runId: resumedRunId,
-            careerSnapshotId: admittedResumeCareerSnapshotId,
-          })) return null;
-          resumedPreferenceTerminalCommitAccepted = true;
-          return withCarriedJobsTerminalPatch(node?.data, {
-          hubState: 'done', scoredJobs: [], finalSourceCounts: {}, resultCount: 0, totalScoredCount: 0,
-          scrapedCount: 0, gatheredCount: visibleGatheredCount,
-          preferenceMatchedCount: preferenceResult.matchedCount,
-          preferenceFilteredCount: preferenceResult.filteredCount,
-          preferenceEvaluation: preferenceResult.evaluation,
-          preferenceCandidatePool: preferenceResult.candidatePool,
-          preferenceCareerSnapshotId: admittedResumeCareerSnapshotId,
-          scoringCareerSnapshotId: admittedResumeCareerSnapshotId,
-          careerDerivedSnapshotId: admittedResumeCareerSnapshotId,
-          pendingJobs: null, scrapeWarnings: finalWarnings,
-          collectionScopeCaveats: normalizeCollectionScopeCaveats(finalCollectionScopeCaveats),
-          resultDisposition: 'preference-filtered',
-          errorMessage: terminalFinalizationError(resumedRunId, cfp, completion),
-          }, { careerSnapshotId: admittedResumeCareerSnapshotId });
-        });
-        if (!await waitForJobRendererCommit({
-          isCurrent: () => !cancelled() && exactJobRunCareerSnapshotBindingMatches(getNode(currentId)?.data, {
-            runId: resumedRunId, careerSnapshotId: admittedResumeCareerSnapshotId,
-          }),
-          isCommitted: () => resumedPreferenceTerminalCommitAccepted && getNode(currentId)?.data?.resultDisposition === 'preference-filtered',
-          waitForFrame: waitForRendererCommitFrame,
-        })) return searchRunOutcome('superseded', { runId: resumedRunId });
-        await completeManualAiRun(manualAiRunId);
-        if (cancelled()) return searchRunOutcome('cancelled', { runId: searchResult?.runId || null });
-        const completionError = terminalFinalizationError(resumedRunId, cfp, completion);
-        return completionError
-          ? searchRunOutcome('recovery-finalization-failed', {
-            runId: resumedRunId,
-            resultDisposition: 'preference-filtered',
-            error: completionError,
-          })
-          : searchRunOutcome('completed', {
-            runId: resumedRunId,
-            resultDisposition: 'preference-filtered',
-          });
-      }
-      return await runScoringAndSpawn({
-        profile, jobs: preferenceResult.jobs,
-        careerSnapshotId: admittedResumeCareerSnapshotId,
-        gatheredCount: visibleGatheredCount,
-        scrapeWarnings: finalWarnings, collectionScopeCaveats: finalCollectionScopeCaveats,
-        activeJobPreferences, jobPreferencesInterpretation,
-        preferenceMatchedCount: preferenceResult.matchedCount,
-        preferenceFilteredCount: preferenceResult.filteredCount,
-        preferenceEvaluation: preferenceResult.evaluation,
-        preferenceCandidatePool: preferenceResult.candidatePool,
-        jobRunId: resumedRunId, cancelled,
-        locationSnapshot,
-        manualAiRunId,
-        analysisOperation: resumeOperation,
-        canCommit: () => canCommitAnalysisOperation(resumeOperation),
-      });
-    } catch (error) {
-      if (error?.code === 'APP_QUIT_PAUSED' || error?.message === 'App paused for quit') {
-        return searchRunOutcome('paused', { runId: jobRunIdRef.current, reason: 'awaiting-explicit-ai-continue' });
-      }
-      if (cancelled() || isNodeDeletedAbort(error)) {
-        return searchRunOutcome('cancelled', { runId: offer.runId || null });
-      }
-      // search-jobs performs the authoritative auth preflight. It can reject
-      // before any provider starts, after this renderer has already mounted
-      // the unfinished resume cards. Clear only those transient card states,
-      // without retiring their manifest token: after sign-in, Retry resumes
-      // the same saved checkpoint and must accept that same run id.
-      if (error?.isLoginGate && resumedUnfinishedSourceIds.length > 0) {
-        document.dispatchEvent(new CustomEvent('job-source-progress-reset', {
-          detail: {
-            hubId: currentId,
-            sourceIds: resumedUnfinishedSourceIds,
-            clearPersistedProgress: true,
-            preserveRunGeneration: true,
-          },
-        }));
-      }
-      EventLogger.error('[JobSearch] Resume run failed:', error);
-      // Same policy as runPipeline's catch: a resume attempted from 'done' with
-      // prior scored jobs still on the hub must not wipe the board back to empty.
-      const hubHasResults = (getNode(currentId)?.data?.scoredJobs?.length || 0) > 0;
-      updateGlobal(currentId, {
-        hubState: hubHasResults ? 'done' : 'empty',
-        resultDisposition: hubHasResults ? 'incomplete' : null,
-        errorMessage: error?.message || String(error),
-        retryOperationFor: error?.message || String(error),
-        // Which operation produced this error, so "Try again" retries THAT and
-        // not a fresh scrape. A login-wall failure is the common case: the user
-        // logs in, clicks Try again, and must land back in the resume they
-        // asked for rather than a multi-hour re-scan they did not.
-        retryOperation: 'resume-run',
-        rerunOutcome: null,
-        rerunNotice: null,
-      });
-      return searchRunOutcome('failed', {
-        runId: offer.runId || null,
-        resultDisposition: hubHasResults ? 'incomplete' : null,
-        error: error?.message || String(error),
-      });
-    } finally {
-      if (getNode(currentId)) {
-        updateGlobal(currentId, (node) => (
-          node?.data?.queuedModuleRun?.label === 'Resuming job search'
-            ? { queuedModuleRun: null }
-            : null
-        ));
-      }
-      if (activeManualAiRunIdRef.current === manualAiRunId) activeManualAiRunIdRef.current = null;
-      if (processingToken && isMountedRef.current) processingRunsRef.current.finish(processingToken);
-      if (localQueueAdmissionRef.current === admissionToken) {
-        localQueueAdmissionRef.current = null;
-      }
-      if (lease) await waitForRendererCommitFrame();
-      lease?.release();
-    }
-  }, [canvasFilePath, resumeOffer, runsThroughCoordinatorReason, id, data, collectionLimits, enabledSourceIds, epoch, getNode, updateGlobal, runScoringAndSpawn, handlePostSearchResult, moduleRunQueue, isMountedRef, canCommitAnalysisOperation, claimAnalysisOperation, completeJobRun, completeManualAiRun, evaluatePreferencesForRun, recordCollectionCompletion, ensureSourceCards, resumeSourceProgress, operationAuthorityFor]);
-
-  resumeInterruptedRunRef.current = handleResumeRun;
-
-  // Unexpected app/window interruption resumes without another click. The
-  // staging manifest is the authority: its exact node/run/profile/location/
-  // query window is revalidated by handleResumeRun and again in the main
-  // process. Explicit Stop writes `autoResumeEligible: false`; Reset/Clear
-  // remove the manifest; Finish-with-saved remains eligible but the manifest's
-  // irreversible disposition sends it straight to local filtering/scoring.
-  // Any connected Job Board owns admission exclusively, even before its
-  // durable recovery plan has hydrated, preventing card + Board double starts.
-  useEffect(() => {
-    const offer = resumeOffer;
-    const automaticProviderRequest = backgroundJobResumeRequest(
-      { id, data },
-      offer,
-      canvasFilePath,
-    );
-    if (
-      !recoveryPeekResolved
-      || !resumeRunActionable
-      || offer?.autoResumeEligible === false
-      || automaticProviderRequest?.providerPhaseOnly !== true
-      || !['empty', 'done', 'sources-ready'].includes(hubState)
-      || data.locked
-      || data.queuedModuleRun
-      // A hidden coordinator has completed its provider-only pass and
-      // deliberately left the semantic handoff for an explicit Resume. Do
-      // not immediately re-admit that same durable offer from this effect.
-      || data.providerPhaseAwaitingResume === true
-      || data.manualAiResume?.runId
-      || hasPendingManualAiRetirement({
-        manualAiResume: data.manualAiResume,
-        manualAiCleanupReceipts: data.manualAiCleanupReceipts,
-      })
-      || platformsVerifying
-      || processingRunsRef.current.active
-      || isJobWorkflowDeletionPending(id)
-    ) return;
-
-    const recoveryKey = JSON.stringify([canvasFilePath || null, id, offer.runId]);
-    if (
-      autoResumedInterruptedRunRef.current === recoveryKey
-      || interruptedRunAutoResumeAttemptRef.current?.key === recoveryKey
-    ) return;
-
-    const attemptToken = Symbol(`auto-resume-job-run:${offer.runId}`);
-    interruptedRunAutoResumeAttemptRef.current = { key: recoveryKey, token: attemptToken };
-    autoResumedInterruptedRunRef.current = recoveryKey;
-    EventLogger.log(`[JobSearch][${id}] Auto-resuming provider-only phase for staged run ${offer.runId}`);
-    void handleResumeRun({ offer, providerPhaseOnly: true }).then((outcome) => {
-      // These gates can change between this effect and lane admission. Release
-      // the local claim only for genuinely transient, non-owning conditions;
-      // a Board/connection race keeps this claim parked so its sole owner can
-      // proceed without a competing standalone retry.
-      if (
-        outcome?.status === 'busy'
-        || (
-          outcome?.status === 'cancelled'
-          && !isJobWorkflowDeletionPending(id)
-        )
-        || (
-          outcome?.status === 'not-ready'
-          && (
-            getNode(id)?.data?.locked
-            || platformsVerifyingRef.current
-          )
-        )
-      ) {
-        autoResumedInterruptedRunRef.current = null;
-      }
-    }).catch((error) => {
-      EventLogger.error(`[JobSearch][${id}] Interrupted staged-run auto-resume failed:`, error);
-    }).finally(() => {
-      if (interruptedRunAutoResumeAttemptRef.current?.token === attemptToken) {
-        interruptedRunAutoResumeAttemptRef.current = null;
-      }
-    });
-  }, [canvasFilePath, data, data.locked, data.manualAiResume, data.manualAiCleanupReceipts, data.providerPhaseAwaitingResume, data.queuedModuleRun, deletionLifecycleRevision, getEdges, getNode, getNodes, handleResumeRun, hubState, id, platformsVerifying, recoveryPeekResolved, resumeOffer, resumeRunActionable]);
-
-  const handleFinishWithSavedListings = useCallback(() => (
-    handleResumeRun({ finishWithSavedListings: true })
-  ), [handleResumeRun]);
-
   // Discarding an orphan run (a checkpoint this card started on its own, now that a Job Search
   // Coordinator runs it) removes that checkpoint only. It contacts no job site, and it is
   // never taken without the person's second click.
@@ -6672,7 +3567,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   const [orphanDiscardBusy, setOrphanDiscardBusy] = useState(false);
   const handleDiscardOrphanRun = useCallback(async () => {
     const offer = resumeOffer;
-    if (!runsThroughCoordinatorReason || !isOrphanSoloManifest(offer, id) || !canvasFilePath || orphanDiscardBusyRef.current) return;
+    if (!isOrphanSoloManifest(offer, id) || !canvasFilePath || orphanDiscardBusyRef.current) return;
     orphanDiscardBusyRef.current = true;
     setOrphanDiscardBusy(true);
     try {
@@ -6693,7 +3588,52 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       orphanDiscardBusyRef.current = false;
       if (isMountedRef.current) setOrphanDiscardBusy(false);
     }
-  }, [addToast, canvasFilePath, clearAnalysisAuthorityForDestructiveDiscard, id, isMountedRef, resumeOffer, runsThroughCoordinatorReason]);
+  }, [addToast, canvasFilePath, clearAnalysisAuthorityForDestructiveDiscard, id, isMountedRef, resumeOffer]);
+
+  // Leftovers of a search this card ran on its own, found when it loads. A saved canvas can hold a
+  // queue marker for a search that can no longer start here, or a pre-search manual-AI hand-off
+  // that only the removed scrape could have continued. Both are cleared once, with one notice.
+  // Source coverage and seen-history rows are kept: a Coordinator reads them for this member.
+  // A saved run (resumeOffer) is not touched here: it has its own Discard.
+  useEffect(() => {
+    if (isJobWorkflowDeletionPending(id)) return undefined;
+    const live = getNode(id)?.data || {};
+    const staleQueue = MOVED_SEARCH_QUEUE_LABELS.has(live.queuedModuleRun?.label);
+    const marker = live.manualAiResume;
+    const stalePreSearch = isMovedPreSearchManualAiResume(marker, id) && !processingRunsRef.current.active;
+    if (!staleQueue && !stalePreSearch) return undefined;
+    let cancelled = false;
+    void (async () => {
+      try {
+        if (stalePreSearch) {
+          // The ledger acknowledges the cancellation before the card forgets the run.
+          await settleManualAiRetirement({ runId: marker.runId, marker, retirementReason: 'search-moved-to-coordinator', requireCancellationAck: true });
+        }
+        if (cancelled || !getNode(id)) return;
+        updateGlobal(id, (node) => {
+          const current = node?.data || {};
+          const patch = {};
+          if (MOVED_SEARCH_QUEUE_LABELS.has(current.queuedModuleRun?.label)) patch.queuedModuleRun = null;
+          if (stalePreSearch && current.manualAiResume?.runId === marker.runId) {
+            patch.manualAiResume = null;
+            if (current.jobRunId === marker.runId) Object.assign(patch, { searchWindow: null, jobRunId: null });
+          }
+          return Object.keys(patch).length > 0 ? patch : null;
+        });
+        EventLogger.log(`[JobSearch][${id}] Cleared a leftover of a search this module ran on its own (queue=${staleQueue}, preSearchHandoff=${stalePreSearch})`);
+        addToast({
+          title: 'Old search leftover cleared',
+          description: 'Searches now start from a Job Search Coordinator. Career files, scan dates and saved jobs were kept.',
+          type: 'info',
+          dedupeKey: `job-search-moved-leftover:${id}`,
+        });
+      } catch (error) {
+        // The hand-off stays as it was; its own Discard still works.
+        EventLogger.error(`[JobSearch][${id}] Could not clear a leftover of a search this module ran on its own:`, error);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [addToast, data.manualAiResume?.runId, data.queuedModuleRun?.label, getNode, id, settleManualAiRetirement, updateGlobal]);
 
   // Listen for individual job-source skips dispatched from JobSourceCardNode.
   // Each event drops the matching warning from data.scrapeWarnings; once the
@@ -7093,221 +4033,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     resumeScoring();
   }, [addToast, id, data, getNode, updateGlobal, resumeScoring, scheduleCleanSourceCardDismiss]);
 
-  // Keep the ref up-to-date so handleDrop always calls the latest version.
-  useEffect(() => {
-    startProcessingRef.current = startProcessing;
-  }, [startProcessing]);
-
-  // ── "Solve all blocked sources" ────────────────────────────────────────────
-  // One press works through every blocked source in order, and (via the card's
-  // own walk) every blocked search query within each source. The user stands by
-  // and clears each challenge as its browser window opens.
-  //
-  // The driver deliberately owns NO moduleRunQueue lease: each card takes the
-  // shared 'job-search' lane for its own Solve, and a lane has exactly one
-  // active holder — a lease held across these awaits would deadlock on the
-  // first card. It also reimplements none of the card's guards; it just asks
-  // each card to press its own Solve and waits for the card to report back.
-  const solveAllAbortRef = useRef(false);
-  const solveAllRunningRef = useRef(false);
-  const solveAllActiveSourceRef = useRef(null);
-  const [solveAllProgress, setSolveAllProgress] = useState(null);
-  const solveAllAutomaticCodesRef = useRef(null);
-
-  const handleStopSolveAll = useCallback(() => {
-    if (!solveAllRunningRef.current) return;
-    solveAllAbortRef.current = true;
-    setSolveAllProgress(prev => (prev ? { ...prev, stopping: true } : prev));
-    // The abort flag alone only stops the driver BETWEEN sources — it is never
-    // read while the driver is parked awaiting the source in flight, and that
-    // source may still have many blocked queries to walk. Tell the running card
-    // to end its own walk after the pass already open. Deliberately not a task
-    // cancel: cancelNodeTask(hubId) aborts every task registered under the hub,
-    // and cancelQueuedRunsForNode's default reason is the load-bearing
-    // 'Node deleted' sentinel that trashes a run's recovery sidecars.
-    document.dispatchEvent(new CustomEvent('job-source-solve-stop', {
-      detail: { hubId: id, sourceId: solveAllActiveSourceRef.current || null },
-    }));
-    EventLogger.log(`[JobSearch][${id}] User stopped Solve all${solveAllActiveSourceRef.current ? ` during ${solveAllActiveSourceRef.current}` : ''}`);
-  }, [id]);
-
-  const handleSolveAllBlockedSources = useCallback(async () => {
-    if (solveAllRunningRef.current) return;
-    // Set only by the automatic retry below, and read once: a press of the
-    // button always drives every blocked source.
-    const automaticCodes = solveAllAutomaticCodesRef.current;
-    solveAllAutomaticCodesRef.current = null;
-    if (isJobWorkflowDeletionPending(id)) return;
-    const liveData = getNode(id)?.data || data;
-    if (liveData.hubState !== 'sources-ready') return;
-    if (processingRunsRef.current.active || scoringContinuationAdmissionRef.current) return;
-    if (hasPendingManualAiRetirement(liveData)) return;
-
-    // Guarantee every blocked source actually has a card to drive.
-    ensureBlockedSourceCards(scrapeWarningsRef.current);
-
-    // Ordered by the hub's own runnable source order, de-duplicated by source.
-    const blockedSourceIds = [];
-    const seen = new Set();
-    for (const sourceId of activeEnabledSourceIds) {
-      const warning = (scrapeWarningsRef.current || []).find(w => (
-        w?.sourceId === sourceId && isJobSourceWarningGating(w) && canAutomaticallyResolveJobSourceWarning(w)
-        && (!automaticCodes || automaticCodes.has(w.code))
-      ));
-      if (warning && !seen.has(sourceId)) {
-        seen.add(sourceId);
-        blockedSourceIds.push(sourceId);
-      }
-    }
-    if (blockedSourceIds.length === 0) {
-      if (automaticCodes) return;
-      addToast({
-        title: 'Nothing to Solve',
-        description: 'No blocked source has a recoverable action. Skip the remaining warnings or score what was gathered.',
-        type: 'info',
-      });
-      return;
-    }
-
-    solveAllRunningRef.current = true;
-    solveAllAbortRef.current = false;
-    setSolveAllProgress({ index: 0, total: blockedSourceIds.length, sourceId: blockedSourceIds[0], stopping: false });
-    EventLogger.log(`[JobSearch][${id}] Solve all started ${automaticCodes ? 'automatically ' : ''}for ${blockedSourceIds.length} blocked source(s): ${blockedSourceIds.join(', ')}`);
-
-    // One request → one terminal reply, correlated by request id. The ack is
-    // dispatched synchronously by the card during the request, so an unanswered
-    // request proves no listener existed rather than leaving the walk hanging.
-    const requestSolve = (sourceId) => new Promise((resolve) => {
-      const requestId = globalThis.crypto?.randomUUID?.()
-        || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-      let acked = false;
-      let settled = false;
-      const settle = (outcome, detail = {}) => {
-        if (settled) return;
-        settled = true;
-        document.removeEventListener('job-source-solve-ack', onAck);
-        document.removeEventListener('job-source-solve-done', onDone);
-        resolve({ outcome, detail });
-      };
-      const onAck = (event) => {
-        const d = event.detail || {};
-        if (d.hubId !== id || d.requestId !== requestId) return;
-        acked = true;
-      };
-      const onDone = (event) => {
-        const d = event.detail || {};
-        if (d.hubId !== id || d.requestId !== requestId) return;
-        settle(d.outcome || 'failed', d);
-      };
-      document.addEventListener('job-source-solve-ack', onAck);
-      document.addEventListener('job-source-solve-done', onDone);
-      document.dispatchEvent(new CustomEvent('job-source-solve-request', {
-        detail: { hubId: id, sourceId, requestId },
-      }));
-      if (!acked) settle('not-delivered');
-    });
-
-    const outcomes = [];
-    try {
-      for (let index = 0; index < blockedSourceIds.length; index += 1) {
-        if (solveAllAbortRef.current) break;
-        const sourceId = blockedSourceIds[index];
-        solveAllActiveSourceRef.current = sourceId;
-        setSolveAllProgress({ index, total: blockedSourceIds.length, sourceId, stopping: false });
-        if (isJobWorkflowDeletionPending(id)) break;
-        if ((getNode(id)?.data?.hubState || null) !== 'sources-ready') break;
-
-        let { outcome, detail } = await requestSolve(sourceId);
-        // A card spawned by ensureBlockedSourceCards above is in the node store
-        // before its listener effect has run. Give React one turn, then retry
-        // this source once.
-        if (outcome === 'not-delivered') {
-          await new Promise(r => setTimeout(r, 0));
-          ({ outcome, detail } = await requestSolve(sourceId));
-        }
-        // The hub can go busy between sources (a resolve's own scoring
-        // continuation). Wait for it to settle rather than skipping a source
-        // that is genuinely still blocked.
-        let busyRetries = 0;
-        while (outcome === 'busy' && busyRetries < 20 && !solveAllAbortRef.current) {
-          busyRetries += 1;
-          await new Promise(r => setTimeout(r, 500));
-          ({ outcome, detail } = await requestSolve(sourceId));
-        }
-        outcomes.push({ sourceId, outcome });
-        // Log why a source ended still-blocked: queries left, whether the
-        // backend said stop, and whether the user stopped this one by hand.
-        const stillBlockedDetail = outcome === 'still-blocked'
-          ? ` (${Number.isFinite(detail?.remainingBlockedCount) ? `${detail.remainingBlockedCount} quer${detail.remainingBlockedCount === 1 ? 'y' : 'ies'} left` : 'no query count reported'}`
-            + `${detail?.recoveryGuidance?.recommendation ? `, backend recommends ${detail.recoveryGuidance.recommendation}` : ''}`
-            + `${detail?.stoppedByUser ? ', stopped by user' : ''})`
-          : '';
-        EventLogger.log(`[JobSearch][${id}] Solve all: ${sourceId} → ${outcome}${stillBlockedDetail}`);
-        // Ownership changed under us: stop rather than stacking one toast per
-        // remaining source.
-        if (outcome === 'board-owned' || outcome === 'stale-run' || outcome === 'hub-locked') break;
-        if (outcome === 'cancelled') break;
-        // NOT a sequence-level stop: `stoppedByUser` is also set when the user
-        // stops just THIS source from its own card ("remaining queries stay
-        // available"), and aborting the other blocked sources on that is wrong.
-        // The hub's own Stop button sets solveAllAbortRef, which the loop head
-        // checks — that is the sequence-level abort.
-      }
-    } finally {
-      solveAllRunningRef.current = false;
-      solveAllAbortRef.current = false;
-      solveAllActiveSourceRef.current = null;
-      setSolveAllProgress(null);
-      // Never end silently on a partial result: a source that stayed busy, or
-      // was never reached because the sequence stopped, still needs attention
-      // and the user has no other way to learn which one.
-      const resolvedCount = outcomes.filter(o => o.outcome === 'resolved').length;
-      const unresolved = outcomes.filter(o => o.outcome !== 'resolved');
-      const unreached = blockedSourceIds.length - outcomes.length;
-      if (unresolved.length > 0 || unreached > 0) {
-        const detailParts = [
-          ...unresolved.map(o => `${o.sourceId} (${o.outcome})`),
-          unreached > 0 ? `${unreached} not reached` : null,
-        ].filter(Boolean);
-        addToast({
-          title: `Solved ${resolvedCount} of ${blockedSourceIds.length} sources`,
-          description: `Still needs attention: ${detailParts.join(', ')}. Solve or skip them individually, or score what was gathered.`,
-          type: 'info',
-          dedupeKey: `job-solve-all-summary:${id}`,
-        });
-      }
-      EventLogger.log(`[JobSearch][${id}] Solve all finished — ${resolvedCount}/${blockedSourceIds.length} resolved${unreached > 0 ? `, ${unreached} not reached` : ''}`);
-    }
-  }, [activeEnabledSourceIds, addToast, data, ensureBlockedSourceCards, getNode, id]);
-
-  // A platform that refused descriptions part-way leaves listings unread. The
-  // scan already waits and resumes on later result pages, but it never goes
-  // back to the listings it passed while refused; Solve does. So Solve is
-  // pressed once per run without the person, after the same rest the scan gives
-  // a refusal. A check that needs a person is never started this way.
-  const automaticSolveRunRef = useRef(null);
-  const automaticSolveDue = automaticDescriptionSolveDue({
-    hubState,
-    jobRunId: data.jobRunId,
-    attemptedRunId: data.automaticSolveRunId,
-    warnings: data.scrapeWarnings,
-  });
-  useEffect(() => {
-    if (!automaticSolveDue) return undefined;
-    const runId = data.jobRunId;
-    if (automaticSolveRunRef.current === runId) return undefined;
-    const timer = setTimeout(() => {
-      if (automaticSolveRunRef.current === runId) return;
-      automaticSolveRunRef.current = runId;
-      // Saved, so a restart does not press Solve a second time for the same run.
-      updateGlobal(id, { automaticSolveRunId: runId });
-      EventLogger.log(`[JobSearch][${id}] Retrying refused descriptions automatically for run ${runId}`);
-      solveAllAutomaticCodesRef.current = AUTOMATIC_DESCRIPTION_SOLVE_CODES;
-      void handleSolveAllBlockedSources();
-    }, AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [automaticSolveDue, data.jobRunId, handleSolveAllBlockedSources, id, updateGlobal]);
-
   // A Job Search card never starts a provider search by itself, and connecting
   // a Board is not a search trigger either: a persisted legacy file path stays
   // untouched here so a Board-managed run still owns it. The recovery peek is
@@ -7318,10 +4043,10 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     if (isJobWorkflowDeletionPending(id)) return;
     if (!recoveryPeekResolved) return;
     if (recoveryPeekHasProtectedCheckpoint) {
-      EventLogger.log(`[JobSearch][${id}] Legacy file auto-start suppressed — saved checkpoint is available for Resume`);
+      EventLogger.log(`[JobSearch][${id}] Legacy file auto-start suppressed — a saved checkpoint is kept`);
       return;
     }
-    EventLogger.log(`[JobSearch][${id}] Legacy file auto-start suppressed — searches run only from a Job Board`);
+    EventLogger.log(`[JobSearch][${id}] Legacy file auto-start suppressed — searches start only from a Job Search Coordinator`);
   }, [data.filePath, hubState, id, recoveryPeekHasProtectedCheckpoint, recoveryPeekResolved]);
 
   // A replacement career snapshot compiled beside kept saved jobs is owed a
@@ -7416,17 +4141,11 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       onCompiled: async (compiled, queueOptions) => {
         if (compiled?.status !== 'compiled') return;
         if (compiled.retainedSavedJobs) return continueSavedJobsRescore(compiled, queueOptions);
-        if (platformsVerifyingRef.current) {
-          addToast({
-            title: 'Career files ready',
-            description: 'Your career snapshot is ready. Search will be available after the selected platform connections finish checking.',
-            type: 'info',
-          });
-          return;
-        }
-        return startProcessingWithProfile(compiled.profile, {
-          ...queueOptions,
-          careerSnapshotId: compiled.careerSnapshotId,
+        // A drop ends here: it never scrapes. Searches start from a Job Search Coordinator.
+        addToast({
+          title: 'Career files ready',
+          description: 'Your career snapshot is ready. Searches start from a Job Search Coordinator.',
+          type: 'info',
         });
       },
     }));
@@ -7434,7 +4153,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     // compilation/search may settle later, but a second click must never claim
     // success after this import generation has already been reserved.
     return true;
-  }, [addToast, continueSavedJobsRescore, dropLockReason, getNode, id, startProcessingWithProfile, updateGlobal]);
+  }, [addToast, continueSavedJobsRescore, dropLockReason, getNode, id, updateGlobal]);
 
   // Retry a failed replacement compile that kept saved jobs. A plain Re-scan
   // retry would instead start a provider search with the stale rows.
@@ -8381,131 +5100,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       }
     });
   }, [data.hubState, data.manualAiCleanupReceipts, deletionLifecycleRevision, getNode, id, settleManualAiRetirement, updateGlobal]);
-
-  const handleRerun = useCallback(({
-    frameSourceCards = true,
-    parentCancelled = null,
-    runOrigin = 'rerun-button',
-    manualAiRunId = null,
-  } = {}) => {
-    if (isJobWorkflowDeletionPending(id)) {
-      return searchRunOutcome('cancelled', { error: 'This Job Search is pending deletion.' });
-    }
-    // A failed-compile retry is not a search. Keep the compile (files only, no
-    // provider contact) and refuse the scan, because searches run only from a
-    // connected Job Board.
-    if (runOrigin === 'career-compilation-retry') {
-      compileRetainedCareerFiles();
-      return searchRunOutcome('not-ready', { error: 'Searches run only from a Job Board.' });
-    }
-    // A fresh path must never clear the card's visible state before the IPC
-    // conflict check gets a chance to protect an owned checkpoint. Resume or
-    // Finish with saved listings is the only continuation; Clear career data
-    // is the explicit destructive choice.
-    const ownedIncompleteResume = resumeOffer?.found === true
-      && resumeOffer?.incomplete === true
-      && resumeOffer?.nodeId === id;
-    if (ownedIncompleteResume) {
-      const message = 'This Job Search has saved progress. Resume it or finish with saved listings; Clear career data is the only way to remove it.';
-      addToast({ title: 'Saved checkpoint available', description: message, type: 'info' });
-      return searchRunOutcome('not-ready', { runId: resumeOffer.runId || null, error: message });
-    }
-    const liveDataAtAdmission = getNode(id)?.data || {};
-    if (staleOrdinaryManualAiResumeBlocksAdmission(liveDataAtAdmission.manualAiResume, {
-      manualAiRunId,
-      explicitResumeRunId: manualAiStaleRecoveryActionRunIdRef.current,
-    })) {
-      return searchRunOutcome('not-ready', {
-        error: 'Choose Resume for the saved manual-AI recovery, or use Clear career data to deliberately remove it before another search.',
-      });
-    }
-    if (hasPendingManualAiRetirement(getNode(id)?.data || {})) {
-      return searchRunOutcome('not-ready', {
-        error: 'Finish the older manual-AI cancellation cleanup before starting another search.',
-      });
-    }
-    if (data.locked) {
-      return searchRunOutcome('not-ready', { error: 'This Job Search module is locked.' });
-    }
-    if (processingRunsRef.current.active) {
-      return searchRunOutcome('busy', { error: 'This Job Search module is already running.' });
-    }
-    if (getNode(id)?.data?.terminalFinalizationRecovery) {
-      return searchRunOutcome('not-ready', {
-        error: 'Finish the interrupted job-run cleanup before starting another search.',
-      });
-    }
-    if (platformsVerifying) {
-      EventLogger.log(`[JobSearch][${id}] Re-scan deferred — selected platform connection verification is still pending`);
-      addToast({
-        title: 'Checking Connections',
-        description: 'Wait for the selected job platform connection check to finish, then search again.',
-        type: 'info',
-      });
-      return searchRunOutcome('not-ready', {
-        error: 'Its selected platform connections are still being checked.',
-      });
-    }
-    if (activeEnabledSourceIds.length === 0) {
-      const message = 'Select at least one job platform before running the search.';
-      // Logged BEFORE the "Re-scan requested" line this handler emits later,
-      // so a report cannot show the click without the reason the banner appeared.
-      EventLogger.log(`[JobSearch][${id}] Re-scan refused — error banner raised: ${message}`);
-      updateGlobal(id, { errorMessage: message, rerunOutcome: null, rerunNotice: null });
-      addToast({ title: 'Choose a Job Platform', description: message, type: 'error' });
-      return searchRunOutcome('not-ready', { error: message });
-    }
-    const droppedPaths = lastDroppedPathsRef.current;
-    const effectivePaths = (Array.isArray(droppedPaths) && droppedPaths.length)
-      ? droppedPaths
-      : (Array.isArray(data.careerFilePaths) && data.careerFilePaths.length)
-        ? data.careerFilePaths.filter(Boolean)
-        : (Array.isArray(data.filePaths) && data.filePaths.length)
-          ? data.filePaths.filter(Boolean)
-          : (data.filePath ? [data.filePath] : []);
-    if (effectivePaths.length === 0 && !data.resumeProfile) {
-      updateGlobal(id, { rerunOutcome: null, rerunNotice: null });
-      addToast({ title: 'No Career Files', description: 'Drop your career files onto the hub to search again.', type: 'error' });
-      return searchRunOutcome('not-ready', {
-        error: 'This Job Search module has no career files or stored profile.',
-      });
-    }
-
-    // (No result tree to remove — the cascade lives on the Job Board Module,
-    // which detects this hub's new data via its staleness signature and
-    // prompts a re-combine. Source-card tiles persist across re-runs.)
-
-    // The card's own search reuses its approved career data too. New files
-    // compile when they are dropped, not on every search.
-    const hasApprovedCareer = !!data.resumeProfile && typeof data.resumeProfile === 'object'
-      && careerImportCompilationAdmission(getNode(id)?.data || {}, { generation: getNode(id)?.data?.careerImportGeneration }).kind === 'approved';
-    const useStoredProfileForProviderRecovery = hasApprovedCareer && !!data.resumeProfile;
-    const profileInputMode = effectivePaths.length > 0 && !useStoredProfileForProviderRecovery
-      ? 'fresh-files'
-      : 'stored-profile';
-    EventLogger.log(`[JobSearch][${id}] Re-scan requested; career input=${profileInputMode}`);
-    if (effectivePaths.length > 0 && !useStoredProfileForProviderRecovery) {
-      // Files still accessible — re-parse for freshness then run full pipeline
-      if (typeof startProcessingRef.current !== 'function') {
-        return searchRunOutcome('failed', { error: 'Job Search processing is unavailable.' });
-      }
-      return startProcessingRef.current(effectivePaths, {
-        frameSourceCards,
-        runOrigin,
-        manualAiRunId,
-        parentCancelled,
-      });
-    } else {
-      // Files gone but profile is persisted — run from query step onward
-      addToast({ title: 'Searching for New Jobs', description: 'Using your approved career data.', type: 'info' });
-      return startProcessingWithProfile(data.resumeProfile, {
-        frameSourceCards,
-        runOrigin,
-        manualAiRunId,
-        parentCancelled,
-      });
-    }
-  }, [data.locked, data.filePath, data.filePaths, data.careerFilePaths, data.resumeProfile, id, addToast, compileRetainedCareerFiles, getNode, startProcessingWithProfile, updateGlobal, activeEnabledSourceIds, platformsVerifying, resumeOffer]);
 
   // Quitting the app pauses this card's own search through the registry.
   useEffect(
@@ -10156,8 +6750,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   // Every ordinary manual-AI restart enters here. A sidecar is stronger than
   // the small renderer marker, so claim an exact staged run first (including
   // the legacy/null-marker case produced by the old bad recovery path). Only
-  // a genuinely pre-provider handoff reaches runPipeline, and then only with
-  // its immutable original date window.
+  // a genuinely pre-provider handoff is refused here: a Job Search Coordinator owns those.
   const resumeManualAiRecovery = useCallback(async (resume) => {
     const liveData = getNode(id)?.data || data;
     const failRecoveryInspection = (error) => {
@@ -10267,15 +6860,9 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       ) {
         return failRecoveryInspection('The saved Job Search checkpoint no longer matches this recovery. It was kept; use Clear career data rather than mixing runs.');
       }
-      const explicitResume = manualAiStaleRecoveryActionRunIdRef.current === resume.runId;
-      EventLogger.log(
-        `[JobSearch][${id}] Manual-AI recovery claimed staged run ${offer.runId} (${markerJobRunId ? 'marker-bound' : 'discovered'})`,
-      );
-      return handleResumeRun({
-        offer,
-        manualAiRunId: resume.runId,
-        explicitResumeRunId: explicitResume ? resume.runId : null,
-      });
+      // The saved run belongs to a search this card started on its own. Searches now start from a
+      // Job Search Coordinator, so nothing here continues it against a job site; it is kept.
+      return failRecoveryInspection('This saved search was started by this module on its own. Searches now start from a Job Search Coordinator, so it cannot be continued here. It was kept; discard it from the checkpoint notice or use Clear career data.');
     }
     // Compatibility for the old bug: that renderer wrote a generic
     // pre-search marker when someone paused a score-only re-analysis.  Only
@@ -10323,26 +6910,10 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       return failRecoveryInspection('The exact saved Job Search checkpoint is no longer available. Use Clear career data rather than starting a different scan.');
     }
 
-    const preSearchRecovery = manualAiPreSearchRecoveryForResume(resume, {
-      runId: resume.runId,
-      nodeId: id,
-    });
-    if (!preSearchRecovery) {
-      return failRecoveryInspection('This saved recovery predates its original search window. Use Clear career data to remove it before choosing a new window.');
-    }
-    EventLogger.log(
-      `[JobSearch][${id}] Manual-AI recovery restoring original window ${new Date(preSearchRecovery.searchWindow.startTimestamp).toISOString()}`,
-    );
-    if (liveData.resumeProfile) {
-      return runPipeline({
-        profile: liveData.resumeProfile,
-        runOrigin: 'manual-ai-resume',
-        manualAiRunId: resume.runId,
-        manualAiPreSearchRecovery: resume,
-      });
-    }
-    return failRecoveryInspection('This saved recovery no longer has the career input that created it. Use Clear career data before choosing new input.');
-  }, [completeManualAiRun, canvasFilePath, continueSavedJobsRescore, data, getNode, handleReanalyze, handleResumeRun, handleResumeSavedScrape, id, runPipeline, updateGlobal]);
+    // A pre-search handoff of a search this card ran on its own. A Job Search Coordinator keeps its
+    // own pre-search marker and continues from there; this card never starts a scrape.
+    return failRecoveryInspection('This saved handoff belongs to a search this module started on its own. Searches now start from a Job Search Coordinator, so it cannot be continued here. Use Discard on the handoff notice or Clear career data to remove it.');
+  }, [completeManualAiRun, canvasFilePath, continueSavedJobsRescore, data, getNode, handleReanalyze, handleResumeSavedScrape, id, updateGlobal]);
 
   const autoResumedManualAiRunRef = useRef(null);
   const manualAiAutoResumeAttemptRef = useRef(null);
@@ -10859,17 +7430,12 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       resumeScoring();
       return;
     }
-    if (failedOperation === 'resume-run') {
-      const resumeMarker = getNode(id)?.data?.manualAiResume;
-      const retryingStaleManualRecovery = isStaleOrdinaryManualAiResume(resumeMarker);
-      handleResumeRun(retryingStaleManualRecovery ? {
-        manualAiRunId: resumeMarker.runId,
-        explicitResumeRunId: resumeMarker.runId,
-      } : {});
-      return;
+    // A failed search is retried from the Job Search Coordinator that ran it; this card has no
+    // scrape to repeat. The banner is already cleared above.
+    if (failedOperation === 'rerun' || failedOperation === 'resume-run') {
+      addToast({ title: 'Run it from the Coordinator', description: 'Searches start from a Job Search Coordinator.', type: 'info' });
     }
-    handleRerun({ frameSourceCards: false });
-  }, [canvasFilePath, data.locked, epoch, getNode, id, moduleRunQueue, retryTerminalFinalization, settleManualAiRetirement, updateGlobal, handleResumeRun, handleResumeSavedScrape, resumeScoring, handleRerun]);
+  }, [addToast, canvasFilePath, data.locked, epoch, getNode, id, moduleRunQueue, retryTerminalFinalization, settleManualAiRetirement, updateGlobal, handleResumeSavedScrape, resumeScoring]);
 
   // A Board from an older build may already have combined this exact result
   // while leaving the Search's terminal marker behind. Finish only its
@@ -10934,29 +7500,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     data.terminalFinalizationRecovery ? 'terminal-finalization' : null,
     !['empty', 'done'].includes(hubState) ? 'hub-not-idle' : null,
   ].filter(Boolean);
-  const resumeActionReasons = [
-    !resumeOffer ? 'no-offer' : null,
-    resumeOffer && resumeOffer.nodeId !== id ? 'owner-mismatch' : null,
-    resumeOffer && !canResumeOffer ? 'location-mismatch-or-missing' : null,
-    resumeOffer && !hasReusableCareerProfile ? 'profile-unavailable' : null,
-    resumeOffer && !offeredResumeFingerprint ? 'checkpoint-profile-metadata-missing' : null,
-    resumeOffer && offeredResumeFingerprint && !activeResumeFingerprint ? 'current-profile-metadata-missing' : null,
-    resumeOffer && offeredResumeFingerprint && activeResumeFingerprint && !resumeProfileMatches ? 'profile-mismatch' : null,
-    resumeOffer && (resumeOffer.queries?.length ?? 0) === 0 ? 'queries-missing' : null,
-    controlsLocked ? 'controls-locked' : null,
-  ].filter(Boolean);
-  const finishActionReasons = [
-    ...resumeActionReasons.filter(reason => reason !== 'controls-locked'),
-    resumeOffer?.collectionDisposition === 'user-finished-partial' ? 'already-finished-with-saved-listings' : null,
-    resumeOffer && Math.max(0, Number(resumeOffer.gatheredCount) || 0) === 0 ? 'no-saved-listings' : null,
-    controlsLocked ? 'controls-locked' : null,
-  ].filter(Boolean);
-  // The actions only exist inside resumeBanner.  Keep the diagnostic's
-  // visibility/enablement facts on that exact gate so a queued or Board-owned
-  // recovery never looks actionable merely because its underlying checkpoint
-  // would otherwise be eligible.
-  const recoveryResumeVisible = showUnfinishedRunBanner && resumeRunActionable;
-  const recoveryFinishVisible = showUnfinishedRunBanner && canFinishWithSavedListings;
   useEffect(() => {
     EventLogger.registerNodeState(id, {
       jobRecoveryOffer: {
@@ -10967,16 +7510,17 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         finishedWithSavedListings: resumeOffer?.collectionDisposition === 'user-finished-partial',
         bannerVisible: showUnfinishedRunBanner,
         bannerSuppressedBy: showUnfinishedRunBanner ? [] : recoveryBannerReasons,
-        resumeVisible: recoveryResumeVisible,
-        resumeEnabled: recoveryResumeVisible && !controlsLocked,
-        resumeBlockedBy: resumeActionReasons,
-        finishVisible: recoveryFinishVisible,
-        finishEnabled: recoveryFinishVisible && !controlsLocked,
-        finishBlockedBy: finishActionReasons,
+        // This card no longer resumes or finishes a search: a Job Search Coordinator owns both.
+        resumeVisible: false,
+        resumeEnabled: false,
+        resumeBlockedBy: ['runs-through-coordinator'],
+        finishVisible: false,
+        finishEnabled: false,
+        finishBlockedBy: ['runs-through-coordinator'],
       },
     });
     return () => EventLogger.unregisterNodeState(id);
-  }, [canFinishWithSavedListings, controlsLocked, finishActionReasons, id, recoveryBannerReasons, recoveryPeek?.status, recoveryFinishVisible, recoveryResumeVisible, resumeActionReasons, resumeOffer, resumeRunActionable, showUnfinishedRunBanner]);
+  }, [id, recoveryBannerReasons, recoveryPeek?.status, resumeOffer, showUnfinishedRunBanner]);
   const shouldShowSavedAnalysisPanel = !!savedAnalysisMeta && !showUnfinishedRunBanner;
   // A current completed run already has the Done-state “Re-evaluate Saved
   // Jobs” action. Do not put a second, ambiguously named snapshot re-score
@@ -11052,66 +7596,19 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     </div>
   ) : null;
 
-  // Non-blocking "resume an unfinished run?" banner — only in idle states so it
-  // never overlays a live pipeline. A connected Board owns continuation;
-  // standalone Searches retain their direct resume action.
+  // A saved checkpoint this card cannot continue: searches start only from a Job Search
+  // Coordinator, so nothing here contacts a job site. A run this card started on its own can be
+  // discarded (a second click); any other protected checkpoint stays until Clear career data.
+  const pausedManualAiRecovery = savedManualAiRecovery?.pausedByUser === true;
   const resumeBanner = showUnfinishedRunBanner ? (
     <div className="m-2 p-2 rounded-md bg-amber-500/10 border border-amber-500/30" onPointerDown={(e) => e.stopPropagation()}>
       <div className="text-amber-200/90 text-[11px] font-medium leading-snug">Saved job search checkpoint</div>
       <div className="text-amber-200/60 text-[10px] leading-snug mt-0.5">
-        {resumeOffer.gatheredCount} job(s) gathered from {resumeOffer.doneSources}/{resumeOffer.totalSources} source(s){resumeOffer.stage ? ` · stopped at ${resumeOffer.stage}` : ''}.
-        {/* State the observation, not an asserted cause: a legacy owner-unknown
-            offer may not share this hub's history, so naming lost career files
-            would be a guess — a virgin hub never had them. */}
-        {resumeRunActionable && resumeOfferFinishedWithSavedListings
-            ? ` This checkpoint was already finished with its saved listings${resumeOfferWindowDate ? ` from the original window beginning ${resumeOfferWindowDate}` : ''}. Resume moves those listings through preferences and scoring; no further sources will be scraped. Clear career data is the only way to deliberately remove this checkpoint.`
-          : resumeRunActionable
-          ? <>
-              {' '}Resume continues only remaining sources from their per-query checkpoints; an interrupted load-more query may replay from its first view{resumeOfferWindowDate ? ` and the original window beginning ${resumeOfferWindowDate}` : ''}.{' '}
-              Finish with saved listings skips the remaining sources and moves the retained listings to preferences and scoring. Clear career data is the only way to deliberately remove this checkpoint.
-            </>
-          : canResumeOffer
-            ? (!offeredResumeFingerprint
-                ? ' This checkpoint remains protected because it predates profile-safe recovery metadata. Use Clear career data only if you intentionally want to remove it.'
-                : !activeResumeFingerprint
-                  ? ' This checkpoint remains protected because this Job Search no longer has the profile fingerprint that created it. Use Clear career data only if you intentionally want to remove it.'
-                  : !resumeProfileMatches
-                    ? ' This checkpoint remains protected because the career profile changed after it was staged. Use Clear career data only if you intentionally want to remove it.'
-                    : ' This checkpoint remains protected and cannot be resumed from this module. Use Clear career data only if you intentionally want to remove it.')
-            : ` This checkpoint remains protected because it targeted ${resumeOffer.locationRecorded ? (offeredResumeLocation || 'no location') : 'an unrecorded legacy location'}, not the current ${activeResumeLocation || 'no location'}. Use Clear career data only if you intentionally want to remove it.`}
+        {orphanSoloRun
+          ? orphanSoloManifestMessage(resumeOffer)
+          : 'This checkpoint remains protected and cannot be continued from this module: searches start from a Job Search Coordinator. Use Clear career data only if you intentionally want to remove it.'}
       </div>
-      <div className="flex gap-1.5 mt-1.5">
-        {resumeRunActionable && <button
-          className="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/80 text-black hover:bg-amber-400"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={handleResumeRun}
-          disabled={controlsLocked}
-        >Resume</button>}
-        {canFinishWithSavedListings && <button
-          className="px-2 py-0.5 rounded text-[10px] font-medium bg-white/5 text-white/80 hover:bg-white/10"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={handleFinishWithSavedListings}
-          disabled={controlsLocked}
-          title="Stop collecting from the remaining sources and continue with the listings already saved"
-        >Finish with saved listings</button>}
-      </div>
-    </div>
-  ) : null;
-
-  const pausedManualAiRecovery = savedManualAiRecovery?.pausedByUser === true;
-  const orphanRunAction = orphanSoloRun ? orphanSoloManifestAction(resumeOffer) : null;
-  const orphanResumeBanner = showUnfinishedRunBanner && orphanSoloRun ? (
-    <div className="m-2 p-2 rounded-md bg-amber-500/10 border border-amber-500/30" onPointerDown={(e) => e.stopPropagation()}>
-      <div className="text-amber-200/90 text-[11px] font-medium leading-snug">Saved job search checkpoint</div>
-      <div className="text-amber-200/60 text-[10px] leading-snug mt-0.5">{orphanSoloManifestMessage(resumeOffer)}</div>
-      <div className="flex gap-1.5 mt-1.5">
-        {orphanRunAction.kind === 'finish-with-saved' && canFinishOrphanWithSaved && <button
-          className="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/80 text-black hover:bg-amber-400"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={handleFinishWithSavedListings}
-          disabled={controlsLocked}
-          title="Use the listings this search already saved. No job site is contacted."
-        >Finish with saved listings</button>}
+      {orphanSoloRun && <div className="flex gap-1.5 mt-1.5">
         <TwoStepConfirmButton
           label="Discard interrupted run"
           confirmLabel="Click again to discard"
@@ -11121,7 +7618,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           armedClassName="px-2 py-0.5 rounded text-[10px] border border-amber-400/70 bg-amber-500/25 text-amber-100 disabled:cursor-default disabled:opacity-50"
           disabled={controlsLocked || orphanDiscardBusy || !canvasFilePath}
         />
-      </div>
+      </div>}
     </div>
   ) : null;
 
@@ -11256,7 +7753,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           <button type="button" className="nodrag mt-1.5 block rounded border border-blue-300/25 px-2 py-1 text-blue-100 hover:bg-blue-400/15 disabled:opacity-40" onClick={cancelQueuedSearch} disabled={data.locked} aria-label="Cancel queued Job Search">Cancel queued work</button>
         </div>
       )}
-      {orphanResumeBanner || resumeBanner}
+      {resumeBanner}
       {manualAiRecoveryBanner}
       {officialLookupsIncomplete > 0 && (
         <div className="m-2 rounded-md border border-amber-400/25 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-100/80" role="status">
@@ -11388,28 +7885,26 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                       ? 'Career compilation failed. Retry compilation before a search can start, or clear these files.'
                     : !approvedCareerCompilation
                       ? 'Career compilation must finish and publish an approved snapshot before a search can start.'
-                    : 'Ready — run the search, or clear these files to choose different ones'}</p>
+                    : 'Career files are ready. Searches start from a Job Search Coordinator, or clear these files to choose different ones'}</p>
                   {(careerCompilationFailed || careerCompilationUnstarted) && !controlsLocked && !resumeOffer?.incomplete && (
                     <button
                       type="button"
                       className="nodrag mt-3 px-3 py-1 rounded-full bg-blue-500/15 text-blue-300 hover:bg-blue-500/25 text-[10px] border border-blue-500/20 transition-colors"
                       onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => { e.stopPropagation(); if (careerCompilationUnstarted) compileRetainedCareerFiles(); else handleRerun({ frameSourceCards: false, runOrigin: 'career-compilation-retry' }); }}
+                      onClick={(e) => { e.stopPropagation(); if (careerCompilationUnstarted) compileRetainedCareerFiles(); else compileRetainedCareerFiles(); }}
                     >
                       {careerCompilationFailed ? 'Retry Career Compilation' : 'Compile Career Files'}
                     </button>
                   )}
-                  {hasRunnableCareerInput && !controlsLocked && !resumeOffer?.incomplete && (
-                    /* Searches start from this card. A connected Job Board
-                       scores the listings as they arrive. */
-                    <button
-                      type="button"
-                      className="nodrag mt-3 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25 text-[10px] border border-emerald-500/25 transition-colors disabled:cursor-not-allowed disabled:opacity-45"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => { e.stopPropagation(); handleRerun({ frameSourceCards: false }); }}
-                      disabled={!!runsThroughCoordinatorReason}
-                      title={runsThroughCoordinatorReason || undefined}
-                    >Run Search</button>
+                  {/* The Run Search slot. There is no Run button: a Job Search scrapes only through a
+                      Job Search Coordinator, so this says which one runs it, or that none does.
+                      It adds no Coordinator and has no button that does. */}
+                  {attachedCoordinatorLabel ? (
+                    <p className="mt-3 max-w-[260px] text-center text-[10px] text-white/40" data-testid="job-search-runs-through">{`Runs through ${attachedCoordinatorLabel}`}</p>
+                  ) : (
+                    <p className="mt-3 max-w-[260px] rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-center text-[10px] leading-snug text-amber-200/80" role="status" data-testid="job-search-needs-coordinator">
+                      This Job Search needs a Job Search Coordinator to scrape. Add one from the Jobs palette and connect it.
+                    </p>
                   )}
                   {/* Not gated on hasReusableCareerProfile — a partially-wedged
                       identity (locked with no parsed profile) is exactly the
@@ -11603,19 +8098,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
               // Only sources whose warning actually offers a recovery action can
               // be driven — a terminal hard block has nothing to Solve, so
               // promising to solve it would open a window that cannot help.
-              solvableCount={new Set((data.scrapeWarnings || [])
-                .filter(w => isJobSourceWarningGating(w) && canAutomaticallyResolveJobSourceWarning(w))
-                .map(w => w.sourceId)).size}
-              solveAllRunning={!!solveAllProgress}
-              solveAllProgress={solveAllProgress}
-              onSolveAll={handleSolveAllBlockedSources}
-              onStopSolveAll={handleStopSolveAll}
-              // A login-blocked crash recovery remains incomplete on disk.
-              // Once the person signs in, this re-enters that exact manifest
-              // and dispatches only its still-blocked/pending providers.
-              onRetryRemaining={resumeRunActionable
-                ? () => handleResumeRun()
-                : null}
+              // Solving a blocked source belongs to the Coordinator's source cards.
               onScoreCurrent={handleScoreCurrentResults}
               onClearCareerFiles={handleClearCareerFiles}
             />
@@ -11643,8 +8126,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
               locked={controlsLocked}
               connectedToJobBoard={connectedToJobBoard}
               listingsSent={data.listingsSent ?? null}
-              onSearchAgain={controlsLocked || runsThroughCoordinatorReason ? null : () => handleRerun({ frameSourceCards: false })}
-              onClearCareerFiles={handleClearCareerData}
+                            onClearCareerFiles={handleClearCareerData}
               savedJobCount={listedSavedJobCount}
               careerCleared={careerReplacementPending}
               careerCompiling={replacementCompile?.status === 'compiling' && !(data.manualAiResume?.pausedByUser && data.manualAiResume?.runId === replacementCompile.manualAiRunId)}

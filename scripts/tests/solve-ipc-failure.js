@@ -135,7 +135,6 @@ export default [
       assert(renderer.includes('reconcileTerminalJobSourceWarningProjection(')
         && renderer.includes("if (hubStateRef.current !== 'searching' || !terminalSourceWarningProjectionOpenRef.current) return;")
         && renderer.includes('terminalSourceWarningProjectionRef.current = projection.projectedWarnings;')
-        && renderer.includes('terminalSourceWarningProjectionOpenRef.current = false;')
         && renderer.includes('terminalSourceWarningProjectionRef.current.clear();')
         && renderer.includes("the backend's final warning reconciliation remains the\n  // authority for sources-ready, scoring, and completion."),
       'the renderer applies the projection only while gathering, leaving sources-ready/scoring/completion to final backend reconciliation');

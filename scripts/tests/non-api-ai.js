@@ -906,12 +906,11 @@ export default [
         && mainSource.includes("return { action: 'save', skipDocumentSessions, forceCanvasSave: true }")
         && mainSource.includes('await flushNonApiAiPersistence()')
         && dialogSource.includes("new CustomEvent('non-api-ai-node-pending'")
-        && jobSearchSource.includes('backgroundJobResumeRequest(')
-        && jobSearchSource.includes('automaticProviderRequest?.providerPhaseOnly !== true')
-        && jobSearchSource.includes('handleResumeRun({ offer, providerPhaseOnly: true })')
+        && !jobSearchSource.includes('backgroundJobResumeRequest(')
+        && !jobSearchSource.includes('handleResumeRun(')
         && jobSearchSource.includes('manualAiExplicitResumeRequest?.runId !== resume.runId')
         && jobSearchSource.includes('User continued saved manual AI run'),
-      'a pending handoff auto-saves its canvas restart marker and flushes its draft ledger on close; only a provider-only staged recovery resumes automatically, while every semantic manual-AI handoff requires its exact user-authorized run id');
+      'a pending handoff auto-saves its canvas restart marker and flushes its draft ledger on close; a Job Search card resumes no provider work at all, and every semantic manual-AI handoff requires its exact user-authorized run id');
       const staleRecoveryBannerStart = jobSearchSource.indexOf('const pausedManualAiRecovery = savedManualAiRecovery?.pausedByUser === true;');
       const staleRecoveryBannerEnd = jobSearchSource.indexOf('\n\n  const banner = (', staleRecoveryBannerStart);
       const staleRecoveryBanner = jobSearchSource.slice(staleRecoveryBannerStart, staleRecoveryBannerEnd);
@@ -1016,31 +1015,19 @@ export default [
         'const manualAiRecoveryNeedsDecision',
         '// Why a drop would bounce right now',
       );
-      const genericRerun = sliceSource(
-        'const handleRerun = useCallback',
-        '// Quitting the app pauses this card',
-      );
-      const pipelineAdmission = sliceSource(
-        'const runPipeline = useCallback',
-        'const resumeScoring = useCallback',
-      );
       assert(staleAdmission.includes('const controlsLocked = baseControlsLocked || manualAiRecoveryAdmissionLocked;')
         && jobSearchSource.includes('const errorControlsLocked = !!data.locked || !!data.queuedModuleRun || manualAiRecoveryAdmissionLocked;')
-        && genericRerun.includes('Choose Resume for the saved manual-AI recovery, or use Clear career data to deliberately remove it before another search.')
-        && !genericRerun.includes('Start fresh')
-        && pipelineAdmission.includes('staleOrdinaryManualAiResumeBlocksAdmission(liveData.manualAiResume')
-        && pipelineAdmission.includes('staleOrdinaryManualAiResumeBlocksAdmission(laneTurnData.manualAiResume'),
-      'a pending stale recovery locks normal controls and is rechecked at the shared-lane turn, while the exact user-authorized Resume remains admissible and Clear career data is the sole removal path');
+        && !jobSearchSource.includes('const handleRerun')
+        && !jobSearchSource.includes('const runPipeline'),
+      'a pending stale recovery locks normal controls; the card has no fresh search to admit, and the exact user-authorized Resume remains admissible for score-only recovery');
       const scoringContinuation = sliceSource('const resumeScoring = useCallback', 'resumeScoringRef.current = resumeScoring;');
-      const interruptedResume = sliceSource('const handleResumeRun = useCallback', 'resumeInterruptedRunRef.current = handleResumeRun;');
       const savedScrapeResume = sliceSource('const handleResumeSavedScrape = useCallback', 'resumeSavedScrapeRef.current = handleResumeSavedScrape;');
       const reanalysis = sliceSource('const handleReanalyze = useCallback', 'const cleanupRetirementPending = hasPendingManualAiRetirement(data);');
       assert(scoringContinuation.includes('staleEmptyContinuationBlockedAtLaneStart')
         && scoringContinuation.includes('staleContinuationBlockedAtLaneStart')
-        && interruptedResume.includes('staleInterruptedResumeBlockedAtLaneStart')
         && savedScrapeResume.includes('staleSavedRecoveryBlockedAtLaneStart')
         && reanalysis.includes('staleRecoveryBlockedAtLaneStart'),
-      'every standalone continuation rechecks stale admission both before and after its queue turn, so a marker that arrives while scoring, interrupted recovery, saved-scrape recovery, or re-analysis waits cannot mint manual AI');
+      'every standalone continuation rechecks stale admission both before and after its queue turn, so a marker that arrives while scoring, saved-scrape recovery, or re-analysis waits cannot mint manual AI');
       assert(jobSearchSource.includes('manualAiStaleRecoveryActionRunIdRef.current')
         && jobSearchSource.includes('className="nodrag px-2 py-0.5')
         // A saved career compilation additionally waits for the main-process
@@ -1166,23 +1153,12 @@ export default [
         return from >= 0 && to > from ? source.slice(from, to) : '';
       };
       const paused = between('const resumeScoring = useCallback', 'useEffect(() => {\n    resumeScoringRef.current = resumeScoring;');
-      const crashResume = between('const handleResumeRun = useCallback', 'resumeInterruptedRunRef.current = handleResumeRun;');
       const savedScrape = between('const handleResumeSavedScrape = useCallback', 'const autoResumedManualAiRunRef = useRef(null);');
 
       assert(paused.includes("lane: 'job-search'")
         && paused.includes('const manualAiRunId = createManualAiRunId(currentId);')
         && paused.includes('completeManualAiRun(manualAiRunId);'),
       'paused-source scoring carries one manual-AI workflow id through preference evaluation, scoring, and terminal preference filtering');
-      const crashLeaseAt = crashResume.indexOf('lease = await moduleRunQueue.acquireModuleRun');
-      const crashDelegationAt = crashResume.indexOf('if (staleInterruptedResumeBlockedAtLaneStart)', crashLeaseAt);
-      const crashProcessingAt = crashResume.indexOf('processingToken = processingRunsRef.current.start();');
-      assert(crashResume.includes("lane: 'job-search'")
-        && crashResume.includes('const manualAiRunId = options?.manualAiRunId || createManualAiRunId(currentId);')
-        && crashLeaseAt >= 0 && crashDelegationAt > crashLeaseAt && crashProcessingAt > crashDelegationAt
-        && crashResume.includes('manualAiRunId,')
-        && crashResume.includes('lease?.release();')
-        && crashResume.includes('completeManualAiRun(manualAiRunId);'),
-      'crash recovery acquires the shared lane and starts processing only after that admission is established');
       assert(savedScrape.includes("lane: 'job-search'")
         && savedScrape.includes('options?.manualAiRunId || createManualAiRunId(id)')
         && savedScrape.includes('lease?.release();')

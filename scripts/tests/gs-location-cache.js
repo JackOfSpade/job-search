@@ -61,10 +61,10 @@ export default [
     },
   },
   {
-    name: 'location cache: JobSearchNode Step 2 consults the cache before the resolver',
+    name: 'location cache: the shared run preparation consults the cache before the resolver',
     async run() {
-      const src = fs.readFileSync('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
-      assert.ok(/readLocationResolutionCache\(laneTurnData,[^)]*\);\s*const locationResult = cachedLocation \|\| await window\.electronAPI\.resolveJobSearchLocation/.test(src));
+      const src = fs.readFileSync('shared/src/utils/jobSearchRunPrep.js', 'utf8');
+      assert.ok(/readLocationResolutionCache\(data,[^)]*\);\s*const locationResult = cachedLocation \|\| await api\.resolveJobSearchLocation/.test(src));
     },
   },
 ];

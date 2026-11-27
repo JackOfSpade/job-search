@@ -500,7 +500,7 @@ export default [
       assert(clear.includes('if (runId && clearsResults) {'), 'a career-only clear must keep the completed run files');
       assert(clear.indexOf('if (clearsResults) {\n      // Source cards belong to the cleared scrape.') > clear.indexOf('processingRunsRef.current.cancel();'),
         'only clears that remove results may delete source cards');
-      const compile = sliceBetween(search, 'const compileCareerFiles = useCallback', 'const startProcessingWithProfile = useCallback');
+      const compile = sliceBetween(search, 'const compileCareerFiles = useCallback', 'compileCareerFilesRef.current = compileCareerFiles;');
       assert(compile.includes("hubState: retainSavedJobs ? 'done' : 'parsing'") && compile.includes("hubState: retainSavedJobs ? 'done' : 'empty',"),
         'a keep-jobs compile must hold the completed state so the saved jobs stay listed');
       assert(compile.includes('...(retainSavedJobs ? { savedJobsRescore: rescoreMarker, savedJobsCareerClearedAt: null } : {}),'),

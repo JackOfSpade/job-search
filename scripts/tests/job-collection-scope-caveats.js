@@ -153,17 +153,18 @@ export default [
         'a recency instruction advisory must name the posting-date policy, not a retired editable age control');
       assert(backend.includes('collectionScopeCaveats: collectionScopeCaveatsFromSourceResults(sourceResults)'),
         'main-process source facts are returned separately from scrape warnings');
-      assert(search.includes('collectionScopeCaveats: searchResult.collectionScopeCaveats')
-        && search.includes('collectionScopeCaveats: searchResult?.collectionScopeCaveats')
+      const coordinatorRun = readFileSync(new URL('../../apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js', import.meta.url), 'utf8');
+      assert(coordinatorRun.includes('normalizeCollectionScopeCaveats(result.collectionScopeCaveats)')
+        && coordinatorRun.includes('collectionScopeCaveats: caveats')
         && search.includes('collectionScopeCaveats={data.collectionScopeCaveats || []}'),
-      'fresh and resumed results both carry the caveat to DoneState');
+      'a Coordinator run carries its caveats to the card state that DoneState shows');
       assert((search.match(/collectionScopeCaveats: collectionScopeCaveatsForSavedJobReanalysis\(runData\)/g) || []).length === 2,
         'both successful saved-job re-analysis terminal paths retain their prior collection caveat');
       assert(backend.includes('resumedCollectionScopeCaveats = collectionScopeCaveatsFromCompletedManifestSources(priorSources)')
         && backend.includes('hydrateCollectionScopeCaveatsIntoSourceResults(sourceResults, resumedCollectionScopeCaveats)'),
       'a completed source’s durable caveat is rehydrated before resumed terminal results are derived');
-      assert((search.match(/collectionScopeCaveats: \[\]/g) || []).length >= 3,
-        'a fresh run, Reset, and Clear career files each remove stale caveats');
+      assert((search.match(/collectionScopeCaveats: \[\]/g) || []).length >= 2 && coordinatorRun.includes('collectionScopeCaveats: []'),
+        'a fresh Coordinator run, Reset, and Clear career files each remove stale caveats');
       assert(done.includes('Search limitations ({historicalNoticeCount})')
         && done.includes('<details')
         && done.includes('Glassdoor may reflect this computer&apos;s browsing region.')

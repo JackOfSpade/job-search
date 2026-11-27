@@ -9216,15 +9216,6 @@ export default [
         && preflight.includes('no prior results were changed'),
       'an all-inapplicable source selection must fail visibly before run staging/snapshot work');
 
-      const renderer = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
-      const dispositionStart = renderer.indexOf('const handlePostSearchResult = useCallback');
-      const dispositionEnd = renderer.indexOf('const runPipeline = useCallback', dispositionStart);
-      const disposition = renderer.slice(dispositionStart, dispositionEnd);
-      assert(!disposition.includes('existingResults.length > 0')
-        && disposition.includes('saveJobAnalysisSnapshot?.({\n          jobs: []')
-        && disposition.includes('scoredJobs: []')
-        && disposition.includes("rerunOutcome: 'no-new-results'"),
-      'a valid zero-new rerun must replace prior results and its analysis snapshot with the empty current run');
       return { preflight: true, transactionalEmpty: true };
     },
 },
@@ -9235,15 +9226,6 @@ export default [
       const doneState = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8');
       const backend = readJobsSources('jobs', 'searchHandlers');
       const sourceCard = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSourceCardNode.jsx'), 'utf8');
-      const dispositionStart = renderer.indexOf('const handlePostSearchResult = useCallback');
-      const dispositionEnd = renderer.indexOf('const runPipeline = useCallback', dispositionStart);
-      const disposition = renderer.slice(dispositionStart, dispositionEnd);
-      assert(disposition.includes('scoredJobs: []')
-        && disposition.includes('finalSourceCounts: {}')
-        && disposition.includes('resultCount: 0')
-        && disposition.includes('totalScoredCount: 0')
-        && disposition.includes('scrapedCount: 0'),
-      'zero-new disposition clears every prior result summary');
       assert(!renderer.includes('data.rerunNotice ? (')
         && !renderer.includes("title: 'No new jobs'")
         && doneState.includes("jobsLabel(count, 'new job', 'new jobs')")
@@ -9258,31 +9240,15 @@ export default [
         && backend.includes('count: data.jobs.length')
         && sourceCard.includes('count  = liveProgress.count'),
       'provider-level raw diagnostics stay separate from the source-card-aligned gathered total');
-      const freshStart = renderer.indexOf('const visibleGatheredCount = searchResult.gatheredCount');
-      const freshEnd = renderer.indexOf('const startProcessing = useCallback', freshStart);
-      const resumeStart = renderer.indexOf('const visibleGatheredCount = searchResult.gatheredCount', freshStart + 1);
-      const resumeEnd = renderer.indexOf('} catch (error)', resumeStart);
-      assert(freshStart >= 0 && freshEnd > freshStart
-        && renderer.slice(freshStart, freshEnd).includes('gatheredCount: visibleGatheredCount')
-        && resumeStart >= 0 && resumeEnd > resumeStart
-        && renderer.slice(resumeStart, resumeEnd).includes('gatheredCount: visibleGatheredCount'),
-      'fresh and crash-resume paths pass the source-card-aligned gathered count to every visible terminal state');
-      const pausedStart = renderer.indexOf('const handlePostSearchResult = useCallback');
-      const pausedEnd = renderer.indexOf('const runPipeline = useCallback', pausedStart);
-      const pausedPath = renderer.slice(pausedStart, pausedEnd);
       const resumeScoringStart = renderer.indexOf('const resumeScoring = useCallback');
-      const resumeScoringEnd = renderer.indexOf('const handleResumeRun = useCallback', resumeScoringStart);
+      const resumeScoringEnd = renderer.indexOf('resumeScoringRef.current = resumeScoring;', resumeScoringStart);
       const resumeScoringPath = renderer.slice(resumeScoringStart, resumeScoringEnd);
-      assert(pausedPath.includes('gatheredCountRef.current = gatheredCount ?? foundJobs.length')
-        && pausedPath.includes('gatheredCount: gatheredCount ?? foundJobs.length')
-        && resumeScoringPath.includes('pausedGatheredCount = gatheredCountRef.current')
+      assert(resumeScoringPath.includes('pausedGatheredCount = gatheredCountRef.current')
         && resumeScoringPath.includes('gatheredCount: pausedGatheredCount'),
       'a sources-ready pause preserves the source-card-aligned total through same-tick Solve/Skip into resumed scoring');
-      assert((pausedPath.match(/if \(saved && !saved\.saved\)/g) || []).length === 1
-        && (resumeScoringPath.match(/if \(saved && !saved\.saved\)/g) || []).length === 1
-        && !pausedPath.includes('if (saved && !saved.success)')
+      assert((resumeScoringPath.match(/if \(saved && !saved\.saved\)/g) || []).length === 1
         && !resumeScoringPath.includes('if (saved && !saved.success)'),
-      'both empty-run snapshot paths check the save-job-analysis-snapshot response contract (`saved`), so a successful write cannot emit a false failure');
+      'the empty-run snapshot path checks the save-job-analysis-snapshot response contract (`saved`), so a successful write cannot emit a false failure');
       assert(resumeScoringPath.includes('saveJobAnalysisSnapshot?.({\n          jobs: []')
         && resumeScoringPath.includes('Failed to save paused empty-run analysis snapshot')
         && resumeScoringPath.includes("rerunOutcome: 'no-new-results'")
@@ -9319,20 +9285,6 @@ export default [
         && sourceCardResolvePath.includes(': resolvedCount')
         && !sourceCardResolvePath.includes('sourceCountDelta'),
       'resolved source cards emit zero gathered delta for replacement/re-match work and the resolved count only for incremental recovery; the hub consumes that explicit delta rather than a transient card count');
-      const backgroundStart = renderer.indexOf('const triggerUSAJobsBackgroundSearch = useCallback');
-      const backgroundEnd = renderer.indexOf('const handleJobsSettingsChange = useCallback', backgroundStart);
-      const backgroundPath = renderer.slice(backgroundStart, backgroundEnd);
-      const pipelineStart = renderer.indexOf('const runPipeline = useCallback');
-      const pipelineEnd = renderer.indexOf('const startProcessing = useCallback', pipelineStart);
-      const pipelinePath = renderer.slice(pipelineStart, pipelineEnd);
-      const processingStartAt = pipelinePath.indexOf('processingToken = processingRunsRef.current.start();');
-      const processingBusyAt = pipelinePath.indexOf("return searchRunOutcome('busy'", processingStartAt);
-      const gatheredResetAt = pipelinePath.indexOf('gatheredCountRef.current = 0', processingBusyAt);
-      assert(backgroundStart >= 0 && backgroundEnd > backgroundStart
-        && !backgroundPath.includes('gatheredCountRef.current = 0')
-        && processingStartAt >= 0 && processingBusyAt > processingStartAt
-        && gatheredResetAt > processingBusyAt,
-      'a USAJobs background refresh never touches the aggregate gathered counter, while a top-level pipeline resets it only after its processing-token gate');
       return { replaced: true, notice: false, label: 'new jobs', rawDiagnostics: 90, visibleGathered: 3 };
     },
   },
@@ -10261,12 +10213,9 @@ export default [
         && sourceCard.includes('const hubDataAtClick = getNode(data.hubId)?.data || {};')
         && !sourceCard.includes('progress?.jobRunId || requestedHubData.jobRunId || null'),
       'a source-card Solve keeps its sticky per-source token, with only the narrowly-proven legacy sources-ready gate allowed to recover a missing persisted token');
-      const jobSearchRenderer = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       assert(sourceCard.includes('progressRunGuardRef.current.accepts(payload?.jobRunId)')
-        && sourceCard.includes('progressRunGuardRef.current.retireActive()')
-        && jobSearchRenderer.includes('jobRunId: jobRunIdRef.current || null')
-        && jobSearchRenderer.includes('resumeSourceProgress(offer.runId || null);'),
-      'source cards and warning-sync seeds reject late progress from retired runs, while the exact Resume path reopens its verified token');
+        && sourceCard.includes('progressRunGuardRef.current.retireActive()'),
+      'source cards reject late progress from retired runs');
       return { terminal, advanced, cleared };
     },
   },
@@ -10304,7 +10253,6 @@ export default [
       'a failed recovery-checkpoint write leaves an informative, skippable block but cannot render another Solve loop');
 
       const sourceCard = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSourceCardNode.jsx'), 'utf8');
-      const hub = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       assert(sourceCard.includes("document.addEventListener('job-source-warning-sync'")
         && sourceCard.includes('(!hasWarn || warningBlocksScoring)')
         && sourceCard.includes('replaceMatchingItems'),
@@ -10318,9 +10266,9 @@ export default [
         && jobsBackend.includes('filterJobsByDescriptionEvidence')
         && jobsBackend.includes('not scored or marked seen'),
       'ZipRecruiter external listing URLs are read once for text without any application-form automation');
-      assert(hub.includes("hubState === 'sources-ready' || hasGatingWarning")
-        && hub.includes("new CustomEvent('job-source-warning-sync'"),
-      'a review-gated source card cancels clean-card auto-dismiss and receives the derived warning');
+      const coordinatorCards = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobcoordinator/useCoordinatorSourceCards.js'), 'utf8');
+      assert(coordinatorCards.includes("new CustomEvent('job-source-warning-sync'"),
+      'the Coordinator hands a source card its derived warning');
 
       const finalWarnings = filterHandledJobSourceWarnings(
         [zipBlocked, ordinaryThrottle],
@@ -10374,10 +10322,7 @@ export default [
         && !jobsIpc.includes('providerRecoveryCheckpointReady')
         && jobsIpc.includes('if (canvasFilePath && !providerPhaseOnly) {'),
       'provider-boundary admission does not create a raw recovery snapshot, and provider-only recovery stays fenced until explicit Resume creates the normal checkpoint');
-      const jobSearchRenderer = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
-      assert(jobSearchRenderer.includes('providerPhaseAwaitingResume: true')
-        && jobSearchRenderer.includes('providerPhaseAwaitingResume: false')
-        && sourceCard.includes('const hubProviderPhaseAwaitingResume = useStore(')
+      assert(sourceCard.includes('const hubProviderPhaseAwaitingResume = useStore(')
         && sourceCard.includes("const [providerRecoveryReadiness, setProviderRecoveryReadiness] = useState({")
         && sourceCard.includes("status: 'pending'")
         && sourceCard.includes("const savedReady = exactRun && run?.stage === 'gathered';")
@@ -10475,21 +10420,7 @@ export default [
       assert(focusedQueueFailure.filteredLogs.length === 1
         && focusedUnrelatedCardNoise.filteredLogs.length === 0,
       'JOBRESOLVE includes the renderer queue/IPC failure signature without admitting unrelated JobSource card logs');
-      const postSearchStart = hub.indexOf('const handlePostSearchResult = useCallback');
-      const postSearchEnd = hub.indexOf('const runPipeline = useCallback', postSearchStart);
-      const postSearch = hub.slice(postSearchStart, postSearchEnd);
-      assert(postSearch.includes('saved?.success === true')
-        && postSearch.includes('saved?.saved === true')
-        && postSearch.includes('saved?.recoveryCheckpointSaved === true')
-        && postSearch.includes('saved?.meta?.runId === jobRunId')
-        && postSearch.includes('saveDescriptionRecoveryCheckpoint: true')
-        && postSearch.includes("outcome: searchRunOutcome('cancelled', { runId: jobRunId })")
-        && postSearch.includes('reconcileJobSourceWarnings(')
-        && postSearch.includes('descriptionRecoveryCheckpointWriteFailureWarning(warning)')
-        && postSearch.includes('return { shouldScore: true, warnings: latestWarnings };')
-        && hub.includes('const finalWarnings = postSearchResult.warnings;')
-        && hub.includes('scrapeWarnings: finalWarnings'),
-      'post-search snapshot settlement rechecks cancellation and in-search Skip overrides, returns the reconciled warning list to scoring, and blocks only a strict source whose checkpoint receipt is unsafe');
+      const hub = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const completionStart = hub.indexOf('const completeJobRun = useCallback');
       const completionEnd = hub.indexOf('const [savedAnalysisMeta', completionStart);
       const completion = hub.slice(completionStart, completionEnd);
@@ -10499,8 +10430,7 @@ export default [
       const compactHub = hub.replace(/\s+/g, ' ');
       assert(completion.includes('nodeId: id,')
         && completion.includes('operationAuthority: operationAuthority || operationAuthorityFor(analysisOperation)')
-        && compactHub.includes('discardJobRun?.({ canvasFilePath, nodeId: id, runId')
-        && compactHub.includes('discardJobRun({ canvasFilePath, nodeId: id, runId'),
+        && compactHub.includes('discardJobRun?.({ canvasFilePath, nodeId: id, runId'),
       'run completion and discard requests identify the owning hub so checkpoint cleanup cannot cross multi-hub boundaries');
 
       return { zipAction: jobSourceWarningAction(zipPartial), remaining: finalWarnings.map(w => w.sourceId) };
@@ -10621,17 +10551,13 @@ export default [
       'tree bands express hiring-fit ranges without percentage/probability notation');
       assert(scoreCalls.length >= 1 && scoreCalls.every(call => call.includes('careerData:')),
         'every renderer score handoff, including saved-job re-analysis, includes raw career evidence alongside the compact profile');
-      assert(snapshotWrites.length >= 3 && snapshotWrites.every(call => /\bcareerData\b/.test(call)),
+      assert(snapshotWrites.length >= 1 && snapshotWrites.every(call => /\bcareerData\b/.test(call)),
         'saved-scrape snapshots retain raw career evidence for resumed scoring');
       const compileStart = search.indexOf('const compileCareerFiles = useCallback');
-      const providerStart = search.indexOf('const runPipeline = useCallback');
-      const compiler = search.slice(compileStart, search.indexOf('const startProcessingWithProfile', compileStart));
-      const provider = search.slice(providerStart, search.indexOf('const startProcessing = useCallback', providerStart));
+      const compiler = search.slice(compileStart, search.indexOf('compileCareerFilesRef.current = compileCareerFiles;', compileStart));
       assert(compiler.includes('const parseResult = await window.electronAPI.parseCareerData')
-        && compiler.includes("status: 'compiled'")
-        && provider.includes('careerSnapshotId: pinnedCareerSnapshotId')
-        && provider.includes('suppliedCareerSnapshotId !== pinnedCareerSnapshotId'),
-      'fresh career files must compile into an approved snapshot before the provider pipeline uses that pinned snapshot, rather than exposing parsed mutable data through React state');
+        && compiler.includes("status: 'compiled'"),
+      'fresh career files must compile into an approved snapshot (a Coordinator run then pins it), rather than exposing parsed mutable data through React state');
       assert(search.includes('const careerData = snapshot?.careerData || laneTurnData.careerData || \'\';')
         && search.includes('if (!snapshot || !profile || savedJobs.length === 0')
         && !search.includes('if (!snapshot || !profile || !careerData || savedJobs.length === 0)'),
@@ -10648,7 +10574,7 @@ export default [
         && search.includes('completeRun: completeSnapshotRun'),
       'saved-scrape scoring completes only its matching staged search run and never clears a tokenless re-analysis snapshot');
       const normalScoreStart = search.indexOf('const runScoringAndSpawn = useCallback');
-      const normalScoreEnd = search.indexOf('const handlePostSearchResult = useCallback', normalScoreStart);
+      const normalScoreEnd = search.indexOf('const compileCareerFiles = useCallback', normalScoreStart);
       const normalScorePath = search.slice(normalScoreStart, normalScoreEnd);
       const linkedInRebuildStart = jobsBackend.indexOf('const persistRecoveryPool = async');
       const linkedInRebuildEnd = jobsBackend.indexOf('if (needEnrich.length > 0)', linkedInRebuildStart);
@@ -10849,42 +10775,12 @@ export default [
     },
   },
 {
-    name: 'Job Search: zero-match completion persists a raw candidate snapshot for restart-safe brief re-evaluation',
+    name: 'Job Search: saved-job re-evaluation persists a raw candidate snapshot for restart-safe brief re-evaluation',
     run: () => {
       const search = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const reanalysisStart = search.indexOf('const handleReanalyze = useCallback');
       const reanalysisEnd = search.indexOf('// Drop the hub\'s career identity', reanalysisStart);
       const reanalysis = search.slice(reanalysisStart, reanalysisEnd);
-      const freshStart = search.indexOf('const finalCollectionScopeCaveats = normalizeCollectionScopeCaveats(searchResult.collectionScopeCaveats);');
-      const freshEnd = search.indexOf('if (SKIP_AI_FOR_TESTING)', freshStart);
-      const fresh = search.slice(freshStart, freshEnd);
-      const resumeStart = search.indexOf('const resumedRunId = searchResult?.runId || offer.runId || null;');
-      const resumeEnd = search.indexOf('return await runScoringAndSpawn({', resumeStart);
-      const resumed = search.slice(resumeStart, resumeEnd);
-
-      const freshSnapshot = fresh.indexOf('const snapshotReceipt = await window.electronAPI?.saveJobAnalysisSnapshot?.({');
-      const freshPreferences = fresh.indexOf('const preferenceResult = await evaluatePreferencesForRun({');
-      const freshCompletion = fresh.indexOf("await completeJobRun(searchResult.runId, 'completed', 'preference-filtered'");
-      assert(freshSnapshot >= 0 && freshPreferences > freshSnapshot && freshCompletion > freshPreferences
-        && fresh.includes('jobs: foundJobs,')
-        && fresh.includes('preferenceCandidatePool: foundJobs,')
-        && fresh.includes('if (snapshotReceipt?.saved !== true)')
-        && fresh.includes("retryOperation: 'resume-scoring'")
-        && !fresh.slice(freshSnapshot, freshCompletion).includes('discardJobAnalysisSnapshot'),
-      'a fresh all-filtered completion must durably write the raw candidate pool before evaluating preferences, retain a no-scrape retry on write failure, and never discard that snapshot before terminal completion');
-
-      const resumeSnapshot = resumed.indexOf('const snapshotReceipt = await window.electronAPI?.saveJobAnalysisSnapshot?.({');
-      const resumePreferences = resumed.indexOf('const preferenceResult = await evaluatePreferencesForRun({');
-      const resumeCompletion = resumed.indexOf("await completeJobRun(resumedRunId, 'completed', 'preference-filtered'");
-      assert(resumeStart >= 0 && resumed.includes('recordCollectionCompletion({ ...searchResult, runId: resumedRunId }, cancelled, admittedResumeCareerSnapshotId, resumeOperation);')
-        && resumeSnapshot >= 0 && resumePreferences > resumeSnapshot && resumeCompletion > resumePreferences
-        && resumed.includes('runId: resumedRunId,')
-        && resumed.includes('jobs: foundJobs,')
-        && resumed.includes('preferenceCandidatePool: foundJobs,')
-        && resumed.includes('if (snapshotReceipt?.saved !== true)')
-        && !resumed.slice(resumeSnapshot, resumeCompletion).includes('discardJobAnalysisSnapshot'),
-      'a crash-resumed all-filtered completion must use its exact saved run token for the completion anchor and preserve the raw candidate snapshot through terminal completion');
-
       assert(reanalysis.includes('const savedCandidatePool = savedPool.length > 0')
         && reanalysis.includes('dedupJobsAcrossSources([...savedPool, ...existingScoredJobs])')
         && reanalysis.includes('const reanalysisRunId = runData.jobRunId || manualAiRunId;')
@@ -10898,7 +10794,7 @@ export default [
         && reanalysis.includes("throw new Error(snapshotResult?.error || 'Failed to save the re-analysis recovery snapshot');")
         && !reanalysis.includes('lastCompletedRunAt'),
       'saved-job re-evaluation must persist even an all-filtered downstream revision with its candidate pool and unique recovery identity, retain the scrape run token, and not alter the scrape/completion anchor');
-      return { freshAndResumedSnapshotsPersisted: true, zeroMatchReevaluationPreservesAnchor: true };
+      return { zeroMatchReevaluationPreservesAnchor: true };
     },
   },
 {
@@ -14125,19 +14021,10 @@ export default [
       'the empty replacement confirmation names its owned card/group impact, defaults to keeping stale children, and advertises Undo recovery');
       assert(bugReportSource.includes('staleReason:') && bugReportSource.includes('combineSignature:'),
         'FULL node diagnostics preserve board stale reason and signature evidence');
-      const terminalZeroStart = jobSearchSource.indexOf('if (foundJobs.length === 0)');
-      const terminalZeroEnd = jobSearchSource.indexOf('return { shouldScore: true, warnings };', terminalZeroStart);
-      assert(terminalZeroStart >= 0 && terminalZeroEnd > terminalZeroStart
-        && /jobCount:\s*0/.test(jobSearchSource.slice(terminalZeroStart, terminalZeroEnd))
-        && jobSearchSource.slice(terminalZeroStart, terminalZeroEnd).includes('gatheredCount: gatheredCount ?? 0')
-        && jobsBackendSource.includes('rawCount: relevanceFunnel.raw'),
-      'terminal empty job searches clear stale jobCount while preserving the provider-level gathered funnel');
-      assert(jobSearchSource.includes("runOrigin = 'rerun-button'")
-        && jobSearchSource.includes("runOrigin: 'manual-ai-resume'")
-        && jobSearchSource.includes('Re-scan requested; career input=')
+      assert(jobsBackendSource.includes('rawCount: relevanceFunnel.raw')
         && jobsBackendSource.includes('runOrigin: normalizedRunOrigin')
         && jobsBackendSource.includes('profileInputMode: normalizedProfileInputMode'),
-      'fresh re-scans and saved manual-AI recovery carry distinct, explicit provenance into main-process diagnostics');
+      'the provider-level gathered funnel and the run provenance (origin, career input) reach the main-process diagnostics');
       return { reason: staleReason(previous, completedZero), zeroSignature: combineSignature(completedZero) };
     },
   },
@@ -17821,7 +17708,6 @@ export default [
       'same-hub scoring progress must require the exact host-issued operation receipt, not merely nodeId');
       assert(jobs.includes('operationAuthority: scoringAuthority,')
         && hub.includes("if (scoreResult?.operationSuperseded === true) return searchRunOutcome('superseded'")
-        && hub.includes("if (searchResult?.operationSuperseded === true) return searchRunOutcome('superseded'")
         && sourceCard.includes('if (result?.operationSuperseded === true) {')
         && sourceCard.includes("solveOutcome = 'fenced';"),
       'host authority supersession must not become a generic score/provider/Solve failure or publish into a newer UI generation');

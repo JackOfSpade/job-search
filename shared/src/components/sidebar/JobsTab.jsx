@@ -2,7 +2,6 @@ import React from 'react';
 import { Briefcase, LayoutGrid, Layers } from 'lucide-react';
 import { DraggableModuleCard } from './DraggableModuleCard';
 import { appAllowsModule } from '../../utils/appRole.js';
-import { isJobCoordinatorEnabled } from '../../utils/jobCoordinatorPlan.js';
 
 export const JobsTab = React.memo(function JobsTab({ handleModuleDragStart }) {
   return (
@@ -18,7 +17,7 @@ export const JobsTab = React.memo(function JobsTab({ handleModuleDragStart }) {
         hoverBgClass="hover:bg-blue-500/5"
         handleModuleDragStart={handleModuleDragStart}
       />}
-      {appAllowsModule('jobcoordinator') && isJobCoordinatorEnabled(window.electronAPI?.featureFlags) && <DraggableModuleCard
+      {appAllowsModule('jobcoordinator') && <DraggableModuleCard
         title="Job Search Coordinator"
         nodeType="jobcoordinator"
         icon={<Layers size={22} className="text-sky-400/50" />}

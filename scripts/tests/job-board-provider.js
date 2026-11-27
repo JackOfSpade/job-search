@@ -157,63 +157,6 @@ export default [
     },
   },
   {
-    name: 'a candidate snapshot failure cannot resurrect fresh or resumed scoring after saved Pause',
-    async run() {
-      const source = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      const anchors = ['// This is the durable boundary between collection and preference',
-        '// Persist the raw gathered universe before preference filtering just as'];
-      const pin = 'a'.repeat(64);
-      for (const anchor of anchors) {
-        const anchorAt = source.indexOf(anchor);
-        const start = source.indexOf('} catch (snapshotError) {', anchorAt) + '} catch (snapshotError) {'.length;
-        const end = source.indexOf('\n      }\n', start);
-        assert(anchorAt >= 0 && end > start, 'the actual candidate snapshot error boundary is available');
-        for (const mode of ['already-paused', 'pause-before-functional-commit', 'active']) {
-          let cancelled = mode === 'already-paused';
-          const gathered = [{ id: 'gathered-job' }];
-          const priorPending = [{ id: 'saved-pending-job' }];
-          const hub = { data: { hubState: 'empty', jobRunId: 'saved-run', careerSnapshotId: pin,
-            pendingJobs: priorPending, manualAiResume: { runId: 'manual-run', pausedByUser: true } } };
-          const before = JSON.stringify(hub.data);
-          const queuedUpdates = [];
-          const ref = current => ({ current });
-          const apply = update => { const patch = typeof update === 'function' ? update(hub) : update; if (patch) Object.assign(hub.data, patch); };
-          const env = { currentId: 'hub', getNode: () => hub, cancelled: () => cancelled,
-            snapshotError: new Error('Synthetic storage failure'), searchResult: { runId: 'saved-run' }, resumedRunId: 'saved-run',
-            pinnedCareerSnapshotId: pin, admittedResumeCareerSnapshotId: pin, foundJobs: gathered,
-            activeCareerData: 'synthetic career data', liveData: { careerData: 'synthetic career data' },
-            activeJobPreferences: '', jobPreferencesInterpretation: null,
-            visibleGatheredCount: 3, finalWarnings: [], finalCollectionScopeCaveats: [],
-            pendingJobsRef: ref(priorPending), gatheredCountRef: ref(2), scrapeWarningsRef: ref([]),
-            exactJobRunCareerSnapshotBindingMatches: (data, expected) => data.jobRunId === expected.runId && data.careerSnapshotId === expected.careerSnapshotId,
-            updateGlobal: (_id, update) => mode === 'pause-before-functional-commit' ? queuedUpdates.push(update) : apply(update),
-            waitForJobRendererCommit: async args => {
-              if (mode === 'pause-before-functional-commit') {
-                cancelled = true;
-                queuedUpdates.splice(0).forEach(apply);
-              }
-              return args.isCurrent() && args.isCommitted();
-            },
-            waitForRendererCommitFrame: async () => {}, EventLogger: { error() {} },
-            searchRunOutcome: (status, details) => ({ status, ...details }),
-          };
-          const failureBoundary = runInNewContext(`(async () => { ${source.slice(start, end)} })`, env);
-          const outcome = await failureBoundary();
-          if (mode === 'active') {
-            assert(outcome.status === 'paused' && hub.data.hubState === 'sources-ready'
-              && hub.data.pendingJobs === gathered && env.pendingJobsRef.current === gathered,
-            'an active storage failure still offers retry against the exact gathered rows');
-          } else {
-            assert(['cancelled', 'superseded'].includes(outcome.status) && JSON.stringify(hub.data) === before
-              && env.pendingJobsRef.current === priorPending && env.gatheredCountRef.current === 2,
-            `${anchor}: ${mode} keeps the saved Pause receipt and never resurrects scoring state or refs`);
-          }
-        }
-      }
-      return { freshAndResumed: true, immediateAndDeferredPause: true, activeRetryRetained: true };
-    },
-  },
-  {
     name: 'paused scoring respects live locks before both populated scoring and empty finalization lane turns',
     async run() {
       const source = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
@@ -359,19 +302,6 @@ export default [
         { providerGathered: false }, { runId: 'another-run' }, { careerSnapshotId: 'b'.repeat(64) },
         { operationAuthority: { semanticBase: { ...offer.operationAuthority.semanticBase, kind: 'search' } } },
       ]) assert(!hasCheckpointedPostCollectionAnalysis({ ...offer, ...changed }), 'an unfinished provider phase or another generation must not borrow this proof');
-      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      const route = search.slice(search.indexOf('if (hasCheckpointedPostCollectionAnalysis(offer))'), search.indexOf('const admissionToken = Symbol(`resume-job-search'));
-      let called = 0;
-      const context = { offer, providerPhaseOnly: true, id: 'hub', manualAiRunId: 'saved-ai', queueManagedByBoard: true,
-        parentCancelled: () => false, orchestratorNodeId: 'board', EventLogger: { log() {} },
-        searchRunOutcome: (status, details) => ({ status, ...details }), hasCheckpointedPostCollectionAnalysis,
-        resumeSavedScrapeRef: { current: args => { called++; return args; } } };
-      const run = () => runInNewContext(`(function(){${route}})()`, context);
-      assert(run().reason === 'awaiting-explicit-ai-continue' && called === 0, 'restart must wait for explicit Continue before AI analysis');
-      context.providerPhaseOnly = false;
-      const result = run();
-      assert(called === 1 && result.expectedRunId === 'saved-run' && result.predecessor === offer.operationAuthority
-        && result.manualAiRunId === 'saved-ai', 'Continue must reopen only this exact saved analysis and accepted AI run');
     },
   },
   {
@@ -415,19 +345,16 @@ export default [
         && !careerSnapshotBindingMatches(node.data.resolvedRolesMeta, replacementSnapshotId),
       'a retained role plan becomes unusable when its career snapshot id changes');
       const renderer = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      assert(renderer.includes('roleLockMatchesBrief(laneTurnData, pinnedCareerSnapshotId)')
-        && renderer.includes('queryCareerSnapshotId: pinnedCareerSnapshotId')
-        && renderer.includes('pendingCareerSnapshotId: pinnedCareerSnapshotId')
-        && renderer.includes('preferenceCareerSnapshotId: resolvedCareerSnapshotId')
+      // Every scrape prepares its member through one function now (shared with the Coordinator).
+      const prep = readFileSync(new URL('../../shared/src/utils/jobSearchRunPrep.js', import.meta.url), 'utf8');
+      assert(prep.includes('roleLockMatchesBrief(data, careerSnapshotId)')
+        && prep.includes('queryCareerSnapshotId: careerSnapshotId')
+        && prep.includes('careerDerivedSnapshotId: careerSnapshotId'),
+      'the shared run preparation must persist exact snapshot metadata for reusable role and query/location artifacts');
+      assert(renderer.includes('preferenceCareerSnapshotId: resolvedCareerSnapshotId')
         && renderer.includes('scoringCareerSnapshotId: resolvedCareerSnapshotId'),
-      'the renderer must persist exact snapshot metadata for reusable role, query/location, paused preference, and scored artifacts');
-      const countryBranchStart = renderer.indexOf('const canonicalCountry = canReuseQueries');
-      const countryBranchEnd = renderer.indexOf('// Step 3: Search', countryBranchStart);
-      const countryBranch = renderer.slice(countryBranchStart, countryBranchEnd);
-      assert(countryBranchStart >= 0
-        && countryBranch.includes("? (laneTurnData.canonicalCountry || '')")
-        && countryBranch.includes(": (queriesResult.canonicalCountry || '')")
-        && !countryBranch.includes('|| laneTurnData.canonicalCountry'),
+      'the renderer must persist exact snapshot metadata for paused preference and scored artifacts');
+      assert(prep.includes("const canonicalCountry = reusedQueries ? (data.canonicalCountry || '') : (queriesResult.canonicalCountry || '');"),
       'a fresh remote-only result with an empty canonical country must not inherit a country retained for a replaced snapshot');
       assert(renderer.includes('const admittedCareerSnapshotId = normalizedJobCareerSnapshotId(careerSnapshotId)')
         && renderer.includes('careerSnapshotId: admittedCareerSnapshotId')
@@ -520,9 +447,6 @@ export default [
       });
       assert(careerImportCompilationAdmission({ careerImportCompilation: failed }, { generation }).kind === 'failed',
         'source mutation/compile failure remains a compiler retry state and cannot consume provider admission');
-      const renderer = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      assert(renderer.includes("reason: 'career-compiling'"),
-      'a search waits while its career files compile instead of running without them');
       return { compilingDeferred: true, staleCompletionFenced: true, approvedPinned: true, failedRetryable: true };
     },
   },
@@ -570,7 +494,6 @@ export default [
       const careerRouteStart = renderer.indexOf('if (isCareerCompilationTask(resume?.task)) {');
       const sidecarRouteStart = renderer.indexOf('if (!canvasFilePath || !window.electronAPI?.peekJobRun)', careerRouteStart);
       const careerRoute = renderer.slice(careerRouteStart, sidecarRouteStart);
-      const preSearchRouteStart = renderer.indexOf('const preSearchRecovery = manualAiPreSearchRecoveryForResume', sidecarRouteStart);
       const compilerStart = renderer.indexOf('const compileCareerFiles = useCallback');
       const compilerEnd = renderer.indexOf('  useEffect(() => {\n    compileCareerFilesRef.current = compileCareerFiles;', compilerStart);
       const compiler = renderer.slice(compilerStart, compilerEnd);
@@ -582,7 +505,6 @@ export default [
           && careerRoute.includes('generation: compilation.generation')
           && careerRoute.includes('manualAiRunId: resume.runId')
           && !careerRoute.includes('startProcessingRef.current')
-          && preSearchRouteStart > sidecarRouteStart
           && compiler.includes('const manualAiRunId = requestedManualAiRunId || createManualAiRunId(id);')
           && compiler.includes('const exactRecoveryStillOwns')
           && compiler.includes('!exactRecoveryMarkerStillOwns(getNode(id)?.data || {})')
@@ -1769,13 +1691,9 @@ export default [
       const savedPanelStart = search.indexOf('const savedAnalysisPanel = shouldShowSavedAnalysisPanel && compactSavedRunTools && hasCompactSavedRunTool ? (', recoveryStart);
       const resumeBannerStart = search.indexOf('const resumeBanner = showUnfinishedRunBanner ? (', savedPanelStart);
       const bannerStart = search.indexOf('const banner = (', resumeBannerStart);
-      const resumeActionableStart = search.indexOf('const resumeRunActionable =');
-      const resumeActionableEnd = search.indexOf('  useEffect(() => {', resumeActionableStart);
       const savedPanel = search.slice(savedPanelStart, resumeBannerStart);
       const resumeBanner = search.slice(resumeBannerStart, bannerStart);
       assert(recoveryStart >= 0
-        && resumeActionableStart >= 0 && resumeActionableEnd > resumeActionableStart
-        && !search.slice(resumeActionableStart, resumeActionableEnd).includes('resumable !== false')
         && search.includes('const shouldShowSavedAnalysisPanel = !!savedAnalysisMeta && !showUnfinishedRunBanner;')
         && !savedPanel.includes('Saved results are kept for reference.')
         && !savedPanel.includes('Start searches from the connected Job Board with Search selected & combine.')
@@ -1783,15 +1701,11 @@ export default [
         && savedPanel.includes("'Re-score saved results'")
         && !savedPanel.includes('Resume saved scrape')
         && savedPanel.includes('onClick={handleOpenSavedPrompt}')
-        && resumeBanner.includes('Resume continues only remaining sources from their per-query checkpoints; an interrupted load-more query may replay from its first view')
-        && resumeBanner.includes('Finish with saved listings skips the remaining sources and moves the retained listings to preferences and scoring.')
-        && resumeBanner.includes('Clear career data is the only way to deliberately remove this checkpoint.')
+        && resumeBanner.includes('Use Clear career data only if you intentionally want to remove it.')
         && !resumeBanner.includes('Start fresh')
-        && resumeBanner.includes('{resumeRunActionable && <button')
-        && resumeBanner.includes('{canFinishWithSavedListings && <button')
-        && resumeBanner.includes('onClick={handleFinishWithSavedListings}')
-        && resumeBanner.includes('>Finish with saved listings</button>'),
-      'an unfinished-run banner must suppress the competing Saved Scrape card; an exact offer remains resumable regardless of age, a connected Board owns continuation, and standalone searches expose Resume plus the explicit finish-with-saved-listings choice without a destructive fresh-start action');
+        && !resumeBanner.includes('>Resume</button>')
+        && !resumeBanner.includes('Finish with saved listings'),
+      'an unfinished-run banner must suppress the competing Saved Scrape card; it offers no Resume or Finish (a Coordinator owns every search) and no destructive fresh-start action');
       return { unfinishedBannerSuppressesSavedScrape: true, boardOwnsContinuation: true, exactStaleResumeActionable: true, finishWithSavedListings: true, clearCareerDataOnly: true, disconnectReservationSuppressesActions: true, standaloneRescore: true };
     },
   },
@@ -1803,13 +1717,11 @@ export default [
       const offerEnd = search.indexOf('const shouldShowSavedAnalysisPanel =', offerStart);
       const offer = search.slice(offerStart, offerEnd);
       assert(offerStart >= 0 && offerEnd > offerStart
-        && offer.includes('const recoveryResumeVisible = showUnfinishedRunBanner && resumeRunActionable;')
-        && offer.includes('const recoveryFinishVisible = showUnfinishedRunBanner && canFinishWithSavedListings;')
-        && offer.includes('resumeVisible: recoveryResumeVisible,')
-        && offer.includes('resumeEnabled: recoveryResumeVisible && !controlsLocked,')
-        && offer.includes('finishVisible: recoveryFinishVisible,')
-        && offer.includes('finishEnabled: recoveryFinishVisible && !controlsLocked,'),
-      'a valid checkpoint suppressed by module queue, terminal finalization, manual-AI priority, Board recovery, or a non-idle hub must report its Resume/Finish controls as not rendered rather than actionable');
+        && offer.includes('resumeVisible: false,')
+        && offer.includes('resumeEnabled: false,')
+        && offer.includes('finishVisible: false,')
+        && offer.includes('finishEnabled: false,'),
+      'a checkpoint on a Job Search card never reports Resume/Finish as visible or enabled: a Coordinator owns the continuation');
       return { bannerGateOwnsActionVisibility: true };
     },
   },
@@ -1835,7 +1747,7 @@ export default [
       const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const panelStart = search.indexOf('const savedAnalysisPanel = shouldShowSavedAnalysisPanel && compactSavedRunTools && hasCompactSavedRunTool ? (');
       const compactEnd = search.indexOf(') : shouldShowSavedAnalysisPanel && !compactSavedRunTools ? (', panelStart);
-      const panelEnd = search.indexOf('\n\n  // Non-blocking "resume an unfinished run?"', compactEnd);
+      const panelEnd = search.indexOf('\n\n  // A saved checkpoint this card cannot continue', compactEnd);
       const compact = search.slice(panelStart, compactEnd);
       const recovery = search.slice(compactEnd, panelEnd);
       assert(panelStart >= 0 && compactEnd > panelStart && panelEnd > compactEnd
@@ -1975,27 +1887,6 @@ export default [
       `a started crash-resume cannot receive a later queued receipt, got ${JSON.stringify(events)}`);
       resumeLease.release();
 
-      // UI writes can be batched independently of the queue callbacks.  The
-      // renderer therefore needs its own post-await acknowledgement clear,
-      // rather than relying only on onStart's earlier callback.
-      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      const handlerStart = search.indexOf('const handleResumeRun = useCallback');
-      const handlerEnd = search.indexOf('resumeInterruptedRunRef.current = handleResumeRun;', handlerStart);
-      const handler = search.slice(handlerStart, handlerEnd);
-      const acquireAt = handler.indexOf('lease = await moduleRunQueue.acquireModuleRun');
-      const queuedCallbackAt = handler.indexOf("queuedModuleRun: { label: 'Resuming job search', position }", acquireAt);
-      const queueCallbackStartAt = handler.indexOf('onStart: () => {', queuedCallbackAt);
-      const acquireBlockEndAt = handler.indexOf('\n      });', queueCallbackStartAt);
-      const admissionSettledAt = handler.indexOf('if (staleInterruptedResumeBlockedAtLaneStart)', queueCallbackStartAt);
-      const postAdmission = handler.slice(acquireBlockEndAt, admissionSettledAt);
-      const livePeekAt = handler.indexOf('const currentOffer = await window.electronAPI?.peekJobRun', admissionSettledAt);
-      const searchingStateAt = handler.indexOf("hubState: 'searching'", livePeekAt);
-      assert(handlerStart >= 0 && handlerEnd > handlerStart
-        && acquireAt >= 0 && queuedCallbackAt > acquireAt && queueCallbackStartAt > queuedCallbackAt
-        && acquireBlockEndAt > queueCallbackStartAt && admissionSettledAt > acquireBlockEndAt
-        && postAdmission.includes('queuedModuleRun: null')
-        && livePeekAt > admissionSettledAt && searchingStateAt > livePeekAt,
-      'a crash-resume must explicitly clear its own queued receipt after acquireModuleRun resolves and before it reads the durable offer or publishes searching');
       return { queueEvents: events, explicitPostAdmissionClear: true };
     },
   },
@@ -2050,39 +1941,6 @@ export default [
         && afterCleanup.includes('if (lifecycleQuit) await settlePreFenceCanvasBatches();'),
       'a quitting app still offers the stopped resume state and settles the canvas batches, but skips the toast that would vanish with the window');
       return { guard: 'keepSourcesReadyOnQuit', lifecycleQuit: true, exactStoppedRun: true };
-    },
-  },
-  {
-    name: 'Job Search automatic continuations honor Board ownership at admission and lane start',
-    run() {
-      const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-
-      const usaStart = search.indexOf('const triggerUSAJobsBackgroundSearch = useCallback');
-      const usaEnd = search.indexOf('const handleJobsSettingsChange = useCallback', usaStart);
-      const usa = search.slice(usaStart, usaEnd);
-      assert(usaStart >= 0 && usaEnd > usaStart
-        && usa.includes("node?.data?.queuedModuleRun?.label === 'Refreshing USAJobs'")
-        && usa.includes('pendingUSAJobsRefreshRef.current = false;')
-        && usa.includes('USAJobs background search dropped because searches run only from a Job Board.')
-        && !usa.includes('acquireModuleRun')
-        && !usa.includes('searchJobsSingleSource')
-        && !usa.includes('localQueueAdmissionRef')
-        && !usa.includes('usaJobsRefreshAdmissionRef')
-        && !usa.includes('scoredJobs:')
-        && !usa.includes('pendingJobs:')
-        && !usa.includes('hubState:'),
-      'USAJobs background refresh must drop its latch and clear only its own queue marker, never acquiring a lane, contacting the provider, or changing results');
-
-      const usaWakeEffectStart = search.indexOf('// A credentials change may arrive while a recovered Board owns this Search.');
-      const usaWakeEffectEnd = search.indexOf('// (Results-cascade filters', usaWakeEffectStart);
-      const usaWakeEffect = search.slice(usaWakeEffectStart, usaWakeEffectEnd);
-      assert(usaWakeEffect.includes('if (processingRunsRef.current.active || localQueueAdmissionRef.current) return;')
-        && usaWakeEffect.includes('data.queuedModuleRun?.label')
-        && usaWakeEffect.includes('data.queuedModuleRun?.position')
-        && usaWakeEffect.includes('hubState'),
-      'a provider-refresh latch deferred by unrelated local work must react when that workflow leaves its queued/running state and retry after its admission ref is released');
-
-      return { usaJobsBoardFence: true };
     },
   },
   {
@@ -2625,40 +2483,23 @@ export default [
     },
   },
   {
-    name: 'Job Search rechecks platform verification at the live queue turn without blocking Board-owned saved scoring',
+    name: 'Job Search saved-scrape recovery rechecks platform verification at the live queue turn without blocking Board-owned saved scoring',
     run() {
       const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      const pipelineStart = search.indexOf('const runPipeline = useCallback');
-      const pipelineEnd = search.indexOf('const startProcessing = useCallback', pipelineStart);
-      const pipeline = search.slice(pipelineStart, pipelineEnd);
-      const interruptedStart = search.indexOf('const handleResumeRun = useCallback');
-      const interruptedEnd = search.indexOf('resumeInterruptedRunRef.current = handleResumeRun;', interruptedStart);
-      const interrupted = search.slice(interruptedStart, interruptedEnd);
       const savedStart = search.indexOf('const handleResumeSavedScrape = useCallback');
       const savedEnd = search.indexOf('resumeSavedScrapeRef.current = handleResumeSavedScrape;', savedStart);
       const saved = search.slice(savedStart, savedEnd);
-      const rerunStart = search.indexOf('const handleRerun = useCallback');
-      const rerunEnd = search.indexOf('// Quitting the app pauses this card', rerunStart);
 
-      assert(pipelineStart >= 0 && pipelineEnd > pipelineStart
-        && search.includes('const platformsVerifyingRef = useRef(platformsVerifying);')
-        && search.includes('platformsVerifyingRef.current = platformsVerifying;')
-        && pipeline.includes('if (platformsVerifyingRef.current)')
-        && pipeline.includes('|| hasPendingManualAiRetirement(laneTurnData)'),
-      'a fresh search that waited in the shared lane must recheck platform verification before clearing state or contacting providers');
-      assert(interruptedStart >= 0 && interruptedEnd > interruptedStart
-        && interrupted.includes('if (platformsVerifyingRef.current)')
-        && interrupted.includes('|| hasPendingManualAiRetirement(liveData)'),
-      'an interrupted provider run must also consult live verification at its queued turn rather than the render that created its Resume callback');
+      assert(search.includes('const platformsVerifyingRef = useRef(platformsVerifying);')
+        && search.includes('platformsVerifyingRef.current = platformsVerifying;'),
+      'the live verification state stays readable at a queued turn');
       assert(savedStart >= 0 && savedEnd > savedStart
         && saved.includes('|| (platformsVerifyingRef.current)'),
       'standalone saved-scrape recovery must recheck a queued connection gate, while an exact Board-owned scoring replay stays runnable because it uses no platform');
       assert(search.includes('transientReason = null,')
         && search.includes("...(typeof transientReason === 'string' && transientReason ? { transientReason } : {}),"),
       'the child must machine-tag a live verification refusal so the Board can distinguish it from a terminal setup failure');
-      assert(rerunStart >= 0 && rerunEnd > rerunStart,
-      'the re-search path exists before the quit registration');
-      return { queuedFreshVerificationFence: true, interruptedResumeUsesLiveVerification: true, boardSavedReplayBypassesProviderGate: true, verificationRefusalTagged: true, lateGateTagsPreserved: true };
+      return { boardSavedReplayBypassesProviderGate: true, verificationRefusalTagged: true, lateGateTagsPreserved: true };
     },
   },
   {
@@ -2666,7 +2507,7 @@ export default [
     run() {
       const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const compileStart = search.indexOf('const compileCareerFiles = useCallback');
-      const compileEnd = search.indexOf('const startProcessingWithProfile = useCallback', compileStart);
+      const compileEnd = search.indexOf('compileCareerFilesRef.current = compileCareerFiles;', compileStart);
       const compile = search.slice(compileStart, compileEnd);
       const acceptStart = search.indexOf('const acceptCareerFiles = useCallback');
       const nativeDropStart = search.indexOf('const handleDrop = useCallback', acceptStart);
@@ -2679,9 +2520,6 @@ export default [
       const hubRenderStart = search.indexOf('return (\n    <HubContainer');
       const hubRenderEnd = search.indexOf('{/* Processing state */}', hubRenderStart);
       const hubRender = search.slice(hubRenderStart, hubRenderEnd);
-      const pipelineStart = search.indexOf('const runPipeline = useCallback');
-      const pipelineEnd = search.indexOf('const startProcessing = useCallback', pipelineStart);
-      const pipeline = search.slice(pipelineStart, pipelineEnd);
 
       assert(compileStart >= 0 && compileEnd > compileStart
         && compile.includes("window.electronAPI.parseCareerData({ filePaths, nodeId: id, manualAiRunId, forceRecompile: compileOptions.forceRecompile === true, importModule: 'job-search' })")
@@ -2702,9 +2540,9 @@ export default [
         && compile.slice(failureCatch, activeOwnershipClear).includes("return searchRunOutcome('failed'")
         && !compile.slice(failureCatch, activeOwnershipClear).includes('completeManualAiRun(manualAiRunId'),
       'a successful parser-only run must retire only its exact manual-AI marker before a non-error deferred result, while failed/cancelled work retains its recovery marker and finally releases only matching in-memory ownership');
-      assert(accept.includes('if (platformsVerifyingRef.current)')
+      assert(!accept.includes('platformsVerifyingRef') && !accept.includes('startProcessing')
         && accept.includes('compileCareerFilesRef.current?.(valid, {\n      generation: careerImportCapability,'),
-      'a verifying connection check must route an accepted career drop to compilation before any search admission');
+      'an accepted career drop compiles whether or not connections are still verifying, and a drop never starts a search');
       assert(nativeDropStart >= 0 && nativeDropEnd > nativeDropStart
         && !nativeDrop.includes("'platforms-verifying'")
         && !nativeDrop.includes('platformsVerifying')
@@ -2721,11 +2559,7 @@ export default [
         && !hubRender.includes('dropsBlocked={platformsVerifying ||')
         && hubRender.includes('Add résumé, portfolio, or project files while connections finish checking.'),
       'the empty hub must keep its career-file invitation and pointer drop target visible during connection checks');
-      assert(pipeline.includes('if (platformsVerifyingRef.current)')
-        && pipeline.includes("error: 'Its selected platform connections are still being checked.'")
-        && pipeline.indexOf('if (platformsVerifyingRef.current)') < pipeline.indexOf('window.electronAPI.searchJobs({'),
-      'the ordinary start pipeline must still recheck live source readiness before it can call searchJobs after a deferred compilation');
-      return { nativeIngressOpen: true, documentNodeIngressOpen: true, v5SnapshotCompiled: true, searchStillFenced: true };
+      return { nativeIngressOpen: true, documentNodeIngressOpen: true, v5SnapshotCompiled: true };
     },
   },
   {

@@ -2546,7 +2546,6 @@ export default [
       const genericStart = source.indexOf("handleSafe('resolve-job-source'");
       const resumeStart = source.indexOf("handleSafe('resume-job-source'");
       const mergeStart = source.indexOf("ipcMain.handle('record-resolve-merge'", resumeStart);
-      const jobSearchNode = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const sourceCard = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSourceCardNode.jsx'), 'utf8');
       const generic = source.slice(genericStart, resumeStart);
       const resume = source.slice(resumeStart, mergeStart);
@@ -2585,22 +2584,11 @@ export default [
         && resume.includes('const retiredKeys = retiredListingKeys(descriptionEvidence.dropped, boardClosedRetirement(officialResolution));')
         && resume.includes('removedItemKeys: retiredKeys,'),
       'native Indeed resume records the complete funnel, history samples, evidence drops, and run-correlated terminal source events without reactivating the gather pipeline');
-      const postSearchStart = jobSearchNode.indexOf('const handlePostSearchResult');
-      const postSearchEnd = jobSearchNode.indexOf('if (foundJobs.length === 0)', postSearchStart);
-      const postSearch = jobSearchNode.slice(postSearchStart, postSearchEnd);
-      assert(postSearch.includes('const needsDescriptionRecoverySnapshot')
-        && postSearch.includes('blockingWarnings.filter(isDescriptionRecoverySourceWarning)')
-        && postSearch.includes('const strictRecoverySourceIds = new Set(')
-        && postSearch.includes("sourceId === 'google' || sourceId === 'linkedin'")
-        && postSearch.includes('descriptionRecoveryJobs,')
-        && postSearch.includes('runId: jobRunId')
-        && postSearch.includes('saveDescriptionRecoveryCheckpoint: true')
-        && postSearch.includes('operationAuthority: operationAuthorityFor(analysisOperation)')
-        && sourceCard.includes('jobRunId')
+      assert(sourceCard.includes('jobRunId')
         && generic.includes('jobRunId = null')
         && generic.includes('assessDescriptionRecoveryCheckpoint({ snapshot, origin, nodeId, jobRunId, canvasFilePath })')
         && generic.includes('description-recovery-snapshot-stale'),
-      'a Google/LinkedIn pre-score gate persists the current run recovery pool, and Resolve rejects a same-hub snapshot from another run instead of merging stale rows');
+      'Resolve rejects a same-hub snapshot from another run instead of merging stale rows');
       return { kept: evidence.jobs.length, deferred: evidence.dropped.length };
     },
   },

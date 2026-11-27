@@ -11,20 +11,18 @@ import { getAbsorptionRejection } from '../../shared/src/utils/nestedCanvasAbsor
 
 const node = (id, type, data = {}) => ({ id, type, position: { x: 0, y: 0 }, data });
 const edge = (source, target) => ({ id: `${source}-${target}`, source, target });
-const on = { enabled: true };
 const read = file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
 
 export default [
   {
-    name: 'coordinator edges: untouched when no coordinator is involved, refused when gated off',
+    name: 'coordinator edges: untouched when no coordinator is involved, and no option can switch the rules off',
     async run() {
       const nodes = [node('a', 'jobhub'), node('b', 'jobboardlink'), node('c', 'jobcoordinator')];
-      assert.deepEqual(canConnectCoordinatorEdge({ source: 'a', target: 'b' }, nodes, [], { enabled: false }), { ok: true });
-      const off = canConnectCoordinatorEdge({ source: 'c', target: 'a' }, nodes, [], { enabled: false });
-      assert.equal(off.ok, false);
-      assert.ok(off.label);
-      assert.deepEqual(canConnectCoordinatorEdge({ source: 'c', target: 'a' }, nodes, [], on), { ok: true });
-      assert.deepEqual(canConnectCoordinatorEdge({ source: 'b', target: 'c' }, nodes, [], on), { ok: true });
+      assert.deepEqual(canConnectCoordinatorEdge({ source: 'a', target: 'b' }, nodes, []), { ok: true });
+      assert.deepEqual(canConnectCoordinatorEdge({ source: 'c', target: 'a' }, nodes, []), { ok: true });
+      assert.deepEqual(canConnectCoordinatorEdge({ source: 'b', target: 'c' }, nodes, []), { ok: true });
+      // The old `enabled: false` option is gone: a Coordinator pair is judged by the topology rules always.
+      assert.equal(canConnectCoordinatorEdge({ source: 'c', target: 'c2' }, [...nodes, node('c2', 'jobcoordinator')], [], { enabled: false }).ok, false);
     },
   },
   {
@@ -35,12 +33,12 @@ export default [
         node('board', 'jobboard'), node('busy', 'jobhub', { hubState: 'sources-ready' }),
         node('running', 'jobcoordinator', { hubState: 'searching' }),
       ];
-      assert.equal(canConnectCoordinatorEdge({ source: 'c1', target: 'c2' }, nodes, [], on).ok, false);
-      assert.equal(canConnectCoordinatorEdge({ source: 'c1', target: 'board' }, nodes, [], on).ok, false);
-      assert.equal(canConnectCoordinatorEdge({ source: 'c2', target: 'a' }, nodes, [edge('c1', 'a')], on).ok, false);
-      assert.equal(canConnectCoordinatorEdge({ source: 'a', target: 'c1' }, nodes, [edge('c1', 'a')], on).ok, false);
-      assert.equal(canConnectCoordinatorEdge({ source: 'c1', target: 'busy' }, nodes, [], on).ok, false);
-      assert.equal(canConnectCoordinatorEdge({ source: 'running', target: 'a' }, nodes, [], on).ok, false);
+      assert.equal(canConnectCoordinatorEdge({ source: 'c1', target: 'c2' }, nodes, []).ok, false);
+      assert.equal(canConnectCoordinatorEdge({ source: 'c1', target: 'board' }, nodes, []).ok, false);
+      assert.equal(canConnectCoordinatorEdge({ source: 'c2', target: 'a' }, nodes, [edge('c1', 'a')]).ok, false);
+      assert.equal(canConnectCoordinatorEdge({ source: 'a', target: 'c1' }, nodes, [edge('c1', 'a')]).ok, false);
+      assert.equal(canConnectCoordinatorEdge({ source: 'c1', target: 'busy' }, nodes, []).ok, false);
+      assert.equal(canConnectCoordinatorEdge({ source: 'running', target: 'a' }, nodes, []).ok, false);
     },
   },
   {
@@ -49,12 +47,11 @@ export default [
       const e = edge('c', 'a');
       const idle = [node('c', 'jobcoordinator', { hubState: 'done' }), node('a', 'jobhub')];
       const running = [node('c', 'jobcoordinator', { hubState: 'sources-ready' }), node('a', 'jobhub')];
-      assert.deepEqual(canDetachCoordinatorEdges([e], idle, on), { ok: true });
-      assert.equal(canDetachCoordinatorEdges([e], running, on).ok, false);
-      assert.deepEqual(canDetachCoordinatorEdges([e], running, { enabled: false }), { ok: true });
-      assert.deepEqual(canDetachCoordinatorEdges([e], running, { ...on, deletedNodeIds: ['a'] }), { ok: true });
+      assert.deepEqual(canDetachCoordinatorEdges([e], idle), { ok: true });
+      assert.equal(canDetachCoordinatorEdges([e], running).ok, false);
+      assert.deepEqual(canDetachCoordinatorEdges([e], running, { deletedNodeIds: ['a'] }), { ok: true });
       const board = [node('c', 'jobcoordinator', { hubState: 'searching' }), node('l', 'jobboardlink')];
-      assert.deepEqual(canDetachCoordinatorEdges([edge('c', 'l')], board, on), { ok: true });
+      assert.deepEqual(canDetachCoordinatorEdges([edge('c', 'l')], board), { ok: true });
     },
   },
   {
@@ -162,6 +159,41 @@ export default [
       assert.match(read('shared/src/hooks/useCanvasActions.js'), /canConnectCoordinatorEdge/);
       assert.match(read('shared/src/Canvas.jsx'), /canDetachCoordinatorEdges/);
       assert.match(read('apps/job-search/src/nodeTypes.js'), /jobcoordinator: JobCoordinatorNode/);
+    },
+  },
+  {
+    name: 'scraping starts only from the Coordinator: searchJobs( is called from useCoordinatorRun.js and nowhere else in the renderer',
+    async run() {
+      const callers = [];
+      const walk = (dir) => {
+        for (const entry of fs.readdirSync(new URL(`../../${dir}`, import.meta.url), { withFileTypes: true })) {
+          const rel = `${dir}/${entry.name}`;
+          if (entry.isDirectory()) { if (entry.name !== 'node_modules') walk(rel); continue; }
+          if (!/\.(js|jsx)$/u.test(entry.name)) continue;
+          const lines = read(rel).split('\n');
+          // Comments may mention the name; only a call counts.
+          if (lines.some(line => /\bsearchJobs\??\.?\(/u.test(line) && !/^\s*(\/\/|\*|\/\*)/u.test(line))) callers.push(rel);
+        }
+      };
+      for (const dir of ['apps/job-search/src', 'apps/job-board/src', 'shared/src']) {
+        try { walk(dir); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+      }
+      assert.deepEqual(callers, ['apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js']);
+    },
+  },
+  {
+    name: 'no renderer gate reader remains, and a Coordinator is always offered',
+    async run() {
+      for (const file of ['shared/src/utils/nodeFactory.js', 'shared/src/Canvas.jsx', 'shared/src/hooks/useCanvasActions.js',
+        'shared/src/components/sidebar/JobsTab.jsx', 'apps/job-search/src/nodes/JobSearchNode.jsx', 'apps/job-search/src/nodes/JobSourceCardNode.jsx',
+        'apps/job-search/src/nodes/JobCoordinatorNode.jsx', 'apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js']) {
+        const text = read(file);
+        assert.equal(text.includes('isJobCoordinatorEnabled'), false, `${file} must not read the gate`);
+        assert.equal(text.includes('featureFlags'), false, `${file} must not read feature flags`);
+        assert.equal(text.includes('ownerIsCoordinatorMember'), false, `${file} must not send the removed owner flag`);
+      }
+      assert.equal(read('shared/src/utils/jobCoordinatorPlan.js').includes('isJobCoordinatorEnabled'), false);
+      assert.match(read('shared/src/components/sidebar/JobsTab.jsx'), /appAllowsModule\('jobcoordinator'\) && <DraggableModuleCard/u);
     },
   },
 ];

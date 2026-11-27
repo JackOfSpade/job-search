@@ -16,7 +16,6 @@ import { HubContainer } from '../../../../shared/src/components/HubContainer';
 import { HubErrorBanner } from '../../../../shared/src/components/HubErrorBanner';
 import { useEpochCancellation } from '../../../../shared/src/hooks/useEpochCancellation';
 import { useSourceProgress } from '../../../../shared/src/hooks/useSourceProgress';
-import { isJobCoordinatorEnabled } from '../../../../shared/src/utils/jobCoordinatorPlan';
 import { isJobSourceWarningGating, canAutomaticallyResolveJobSourceWarning } from '../../../../shared/src/utils/jobSourceWarningPolicy';
 import { isJobWorkflowDeletionPending, isJobWorkflowRelocationPending } from '../../../../shared/src/utils/nodeDeletionLifecycle';
 import { useJobSearchCoordinator } from '../../../../shared/src/contexts/useJobSearchCoordinator';
@@ -41,26 +40,11 @@ const STATE_LABELS = {
 };
 const PROCESSING_STATES = Object.keys(STATE_LABELS);
 
-function DisabledCoordinator({ data }) {
-  // A saved canvas keeps its Coordinator even while the feature is off; it is
-  // shown but never run, changed or deleted by this window.
-  return (
-    <HubContainer hubState="empty" theme="blue" width={330} minHeight={100} dropsBlocked dropBlockedLabel="Turned off">
-      <div className="flex flex-col items-center gap-1 px-4 py-6 text-center">
-        <Layers size={24} className="text-blue-400/30" />
-        <p className="text-sm text-white/40">{coordinatorLabel(data)}</p>
-        <p className="text-[10px] text-white/30">Job Search Coordinators are turned off in this build. Its settings are kept.</p>
-      </div>
-    </HubContainer>
-  );
-}
-
 export const JobCoordinatorNode = React.memo(function JobCoordinatorNode({ id, data }) {
-  if (!isJobCoordinatorEnabled(window.electronAPI?.featureFlags)) return <DisabledCoordinator data={data} />;
-  return <EnabledCoordinator id={id} data={data} />;
+  return <ActiveCoordinator id={id} data={data} />;
 });
 
-function EnabledCoordinator({ id, data }) {
+function ActiveCoordinator({ id, data }) {
   const { updateNodeData, getNode, getNodes, getEdges } = useReactFlow();
   const nav = useContext(CanvasNavigationContext);
   const updateGlobal = nav?.updateNodeDataGlobally || updateNodeData;

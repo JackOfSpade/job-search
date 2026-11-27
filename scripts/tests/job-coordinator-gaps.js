@@ -15,7 +15,7 @@ import {
 } from '../../apps/job-search/src/nodes/jobcoordinator/preSearchMarker.js';
 import { manualAiPreSearchRecoveryWindow } from '../../apps/job-search/electron/ipc/jobs/collection.js';
 import { orphanSoloRunRefusal } from '../../apps/job-search/electron/ipc/jobs/coordinatorRecovery.js';
-import { isOrphanSoloManifest, orphanSoloManifestAction, orphanSoloManifestMessage } from '../../shared/src/utils/jobOrphanSoloManifest.js';
+import { isOrphanSoloManifest, orphanSoloManifestMessage } from '../../shared/src/utils/jobOrphanSoloManifest.js';
 import { solveIpcFailureMessage } from '../../shared/src/utils/solveIpcFailure.js';
 
 const read = file => fs.readFileSync(file, 'utf8');
@@ -182,7 +182,7 @@ export default [
   },
   // ───────── orphan solo manifests ─────────
   {
-    name: 'orphan run: a single Job Search\'s own unfinished run is recognised, and offers a local finish or a discard, never a continuation',
+    name: 'orphan run: a single Job Search\'s own unfinished run is recognised, and offers only a local discard, never a continuation',
     async run() {
       const offer = { found: true, incomplete: true, nodeId: 'hub', runId: 'r1', memberCount: 0, gatheredCount: 12 };
       assert.equal(isOrphanSoloManifest(offer, 'hub'), true);
@@ -191,9 +191,7 @@ export default [
       assert.equal(isOrphanSoloManifest({ ...offer, nodeId: 'other' }, 'hub'), false);
       assert.equal(isOrphanSoloManifest({ ...offer, incomplete: false }, 'hub'), false);
       assert.equal(isOrphanSoloManifest(null, 'hub'), false);
-      assert.deepEqual(orphanSoloManifestAction(offer), { kind: 'finish-with-saved', savedListings: 12 });
-      assert.deepEqual(orphanSoloManifestAction({ ...offer, gatheredCount: 0 }), { kind: 'discard', savedListings: 0 });
-      assert.match(orphanSoloManifestMessage(offer), /12 listings.*finish with the saved listings or discard/u);
+      assert.match(orphanSoloManifestMessage(offer), /12 listings.*You can discard it/u);
       assert.match(orphanSoloManifestMessage({ ...offer, gatheredCount: 1 }), /1 listing\./u);
       assert.match(orphanSoloManifestMessage({ ...offer, gatheredCount: 0 }), /no listings.*discard it/u);
       const peek = read('shared/electron/ipc/jobs/coreHandlers.js');
@@ -221,19 +219,40 @@ export default [
     },
   },
   {
-    name: 'orphan run: a Coordinator member card offers only the local finish and the confirmed discard, and never auto-resumes or resumes the provider',
+    name: 'orphan run: a Job Search card offers only the confirmed local discard, and never resumes, finishes or continues a provider',
     async run() {
       const node = read('apps/job-search/src/nodes/JobSearchNode.jsx');
-      assert.ok(node.includes('const orphanSoloRun = !!runsThroughCoordinatorReason && isOrphanSoloManifest(resumeOffer, id);'));
-      assert.ok(node.includes('const resumeRunActionable = resumeOfferEligible && !orphanSoloRun;'), 'Resume and the unattended auto-resume are off');
-      assert.ok(node.includes("options?.finishWithSavedListings !== true) {\n      return searchRunOutcome('not-ready'"), 'handleResumeRun refuses a provider continuation');
-      const banner = slice(node, 'const orphanResumeBanner = showUnfinishedRunBanner && orphanSoloRun', ') : null;');
-      assert.ok(banner.includes('Finish with saved listings'));
+      assert.ok(node.includes('const orphanSoloRun = isOrphanSoloManifest(resumeOffer, id);'));
+      for (const gone of ['const handleResumeRun', 'const handleFinishWithSavedListings', 'resumeRunActionable', 'canFinishWithSavedListings', 'Finish with saved listings']) {
+        assert.ok(!node.includes(gone), `${gone} is gone from the card`);
+      }
+      const banner = slice(node, 'const resumeBanner = showUnfinishedRunBanner', ') : null;');
       assert.ok(banner.includes('<TwoStepConfirmButton'), 'discard needs a second click');
-      assert.ok(!banner.includes('>Resume<'));
+      assert.ok(banner.includes('orphanSoloRun &&'), 'only a run this card started on its own can be discarded here');
+      assert.ok(!banner.includes('>Resume<') && !banner.includes('Finish with saved'));
       const discard = slice(node, 'const handleDiscardOrphanRun = useCallback', '[addToast, canvasFilePath, clearAnalysisAuthorityForDestructiveDiscard');
       assert.ok(discard.includes('discardJobRun'));
       for (const forbidden of ['searchJobs', 'resumeJobSource', 'resolveJobSource', 'handleResumeRun']) assert.ok(!discard.includes(forbidden), `discard must not call ${forbidden}`);
+    },
+  },
+  {
+    name: 'a discarded legacy solo continuation is announced once on the card that lists it',
+    async run() {
+      const node = read('apps/job-search/src/nodes/JobSearchNode.jsx');
+      assert.ok(node.includes('Number(listed.discardedLegacySolo) > 0'));
+      assert.ok(node.includes("dedupeKey: `job-search-legacy-continuation-dropped:${id}`"), 'one notice, not one per render');
+    },
+  },
+  {
+    name: 'member leftovers: a queue marker and a pre-search hand-off of a search the card used to run are cleared once on load, with one notice',
+    async run() {
+      const node = read('apps/job-search/src/nodes/JobSearchNode.jsx');
+      const effect = slice(node, '// Leftovers of a search this card ran on its own', '// Listen for individual job-source skips');
+      assert.ok(node.includes("const MOVED_SEARCH_QUEUE_LABELS = new Set(['Job search', 'Resuming job search', 'Resuming saved job search', 'Refreshing USAJobs']);"));
+      assert.ok(effect.includes("retirementReason: 'search-moved-to-coordinator', requireCancellationAck: true"), 'the ledger acknowledges the cancellation first');
+      assert.ok(effect.includes('Old search leftover cleared'), 'one notice');
+      // Coverage and history stay; a saved run keeps its own Discard.
+      for (const kept of ['sourceCoverage', 'lastCompletedRunAt', 'discardJobRun', 'soloSeenRows']) assert.ok(!effect.includes(kept), `${kept} is not touched by the leftover clear`);
     },
   },
   // ───────── removed single-source continuation ─────────

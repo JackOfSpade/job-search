@@ -9,7 +9,6 @@ import { ACTIVE_JOB_SOURCES } from './constants.js';
 import { moduleFingerprint } from '../nodes/jobboard/mergeJobs.js';
 import { findJobContinuationAppliedReceipt } from './jobContinuationReceipt.js';
 import { isJobSearchRunOwnerType } from './jobRunOwner.js';
-import { isOrphanSoloManifest } from './jobOrphanSoloManifest.js';
 
 /**
  * Build a read-only nested workspace index. Nodes below a group are not
@@ -181,56 +180,6 @@ function hasManualStop(data) {
   return data?.manualAiResume?.autoResumeEligible === false
     || data?.marketplaceRunResume?.autoResumeEligible === false
     || data?.marketplaceStatusRunResume?.autoResumeEligible === false;
-}
-
-// Startup can recover every supported provider, including browser-backed
-// Google, Indeed, ZipRecruiter, and Glassdoor. The durable manifest is the
-// safety authority: a manual/human-required source makes the whole offer
-// ineligible before this request can be created. Keep this allow-list anyway
-// so corrupted/unrecognised source ids never reach an unattended dispatch.
-const BACKGROUND_AUTO_RESUME_SOURCE_IDS = new Set(ACTIVE_JOB_SOURCES);
-
-export function backgroundJobResumeRequest(node, offer, canvasFilePath) {
-  const data = node?.data || {};
-  const queries = Array.isArray(offer?.queries) ? offer.queries.filter(query => typeof query === 'string' && query.trim()) : [];
-  const sourceIds = Array.isArray(offer?.unfinishedSourceIds) ? offer.unfinishedSourceIds : [];
-  const location = String(data.canonicalLocation || data.preferredLocation || '').trim();
-  if (
-    offer?.autoResumeEligible === false
-    || offer?.incomplete !== true
-    || !offer?.locationRecorded
-    || location !== String(offer.canonicalLocation || '').trim()
-    || !data.resumeProfile
-    || !data.resumeFingerprint
-    || data.resumeFingerprint !== offer.profileFingerprint
-    || queries.length === 0
-  ) return null;
-  if (sourceIds.some(sourceId => !BACKGROUND_AUTO_RESUME_SOURCE_IDS.has(sourceId))) return null;
-  // Hidden startup recovery advances provider I/O only. Semantic role screens,
-  // preference evaluation, and scoring all belong to an explicitly continued
-  // mounted card. With no unfinished provider there is therefore nothing this
-  // coordinator may advance.
-  if (sourceIds.length === 0) return null;
-  return {
-    queries,
-    nodeId: node.id,
-    searchWindow: offer.searchWindow || null,
-    collectionLimits: data.collectionLimits || null,
-    enabledSourceIds: Array.isArray(data.enabledSourceIds) ? data.enabledSourceIds : undefined,
-    canvasFilePath,
-    preferredLocation: location,
-    rawLocation: String(data.preferredLocation || ''),
-    profileLocations: Array.isArray(data.resumeProfile?.locations) ? data.resumeProfile.locations : [],
-    jobPreferences: offer.jobPreferences || '',
-    preferencePlan: offer.jobPreferencePlan || null,
-    countryScope: data.canonicalCountry || '',
-    resume: true,
-    resumeRunId: offer.runId,
-    profileFingerprint: data.resumeFingerprint,
-    runOrigin: 'crash-resume',
-    profileInputMode: 'stored-profile',
-    providerPhaseOnly: true,
-  };
 }
 
 const sha256HexOrNull = (value) => (typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : null);
@@ -527,24 +476,9 @@ export function createWorkspaceStartupRecoveryCoordinator({
           || !offer.runId
           || offer.autoResumeEligible === false
         ) continue;
-        // A run with no frozen members is an orphan of a single Job Search: search-jobs would refuse the
-        // request, so none is built; the mounted card offers its local finish or discard.
-        const request = isOrphanSoloManifest(offer, node.id) ? null : backgroundJobResumeRequest(node, offer, canvasFilePath);
-        if (!request) {
-          planned.push({ kind: 'jobhub', nodeId: node.id, runId: offer.runId, offer, state: 'awaiting-mounted-recovery' });
-          continue;
-        }
-        const claimKey = `${canvasFilePath}:jobhub:${node.id}:${offer.runId}`;
-        if (claimed.has(claimKey)) continue;
-        claim(claimKey);
-        planned.push({
-          kind: 'jobhub',
-          nodeId: node.id,
-          runId: offer.runId,
-          offer,
-          request,
-          state: 'ready',
-        });
+        // Searches start only from a Job Search Coordinator, so a Job Search's own saved run is never
+        // replayed against a provider here. The mounted card offers its local discard.
+        planned.push({ kind: 'jobhub', nodeId: node.id, runId: offer.runId, offer, state: 'awaiting-mounted-recovery' });
         continue;
       }
 

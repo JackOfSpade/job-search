@@ -15,7 +15,6 @@ import { copyLossNotice, withoutModuleLinks } from '../utils/copyLossNotice';
 import { useJobSearchCoordinator } from '../contexts/useJobSearchCoordinator';
 import { useModuleRunQueue } from '../contexts/useModuleRunQueue';
 import { canConnectCoordinatorEdge } from '../utils/jobCoordinatorConnection.js';
-import { isJobCoordinatorEnabled } from '../utils/jobCoordinatorPlan.js';
 import {
   collectJobBoardsAffectedByDeletion,
   getClearCanvasRetainedNodes,
@@ -57,7 +56,6 @@ export function useCanvasActions({
     if (params.source === params.target) return;
     // Coordinator edges follow their own rules; any other edge passes untouched.
     const verdict = canConnectCoordinatorEdge(params, getNodes(), getEdges(), {
-      enabled: isJobCoordinatorEnabled(window.electronAPI?.featureFlags),
     });
     if (!verdict.ok) {
       addToast?.({ title: 'Can’t connect', description: verdict.label, type: 'info' });

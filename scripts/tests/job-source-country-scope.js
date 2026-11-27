@@ -206,7 +206,7 @@ export default [
     },
   },
   {
-    name: 'recovery country scope: Solve (resolveJobSource) call object carries hub canonicalLocation as preferredLocation',
+    name: 'recovery country scope: Solve (resolveJobSource) sends no single location, so each Coordinator pair keeps its own',
     run: () => {
       const src = readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
       const start = src.indexOf('window.electronAPI.resolveJobSource({');
@@ -219,8 +219,8 @@ export default [
       assert(end > start, 'call argument object closed');
       const region = src.slice(start, end);
       assert(
-        /^\s*preferredLocation:\s*getNode\(data\.hubId\)\?\.data\?\.canonicalLocation\s*\|\|\s*''\s*,/m.test(region),
-        'resolveJobSource passes preferredLocation from the hub canonicalLocation',
+        /^\s*preferredLocation:\s*'',/m.test(region),
+        'resolveJobSource sends no single location: every run is a Coordinator run, and the main process reads each pair\'s own location',
       );
     },
   },

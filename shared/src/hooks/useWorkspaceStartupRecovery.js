@@ -468,80 +468,9 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
           }
         }
 
-        if (entry.kind !== 'jobhub' || entry.state !== 'ready') return entry;
-        // The shared lane is the duplicate-claim fence between workspace
-        // startup and a subsequently mounted node. The request itself is
-        // exact-token guarded again in main; it advances only the safe provider
-        // phase and leaves renderer scoring/manual-AI for the mounted card.
-        let lease = null;
-        // A nested card can mount after this coordinator has discovered it but
-        // before its provider-only request settles. Publish the queue lifecycle
-        // to that card: otherwise its own mount effect sees an idle hub and
-        // queues an identical resume behind this exact request. The duplicate
-        // then keeps the controls locked with a misleading "queued" banner for
-        // the entire (potentially long) browser pass.
-        const priorHubState = ['done', 'sources-ready'].includes(entry.nodeData?.hubState)
-          ? entry.nodeData.hubState
-          : 'empty';
-        const publishQueued = (position) => {
-          updateNodeDataGlobally?.(entry.nodeId, (node) => (
-            node?.data?.locked
-              ? null
-              : { queuedModuleRun: { label: 'Resuming job search', position } }
-          ));
-        };
-        const publishRunning = () => {
-          updateNodeDataGlobally?.(entry.nodeId, (node) => (
-            node?.data?.locked
-              ? null
-              : { hubState: 'searching', queuedModuleRun: null }
-          ));
-        };
-        const publishSettled = ({ providerSettled }) => {
-          updateNodeDataGlobally?.(entry.nodeId, (node) => {
-            // Do not overwrite a later mounted-card action. This coordinator
-            // owns only the state it published above, and its exact main-side
-            // capability already protects the sidecar itself.
-            if (node?.data?.hubState !== 'searching' || node?.data?.queuedModuleRun) return null;
-            return {
-              hubState: priorHubState,
-              queuedModuleRun: null,
-              ...(providerSettled ? { providerPhaseAwaitingResume: true } : {}),
-            };
-          });
-        };
-        try {
-          lease = await moduleRunQueue.acquireModuleRun({
-            nodeId: entry.nodeId,
-            kind: 'jobsearch',
-            lane: 'job-search',
-            label: 'Resume saved job search',
-            onQueued: ({ position }) => publishQueued(position),
-            onQueueUpdate: ({ position }) => publishQueued(position),
-            onStart: publishRunning,
-          });
-          // Do not abort an already-admitted main-process request when the
-          // workspace changes. Its request carries the old exact canvas/run
-          // capability; allowing it to settle keeps that old sidecar coherent
-          // and avoids any generic/destructive cancellation across workspaces.
-          if (cancelled) {
-            // onStart already published `searching`; hand it back.
-            publishSettled({ providerSettled: false });
-            return { ...entry, state: 'cancelled' };
-          }
-          const result = await window.electronAPI?.searchJobs?.(entry.request);
-          if (result?.success === true) {
-            publishSettled({ providerSettled: true });
-            return { ...entry, state: 'provider-settled' };
-          }
-          publishSettled({ providerSettled: false });
-          return { ...entry, state: 'provider-deferred', error: result?.error || 'The saved provider phase did not settle.' };
-        } catch (error) {
-          publishSettled({ providerSettled: false });
-          return { ...entry, state: 'provider-deferred', error: error?.message || String(error) };
-        } finally {
-          lease?.release();
-        }
+        // A Job Search hub never has a provider phase to replay here: its saved run is an orphan (no
+        // Coordinator), planned only for the mounted card. A Coordinator resumes from its own panel.
+        return entry;
       })().catch((error) => {
         // One entry's failing call must not reject the whole plan: the entry
         // is deferred and keeps its saved state for the next startup.

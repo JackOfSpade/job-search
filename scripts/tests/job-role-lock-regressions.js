@@ -17,11 +17,11 @@
 // the same technique already used by scripts/tests/solve-ipc-failure.js and
 // platform-utils.js -- so these tests exercise the REAL current behavior,
 // not a paraphrase of it in prose.
-import { assert, buildPinnedTitleQueryBundle, flattenJobSearchQueries, fs, mergeNonRestorableNodeDataFromLive, normalizeJobPreferencePlan, redactReportEventHistoryLine, resolveSearchRoles, sanitizeJobPreferencePlan, screenJobRolesByTitle, validateJobRoleAuditSubmission } from '../test-dependencies.js';
-import { buildLocationResolutionKey, readLocationResolutionCache, buildLocationResolutionRecord } from '../../shared/src/utils/jobSearchRunPrep.js';
+import { assert, buildPinnedTitleQueryBundle, fs, mergeNonRestorableNodeDataFromLive, normalizeJobPreferencePlan, redactReportEventHistoryLine, resolveSearchRoles, sanitizeJobPreferencePlan, screenJobRolesByTitle, validateJobRoleAuditSubmission } from '../test-dependencies.js';
+import { prepareMemberRun } from '../../shared/src/utils/jobSearchRunPrep.js';
 import { ROLE_SCREEN_MAX_ROWS } from '../../shared/electron/ipc/resultCaps.js';
 import { JOB_ROLE_AUDIT_RATIONALE_MAX_LENGTH } from '../../shared/electron/ipc/aiSchemas.js';
-import { buildJobCareerQueryCacheKey, careerSnapshotBindingMatches, normalizedJobCareerSnapshotId } from '../../shared/src/utils/jobCareerSnapshotBinding.js';
+import { buildJobCareerQueryCacheKey, normalizedJobCareerSnapshotId } from '../../shared/src/utils/jobCareerSnapshotBinding.js';
 
 // Shared minimal-but-schema-valid raw plan builder -- mirrors the `rawPlan`
 // helper already used by the resolveSearchRoles tests in job-run-staging.js,
@@ -561,31 +561,19 @@ export default [
       const titles = ['Software Engineer, AI Features', ...Array.from({ length: 13 }, (_, index) => `Synthetic Engineering Role ${index + 1}`)];
       const preferencePlan = { titles };
       const activeSearchTitles = deriveSearchTitles(preferencePlan);
-      const start = search.indexOf('      let queriesResult = null;');
-      const end = search.indexOf('      const queryModel = queriesResult.queryModel || null;', start);
-      assert(start >= 0 && end > start, 'could not locate actual query selection branch');
+      // The one preparation every scrape uses now: a Coordinator member's brief -> roles -> location -> queries.
       let locationCalls = 0;
-      const runQueries = new Function('deps', `return (async () => {
-        const { canReuseQueries, activeSearchTitles,
-          buildPinnedTitleQueryBundle, flattenJobSearchQueries, window, EventLogger, profile, currentId,
-          buildLocationResolutionKey, readLocationResolutionCache, buildLocationResolutionRecord,
-          pinnedCareerSnapshotId, effectiveManualAiRunId, activePreferredLocation, cancelled,
-          pinnedCareerSnapshotStillCurrent, laneTurnData } = deps;
-        ${search.slice(start, end)}
-        return { allQueries, queriesResult };
-      })();`);
-      const result = await runQueries({
-        canReuseQueries: false, activeSearchTitles, laneTurnData: {},
-        buildPinnedTitleQueryBundle, flattenJobSearchQueries,
-        buildLocationResolutionKey, readLocationResolutionCache, buildLocationResolutionRecord,
-        window: { electronAPI: {
+      const prepared = await prepareMemberRun({
+        data: {}, nodeId: 'synthetic-title-hub', careerSnapshotId: 'a'.repeat(64), profile: {}, careerData: '',
+        resumeFingerprint: 'b'.repeat(64), preferredLocation: '', manualAiRunId: 'synthetic-run',
+        api: {
+          resolveSearchRoles: async () => ({ success: true, plan: preferencePlan }),
           resolveJobSearchLocation: async () => { locationCalls++; return { success: true, canonicalLocation: 'Synthetic Region' }; },
           generateJobQueries: async () => { throw new Error('structured titles must not trigger query generation'); },
-        } },
-        EventLogger: { log() {} }, profile: {}, currentId: 'synthetic-title-hub',
-        pinnedCareerSnapshotId: 'a'.repeat(64), effectiveManualAiRunId: 'synthetic-run', activePreferredLocation: '',
-        cancelled: () => false, pinnedCareerSnapshotStillCurrent: () => true,
+        },
       });
+      assert(activeSearchTitles.length === 14);
+      const result = { allQueries: prepared.flatQueries };
       assert(JSON.stringify(result.allQueries) === JSON.stringify(titles), 'all fourteen structured titles must be searched separately and in order');
       assert(result.allQueries[0] === 'Software Engineer, AI Features', 'commas inside a real title must remain intact');
       assert(locationCalls === 1, 'query selection resolves location once without another role or query resolver call');
@@ -601,8 +589,6 @@ export default [
       const prep = await fs.promises.readFile('shared/src/utils/jobSearchRunPrep.js', 'utf8');
       assert(/import\s*\{[^}]*\b(deriveSearchTitles|hasResolvedRoleLock|careerDerivedStateMatches)\b[^}]*\}\s*from\s*'[^']*jobSearchRunPrep'/.test(search), 'JobSearchNode must import the run-prep helpers from jobSearchRunPrep');
       const deriveSearchTitles = new Function(`${extractFunction(prep, 'function deriveSearchTitles(preferencePlan) {', 'deriveSearchTitles')}\nreturn deriveSearchTitles;`)();
-      const careerDerivedStateMatches = new Function('careerSnapshotBindingMatches',
-        `${extractFunction(prep, 'function careerDerivedStateMatches(source, careerSnapshotId) {', 'careerDerivedStateMatches')}\nreturn careerDerivedStateMatches;`)(careerSnapshotBindingMatches);
       const pinnedCareerSnapshotId = 'a'.repeat(64);
       const resumeFingerprint = 'b'.repeat(64);
       const activeJobPreferences = 'Synthetic engineering roles';
@@ -630,38 +616,22 @@ export default [
         ${search.slice(patchStart, patchEnd)}
         return refreshedRoleLockPatch;
       `);
-      const scanStart = search.indexOf('      const queryCacheKey = buildJobCareerQueryCacheKey({');
-      const scanEnd = search.indexOf('      const queryModel = queriesResult.queryModel || null;', scanStart);
-      assert(scanStart >= 0 && scanEnd > scanStart, 'could not locate the actual cached query selection branch');
-      const scan = new Function('deps', `return (async () => {
-        const { buildJobCareerQueryCacheKey, pinnedCareerSnapshotId, resumeFingerprint, activeJobPreferences,
-          activePreferredLocation, activeSearchTitles, laneTurnData, profile, careerDerivedStateMatches,
-          careerSnapshotBindingMatches, buildPinnedTitleQueryBundle,
-          buildLocationResolutionKey, readLocationResolutionCache, buildLocationResolutionRecord,
-          flattenJobSearchQueries, window, EventLogger } = deps;
-        const currentId = 'synthetic-reanalysis-hub';
-        const effectiveManualAiRunId = 'synthetic-run';
-        const cancelled = () => false;
-        const pinnedCareerSnapshotStillCurrent = () => true;
-        ${search.slice(scanStart, scanEnd)}
-        return { canReuseQueries, allQueries };
-      })();`);
       let locationCalls = 0;
       const runNextScan = async titles => {
         Object.assign(laneTurnData, makePatch({ titles }, laneTurnData, activeJobPreferences, normalizedJobCareerSnapshotId, deriveSearchTitles));
         assert(JSON.stringify(laneTurnData.pinnedTitles) === JSON.stringify(titles), 'reanalysis must update the displayed titles');
-        return scan({
-          buildJobCareerQueryCacheKey, pinnedCareerSnapshotId, resumeFingerprint, activeJobPreferences,
-          activePreferredLocation, activeSearchTitles: deriveSearchTitles(laneTurnData.searchBriefPlan),
-          laneTurnData, profile: {}, careerDerivedStateMatches, careerSnapshotBindingMatches,
-          buildPinnedTitleQueryBundle, flattenJobSearchQueries,
-          buildLocationResolutionKey, readLocationResolutionCache, buildLocationResolutionRecord,
-          window: { electronAPI: {
+        // The scan the Coordinator runs for this member: its saved lock (searchBriefPlan) stands in for the resolver.
+        const prepared = await prepareMemberRun({
+          data: { ...laneTurnData, jobPreferences: activeJobPreferences }, nodeId: 'synthetic-reanalysis-hub',
+          careerSnapshotId: pinnedCareerSnapshotId, profile: {}, careerData: '', resumeFingerprint,
+          preferredLocation: activePreferredLocation, manualAiRunId: 'synthetic-run',
+          api: {
+            resolveSearchRoles: async () => ({ success: true, plan: laneTurnData.searchBriefPlan }),
             resolveJobSearchLocation: async () => { locationCalls++; return { success: true, canonicalLocation: activePreferredLocation }; },
             generateJobQueries: async () => { throw new Error('pinned titles must build their queries locally'); },
-          } },
-          EventLogger: { log() {} },
+          },
         });
+        return { canReuseQueries: prepared.reusedQueries, allQueries: prepared.flatQueries };
       };
       const unchanged = await runNextScan(originalTitles);
       assert(unchanged.canReuseQueries && locationCalls === 0, 'an unchanged ordered title list should reuse its queries');

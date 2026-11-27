@@ -29,7 +29,6 @@ import {CustomizeDialog} from './components/CustomizeDialog';
 
 import { createTextNode } from './utils/nodeFactory';
 import { canDetachCoordinatorEdges } from './utils/jobCoordinatorConnection.js';
-import { isJobCoordinatorEnabled } from './utils/jobCoordinatorPlan.js';
 import { Sidebar } from './components/Sidebar';
 import { getStats, getStatsSignature } from './utils/dashboardStats';
 import { ContextMenu } from './components/ContextMenu';
@@ -665,7 +664,6 @@ export function Canvas() {
   // Coordinator never reaches the refusal.
   const onBeforeDeleteGuarded = useCallback(async (request) => {
     const verdict = canDetachCoordinatorEdges(request?.edges, getNodes(), {
-      enabled: isJobCoordinatorEnabled(window.electronAPI?.featureFlags),
       deletedNodeIds: (request?.nodes || []).map(node => node?.id),
     });
     if (!verdict.ok) {

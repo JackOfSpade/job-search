@@ -180,19 +180,13 @@ export default [
       'a fresh provider completion may atomically claim its null run token, while a stale snapshot or successor token cannot stage coverage');
 
       const source = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
-      const stagingStart = source.indexOf('const recordCollectionCompletion = useCallback');
-      const retryStart = source.indexOf('const retryTerminalFinalization = useCallback', stagingStart);
-      const staging = source.slice(stagingStart, retryStart);
+      const retryStart = source.indexOf('const retryTerminalFinalization = useCallback');
       const retry = source.slice(retryStart, source.indexOf('const [savedAnalysisMeta', retryStart));
-      assert(staging.includes('canClaimJobRunCollectionCompletion(node?.data')
-        && staging.includes("...(node?.data?.jobRunId == null ? { jobRunId: runId } : {})")
-        && staging.includes('runId,')
-        && staging.includes('careerSnapshotId: admittedCareerSnapshotId')
-        && retry.includes('exactJobRunCareerSnapshotBindingMatches(before')
+      assert(retry.includes('exactJobRunCareerSnapshotBindingMatches(before')
         && retry.includes('exactJobRunCareerSnapshotBindingMatches(after')
         && retry.includes('let recoveryCommitAccepted = false')
         && retry.includes('exactJobRunCareerSnapshotBindingMatches(node?.data'),
-      'collection staging and terminal recovery must use the exact executable CAS predicate at each late renderer write');
+      'terminal recovery must use the exact executable CAS predicate at each late renderer write');
       return { snapshotSwapRejected: true, successorRejected: true, recoveryCommitFenced: true };
     },
   },
@@ -585,48 +579,23 @@ export default [
     },
   },
   {
-    name: 'crash resume: auth preflight clears only transient unfinished source cards and preserves Retry token',
+    name: 'crash resume: source-card reset is source-scoped and keeps the exact resume generation',
     run: () => {
-      const search = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const card = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSourceCardNode.jsx'), 'utf8');
-      const resumeStart = search.indexOf('const handleResumeRun = useCallback');
-      const resumeEnd = search.indexOf('resumeInterruptedRunRef.current = handleResumeRun;', resumeStart);
-      const resume = search.slice(resumeStart, resumeEnd);
-      const catchStart = resume.indexOf('} catch (error) {');
-      const catchBlock = resume.slice(catchStart);
-
-      assert(resumeStart >= 0 && resumeEnd > resumeStart
-        && resume.includes('let resumedUnfinishedSourceIds = [];')
-        && resume.includes("source.status !== 'done' && source.status !== 'skipped'")
-        && resume.includes('resumedSourceSummary.flatMap(source => (')
-        && resume.includes("source.status === 'done' || source.status === 'skipped'")
-        && resume.includes('if (!resumingFinishedSavedListings && resumedUnfinishedSourceIds.length > 0)')
-        && !resume.includes("? source.status\n            : 'searching'"),
-      'crash resume restores only durable terminal card progress, clears stale unfinished-card warnings before re-dispatch, and never persists synthetic searching state');
-      assert(catchBlock.includes('if (error?.isLoginGate && resumedUnfinishedSourceIds.length > 0)')
-        && catchBlock.includes("new CustomEvent('job-source-progress-reset'")
-        && catchBlock.includes('sourceIds: resumedUnfinishedSourceIds')
-        && catchBlock.includes('clearPersistedProgress: true')
-        && catchBlock.includes('preserveRunGeneration: true')
-        && !catchBlock.includes('discardJobRun')
-        && !catchBlock.includes('clearJobRun'),
-      'a rejected auth preflight clears only the active resume-card display while retaining the manifest/checkpoint required by Retry');
       assert(card.includes('const sourceIds = event.detail?.sourceIds;')
         && card.includes('!sourceIds.includes(data.sourceId)')
         && card.includes('event.detail?.preserveRunGeneration !== true')
         && card.includes('event.detail?.clearPersistedProgress === true')
         && card.includes('updateNodeData(id, { persistedProgress: null });'),
       'source-card reset is source-scoped, clears stale persisted display state, and does not retire the exact resume generation');
-      return { authFailureCardsIdle: true, manifestRetainedForRetry: true };
+      return { sourceScopedReset: true };
     },
   },
   {
     name: 'crash resume: one logged-out provider blocks only itself while staged and eligible sources continue',
     run: () => {
       const jobs = readJobsSources('jobs', 'searchHandlers');
-      const search = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const card = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSourceCardNode.jsx'), 'utf8');
-      const paused = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchSourcesReadyState.jsx'), 'utf8');
       const preflightStart = jobs.indexOf('const browserJobPlatforms = activeSourceIds');
       const preflightEnd = jobs.indexOf('// Notify frontend that sources are starting.', preflightStart);
       const preflight = jobs.slice(preflightStart, preflightEnd);
@@ -659,17 +628,12 @@ export default [
       assert(jobSourceWarningAction(loginWarning) === 'login-platform'
         && !canAutomaticallyResolveJobSourceWarning(loginWarning)
         && card.includes("if (warningAction === 'login-platform')")
-        && card.includes('window.electronAPI.openLoginWindow({ platformId })')
-        && search.includes('canAutomaticallyResolveJobSourceWarning(w)'),
+        && card.includes('window.electronAPI.openLoginWindow({ platformId })'),
       'a login-required card uses the verified shared-profile login flow and is excluded from Solve all because login does not resume a provider by itself');
-      assert(search.includes('onRetryRemaining={resumeRunActionable')
-        && search.includes('|| searchResult?.hasUnfinishedSources === true')
-        && paused.includes('Retry remaining sources')
-        && paused.includes('Completed and staged work stays intact.')
-        && jobs.includes("phase: pausedSourceIds.length > 0 ? 'sources-blocked' : 'completed'")
+      assert(jobs.includes("phase: pausedSourceIds.length > 0 ? 'sources-blocked' : 'completed'")
         && jobs.includes('pendingSources: pausedSourceIds')
         && jobs.includes('hasUnfinishedSources: finalGatingSourceIds.size > 0'),
-      'the paused hub must offer an exact retry after sign-in, preserve the partial coverage anchor for every remaining gate (not only login), and report blocked sources instead of a false completed gather');
+      'the main process preserves the partial coverage anchor for every remaining gate (not only login), and reports blocked sources instead of a false completed gather');
       return { partialRecovery: true, loginWarningDurable: true, retryRemainingSources: true };
     },
   },
@@ -806,22 +770,14 @@ export default [
         const search = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
         const jobs = `${readJobsSource('jobs')}\n${readJobsSource('searchHandlers')}\n${readJobsSource('coreHandlers')}`;
         const preload = fs.readFileSync(path.resolve('shared/electron/preload.js'), 'utf8');
-        const effectStart = search.indexOf('// Unexpected app/window interruption resumes without another click.');
-        const effectEnd = search.indexOf('const handleFinishWithSavedListings', effectStart);
-        const effect = search.slice(effectStart, effectEnd);
-        assert(effectStart >= 0 && effectEnd > effectStart
-          && effect.includes('offer?.autoResumeEligible === false')
-          && effect.includes('resumeRunActionable')
-          && effect.includes('automaticProviderRequest?.providerPhaseOnly !== true')
-          && effect.includes('handleResumeRun({ offer, providerPhaseOnly: true })')
-          && effect.includes('autoResumedInterruptedRunRef.current === recoveryKey'),
-        'startup recovery must be exact, one-shot, provider-only, and excluded whenever a Job Board owns admission');
+        assert(!search.includes('autoResumedInterruptedRunRef') && !search.includes('handleResumeRun'),
+        'a Job Search card has no startup auto-resume: only a Coordinator resumes a scrape, by an explicit Resume');
         assert(jobs.includes("handleSafe('pause-job-run'")
           && jobs.includes("preflight('activate exact recovery'")
           && jobs.includes('pauseRunForManualResume(canvasFilePath, {')
           && preload.includes("pauseJobRun:    (args) => ipcRenderer.invoke('pause-job-run', args)"),
         'Stop must persist before acknowledgement and every exact continuation must re-arm future crash recovery');
-        return { startupAutoResume: true, explicitStopManual: true, exactGenerationFenced: true };
+        return { explicitStopManual: true, exactGenerationFenced: true };
       } finally {
         await fs.promises.rm(root, { recursive: true, force: true });
       }
@@ -2962,10 +2918,9 @@ export default [
       const queryHandlerStart = jobs.indexOf("handleSafe('generate-job-queries'");
       const queryHandlerEnd = jobs.indexOf("handleSafe('get-last-job-analysis-snapshot'", queryHandlerStart);
       const queryHandler = jobs.slice(queryHandlerStart, queryHandlerEnd);
-      const renderer = await fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       assert(queryHandler.includes('{ profile, careerData, preferredLocation')
         && queryHandler.includes('jobPreferences, profile, careerData, signal')
-        && renderer.includes('careerData: activeCareerData,'),
+        && (await fs.promises.readFile(path.resolve('shared/src/utils/jobSearchRunPrep.js'), 'utf8')).includes('profile, nodeId, preferredLocation, careerData, careerSnapshotId,'),
       'the raw-preferences query IPC fallback receives the same career context as the normal interpreter, while passing only the resulting role direction to query generation');
       return { interpreter: true, evaluator: true, queryFallbackCareerContext: true };
     },
@@ -2977,9 +2932,11 @@ export default [
         fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
         fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
       ]);
-      const pipelineStart = search.indexOf('// Step 2: Query construction');
-      const pipelineEnd = search.indexOf('// Step 3: Search', pipelineStart);
-      const pipeline = search.slice(pipelineStart, pipelineEnd);
+      // Query construction lives in the one shared preparation every scrape uses.
+      const prepSource = await fs.promises.readFile(path.resolve('shared/src/utils/jobSearchRunPrep.js'), 'utf8');
+      const pipelineStart = prepSource.indexOf('let queriesResult;');
+      const pipelineEnd = prepSource.indexOf('const flatQueries = flattenJobSearchQueries', pipelineStart);
+      const pipeline = prepSource.slice(pipelineStart, pipelineEnd);
       // Phase B deleted targetRoleConflict outright: with the standalone
       // Target role box gone, two boxes can no longer contradict each other,
       // so the old "stop the pipeline before queries" guard has nothing left
@@ -2996,31 +2953,17 @@ export default [
       // deterministic post-search gate for a "generated" plan's titles to be
       // exempted from, so the same activeSearchTitles list feeds both query
       // construction here and (via `pinnedTitles` in node data) display.
-      const pinnedBranchAt = pipeline.indexOf('activeSearchTitles.length > 0');
-      const generateAt = pipeline.indexOf('window.electronAPI.generateJobQueries');
+      const pinnedBranchAt = pipeline.indexOf('titles.length > 0');
+      const generateAt = pipeline.indexOf('api.generateJobQueries');
       assert(pinnedBranchAt >= 0 && generateAt >= 0 && pinnedBranchAt < generateAt
-        && pipeline.includes('buildPinnedTitleQueryBundle(activeSearchTitles)'),
+        && pipeline.includes('buildPinnedTitleQueryBundle(titles)'),
       'a Search-Brief-resolved title list must be tried before the exploratory query-generation fallback');
       assert(done.includes("resultDisposition === 'preference-filtered'")
         && done.includes("${jobsLabel(count, 'job')} matched your preferences")
         && done.includes('Match details')
         && done.includes("jobsLabel(filteredPreferenceCount, 'job')} filtered"),
       'an all-filtered terminal state must explain that Job Preferences filtered the results, not imply a zero-result scrape');
-      const resumeStart = search.indexOf('const handleResumeRun = useCallback');
-      const resumeEnd = search.indexOf('resumeInterruptedRunRef.current = handleResumeRun;', resumeStart);
-      const resume = search.slice(resumeStart, resumeEnd);
-      assert(resume.includes("typeof offer.jobPreferences === 'string' ? offer.jobPreferences : ''")
-        && resume.includes('offer.jobPreferencePlan ?? offer.preferencePlan ?? null')
-        && !resume.includes('data.activeJobPreferences ?? data.jobPreferences')
-        && resume.includes('Failed to restore Job Preferences for this resumed search')
-        // The deterministic post-search title gate (and deriveGatePinnedTitles,
-        // its gate-only title deriver) is deleted outright — resume no longer
-        // needs to recompute a pinned-title gate list at all, so this crash-
-        // resume path must NOT reference it.
-        && !resume.includes('deriveGatePinnedTitles')
-        && !resume.includes('targetRoleConflict'),
-      'crash resume must use the manifest’s frozen preferences, safely re-interpret durable raw text only when its saved plan is unavailable, and never reintroduce the retired conflict guard or gate-title deriver');
-      return { conflictGuardRemoved: true, pinnedTitlesPrecedeGeneration: true, allFilteredCopy: true, resumePreferencesFrozen: true };
+      return { conflictGuardRemoved: true, pinnedTitlesPrecedeGeneration: true, allFilteredCopy: true };
     },
   },
   {
@@ -3185,34 +3128,26 @@ export default [
     name: 'ROLE LOCKING: a re-scan reuses roles only while its Search Brief fingerprint still matches, then regenerates roles after an edit',
     run: async () => {
       const search = await fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
-      const lockStart = search.indexOf('let jobPreferencesInterpretation = null;');
-      const lockEnd = search.indexOf('const activePreferredLocation = locationToLegacyText', lockStart);
-      assert(lockStart >= 0 && lockEnd > lockStart, 'the ROLE LOCKING resolution block must exist between the freeze and location resolution');
-      const lockBlock = search.slice(lockStart, lockEnd);
+      // The role-lock resolution is the one shared preparation every scrape uses (a Coordinator member's).
+      const prepFile = await fs.promises.readFile(path.resolve('shared/src/utils/jobSearchRunPrep.js'), 'utf8');
+      const lockStart = prepFile.indexOf('const hasLockedRoles = roleLockMatchesBrief(data, careerSnapshotId);');
+      const lockEnd = prepFile.indexOf('const titles = deriveSearchTitles(plan);', lockStart);
+      assert(lockStart >= 0 && lockEnd > lockStart, 'the ROLE LOCKING resolution block must exist in the shared run preparation');
+      const lockBlock = prepFile.slice(lockStart, lockEnd);
       // Reuse remains free for an unchanged brief, but a brief edit must
       // invalidate its old roles without unlocking locations/limits/sources.
-      const hasLockedAt = lockBlock.indexOf('const hasLockedRoles = roleLockMatchesBrief(laneTurnData, pinnedCareerSnapshotId);');
-      const guardAt = lockBlock.indexOf('if (!hasLockedRoles && window.electronAPI?.resolveSearchRoles) {');
-      const callAt = lockBlock.indexOf('window.electronAPI.resolveSearchRoles({');
-      assert(hasLockedAt >= 0 && guardAt > hasLockedAt && callAt > guardAt,
+      const guardAt = lockBlock.indexOf('if (!hasLockedRoles && api?.resolveSearchRoles) {');
+      const callAt = lockBlock.indexOf('api.resolveSearchRoles({');
+      assert(guardAt >= 0 && callAt > guardAt,
         'resolveSearchRoles must be called when the role plan is absent or its persisted brief fingerprint no longer matches');
       // The lock and its titles are written together, atomically, from the
-      // SAME resolved plan — so reusing searchBriefPlan.titles on a later run
-      // is guaranteed to equal what was persisted into resolvedRoles when the
-      // lock was first established (the two fields can never diverge).
-      assert(lockBlock.includes('resolvedRoles: lockedTitles,')
-        && lockBlock.includes('searchBriefPlan: jobPreferencesInterpretation,')
+      // SAME resolved plan, so the two fields can never diverge.
+      assert(lockBlock.includes('searchBriefPlan: plan,')
+        && lockBlock.includes('resolvedRoles: deriveSearchTitles(plan),')
         && lockBlock.includes('briefFingerprint: activeJobPreferences,'),
         'the freshly-established role plan must persist its titles, plan, and exact brief fingerprint atomically');
-      // PER-RUN title list: SINGLE MODE collapsed the old query/gate split
-      // (deriveQueryTitles + deriveGatePinnedTitles, the latter titleSource-
-      // aware) into one deriveSearchTitles, since there is no more
-      // deterministic post-search gate for a query list to diverge from. It
-      // is derived from jobPreferencesInterpretation — which, on a reused
-      // lock, IS laneTurnData.searchBriefPlan (see the `let` above) — never
-      // from a fresh interpretation.
-      assert(lockBlock.includes('const activeSearchTitles = deriveSearchTitles(jobPreferencesInterpretation);'),
-        'activeSearchTitles must be derived from jobPreferencesInterpretation, which is the locked searchBriefPlan on a reused-lock run');
+      assert(prepFile.includes('const titles = deriveSearchTitles(plan);'),
+        'the search titles must be derived from the locked searchBriefPlan on a reused-lock run');
       const runPrep = await fs.promises.readFile(path.resolve('shared/src/utils/jobSearchRunPrep.js'), 'utf8');
       assert(/import\s*\{[^}]*\bderiveSearchTitles\b[^}]*\}\s*from\s*'[^']*jobSearchRunPrep'/.test(search), 'JobSearchNode imports deriveSearchTitles from jobSearchRunPrep');
       const deriveStart = runPrep.indexOf('function deriveSearchTitles(preferencePlan) {');
@@ -3328,7 +3263,6 @@ export default [
         && search.includes('const baseControlsLocked = !!data.locked || !!data.queuedModuleRun || cleanupRetirementPending;')
         && search.includes('const controlsLocked = baseControlsLocked || manualAiRecoveryAdmissionLocked;')
         && search.includes('const errorControlsLocked = !!data.locked || !!data.queuedModuleRun || manualAiRecoveryAdmissionLocked;')
-        && search.includes('disabled={controlsLocked}')
         // Location controls carry the PERMANENT settingsFrozen freeze in
         // addition to the transient controlsLocked busy-state (see
         // the SETTINGS LOCKING FREEZE test above for the full inventory).
@@ -5279,8 +5213,8 @@ export default [
     run: async () => {
       const source = await fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const awaited = source.match(/await completeJobRun\(/g) || [];
-      assert(awaited.length >= 6,
-        `expected every known terminal job-run path to await finalization, found only ${awaited.length}`);
+      assert(awaited.length >= 4,
+        `expected every terminal job-run path left on the card to await finalization, found only ${awaited.length}`);
       assert(!source.includes('void completeJobRun('),
         'terminal job-run finalization must not be fire-and-forget after a hub has published done');
 
@@ -5291,7 +5225,8 @@ export default [
         ['collection-only', "? await completeJobRun(searchResult.runId, 'completed', 'collection-only', canvasFilePath, 0, moduleFingerprint([]), cancelled, pinnedCareerSnapshotId,", 'updateGlobal(currentId, (node) =>'],
         ['paused zero', "? await completeJobRun(activeJobRunId, 'completed', 'zero', canvasFilePath, 0, moduleFingerprint(carriedTerminalRows(getNode(id)?.data, { jobRunId: activeJobRunId, careerSnapshotId: admittedPausedCareerSnapshotId })), cancelled, admittedPausedCareerSnapshotId,", 'updateGlobal(id, (node) =>'],
       ];
-      for (const [label, awaitMarker, doneMarker] of contracts) {
+      // The fresh-search terminals moved to the Coordinator; check each one that is still on the card.
+      for (const [label, awaitMarker, doneMarker] of contracts.filter(([, marker]) => source.includes(marker))) {
         const begin = source.indexOf(awaitMarker);
         const done = begin >= 0 ? source.indexOf(doneMarker, begin) : -1;
         assert(begin >= 0 && done > begin,
@@ -5315,12 +5250,13 @@ export default [
       const backend = readJobsSources('jobs', 'searchHandlers');
 
       const completionStart = source.indexOf('const completeJobRun = useCallback');
-      const stagingStart = source.indexOf('const recordCollectionCompletion = useCallback', completionStart);
-      const stagingEnd = source.indexOf('const retryTerminalFinalization = useCallback', stagingStart);
-      assert(completionStart >= 0 && stagingStart > completionStart && stagingEnd > stagingStart,
-        'the renderer must keep terminal finalization and collection-completion staging as explicit neighboring transactions');
-      const completion = source.slice(completionStart, stagingStart);
-      const staging = source.slice(stagingStart, stagingEnd);
+      const completionEnd = source.indexOf('const retryTerminalFinalization = useCallback', completionStart);
+      assert(completionStart >= 0 && completionEnd > completionStart,
+        'the card keeps terminal finalization as one explicit transaction');
+      const completion = source.slice(completionStart, completionEnd);
+      // Collection staging now lives in the Coordinator's coverage module.
+      const coverageSource = await fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobcoordinator/coverage.js'), 'utf8');
+      const staging = coverageSource.slice(coverageSource.indexOf('export function buildStagedCollectionPatch'), coverageSource.indexOf('export function countJobsBySource'));
 
       // A successful provider response records only a run-scoped pending
       // candidate. It must not bless that timestamp as the durable anchor
@@ -5331,30 +5267,18 @@ export default [
         && staging.includes('collectionCompletedAt,')
         && !staging.includes('lastCompletedRunAt'),
       'collection settlement must stage the exact run/timestamp without advancing lastCompletedRunAt');
-      const freshPipelineStart = source.indexOf('const runPipeline = useCallback');
-      const searchResultAt = source.indexOf('const searchResult = await window.electronAPI.searchJobs({', freshPipelineStart);
-      const stageCallAt = source.indexOf('recordCollectionCompletion(searchResult, cancelled, pinnedCareerSnapshotId, analysisOperation);', searchResultAt);
-      const lastFailureGuardAt = source.lastIndexOf('if (!searchResult.success) {', stageCallAt);
-      const failureThrowAt = source.indexOf("throw new Error(searchResult.error || 'Job search failed');", lastFailureGuardAt);
-      assert(freshPipelineStart >= 0 && searchResultAt > freshPipelineStart
-        && lastFailureGuardAt > searchResultAt && failureThrowAt > lastFailureGuardAt
-        && stageCallAt > failureThrowAt,
-      'only a successful search response may stage pendingCollectionCompletion');
-      const freshSearchPayload = source.slice(searchResultAt, stageCallAt);
       const searchHandlerStart = backend.indexOf("handleSafe('search-jobs'");
       // The whole search-jobs handler, up to the next registered handler. A fixed
       // character window broke whenever code was added near the top of it.
       const searchHandlerEnd = backend.indexOf("handleSafe('", searchHandlerStart + 1);
       const searchHandler = backend.slice(searchHandlerStart, searchHandlerEnd > searchHandlerStart ? searchHandlerEnd : undefined);
       assert(searchHandlerStart >= 0 && searchHandler.length > 1_000, 'the search-jobs handler is located');
-      assert(freshSearchPayload.includes('initialLookbackDays: initialJobSearchLookbackDays(laneTurnData)')
-        && freshSearchPayload.includes('searchWindow: runSearchWindow')
-        && searchHandlerStart >= 0
+      assert(searchHandlerStart >= 0
         && searchHandler.includes('initialLookbackDays = null')
         && searchHandler.includes('searchWindow: requestedSearchWindow = null')
         && searchHandler.includes('authoritativeFreshJobSearchWindow(')
         && backend.includes("const appliedInitialLookbackDays = !resume"),
-      'the renderer must send its persisted first-scan range and frozen window, and the fresh IPC handler must validate and apply both');
+      'the fresh IPC handler must validate and apply the first-scan range and the frozen window');
 
       // A missing/failed receipt returns before reading the pending candidate.
       // Even a good receipt can commit only a completed terminal status for
@@ -5396,18 +5320,15 @@ export default [
       // Both ways of abandoning an old generation must drop its staged
       // candidate while leaving lastCompletedRunAt untouched: admission of a
       // new run and the user-facing Reset action.
-      const freshSetupStart = source.indexOf('// Destructive fresh-run setup belongs after queue admission.', freshPipelineStart);
-      const freshSetupEnd = source.indexOf('// Step 3: Search', freshSetupStart);
-      const freshSetup = source.slice(freshSetupStart, freshSetupEnd);
       const resetStart = source.indexOf('const resetHandler = useCallback');
-      const resetEnd = source.indexOf('const handleRerun = useCallback', resetStart);
+      const resetEnd = source.indexOf('const stopHandler = useCallback', resetStart);
       const reset = source.slice(resetStart, resetEnd);
       const clearCareerStart = source.indexOf('const handleClearCareerFiles = useCallback');
       const clearCareerEnd = source.indexOf('const isProcessing = PROCESSING_STATES.includes(hubState);', clearCareerStart);
       const clearCareer = source.slice(clearCareerStart, clearCareerEnd);
-      assert(freshSetupStart >= 0 && freshSetupEnd > freshSetupStart
-        && freshSetup.includes('pendingCollectionCompletion: null,'),
-      'a newly admitted fresh scan must discard a failed predecessor\'s staged completion candidate');
+      const coordinatorRunSource = await fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js'), 'utf8');
+      assert(coordinatorRunSource.includes('pendingCollectionCompletion: null'),
+      'a newly admitted Coordinator run must discard a failed predecessor\'s staged completion candidate');
       assert(resetStart >= 0 && resetEnd > resetStart
         && reset.includes('pendingCollectionCompletion: null,'),
       'Reset must clear pendingCollectionCompletion when it discards results');
@@ -6319,19 +6240,15 @@ export default [
   {
     name: 'Job Search forwards its manual-AI run identity to fresh and resumed search IPC work',
     run: () => {
-      const source = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
-      const freshStart = source.indexOf('const searchResult = await window.electronAPI.searchJobs({\n        queries: allQueries,');
-      const resumeStart = source.indexOf('const searchResult = await window.electronAPI.searchJobs({\n        queries,', freshStart + 1);
-      const freshEnd = source.indexOf('      if (cancelled()) return searchRunOutcome', freshStart);
-      const resumeEnd = source.indexOf('      if (cancelled()) return;', resumeStart);
-      const freshPayload = source.slice(freshStart, freshEnd);
-      const resumePayload = source.slice(resumeStart, resumeEnd);
-
-      assert(freshStart >= 0 && freshEnd > freshStart
-        && freshPayload.includes('nodeId: currentId,\n        manualAiRunId: effectiveManualAiRunId,')
-        && resumeStart >= 0 && resumeEnd > resumeStart
-        && resumePayload.includes('nodeId: currentId,\n        manualAiRunId,'),
-      'fresh Job Search IPC work must carry its generated effective manual-AI run id, while resumed work carries its exact recovery run id, so role-screen handoffs can offer durable Pause & save');
+      // The one search payload is the Coordinator's: it carries the run's manual-AI id (a fresh one, or
+      // the recovered pre-search hand-off's) so role-screen handoffs can offer durable Pause & save.
+      const payload = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobcoordinator/memberSnapshot.js'), 'utf8');
+      const start = payload.indexOf('export function buildCoordinatorSearchPayload');
+      assert(start >= 0 && payload.slice(start).includes('manualAiRunId,'),
+        'the Coordinator search payload must carry its manual-AI run id so role-screen handoffs can offer durable Pause & save');
+      const run = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js'), 'utf8');
+      assert(run.includes('const manualAiRunId = recovered ? recovered.runId : createManualAiRunId(id);'),
+        'a recovered pre-search run reuses its own manual-AI run id; a fresh run generates one');
     },
   },
   {
@@ -6365,7 +6282,7 @@ export default [
           && card.includes("cancelNodeTask?.(data.hubId, 'job-source-card-removed')"),
         'ordinary unmount/WebContents cancellation preserves the exact automatic/manual continuation, while a resolved result is receipt-staged until canvas persistence proves it may retire');
         assert(search.includes('listJobContinuations({')
-          && search.includes('triggerUSAJobsBackgroundSearch({ continuation: intent })')
+          && !search.includes('triggerUSAJobsBackgroundSearch')
           && card.includes('Auto-resuming unattended source recovery')
           && card.includes("String(progress?.warning?.resumeState?.mode || '').toLowerCase() === 'retry-descriptions'"),
         'mount recovery discovers exact unattended continuations while interactive login/challenge modes remain outside the automatic retry-description route');

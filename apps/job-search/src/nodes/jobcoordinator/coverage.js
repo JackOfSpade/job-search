@@ -6,7 +6,8 @@
  */
 import { ALL_JOB_SOURCE_IDS } from '../../../../../shared/src/utils/constants.js';
 import { normalizeCompletionTimestamp } from '../../../../../shared/src/utils/completionTimestamp.js';
-import { buildSourceCoverageCommitPatch } from '../../../../../shared/src/utils/jobSearchSourceCoverage.js';
+import { buildSourceCoverageCommitPatch, sourcesWithoutDateProgress } from '../../../../../shared/src/utils/jobSearchSourceCoverage.js';
+import { jobSearchDateDiagnosticPatch } from '../../../../../shared/src/utils/jobSearchDateDiagnostics.js';
 
 const queryKey = (text) => String(text || '').normalize('NFC').replace(/\s+/gu, ' ').trim().toLowerCase();
 
@@ -82,7 +83,35 @@ export function buildMemberCoveragePatch({ memberData, memberId, snapshot, local
       patch.searchWindow = snapshot.searchWindow;
     }
   }
+  // Observation only (never read by admission or window selection): what this commit did to the
+  // member's dates, kept in the same saved history a bug report prints for a Job Search.
+  Object.assign(patch, jobSearchDateDiagnosticPatch(memberData, {
+    event: 'finalization',
+    runId: memberPending.runId || null,
+    reason: fullCollection && completion ? 'completion-committed' : fullCollection ? 'missing-pending-completion' : 'partial-collection',
+    nextData: { ...memberData, ...patch },
+  }));
   return patch;
+}
+
+/**
+ * The (member, platform) pairs whose scan date will not move once this run commits. A platform
+ * that does not finish re-reads the same days on every scan, so the person is told (a popup they
+ * must dismiss), never left to find out silently. Read BEFORE the commit, from the members'
+ * current data. `getMemberData(memberId)` returns the live member node data.
+ */
+export function stalledMemberSources({ snapshots, locals, pending, getMemberData }) {
+  const stalled = [];
+  for (const snapshot of snapshots || []) {
+    const data = getMemberData(snapshot.memberId);
+    const local = (locals || []).find(entry => entry.memberId === snapshot.memberId) || null;
+    const memberPending = memberPendingCoverage(pending, snapshot, local);
+    if (!data || !memberPending || data.careerSnapshotId !== snapshot.careerSnapshotId) continue;
+    for (const entry of sourcesWithoutDateProgress(data, memberPending, snapshot.memberId, ALL_JOB_SOURCE_IDS)) {
+      stalled.push({ memberId: snapshot.memberId, ...entry });
+    }
+  }
+  return stalled;
 }
 
 /**

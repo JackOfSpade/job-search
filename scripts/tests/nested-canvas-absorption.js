@@ -3,7 +3,6 @@ import {
   assert,
   buildGroupHoverState,
   collectNestedStartupRecoveryGraph,
-  backgroundJobResumeRequest,
   collectAbsorptionClosure,
   createWorkspaceStartupRecoveryCoordinator,
   findSeveredRelations,
@@ -83,25 +82,12 @@ export default [
       };
       const coordinator = createWorkspaceStartupRecoveryCoordinator({ peekJobRun: async () => offer });
       const plan = await coordinator.discover({ canvasFilePath: '/work/safe.canvas', rootNodes: [group] });
-      assert(plan[0]?.state === 'ready' && plan[0].request?.resumeRunId === 'safe-run'
-        && plan[0].request?.preferredLocation === 'Toronto, Canada',
-      'provider-only recovery must carry the exact run, profile, queries, and saved location to main');
-      const duplicate = await coordinator.discover({ canvasFilePath: '/work/safe.canvas', rootNodes: [group] });
-      assert(duplicate.length === 0,
-        'the workspace coordinator must claim an exact node/run only once per workspace session');
-      const browser = backgroundJobResumeRequest(safeSearch, { ...offer, unfinishedSourceIds: ['indeed'] }, '/work/safe.canvas');
-      assert(browser?.providerPhaseOnly === true && browser.resumeRunId === 'safe-run',
-        'an auto-eligible browser source must carry the same exact provider-only recovery capability');
-      const interactiveRoleScreen = backgroundJobResumeRequest(safeSearch, {
-        ...offer, jobPreferencePlan: { titles: ['Software Engineer'] },
-      }, '/work/safe.canvas');
-      assert(interactiveRoleScreen?.providerPhaseOnly === true
-        && interactiveRoleScreen.resumeRunId === 'safe-run',
-      'title-bearing recovery may finish exact unattended providers but must stop before the mounted role-screen AI handoff');
+      assert(plan[0]?.state === 'awaiting-mounted-recovery' && plan[0].request === undefined && plan[0].runId === 'safe-run',
+      'a Job Search\'s own saved run is planned for the mounted card only: startup builds no provider request');
       const stopped = await createWorkspaceStartupRecoveryCoordinator({
         peekJobRun: async () => ({ ...offer, autoResumeEligible: false }),
       }).discover({ canvasFilePath: '/work/safe.canvas', rootNodes: [group] });
-      assert(stopped.length === 0, 'a manually stopped sidecar must never receive an automatic provider request');
+      assert(stopped.length === 0, 'a manually stopped sidecar is not planned at all');
   },
 },
 {

@@ -15,8 +15,6 @@ import { useToast } from '../../../../shared/src/components/ToastProvider';
 import { isSolveIpcCancellation, isSolveIpcFailure, solveIpcFailureMessage, warningForSolveIpcFailure } from '../../../../shared/src/utils/solveIpcFailure';
 import { isJobWorkflowDeletionPending } from '../../../../shared/src/utils/nodeDeletionLifecycle';
 import { useUnmountEffect } from '../../../../shared/src/hooks/useUnmountEffect';
-import { isJobCoordinatorEnabled } from '../../../../shared/src/utils/jobCoordinatorPlan';
-import { getMemberCoordinatorId } from '../../../../shared/src/utils/jobCoordinatorTopology';
 import { moduleFingerprint } from '../../../../shared/src/nodes/jobboard/mergeJobs';
 import { normalizedJobCareerSnapshotId } from '../../../../shared/src/utils/jobCareerSnapshotBinding';
 import {
@@ -144,7 +142,7 @@ function jobSourceProgressDisplay(status, progress) {
  *   }
  */
 export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, data }) {
-  const { getNode, getNodes, getEdges, deleteElements, updateNodeData } = useReactFlow();
+  const { getNode, deleteElements, updateNodeData } = useReactFlow();
   const { addToast } = useToast();
   // Same nav context the owning Job Search Module reads currentFile from — needed so a
   // captcha-resolve can history-dedup against this project's jobs-history CSV
@@ -626,14 +624,8 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
     // the live hub token here: an old rendered card with no token must not
     // become authorized merely because a newer Board pause uses that hub.
     const hubDataAtClick = getNode(data.hubId)?.data || {};
-    // A Coordinator's pairs each carry their own location, so its source
-    // cards send no single location (the main process reads the pair's).
-    const ownerIsCoordinator = getNode(data.hubId)?.type === 'jobcoordinator';
-    // A Job Search a Coordinator now runs: a run it started on its own must not be continued from here.
-    // Only when Coordinators are enabled: with the flag off the Job Search runs solo, as JobSearchNode treats it.
-    const ownerIsCoordinatorMember = isJobCoordinatorEnabled(window.electronAPI?.featureFlags)
-      && getNode(data.hubId)?.type !== 'jobcoordinator'
-      && !!getMemberCoordinatorId(data.hubId, getNodes(), getEdges());
+    // Every run is a Coordinator run, and a Coordinator's pairs each carry their own location, so
+    // source cards send no single location (the main process reads the pair's).
     if (hubDataAtClick.providerPhaseAwaitingResume === true || sourceActionRecoveryFenced) {
       addToast({
         title: providerRecoveryReadiness.status === 'pending' ? 'Checking Saved Recovery' : 'Resume Job Search First',
@@ -803,7 +795,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
             resumeState,
             collectionLimits: normalizeJobCollectionLimits(hubData.collectionLimits),
             enabledSourceIds: hubData.enabledSourceIds,
-            preferredLocation: ownerIsCoordinator ? '' : (hubData.canonicalLocation || ''),
+            preferredLocation: '',
           }
         : {
             sourceId: data.sourceId,
@@ -824,7 +816,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         operation: continuationOperation,
         sourceId: data.sourceId,
         searchWindow: hubData.searchWindow || null,
-        canonicalLocation: ownerIsCoordinator ? '' : (hubData.canonicalLocation || hubData.preferredLocation || ''),
+        canonicalLocation: '',
         generationFingerprint: `${hubData.resultDisposition || ''}:${moduleFingerprint(hubData.scoredJobs)}:${moduleFingerprint(hubData.pendingJobs)}`,
         ...(!continuationIntent?.intentId || continuationIntent.operationInputFingerprint
           ? { operationInput: continuationOperationInput }
@@ -979,7 +971,6 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         result = await window.electronAPI.resumeJobSource?.({
           sourceId: data.sourceId,
           nodeId: data.hubId,
-          ownerIsCoordinatorMember,
           canvasFilePath: nav?.currentFile || null,
           careerSnapshotId,
           parentArtifactFingerprint: continuationIntent.parentArtifactFingerprint,
@@ -988,9 +979,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           enabledSourceIds: hubData.enabledSourceIds,
           jobRunId,
           operationAuthority: continuationIntent.operationAuthority,
-          preferredLocation: getNode(data.hubId)?.data?.canonicalLocation || '',
-          // Placed after the line above so a Coordinator's pairs keep their own locations.
-          ...(ownerIsCoordinator ? { preferredLocation: '' } : {}),
+          preferredLocation: '',
           // Legacy snapshot/display data only — the deterministic post-search
           // title gate this used to feed (jobTitleMatch.js) is gone. Role
           // screening now happens once per run via screenJobRolesByTitle
@@ -1007,7 +996,6 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         });
       } else {
         result = await window.electronAPI.resolveJobSource({
-          ownerIsCoordinatorMember,
           url: pendingUrl,
           // Which warning this click belongs to: Google's rate-limited apply-link
           // reader needs a link-only retry, every other block a real scrape.
@@ -1022,9 +1010,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           enabledSourceIds: hubData.enabledSourceIds,
           jobRunId,
           operationAuthority: continuationIntent.operationAuthority,
-          preferredLocation: getNode(data.hubId)?.data?.canonicalLocation || '',
-          // Placed after the line above so a Coordinator's pairs keep their own locations.
-          ...(ownerIsCoordinator ? { preferredLocation: '' } : {}),
+          preferredLocation: '',
           secondTabUrl: pendingWarning?.openSecondTab ? pendingUrl : null,
           continuationIntentId: continuationIntent.intentId,
           continuationLeaseToken,
@@ -1671,9 +1657,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
     data.hubId,
     data.persistedProgress,
     data.sourceId,
-    getEdges,
     getNode,
-    getNodes,
     nav?.currentFile,
     progress,
     resolving,

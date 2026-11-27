@@ -13,7 +13,6 @@ import {
   getJobSearchTransientKeysForSave,
 } from './persistenceTransientState.js';
 import { remapCopiedJobModuleReferences } from './jobBoardSearchSelection.js';
-import { isJobCoordinatorEnabled } from './jobCoordinatorPlan.js';
 
 /**
  * Read the user's last-applied text/link customization from settings so that
@@ -128,11 +127,7 @@ export const NODE_FACTORIES = {
   group: createGroupNode,
   jobhub: createJobSearchNode,
   jobboard: createJobBoardNode,
-  // Offered only while the Coordinator gate is on, so the factory, palette and context menu agree.
-  get jobcoordinator() {
-    return isJobCoordinatorEnabled(typeof window !== 'undefined' ? window.electronAPI?.featureFlags : null)
-      ? createJobCoordinatorNode : undefined;
-  },
+  jobcoordinator: createJobCoordinatorNode,
   sellhub: createSellHubNode,
   marketplacestatus: createMarketplaceStatusNode,
 };

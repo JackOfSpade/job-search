@@ -5638,32 +5638,26 @@ export default [
         && source.includes('[canvasFilePath, id, recoveryPeekKey]'),
       'startup recovery waits for its keyed exact checkpoint inspection, hides only an owned manifest older than the persisted Clear boundary, and never issues a receipt-less destructive retry');
 
-      // An owner-unknown legacy offer has no safe resume owner. It remains
-      // visible only so Clear career data can retire it deliberately; a failed
-      // Resume eligibility check must never become an implicit discard.
-      assert(source.includes('const resumeOfferEligible = canResumeOffer')
-        && source.includes('peekJobRun({ canvasFilePath, nodeId: id })')
-        && source.includes('resumeOffer?.nodeId === id')
+      // An owner-unknown legacy offer has no safe owner. It remains visible only so Clear career
+      // data can retire it deliberately. Searches start from a Job Search Coordinator, so this card
+      // has no Resume at all: a checkpoint is never continued here, and never implicitly discarded.
+      assert(source.includes('peekJobRun({ canvasFilePath, nodeId: id })')
         && source.includes('(info?.nodeId === id || !info?.nodeId)')
         && source.includes('const unknownOwnerResumeRunId = resumeOffer?.found === true && !resumeOffer?.nodeId')
         && source.includes('discardUnknownOwnerJobRun')
         && source.includes('Clear career data is the sole explicit action')
-        && source.includes('hasReusableCareerProfile')
-        && source.includes('((resumeOffer?.queries?.length ?? 0) > 0)')
-        && source.includes('A failed eligibility check is not permission to erase the checkpoint.'),
-      'only the matching hub can Resume a modern recovery; an owner-unknown legacy offer can be retired only by Clear career data, and missing profile/query eligibility keeps every checkpoint intact');
-      assert(source.includes('resumeRunId: offer.runId || null'),
-        'the crash-resume IPC request carries the offered run token for backend ownership validation');
-      assert(source.includes('{resumeRunActionable && <button'),
-        'the standalone Resume button must be rendered off resumeRunActionable, not the location-only canResumeOffer; connected or still-reserved Board recoveries defer continuation to their Board');
+        && !source.includes('const handleResumeRun')
+        && !source.includes('{resumeRunActionable && <button'),
+      'this card never resumes a checkpoint; an owner-unknown legacy offer can be retired only by Clear career data');
       const resumeBannerStart = source.indexOf('const resumeBanner = showUnfinishedRunBanner ? (');
-      const resumeBannerEnd = source.indexOf('const pausedManualAiRecovery', resumeBannerStart);
+      const resumeBannerEnd = source.indexOf('const agedManualAiRecovery', resumeBannerStart);
       const resumeBanner = source.slice(resumeBannerStart, resumeBannerEnd);
       assert(resumeBannerStart >= 0 && resumeBannerEnd > resumeBannerStart
-        && resumeBanner.includes('This checkpoint remains protected and cannot be resumed from this module. Use Clear career data only if you intentionally want to remove it.')
+        && resumeBanner.includes('This checkpoint remains protected and cannot be continued from this module')
+        && resumeBanner.includes('Use Clear career data only if you intentionally want to remove it.')
         && !resumeBanner.includes('Start fresh')
         && !resumeBanner.includes('this hub no longer has career files'),
-      'the owner-unknown banner must report only that Resume is unavailable and name Clear career data as the deliberate removal path, without inventing a history for a virgin hub');
+      'the checkpoint banner must report only that it cannot be continued here and name Clear career data as the deliberate removal path, without inventing a history for a virgin hub');
       return { guardedBehaviours: guarded.length };
     },
   },
@@ -5738,14 +5732,14 @@ export default [
       const processingStateStart = source.indexOf('{/* Processing state */}', emptyStateStart);
       const emptyState = source.slice(emptyStateStart, processingStateStart);
       assert(emptyState.includes('Career files retained')
-        && emptyState.includes('hasRunnableCareerInput && !controlsLocked')
         && !emptyState.includes('Connect a Job Board to search.')
         && !/>\s*Re-scan for New Jobs\s*</.test(emptyState)
-        && emptyState.includes('>Run Search</button>')
-        && emptyState.includes('handleRerun({ frameSourceCards: false });'),
-      'an idle, unlocked empty hub with retained input offers Run Search: a Job Search starts its own searches (a Job Board only reads its listings)');
-      assert(source.includes('platformsVerifyingRef.current') && source.includes('handleRerun'),
-        'handleRerun keeps its platformsVerifying guard');
+        && !emptyState.includes('>Run Search</button>')
+        && !emptyState.includes('handleRerun(')
+        && emptyState.includes('job-search-needs-coordinator')
+        && emptyState.includes('This Job Search needs a Job Search Coordinator to scrape. Add one from the Jobs palette and connect it.')
+        && emptyState.includes('Runs through ${attachedCoordinatorLabel}'),
+      'an idle empty hub with retained input has no Run Search button: it says which Coordinator runs it, or warns that none does, and adds nothing');
       assert(emptyState.includes('inputDropsBlocked && hasCareerIdentity')
         && emptyState.includes('Clear career files')
         && emptyState.includes('onConfirm={handleClearCareerFiles}'),
@@ -5807,11 +5801,13 @@ export default [
       'Node Diagnostics shares the timestamp validator: legacy numeric strings render ISO, while booleans are never coerced into epoch dates');
       const completionWriter = source.slice(
         source.indexOf('const completeJobRun = useCallback'),
-        source.indexOf('const recordCollectionCompletion = useCallback', source.indexOf('const completeJobRun = useCallback')),
+        source.indexOf('const retryTerminalFinalization', source.indexOf('const completeJobRun = useCallback')),
       );
-      const collectionWriter = source.slice(
-        source.indexOf('const recordCollectionCompletion = useCallback'),
-        source.indexOf('const retryTerminalFinalization', source.indexOf('const recordCollectionCompletion = useCallback')),
+      // The staging of a finished collection now lives in the Coordinator's coverage module.
+      const coverageSource = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobcoordinator/coverage.js'), 'utf8');
+      const collectionWriter = coverageSource.slice(
+        coverageSource.indexOf('export function buildStagedCollectionPatch'),
+        coverageSource.indexOf('export function countJobsBySource'),
       );
       const collectionBackendSource = readJobsSources('jobs', 'searchHandlers');
       assert(completionWriter.includes("terminalStatus === 'completed'")
@@ -5825,15 +5821,13 @@ export default [
         && collectionWriter.includes('normalizeCompletionTimestamp(searchResult?.collectionCompletedAt) ?? Date.now()')
         && collectionWriter.includes("searchResult?.collectionDisposition === 'user-finished-partial'")
         && collectionWriter.includes('|| searchResult?.hasUnfinishedSources === true')
-        && collectionWriter.includes('pendingCollectionCompletion?.runId === runId')
-        && collectionWriter.includes('? { pendingCollectionCompletion: null, pendingSourceCoverage: null }')
         && collectionWriter.includes('partialCollectionRunId: runId')
+        && collectionWriter.includes('pendingCollectionCompletion: null,')
         && collectionWriter.includes('partialCollectionRunId: null')
         && collectionWriter.includes('pendingCollectionCompletion: {')
         && collectionWriter.includes('runId,')
         && collectionWriter.includes('collectionStartedAt,')
         && !collectionWriter.includes('lastCompletedRunAt')
-        && collectionWriter.includes('isCancelled?.()')
         && collectionBackendSource.includes('const gatheredStageUpdatedAt = Date.now();')
         && collectionBackendSource.includes('skipProviderCollection = finishSavedRecoveryRequested || resumeGatheredOnly;')
         && collectionBackendSource.includes('const collectionCompletedAt = collectionDisposition === \'user-finished-partial\'')
@@ -5920,25 +5914,11 @@ export default [
         data: { hubState: 'empty', inputLocked: true, resumeProfile: { skills: [] } },
       }), 'cancelling after profile extraction keeps the hub bound to its original career files');
 
-      const rerunStart = source.indexOf('const handleRerun = useCallback');
-      // Anchored on the NEXT handler, not on the render-phase `isProcessing`:
-      // handlers added between the two would otherwise be swept into this slice
-      // and could satisfy the rerun contract on handleRerun's behalf.
-      const rerunEnd = source.indexOf('const handleClearCareerFiles', rerunStart);
-      assert(rerunEnd > rerunStart, 'the rerun slice must end at the next handler, or this contract silently checks unrelated code too');
-      const rerun = source.slice(rerunStart, rerunEnd);
-      assert(rerun.includes('effectivePaths.length === 0 && !data.resumeProfile')
-        && rerun.includes('startProcessingWithProfile(data.resumeProfile'),
-      'the retained-profile action re-enters the pipeline without requiring the cancelled run\'s file path');
-      assert(rerun.includes('if (platformsVerifying)')
-        && rerun.includes('Re-scan deferred — selected platform connection verification is still pending')
-        && rerun.includes("title: 'Checking Connections'"),
-      'a done-state re-scan must not read the auth cache while its selected platform is still in the startup verification queue');
       assert(!source.includes('platformsVerifying={platformsVerifying}')
         && !doneState.includes('platformsVerifying')
         && !doneState.includes('onRerun')
         && !doneState.includes('Checking connections'),
-      'the done-state has no Re-scan button or verification props any more; handleRerun keeps its own platformsVerifying guard for Board-started scans');
+      'the done-state has no Re-scan button or verification props any more, and the card has no re-scan handler at all');
 
       assert(!source.includes('const cancelBatchScoring = useCallback')
         && !source.includes('Economy scoring')
@@ -5971,44 +5951,21 @@ export default [
     name: 'Legacy Job Search auto-start is one-shot per persisted path and keeps failure retry input',
     run: () => {
       const source = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
-      const pipelineStart = source.indexOf('const runPipeline = useCallback');
-      const pipelineEnd = source.indexOf('const startProcessing = useCallback', pipelineStart);
-      const pipeline = source.slice(pipelineStart, pipelineEnd);
       const autoStartEnd = source.indexOf('const continueSavedJobsRescore = useCallback');
-      const autoStartStart = source.lastIndexOf('useEffect(() => {', source.indexOf('Legacy file auto-start suppressed — searches run only from a Job Board'));
+      const autoStartStart = source.lastIndexOf('useEffect(() => {', source.indexOf('Legacy file auto-start suppressed — searches start only from a Job Search Coordinator'));
       const autoStart = source.slice(autoStartStart, autoStartEnd);
 
-      assert(pipelineStart >= 0 && pipelineEnd > pipelineStart,
-        'the pipeline boundary was not found; this test must inspect the catch that resolves a failed job search');
-      assert(!pipeline.includes('filePath: null'),
-        'a pipeline failure must retain a legacy resume path so Try Again can re-parse it before a profile exists');
+      assert(!source.includes('const runPipeline') && !source.includes('const startProcessing = useCallback'),
+        'the card has no scrape pipeline to retry: a failed search is retried from its Coordinator');
       assert(!source.includes('autoStartedFilePathRef'),
         'the retired legacy auto-start must not keep a launch latch');
       assert(autoStart.includes("const legacyFilePath = typeof data.filePath === 'string' ? data.filePath.trim() : '';")
         && autoStart.includes('if (!recoveryPeekResolved) return;')
         && autoStart.includes('if (recoveryPeekHasProtectedCheckpoint) {')
-        && autoStart.includes('saved checkpoint is available for Resume')
+        && autoStart.includes('a saved checkpoint is kept')
         && !autoStart.includes('startProcessing(')
         && !autoStart.includes('runPipeline('),
       'the legacy file effect must wait for the exact recovery peek and never launch a search from a persisted path');
-
-      const freshAdmissionAt = pipeline.indexOf('Every fresh admission gets its own exact, hub-scoped inspection');
-      const freshAdmissionProbeAt = pipeline.indexOf('await window.electronAPI.peekJobRun({ canvasFilePath, nodeId: currentId })', freshAdmissionAt);
-      const freshAdmissionBlockAt = pipeline.indexOf('Fresh admission blocked by saved checkpoint', freshAdmissionAt);
-      const destructiveSetupAt = pipeline.indexOf('// Destructive fresh-run setup belongs after queue admission.');
-      assert(freshAdmissionAt >= 0
-        && freshAdmissionProbeAt > freshAdmissionAt
-        && freshAdmissionBlockAt > freshAdmissionProbeAt
-        && pipeline.includes('isProtectedIncompleteJobRunOffer(currentOffer, currentId)')
-        && pipeline.includes("return searchRunOutcome('recovery-inspection-failed', { error: message });")
-        && destructiveSetupAt > freshAdmissionBlockAt,
-      'manual Re-scan, direct startProcessing, and a newly accepted file must inspect the exact hub checkpoint and fail closed before fresh-run UI setup');
-
-      const rerunStart = source.indexOf('const handleRerun = useCallback');
-      const rerunEnd = source.indexOf('const handleClearCareerFiles', rerunStart);
-      const rerun = source.slice(rerunStart, rerunEnd);
-      assert(rerun.includes(': (data.filePath ? [data.filePath] : [])'),
-        'the retained legacy path must remain a valid explicit Re-run input after a pre-parse failure');
       return { oneShotAutoStart: true, retainedLegacyRetryInput: true };
     },
   },

@@ -333,14 +333,20 @@ export default [
     },
   },
   {
-    name: 'job search card: Run is disabled with the reason "Runs through <Coordinator>" while attached, behind the gate',
+    name: 'job search card: no scrape controls; it says which Coordinator runs it, or warns that none does, and never adds one',
     async run() {
       const source = fs.readFileSync('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
-      assert.ok(source.includes('isJobCoordinatorEnabled(window.electronAPI?.featureFlags)'));
       assert.ok(source.includes('getMemberCoordinatorId(id, state.nodes, state.edges)'));
       assert.ok(source.includes('`Runs through ${attachedCoordinatorLabel}`'));
-      assert.ok(source.includes('disabled={!!runsThroughCoordinatorReason}'));
-      assert.ok(source.includes('controlsLocked || runsThroughCoordinatorReason ? null'));
+      assert.ok(source.includes('This Job Search needs a Job Search Coordinator to scrape. Add one from the Jobs palette and connect it.'));
+      // The warning replaces the Run Search slot: no button, no disabled button, and no add action.
+      for (const gone of ['>Run Search<', 'Search Again', 'onSearchAgain', 'const runPipeline', 'const handleRerun', 'const handleResumeRun',
+        'const handleSolveAllBlockedSources', 'const startProcessing', 'triggerUSAJobsBackgroundSearch', 'electronAPI.searchJobs']) {
+        assert.equal(source.includes(gone), false, `${gone} must be gone from the Job Search card`);
+      }
+      for (const mutation of ['createJobCoordinatorNode', "NODE_FACTORIES.jobcoordinator", "type: 'jobcoordinator'", 'addNodes(', 'addEdges(']) {
+        assert.equal(source.includes(mutation), false, `the card must not insert a Coordinator (${mutation})`);
+      }
     },
   },
   {
@@ -352,7 +358,7 @@ export default [
       assert.ok(read('useCoordinatorRun.js').includes("kind: 'jobsearch', lane: 'job-search'"));
       assert.ok(read('useCoordinatorOperation.js').includes('careerSnapshotId: normalizedJobCareerSnapshotId(snapshotSetId)'));
       const node = fs.readFileSync('apps/job-search/src/nodes/JobCoordinatorNode.jsx', 'utf8');
-      assert.ok(node.includes('isJobCoordinatorEnabled(window.electronAPI?.featureFlags)'));
+      assert.equal(node.includes('isJobCoordinatorEnabled'), false, 'the gate is removed');
       assert.ok(node.split('\n').length < 900);
     },
   },
