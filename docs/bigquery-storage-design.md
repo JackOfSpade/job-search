@@ -606,6 +606,23 @@ store disappears behind the stray file. Two guards, both required:
     100 MB physical.
   - *Revisit trigger:* if history passes 15% of storage, move it to a hot
     record set with an order key.
+- **Built 2026-11-27** (`seenHistoryFolderSpec` in `bigQueryFolderStore.js`,
+  tests `scripts/tests/bigquery-seen-history.js`). With it, the folder store got
+  G1.1 (two-phase rebuild), G1.2 `hydrating`, G1.3 `deleting`, G1.4 pruned
+  `presentKeys`, G0.2 for specs with `mergeStray` (marked by `cleared`, set only
+  when a release deleted every file), and G0.1 in `jobsHistory.js` (writes
+  refused while the state file exists and this process has not opened the
+  store). A release now deletes all files or none, so a file written during the
+  quit can never leave half a folder that the next release would tombstone.
+  Not done: G1.5 slicing (a history push is at most about 11 MB, far inside the
+  outbox caps; an over-cap push is not confirmed and stays `kept`), and G0.2 for
+  the four older folders (no merge rule; they still open strays as `disk`).
+  Dry runs, 2026-11-27, on `folder:Job Board/official-postings`: phase 1
+  686 KB processed, phase 2 for three days 116 MB, an empty day 0 B, confirmation
+  0 B; the old single query 580 MB. Each real query bills at least 10 MiB.
+  Migration: the first quit on the new build pushes and deletes the files (they
+  open as `disk`); `node scripts/bigquery-move-hot.mjs` (step 2) verifies or
+  moves what is left, byte for byte, before deleting.
 
 ### Store 3: job listing streams
 

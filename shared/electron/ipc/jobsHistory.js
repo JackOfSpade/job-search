@@ -30,7 +30,7 @@ import { atomicWriteFile } from '../utils/atomicWrite.js';
 import { withCrossProcessLock } from '../utils/crossProcessLock.js';
 import { roleScreenTargetsKey } from './jobRoleScreenVerdicts.js';
 import crypto from 'node:crypto';
-import { mirrorJobsHistoryCsv } from '../bigquery/bigQueryMirror.js';
+import { bigQueryFolderNeedsOpen, seenHistoryStore } from '../bigquery/bigQueryFolderStore.js';
 export { dedupKeysFor } from '../../src/utils/jobListingIdentity.js';
 
 // "Already seen" retention window for suppressing re-shown jobs. Deliberately a
@@ -189,6 +189,10 @@ async function loadJobsHistoryUnlocked(canvasFilePath, stats = null, { requireRe
     }
     return [];
   }
+  return parseHistoryV1(content, stats);
+}
+
+function parseHistoryV1(content, stats = null) {
   const lines = content.split(/\r?\n/).filter(l => l.length > 0);
   if (lines.length === 0) return [];
   const header = lines[0].toLowerCase();
@@ -342,7 +346,26 @@ export async function finalizeDisplayedJobsHistory(canvasFilePath, hubId, { excl
  * following such a path. Always remove a temp after a failed rename/write.
  */
 async function atomicWriteHistory(filePath, content) {
+  if (sharedHistoryWriteRefused(filePath)) {
+    throw new Error('Seen history lives in BigQuery and this process did not open it; not written.');
+  }
   await atomicWriteFile(filePath, content);
+}
+
+// Between app sessions the shared history files live only in BigQuery
+// (bigquery/bigQueryFolderStore.js, seenHistoryFolderSpec). A process that did
+// not open that store (an older runtime, a run that skipped the open, a write
+// after the quit's push) must not start a fresh file in their place
+// (docs/bigquery-storage-design.md, G0.1). Reads still fail open.
+let warnedUnopenedHistory = false;
+function sharedHistoryWriteRefused(filePath) {
+  if (!sharedHistoryRoot || path.dirname(filePath) !== sharedHistoryRoot) return false;
+  const refused = bigQueryFolderNeedsOpen({ store: seenHistoryStore(sharedHistoryRoot) }, { outboxDir: path.join(sharedHistoryRoot, 'bigquery-outbox') });
+  if (refused && !warnedUnopenedHistory) {
+    warnedUnopenedHistory = true;
+    logger.warn('[JobsHistory] seen history lives in BigQuery and this process did not open it; history is not saved.');
+  }
+  return refused;
 }
 
 /**
@@ -456,7 +479,6 @@ async function appendJobsHistoryLocked(canvasFilePath, filePath, jobs) {
     const content = `${HEADER}\n${body}\n`;
 
     await atomicWriteHistory(filePath, content);
-    mirrorJobsHistoryCsv(filePath, content);
 
     return { written: newRows.length, pruned, unreadable, skips };
   } catch (err) {
@@ -762,7 +784,6 @@ async function appendHistoryV2(canvasFilePath, rows, { brief, briefKey } = {}, s
         .map(r => [r.seen_date, r.source, r.company, r.title, r.location || '', r.url, r.brief, r.state, r.briefKey].map(csvEscape).join(','))
         .join('\n');
       await atomicWriteHistory(filePath, `${HEADER_V2}\n${body}\n`);
-      mirrorJobsHistoryCsv(filePath, `${HEADER_V2}\n${body}\n`);
       return { written: added.length, pruned, replaced };
     });
   } catch (err) {
@@ -829,4 +850,127 @@ export function dedupAgainstBriefHistory(jobs, legacyRows, v2Rows, members) {
     perMemberUnseen.set(job, unseenMembers);
   }
   return { kept, removed, samples, perMemberUnseen };
+}
+
+// ---------------------------------------------------------------------------
+// G0.2 (docs/bigquery-storage-design.md): files a process that held no lease
+// wrote after the last holder pushed and deleted the history. The folder store
+// rebuilt the three files from BigQuery into `dir`; the stray rows go in
+// through the same rules an append uses (a row already present is dropped; v2
+// rows replace or skip per brief), keeping their own seen_date. A file whose
+// rows add nothing is left byte for byte as BigQuery holds it.
+// ---------------------------------------------------------------------------
+const HISTORY_V1_NAME = `jobs${SUFFIX}`;
+const HISTORY_PENDING_NAME = `jobs${SUFFIX}.pending.json`;
+const HISTORY_V2_NAME = `jobs${SUFFIX_V2}`;
+
+async function readTextOrNull(file) {
+  try { return await fs.promises.readFile(file, 'utf8'); } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function mergeStrayV1(baseText, strayText) {
+  const existing = baseText === null ? [] : parseHistoryV1(baseText);
+  const fresh = existing.filter(r => isWithinAge(r.seen_date));
+  const owners = new Map();
+  const addOwner = (row) => { for (const key of dedupKeysFor(row)) { const list = owners.get(key) || []; list.push(row); owners.set(key, list); } };
+  fresh.forEach(addOwner);
+  const added = [];
+  for (const row of parseHistoryV1(strayText).filter(r => isWithinAge(r.seen_date))) {
+    const keys = dedupKeysFor(row);
+    if (!keys.length) continue;
+    const hit = keys.some(key => (owners.get(key) || []).some(owner => !key.startsWith('u:') || appearsToBeSameListing(owner, row)));
+    if (hit) continue;
+    added.push(row);
+    addOwner(row);
+  }
+  if (!added.length) return null;
+  const body = [...fresh, ...added].map(r => [r.seen_date, r.source, r.company, r.title, r.location || '', r.url].map(csvEscape).join(',')).join('\n');
+  return { text: `${HEADER}\n${body}\n`, added: added.length };
+}
+
+const isReceiptRow = row => row && ['source', 'company', 'title', 'location', 'url'].every(key => typeof row[key] === 'string');
+
+function mergeStrayPending(baseText, strayText) {
+  let stray;
+  try { stray = JSON.parse(strayText); } catch { return null; }
+  if (stray?.version !== 1 || !Array.isArray(stray.sources)) return null;
+  let base = { version: 1, sources: [] };
+  if (baseText !== null) {
+    try { base = JSON.parse(baseText); } catch { return null; }
+    if (base?.version !== 1 || !Array.isArray(base.sources)) return null;
+  }
+  let added = 0;
+  for (const source of stray.sources) {
+    if (typeof source?.hubId !== 'string' || !source.hubId || typeof source.runId !== 'string' || !source.runId || !Array.isArray(source.rows)) continue;
+    let entry = base.sources.find(item => item.hubId === source.hubId && item.runId === source.runId);
+    const rows = source.rows.filter(isReceiptRow);
+    if (!rows.length) continue;
+    if (!entry) { entry = { hubId: source.hubId, runId: source.runId, rows: [] }; base.sources.push(entry); }
+    const keys = new Set(entry.rows.map(row => JSON.stringify(row)));
+    for (const row of rows) {
+      const key = JSON.stringify(row);
+      if (!keys.has(key)) { entry.rows.push(row); keys.add(key); added += 1; }
+    }
+  }
+  const closed = new Set(Array.isArray(base.closedHubs) ? base.closedHubs : []);
+  const before = closed.size;
+  for (const hub of Array.isArray(stray.closedHubs) ? stray.closedHubs : []) if (typeof hub === 'string') closed.add(hub);
+  if (closed.size !== before) { base.closedHubs = [...closed]; added += closed.size - before; }
+  return added ? { text: JSON.stringify(base), added } : null;
+}
+
+function mergeStrayV2(baseText, strayText) {
+  const existing = baseText === null ? [] : parseHistoryV2(baseText);
+  const fresh = existing.filter(row => isWithinAge(row.seen_date));
+  const removed = new Set();
+  const live = row => !removed.has(row);
+  const indexes = new Map();
+  const indexFor = (brief) => {
+    if (!indexes.has(brief)) indexes.set(brief, buildKeyIndex(fresh.filter(row => row.brief === brief)));
+    return indexes.get(brief);
+  };
+  const added = [];
+  for (const incoming of parseHistoryV2(strayText).filter(row => isWithinAge(row.seen_date))) {
+    if (dedupKeysFor(incoming).length === 0) continue;
+    const index = indexFor(incoming.brief);
+    const matched = indexMatches(index, incoming, live);
+    if (matched.length) {
+      if (matched.every(row => v2Action(row, incoming) === 'skip')) continue;
+      matched.forEach(row => removed.add(row));
+    }
+    added.push(incoming);
+    for (const key of dedupKeysFor(incoming)) {
+      const list = index.get(key) || [];
+      list.push(incoming);
+      index.set(key, list);
+    }
+  }
+  if (!added.length) return null;
+  const body = [...fresh.filter(live), ...added.filter(live)]
+    .map(r => [r.seen_date, r.source, r.company, r.title, r.location || '', r.url, r.brief, r.state, r.briefKey].map(csvEscape).join(','))
+    .join('\n');
+  return { text: `${HEADER_V2}\n${body}\n`, added: added.length };
+}
+
+/**
+ * Fold stray history files into the rebuilt ones in `dir` (G0.2).
+ * `stray` is Map(fileName -> Buffer). Returns { [fileName]: rowsAdded }.
+ */
+export async function mergeStrayJobsHistoryFiles({ dir, stray, log = () => {} } = {}) {
+  const merges = { [HISTORY_V1_NAME]: mergeStrayV1, [HISTORY_PENDING_NAME]: mergeStrayPending, [HISTORY_V2_NAME]: mergeStrayV2 };
+  const result = {};
+  for (const [name, data] of stray instanceof Map ? stray : []) {
+    const merge = merges[name];
+    if (!merge) continue;
+    const target = path.join(dir, name);
+    const merged = merge(await readTextOrNull(target), Buffer.isBuffer(data) ? data.toString('utf8') : String(data ?? ''));
+    result[name] = merged?.added || 0;
+    if (!merged) continue;
+    await atomicWriteFile(target, merged.text);
+    log(`[JobsHistory] ${name}: ${merged.added} rows from a file written without the BigQuery store open were merged in.`);
+  }
+  return result;
 }

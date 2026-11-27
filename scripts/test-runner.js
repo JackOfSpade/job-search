@@ -18,6 +18,7 @@ import stealth_plugins from './tests/stealth-plugins.js';
 import atomic_write from './tests/atomic-write.js';
 import bigquery_store from './tests/bigquery-store.js';
 import bigquery_record_set from './tests/bigquery-record-set.js';
+import bigquery_seen_history from './tests/bigquery-seen-history.js';
 import marketplace_monitor from './tests/marketplace-monitor.js';
 import ai_models from './tests/ai-models.js';
 import fixtures_canvas from './tests/fixtures-canvas.js';
@@ -334,6 +335,7 @@ const testGroups = [
   ['atomic-write.js', atomic_write],
   ['bigquery-store.js', bigquery_store],
   ['bigquery-record-set.js', bigquery_record_set],
+  ['bigquery-seen-history.js', bigquery_seen_history],
   ['marketplace-monitor.js', marketplace_monitor],
   ['ai-models.js', ai_models],
   ['fixtures-canvas.js', fixtures_canvas],

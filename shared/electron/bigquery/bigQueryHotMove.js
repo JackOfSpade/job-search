@@ -28,6 +28,8 @@ import { openBigQueryRecordSet, readBigQueryRecordSet, recordSetStateFile, relea
 import { roleScreenVerdictRecordSetSpec } from './roleScreenVerdictRecordSet.js';
 import { mergeRoleScreenVerdictDocs, roleScreenVerdictDocEntries, ROLE_SCREEN_VERDICT_FILE_NAME } from '../ipc/jobRoleScreenVerdicts.js';
 import { BIGQUERY_STORES } from './bigQueryStoreHooks.js';
+import { FOLDER_SCHEMA, folderStateFile, openBigQueryFolder, readBigQueryFolderFiles, releaseBigQueryFolder, seenHistoryFolderSpec } from './bigQueryFolderStore.js';
+import { jobsHistoryRows } from './bigQueryMirror.js';
 
 const MERGED_SUFFIX = '.merged-into-shared';
 const REQUIRED_APPS = ['job-search', 'job-board'];
@@ -132,4 +134,97 @@ export async function moveRoleScreenVerdictsToBigQuery({ sharedRoot, userDataDir
   }
   if (released.deleted) deleted.unshift(spec.file);
   return { moved: true, deleted, kept, keys: union.entries.length };
+}
+
+// ---------------------------------------------------------------- step 2: seen history
+
+/** jobs_history dedup keys of `rows` that BigQuery holds (pruned by the rows' recorded_at days). */
+async function keysInJobsHistory(client, rows) {
+  const found = new Set();
+  for (let i = 0; i < rows.length; i += 10000) {
+    const batch = rows.slice(i, i + 10000);
+    const times = batch.map(row => Date.parse(row.recorded_at)).filter(Number.isFinite);
+    const { rows: hits } = await client.query({
+      query: `-- jobs_history:present
+SELECT DISTINCT dedup_key FROM ${client.tableRef('jobs_history')}
+WHERE recorded_at BETWEEN TIMESTAMP_MILLIS(@lo) AND TIMESTAMP_MILLIS(@hi) AND dedup_key IN UNNEST(@keys)`,
+      params: { lo: Math.min(...times) - 1000, hi: Math.max(...times) + 1000, keys: batch.map(row => row.dedup_key) },
+    });
+    for (const row of hits) found.add(row.dedup_key);
+  }
+  return found;
+}
+
+const STALE_HISTORY = /^canvas\.jobs-history\.csv(\..+)?$/;
+
+/**
+ * Move seen history (docs/bigquery-storage-design.md, "Migration of on-disk
+ * data", step 2). The new build's first quit already pushes and deletes the
+ * three shared files (they open as 'disk'), so this mostly verifies:
+ *   - the same preconditions as step 1 (apps closed, outbox empty, both apps
+ *     opened the folder on this build);
+ *   - any of the three files still on disk: opened (as 'disk', or merged in if
+ *     G0.2 calls it stray) and released through the folder-store code under
+ *     its lock, so the state file is left as a release leaves it; the release
+ *     deletes them only after BigQuery returned every row AND a rebuild from
+ *     BigQuery matched them byte for byte;
+ *   - with nothing local, the BigQuery copy is read back to show it rebuilds.
+ * Stale pre-split files (canvas.jobs-history.csv and its backups beside the
+ * old canvas, `staleDirs`) are listed with a row-presence check against the
+ * frozen jobs_history table, and deleted only with `includeStale` (the
+ * owner's yes) when every row is present. Their .pending.json is never
+ * deleted here: it is no CSV, so jobs_history cannot show it is held.
+ * Returns { moved, deleted, kept, files, stale, reason? }.
+ */
+export async function moveSeenHistoryToBigQuery({ sharedRoot, client, dryRun = false, appsRunning = () => [], staleDirs = [], includeStale = false, log = () => {}, pid = process.pid, isAlive = undefined }) {
+  const spec = seenHistoryFolderSpec({ sharedRoot });
+  const refuse = reason => ({ moved: false, deleted: [], kept: [], files: 0, stale: [], reason });
+  const running = await appsRunning();
+  if (running.length) return refuse(`close ${running.join(', ')} first`);
+  const outbox = await countBigQueryOutboxRows();
+  if (outbox.open + outbox.sealed + outbox.buffered > 0) return refuse(`the outbox still holds ${outbox.open + outbox.sealed + outbox.buffered} rows; let an app load them (or run scripts/bigquery-backfill.mjs --load-only) first`);
+  const state = await readDoc(folderStateFile(spec)).catch(() => null);
+  const missing = REQUIRED_APPS.filter(app => !(Number(state?.openedBy?.[app]) >= FOLDER_SCHEMA));
+  if (missing.length) return refuse(`start ${missing.join(' and ')} once on this build first`);
+
+  const local = spec.files.map(name => path.join(spec.dir, name)).filter(file => fs.existsSync(file));
+  const stale = [];
+  for (const dir of staleDirs) {
+    for (const name of (await fs.promises.readdir(dir).catch(() => [])).sort()) {
+      if (STALE_HISTORY.test(name)) stale.push(path.join(dir, name));
+    }
+  }
+  log(`seen history: ${local.length} of ${spec.files.length} shared files on disk; ${stale.length} stale pre-split files`);
+  if (dryRun) return { moved: false, deleted: [], kept: [...local, ...stale], files: local.length, stale, reason: 'dry run' };
+
+  const deleted = [];
+  const kept = [];
+  if (local.length) {
+    await openBigQueryFolder(spec, { client, pid, log, ...(isAlive ? { isAlive } : {}) });
+    const released = await releaseBigQueryFolder(spec, {
+      client, pid, log, ...(isAlive ? { isAlive } : {}),
+      // Byte-for-byte: what BigQuery rebuilds must be what was pushed.
+      verify: async (pushed) => {
+        const rebuilt = await readBigQueryFolderFiles(spec, { client });
+        return rebuilt.size === pushed.size && [...pushed].every(([rel, data]) => rebuilt.get(rel)?.equals(data));
+      },
+    });
+    log(`seen history: release ${released.outcome}, ${released.pushed} rows, ${released.deleted} files deleted`);
+    if (!released.deleted) return { moved: false, deleted, kept: [...local, ...stale], files: local.length, stale, reason: `release ${released.outcome}; nothing deleted` };
+    deleted.push(...local);
+  } else {
+    const rebuilt = await readBigQueryFolderFiles(spec, { client });
+    log(`seen history: nothing on disk; BigQuery rebuilds ${rebuilt.size} files (${[...rebuilt.keys()].join(', ') || 'none'})`);
+  }
+
+  for (const file of stale) {
+    if (!includeStale || file.endsWith('.pending.json')) { kept.push(file); continue; }
+    const rows = jobsHistoryRows('canvas.jobs-history.csv', await fs.promises.readFile(file, 'utf8'));
+    const present = rows.length ? await keysInJobsHistory(client, rows) : new Set();
+    const absent = rows.filter(row => !present.has(row.dedup_key)).length;
+    if (absent) { kept.push(file); log(`seen history: ${path.basename(file)} kept: ${absent} of ${rows.length} rows are not in jobs_history`); continue; }
+    await fs.promises.rm(file, { force: true });
+    deleted.push(file);
+  }
+  return { moved: true, deleted, kept, files: local.length, stale };
 }
