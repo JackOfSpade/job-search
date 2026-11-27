@@ -5,8 +5,9 @@
  * overall bar, and updates live from the release's progress snapshots
  * (bigquery/bigQueryReleaseProgress.js).
  *
- * It appears only when the release is still running after `showAfterMs`, so a
- * quit with nothing to push shows nothing. It has no controls: the quit owns
+ * It appears only when the release is still running `showAfterMs` after the
+ * first store found rows to push, so a quit with nothing to push shows nothing
+ * however long its checks take. It has no controls: the quit owns
  * the end. If the app is force-quit meanwhile, what was not confirmed stays on
  * disk and is pushed again after the next start, as before.
  */
@@ -204,7 +205,11 @@ export function createQuitSavingWindow({ createWindow, showAfterMs = 300, thrott
     update(snapshot) {
       if (closed) return;
       latest = snapshot;
-      if (!win && !showTimer) showTimer = setTimer(show, showAfterMs);
+      if (!win && !showTimer) {
+        // Nothing to push yet (the plan, the checks): no window.
+        if (!(snapshot?.stores || []).some(store => Number(store?.rows) > 0)) return;
+        showTimer = setTimer(show, showAfterMs);
+      }
       else if (win) schedulePush();
     },
     /** The window is (being) shown. */

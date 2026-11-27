@@ -159,6 +159,16 @@ export default [{
     runTimers();
     assert.equal(made.length, 0, 'nothing flashes on a quit with nothing to push');
 
+    // A slow release that never finds rows to push (the plan, then long checks): no window.
+    const idle = createQuitSavingWindow({ createWindow, setTimer, clearTimer });
+    const checking = { stores: [{ store: 's', label: 's', phase: 'checking', rows: 0, bytes: 0, sendingRows: 0, sendingBytes: 0, sentRows: 0, sentBytes: 0, confirmedRows: 0, confirmedBytes: 0 }], overall: { stores: 1, done: 0, bytes: 0, sentBytes: 0, fraction: 0 } };
+    idle.update(checking);
+    idle.update({ ...checking, stores: [{ ...checking.stores[0], phase: 'done', outcome: 'unchanged' }] });
+    assert.equal(timers.length, 0, 'no show timer without rows to push');
+    runTimers();
+    idle.close();
+    assert.equal(made.length, 0, 'a slow quit with nothing to push shows nothing');
+
     const saving = createQuitSavingWindow({ createWindow, setTimer, clearTimer, showAfterMs: 300 });
     saving.update(snapshot(1));
     assert.equal(timers[0].ms, 300);
