@@ -222,21 +222,22 @@ const failureReason = (message) => {
  */
 export function createCoverageRun({
   archiveRun, sourceIds = [], queries = [], pairs = null, runId = null, startedAt = Date.now(),
-  windowDaysFor = () => null, postedSinceFor = () => null,
+  windowDaysFor = () => null, postedSinceFor = () => null, cappedFor = () => false,
   enabled = new Set(), evidence = false, timeoutMs = COVERAGE_PLAN_TIMEOUT_MS,
   mirrorActive = isBigQueryMirrorActive, loadCoverage = queryListingCoverageSnapshot, loadRecords = queryListingArchiveSnapshot,
   now = Date.now, logger = null,
 } = {}) {
   const considered = (Array.isArray(sourceIds) ? sourceIds : []).filter(id => CLAIM_PLATFORMS.has(id) && (enabled.has(id) || evidence));
   const state = { loaded: new Map(), perSource: {}, unavailableReason: null, ms: null, planned: false };
-  const eligiblePairs = (sourceId) => {
+  const allEligiblePairs = (sourceId) => {
     const out = [];
     for (let index = 0; index < queries.length; index += 1) {
       if (typeof pairs?.eligible === 'function' && !pairs.eligible(sourceId, index)) continue;
-      if (archiveRun.hasPairKey(sourceId, index)) out.push(index);
+      out.push(index);
     }
     return out;
   };
+  const eligiblePairs = (sourceId) => allEligiblePairs(sourceId).filter(index => archiveRun.hasPairKey(sourceId, index));
   const empty = (extra = {}) => ({ horizonBySource: {}, postedSinceBySource: {}, skipped: [], servedByPair: new Map(), ...extra });
 
   const plan = async () => {
@@ -278,6 +279,10 @@ export function createCoverageRun({
       const entry = state.perSource[sourceId] = { applied: enabled.has(sourceId), pairs: 0, pairsWithClaim: 0, claims: result.ok ? result.claims.length : 0, sightings: result.ok ? result.sightings.length : 0, lowered: false, wouldLowerDays: 0, reason: null, reasons: {} };
       if (!result.ok) { entry.reason = `snapshot-${failureReason(result.error)}`; continue; }
       if (result.truncated) { entry.reason = 'snapshot-truncated'; continue; }
+      // A pair without a search key cannot be proven, and a source has one horizon.
+      if (allEligiblePairs(sourceId).some(index => !archiveRun.hasPairKey(sourceId, index))) { entry.reason = 'pair-without-key'; continue; }
+      // A request with a page or row cap would read only the newest listings alone; served archive rows would exceed that.
+      if (allEligiblePairs(sourceId).some(index => cappedFor(sourceId, index))) { entry.reason = 'request-capped'; continue; }
       const horizonDays = Number(windowDaysFor(sourceId));
       const requestStartMs = Number(postedSinceFor(sourceId));
       const plans = [];

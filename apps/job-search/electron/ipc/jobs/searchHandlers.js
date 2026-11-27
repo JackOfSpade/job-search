@@ -1100,6 +1100,8 @@ export function registerSearchHandlers(ctx) {
       startedAt: initialRunStartedAt,
       windowDaysFor: ageDaysFor,
       postedSinceFor,
+      cappedFor: (_sourceId, index) => normalizedCollectionLimits.jobsPerPlatform != null
+        || normalizedCollectionLimits.pagesPerPlatform != null || memberCtx.pairPageLimits?.[index] != null,
       enabled: (skipProviderCollection || resume || queryPlans) ? new Set() : coverageEnabled,
       evidence: archiveEvidenceOn && !skipProviderCollection && !resume && !queryPlans,
       logger,
@@ -1978,15 +1980,15 @@ export function registerSearchHandlers(ctx) {
     let browserOut;
     let httpResults;
     let gatherBranches = null;
-    // Covered days a lowered platform no longer walks: the archived listings of each pair, staged like a page of results.
-    if (coveragePlan && !skipProviderCollection) {
-      for (const [name, served] of coveragePlan.servedByPair) {
-        if (!served.rows.length) continue;
-        const sourceId = name.slice(0, name.indexOf('#'));
-        await stageOnPage({ sourceId, query: queries[served.queryIndex], queryIndex: served.queryIndex, page: 0, jobs: served.rows, terminal: false });
-      }
-    }
     try {
+      // Covered days a lowered platform no longer walks: the archived listings of each pair, staged like a page of results.
+      if (coveragePlan && !skipProviderCollection) {
+        for (const [name, served] of coveragePlan.servedByPair) {
+          if (!served.rows.length) continue;
+          const sourceId = name.slice(0, name.indexOf('#'));
+          await stageOnPage({ sourceId, query: queries[served.queryIndex], queryIndex: served.queryIndex, page: 0, jobs: served.rows, terminal: false });
+        }
+      }
       // This branch deliberately does no browser work and does not acquire the
       // profile lock merely to reset diagnostics: a gathered recovery must
       // remain independent of an unrelated hub's browser lifetime.

@@ -363,6 +363,24 @@ export default [
     },
   },
   {
+    name: 'coverage: a pair without a search key, or a request with a page or row cap, keeps the whole request walked',
+    async run() {
+      const base = makeArchiveRun();
+      const keyless = { ...base, hasPairKey: (sourceId, index) => index === 0, pairKey: (sourceId) => base.pairKey(sourceId, 0), walkHorizonFor: base.walkHorizonFor, sightingsView: base.sightingsView };
+      const twoQueries = makeCoverage({ archiveRun: keyless, queries: ['data engineer', 'analyst'] });
+      const applied = await twoQueries.coverage.plan();
+      assert.deepEqual(applied.horizonBySource, {});
+      assert.equal(twoQueries.coverage.summary().platforms.linkedin.reason, 'pair-without-key');
+      const capped = makeCoverage({ cappedFor: () => true });
+      const cappedApplied = await capped.coverage.plan();
+      assert.deepEqual(cappedApplied.horizonBySource, {});
+      assert.equal(cappedApplied.servedByPair.size, 0);
+      assert.equal(capped.coverage.summary().platforms.linkedin.reason, 'request-capped');
+      const uncapped = await makeCoverage({ cappedFor: () => false }).coverage.plan();
+      assert.equal(uncapped.horizonBySource.linkedin, 4);
+    },
+  },
+  {
     name: 'coverage: a platform whose switch is off is planned only as evidence and applies nothing',
     async run() {
       const { coverage } = makeCoverage({ enabled: new Set(), evidence: true });
