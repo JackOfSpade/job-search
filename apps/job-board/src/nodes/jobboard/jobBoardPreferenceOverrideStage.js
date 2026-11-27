@@ -2,7 +2,9 @@ import { hasStoredPreferenceVerdicts, splitKeptScores } from '../../../../../sha
 import { jobBoardOverrideJobKey, jobBoardOverrideListings } from '../../../../../shared/src/utils/jobBoardPreferenceOverride.js';
 
 const SCORE_FIELDS = ['matchScore', 'reasoning', 'careerDirection', 'requirementAssessments', 'materialGaps', 'strengths', 'experienceAssessment',
-  'confidence', 'fitAssessment', 'rawScore', 'adjustedScore', 'adjustments', 'calibration', 'scoreStatus'];
+  'confidence', 'fitAssessment', 'rawScore', 'adjustedScore', 'adjustments', 'calibration', 'scoreStatus',
+  // The best score the Board's record holds; a listing scored here takes its new score instead.
+  'boardBestScore'];
 const listingOnly = (job) => {
   const listing = { ...job };
   for (const field of SCORE_FIELDS) delete listing[field];

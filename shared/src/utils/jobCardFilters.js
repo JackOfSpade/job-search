@@ -21,6 +21,12 @@ import { mostOfficialSource, officialPostingStatesClosed } from '../../electron/
 // which an honestly assessed job can also score.
 export const UNSCORED_SCORE_STATUS = 'unscored';
 
+// The fixed floor under a Job Board's cards: a listing whose best score is
+// below the research threshold (RESEARCH_MIN_FIT_SCORE in
+// shared/electron/ipc/resultCaps.js, pinned equal by a test) is kept with its
+// score but not shown. The slider works above it.
+export const BOARD_CARD_MIN_SCORE = 70;
+
 // What a placeholder looked like BEFORE scoreStatus existed: the scorer's
 // fixed fallback number plus one of its two fixed explanations, and no audit.
 // Only the load-time migration (serializationUtils.js) reads these, to stamp
@@ -80,12 +86,38 @@ export function jobCardClosedAtMostOfficialSource(jobData = {}) {
   return mostOfficialSource(jobData).closed;
 }
 
+// The score a Board card is held to the floor by: its best score over the
+// Coordinator members that matched it (`boardBestScore`, sent by the Board's
+// app process) or its own score, whichever is higher, so a card scored again
+// later is not held to an older number. Null when the card has no score.
+const scoreOrNull = value => (value === null || value === undefined || value === '' ? null : finiteScore(value));
+
+export function boardCardFloorScore(jobData = {}) {
+  const own = scoreOrNull(jobData?.matchScore);
+  const best = scoreOrNull(jobData?.boardBestScore);
+  if (own === null) return best;
+  return best === null ? own : Math.max(own, best);
+}
+
+// True when the Board's floor hides this card. Exempt: an unscored placeholder
+// (its 50 is not a score), a card with no score, and a card the user acted on
+// (a generated application), which stays visible whatever its score.
+export function isBelowBoardCardFloor(jobData = {}, cardFloor = BOARD_CARD_MIN_SCORE) {
+  if (!Number.isFinite(cardFloor) || !jobData || typeof jobData !== 'object') return false;
+  if (isUnscoredPlaceholderCard(jobData) || isLegacyUnscoredPlaceholder(jobData)) return false;
+  if (jobData.localApplication) return false;
+  const score = boardCardFloorScore(jobData);
+  return score !== null && score < cardFloor;
+}
+
 export function isJobCardVisible(jobData = {}, {
   sourceFilter = null,
   scoreThreshold = 0,
   showReviewCards = true,
+  cardFloor = null,
 } = {}) {
   if (jobCardClosedAtMostOfficialSource(jobData)) return false;
+  if (cardFloor !== null && isBelowBoardCardFloor(jobData, cardFloor)) return false;
   const sourceOk = !sourceFilter || jobData.source === sourceFilter;
   if (!sourceOk) return false;
   const scoreOk = (jobData.matchScore ?? 0) >= scoreThreshold;
@@ -99,10 +131,13 @@ export function isJobCardVisible(jobData = {}, {
 // build it through here instead of reconstructing the object literal by hand.
 // `showReviewCards` defaults ON: only an explicit false hides the bucket, so a
 // board saved before the switch existed keeps its review cards visible.
+// `cardFloor` is the Board's fixed floor: cards below 70 are hidden whatever
+// the slider says (a threshold below 70 has no further effect).
 export function hubCardFilter(hubData = {}) {
   return {
     scoreThreshold: hubData.scoreThreshold ?? 0,
     sourceFilter: hubData.sourceFilter ?? null,
     showReviewCards: hubData.showReviewCards !== false,
+    cardFloor: BOARD_CARD_MIN_SCORE,
   };
 }

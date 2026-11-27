@@ -518,8 +518,7 @@ export default [
       const board = readSource('../../apps/job-board/src/nodes/JobBoardNode.jsx');
       const combine = sliceBetween(board, 'function liveCombineInputs(boardId, nodes, edges) {', 'function boardInputSignature');
       assert(combine.includes('const intake = jobBoardIntakeSnapshot(boardId);')
-        && combine.includes('const scoredJobs = intake.rowsByStream.get(node.id) || [];')
-        && combine.includes('const preferenceCandidatePool = intake.filteredByStream.get(node.id) || [];'),
+        && combine.includes('const { scoredJobs, preferenceCandidatePool, hiddenKeys, hiddenSignature } = jobBoardIntakeModuleInput(intake, node.id, { overrideActive });'),
       'the Board\'s rows and its ruled-out pool come from its own intake');
       assert(!combine.includes('data.scoredJobs') && !combine.includes('data.preferenceCandidatePool'),
         'a Job Search card\'s saved result is not a Board input');

@@ -39,6 +39,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { listingContentText } from '../../../../../shared/src/utils/listingContent.js';
 import { normalizeJobListingStreamPosition } from '../../../../../shared/electron/ipc/jobListingStream.js';
+import { BOARD_CARD_MIN_SCORE, isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard } from '../../../../../shared/src/utils/jobCardFilters.js';
 
 export const BOARD_LISTING_STATES = Object.freeze(['scored', 'filtered', 'waiting', 'unscored', 'dropped']);
 export const BOARD_LISTING_DROP_REASONS = Object.freeze(['seen', 'applied', 'deleted', 'language', 'role', 'settings']);
@@ -114,6 +115,46 @@ export function rowVerdicts(row) {
 export function derivedBoardRowState(verdicts) {
   const states = new Set(Object.values(verdicts || {}).map(verdict => verdict?.state).filter(Boolean));
   return BOARD_VERDICT_STATE_ORDER.find(state => states.has(state)) || 'dropped';
+}
+
+const finiteScore = (value) => {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+};
+
+/**
+ * The score a Board card is shown or hidden by. A Coordinator row takes the
+ * best score among the members that matched it (each member's score is saved
+ * per career snapshot in `row.scores`), not `row.job.matchScore`, which is the
+ * origin member's and can be 60 while another member scored 80. A row from a
+ * single Job Search takes its own score. Null when the row is not a scored
+ * listing or carries no finite score.
+ */
+export function boardRowBestScore(row) {
+  if (row?.state !== 'scored' || !row.job) return null;
+  let best = null;
+  if (row.verdicts && typeof row.verdicts === 'object') {
+    for (const verdict of Object.values(row.verdicts)) {
+      if (verdict?.state !== 'scored' || typeof verdict.careerSnapshotId !== 'string') continue;
+      const score = finiteScore(row.scores?.[verdict.careerSnapshotId]?.matchScore);
+      if (score !== null && (best === null || score > best)) best = score;
+    }
+  }
+  return best ?? finiteScore(row.job.matchScore);
+}
+
+/**
+ * True when a scored row is a card on the Board: its best score is at least
+ * the research threshold (70). Its score and state stay saved either way, so a
+ * hidden listing is never scored again. An unscored placeholder (its 50 is not
+ * a score) and a row with no score at all are not "below 70" and stay shown.
+ */
+export function boardRowShown(row) {
+  if (row?.state !== 'scored' || !row.job) return false;
+  if (isUnscoredPlaceholderCard(row.job) || isLegacyUnscoredPlaceholder(row.job)) return true;
+  const best = boardRowBestScore(row);
+  return best === null || best >= BOARD_CARD_MIN_SCORE;
 }
 
 /**
@@ -348,9 +389,12 @@ export async function removeBoardListingStore(storePath) {
 export function summarizeBoardListingState(state) {
   const counts = { scored: 0, filtered: 0, waiting: 0, unscored: 0, dropped: 0 };
   const dropped = {};
+  // Scored listings kept but not shown as cards (best score below 70).
+  let hiddenBelowThreshold = 0;
   for (const row of state?.rows?.values?.() || []) {
     counts[row.state] = (counts[row.state] || 0) + 1;
     if (row.state === 'dropped' && row.reason) dropped[row.reason] = (dropped[row.reason] || 0) + 1;
+    if (row.state === 'scored' && row.job && !boardRowShown(row)) hiddenBelowThreshold += 1;
   }
-  return { ...counts, droppedByReason: dropped, total: state?.rows?.size || 0 };
+  return { ...counts, droppedByReason: dropped, hiddenBelowThreshold, total: state?.rows?.size || 0 };
 }

@@ -8,10 +8,19 @@
 // build. Without this a long scrape, which adds listings all the time, would
 // make every build look out of date before it could finish.
 
+// `rowsByStream` holds the cards' listings (best score at least 70, and their
+// location siblings); `hiddenByStream` the keys of the scored listings kept
+// below 70. `candidates` is the Board preference override's pool, read only
+// while the override is on: every ruled-out listing (`filteredByStream`, kept
+// under that name for the member boxes) and every scored one, shown or not
+// (`scoredByStream`), for the `rows` revision it was read at.
 const EMPTY = Object.freeze({
   version: 0,
+  revision: null,
   rowsByStream: new Map(),
+  hiddenByStream: new Map(),
   filteredByStream: new Map(),
+  candidates: null,
   statuses: {},
   summary: null,
 });
@@ -66,19 +75,40 @@ export function subscribeJobBoardIntake(listener) {
   return () => listeners.delete(listener);
 }
 
+function groupKeys(entries) {
+  const byStream = new Map();
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const streamId = typeof entry?.originHubId === 'string' ? entry.originHubId : '';
+    if (!streamId || typeof entry?.key !== 'string' || !entry.key) continue;
+    if (!byStream.has(streamId)) byStream.set(streamId, []);
+    byStream.get(streamId).push(entry.key);
+  }
+  return byStream;
+}
+
+const sameRevision = (left, right) => !!left && !!right && left.id === right.id && left.rows === right.rows;
+
 /**
  * Replace a Board's copy with what the app process returned (`board-intake-state`).
  * `rowsUnchanged` keeps the listings already held: the same arrays, so nothing
  * reads every listing's text again because a status line changed.
+ * The override pool is kept while the rows are unchanged.
  */
-export function setJobBoardIntakeState(boardId, { rows = [], filtered = [], statuses = {}, summary = null, rowsUnchanged = false } = {}) {
+export function setJobBoardIntakeState(boardId, { rows = [], filtered = [], hiddenKeys = [], statuses = {}, summary = null, rowsUnchanged = false, revision = null } = {}) {
   if (typeof boardId !== 'string' || !boardId) return;
   const value = entry(boardId);
   const latest = value.pending || value.current;
+  const nextRevision = rowsUnchanged ? latest.revision : (revision ? { id: revision.id, rows: revision.rows } : null);
+  // The override pool belongs to the rows it was read with (setJobBoardIntakeCandidates).
+  const nextCandidates = rowsUnchanged ? latest.candidates : null;
   const next = {
     version: latest.version + 1,
+    revision: nextRevision,
     rowsByStream: rowsUnchanged ? latest.rowsByStream : group(rows),
-    filteredByStream: rowsUnchanged ? latest.filteredByStream : group(filtered),
+    hiddenByStream: rowsUnchanged ? latest.hiddenByStream : groupKeys(hiddenKeys),
+    // An older app process sent the ruled-out listings with every state; the override pool replaces them.
+    filteredByStream: nextCandidates ? nextCandidates.filteredByStream : (rowsUnchanged ? latest.filteredByStream : group(filtered)),
+    candidates: nextCandidates,
     statuses: statuses && typeof statuses === 'object' ? statuses : {},
     summary,
   };
@@ -91,6 +121,71 @@ export function setJobBoardIntakeState(boardId, { rows = [], filtered = [], stat
     value.pending = null;
   }
   emit();
+}
+
+/**
+ * Put the override pool read through `board-intake-candidates` on a Board's
+ * latest copy. Dropped when it was read at another rows revision. Returns
+ * true when it was kept.
+ */
+export function setJobBoardIntakeCandidates(boardId, candidates) {
+  if (typeof boardId !== 'string' || !boardId || !candidates) return false;
+  const value = entry(boardId);
+  const latest = value.pending || value.current;
+  if (latest.revision && !sameRevision(candidates.revision, latest.revision)) return false;
+  const pool = { revision: candidates.revision || null, filteredByStream: group(candidates.filtered), scoredByStream: group(candidates.scored) };
+  const next = { ...latest, version: latest.version + 1, candidates: pool, filteredByStream: pool.filteredByStream };
+  if (value.pending) value.pending = next;
+  else value.current = next;
+  emit();
+  return true;
+}
+
+/** True when the snapshot holds the override pool read at its own rows revision. */
+export function jobBoardIntakeHasCandidates(snapshot) {
+  return !!snapshot?.candidates && (!snapshot.revision || sameRevision(snapshot.candidates.revision, snapshot.revision));
+}
+
+/**
+ * What one connected Job Search gives a Combine from a Board's snapshot.
+ * Without the preference override: the cards' listings and the keys of those
+ * kept below 70 (recorded as seen by the Combine that would have shown them).
+ * With it: the same pool as before cards below 70 were hidden, every ruled-out
+ * listing and every scored one, because the override can score a hidden
+ * listing at 70 or more. `hiddenSignature` lets a change in the hidden set
+ * start a Combine, as a new card below 70 did.
+ */
+export function jobBoardIntakeModuleInput(snapshot, moduleId, { overrideActive = false } = {}) {
+  const source = snapshot || EMPTY;
+  if (overrideActive && source.candidates) {
+    return {
+      scoredJobs: source.candidates.scoredByStream.get(moduleId) || [],
+      preferenceCandidatePool: source.candidates.filteredByStream.get(moduleId) || [],
+      hiddenKeys: [],
+      hiddenSignature: '',
+    };
+  }
+  const hiddenKeys = source.hiddenByStream?.get(moduleId) || [];
+  return {
+    scoredJobs: source.rowsByStream.get(moduleId) || [],
+    preferenceCandidatePool: overrideActive ? (source.filteredByStream.get(moduleId) || []) : [],
+    hiddenKeys,
+    hiddenSignature: hiddenKeys.length > 0 ? `h${hiddenKeys.length}:${keySignature(hiddenKeys)}` : '',
+  };
+}
+
+// FNV-1a over the keys, in order: cheap, stable, and only compared with itself.
+function keySignature(keys) {
+  let hash = 0x811c9dc5;
+  for (const key of keys) {
+    for (let index = 0; index < key.length; index += 1) {
+      hash ^= key.charCodeAt(index);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    hash ^= 10;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36);
 }
 
 /**

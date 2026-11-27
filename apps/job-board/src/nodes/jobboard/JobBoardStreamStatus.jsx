@@ -18,10 +18,13 @@ export function JobBoardStreamStatus({ modules = [], summary = null, notice = nu
   const waiting = count(summary?.waiting);
   const filtered = count(summary?.filtered);
   const unscored = count(summary?.unscored);
+  // Scored listings kept with their score but not shown as cards: a count only.
+  const hidden = count(summary?.hiddenBelowThreshold);
   const parts = [
     `${scored} scored`,
     waiting > 0 ? `${waiting} waiting for a description` : '',
     filtered > 0 ? `${filtered} ruled out by preferences` : '',
+    hidden > 0 ? `${hidden} hidden below 70` : '',
     unscored > 0 ? `${unscored} not scored yet` : '',
   ].filter(Boolean);
   return (

@@ -141,6 +141,8 @@ async function startCombineCommitFixture({ unmatchedProtected = false } = {}) {
     autoResumedManualAiRunRef: { current: 'board-manual-run' }, committedCombineRef: { current: null },
     committedCombineManualAiRunIdsRef: { current: new Set() }, rememberBoundedRunId: (set, runId) => set.add(runId),
     setFinalizingCommittedCombine() {}, recordCombineStage() {}, markBoardPreferencesCombined() {}, fitView() {},
+    // Seen recording (cards and the listings kept below 70) is the Board's own closure; board-hide-below-threshold.js tests it.
+    recordBoardListingsSeen: async () => {},
     completeManualAiRun: async (runId, options) => { calls.completed.push({ runId, options }); },
     addToast: toast => calls.toasts.push(toast), EventLogger: { log() {}, error() {} },
     document: { dispatchEvent() {} }, CustomEvent: class {}, requestAnimationFrame: callback => callback(),

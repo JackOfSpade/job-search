@@ -290,9 +290,9 @@ export default [{
         configureBigQueryOutbox({ root: sharedRoot, app: 'test' });
       }
       assert.equal(isBigQueryRecordSetOpen(spec), false);
-      // The handlers open the Board before every read or write.
+      // The handlers open the Board before every read or write (board-intake-candidates is the fifth).
       const handlers = fs.readFileSync(path.resolve('apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js'), 'utf8');
-      assert.equal(handlers.split('await ensureBoardListingStore(storePath);').length - 1, 4);
+      assert.equal(handlers.split('await ensureBoardListingStore(storePath);').length - 1, 5);
       assert.equal(fs.readFileSync(path.resolve('apps/job-board/electron/ipc/jobs/boardListingStore.js'), 'utf8').includes('mirrorBoardListingRecords'), false, 'the frozen records copy gets no new rows');
     });
   },

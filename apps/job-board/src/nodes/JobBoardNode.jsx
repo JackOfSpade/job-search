@@ -42,7 +42,7 @@ import { deleteChildrenByHubId } from '../../../../shared/src/nodes/_shared/hubC
 import { boardDeletedJobKeys, dropDeletedFromBuild, splitBoardDeletedJobs } from '../../../../shared/src/utils/jobListingIdentity.js';
 import { JobBoardStreamStatus } from './jobboard/JobBoardStreamStatus.jsx';
 import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLinks.js';
-import { holdJobBoardIntake, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
+import { holdJobBoardIntake, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeCandidates, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
 import { approvedJobBoardCareerOverrideSnapshotId as boardOwnCareerSnapshotId } from '../../../../shared/src/utils/jobBoardCareerOverride.js';
 import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, reuseLiveBoardCards } from './jobboard/carryBoardView.js';
 import { getRunningApplicationDocument } from '../../../../shared/src/utils/applicationDocumentRuns.js';
@@ -174,17 +174,46 @@ function boardBuildTouchesPendingDeletion(boardId, manualResume = null) {
 
 
 
+/**
+ * Read the Board preference override's pool (every ruled-out listing and
+ * every scored one, those below 70 included) from the app process, page by
+ * page, and put it on the Board's intake copy. A page read at a newer rows
+ * revision starts the read again; after three such restarts it gives up and
+ * the next refresh tries again. Returns true when the pool was kept.
+ */
+async function loadJobBoardIntakeCandidates(boardId, canvasFilePath) {
+  if (!canvasFilePath || !window.electronAPI?.boardIntakeCandidates) return false;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const pool = { revision: null, filtered: [], scored: [] };
+    let offset = 0;
+    let stale = false;
+    while (offset !== null) {
+      const page = await window.electronAPI.boardIntakeCandidates({ canvasFilePath, nodeId: boardId, offset, revision: pool.revision });
+      if (!page?.success) throw new Error(page?.error || 'The Job Board could not read its saved listings.');
+      if (page.stale) { stale = true; break; }
+      pool.revision = page.revision ?? pool.revision;
+      pool.filtered.push(...(page.filtered || []));
+      pool.scored.push(...(page.scored || []));
+      offset = Number.isSafeInteger(page.next) ? page.next : null;
+    }
+    if (!stale) return setJobBoardIntakeCandidates(boardId, pool);
+  }
+  return false;
+}
+
 function liveCombineInputs(boardId, nodes, edges) {
   const connected = new Set(getConnectedJobSearchIds(boardId, nodes, edges));
   // The Board's rows come from the listing streams it reads (already judged
   // and scored on the Board side), never from a Job Search card's own result.
   const intake = jobBoardIntakeSnapshot(boardId);
+  // Board preferences can pass a saved job the Search's own rules filtered out.
+  const overrideActive = !!activeJobBoardPreferenceOverride((Array.isArray(nodes) ? nodes : []).find(node => node?.id === boardId)?.data);
   const all = (Array.isArray(nodes) ? nodes : [])
     .filter(node => connected.has(node?.id) && isJobSearchModuleNode(node))
     .map(node => {
       const data = node.data || {};
-      const scoredJobs = intake.rowsByStream.get(node.id) || [];
-      const preferenceCandidatePool = intake.filteredByStream.get(node.id) || [];
+      // Cards below 70 are not sent: only their keys, recorded as seen when the Combine would have shown them.
+      const { scoredJobs, preferenceCandidatePool, hiddenKeys, hiddenSignature } = jobBoardIntakeModuleInput(intake, node.id, { overrideActive });
       const careerSnapshotId = typeof data.careerSnapshotId === 'string' ? data.careerSnapshotId.trim() : '';
       const remoteResidences = data.locationSnapshot?.remoteResidences || data.remoteResidences || {};
       const count = scoredJobs.length;
@@ -197,23 +226,22 @@ function liveCombineInputs(boardId, nodes, edges) {
         legacyPositiveResult: false,
         label: moduleLabel(data),
         count,
-        fingerprint: moduleCombineFingerprint(scoredJobs, remoteResidences),
+        fingerprint: `${moduleCombineFingerprint(scoredJobs, remoteResidences)}${hiddenSignature ? `.${hiddenSignature}` : ''}`,
         scoredJobs,
         preferenceCandidatePool,
+        hiddenKeys,
         jobPreferences: data.jobPreferences || '',
         searchBriefPlan: data.searchBriefPlan || null,
         remoteResidences,
         // The country this Search is for; the pay check reads a bare "$" by it.
         searchCountryCode: String((data.locationSnapshot?.searchLocation || getSearchLocation(data))?.countryCode || '').toUpperCase(),
         hubState: 'done',
-        include: count > 0 || preferenceCandidatePool.length > 0,
+        include: count > 0 || preferenceCandidatePool.length > 0 || hiddenKeys.length > 0,
         settledElsewhere: false,
       };
     });
   const completed = all.filter(module => module.include);
   const settled = all.filter(module => module.include || module.settledElsewhere);
-  // Board preferences can pass a saved job the Search's own rules filtered out.
-  const overrideActive = !!activeJobBoardPreferenceOverride((Array.isArray(nodes) ? nodes : []).find(node => node?.id === boardId)?.data);
   return { all, completed, settled, ready: completed.filter(module => module.count > 0 || (overrideActive && module.preferenceCandidatePool.length > 0)) };
 }
 
@@ -287,6 +315,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   );
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const intakeSnapshot = useMemo(() => jobBoardIntakeSnapshot(id), [id, intakeVersion]);
+  // While Board preferences are on, the Board reads every saved listing, those below 70 included.
+  const intakeOverrideActive = !!activeJobBoardPreferenceOverride(data);
   const [combining, setCombining] = useState(false);
   // Board career override: live run id of this renderer's compile, if any.
   const careerOverrideRunRef = useRef(null);
@@ -472,13 +502,14 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           // The Board reads this Search's listing stream. What it holds from
           // that stream is its input; the card's own state no longer gates it.
           ...(() => {
-            const streamRows = intakeSnapshot.rowsByStream.get(n.id) || [];
-            const streamStatus = describeJobBoardStreamStatus(intakeSnapshot.statuses?.[n.id], { held: streamRows.length });
+            // The same input a Combine reads (liveCombineInputs), so the two fingerprints agree.
+            const { scoredJobs: streamRows, preferenceCandidatePool, hiddenKeys, hiddenSignature } = jobBoardIntakeModuleInput(intakeSnapshot, n.id, { overrideActive: intakeOverrideActive });
+            const streamStatus = describeJobBoardStreamStatus(intakeSnapshot.statuses?.[n.id], { held: streamRows.length + hiddenKeys.length });
             return {
               runId: jobBoardStreamRunId(n.id),
               count: streamRows.length,
-              candidatePoolCount: (intakeSnapshot.filteredByStream.get(n.id) || []).length,
-              fingerprint: moduleCombineFingerprint(streamRows, n.data?.locationSnapshot?.remoteResidences || n.data?.remoteResidences || {}),
+              candidatePoolCount: preferenceCandidatePool.length,
+              fingerprint: `${moduleCombineFingerprint(streamRows, n.data?.locationSnapshot?.remoteResidences || n.data?.remoteResidences || {})}${hiddenSignature ? `.${hiddenSignature}` : ''}`,
               hubState: 'done',
               isScored: true,
               resultDisposition: 'scored',
@@ -494,7 +525,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       });
     // connectedSig is the real reactive trigger; getEdges/getNodes are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connectedSig, id, intakeSnapshot]);
+  }, [connectedSig, id, intakeSnapshot, intakeOverrideActive]);
 
   const connectedModuleIds = useMemo(() => connectedModules.map((module) => module.id), [connectedModules]);
   // Execution preference is deliberately independent from selection: old
@@ -1609,6 +1640,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // a small batch at a time, for as long as it is on screen. It never starts,
   // pauses or steers a search.
   const intakeHoldReleaseRef = useRef(null);
+  const intakeRefreshRef = useRef(null);
+  const intakeOverrideActiveRef = useRef(intakeOverrideActive);
   const [intakeNotice, setIntakeNotice] = useState(null);
   const [intakeChecking, setIntakeChecking] = useState(false);
   // Saved listings are left to read: more jobs are on their way even if the search has stopped.
@@ -1640,9 +1673,14 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // An answer overtaken by a newer one is dropped.
       if (stopped || !state?.success || order < applied) return;
       applied = order;
-      if (state.unchanged) return;
-      known = state.revision ?? null;
-      setJobBoardIntakeState(id, state);
+      if (!state.unchanged) {
+        known = state.revision ?? null;
+        setJobBoardIntakeState(id, state);
+      }
+      // Board preferences read every saved listing; without them only the cards' listings are held.
+      if (intakeOverrideActiveRef.current && !jobBoardIntakeHasCandidates(jobBoardIntakeSnapshot(id))) {
+        await loadJobBoardIntakeCandidates(id, canvasFilePath).catch(() => false);
+      }
     };
     let polling = false;
     const poll = () => {
@@ -1650,6 +1688,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       polling = true;
       refresh().catch(() => {}).finally(() => { polling = false; });
     };
+    intakeRefreshRef.current = poll;
     // Listings held without a score (scoring failed, or no career data then)
     // are judged again: once after each start, then at most every half hour.
     let nextUnscoredAt = 0;
@@ -1707,8 +1746,16 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       if (!stopped) timer = setTimeout(tick, nextJobBoardIntakeDelayMs({ done, failures }));
     };
     refresh().catch(() => {}).finally(() => { if (!stopped) tick(); });
-    return () => { stopped = true; if (timer) clearTimeout(timer); setIntakeBacklog(false); setIntakeChecking(false); };
+    return () => {
+      stopped = true; if (timer) clearTimeout(timer); setIntakeBacklog(false); setIntakeChecking(false);
+      if (intakeRefreshRef.current === poll) intakeRefreshRef.current = null;
+    };
   }, [boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, id, intakeStreamKey]);
+  // Board preferences just turned on: read the listings below 70 and those ruled out now, not at the next change.
+  useEffect(() => {
+    intakeOverrideActiveRef.current = intakeOverrideActive;
+    if (intakeOverrideActive) intakeRefreshRef.current?.();
+  }, [intakeOverrideActive]);
 
   const handleCombine = useCallback(async (options = {}) => {
     if (officialPostingRefreshRunRef.current || getOfficialPostingPreparation(canvasFilePath, id)?.owner === 'board-refresh') return { status: 'busy' };
@@ -1753,6 +1800,18 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     const compensationRequestId = `board-compensation:${id}:${entropy}`;
     const combineStartedAt = Date.now();
     combineRunRef.current = combineToken;
+    // Board preferences judge every saved listing, those below 70 included: read them before the build holds its input.
+    if (activeJobBoardPreferenceOverride(getNode(id)?.data) && !jobBoardIntakeHasCandidates(jobBoardIntakeSnapshot(id))) {
+      let loaded = false;
+      try { loaded = await loadJobBoardIntakeCandidates(id, canvasFilePath); } catch (error) {
+        EventLogger.log(`[JobBoard] saved listings for Board preferences could not be read id=${id}: ${String(error?.message || error).slice(0, 200)}`);
+      }
+      if (!loaded) {
+        combineRunRef.current = null;
+        addToast({ title: 'Saved listings not read yet', description: 'The Board could not read its saved listings for your Board preferences. Try again in a moment.', type: 'error' });
+        return { status: 'not-ready' };
+      }
+    }
     // Build from the listings held now; what arrives meanwhile waits for the next build.
     intakeHoldReleaseRef.current?.();
     intakeHoldReleaseRef.current = holdJobBoardIntake(id);
@@ -1834,6 +1893,20 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       const inputsAtCombine = liveCombineInputs(id, getNodes(), getEdges());
       const completedAtCombine = inputsAtCombine.completed;
       const readyAtCombine = inputsAtCombine.ready;
+      // Listings kept below 70 are recorded as seen by the Combine that would
+      // have shown them as cards, as those cards were; one the user deleted is left out.
+      const recordBoardListingsSeen = async (shown, modules) => {
+        const shownKeys = new Set(shown.map(entry => entry.key));
+        const hiddenKeys = [...new Set(modules.flatMap(module => module.hiddenKeys || []))].filter(key => !shownKeys.has(key));
+        if (shown.length === 0 && hiddenKeys.length === 0) return;
+        try {
+          const deletedKeys = Array.isArray(getNode(id)?.data?.dismissedJobKeys) ? getNode(id).data.dismissedJobKeys : [];
+          const recorded = await window.electronAPI?.recordBoardShownListings?.({ canvasFilePath, nodeId: id, shown, hiddenKeys, deletedKeys });
+          EventLogger.log(`[JobBoard] shown listings recorded as seen id=${id} sent=${shown.length} hidden=${hiddenKeys.length} written=${recorded?.written ?? '?'} refused=${recorded?.refused ?? '?'}`);
+        } catch (error) {
+          EventLogger.error('[JobBoard] Shown listings could not be recorded as seen:', error);
+        }
+      };
       const salarySources = new Set(getConnectedJobSearchIds(id, getNodes(), getEdges()));
       const salaryCareerAtCombine = resolveSalaryCareerSnapshotId({
         boardData: getNode(id)?.data,
@@ -2030,6 +2103,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
             manualAiResume: null,
           });
           markBoardPreferencesCombined();
+          if (canvasFilePath) await recordBoardListingsSeen([], completedAtCombine);
           autoResumedManualAiRunRef.current = null;
           await completeManualAiRun(manualAiRunId);
           return { status: 'completed' };
@@ -2465,25 +2539,18 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       }
       markBoardPreferencesCombined();
       EventLogger.log(`[JobBoard] combine completed id=${id} signature=${sigAtCombine} results=${union.length} children=${newNodes.length} keptCards=${union.filter(job => liveBoardCardIds.has(job?.reuseCardId)).length} openGroups=${newNodes.filter(node => node.data?.expanded).length} locationGroups=${locationStats.candidateGroups} locationCollapsed=${locationStats.postingsCollapsed}`);
-      if (newNodes.length > 0 && canvasFilePath) {
+      if (canvasFilePath) {
         // The cards are on screen: record their listings as seen, so no later
         // Board shows them again. Each is named by its stream key; the app
         // process writes only those this Board's own record holds.
-        const shown = union.filter(job => typeof job?.listingStreamKey === 'string' && job.listingStreamKey
+        const shown = newNodes.length === 0 ? [] : union.filter(job => typeof job?.listingStreamKey === 'string' && job.listingStreamKey
           && !isUnscoredPlaceholderCard(job) && !isLegacyUnscoredPlaceholder(job)).map(job => ({
           key: job.listingStreamKey,
           rows: Array.isArray(job.postingVariants) && job.postingVariants.length > 0
             ? job.postingVariants.map(variant => ({ source: variant.source || job.source, company: job.company, title: job.title, location: variant.location || job.location, url: variant.url || job.url }))
             : [{ source: job.source, company: job.company, title: job.title, location: job.location, url: job.url }],
         }));
-        if (shown.length > 0) {
-          try {
-            const recorded = await window.electronAPI?.recordBoardShownListings?.({ canvasFilePath, nodeId: id, shown });
-            EventLogger.log(`[JobBoard] shown listings recorded as seen id=${id} sent=${shown.length} written=${recorded?.written ?? '?'} refused=${recorded?.refused ?? '?'}`);
-          } catch (error) {
-            EventLogger.error('[JobBoard] Shown listings could not be recorded as seen:', error);
-          }
-        }
+        await recordBoardListingsSeen(shown, completedAtCombine);
       }
       recordCombineStage('cleanup', 'completed');
       await completeManualAiRun(manualAiRunId);

@@ -30,6 +30,9 @@ import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobLi
 import { listingHasText } from '../../../../../shared/src/utils/listingContent.js';
 import { boardListingMark, continuedBoardRun, derivedBoardRowState, rowVerdicts } from './boardListingStore.js';
 
+// Which scored listings are cards (best score at least 70); kept with the record so the summary can count them.
+export { boardRowBestScore, boardRowShown } from './boardListingStore.js';
+
 /** Listings judged together: about one scoring batch. */
 export const BOARD_INTAKE_LISTINGS_PER_BATCH = 20;
 /** Batches judged at once. One fewer than the app's Claude task limit, so other work is not held up by a backlog. */

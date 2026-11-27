@@ -221,6 +221,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // A Job Board taking listings from the saved streams it reads.
   boardIntakeStep: (args) => ipcRenderer.invoke('board-intake-step', args),
   boardIntakeState: (args) => ipcRenderer.invoke('board-intake-state', args),
+  boardIntakeCandidates: (args) => ipcRenderer.invoke('board-intake-candidates', args),
   boardIntakeForget: (args) => ipcRenderer.invoke('board-intake-forget', args),
   recordBoardShownListings: (args) => ipcRenderer.invoke('record-board-shown-listings', args),
   sendSearchListings: (args) => ipcRenderer.invoke('send-search-listings', args),

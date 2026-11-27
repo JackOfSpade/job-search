@@ -7,6 +7,8 @@
  * a long scrape is still running and an interrupted step redoes little. Nothing here starts, pauses or steers a search.
  */
 import { filterAppliedListings } from '../../../../../shared/src/utils/applicationBundleIdentity.js';
+import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobListingIdentity.js';
+import { normalizeText } from '../../../../../shared/src/utils/jobLocationConsolidation.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { filterNonEnglishJobs } from '../../../../../shared/src/utils/jobLanguage.js';
 import { logger } from '../../../../../shared/electron/logger.js';
@@ -20,7 +22,7 @@ import { callLLMRaw, callLLMText } from '../../../../../shared/electron/ipc/llm.
 import { loadAppliedListingKeys } from '../../../../../shared/electron/ipc/savedApplicationReceipts.js';
 import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
 import { coordinatorIdsForStreams, readJobCoordinatorRegistry } from '../../../../../shared/electron/ipc/jobCoordinatorRegistry.js';
-import { BOARD_INTAKE_LISTINGS_PER_BATCH, BOARD_INTAKE_BATCHES_AT_ONCE, boardMemberRun, boardRowJudgedByOtherPlan, boardRowMatchedMembers, runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
+import { BOARD_INTAKE_LISTINGS_PER_BATCH, BOARD_INTAKE_BATCHES_AT_ONCE, boardMemberRun, boardRowBestScore, boardRowJudgedByOtherPlan, boardRowMatchedMembers, boardRowShown, runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
 import { appendBoardListingRecords, boardListingStorePath, compactBoardListingStore, loadBoardListingState, removeBoardListingStore, summarizeBoardListingState } from './boardListingStore.js';
 import { ensureBoardListingStore, releaseRemovedBoardListingStore } from './boardListingRecordSet.js';
 import { getScopedJobsTelemetry } from '../../../../../shared/electron/ipc/jobs/state.js';
@@ -36,6 +38,51 @@ const REEVALUATION_SELECTORS = Object.freeze({
 });
 
 const rejudgeNotBefore = new Map();
+
+/** Rows per `board-intake-candidates` page. */
+export const BOARD_INTAKE_CANDIDATES_PAGE = 500;
+
+/**
+ * A row as the Board window reads it. originHubId is the stream that delivered
+ * the row; for a Coordinator row it is the origin member (the first passing
+ * member this Board is connected to), so the Board groups the card under the
+ * member box it already shows. originMemberId names the same member for
+ * per-member readers. A scored row carries `boardBestScore`, the score the
+ * card floor reads (the best over the members that matched it).
+ */
+function boardWindowRow(row) {
+  const best = row.state === 'scored' ? boardRowBestScore(row) : null;
+  return {
+    ...row.job, originHubId: (row.verdicts && row.originMemberId) || row.streamId, listingStreamKey: row.key,
+    ...(row.verdicts ? { originMemberId: row.originMemberId || null, matchedMembers: boardRowMatchedMembers(row) } : {}),
+    ...(best !== null ? { boardBestScore: best } : {}),
+  };
+}
+
+/** Location consolidation groups postings of one title at one company. */
+const consolidationGroupKey = job => `${normalizeText(job?.title)}\n${normalizeText(job?.company)}`;
+
+/**
+ * What the Board shows of its record. Shown: every scored row whose best score
+ * is at least 70. Location siblings: a hidden scored row with the same
+ * normalized title and company as a shown row, sent so a shown card lists the
+ * same locations as before (it is never a card of its own: the floor hides
+ * it). Hidden: every other scored row, by key only, so the Board can record it
+ * as seen in the Combine that would have shown it.
+ */
+export function boardShownRows(state) {
+  const scored = [...state.rows.values()].filter(row => row.state === 'scored' && row.job);
+  const shown = new Set(scored.filter(boardRowShown));
+  const shownGroups = new Set([...shown].map(row => consolidationGroupKey(row.job)));
+  const rows = [];
+  const hiddenKeys = [];
+  for (const row of scored) {
+    if (shown.has(row)) rows.push(boardWindowRow(row));
+    else if (shownGroups.has(consolidationGroupKey(row.job))) rows.push({ ...boardWindowRow(row), consolidationOnly: true });
+    else hiddenKeys.push({ key: row.key, originHubId: (row.verdicts && row.originMemberId) || row.streamId });
+  }
+  return { rows, hiddenKeys, hiddenBelowThreshold: scored.length - shown.size };
+}
 
 /** Each Coordinator's published members, for scoping its re-read trigger. */
 async function coordinatorMemberLists(coordinatorIds) {
@@ -241,11 +288,15 @@ export function registerBoardIntakeHandlers(ctx) {
     return { success: true, ...result, summary };
   }, { logTaskRegistration: false });
 
-  // What the Board holds now: the scored listings its cards are built from,
-  // the listings preferences ruled out, the latest status of each stream.
+  // What the Board holds now: the scored listings its cards are built from
+  // (best score at least 70, and their location siblings), the keys of those
+  // kept below 70, the latest status of each stream. Listings preferences
+  // ruled out, and those below 70 in full, come only through
+  // `board-intake-candidates`, which the Board reads while its preference
+  // override is on.
   handleSafe('board-intake-state', async (_event, { canvasFilePath, nodeId, includeRows = false, known = null } = {}) => {
     const storePath = boardListingStorePath(canvasFilePath, nodeId);
-    if (!storePath) return { success: true, summary: summarizeBoardListingState(null), statuses: {}, rows: [], filtered: [] };
+    if (!storePath) return { success: true, summary: summarizeBoardListingState(null), statuses: {}, rows: [], filtered: [], hiddenKeys: [] };
     await ensureBoardListingStore(storePath);
     const state = await loadBoardListingState(storePath);
     // Copying every listing to the window for nothing freezes it for a moment each time.
@@ -261,24 +312,46 @@ export function registerBoardIntakeHandlers(ctx) {
       }
     }
     const rowsUnchanged = known?.id === revision.id && known.rows === revision.rows;
-    // originHubId is the stream that delivered the row; for a Coordinator row it
-    // is the origin member (the first passing member this Board is connected
-    // to), so the Board groups the card under the member box it already shows.
-    // originMemberId names the same member for per-member readers.
-    const withOrigin = row => ({
-      ...row.job, originHubId: (row.verdicts && row.originMemberId) || row.streamId, listingStreamKey: row.key,
-      ...(row.verdicts ? { originMemberId: row.originMemberId || null, matchedMembers: boardRowMatchedMembers(row) } : {}),
-    });
-    const rows = includeRows && !rowsUnchanged ? [...state.rows.values()].filter(row => row.state === 'scored' && row.job).map(withOrigin) : [];
-    const filtered = includeRows && !rowsUnchanged ? [...state.rows.values()].filter(row => row.state === 'filtered' && row.job).map(withOrigin) : [];
+    const shown = includeRows && !rowsUnchanged ? boardShownRows(state) : { rows: [], hiddenKeys: [] };
     return {
       success: true,
       revision,
       rowsUnchanged,
       summary: summarizeBoardListingState(state),
       statuses,
-      rows,
-      filtered,
+      rows: shown.rows,
+      filtered: [],
+      hiddenKeys: shown.hiddenKeys,
+    };
+  }, { logTaskRegistration: false });
+
+  // The Board preference override's pool, as the Board read it before cards
+  // below 70 were hidden: every listing preferences ruled out (`filtered`) and
+  // every scored listing, shown or not (`scored`), in the record's order. Read
+  // in pages; `revision` is the `rows` revision of the first page, and a page
+  // asked for an older one says `stale` so the reader starts again.
+  handleSafe('board-intake-candidates', async (_event, { canvasFilePath, nodeId, offset = 0, limit = BOARD_INTAKE_CANDIDATES_PAGE, revision = null } = {}) => {
+    const storePath = boardListingStorePath(canvasFilePath, nodeId);
+    if (!storePath) return { success: true, revision: null, filtered: [], scored: [], next: null, total: 0 };
+    await ensureBoardListingStore(storePath);
+    const state = await loadBoardListingState(storePath);
+    const current = { id: state.id, rows: state.rowsRevision };
+    if (revision && (revision.id !== current.id || revision.rows !== current.rows)) return { success: true, stale: true, revision: current };
+    const all = [...state.rows.values()];
+    const sequence = [
+      ...all.filter(row => row.state === 'filtered' && row.job).map(row => ['filtered', row]),
+      ...all.filter(row => row.state === 'scored' && row.job).map(row => ['scored', row]),
+    ];
+    const start = Math.max(0, Math.floor(Number(offset) || 0));
+    const size = Math.min(BOARD_INTAKE_CANDIDATES_PAGE, Math.max(1, Math.floor(Number(limit) || BOARD_INTAKE_CANDIDATES_PAGE)));
+    const page = sequence.slice(start, start + size);
+    return {
+      success: true,
+      revision: current,
+      filtered: page.filter(([list]) => list === 'filtered').map(([, row]) => boardWindowRow(row)),
+      scored: page.filter(([list]) => list === 'scored').map(([, row]) => boardWindowRow(row)),
+      next: start + size < sequence.length ? start + size : null,
+      total: sequence.length,
     };
   }, { logTaskRegistration: false });
 
@@ -286,7 +359,10 @@ export function registerBoardIntakeHandlers(ctx) {
   // so no later Board shows them again. The Board names each by its stream
   // key; only a listing this Board's own record holds as scored is written,
   // so a stale or mistaken caller cannot mark unseen listings as seen.
-  handleSafe('record-board-shown-listings', async (_event, { canvasFilePath, nodeId, shown = [] } = {}) => {
+  // `hiddenKeys` are the listings kept below 70 that the same Combine would
+  // have shown as cards before they were hidden: each is recorded from its own
+  // saved listing, as its card would have been, except one the user deleted.
+  handleSafe('record-board-shown-listings', async (_event, { canvasFilePath, nodeId, shown = [], hiddenKeys = [], deletedKeys = [] } = {}) => {
     const storePath = boardListingStorePath(canvasFilePath, nodeId);
     if (!storePath) return { success: false, error: 'Save this canvas before listings can be recorded as seen.' };
     await ensureBoardListingStore(storePath);
@@ -295,10 +371,8 @@ export function registerBoardIntakeHandlers(ctx) {
     const rows = [];
     const memberShown = [];
     let refused = 0;
-    for (const entry of Array.isArray(shown) ? shown.slice(0, 10000) : []) {
-      const stored = state.rows.get(entry?.key);
-      if (stored?.state !== 'scored') { refused += 1; continue; }
-      for (const row of Array.isArray(entry.rows) ? entry.rows.slice(0, 50) : []) {
+    const recordRows = (stored, identityRows) => {
+      for (const row of identityRows) {
         const next = { source: text(row?.source), company: text(row?.company), title: text(row?.title), location: text(row?.location), url: text(row?.url) };
         if (!next.title && !next.url) continue;
         // A Coordinator listing is shown for the briefs that matched it, not for
@@ -308,11 +382,29 @@ export function registerBoardIntakeHandlers(ctx) {
           for (const memberId of boardRowMatchedMembers(stored)) memberShown.push({ job: next, member: { memberId, ...boardMemberRun(run, memberId) } });
         } else rows.push(next);
       }
+    };
+    const shownKeys = new Set();
+    for (const entry of Array.isArray(shown) ? shown.slice(0, 10000) : []) {
+      const stored = state.rows.get(entry?.key);
+      if (stored?.state !== 'scored') { refused += 1; continue; }
+      shownKeys.add(entry.key);
+      recordRows(stored, Array.isArray(entry.rows) ? entry.rows.slice(0, 50) : []);
+    }
+    const isDeleted = createBoardDeletedMatcher(deletedKeys);
+    let hiddenWritten = 0;
+    for (const key of new Set(Array.isArray(hiddenKeys) ? hiddenKeys.slice(0, 100000) : [])) {
+      if (typeof key !== 'string' || shownKeys.has(key)) continue;
+      const stored = state.rows.get(key);
+      if (stored?.state !== 'scored' || !stored.job) { refused += 1; continue; }
+      if (isDeleted({ ...stored.job, listingStreamKey: key }, { copies: false })) continue;
+      const job = stored.job;
+      hiddenWritten += 1;
+      recordRows(stored, [{ source: job.source, company: job.company, title: job.title, location: job.location, url: job.url }]);
     }
     if (memberShown.length > 0) await recordCoordinatorShown(canvasFilePath, memberShown);
     const result = rows.length > 0 ? await appendJobsHistory(canvasFilePath, rows) : { written: 0, pruned: 0 };
     if (refused > 0) logger.warn(`[BoardIntake][${nodeId}] ${refused} shown listing(s) were not in this Board's record and were not marked seen`);
-    return { success: true, written: Number(result?.written) || 0, refused };
+    return { success: true, written: Number(result?.written) || 0, refused, hidden: hiddenWritten };
   });
 
   // The Board stopped reading a stream (its Search was disconnected), or the
