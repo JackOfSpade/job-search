@@ -140,7 +140,8 @@ export default [{
         options, shownCount: 0, destroyed: false, url: null, scripts: [],
         isDestroyed() { return this.destroyed; },
         once(event, fn) { handlers[event] = fn; },
-        show() { this.shownCount += 1; },
+        show() { this.shownCount += 1; this.focused = true; },
+        showInactive() { this.shownCount += 1; },
         destroy() { this.destroyed = true; },
         loadURL(url) { this.url = url; return Promise.resolve(); },
         webContents: { once(event, fn) { handlers[`wc:${event}`] = fn; }, executeJavaScript(code) { win.scripts.push(code); return Promise.resolve(); } },
@@ -166,10 +167,13 @@ export default [{
     const win = made[0];
     assert.equal(win.options.title, 'Saving to BigQuery');
     assert.equal(win.options.closable, false);
+    assert.equal(win.options.alwaysOnTop, false, 'never floats above other apps during a long push');
+    assert.equal(win.options.minimizable, true);
     assert.equal(win.options.webPreferences.nodeIntegration, false);
     assert.match(decodeURIComponent(win.url), /Saving to BigQuery/);
     win.fire('ready-to-show');
     assert.equal(win.shownCount, 1);
+    assert.equal(win.focused, undefined, 'shown without taking focus');
     saving.update(snapshot(2));
     assert.equal(win.scripts.length, 0, 'no update before the page loaded');
     win.fire('wc:did-finish-load');

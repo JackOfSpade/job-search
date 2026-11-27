@@ -179,15 +179,18 @@ export function createQuitSavingWindow({ createWindow, showAfterMs = 300, thrott
         title: QUIT_SAVING_TITLE,
         show: false,
         resizable: false,
-        minimizable: false,
+        // Minimisable and not on top: the push can take minutes, and the user
+        // may switch to another app meanwhile (it must not cover that app).
+        minimizable: true,
         maximizable: false,
         fullscreenable: false,
         closable: false,
         center: true,
-        alwaysOnTop: true,
+        alwaysOnTop: false,
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
       });
-      win.once?.('ready-to-show', () => { if (alive() && !closed) win.show(); });
+      // showInactive: appearing never takes key focus from whatever app the user is typing in.
+      win.once?.('ready-to-show', () => { if (alive() && !closed) (typeof win.showInactive === 'function' ? win.showInactive() : win.show()); });
       win.webContents.once?.('did-finish-load', () => { loaded = true; schedulePush(); });
       void Promise.resolve(win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(savingPageHtml(savingView(latest)))}`)).catch((error) => log(`[bigquery] saving window did not load: ${error?.message || error}`));
     } catch (error) {
