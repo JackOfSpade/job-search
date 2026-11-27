@@ -213,6 +213,42 @@ async function outboxBytes() {
   return bytes;
 }
 
+/**
+ * Room left for new rows right now: rows under the in-memory hard cap and
+ * bytes under the outbox size cap (measured afresh). A store that must not
+ * lose rows (bigQueryRecordSet.js) sizes its slices by this instead of letting
+ * the caps drop them.
+ */
+export async function bigQueryOutboxHeadroom() {
+  if (!config) return { rows: 0, bytes: 0 };
+  outboxSize = { bytes: 0, at: -Infinity };
+  const bytes = Number.isFinite(config.maxBytes) ? Math.max(0, config.maxBytes - (await outboxBytes())) : Infinity;
+  return { rows: Math.max(0, BUFFER_HARD_MAX_ROWS - bufferRows), bytes };
+}
+
+/**
+ * Rows of `table` still waiting in the outbox (the open file and sealed
+ * batches) for which `match(row)` is true. `hint` is a substring every
+ * matching line contains, so other lines are not parsed. Call
+ * flushBigQueryBuffer first to include rows still in memory.
+ */
+export async function readBigQueryOutboxRows(table, match, { hint = '' } = {}) {
+  if (!config || !isBigQueryTable(table)) return [];
+  const files = [sub('open', `${table}.ndjson`)];
+  for (const name of await fs.promises.readdir(sub('sealed')).catch(() => [])) {
+    if (name.startsWith(`${table}__`) && name.endsWith('.ndjson')) files.push(sub('sealed', name));
+  }
+  const rows = [];
+  for (const file of files) {
+    const text = await fs.promises.readFile(file, 'utf8').catch(() => '');
+    for (const line of text.split('\n')) {
+      if (!line || (hint && !line.includes(hint))) continue;
+      try { const row = JSON.parse(line); if (row && match(row)) rows.push(row); } catch { /* a torn line has no row */ }
+    }
+  }
+  return rows;
+}
+
 async function recordDropped() {
   if (!droppedSinceState) return;
   const count = droppedSinceState;

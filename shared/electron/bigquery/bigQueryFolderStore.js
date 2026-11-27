@@ -24,6 +24,8 @@ import crypto from 'node:crypto';
 import { withCrossProcessLock } from '../utils/crossProcessLock.js';
 import { bigQueryOutboxDir, buildBigQueryRow, enqueueBigQueryRows, flushBigQueryBuffer, flushBigQueryOutbox } from './bigQueryOutbox.js';
 import { fileRows } from './bigQueryMirror.js';
+import { forgetBigQueryRecordSet, openBigQueryRecordSet, openedBigQueryRecordSets, releaseBigQueryRecordSet } from './bigQueryRecordSet.js';
+import { roleScreenVerdictRecordSetSpec } from './roleScreenVerdictRecordSet.js';
 
 const FOLDER_LOCK = { staleMs: 10 * 60 * 1000, timeoutMs: 10 * 60 * 1000 };
 export const TOMBSTONE_ENCODING = 'deleted';
@@ -43,6 +45,14 @@ export function jobAppBigQueryFolders({ sharedRoot, userData }) {
     { store: `folder:${own}/official-postings`, dir: path.join(userData, 'official-postings') },
     { store: `folder:${own}/application-improvement`, dir: path.join(userData, 'application-improvement') },
   ];
+}
+
+/**
+ * The hot record sets the job apps keep only in BigQuery (bigQueryRecordSet.js),
+ * opened beside the folders. A separate list, so the folder list and its order stay as they are.
+ */
+export function jobAppBigQueryRecordSets({ sharedRoot }) {
+  return [roleScreenVerdictRecordSetSpec({ sharedRoot })];
 }
 
 function statePaths(spec) {
@@ -329,13 +339,28 @@ export async function openBigQueryFolders(specs, options = {}) {
   return settled.map(result => result.value);
 }
 
-/** Release every folder this process opened, within `budgetMs`. Never throws. */
+// Quit order (G1.8): smallest and most shared first, so a big push cannot use
+// up the budget before them. Record sets carry their own rank; folders are 2.
+const FOLDER_RELEASE_RANK = 2;
+
+/** Release every folder and record set this process opened, within `budgetMs`. Never throws. */
 export async function releaseBigQueryFolders({ budgetMs = 20000, ...options } = {}) {
   const deadline = Date.now() + budgetMs;
   const results = [];
-  for (const spec of [...opened.values()]) {
-    try { results.push(await releaseBigQueryFolder(spec, { ...options, deadline })); } catch (error) { options.log?.(`[bigquery] ${spec.store}: release failed: ${error?.message || error}`); }
-    opened.delete(spec.store);
+  // The app's quit passes no client; without one nothing could load or be
+  // confirmed, and every store would wait out the budget and stay on disk.
+  if (!options.client && (opened.size || openedBigQueryRecordSets().length)) {
+    try { options.client = (await import('./bigQueryClient.js')).getBigQueryClient(); } catch (error) { options.log?.(`[bigquery] no BigQuery client at quit: ${error?.message || error}`); }
+  }
+  const queue = [
+    ...openedBigQueryRecordSets().map(spec => ({ spec, rank: Number.isFinite(spec.rank) ? spec.rank : FOLDER_RELEASE_RANK, records: true })),
+    ...[...opened.values()].map(spec => ({ spec, rank: FOLDER_RELEASE_RANK, records: false })),
+  ].sort((a, b) => a.rank - b.rank);
+  for (const { spec, records } of queue) {
+    try {
+      results.push(await (records ? releaseBigQueryRecordSet : releaseBigQueryFolder)(spec, { ...options, deadline }));
+    } catch (error) { options.log?.(`[bigquery] ${spec.store}: release failed: ${error?.message || error}`); }
+    if (records) forgetBigQueryRecordSet(spec); else opened.delete(spec.store);
   }
   return results;
 }
@@ -344,12 +369,23 @@ export async function releaseBigQueryFolders({ budgetMs = 20000, ...options } = 
  * App start: open the job apps' folders, asking `ask(error)` ('retry' | 'quit')
  * when BigQuery cannot be read. Resolves true once open, false on 'quit'.
  */
-export async function openJobAppBigQueryFolders({ sharedRoot, userData, client = null, ask, log = () => {} }) {
+export async function openJobAppBigQueryFolders({ sharedRoot, userData, client = null, ask, log = () => {}, app = null }) {
   const specs = jobAppBigQueryFolders({ sharedRoot, userData });
+  const recordSets = jobAppBigQueryRecordSets({ sharedRoot });
   for (;;) {
     try {
       client ||= (await import('./bigQueryClient.js')).getBigQueryClient();
-      for (const result of await openBigQueryFolders(specs, { client })) log(`[bigquery] ${result.store}: opened from ${result.source} (${result.files} files)`);
+      // The record sets open in parallel with the folders; any failure fails the open.
+      // Settled before a retry, so a retry never races an open still running.
+      const settled = await Promise.allSettled([
+        openBigQueryFolders(specs, { client }),
+        ...recordSets.map(spec => openBigQueryRecordSet(spec, { client, app })),
+      ]);
+      const failed = settled.find(result => result.status === 'rejected');
+      if (failed) throw failed.reason;
+      const [folders, ...sets] = settled.map(result => result.value);
+      for (const result of folders) log(`[bigquery] ${result.store}: opened from ${result.source} (${result.files} files)`);
+      for (const result of sets) log(`[bigquery] ${result.store}: opened from ${result.source} (${result.records} records)`);
       return true;
     } catch (error) {
       log(`[bigquery] could not load the folders kept in BigQuery: ${error?.message || error}`);

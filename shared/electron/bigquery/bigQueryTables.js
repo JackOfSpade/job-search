@@ -77,6 +77,23 @@ export const BIGQUERY_TABLES = Object.freeze({
       col('encoding'), col('chunk_index', 'INT64'), col('chunk_count', 'INT64'), col('content'),
     ],
   },
+  // Hot record sets (bigQueryRecordSet.js; docs/bigquery-storage-design.md,
+  // "Hot stores: BigQuery only"): one row per changed record of a store the
+  // apps keep on disk only while open. `text` is the record's exact JSON text
+  // (STRING, not JSON, so key order survives); `rev` orders versions of one
+  // record; `seq` is its place in the file; `deleted` rows are tombstones;
+  // record_type '__gen' rows mark a complete generation. recorded_at is the
+  // push time.
+  hot_records: {
+    description: 'Hot record sets kept only in BigQuery between app sessions: one row per changed record.',
+    clustering: ['store', 'scope', 'record_type', 'record_id'],
+    fields: [
+      ...ENVELOPE,
+      col('store', 'STRING', 'REQUIRED'), col('scope'), col('record_type'), col('record_id'),
+      col('seq', 'INT64'), col('rev', 'INT64'), col('generation', 'INT64'), col('deleted', 'BOOL'),
+      col('text'),
+    ],
+  },
   // Listing archive (docs/coordinator-only-scraping-and-listing-archive.md).
   // The archive itself is built by the Coordinator work; it publishes here
   // through listingArchiveStore.onArchiveAppend and never reads back at

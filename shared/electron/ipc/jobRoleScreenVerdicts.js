@@ -27,7 +27,8 @@ import { createFifoLock } from './asyncMutex.js';
 import { atomicWriteFile } from '../utils/atomicWrite.js';
 import { withCrossProcessLock } from '../utils/crossProcessLock.js';
 import { sharedAppDataRoot } from './sharedAppData.js';
-import { mirrorRoleScreenVerdicts } from '../bigquery/bigQueryStoreHooks.js';
+import { BIGQUERY_STORES } from '../bigquery/bigQueryStoreHooks.js';
+import { bigQueryRecordSetNeedsOpen } from '../bigquery/bigQueryRecordSet.js';
 
 const FILE_NAME = 'job-role-screen-verdicts.json';
 // 3: the screen also removes test/placeholder postings, so a 'match' saved
@@ -98,26 +99,54 @@ function mergeEntries(a, b) {
   return { outcome: a.outcome, reason: newer.reason || a.reason || b.reason, usedAt: Math.max(a.usedAt, b.usedAt), companies };
 }
 
+// Any other version (including the pre-companies version 1) starts
+// empty: its rows cannot express the two-employer rule.
+function entriesFromDoc(doc, entries = new Map()) {
+  if (doc?.version === VERSION && Array.isArray(doc.entries)) {
+    for (const row of doc.entries) {
+      if (!Array.isArray(row) || row.length < 4) continue;
+      const [key, outcome, reason, usedAt] = row;
+      if (typeof key !== 'string') continue;
+      if (!(isSnippetKey(key) ? SNIPPET_OUTCOMES : OUTCOMES).has(outcome)) continue;
+      entries.set(key, {
+        outcome,
+        reason: outcome === 'mismatch' ? String(reason || '').slice(0, 200) : '',
+        usedAt: Number(usedAt) || 0,
+        companies: outcome === 'mismatch' ? cleanFingerprints(row[4]) : [],
+      });
+    }
+  }
+  return entries;
+}
+
+const docOf = entries => ({ version: VERSION, entries: [...entries.entries()].map(([key, value]) => [key, value.outcome, value.reason, value.usedAt, value.companies]) });
+
+/** The file's name in its folder (shared root or an app's userData). */
+export const ROLE_SCREEN_VERDICT_FILE_NAME = FILE_NAME;
+export const ROLE_SCREEN_VERDICT_FILE_VERSION = VERSION;
+
+/**
+ * Union of several verdict files' parsed docs with the store's own merge rule
+ * (the legacy merge): the first doc's order, then keys new in later docs,
+ * each key merged with mergeEntries. Returns a doc the store writes as is.
+ */
+export function mergeRoleScreenVerdictDocs(docs) {
+  const entries = new Map();
+  for (const doc of Array.isArray(docs) ? docs : []) {
+    for (const [key, value] of entriesFromDoc(doc)) entries.set(key, mergeEntries(entries.get(key), value));
+  }
+  return docOf(entries);
+}
+
+/** The in-app state a parsed doc gives: [[key, entry], ...] in Map order. */
+export function roleScreenVerdictDocEntries(doc) {
+  return [...entriesFromDoc(doc)];
+}
+
 async function readEntriesFile(file, { keepOnError = null, requireReadable = false } = {}) {
   const entries = new Map();
   try {
-    const doc = JSON.parse(await fs.readFile(file, 'utf8'));
-    // Any other version (including the pre-companies version 1) starts
-    // empty: its rows cannot express the two-employer rule.
-    if (doc?.version === VERSION && Array.isArray(doc.entries)) {
-      for (const row of doc.entries) {
-        if (!Array.isArray(row) || row.length < 4) continue;
-        const [key, outcome, reason, usedAt] = row;
-        if (typeof key !== 'string') continue;
-        if (!(isSnippetKey(key) ? SNIPPET_OUTCOMES : OUTCOMES).has(outcome)) continue;
-        entries.set(key, {
-          outcome,
-          reason: outcome === 'mismatch' ? String(reason || '').slice(0, 200) : '',
-          usedAt: Number(usedAt) || 0,
-          companies: outcome === 'mismatch' ? cleanFingerprints(row[4]) : [],
-        });
-      }
-    }
+    entriesFromDoc(JSON.parse(await fs.readFile(file, 'utf8')), entries);
   } catch (error) {
     // Missing or unreadable: start empty. The screen still works; it just
     // sends every title to the AI. A file that exists but cannot be read keeps
@@ -191,7 +220,6 @@ export function createJobRoleScreenVerdictStore(dir, { maxEntries = ROLE_SCREEN_
     });
     cache = entries;
     cacheStamp = await stamp();
-    mirrorRoleScreenVerdicts(doc.entries);
   }
 
   // Read-modify-write under the cross-process lock: the file is re-read INSIDE
@@ -356,7 +384,28 @@ let productionStore = null;
 // The verdicts live under the shared app-data root so Job Search and Job Board
 // reuse each other's answers. Without a shared root the app's own userData
 // folder is used, as before. The old per-app file is merged in once.
+//
+// Between app sessions the shared file lives only in BigQuery (bigquery/
+// roleScreenVerdictRecordSet.js). A process that did not open that store (an
+// older runtime, the dev runtime, the legacy canvas app) must not start a
+// fresh file in its place (docs/bigquery-storage-design.md, G0.1): it gets a
+// store that remembers nothing and writes nothing.
+const UNOPENED_STORE = Object.freeze({
+  file: null,
+  lookup: async () => new Map(),
+  record: async () => ({ saved: 0, forgotten: 0 }),
+  lookupSnippets: async () => new Map(),
+  recordSnippets: async () => ({ saved: 0 }),
+});
+let warnedUnopened = false;
 export function getJobRoleScreenVerdictStore() {
+  if (!productionStore) {
+    const sharedRoot = sharedAppDataRoot();
+    if (sharedRoot && bigQueryRecordSetNeedsOpen({ store: BIGQUERY_STORES.roleScreenVerdicts, scope: '' }, { outboxDir: path.join(sharedRoot, 'bigquery-outbox') })) {
+      if (!warnedUnopened) { warnedUnopened = true; console.warn('[role-screen] the verdict store lives in BigQuery and this process did not open it; verdicts are neither replayed nor saved.'); }
+      return UNOPENED_STORE;
+    }
+  }
   if (!productionStore) {
     const userData = electronPkg.app.getPath('userData');
     const shared = sharedAppDataRoot();

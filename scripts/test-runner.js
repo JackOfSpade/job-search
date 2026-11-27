@@ -17,6 +17,7 @@ import base64 from './tests/base64.js';
 import stealth_plugins from './tests/stealth-plugins.js';
 import atomic_write from './tests/atomic-write.js';
 import bigquery_store from './tests/bigquery-store.js';
+import bigquery_record_set from './tests/bigquery-record-set.js';
 import marketplace_monitor from './tests/marketplace-monitor.js';
 import ai_models from './tests/ai-models.js';
 import fixtures_canvas from './tests/fixtures-canvas.js';
@@ -332,6 +333,7 @@ const testGroups = [
   ['stealth-plugins.js', stealth_plugins],
   ['atomic-write.js', atomic_write],
   ['bigquery-store.js', bigquery_store],
+  ['bigquery-record-set.js', bigquery_record_set],
   ['marketplace-monitor.js', marketplace_monitor],
   ['ai-models.js', ai_models],
   ['fixtures-canvas.js', fixtures_canvas],

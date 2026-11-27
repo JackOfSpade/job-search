@@ -180,9 +180,40 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
     return { rows, bytesProcessed };
   }
 
+  /**
+   * Like query(), but hands the result to `onPage(rows)` one page of at most
+   * `pageRows` rows at a time (getQueryResults with maxResults/pageToken), so
+   * a large store is never held whole in memory. Returns { bytesProcessed, rows: count }.
+   */
+  async function queryPages({ query: sql, params, types, maximumBytesBilled = DEFAULT_MAX_BYTES_BILLED, pageRows = 20000, onPage, jobTimeoutMs = null } = {}) {
+    if (typeof sql !== 'string' || !sql.trim()) throw new Error('A query is required.');
+    if (typeof onPage !== 'function') throw new Error('onPage is required.');
+    const bq = await client();
+    const [job] = await bq.createQueryJob({
+      query: sql,
+      params,
+      ...(types ? { types } : {}),
+      location,
+      useLegacySql: false,
+      maximumBytesBilled: String(maximumBytesBilled),
+      ...(jobTimeoutMs ? { jobTimeoutMs: String(jobTimeoutMs) } : {}),
+      labels: { app: 'job-search-store' },
+    });
+    let pageToken;
+    let count = 0;
+    do {
+      const [rows, next] = await job.getQueryResults({ maxResults: pageRows, autoPaginate: false, ...(pageToken ? { pageToken } : {}) });
+      count += rows.length;
+      await onPage(rows);
+      pageToken = next?.pageToken || null;
+    } while (pageToken);
+    const [metadata] = await job.getMetadata();
+    return { rows: count, bytesProcessed: Number(metadata?.statistics?.totalBytesProcessed) || 0 };
+  }
+
   const tableRef = name => `\`${projectId}.${datasetId}.${name}\``;
 
-  return { ensureTables, load, query, tableRef, destination: { projectId, datasetId, location } };
+  return { ensureTables, load, query, queryPages, tableRef, destination: { projectId, datasetId, location } };
 }
 
 let shared = null;

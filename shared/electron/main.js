@@ -1,6 +1,7 @@
 import electronPkg from 'electron';
 const { app, BrowserWindow, Menu, protocol, nativeImage } = electronPkg;
 import path from 'path';
+import os from 'node:os';
 import { registerFilesystemHandlers } from './ipc/filesystem.js';
 import { appHas, appRole } from './appRole.js';
 import { addAppModule, appJobHandlerDefaults, appJobHandlerGroups, appModules, runAppModules } from './appModules.js';
@@ -9,7 +10,7 @@ import { openJobAppBigQueryFolders, releaseBigQueryFolders } from './bigquery/bi
 import { configureCareerSnapshotDataRoot } from './ipc/jobs/careerInput.js';
 import { registerJobsHandlersWithDependencies } from './ipc/jobs/registration.js';
 import { recheckClaudeUsageAfterWake } from './ipc/claudePause.js';
-import { jobListingStreamRoot, sharedAppDataRoot } from './ipc/sharedAppData.js';
+import { configureSharedAppDataRoot, jobListingStreamRoot, sharedAppDataRoot } from './ipc/sharedAppData.js';
 import { runJobListingStreamMaintenance } from './ipc/jobListingStream.js';
 import { isAppRunning, startAppPresence } from './ipc/appPresence.js';
 import { configureSharedJobsHistoryRoot } from './ipc/jobsHistory.js';
@@ -1337,6 +1338,15 @@ if (!gotTheLock) {
     // scored on, and the Board must be able to read it; the Board records what
     // it showed, and the search skips those. Both live in the shared folder.
     if (appRole() === 'job-search' || appRole() === 'job-board') {
+      // A run that will not open the stores kept in BigQuery (background smoke
+      // test, INFINITE_CANVAS_BIGQUERY=0) works in a throwaway shared folder, so
+      // it never writes a fresh copy where the real stores live (G0.1 in
+      // docs/bigquery-storage-design.md).
+      if (isBackgroundE2E || bigQueryMirrorDisabledByEnv()) {
+        const unleasedRoot = path.join(os.tmpdir(), 'infinite-canvas-shared-unleased');
+        configureSharedAppDataRoot(unleasedRoot);
+        logger.info(`[bigquery] the BigQuery stores are not opened in this run; shared data goes to ${unleasedRoot}`);
+      }
       const sharedRoot = sharedAppDataRoot();
       if (sharedRoot) {
         try { fs.mkdirSync(sharedRoot, { recursive: true, mode: 0o700 }); } catch { /* reported by the first write */ }
@@ -1354,7 +1364,7 @@ if (!gotTheLock) {
           // window opens, and pushed once (then deleted) at quit.
           if (!bigQueryMirrorDisabledByEnv()) {
             bigQueryFoldersReady = openJobAppBigQueryFolders({
-              sharedRoot, userData: app.getPath('userData'), log: line => logger.info(line),
+              sharedRoot, userData: app.getPath('userData'), app: appRole(), log: line => logger.info(line),
               ask: async error => (await electronPkg.dialog.showMessageBox({
                 type: 'error', buttons: ['Retry', 'Quit'], defaultId: 0, cancelId: 1,
                 message: 'Your saved data could not be loaded from BigQuery.',

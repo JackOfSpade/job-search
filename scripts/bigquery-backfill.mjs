@@ -14,6 +14,7 @@ import path from 'node:path';
 import { configureBigQueryOutbox, countBigQueryOutboxRows, flushBigQueryOutbox, readBigQueryOutboxState } from '../shared/electron/bigquery/bigQueryOutbox.js';
 import { runBigQueryBackfill } from '../shared/electron/bigquery/bigQueryBackfill.js';
 import { getBigQueryClient } from '../shared/electron/bigquery/bigQueryClient.js';
+import { isAppRunning } from '../shared/electron/ipc/appPresence.js';
 
 const args = process.argv.slice(2);
 const flag = name => args.includes(name);
@@ -23,6 +24,15 @@ const appSupport = path.join(os.homedir(), 'Library', 'Application Support');
 const sharedRoot = path.join(appSupport, 'infinite-canvas-shared');
 const userDataDirs = ['Job Search', 'Job Board', 'infinite-canvas'].map(name => path.join(appSupport, name));
 const aiTestRunsDirs = flag('--no-test-runs') ? [] : [path.join(appSupport, 'infinite-canvas', 'ai-test-runs')];
+
+// The hot stores (role-screen verdicts first) exist on disk only while an app
+// has them open; read then, they would be copied into the frozen tables a
+// second time (docs/bigquery-storage-design.md, "Backfill guard").
+const runningApps = ['job-search', 'job-board'].filter(role => isAppRunning(sharedRoot, role));
+if (runningApps.length && !flag('--load-only')) {
+  console.error(`Close ${runningApps.join(' and ')} first: the backfill must not read stores that are open.`);
+  process.exit(1);
+}
 
 // A backfill queues everything first and then loads it, so it lifts the outbox size cap.
 configureBigQueryOutbox({ root: sharedRoot, app: 'backfill', maxBytes: Infinity });
