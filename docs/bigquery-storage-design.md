@@ -1185,3 +1185,357 @@ held rows, were dropped when the archive spec settled on these two.
 backfill queue plus the six broken batches. The broken batches were deleted
 once their rows were verified loaded. The outbox is now about 3 MB, mostly
 seen-key files.
+
+## Schema review 2026-11-27
+
+Three table-design proposals were judged against the live dataset
+(`job-search-store-57140e.job_search`, US, PHYSICAL billing, inventory taken
+2026-11-27) and the code at 8ef877dd. This section is the decision and the
+build plan. Nothing below has been built yet.
+
+### Verdict
+
+The current layout is mostly right, so most of it stays as it is. That
+includes append-only tables with one envelope, DAY partitions on
+`recorded_at`, store-first clustering, free batch loads, and write-time
+dedup. Live data has 0 duplicate `dedup_key`s, 0 keys spanning stores and 0
+keys spanning days. Storage is 253 MB physical, 2.4% of the 10 GiB tier.
+
+The fixes are mostly query shape, plus one table split that is free only now:
+
+1. **No code reads a `_dedup` view.** Each reader filters the base table on
+   its partition and clustering columns, then dedups with `QUALIFY`.
+2. **JSON paths are read in the same SELECT as the `QUALIFY`** (proposal 2).
+   Measured on live data, a whole-payload read bills 74 MiB, while a paths-only
+   read in the `QUALIFY` SELECT bills 10 MiB.
+3. **Filters that are not part of `dedup_key` stay outside the `QUALIFY`**
+   (proposal 1). `app` is not hashed into the key, so filtering it before the
+   dedup would return a row for a second app that the view drops.
+4. **Folder stores move to a new, still-empty `folder_files` table**
+   (proposal 0). It needs no copy today because 0 `folder:*` rows exist.
+5. **The client guards are fixed.** `DEFAULT_MAX_BYTES_BILLED` goes to 2 GiB,
+   the dry-run 404 is fixed, and each push sends one confirmation query.
+
+Rejected or deferred:
+
+| Idea | From | Decision | Why |
+|---|---|---|---|
+| `ai_usage` table (CTAS copy of `claude-task-usage`) | P0 | rejected | The paths-in-`QUALIFY` shape already bills the 10 MiB minimum on `records`, with no copy, no second writer target and no seen-set seeding |
+| Re-cluster or copy `records` | P1 (not recommended there either) | rejected | `board-listings` is frozen, so usage blocks get cleaner on their own |
+| `facts JSON` on `hot_*` | P2 | deferred | A NULLABLE `ADD COLUMN` is metadata-only on a populated table too, so it can be added later at no copy cost. Its fields are the owner's choice |
+| Envelope `schema_version` | P1 | deferred | No reader needs it yet; it would be additive later |
+| TVFs replacing the views | P0 | not built | A TVF that passes `payload` through the window bills 74 MiB (P2 measurement). The views stay for ad hoc use |
+| Re-cluster `listing_archive` while empty | P1 | not built | No evidence that it helps; the snapshot ORs `listing_key` with `search_key` |
+| Materialized or scheduled dedup tables, partition expiration, `require_partition_filter` | all | not built | Same reasons as free-tier report section 6 and section 5.9 |
+| Custom `QueryUsagePerDay` of about 30 GiB | P2, report 4.1 | owner action | A console setting, and the only cap that counts billed bytes |
+
+### Measurements behind the decision
+
+All figures are billed bytes from real runs. Dry runs report the upper bound
+before cluster pruning and before JSON path pruning, so they cannot show any of
+these savings. Every query returned the same 11,444 rows.
+
+| `ai-spend-report` read shape | processed | billed |
+|---|---|---|
+| `records_dedup` view, whole payload (current) | 273.1 MB | 261 MiB |
+| base table, `store=` filter, `QUALIFY`, whole payload | 76.7 MB | 74 MiB |
+| base table, paths extracted outside a window subquery | 76.7 MB | 74 MiB |
+| base table, `store=` filter, paths in the `QUALIFY` SELECT, `app` filter outside (the plan; job `schema_review_measure_1795767600`) | 3.08 MB | **10 MiB** |
+
+The view and paths-only shapes gave the same `BIT_XOR(FARM_FINGERPRINT(...))`
+over at, task, stage, model, effort and costUsd (proposal 2). Base table plus
+`QUALIFY` matched the view on count, `SUM(LENGTH(payload))` and fingerprint
+(proposal 1).
+
+**`maximumBytesBilled` is checked against that pre-pruning upper bound**
+(proposal 2: a 100 MB cap on a query that bills 10 MiB was refused with
+"273678336 or higher required"). Two rules follow:
+
+- A 2 GiB default is safe only while every recurring query's *upper bound*
+  stays under 2 GiB.
+- Folder contents reads in `files` share day partitions with `ai-test-runs`
+  (330 MB in partition 20261110 alone). Their 30-day upper bound is already
+  551 MiB, and `files` grows about 1 GB a month. At that rate a wide-mtime
+  folder open would hit a 2 GiB cap within months and fail at app start.
+- That risk is the reason for `folder_files`, and the reason to make the
+  split now, while it needs no copy.
+
+### DDL
+
+The DDL is metadata only, or creates empty tables, so it bills 0 bytes.
+`ensureTables` would create the same objects from `bigQueryTables.js`; the
+plan runs them explicitly so nothing waits on a first load.
+
+```sql
+-- 1. Live drift: files lacks two columns the lazy-folder SQL names.
+ALTER TABLE `job-search-store-57140e.job_search.files`
+  ADD COLUMN IF NOT EXISTS base_sha256 STRING,
+  ADD COLUMN IF NOT EXISTS segment_offset INT64;
+
+-- 2. Folder stores (folder:*) get their own table, with the same columns as files.
+CREATE TABLE IF NOT EXISTS `job-search-store-57140e.job_search.folder_files` (
+  dedup_key STRING NOT NULL, recorded_at TIMESTAMP NOT NULL, ingested_at TIMESTAMP NOT NULL, app STRING,
+  store STRING NOT NULL, rel_path STRING NOT NULL, content_sha256 STRING, size_bytes INT64,
+  modified_at TIMESTAMP, encoding STRING, chunk_index INT64, chunk_count INT64, content STRING,
+  base_sha256 STRING, segment_offset INT64)
+PARTITION BY DATE(recorded_at) CLUSTER BY store, rel_path
+OPTIONS (description = 'Folder stores (folder:*) kept in BigQuery between sessions.');
+
+-- 3. hot_records and hot_board_records: created by ensureTables from the
+--    existing spec (store, scope, record_type, record_id clustering), unchanged.
+```
+
+Nothing is dropped, renamed or truncated. `files` keeps every row it has. The
+six `_dedup` views stay. `ensureTables` also creates `folder_files_dedup`,
+which is harmless and for ad hoc use only.
+
+### Copy steps and verification
+
+`folder_files` starts empty, and today no copy is due.
+
+1. **Gate, just before the switch commit lands.** Both apps must be quit.
+   - Run `SELECT store, COUNT(*) FROM files WHERE STARTS_WITH(store, 'folder:') GROUP BY store`.
+     It reads `store` only, bills 10 MiB, and is expected to return 0 rows.
+   - Check the local outbox for queued `files` rows with a `folder:` store
+     (a one-off node read of `open/` and `sealed/`). Expected: none.
+2. **If either check finds rows**, run the one-off idempotent copy:
+   ```sql
+   INSERT INTO `job-search-store-57140e.job_search.folder_files`
+   SELECT f.* FROM `job-search-store-57140e.job_search.files` f
+   WHERE STARTS_WITH(f.store, 'folder:')
+     AND f.dedup_key NOT IN (SELECT dedup_key FROM `job-search-store-57140e.job_search.folder_files`);
+   ```
+   Re-run it until it inserts 0 rows. Queued outbox rows are re-targeted to
+   `folder_files` before load; their keys stay the same (see `dedupKeyTable`
+   below).
+3. **Verify per store on both sides.** Count and checksum must be equal:
+   ```sql
+   SELECT store, COUNT(*) n, COUNT(DISTINCT dedup_key) k,
+          BIT_XOR(FARM_FINGERPRINT(TO_JSON_STRING(STRUCT(dedup_key, recorded_at, ingested_at, app, store,
+            rel_path, content_sha256, size_bytes, modified_at, encoding, chunk_index, chunk_count, content,
+            base_sha256, segment_offset)))) fp
+   FROM `job-search-store-57140e.job_search.<files|folder_files>`
+   WHERE STARTS_WITH(store, 'folder:') GROUP BY store ORDER BY store;
+   ```
+4. **After the first quit on the new build**, re-run the gate query restricted
+   to `ingested_at` after the switch. It must return 0. A non-zero result means
+   an old build wrote to `files`; re-run step 2.
+5. **Keep the source rows** in `files`. Nothing reads `folder:*` there after
+   the switch; leave them in place, with no rename.
+
+### Code changes per file
+
+`shared/electron/bigquery/bigQueryTables.js`
+- Add a `folder_files` spec: the `files` columns, clustered on `store` and
+  `rel_path`, with `dedupKeyTable: 'files'`. Export
+  `FOLDER_FILES_TABLE = 'folder_files'`.
+- Change the header comment: the `_dedup` views are for ad hoc use only, and
+  code must never read them.
+
+`shared/electron/bigquery/bigQueryOutbox.js`
+- `buildBigQueryRow` hashes `spec.dedupKeyTable ?? table`. A folder row
+  therefore keeps the key it would have had in `files`. Fixtures, the hot-move
+  verify, the pending-key state and the outbox seen-sets all stay valid.
+- Add the re-target of queued `files` rows with a `folder:` store, which runs
+  once at flush.
+
+`shared/electron/bigquery/bigQueryClient.js`
+- Line 12: `DEFAULT_MAX_BYTES_BILLED = 2 * 1024 ** 3`.
+- `query()`: when `dryRun` is set, return
+  `Number(job.metadata?.statistics?.totalBytesProcessed) || 0` straight from
+  the `createQueryJob` response, and skip `getMetadata`. Today that call
+  throws a 404 for every dry run.
+- Line 159: replace "Read the *_dedup views" with the base-table rule.
+- `SNAPSHOT_MAX_BYTES_BILLED` in `listingArchiveStore.js` stays at 5 GiB.
+  Bulk and manual paths (backfill, cold move, `bigquery-move-hot --measure`)
+  pass an explicit cap of at most 5 GiB.
+
+`scripts/ai-spend-report.mjs` (`readBigQueryUsageRows`)
+- New query, measured at 10 MiB:
+  ```sql
+  SELECT TO_JSON_STRING(JSON_STRIP_NULLS(JSON_OBJECT('at', j_at, 'task', j_task, 'stage', j_stage,
+           'model', j_model, 'effort', j_effort, 'costUsd', j_cost))) AS row
+  FROM (
+    SELECT app, recorded_at, payload.at AS j_at, payload.task AS j_task, payload.stage AS j_stage,
+           payload.model AS j_model, payload.effort AS j_effort, payload.costUsd AS j_cost
+    FROM `<records>`
+    WHERE store = 'claude-task-usage'
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1)
+  WHERE (@app IS NULL OR app = @app)
+  ORDER BY recorded_at
+  ```
+- `summarizeAiSpend` reads only these six fields (lines 78-91), so the
+  summary is identical.
+- `JSON_STRIP_NULLS` keeps a missing key missing. An explicit `null` also
+  becomes missing, which the summary treats the same way.
+- A later `--since` option must go outside the `QUALIFY`, like `app`.
+
+`shared/electron/bigquery/listingArchiveStore.js`
+- `queryListingArchive` and `queryListingCoverage` read the base table with
+  `QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1`.
+  The function names stay.
+- `queryListingArchive` also gets
+  `recorded_at >= TIMESTAMP(@from) AND recorded_at < TIMESTAMP_ADD(TIMESTAMP(@to), INTERVAL 1 DAY)`
+  whenever the `scraped_at` bounds are set. This is exact: `recorded_at` is
+  `scrapedAt` truncated to the millisecond (line 65), and the key holds
+  `scrapedAt`, so a key never spans partitions.
+- `search_key` and `record_kind` are inside the hash, so they may filter
+  before the `QUALIFY`.
+- Coverage snapshot, sightings: add
+  `recorded_at BETWEEN TIMESTAMP(@lo) AND TIMESTAMP(@hi)`, where lo and hi are
+  the min and max of `starts`, computed in JS. This is exact for the same
+  reason.
+- Coverage snapshot, claims: add `recorded_at >= TIMESTAMP(@coveredSince)`
+  only once `listingCoverage.js` is shown to guarantee
+  `covered_to <= DATE(scrapedAt)` by construction, pinned by a fixture test.
+  Otherwise leave claims unfiltered; coverage is off by default.
+- Leave the snapshot's `LIMIT @maxRows` without an `ORDER BY` as it is: the
+  cap is never hit today. Document that it is nondeterministic.
+
+`shared/electron/bigquery/bigQueryFolderStore.js`
+- Every `tableRef('files')`, `buildBigQueryRow('files', ...)`,
+  `enqueueBigQueryRows('files', ...)` and `readBigQueryOutboxRows('files', ...)`
+  for folder stores becomes `FOLDER_FILES_TABLE`. That is lines 223, 284, 299,
+  541, 601, 610, 696, 774, 846, 968, 1071, 1084, 1090 and 1123 at 8ef877dd.
+- Edit in place. `VERSIONS_SQL`, `APPEND_VERSIONS_SQL`, `contentsQuery`,
+  `PRESENT_SQL` and `presentKeys` keep their names and files, because
+  source-text tests pin them.
+- These readers already filter the base table on `store` (and `rel_path`,
+  day ranges), dedup in their own latest-version logic, and never touch a
+  view. They need only the table change.
+- Push confirmation stays at one query per push: one `PRESENT_SQL` over the
+  pushed rows' keys (10,000 per query). The pre-push check of an earlier
+  missed push stays separate, because the diff depends on its answer. It
+  runs only after a missed quit deadline.
+
+`shared/electron/bigquery/bigQueryRecordSet.js`
+- Fold the earlier-pending check (line 523) into the single post-push
+  `presentKeys` in `sendPlans`. Earlier entries go into the same key batch,
+  with lo and hi widened to cover them. Adoption happens after that query
+  rather than before it. The diff does not depend on it, because `candidates`
+  already carries those rows.
+- A normal release then issues exactly one confirmation query. A generation
+  marker keeps its own confirmation, because it may only be written after
+  every row is confirmed. That happens once per generation, not once per
+  quit.
+- `GENERATIONS_SQL`, `REBUILD_SQL` and `PRESENT_SQL` are unchanged. They
+  already read the base table with `store` and `scope` filters plus
+  rev/generation logic.
+
+`shared/electron/bigquery/bigQueryHotMove.js`, `bigQueryColdMove.js`, `scripts/bigquery-move-hot.mjs`
+- Folder-store writes, verifies and `readFolderRowsFromBigQuery` move to
+  `FOLDER_FILES_TABLE`.
+- Cold-move `presentKeys` gains `store IN UNNEST(@stores)` and a
+  `recorded_at` range taken from the rows. It is manual; this is hygiene.
+
+Docs: replace "read the `_dedup` views" at lines 66-67 and 191-193, and in the
+failure table rows "Crash mid-split" and "Seen file lost", with "readers dedup
+on the base table with `QUALIFY`". Free-tier report section 5.1 then holds as
+written.
+
+Phase 2, optional, after the above has run live for a while (each item cuts
+the 10 MiB-minimum multiplier):
+- One `files:versions` plus one `files:contents` query for all eager folders
+  at app start (`store IN UNNEST(@stores)`). This takes the first app from
+  about 14 queries to about 6.
+- One archive snapshot per run (`platform IN UNNEST(@platforms)`, with
+  `QUALIFY` partitioned by `platform, listing_key` and a per-platform row cap)
+  instead of up to 6.
+- One confirmation query per physical table per quit across stores (free-tier
+  report 5.4). This needs `releaseBigQueryFolders` to confirm after all loads,
+  outside the per-store locks, so it is a separate design step.
+
+### Tests
+
+New file `scripts/tests/bigquery-query-shape.js`, registered in
+`scripts/test-runner.js` next to `bigquery-store.js`. Run it with
+`node --import ./scripts/test-stubs/register.mjs scripts/test-runner.js bigquery-query-shape.js`.
+
+- **Reference evaluator.** A JS evaluator for both semantics: view (dedup by
+  first `ingested_at`, then filter) and new (filter on hashed columns, dedup,
+  then filter on unhashed columns). The fixtures include:
+  - a duplicate key loaded twice, in both ingest orders and by two apps;
+  - other stores mixed in;
+  - a key re-mirrored on two days;
+  - tombstoned archive records;
+  - coverage claims and sightings.
+
+  It asserts equal rows and order for `ai-spend-report`, `queryListingArchive`,
+  `queryListingCoverage` and both coverage-snapshot queries.
+- **`summarizeAiSpend` equivalence.** The summary over full payload rows
+  deep-equals the summary over the `JSON_OBJECT`-projected rows. The fixtures
+  include a missing stage, a null costUsd and non-string fields.
+- **Source-text pins.**
+  - No query string under `shared/`, `apps/` or `scripts/` names a `_dedup`
+    view. View creation in `bigQueryClient.js` and `bigQueryTables.js` is
+    exempt.
+  - The `app` predicate sits after the `QUALIFY` in `readBigQueryUsageRows`.
+  - The listing reads carry a `recorded_at` predicate.
+  - No BigQuery code issues `DELETE`, `TRUNCATE`, `DROP TABLE` or
+    `CREATE OR REPLACE TABLE`. The job log shows two ad hoc deletes on
+    11-26/27, a probe row and a live-check store of 5,332 rows, and no code
+    path may add one.
+- **Keys.** `buildBigQueryRow` for a `folder_files` row gives the same
+  `dedup_key` as the old `files` row with the same identity.
+- **Client.** A dry run returns bytes without calling `getMetadata`, and the
+  default cap is 2 GiB. Use the stub client.
+- **Push confirmation.** Against a stub client that counts queries, a normal
+  folder release and a normal record-set release each issue exactly one
+  `present` query. A record-set release that carries earlier pending rows
+  still issues one.
+- **Existing suites.** In `bigquery-store.js`, `bigquery-job-streams.js`,
+  `bigquery-record-set.js`, `bigquery-seen-history.js` and
+  `bigquery-board-listings.js`, update only the expected table name for folder
+  stores.
+
+### Dry-run and billed targets
+
+Each changed query is dry-run, giving the upper bound that the cap is checked
+against, and run once for real where its table has data, giving the billed
+bytes from `INFORMATION_SCHEMA.JOBS_BY_USER`. The dry-run tooling goes through
+the fixed `client.query({dryRun:true})`.
+
+| Query | Upper bound now | Billed now | Target upper bound | Target billed |
+|---|---|---|---|---|
+| ai-spend-report | 273 MB | 261 MiB | under 2 GiB (it grows only with `records.payload`) | 10 MiB (measured) |
+| files:versions / append versions (`folder_files`) | 0.65-0.68 MiB on `files` | 10 MiB | about 0 now | 10 MiB |
+| files:contents, 30-day range | 551 MiB on `files` | 41+ MiB, growing | folder content only | at or near 10 MiB |
+| files:present | 0.17 MiB | 10 MiB | about 0 | 10 MiB, one per push |
+| queryListingArchive / queryListingCoverage | 0 (empty) | 0 | bounded by from/to days | not measurable until data exists |
+| coverage sightings | 0 (empty), unbounded | 0 | bounded by `starts` days | 10 MiB |
+| Every recurring runtime query | | | under 1 GiB (half the 2 GiB cap) | |
+
+`scripts/bigquery-dry-run-check.mjs` is new and manual. It dry-runs every
+query from `recordSetQueries`, the folder-store query builders, the archive
+builders and the usage report. It fails when any upper bound passes 1 GiB, so
+cap refusals show up before they reach app start.
+
+### Bytes billed per month (estimate)
+
+Assumptions:
+- 90 first-app starts, 30 second-app starts and 30 Job Board starts with 3
+  Boards;
+- 120 quits with about 6 changed stores each;
+- 300 search runs once the archive holds data;
+- 30 usage reports.
+
+Every query bills at least 10 MiB.
+
+| Path | Before | After this plan | After phase 2 |
+|---|---|---|---|
+| First-app start (14 queries; contents on `files` growing toward about 300 MiB per start) | about 26 GiB, rising | about 12 GiB (14 × 10 MiB on `folder_files`) | about 5 GiB |
+| Second app and Job Board opens | about 3 GiB | about 3 GiB | about 3 GiB |
+| Quit confirmations (normal path already 1 per changed store) | about 7 GiB, plus a recovery path | about 7 GiB, recovery folded | about 2.3 GiB |
+| Archive snapshots (6 per run; table empty today) | about 18 GiB | about 18 GiB | about 3 GiB |
+| ai-spend-report | about 7.6 GiB, growing with `records` | about 0.3 GiB | 0.3 GiB |
+| **Total** | **about 61 GiB (6% of 1 TiB), growing** | **about 40 GiB (4%), flat** | **about 14 GiB (1.4%)** |
+
+Storage does not change: no rows are copied today, and `folder_files` holds
+only what would have gone into `files`. No local copy of any data is added.
+
+The free tier was never at risk. The plan pays off in three ways:
+- no scan grows with unrelated history;
+- a 2 GiB per-query cap that cannot refuse app-start reads;
+- a working dry-run path.
+
+All three need to be in place before Stores 1-4 push live data.
