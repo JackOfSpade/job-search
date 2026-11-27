@@ -1,0 +1,227 @@
+// Coordinator gaps that only a single Job Search had (phase 1 of docs/coordinator-only-scraping-and-listing-archive.md):
+// the startup offer of a saved run, the automatic Solve, the pre-search manual-AI marker, orphan runs of a
+// single Job Search, and the applied-listing filter (its world fixtures live in job-coordinator-solo-equivalence.js).
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createWorkspaceStartupRecoveryCoordinator } from '../../shared/src/utils/workspaceStartupRecovery.js';
+import { coordinatorStartupOfferFor } from '../../apps/job-search/src/nodes/jobcoordinator/startupOffer.js';
+import { buildCoordinatorSearchPayload, memberSearchWindows, unionSourceWindows } from '../../apps/job-search/src/nodes/jobcoordinator/memberSnapshot.js';
+import {
+  applyFrozenMemberWindows, buildPreSearchMarker, notePendingStep, preSearchMarkerHasPendingStep, preSearchProfileMismatch,
+  readPreSearchMarker, resolvePreSearchRecovery,
+} from '../../apps/job-search/src/nodes/jobcoordinator/preSearchMarker.js';
+import { manualAiPreSearchRecoveryWindow } from '../../apps/job-search/electron/ipc/jobs/collection.js';
+import { orphanSoloRunRefusal } from '../../apps/job-search/electron/ipc/jobs/coordinatorRecovery.js';
+import { isOrphanSoloManifest, orphanSoloManifestAction, orphanSoloManifestMessage } from '../../shared/src/utils/jobOrphanSoloManifest.js';
+import { solveIpcFailureMessage } from '../../shared/src/utils/solveIpcFailure.js';
+
+const read = file => fs.readFileSync(file, 'utf8');
+const NOW = new Date('2026-06-10T15:00:00Z');
+const FP = 'a'.repeat(64);
+const memberData = (extra = {}) => ({ enabledSourceIds: ['linkedin', 'dice'], preferredLocation: 'Austin, TX', canonicalLocation: 'Austin, TX', ...extra });
+const frozen = (memberId, data = memberData(), sourceIds = ['linkedin']) => ({ memberId, ...memberSearchWindows({ memberId, data, now: NOW, sourceIds }) });
+const slice = (source, from, to) => {
+  const start = source.indexOf(from);
+  const end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `fragment ${from} .. ${to} not found`);
+  return source.slice(start, end);
+};
+
+export default [
+  // ───────── resume auto-offer ─────────
+  {
+    name: 'startup offer: the scan plans a nested Coordinator manifest as awaiting-mounted-recovery and the card reads only its own entry',
+    async run() {
+      const peeked = [];
+      const coordinator = createWorkspaceStartupRecoveryCoordinator({
+        peekJobRun: async ({ nodeId }) => { peeked.push(nodeId); return { found: true, incomplete: true, nodeId, runId: `run-${nodeId}`, autoResumeEligible: nodeId !== 'stopped' }; },
+      });
+      const nest = (id) => ({ id, type: 'jobcoordinator', data: { jobRunId: `run-${id}` } });
+      const rootNodes = [{ id: 'group', type: 'group', data: { canvasData: { nodes: [nest('c1'), nest('stopped')], edges: [] } } }];
+      const plan = await coordinator.discover({ canvasFilePath: '/tmp/x.canvas', rootNodes });
+      assert.deepEqual(plan.map(entry => [entry.nodeId, entry.state]), [['c1', 'awaiting-mounted-recovery']], 'an explicitly stopped run is not planned');
+      assert.ok(plan.every(entry => entry.request === undefined), 'a hidden canvas never carries a request for a Coordinator');
+      assert.deepEqual(coordinatorStartupOfferFor(plan, 'c1'), { runId: 'run-c1', offer: plan[0].offer });
+      assert.equal(coordinatorStartupOfferFor(plan, 'other'), null);
+      assert.equal(coordinatorStartupOfferFor(null, 'c1'), null);
+      assert.equal(coordinatorStartupOfferFor([{ kind: 'jobhub', nodeId: 'c1', runId: 'r', state: 'ready' }], 'c1'), null, 'only the mounted-recovery state counts');
+      assert.equal(coordinatorStartupOfferFor([{ kind: 'jobhub', nodeId: 'c1', runId: 'r', state: 'awaiting-mounted-recovery', offer: { autoResumeEligible: false } }], 'c1'), null);
+    },
+  },
+  {
+    name: 'startup offer: the Coordinator only looks again and focuses Resume; no provider call starts without a click',
+    async run() {
+      const run = read('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js');
+      const effect = slice(run, 'const startupOffer = coordinatorStartupOfferFor(', '// A manual AI hand-off opened');
+      assert.ok(effect.includes('refreshResumeOffer()'));
+      for (const forbidden of ['searchJobs', 'resumeRun(', 'run(', 'operation.claim', 'acquireModuleRun']) {
+        assert.ok(!effect.includes(forbidden), `the startup effect must not call ${forbidden}`);
+      }
+      const node = read('apps/job-search/src/nodes/JobCoordinatorNode.jsx');
+      assert.ok(node.includes('startupRecoveryPlan: nav?.startupRecoveryPlan'));
+      assert.ok(node.includes('focusResume={!!startupOffer && startupOffer.runId === resumeOffer.runId}'));
+      assert.ok(node.includes('onResume={handleResume}'), 'Resume stays an explicit click');
+      const panels = read('apps/job-search/src/nodes/jobcoordinator/CoordinatorPanels.jsx');
+      const focus = slice(panels, 'useEffect(() => { if (focusResume', ');');
+      assert.ok(focus.includes('.focus('), 'focus moves to Resume');
+      assert.ok(!focus.includes('onResume'), 'focusing never presses Resume');
+    },
+  },
+  // ───────── automatic Solve ─────────
+  {
+    name: 'automatic Solve: the Coordinator presses Solve once per run after the same rest, for refused descriptions only, and silently when nothing is left',
+    async run() {
+      const hook = read('apps/job-search/src/nodes/jobcoordinator/useCoordinatorSolveAll.js');
+      assert.ok(hook.includes('automaticDescriptionSolveDue({'));
+      assert.ok(hook.includes('AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS'));
+      assert.ok(hook.includes('drive(AUTOMATIC_DESCRIPTION_SOLVE_CODES)'));
+      assert.ok(hook.includes('automaticRunRef.current === jobRunId'), 'once per run in this session');
+      assert.ok(hook.includes('updateGlobal?.(id, { automaticSolveRunId: jobRunId })'), 'saved, so a restart does not repeat it');
+      assert.ok(hook.includes('automaticCodes.has(w.code)'));
+      assert.ok(hook.includes('if (automaticCodes) return;'), 'nothing to retry is not a toast');
+      assert.ok(hook.includes('const solveAll = useCallback(() => drive(null), [drive]);'), 'a press drives every blocked source');
+      assert.ok(!hook.includes('acquireModuleRun'), 'still no lease held across the awaits');
+      const node = read('apps/job-search/src/nodes/JobCoordinatorNode.jsx');
+      assert.ok(node.includes('automaticSolveRunId: data.automaticSolveRunId'));
+      assert.ok(node.includes('scrapeWarnings: data.scrapeWarnings'));
+    },
+  },
+  // ───────── pre-search manual-AI marker ─────────
+  {
+    name: 'pre-search marker: built from the members\' frozen windows, a hand-off noted per member, and read back only as this Coordinator\'s own',
+    async run() {
+      const members = [frozen('m1'), frozen('m2', memberData({ sourceCoverage: { linkedin: { coverageStartedAt: NOW.getTime() - 6 * 864e5, completedAt: NOW.getTime() - 5 * 864e5, runId: 'r0' } } }))];
+      const marker = buildPreSearchMarker({ coordinatorId: 'c1', runId: 'job-search-1', startedAt: NOW.getTime(), profileFingerprint: FP, members });
+      assert.ok(marker);
+      assert.deepEqual(Object.keys(marker.members).sort(), ['m1', 'm2']);
+      // The checkpoint's window is the union, the earliest start any member needs.
+      assert.equal(marker.preSearchRecovery.searchWindow.startTimestamp, unionSourceWindows(members).searchWindow.startTimestamp);
+      assert.equal(marker.preSearchRecovery.manualAiRunId, 'job-search-1');
+      assert.equal(marker.preSearchRecovery.nodeId, 'c1');
+      assert.equal(preSearchMarkerHasPendingStep(marker), false, 'a frozen run with no open hand-off is not offered');
+      const noted = notePendingStep(marker, { runId: 'job-search-1', memberId: 'm2', task: 'job-preferences', stepKey: 'a' });
+      assert.deepEqual(noted.members.m2.pending, { task: 'job-preferences', stepKey: 'a' });
+      assert.equal(noted.members.m1.pending, null);
+      assert.equal(preSearchMarkerHasPendingStep(noted), true);
+      assert.equal(notePendingStep(marker, { runId: 'another-run', memberId: 'm1' }), marker, 'a step of another run changes nothing');
+      assert.equal(notePendingStep(marker, { runId: 'job-search-1', memberId: 'stranger' }), marker);
+      assert.ok(readPreSearchMarker(noted, 'c1'));
+      assert.equal(readPreSearchMarker(noted, 'c2'), null, 'another Coordinator\'s marker is not ours');
+      assert.equal(readPreSearchMarker({ ...noted, preSearchRecovery: { ...noted.preSearchRecovery, startedAt: 0 } }, 'c1'), null, 'a damaged checkpoint is not read');
+      assert.equal(readPreSearchMarker('nope', 'c1'), null);
+      assert.equal(buildPreSearchMarker({ coordinatorId: 'c1', runId: 'r', startedAt: NOW.getTime(), members: [] }), null);
+    },
+  },
+  {
+    name: 'pre-search marker: a resume freezes the same windows, accepts only the exact window in main, and fails closed for a departed member or other career data',
+    async run() {
+      const members = [frozen('m1'), frozen('m2', memberData(), ['linkedin', 'dice'])];
+      const marker = notePendingStep(buildPreSearchMarker({ coordinatorId: 'c1', runId: 'job-search-1', startedAt: NOW.getTime(), profileFingerprint: FP, members }), { runId: 'job-search-1', memberId: 'm1' });
+      const resolved = resolvePreSearchRecovery(marker, { coordinatorId: 'c1', memberIds: ['m1', 'm2', 'm3'] });
+      assert.equal(resolved.ok, true);
+      assert.equal(resolved.runId, 'job-search-1', 'the same manual-AI run id continues');
+      assert.deepEqual(resolved.dueByMember, { m1: ['linkedin'], m2: ['linkedin', 'dice'] }, 'the due platforms are the frozen ones, not today\'s cooldown');
+      // A member connected since the run began is not part of it.
+      assert.equal(Object.hasOwn(resolved.dueByMember, 'm3'), false);
+      assert.equal(resolvePreSearchRecovery(marker, { coordinatorId: 'c1', memberIds: ['m1'] }).ok, false, 'a member that left fails closed');
+      assert.equal(resolvePreSearchRecovery({ ...marker, nodeId: 'c9' }, { coordinatorId: 'c1', memberIds: ['m1', 'm2'] }).ok, false);
+      assert.equal(preSearchProfileMismatch(resolved, FP), false);
+      assert.equal(preSearchProfileMismatch(resolved, 'b'.repeat(64)), true);
+      // Snapshots built today are put back to the frozen windows, member by member.
+      const later = new Date(NOW.getTime() + 3 * 864e5);
+      const todays = ['m1', 'm2'].map(memberId => ({ memberId, ...memberSearchWindows({ memberId, data: memberData(), now: later }), searchWindow: memberSearchWindows({ memberId, data: memberData(), now: later }).searchWindow }));
+      const restored = applyFrozenMemberWindows(todays, marker);
+      assert.deepEqual(restored.map(snapshot => snapshot.searchWindow), members.map(member => member.searchWindow));
+      assert.notEqual(todays[0].searchWindow.startTimestamp, restored[0].searchWindow.startTimestamp, 'today\'s window really differed');
+      // Main takes the checkpoint only against exactly the union window these snapshots send, and not against another.
+      const union = unionSourceWindows(restored).searchWindow;
+      assert.ok(manualAiPreSearchRecoveryWindow(resolved.recovery, union, later), 'the frozen window is accepted');
+      assert.equal(manualAiPreSearchRecoveryWindow(resolved.recovery, unionSourceWindows(todays).searchWindow, later), null, 'today\'s window is refused');
+    },
+  },
+  {
+    name: 'pre-search marker: the payload carries the checkpoint and the run wires the marker through the hook',
+    async run() {
+      const snapshots = [{
+        memberId: 'm1', careerSnapshotId: 'a'.repeat(64), jobPreferences: '', jobPreferencePlan: null, queries: ['data analyst'], canonicalLocation: 'Austin, TX',
+        countryScope: 'US', collectionLimits: { jobsPerPlatform: 5 }, enabledSourceIds: ['linkedin'], searchWindow: { startTimestamp: 1 }, sourceSearchWindows: {}, profileFingerprint: FP,
+      }];
+      const recovery = { version: 1 };
+      const base = { coordinatorId: 'c1', canvasFilePath: '/x', manualAiRunId: 'ai', identity: { careerSnapshotId: 'a'.repeat(64), profileFingerprint: FP }, operationAuthority: null, snapshots };
+      assert.equal(buildCoordinatorSearchPayload(base).manualAiPreSearchRecovery, null, 'a fresh run carries none');
+      const recovered = buildCoordinatorSearchPayload({ ...base, runOrigin: 'manual-ai-resume', manualAiPreSearchRecovery: recovery });
+      assert.equal(recovered.manualAiPreSearchRecovery, recovery);
+      assert.equal(recovered.runOrigin, 'manual-ai-resume');
+      const run = read('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js');
+      assert.ok(run.includes("resolvePreSearchRecovery(turn.manualAiPreSearch, {"), 'run reads the marker');
+      assert.ok(run.includes("const effectiveRunOrigin = recovered ? 'manual-ai-resume' : runOrigin;"));
+      assert.ok(run.includes('const manualAiRunId = recovered ? recovered.runId : createManualAiRunId(id);'));
+      assert.ok(run.includes('manualAiPreSearchRecovery: recovered ? recovered.recovery : null'));
+      assert.ok(run.includes('carryOvers: recovered ? null : built.map(entry => entry.carry)'), 'a recovery carries nothing from earlier runs');
+      assert.ok(run.includes('applyFrozenMemberWindows('));
+      assert.ok(run.includes('manualAiPreSearch: null,'), 'the marker is spent once a manifest carries the run');
+      const recoveredBranch = slice(run, 'const cooldown = recovered', 'if (cancelled()) return outcome');
+      assert.ok(recoveredBranch.includes('recovered.dueByMember'), 'a recovery never consults the cooldown');
+      assert.ok(run.includes("document.addEventListener('non-api-ai-node-pending', onPending)"));
+      assert.ok(run.includes("document.addEventListener('non-api-ai-node-cancelled', onCancelled)"));
+      const node = read('apps/job-search/src/nodes/JobCoordinatorNode.jsx');
+      assert.ok(node.includes('<PreSearchPanel'));
+      assert.ok(node.includes("cancelNodeTaskAndWait?.(memberId, 'pre-search-step-discarded', [marker.runId])"));
+    },
+  },
+  // ───────── orphan solo manifests ─────────
+  {
+    name: 'orphan run: a single Job Search\'s own unfinished run is recognised, and offers a local finish or a discard, never a continuation',
+    async run() {
+      const offer = { found: true, incomplete: true, nodeId: 'hub', runId: 'r1', memberCount: 0, gatheredCount: 12 };
+      assert.equal(isOrphanSoloManifest(offer, 'hub'), true);
+      assert.equal(isOrphanSoloManifest({ ...offer, memberCount: 2 }, 'hub'), false, 'a Coordinator run is not an orphan');
+      assert.equal(isOrphanSoloManifest({ ...offer, memberCount: undefined }, 'hub'), false, 'unknown is not an orphan');
+      assert.equal(isOrphanSoloManifest({ ...offer, nodeId: 'other' }, 'hub'), false);
+      assert.equal(isOrphanSoloManifest({ ...offer, incomplete: false }, 'hub'), false);
+      assert.equal(isOrphanSoloManifest(null, 'hub'), false);
+      assert.deepEqual(orphanSoloManifestAction(offer), { kind: 'finish-with-saved', savedListings: 12 });
+      assert.deepEqual(orphanSoloManifestAction({ ...offer, gatheredCount: 0 }), { kind: 'discard', savedListings: 0 });
+      assert.match(orphanSoloManifestMessage(offer), /12 listings.*finish with the saved listings or discard/u);
+      assert.match(orphanSoloManifestMessage({ ...offer, gatheredCount: 1 }), /1 listing\./u);
+      assert.match(orphanSoloManifestMessage({ ...offer, gatheredCount: 0 }), /no listings.*discard it/u);
+      const peek = read('shared/electron/ipc/jobs/coreHandlers.js');
+      assert.ok(peek.includes('memberCount: Array.isArray(state.manifest.inputs?.members) ? state.manifest.inputs.members.length : 0'));
+    },
+  },
+  {
+    name: 'orphan run: main refuses a card of a Coordinator member to continue a solo manifest, and the card says why',
+    async run() {
+      const refusal = orphanSoloRunRefusal(null, true);
+      assert.equal(refusal.error, 'coordinator-run-mismatch');
+      assert.equal(refusal.success, false);
+      assert.equal(refusal.resolved, false);
+      assert.equal(orphanSoloRunRefusal({ members: [{ memberId: 'a' }] }, true), null, 'a Coordinator run continues');
+      assert.equal(orphanSoloRunRefusal(null, false), null, 'a card no Coordinator runs is unchanged');
+      assert.equal(orphanSoloRunRefusal(null, undefined), null);
+      assert.match(solveIpcFailureMessage(refusal), /Job Search Coordinator/u);
+      const handlers = read('apps/job-search/electron/ipc/jobs/recoveryHandlers.js');
+      assert.equal((handlers.match(/orphanSoloRunRefusal\(coordinatorRun, ownerIsCoordinatorMember\)/gu) || []).length, 2, 'resolve-job-source and resume-job-source');
+      const card = read('apps/job-search/src/nodes/JobSourceCardNode.jsx');
+      assert.equal((card.match(/ownerIsCoordinatorMember,\n/gu) || []).length, 2, 'both Solve calls send the flag');
+      const search = read('apps/job-search/electron/ipc/jobs/searchHandlers.js');
+      assert.ok(search.includes('has an unfinished checkpoint from before Coordinators'), 'a Coordinator run says how to clear a solo checkpoint');
+    },
+  },
+  {
+    name: 'orphan run: a Coordinator member card offers only the local finish and the confirmed discard, and never auto-resumes or resumes the provider',
+    async run() {
+      const node = read('apps/job-search/src/nodes/JobSearchNode.jsx');
+      assert.ok(node.includes('const orphanSoloRun = !!runsThroughCoordinatorReason && isOrphanSoloManifest(resumeOffer, id);'));
+      assert.ok(node.includes('const resumeRunActionable = resumeOfferEligible && !orphanSoloRun;'), 'Resume and the unattended auto-resume are off');
+      assert.ok(node.includes("options?.finishWithSavedListings !== true) {\n      return searchRunOutcome('not-ready'"), 'handleResumeRun refuses a provider continuation');
+      const banner = slice(node, 'const orphanResumeBanner = showUnfinishedRunBanner && orphanSoloRun', ') : null;');
+      assert.ok(banner.includes('Finish with saved listings'));
+      assert.ok(banner.includes('<TwoStepConfirmButton'), 'discard needs a second click');
+      assert.ok(!banner.includes('>Resume<'));
+      const discard = slice(node, 'const handleDiscardOrphanRun = useCallback', '[addToast, canvasFilePath, clearAnalysisAuthorityForDestructiveDiscard');
+      assert.ok(discard.includes('discardJobRun'));
+      for (const forbidden of ['searchJobs', 'resumeJobSource', 'resolveJobSource', 'handleResumeRun']) assert.ok(!discard.includes(forbidden), `discard must not call ${forbidden}`);
+    },
+  },
+];

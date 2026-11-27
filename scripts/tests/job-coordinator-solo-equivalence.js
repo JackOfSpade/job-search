@@ -51,9 +51,10 @@ import {
   sourceFinishedQueriesForRun, sourceOwedKeysForRun, sourceReadContextKey, sourceReadKeysForRun,
 } from '../../shared/src/utils/jobSearchSourceCoverage.js';
 import { initialJobSearchLookbackDays, normalizeResumeProfileFingerprint } from '../../shared/src/utils/jobSearchRunPrep.js';
-import { anyMemberHasExplicitCap, coordinatorSeenListingMatcher } from '../../apps/job-search/electron/ipc/jobs/coordinatorRun.js';
+import { anyMemberHasExplicitCap, applyMemberSettingsDrops, buildCoordinatorContext, coordinatorSeenListingMatcher, rowKeyOf } from '../../apps/job-search/electron/ipc/jobs/coordinatorRun.js';
 import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity } from '../../apps/job-search/src/nodes/jobcoordinator/memberSnapshot.js';
 import { planMemberCooldowns } from '../../apps/job-search/src/nodes/jobcoordinator/cooldown.js';
+import { applicationListingKeys, filterAppliedListings } from '../../shared/src/utils/applicationBundleIdentity.js';
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -705,6 +706,29 @@ function compareBoards(label, solo, coordinator, roleMismatchKeys) {
   }
 }
 
+/**
+ * One verified application bundle on a canvas: a saved receipt for a listing, the way a finished
+ * application leaves it. Applied listings are canvas-wide (a receipt names no Job Search), which is
+ * why a listing applied to leaves every member alike.
+ */
+async function seedAppliedReceipt(canvasFilePath, listingUrl) {
+  const root = await fsp.realpath(path.dirname(canvasFilePath));
+  const canonicalCanvas = path.join(root, path.basename(canvasFilePath));
+  const jobId = '123e4567-e89b-42d3-a456-426614174999';
+  const out = path.join(root, 'Applied Jobs', 'Applied One');
+  const receipts = path.join(root, '.local-ai', 'handoff-receipts');
+  await fsp.mkdir(out, { recursive: true });
+  await fsp.mkdir(receipts, { recursive: true });
+  const receipt = {
+    version: 2, jobId, canvasFilePath: canonicalCanvas, status: 'imported', resultSha256: 'b'.repeat(64), outputDir: out,
+    importedAt: new Date().toISOString(), listingKeys: applicationListingKeys({ url: listingUrl }),
+  };
+  await fsp.writeFile(path.join(receipts, `${jobId}.json`), JSON.stringify(receipt));
+  await fsp.writeFile(path.join(out, 'Generation Audit.json'), JSON.stringify({
+    jobId, job: { company: 'Ember', title: 'Data Reporting Analyst', location: AUSTIN }, finalArtifacts: { resultSha256: receipt.resultSha256 },
+  }));
+}
+
 export default [
   // ───────── (a) RENDERER ─────────
   {
@@ -733,7 +757,7 @@ export default [
       }
       const hook = read('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js');
       let hookFrom = 0;
-      for (const fragment of ['planMemberCooldowns(admission.members', 'buildMemberSnapshot({', 'buildCoordinatorSearchPayload({', 'carryOvers: built.map(entry => entry.carry)']) {
+      for (const fragment of ['planMemberCooldowns(admission.members', 'buildMemberSnapshot({', 'buildCoordinatorSearchPayload({', 'built.map(entry => entry.carry)']) {
         const at = hook.indexOf(fragment, hookFrom);
         assert.ok(at >= 0, `useCoordinatorRun.js no longer has, in order: ${fragment} (update coordinatorSearchPayload to follow it)`);
         hookFrom = at;
@@ -922,6 +946,84 @@ export default [
         }
         assert.equal(solo(judged), false, 'solo never skips a judged-only card');
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'solo equivalence (b)(d): a listing the user already applied to leaves a one-member Coordinator exactly as it leaves a solo search',
+    async run() {
+      const world = await createWorld();
+      try {
+        const appliedUrl = 'https://www.linkedin.com/jobs/view/105';
+        for (const route of ['solo', 'coordinator']) await seedAppliedReceipt(world.routes[route].canvasFilePath, appliedUrl);
+        const results = {};
+        for (const route of ['solo', 'coordinator']) {
+          results[route] = (await runSearch(world, route, 0)).result;
+          await feedBoard(world, route);
+        }
+        // The same rows, in the same order, and the same coverage facts.
+        assert.deepEqual(resultView(results.coordinator), resultView(results.solo), 'the search handler results differ');
+        const kept = results.solo.jobs.map(job => job.url.split('/').pop()).sort();
+        assert.deepEqual(kept, EXPECTED_KEPT[0].filter(tail => tail !== '105').sort(), 'only the applied listing leaves the first run (fixture drift)');
+        assert.ok(!results.coordinator.jobs.some(job => job.url === appliedUrl), 'the applied listing is not handed to the Board');
+        // And the same Board: what each route delivered and the cards shown.
+        const delivered = await deliveredFor(world, 'coordinator');
+        const roleMismatchKeys = new Set([...delivered].filter(([, entry]) => entry.roleScreen?.outcome === 'mismatch').map(([key]) => key));
+        const soloBoard = await boardCards(world, 'solo');
+        const coordinatorBoard = await boardCards(world, 'coordinator');
+        compareBoards('applied listing', soloBoard, coordinatorBoard, roleMismatchKeys);
+        const appliedKey = [...soloBoard.keys()].find(key => key.endsWith('/105'));
+        const cardState = (cards) => (appliedKey && cards.get(appliedKey)) ? cards.get(appliedKey).state : 'absent';
+        assert.notEqual(cardState(soloBoard), 'scored', 'solo never shows the applied listing');
+        assert.equal(cardState(coordinatorBoard), cardState(soloBoard), 'the Coordinator Board treats the applied listing as the solo Board does');
+        assert.equal(await markShown(world, 'coordinator'), await markShown(world, 'solo'));
+        assert.deepEqual(await seenHistory(world, 'coordinator'), await seenHistory(world, 'solo'));
+      } finally { await world.cleanup(); }
+    },
+  },
+  {
+    name: 'solo equivalence: with two members, a listing applied to leaves for both, and each member\'s own drops, caps and rows equal what it gets alone',
+    async run() {
+      // A receipt names no Job Search, so "member A applied, member B did not" is one fact about the canvas: the
+      // listing is gone for every member, exactly as each member alone (on the same canvas) would drop it.
+      const SNAP_A = 'a'.repeat(64);
+      const SNAP_B = 'b'.repeat(64);
+      const member = (memberId, snapshot, titles, queries, extra = {}) => ({
+        memberId, careerSnapshotId: snapshot, jobPreferences: '', jobPreferencePlan: { version: 1, titles }, queries,
+        canonicalLocation: 'United States', countryScope: 'US', collectionLimits: { jobsPerPlatform: 3, pagesPerPlatform: 2 },
+        enabledSourceIds: ['linkedin'], searchWindow: { startTimestamp: Date.now() - 7 * DAY, providerLookbackDays: 7 }, ...extra,
+      });
+      const a = member('mA', SNAP_A, ['Data Analyst'], ['data analyst']);
+      const b = member('mB', SNAP_B, ['Nurse'], ['nurse']);
+      const row = (n, pairIndexes, extra = {}) => ({
+        title: `Role ${n}`, company: `Co ${n}`, location: 'Austin, TX', source: 'linkedin', url: `https://www.linkedin.com/jobs/view/${n}`, snippet: 'x'.repeat(220), pairIndexes, ...extra,
+      });
+      const request = (members) => ({
+        members, queries: members.flatMap(entry => entry.queries), queryLocations: members.map(() => 'United States'), queryCountries: members.map(() => 'US'),
+        queryMembers: members.map(entry => [entry.memberId]),
+      });
+      const rows = [row(1, [0]), row(2, [0]), row(3, [0]), row(4, [0]), row(5, [1]), row(6, [1])];
+      const applied = new Set(applicationListingKeys({ url: 'https://www.linkedin.com/jobs/view/2' }));
+      // What one member takes: its own pair's rows that it does not drop, once the applied listings are removed.
+      const takenBy = (members, list, memberId) => {
+        const built = buildCoordinatorContext(request(members));
+        assert.equal(built.error, undefined);
+        const pass = applyMemberSettingsDrops(list.map(entry => ({ ...entry })), built.ctx);
+        const survivors = filterAppliedListings(pass.kept, applied).kept;
+        const own = new Set(built.ctx.pairMembers.map((ids, index) => (ids.includes(memberId) ? index : -1)).filter(index => index >= 0));
+        return survivors
+          .filter(entry => entry.pairIndexes.some(index => own.has(index)) && !pass.outcomes.get(rowKeyOf(entry))?.[memberId]?.drop)
+          .map(entry => entry.url.split('/').pop());
+      };
+      // Together, and each alone on the rows its own pair found (its pair is pair 0 when alone).
+      const reindexed = (pair) => rows.filter(entry => entry.pairIndexes[0] === pair).map(entry => ({ ...entry, pairIndexes: [0] }));
+      const together = { a: takenBy([a, b], rows, 'mA'), b: takenBy([a, b], rows, 'mB') };
+      const alone = { a: takenBy([a], reindexed(0), 'mA'), b: takenBy([b], reindexed(1), 'mB') };
+      assert.deepEqual(together.a, alone.a, 'member A beside B takes what A alone takes');
+      assert.deepEqual(together.b, alone.b, 'member B beside A takes what B alone takes, whatever A applied to');
+      // Solo order: the cap counts the applied row (rows 1, 2, 3 fill A\'s cap of 3), then the filter removes it.
+      assert.deepEqual(alone.a, ['1', '3'], 'cap first, applied listing after');
+      assert.deepEqual(alone.b, ['5', '6']);
+      assert.ok(!together.a.includes('2') && !together.b.includes('2'), 'the applied listing is gone for both members');
     },
   },
 ];

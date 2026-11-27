@@ -7,9 +7,12 @@
  * each card takes the shared 'job-search' lane for its own Solve, and a lane has
  * one holder, so a lease held across these awaits would deadlock on the first card.
  */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { isJobWorkflowDeletionPending } from '../../../../../shared/src/utils/nodeDeletionLifecycle';
-import { canAutomaticallyResolveJobSourceWarning, isJobSourceWarningGating } from '../../../../../shared/src/utils/jobSourceWarningPolicy';
+import {
+  AUTOMATIC_DESCRIPTION_SOLVE_CODES, AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS, automaticDescriptionSolveDue,
+  canAutomaticallyResolveJobSourceWarning, isJobSourceWarningGating,
+} from '../../../../../shared/src/utils/jobSourceWarningPolicy';
 import { EventLogger } from '../../../../../shared/src/utils/EventLogger';
 
 /** One request, one terminal reply, correlated by request id. Unanswered means no card was listening. */
@@ -41,7 +44,10 @@ function requestSolve(hubId, sourceId) {
   });
 }
 
-export function useCoordinatorSolveAll({ id, getNode, scrapeWarningsRef, sourceIds, ensureBlockedSourceCards, addToast, guard }) {
+export function useCoordinatorSolveAll({
+  id, getNode, scrapeWarningsRef, sourceIds, ensureBlockedSourceCards, addToast, guard, updateGlobal,
+  hubState, jobRunId, automaticSolveRunId, scrapeWarnings,
+}) {
   const abortRef = useRef(false);
   const runningRef = useRef(false);
   const activeSourceRef = useRef(null);
@@ -58,7 +64,8 @@ export function useCoordinatorSolveAll({ id, getNode, scrapeWarningsRef, sourceI
     EventLogger.log(`[JobCoordinator][${id}] User stopped Solve all`);
   }, [id]);
 
-  const solveAll = useCallback(async () => {
+  /** One pass over the blocked sources. `automaticCodes` limits it to those warning codes (the automatic retry). */
+  const drive = useCallback(async (automaticCodes = null) => {
     if (runningRef.current || isJobWorkflowDeletionPending(id)) return;
     if (getNode(id)?.data?.hubState !== 'sources-ready' || guard.active) return;
     ensureBlockedSourceCards(scrapeWarningsRef.current, sourceIds);
@@ -68,10 +75,13 @@ export function useCoordinatorSolveAll({ id, getNode, scrapeWarningsRef, sourceI
     for (const sourceId of sourceIds) {
       const warning = (scrapeWarningsRef.current || []).find(w => (
         w?.sourceId === sourceId && isJobSourceWarningGating(w) && canAutomaticallyResolveJobSourceWarning(w)
+        && (!automaticCodes || automaticCodes.has(w.code))
       ));
       if (warning && !blocked.includes(sourceId)) blocked.push(sourceId);
     }
     if (blocked.length === 0) {
+      // An automatic retry with nothing to retry is silent.
+      if (automaticCodes) return;
       addToast({
         title: 'Nothing to Solve',
         description: 'No blocked source has a recoverable action. Skip the remaining warnings or finish with the listings gathered.',
@@ -83,7 +93,7 @@ export function useCoordinatorSolveAll({ id, getNode, scrapeWarningsRef, sourceI
     runningRef.current = true;
     abortRef.current = false;
     setProgress({ index: 0, total: blocked.length, sourceId: blocked[0], stopping: false });
-    EventLogger.log(`[JobCoordinator][${id}] Solve all started for ${blocked.length} blocked source(s): ${blocked.join(', ')}`);
+    EventLogger.log(`[JobCoordinator][${id}] Solve all started ${automaticCodes ? 'automatically ' : ''}for ${blocked.length} blocked source(s): ${blocked.join(', ')}`);
     const outcomes = [];
     try {
       for (let index = 0; index < blocked.length; index += 1) {
@@ -132,6 +142,31 @@ export function useCoordinatorSolveAll({ id, getNode, scrapeWarningsRef, sourceI
       }
     }
   }, [addToast, ensureBlockedSourceCards, getNode, guard, id, scrapeWarningsRef, sourceIds]);
+
+  // A button press always drives every blocked source.
+  const solveAll = useCallback(() => drive(null), [drive]);
+
+  // A platform that refused descriptions part-way leaves listings unread. The scan waits and
+  // resumes on later result pages but never goes back to the listings it passed while refused;
+  // Solve does. So Solve is pressed once per run without the person, after the same rest the
+  // scan gives a refusal. A check that needs a person is never started this way.
+  const automaticRunRef = useRef(null);
+  const automaticDue = automaticDescriptionSolveDue({
+    hubState, jobRunId, attemptedRunId: automaticSolveRunId, warnings: scrapeWarnings,
+  });
+  useEffect(() => {
+    if (!automaticDue) return undefined;
+    if (automaticRunRef.current === jobRunId) return undefined;
+    const timer = setTimeout(() => {
+      if (automaticRunRef.current === jobRunId) return;
+      automaticRunRef.current = jobRunId;
+      // Saved, so a restart does not press Solve a second time for the same run.
+      updateGlobal?.(id, { automaticSolveRunId: jobRunId });
+      EventLogger.log(`[JobCoordinator][${id}] Retrying refused descriptions automatically for run ${jobRunId}`);
+      void drive(AUTOMATIC_DESCRIPTION_SOLVE_CODES);
+    }, AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [automaticDue, drive, id, jobRunId, updateGlobal]);
 
   return { solveAll, stopSolveAll: stop, progress, running: !!progress };
 }

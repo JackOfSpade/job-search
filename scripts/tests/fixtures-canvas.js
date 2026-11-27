@@ -5640,7 +5640,7 @@ export default [
       // An owner-unknown legacy offer has no safe resume owner. It remains
       // visible only so Clear career data can retire it deliberately; a failed
       // Resume eligibility check must never become an implicit discard.
-      assert(source.includes('const resumeRunActionable = canResumeOffer')
+      assert(source.includes('const resumeOfferEligible = canResumeOffer')
         && source.includes('peekJobRun({ canvasFilePath, nodeId: id })')
         && source.includes('resumeOffer?.nodeId === id')
         && source.includes('(info?.nodeId === id || !info?.nodeId)')

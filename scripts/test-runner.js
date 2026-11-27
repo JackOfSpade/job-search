@@ -234,6 +234,7 @@ import gs_location_cache from './tests/gs-location-cache.js';
 import gs_page_screen from './tests/gs-page-screen.js';
 import job_coordinator_board from './tests/job-coordinator-board.js';
 import job_coordinator_gate_shared from './tests/job-coordinator-gate-shared.js';
+import job_coordinator_gaps from './tests/job-coordinator-gaps.js';
 import job_coordinator_history from './tests/job-coordinator-history.js';
 import job_coordinator_main_run from './tests/job-coordinator-main-run.js';
 import job_coordinator_recovery from './tests/job-coordinator-recovery.js';
@@ -553,6 +554,7 @@ const testGroups = [
   ['gs-page-screen.js', gs_page_screen],
   ['job-coordinator-board.js', job_coordinator_board],
   ['job-coordinator-gate-shared.js', job_coordinator_gate_shared],
+  ['job-coordinator-gaps.js', job_coordinator_gaps],
   ['job-coordinator-history.js', job_coordinator_history],
   ['job-coordinator-main-run.js', job_coordinator_main_run],
   ['job-coordinator-recovery.js', job_coordinator_recovery],

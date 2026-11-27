@@ -6,6 +6,9 @@
 export function solveIpcFailureMessage(result) {
   const raw = String(result?.error || '').replace(/\s+/g, ' ').trim();
 
+  if (raw === 'coordinator-run-mismatch') {
+    return 'This saved run was started by a single Job Search and cannot be continued now that a Job Search Coordinator runs it. Use the saved listings or discard it.';
+  }
   if (/about:blank|blank (?:page|window)|navigation.*(?:stuck|fail)|did not reach/i.test(raw)) {
     return 'The verification window did not reach the site. Close it, then try Solve again.';
   }

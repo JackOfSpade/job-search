@@ -28,12 +28,14 @@ import { admitCoordinatorMembers } from './admission';
 import { buildResumePayload, changedBriefMemberIds, COORDINATOR_BRIEF_CHANGED_NOTE, coordinatorQuitDisposition, frozenResumeMembers, isOwnIncompleteOffer } from './recovery';
 import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource } from './coverage';
 import { planMemberCooldowns, describeCooldownPlan } from './cooldown';
-import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity, memberLabel, memberRunSettings, unionSourceWindows } from './memberSnapshot';
+import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity, memberLabel, memberRunSettings, memberSearchWindows, unionSourceWindows } from './memberSnapshot';
+import { applyFrozenMemberWindows, buildPreSearchMarker, notePendingStep, preSearchProfileMismatch, readPreSearchMarker, resolvePreSearchRecovery } from './preSearchMarker';
+import { coordinatorStartupOfferFor } from './startupOffer';
 
 const outcome = (status, extra = {}) => ({ status, ...extra });
 
 export function useCoordinatorRun({
-  id, data, canvasFilePath, getNode, getNodes, getEdges, updateGlobal, moduleRunQueue, addToast, cards, operation, epoch, jobRunIdRef,
+  id, data, canvasFilePath, getNode, getNodes, getEdges, updateGlobal, moduleRunQueue, addToast, cards, operation, epoch, jobRunIdRef, startupRecoveryPlan = null,
 }) {
   const [guard] = useState(createRunOwnershipGuard);
   const admissionRef = useRef(false);
@@ -51,6 +53,8 @@ export function useCoordinatorRun({
   const finishRunRef = useRef(null);
   // Member preparation runs under each member's own id, so Stop has to name them.
   const preparingRef = useRef({ memberIds: [], manualAiRunId: null });
+  // What the running run froze for its members before preparation, for the pre-search marker below.
+  const frozenRunRef = useRef(null);
 
   const write = useCallback((patch) => {
     if (patch && typeof patch === 'object' && patch.hubState) hubStateRef.current = patch.hubState;
@@ -230,6 +234,55 @@ export function useCoordinatorRun({
     return () => clearTimeout(timer);
   }, [refreshResumeOffer]);
 
+  // The workspace's startup scan found this Coordinator's saved run (it plans a Coordinator
+  // manifest as awaiting-mounted-recovery for exactly this card). It only looks again and asks
+  // the panel to focus Resume: nothing is started, Resume stays an explicit click.
+  const startupOffer = coordinatorStartupOfferFor(startupRecoveryPlan, id);
+  const startupOfferRunId = startupOffer?.runId || null;
+  useEffect(() => {
+    if (!startupOfferRunId) return undefined;
+    const timer = setTimeout(() => { void refreshResumeOffer(); }, 0);
+    return () => clearTimeout(timer);
+  }, [refreshResumeOffer, startupOfferRunId]);
+
+  // A manual AI hand-off opened by one of this run's members before search-jobs was called leaves
+  // no manifest. Note it on the node so a later Run can continue the same run with its frozen window.
+  useEffect(() => {
+    const onPending = (event) => {
+      const detail = event.detail || {};
+      const preparing = preparingRef.current;
+      const frozen = frozenRunRef.current;
+      if (!detail.runId || detail.runId !== preparing.manualAiRunId || !preparing.memberIds.includes(detail.nodeId) || !frozen) return;
+      updateGlobal(id, (node) => {
+        const existing = readPreSearchMarker(node?.data?.manualAiPreSearch, id);
+        if (node?.data?.manualAiPreSearch && !existing) return null;
+        const marker = existing?.runId === detail.runId ? existing : buildPreSearchMarker({
+          coordinatorId: id, runId: detail.runId, startedAt: frozen.startedAt, profileFingerprint: frozen.profileFingerprint, members: frozen.members,
+        });
+        if (!marker) return null;
+        return {
+          manualAiPreSearch: notePendingStep(marker, {
+            runId: detail.runId, memberId: detail.nodeId, task: detail.task || null, stepKey: detail.stepKey || null,
+          }),
+        };
+      });
+    };
+    // The person cancelled the hand-off itself: there is nothing left to continue.
+    const onCancelled = (event) => {
+      const detail = event.detail || {};
+      updateGlobal(id, (node) => {
+        const marker = node?.data?.manualAiPreSearch;
+        return marker?.runId && marker.runId === detail.runId && marker.members?.[detail.nodeId] ? { manualAiPreSearch: null } : null;
+      });
+    };
+    document.addEventListener('non-api-ai-node-pending', onPending);
+    document.addEventListener('non-api-ai-node-cancelled', onCancelled);
+    return () => {
+      document.removeEventListener('non-api-ai-node-pending', onPending);
+      document.removeEventListener('non-api-ai-node-cancelled', onCancelled);
+    };
+  }, [getNode, id, updateGlobal]);
+
   /**
    * Everything after search-jobs answers, for a fresh run and a resumed one:
    * stage the coverage, pause in sources-ready on a block, otherwise finish.
@@ -329,19 +382,34 @@ export function useCoordinatorRun({
         failRun(admission.error, priorState);
         return outcome('not-ready', { error: admission.error, memberId: admission.memberId });
       }
+      // A manual AI step left open before the search began continues that same run: the saved
+      // window, due platforms and run id replace today's (a recovery never consults the cooldown).
+      let recovered = null;
+      if (turn.manualAiPreSearch) {
+        recovered = resolvePreSearchRecovery(turn.manualAiPreSearch, { coordinatorId: id, memberIds: admission.members.map(member => member.memberId) });
+        if (!recovered.ok) {
+          failRun(recovered.error, priorState);
+          return outcome('not-ready', { error: recovered.error });
+        }
+        EventLogger.log(`[JobCoordinator][${id}] Continuing the saved pre-search step with its original window`);
+      }
       // The 24-hour per-platform cooldown, member by member as a solo click
       // decides it. A member with nothing due sits the run out; nothing due
       // anywhere refuses the run like a solo click would.
-      const cooldown = await planMemberCooldowns(admission.members, {
-        compareCareerSnapshots: window.electronAPI?.compareCareerSnapshots
-          ? (args) => window.electronAPI.compareCareerSnapshots(args)
-          : null,
-        isCurrent: (memberId, memberData) => getNode(memberId)?.data?.careerSnapshotId === memberData.careerSnapshotId,
-        log: EventLogger.log,
-      });
+      const cooldown = recovered
+        ? { dueByMember: recovered.dueByMember, unionDue: [...new Set(Object.values(recovered.dueByMember).flat())] }
+        : await planMemberCooldowns(admission.members, {
+          compareCareerSnapshots: window.electronAPI?.compareCareerSnapshots
+            ? (args) => window.electronAPI.compareCareerSnapshots(args)
+            : null,
+          isCurrent: (memberId, memberData) => getNode(memberId)?.data?.careerSnapshotId === memberData.careerSnapshotId,
+          log: EventLogger.log,
+        });
       if (cancelled()) return outcome('cancelled');
-      for (const line of describeCooldownPlan(cooldown, admission.members.map(member => member.memberId))) {
-        EventLogger.log(`[JobCoordinator][${id}] ${line}`);
+      if (!recovered) {
+        for (const line of describeCooldownPlan(cooldown, admission.members.map(member => member.memberId))) {
+          EventLogger.log(`[JobCoordinator][${id}] ${line}`);
+        }
       }
       if (cooldown.unionDue.length === 0) {
         const nextAt = new Date(cooldown.earliestNextEligibleAt).toLocaleString();
@@ -380,7 +448,13 @@ export function useCoordinatorRun({
         careerSnapshotId: member.careerSnapshotId,
         profileFingerprint: normalizeResumeProfileFingerprint(member.data.resumeFingerprint),
       })));
-      const capability = await operation.claim(runOrigin, identity.careerSnapshotId);
+      if (recovered && preSearchProfileMismatch(recovered, identity.profileFingerprint)) {
+        const message = 'This saved step belongs to different career data. Discard it before starting a new search.';
+        failRun(message, priorState);
+        return outcome('not-ready', { error: message });
+      }
+      const effectiveRunOrigin = recovered ? 'manual-ai-resume' : runOrigin;
+      const capability = await operation.claim(effectiveRunOrigin, identity.careerSnapshotId);
       if (!capability) return outcome('superseded', { error: 'A newer Job Search operation was admitted first.' });
       if (cancelled()) return outcome('cancelled');
 
@@ -403,7 +477,20 @@ export function useCoordinatorRun({
         resumeFingerprint: identity.profileFingerprint,
         canonicalLocation: '',
       });
-      const manualAiRunId = createManualAiRunId(id);
+      const manualAiRunId = recovered ? recovered.runId : createManualAiRunId(id);
+      // Each member's window is frozen now, before any AI step can pause the run, and a pause
+      // keeps exactly these values. The same instant builds the snapshots below.
+      const windowNow = recovered ? new Date(recovered.recovery.startedAt) : new Date();
+      frozenRunRef.current = {
+        startedAt: recovered ? recovered.recovery.startedAt : windowNow.getTime(),
+        profileFingerprint: identity.profileFingerprint,
+        members: recovered
+          ? Object.entries(recovered.marker.members).map(([memberId, frozen]) => ({ memberId, ...frozen }))
+          : admitted.map(member => ({
+            memberId: member.memberId,
+            ...memberSearchWindows({ memberId: member.memberId, data: member.data, now: windowNow, sourceIds: cooldown.dueByMember[member.memberId] }),
+          })),
+      };
       const prepared = await prepareMembers(
         admitted.map(member => ({ ...member, preferredLocation: memberRunSettings(member.data).locationText })),
         { manualAiRunId, cancelled },
@@ -417,9 +504,9 @@ export function useCoordinatorRun({
 
       const built = prepared.prepared.map(({ member, prep, data: memberData }) => buildMemberSnapshot({
         memberId: member.memberId, data: memberData, careerSnapshotId: member.careerSnapshotId, prep,
-        sourceIds: cooldown.dueByMember[member.memberId],
+        sourceIds: cooldown.dueByMember[member.memberId], now: windowNow,
       }));
-      const snapshots = built.map(entry => entry.snapshot);
+      const snapshots = recovered ? applyFrozenMemberWindows(built.map(entry => entry.snapshot), recovered.marker) : built.map(entry => entry.snapshot);
       const locals = built.map(entry => entry.local);
       const finalIdentity = await coordinatorRunIdentity(snapshots);
       if (finalIdentity.careerSnapshotId !== identity.careerSnapshotId) {
@@ -431,7 +518,10 @@ export function useCoordinatorRun({
         operationAuthority: operation.authorityFor(capability), snapshots,
         profileLocations: [...new Set(admitted.flatMap(member => member.data.resumeProfile?.locations || []))],
         initialLookbackDays: Math.max(...locals.map(local => local.lookbackDays || 0)) || null,
-        runOrigin, carryOvers: built.map(entry => entry.carry),
+        runOrigin: effectiveRunOrigin,
+        // A recovery replays its frozen window and carries nothing from earlier runs.
+        carryOvers: recovered ? null : built.map(entry => entry.carry),
+        manualAiPreSearchRecovery: recovered ? recovered.recovery : null,
       });
       if (payload.queries.length === 0) {
         failRun('None of the connected Job Searches produced a search query.', priorState);
@@ -453,6 +543,8 @@ export function useCoordinatorRun({
           collectionLimits: runLimits,
           searchWindow: unionSourceWindows(snapshots).searchWindow,
           collectionScopeCaveats: [],
+          // Preparation is over and a manifest now carries the run: the pre-search step is spent.
+          manualAiPreSearch: null,
         };
       });
       setPrepStatus(null);
@@ -481,6 +573,7 @@ export function useCoordinatorRun({
     } finally {
       setPrepStatus(null);
       preparingRef.current = { memberIds: [], manualAiRunId: null };
+      frozenRunRef.current = null;
       admissionRef.current = false;
       if (token) guard.finish(token);
       lease?.release?.();
@@ -676,7 +769,7 @@ export function useCoordinatorRun({
 
   return {
     syncRefsFromNode,
-    run, stop, resumeRun, pauseForQuit, resumeOffer, refreshResumeOffer, finishRun, finishRunRef, guard, prepStatus,
+    run, stop, resumeRun, pauseForQuit, resumeOffer, startupOffer, refreshResumeOffer, finishRun, finishRunRef, guard, prepStatus,
     refs: { scrapeWarningsRef, pendingJobsRef, gatheredCountRef, jobRunIdRef, hubStateRef, warningOverridesRef, skippedDuringSearchRef },
     sendListings,
   };

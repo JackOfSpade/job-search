@@ -54,6 +54,23 @@ export function coordinatorLabel(data) {
 }
 
 /**
+ * The windows a member's snapshot will carry, from its own bookmarks alone (no
+ * preparation needed), so a pre-search checkpoint can freeze them before the
+ * member's AI steps run. Same inputs as buildMemberSnapshot, same result.
+ */
+export function memberSearchWindows({ memberId, data, now = new Date(), sourceIds = null }) {
+  const settings = memberRunSettings(data);
+  const due = Array.isArray(sourceIds) ? settings.sourceIds.filter(sourceId => sourceIds.includes(sourceId)) : settings.sourceIds;
+  const windows = resolveJobSearchSourceWindows(data, memberId, due, now, initialJobSearchLookbackDays(data));
+  return {
+    sourceIds: due,
+    searchWindow: windows.runWindow,
+    sourceSearchWindows: windows.sourceWindows,
+    lastCompletedRunAt: windows.runAnchor?.timestamp ?? null,
+  };
+}
+
+/**
  * One member's frozen contribution. `local` is renderer-only bookkeeping the
  * per-member coverage commit needs (the member's own location key and read
  * context); it is saved beside the snapshot but never sent to the search.
@@ -195,7 +212,7 @@ export async function coordinatorRunIdentity(snapshots, hash = sha256Hex) {
  */
 export function buildCoordinatorSearchPayload({
   coordinatorId, canvasFilePath, manualAiRunId, identity, operationAuthority, snapshots, profileLocations = [],
-  initialLookbackDays = null, runOrigin = 'initial', carryOvers = null,
+  initialLookbackDays = null, runOrigin = 'initial', carryOvers = null, manualAiPreSearchRecovery = null,
 }) {
   const pairs = mergeCoordinatorQueries(snapshots);
   // A fresh run carries what its members' earlier blocked runs left; a resume
@@ -231,7 +248,8 @@ export function buildCoordinatorSearchPayload({
     preferencePlan: null,
     jobPreferencesInterpretation: null,
     profileFingerprint: identity.profileFingerprint,
-    manualAiPreSearchRecovery: null,
+    // Set only when this run continues a manual AI step saved before the search began.
+    manualAiPreSearchRecovery,
     sourceFinishedQueries: carried.sourceFinishedQueries,
     sourceReadKeys: carried.sourceReadKeys,
     sourceOwedKeys: carried.sourceOwedKeys,

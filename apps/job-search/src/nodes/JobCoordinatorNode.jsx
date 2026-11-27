@@ -29,7 +29,8 @@ import { useCoordinatorSourceCards } from './jobcoordinator/useCoordinatorSource
 import { useCoordinatorSourceEvents } from './jobcoordinator/useCoordinatorSourceEvents';
 import { useCoordinatorMembers, useCoordinatorMembershipPublisher } from './jobcoordinator/useCoordinatorMembership';
 import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
-import { DonePanel, MemberList, ProcessingPanel, ResumePanel, RunButton, SavingsPanel, SourcesReadyPanel } from './jobcoordinator/CoordinatorPanels';
+import { DonePanel, MemberList, PreSearchPanel, ProcessingPanel, ResumePanel, RunButton, SavingsPanel, SourcesReadyPanel } from './jobcoordinator/CoordinatorPanels';
+import { preSearchMarkerHasPendingStep, readPreSearchMarker } from './jobcoordinator/preSearchMarker';
 import { savingsShouldShow } from './jobcoordinator/savingsView';
 
 const STATE_LABELS = {
@@ -80,6 +81,7 @@ function EnabledCoordinator({ id, data }) {
   const cards = useCoordinatorSourceCards({ id, addElementsGlobally: nav?.addElementsGlobally, jobRunIdRef });
   const coordinatorRun = useCoordinatorRun({
     id, data, canvasFilePath, getNode, getNodes, getEdges, updateGlobal, moduleRunQueue, addToast, cards, operation, epoch, jobRunIdRef,
+    startupRecoveryPlan: nav?.startupRecoveryPlan,
   });
   const { refs, guard, finishRunRef } = coordinatorRun;
   const sourceIds = useMemo(() => (Array.isArray(data.enabledSourceIds) ? data.enabledSourceIds : []), [data.enabledSourceIds]);
@@ -89,7 +91,8 @@ function EnabledCoordinator({ id, data }) {
   });
   const solveAll = useCoordinatorSolveAll({
     id, getNode, scrapeWarningsRef: refs.scrapeWarningsRef, sourceIds,
-    ensureBlockedSourceCards: cards.ensureBlockedSourceCards, addToast, guard,
+    ensureBlockedSourceCards: cards.ensureBlockedSourceCards, addToast, guard, updateGlobal,
+    hubState, jobRunId: data.jobRunId, automaticSolveRunId: data.automaticSolveRunId, scrapeWarnings: data.scrapeWarnings,
   });
   const { progress: sourceProgress, resume: resumeSourceProgress } = useSourceProgress(window.electronAPI?.onJobSourceProgress, id, { tokenAware: true });
 
@@ -119,13 +122,26 @@ function EnabledCoordinator({ id, data }) {
       : !canvasFilePath ? 'Save the canvas before running.' : null;
   const handleRun = useCallback(() => { void coordinatorRun.run(); }, [coordinatorRun]);
   const handleFinish = useCallback(() => { void coordinatorRun.finishRun({ reason: 'user-finished-partial' }); }, [coordinatorRun]);
-  const { resumeRun, resumeOffer } = coordinatorRun;
+  const { resumeRun, resumeOffer, startupOffer } = coordinatorRun;
   const handleResume = useCallback(() => { void resumeRun({ onVerified: resumeSourceProgress }); }, [resumeRun, resumeSourceProgress]);
   // What a bug report can say about this card's recovery offer (fixed codes only; see buildJobRecoveryOfferSnapshot).
   const resumeFound = !!resumeOffer;
   const resumeStage = ['searching', 'gathered'].includes(resumeOffer?.stage) ? resumeOffer.stage : 'unknown';
   const resumeFinishedWithSaved = resumeOffer?.collectionDisposition === 'user-finished-partial';
   const resumeVisible = resumeFound && (hubState === 'empty' || hubState === 'done');
+  // A manual AI step left open before the search began (no manifest exists yet).
+  const preSearchMarker = readPreSearchMarker(data.manualAiPreSearch, id);
+  const preSearchVisible = preSearchMarkerHasPendingStep(preSearchMarker) && !resumeOffer && (hubState === 'empty' || hubState === 'done');
+  const handleContinuePreSearch = useCallback(() => { void coordinatorRun.run(); }, [coordinatorRun]);
+  const handleDiscardPreSearch = useCallback(async () => {
+    const marker = readPreSearchMarker(getNode(id)?.data?.manualAiPreSearch, id);
+    if (!marker) { updateGlobal(id, { manualAiPreSearch: null }); return; }
+    // The members' open hand-offs belong to the run being let go; close them so none is left holding the AI lane.
+    await Promise.allSettled(Object.keys(marker.members).map(memberId => (
+      window.electronAPI?.cancelNodeTaskAndWait?.(memberId, 'pre-search-step-discarded', [marker.runId])
+    )));
+    updateGlobal(id, { manualAiPreSearch: null });
+  }, [getNode, id, updateGlobal]);
   useEffect(() => {
     EventLogger.registerNodeState(id, {
       jobRecoveryOffer: {
@@ -135,13 +151,14 @@ function EnabledCoordinator({ id, data }) {
         stage: resumeStage,
         finishedWithSavedListings: resumeFinishedWithSaved,
         resumeVisible,
+        manualAiPreSearchSaved: preSearchVisible,
         resumeEnabled: resumeVisible && !data.locked,
         finishVisible: resumeVisible,
         finishEnabled: resumeVisible && !data.locked,
       },
     });
     return () => EventLogger.unregisterNodeState(id);
-  }, [data.locked, id, resumeFinishedWithSaved, resumeFound, resumeStage, resumeVisible]);
+  }, [data.locked, id, preSearchVisible, resumeFinishedWithSaved, resumeFound, resumeStage, resumeVisible]);
   const handleFinishWithSaved = useCallback(() => {
     void resumeRun({ finishWithSavedListings: true, onVerified: resumeSourceProgress });
   }, [resumeRun, resumeSourceProgress]);
@@ -205,6 +222,9 @@ function EnabledCoordinator({ id, data }) {
       {savingsShouldShow({ hubState, savings: data.lastRunSavings, runId: data.lastRunSummary?.runId }) && (
         <SavingsPanel savings={data.lastRunSavings} memberLabels={memberLabels} />
       )}
+      {preSearchVisible && (
+        <PreSearchPanel locked={!!data.locked} onContinue={handleContinuePreSearch} onDiscard={handleDiscardPreSearch} />
+      )}
       {(hubState === 'empty' || hubState === 'done') && resumeOffer && (
         <ResumePanel
           gatheredCount={Math.max(0, Number(resumeOffer.gatheredCount) || 0)}
@@ -214,9 +234,10 @@ function EnabledCoordinator({ id, data }) {
           locked={!!data.locked}
           onResume={handleResume}
           onFinishWithSaved={handleFinishWithSaved}
+          focusResume={!!startupOffer && startupOffer.runId === resumeOffer.runId}
         />
       )}
-      {(hubState === 'empty' || hubState === 'done') && !resumeOffer && (
+      {(hubState === 'empty' || hubState === 'done') && !resumeOffer && !preSearchVisible && (
         <RunButton
           label={hubState === 'done' ? 'Run again' : 'Run'}
           onClick={handleRun}

@@ -122,6 +122,7 @@ import {
   sourcesWithoutDateProgress, coolingCareerSnapshotIds, sourceCoverageCareerStampPatch, savedCareerDifferences, careerCooldownComparisonPatch } from '../../../../shared/src/utils/jobSearchSourceCoverage';
 import { backgroundJobResumeRequest } from '../../../../shared/src/utils/workspaceStartupRecovery';
 import { getMemberCoordinatorId } from '../../../../shared/src/utils/jobCoordinatorTopology';
+import { isOrphanSoloManifest, orphanSoloManifestAction, orphanSoloManifestMessage } from '../../../../shared/src/utils/jobOrphanSoloManifest';
 import { isJobCoordinatorEnabled } from '../../../../shared/src/utils/jobCoordinatorPlan';
 import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
 import { createManualAiRunId, careerDerivedStateMatches, deriveSearchTitles, hasResolvedRoleLock, buildLocationResolutionKey, readLocationResolutionCache, buildLocationResolutionRecord, initialJobSearchLookbackDays, nextJobSearchWindow, normalizeResumeProfileFingerprint, roleLockMatchesBrief, terminalFinalizationError, terminalResultDisposition } from '../../../../shared/src/utils/jobSearchRunPrep';
@@ -5622,12 +5623,19 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   // profile and the run's staged queries — handleResumeRun's `!profile ||
   // queries.length === 0` branch silently discards the staged run, so a button
   // offered without both is a trap that destroys what it promises to recover.
-  const resumeRunActionable = canResumeOffer
+  const resumeOfferEligible = canResumeOffer
     && resumeOffer?.nodeId === id
     && hasReusableCareerProfile
     && resumeProfileMatches
     && ((resumeOffer?.queries?.length ?? 0) > 0);
-  const canFinishWithSavedListings = resumeRunActionable
+  // A run this card started on its own, while a Job Search Coordinator now runs it: it is never
+  // continued against a job site. Only finishing with the saved listings or discarding stay (local).
+  const orphanSoloRun = !!runsThroughCoordinatorReason && isOrphanSoloManifest(resumeOffer, id);
+  const resumeRunActionable = resumeOfferEligible && !orphanSoloRun;
+  // The local finish keeps every check a Resume makes (location, profile, queries); only the provider part is gone.
+  const canFinishOrphanWithSaved = orphanSoloRun && resumeOfferEligible
+    && Math.max(0, Number(resumeOffer?.gatheredCount) || 0) > 0;
+  const canFinishWithSavedListings = resumeOfferEligible
     && resumeOffer?.collectionDisposition !== 'user-finished-partial'
     && Math.max(0, Number(resumeOffer?.gatheredCount) || 0) > 0;
   const resumeOfferFinishedWithSavedListings = resumeOffer?.collectionDisposition === 'user-finished-partial';
@@ -5826,6 +5834,13 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     let offer = options?.offer || resumeOffer;
     if (processingRunsRef.current.active || !offer) {
       return searchRunOutcome(processingRunsRef.current.active ? 'busy' : 'not-found');
+    }
+    // An orphan run (see orphanSoloRun) never reaches a job site: only the local finish goes on.
+    if (runsThroughCoordinatorReason && isOrphanSoloManifest(offer, id) && options?.finishWithSavedListings !== true) {
+      return searchRunOutcome('not-ready', {
+        runId: offer.runId || null,
+        error: 'This search now runs through a Job Search Coordinator. Finish it with its saved listings or discard it.',
+      });
     }
     let liveData = getNode(id)?.data || data;
     if (staleOrdinaryManualAiResumeBlocksAdmission(liveData.manualAiResume, {
@@ -6565,7 +6580,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       if (lease) await waitForRendererCommitFrame();
       lease?.release();
     }
-  }, [canvasFilePath, resumeOffer, id, data, collectionLimits, enabledSourceIds, epoch, getNode, updateGlobal, runScoringAndSpawn, handlePostSearchResult, moduleRunQueue, isMountedRef, canCommitAnalysisOperation, claimAnalysisOperation, completeJobRun, completeManualAiRun, evaluatePreferencesForRun, recordCollectionCompletion, ensureSourceCards, resumeSourceProgress, operationAuthorityFor]);
+  }, [canvasFilePath, resumeOffer, runsThroughCoordinatorReason, id, data, collectionLimits, enabledSourceIds, epoch, getNode, updateGlobal, runScoringAndSpawn, handlePostSearchResult, moduleRunQueue, isMountedRef, canCommitAnalysisOperation, claimAnalysisOperation, completeJobRun, completeManualAiRun, evaluatePreferencesForRun, recordCollectionCompletion, ensureSourceCards, resumeSourceProgress, operationAuthorityFor]);
 
   resumeInterruptedRunRef.current = handleResumeRun;
 
@@ -6649,6 +6664,36 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   const handleFinishWithSavedListings = useCallback(() => (
     handleResumeRun({ finishWithSavedListings: true })
   ), [handleResumeRun]);
+
+  // Discarding an orphan run (a checkpoint this card started on its own, now that a Job Search
+  // Coordinator runs it) removes that checkpoint only. It contacts no job site, and it is
+  // never taken without the person's second click.
+  const orphanDiscardBusyRef = useRef(false);
+  const [orphanDiscardBusy, setOrphanDiscardBusy] = useState(false);
+  const handleDiscardOrphanRun = useCallback(async () => {
+    const offer = resumeOffer;
+    if (!runsThroughCoordinatorReason || !isOrphanSoloManifest(offer, id) || !canvasFilePath || orphanDiscardBusyRef.current) return;
+    orphanDiscardBusyRef.current = true;
+    setOrphanDiscardBusy(true);
+    try {
+      const authority = await clearAnalysisAuthorityForDestructiveDiscard();
+      const discarded = authority
+        ? await window.electronAPI?.discardJobRun?.({ canvasFilePath, nodeId: id, runId: offer.runId, operationAuthority: authority })
+        : null;
+      if (discarded?.ok !== true) {
+        addToast({ title: 'Discard was not completed', description: 'The saved search could not be removed safely, so it was kept.', type: 'error' });
+        return;
+      }
+      EventLogger.log(`[JobSearch][${id}] Discarded the interrupted run ${offer.runId} that a Job Search Coordinator replaced`);
+      setResumeOffer(null);
+    } catch (error) {
+      EventLogger.error(`[JobSearch][${id}] Discarding the interrupted run failed:`, error);
+      addToast({ title: 'Discard was not completed', description: error?.message || 'The saved search was kept.', type: 'error' });
+    } finally {
+      orphanDiscardBusyRef.current = false;
+      if (isMountedRef.current) setOrphanDiscardBusy(false);
+    }
+  }, [addToast, canvasFilePath, clearAnalysisAuthorityForDestructiveDiscard, id, isMountedRef, resumeOffer, runsThroughCoordinatorReason]);
 
   // Listen for individual job-source skips dispatched from JobSourceCardNode.
   // Each event drops the matching warning from data.scrapeWarnings; once the
@@ -11054,6 +11099,32 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   ) : null;
 
   const pausedManualAiRecovery = savedManualAiRecovery?.pausedByUser === true;
+  const orphanRunAction = orphanSoloRun ? orphanSoloManifestAction(resumeOffer) : null;
+  const orphanResumeBanner = showUnfinishedRunBanner && orphanSoloRun ? (
+    <div className="m-2 p-2 rounded-md bg-amber-500/10 border border-amber-500/30" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="text-amber-200/90 text-[11px] font-medium leading-snug">Saved job search checkpoint</div>
+      <div className="text-amber-200/60 text-[10px] leading-snug mt-0.5">{orphanSoloManifestMessage(resumeOffer)}</div>
+      <div className="flex gap-1.5 mt-1.5">
+        {orphanRunAction.kind === 'finish-with-saved' && canFinishOrphanWithSaved && <button
+          className="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/80 text-black hover:bg-amber-400"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={handleFinishWithSavedListings}
+          disabled={controlsLocked}
+          title="Use the listings this search already saved. No job site is contacted."
+        >Finish with saved listings</button>}
+        <TwoStepConfirmButton
+          label="Discard interrupted run"
+          confirmLabel="Click again to discard"
+          onConfirm={handleDiscardOrphanRun}
+          title="Remove this checkpoint. Career files, scan dates and saved jobs are kept."
+          className="px-2 py-0.5 rounded text-[10px] border border-amber-500/40 text-amber-200 disabled:cursor-default disabled:opacity-50"
+          armedClassName="px-2 py-0.5 rounded text-[10px] border border-amber-400/70 bg-amber-500/25 text-amber-100 disabled:cursor-default disabled:opacity-50"
+          disabled={controlsLocked || orphanDiscardBusy || !canvasFilePath}
+        />
+      </div>
+    </div>
+  ) : null;
+
   const agedManualAiRecovery = isStaleOrdinaryManualAiResume(savedManualAiRecovery);
   const savedReanalysisManualAiRecovery = isSavedJobReanalysisManualAiResume(savedManualAiRecovery);
   const savedScrapeManualAiRecovery = isSavedScrapeManualAiResume(savedManualAiRecovery);
@@ -11185,7 +11256,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           <button type="button" className="nodrag mt-1.5 block rounded border border-blue-300/25 px-2 py-1 text-blue-100 hover:bg-blue-400/15 disabled:opacity-40" onClick={cancelQueuedSearch} disabled={data.locked} aria-label="Cancel queued Job Search">Cancel queued work</button>
         </div>
       )}
-      {resumeBanner}
+      {orphanResumeBanner || resumeBanner}
       {manualAiRecoveryBanner}
       {officialLookupsIncomplete > 0 && (
         <div className="m-2 rounded-md border border-amber-400/25 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-100/80" role="status">

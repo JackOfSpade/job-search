@@ -2,7 +2,7 @@ import { getJobSourceResolveConfig } from './sourceResolveConfig.js';
 import { ACTIVE_SOURCE_IDS, acceptProviderSearchResults, buildResolvedDescriptionWarning, consumeRecoveryBlockedUrl, filterJobsByDescriptionEvidence, hasResolvedJobDescription, indeedResumeWalkComplete, linkedInBrowserUnavailableWarning, listingReadProgress, mergeDescriptionRecoverySourceJobs, mergeResolvedDescriptionRecoveryCandidate, nextDescriptionRecoveryGuidance, overlayResolvedRecoveryRows, partitionResolvedDescriptionRecoveryCandidates, reconcileResolvedDescriptionRecovery, recoveryBlockedUrlsForSource, resolveSourceLabel, retiredListingKeys, snapshotDescriptionRecoveryJobs, sourceHealthWarningForRows } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 import { GOOGLE_APPLY_LINKS_RATE_LIMITED_CODE, buildPhysicalCardWalkPlan, enrichResolvedJobDescriptions, googleApplyLinksRateLimitedWarning, normalizeGoogleApplyOptions, preloadResolvedJobList, selectGoogleApplyUrl, withoutGlassdoorJobPageUrl } from '../browser/manualScraper.js';
 import { JOB_SEARCH_TEST_MODE } from '../../../../../shared/src/utils/jobSourceScope.js';
-import { applyMemberVerdicts, carryUnrunGroups, groupResumeByLocation, indeedGroupEndsResume, memberVerdictStamps, mergeIndeedGroupResults, readCoordinatorRecoveryContext, restampMemberVerdicts } from './coordinatorRecovery.js';
+import { applyMemberVerdicts, carryUnrunGroups, groupResumeByLocation, indeedGroupEndsResume, memberVerdictStamps, mergeIndeedGroupResults, orphanSoloRunRefusal, readCoordinatorRecoveryContext, restampMemberVerdicts } from './coordinatorRecovery.js';
 import { RECENT_INDEED_LOGIN_MS, clearLinkedInCeiling, indeedLoginStamp, jobsTelemetry, linkedInSameIpRetryDecision, linkedinCeiling, rememberLinkedInCeiling } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { admitContinuationProviderWork, assessDescriptionRecoveryCheckpoint, checkpointContinuationBeforeReply, descriptionRecoveryNotReadyWarning, descriptionRecoveryPersistenceWarning, loadDescriptionRecoveryCheckpoint, loadJobAnalysisSnapshot, requireDescriptionRecoveryCheckpointPersisted, requireSavedJobRecoveryCanvas, saveDescriptionRecoverySnapshotIfCurrent, withDescriptionRecoveryLock } from '../../../../../shared/electron/ipc/jobs/analysisStore.js';
 import { boardClosedRetirement, scoreSafeRowsWithBoardClosed } from '../../../../../shared/electron/ipc/officialPostingBoardClosed.js';
@@ -96,7 +96,7 @@ export function registerRecoveryHandlers(ctx) {
   // pendingJobs and drop the warning. items is [] when no extractor is
   // available for the source (API sources can't be inline-extracted; their
   // Solve button doesn't render).
-  handleSafe('resolve-job-source', async (event, { url, sourceId, nodeId, jobRunId = null, canvasFilePath, searchWindow, maxAgeDays, preferredLocation, secondTabUrl, collectionLimits, enabledSourceIds, continuationIntentId = null, continuationLeaseToken = null, careerSnapshotId = null, operationAuthority = null, parentArtifactFingerprint = null, warningCode = null, employerPostingRead = false } = {}, signal) => {
+  handleSafe('resolve-job-source', async (event, { url, sourceId, nodeId, jobRunId = null, canvasFilePath, searchWindow, maxAgeDays, preferredLocation, secondTabUrl, collectionLimits, enabledSourceIds, continuationIntentId = null, continuationLeaseToken = null, careerSnapshotId = null, operationAuthority = null, parentArtifactFingerprint = null, warningCode = null, ownerIsCoordinatorMember = false, employerPostingRead = false } = {}, signal) => {
     requireSavedJobRecoveryCanvas(canvasFilePath);
     const continuationAdmission = await admitContinuationProviderWork(event, {
       canvasFilePath, nodeId, jobRunId, continuationIntentId, continuationLeaseToken,
@@ -144,6 +144,12 @@ export function registerRecoveryHandlers(ctx) {
     // A Coordinator run's manifest carries its frozen members; every filter
     // below then becomes per-member verdict data. Null for a plain Job Search.
     const coordinatorRun = await readCoordinatorRecoveryContext(readRunState, canvasFilePath, nodeId, jobRunId);
+    // A run a single Job Search started on its own is never continued once a Coordinator runs that card.
+    const orphanRefusal = orphanSoloRunRefusal(coordinatorRun, ownerIsCoordinatorMember);
+    if (orphanRefusal) {
+      logger.info(`[Jobs][${nodeId}] ${sourceId} Solve refused: coordinator-run-mismatch (an orphan run of a Coordinator member)`);
+      return orphanRefusal;
+    }
 
     // LinkedIn "Solve" = re-fetch descriptions, NOT log in. Descriptions come
     // from ANONYMOUS guest pages (the cookieless JSON-LD; the logged-in SPA has
@@ -1411,7 +1417,7 @@ export function registerRecoveryHandlers(ctx) {
   // The user re-authenticates via Settings, then clicks Continue on the source
   // card. Runs only the remaining queries starting from the challenged page so
   // we don't repeat work already captured in pendingJobs.
-  handleSafe('resume-job-source', async (event, { sourceId, nodeId, jobRunId = null, canvasFilePath, searchWindow, maxAgeDays, preferredLocation, resumeState, collectionLimits, enabledSourceIds, continuationIntentId = null, continuationLeaseToken = null, careerSnapshotId = null, operationAuthority = null, parentArtifactFingerprint = null } = {}, signal) => {
+  handleSafe('resume-job-source', async (event, { sourceId, nodeId, jobRunId = null, canvasFilePath, searchWindow, maxAgeDays, preferredLocation, resumeState, collectionLimits, enabledSourceIds, continuationIntentId = null, continuationLeaseToken = null, careerSnapshotId = null, operationAuthority = null, parentArtifactFingerprint = null, ownerIsCoordinatorMember = false } = {}, signal) => {
     requireSavedJobRecoveryCanvas(canvasFilePath);
     const continuationAdmission = await admitContinuationProviderWork(event, {
       canvasFilePath, nodeId, jobRunId, continuationIntentId, continuationLeaseToken,
@@ -1425,6 +1431,11 @@ export function registerRecoveryHandlers(ctx) {
     }
     // Null for a plain Job Search; see resolve-job-source.
     const coordinatorRun = await readCoordinatorRecoveryContext(readRunState, canvasFilePath, nodeId, jobRunId);
+    const orphanRefusal = orphanSoloRunRefusal(coordinatorRun, ownerIsCoordinatorMember);
+    if (orphanRefusal) {
+      logger.info(`[Jobs][${nodeId}] Indeed Continue refused: coordinator-run-mismatch (an orphan run of a Coordinator member)`);
+      return orphanRefusal;
+    }
     const canWriteTelemetry = () => canWriteJobResolveTelemetry(nodeId, jobRunId);
     // `observed` carries only fixed, enumerated observations for the durable
     // receipt (today: the native verification window's terminal value). It is

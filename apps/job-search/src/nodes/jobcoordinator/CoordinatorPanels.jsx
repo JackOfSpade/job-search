@@ -2,7 +2,7 @@
  * The Coordinator card's body for each state. Presentational only: the node
  * passes in what to show and what each button does.
  */
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { buildSavingsView } from './savingsView';
 import { Layers, ShieldAlert, Square, Play, FastForward } from 'lucide-react';
 
@@ -106,15 +106,19 @@ export function DonePanel({ summary, resultText }) {
 }
 
 /** A saved run this Coordinator left unfinished: continue it, or finish with what it saved. */
-export function ResumePanel({ gatheredCount, doneSources, totalSources, finishedWithSaved, locked, onResume, onFinishWithSaved }) {
+export function ResumePanel({ gatheredCount, doneSources, totalSources, finishedWithSaved, locked, onResume, onFinishWithSaved, focusResume = false }) {
   const progress = totalSources > 0 ? ` ${doneSources} of ${totalSources} platforms were done.` : '';
+  const resumeRef = useRef(null);
+  // The startup scan found this run on load: put focus on Resume so one key press continues it.
+  // Focusing never starts anything; the run begins only when the button is pressed.
+  useEffect(() => { if (focusResume && !locked) resumeRef.current?.focus({ preventScroll: true }); }, [focusResume, locked]);
   return (
     <div className="flex w-full flex-col items-center gap-1.5 px-3 py-3" role="status">
       <p className="text-center text-[11px] leading-snug text-white/60">
         {`An unfinished search was saved with ${gatheredCount} listing${gatheredCount === 1 ? '' : 's'}.${progress}`}
       </p>
       {!locked && (
-        <button type="button" onClick={onResume} onPointerDown={stop}
+        <button type="button" ref={resumeRef} onClick={onResume} onPointerDown={stop}
           className="nodrag flex w-full items-center justify-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/15 px-2 py-1.5 text-[11px] text-emerald-200 hover:bg-emerald-500/25">
           <Play size={10} />{finishedWithSaved ? 'Finish the saved search' : 'Resume'}
         </button>
@@ -123,6 +127,29 @@ export function ResumePanel({ gatheredCount, doneSources, totalSources, finished
         <button type="button" onClick={onFinishWithSaved} onPointerDown={stop}
           className="nodrag flex w-full items-center justify-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 py-1.5 text-[11px] text-white/60 hover:bg-white/10">
           <FastForward size={10} />Finish with saved listings
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A manual AI step this Coordinator left open before its search began: continue the same run, or let it go. */
+export function PreSearchPanel({ locked, onContinue, onDiscard }) {
+  return (
+    <div className="flex w-full flex-col items-center gap-1.5 px-3 py-3" role="status">
+      <p className="text-center text-[11px] leading-snug text-white/60">
+        A paused AI step was saved before this search started. Continue picks it up with the original search window.
+      </p>
+      {!locked && (
+        <button type="button" onClick={onContinue} onPointerDown={stop}
+          className="nodrag flex w-full items-center justify-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/15 px-2 py-1.5 text-[11px] text-emerald-200 hover:bg-emerald-500/25">
+          <Play size={10} />Continue
+        </button>
+      )}
+      {!locked && (
+        <button type="button" onClick={onDiscard} onPointerDown={stop}
+          className="nodrag flex w-full items-center justify-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 py-1.5 text-[11px] text-white/60 hover:bg-white/10">
+          Discard the saved step
         </button>
       )}
     </div>

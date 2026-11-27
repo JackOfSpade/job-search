@@ -212,9 +212,15 @@ export function registerSearchHandlers(ctx) {
           ? `Job Search hub ${ownerNodeId}`
           : 'an older Job Search run with an unknown owner';
         const sameHub = ownerNodeId === nodeId;
+        // A Coordinator run met a checkpoint a single Job Search saved on its own: that one can only
+        // be finished with its saved listings or discarded, on its own card.
+        const orphanSoloOwner = !!memberCtx && !sameHub && !!ownerNodeId
+          && !(Array.isArray(existing.manifest?.inputs?.members) && existing.manifest.inputs.members.length > 0);
         const error = sameHub
           ? 'This Job Search has an unfinished saved checkpoint. Resume it or finish with its saved listings; use Clear career data only if you intentionally want to remove it.'
-          : `${ownerLabel} has unfinished recovery data. Resume it from its owning card before starting another search here.`;
+          : orphanSoloOwner
+            ? `${ownerLabel} has an unfinished checkpoint from before Coordinators. Finish it with its saved listings or discard it on its own card before running this Coordinator.`
+            : `${ownerLabel} has unfinished recovery data. Resume it from its owning card before starting another search here.`;
         logger.warn(`[Jobs][${nodeId}] ${error}`);
         return {
           success: false,

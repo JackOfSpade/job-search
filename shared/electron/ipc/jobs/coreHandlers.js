@@ -770,6 +770,8 @@ Return a JSON object with four arrays of search query strings:
         .filter(source => source.status !== 'done' && source.status !== 'skipped')
         .map(source => source.id),
       nodeId: state.manifest.inputs?.nodeId || null,
+      // How many frozen members the run carries: 0 for a run a single Job Search started on its own.
+      memberCount: Array.isArray(state.manifest.inputs?.members) ? state.manifest.inputs.members.length : 0,
       queries: state.manifest.inputs?.queries || [],
       careerSnapshotId: state.manifest.inputs?.careerSnapshotId || null,
       jobPreferences: state.manifest.inputs?.jobPreferences || '',

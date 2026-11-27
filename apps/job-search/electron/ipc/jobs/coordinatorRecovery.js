@@ -32,6 +32,20 @@ export async function readCoordinatorRecoveryContext(readRunState, canvasFilePat
   return coordinatorRecoveryContextFromInputs(manifest.inputs);
 }
 
+/**
+ * A Job Search card that runs through a Coordinator never continues a run it started on its own
+ * (an orphan run): that would scrape a job site outside any Coordinator. `ownerIsCoordinatorMember`
+ * is the card's statement that a Coordinator now runs its hub; `coordinatorRun` is null for a
+ * manifest with no frozen members. Returns the refusal to send, or null.
+ */
+export function orphanSoloRunRefusal(coordinatorRun, ownerIsCoordinatorMember) {
+  if (ownerIsCoordinatorMember !== true || coordinatorRun) return null;
+  return {
+    success: false, resolved: false, items: [], nextBlockedUrl: null, coordinatorRunMismatch: true, error: 'coordinator-run-mismatch',
+    message: 'This saved run was started by a single Job Search and cannot be continued now that a Job Search Coordinator runs it. Use the saved listings or discard it.',
+  };
+}
+
 /** Pure half of the read above: the members and index-aligned pair data of a manifest's inputs. */
 export function coordinatorRecoveryContextFromInputs(inputs) {
   const members = (Array.isArray(inputs?.members) ? inputs.members : [])
