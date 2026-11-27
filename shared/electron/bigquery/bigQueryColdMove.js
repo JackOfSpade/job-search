@@ -115,6 +115,19 @@ WHERE store IN UNNEST(@stores)
   AND recorded_at BETWEEN TIMESTAMP_MILLIS(@lo) AND TIMESTAMP_MILLIS(@hi)
   AND dedup_key IN UNNEST(@keys)`;
 
+/**
+ * The same lookup without the recorded_at bound. dedup_key does not fix
+ * recorded_at (a files row's recorded_at is the file's mtime; a record with
+ * no parseable time gets the time it was built), and the outbox never
+ * reloads a key it has loaded, so a key stored under an older recorded_at
+ * is only found here. Run only for the keys the bounded query missed, so
+ * the answer is exactly the unbounded key lookup's.
+ */
+export const COLD_PRESENT_ANY_TIME_SQL = table => `-- cold-move:present-any-time
+SELECT DISTINCT dedup_key FROM ${table}
+WHERE store IN UNNEST(@stores)
+  AND dedup_key IN UNNEST(@keys)`;
+
 async function presentKeys(client, table, rows) {
   const present = new Set();
   const list = [...new Map(rows.map(row => [row.dedup_key, row])).values()];
@@ -132,6 +145,17 @@ async function presentKeys(client, table, rows) {
       maximumBytesBilled: MANUAL_MAX_BYTES_BILLED,
     });
     for (const row of found) present.add(row.dedup_key);
+    const missing = batch.filter(row => !present.has(row.dedup_key));
+    if (!missing.length) continue;
+    const { rows: late } = await client.query({
+      query: COLD_PRESENT_ANY_TIME_SQL(client.tableRef(table)),
+      params: {
+        stores: [...new Set(missing.map(row => String(row.store)))],
+        keys: missing.map(row => row.dedup_key),
+      },
+      maximumBytesBilled: MANUAL_MAX_BYTES_BILLED,
+    });
+    for (const row of late) present.add(row.dedup_key);
   }
   return present;
 }

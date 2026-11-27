@@ -1434,6 +1434,13 @@ which is harmless and for ad hoc use only.
   `FOLDER_FILES_TABLE`.
 - Cold-move `presentKeys` gains `store IN UNNEST(@stores)` and a
   `recorded_at` range taken from the rows. It is manual; this is hygiene.
+  `dedup_key` does not fix `recorded_at` (a `files` row's is the file's
+  mtime; a record with no parseable time gets its build time), and the
+  outbox never reloads a seen key, so keys the bounded query misses are
+  looked up again without the bound (`COLD_PRESENT_ANY_TIME_SQL`). The
+  answer is the old unbounded lookup's. Dry runs 2026-11-27: bounded
+  `files` 0.00 MiB, `records` 0.53 MiB (one-day window); fallback `files`
+  0.17 MiB, `records` 2.81 MiB, run only when a key is missed.
 
 Docs: replace "read the `_dedup` views" at lines 66-67 and 191-193, and in the
 failure table rows "Crash mid-split" and "Seen file lost", with "readers dedup

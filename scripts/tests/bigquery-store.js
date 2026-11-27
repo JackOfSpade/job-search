@@ -389,17 +389,20 @@ export default [{
       fs.utimesSync(path.join(runs, 'old-run', 'results.jsonl'), old, old);
       const loaded = new Set();
       const loader = { async load({ filePath }) { for (const line of fs.readFileSync(filePath, 'utf8').split('\n').filter(Boolean)) loaded.add(JSON.parse(line).dedup_key); return { ok: true }; } };
-      // The first verification finds one row missing (a lost load): that file must stay.
-      let dropOne = true;
+      // During the first move one row is missing from BigQuery (a lost load): that file must stay.
+      let lost = null;
+      let losing = true;
       const client = {
         tableRef: name => name,
         async query({ params }) {
-          const rows = params.keys.filter(key => loaded.has(key)).map(key => ({ dedup_key: key }));
-          if (dropOne) { dropOne = false; rows.pop(); }
+          let rows = params.keys.filter(key => loaded.has(key)).map(key => ({ dedup_key: key }));
+          if (losing && lost === null && rows.length) lost = rows.pop().dedup_key;
+          if (losing) rows = rows.filter(row => row.dedup_key !== lost);
           return { rows };
         },
       };
       const first = await moveColdStores({ userDataDirs: [userData], aiTestRunsDirs: [runs], loader, client, now });
+      losing = false;
       assert.equal(first.files, 4, 'usage, judgments, sample and the quiet run file');
       assert.equal(first.kept, 1);
       assert.equal(first.deleted, 3);
@@ -409,6 +412,59 @@ export default [{
       assert.equal(second.kept, 0);
       assert.equal(second.deleted, 1, 'the kept file goes once its rows are found');
       assert.ok(!fs.existsSync(path.join(runs, 'old-run')), 'emptied run folders are removed');
+    });
+  },
+}, {
+  name: 'bigquery: cold move finds a key stored under an older recorded_at (same answer as the unbounded key lookup)',
+  async run() {
+    await withOutbox(async (dir) => {
+      const runs = path.join(dir, 'ai-test-runs');
+      const file = path.join(runs, 'old-run', 'results.jsonl');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const now = Date.now();
+      const t1 = (now - TEST_RUN_QUIET_MS - 10 * 86400000) / 1000;
+      const t2 = (now - TEST_RUN_QUIET_MS - 60000) / 1000;
+      // BigQuery: dedup_key -> stored recorded_at, as the loader wrote it.
+      const stored = new Map();
+      const loader = { async load({ filePath }) { for (const line of fs.readFileSync(filePath, 'utf8').split('\n').filter(Boolean)) { const row = JSON.parse(line); stored.set(row.dedup_key, Date.parse(row.recorded_at)); } return { ok: true }; } };
+      const queries = [];
+      // Answers each query by its own WHERE clause.
+      const client = {
+        tableRef: name => name,
+        async query({ query, params }) {
+          queries.push(query);
+          const bounded = /recorded_at BETWEEN/.test(query);
+          const rows = params.keys.filter(key => stored.has(key) && (!bounded || (stored.get(key) >= params.lo && stored.get(key) <= params.hi))).map(key => ({ dedup_key: key }));
+          return { rows };
+        },
+      };
+      // Day 1: mirrored with mtime T1.
+      fs.writeFileSync(file, 'same bytes\n');
+      fs.utimesSync(file, t1, t1);
+      const first = await moveColdStores({ aiTestRunsDirs: [runs], loader, client, now });
+      assert.equal(first.deleted, 1);
+      assert.equal(stored.size, 1);
+      // Restored with the same bytes but mtime T2: same key, the outbox drops the re-offered row.
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'same bytes\n');
+      fs.utimesSync(file, t2, t2);
+      queries.length = 0;
+      const second = await moveColdStores({ aiTestRunsDirs: [runs], loader, client, now });
+      assert.equal(stored.size, 1, 'the key was not loaded again');
+      assert.ok(Math.abs([...stored.values()][0] - t1 * 1000) < 1000, 'still stored under T1, outside the T2 window');
+      assert.ok(queries.some(q => /recorded_at BETWEEN/.test(q)), 'the bounded query runs first');
+      assert.ok(queries.some(q => q.includes('cold-move:present-any-time')), 'then the unbounded lookup for the keys it missed');
+      assert.equal(second.kept, 0, 'found, as the old key-only lookup would');
+      assert.equal(second.deleted, 1);
+      assert.ok(!fs.existsSync(file));
+      // Nothing missed by the bounded query means no second query.
+      fs.mkdirSync(path.join(runs, 'r2'), { recursive: true });
+      fs.writeFileSync(path.join(runs, 'r2', 'a.jsonl'), 'new\n');
+      fs.utimesSync(path.join(runs, 'r2', 'a.jsonl'), t2, t2);
+      queries.length = 0;
+      const third = await moveColdStores({ aiTestRunsDirs: [runs], loader, client, now });
+      assert.equal(third.deleted, 1);
+      assert.equal(queries.length, 1, 'only the bounded query when it finds every key');
     });
   },
 }, {
