@@ -700,10 +700,19 @@ export default [
         await appendBoardListingRecords(storePath, [soloRow(5, 'scored', 80, { job: { title: 'Engineer 2', location: 'Denver, CO' } })], { now: T0 + 5000 });
         const sent = boardShownRows(await loadBoardListingState(storePath));
         assert.equal(sent.rows.find(row => row.listingStreamKey === 'k2').snippet, undefined, 'without its text the sibling could not be merged');
-        await call('board-intake-step', { streamIds: [] });
+        // The window learns that the text is on its way, and waits for it before building on its own.
+        let release;
+        const gate = new Promise((resolve) => { release = resolve; });
+        const restoreNow = sources.restore;
+        sources.restore = async (rows) => { await gate; return restoreNow(rows); };
+        const waiting = await call('board-intake-state', { includeRows: true });
+        assert.equal(waiting.siblingTextPending, true);
         const run = boardSiblingRestoreRunning(storePath);
-        assert.ok(run, 'the fetch runs after the step, not inside it');
+        assert.ok(run, 'the state asks for the fetch, in the background');
+        assert.equal((await call('board-intake-state', { includeRows: true, known: waiting.revision })).siblingTextPending, true, 'still on its way');
+        release();
         assert.equal(await run, 1);
+        assert.equal((await call('board-intake-state', { includeRows: true })).siblingTextPending, false, 'back: the Board builds');
         assert.deepEqual(restored, [['k2']]);
         const after = await loadBoardListingState(storePath);
         assert.equal(boardJobBodyTrimmed(after.rows.get('k2').job), false);
@@ -712,6 +721,14 @@ export default [
         assert.equal(now.rows.find(row => row.listingStreamKey === 'k2').snippet, LONG);
         // A sibling is never trimmed again.
         assert.deepEqual(boardBodyTrimCandidates(after, { protectedKeys: [] }).map(row => row.key), []);
+        // BigQuery cannot be read: after the failed fetch the Board builds without the text (it is fetched again later).
+        sources.restore = async () => { throw new Error('offline'); };
+        const sixth = soloRow(6, 'scored', 60, { job: { title: 'Engineer 2', location: 'Boston, MA' } });
+        await appendBoardListingRecords(storePath, [{ ...sixth, job: boardTrimmedJob(sixth.job, { v: 1, mark: sixth.mark, chars: 1, at: T0, from: { kind: 'archive', platform: 'indeed', listingKey: 'indeed:6', recordId: 'rec-6' } }) }], { now: T0 + 7000 });
+        assert.equal(boardJobBodyTrimmed((await loadBoardListingState(storePath)).rows.get('k6').job), true);
+        assert.equal((await call('board-intake-state', { includeRows: true })).siblingTextPending, true);
+        await boardSiblingRestoreRunning(storePath);
+        assert.equal((await call('board-intake-state', { includeRows: true })).siblingTextPending, false, 'after a failure it does not wait');
       } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },

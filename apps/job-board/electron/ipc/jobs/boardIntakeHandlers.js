@@ -619,7 +619,13 @@ export function registerBoardIntakeHandlers(ctx) {
     const revision = { id: state.id, all: state.revision, rows: state.rowsRevision };
     // How full the Board is (the toast and member boxes follow it); computed from the record, so it is cheap.
     const capacity = boardCapacityForWindow(boardLiveCapacity(state, { limits: liveLimits({ storePath, state }) }), Date.now());
-    if (known?.id === revision.id && known.all === revision.all) return { success: true, unchanged: true, revision, capacity };
+    // A hidden row kept as a stub that is now a location sibling of a shown card gets its text back first:
+    // the Board waits for that fetch before it builds on its own, so the "Multiple locations" card is the
+    // same as without stubs. After a failed fetch (BigQuery cannot be read) it builds without waiting.
+    const siblingTextPending = boardTrimmedSiblingRows(state).length > 0
+      && (siblingRestoreRunning.has(storePath) || Date.now() >= (siblingRestoreNotBefore.get(storePath) || 0));
+    if (siblingTextPending) startSiblingRestore({ storePath, nodeId, state });
+    if (known?.id === revision.id && known.all === revision.all) return { success: true, unchanged: true, revision, capacity, siblingTextPending };
     // A Coordinator's stream status is its members' status: the Board shows it on each member box.
     const statuses = Object.fromEntries(state.statuses);
     if (state.statuses.size > 0) {
@@ -645,6 +651,7 @@ export function registerBoardIntakeHandlers(ctx) {
       hiddenKeys: shown.hiddenKeys,
       deletedRowKeys,
       capacity,
+      siblingTextPending,
     };
   }, { logTaskRegistration: false });
 

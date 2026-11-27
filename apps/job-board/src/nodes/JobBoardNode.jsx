@@ -1647,6 +1647,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   const [intakeChecking, setIntakeChecking] = useState(false);
   // Saved listings are left to read: more jobs are on their way even if the search has stopped.
   const [intakeBacklog, setIntakeBacklog] = useState(false);
+  // A hidden listing that now lists a location of a shown card is getting its text back from BigQuery: the Board waits for it before it builds on its own.
+  const [intakeSiblingTextPending, setIntakeSiblingTextPending] = useState(false);
   // How full the Board's live record is (host: boardLiveCap.js); the full toast and member boxes follow it.
   const [intakeCapacity, setIntakeCapacityState] = useState(null);
   const setIntakeCapacity = useCallback((next) => {
@@ -1687,6 +1689,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       if (stopped || !state?.success || order < applied) return;
       applied = order;
       setIntakeCapacity(state.capacity);
+      setIntakeSiblingTextPending(state.siblingTextPending === true);
       if (!state.unchanged) {
         known = state.revision ?? null;
         setJobBoardIntakeState(id, state);
@@ -1782,7 +1785,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     };
     refresh().catch(() => {}).finally(() => { if (!stopped) tick(); });
     return () => {
-      stopped = true; if (timer) clearTimeout(timer); setIntakeBacklog(false); setIntakeChecking(false);
+      stopped = true; if (timer) clearTimeout(timer); setIntakeBacklog(false); setIntakeChecking(false); setIntakeSiblingTextPending(false);
       if (intakeRefreshRef.current === poll) intakeRefreshRef.current = null;
     };
   }, [boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, deletedNotHeldByCards, getNodes, id, intakeStreamKey, setIntakeCapacity]);
@@ -2683,6 +2686,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     && (hubState !== 'done' || data.combineSignature !== liveSignature || salaryNeedsRefresh);
   const [stoppedBuildSignature, setStoppedBuildSignature] = useState(null);
   const boardCanBuildNow = !!canvasFilePath && salaryCareerKey !== 'pending' && stoppedBuildSignature !== liveSignature && !combining && !data.locked && !data.boardCancellation
+    && !intakeSiblingTextPending
     && !officialPostingRefreshRunRef.current && !careerOverrideRunRef.current;
   const anyStreamActive = connectedModules.some(module => module.streamActive === true);
   useEffect(() => {
