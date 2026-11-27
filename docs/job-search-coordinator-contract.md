@@ -18,10 +18,10 @@ The design is `docs/job-search-coordinator-design.md`. This contract fixes the i
    - There is no gate: the environment variable `INFINITE_CANVAS_COORDINATOR` and the preload `featureFlags` no longer exist (docs/coordinator-only-scraping-and-listing-archive.md, D1).
    - `search-jobs` is the only scrape entry and refuses a request without `members` as `coordinator-required`. The old single-source search is removed; a saved continuation for it is discarded on load, never replayed.
 
-4. **Known, accepted difference from a solo run: a wrong-role Dice listing the early text read skipped.**
-   - Dice's list carries no text. A solo search's early Dice read leaves a role-mismatched row out of its text pass and removes it from its results, but never tells the Board, so that row stays `waiting` (no text, never a card).
-   - A Coordinator run carries the same early verdict for the member (S3a), so the Board names that row a role drop and records a `role` judged row.
-   - No card, score or later-run listing differs: the row is not visible on either Board, and a `judged` row is ignored by a solo run's history. `scripts/tests/job-coordinator-solo-equivalence.js` tolerates exactly this pair.
+4. **Solo scraping is removed; the solo route is no longer an oracle.**
+   - Historical note: a solo search's early Dice read left a wrong-role row `waiting` on the Board. A Coordinator run carries the same early verdict for the member (S3a), so the Board names that row a role drop and records a `role` judged row. No card, score or later-run listing differed.
+   - `scripts/tests/job-coordinator-solo-equivalence.js` now compares a one-member Coordinator against frozen goldens (`scripts/tests/fixtures/job-coordinator-solo-golden/`). A golden changes only by an explicit written decision in a commit message.
+5. **Archive reuse (BigQuery only).** A run may serve saved detail text for a card seen live this run (strict mode) and records what it read through `onArchiveAppend`. It never changes a member's results: every archive failure reads live, and `lastRunSavings.archive` reports availability, hits and the shadow-audit mismatches. Coverage-based gap lowering is built but off for every platform.
 
 ## 1. Member snapshot (frozen at run start)
 
