@@ -150,6 +150,21 @@ function savingsLines(savings) {
   if (overlap) {
     lines.push(`    - overlap: passed ${Number(overlap.passedListings) || 0} · in more than one member ${Number(overlap.multiMember) || 0}`);
   }
+  const archive = savings.archive && typeof savings.archive === 'object' ? savings.archive : null;
+  if (archive) {
+    const written = archive.written && typeof archive.written === 'object' ? archive.written : {};
+    const count = value => (Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : 0);
+    lines.push(`    - listing archive (BigQuery): ${archive.available === true ? 'snapshot read' : `unavailable (${safeCode(archive.unavailableReason || 'unknown')})`} · rows ${count(archive.snapshotRows)} · ${count(archive.snapshotMs)} ms`
+      + ` · queued listings ${count(written.listings)} · tombstones ${count(written.tombstones)} · sightings ${count(written.sightings)} · claims ${count(written.claims)} · skipped (no read time ${count(written.skippedNoReadTime)}, weak key ${count(written.skippedWeakKey)}, derived ${count(written.skippedDerived)})`);
+    for (const [sourceId, entry] of Object.entries(archive.evidence?.e1 && typeof archive.evidence.e1 === 'object' ? archive.evidence.e1 : {}).slice(0, 12)) {
+      lines.push(`      - E1 \`${safeCode(sourceId)}\`: sighted ${count(entry?.sighted)} · known closed ${count(entry?.knownClosed)} · still listed ${count(entry?.knownClosedStillListed)}`);
+    }
+    for (const [name, entry] of Object.entries(archive.evidence?.e2 && typeof archive.evidence.e2 === 'object' ? archive.evidence.e2 : {}).slice(0, 12)) {
+      lines.push(`      - E2 \`${safeCode(name)}\`: archived in window ${count(entry?.archived)} · missing now ${count(entry?.missingNow)}`);
+    }
+    const e6 = archive.evidence?.e6;
+    if (e6 && typeof e6 === 'object') lines.push(`      - E6: crossed local midnight ${e6.crossedLocalMidnight === true ? 'yes' : 'no'} · UTC offset changed ${e6.utcOffsetChangedDuringRun === true ? 'yes' : 'no'}`);
+  }
   return lines;
 }
 

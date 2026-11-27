@@ -11,7 +11,7 @@ import { getJobSourceCountryPolicy } from '../../../../../shared/src/utils/jobSo
 import { JOB_SEARCH_TEST_MODE } from '../../../../../shared/src/utils/jobSourceScope.js';
 import { normalizeJobsMarkup, repairJobsMojibake } from '../../../../../shared/src/utils/textEncoding.js';
 import { dicePostedBucket, enrichDiceDescriptions, jobRelevanceEvidence } from '../../extractors/apiExtractors.js';
-import { fetchIndeedListingsBrowser as fetchIndeedListingsBrowserForRun } from '../../extractors/indeedBrowser.js';
+import { fetchIndeedListingsBrowser as fetchIndeedListingsBrowserForRun, indeedHostForLocation } from '../../extractors/indeedBrowser.js';
 import { logger } from '../../../../../shared/electron/logger.js';
 import { invalidatePlatformSessionStatus, readStatusCache, waitForPendingPlatformVerification } from '../../../../../shared/electron/ipc/accounts.js';
 import { resetManualScraperDiagnostics, scrapeManualSources } from '../browser/manualScraper.js';
@@ -21,10 +21,12 @@ import { parsePostedDate } from '../../../../../shared/electron/ipc/jobDateFilte
 import { normalizeJobPreferencePlan, screenJobRolesByTitle } from '../../../../../shared/electron/ipc/jobPreferences.js';
 import { createListingStreamEmitter, sendListingsToStream } from './listingStreamEmitter.js';
 import { createCoordinatorSavingsRecorder } from './coordinatorSavings.js';
+import { createListingArchiveRun } from './listingArchive.js';
 import { admitCoordinatorRequest, admitCoordinatorSnapshots, buildCoordinatorContext, rowKeyOf, applyMemberSettingsDrops, coordinatorHistoryHook, coordinatorManifestArgs, anyMemberKeepsCountry, coordinatorSeenListingMatcher, coordinatorShownElsewhereMatcher, anyMemberHasExplicitCap, memberStatesForJob, recordCoordinatorRunVerdicts, coordinatorRefusal, foldDuplicateOutcomes, memberOutcomeFor, pairSourceEligibility, restrictPlanToEligible, createPairProvenanceIndex, screenRowsByTitleGroup, stampPairProvenance, suggestMemberQueryRewordings } from './coordinatorRun.js';
 import { memberRunInputs } from '../../../../../shared/src/utils/jobCoordinatorPlan.js';
 import { sanitizeCoordinatorMembers } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
+import { runJobListingStreamMaintenance } from '../../../../../shared/electron/ipc/jobListingStream.js';
 import { PAGE_TITLE_SCREEN_SOURCE_IDS, createPageTitleScreen, offTargetQueries, offTargetQueryLogLine, offTargetQueryWarning, suggestQueryRewordings } from '../../../../../shared/electron/ipc/jobs/pageTitleScreen.js';
 import { getJobRoleScreenVerdictStore } from '../../../../../shared/electron/ipc/jobRoleScreenVerdicts.js';
 import { activateRunForResume, clearRunWithResult, collectionCompletedAtForManifest, computeResumeStartPagesByQuery, finishRunWithSavedListings, isJobRunAutomaticRecoveryEligible, isRunCollectionFinishedWithSavedListings, markProviderGathered, markSourceStatus, normalizeJobRunProfileFingerprint, pauseRunForManualResume, readRunState, rebindRunOperationAuthority, recordSourcePage, setStage as setJobRunStage, startRun as startJobRun } from '../../../../../shared/electron/ipc/jobRunStaging.js';
@@ -1069,6 +1071,21 @@ export function registerSearchHandlers(ctx) {
         if (screen) titleScreenBySource[sourceId] = screen;
       }
     }
+    // The listing archive (BigQuery only): the run-start read starts now and is never awaited by the walk;
+    // writes happen after settle. Any failure reads live; results never depend on it.
+    const archiveRun = createListingArchiveRun({
+      runId: activeRunId,
+      startedAt: initialRunStartedAt,
+      sourceIds: activeSourceIds,
+      queries,
+      pairs: { locations: memberCtx.locations, countries: memberCtx.countries, eligible: pairEligibility.eligible },
+      parametersFor: (sourceId, place) => describeSearchRequestContext({ sourceIds: [sourceId], places: [place] }).places[0]?.sources?.[sourceId] || {},
+      hostFor: (sourceId, place) => (sourceId === 'indeed' ? indeedHostForLocation(place.location)
+        : sourceId === 'glassdoor' ? (normalizeLocationInput(place.location || place.country).countryCode === 'CA' ? 'www.glassdoor.ca' : 'www.glassdoor.com') : null),
+      windowDaysFor: ageDaysFor,
+      logger,
+    });
+    if (!skipProviderCollection) void archiveRun.startSnapshot();
     const candidateTasks = buildJobTasks(queries, ageDays, {
       onlySources: requestedRunnableSourceScope,
       alreadyReadBySource,
@@ -1359,6 +1376,7 @@ export function registerSearchHandlers(ctx) {
     const recordSightings = ({ sourceId, queryIndex, page, jobs }) => {
       if (Number.isSafeInteger(queryIndex) && sourceId) pairProvenance.record(sourceId, stampPairProvenance(jobs, queryIndex));
       savings.recordSighting({ sourceId, queryIndex, page, jobs });
+      archiveRun.noteSighting({ sourceId, queryIndex, page, jobs });
     };
     // A resume keeps only the last staged copy of a listing, so its pairIndexes
     // are one pair's. Every staged copy carries the pair that saved it: priming
@@ -1428,6 +1446,7 @@ export function registerSearchHandlers(ctx) {
       const jobs = stampPairProvenance(pageJobs, queryIndex);
       if (Number.isSafeInteger(queryIndex)) pairProvenance.record(sourceId, jobs);
       savings.recordPage({ sourceId, page, jobs });
+      archiveRun.noteRead(sourceId, jobs);
       if (Number.isSafeInteger(queryIndex) && Array.isArray(jobs)) {
         const unread = jobs.filter(job => job?.descriptionDeferredReason || !hasResolvedJobDescription(job)).length;
         if (unread > 0) {
@@ -3339,6 +3358,8 @@ export function registerSearchHandlers(ctx) {
     });
     await assertSearchCurrent();
     kept = officialResolution.jobs;
+    // Listings and tombstones go to the BigQuery outbox (never throws, never waits on the network).
+    await archiveRun.writeSettled({ rows: officialResolution.jobs, drops: officialResolution.boardClosedDrops });
     // The later dedups fold member outcomes like the first,
     // then the rows held back from the early write go out with the final state.
     for (const entry of [...finalDedupDrops, ...(officialResolution.officialDedupDrops || [])]) foldDuplicateOutcomes(memberDrops, entry, memberCtx);
@@ -3999,6 +4020,11 @@ export function registerSearchHandlers(ctx) {
       }
     }
     await assertSearchCurrent();
+    // Sightings, and coverage claims for complete natural-stop walks only; then the archive's own summary.
+    await archiveRun.finish({ completedSourceIds, sourceResults, collectionDisposition, hasUnfinishedSources: finalGatingSourceIds.size > 0 });
+    await archiveRun.settleSnapshot(1500);
+    const archiveSummary = archiveRun.summary();
+    archiveRun.close();
     const completedAt = Date.now();
     const pausedSourceIds = [...finalGatingSourceIds];
     jobsTelemetry.pipeline = {
@@ -4056,7 +4082,7 @@ export function registerSearchHandlers(ctx) {
       // set rather than the narrower loginBlockedSourceIds preflight subset.
       hasUnfinishedSources: finalGatingSourceIds.size > 0,
       // Shown on the Coordinator only once every source finished.
-      coordinatorSavings: savings.summary({ complete: finalGatingSourceIds.size === 0 && collectionDisposition !== 'user-finished-partial' }),
+      coordinatorSavings: { ...savings.summary({ complete: finalGatingSourceIds.size === 0 && collectionDisposition !== 'user-finished-partial' }), archive: archiveSummary },
       intentionallyUnfinishedSourceIds,
       sourceSearchWindows: activeSourceSearchWindows,
       completedSourceIds,
@@ -4098,6 +4124,8 @@ export function registerSearchHandlers(ctx) {
       }
       exactExecution?.release?.();
       recoveryLease.release();
+      // Streams are kept small after every run (age, then the byte cap); a failure is never a run failure.
+      if (canvasFilePath) void runJobListingStreamMaintenance(jobListingStreamRoot(), { now: Date.now() }).catch(() => {});
     }
   }, { captureListingLiveness: true });
 

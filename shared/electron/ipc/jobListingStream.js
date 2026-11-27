@@ -406,6 +406,50 @@ export async function pruneJobListingStream(root, streamId, { now, maxAgeMs = JO
   return removed;
 }
 
+/** All streams together may hold about this many bytes of day files (about 1 GiB). */
+export const JOB_LISTING_STREAM_MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
+
+/**
+ * Keep the streams small: remove day files past the retention age, then, while
+ * the day files of all streams together exceed `maxBytes`, remove the oldest
+ * ones. The newest day file of each stream is never removed (it may be
+ * written to or about to be read). A reader behind a removed file continues
+ * from the oldest one left, as for age pruning. Never throws.
+ * Returns `{ ageRemoved, capRemoved, bytesBefore, bytesAfter, streams }`.
+ */
+export async function runJobListingStreamMaintenance(root, { now, maxAgeMs = JOB_LISTING_STREAM_RETENTION_MS, maxBytes = JOB_LISTING_STREAM_MAX_TOTAL_BYTES } = {}) {
+  const result = { ageRemoved: 0, capRemoved: 0, bytesBefore: 0, bytesAfter: 0, streams: 0 };
+  try {
+    const at = Number(now);
+    if (!Number.isFinite(at)) return result;
+    const streams = await listJobListingStreams(root);
+    result.streams = streams.length;
+    for (const { streamId } of streams) {
+      try { result.ageRemoved += await pruneJobListingStream(root, streamId, { now: at, maxAgeMs }); } catch { /* next stream */ }
+    }
+    const files = [];
+    for (const { streamId } of streams) {
+      const dir = streamDir(root, streamId);
+      const days = await dayFiles(dir);
+      for (let i = 0; i < days.length; i += 1) {
+        let size = 0;
+        try { size = (await fs.promises.stat(path.join(dir, `${days[i]}.jsonl`))).size; } catch { continue; }
+        result.bytesBefore += size;
+        files.push({ dir, day: days[i], size, newest: i === days.length - 1 });
+      }
+    }
+    let total = result.bytesBefore;
+    const limit = Math.max(0, Number(maxBytes) || 0);
+    // Oldest first across all streams; the newest day of a stream stays.
+    for (const file of files.filter(entry => !entry.newest).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : (a.dir < b.dir ? -1 : 1)))) {
+      if (total <= limit) break;
+      try { await fs.promises.unlink(path.join(file.dir, `${file.day}.jsonl`)); total -= file.size; result.capRemoved += 1; } catch { /* already gone */ }
+    }
+    result.bytesAfter = Math.max(0, total);
+  } catch { /* maintenance is best effort */ }
+  return result;
+}
+
 /** Every stream under the root: `{ streamId, label, createdAt }`, oldest first. */
 export async function listJobListingStreams(root) {
   if (typeof root !== 'string' || !path.isAbsolute(root)) return [];

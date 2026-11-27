@@ -9,7 +9,8 @@ import { openJobAppBigQueryFolders, releaseBigQueryFolders } from './bigquery/bi
 import { configureCareerSnapshotDataRoot } from './ipc/jobs/careerInput.js';
 import { registerJobsHandlersWithDependencies } from './ipc/jobs/registration.js';
 import { recheckClaudeUsageAfterWake } from './ipc/claudePause.js';
-import { sharedAppDataRoot } from './ipc/sharedAppData.js';
+import { jobListingStreamRoot, sharedAppDataRoot } from './ipc/sharedAppData.js';
+import { runJobListingStreamMaintenance } from './ipc/jobListingStream.js';
 import { isAppRunning, startAppPresence } from './ipc/appPresence.js';
 import { configureSharedJobsHistoryRoot } from './ipc/jobsHistory.js';
 import { resolveMissingPreviewPath } from './ipc/missingPreviewRelink.js';
@@ -1347,6 +1348,8 @@ if (!gotTheLock) {
         // Local files stay the runtime store; this only queues rows in a shared outbox.
         if (!isBackgroundE2E) {
           void startBigQueryMirror({ root: sharedRoot, app: appRole(), logger }).catch(error => logger.warn(`[bigquery] mirror not started: ${error?.message || error}`));
+          // The saved listing streams are bounded at startup (age, then a total byte cap) and after each search run.
+          void runJobListingStreamMaintenance(jobListingStreamRoot(), { now: Date.now() }).catch(() => {});
           // Folders kept only in BigQuery are rebuilt on disk before the first
           // window opens, and pushed once (then deleted) at quit.
           if (!bigQueryMirrorDisabledByEnv()) {
