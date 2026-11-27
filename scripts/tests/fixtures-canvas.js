@@ -5736,9 +5736,7 @@ export default [
         && !/>\s*Re-scan for New Jobs\s*</.test(emptyState)
         && !emptyState.includes('>Run Search</button>')
         && !emptyState.includes('handleRerun(')
-        && emptyState.includes('job-search-needs-coordinator')
-        && emptyState.includes('This Job Search needs a Job Search Coordinator to scrape. Add one from the Jobs palette and connect it.')
-        && emptyState.includes('Runs through ${attachedCoordinatorLabel}'),
+        && emptyState.includes('<JobSearchCoordinatorSlot coordinatorLabel={attachedCoordinatorLabel} />'),
       'an idle empty hub with retained input has no Run Search button: it says which Coordinator runs it, or warns that none does, and adds nothing');
       assert(emptyState.includes('inputDropsBlocked && hasCareerIdentity')
         && emptyState.includes('Clear career files')

@@ -337,8 +337,16 @@ export default [
     async run() {
       const source = fs.readFileSync('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
       assert.ok(source.includes('getMemberCoordinatorId(id, state.nodes, state.edges)'));
-      assert.ok(source.includes('`Runs through ${attachedCoordinatorLabel}`'));
-      assert.ok(source.includes('This Job Search needs a Job Search Coordinator to scrape. Add one from the Jobs palette and connect it.'));
+      const slot = fs.readFileSync('apps/job-search/src/nodes/jobsearch/JobSearchCoordinatorSlot.jsx', 'utf8');
+      assert.ok(slot.includes('`Runs through ${coordinatorLabel}`'));
+      assert.ok(slot.includes('This Job Search needs a Job Search Coordinator to scrape. Add one from the Jobs palette and connect it.'));
+      assert.equal(/<button|onClick/.test(slot), false, 'the slot has no button');
+      // Both idle states say how to search: the empty (career files ready) state and the done (results shown) state.
+      assert.ok(source.includes('<JobSearchCoordinatorSlot coordinatorLabel={attachedCoordinatorLabel} />'));
+      assert.ok(source.includes('coordinatorLabel={attachedCoordinatorLabel}\n              onClearCareerFiles={handleClearCareerData}'));
+      const done = fs.readFileSync('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', 'utf8');
+      assert.ok(done.includes('{!careerCleared && <JobSearchCoordinatorSlot coordinatorLabel={coordinatorLabel} />}'));
+      assert.equal(done.includes('onSearchAgain'), false);
       // The warning replaces the Run Search slot: no button, no disabled button, and no add action.
       for (const gone of ['>Run Search<', 'Search Again', 'onSearchAgain', 'const runPipeline', 'const handleRerun', 'const handleResumeRun',
         'const handleSolveAllBlockedSources', 'const startProcessing', 'triggerUSAJobsBackgroundSearch', 'electronAPI.searchJobs']) {

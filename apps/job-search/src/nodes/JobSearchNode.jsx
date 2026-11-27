@@ -42,6 +42,7 @@ import { detectQueryOperators } from '../utils/jobTitleMatch';
 
 import { JobSearchProcessingState } from './jobsearch/JobSearchProcessingState';
 import { JobSearchDoneState, SearchBriefAdvisories } from './jobsearch/JobSearchDoneState';
+import { JobSearchCoordinatorSlot } from './jobsearch/JobSearchCoordinatorSlot';
 import { JobSearchSourcesReadyState } from './jobsearch/JobSearchSourcesReadyState';
 import { TwoStepConfirmButton } from '../../../../shared/src/nodes/jobsearch/TwoStepConfirmButton';
 import { HubErrorBanner } from '../../../../shared/src/components/HubErrorBanner';
@@ -7946,16 +7947,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                       {careerCompilationFailed ? 'Retry Career Compilation' : 'Compile Career Files'}
                     </button>
                   )}
-                  {/* The Run Search slot. There is no Run button: a Job Search scrapes only through a
-                      Job Search Coordinator, so this says which one runs it, or that none does.
-                      It adds no Coordinator and has no button that does. */}
-                  {attachedCoordinatorLabel ? (
-                    <p className="mt-3 max-w-[260px] text-center text-[10px] text-white/40" data-testid="job-search-runs-through">{`Runs through ${attachedCoordinatorLabel}`}</p>
-                  ) : (
-                    <p className="mt-3 max-w-[260px] rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-center text-[10px] leading-snug text-amber-200/80" role="status" data-testid="job-search-needs-coordinator">
-                      This Job Search needs a Job Search Coordinator to scrape. Add one from the Jobs palette and connect it.
-                    </p>
-                  )}
+                  {/* The Run Search slot: which Coordinator runs this card, or a warning that none does. */}
+                  <JobSearchCoordinatorSlot coordinatorLabel={attachedCoordinatorLabel} />
                   {/* Not gated on hasReusableCareerProfile — a partially-wedged
                       identity (locked with no parsed profile) is exactly the
                       case that most needs clearing. */}
@@ -8177,7 +8170,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
               locked={controlsLocked}
               connectedToJobBoard={connectedToJobBoard}
               listingsSent={data.listingsSent ?? null}
-                            onClearCareerFiles={handleClearCareerData}
+              coordinatorLabel={attachedCoordinatorLabel}
+              onClearCareerFiles={handleClearCareerData}
               savedJobCount={listedSavedJobCount}
               careerCleared={careerReplacementPending}
               careerCompiling={replacementCompile?.status === 'compiling' && !(data.manualAiResume?.pausedByUser && data.manualAiResume?.runId === replacementCompile.manualAiRunId)}

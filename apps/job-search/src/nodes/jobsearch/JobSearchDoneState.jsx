@@ -10,6 +10,7 @@ import { JobSearchLocationFields } from '../../components/JobSearchLocationField
 import { formatCompletionTimestamp } from '../../../../../shared/src/utils/completionTimestamp';
 import { describeSourceHealthFailures, hasGlassdoorCountryScopeCaveat, sourceHealthCaveats, sourceHealthSiteName } from '../../../../../shared/src/utils/jobCollectionScopeCaveats';
 import { TwoStepConfirmButton } from '../../../../../shared/src/nodes/jobsearch/TwoStepConfirmButton';
+import { JobSearchCoordinatorSlot } from './JobSearchCoordinatorSlot';
 
 // Maps a settingConflict's `setting` value (see
 // JOB_PREFERENCE_PLAN_SCHEMA.settingConflicts) to the human label of the
@@ -133,8 +134,9 @@ export function JobSearchDoneState({
   connectedToJobBoard = false,
   // How many listings the latest run sent; null for a run from before streams.
   listingsSent = null,
-  // Start another search from this card. Null while the card is busy or locked.
-  onSearchAgain = null,
+  // The label of the Job Search Coordinator that runs this card, or null when none is attached.
+  // A card scrapes only through a Coordinator, so the old Search Again slot says which one, or warns.
+  coordinatorLabel = null,
   // A disconnected Board can retain a durable recovery plan while it finishes
   // cancellation or rollback. It owns launch actions, but is deliberately not
   // presented as a live connection.
@@ -402,16 +404,7 @@ export function JobSearchDoneState({
           </p>
         </div>
       )}
-      {onSearchAgain && !careerCleared && (
-        <button
-          type="button"
-          onClick={onSearchAgain}
-          disabled={locked}
-          className="nodrag mt-2 rounded-md border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5 text-[11px] text-emerald-100 hover:bg-emerald-400/20 disabled:opacity-40"
-        >
-          Search for new jobs
-        </button>
-      )}
+      {!careerCleared && <JobSearchCoordinatorSlot coordinatorLabel={coordinatorLabel} />}
 
       {reanalysisNotice && (
         <div className="w-full mt-1 rounded-md border border-amber-400/20 bg-amber-400/5 px-2 py-1.5 text-[9px] leading-snug text-amber-100/75">
