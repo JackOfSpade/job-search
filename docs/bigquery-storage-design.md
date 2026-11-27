@@ -2077,16 +2077,19 @@ trimmed.
   - events (T1): `listing_events` by `recorded_at` partition and
     `listing_key`.
 - puts the body back and checks `boardListingMark(job) === row.mark`;
-- holds restored bodies in memory for that call only (at most 500 rows, the
-  candidates page). They are not written back unless the row becomes shown,
-  so the trim stays and there is no second copy.
+- holds restored bodies in memory for that call only. They are not written
+  back unless the row becomes shown, becomes a location sibling, or is read
+  by the Board preference override (below); then the row is whole again, as
+  before trimming, and there is still no second local copy.
 
 Callers (the automatic re-judge is not one: its rows are never trimmed):
 
 - The Board preference override, when it is switched on after rows were
-  trimmed: `board-intake-candidates` restores each page before returning it.
-  The override sees the same bodies it sees today. Its pool is then exempt
-  from further trimming until it is cleared.
+  trimmed: the first `board-intake-candidates` read restores every trimmed
+  row of the pool in one batched fetch and writes them back whole (see
+  "Review fixes" below), so later reads fetch nothing. The override sees the
+  same bodies it sees today. Its pool is then exempt from further trimming
+  until it is cleared.
 - `runBoardReevaluationStep` and `applyMemberOutcomes`, for a trimmed row
   they are given (a restored or re-delivered row): a row whose new outcome
   makes it shown is written with its restored body, and a row that stays
@@ -2372,15 +2375,20 @@ No decision in this section is open any more.
   the outbox never counts. A checkpoint push during the session
   (`checkpointBigQueryRecordSet`) makes new rows stubbable in the same
   session instead of only after the next quit.
-- **T1: not built.** Verified on real data: a dry run (69,393,854 B) and one
-  query (63,963,136 B billed) over `listing_events` since 2026-11-25 found
-  9,366 listing and 2,457 update events, 6,397 listings with a snippet and
-  1,825 with a description (most capped at 500 characters), so it does hold
-  text for most stream rows. It is still not needed: `hot_board_records`
-  holds every Board row whole once the first push lands, which confirms
-  today's rows too, and a stub frees about 97 % of a row where a body trim
-  frees about 32 %. A second source would add code and queries for no
-  space.
+- **T1: not built, because `listing_events` does not hold the full body
+  text.** Verified on real data: a dry run (69,393,854 B) and one query
+  (63,963,136 B billed) over `listing_events` since 2026-11-25 found 9,366
+  listing and 2,457 update events, 6,397 listings with a snippet and only
+  1,825 with a description, most of them capped at 500 characters. A trim
+  needs the exact text back (`boardArchiveSource` and the stream check both
+  require byte-equal bodies, and the restore must reproduce the row's mark),
+  so a truncated event can never confirm a trim: rows would either never
+  confirm (an 89 MB query each time for nothing) or, with a relaxed check,
+  be trimmed against text that cannot restore them. The owner's condition
+  ("only if `listing_events` reliably holds the full body") is not met.
+  It is not needed either: `hot_board_records` holds every Board row whole
+  once the first push lands, which confirms today's rows too, and a stub
+  frees about 97 % of a row where a body trim frees about 32 %.
 - **H1: hidden.** A capped card (raw score at least 70, shown score below 70)
   counts as below 70: the shown score is what the user sees. `boardRowShown`
   already reads the shown `matchScore`; a test pins it.
@@ -2458,6 +2466,49 @@ the rows taken are always the oldest listings, with none skipped. Every
 stub's job comes back byte for byte, and a restart measures the same record. A second case fills a Board with rows that cannot be stubbed:
 it stops, nothing is read, and after deletions (through one Combine) the
 waiting listings are taken oldest first with none skipped.
+
+### Review fixes (2026-11-27, after the build)
+
+- *Deleting cards on a stopped Board.* Deleting a card changes no listing, so
+  while the Board read nothing no Combine ran, no deleted row was dropped and
+  the Board stayed full (after a restart too). The intake tick now flags a
+  stopped Board whose deleted cards wait for a Combine
+  (`jobBoardDeletionsAwaitCombine`), and the Board's own rebuild runs one;
+  the next tick drops the rows. After a restart a stopped Board combines once.
+  The simulation now models when a Combine really runs (new rows, or this
+  trigger) and fails without it.
+- *Board preferences and kept text.* The override pool was re-read after every
+  rows change, and every page with stubs ran a `hot_board_records` restore
+  whose text was dropped afterwards: dozens of restores an hour while
+  scraping, enough to pass the free tier. Now the first read of the pool
+  fetches every kept text of the pool in one batched query (chunks of 20,000
+  rows, 120 s limit) and writes those rows back whole. The pool is not trimmed
+  while the override is on, so every later read is local; once the override
+  is cleared the rows become stubs again after the next push confirms them. A
+  failed fetch waits 5 minutes. Cost: one restore of the pool's push days per
+  time the override is switched on (today's Board: about 200 MB). With the
+  override on, the pool's text counts in `liveBytes` as it did before
+  stubbing, so a Board with Board preferences on can fill again (about 76 MB a
+  day of new hidden text while scraping); the full toast then says to clear
+  the Board preferences, which is what makes room. This is a limit of the
+  override (it reads every saved listing in full), not of normal use.
+- *Member outcome on a stub.* A member-outcomes record on a stubbed
+  Coordinator row kept the stub of the old origin's whole job, so a restore
+  brought back the old score and assessment. What the outcome adds (score,
+  assessment, role screens of the new origin) is now kept as
+  `bodyTrim.overlay`, and the restore puts it over the whole job
+  (`boardMemberStubRestoredJob`): the restored job is the one the same outcome
+  gives without stubs (tested against the plain run).
+- *Location siblings.* `board-intake-state` starts the text fetch of a stubbed
+  row that became a location sibling and says `siblingTextPending`; the
+  Board's own rebuild waits for it, so the "Multiple locations" card is the
+  same as without stubs. After a failed fetch (BigQuery cannot be read) it
+  builds without waiting and the card can miss that location until a later
+  fetch succeeds; nothing can bring the text back while BigQuery is
+  unreachable.
+- *Toast once a day.* A new episode held back by the once-a-day rule now says
+  when it may show (`recheckAt`), and the Board shows it then, so a restart
+  shows the same toasts.
 
 **Limit.** The growth after stubbing is the stubs themselves (about 3k a day
 at 630 B) and the kept cards. At 1.8 MB a day the 160 MB cap is reached
