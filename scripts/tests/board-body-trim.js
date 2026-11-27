@@ -450,6 +450,13 @@ export default [
         await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: false } });
         assert.equal(boardBodyTrimRunning(storePath), null, 'not again within the hour');
         assert.equal(sources.asked.length, 1);
+        // Board preferences on, then cleared: the pool kept whole for them is trimmed at once, not after the hour.
+        await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: true } });
+        assert.equal(boardBodyTrimRunning(storePath), null);
+        await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: false } });
+        const cleared = boardBodyTrimRunning(storePath);
+        assert.ok(cleared, 'cleared preferences start a pass');
+        await cleared;
         const shown = boardShownRows(await loadBoardListingState(storePath));
         assert.deepEqual(shown.rows.map(row => row.listingStreamKey), ['k3']);
         assert.equal(shown.rows[0].snippet, LONG);

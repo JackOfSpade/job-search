@@ -55,6 +55,9 @@ const rejudgeNotBefore = new Map();
 // Body trimming (boardBodyTrim.js): at most one pass per Board an hour, never two at once.
 const trimNotBefore = new Map();
 const trimRunning = new Map();
+// Whether each Board's last step had Board preferences on: once they are cleared, the pool kept whole for them
+// is trimmed at the next pass without waiting out the hour.
+const overrideWasOn = new Map();
 // Boards that made stubs in this process: the stop at the cap applies to them.
 const stubsMade = new Set();
 /** The trim pass running for a Board record now, if any (tests wait on it). */
@@ -305,6 +308,9 @@ export function registerBoardIntakeHandlers(ctx) {
    */
   const startBodyTrim = ({ storePath, nodeId, trim, nearCap = false }) => {
     if (!trim || typeof trim !== 'object' || !Array.isArray(trim.protectedKeys)) return null;
+    const overrideOn = trim.overrideActive === true;
+    if (overrideWasOn.get(storePath) === true && !overrideOn && !trimRunning.has(storePath)) trimNotBefore.delete(storePath);
+    overrideWasOn.set(storePath, overrideOn);
     if (trimRunning.has(storePath) || Date.now() < (trimNotBefore.get(storePath) || 0)) return null;
     const sources = bodySources();
     if (!sources) return null;
