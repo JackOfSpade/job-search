@@ -53,10 +53,6 @@ export function researchCacheEntries(pairs) {
   }));
 }
 
-export function mirrorResearchCacheEntries(pairs) {
-  return mirrorStoreRecords(BIGQUERY_STORES.researchCache, researchCacheEntries(pairs), { sourcePath: 'company-research-cache.json' });
-}
-
 export function coordinatorEntries(registry) {
   const coordinators = registry?.coordinators && typeof registry.coordinators === 'object' ? registry.coordinators : {};
   return Object.entries(coordinators).map(([id, value]) => ({
@@ -112,17 +108,9 @@ export function officialPostingRecordEntries(record) {
   return [{ id: aliases[0] ?? null, type: record.officialPosting?.level ?? null, payload: record, recordedAt: record.savedAt }];
 }
 
-export function mirrorOfficialPostingRecord(record) {
-  return mirrorStoreRecords(BIGQUERY_STORES.officialPostingRecords, officialPostingRecordEntries(record), { sourcePath: 'official-postings/aliases' });
-}
-
 /** A JSONL log line (usage, judgments): no natural id; identical lines are one record. */
 export const logLineEntries = rows => (Array.isArray(rows) ? rows : []).filter(row => row && typeof row === 'object')
   .map(row => ({ id: null, payload: row, recordedAt: row.at, type: 'line' }));
-
-export function mirrorOfficialPostingText(contentHash, description) {
-  mirrorFile(BIGQUERY_STORES.officialPostingTexts, null, { relPath: `${contentHash}.txt`, content: String(description ?? ''), modifiedAt: Date.now() });
-}
 
 export const mirrorOfficialPostingJudgment = entry => mirrorStoreRecords(BIGQUERY_STORES.officialPostingJudgments, logLineEntries([entry]), { sourcePath: 'official-postings/judgments.jsonl' });
 
@@ -143,20 +131,10 @@ export function applicationEditEntries(state) {
   };
 }
 
-export function mirrorApplicationEditLog(state) {
-  const { pairs, summaries } = applicationEditEntries(state);
-  return mirrorStoreRecords(BIGQUERY_STORES.applicationEditPairs, pairs, { sourcePath: 'application-improvement/state.json' })
-    + mirrorStoreRecords(BIGQUERY_STORES.applicationEditSummaries, summaries, { sourcePath: 'application-improvement/state.json' });
-}
-
 export function careerImportEntries(doc) {
   const idOf = item => item.snapshotId ?? item.id;
   const timeOf = item => item.at ?? item.importedAt;
   return [...listEntries(doc?.snapshots, 'snapshot', idOf, timeOf), ...listEntries(doc?.imports, 'import', idOf, timeOf)];
-}
-
-export function mirrorCareerImportLog(doc) {
-  return mirrorStoreRecords(BIGQUERY_STORES.careerImports, careerImportEntries(doc), { sourcePath: 'application-improvement/career-imports.json' });
 }
 
 export function glassdoorLocIdEntries(map) {

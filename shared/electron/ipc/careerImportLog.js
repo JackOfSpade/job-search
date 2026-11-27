@@ -4,7 +4,6 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ensureDirectoryWithinRoot } from '../utils/pathSafety.js';
 import { careerSnapshotStorageRoot, readCareerSnapshot, readPinnedCareerSnapshot } from './careerSnapshot.js';
-import { mirrorCareerImportLog } from '../bigquery/bigQueryStoreHooks.js';
 
 const sha = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const HASH = /^[a-f0-9]{64}$/;
@@ -74,7 +73,6 @@ async function write(root, state) {
     await handle.close();
     handle = null;
     await fs.promises.rename(temporary, path.join(directory, 'career-imports.json'));
-    mirrorCareerImportLog(state);
     const parent = await fs.promises.open(directory, 'r');
     try { await parent.sync(); } finally { await parent.close(); }
   } finally {

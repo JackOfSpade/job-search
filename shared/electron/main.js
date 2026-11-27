@@ -4,7 +4,8 @@ import path from 'path';
 import { registerFilesystemHandlers } from './ipc/filesystem.js';
 import { appHas, appRole } from './appRole.js';
 import { addAppModule, appJobHandlerDefaults, appJobHandlerGroups, appModules, runAppModules } from './appModules.js';
-import { startBigQueryMirror, stopBigQueryMirror } from './bigquery/bigQueryMirror.js';
+import { bigQueryMirrorDisabledByEnv, startBigQueryMirror, stopBigQueryMirror } from './bigquery/bigQueryMirror.js';
+import { openJobAppBigQueryFolders, releaseBigQueryFolders } from './bigquery/bigQueryFolderStore.js';
 import { configureCareerSnapshotDataRoot } from './ipc/jobs/careerInput.js';
 import { registerJobsHandlersWithDependencies } from './ipc/jobs/registration.js';
 import { recheckClaudeUsageAfterWake } from './ipc/claudePause.js';
@@ -67,6 +68,8 @@ const execFile = promisify(execFileCb);
 // automation can still opt into normal windows, whereas the Playwright smoke
 // explicitly requests a background-only renderer.
 const isBackgroundE2E = isBackgroundE2ERuntime();
+// Resolves true once the folders kept only in BigQuery are on disk (bigquery/bigQueryFolderStore.js).
+let bigQueryFoldersReady = Promise.resolve(true);
 // Unlike background smoke this remains a visible, focusable, fully featured
 // application.  It suppresses only the native menu for the disposable
 // computer-use acceptance fixture (see acceptanceNoNativeMenu.js).
@@ -1344,7 +1347,25 @@ if (!gotTheLock) {
         // Local files stay the runtime store; this only queues rows in a shared outbox.
         if (!isBackgroundE2E) {
           void startBigQueryMirror({ root: sharedRoot, app: appRole(), logger }).catch(error => logger.warn(`[bigquery] mirror not started: ${error?.message || error}`));
-          addAppModule({ shutdown: () => stopBigQueryMirror() });
+          // Folders kept only in BigQuery are rebuilt on disk before the first
+          // window opens, and pushed once (then deleted) at quit.
+          if (!bigQueryMirrorDisabledByEnv()) {
+            bigQueryFoldersReady = openJobAppBigQueryFolders({
+              sharedRoot, userData: app.getPath('userData'), log: line => logger.info(line),
+              ask: async error => (await electronPkg.dialog.showMessageBox({
+                type: 'error', buttons: ['Retry', 'Quit'], defaultId: 0, cancelId: 1,
+                message: 'Your saved data could not be loaded from BigQuery.',
+                detail: String(error?.message || error),
+              })).response === 0 ? 'retry' : 'quit',
+            }).then(ready => { if (!ready) app.quit(); return ready; });
+          }
+          addAppModule({ shutdown: async () => {
+            await releaseBigQueryFolders({
+              budgetMs: 20000, log: line => logger.warn(line),
+              otherAppRunning: () => ['job-search', 'job-board'].some(role => role !== appRole() && isAppRunning(sharedRoot, role)),
+            });
+            await stopBigQueryMirror();
+          } });
         }
       }
     }
@@ -1403,7 +1424,7 @@ if (!gotTheLock) {
     });
 
     setupApplicationMenu();
-    createWindow(initialCanvasWindowSpec(process.argv));
+    void bigQueryFoldersReady.then(ready => { if (ready) createWindow(initialCanvasWindowSpec(process.argv)); });
 
     // Logins are checked only by an app that uses them: job sites by Job
     // Search, marketplaces by Infinite Canvas. The Job Board signs in nowhere.
@@ -1434,7 +1455,7 @@ if (!gotTheLock) {
     app.on('activate', () => {
       // macOS: re-opening from the dock with no windows restores the last
       // session. Count only canvas windows — hidden monitor windows don't count.
-      if (!isBackgroundE2E && canvasWindows.size === 0) createWindow({ mode: 'auto' });
+      if (!isBackgroundE2E && canvasWindows.size === 0) void bigQueryFoldersReady.then(ready => { if (ready && canvasWindows.size === 0) createWindow({ mode: 'auto' }); });
     });
   });
 

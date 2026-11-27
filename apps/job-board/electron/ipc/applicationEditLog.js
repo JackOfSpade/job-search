@@ -6,7 +6,6 @@ import { JSDOM } from 'jsdom';
 import { careerImportReview, careerImportStatus } from '../../../../shared/electron/ipc/careerImportLog.js';
 import { watchlistStatus } from './applicationWatchlist.js';
 import { sha256Hex } from '../../../../shared/electron/utils/sha256Hex.js';
-import { mirrorApplicationEditLog } from '../../../../shared/electron/bigquery/bigQueryStoreHooks.js';
 
 const MAX_PAIRS = 100;
 const SUMMARY_AGE_MS = 183 * 24 * 60 * 60 * 1000;
@@ -47,7 +46,6 @@ async function write(root, state) {
   try {
     await fs.promises.writeFile(tmp, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
     await fs.promises.rename(tmp, target);
-    mirrorApplicationEditLog(state);
   } finally { await fs.promises.unlink(tmp).catch(() => {}); }
 }
 function serialize(operation) {

@@ -6,6 +6,35 @@ import { readCareerImportHistory } from '../shared/electron/ipc/careerImportLog.
 import { careerSnapshotStorageRoot } from '../shared/electron/ipc/careerSnapshot.js';
 import { SHARED_APP_DATA_FOLDER } from '../shared/electron/ipc/sharedAppData.js';
 import { applyWatchlistReview, watchlistReport } from '../apps/job-board/electron/ipc/applicationWatchlist.js';
+import { configureBigQueryOutbox } from '../shared/electron/bigquery/bigQueryOutbox.js';
+import { bigQueryMirrorDisabledByEnv } from '../shared/electron/bigquery/bigQueryMirror.js';
+import { jobAppBigQueryFolders, openBigQueryFolder, releaseBigQueryFolder } from '../shared/electron/bigquery/bigQueryFolderStore.js';
+import { isAppRunning } from '../shared/electron/ipc/appPresence.js';
+
+// The improvement folder and the career snapshots live only in BigQuery while
+// the apps are closed (docs/bigquery-storage-design.md, "BigQuery-only
+// folders"): rebuild them for this command, then push and remove them again.
+// While a job app runs, it owns them and they are used as they are.
+async function withBigQueryFolders(dataRoot, run) {
+  const sharedRoot = path.join(path.dirname(path.resolve(dataRoot)), SHARED_APP_DATA_FOLDER);
+  const running = ['job-search', 'job-board'].some(role => isAppRunning(sharedRoot, role));
+  if (bigQueryMirrorDisabledByEnv() || running || !existsSync(sharedRoot)) return run();
+  configureBigQueryOutbox({ root: sharedRoot, app: 'improvement-cli' });
+  const { getBigQueryClient } = await import('../shared/electron/bigquery/bigQueryClient.js');
+  const client = getBigQueryClient();
+  const specs = jobAppBigQueryFolders({ sharedRoot, userData: path.resolve(dataRoot) })
+    .filter(spec => spec.store.endsWith('/application-improvement') || spec.store.endsWith('/career-snapshot-store'));
+  const openedSpecs = [];
+  try {
+    for (const spec of specs) { await openBigQueryFolder(spec, { client }); openedSpecs.push(spec); }
+    return await run();
+  } finally {
+    for (const spec of openedSpecs) {
+      const result = await releaseBigQueryFolder(spec, { client, log: line => console.error(line) });
+      if (result.outcome === 'kept') process.exitCode ||= 1;
+    }
+  }
+}
 
 // The Job Board keeps its snapshots in the folder it shares with Job Search, beside its own;
 // an older data folder holds them itself.
@@ -22,15 +51,19 @@ if (!['status', 'reset', 'career-history', 'watch', 'watch-review'].includes(act
     + '       node scripts/application-improvement-state.mjs career-history --data-root <path> [--pair <pair-id>]\n'
     + '       node scripts/application-improvement-state.mjs watch-review --data-root <path> --file <session review JSON>');
   process.exitCode = 2;
-} else if (action === 'status') {
-  console.log(JSON.stringify(await improvementStatus(root), null, 2));
-} else if (action === 'career-history') {
-  console.log(JSON.stringify(optionValue ? await applicationCareerHistory({ root, snapshotRoot: snapshotRootFor(root), pairId: optionValue }) : await readCareerImportHistory(root), null, 2));
-} else if (action === 'watch') {
-  console.log(JSON.stringify(await watchlistReport(root), null, 2));
-} else if (action === 'watch-review') {
-  console.log(JSON.stringify(await applyWatchlistReview(root, JSON.parse(await fs.readFile(optionValue, 'utf8'))), null, 2));
 } else {
-  await resetImprovementCounter(root);
-  console.log(JSON.stringify(await improvementStatus(root), null, 2));
+  await withBigQueryFolders(root, async () => {
+    if (action === 'status') {
+      console.log(JSON.stringify(await improvementStatus(root), null, 2));
+    } else if (action === 'career-history') {
+      console.log(JSON.stringify(optionValue ? await applicationCareerHistory({ root, snapshotRoot: snapshotRootFor(root), pairId: optionValue }) : await readCareerImportHistory(root), null, 2));
+    } else if (action === 'watch') {
+      console.log(JSON.stringify(await watchlistReport(root), null, 2));
+    } else if (action === 'watch-review') {
+      console.log(JSON.stringify(await applyWatchlistReview(root, JSON.parse(await fs.readFile(optionValue, 'utf8'))), null, 2));
+    } else {
+      await resetImprovementCounter(root);
+      console.log(JSON.stringify(await improvementStatus(root), null, 2));
+    }
+  });
 }

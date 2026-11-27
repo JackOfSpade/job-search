@@ -10,7 +10,6 @@ import { coreTitle, locationsCompatible } from './officialPostingMatch.js';
 import { officialPostingConsolidatedMemberShapes, officialPostingSemanticProofMatches } from './officialPostingSemantic.js';
 import { strictEmployerEqual } from './officialSourceHosts.js';
 import { sha256Hex } from '../utils/sha256Hex.js';
-import { mirrorOfficialPostingRecord, mirrorOfficialPostingText } from '../bigquery/bigQueryStoreHooks.js';
 
 const TEXT_BYTE_LIMIT = 3 * 1024 * 1024;
 const RECORD_BYTE_LIMIT = 2 * 1024 * 1024;
@@ -220,7 +219,6 @@ export function createOfficialPostingStore(rootDir, { now = Date.now } = {}) {
     await atomicWriteFile(destination, description, {
       tempPath: () => path.join(textsDir, `.${contentHash}.${crypto.randomUUID()}.tmp`),
     });
-    mirrorOfficialPostingText(contentHash, description);
   };
   const restoreText = (contentHash, description) => serializeWrite(() => writeText(contentHash, description));
   const save = (job, { officialPosting, description, expectedRecord } = {}) => serializeWrite(async () => {
@@ -263,7 +261,6 @@ export function createOfficialPostingStore(rootDir, { now = Date.now } = {}) {
       await regularFileOrAbsent(destination);
       await atomicWriteJson(destination, record, { mode: 0o600 });
     }
-    mirrorOfficialPostingRecord(record);
     return structuredClone(record);
   });
   return Object.freeze({ rootDir: root, find, save, readText, restoreText });
