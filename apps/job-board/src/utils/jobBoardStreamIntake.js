@@ -74,10 +74,27 @@ export function describeJobBoardStreamStatus(status, { now = Date.now(), held = 
   }
 }
 
-/** Wait before the next intake step: at once while there is a backlog, slower when idle, slower still after failures. */
-export function nextJobBoardIntakeDelayMs({ done = true, failures = 0 } = {}) {
+/**
+ * Wait before the next intake step: at once while there is a backlog, slower when idle, slower still after failures.
+ * A full Board (it reads nothing until there is room) waits as an idle one does.
+ */
+export function nextJobBoardIntakeDelayMs({ done = true, failures = 0, full = false } = {}) {
   if (failures > 0) return Math.min(15 * 60 * 1000, 30_000 * 2 ** Math.min(failures - 1, 5));
-  return done ? 15_000 : 250;
+  return done || full ? 15_000 : 250;
+}
+
+/**
+ * A member box while the Board reads nothing because it is full: its listings
+ * wait in the job stream, so it is not "caught up" (nor searching, as far as
+ * this Board shows).
+ */
+export function jobBoardFullModuleStatus(module) {
+  return {
+    ...module,
+    statusLabel: 'Waiting: Board full',
+    readinessReason: 'This Board holds as much as memory safely allows. New listings from this Job Search wait in the job stream and are added, oldest first, once there is room.',
+    streamActive: false,
+  };
 }
 
 /** While a search is still sending, the Board rebuilds its cards at most this often. */

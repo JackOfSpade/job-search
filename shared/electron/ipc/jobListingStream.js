@@ -40,7 +40,9 @@
  * writer is still writing is simply read on the next pass. Old day files are
  * removed by age, never by reader confirmation: several readers may be at
  * different positions. A reader whose position names a removed file continues
- * from the oldest file that is left.
+ * from the oldest file that is left. The one exception: a Job Board that is
+ * full holds its oldest unread day (`board-stream-holds.json` at the root), and
+ * that day and every later one are kept until it reads past them.
  *
  * Each stream folder also holds `send-index.ndjson`, a small append-only
  * index the writer keeps beside its appends: for every run its first and last
@@ -795,15 +797,96 @@ export async function locateJobListingStreamRecords(root, streamId, keys, { acce
   return found;
 }
 
-/** Remove day files older than the retention age. Returns how many were removed. */
-export async function pruneJobListingStream(root, streamId, { now, maxAgeMs = JOB_LISTING_STREAM_RETENTION_MS } = {}) {
+// ---------------------------------------------------------------- board holds
+
+/**
+ * `<root>/board-stream-holds.json`: `{ boardScope: { streamId: { day, at } } }`.
+ * A Job Board that is full (it reads nothing while its live record is at its
+ * limit) holds its oldest unread day of each stream it reads, so pruning keeps
+ * the listings waiting for it. `day` null holds the whole stream (the Board
+ * has not read it yet). A hold is a position, not data; it never expires by
+ * age, and goes when the Board reads past it or is removed.
+ */
+export const JOB_LISTING_STREAM_HOLDS_FILE = 'board-stream-holds.json';
+const HOLD_SCOPE = /^[A-Za-z0-9._-]{1,200}$/u;
+
+function normalizeHolds(value) {
+  const holds = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return holds;
+  for (const [scope, streams] of Object.entries(value)) {
+    if (!HOLD_SCOPE.test(scope) || !streams || typeof streams !== 'object' || Array.isArray(streams)) continue;
+    const kept = {};
+    for (const [streamId, hold] of Object.entries(streams)) {
+      if (!validStreamId(streamId) || !hold || typeof hold !== 'object') continue;
+      const day = typeof hold.day === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(hold.day) ? hold.day : null;
+      kept[streamId] = { day, at: Number(hold.at) || 0 };
+    }
+    if (Object.keys(kept).length > 0) holds[scope] = kept;
+  }
+  return holds;
+}
+
+/** Every Board's stream holds under `root` (empty when none, or unreadable). */
+export async function readJobListingStreamHolds(root) {
+  if (typeof root !== 'string' || !path.isAbsolute(root)) return {};
+  try { return normalizeHolds(JSON.parse(await fs.promises.readFile(path.join(root, JOB_LISTING_STREAM_HOLDS_FILE), 'utf8'))); } catch { return {}; }
+}
+
+/**
+ * Replace one Board's holds (`{ streamId: { day } }`; empty removes them),
+ * written atomically, in turn with this process's other writes to the root.
+ * Returns false when this process must not write the streams (G0.1).
+ */
+export async function setJobListingStreamHolds(root, boardScope, holds, { now } = {}) {
+  if (typeof root !== 'string' || !path.isAbsolute(root) || !HOLD_SCOPE.test(String(boardScope || ''))) return false;
+  if (refuseWrite(root)) return false;
+  const at = Number(now) || 0;
+  return serialized(root, async () => {
+    const all = await readJobListingStreamHolds(root);
+    const next = normalizeHolds({ [boardScope]: Object.fromEntries(Object.entries(holds || {}).map(([streamId, hold]) => [streamId, { day: hold?.day ?? null, at }])) });
+    if (next[boardScope]) all[boardScope] = next[boardScope];
+    else delete all[boardScope];
+    const file = path.join(root, JOB_LISTING_STREAM_HOLDS_FILE);
+    if (Object.keys(all).length === 0) {
+      await fs.promises.rm(file, { force: true });
+      return true;
+    }
+    await fs.promises.mkdir(root, { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    await fs.promises.writeFile(tmp, `${JSON.stringify(all)}\n`, { mode: 0o600 });
+    await fs.promises.rename(tmp, file);
+    return true;
+  });
+}
+
+/**
+ * The oldest day any Board holds of a stream: a day, null when a Board holds
+ * the whole stream, undefined when none holds it.
+ */
+export function jobListingStreamHeldFrom(holds, streamId) {
+  let from;
+  for (const streams of Object.values(holds || {})) {
+    const hold = streams?.[streamId];
+    if (!hold) continue;
+    if (hold.day === null) return null;
+    if (from === undefined || hold.day < from) from = hold.day;
+  }
+  return from;
+}
+
+/** Remove day files older than the retention age, except days a full Board still holds. Returns how many were removed. */
+export async function pruneJobListingStream(root, streamId, { now, maxAgeMs = JOB_LISTING_STREAM_RETENTION_MS, holds = null } = {}) {
   const dir = streamDir(root, streamId);
   const at = Number(now);
   if (!dir || !Number.isFinite(at) || refuseWrite(root)) return 0;
   const cutoffDay = jobListingStreamDay(at - Math.max(0, Number(maxAgeMs) || 0));
   const view = await streamDays(dir);
+  // A held day, and every day after it, is kept: it is neither removed nor
+  // recorded as removed in BigQuery, so it stays readable for the Board.
+  const heldFrom = jobListingStreamHeldFrom(holds || await readJobListingStreamHolds(root), streamId);
+  if (heldFrom === null) return 0;
   // A day file is removed only once the whole day is older than the cutoff.
-  const old = view.days.filter(day => day < cutoffDay);
+  const old = view.days.filter(day => day < cutoffDay && (heldFrom === undefined || day < heldFrom));
   return removeDays(dir, old, view);
 }
 
@@ -843,8 +926,9 @@ export async function runJobListingStreamMaintenance(root, { now, maxAgeMs = JOB
     if (!Number.isFinite(at) || refuseWrite(root)) return result;
     const streams = await listJobListingStreams(root);
     result.streams = streams.length;
+    const holds = await readJobListingStreamHolds(root);
     for (const { streamId } of streams) {
-      try { result.ageRemoved += await pruneJobListingStream(root, streamId, { now: at, maxAgeMs }); } catch { /* next stream */ }
+      try { result.ageRemoved += await pruneJobListingStream(root, streamId, { now: at, maxAgeMs, holds }); } catch { /* next stream */ }
     }
     const files = [];
     for (const { streamId } of streams) {

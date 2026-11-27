@@ -237,11 +237,32 @@ let stateCounter = 0;
  */
 export function emptyBoardListingState() {
   stateCounter += 1;
-  return { id: stateCounter, revision: 0, rowsRevision: 0, rows: new Map(), positions: new Map(), runs: new Map(), statuses: new Map(), records: 0 };
+  return {
+    id: stateCounter, revision: 0, rowsRevision: 0, rows: new Map(), positions: new Map(), runs: new Map(), statuses: new Map(), records: 0,
+    // The Board's live size (docs/bigquery-storage-design.md, "Live-state cap"): the UTF-8 length of the
+    // newest line of each live key (a row line embeds its job), with its newline. One number per key.
+    liveBytes: 0, lineBytes: new Map(),
+  };
 }
 
-function applyRecord(state, record) {
+/** The live size of `id` is now `bytes` (null: the key is gone). Ids are prefixed by type, so they never collide. */
+function setLiveLine(state, id, bytes) {
+  if (!state.lineBytes) return;
+  const before = state.lineBytes.get(id) || 0;
+  if (bytes == null) state.lineBytes.delete(id);
+  else state.lineBytes.set(id, bytes);
+  state.liveBytes = (Number(state.liveBytes) || 0) - before + (bytes || 0);
+}
+
+/** The bytes one saved line takes in the file, with its newline. */
+export function boardLineBytes(line) {
+  return Buffer.byteLength(line, 'utf8') + 1;
+}
+
+/** `bytes`: the length of the record's line in the file (with its newline), counted toward `liveBytes`. */
+function applyRecord(state, record, bytes = null) {
   if (!record || typeof record !== 'object') return;
+  const size = Number.isFinite(bytes) && bytes > 0 ? bytes : null;
   state.records += 1;
   if (record.t !== 'pos') state.revision += 1;
   if (record.t === 'row' && (SHOWN_STATES.has(record.state) || SHOWN_STATES.has(state.rows.get(record.key)?.state))) state.rowsRevision += 1;
@@ -260,18 +281,24 @@ function applyRecord(state, record) {
       job: STATES_WITH_JOB.has(record.state) && record.job && typeof record.job === 'object' ? record.job : null,
       at: Number(record.at) || 0,
     });
+    if (size) setLiveLine(state, `r${record.key}`, size);
   } else if (record.t === 'pos' && typeof record.streamId === 'string') {
     state.positions.set(record.streamId, normalizeJobListingStreamPosition(record.position));
+    if (size) setLiveLine(state, `p${record.streamId}`, size);
   } else if (record.t === 'run' && typeof record.streamId === 'string' && typeof record.runId === 'string') {
     const runKey = `${record.streamId}\n${record.runId}`;
     state.runs.set(runKey, continuedBoardRun(state.runs.get(runKey), record.run));
+    if (size) setLiveLine(state, `u${runKey}`, size);
   } else if (record.t === 'status' && typeof record.streamId === 'string' && record.status && typeof record.status === 'object') {
     state.statuses.set(record.streamId, record.status);
+    if (size) setLiveLine(state, `s${record.streamId}`, size);
   } else if (record.t === 'forget' && typeof record.streamId === 'string') {
     // The Board stopped reading this stream: its position and status go, its
     // listings stay (cards already shown are not taken away).
     state.positions.delete(record.streamId);
     state.statuses.delete(record.streamId);
+    setLiveLine(state, `p${record.streamId}`, null);
+    setLiveLine(state, `s${record.streamId}`, null);
   }
 }
 
@@ -308,6 +335,26 @@ function serialized(storePath, work) {
   return next;
 }
 
+/** Append the records' lines durably (after a newline when the last line was torn); returns the lines written. */
+async function appendLines(storePath, records) {
+  const lines = records.map(record => JSON.stringify(record));
+  const handle = await fs.promises.open(storePath, 'a+', 0o600);
+  try {
+    const { size } = await handle.stat();
+    let separator = '';
+    if (size > 0) {
+      const last = Buffer.alloc(1);
+      await handle.read(last, 0, 1, size - 1);
+      if (last[0] !== 0x0a) separator = '\n';
+    }
+    await handle.writeFile(`${separator}${lines.join('\n')}\n`, 'utf8');
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  return lines;
+}
+
 /**
  * Append records durably, in the order given, and return the updated record.
  * Row records must come before the position record that covers them.
@@ -321,21 +368,8 @@ export async function appendBoardListingRecords(storePath, records, { now } = {}
     const state = await loadBoardListingState(storePath);
     if (list.length === 0) return state;
     const stamped = list.map(record => ({ ...record, at }));
-    const handle = await fs.promises.open(storePath, 'a+', 0o600);
-    try {
-      const { size } = await handle.stat();
-      let separator = '';
-      if (size > 0) {
-        const last = Buffer.alloc(1);
-        await handle.read(last, 0, 1, size - 1);
-        if (last[0] !== 0x0a) separator = '\n';
-      }
-      await handle.writeFile(`${separator}${stamped.map(record => JSON.stringify(record)).join('\n')}\n`, 'utf8');
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    for (const record of stamped) applyRecord(state, record);
+    const lines = await appendLines(storePath, stamped);
+    stamped.forEach((record, index) => applyRecord(state, record, boardLineBytes(lines[index])));
     cache.set(storePath, { signature: await fileSignature(storePath), state });
     return state;
   });
@@ -358,21 +392,8 @@ export async function appendBoardListingRecordsWith(storePath, build, { now } = 
     const list = (Array.isArray(built) ? built : []).filter(record => record && typeof record === 'object' && typeof record.t === 'string');
     if (list.length === 0) return { state, appended: 0 };
     const stamped = list.map(record => ({ ...record, at: Number(record.at) > 0 ? Number(record.at) : at }));
-    const handle = await fs.promises.open(storePath, 'a+', 0o600);
-    try {
-      const { size } = await handle.stat();
-      let separator = '';
-      if (size > 0) {
-        const last = Buffer.alloc(1);
-        await handle.read(last, 0, 1, size - 1);
-        if (last[0] !== 0x0a) separator = '\n';
-      }
-      await handle.writeFile(`${separator}${stamped.map(record => JSON.stringify(record)).join('\n')}\n`, 'utf8');
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    for (const record of stamped) applyRecord(state, record);
+    const lines = await appendLines(storePath, stamped);
+    stamped.forEach((record, index) => applyRecord(state, record, boardLineBytes(lines[index])));
     cache.set(storePath, { signature: await fileSignature(storePath), state });
     return { state, appended: stamped.length };
   });
@@ -420,7 +441,7 @@ export function compactedBoardListingRecords(state, at) {
 export function foldBoardListingText(text, state = emptyBoardListingState()) {
   for (const line of String(text || '').split('\n')) {
     if (!line.trim()) continue;
-    try { applyRecord(state, JSON.parse(line)); } catch { /* a line torn by a crash */ }
+    try { applyRecord(state, JSON.parse(line), boardLineBytes(line)); } catch { /* a line torn by a crash */ }
   }
   return state;
 }
@@ -436,17 +457,30 @@ export function withBoardListingStoreFile(storePath, work) {
   });
 }
 
+/** A file this large is compacted whatever its ratio, so it stays far under the 536,870,888-character limit of one string. */
+export const BOARD_COMPACT_FILE_BYTES = 400 * 1024 * 1024;
+/** A file at least this many times its live size is compacted (byte-based, so a few large re-judged rows count). */
+export const BOARD_COMPACT_BYTES_RATIO = 2;
+
 /**
  * Rewrite the file with only the newest record per key. Called when the file
- * holds far more records than it needs; the content it folds to is unchanged.
+ * holds far more than it needs: `ratio` times the records it needs, at least
+ * twice its live bytes, or 400 MB with anything to gain. The content it folds
+ * to is unchanged.
  */
-export async function compactBoardListingStore(storePath, { now, minRecords = 2000, ratio = 3 } = {}) {
+export async function compactBoardListingStore(storePath, { now, minRecords = 2000, ratio = 3, bytesRatio = BOARD_COMPACT_BYTES_RATIO, maxFileBytes = BOARD_COMPACT_FILE_BYTES } = {}) {
   const at = Number(now);
   if (typeof storePath !== 'string' || !storePath || !Number.isFinite(at)) return false;
   return serialized(storePath, async () => {
     const state = await loadBoardListingState(storePath);
     const needed = state.rows.size + state.positions.size + state.runs.size + state.statuses.size;
-    if (state.records < minRecords || state.records < needed * ratio) return false;
+    const fileBytes = (await fs.promises.stat(storePath).catch(() => null))?.size || 0;
+    const live = Number(state.liveBytes) || 0;
+    const byRecords = state.records >= minRecords && state.records >= needed * ratio;
+    const byBytes = state.records >= minRecords && live > 0 && fileBytes >= live * bytesRatio;
+    // Past the size limit only when there is something to gain (a file that is all live lines stays).
+    const bySize = fileBytes >= maxFileBytes && state.records > needed;
+    if (!byRecords && !byBytes && !bySize) return false;
     const lines = compactedBoardListingRecords(state, at);
     const tmp = `${storePath}.${process.pid}.compact.tmp`;
     const handle = await fs.promises.open(tmp, 'w', 0o600);

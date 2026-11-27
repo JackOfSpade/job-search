@@ -44,6 +44,8 @@ export const BOARD_INTAKE_BATCHES_AT_ONCE = 3;
 export const BOARD_INTAKE_LISTINGS_PER_STEP = 120;
 /** Stream records read per step (status lines and unchanged re-reads cost nothing). */
 export const BOARD_INTAKE_RECORDS_PER_STEP = 400;
+/** What a row line adds beside its job (key, state, mark, verdicts), for the live-size estimate while reading. */
+const BOARD_ROW_LINE_OVERHEAD = 400;
 
 const runKey = (streamId, runId) => `${streamId}\n${runId}`;
 
@@ -112,12 +114,20 @@ function connectedMembersMark(connected) {
  * @param {function} args.deps.score             ({ jobs, careerSnapshotId }) → scored rows, same order (a row may come back unscored)
  * @param {function} [args.deps.readLatestStatus] (streamId) → the newest status in the stream, which a Board with a backlog has not reached yet
  * @param {function} args.deps.save              (records) → saves them durably, in order
- * @returns {{ counts, streams: { [streamId]: { position, atEnd, status } }, done: boolean }}
+ * @param {number}   [args.liveBytesLimit]       the Board's live size this step may read up to (boardLiveCap.js); 0 reads
+ *                                         nothing. At the limit reading stops as at the record budget: the position
+ *                                         stays before the listings not taken, which wait in the stream. Null: no limit.
+ * @returns {{ counts, streams: { [streamId]: { position, atEnd, status } }, done: boolean, full?: { liveBytes, limit } }}
  */
 export async function runBoardIntakeStep({ streamIds, connectedMembers = null, coordinatorMembers = null, state, deletedKeys = [], careerSnapshotId = null, deps,
   listingsPerStep = BOARD_INTAKE_LISTINGS_PER_STEP, listingsPerBatch = BOARD_INTAKE_LISTINGS_PER_BATCH,
-  batchesAtOnce = BOARD_INTAKE_BATCHES_AT_ONCE, recordsPerStep = BOARD_INTAKE_RECORDS_PER_STEP }) {
+  batchesAtOnce = BOARD_INTAKE_BATCHES_AT_ONCE, recordsPerStep = BOARD_INTAKE_RECORDS_PER_STEP, liveBytesLimit = null }) {
   const counts = emptyCounts();
+  const limit = Number.isFinite(liveBytesLimit) ? Math.max(0, liveBytesLimit) : null;
+  // What the listings taken so far will add once saved (their job's length, about a row line each).
+  let pendingBytes = 0;
+  let full = false;
+  const atLimit = (adding = 0) => limit !== null && (Number(state.liveBytes) || 0) + pendingBytes + adding >= limit;
   const streams = {};
   const isDeleted = createBoardDeletedMatcher(deletedKeys);
   const connected = connectedMembers ? new Set([...connectedMembers].filter(id => typeof id === 'string' && id)) : null;
@@ -145,7 +155,9 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
     const membersMark = membersKey ? connectedMembersMark(ownMembers ? new Set([...connected].filter(id => ownMembers.has(id))) : connected) : null;
     const membersChanged = !!membersKey && state.positions.get(membersKey)?.offset !== membersMark;
     const startPosition = membersChanged ? null : (state.positions.get(streamId) || null);
-    if (budget <= 0) {
+    if (budget <= 0 || atLimit()) {
+      // The Board is full: nothing is read, so the position (and every listing after it) waits.
+      if (budget > 0) full = true;
       streams[streamId] = { position: startPosition, atEnd: false, status: state.statuses.get(streamId) || null };
       done = false;
       continue;
@@ -218,6 +230,9 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
         break;
       }
       if (!candidates.has(key) && candidates.size >= budget) { stoppedEarly = true; break; }
+      const adding = candidates.has(key) || limit === null ? 0 : JSON.stringify(job).length + BOARD_ROW_LINE_OVERHEAD;
+      if (adding > 0 && atLimit(adding)) { full = true; stoppedEarly = true; break; }
+      pendingBytes += adding;
       const stored = state.rows.get(key);
       const entry = {
         key, job, mark, streamId, runId: typeof record.runId === 'string' ? record.runId : null, wasShown: stored?.state === 'scored',
@@ -271,7 +286,7 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
     streams[streamId] = { position, atEnd, status: latestStatus || state.statuses.get(streamId) || null };
   }
   if (readFailure) throw readFailure.error;
-  return { counts, streams, done };
+  return { counts, streams, done, ...(full ? { full: { liveBytes: Number(state.liveBytes) || 0, limit } } : {}) };
 }
 
 /**

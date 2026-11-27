@@ -46,7 +46,8 @@ import { holdJobBoardIntake, jobBoardIntakeHasCandidates, jobBoardIntakeModuleIn
 import { approvedJobBoardCareerOverrideSnapshotId as boardOwnCareerSnapshotId } from '../../../../shared/src/utils/jobBoardCareerOverride.js';
 import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, reuseLiveBoardCards } from './jobboard/carryBoardView.js';
 import { getRunningApplicationDocument } from '../../../../shared/src/utils/applicationDocumentRuns.js';
-import { JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs } from '../utils/jobBoardStreamIntake.js';
+import { JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardFullModuleStatus, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs } from '../utils/jobBoardStreamIntake.js';
+import { boardFullToastContent, boardFullToastKey, boardFullToastPlan } from '../utils/boardFullToast.js';
 import { ACTIVE_JOB_SEARCH_STATES, attachCompensationRemoteResidences, unionScoredJobs, moduleCombineFingerprint, combineSignature, normalizeJobMatchScore, staleReason, isLegacyCombineSignature, emptyReplacementIneligibilityReason, shouldKeepCompletedBoardSnapshotVisible } from '../../../../shared/src/nodes/jobboard/mergeJobs';
 import { runBoardResearchStage, removedLookupEntry, MAX_BOARD_REMOVED_LOOKUPS } from './jobboard/jobBoardResearchStage.js';
 import { attachProtectedCards, consolidateJobLocations, isProtectedJobCard } from '../../../../shared/src/utils/jobLocationConsolidation';
@@ -296,7 +297,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   const updateGlobal = nav?.updateNodeDataGlobally || updateNodeData;
   const addElementsGlobally = nav?.addElementsGlobally;
   const canvasFilePath = nav?.currentFile || null;
-  const { addToast } = useToast();
+  const { addToast, removeToastByDedupeKey } = useToast();
   const moduleRunQueue = useModuleRunQueue();
   const jobSearchCoordinator = useJobSearchCoordinator();
   const epoch = useEpochCancellation();
@@ -1646,6 +1647,13 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   const [intakeChecking, setIntakeChecking] = useState(false);
   // Saved listings are left to read: more jobs are on their way even if the search has stopped.
   const [intakeBacklog, setIntakeBacklog] = useState(false);
+  // How full the Board's live record is (host: boardLiveCap.js); the full toast and member boxes follow it.
+  const [intakeCapacity, setIntakeCapacityState] = useState(null);
+  const setIntakeCapacity = useCallback((next) => {
+    if (!next || typeof next !== 'object') return;
+    const shown = value => (value ? `${value.full}|${value.fullSince}|${value.stopped}|${value.stoppedSince}|${value.stopAtCap}` : '');
+    setIntakeCapacityState(previous => (shown(previous) === shown(next) ? previous : next));
+  }, []);
   const intakeStreamKey = connectedModuleIds.join('\n');
   const boardCareerSnapshotIdForIntake = boardOwnCareerSnapshotId(data) || null;
   const dismissedKeysRef = useRef(data.dismissedJobKeys);
@@ -1673,6 +1681,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // An answer overtaken by a newer one is dropped.
       if (stopped || !state?.success || order < applied) return;
       applied = order;
+      setIntakeCapacity(state.capacity);
       if (!state.unchanged) {
         known = state.revision ?? null;
         setJobBoardIntakeState(id, state);
@@ -1712,6 +1721,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     const tick = async () => {
       if (stopped) return;
       let done = true;
+      let full = false;
       // A batch of new listings can take minutes to judge: say so, and keep the
       // search's own status current meanwhile.
       const slow = setInterval(() => { if (!stopped) { setIntakeChecking(true); poll(); } }, 8_000);
@@ -1732,12 +1742,16 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           if (stopped) return;
           if (!result?.success) throw new Error(result?.error || 'The Job Board could not take new listings.');
           done = result.done === true;
-          setIntakeBacklog(!done);
+          // Full: nothing was read, and the listings wait in the stream; it is not a backlog being judged.
+          full = !!result.full;
+          setIntakeCapacity(result.capacity);
+          setIntakeBacklog(!done && !full);
           failures = 0;
           setIntakeNotice(null);
           const changed = Object.entries(result.counts || {}).some(([key, value]) => key !== 'unchanged' && key !== 'read' && value > 0);
           if (changed || Object.keys(result.streams || {}).length > 0) await refresh();
-          if (done && !stopped) await retryUnscored(result.summary);
+          // Listings it already holds are still judged while it is full.
+          if ((done || full) && !stopped) await retryUnscored(result.summary);
         }
       } catch (error) {
         if (stopped) return;
@@ -1750,14 +1764,35 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         clearInterval(slow);
         if (!stopped) setIntakeChecking(false);
       }
-      if (!stopped) timer = setTimeout(tick, nextJobBoardIntakeDelayMs({ done, failures }));
+      if (!stopped) timer = setTimeout(tick, nextJobBoardIntakeDelayMs({ done, failures, full }));
     };
     refresh().catch(() => {}).finally(() => { if (!stopped) tick(); });
     return () => {
       stopped = true; if (timer) clearTimeout(timer); setIntakeBacklog(false); setIntakeChecking(false);
       if (intakeRefreshRef.current === poll) intakeRefreshRef.current = null;
     };
-  }, [boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, getNodes, id, intakeStreamKey]);
+  }, [boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, getNodes, id, intakeStreamKey, setIntakeCapacity]);
+  // While the Board reads nothing, its member boxes say their listings wait, not where the search is.
+  const intakeStopped = intakeCapacity?.stopped === true;
+  const streamStatusModules = useMemo(
+    () => (intakeStopped ? executionOrderedModules.map(jobBoardFullModuleStatus) : executionOrderedModules),
+    [executionOrderedModules, intakeStopped],
+  );
+  // The full Board's sticky toast: one per full episode, kept dismissed across a restart (boardFullToast.js).
+  const savedFullToast = data.boardFullToast;
+  useEffect(() => {
+    const key = boardFullToastKey(id);
+    const plan = boardFullToastPlan({ capacity: intakeCapacity, saved: savedFullToast, now: Date.now() });
+    if (!plan.show) { removeToastByDedupeKey?.(key); return; }
+    if (plan.markShown) {
+      updateGlobal(id, node => ({ boardFullToast: { ...(node?.data?.boardFullToast || {}), episode: plan.episode, shownAt: Date.now() } }));
+    }
+    addToast({
+      ...boardFullToastContent(intakeCapacity),
+      dedupeKey: key,
+      onDismiss: () => updateGlobal(id, node => ({ boardFullToast: { ...(node?.data?.boardFullToast || {}), dismissedAt: Date.now() } })),
+    });
+  }, [addToast, id, intakeCapacity, removeToastByDedupeKey, savedFullToast, updateGlobal]);
   // Board preferences just turned on: read the listings below 70 and those ruled out now, not at the next change.
   useEffect(() => {
     intakeOverrideActiveRef.current = intakeOverrideActive;
@@ -3510,7 +3545,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       </div>
 
       <JobBoardStreamStatus
-        modules={executionOrderedModules}
+        modules={streamStatusModules}
         summary={intakeSnapshot.summary}
         // A build that stopped on a problem says so here; nothing else shows it now.
         notice={intakeNotice || (combining ? null : recoveryError)}

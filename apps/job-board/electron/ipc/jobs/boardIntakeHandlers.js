@@ -13,7 +13,7 @@ import { normalizeText } from '../../../../../shared/src/utils/jobLocationConsol
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { filterNonEnglishJobs } from '../../../../../shared/src/utils/jobLanguage.js';
 import { logger } from '../../../../../shared/electron/logger.js';
-import { readJobListingStream, readLatestJobListingStreamStatus } from '../../../../../shared/electron/ipc/jobListingStream.js';
+import { readJobListingStream, readJobListingStreamHolds, readLatestJobListingStreamStatus, setJobListingStreamHolds } from '../../../../../shared/electron/ipc/jobListingStream.js';
 import { evaluateJobPreferences, screenJobRolesByTitle } from '../../../../../shared/electron/ipc/jobPreferences.js';
 import { needsRoleScreen } from '../../../../../shared/electron/ipc/jobs/pageTitleScreen.js';
 import { getJobRoleScreenVerdictStore } from '../../../../../shared/electron/ipc/jobRoleScreenVerdicts.js';
@@ -30,6 +30,9 @@ import {
 } from './boardListingStore.js';
 import { BOARD_BODY_TRIM_EVERY_MS, runBoardBodyTrimPass } from './boardBodyTrim.js';
 import { createBoardBodySources } from './boardBodyRestore.js';
+import {
+  BOARD_LIVE_TRIM_RATIO, boardCapacityForWindow, boardCapacityRecords, boardLiveCapacity, boardLiveLimits, boardLiveReadLimit, boardStreamHoldsAfterStep,
+} from './boardLiveCap.js';
 import { isBigQueryOutboxConfigured } from '../../../../../shared/electron/bigquery/bigQueryOutbox.js';
 import { bigQueryMirrorDisabledByEnv } from '../../../../../shared/electron/bigquery/bigQueryMirror.js';
 import { getBigQueryClient } from '../../../../../shared/electron/bigquery/bigQueryClient.js';
@@ -55,6 +58,48 @@ const trimRunning = new Map();
 /** The trim pass running for a Board record now, if any (tests wait on it). */
 export function boardBodyTrimRunning(storePath) {
   return trimRunning.get(storePath) || null;
+}
+
+// Live-state cap (boardLiveCap.js): whether a Board has stream holds on file (unknown until read once per process).
+const boardHasHolds = new Map();
+const sameHolds = (a, b) => JSON.stringify(Object.entries(a || {}).map(([id, hold]) => [id, hold?.day ?? null]).sort())
+  === JSON.stringify(Object.entries(b || {}).map(([id, hold]) => [id, hold?.day ?? null]).sort());
+
+/**
+ * After a step: the Board holds its unread day of each stream while it is
+ * full, and until it has read past it, so pruning keeps the listings waiting
+ * for it. Best effort: a failed write is logged and tried at the next step.
+ */
+async function syncBoardStreamHolds({ storePath, nodeId, streamIds, streams, stopped, root = jobListingStreamRoot() }) {
+  if (!root || (!stopped && boardHasHolds.get(storePath) === false)) return;
+  const scope = path.basename(storePath);
+  try {
+    const previous = (await readJobListingStreamHolds(root))[scope] || {};
+    const next = boardStreamHoldsAfterStep({ stopped, streams, previous });
+    // A stream this step could not read keeps its hold.
+    for (const streamId of streamIds) if (previous[streamId] && !streams?.[streamId] && !next[streamId]) next[streamId] = previous[streamId];
+    if (!sameHolds(previous, next)) {
+      const written = await setJobListingStreamHolds(root, scope, next, { now: Date.now() });
+      if (!written) { logger.warn(`[BoardIntake][${nodeId}] the Board is full but could not hold its unread stream days (the streams are not open in this process)`); return; }
+    }
+    boardHasHolds.set(storePath, Object.keys(next).length > 0);
+  } catch (error) {
+    logger.warn(`[BoardIntake][${nodeId}] stream holds not saved: ${error?.message || error}`);
+  }
+}
+
+/** Drop a Board's holds on one stream (`streamId`), or on all of them (null). */
+async function forgetBoardStreamHolds({ storePath, nodeId, streamId = null, root = jobListingStreamRoot() }) {
+  if (!root || boardHasHolds.get(storePath) === false) return;
+  const scope = path.basename(storePath);
+  try {
+    const previous = (await readJobListingStreamHolds(root))[scope] || {};
+    const next = streamId ? Object.fromEntries(Object.entries(previous).filter(([id]) => id !== streamId)) : {};
+    if (!sameHolds(previous, next) && await setJobListingStreamHolds(root, scope, next, { now: Date.now() })) boardHasHolds.set(storePath, Object.keys(next).length > 0);
+    else if (sameHolds(previous, next)) boardHasHolds.set(storePath, Object.keys(next).length > 0);
+  } catch (error) {
+    logger.warn(`[BoardIntake][${nodeId}] stream holds not removed: ${error?.message || error}`);
+  }
 }
 
 let bodySourcesCache = null;
@@ -172,6 +217,8 @@ export function boardSeenLoaders({ canvasFilePath, nodeId = null }) {
 export function registerBoardIntakeHandlers(ctx) {
   const { handleSafe, resolvePinnedScoringInputForHandler, runScoreBatch, runGapReview } = ctx;
   const bodySources = typeof ctx.boardBodySources === 'function' ? ctx.boardBodySources : defaultBoardBodySources;
+  // The live-state limits (boardLiveCap.js); a test passes small ones.
+  const liveLimits = typeof ctx.boardLiveLimits === 'function' ? ctx.boardLiveLimits : boardLiveLimits;
 
   /**
    * After an idle, caught-up step: one trim pass in the background, at most
@@ -304,6 +351,10 @@ export function registerBoardIntakeHandlers(ctx) {
     let result;
     let rejudged = null;
     let rejudgedLeft = 0;
+    // Full: no stream record is read, so new listings wait in the stream (boardLiveCap.js).
+    const limits = liveLimits();
+    const capacityBefore = boardLiveCapacity(state, { limits });
+    let readStreamIds = [];
     try {
     // A member this Board is connected to may also be on a Coordinator's
     // stream: that stream is read too, but judged only for the connected members.
@@ -313,10 +364,11 @@ export function registerBoardIntakeHandlers(ctx) {
       result = await runBoardReevaluationStep({ state, select: (row, run) => REEVALUATION_SELECTORS[reevaluate](row, run, boardCareer), deletedKeys, careerSnapshotId: boardCareer, deps,
         ...(coordinatorIds.length > 0 ? { connectedMembers: connectedIds } : {}) });
     } else {
+      readStreamIds = coordinatorIds.length > 0 ? normalizedIds([...connectedIds, ...coordinatorIds]) : connectedIds;
       result = await runBoardIntakeStep({
-        streamIds: coordinatorIds.length > 0 ? normalizedIds([...connectedIds, ...coordinatorIds]) : connectedIds,
+        streamIds: readStreamIds,
         ...(coordinatorIds.length > 0 ? { connectedMembers: connectedIds, coordinatorMembers: await coordinatorMemberLists(coordinatorIds) } : {}),
-        state, deletedKeys, careerSnapshotId: boardCareer, deps });
+        state, deletedKeys, careerSnapshotId: boardCareer, deps, liveBytesLimit: boardLiveReadLimit(capacityBefore) });
       // New listings first; then one round of those judged by criteria that are not their run's.
       // That second look must not undo the step that came before it, and one that fails waits half an hour.
       if (result.done && !(Date.now() < rejudgeNotBefore.get(storePath))) try {
@@ -339,6 +391,17 @@ export function registerBoardIntakeHandlers(ctx) {
       throw error;
     }
     await compactBoardListingStore(storePath, { now: Date.now() }).catch(() => false);
+    // The full and stopped episodes are saved with the record, so a restart sees the same ones.
+    const capacityAt = Date.now();
+    const capacity = boardLiveCapacity(await loadBoardListingState(storePath), { limits, stoppedNow: !reevaluate && !!result.full });
+    const episodeRecords = boardCapacityRecords(capacity, capacityAt);
+    if (episodeRecords.length > 0) {
+      await appendBoardListingRecords(storePath, episodeRecords, { now: capacityAt });
+      if (capacity.full && capacity.fullSince === null) logger.warn(`[BoardIntake][${nodeId}] the Board is full (${Math.round(capacity.liveBytes / 1048576)} MB of ${Math.round(capacity.cap / 1048576)} MB)`);
+      if (capacity.stopped && capacity.stoppedSince === null) logger.warn(`[BoardIntake][${nodeId}] new listings now wait in the job stream: the Board holds ${Math.round(capacity.liveBytes / 1048576)} MB (limit ${Math.round(capacity.stopAt / 1048576)} MB)`);
+      if (!capacity.stopped && capacity.stoppedSince !== null) logger.info(`[BoardIntake][${nodeId}] there is room again: listings waiting in the job stream are taken, oldest first`);
+    }
+    if (!reevaluate) await syncBoardStreamHolds({ storePath, nodeId, streamIds: readStreamIds, streams: result.streams, stopped: capacity.stopped || !!result.full });
     const summary = summarizeBoardListingState(await loadBoardListingState(storePath));
     const { counts } = result;
     const worked = counts.read > counts.unchanged;
@@ -354,9 +417,13 @@ export function registerBoardIntakeHandlers(ctx) {
       logger.info(`[BoardIntake][${nodeId}] step judged ${counts.read - counts.unchanged} listing(s) in ${record.durationMs}ms: ${counts.scored} scored, ${counts.filtered} filtered, ${counts.role} wrong role, ${counts.waiting} waiting, ${counts.unscored} unscored, ${counts.seen} already seen, ${counts.applied} applied, ${counts.deleted} deleted, ${counts.language} other language, ${counts.settings || 0} dropped by search settings; ${result.done ? 'caught up' : 'more to read'}`);
     }
     if (rejudged) logger.info(`[BoardIntake][${nodeId}] of those, ${rejudged.read} were judged again by their search's own preferences: ${rejudged.scored} scored, ${rejudged.filtered} filtered, ${rejudged.role} wrong role; ${rejudgedLeft} left`);
-    // Caught up with nothing new: hidden rows whose text BigQuery holds may give it back (in the background).
-    if (!reevaluate && result.done === true && !worked) startBodyTrim({ storePath, nodeId, trim });
-    return { success: true, ...result, summary };
+    // Caught up with nothing new, or near the cap: hidden rows whose text BigQuery holds may give it back (in the background).
+    if (!reevaluate && ((result.done === true && !worked) || capacity.liveBytes >= capacity.cap * BOARD_LIVE_TRIM_RATIO)) startBodyTrim({ storePath, nodeId, trim });
+    const { full: _full, ...rest } = result;
+    return {
+      success: true, ...rest, summary, capacity: boardCapacityForWindow(capacity, capacityAt),
+      ...(result.full ? { full: { liveBytes: capacity.liveBytes, cap: capacity.stopAt } } : {}),
+    };
   }, { logTaskRegistration: false });
 
   // What the Board holds now: the scored listings its cards are built from
@@ -372,7 +439,9 @@ export function registerBoardIntakeHandlers(ctx) {
     const state = await loadBoardListingState(storePath);
     // Copying every listing to the window for nothing freezes it for a moment each time.
     const revision = { id: state.id, all: state.revision, rows: state.rowsRevision };
-    if (known?.id === revision.id && known.all === revision.all) return { success: true, unchanged: true, revision };
+    // How full the Board is (the toast and member boxes follow it); computed from the record, so it is cheap.
+    const capacity = boardCapacityForWindow(boardLiveCapacity(state, { limits: liveLimits() }), Date.now());
+    if (known?.id === revision.id && known.all === revision.all) return { success: true, unchanged: true, revision, capacity };
     // A Coordinator's stream status is its members' status: the Board shows it on each member box.
     const statuses = Object.fromEntries(state.statuses);
     if (state.statuses.size > 0) {
@@ -393,6 +462,7 @@ export function registerBoardIntakeHandlers(ctx) {
       rows: shown.rows,
       filtered: [],
       hiddenKeys: shown.hiddenKeys,
+      capacity,
     };
   }, { logTaskRegistration: false });
 
@@ -512,6 +582,8 @@ export function registerBoardIntakeHandlers(ctx) {
     // A removed Board's records get tombstones in BigQuery (nothing there is deleted).
     if (removeBoard === true) { await removeBoardListingStore(storePath); await releaseRemovedBoardListingStore(storePath, { log: line => logger.warn(line) }); }
     else if (typeof streamId === 'string' && streamId) await appendBoardListingRecords(storePath, [{ t: 'forget', streamId }], { now: Date.now() });
+    // A removed Board, or a stream it no longer reads, holds no stream days.
+    await forgetBoardStreamHolds({ storePath, nodeId, streamId: removeBoard === true ? null : streamId });
     return { success: true };
   });
 }

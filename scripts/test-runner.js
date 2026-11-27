@@ -259,6 +259,7 @@ import job_coordinator_solo_equivalence from './tests/job-coordinator-solo-equiv
 import job_board_intake_cache from './tests/job-board-intake-cache.js';
 import board_hide_below_threshold from './tests/board-hide-below-threshold.js';
 import board_body_trim from './tests/board-body-trim.js';
+import board_live_cap from './tests/board-live-cap.js';
 import job_board_stream_intake from './tests/job-board-stream-intake.js';
 import app_role from './tests/app-role.js';
 import app_split_move from './tests/app-split-move.js';
@@ -596,6 +597,7 @@ const testGroups = [
   ['job-board-intake-cache.js', job_board_intake_cache],
   ['board-hide-below-threshold.js', board_hide_below_threshold],
   ['board-body-trim.js', board_body_trim],
+  ['board-live-cap.js', board_live_cap],
   ['job-board-stream-intake.js', job_board_stream_intake],
   ['app-role.js', app_role],
   ['app-split-move.js', app_split_move],
