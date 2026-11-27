@@ -331,7 +331,12 @@ export default [
       assert.equal(boardFullToastPlan({ capacity, saved: dismissed, now: T0 + 30 * DAY }).show, false);
       // A new episode the same day waits; a day after the last one shows.
       const next = { ...capacity, stoppedSince: T0 + 3 * 60 * 60 * 1000 };
-      assert.equal(boardFullToastPlan({ capacity: next, saved: dismissed, now: next.stoppedSince + 1 }).show, false);
+      const held = boardFullToastPlan({ capacity: next, saved: dismissed, now: next.stoppedSince + 1 });
+      assert.equal(held.show, false);
+      // Held back by the once-a-day rule, it says when it may show, so a Board that stays stopped shows it then (as a restart would).
+      assert.equal(held.recheckAt, shown.shownAt + BOARD_FULL_TOAST_EVERY_MS);
+      assert.equal(boardFullToastPlan({ capacity: next, saved: dismissed, now: held.recheckAt }).show, true);
+      assert.equal(boardFullToastPlan({ capacity, saved: dismissed, now: T0 + 30 * DAY }).recheckAt, undefined, 'a dismissed episode asks for no recheck');
       assert.deepEqual(boardFullToastPlan({ capacity: next, saved: dismissed, now: T0 + 1 + BOARD_FULL_TOAST_EVERY_MS }), { show: true, episode: next.stoppedSince, markShown: true });
       // The words: the design's, shown only when new listings wait (at the ceiling before T2, so the same words).
       const on = boardFullToastContent(capacity);

@@ -11,7 +11,9 @@
 // `boardFullToast` = { episode, shownAt, dismissedAt } in its own data, so a
 // dismissal survives a restart and a restart shows the same toasts. A new
 // episode toasts at most once a day, so a Board that hovers at the limit does
-// not raise one every hour.
+// not raise one every hour. A new episode held back by that rule says when
+// it may show (`recheckAt`), so the Board shows it then without waiting for a
+// change of state (or a restart): the toasts match a restart's.
 
 export const BOARD_FULL_TOAST_EVERY_MS = 24 * 60 * 60 * 1000;
 
@@ -28,8 +30,9 @@ export function boardFullToastContent() {
 
 /**
  * Whether the toast shows now. `saved` is the Board node's `boardFullToast`.
- * Returns { show, episode, markShown }: `markShown` asks the caller to save
- * that this episode's toast was shown (`episode`, `shownAt`).
+ * Returns { show, episode, markShown, recheckAt? }: `markShown` asks the
+ * caller to save that this episode's toast was shown (`episode`, `shownAt`);
+ * `recheckAt` is when a new episode held back by the once-a-day rule may show.
  */
 export function boardFullToastPlan({ capacity, saved = null, now = Date.now() } = {}) {
   const episode = capacity?.stopped === true && Number.isFinite(Number(capacity.stoppedSince)) && Number(capacity.stoppedSince) > 0 ? Number(capacity.stoppedSince) : null;
@@ -40,6 +43,6 @@ export function boardFullToastPlan({ capacity, saved = null, now = Date.now() } 
   if (Number(saved?.episode) === episode) return { show: true, episode, markShown: false };
   // A new episode: at most one a day.
   const shownAt = Number(saved?.shownAt) || 0;
-  if (shownAt > 0 && now - shownAt < BOARD_FULL_TOAST_EVERY_MS) return { show: false, episode, markShown: false };
+  if (shownAt > 0 && now - shownAt < BOARD_FULL_TOAST_EVERY_MS) return { show: false, episode, markShown: false, recheckAt: shownAt + BOARD_FULL_TOAST_EVERY_MS };
   return { show: true, episode, markShown: true };
 }

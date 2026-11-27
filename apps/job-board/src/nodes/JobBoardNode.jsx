@@ -1788,10 +1788,17 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   );
   // The sticky "Board is full" toast: one per episode in which new listings wait, kept dismissed across a restart (boardFullToast.js).
   const savedFullToast = data.boardFullToast;
+  // Bumped when a new episode held back by the once-a-day rule may show, so it shows then, as after a restart.
+  const [fullToastRecheck, setFullToastRecheck] = useState(0);
   useEffect(() => {
     const key = boardFullToastKey(id);
     const plan = boardFullToastPlan({ capacity: intakeCapacity, saved: savedFullToast, now: Date.now() });
-    if (!plan.show) { removeToastByDedupeKey?.(key); return; }
+    if (!plan.show) {
+      removeToastByDedupeKey?.(key);
+      if (!Number.isFinite(plan.recheckAt)) return undefined;
+      const timer = setTimeout(() => setFullToastRecheck(value => value + 1), Math.min(2 ** 31 - 1, Math.max(1000, plan.recheckAt - Date.now() + 1000)));
+      return () => clearTimeout(timer);
+    }
     if (plan.markShown) {
       updateGlobal(id, node => ({ boardFullToast: { ...(node?.data?.boardFullToast || {}), episode: plan.episode, shownAt: Date.now() } }));
     }
@@ -1800,7 +1807,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       dedupeKey: key,
       onDismiss: () => updateGlobal(id, node => ({ boardFullToast: { ...(node?.data?.boardFullToast || {}), dismissedAt: Date.now() } })),
     });
-  }, [addToast, id, intakeCapacity, removeToastByDedupeKey, savedFullToast, updateGlobal]);
+    return undefined;
+  }, [addToast, fullToastRecheck, id, intakeCapacity, removeToastByDedupeKey, savedFullToast, updateGlobal]);
   // Board preferences just turned on: read the listings below 70 and those ruled out now, not at the next change.
   useEffect(() => {
     intakeOverrideActiveRef.current = intakeOverrideActive;
