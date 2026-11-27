@@ -21,6 +21,7 @@ import bigquery_job_streams from './tests/bigquery-job-streams.js';
 import bigquery_record_set from './tests/bigquery-record-set.js';
 import bigquery_seen_history from './tests/bigquery-seen-history.js';
 import bigquery_board_listings from './tests/bigquery-board-listings.js';
+import bigquery_query_shape from './tests/bigquery-query-shape.js';
 import marketplace_monitor from './tests/marketplace-monitor.js';
 import ai_models from './tests/ai-models.js';
 import fixtures_canvas from './tests/fixtures-canvas.js';
@@ -340,6 +341,7 @@ const testGroups = [
   ['bigquery-record-set.js', bigquery_record_set],
   ['bigquery-seen-history.js', bigquery_seen_history],
   ['bigquery-board-listings.js', bigquery_board_listings],
+  ['bigquery-query-shape.js', bigquery_query_shape],
   ['marketplace-monitor.js', marketplace_monitor],
   ['ai-models.js', ai_models],
   ['fixtures-canvas.js', fixtures_canvas],
