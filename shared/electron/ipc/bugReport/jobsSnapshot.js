@@ -3413,6 +3413,11 @@ ${scoreReadyDiffLine}- Reanalysis scoring: ${completion ? `input ${completionInp
   // Its saved snapshot keeps that candidate pool so a future preference edit
   // can re-evaluate it without scraping again; it is therefore not a
   // score-ready snapshot and must not be compared to terminal scoreReady=0.
+  // A Job Search now only sends its listings to the Job Board, which does the
+  // scoring: a completed collection-only run legitimately ends with zero
+  // score-ready rows while its saved snapshot still holds every gathered row.
+  const completedCollectionOnly = receiptCompleted
+    && receipt?.terminal?.outcome === 'collection-only';
   const completedPreferenceFiltered = receiptCompleted
     && receipt?.terminal?.outcome === 'preference-filtered'
     && expected != null
@@ -3920,7 +3925,7 @@ ${scoreReadyDiffLine}- Reanalysis scoring: ${completion ? `input ${completionInp
       gaps.push(`terminal score-ready ${receiptScoreReady} ≠ scored ${scored}`);
     }
   }
-  if (!completedPreferenceFiltered && !postCompletionAppend && receiptScoreReady != null
+  if (!completedPreferenceFiltered && !completedCollectionOnly && !postCompletionAppend && receiptScoreReady != null
     && snapshot.state === 'parseable' && snapshot.jobs != null && receiptScoreReady !== snapshot.jobs) {
     gaps.push(`terminal score-ready ${receiptScoreReady} ≠ saved score-ready ${snapshot.jobs}${savedSnapshotFailureCause()}`);
   }
@@ -5354,7 +5359,7 @@ export function buildJobRecoveryOfferSnapshot(states = []) {
         const stateLabel = visible === true ? (enabled === true ? 'enabled' : 'disabled') : 'not offered';
         return `${name}=${stateLabel}${reasons.length ? ` (${reasons.join(', ')})` : ''}`;
       };
-      return `- Hub \`${reportCorrelationDigest(state.id)}\` · state=\`${hubState}\` · peek=\`${peek}\` · offer=${offer.found === true ? 'found' : 'none'} · owner=\`${owner}\` · stage=\`${stage}\` · saved-listing finish=${offer.finishedWithSavedListings === true ? 'already selected' : 'not selected'} · banner=${offer.bannerVisible === true ? 'visible' : `not visible${bannerSuppressedBy.length ? ` (${bannerSuppressedBy.join(', ')})` : ''}`} · ${action('resume', offer.resumeVisible === true, offer.resumeEnabled === true, resumeBlockedBy)} · ${action('finish', offer.finishVisible === true, offer.finishEnabled === true, finishBlockedBy)}.`;
+      return `- Hub \`${reportCorrelationDigest(state.id)}\` · state=\`${hubState}\` · peek=\`${peek}\` · offer=${offer.found === true ? 'found' : 'none'} · owner=\`${owner}\` · stage=\`${stage}\`${offer.orphanSoloRun === true ? ' · run=orphan solo (started by this card, no Coordinator; source Solve refused)' : ''} · saved-listing finish=${offer.finishedWithSavedListings === true ? 'already selected' : 'not selected'} · banner=${offer.bannerVisible === true ? 'visible' : `not visible${bannerSuppressedBy.length ? ` (${bannerSuppressedBy.join(', ')})` : ''}`} · ${action('resume', offer.resumeVisible === true, offer.resumeEnabled === true, resumeBlockedBy)} · ${action('finish', offer.finishVisible === true, offer.finishEnabled === true, finishBlockedBy)}.`;
     });
   if (rows.length === 0) return '';
   return `

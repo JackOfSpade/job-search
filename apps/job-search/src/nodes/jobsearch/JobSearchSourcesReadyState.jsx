@@ -28,6 +28,7 @@ export function JobSearchSourcesReadyState({
   onSolveAll = null,
   onStopSolveAll = null,
   onRetryRemaining = null,
+  finishingStatus = null,
 }) {
   // A Board-owned recovery may leave the Search visible while the Board is
   // settling its durable plan. In that state the Search handler correctly
@@ -35,6 +36,7 @@ export function JobSearchSourcesReadyState({
   // run. The exact paused Board continuation still receives its callback and
   // remains able to finish scoring after its source decisions are resolved.
   const canScoreCurrent = !locked
+    && !finishingStatus
     && jobsAvailable > 0
     && typeof onScoreCurrent === 'function';
   const canSolveAll = !locked && solvableCount > 0 && typeof onSolveAll === 'function';
@@ -101,6 +103,11 @@ export function JobSearchSourcesReadyState({
         </button>
       )}
 
+      {finishingStatus && (
+        <p className="mt-3 text-amber-200/80 text-[11px] text-center px-2 leading-snug" role="status" aria-live="polite">
+          {finishingStatus}
+        </p>
+      )}
       {canScoreCurrent && (
         <button
           onClick={onScoreCurrent}

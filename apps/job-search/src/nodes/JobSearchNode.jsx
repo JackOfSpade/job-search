@@ -1474,6 +1474,32 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   // finished run's final count never lingers; the render gate (hubState==='scoring')
   // also hides it outside the scoring phase.
   const [scoringProgress, setScoringProgress] = useState(null);
+  // What a paused search is doing between "Score current results" (or the last
+  // Skip) and its finished state. The hub stays 'sources-ready' throughout, so
+  // without this the card looks unchanged for the whole send to the Job Board.
+  const [finishingStatus, setFinishingStatus] = useState(null);
+  const finishingDepthRef = useRef(0);
+  // A depth count, not a flag: a second press while one runs returns 'busy' at
+  // once, and its exit must not clear the first press's status. The status is
+  // set before the first await, so the button is gone on the next paint.
+  const withFinishingStatus = useCallback((run) => {
+    finishingDepthRef.current += 1;
+    if (finishingDepthRef.current === 1) setFinishingStatus('Finishing this search…');
+    const settle = () => {
+      finishingDepthRef.current -= 1;
+      if (finishingDepthRef.current === 0) setFinishingStatus(null);
+    };
+    let result;
+    try {
+      result = run();
+    } catch (error) {
+      settle();
+      throw error;
+    }
+    if (result && typeof result.then === 'function') return result.finally(settle);
+    settle();
+    return result;
+  }, []);
   useEffect(() => {
     if (!window.electronAPI?.onScoringProgress) return undefined;
     return window.electronAPI.onScoringProgress((payload) => {
@@ -2409,6 +2435,9 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     };
     // A failure here leaves the run unfinished with its listings kept, so Try
     // again sends them; it must never look finished while listings are missing.
+    if (finishingDepthRef.current > 0) {
+      setFinishingStatus(`Sending ${jobs.length} listing${jobs.length === 1 ? '' : 's'} to the Job Board…`);
+    }
     const sentToBoard = await sendListings({
       jobs, jobRunId, careerSnapshotId: admittedCareerSnapshotId, jobPreferences: activeJobPreferences,
       jobPreferencePlan: jobPreferencesInterpretation, locationSnapshot: effectiveLocationSnapshot, finished: true,
@@ -3711,9 +3740,9 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         // resumeScoring scores pendingJobs, or finishes in empty 'done' when
         // none were collected — so skipping the last blocked source never
         // leaves the hub stuck on the paused screen.
-        const continuation = resumeScoringRef.current?.({
+        const continuation = withFinishingStatus(() => resumeScoringRef.current?.({
           queueManagedExternally: Array.isArray(e.detail?.continuationPromises),
-        });
+        }));
         if (continuation && Array.isArray(e.detail?.continuationPromises)) {
           e.detail.continuationPromises.push(Promise.resolve(continuation));
         }
@@ -3721,7 +3750,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     };
     document.addEventListener('job-source-skip', onSkip);
     return () => document.removeEventListener('job-source-skip', onSkip);
-  }, [getEdges, getNodes, id, updateGlobal, scheduleCleanSourceCardDismiss]);
+  }, [getEdges, getNodes, id, updateGlobal, scheduleCleanSourceCardDismiss, withFinishingStatus]);
 
   // A browser Solve that could not open/navigate (or returned unresolved)
   // still needs to put back the warning optimistically removed by
@@ -3943,9 +3972,9 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         scheduleCleanSourceCardDismiss('all-blocks-resolved');
         // resumeScoring scores the merged jobs, or finishes in empty 'done' if
         // the resolve cleared the last block but yielded nothing to score.
-        const continuation = resumeScoringRef.current?.({
+        const continuation = withFinishingStatus(() => resumeScoringRef.current?.({
           queueManagedExternally: Array.isArray(e.detail?.continuationPromises),
-        });
+        }));
         if (continuation && Array.isArray(e.detail?.continuationPromises)) {
           e.detail.continuationPromises.push(Promise.resolve(continuation));
         }
@@ -3953,7 +3982,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     };
     document.addEventListener('job-source-resolved', onResolved);
     return () => document.removeEventListener('job-source-resolved', onResolved);
-  }, [getNode, sendListings, getEdges, getNodes, id, updateGlobal, scheduleCleanSourceCardDismiss]);
+  }, [getNode, sendListings, getEdges, getNodes, id, updateGlobal, scheduleCleanSourceCardDismiss, withFinishingStatus]);
 
   // Optimistic counterpart to onResolved: JobSourceCardNode dispatches this the
   // instant the user clicks Solve (before the resolve runs). Drop the matching
@@ -4037,8 +4066,12 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       detail: { hubId: id },
     }));
     scheduleCleanSourceCardDismiss('score-current-results');
-    resumeScoring();
-  }, [addToast, id, data, getNode, updateGlobal, resumeScoring, scheduleCleanSourceCardDismiss]);
+    // A refusal used to be dropped here, so the button looked dead.
+    void withFinishingStatus(() => resumeScoring()).then((outcome) => {
+      if (!outcome?.error || ['completed', 'busy', 'cancelled'].includes(outcome.status)) return;
+      addToast({ title: 'Search Not Finished', description: outcome.error, type: 'error', dedupeKey: `job-search-score-current:${id}` });
+    });
+  }, [addToast, id, data, getNode, updateGlobal, resumeScoring, scheduleCleanSourceCardDismiss, withFinishingStatus]);
 
   // A Job Search card never starts a provider search by itself, and connecting
   // a Board is not a search trigger either: a persisted legacy file path stays
@@ -4625,6 +4658,14 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                 ? live.scrapeWarnings
                 : (Array.isArray(scrapeWarningsRef.current) ? scrapeWarningsRef.current : []),
               jobRunId: live.jobRunId ?? resetData.jobRunId ?? null,
+              // Scoring the kept listings after a restart re-reads these. The
+              // base patch above nulls them; dropping pendingCareerSnapshotId
+              // left a restarted search that could never finish (2026-11-27).
+              pendingCareerSnapshotId: live.pendingCareerSnapshotId ?? null,
+              pendingCareerData: live.pendingCareerData ?? null,
+              pendingJobPreferences: live.pendingJobPreferences ?? null,
+              pendingJobPreferencePlan: live.pendingJobPreferencePlan ?? null,
+              pendingJobPreferencesInterpretation: live.pendingJobPreferencesInterpretation ?? null,
             } : {}),
           };
         });
@@ -7434,7 +7475,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       return;
     }
     if (failedOperation === 'resume-scoring') {
-      resumeScoring();
+      void withFinishingStatus(() => resumeScoring());
       return;
     }
     // A failed search is retried from the Job Search Coordinator that ran it; this card has no
@@ -7442,7 +7483,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     if (failedOperation === 'rerun' || failedOperation === 'resume-run') {
       addToast({ title: 'Run it from the Coordinator', description: 'Searches start from a Job Search Coordinator.', type: 'info' });
     }
-  }, [addToast, canvasFilePath, data.locked, epoch, getNode, id, moduleRunQueue, retryTerminalFinalization, settleManualAiRetirement, updateGlobal, handleResumeSavedScrape, resumeScoring]);
+  }, [addToast, canvasFilePath, data.locked, epoch, getNode, id, moduleRunQueue, retryTerminalFinalization, settleManualAiRetirement, updateGlobal, handleResumeSavedScrape, resumeScoring, withFinishingStatus]);
 
   // A Board from an older build may already have combined this exact result
   // while leaving the Search's terminal marker behind. Finish only its
@@ -7515,6 +7556,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         owner: !resumeOffer ? 'none' : resumeOffer.nodeId === id ? 'current-hub' : resumeOffer.nodeId ? 'other-hub' : 'unknown',
         stage: ['searching', 'gathered'].includes(resumeOffer?.stage) ? resumeOffer.stage : 'unknown',
         finishedWithSavedListings: resumeOffer?.collectionDisposition === 'user-finished-partial',
+        // A run this card started on its own: its source cards refuse Solve (nothing may contact a job site for it).
+        orphanSoloRun,
         bannerVisible: showUnfinishedRunBanner,
         bannerSuppressedBy: showUnfinishedRunBanner ? [] : recoveryBannerReasons,
         // This card no longer resumes or finishes a search: a Job Search Coordinator owns both.
@@ -7527,7 +7570,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       },
     });
     return () => EventLogger.unregisterNodeState(id);
-  }, [id, recoveryBannerReasons, recoveryPeek?.status, resumeOffer, showUnfinishedRunBanner]);
+  }, [id, orphanSoloRun, recoveryBannerReasons, recoveryPeek?.status, resumeOffer, showUnfinishedRunBanner]);
   const shouldShowSavedAnalysisPanel = !!savedAnalysisMeta && !showUnfinishedRunBanner;
   // A current completed run already has the Done-state “Re-evaluate Saved
   // Jobs” action. Do not put a second, ambiguously named snapshot re-score
@@ -8107,6 +8150,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
               // promising to solve it would open a window that cannot help.
               // Solving a blocked source belongs to the Coordinator's source cards.
               onScoreCurrent={handleScoreCurrentResults}
+              finishingStatus={finishingStatus}
               onClearCareerFiles={handleClearCareerFiles}
             />
             {savedAnalysisPanel && (

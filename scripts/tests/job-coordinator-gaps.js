@@ -236,6 +236,54 @@ export default [
     },
   },
   {
+    // Reported 2026-11-27: Solve on an orphan run's blocked source cards failed with
+    // "restart checkpoint could not be committed (operation-superseded)" because the run's
+    // authority was revoked and it can never contact a provider again.
+    name: 'orphan run: its source cards refuse Solve with a reason before any checkpoint, and keep Skip',
+    async run() {
+      const card = read('apps/job-search/src/nodes/JobSourceCardNode.jsx');
+      assert.ok(card.includes("import { isOrphanSoloManifest } from '../../../../shared/src/utils/jobOrphanSoloManifest';"));
+      const inspect = slice(card, 'const inspect = async () => {', 'publishReadiness(\'pending\');');
+      assert.ok(inspect.includes("publishReadiness(savedReady && isOrphanSoloManifest(run, data.hubId)\n          ? 'orphan'"), 'only a gathered orphan run is marked; an ungathered one stays fenced');
+      assert.ok(card.includes('if (!orphanSoloRunFence && employerPostingReadOnSkip(data.sourceId, warning)'), 'Skip does not start an employer read that Solve would refuse');
+      const fences = slice(card, 'const savedRecoveryFence = needsSavedRecoveryProof', 'const sourceOwnershipBlocked');
+      assert.ok(fences.includes("!['ready', 'orphan'].includes(providerRecoveryReadiness.status)"), 'an orphan run does not fence Skip');
+      assert.ok(fences.includes("providerRecoveryReadiness.status === 'orphan'"));
+      assert.ok(fences.includes('const resolverActionDisabled = resolving || hubLocked || hubCleanupBlocked || orphanSoloRunFence'), 'Solve is disabled');
+      const solve = slice(card, 'const handleSolve = async', 'const continuationOperation =');
+      const fence = solve.indexOf('if (orphanSoloRunFence) {');
+      assert.ok(fence > 0, 'a stale click is refused too');
+      assert.ok(fence < solve.indexOf('acquireModuleRun('), 'before the lane, the browser or the checkpoint');
+      assert.ok(solve.slice(fence, fence + 400).includes("finishSolveRequest('orphan-solo-run')"), 'a Solve-all driver is released');
+      assert.match(card, /const ORPHAN_SOLO_SOLVE_NOTE = '[^']*Job Search Coordinator[^']*Skip[^']*';/u);
+      assert.ok(card.includes('note={orphanSoloRunFence\n          ? ORPHAN_SOLO_SOLVE_NOTE'), 'the card says why');
+      const node = read('apps/job-search/src/nodes/JobSearchNode.jsx');
+      assert.ok(slice(node, 'jobRecoveryOffer: {', '});').includes('orphanSoloRun,'), 'the bug report sees the orphan run');
+    },
+  },
+  {
+    // Reported 2026-11-27: "Score current results" sent 9321 listings to the Board with the card
+    // unchanged, so it looked dead and could be pressed again; a refusal was dropped silently.
+    name: 'finishing a paused search hides Score current results, says what it is doing, and reports a refusal',
+    async run() {
+      const node = read('apps/job-search/src/nodes/JobSearchNode.jsx');
+      const helper = slice(node, 'const withFinishingStatus = useCallback', '}, []);');
+      assert.ok(helper.includes("if (finishingDepthRef.current === 1) setFinishingStatus('Finishing this search…');"), 'set before the first await');
+      assert.ok(helper.includes('if (finishingDepthRef.current === 0) setFinishingStatus(null);'), 'a busy second press cannot clear the first');
+      assert.ok(helper.includes('return result.finally(settle);'));
+      assert.equal((node.match(/withFinishingStatus\(\(\) => resumeScoringRef\.current\?\.\(\{/gu) || []).length, 2, 'last Skip and last Solve');
+      const score = slice(node, 'const handleScoreCurrentResults = useCallback', 'scheduleCleanSourceCardDismiss, withFinishingStatus]);');
+      assert.ok(score.includes('void withFinishingStatus(() => resumeScoring()).then((outcome) => {'));
+      assert.ok(score.includes("['completed', 'busy', 'cancelled'].includes(outcome.status)"), 'only a real refusal is shown');
+      assert.ok(score.includes("title: 'Search Not Finished', description: outcome.error"));
+      assert.ok(node.includes("setFinishingStatus(`Sending ${jobs.length} listing${jobs.length === 1 ? '' : 's'} to the Job Board…`);"));
+      assert.ok(node.includes('finishingStatus={finishingStatus}'));
+      const view = read('apps/job-search/src/nodes/jobsearch/JobSearchSourcesReadyState.jsx');
+      assert.ok(view.includes('&& !finishingStatus\n'), 'the button is gone while it runs');
+      assert.ok(view.includes('role="status" aria-live="polite">\n          {finishingStatus}'));
+    },
+  },
+  {
     name: 'a discarded legacy solo continuation is announced once on the card that lists it',
     async run() {
       const node = read('apps/job-search/src/nodes/JobSearchNode.jsx');

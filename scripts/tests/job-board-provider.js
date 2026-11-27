@@ -1934,6 +1934,12 @@ export default [
         && preserve.includes('pendingJobs: Array.isArray(live.pendingJobs)')
         && preserve.includes('scrapeWarnings: Array.isArray(live.scrapeWarnings)'),
       'the persisted patch must write back the paused hub state, pending rows and warnings so a restart reopens the same Solve web');
+      // 2026-11-27: the base patch nulled these and the keep branch did not restore them, so a
+      // restarted search kept its listings but Score current results refused it forever.
+      const keepPatch = preserve.slice(preserve.indexOf('...(keepSourcesReadyOnQuit ? {'));
+      for (const field of ['pendingCareerSnapshotId', 'pendingCareerData', 'pendingJobPreferences', 'pendingJobPreferencePlan', 'pendingJobPreferencesInterpretation']) {
+        assert(keepPatch.slice(0, keepPatch.indexOf('} : {}),')).includes(`${field}: live.${field} ?? null,`), `a quit keeps ${field} for the restarted finish`);
+      }
       const afterCleanup = reset.slice(cleanupAt, reset.indexOf('return { success: true, settled: true };', cleanupAt));
       assert(afterCleanup.indexOf('setResumeOffer(stoppedOffer);') >= 0
         && afterCleanup.indexOf('setResumeOffer(stoppedOffer);') < afterCleanup.indexOf('if (!keepSourcesReadyOnQuit) {')

@@ -17,6 +17,7 @@ import { isJobWorkflowDeletionPending } from '../../../../shared/src/utils/nodeD
 import { useUnmountEffect } from '../../../../shared/src/hooks/useUnmountEffect';
 import { moduleFingerprint } from '../../../../shared/src/nodes/jobboard/mergeJobs';
 import { normalizedJobCareerSnapshotId } from '../../../../shared/src/utils/jobCareerSnapshotBinding';
+import { isOrphanSoloManifest } from '../../../../shared/src/utils/jobOrphanSoloManifest';
 import {
   JOB_CONTINUATION_RECEIPTS_FIELD,
   findJobContinuationAppliedReceipt,
@@ -31,6 +32,8 @@ import {
 // the cap on how many blocked URLs the backend will ever queue for one source
 // — so the walk can never outlive its own queue.
 const SOLVE_WALK_MAX_PASSES = 24;
+// What a source card says when its run was started by a Job Search on its own.
+const ORPHAN_SOLO_SOLVE_NOTE = 'This search was started by the Job Search card on its own. Searches now start from a Job Search Coordinator, so this source cannot be solved. Skip it to go on with the listings already saved; to search again, connect a Coordinator.';
 
 function hasBlockingJobSearchCleanup(data) {
   return data?.manualAiResume?.retirementPending === true
@@ -626,6 +629,16 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
     const hubDataAtClick = getNode(data.hubId)?.data || {};
     // Every run is a Coordinator run, and a Coordinator's pairs each carry their own location, so
     // source cards send no single location (the main process reads the pair's).
+    if (orphanSoloRunFence) {
+      addToast({
+        title: 'This Search Cannot Continue',
+        description: ORPHAN_SOLO_SOLVE_NOTE,
+        type: 'info',
+        dedupeKey: `job-source-orphan:${id}`,
+      });
+      finishSolveRequest('orphan-solo-run');
+      return;
+    }
     if (hubDataAtClick.providerPhaseAwaitingResume === true || sourceActionRecoveryFenced) {
       addToast({
         title: providerRecoveryReadiness.status === 'pending' ? 'Checking Saved Recovery' : 'Resume Job Search First',
@@ -1868,7 +1881,13 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         // source action can proceed. A missing, mismatched, malformed, or
         // incomplete receipt stays fenced: it cannot mirror backend authority.
         const savedReady = exactRun && run?.stage === 'gathered';
-        publishReadiness(savedReady ? 'ready' : 'fenced');
+        // A run the Job Search started on its own (no Coordinator members) can
+        // never contact a job site again: its authority was retired when
+        // scraping moved to the Coordinator, so a Solve would only fail with
+        // `operation-superseded`. Say so instead of offering it.
+        publishReadiness(savedReady && isOrphanSoloManifest(run, data.hubId)
+          ? 'orphan'
+          : savedReady ? 'ready' : 'fenced');
       } catch {
         if (!cancelled) {
           setProviderGatheredRunId(null);
@@ -1890,15 +1909,20 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
   const needsSavedRecoveryProof = hubResolveState !== 'searching' && hasVisibleResolverControl;
   const savedRecoveryFence = needsSavedRecoveryProof && (
     providerRecoveryReadiness.proofKey !== providerRecoveryProofKey
-    || providerRecoveryReadiness.status !== 'ready'
+    || !['ready', 'orphan'].includes(providerRecoveryReadiness.status)
   );
+  // Solve contacts the job site, so it is refused for an orphan solo run. Skip
+  // stays available: it only uses the listings this run already saved.
+  const orphanSoloRunFence = needsSavedRecoveryProof
+    && providerRecoveryReadiness.proofKey === providerRecoveryProofKey
+    && providerRecoveryReadiness.status === 'orphan';
   const providerPhaseAwaitingResume = hubProviderPhaseAwaitingResume || savedRecoveryFence;
   const sourceActionRecoveryFenced = providerPhaseAwaitingResume;
   // Listing opens and platform login are safe preparation actions; only a
   // mutating resolver/continuation inherits the recovery fence and wait copy.
   const resolverBusy = (hubBusy || providerPhaseAwaitingResume)
     && !['open-external', 'login-platform'].includes(warningAction);
-  const resolverActionDisabled = resolving || hubLocked || hubCleanupBlocked
+  const resolverActionDisabled = resolving || hubLocked || hubCleanupBlocked || orphanSoloRunFence
     || resolverBusy;
   // Skipping is safe during an ordinary live search, but not while this card's
   // own resolver is queued/running: that would race its terminal warning.
@@ -2007,7 +2031,9 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         warning={warning}
         hasBlock={hasBlock}
         stopClick
-        note={savedRecoveryFence && providerRecoveryReadiness.status === 'pending'
+        note={orphanSoloRunFence
+          ? ORPHAN_SOLO_SOLVE_NOTE
+          : savedRecoveryFence && providerRecoveryReadiness.status === 'pending'
           ? 'Checking the saved Job Search recovery before source actions become available.'
           : providerPhaseAwaitingResume
           ? 'Provider collection is paused before final recovery preparation. Resume this Job Search before solving a source.'
@@ -2038,6 +2064,8 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
               className="nodrag flex-1 flex items-center justify-center gap-1 px-2 py-1 text-[9px] font-medium text-white/70 hover:text-white bg-white/5 hover:bg-white/10 transition-colors disabled:opacity-50 disabled:cursor-default border-r border-white/10"
               title={hubLocked
                 ? 'Hub is locked'
+                : orphanSoloRunFence
+                  ? ORPHAN_SOLO_SOLVE_NOTE
                 : resolverBusy
                   ? 'Source recovery is waiting for the active Job Search. Wait for processing, or Resume the search to prepare recovery.'
                 : progress?.warning?.retryLabel
@@ -2113,7 +2141,8 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
               // before it is skipped: its unread listings are looked up on the
               // employers' own sites. Once per run; the Skip itself follows
               // when that read ends, whatever it found.
-              if (employerPostingReadOnSkip(data.sourceId, warning) && employerReadRunRef.current !== sourceJobRunId) {
+              // An orphan run cannot read employer postings (that is a Solve), so its Skip skips at once.
+              if (!orphanSoloRunFence && employerPostingReadOnSkip(data.sourceId, warning) && employerReadRunRef.current !== sourceJobRunId) {
                 employerReadRunRef.current = sourceJobRunId;
                 addToast({
                   title: 'Reading Employer Postings',

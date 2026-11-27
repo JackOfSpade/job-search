@@ -2298,6 +2298,9 @@ export default [
         && direct.includes('finish=not offered (no-saved-listings)')
         && direct.includes('renderer recovery state **not mounted at capture**'),
       'the renderer offer snapshot states peek, banner, actions, blockers, and unmounted nested hubs');
+      assert(!direct.includes('run=orphan solo'), 'an ordinary run is not called an orphan');
+      const orphan = buildJobRecoveryOfferSnapshot([{ ...states[0], recoveryOffer: { ...states[0].recoveryOffer, orphanSoloRun: true } }]);
+      assert(orphan.includes('run=orphan solo (started by this card, no Coordinator; source Solve refused)'), 'an orphan run is named');
       for (const secret of ['PRIVATE QUERY', 'PRIVATE FINGERPRINT', 'PRIVATE RUN ID', nodeId, 'nested-unmounted-hub-private-id']) {
         assert(!direct.includes(secret), `recovery offer diagnostics must redact or reject ${secret}`);
       }
@@ -4461,6 +4464,36 @@ export default [
           && preferenceFilteredAssessment.includes('Taxonomy: intentionally skipped — no preference-accepted jobs reached the board.')
           && !preferenceFilteredAssessment.includes('terminal score-ready 0 ≠ saved score-ready 2'),
         'preference-filtered receipts remain recovery-valid and reconcile their retained candidate pool without inventing a scoring mismatch');
+
+        // Reported 2026-11-27: a finished collection-only run (the Board scores) was called
+        // INDETERMINATE because terminal score-ready 0 ≠ the saved gathered pool.
+        const restoreAfterCollectionOnly = {
+          snapshot: fs.readFileSync(analysisPaths.jsonPath, 'utf8'), receipt: fs.readFileSync(receiptPath, 'utf8'),
+          pipeline: telemetry.pipeline, search: telemetry.search, resolves: telemetry.resolves,
+        };
+        const collectionOnlyRunId = 'completion-run-collection-only';
+        fs.writeFileSync(analysisPaths.jsonPath, JSON.stringify({
+          runId: collectionOnlyRunId, sourceHubId: nodeId, canvasFilePath: canvas, createdAt: Date.now(), jobs: [{}, {}],
+        }), 'utf8');
+        fs.writeFileSync(receiptPath, JSON.stringify({
+          runId: collectionOnlyRunId, nodeId, startedAt: Date.now() - 5_000, completedAt: Date.now(),
+          terminal: { status: 'completed', outcome: 'collection-only', scoreReadyCount: 0 }, stagingStarted: true,
+          cleanup: { attempted: true, cleared: true },
+        }), 'utf8');
+        telemetry.pipeline = null; telemetry.search = null; telemetry.resolves = {};
+        const collectionOnlyReport = generateMarkdown({
+          description: 'Verify a completed collection-only run.', filterCode: 'FULL',
+          filterStats: { hasJobNodes: true, hasSellNodes: false, currentNodeIds: [nodeId], omittedSections: [] },
+          nodes: [{ id: nodeId, type: 'jobhub', data: {} }], edges: [], drawings: [],
+          frontEndState: { currentFile: canvas }, nodeInternals: [], nodeComponentStates: [], eventLogs: [],
+        }).markdown;
+        const collectionOnlyAssessment = collectionOnlyReport.slice(collectionOnlyReport.indexOf('## Job Completion Assessment'), collectionOnlyReport.indexOf('## Job Listing Link Diagnostics'));
+        assert(collectionOnlyReport.includes('collection-only; scoring intentionally skipped')
+          && !collectionOnlyAssessment.includes('terminal score-ready 0 ≠ saved score-ready 2'),
+        `a collection-only receipt is not compared with its gathered pool, got:\n${collectionOnlyAssessment.slice(0, 1500)}`);
+        fs.writeFileSync(analysisPaths.jsonPath, restoreAfterCollectionOnly.snapshot, 'utf8');
+        fs.writeFileSync(receiptPath, restoreAfterCollectionOnly.receipt, 'utf8');
+        Object.assign(telemetry, { pipeline: restoreAfterCollectionOnly.pipeline, search: restoreAfterCollectionOnly.search, resolves: restoreAfterCollectionOnly.resolves });
 
         const preferenceFilteredWithPristineBoard = generateMarkdown({
           description: 'A preference-filtered run does not require an untouched connected board to Combine.', filterCode: 'FULL',
@@ -10340,12 +10373,12 @@ export default [
         && sourceCard.includes('const needsSavedRecoveryProof = hubResolveState !== \'searching\' && hasVisibleResolverControl;')
         && sourceCard.includes('const providerRecoveryProofKey = `${nav?.currentFile || \'\'}\\u0000${data.hubId || \'\'}\\u0000${sourceResolveRunId || \'\'}`;')
         && sourceCard.includes('providerRecoveryReadiness.proofKey !== providerRecoveryProofKey')
-        && sourceCard.includes("providerRecoveryReadiness.status !== 'ready'")
+        && sourceCard.includes("|| !['ready', 'orphan'].includes(providerRecoveryReadiness.status)")
         && sourceCard.includes("const savedReady = exactRun && run?.stage === 'gathered';")
         && sourceCard.includes("setProviderRecoveryReadiness({ status: 'pending', proofKey: providerRecoveryProofKey });")
         && sourceCard.includes("const liveProviderBoundary = hubResolveState === 'searching'")
         && sourceCard.includes('const providerPhaseAwaitingResume = hubProviderPhaseAwaitingResume || savedRecoveryFence;')
-        && sourceCard.includes("const resolverActionDisabled = resolving || hubLocked || hubCleanupBlocked\n    || resolverBusy;")
+        && sourceCard.includes("const resolverActionDisabled = resolving || hubLocked || hubCleanupBlocked || orphanSoloRunFence\n    || resolverBusy;")
         // Ownership and cleanup gating is factored into one predicate that BOTH
         // the full Skip and the mid-walk Stop must clear; only the `resolving`
         // term is relaxed for Stop, so a walk can be stopped without committing

@@ -528,10 +528,12 @@ export default [
           if (depth === 0) break;
         }
       }
-      const title = new Function(
-        'hubLocked', 'hubBoardRecoveryOwned', 'resolverBusy', 'progress',
+      const titleFn = new Function(
+        'hubLocked', 'hubBoardRecoveryOwned', 'resolverBusy', 'progress', 'orphanSoloRunFence', 'ORPHAN_SOLO_SOLVE_NOTE',
         `return (${jobSource.slice(titleOpen + 1, titleEnd)});`,
       );
+      // An ordinary (non-orphan) run: the orphan-run title branch is not taken.
+      const title = (...args) => titleFn(...args, false, 'orphan note');
 
       // Exactly what jobs.js returns for an unconfirmed native verification:
       // no actionLabel, no page url to open — only the resume state.
@@ -696,7 +698,7 @@ export default [
         'gatheredCountRef', 'scrapeWarningsRef', 'updateGlobal', 'isJobSourceWarningGating',
         'isSameJobSourceWarningEntry', 'isDescriptionRecoveryWarningCode', 'window', 'resumeScoringRef', 'processingRunsRef',
         'scheduleCleanSourceCardDismiss', 'sourceJobKey', 'applyResolvedListingsToPendingCoverage',
-        `const SEARCH_SENDS_LISTINGS_ONLY = true; const getNode = () => null; const sendListings = async () => null;\n${jobSearch.slice(resolvedStart, resolvedEnd)}\nreturn onResolved;`,
+        `const SEARCH_SENDS_LISTINGS_ONLY = true; const getNode = () => null; const sendListings = async () => null; const withFinishingStatus = run => run();\n${jobSearch.slice(resolvedStart, resolvedEnd)}\nreturn onResolved;`,
       )(
         'hub-1',
         () => false,
