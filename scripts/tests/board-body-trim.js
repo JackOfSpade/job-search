@@ -94,7 +94,7 @@ function fakeBigQuery({ expiration = null } = {}) {
           && params.hashes.includes(row.content_hash) && params.kinds.includes(row.record_kind)).map(row => ({ dedup_key: row.dedup_key, listing_key: row.listing_key, content_hash: row.content_hash, recorded_at: row.recorded_at })) };
       }
       if (kind === '-- listing_archive:body-restore') {
-        return { rows: archive.filter(row => ms(row.recorded_at) >= ms(params.lo) && ms(row.recorded_at) < ms(params.hi) && params.ids.includes(row.dedup_key) && params.keys.includes(row.listing_key))
+        return { rows: archive.filter(row => params.days.includes(new Date(ms(row.recorded_at)).toISOString().slice(0, 10)) && params.ids.includes(row.dedup_key) && params.keys.includes(row.listing_key))
           .map(row => ({ dedup_key: row.dedup_key, listing_key: row.listing_key, content_hash: row.content_hash, text: row.record?.text ?? null })) };
       }
       if (kind === '-- folder_files:body-presence') {
@@ -282,11 +282,13 @@ export default [
         const sources = createBoardBodySources({ client });
         const result = await runBoardBodyTrimPass({ storePath, sources, protectedKeys: [], now: () => T0 + 1000 });
         assert.equal(result.trimmed, 2);
-        assert.deepEqual(client.queries.map(query => query.kind), ['-- listing_archive:body-presence']);
+        // The hash finds the candidates; their own text is then read and compared exactly.
+        assert.deepEqual(client.queries.map(query => query.kind), ['-- listing_archive:body-presence', '-- listing_archive:body-restore']);
         const state = await loadBoardListingState(storePath);
         assert.deepEqual(['k1', 'k2', 'k3', 'k4'].map(key => boardJobBodyTrimmed(state.rows.get(key).job)), [true, true, false, false]);
 
         const trimmed = ['k1', 'k2'].map(key => state.rows.get(key));
+        client.queries.length = 0;
         const back = await restoreBoardRowBodies(trimmed, { client });
         assert.equal(client.queries.filter(query => query.kind === '-- listing_archive:body-restore').length, 1, 'one batched query');
         assert.deepEqual([...back.unavailable], []);
@@ -568,12 +570,83 @@ export default [
         assert.deepEqual([...back.unavailable], []);
         assert.equal(back.restored.get(two.key).snippet, LONG);
         assert.equal(boardListingMark(back.restored.get(two.key)), two.mark);
+        // The stream folder need not be open in this process (a cold start, a release, a move):
+        // the row pins its store, so the text still comes back, in one metadata and one contents query.
+        await releaseBigQueryFolder(spec, options);
+        client.queries.length = 0;
+        const closed = await restoreBoardRowBodies([two], { client });
+        assert.deepEqual([...closed.unavailable], []);
+        assert.equal(closed.restored.get(two.key).snippet, LONG);
+        assert.deepEqual(client.queries.map(query => query.kind), ['-- folder_files:body-presence', '-- files:contents']);
+        assert.ok(ms(client.queries[0].params.since) >= T0 - 3 * DAY, 'the metadata read is pruned to the file\'s days');
       } finally {
         await releaseBigQueryFolders({ client: { tableRef: t => t, query: async () => ({ rows: [] }) }, budgetMs: 1 }).catch(() => {});
         configureJobListingStreamStorage(null);
         configureBigQueryOutbox({ root: null });
         fs.rmSync(dir, { recursive: true, force: true });
       }
+    },
+  },
+  {
+    name: 'board body trim: an archive record with the same content hash but other text (case, NFC, spacing, clipped) never confirms a trim',
+    async run() {
+      const dir = tempDir();
+      try {
+        const rows = [soloRow(1, 'filtered'), soloRow(2, 'filtered'), soloRow(3, 'filtered'), soloRow(4, 'filtered')];
+        const storePath = await store(dir, rows);
+        const client = fakeBigQuery();
+        // Same collapsed, lower-cased hash, different exact text.
+        archiveRow(client, rows[0].job, { text: LONG.toUpperCase() });
+        archiveRow(client, rows[1].job, { text: LONG.replace(/ /gu, '  ') });
+        archiveRow(client, rows[2].job, { text: LONG.slice(0, 100) });
+        // Two records of one hash: the older one holds the exact text, the newer one a case variant.
+        archiveRow(client, rows[3].job, { at: T0 - 2 * DAY });
+        archiveRow(client, rows[3].job, { at: T0 - DAY, text: LONG.toUpperCase() });
+        client.rows[client.rows.length - 1].dedup_key = 'newer-case-variant';
+        const result = await runBoardBodyTrimPass({ storePath, sources: createBoardBodySources({ client }), protectedKeys: [], now: () => T0 + 1000 });
+        assert.equal(result.trimmed, 1, result.failures.join('; '));
+        const state = await loadBoardListingState(storePath);
+        assert.deepEqual(['k1', 'k2', 'k3', 'k4'].map(key => boardJobBodyTrimmed(state.rows.get(key).job)), [false, false, false, true]);
+        const four = state.rows.get('k4');
+        assert.equal(four.job.bodyTrim.from.scrapedAt, new Date(T0 - 2 * DAY).toISOString(), 'pinned to the record that holds the exact text');
+        const back = await restoreBoardRowBodies([four], { client });
+        assert.equal(back.restored.get('k4').snippet, LONG);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board body trim: the archive restore reads only the days its records sit in, and halves the days when they pass the bytes limit',
+    async run() {
+      const dir = tempDir();
+      try {
+        const rows = [soloRow(1, 'filtered'), soloRow(2, 'filtered'), soloRow(3, 'filtered')];
+        const storePath = await store(dir, rows);
+        const client = fakeBigQuery();
+        archiveRow(client, rows[0].job, { at: T0 - 40 * DAY });
+        archiveRow(client, rows[1].job, { at: T0 - 20 * DAY });
+        archiveRow(client, rows[2].job, { at: T0 });
+        assert.equal((await runBoardBodyTrimPass({ storePath, sources: createBoardBodySources({ client }), protectedKeys: [], now: () => T0 + 1000 })).trimmed, 3);
+        const trimmed = [...(await loadBoardListingState(storePath)).rows.values()];
+        client.queries.length = 0;
+        const query = client.query;
+        // More than one day passes the limit; one day alone does not.
+        client.query = async (options) => {
+          if (options.query.startsWith('-- listing_archive:body-restore') && options.params.days.length > 1) {
+            client.queries.push({ kind: 'refused', params: options.params });
+            throw Object.assign(new Error('Query exceeded limit for bytes billed: 1073741824. 2147483648 or higher required.'), { errors: [{ reason: 'bytesBilledLimitExceeded' }] });
+          }
+          return query(options);
+        };
+        const back = await restoreBoardRowBodies(trimmed, { client });
+        assert.deepEqual([...back.unavailable], []);
+        assert.equal(back.restored.size, 3);
+        const asked = client.queries.filter(item => item.kind === '-- listing_archive:body-restore').map(item => item.params.days);
+        assert.deepEqual(asked.flat().sort(), [T0 - 40 * DAY, T0 - 20 * DAY, T0].map(at => new Date(at).toISOString().slice(0, 10)));
+        assert.ok(asked.every(days => days.length === 1), 'each day alone once the batch was refused');
+        // Another failure is not split: it throws, and no row changes.
+        client.query = async () => { throw new Error('backend error'); };
+        await assert.rejects(restoreBoardRowBodies(trimmed, { client }), /backend error/u);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
 ];

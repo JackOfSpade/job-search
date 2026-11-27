@@ -27,6 +27,59 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Bytes a body query may bill at most (the presence checks read no text; a restore bills whole stream days). */
 const BODY_MAX_BYTES_BILLED = 1024 ** 3;
 const iso = ms => new Date(Math.max(0, Number(ms) || 0)).toISOString();
+const isoDay = ms => iso(ms).slice(0, 10);
+const ARCHIVE_TEXT_TYPES = Object.freeze({ days: ['DATE'], platforms: ['STRING'], keys: ['STRING'], ids: ['STRING'] });
+
+/** A query BigQuery refused because its bound passed maximumBytesBilled (nothing was billed). */
+const isBytesLimitError = error => [error?.reason, error?.errors?.[0]?.reason, error?.response?.data?.error?.errors?.[0]?.reason].includes('bytesBilledLimitExceeded')
+  || /bytesBilledLimitExceeded|exceeded limit for bytes billed/iu.test(String(error?.message || ''));
+
+/**
+ * Archive records' text, in one query over the days that hold them. Should
+ * those days together pass the bytes limit, the days are halved and each half
+ * asked alone (a refused query bills nothing), so a long span still comes back.
+ * `wanted`: [{ recordId, platform, listingKey, days }]. Resolves to Map recordId → row.
+ */
+async function archiveTexts(client, wanted, { timeoutMs }) {
+  const out = new Map();
+  if (wanted.length === 0) return out;
+  const run = async (days) => {
+    const inDays = new Set(days);
+    const part = wanted.filter(item => item.days.some(day => inDays.has(day)));
+    if (part.length === 0) return;
+    try {
+      const { rows } = await client.query({
+        query: BOARD_ARCHIVE_RESTORE_SQL(client.tableRef(LISTING_ARCHIVE_TABLE)),
+        params: {
+          days, platforms: [...new Set(part.map(item => item.platform))], keys: [...new Set(part.map(item => item.listingKey))], ids: [...new Set(part.map(item => item.recordId))],
+        },
+        types: ARCHIVE_TEXT_TYPES,
+        maximumBytesBilled: BODY_MAX_BYTES_BILLED,
+        jobTimeoutMs: timeoutMs,
+      });
+      for (const row of rows || []) if (typeof row.text === 'string') out.set(row.dedup_key, row);
+    } catch (error) {
+      if (!isBytesLimitError(error) || days.length < 2) throw error;
+      const half = Math.ceil(days.length / 2);
+      await Promise.all([run(days.slice(0, half)), run(days.slice(half))]);
+    }
+  };
+  await client.ensureTables?.();
+  await run([...new Set(wanted.flatMap(item => item.days))].sort());
+  return out;
+}
+
+/** The days an archive row's record can sit in: its scrapedAt's day, or (none pinned) every day the trim could have confirmed. */
+function archiveRowDays(from, trimmedAt) {
+  const at = Date.parse(from?.scrapedAt);
+  if (Number.isFinite(at)) return [isoDay(at)];
+  const end = Number(trimmedAt) || Date.now();
+  const days = [];
+  for (let day = end - ARCHIVE_FALLBACK_DAYS * DAY_MS; day <= end + DAY_MS; day += DAY_MS) days.push(isoDay(day));
+  return days;
+}
+/** A row's judgement is at most 46 days after its record (boardBodyTrim.js BOARD_ARCHIVE_LOOKBACK_MS), and its row older than the trim. */
+const ARCHIVE_FALLBACK_DAYS = 47;
 
 // clustered platform, listing_key; the `record` column is not read.
 export const BOARD_ARCHIVE_PRESENCE_SQL = table => `-- listing_archive:body-presence
@@ -39,11 +92,13 @@ WHERE recorded_at >= TIMESTAMP(@since)
   AND record_kind IN UNNEST(@kinds)
 QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1`;
 
-// The pinned records' text only (recorded_at is the record's scrapedAt, so the bounds prune to its days).
+// The pinned records' text only. recorded_at is the record's scrapedAt, so the
+// days listed are exactly the partitions read (an array of DATEs prunes; a
+// lo..hi range across a batch's whole span would not be bounded).
 export const BOARD_ARCHIVE_RESTORE_SQL = table => `-- listing_archive:body-restore
 SELECT dedup_key, listing_key, content_hash, JSON_VALUE(record, '$.text') AS text
 FROM ${table}
-WHERE recorded_at >= TIMESTAMP(@lo) AND recorded_at < TIMESTAMP(@hi)
+WHERE DATE(recorded_at) IN UNNEST(@days)
   AND platform IN UNNEST(@platforms)
   AND listing_key IN UNNEST(@keys)
   AND dedup_key IN UNNEST(@ids)
@@ -69,8 +124,8 @@ export function boardBodyQueries(client, { store = 'folder:infinite-canvas-share
     },
     archiveRestore: {
       query: BOARD_ARCHIVE_RESTORE_SQL(client.tableRef(LISTING_ARCHIVE_TABLE)),
-      params: { lo: iso(since), hi: iso(Date.now() + DAY_MS), platforms: ['indeed'], keys: ['indeed:x'], ids: ['x'] },
-      types: { lo: 'STRING', hi: 'STRING', platforms: ['STRING'], keys: ['STRING'], ids: ['STRING'] },
+      params: { days: [isoDay(Date.now())], platforms: ['indeed'], keys: ['indeed:x'], ids: ['x'] },
+      types: ARCHIVE_TEXT_TYPES,
     },
     streamPresence: {
       query: BOARD_STREAM_PRESENCE_SQL(client.tableRef(FOLDER_FILES_TABLE)),
@@ -105,7 +160,11 @@ export function createBoardBodySources({ client, streamRoot = null, streamSpec =
   };
 
   const archive = {
-    /** items: [{ key, platform, listingKey, contentHash }] → Map key → { recordId, scrapedAt } */
+    /**
+     * items: [{ key, platform, listingKey, contentHash, text }] → Map key → { recordId, scrapedAt }.
+     * The content hash only finds candidates (it is taken on collapsed, lower-cased
+     * text); a record confirms a row only when its own text is the row's text exactly.
+     */
     async confirm(items, { since }) {
       const out = new Map();
       if (!items.length) return out;
@@ -120,16 +179,32 @@ export function createBoardBodySources({ client, streamRoot = null, streamSpec =
         maximumBytesBilled: BODY_MAX_BYTES_BILLED,
         jobTimeoutMs: BOARD_BODY_TRIM_TIMEOUT_MS,
       });
-      // The newest record of a key and hash; any one restores the same text.
+      // Every record of a key and hash, newest first.
       const byPair = new Map();
       for (const row of rows || []) {
         const at = Date.parse(row.recorded_at?.value ?? row.recorded_at);
+        if (!Number.isFinite(at)) continue;
         const pair = `${row.listing_key}\n${row.content_hash}`;
-        if (!byPair.has(pair) || at > byPair.get(pair).at) byPair.set(pair, { recordId: row.dedup_key, scrapedAt: Number.isFinite(at) ? new Date(at).toISOString() : null, at });
+        if (!byPair.has(pair)) byPair.set(pair, []);
+        byPair.get(pair).push({ recordId: row.dedup_key, listingKey: row.listing_key, at });
       }
+      const candidates = new Map();
       for (const item of items) {
-        const hit = byPair.get(`${item.listingKey}\n${item.contentHash}`);
-        if (hit) out.set(item.key, { recordId: hit.recordId, scrapedAt: hit.scrapedAt });
+        const records = byPair.get(`${item.listingKey}\n${item.contentHash}`);
+        if (records) candidates.set(item.key, records.slice().sort((a, b) => b.at - a.at));
+      }
+      if (candidates.size === 0) return out;
+      const platformOf = new Map(items.map(item => [item.listingKey, item.platform]));
+      const wanted = [...new Map([...candidates.values()].flat().map(record => [record.recordId, {
+        recordId: record.recordId, platform: platformOf.get(record.listingKey), listingKey: record.listingKey, days: [isoDay(record.at)],
+      }])).values()];
+      const texts = await archiveTexts(client, wanted, { timeoutMs: BOARD_BODY_TRIM_TIMEOUT_MS });
+      for (const item of items) {
+        const hit = (candidates.get(item.key) || []).find(record => {
+          const found = texts.get(record.recordId);
+          return found && found.listing_key === item.listingKey && found.text === item.text;
+        });
+        if (hit) out.set(item.key, { recordId: hit.recordId, scrapedAt: new Date(hit.at).toISOString() });
       }
       return out;
     },
@@ -201,13 +276,76 @@ export function createBoardBodySources({ client, streamRoot = null, streamSpec =
 /** A data problem in a stream day's copy (as opposed to a failed query): its rows are unavailable. */
 const isCopyProblem = error => /^BigQuery copy of /u.test(String(error?.message || ''));
 
+/** The day a stream day file is for (`<stream>/<YYYY-MM-DD>.jsonl`), as ms; null when the path names none. */
+const streamFileDay = (relPath) => {
+  const match = /(\d{4}-\d{2}-\d{2})\.jsonl$/u.exec(String(relPath || ''));
+  const at = match ? Date.parse(`${match[1]}T00:00:00Z`) : NaN;
+  return Number.isFinite(at) ? at : null;
+};
+
+/**
+ * Stream day versions from folder_files, batched: one metadata query (pruned
+ * to the days the files are for, as the trim's own check was) and one
+ * contents query for every version that BigQuery holds. Resolves to
+ * Map `${relPath}\n${sha}` → Buffer, or null for a version whose copy is
+ * missing or broken (its rows are unavailable). Throws when a query fails.
+ * The folder need not be open in this process: only its store name is read.
+ */
+async function streamVersions(client, store, versions, { timeoutMs }) {
+  const out = new Map();
+  const spec = { store };
+  const days = versions.map(version => streamFileDay(version.relPath));
+  const since = days.every(Number.isFinite) ? Math.min(...days) - 2 * DAY_MS : 0;
+  await client.ensureTables?.();
+  const { rows: meta } = await client.query({
+    query: BOARD_STREAM_PRESENCE_SQL(client.tableRef(FOLDER_FILES_TABLE)),
+    params: { since: iso(since), store, paths: [...new Set(versions.map(version => version.relPath))] },
+    types: { since: 'STRING', paths: ['STRING'] },
+    maximumBytesBilled: BODY_MAX_BYTES_BILLED,
+    jobTimeoutMs: timeoutMs,
+  });
+  const held = [];
+  for (const version of versions) {
+    const id = `${version.relPath}\n${version.sha}`;
+    if (folderVersionHeld(meta, version.relPath, version.sha) === null) out.set(id, null);
+    else held.push(version);
+  }
+  // One read per round; a round names each file once (two versions of one day go in two rounds).
+  const rounds = [];
+  for (const version of held) {
+    let round = rounds.find(list => !list.some(item => item.relPath === version.relPath));
+    if (!round) rounds.push(round = []);
+    round.push(version);
+  }
+  const read = async list => readBigQueryLazyFiles(spec, list.map(version => [version.relPath, version.sha]), { client, meta });
+  for (const round of rounds) {
+    let data = null;
+    try { data = await read(round); } catch (error) {
+      if (!isCopyProblem(error)) throw error;
+      data = null;
+    }
+    if (data) { for (const version of round) out.set(`${version.relPath}\n${version.sha}`, data.get(version.relPath) || null); continue; }
+    // A broken copy in the round: each version alone, so only its own rows are unavailable.
+    for (const version of round) {
+      try {
+        out.set(`${version.relPath}\n${version.sha}`, (await read([version])).get(version.relPath) || null);
+      } catch (error) {
+        if (!isCopyProblem(error)) throw error;
+        out.set(`${version.relPath}\n${version.sha}`, null);
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Bring back the text of trimmed rows, in one batched fetch per source: one
- * archive query for every archive row, and one read per stream day file
- * (both rows of one day share it). Throws when a query fails or the whole
- * fetch passes `timeoutMs`; then no row changes. Resolves to
- * { restored: Map key → full job, unavailable: Set key } where a row is
- * unavailable when its source no longer holds a text that reproduces its mark.
+ * archive query for every archive row (over the days its records sit in), and
+ * one metadata and one contents query for every stream day version. Throws when
+ * a query fails or the whole fetch passes `timeoutMs`; then no row changes.
+ * Resolves to { restored: Map key → full job, unavailable: Set key } where a
+ * row is unavailable when its source no longer holds a text that reproduces
+ * its mark. `streamSpec` names the stream store for a row that pins none.
  */
 export async function restoreBoardRowBodies(rows, { client, streamSpec = null, timeoutMs = BOARD_BODY_TRIM_TIMEOUT_MS } = {}) {
   const restored = new Map();
@@ -221,53 +359,43 @@ export async function restoreBoardRowBodies(rows, { client, streamSpec = null, t
   };
   const work = async () => {
     const archiveRows = list.filter(row => row.job.bodyTrim.from?.kind === 'archive' && row.job.bodyTrim.from.recordId);
-    const streamRows = list.filter(row => row.job.bodyTrim.from?.kind === 'stream' && row.job.bodyTrim.from.relPath && row.job.bodyTrim.from.contentSha256);
+    const streamRows = list.filter(row => row.job.bodyTrim.from?.kind === 'stream' && row.job.bodyTrim.from.relPath && row.job.bodyTrim.from.contentSha256
+      && (row.job.bodyTrim.from.store || streamSpec?.store));
     for (const row of list) if (!archiveRows.includes(row) && !streamRows.includes(row)) unavailable.add(row.key);
     if (archiveRows.length > 0) {
-      const times = archiveRows.map(row => Date.parse(row.job.bodyTrim.from.scrapedAt)).filter(Number.isFinite);
-      const lo = times.length ? Math.min(...times) - DAY_MS : 0;
-      const hi = times.length ? Math.max(...times) + DAY_MS : Date.now() + DAY_MS;
-      await client.ensureTables?.();
-      const { rows: found } = await client.query({
-        query: BOARD_ARCHIVE_RESTORE_SQL(client.tableRef(LISTING_ARCHIVE_TABLE)),
-        params: {
-          lo: iso(lo), hi: iso(hi), platforms: [...new Set(archiveRows.map(row => row.job.bodyTrim.from.platform))],
-          keys: [...new Set(archiveRows.map(row => row.job.bodyTrim.from.listingKey))], ids: [...new Set(archiveRows.map(row => row.job.bodyTrim.from.recordId))],
-        },
-        types: { lo: 'STRING', hi: 'STRING', platforms: ['STRING'], keys: ['STRING'], ids: ['STRING'] },
-        maximumBytesBilled: BODY_MAX_BYTES_BILLED,
-        jobTimeoutMs: timeoutMs,
-      });
-      const texts = new Map((found || []).filter(item => typeof item.text === 'string').map(item => [item.dedup_key, item]));
+      const texts = await archiveTexts(client, archiveRows.map(row => ({
+        recordId: row.job.bodyTrim.from.recordId, platform: row.job.bodyTrim.from.platform, listingKey: row.job.bodyTrim.from.listingKey,
+        days: archiveRowDays(row.job.bodyTrim.from, row.job.bodyTrim.at),
+      })), { timeoutMs });
       for (const row of archiveRows) {
         const hit = texts.get(row.job.bodyTrim.from.recordId);
         settle(row, hit && hit.listing_key === row.job.bodyTrim.from.listingKey ? boardArchiveBody(hit.text, { text: row.job.bodyTrim.text, literal: row.job.bodyTrim.literal }) : null);
       }
     }
     if (streamRows.length > 0) {
-      if (!streamSpec) { for (const row of streamRows) unavailable.add(row.key); return; }
       // Each day version is read once, straight from folder_files (a pruned or tombstoned day too).
-      const byVersion = new Map();
+      const byStore = new Map();
       for (const row of streamRows) {
         const { relPath, contentSha256 } = row.job.bodyTrim.from;
+        const store = row.job.bodyTrim.from.store || streamSpec.store;
+        if (!byStore.has(store)) byStore.set(store, new Map());
+        const versions = byStore.get(store);
         const id = `${relPath}\n${contentSha256}`;
-        if (!byVersion.has(id)) byVersion.set(id, { relPath, sha: contentSha256, rows: [] });
-        byVersion.get(id).rows.push(row);
+        if (!versions.has(id)) versions.set(id, { relPath, sha: contentSha256, rows: [] });
+        versions.get(id).rows.push(row);
       }
-      await Promise.all([...byVersion.values()].map(async ({ relPath, sha, rows: group }) => {
-        let data = null;
-        try {
-          data = (await readBigQueryLazyFiles(streamSpec, [[relPath, sha]], { client })).get(relPath) || null;
-        } catch (error) {
-          if (!isCopyProblem(error)) throw error;
-        }
-        for (const row of group) {
-          const { offset, end } = row.job.bodyTrim.from;
-          let record = null;
-          if (data && Number.isSafeInteger(offset) && Number.isSafeInteger(end) && end <= data.length && offset < end) {
-            try { record = JSON.parse(data.toString('utf8', offset, end).trim()); } catch { record = null; }
+      await Promise.all([...byStore].map(async ([store, versions]) => {
+        const data = await streamVersions(client, store, [...versions.values()], { timeoutMs });
+        for (const [id, { rows: group }] of versions) {
+          const bytes = data.get(id) || null;
+          for (const row of group) {
+            const { offset, end } = row.job.bodyTrim.from;
+            let record = null;
+            if (bytes && Number.isSafeInteger(offset) && Number.isSafeInteger(end) && end <= bytes.length && offset < end) {
+              try { record = JSON.parse(bytes.toString('utf8', offset, end).trim()); } catch { record = null; }
+            }
+            settle(row, record?.key === row.key && record.job ? boardJobBodyOf(record.job) : null);
           }
-          settle(row, record?.key === row.key && record.job ? boardJobBodyOf(record.job) : null);
         }
       }));
     }

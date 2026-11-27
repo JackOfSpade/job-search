@@ -1984,8 +1984,11 @@ before trimming, against the full body it still holds:
   archive key is `${platform}:${sourceJobKey}` (`listingArchive.js`), built
   from the row the same way. The BigQuery side must hold a text-bearing
   record (not a sighting or tombstone) with that `listing_key` and
-  `content_hash`; its `dedup_key` (the archive's `recordId`) is pinned in
-  `from`.
+  `content_hash`, and its own text must equal the row's text exactly (the
+  hash is taken on collapsed, lower-cased text, so it only finds candidates:
+  the trim pass reads the candidates' text with the restore query, over
+  their days only, and compares). Its `dedup_key` (the archive's `recordId`)
+  is pinned in `from`.
 - *Stream folder:* the stream record with the same key and mark sits at a
   known `(relPath, offset)` in a day file. The BigQuery side must hold every
   chunk of the segment that covers that offset, with the `content_sha256`
@@ -2055,15 +2058,22 @@ trimmed.
 - groups the trimmed rows by source and day, and fetches each group with one
   query:
   - archive: `JSON_VALUE(record, '$.text')` by the pinned `dedup_key`s, with
-    the presence query's filters (bills the matching records' text,
-    cluster-pruned);
+    the presence query's filters and `DATE(recorded_at) IN UNNEST(@days)`
+    over the pinned records' days only (an array of DATEs prunes; dry run on
+    `listing_events`: one day of three read 20,077,264 of 94,771,314 B), so a
+    batch whose records span months still reads only their days. A query
+    refused for the bytes limit is asked again in halves of the days;
   - stream folder: the pinned chunks read from `folder_files` directly by
     `store`, `rel_path` and `content_sha256`, not through
     `ensureFolderFiles`. The folder store skips a removed day and a
     tombstone hides it, but the chunks stay in BigQuery, so a body trimmed
     from a day pruned after 30 days is still restorable. A segment is a
     whole-day chunk (about 35 MB), so a restore bills whole days and is
-    batched by day: each day is fetched at most once per restore;
+    batched by day: each day is fetched at most once per restore, in one
+    metadata query (pruned to the files' days, as the trim's check was) and
+    one contents query for all of them. The row pins the store, so the
+    folder need not be open in the process; only a broken copy makes a row
+    unavailable;
   - events (T1): `listing_events` by `recorded_at` partition and
     `listing_key`.
 - puts the body back and checks `boardListingMark(job) === row.mark`;

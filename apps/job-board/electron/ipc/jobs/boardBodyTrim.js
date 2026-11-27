@@ -134,7 +134,8 @@ export function boardArchiveSource(row) {
   const layout = { text: fields, literal };
   const back = boardArchiveBody(text, layout);
   if (!boardSameBody(job, back) || boardListingMark(boardRestoredJob(boardTrimmedJob(job, {}), back)) !== row.mark) return null;
-  return { platform, listingKey, contentHash: boardArchiveContentHash(job), layout };
+  // `text` is what the archive record must hold exactly for the trim to be confirmed.
+  return { platform, listingKey, contentHash: boardArchiveContentHash(job), layout, text };
 }
 
 /** The text fields an archive text restores, by the layout pinned at trim time. */
