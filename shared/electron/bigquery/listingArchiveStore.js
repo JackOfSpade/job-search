@@ -95,6 +95,41 @@ export function onArchiveAppend(records) {
 
 const parse = value => { try { return JSON.parse(value); } catch { return null; } };
 
+// Both rehydrate reads run on the base table, not the *_dedup views: a filter on
+// a view cannot reach below its window and so scans the whole table. A filter
+// may sit before the QUALIFY only when every row of one dedup_key has the same
+// value for it, or the dedup could pick a row the view would not:
+//   - archive: recorded_at is scrapedAt (rowFor), and scrapedAt is in every
+//     archive recordId (listing: key|hash|readAt, tombstone: ...|time), so the
+//     time bounds go inside and prune partitions. search_key and record_kind are
+//     not in a listing's recordId, so they stay outside, as the view applied them.
+//   - coverage: searchKey is in every coverage recordId (claim and sighting), so
+//     it goes inside; the covered_* interval depends on the writer's time zone,
+//     which is not hashed, so it stays outside.
+export const LISTING_ARCHIVE_SQL = table => `-- listing_archive:rehydrate
+SELECT record FROM (
+  SELECT TO_JSON_STRING(record) AS record, search_key, record_kind, scraped_at
+  FROM ${table}
+  WHERE (@from IS NULL OR recorded_at >= TIMESTAMP(@from))
+    AND (@to IS NULL OR recorded_at < TIMESTAMP_ADD(TIMESTAMP(@to), INTERVAL 1 DAY))
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1)
+WHERE search_key = @searchKey
+  AND (@from IS NULL OR scraped_at >= TIMESTAMP(@from))
+  AND (@to IS NULL OR scraped_at < TIMESTAMP_ADD(TIMESTAMP(@to), INTERVAL 1 DAY))
+  AND (ARRAY_LENGTH(@kinds) = 0 OR record_kind IN UNNEST(@kinds))
+ORDER BY scraped_at
+LIMIT @limit`;
+
+export const LISTING_COVERAGE_SQL = table => `-- listing_coverage:rehydrate
+SELECT record FROM (
+  SELECT TO_JSON_STRING(record) AS record, covered_from, covered_to
+  FROM ${table}
+  WHERE search_key = @searchKey
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1)
+WHERE (@from IS NULL OR covered_to >= DATE(@from))
+  AND (@to IS NULL OR covered_from <= DATE(@to))
+ORDER BY covered_from, covered_to`;
+
 /**
  * Archive records of one search key scraped within [from, to] (ISO days or
  * times, either open), one per recordId, oldest first. Returns the original
@@ -103,14 +138,7 @@ const parse = value => { try { return JSON.parse(value); } catch { return null; 
 export async function queryListingArchive({ searchKey, from = null, to = null, kinds = null, limit = 100000, client = getBigQueryClient() } = {}) {
   if (typeof searchKey !== 'string' || !searchKey) throw new Error('A search key is required.');
   const { rows } = await client.query({
-    query: `SELECT TO_JSON_STRING(record) AS record
-      FROM ${client.tableRef(`${LISTING_ARCHIVE_TABLE}_dedup`)}
-      WHERE search_key = @searchKey
-        AND (@from IS NULL OR scraped_at >= TIMESTAMP(@from))
-        AND (@to IS NULL OR scraped_at < TIMESTAMP_ADD(TIMESTAMP(@to), INTERVAL 1 DAY))
-        AND (ARRAY_LENGTH(@kinds) = 0 OR record_kind IN UNNEST(@kinds))
-      ORDER BY scraped_at
-      LIMIT @limit`,
+    query: LISTING_ARCHIVE_SQL(client.tableRef(LISTING_ARCHIVE_TABLE)),
     params: { searchKey, from: day(from), to: day(to), kinds: Array.isArray(kinds) ? kinds.map(String) : [], limit: Math.max(1, Math.min(1000000, Math.trunc(limit))) },
     types: { from: 'STRING', to: 'STRING', kinds: ['STRING'] },
   });
@@ -121,12 +149,7 @@ export async function queryListingArchive({ searchKey, from = null, to = null, k
 export async function queryListingCoverage({ searchKey, from = null, to = null, client = getBigQueryClient() } = {}) {
   if (typeof searchKey !== 'string' || !searchKey) throw new Error('A search key is required.');
   const { rows } = await client.query({
-    query: `SELECT TO_JSON_STRING(record) AS record
-      FROM ${client.tableRef(`${LISTING_COVERAGE_TABLE}_dedup`)}
-      WHERE search_key = @searchKey
-        AND (@from IS NULL OR covered_to >= DATE(@from))
-        AND (@to IS NULL OR covered_from <= DATE(@to))
-      ORDER BY covered_from, covered_to`,
+    query: LISTING_COVERAGE_SQL(client.tableRef(LISTING_COVERAGE_TABLE)),
     params: { searchKey, from: day(from), to: day(to) },
     types: { from: 'STRING', to: 'STRING' },
   });
@@ -227,6 +250,10 @@ export async function queryListingCoverageSnapshot({
     let timer = null;
     const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve('timeout'), Math.max(1, timeoutMs)); timer.unref?.(); });
     const run = async () => {
+      // No recorded_at bound on the claims: covered_to <= DATE(scrapedAt) is not
+      // guaranteed for every claim shape, and coverage is off by default.
+      // Both reads cap rows with LIMIT and no ORDER BY, so which rows a cut keeps
+      // is not fixed; the cap is never reached today and `truncated` reports it.
       const claimRows = (await bq.query({
         query: `SELECT TO_JSON_STRING(record) AS record
           FROM ${bq.tableRef(LISTING_COVERAGE_TABLE)}
@@ -248,9 +275,11 @@ export async function queryListingCoverageSnapshot({
             FROM ${bq.tableRef(LISTING_COVERAGE_TABLE)}
             WHERE platform = @platform AND covered_from IS NULL AND search_key IN UNNEST(@searchKeys)
               AND scraped_at IN (SELECT TIMESTAMP(start) FROM UNNEST(@starts) AS start)
+              AND recorded_at BETWEEN TIMESTAMP(@startLo) AND TIMESTAMP(@startHi)
             LIMIT @maxRows`,
-          params: { platform: plat, searchKeys: searches, starts, maxRows: COVERAGE_SNAPSHOT_MAX_ROWS },
-          types: { searchKeys: ['STRING'], starts: ['STRING'] },
+          // recorded_at is scrapedAt (rowFor), so the starts' own span bounds the partitions exactly.
+          params: { platform: plat, searchKeys: searches, starts, startLo: starts.reduce((a, b) => (a < b ? a : b)), startHi: starts.reduce((a, b) => (a > b ? a : b)), maxRows: COVERAGE_SNAPSHOT_MAX_ROWS },
+          types: { searchKeys: ['STRING'], starts: ['STRING'], startLo: 'STRING', startHi: 'STRING' },
           maximumBytesBilled: SNAPSHOT_MAX_BYTES_BILLED,
           jobTimeoutMs: Math.max(1000, timeoutMs),
         })).rows || [];

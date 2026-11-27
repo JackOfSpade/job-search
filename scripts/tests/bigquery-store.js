@@ -326,12 +326,14 @@ export default [{
     const seen = [];
     const client = { tableRef: name => `\`p.d.${name}\``, async query(options) { seen.push(options); return { rows: [{ record: '{"recordId":"x"}' }] }; } };
     assert.deepEqual(await queryListingArchive({ searchKey: 'sk1', from: '2026-11-01', kinds: ['card'], client }), [{ recordId: 'x' }]);
-    assert.match(seen[0].query, /listing_archive_dedup/);
+    assert.match(seen[0].query, /`p\.d\.listing_archive`[\s\S]*QUALIFY ROW_NUMBER\(\) OVER \(PARTITION BY dedup_key ORDER BY ingested_at\) = 1/, 'the base table, deduped by key');
+    assert.doesNotMatch(seen[0].query, /_dedup`/);
     assert.deepEqual([seen[0].params.from, seen[0].params.to, seen[0].params.kinds], ['2026-11-01', null, ['card']]);
     await queryListingArchive({ searchKey: 'sk1', client });
     assert.deepEqual(seen[1].params.kinds, [], 'no kind filter is an empty array (the client cannot type a null array)');
     assert.deepEqual(await queryListingCoverage({ searchKey: 'sk1', to: '2026-11-30', client }), [{ recordId: 'x' }]);
-    assert.match(seen[2].query, /listing_coverage_dedup/);
+    assert.match(seen[2].query, /`p\.d\.listing_coverage`[\s\S]*QUALIFY/);
+    assert.doesNotMatch(seen[2].query, /_dedup`/);
     await assert.rejects(queryListingArchive({ client }), /search key/);
   },
 }, {

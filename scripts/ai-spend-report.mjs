@@ -138,13 +138,31 @@ function readUsageRows(file) {
   try { return parseJsonl(fs.readFileSync(file, 'utf8')); } catch { return []; }
 }
 
+/**
+ * The usage-log read. Base table, not its dedup view: a store filter on
+ * the view cannot reach below its window and scans the whole table (261 MiB
+ * billed for 11k rows; docs/bigquery-free-tier-report.md 4.3). Only the six
+ * fields summarizeAiSpend reads are extracted, in the same SELECT as the
+ * QUALIFY (10 MiB billed). `app` is not part of dedup_key, so its filter stays
+ * after the dedup, as the view applied it; a later `since` filter must too.
+ */
+export const USAGE_ROWS_SQL = records => `-- records:ai-usage
+SELECT TO_JSON_STRING(JSON_STRIP_NULLS(JSON_OBJECT('at', j_at, 'task', j_task, 'stage', j_stage,
+         'model', j_model, 'effort', j_effort, 'costUsd', j_cost))) AS row
+FROM (
+  SELECT app, recorded_at, payload.at AS j_at, payload.task AS j_task, payload.stage AS j_stage,
+         payload.model AS j_model, payload.effort AS j_effort, payload.costUsd AS j_cost
+  FROM ${records}
+  WHERE store = 'claude-task-usage'
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1)
+WHERE (@app IS NULL OR app = @app)
+ORDER BY recorded_at`;
+
 /** The usage log lives in BigQuery while the apps mirror (docs/bigquery-storage-design.md). */
-async function readBigQueryUsageRows({ app = null } = {}) {
-  const { getBigQueryClient } = await import('../shared/electron/bigquery/bigQueryClient.js');
-  const client = getBigQueryClient();
-  const { rows } = await client.query({
-    query: `SELECT TO_JSON_STRING(payload) AS row FROM ${client.tableRef('records_dedup')}
-      WHERE store = 'claude-task-usage' AND (@app IS NULL OR app = @app) ORDER BY recorded_at`,
+export async function readBigQueryUsageRows({ app = null, client = null } = {}) {
+  const bq = client || (await import('../shared/electron/bigquery/bigQueryClient.js')).getBigQueryClient();
+  const { rows } = await bq.query({
+    query: USAGE_ROWS_SQL(bq.tableRef('records')),
     params: { app },
     types: { app: 'STRING' },
   });
