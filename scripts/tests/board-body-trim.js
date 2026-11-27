@@ -397,6 +397,16 @@ export default [
         // Without a way to fetch text, trimmed rows are left alone rather than judged without it.
         const none = await runBoardReevaluationStep({ state: await loadBoardListingState(storePath), select: row => ['filtered', 'scored'].includes(row.state), careerSnapshotId: CAREER_A, deps });
         assert.equal(none.counts.read, 1, 'only the shown row with its text');
+        // BigQuery unreachable (off, offline): the rows that hold their text are still judged, the trimmed ones wait.
+        let tried = 0;
+        const down = { ...deps, restoreBodies: async () => { tried += 1; throw Object.assign(new Error('BigQuery is off'), { code: 'BODY_UNREACHABLE' }); } };
+        const before = await loadBoardListingState(storePath);
+        const partial = await runBoardReevaluationStep({ state: before, select: row => ['filtered', 'scored'].includes(row.state), careerSnapshotId: CAREER_A, deps: down });
+        assert.equal(tried, 1);
+        assert.equal(partial.counts.read, 1, 'the row with its text was judged');
+        assert.equal(partial.done, false, 'the trimmed rows are left for later');
+        const still = await loadBoardListingState(storePath);
+        assert.deepEqual(still.rows.get('k2').job.bodyTrim, before.rows.get('k2').job.bodyTrim, 'a trimmed row is unchanged, not marked');
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },

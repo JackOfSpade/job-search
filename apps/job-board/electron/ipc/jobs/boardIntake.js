@@ -830,13 +830,30 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
   let batch = chosen.slice(0, Math.max(1, Math.floor(listingsPerStep)));
   if (batch.length === 0) return { counts, remaining: 0, done: true };
   // Trimmed text comes back from BigQuery in one batched fetch, held in memory
-  // for this step only. A failed fetch throws before any row changes; a row
-  // whose text could not be fetched back is marked and left as it is.
+  // for this step only. When the fetch fails (BigQuery off, offline, timed
+  // out), the step judges the picked rows that hold their text and leaves the
+  // trimmed ones unchanged for a later step; with none of those it throws
+  // before any row changes. A row whose text is gone is marked and left as it is.
   const restored = new Map();
   let save = deps.save;
-  const trimmedRows = batch.map(({ row }) => row).filter(row => boardJobBodyTrimmed(row.job));
+  let trimmedRows = batch.map(({ row }) => row).filter(row => boardJobBodyTrimmed(row.job));
+  let fetched = null;
+  // Rows left for a later step when BigQuery could not be read.
+  let deferred = null;
   if (trimmedRows.length > 0) {
-    const fetched = await deps.restoreBodies(trimmedRows);
+    try {
+      fetched = await deps.restoreBodies(trimmedRows);
+    } catch (error) {
+      // BigQuery cannot be read now (off, offline, timed out): the rows that hold
+      // their text are judged as usual, the trimmed ones wait for a later step.
+      const whole = chosen.filter(({ row }) => !boardJobBodyTrimmed(row.job));
+      if (whole.length === 0) throw error;
+      batch = whole.slice(0, Math.max(1, Math.floor(listingsPerStep)));
+      deferred = chosen.length - batch.length;
+      trimmedRows = [];
+    }
+  }
+  if (trimmedRows.length > 0) {
     for (const row of trimmedRows) {
       const job = fetched?.restored?.get(row.key);
       if (job && !boardJobBodyTrimmed(job) && boardListingMark(job) === row.mark) restored.set(row.key, job);
@@ -874,7 +891,7 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
     seenLoader: () => (seen ||= deps.loadSeen()),
   });
   counts.read = batch.length;
-  const left = chosen.length - Math.min(chosen.length, Math.max(1, Math.floor(listingsPerStep)));
+  const left = deferred ?? chosen.length - Math.min(chosen.length, Math.max(1, Math.floor(listingsPerStep)));
   return { counts, remaining: left, done: left === 0 };
 }
 
