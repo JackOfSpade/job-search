@@ -23,6 +23,7 @@ import { onArchiveAppend, queryListingArchive, queryListingArchiveSnapshot, quer
 import { appendJobListingStreamRecords } from '../../shared/electron/ipc/jobListingStream.js';
 import { moveColdStores, TEST_RUN_QUIET_MS } from '../../shared/electron/bigquery/bigQueryColdMove.js';
 import { configureAiRecording, recordAiReplaySample, recordAiUsage } from '../../shared/electron/ipc/aiReplaySamples.js';
+import { jobAppBigQueryFolders, openBigQueryFolder, openJobAppBigQueryFolders, releaseBigQueryFolder } from '../../shared/electron/bigquery/bigQueryFolderStore.js';
 
 function scratch() { return fs.mkdtempSync(path.join(os.tmpdir(), 'bigquery-store-')); }
 
@@ -53,6 +54,51 @@ async function withOutbox(fn) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
+
+// An in-memory BigQuery for the folder tests: loads append rows; the folder read
+// returns the store's rows (the module picks the newest version itself).
+function fakeFolderBigQuery({ failLoad = null, failQuery = null } = {}) {
+  const rows = [];
+  return {
+    rows,
+    tableRef: table => `\`${table}\``,
+    async load({ table, filePath }) {
+      if (failLoad) throw failLoad();
+      if (table === 'files') rows.push(...fs.readFileSync(filePath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)));
+      return { ok: true };
+    },
+    async query({ query, params }) {
+      if (failQuery) throw failQuery();
+      if (query.includes('UNNEST(@keys)')) return { rows: rows.filter(row => params.keys.includes(row.dedup_key)).map(row => ({ dedup_key: row.dedup_key })) };
+      return { rows: rows.filter(row => row.store === params.store) };
+    },
+  };
+}
+
+async function withFolderOutbox(fn) {
+  const dir = scratch();
+  let clock = 1800000000000;
+  try {
+    configureBigQueryOutbox({ root: path.join(dir, 'shared'), app: 'test', now: () => (clock += 1000) });
+    return await fn(dir);
+  } finally {
+    configureBigQueryOutbox({ root: null });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const readTree = dir => {
+  const out = {};
+  const visit = (current) => {
+    if (!fs.existsSync(current)) return;
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) visit(full); else out[path.relative(dir, full)] = fs.readFileSync(full).toString('base64');
+    }
+  };
+  visit(dir);
+  return out;
+};
 
 export default [{
   name: 'bigquery: dedup keys ignore object key order; rows carry the envelope and reject unknown columns',
@@ -500,6 +546,125 @@ export default [{
       configureBigQueryOutbox({ root: null });
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  },
+}, {
+  name: 'bigquery folders: a folder pushed at quit is deleted, then rebuilt from BigQuery at the next start (edits and deletions too)',
+  async run() {
+    await withFolderOutbox(async (dir) => {
+      const client = fakeFolderBigQuery();
+      const spec = { store: 'folder:test/official-postings', dir: path.join(dir, 'Job Board', 'official-postings') };
+      const options = { client, pid: 101, isAlive: () => true };
+      assert.equal((await openBigQueryFolder(spec, options)).source, 'bigquery');
+      fs.mkdirSync(path.join(spec.dir, 'aliases'), { recursive: true });
+      fs.writeFileSync(path.join(spec.dir, 'aliases', 'a.json'), '{"a":1}');
+      fs.writeFileSync(path.join(spec.dir, 'binary.bin'), Buffer.from([0, 1, 2, 255]));
+      fs.writeFileSync(path.join(spec.dir, 'gone.txt'), 'remove me');
+      fs.writeFileSync(path.join(spec.dir, '.x.tmp'), 'scratch');
+      const first = readTree(spec.dir);
+      delete first['.x.tmp'];
+      const pushed = await releaseBigQueryFolder(spec, options);
+      assert.equal(pushed.outcome, 'pushed');
+      assert.equal(fs.existsSync(spec.dir), false, 'the local copy is gone once BigQuery holds it');
+
+      assert.equal((await openBigQueryFolder(spec, options)).source, 'bigquery');
+      assert.deepEqual(readTree(spec.dir), first, 'rebuilt byte for byte, without scratch files');
+      fs.writeFileSync(path.join(spec.dir, 'aliases', 'a.json'), '{"a":2}');
+      fs.rmSync(path.join(spec.dir, 'gone.txt'));
+      const second = await releaseBigQueryFolder(spec, options);
+      assert.equal(second.outcome, 'pushed');
+      assert.equal(second.pushed, 2, 'one changed file and one tombstone; the unchanged file is not pushed again');
+
+      await openBigQueryFolder(spec, options);
+      assert.equal(fs.readFileSync(path.join(spec.dir, 'aliases', 'a.json'), 'utf8'), '{"a":2}');
+      assert.equal(fs.existsSync(path.join(spec.dir, 'gone.txt')), false);
+      assert.equal((await releaseBigQueryFolder(spec, options)).outcome, 'unchanged');
+      assert.equal(fs.existsSync(spec.dir), false);
+    });
+  },
+}, {
+  name: 'bigquery folders: only the last app to quit pushes; a shared folder stays while the other job app runs',
+  async run() {
+    await withFolderOutbox(async (dir) => {
+      const client = fakeFolderBigQuery();
+      const [snapshots] = jobAppBigQueryFolders({ sharedRoot: path.join(dir, 'shared'), userData: path.join(dir, 'Job Board') });
+      assert.equal(snapshots.shared, true);
+      const isAlive = () => true;
+      assert.equal((await openBigQueryFolder(snapshots, { client, pid: 1, isAlive })).source, 'bigquery');
+      fs.mkdirSync(snapshots.dir, { recursive: true });
+      fs.writeFileSync(path.join(snapshots.dir, 's.json'), '{}');
+      assert.equal((await openBigQueryFolder(snapshots, { client, pid: 2, isAlive })).source, 'shared');
+      assert.equal((await releaseBigQueryFolder(snapshots, { client, pid: 1, isAlive })).outcome, 'in-use');
+      assert.ok(fs.existsSync(path.join(snapshots.dir, 's.json')));
+      assert.equal((await releaseBigQueryFolder(snapshots, { client, pid: 2, isAlive, otherAppRunning: () => true })).outcome, 'in-use', 'an older build of the other app takes no lease');
+      await openBigQueryFolder(snapshots, { client, pid: 2, isAlive });
+      assert.equal((await releaseBigQueryFolder(snapshots, { client, pid: 2, isAlive })).outcome, 'pushed');
+      assert.equal(fs.existsSync(snapshots.dir), false);
+      // A lease left by a crashed process does not hold the folder.
+      await openBigQueryFolder(snapshots, { client, pid: 3, isAlive });
+      assert.equal((await openBigQueryFolder(snapshots, { client, pid: 4, isAlive: pid => pid === 4 })).source, 'disk', 'what the crash left is used as it is');
+    });
+  },
+}, {
+  name: 'bigquery folders: an unconfirmed push keeps the local copy; rows still in the outbox win over BigQuery at the next start',
+  async run() {
+    await withFolderOutbox(async (dir) => {
+      const spec = { store: 'folder:test/application-improvement', dir: path.join(dir, 'Job Board', 'application-improvement') };
+      const good = fakeFolderBigQuery();
+      const options = { pid: 7, isAlive: () => true };
+      await openBigQueryFolder(spec, { ...options, client: good });
+      fs.mkdirSync(spec.dir, { recursive: true });
+      fs.writeFileSync(path.join(spec.dir, 'state.json'), '{"counter":1}');
+      await releaseBigQueryFolder(spec, { ...options, client: good });
+
+      // The quit's load fails: nothing is deleted, the next start uses the disk copy.
+      await openBigQueryFolder(spec, { ...options, client: good });
+      fs.writeFileSync(path.join(spec.dir, 'state.json'), '{"counter":2}');
+      const offline = { ...good, load: async () => { throw new Error('network down'); } };
+      const kept = await releaseBigQueryFolder(spec, { ...options, client: offline, deadline: Date.now() + 2000 });
+      assert.equal(kept.outcome, 'kept');
+      assert.equal(fs.readFileSync(path.join(spec.dir, 'state.json'), 'utf8'), '{"counter":2}');
+      assert.equal((await openBigQueryFolder(spec, { ...options, client: good })).source, 'disk');
+      // The unconfirmed rows load later (the next flush): that push is not repeated.
+      await flushBigQueryOutbox({ loader: good, force: true });
+      assert.equal((await releaseBigQueryFolder(spec, { ...options, client: good })).outcome, 'unchanged');
+      assert.equal(fs.existsSync(spec.dir), false);
+      await openBigQueryFolder(spec, { ...options, client: good });
+      assert.equal(fs.readFileSync(path.join(spec.dir, 'state.json'), 'utf8'), '{"counter":2}');
+      fs.writeFileSync(path.join(spec.dir, 'state.json'), '{"counter":3}');
+      assert.equal((await releaseBigQueryFolder(spec, { ...options, client: offline, deadline: Date.now() + 1000 })).outcome, 'kept');
+
+      // The folder is gone but its newest version is still only in the outbox:
+      // the rebuild takes it, not the older copy BigQuery holds.
+      fs.rmSync(spec.dir, { recursive: true });
+      assert.equal((await openBigQueryFolder(spec, { pid: 8, isAlive: pid => pid === 8, client: good })).source, 'bigquery');
+      assert.equal(fs.readFileSync(path.join(spec.dir, 'state.json'), 'utf8'), '{"counter":3}');
+    });
+  },
+}, {
+  name: 'bigquery folders: a failed read never opens an empty stand-in; a single-file folder leaves its neighbours alone',
+  async run() {
+    await withFolderOutbox(async (dir) => {
+      const sharedRoot = path.join(dir, 'shared');
+      const userData = path.join(dir, 'Job Board');
+      const broken = fakeFolderBigQuery({ failQuery: () => new Error('no route') });
+      const asked = [];
+      assert.equal(await openJobAppBigQueryFolders({ sharedRoot, userData, client: broken, ask: async (error) => { asked.push(error.message); return 'quit'; } }), false);
+      assert.deepEqual(asked, ['no route']);
+      let attempts = 0;
+      const flaky = fakeFolderBigQuery();
+      const realQuery = flaky.query;
+      flaky.query = async (options) => { attempts += 1; if (attempts === 1) throw new Error('once'); return realQuery(options); };
+      assert.equal(await openJobAppBigQueryFolders({ sharedRoot, userData, client: flaky, ask: async () => 'retry' }), true);
+
+      const research = jobAppBigQueryFolders({ sharedRoot, userData }).find(spec => spec.files);
+      fs.writeFileSync(path.join(sharedRoot, 'company-research-cache.json'), '{"entries":[]}');
+      fs.writeFileSync(path.join(sharedRoot, 'jobs.jobs-history.csv'), 'not this store');
+      assert.equal((await releaseBigQueryFolder(research, { client: flaky })).outcome, 'pushed');
+      assert.equal(fs.existsSync(path.join(sharedRoot, 'company-research-cache.json')), false);
+      assert.equal(fs.readFileSync(path.join(sharedRoot, 'jobs.jobs-history.csv'), 'utf8'), 'not this store');
+      await openBigQueryFolder(research, { client: flaky });
+      assert.equal(fs.readFileSync(path.join(sharedRoot, 'company-research-cache.json'), 'utf8'), '{"entries":[]}');
+    });
   },
 }, {
   name: 'bigquery client: a lost load reply is recovered from the existing job; invalid rows are permanent',

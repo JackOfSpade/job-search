@@ -242,7 +242,7 @@ function looksBinary(buffer) {
 }
 
 /** Rows for one file's content (split into ordered chunks when large). */
-export function fileRows(store, relPath, buffer, { modifiedAt = null, app, chunkChars = FILE_CHUNK_CHARS } = {}) {
+export function fileRows(store, relPath, buffer, { modifiedAt = null, app, chunkChars = FILE_CHUNK_CHARS, identityExtra = null } = {}) {
   const data = Buffer.isBuffer(buffer) ? buffer : Buffer.from(String(buffer ?? ''), 'utf8');
   const sha = crypto.createHash('sha256').update(data).digest('hex');
   const binary = looksBinary(data);
@@ -251,7 +251,7 @@ export function fileRows(store, relPath, buffer, { modifiedAt = null, app, chunk
   const rows = [];
   for (let index = 0; index < chunkCount; index += 1) {
     rows.push(buildBigQueryRow('files', {
-      identity: { store, relPath, sha, index },
+      identity: { store, relPath, sha, index, ...(identityExtra || {}) },
       recordedAt: modifiedAt,
       app,
       columns: {
