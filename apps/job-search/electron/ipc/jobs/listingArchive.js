@@ -55,6 +55,8 @@ const CLAIM_PLATFORMS = new Set(['indeed', 'ziprecruiter', 'linkedin', 'usajobs'
 /** Parameters the key schema knows; any other one makes the archive bypass. */
 const KEY_PARAMETERS = new Set(['radius', 'radiusUnit', 'remote', 'jobType', 'sort', 'country']);
 /** Walk stops that prove the end of results (never a block, cap, error or user finish). */
+/** Stop reasons that mean a cap, not the provider, ended the walk or trimmed its rows. */
+export const CAP_STOP_REASONS = new Set(['per-source-cap', 'jobs-per-platform', 'auto-jobs-per-platform']);
 export const NATURAL_STOP_REASONS = new Set(['age-window', 'empty-page', 'no-new-jobs', 'short-page', 'provider-total', 'completed']);
 
 const DEFAULT_HOSTS = Object.freeze({
@@ -389,6 +391,7 @@ export function createListingArchiveRun({
   parametersFor = () => ({}), hostFor = () => null, windowDaysFor = () => null,
   now = Date.now, append = onArchiveAppend, load = queryListingArchiveSnapshot, mirrorActive = isBigQueryMirrorActive,
   snapshotTimeoutMs = ARCHIVE_SNAPSHOT_TIMEOUT_MS, logger = null,
+  claimsAllowed = true, snapshotEnabled = true,
 } = {}) {
   const keyByPair = new Map(); // `${sourceId}#${pairIndex}` -> { key, parts }
   const keysByPlatform = {};
@@ -433,6 +436,7 @@ export function createListingArchiveRun({
 
   /** Start the run-start read. Not awaited: the walk does not wait for it. Safe to call more than once. */
   const startSnapshot = () => {
+    if (!snapshotEnabled) return Promise.resolve(null);
     snapshotPromise ||= loadArchiveSnapshot({ keysByPlatform, now: now(), timeoutMs: snapshotTimeoutMs, mirrorActive, load })
       .then((result) => { snapshot = result; return result; });
     return snapshotPromise;
@@ -531,9 +535,14 @@ export function createListingArchiveRun({
       const completed = new Set(completedSourceIds);
       const capped = new Set(cappedSourceIds);
       const claims = [];
-      for (const sourceId of Array.isArray(sourceIds) ? sourceIds : []) {
+      // A resumed run (or one carrying per-query start pages) did not walk every pair from page 1 in this
+      // process, so a claim would cover a window start later than the one the skipped pages were read at.
+      for (const sourceId of claimsAllowed ? (Array.isArray(sourceIds) ? sourceIds : []) : []) {
         if (!CLAIM_PLATFORMS.has(sourceId)) continue;
         const result = sourceResults?.[sourceId] || {};
+        const reasonList = [...(result.stopReasons instanceof Set ? result.stopReasons : result.stopReasons || [])];
+        if (reasonList.some(reason => CAP_STOP_REASONS.has(typeof reason === 'string' ? reason : reason?.stopReason))) capped.add(sourceId);
+        if (Number(result.errors) > 0) { claimsSkipped.errors = (claimsSkipped.errors || 0) + 1; continue; }
         const horizonDays = windowDaysFor(sourceId);
         const sentDateParameter = ARCHIVE_DATE_KINDS[sourceId] === 'seconds' ? Math.floor(horizonDays * 86400) : horizonDays;
         const seenKeys = new Set();

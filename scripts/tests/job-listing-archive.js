@@ -347,4 +347,28 @@ export default [
       assert.match(text, /E6: crossed local midnight yes/);
     },
   },
+  {
+    name: 'archive review fixes: no claim on a resumed run, with source errors or after a post-walk cap; the stream byte cap is opt-in; the snapshot is opt-in',
+    async run() {
+      const claimsOf = async (runOverrides, sourceResult) => {
+        const { run, appended } = makeRun(runOverrides);
+        await run.finish({ completedSourceIds: ['indeed'], sourceResults: { indeed: { stopReasons: new Set(['age-window']), pagesWalked: 3, jobs: [], ...sourceResult } } });
+        return appended.filter(record => record.recordType === 'claim').length;
+      };
+      assert.equal(await claimsOf({}, {}), 1);
+      assert.equal(await claimsOf({ claimsAllowed: false }, {}), 0, 'resumed run');
+      assert.equal(await claimsOf({}, { errors: 2 }), 0, 'source errors');
+      assert.equal(await claimsOf({}, { stopReasons: new Set(['age-window', 'jobs-per-platform']) }), 0, 'cap added after the walk');
+      let loads = 0;
+      const off = makeRun({ snapshotEnabled: false, load: async () => { loads += 1; return { ok: true, byListingKey: new Map() }; } });
+      await off.run.startSnapshot();
+      assert.equal(loads, 0, 'no billed read unless opted in');
+      const root = tempRoot();
+      try {
+        for (let d = 0; d < 3; d += 1) await appendJobListingStreamRecords(root, 'a', [{ type: 'listing', key: `k${d}`, runId: 'r', sourceId: 'linkedin', job: { title: 'T', company: 'C', url: `https://x/${d}`, source: 'linkedin' } }], { now: T0 + d * DAY });
+        const result = await runJobListingStreamMaintenance(root, { now: T0 + 3 * DAY });
+        assert.equal(result.capRemoved, 0, 'default maintenance never deletes unread days by size');
+      } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    },
+  },
 ];

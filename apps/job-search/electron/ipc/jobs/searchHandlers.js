@@ -1084,6 +1084,10 @@ export function registerSearchHandlers(ctx) {
         : sourceId === 'glassdoor' ? (normalizeLocationInput(place.location || place.country).countryCode === 'CA' ? 'www.glassdoor.ca' : 'www.glassdoor.com') : null),
       windowDaysFor: ageDaysFor,
       logger,
+      // Claims need every pair walked from page 1 in this process: never on a resume or carried start pages.
+      claimsAllowed: !resume && !queryPlans,
+      // The run-start read bills BigQuery queries and nothing serves from it yet: opt-in evidence gathering.
+      snapshotEnabled: process.env.INFINITE_CANVAS_ARCHIVE_EVIDENCE === '1',
     });
     if (!skipProviderCollection) void archiveRun.startSnapshot();
     const candidateTasks = buildJobTasks(queries, ageDays, {

@@ -37,6 +37,9 @@ const SEEN_KEEP = 300000;
 // stores still hold them and a later backfill can re-queue them.
 export const OUTBOX_MAX_BYTES = 256 * 1024 * 1024;
 const BUFFER_HARD_MAX_ROWS = 50000;
+// Bulk, re-creatable tables (the listing archive) get a share of both budgets so they never crowd out the mirror.
+const LOW_PRIORITY_ROW_SHARE = 0.4;
+const LOW_PRIORITY_BYTE_SHARE = 0.5;
 const SIZE_RECHECK_MS = 30000;
 // Batches BigQuery cannot load even when told to skip bad rows are kept in
 // failed/ for diagnosis, newest first, up to this many bytes; older ones are
@@ -58,6 +61,8 @@ let outboxSize = { bytes: 0, at: -Infinity };
 let droppedSinceState = 0;
 let buffer = new Map(); // table -> rows[]
 let bufferRows = 0;
+let lowPriorityRows = 0;
+const lowPriorityTables = new Set();
 let bufferTimer = null;
 const seen = new Map(); // table -> { set: Set of loaded keys, loaded: boolean }
 const queuedKeys = new Map(); // table -> Set of keys this process queued
@@ -93,6 +98,7 @@ export function configureBigQueryOutbox({ root, app = null, now = () => Date.now
   if (bufferTimer) { clearTimeout(bufferTimer); bufferTimer = null; }
   buffer = new Map();
   bufferRows = 0;
+  lowPriorityRows = 0;
   seen.clear();
   queuedKeys.clear();
   outboxSize = { bytes: 0, at: -Infinity };
@@ -172,18 +178,19 @@ export function buildBigQueryRow(table, { identity, recordedAt, columns = {}, ap
  * waits on the network; returns how many rows were queued (0 when the outbox
  * is not configured, e.g. in tests or with the mirror switched off).
  */
-export function enqueueBigQueryRows(table, rows) {
+export function enqueueBigQueryRows(table, rows, { lowPriority = false } = {}) {
   if (!config || !isBigQueryTable(table) || !Array.isArray(rows) || !rows.length) return 0;
   let queued = 0;
   const loaded = seen.get(table)?.set;
   for (const row of rows) {
     if (!row || typeof row.dedup_key !== 'string') continue;
     if (queuedKeys.get(table)?.has(row.dedup_key) || loaded?.has(row.dedup_key)) continue;
-    if (bufferRows >= BUFFER_HARD_MAX_ROWS) { droppedSinceState += 1; continue; }
+    if (bufferRows >= BUFFER_HARD_MAX_ROWS || (lowPriority && lowPriorityRows >= BUFFER_HARD_MAX_ROWS * LOW_PRIORITY_ROW_SHARE)) { droppedSinceState += 1; continue; }
     rememberQueued(table, row.dedup_key);
     if (!buffer.has(table)) buffer.set(table, []);
     buffer.get(table).push(row);
     bufferRows += 1;
+    if (lowPriority) { lowPriorityRows += 1; lowPriorityTables.add(table); }
     queued += 1;
   }
   if (bufferRows >= BUFFER_MAX_ROWS) void flushBigQueryBuffer().catch(() => {});
@@ -237,6 +244,7 @@ export async function flushBigQueryBuffer() {
   const pending = buffer;
   buffer = new Map();
   bufferRows = 0;
+  lowPriorityRows = 0;
   let written = 0;
   try {
     await ensureDirs();
@@ -251,7 +259,7 @@ export async function flushBigQueryBuffer() {
         for (const row of fresh) {
           const line = JSON.stringify(row);
           const bytes = Buffer.byteLength(line) + 1;
-          if (size + bytes > config.maxBytes) { droppedSinceState += 1; continue; }
+          if (size + bytes > (lowPriorityTables.has(table) ? config.maxBytes * LOW_PRIORITY_BYTE_SHARE : config.maxBytes)) { droppedSinceState += 1; continue; }
           size += bytes;
           lines.push(line);
         }

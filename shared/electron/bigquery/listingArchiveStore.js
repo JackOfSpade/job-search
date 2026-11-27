@@ -84,8 +84,8 @@ export function onArchiveAppend(records) {
       if (!built) { skipped += 1; continue; }
       byTable[built.table].push(built.row);
     }
-    return enqueueBigQueryRows(LISTING_ARCHIVE_TABLE, byTable[LISTING_ARCHIVE_TABLE])
-      + enqueueBigQueryRows(LISTING_COVERAGE_TABLE, byTable[LISTING_COVERAGE_TABLE]);
+    return enqueueBigQueryRows(LISTING_ARCHIVE_TABLE, byTable[LISTING_ARCHIVE_TABLE], { lowPriority: true })
+      + enqueueBigQueryRows(LISTING_COVERAGE_TABLE, byTable[LISTING_COVERAGE_TABLE], { lowPriority: true });
   } catch {
     return 0;
   }
