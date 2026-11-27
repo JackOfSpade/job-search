@@ -55,60 +55,36 @@ const shownBy = (boardId, runId = 'run-1') => ({ boardShownRun: { runId, boardId
 const classify = (source, boardId = 'board-1') => classifyJobBoardSourceAdmission(source, { now: NOW, boardId });
 
 export default [
-  { name: 'Rescrape admission: an unshown hub with saved jobs and a due platform is reused, never re-scraped', run: () => {
-    const admission = classify(hub());
-    assert.equal(admission.kind, 'reuse-terminal');
+  { name: 'Board admission: a combinable terminal hub is reused whether or not it was shown or a platform is due', run: () => {
+    for (const extra of [{}, shownBy('board-1'), { ...shownBy('board-1'), sourceCoverage: coverage([2 * HOUR, 5 * HOUR]) }]) {
+      for (const boardId of ['board-1', 'board-2']) {
+        assert.equal(classify(hub('hub-1', extra), boardId).kind, 'reuse-terminal', JSON.stringify(extra));
+      }
+    }
+    const empty = hub('hub-1', { scoredJobs: [], resultDisposition: 'empty-complete' });
+    assert.equal(classify(empty).kind, 'reuse-terminal');
   } },
-  { name: 'Rescrape admission: a shown hub with a due platform is rescrape-terminal and names the due platforms', run: () => {
-    const admission = classify(hub('hub-1', shownBy('board-1')));
-    assert.equal(admission.kind, 'rescrape-terminal');
-    assert.deepEqual([...admission.dueSourceIds].sort(), [...SOURCES].sort());
-    assert.ok(admission.outcome);
+  { name: 'Board admission: the removed rescrape and fresh-import kinds are never returned', run: () => {
+    const removed = new Set(['rescrape-terminal', 'rescrape-cooldown', 'fresh-imported-input']);
+    const sources = [
+      hub(), hub('hub-1', shownBy('board-1')), hub('hub-1', { testMode: true }),
+      hub('hub-1', { collectionOnly: true, resultDisposition: 'collection-only' }),
+      hub('hub-1', { testMode: true, sourceCoverage: coverage([HOUR, 3 * HOUR]) }),
+    ];
+    for (const source of sources) assert(!removed.has(classify(source).kind), JSON.stringify(source.data));
   } },
-  { name: 'Rescrape admission: a shown hub whose platforms are all fresh is reused by the same Board', run: () => {
-    const source = hub('hub-1', { ...shownBy('board-1'), sourceCoverage: coverage([2 * HOUR, 5 * HOUR]) });
-    assert.equal(classify(source, 'board-1').kind, 'reuse-terminal');
-  } },
-  { name: 'Rescrape admission: a shown hub whose platforms are all fresh cools down for another Board until the earliest platform is due', run: () => {
-    const source = hub('hub-1', { ...shownBy('board-1'), sourceCoverage: coverage([2 * HOUR, 5 * HOUR]) });
-    const admission = classify(source, 'board-2');
-    assert.equal(admission.kind, 'rescrape-cooldown');
-    assert.equal(admission.nextEligibleAt, NOW - 5 * HOUR + DAY);
-    assert.equal(typeof admission.reason, 'string');
-    assert.ok(admission.reason.length > 0);
-  } },
-  { name: 'Rescrape admission: a shown hub that is due is re-scraped by another Board too', run: () => {
-    assert.equal(classify(hub('hub-1', shownBy('board-1')), 'board-2').kind, 'rescrape-terminal');
-  } },
-  { name: 'Rescrape admission: without a Board id a run shown elsewhere still reads as reusable', run: () => {
-    const source = hub('hub-1', { ...shownBy('board-1'), sourceCoverage: coverage([2 * HOUR, 5 * HOUR]) });
-    assert.equal(classifyJobBoardSourceAdmission(source, { now: NOW }).kind, 'reuse-terminal');
-  } },
-  { name: 'Rescrape admission: a mergeable hub with zero saved jobs and a due platform is rescrape-terminal', run: () => {
-    const source = hub('hub-1', { scoredJobs: [], resultDisposition: 'empty-complete' });
-    assert.equal(classify(source).kind, 'rescrape-terminal');
-  } },
-  { name: 'Rescrape admission: a mergeable hub with zero saved jobs and fresh platforms is reused', run: () => {
-    const source = hub('hub-1', {
-      scoredJobs: [], resultDisposition: 'empty-complete', sourceCoverage: coverage([HOUR, HOUR]),
-    });
-    assert.equal(classify(source).kind, 'reuse-terminal');
-  } },
-  { name: 'Rescrape admission: a test-mode or collection-only hub is searched again when due and cools down otherwise', run: () => {
+  { name: 'Board admission: a test-mode or collection-only hub cannot be combined and waits for a Coordinator search', run: () => {
     for (const extra of [{ testMode: true }, { collectionOnly: true, resultDisposition: 'collection-only' }]) {
-      assert.equal(classify(hub('hub-1', extra)).kind, 'rescrape-terminal', JSON.stringify(extra));
-      const cooling = classify(hub('hub-1', { ...extra, sourceCoverage: coverage([HOUR, 3 * HOUR]) }));
-      assert.equal(cooling.kind, 'rescrape-cooldown', JSON.stringify(extra));
-      assert.equal(cooling.nextEligibleAt, NOW - 3 * HOUR + DAY);
+      const admission = classify(hub('hub-1', extra));
+      assert.equal(admission.kind, 'terminal-not-combinable', JSON.stringify(extra));
+      assert.match(admission.reason, /Coordinator/);
     }
   } },
-  { name: 'Rescrape admission: a done hub without a valid career snapshot id requires fresh input', run: () => {
+  { name: 'Board admission: a done hub without a valid career snapshot id requires fresh input', run: () => {
     for (const careerSnapshotId of [undefined, '', 'abc', 'z'.repeat(64)]) {
       const source = hub('hub-1', { ...shownBy('board-1'), testMode: true });
       source.data.careerSnapshotId = careerSnapshotId;
-      const admission = classify(source);
-      assert.notEqual(admission.kind, 'rescrape-terminal', String(careerSnapshotId));
-      assert.notEqual(admission.kind, 'rescrape-cooldown', String(careerSnapshotId));
+      assert.notEqual(classify(source).kind, 'terminal-not-combinable', String(careerSnapshotId));
     }
     // No approved compilation either, so the only terminal fallback is the clear-and-import one.
     const bare = hub('hub-1', { testMode: true });
@@ -120,16 +96,14 @@ export default [
     assert.match(admission.reason, /career data/i);
     assert.match(admission.reason, /import/i);
   } },
-  { name: 'Rescrape admission: a recovery in flight blocks a rescrape of a non-mergeable card', run: () => {
+  { name: 'Board admission: a recovery in flight keeps a non-combinable card on the fresh-input path', run: () => {
     const source = hub('hub-1', { testMode: true, manualAiResume: { runId: 'manual-1' } });
     assert.equal(classify(source).kind, 'terminal-requires-fresh-input');
   } },
-  { name: 'Rescrape admission: a stale boardShownRun for an older run is ignored', run: () => {
+  { name: 'Shown run: a stale boardShownRun for an older run is ignored', run: () => {
     const source = hub('hub-1', shownBy('board-1', 'older-run'));
     assert.equal(jobSearchShownRun(source.data), null);
     assert.equal(classify(source, 'board-2').kind, 'reuse-terminal');
-    const cooling = hub('hub-1', { ...shownBy('board-1', 'older-run'), sourceCoverage: coverage([HOUR, HOUR]) });
-    assert.equal(classify(cooling, 'board-2').kind, 'reuse-terminal');
   } },
   { name: 'Shown run: the patch claims once, refuses a second Board and refuses a mismatched run id', run: () => {
     const data = hub().data;
@@ -147,20 +121,17 @@ export default [
       { boardShownRun: { runId: 'run-2', boardId: 'board-2', shownAt: NOW } },
     );
   } },
-  { name: 'Rescrape admission: partition puts rescrape and cooldown entries in their own buckets', run: () => {
+  { name: 'Board admission: partition has no rescrape, cooldown or fresh buckets and blocks waiting sources', run: () => {
     const reuse = hub('hub-reuse');
-    const rescrape = hub('hub-rescrape', shownBy('board-1'));
-    const cooldown = hub('hub-cooldown', { ...shownBy('board-1'), sourceCoverage: coverage([HOUR, HOUR]) });
+    const notCombinable = hub('hub-nc', { testMode: true });
     const stuck = hub('hub-stuck', { testMode: true });
     delete stuck.data.careerSnapshotId;
     delete stuck.data.careerImportGeneration;
     delete stuck.data.careerImportCompilation;
-    const parts = partitionJobBoardSourceAdmissions([reuse, rescrape, cooldown, stuck], { now: NOW, boardId: 'board-2' });
+    const parts = partitionJobBoardSourceAdmissions([reuse, notCombinable, stuck]);
     assert.deepEqual(parts.reusable.map(e => e.sourceId), ['hub-reuse']);
-    assert.deepEqual(parts.rescrape.map(e => e.sourceId), ['hub-rescrape']);
-    assert.deepEqual(parts.cooldown.map(e => e.sourceId), ['hub-cooldown']);
-    assert.deepEqual(parts.blocked.map(e => e.sourceId), ['hub-stuck']);
-    assert.deepEqual(parts.fresh, []);
+    assert.deepEqual(parts.blocked.map(e => e.sourceId).sort(), ['hub-nc', 'hub-stuck']);
+    assert.deepEqual(Object.keys(parts).sort(), ['blocked', 'continuations', 'invalid', 'other', 'reusable', 'rescore'].sort());
   } },
   { name: 'Copy and paste: a paused Board search copied with its Board keeps reading as shown by the copied Board', run: () => {
     const search = hub('hub-1', { jobRunId: null, resultDisposition: null, ...shownBy('board-1'),

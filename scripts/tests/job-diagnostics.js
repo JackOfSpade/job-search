@@ -5924,13 +5924,13 @@ export default [
         nodeInternals: [{ id: 'job-hub-rescore-fixture', type: 'jobhub', position: { x: 0, y: 0 }, measured: { width: 260, height: 140 } }],
       }).markdown;
       const report = render(data);
-      assert(report.includes('re-scan: available (starts from this card)')
+      assert(report.includes('re-scan: available (starts from a Job Search Coordinator)')
         && report.includes('savedJobsRescore: pending')
         && !report.includes(snapshotId),
       'a done hub can search from its own card, and must say a saved-job re-score is pending');
       const { savedJobsRescore: _marker, ...withoutMarker } = data;
       const plain = render(withoutMarker);
-      assert(plain.includes('re-scan: available (starts from this card)') && !plain.includes('savedJobsRescore: pending'),
+      assert(plain.includes('re-scan: available (starts from a Job Search Coordinator)') && !plain.includes('savedJobsRescore: pending'),
         'without the marker no pending re-score is reported');
       return { rescorePending: true };
     },
@@ -5963,7 +5963,7 @@ export default [
         && report.includes('enabledSourceIds: indeed,linkedin')
         && report.includes('lastCompletedRunAt: 2026-09-07T14:30:00.000Z')
         && report.includes('lastSearchCoverageStartedAt: 2026-09-06T23:30:00.000Z')
-        && report.includes('re-scan: available (starts from this card)')
+        && report.includes('re-scan: available (starts from a Job Search Coordinator)')
         && report.includes('next window: 2026-09-06 through now (inclusive); anchor: last-coverage-start')
         && report.includes('run window: 2026-09-07 inclusive; provider horizon: 400d')
         && !report.includes('hubState: done, scraped: 3, results: 3'),

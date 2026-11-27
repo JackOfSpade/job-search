@@ -405,13 +405,10 @@ export default [
       assert.strictEqual(partition.rescore[0].admission.kind, 'rescore-saved-jobs');
       assert.deepStrictEqual(ids('blocked'), ['cleared', 'failing']);
       assert.deepStrictEqual(ids('reusable'), ['reusable']);
-      assert.deepStrictEqual(ids('fresh'), []);
       assert.deepStrictEqual(ids('continuations'), []);
       assert.deepStrictEqual(ids('other'), []);
       assert.strictEqual(partition.invalid.length, 1);
-      assert.deepStrictEqual(ids('rescrape'), []);
-      assert.deepStrictEqual(ids('cooldown'), []);
-      assert.deepStrictEqual(Object.keys(partition).sort(), ['blocked', 'continuations', 'cooldown', 'fresh', 'invalid', 'other', 'rescore', 'rescrape', 'reusable']);
+      assert.deepStrictEqual(Object.keys(partition).sort(), ['blocked', 'continuations', 'invalid', 'other', 'rescore', 'reusable']);
       assert.deepStrictEqual(Object.keys(partitionJobBoardSourceAdmissions([])).sort(), Object.keys(partition).sort());
     },
   },

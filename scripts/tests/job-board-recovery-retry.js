@@ -122,7 +122,7 @@ export default [
     },
   },
   {
-    name: 'Every source admission kind the Board selector acts on gets its own diagnostic verdict, re-scrape due included',
+    name: 'Every source admission kind the Board selector acts on gets its own diagnostic verdict, search-from-a-Coordinator included',
     run() {
       const source = { id: 'source-1', data: { hubState: 'done' } };
       for (const kind of JOB_BOARD_DIAGNOSTIC_ADMISSION_KINDS) {
@@ -130,11 +130,15 @@ export default [
         const verdict = sourceSelectorAdmissionDiagnostic(source, kind);
         assert.notStrictEqual(verdict.status, 'Not reproducible', `${kind} fell through to the default verdict`);
       }
-      assert.deepStrictEqual(sourceSelectorAdmissionDiagnostic(source, 'rescrape-terminal'), {
-        ready: null,
-        status: 'Search & combine (re-scrape due) passes admission',
-        reason: 'live platform/location/verification checks not retained',
+      assert.deepStrictEqual(sourceSelectorAdmissionDiagnostic(source, 'terminal-not-combinable'), {
+        ready: false,
+        status: 'Search from a Coordinator',
+        reason: 'admission:terminal-not-combinable',
       });
+      assert(!JOB_BOARD_DIAGNOSTIC_ADMISSION_KINDS.has('rescrape-terminal')
+        && !JOB_BOARD_DIAGNOSTIC_ADMISSION_KINDS.has('rescrape-cooldown')
+        && !JOB_BOARD_DIAGNOSTIC_ADMISSION_KINDS.has('fresh-imported-input'),
+      'the removed Board rescrape kinds are gone');
     },
   },
 ];

@@ -4275,8 +4275,8 @@ const JOB_BOARD_DIAGNOSTIC_ACTIVE_SEARCH_STATES = new Set([
 ]);
 export const JOB_BOARD_DIAGNOSTIC_ADMISSION_KINDS = new Set([
   'rescore-saved-jobs', 'career-import-paused', 'career-cleared-awaiting-files',
-  'invalid', 'reuse-terminal', 'rescrape-terminal', 'rescrape-cooldown', 'terminal-requires-fresh-input',
-  'fresh-imported-input', 'fresh-import-requires-clear', 'continue-existing',
+  'invalid', 'reuse-terminal', 'terminal-not-combinable', 'terminal-requires-fresh-input',
+  'awaiting-coordinator-search', 'fresh-import-requires-clear', 'continue-existing',
   'continuation-requires-run-token', 'career-import-compiling',
   'career-import-failed', 'career-import-requires-approval',
   'intermediate-or-setup',
@@ -4288,7 +4288,7 @@ function diagnosticSourceData(source) {
 }
 
 // Exported so Node Diagnostics reads the same admission as the Board section.
-function sourceAdmissionKind(source, boardId = null) {
+function sourceAdmissionKind(source) {
   const sourceData = diagnosticSourceData(source);
   // Renderer report redaction replaces `scoredJobs` with a count. Terminal
   // admission needs only its zero/nonzero distinction, so restore one inert
@@ -4308,7 +4308,7 @@ function sourceAdmissionKind(source, boardId = null) {
       id: boardDiagnosticValue(source, 'id'),
       type: boardDiagnosticValue(source, 'type'),
       data: dataForAdmission,
-    }, { boardId: typeof boardId === 'string' && boardId ? boardId : null }),
+    }),
     { kind: 'not-retained' },
   );
   return JOB_BOARD_DIAGNOSTIC_ADMISSION_KINDS.has(admission?.kind)
@@ -4340,9 +4340,6 @@ export function sourceSelectorAdmissionDiagnostic(source, admissionKind, { heldB
   if (admissionKind === 'reuse-terminal') {
     return { ready: true, status: 'Reusable completed search', reason: 'admission:reuse-terminal' };
   }
-  if (admissionKind === 'rescrape-cooldown') {
-    return { ready: true, status: 'Searched recently (skipped)', reason: 'admission:rescrape-cooldown' };
-  }
   if (admissionKind === 'fresh-import-requires-clear' && heldByPausedBoardRun) {
     // A paused Board scan claims this source and its saved run is what spent
     // the career input. The way forward is that run's Continue, not a
@@ -4367,22 +4364,9 @@ export function sourceSelectorAdmissionDiagnostic(source, admissionKind, { heldB
   if (admissionKind === 'career-import-failed' || admissionKind === 'career-import-requires-approval') {
     return { ready: false, status: 'Career compilation required', reason: `admission:${admissionKind}` };
   }
-  if (admissionKind === 'rescrape-terminal') {
-    // The Board searches the platforms past their 24-hour cooldown again. The
-    // live selector still applies its platform-connection check, which is
-    // never retained, so say it passes admission rather than that it is ready.
-    return {
-      ready: null,
-      status: 'Search & combine (re-scrape due) passes admission',
-      reason: 'live platform/location/verification checks not retained',
-    };
-  }
-  if (admissionKind === 'fresh-imported-input') {
-    return {
-      ready: null,
-      status: 'Fresh input passes admission',
-      reason: 'live platform/location/verification checks not retained',
-    };
+  if (admissionKind === 'terminal-not-combinable' || admissionKind === 'awaiting-coordinator-search') {
+    // The Board never scrapes: this source waits for a search from a Job Search Coordinator.
+    return { ready: false, status: 'Search from a Coordinator', reason: `admission:${admissionKind}` };
   }
   return { ready: null, status: 'Not reproducible', reason: `admission:${admissionKind}` };
 }
@@ -4526,7 +4510,7 @@ function connectedSourceDiagnosticSummary(source, selected, claimsByScope, scope
     return `${boardDiagnosticIdList([sourceId], labelContext)} · selected=${selected.has(sourceId) ? 'yes' : 'no'} · reads a saved listing stream (run admission does not apply)`;
   }
   const data = diagnosticSourceData(source);
-  const admissionKind = sourceAdmissionKind(source, boardId);
+  const admissionKind = sourceAdmissionKind(source);
   // Which Board first showed the current run (no ids: this Board, another
   // Board — possibly deleted — or none).
   // Same rule the Board's admission uses, so the two cannot disagree.
@@ -4562,15 +4546,11 @@ function connectedSourceDiagnosticSummary(source, selected, claimsByScope, scope
       ? 'blocked (Board recovery owns source)'
       : boardDiagnosticValue(data, 'locked') === true
         ? 'blocked (Search busy/locked)'
-        : admissionKind === 'rescrape-terminal'
-          ? 'due (the next Board search scrapes it again)'
-          : admissionKind === 'rescrape-cooldown'
-            ? 'cooling down (skipped by the next Board search)'
-            : admissionKind === 'reuse-terminal'
-              ? (shownState === 'no'
-                ? 'not yet (its jobs have not been shown on a Board; they are combined first)'
-                : 'cooling down (this Board reuses its shown jobs)')
-              : `not from this admission (${admissionKind})`;
+        : admissionKind === 'reuse-terminal'
+          ? (shownState === 'no'
+            ? 'not yet (its jobs have not been shown on a Board; they are combined first)'
+            : 'not from the Board (this Board reuses its shown jobs; a new scrape starts from a Job Search Coordinator)')
+          : `not from this admission (${admissionKind})`;
   const rawSearchWindow = boardDiagnosticValue(data, 'searchWindow');
   const safeNextWindowData = {
     hubState,

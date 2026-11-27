@@ -563,7 +563,7 @@ export default [
         && classifyJobBoardSourceAdmission(failedNode).kind === 'career-import-failed'
         && classifyJobBoardSourceAdmission(mismatchNode).kind === 'career-import-requires-approval'
         && !currentApprovedCareerImportSnapshot(mismatchNode.data, { generation })
-        && classifyJobBoardSourceAdmission(approvedNode).kind === 'fresh-imported-input'
+        && classifyJobBoardSourceAdmission(approvedNode).kind === 'awaiting-coordinator-search'
         && careerImportCompilationAdmission(approvedNode.data, { generation }).kind === 'approved',
       'failed, malformed, or mismatched compiler receipts must block Board readiness even when retained files and a fresh capability survive; malformed ids cannot even mint an approved receipt, and only the exact approved canonical pin is fresh');
       const renderer = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');

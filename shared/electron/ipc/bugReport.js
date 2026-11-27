@@ -1112,7 +1112,7 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
             : 'lastSearchCoverageStartedAt: invalid');
         }
         // The exact UI gate for a re-scan and the automatically-derived
-        // inclusive date boundary. A Board never holds this action back.
+        // inclusive date boundary.
         const cleanupPending = !!d.terminalFinalizationRecovery
           || !!d.manualAiResume?.retirementPending
           || (Array.isArray(d.manualAiCleanupReceipts) && d.manualAiCleanupReceipts.length > 0);
@@ -1123,7 +1123,7 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
           ? `unavailable (hubState=${d.hubState || 'unknown'})`
           : d.locked || d.queuedModuleRun || cleanupPending
             ? 'blocked (Search is busy or completing saved cleanup)'
-            : 'available (starts from this card)';
+            : 'available (starts from a Job Search Coordinator)';
         // The same per-platform resolution the Job Search card previews, so
         // the report names the date the next scan really starts from.
         const { window: nextWindow, anchor: nextAnchor, initialLookbackDays } = resolveNextJobSearchRunWindow(d, n.id);

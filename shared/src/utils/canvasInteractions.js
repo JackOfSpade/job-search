@@ -820,7 +820,7 @@ export function discardDeletedJobAnalysisSnapshots(nodes, canvasFilePath, onFail
     // These entries contain Search hubs only, including nested hubs removed
     // with a canvas. Deleting a Board leaves history provisional; the Search's
     // `boardShownRun` record keeps any other Board from showing a run that the
-    // deleted Board already displayed, and the next Board search replaces it.
+    // deleted Board already displayed, and a later Coordinator run may replace it.
     try {
       const finalized = window.electronAPI?.finalizeDisplayedJobHistory?.({ canvasFilePath, nodeId: discard.nodeId });
       if (finalized) Promise.resolve(finalized).then(result => {

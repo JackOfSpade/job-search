@@ -18,7 +18,6 @@ import {
   pendingSavedJobsRescore,
   savedJobCount,
 } from './jobSearchSplitClear.js';
-import { jobSearchRescrapeAvailability } from './jobSearchSourceCoverage.js';
 import { normalizedJobCareerSnapshotId } from './jobCareerSnapshotBinding.js';
 // Circular with jobSearchCarriedResults.js (it imports jobSearchShownRun); both only call at run time.
 
@@ -26,15 +25,13 @@ import { normalizedJobCareerSnapshotId } from './jobCareerSnapshotBinding.js';
  * Which Board first displayed a Search run's jobs. Written on the Search card
  * by the Board's Combine when it creates result cards, so it survives that
  * Board's deletion. A run's jobs are shown on at most this one Board: another
- * Board leaves them out, and once they have been shown the next Board search
- * may replace them with a fresh scrape. Only the marker for the card's CURRENT
- * run counts; a later run makes it obsolete on its own.
+ * Board leaves them out. Only the marker for the card's CURRENT run counts; a
+ * later run makes it obsolete on its own.
  *
- * One exception: a Board search of jobs it already shows clears the card's run
- * id when it starts and records which shown run it keeps (`carriedResults`).
- * If that search stops before it saves any jobs, the card still holds the
- * shown jobs but has no run id. They are still shown: reading them as unseen
- * would stop the Board from ever searching this card again.
+ * One exception: a run that carries jobs a Board already shows clears the
+ * card's run id when it starts and records which shown run it keeps
+ * (`carriedResults`). If that run stops before it saves any jobs, the card
+ * still holds the shown jobs but has no run id. They are still shown.
  */
 export function jobSearchShownRun(data) {
   const marker = data?.boardShownRun;
@@ -67,37 +64,26 @@ export function jobSearchShownRunPatch(data, { boardId, runId, now = Date.now() 
   return { boardShownRun: { runId, boardId, shownAt: now } };
 }
 
-// A Board may scrape a finished card again only by minting a fresh capability
-// bound to its approved snapshot, and only when no durable recovery owns it.
-function canMintRescan(data) {
+// A finished card can be searched again (from a Job Search Coordinator) only
+// when it holds an approved career snapshot and no durable recovery owns it.
+function canSearchAgain(data) {
   return !!normalizedJobCareerSnapshotId(data?.careerSnapshotId)
     && !data?.manualAiResume?.runId
     && !data?.terminalFinalizationRecovery;
 }
 
-function rescrapeCooldownReason(nextEligibleAt, shown) {
-  const when = Number.isFinite(nextEligibleAt) ? new Date(nextEligibleAt).toLocaleString() : null;
-  const lead = shown
-    ? 'Its last results were already shown on a Job Board, and every selected platform was searched in the last 24 hours.'
-    : 'Every selected platform was searched in the last 24 hours.';
-  return when ? `${lead} The next search can run after ${when}.` : lead;
-}
-
 /**
  * Classify a Job Search generation at the Board boundary.
  *
- * A terminal Search whose jobs no Board has shown yet is immutable input: it
- * is combined, never scraped again, so nothing unseen is replaced. Once a
- * Board has shown it (or it holds nothing to lose) and a platform is past its
- * 24-hour cooldown, it is `rescrape-terminal`: the Board mints a one-shot
- * capability and the new run replaces the saved jobs. Fresh work otherwise is
- * an accepted newly-imported input waiting in `empty` with an unconsumed,
- * persisted import capability.
- * `boardId` names the Board asking; without it a run shown elsewhere reads as
- * reusable (the Search card's own last-line guard has no Board context).
- * Recovery and paused states are left to the Board's exact-plan machinery.
+ * The Board never scrapes. A terminal Search with combinable results is
+ * `reuse-terminal`: it is combined, never scraped again. Results that cannot
+ * be combined (Test Mode, collection-only, incomplete) are
+ * `terminal-not-combinable`, and an accepted newly-imported input waiting in
+ * `empty` is `awaiting-coordinator-search`: both need a search from a Job
+ * Search Coordinator. Recovery and paused states are left to the Board's
+ * exact-plan machinery.
  */
-export function classifyJobBoardSourceAdmission(source, { now = Date.now(), boardId = null } = {}) {
+export function classifyJobBoardSourceAdmission(source) {
   const data = source?.data || {};
   if (source?.type !== 'jobhub') return { kind: 'invalid' };
 
@@ -152,51 +138,20 @@ export function classifyJobBoardSourceAdmission(source, { now = Date.now(), boar
       };
     }
     const outcome = terminalJobSearchOutcome(source);
-    const mergeable = !!outcome && isMergeableTerminalJobSearchOutcome(source, outcome);
-    const rescannable = canMintRescan(data);
-    const availability = rescannable ? jobSearchRescrapeAvailability(data, now) : null;
-    // No platform left to pick is not a cooldown: let the Board's own setup
-    // checks name it ("Select at least one job platform").
-    const platformDue = !!availability
-      && (availability.due.length > 0 || availability.sourceIds.length === 0);
-    const shown = jobSearchShownRun(data);
-    if (mergeable) {
-      // Replacing saved jobs nobody has seen would lose them for good: the next
-      // scan starts where this one ended. Re-scrape only once they were shown
-      // on a Board, or when there is nothing saved to lose.
-      const nothingToLose = savedJobCount(data) === 0;
-      if ((shown || nothingToLose) && platformDue) {
-        return { kind: 'rescrape-terminal', outcome, dueSourceIds: availability.due };
-      }
-      // Shown on another Board (often one since deleted) and nothing new can
-      // be scraped yet: this Board leaves the run out instead of showing the
-      // same jobs a second time.
-      if (shown && boardId && shown.boardId !== boardId) {
-        return {
-          kind: 'rescrape-cooldown',
-          outcome,
-          nextEligibleAt: availability?.nextEligibleAt ?? null,
-          reason: rescrapeCooldownReason(availability?.nextEligibleAt, true),
-        };
-      }
+    if (outcome && isMergeableTerminalJobSearchOutcome(source, outcome)) {
       return { kind: 'reuse-terminal', outcome };
     }
-    // Test Mode, collection-only or incomplete results cannot be combined;
-    // nothing in them was shown, so the Board may search the card again.
-    if (rescannable && platformDue) {
-      return { kind: 'rescrape-terminal', outcome: outcome || null, dueSourceIds: availability.due };
-    }
-    if (rescannable) {
+    // Test Mode, collection-only or incomplete results cannot be combined.
+    if (canSearchAgain(data)) {
       return {
-        kind: 'rescrape-cooldown',
+        kind: 'terminal-not-combinable',
         outcome: outcome || null,
-        nextEligibleAt: availability.nextEligibleAt,
-        reason: rescrapeCooldownReason(availability.nextEligibleAt, false),
+        reason: 'This completed Job Search has no results the Board can combine. Search again from its Job Search Coordinator.',
       };
     }
     return {
       kind: 'terminal-requires-fresh-input',
-      reason: 'This completed Job Search has no approved career data to search with again. Clear its career data and import the files again, then return to the Board.',
+      reason: 'This completed Job Search has no approved career data to search with again. Clear its career data and import the files again, then search from a Job Search Coordinator.',
     };
   }
 
@@ -233,11 +188,11 @@ export function classifyJobBoardSourceAdmission(source, { now = Date.now(), boar
       || retryableUnstartedJobCareerImportCapability(data, { nodeId: source.id })
       || retryableCancelledJobCareerImportCapability(data, { nodeId: source.id });
     if (freshImportCapability) {
-      return { kind: 'fresh-imported-input', freshImportCapability };
+      return { kind: 'awaiting-coordinator-search', freshImportCapability };
     }
     return {
       kind: 'fresh-import-requires-clear',
-      reason: 'This career input has already been started or recovered. To start a new Job Search, manually clear career data, import fresh files in Job Search, then run the Board.',
+      reason: 'This career input has already been started or recovered. To start a new Job Search, manually clear career data and import fresh files in Job Search, then search from a Job Search Coordinator.',
     };
   }
 
@@ -356,24 +311,17 @@ export function describeReceiptMismatch(actual, expected) {
 
 
 /**
- * Split selected sources without dispatching work.  The Board uses this once
- * at click admission so terminal rows are never sent to a Search executor and
- * a paused generation is distinguishable from a fresh imported input.
+ * Split selected sources without dispatching work, so terminal rows are never
+ * sent to a Search executor and a paused generation stays distinguishable.
  */
-export function partitionJobBoardSourceAdmissions(sources, options = {}) {
+export function partitionJobBoardSourceAdmissions(sources) {
   return (Array.isArray(sources) ? sources : []).reduce((partition, source) => {
-    const admission = classifyJobBoardSourceAdmission(source, options);
+    const admission = classifyJobBoardSourceAdmission(source);
     const entry = { sourceId: source?.id || null, source, admission };
     if (!entry.sourceId) {
       partition.invalid.push(entry);
     } else if (admission.kind === 'reuse-terminal') {
       partition.reusable.push(entry);
-    } else if (admission.kind === 'rescrape-terminal') {
-      partition.rescrape.push(entry);
-    } else if (admission.kind === 'rescrape-cooldown') {
-      partition.cooldown.push(entry);
-    } else if (admission.kind === 'fresh-imported-input') {
-      partition.fresh.push(entry);
     } else if (admission.kind === 'rescore-saved-jobs') {
       partition.rescore.push(entry);
     } else if (admission.kind === 'continue-existing') {
@@ -382,6 +330,8 @@ export function partitionJobBoardSourceAdmissions(sources, options = {}) {
       || admission.kind === 'career-cleared-awaiting-files'
       || admission.kind === 'fresh-import-requires-clear'
       || admission.kind === 'terminal-requires-fresh-input'
+      || admission.kind === 'terminal-not-combinable'
+      || admission.kind === 'awaiting-coordinator-search'
       || admission.kind === 'career-import-paused'
       || admission.kind === 'career-import-compiling'
       || admission.kind === 'career-import-failed'
@@ -392,6 +342,6 @@ export function partitionJobBoardSourceAdmissions(sources, options = {}) {
     }
     return partition;
   }, {
-    reusable: [], fresh: [], rescrape: [], cooldown: [], rescore: [], continuations: [], blocked: [], other: [], invalid: [],
+    reusable: [], rescore: [], continuations: [], blocked: [], other: [], invalid: [],
   });
 }
