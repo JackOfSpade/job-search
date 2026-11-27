@@ -21,7 +21,7 @@ import { parsePostedDate } from '../../../../../shared/electron/ipc/jobDateFilte
 import { normalizeJobPreferencePlan, screenJobRolesByTitle } from '../../../../../shared/electron/ipc/jobPreferences.js';
 import { createListingStreamEmitter, sendListingsToStream } from './listingStreamEmitter.js';
 import { createCoordinatorSavingsRecorder } from './coordinatorSavings.js';
-import { createListingArchiveRun } from './listingArchive.js';
+import { archiveDetailReusePlatforms, createListingArchiveRun } from './listingArchive.js';
 import { admitCoordinatorRequest, admitCoordinatorSnapshots, buildCoordinatorContext, rowKeyOf, applyMemberSettingsDrops, coordinatorHistoryHook, coordinatorManifestArgs, anyMemberKeepsCountry, coordinatorSeenListingMatcher, coordinatorShownElsewhereMatcher, anyMemberHasExplicitCap, memberStatesForJob, recordCoordinatorRunVerdicts, coordinatorRefusal, foldDuplicateOutcomes, memberOutcomeFor, pairSourceEligibility, restrictPlanToEligible, createPairProvenanceIndex, screenRowsByTitleGroup, stampPairProvenance, suggestMemberQueryRewordings } from './coordinatorRun.js';
 import { memberRunInputs } from '../../../../../shared/src/utils/jobCoordinatorPlan.js';
 import { sanitizeCoordinatorMembers } from '../../../../../shared/electron/ipc/jobRunStaging.js';
@@ -1054,25 +1054,11 @@ export function registerSearchHandlers(ctx) {
         wantsAll: memberCtx.members.some(member => !memberCtx.titleGroups.some(group => group.memberIds.includes(member.memberId))),
       })
       : null;
-    // Saved employer posting text for a page's cards (S9). One lookup per page,
-    // a few cards at a time, and the whole call is abandoned after a short wait:
-    // a slow store means no prefill for that page, never a stalled walk. The
-    // lookup only reads; nothing is fetched or written.
-    const prefillBySource = {};
-    if (!skipProviderCollection) {
-      for (const sourceId of activeSourceIds) {
-        if (BROWSER_SCRAPE_ORDER.includes(sourceId)) prefillBySource[sourceId] = cards => prefillCardsFromOfficialPostings(cards, sourceId);
-      }
-    }
-    const titleScreenBySource = {};
-    if (pageTitleScreen) {
-      for (const sourceId of PAGE_TITLE_SCREEN_SOURCE_IDS) {
-        const screen = pageTitleScreen.forSource(sourceId);
-        if (screen) titleScreenBySource[sourceId] = screen;
-      }
-    }
-    // The listing archive (BigQuery only): the run-start read starts now and is never awaited by the walk;
-    // writes happen after settle. Any failure reads live; results never depend on it.
+    // The listing archive (BigQuery only): the run-start read starts now. The walk waits for it only inside the
+    // detail-reuse lookup, and only as long as the read's own time limit; writes happen after settle. Any failure
+    // reads live; results never depend on it.
+    const archiveEvidenceOn = process.env.INFINITE_CANVAS_ARCHIVE_EVIDENCE === '1';
+    const archiveServePlatforms = skipProviderCollection ? new Set() : new Set([...archiveDetailReusePlatforms()].filter(id => activeSourceIds.includes(id)));
     const archiveRun = createListingArchiveRun({
       runId: activeRunId,
       startedAt: initialRunStartedAt,
@@ -1086,10 +1072,31 @@ export function registerSearchHandlers(ctx) {
       logger,
       // Claims need every pair walked from page 1 in this process: never on a resume or carried start pages.
       claimsAllowed: !resume && !queryPlans,
-      // The run-start read bills BigQuery queries and nothing serves from it yet: opt-in evidence gathering.
-      snapshotEnabled: process.env.INFINITE_CANVAS_ARCHIVE_EVIDENCE === '1',
+      // Detail reuse: the run-start read covers the platforms that serve. Reading the others too is opt-in evidence
+      // gathering (E1/E2), because every run-start read is a billed BigQuery query.
+      servePlatforms: archiveServePlatforms,
+      snapshotEnabled: archiveServePlatforms.size > 0 || archiveEvidenceOn,
+      snapshotPlatforms: archiveEvidenceOn ? null : archiveServePlatforms,
     });
     if (!skipProviderCollection) void archiveRun.startSnapshot();
+    // Saved employer posting text for a page's cards (S9). One lookup per page,
+    // a few cards at a time, and the whole call is abandoned after a short wait:
+    // a slow store means no prefill for that page, never a stalled walk. The
+    // lookup only reads; nothing is fetched or written.
+    const prefillBySource = {};
+    if (!skipProviderCollection) {
+      for (const sourceId of activeSourceIds) {
+        // The saved employer posting first, then the listing archive for the cards it did not answer (fail-open).
+        if (BROWSER_SCRAPE_ORDER.includes(sourceId)) prefillBySource[sourceId] = async cards => archiveRun.prefillFromArchive(cards, sourceId, await prefillCardsFromOfficialPostings(cards, sourceId));
+      }
+    }
+    const titleScreenBySource = {};
+    if (pageTitleScreen) {
+      for (const sourceId of PAGE_TITLE_SCREEN_SOURCE_IDS) {
+        const screen = pageTitleScreen.forSource(sourceId);
+        if (screen) titleScreenBySource[sourceId] = screen;
+      }
+    }
     const candidateTasks = buildJobTasks(queries, ageDays, {
       onlySources: requestedRunnableSourceScope,
       alreadyReadBySource,

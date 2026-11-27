@@ -12,8 +12,10 @@
  *          leaves the snapshot empty, so a lookup misses and the caller reads live.
  *          Results never depend on it; it can only save time.
  *
- * This file builds records and keys and holds the per-run state. It serves
- * nothing yet: phase 6 reads `lookup()` behind the serving rules.
+ * This file builds records and keys and holds the per-run state. Phase 6
+ * serves detail text from the run snapshot (`prefillFromArchive`) behind the
+ * serving rules in `evaluateArchiveServe`: a card seen live this run, never an
+ * archive-created listing, and any rule that fails reads the detail live.
  *
  * Records (all fields are facts as read; never scores, verdicts, role screens,
  * apply options or per-member data):
@@ -32,8 +34,14 @@ import { jobTitleCompanyLocationKey, sourceJobKey } from '../../../../../shared/
 import { isBigQueryMirrorActive } from '../../../../../shared/electron/bigquery/bigQueryMirror.js';
 import { ARCHIVE_SNAPSHOT_TIMEOUT_MS, onArchiveAppend, queryListingArchiveSnapshot } from '../../../../../shared/electron/bigquery/listingArchiveStore.js';
 import { readListingEvidence } from '../../../../../shared/electron/ipc/listingLivenessStore.js';
+import { normalizeListingLiveness } from '../../../../../shared/electron/ipc/officialPostingFields.js';
+import { parsePostedDate } from '../../../../../shared/electron/ipc/jobDateFilter.js';
+import { hasResolvedJobDescription } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
+import { parseSalaryToNumeric } from '../../../../../shared/src/nodes/jobsearch/buildJobTree.js';
 
 export const ARCHIVE_RECORD_SCHEMA_VERSION = 1;
+/** Shape of a detail record's card and text. A record without it (written before serving existed) is never served. */
+export const ARCHIVE_READ_SHAPE = 2;
 
 /**
  * Bump a platform's number whenever its URL builder, parser or extractor changes
@@ -202,7 +210,11 @@ export function buildListingRecord(job, { searchKey = null, searchKeys = [], rea
       title: job.title ?? null, company: job.company ?? null, location: job.location ?? null,
       url: job.url ?? null, googleCardUrl: job.googleCardUrl ?? null, jobkey: job.jobkey ?? null,
       posted: job.posted ?? null,
+      // Recovered by the detail read on some routes (Glassdoor): a served row must carry what a live read would.
+      salary: job.salary ?? null,
+      salaryProvenance: job.salaryProvenance ?? null,
     },
+    readShape: ARCHIVE_READ_SHAPE,
     postedAbsolute: absolutePostedAt(job.posted, platform),
     ...(usable ? { text, textTruncated: truncated } : {}),
     descriptionSource: job.descriptionSource ?? null,
@@ -376,6 +388,102 @@ export async function loadArchiveSnapshot({
   }
 }
 
+
+// ---------------------------------------------------------------- serving (detail reuse)
+
+/** Detail text reuse per platform. Glassdoor first: its ~30 s panel open is the slow part. Others stay off until proven. */
+export const ARCHIVE_DETAIL_REUSE_DEFAULTS = Object.freeze({
+  glassdoor: true, google: false, indeed: false, ziprecruiter: false, linkedin: false, dice: false,
+});
+/** One live read in this many reuse hits is still made, compared by content hash and counted (shadow audit). */
+export const ARCHIVE_AUDIT_EVERY = 20;
+/** Text TTL: 7 days where no liveness read is lost (Glassdoor, Google), otherwise 14. A card with no usable date gets at most 7. */
+export const ARCHIVE_TEXT_TTL_MS = Object.freeze({ glassdoor: 7 * DAY_MS, google: 7 * DAY_MS });
+export const ARCHIVE_TEXT_TTL_DEFAULT_MS = 14 * DAY_MS;
+export const ARCHIVE_TEXT_TTL_NO_DATE_MS = 7 * DAY_MS;
+/** An `open` stamp younger than this stays open when served (FRESH_OPEN_MS in listingLivenessProbe.js). */
+export const ARCHIVE_FRESH_OPEN_MS = DAY_MS;
+/** Platforms whose list-card date is not trusted for the card consistency check. */
+const NO_TRUSTED_CARD_DATE = new Set(['dice', 'google', 'ziprecruiter']);
+
+/**
+ * Platforms whose detail text may be served from the archive. `INFINITE_CANVAS_ARCHIVE_DETAIL_REUSE`
+ * overrides the defaults: `0`/`off` switches every platform off, a comma list names the ones on.
+ */
+export function archiveDetailReusePlatforms(env = process.env) {
+  const raw = String(env?.INFINITE_CANVAS_ARCHIVE_DETAIL_REUSE ?? '').trim().toLowerCase();
+  if (raw === '0' || raw === 'off' || raw === 'false' || raw === 'none') return new Set();
+  if (raw) return new Set(raw.split(/[\s,]+/).filter(id => Object.hasOwn(ARCHIVE_DETAIL_REUSE_DEFAULTS, id)));
+  return new Set(Object.entries(ARCHIVE_DETAIL_REUSE_DEFAULTS).filter(([, on]) => on).map(([id]) => id));
+}
+
+const sameText = (a, b) => collapse(a).toLowerCase() === collapse(b).toLowerCase();
+const CLOSED_BASES = new Set(['closed-marker', 'both']);
+
+/**
+ * Serving rules 2 to 5 for one live card against its archived record (rule 1, a live card for the same
+ * listing key in this run, holds because the lookup runs on the cards of a live results page, and rule 6,
+ * everything after the gather, is untouched). Pure. `{ serve: true, fields }` or `{ serve: false, reason }`:
+ * any refusal reads the detail live, exactly as an archive-off run does.
+ */
+export function evaluateArchiveServe({ card, record, platform, now = Date.now() } = {}) {
+  const no = reason => ({ serve: false, reason });
+  if (!record || typeof record !== 'object') return no('no-record');
+  if (record.kind === 'tombstone') return no('tombstone');
+  if (record.kind !== 'detail') return no('no-text');
+  if (record.platform !== platform || record.listingKey !== archiveListingKey(card, platform)) return no('key');
+  if (record.adapterVersion !== ARCHIVE_ADAPTER_VERSIONS[platform]) return no('adapter-version');
+  if (record.readShape !== ARCHIVE_READ_SHAPE) return no('read-shape');
+  if (typeof record.text !== 'string' || record.textTruncated === true) return no('no-text');
+  const scrapedMs = Date.parse(record.scrapedAt || '');
+  if (!Number.isFinite(scrapedMs) || scrapedMs > now) return no('stale');
+  // Rule 5: a closed stamp is never served as open. The detail is read live, so the live read decides as for any row.
+  if (record.boardClosed) return no('closed');
+  let stamp = null;
+  if (record.listingLiveness) {
+    stamp = normalizeListingLiveness(record.listingLiveness);
+    if (!stamp) return no('stamp-invalid');
+    if (stamp.verdict === 'closed' || (stamp.verdict === 'pending' && CLOSED_BASES.has(stamp.basis))) return no('closed');
+    if (stamp.verdict === 'open') {
+      const age = now - Date.parse(stamp.at);
+      // Older than 24 h: served pending, original `at` kept, so the Board's recheck visits it.
+      if (!(age >= 0 && age < ARCHIVE_FRESH_OPEN_MS)) stamp = { ...stamp, verdict: 'pending' };
+    }
+  }
+  // Rule 3: card consistency. An edited or bumped card is read live.
+  const archived = record.card && typeof record.card === 'object' ? record.card : {};
+  if (!sameText(card?.title, archived.title) || !sameText(card?.company, archived.company) || !sameText(card?.location, archived.location)) return no('card-changed');
+  const livePosted = collapse(card?.posted);
+  // The detail read fills a blank card date; the archive cannot say what it would have filled.
+  if (!livePosted && collapse(archived.posted)) return no('posted-recovered');
+  let dated = false;
+  if (!NO_TRUSTED_CARD_DATE.has(platform) && livePosted) {
+    const liveAt = parsePostedDate(livePosted, new Date(now));
+    const archivedAt = parsePostedDate(archived.posted, new Date(scrapedMs));
+    if (liveAt && archivedAt) {
+      dated = true;
+      if (Math.abs(Math.round((startOfLocalDay(liveAt.getTime()) - startOfLocalDay(archivedAt.getTime())) / DAY_MS)) > 1) return no('date-changed');
+    }
+  }
+  // Rule 4: age. Serving never extends a record.
+  const platformTtl = ARCHIVE_TEXT_TTL_MS[platform] ?? ARCHIVE_TEXT_TTL_DEFAULT_MS;
+  if (now - scrapedMs > (dated ? platformTtl : Math.min(platformTtl, ARCHIVE_TEXT_TTL_NO_DATE_MS))) return no('stale');
+  // What the live detail read adds to the card: the salary, when the card's own is unusable.
+  const fields = { text: record.text, descriptionCapture: record.descriptionCapture ?? null, listingLiveness: stamp };
+  if (!(parseSalaryToNumeric(card?.salary) > 0) && parseSalaryToNumeric(archived.salary) > 0) {
+    fields.salary = archived.salary;
+    fields.salaryProvenance = ['posted', 'estimated'].includes(archived.salaryProvenance) ? archived.salaryProvenance : 'unknown';
+  }
+  // Rule 2: the same description-evidence gate a live row passes.
+  if (!hasResolvedJobDescription({ ...card, snippet: record.text, descriptionSource: 'archive', ...(fields.descriptionCapture ? { descriptionCapture: fields.descriptionCapture } : {}) })) return no('evidence');
+  return { serve: true, fields };
+}
+
+/** Content hash of an archived record, computed the way a live row's is, for the audit comparison. */
+export function archivedContentHash(record) {
+  return archiveContentHash({ title: record?.card?.title, company: record?.card?.company, location: record?.card?.location, snippet: record?.text });
+}
+
 // ---------------------------------------------------------------- per run
 
 /**
@@ -392,6 +500,8 @@ export function createListingArchiveRun({
   now = Date.now, append = onArchiveAppend, load = queryListingArchiveSnapshot, mirrorActive = isBigQueryMirrorActive,
   snapshotTimeoutMs = ARCHIVE_SNAPSHOT_TIMEOUT_MS, logger = null,
   claimsAllowed = true, snapshotEnabled = true,
+  // Detail reuse: platforms whose archived text may be served, and the audit sampling (1 in N hits is still read live).
+  servePlatforms = new Set(), auditEvery = ARCHIVE_AUDIT_EVERY, snapshotPlatforms = null,
 } = {}) {
   const keyByPair = new Map(); // `${sourceId}#${pairIndex}` -> { key, parts }
   const keysByPlatform = {};
@@ -407,7 +517,15 @@ export function createListingArchiveRun({
       if (!seen.has(built.key)) { seen.add(built.key); (keysByPlatform[sourceId] ||= []).push(built.key); }
     }
   }
+  // The run-start read covers the platforms that serve (and, when evidence is on, all of them).
+  const snapshotKeys = snapshotPlatforms ? Object.fromEntries(Object.entries(keysByPlatform).filter(([platform]) => snapshotPlatforms.has(platform))) : keysByPlatform;
   const readAtByKey = new Map();
+  const reuseStats = {}; // platform -> counters
+  const auditPending = new Map(); // listing key -> { sourceId, hash }
+  const statsFor = sourceId => (reuseStats[sourceId] ||= {
+    lookups: 0, hits: 0, misses: 0, missReasons: {}, offered: 0, servedKept: 0, unavailable: 0,
+    audits: 0, auditMatches: 0, auditMismatches: 0, auditUnreadable: 0,
+  });
   const sightings = []; // [{ sourceId, queryIndex, page, rank, key, posted }]
   const sightedKeys = new Map(); // sourceId -> Set(listingKey), for evidence
   const counts = { listings: 0, details: 0, tombstones: 0, sightings: 0, claims: 0, queued: 0, skippedNoReadTime: 0, skippedWeakKey: 0, skippedDerived: 0, skippedNoSearchKey: 0, sightingsDropped: 0 };
@@ -437,9 +555,76 @@ export function createListingArchiveRun({
   /** Start the run-start read. Not awaited: the walk does not wait for it. Safe to call more than once. */
   const startSnapshot = () => {
     if (!snapshotEnabled) return Promise.resolve(null);
-    snapshotPromise ||= loadArchiveSnapshot({ keysByPlatform, now: now(), timeoutMs: snapshotTimeoutMs, mirrorActive, load })
+    snapshotPromise ||= loadArchiveSnapshot({ keysByPlatform: snapshotKeys, now: now(), timeoutMs: snapshotTimeoutMs, mirrorActive, load })
       .then((result) => { snapshot = result; return result; });
     return snapshotPromise;
+  };
+
+
+  /**
+   * A row a results page saved. Counts rows served from the archive (the detail opens actually skipped) and settles a
+   * shadow audit: a hit that was still read live is compared with the archived text by content hash.
+   */
+  const noteReuseRow = (sourceId, key, job) => {
+    try {
+      if (job?.descriptionSource === 'archive') { statsFor(sourceId).servedKept += 1; return; }
+      const pending = auditPending.get(key);
+      if (!pending) return;
+      const stats = statsFor(pending.sourceId);
+      const text = String(job?.snippet || job?.description || '');
+      if (job?.descriptionDeferredReason || text.replace(/\s+/g, ' ').trim().length < DETAIL_MIN_CHARS) { stats.auditUnreadable += 1; auditPending.delete(key); return; }
+      auditPending.delete(key);
+      if (archiveContentHash(job) === pending.hash) { stats.auditMatches += 1; return; }
+      stats.auditMismatches += 1;
+      try { logger?.warn?.(`[ListingArchive] audit mismatch on ${pending.sourceId}: the archived text differs from the live read (${key.slice(0, 80)})`); } catch { /* logging never fails a run */ }
+    } catch { /* evidence is best effort */ }
+  };
+
+  const auditSelected = (key) => {
+    if (!(auditEvery > 0)) return false;
+    return parseInt(sha256(`audit|${runId}|${key}`).slice(0, 8), 16) % auditEvery === 0;
+  };
+
+  /**
+   * Detail reuse. `cards` is one live results page; `found` is the saved-employer-posting prefill Map(index -> hit),
+   * which runs first. For each card that prefill did not answer, look its listing key up in the run snapshot and, when
+   * every serving rule holds, add `{ archive: fields }` at its index (prefilledPostingRow builds the row). Anything else
+   * (platform off, snapshot unavailable or late, no record, a failed rule, an audit read, an error) leaves the card for a live read.
+   * Waits for the run-start read only as long as that read itself is allowed to take.
+   */
+  const prefillFromArchive = async (cards, sourceId, found = new Map()) => {
+    const list = Array.isArray(cards) ? cards : [];
+    if (!servePlatforms.has(sourceId) || list.length === 0) return found;
+    try {
+      const stats = statsFor(sourceId);
+      const loaded = await settleSnapshot(ARCHIVE_SNAPSHOT_TIMEOUT_MS + 2000);
+      const records = loaded?.ok ? loaded.byPlatform.get(sourceId) : null;
+      const next = new Map(found);
+      const at = now();
+      list.forEach((card, index) => {
+        if (next.has(index) || !card) return;
+        const key = archiveListingKey(card, sourceId);
+        if (!key) return;
+        stats.lookups += 1;
+        if (!records) { stats.unavailable += 1; return; }
+        const record = records.get(key);
+        const decision = record ? evaluateArchiveServe({ card: { ...card, source: sourceId }, record, platform: sourceId, now: at }) : { serve: false, reason: 'no-record' };
+        if (!decision.serve) {
+          stats.misses += 1;
+          stats.missReasons[decision.reason] = (stats.missReasons[decision.reason] || 0) + 1;
+          return;
+        }
+        stats.hits += 1;
+        if (auditSelected(key)) {
+          stats.audits += 1;
+          auditPending.set(key, { sourceId, hash: archivedContentHash(record) });
+          return;
+        }
+        stats.offered += 1;
+        next.set(index, { archive: decision.fields });
+      });
+      return next;
+    } catch { return found; }
   };
 
   /** Rows a page saved: remembers when each was read. */
@@ -448,6 +633,7 @@ export function createListingArchiveRun({
     for (const job of Array.isArray(jobs) ? jobs : []) {
       const key = archiveListingKey(job, sourceId);
       if (!key) continue;
+      noteReuseRow(sourceId, key, job);
       if (readAtByKey.size >= ARCHIVE_MAX_READ_TIMES && !readAtByKey.has(key)) continue;
       readAtByKey.set(key, at);
     }
@@ -620,6 +806,11 @@ export function createListingArchiveRun({
     searchKeys: Object.fromEntries(Object.entries(keysByPlatform).map(([platform, keys]) => [platform, keys.length])),
     written: { ...counts },
     claimsSkipped: { ...claimsSkipped },
+    detailReuse: {
+      enabledPlatforms: [...servePlatforms].sort(),
+      auditEvery: auditEvery > 0 ? auditEvery : 0,
+      platforms: Object.fromEntries(Object.entries(reuseStats).map(([sourceId, stats]) => [sourceId, { ...stats, missReasons: { ...stats.missReasons } }])),
+    },
     evidence: evidence(endedAt),
   });
 
@@ -641,7 +832,8 @@ export function createListingArchiveRun({
     readAtByKey.clear();
     sightings.length = 0;
     sightedKeys.clear();
+    auditPending.clear();
   };
 
-  return { startSnapshot, settleSnapshot, noteRead, noteSighting, writeSettled, finish, summary, lookup, close, keysByPlatform };
+  return { startSnapshot, settleSnapshot, noteRead, noteSighting, writeSettled, finish, summary, lookup, close, keysByPlatform, prefillFromArchive };
 }

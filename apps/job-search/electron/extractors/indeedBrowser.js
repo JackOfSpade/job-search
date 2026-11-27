@@ -1582,7 +1582,7 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
           pageJobs = screened.open;
         }
         if (prefill.keys.size > 0) {
-          const prefilledKept = pageJobs.filter(job => prefill.keys.has(sourceJobKey(job))).length;
+          const prefilledKept = pageJobs.filter(job => prefill.keys.has(sourceJobKey(job)) && job.descriptionSource !== 'archive').length;
           officialPostingSkipped += prefilledKept;
           if (prefilledKept > 0) logger.info(`[Indeed/Browser] q="${q}" p=${p + 1}: kept ${prefilledKept} card(s) without opening them — the employer's posting text was already saved`);
         }

@@ -156,6 +156,15 @@ function savingsLines(savings) {
     const count = value => (Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : 0);
     lines.push(`    - listing archive (BigQuery): ${archive.available === true ? 'snapshot read' : `unavailable (${safeCode(archive.unavailableReason || 'unknown')})`} · rows ${count(archive.snapshotRows)} · ${count(archive.snapshotMs)} ms`
       + ` · queued listings ${count(written.listings)} · tombstones ${count(written.tombstones)} · sightings ${count(written.sightings)} · claims ${count(written.claims)} · skipped (no read time ${count(written.skippedNoReadTime)}, weak key ${count(written.skippedWeakKey)}, derived ${count(written.skippedDerived)})`);
+    const reuse = archive.detailReuse && typeof archive.detailReuse === 'object' ? archive.detailReuse : null;
+    if (reuse) {
+      const enabled = Array.isArray(reuse.enabledPlatforms) ? reuse.enabledPlatforms.map(id => `\`${safeCode(id)}\``).join(', ') : '';
+      lines.push(`      - detail reuse: on for ${enabled || 'no platform'} · audit 1 in ${count(reuse.auditEvery)} hits read live`);
+      for (const [sourceId, entry] of Object.entries(reuse.platforms && typeof reuse.platforms === 'object' ? reuse.platforms : {}).slice(0, 12)) {
+        const misses = Object.entries(entry?.missReasons && typeof entry.missReasons === 'object' ? entry.missReasons : {}).map(([code, n]) => `${safeCode(code)} ${count(n)}`).join(', ');
+        lines.push(`        - \`${safeCode(sourceId)}\`: lookups ${count(entry?.lookups)} · hits ${count(entry?.hits)} · misses ${count(entry?.misses)}${misses ? ` (${misses})` : ''} · served ${count(entry?.servedKept)} · snapshot unavailable for ${count(entry?.unavailable)} · audit reads ${count(entry?.audits)} (same ${count(entry?.auditMatches)}, different ${count(entry?.auditMismatches)}, unreadable ${count(entry?.auditUnreadable)})`);
+      }
+    }
     for (const [sourceId, entry] of Object.entries(archive.evidence?.e1 && typeof archive.evidence.e1 === 'object' ? archive.evidence.e1 : {}).slice(0, 12)) {
       lines.push(`      - E1 \`${safeCode(sourceId)}\`: sighted ${count(entry?.sighted)} · known closed ${count(entry?.knownClosed)} · still listed ${count(entry?.knownClosedStillListed)}`);
     }

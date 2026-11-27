@@ -168,7 +168,7 @@ export function PreSearchPanel({ locked, onContinue, onDiscard }) {
 export function SavingsPanel({ savings, memberLabels }) {
   const view = useMemo(() => buildSavingsView(savings, memberLabels), [savings, memberLabels]);
   if (!view) return null;
-  const lines = [...view.platformLines, view.totalLine, ...view.extraDetailLines, view.extraAiLine, ...view.extraCoverageLines, view.overlapLine].filter(Boolean);
+  const lines = [...view.platformLines, view.totalLine, ...view.extraDetailLines, view.extraAiLine, ...view.extraCoverageLines, view.overlapLine, ...view.reuseLines].filter(Boolean);
   if (lines.length === 0 && !view.hint) return null;
   return (
     <section className="mx-3 mb-2 w-[calc(100%-1.5rem)] rounded border border-white/10 bg-white/5 px-2 py-1.5" aria-label="Savings (estimate)">

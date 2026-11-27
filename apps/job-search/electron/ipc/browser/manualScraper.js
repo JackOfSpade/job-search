@@ -1900,8 +1900,9 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
           const prefilledPageRows = prefilledSplit.prefilled;
           jobsToExpand = prefilledSplit.open;
           if (prefilledPageRows.length > 0) {
-            sourceOfficialPostingSkipped += prefilledPageRows.length;
-            logger.info(`[BrowserScraper] ${srcName} q${qi + 1} p${pageNum}: kept ${prefilledPageRows.length} card(s) without opening them — the employer's posting text was already saved`);
+            const archiveKept = prefilledPageRows.filter(row => row.descriptionSource === 'archive').length;
+            sourceOfficialPostingSkipped += prefilledPageRows.length - archiveKept;
+            logger.info(`[BrowserScraper] ${srcName} q${qi + 1} p${pageNum}: kept ${prefilledPageRows.length} card(s) without opening them — saved text (${archiveKept} from the listing archive)`);
           }
           const walkPlan = buildPhysicalCardWalkPlan(extracted, jobsToExpand);
           walkPlan.detailPacing = sourceDetailPacing;

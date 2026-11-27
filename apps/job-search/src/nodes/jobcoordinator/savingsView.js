@@ -18,6 +18,8 @@ const PLATFORM_NAMES = {
   weworkremotely: 'We Work Remotely',
 };
 
+// Seconds one detail open costs (same figures as coordinatorSavings.js PACING), for the reuse line only.
+const DETAIL_SECONDS = { glassdoor: 30, indeed: 2.5, ziprecruiter: 6, google: 0.85 };
 const num = value => (Number.isFinite(Number(value)) ? Number(value) : 0);
 const plural = (count, one, many) => (count === 1 ? one : many);
 
@@ -83,6 +85,16 @@ export function buildSavingsView(savings, memberLabels = {}) {
     `${row.name}: ${row.extraDetail} extra detail ${plural(row.extraDetail, row.unit, `${row.unit}s`)} ≈ ${formatMinutes(row.extraDetail * row.secondsPerDetail)}`
   ));
 
+  // Detail text served from the listing archive (not part of the solo comparison above).
+  const reuse = savings.archive?.detailReuse?.platforms && typeof savings.archive.detailReuse.platforms === 'object' ? savings.archive.detailReuse.platforms : {};
+  const reuseLines = Object.entries(reuse).map(([sourceId, entry]) => {
+    const served = Math.max(0, Math.round(num(entry?.servedKept)));
+    if (served === 0) return null;
+    const unit = sourceId === 'glassdoor' ? 'panel' : 'page';
+    const seconds = served * num(DETAIL_SECONDS[sourceId]);
+    return `${platformName(sourceId)}: ${served} ${plural(served, unit, `${unit}s`)} reused from earlier runs${seconds > 0 ? ` ≈ ${formatMinutes(seconds)}` : ''}`;
+  }).filter(Boolean);
+
   const extraAiLines = Math.max(0, Math.round(num(savings.extraAiLines)));
   const extraAiLine = extraAiLines > 0 ? `Up to ${extraAiLines} extra title ${plural(extraAiLines, 'check', 'checks')}` : null;
 
@@ -97,7 +109,7 @@ export function buildSavingsView(savings, memberLabels = {}) {
     : null;
 
   return {
-    platformLines, totalLine, extraDetailLines, extraAiLine, extraCoverageLines, overlapLine,
+    platformLines, totalLine, extraDetailLines, extraAiLine, extraCoverageLines, overlapLine, reuseLines,
     hint: savings.hint === true ? SAVINGS_HINT_TEXT : null,
     caveats: Array.isArray(savings.caveats) ? savings.caveats.filter(c => typeof c === 'string' && c.trim()) : [],
   };

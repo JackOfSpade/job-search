@@ -302,12 +302,34 @@ export function partitionAlreadyReadJobs(jobs, isAlreadyRead) {
 }
 
 /**
+ * The row for a listing whose detail text the listing archive served (listingArchive.js, evaluateArchiveServe):
+ * the live card with the archived text, tagged `archive` (never `employer-posting`, and with no officialPosting),
+ * carrying the archived liveness stamp verbatim (or its pending downgrade) and the salary a live read would have
+ * recovered. Null when the archive gave no text.
+ */
+export function archivedPostingRow(card, archive) {
+  const text = typeof archive?.text === 'string' ? archive.text : '';
+  if (!card || !text.trim()) return null;
+  const row = {
+    ...card,
+    snippet: text,
+    descriptionSource: 'archive',
+    ...(archive.descriptionCapture ? { descriptionCapture: archive.descriptionCapture } : {}),
+    ...(archive.salary ? { salary: archive.salary, salaryProvenance: archive.salaryProvenance || 'unknown' } : {}),
+    ...(archive.listingLiveness ? { listingLiveness: archive.listingLiveness } : {}),
+  };
+  delete row.descriptionDeferredReason;
+  return row;
+}
+
+/**
  * The row for a listing whose employer posting text is already saved: the card
  * with that text as its description, tagged exactly as a row read from the
  * employer's own posting (employerPostingRead.js), so nothing downstream can
  * tell it from one read that way. Null when the lookup gave no usable text.
  */
 export function prefilledPostingRow(card, found) {
+  if (found?.archive) return archivedPostingRow(card, found.archive);
   const text = typeof found?.text === 'string' ? found.text.trim() : '';
   if (!card || !text) return null;
   const posting = normalizeOfficialPosting(found?.record?.officialPosting);
