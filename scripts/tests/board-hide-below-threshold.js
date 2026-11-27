@@ -23,7 +23,7 @@ import { consolidateJobLocations } from '../../shared/src/utils/jobLocationConso
 import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 import { jobBoardOverrideListings } from '../../shared/src/utils/jobBoardPreferenceOverride.js';
 import {
-  forgetJobBoardIntake, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot,
+  forgetJobBoardIntake, jobBoardHiddenKeysWithoutCombine, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot,
   setJobBoardIntakeCandidates, setJobBoardIntakeState,
 } from '../../apps/job-board/src/utils/jobBoardIntakeCache.js';
 
@@ -379,6 +379,31 @@ export default [
         assert.equal(cards.find(node => node.data.title === 'Platform Analyst').data.boardBestScore, 82);
         assert.equal(state.summary.hiddenBelowThreshold, 1, 'only the sibling counts as hidden');
       } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board hide below 70: a Board whose every listing is below 70 runs no Combine, so its hidden listings are recorded as seen without one',
+    async run() {
+      const dir = tempDir();
+      const boardId = 'board-all-hidden';
+      try {
+        const { canvas } = harness(dir);
+        const board = canvas('canvas');
+        await board.append([soloRow('k1', 40), soloRow('k2', 65)]);
+        const state = await board.call('board-intake-state', { includeRows: true });
+        setJobBoardIntakeState(boardId, state);
+        const input = jobBoardIntakeModuleInput(jobBoardIntakeSnapshot(boardId), 'search-1');
+        assert.equal(input.scoredJobs.length, 0, 'no card to build');
+        const module = { id: 'search-1', count: input.scoredJobs.length, hiddenKeys: input.hiddenKeys };
+        // No ready module: nothing would combine, so the keys are recorded here.
+        const keys = jobBoardHiddenKeysWithoutCombine({ completed: [module], ready: [] });
+        assert.deepEqual(keys, ['k1', 'k2']);
+        // A ready module: the Combine records them itself.
+        assert.deepEqual(jobBoardHiddenKeysWithoutCombine({ completed: [module, { id: 'search-2', count: 1, hiddenKeys: ['k9'] }], ready: [{ id: 'search-2' }] }), []);
+        const recorded = await board.call('record-board-shown-listings', { shown: [], hiddenKeys: keys });
+        assert.equal(recorded.hidden, 2);
+        assert.equal((await seenView(board.canvasFilePath)).legacy.length, 2, 'as the two cards below 70 were recorded before hiding');
+      } finally { forgetJobBoardIntake(boardId); configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
 ];

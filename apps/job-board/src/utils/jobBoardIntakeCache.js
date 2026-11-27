@@ -174,6 +174,19 @@ export function jobBoardIntakeModuleInput(snapshot, moduleId, { overrideActive =
   };
 }
 
+/**
+ * The listings below 70 to record as seen when no Combine can run: a Board
+ * with no module that has a card to build (nor, under the preference
+ * override, a pool to judge) never combines, so the Combine that would have
+ * recorded them as seen never comes. `inputs` is a Combine's input snapshot
+ * ({ completed, ready }). Empty when a Combine will record them itself.
+ */
+export function jobBoardHiddenKeysWithoutCombine(inputs) {
+  if (!inputs || (Array.isArray(inputs.ready) && inputs.ready.length > 0)) return [];
+  return [...new Set((Array.isArray(inputs.completed) ? inputs.completed : []).flatMap(module => module?.hiddenKeys || []))]
+    .filter(key => typeof key === 'string' && key);
+}
+
 // FNV-1a over the keys, in order: cheap, stable, and only compared with itself.
 function keySignature(keys) {
   let hash = 0x811c9dc5;

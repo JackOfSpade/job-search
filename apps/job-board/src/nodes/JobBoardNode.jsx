@@ -42,7 +42,7 @@ import { deleteChildrenByHubId } from '../../../../shared/src/nodes/_shared/hubC
 import { boardDeletedJobKeys, dropDeletedFromBuild, splitBoardDeletedJobs } from '../../../../shared/src/utils/jobListingIdentity.js';
 import { JobBoardStreamStatus } from './jobboard/JobBoardStreamStatus.jsx';
 import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLinks.js';
-import { holdJobBoardIntake, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeCandidates, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
+import { holdJobBoardIntake, jobBoardHiddenKeysWithoutCombine, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeCandidates, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
 import { approvedJobBoardCareerOverrideSnapshotId as boardOwnCareerSnapshotId } from '../../../../shared/src/utils/jobBoardCareerOverride.js';
 import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, reuseLiveBoardCards } from './jobboard/carryBoardView.js';
 import { getRunningApplicationDocument } from '../../../../shared/src/utils/applicationDocumentRuns.js';
@@ -2680,6 +2680,28 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     return () => clearTimeout(timer);
     // intakeVersion restarts the quiet period each time a listing arrives.
   }, [anyStreamActive, boardBehindListings, boardCanBuildNow, intakeBacklog, intakeChecking, intakeVersion, liveSignature]);
+
+  // Listings kept below 70 are recorded as seen by the Combine that would have
+  // shown them as cards. A Board whose every listing scored below 70 has no
+  // card to build, so no Combine runs: they are recorded here instead, once
+  // per set of listings (the set is part of liveSignature), as such a Combine
+  // would have; one the user deleted is left out.
+  const hiddenSeenSignatureRef = useRef(null);
+  useEffect(() => {
+    if (!canvasFilePath || readyModules.length > 0 || combining || data.locked || !window.electronAPI?.recordBoardShownListings) return;
+    if (hiddenSeenSignatureRef.current === liveSignature) return;
+    const hiddenKeys = jobBoardHiddenKeysWithoutCombine(liveCombineInputs(id, getNodes(), getEdges()));
+    if (hiddenKeys.length === 0) return;
+    hiddenSeenSignatureRef.current = liveSignature;
+    const deletedKeys = Array.isArray(getNode(id)?.data?.dismissedJobKeys) ? getNode(id).data.dismissedJobKeys : [];
+    window.electronAPI.recordBoardShownListings({ canvasFilePath, nodeId: id, shown: [], hiddenKeys, deletedKeys }).then((recorded) => {
+      EventLogger.log(`[JobBoard] listings below 70 recorded as seen without a Combine id=${id} hidden=${hiddenKeys.length} written=${recorded?.written ?? '?'} refused=${recorded?.refused ?? '?'}`);
+      if (recorded?.success === false) hiddenSeenSignatureRef.current = null;
+    }, (error) => {
+      hiddenSeenSignatureRef.current = null;
+      EventLogger.error('[JobBoard] Listings below 70 could not be recorded as seen:', error);
+    });
+  }, [canvasFilePath, combining, data.locked, getEdges, getNode, getNodes, id, liveSignature, readyModules.length]);
 
 
   // ── Single-stage reruns ─────────────────────────────────────────────────
