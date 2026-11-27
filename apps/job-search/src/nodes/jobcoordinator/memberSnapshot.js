@@ -221,6 +221,14 @@ export function buildCoordinatorSearchPayload({
     ? mergeCoordinatorCarryOvers(snapshots, carryOvers, pairs)
     : { sourceOwedKeys: null, sourceReadKeys: null, sourceFinishedQueries: null, memberReadKeys: null };
   const windows = unionSourceWindows(snapshots);
+  // One first-run member (no anchor) makes the members' own anchor null, and the handler would then derive the
+  // plain initial-lookback window and drop every older per-platform start, so a member bookmarked further back would
+  // lose days it reads alone. When the earliest start belongs to an anchored member, send that anchor instead.
+  const memberAnchor = coordinatorLastCompletedRunAt(snapshots);
+  const earliestAnchor = windows.searchWindow?.completionTimestamp;
+  const lastCompletedRunAt = memberAnchor == null && Number.isFinite(earliestAnchor) && earliestAnchor > 0
+    ? earliestAnchor
+    : memberAnchor;
   return {
     queries: pairs.queries,
     queryLocations: pairs.queryLocations,
@@ -231,7 +239,7 @@ export function buildCoordinatorSearchPayload({
     manualAiRunId,
     careerSnapshotId: identity.careerSnapshotId,
     operationAuthority,
-    lastCompletedRunAt: coordinatorLastCompletedRunAt(snapshots),
+    lastCompletedRunAt,
     initialLookbackDays,
     searchWindow: windows.searchWindow,
     sourceSearchWindows: windows.sourceSearchWindows,
