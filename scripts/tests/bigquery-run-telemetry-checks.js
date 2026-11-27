@@ -85,6 +85,12 @@ export default [{
     assert.ok(sql.includes("id_cols => ['app', 'platform', 'metric']") && sql.includes('anomaly_prob_threshold => 0.99'));
     assert.equal((sql.match(/`p\.d\.run_telemetry`/g) || []).length, 1, 'one table reference (one 10 MiB minimum)');
     assert.ok(!/\b(CREATE|INSERT|MERGE|DELETE|AI\.GENERATE|ML\.)\b/.test(sql));
+    // Per-run means count whole fresh runs only; a missing count stays NULL (no COALESCE to 0).
+    assert.ok(sql.includes("resume IS NOT TRUE AND end_phase IN ('completed', 'sources-blocked') AND failed IS NOT TRUE AS whole"));
+    assert.ok(sql.includes('AVG(IF(whole, results_pages, NULL)) AS pages_per_run') && sql.includes('FROM runs WHERE whole OR failed GROUP BY day, app'));
+    assert.ok(!/COALESCE/.test(sql) && sql.includes('AVG(LAX_FLOAT64(platform_stats[platform].listings)) AS value'));
+    assert.equal((sql.match(/\n {2}WHERE whole\n/g) || []).length, 2, 'both platform series read whole runs only');
+    assert.ok(sql.includes('AND value IS NOT NULL)'));
     const cost = BIGQUERY_COST_SQL();
     assert.ok(cost.includes('`region-us`.INFORMATION_SCHEMA.JOBS_BY_PROJECT'));
     assert.ok(cost.includes("creation_time >= TIMESTAMP(@monthStart, 'America/Los_Angeles') AND creation_time < TIMESTAMP(@to)"));

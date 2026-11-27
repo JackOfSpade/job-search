@@ -1713,7 +1713,11 @@ summary and anomaly check over `run_telemetry`, and a weekly cost check.
   day (the machine's time zone), per-run means per app (failed share, kept,
   sent, results pages, detail pages, blocking warnings, AI cost) and per
   platform (listings, detail loads, from `platform_stats` via `JSON_KEYS`),
-  built inline (no summary table is stored), fed to `AI.DETECT_ANOMALIES` with
+  built inline (no summary table is stored). The means count whole runs only
+  (a fresh call, `resume` false, that ended `completed` or `sources-blocked`),
+  so paused, aborted, superseded and resumed calls (partial counts) never pull
+  a day down; a count a run did not record stays NULL, which AVG skips. The
+  failed share counts every call that ended, whole or failed. Fed to `AI.DETECT_ANOMALIES` with
   `model => 'TimesFM 2.5'` pinned, `anomaly_prob_threshold => 0.99`, history the
   56 days before the target and target the full days since the last check
   (normally yesterday, at most 7). A series needs 14 history days. A flagged

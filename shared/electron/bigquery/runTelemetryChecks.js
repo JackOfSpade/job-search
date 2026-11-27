@@ -80,37 +80,49 @@ const METRIC_LABEL = {
 
 // ---------------------------------------------------------------- SQL
 
+// Calls that ran to the end: only their counts are whole. A pause, abort or
+// supersede leaves partial counts, and a resume's row has only its own half.
+export const WHOLE_RUN_END_PHASES = ['completed', 'sources-blocked'];
+
 /**
  * The anomaly check. Partition bounds are the history start and target end,
  * widened by a day for the local time zone, and sit before the QUALIFY (every
  * read column is constant within a run's dedup identity). Days are local
  * (@tz). History is [@historyFrom, @targetFrom), target [@targetFrom, @targetTo).
+ *
+ * The per-run means average whole runs only (a fresh call, resume = false, that
+ * ended in WHOLE_RUN_END_PHASES), so a paused, aborted, superseded or resumed
+ * call never pulls a day down. The failed share counts every call that ended
+ * (whole or failed). A count a run did not record stays NULL, which AVG skips.
  */
 export const RUN_TELEMETRY_ANOMALY_SQL = table => `-- run_telemetry:anomalies
 WITH runs AS (
-  SELECT recorded_at, app, failed, kept_listings, listings_sent, results_pages, detail_loads, blocking_warnings, ai_cost_usd, platform_stats
+  SELECT recorded_at, app, failed, kept_listings, listings_sent, results_pages, detail_loads, blocking_warnings, ai_cost_usd, platform_stats,
+    resume IS NOT TRUE AND end_phase IN (${WHOLE_RUN_END_PHASES.map(phase => `'${phase}'`).join(', ')}) AND failed IS NOT TRUE AS whole
   FROM ${table}
   WHERE recorded_at >= TIMESTAMP_SUB(TIMESTAMP(@historyFrom), INTERVAL 1 DAY) AND recorded_at < TIMESTAMP_ADD(TIMESTAMP(@targetTo), INTERVAL 1 DAY)
   QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1),
 app_days AS (
   SELECT DATE(recorded_at, @tz) AS day, app, '' AS platform,
-    AVG(IF(failed, 1, 0)) AS failed_share, AVG(kept_listings) AS kept_per_run, AVG(listings_sent) AS sent_per_run,
-    AVG(results_pages) AS pages_per_run, AVG(detail_loads) AS details_per_run, AVG(blocking_warnings) AS blocking_per_run,
-    AVG(ai_cost_usd) AS ai_cost_per_run
-  FROM runs GROUP BY day, app),
+    AVG(IF(failed, 1, 0)) AS failed_share,
+    AVG(IF(whole, kept_listings, NULL)) AS kept_per_run, AVG(IF(whole, listings_sent, NULL)) AS sent_per_run,
+    AVG(IF(whole, results_pages, NULL)) AS pages_per_run, AVG(IF(whole, detail_loads, NULL)) AS details_per_run,
+    AVG(IF(whole, blocking_warnings, NULL)) AS blocking_per_run, AVG(IF(whole, ai_cost_usd, NULL)) AS ai_cost_per_run
+  FROM runs WHERE whole OR failed GROUP BY day, app),
 series AS (
   SELECT day, app, platform, metric, CAST(value AS FLOAT64) AS value
   FROM app_days UNPIVOT (value FOR metric IN (${APP_METRICS.join(', ')}))
 ${Object.entries(PLATFORM_METRICS).map(([metric, field]) => `  UNION ALL
   SELECT DATE(recorded_at, @tz) AS day, app, platform, '${metric}' AS metric,
-    AVG(COALESCE(LAX_FLOAT64(platform_stats[platform].${field}), 0)) AS value
+    AVG(LAX_FLOAT64(platform_stats[platform].${field})) AS value
   FROM runs, UNNEST(JSON_KEYS(platform_stats, 1)) AS platform
+  WHERE whole
   GROUP BY day, app, platform`).join('\n')}),
 windowed AS (
   SELECT day, app, platform, metric, value,
     COUNTIF(day < DATE(@targetFrom)) OVER (PARTITION BY app, platform, metric) AS history_days
   FROM series
-  WHERE day >= DATE(@historyFrom) AND day < DATE(@targetTo))
+  WHERE day >= DATE(@historyFrom) AND day < DATE(@targetTo) AND value IS NOT NULL)
 SELECT app, platform, metric, DATE(time_series_timestamp) AS day, time_series_data AS value, is_anomaly,
   lower_bound, upper_bound, anomaly_probability, ai_detect_anomalies_status AS status
 FROM AI.DETECT_ANOMALIES(
