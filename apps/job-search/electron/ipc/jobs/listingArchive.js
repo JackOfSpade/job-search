@@ -33,6 +33,7 @@ import crypto from 'node:crypto';
 import { jobTitleCompanyLocationKey, sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { isBigQueryMirrorActive } from '../../../../../shared/electron/bigquery/bigQueryMirror.js';
 import { ARCHIVE_SNAPSHOT_TIMEOUT_MS, onArchiveAppend, queryListingArchiveSnapshot } from '../../../../../shared/electron/bigquery/listingArchiveStore.js';
+import { recordBigQueryTiming } from '../../../../../shared/electron/bigquery/bigQueryTimings.js';
 import { readListingEvidence } from '../../../../../shared/electron/ipc/listingLivenessStore.js';
 import { normalizeListingLiveness } from '../../../../../shared/electron/ipc/officialPostingFields.js';
 import { parsePostedDate } from '../../../../../shared/electron/ipc/jobDateFilter.js';
@@ -597,7 +598,14 @@ export function createListingArchiveRun({
   const startSnapshot = () => {
     if (!snapshotEnabled) return Promise.resolve(null);
     snapshotPromise ||= loadArchiveSnapshot({ keysByPlatform: snapshotKeys, now: now(), timeoutMs: snapshotTimeoutMs, mirrorActive, load })
-      .then((result) => { snapshot = result; return result; });
+      .then((result) => {
+        snapshot = result;
+        // For the bug report (bigQueryTimings.js); a run with nothing to read waited on nothing.
+        if (result?.unavailableReason !== 'no-search-keys' && result?.unavailableReason !== 'mirror-off') {
+          recordBigQueryTiming({ kind: 'archive-snapshot', ms: result?.ms, ok: result?.ok === true, rows: result?.rows, count: Object.keys(snapshotKeys).length, reason: result?.unavailableReason });
+        }
+        return result;
+      });
     return snapshotPromise;
   };
 

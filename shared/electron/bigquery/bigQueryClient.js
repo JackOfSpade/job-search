@@ -8,6 +8,7 @@
  * ~/.config/gcloud). No key file is read or written by this code.
  */
 import { BIGQUERY_DESTINATION, BIGQUERY_TABLES, dedupViewSql } from './bigQueryTables.js';
+import { bigQueryQueryTag, recordBigQueryTiming } from './bigQueryTimings.js';
 
 // Per-query guards. BigQuery checks maximumBytesBilled against a query's upper
 // bound before cluster and JSON-path pruning, not against what it bills, so a
@@ -55,6 +56,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
   /** Create the dataset, tables and dedup views if missing; add new columns. Idempotent. */
   async function ensureTables() {
     if (ensured) return ensured;
+    const setupStarted = performance.now();
     ensured = (async () => {
       const bq = await client();
       const dataset = bq.dataset(datasetId);
@@ -96,7 +98,13 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
         }
       }
     })();
-    try { await ensured; } catch (error) { ensured = null; throw error; }
+    try { await ensured; } catch (error) {
+      ensured = null;
+      recordBigQueryTiming({ kind: 'ensure-tables', ms: performance.now() - setupStarted, ok: false });
+      throw error;
+    }
+    // Timed once per client: later calls return the settled promise.
+    recordBigQueryTiming({ kind: 'ensure-tables', ms: performance.now() - setupStarted });
     return ensured;
   }
 
@@ -156,6 +164,19 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
     return { ok: true, outputRows: Number(metadata?.statistics?.load?.outputRows) || 0, badRecords: Number(metadata?.statistics?.load?.badRecords) || 0 };
   }
 
+  /** Time one query for the bug report (bigQueryTimings.js); returns or throws what `run` does. */
+  async function timed(sql, run, rowsOf) {
+    const started = performance.now();
+    try {
+      const result = await run();
+      recordBigQueryTiming({ kind: 'query', tag: bigQueryQueryTag(sql), ms: performance.now() - started, bytes: result.bytesProcessed, rows: rowsOf(result) });
+      return result;
+    } catch (error) {
+      recordBigQueryTiming({ kind: 'query', tag: bigQueryQueryTag(sql), ms: performance.now() - started, ok: false });
+      throw error;
+    }
+  }
+
   /**
    * Read API for batch work. `query` is GoogleSQL; name tables as
    * tableRef('<table>'). `params` are named @params; `types` gives the type of
@@ -172,23 +193,26 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
    */
   async function query({ query: sql, params, types, maximumBytesBilled = DEFAULT_MAX_BYTES_BILLED, dryRun = false, jobTimeoutMs = null } = {}) {
     if (typeof sql !== 'string' || !sql.trim()) throw new Error('A query is required.');
-    const bq = await client();
-    const [job] = await bq.createQueryJob({
-      query: sql,
-      params,
-      ...(types ? { types } : {}),
-      location,
-      useLegacySql: false,
-      dryRun,
-      maximumBytesBilled: String(maximumBytesBilled),
-      ...(jobTimeoutMs ? { jobTimeoutMs: String(jobTimeoutMs) } : {}),
-      labels: { app: 'job-search-store' },
-    });
-    if (dryRun) return { rows: [], bytesProcessed: Number(job?.metadata?.statistics?.totalBytesProcessed) || 0 };
-    const [metadata] = await job.getMetadata();
-    const bytesProcessed = Number(metadata?.statistics?.totalBytesProcessed) || 0;
-    const [rows] = await job.getQueryResults();
-    return { rows, bytesProcessed };
+    const run = async () => {
+      const bq = await client();
+      const [job] = await bq.createQueryJob({
+        query: sql,
+        params,
+        ...(types ? { types } : {}),
+        location,
+        useLegacySql: false,
+        dryRun,
+        maximumBytesBilled: String(maximumBytesBilled),
+        ...(jobTimeoutMs ? { jobTimeoutMs: String(jobTimeoutMs) } : {}),
+        labels: { app: 'job-search-store' },
+      });
+      if (dryRun) return { rows: [], bytesProcessed: Number(job?.metadata?.statistics?.totalBytesProcessed) || 0 };
+      const [metadata] = await job.getMetadata();
+      const bytesProcessed = Number(metadata?.statistics?.totalBytesProcessed) || 0;
+      const [rows] = await job.getQueryResults();
+      return { rows, bytesProcessed };
+    };
+    return dryRun ? run() : timed(sql, run, result => result.rows?.length);
   }
 
   /**
@@ -199,27 +223,29 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
   async function queryPages({ query: sql, params, types, maximumBytesBilled = DEFAULT_MAX_BYTES_BILLED, pageRows = 20000, onPage, jobTimeoutMs = null } = {}) {
     if (typeof sql !== 'string' || !sql.trim()) throw new Error('A query is required.');
     if (typeof onPage !== 'function') throw new Error('onPage is required.');
-    const bq = await client();
-    const [job] = await bq.createQueryJob({
-      query: sql,
-      params,
-      ...(types ? { types } : {}),
-      location,
-      useLegacySql: false,
-      maximumBytesBilled: String(maximumBytesBilled),
-      ...(jobTimeoutMs ? { jobTimeoutMs: String(jobTimeoutMs) } : {}),
-      labels: { app: 'job-search-store' },
-    });
-    let pageToken;
-    let count = 0;
-    do {
-      const [rows, next] = await job.getQueryResults({ maxResults: pageRows, autoPaginate: false, ...(pageToken ? { pageToken } : {}) });
-      count += rows.length;
-      await onPage(rows);
-      pageToken = next?.pageToken || null;
-    } while (pageToken);
-    const [metadata] = await job.getMetadata();
-    return { rows: count, bytesProcessed: Number(metadata?.statistics?.totalBytesProcessed) || 0 };
+    return timed(sql, async () => {
+      const bq = await client();
+      const [job] = await bq.createQueryJob({
+        query: sql,
+        params,
+        ...(types ? { types } : {}),
+        location,
+        useLegacySql: false,
+        maximumBytesBilled: String(maximumBytesBilled),
+        ...(jobTimeoutMs ? { jobTimeoutMs: String(jobTimeoutMs) } : {}),
+        labels: { app: 'job-search-store' },
+      });
+      let pageToken;
+      let count = 0;
+      do {
+        const [rows, next] = await job.getQueryResults({ maxResults: pageRows, autoPaginate: false, ...(pageToken ? { pageToken } : {}) });
+        count += rows.length;
+        await onPage(rows);
+        pageToken = next?.pageToken || null;
+      } while (pageToken);
+      const [metadata] = await job.getMetadata();
+      return { rows: count, bytesProcessed: Number(metadata?.statistics?.totalBytesProcessed) || 0 };
+    }, result => result.rows);
   }
 
   const tableRef = name => `\`${projectId}.${datasetId}.${name}\``;

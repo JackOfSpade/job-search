@@ -22,6 +22,7 @@
  */
 import { isBigQueryMirrorActive } from '../../../../../shared/electron/bigquery/bigQueryMirror.js';
 import { queryListingArchiveSnapshot, queryListingCoverageSnapshot } from '../../../../../shared/electron/bigquery/listingArchiveStore.js';
+import { recordBigQueryTiming } from '../../../../../shared/electron/bigquery/bigQueryTimings.js';
 import { parsePostedDate } from '../../../../../shared/electron/ipc/jobDateFilter.js';
 import { archivedPostingRow } from '../../../../../shared/electron/ipc/browser/manualScraper/walkRules.js';
 import {
@@ -252,7 +253,9 @@ export function createCoverageRun({
       clearTimeout(timer);
       state.planned = true;
       state.ms = Date.now() - started;
-      if (outcome === 'timeout' || outcome === 'error') { state.unavailableReason = outcome === 'error' ? 'error' : 'timeout'; return empty(); }
+      const failed = outcome === 'timeout' || outcome === 'error';
+      recordBigQueryTiming({ kind: 'coverage-read', ms: state.ms, ok: !failed, count: considered.length, ...(failed ? { reason: outcome } : {}) });
+      if (failed) { state.unavailableReason = outcome === 'error' ? 'error' : 'timeout'; return empty(); }
       return outcome;
     } catch (error) {
       clearTimeout(timer);

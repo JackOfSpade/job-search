@@ -25,6 +25,7 @@ import bigquery_board_listings from './tests/bigquery-board-listings.js';
 import bigquery_query_shape from './tests/bigquery-query-shape.js';
 import bigquery_run_telemetry from './tests/bigquery-run-telemetry.js';
 import bigquery_run_telemetry_checks from './tests/bigquery-run-telemetry-checks.js';
+import bigquery_timings from './tests/bigquery-timings.js';
 import marketplace_monitor from './tests/marketplace-monitor.js';
 import ai_models from './tests/ai-models.js';
 import fixtures_canvas from './tests/fixtures-canvas.js';
@@ -348,6 +349,7 @@ const testGroups = [
   ['bigquery-query-shape.js', bigquery_query_shape],
   ['bigquery-run-telemetry.js', bigquery_run_telemetry],
   ['bigquery-run-telemetry-checks.js', bigquery_run_telemetry_checks],
+  ['bigquery-timings.js', bigquery_timings],
   ['marketplace-monitor.js', marketplace_monitor],
   ['ai-models.js', ai_models],
   ['fixtures-canvas.js', fixtures_canvas],

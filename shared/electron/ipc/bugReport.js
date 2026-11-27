@@ -83,6 +83,7 @@ import { JOB_COMPENSATION_METHOD_VERSION } from '../../src/utils/jobCompensation
 import { describeBoardMergeInputs } from '../../src/utils/jobBoardMergeSummary.js';
 import { scrapeAlarmsMarkdown } from './scrapeAlarms.js';
 import { bigQueryChecksMarkdown } from './bigQueryChecks.js';
+import { bigQueryTimingsMarkdown } from '../bigquery/bigQueryTimings.js';
 
 // Captured at module load: the moment this code first ran in the main process.
 // Used to detect when a user edits a source file but forgets to restart
@@ -2914,7 +2915,7 @@ Not applicable: this app runs no searches. Its Boards read saved listing streams
 ## Issue Description
 ${description}
 ${filterSummaryMarkdown}
-${scrapeAlarmsMarkdown(undefined, jobSourceHealth)}${bigQueryChecksMarkdown()}
+${scrapeAlarmsMarkdown(undefined, jobSourceHealth)}${bigQueryChecksMarkdown()}${bigQueryTimingsMarkdown()}
 ## Application State Summary
 - Nodes: ${sectionOmitted('nodes') ? '*(omitted by filter code)*' : (nodes ? nodes.length : 0)}
 - Edges: ${sectionOmitted('edges') ? '*(omitted by filter code)*' : (edges ? edges.length : 0)}

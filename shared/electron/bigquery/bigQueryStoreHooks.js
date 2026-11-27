@@ -88,14 +88,26 @@ export function aiReplaySampleEntries(filePath, row) {
 // keeps the newest 24 per task). 12 keeps a worst-case year inside the free
 // 10 GB; docs/bigquery-storage-design.md, "Cost".
 export const AI_REPLAY_MIRROR_PER_TASK_PER_DAY = 12;
+// The owner may raise it (free-tier report section 7 step 7). Measured
+// 2026-11-27 over 17 days of claude-task-usage: 12 keeps about 91 samples a
+// day, 24 about 127, 48 about 184 (at about 68 KB each, about 6x smaller
+// physical); replay samples are never read at runtime, so no query cost.
+export const AI_REPLAY_MIRROR_CAP_ENV = 'INFINITE_CANVAS_AI_REPLAY_MIRROR_CAP';
+export const AI_REPLAY_MIRROR_CAP_MAX = 48;
 const replayMirrorCounts = new Map();
 
-export function mirrorAiReplaySample(filePath, row, { now = Date.now() } = {}) {
+/** The per-task daily cap: the env override when it is a whole number 1-48, else 12. */
+export function aiReplayMirrorCap(env = process.env) {
+  const value = Number(String(env?.[AI_REPLAY_MIRROR_CAP_ENV] ?? '').trim());
+  return Number.isInteger(value) && value >= 1 && value <= AI_REPLAY_MIRROR_CAP_MAX ? value : AI_REPLAY_MIRROR_PER_TASK_PER_DAY;
+}
+
+export function mirrorAiReplaySample(filePath, row, { now = Date.now(), env = process.env } = {}) {
   const entries = aiReplaySampleEntries(filePath, row);
   if (!entries.length) return 0;
   const counter = `${new Date(now).toISOString().slice(0, 10)}\u0000${row.task}`;
   const used = replayMirrorCounts.get(counter) || 0;
-  if (used >= AI_REPLAY_MIRROR_PER_TASK_PER_DAY) return 0;
+  if (used >= aiReplayMirrorCap(env)) return 0;
   if (replayMirrorCounts.size > 5000) replayMirrorCounts.clear();
   const queued = mirrorStoreRecords(BIGQUERY_STORES.aiReplaySamples, entries, { sourcePath: 'ai-replay-samples' });
   if (queued) replayMirrorCounts.set(counter, used + queued);

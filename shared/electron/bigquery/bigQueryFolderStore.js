@@ -42,6 +42,7 @@ import { FOLDER_FILES_TABLE } from './bigQueryTables.js';
 import { forgetBigQueryRecordSet, openBigQueryRecordSet, openedBigQueryRecordSets, releaseBigQueryRecordSet } from './bigQueryRecordSet.js';
 import { roleScreenVerdictRecordSetSpec } from './roleScreenVerdictRecordSet.js';
 import { createBigQueryReleaseProgress } from './bigQueryReleaseProgress.js';
+import { recordBigQueryTiming } from './bigQueryTimings.js';
 
 const FOLDER_LOCK = { staleMs: 10 * 60 * 1000, timeoutMs: 10 * 60 * 1000 };
 export const TOMBSTONE_ENCODING = 'deleted';
@@ -1239,9 +1240,22 @@ export async function forgetBigQueryFolder(spec) {
   try { await spec.onClose?.(); } catch { /* the hooks only route reads */ }
 }
 
-/** Open every folder at once; resolves once all are on disk (rejects if any fails). */
-export async function openBigQueryFolders(specs, options = {}) {
-  const settled = await Promise.allSettled(specs.map(spec => openBigQueryFolder(spec, options)));
+/**
+ * Open every folder at once; resolves once all are on disk (rejects if any fails).
+ * `onTimed({ store, ms, source, ok })` hears how long each open took.
+ */
+export async function openBigQueryFolders(specs, { onTimed = null, ...options } = {}) {
+  const settled = await Promise.allSettled(specs.map(async (spec) => {
+    const started = performance.now();
+    try {
+      const result = await openBigQueryFolder(spec, options);
+      onTimed?.({ store: spec.store, ms: performance.now() - started, source: result?.source });
+      return result;
+    } catch (error) {
+      onTimed?.({ store: spec.store, ms: performance.now() - started, ok: false });
+      throw error;
+    }
+  }));
   const failed = settled.find(result => result.status === 'rejected');
   if (failed) throw failed.reason;
   return settled.map(result => result.value);
@@ -1298,21 +1312,41 @@ export async function openJobAppBigQueryFolders({ sharedRoot, userData, client =
   const specs = jobAppBigQueryFolders({ sharedRoot, userData });
   const recordSets = jobAppBigQueryRecordSets({ sharedRoot });
   for (;;) {
+    // How long the first window waits, per store (bigQueryTimings.js, for the bug report).
+    const started = performance.now();
+    const parts = [];
+    const onTimed = part => parts.push({ ...part, ms: Math.round(part.ms) });
+    const timedSet = async (spec) => {
+      const at = performance.now();
+      try {
+        const result = await openBigQueryRecordSet(spec, { client, app });
+        onTimed({ store: spec.store, ms: performance.now() - at, source: result?.source });
+        return result;
+      } catch (error) {
+        onTimed({ store: spec.store, ms: performance.now() - at, ok: false });
+        throw error;
+      }
+    };
     try {
       client ||= (await import('./bigQueryClient.js')).getBigQueryClient();
       // The record sets open in parallel with the folders; any failure fails the open.
       // Settled before a retry, so a retry never races an open still running.
       const settled = await Promise.allSettled([
-        openBigQueryFolders(specs, { client, app, log }),
-        ...recordSets.map(spec => openBigQueryRecordSet(spec, { client, app })),
+        openBigQueryFolders(specs, { client, app, log, onTimed }),
+        ...recordSets.map(timedSet),
       ]);
       const failed = settled.find(result => result.status === 'rejected');
       if (failed) throw failed.reason;
       const [folders, ...sets] = settled.map(result => result.value);
       for (const result of folders) log(`[bigquery] ${result.store}: opened from ${result.source} (${result.files} files)`);
       for (const result of sets) log(`[bigquery] ${result.store}: opened from ${result.source} (${result.records} records)`);
+      const ms = Math.round(performance.now() - started);
+      recordBigQueryTiming({ kind: 'app-start', ms, parts });
+      const slowest = [...parts].sort((a, b) => b.ms - a.ms)[0];
+      log(`[bigquery] start: stores open in ${ms} ms${slowest ? ` (slowest ${slowest.store} ${slowest.ms} ms)` : ''}`);
       return true;
     } catch (error) {
+      recordBigQueryTiming({ kind: 'app-start', ms: performance.now() - started, ok: false, parts });
       log(`[bigquery] could not load the folders kept in BigQuery: ${error?.message || error}`);
       if ((await ask(error)) !== 'retry') return false;
     }

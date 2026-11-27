@@ -32,6 +32,7 @@ import path from 'node:path';
 import { isBigQueryOutboxConfigured, bigQueryOutboxDir } from '../../../../../shared/electron/bigquery/bigQueryOutbox.js';
 import { bigQueryMirrorDisabledByEnv } from '../../../../../shared/electron/bigquery/bigQueryMirror.js';
 import { BIGQUERY_STORES } from '../../../../../shared/electron/bigquery/bigQueryStoreHooks.js';
+import { timeBigQuery } from '../../../../../shared/electron/bigquery/bigQueryTimings.js';
 import {
   bigQueryRecordSetNeedsOpen,
   forgetBigQueryRecordSet,
@@ -186,7 +187,9 @@ export async function ensureBoardListingStore(storePath, { client = null, guardO
   }
   const open = (async () => {
     const bigQuery = client || (await import('../../../../../shared/electron/bigquery/bigQueryClient.js')).getBigQueryClient();
-    return openBigQueryRecordSet(spec, { client: bigQuery, app, ...(pid ? { pid } : {}), ...(isAlive ? { isAlive } : {}) });
+    // Timed for the bug report: intake and member-box counts wait for this open.
+    return timeBigQuery({ kind: 'record-set-open', store: `${spec.store}/${spec.scope}` },
+      () => openBigQueryRecordSet(spec, { client: bigQuery, app, ...(pid ? { pid } : {}), ...(isAlive ? { isAlive } : {}) }));
   })();
   opens.set(storePath, open);
   try {

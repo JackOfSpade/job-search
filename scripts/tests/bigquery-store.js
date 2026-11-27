@@ -24,6 +24,7 @@ import { appendJobListingStreamRecords } from '../../shared/electron/ipc/jobList
 import { moveColdStores, TEST_RUN_QUIET_MS } from '../../shared/electron/bigquery/bigQueryColdMove.js';
 import { configureAiRecording, recordAiReplaySample, recordAiUsage } from '../../shared/electron/ipc/aiReplaySamples.js';
 import { jobAppBigQueryFolders, openBigQueryFolder, openJobAppBigQueryFolders, releaseBigQueryFolder } from '../../shared/electron/bigquery/bigQueryFolderStore.js';
+import { bigQueryTimings, bigQueryTimingsMarkdown, resetBigQueryTimings } from '../../shared/electron/bigquery/bigQueryTimings.js';
 
 function scratch() { return fs.mkdtempSync(path.join(os.tmpdir(), 'bigquery-store-')); }
 
@@ -713,7 +714,14 @@ export default [{
       const flaky = fakeFolderBigQuery();
       const realQuery = flaky.query;
       flaky.query = async (options) => { attempts += 1; if (attempts === 1) throw new Error('once'); return realQuery(options); };
+      resetBigQueryTimings();
       assert.equal(await openJobAppBigQueryFolders({ sharedRoot, userData, client: flaky, ask: async () => 'retry' }), true);
+      // Both attempts are timed for the bug report: the failed one, then every store of the one that opened.
+      const starts = bigQueryTimings().events.filter(item => item.kind === 'app-start');
+      assert.deepEqual(starts.map(item => item.ok), [false, true]);
+      assert.deepEqual(starts[1].parts.map(part => part.store).sort(), [...jobAppBigQueryFolders({ sharedRoot, userData }).map(spec => spec.store), 'role-screen-verdicts'].sort());
+      assert.ok(starts[1].parts.every(part => part.ok && Number.isInteger(part.ms) && part.source === 'bigquery'));
+      assert.match(bigQueryTimingsMarkdown(), /## BigQuery Timings[\s\S]*app start opens: \d+ ms/);
 
       const research = jobAppBigQueryFolders({ sharedRoot, userData }).find(spec => spec.files);
       fs.writeFileSync(path.join(sharedRoot, 'company-research-cache.json'), '{"entries":[]}');

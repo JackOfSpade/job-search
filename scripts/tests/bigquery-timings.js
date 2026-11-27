@@ -1,0 +1,117 @@
+// BigQuery timings for the bug report (shared/electron/bigquery/bigQueryTimings.js;
+// docs/bigquery-free-tier-report.md section 7 step 7): what each query, the
+// table setup and the run-start reads cost in wall time, bounded and in memory.
+// Also the opt-in replay-mirror cap override.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createBigQueryClient } from '../../shared/electron/bigquery/bigQueryClient.js';
+import {
+  BIGQUERY_QUERY_TIMINGS_MAX, BIGQUERY_TIMINGS_MAX, bigQueryQueryTag, bigQueryTimings, bigQueryTimingsMarkdown,
+  recordBigQueryTiming, resetBigQueryTimings, timeBigQuery,
+} from '../../shared/electron/bigquery/bigQueryTimings.js';
+import { AI_REPLAY_MIRROR_CAP_ENV, AI_REPLAY_MIRROR_PER_TASK_PER_DAY, aiReplayMirrorCap, mirrorAiReplaySample } from '../../shared/electron/bigquery/bigQueryStoreHooks.js';
+import { configureBigQueryOutbox } from '../../shared/electron/bigquery/bigQueryOutbox.js';
+import { createListingArchiveRun } from '../../apps/job-search/electron/ipc/jobs/listingArchive.js';
+
+function fakeBigQuery({ fail = false } = {}) {
+  const table = () => ({ async exists() { return [true]; }, async getMetadata() { return [{ schema: { fields: [] }, clustering: { fields: [] } }]; }, async setMetadata() { return []; } });
+  return {
+    dataset: () => ({ async exists() { return [true]; }, table }),
+    async createQueryJob() {
+      if (fail) throw new Error('no route');
+      return [{
+        metadata: { statistics: { totalBytesProcessed: '0' } },
+        async getMetadata() { return [{ statistics: { totalBytesProcessed: '1048576' } }]; },
+        async getQueryResults(opts = {}) { return opts.autoPaginate === false ? [[{ a: 1 }, { a: 2 }], null] : [[{ a: 1 }, { a: 2 }, { a: 3 }]]; },
+      }];
+    },
+  };
+}
+
+export default [{
+  name: 'bigquery timings: a query is tagged by its leading comment, else by the first table it names',
+  async run() {
+    assert.equal(bigQueryQueryTag('-- files:versions\nSELECT 1'), 'files:versions');
+    assert.equal(bigQueryQueryTag('  SELECT x FROM `p.d.listing_archive` WHERE 1'), 'listing_archive');
+    assert.equal(bigQueryQueryTag('SELECT 1'), 'query');
+  },
+}, {
+  name: 'bigquery timings: the client times each query and its one table setup; dry runs are not timed',
+  async run() {
+    resetBigQueryTimings();
+    const client = createBigQueryClient({ bigquery: fakeBigQuery() });
+    await client.ensureTables();
+    await client.ensureTables();
+    assert.deepEqual((await client.query({ query: '-- files:versions\nSELECT 1' })).rows.length, 3);
+    await client.query({ query: 'SELECT 1', dryRun: true });
+    const pages = [];
+    assert.equal((await client.queryPages({ query: '-- hot_records:rebuild\nSELECT 1', onPage: rows => pages.push(rows) })).rows, 2);
+    const { events, queries } = bigQueryTimings();
+    assert.deepEqual(events.map(item => item.kind), ['ensure-tables'], 'table setup is timed once per client');
+    assert.deepEqual(queries.map(item => [item.tag, item.ok, item.rows, item.bytes]), [['files:versions', true, 3, 1048576], ['hot_records:rebuild', true, 2, 1048576]]);
+    const failing = createBigQueryClient({ bigquery: fakeBigQuery({ fail: true }) });
+    await assert.rejects(failing.query({ query: '-- files:contents\nSELECT 1' }), /no route/);
+    assert.deepEqual(bigQueryTimings().queries.at(-1), { ...bigQueryTimings().queries.at(-1), tag: 'files:contents', ok: false });
+    const text = bigQueryTimingsMarkdown();
+    assert.match(text, /## BigQuery Timings/);
+    assert.match(text, /table setup \(ensureTables\): \d+ ms/);
+    assert.match(text, /files:versions: 1× · median \d+ ms · max \d+ ms · 1\.05 MB processed/);
+    assert.match(text, /files:contents: 1× .* 1 failed/);
+  },
+}, {
+  name: 'bigquery timings: bounded, never throws, and empty when nothing waited on BigQuery',
+  async run() {
+    resetBigQueryTimings();
+    assert.equal(bigQueryTimingsMarkdown(), '');
+    recordBigQueryTiming({ kind: 'not-a-kind', ms: 5 });
+    recordBigQueryTiming(null);
+    assert.deepEqual(bigQueryTimings(), { events: [], queries: [] });
+    for (let n = 0; n < BIGQUERY_TIMINGS_MAX + 10; n += 1) recordBigQueryTiming({ kind: 'archive-snapshot', ms: n, rows: n });
+    for (let n = 0; n < BIGQUERY_QUERY_TIMINGS_MAX + 10; n += 1) recordBigQueryTiming({ kind: 'query', tag: 'q', ms: n });
+    const { events, queries } = bigQueryTimings();
+    assert.equal(events.length, BIGQUERY_TIMINGS_MAX);
+    assert.equal(queries.length, BIGQUERY_QUERY_TIMINGS_MAX);
+    assert.equal(events[0].ms, 10, 'the oldest go first');
+    assert.equal(await timeBigQuery({ kind: 'record-set-open', store: 'board-listings/x' }, async () => 7), 7);
+    await assert.rejects(timeBigQuery({ kind: 'record-set-open', store: 'board-listings/y' }, async () => { throw new Error('down'); }), /down/);
+    const opens = bigQueryTimings().events.filter(item => item.kind === 'record-set-open');
+    assert.deepEqual(opens.map(item => [item.store, item.ok]), [['board-listings/x', true], ['board-listings/y', false]]);
+    assert.match(bigQueryTimingsMarkdown(), /record set board-listings\/y open: \d+ ms · \*\*failed\*\*/);
+    resetBigQueryTimings();
+  },
+}, {
+  name: 'bigquery timings: the run-start archive snapshot is timed, a run with no keys is not',
+  async run() {
+    resetBigQueryTimings();
+    const load = async () => ({ ok: true, byListingKey: new Map([['k', { recordId: 'r' }]]), rows: 1 });
+    const run = createListingArchiveRun({ runId: 'r1', sourceIds: ['indeed'], queries: ['designer'], load, mirrorActive: () => true });
+    await run.startSnapshot();
+    const none = createListingArchiveRun({ runId: 'r2', sourceIds: [], queries: [], load, mirrorActive: () => true });
+    await none.startSnapshot();
+    const snaps = bigQueryTimings().events.filter(item => item.kind === 'archive-snapshot');
+    assert.equal(snaps.length, 1);
+    assert.deepEqual([snaps[0].ok, snaps[0].rows, snaps[0].count], [true, 1, 1]);
+    resetBigQueryTimings();
+  },
+}, {
+  name: 'replay mirror: 12 a task a day unless the owner sets a whole-number override of 1-48',
+  async run() {
+    assert.equal(aiReplayMirrorCap({}), AI_REPLAY_MIRROR_PER_TASK_PER_DAY);
+    assert.equal(aiReplayMirrorCap({ [AI_REPLAY_MIRROR_CAP_ENV]: '24' }), 24);
+    for (const bad of ['0', '49', '2.5', 'many', '']) assert.equal(aiReplayMirrorCap({ [AI_REPLAY_MIRROR_CAP_ENV]: bad }), 12, bad);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bigquery-timings-'));
+    try {
+      configureBigQueryOutbox({ root: dir, app: 'test', now: () => 1800000000000 });
+      const day = Date.parse('2026-11-27T12:00:00Z');
+      const env = { [AI_REPLAY_MIRROR_CAP_ENV]: '20' };
+      let queued = 0;
+      for (let n = 0; n < 25; n += 1) queued += mirrorAiReplaySample(`/s/${n}.json`, { task: 'cap-override', at: day, text: String(n) }, { now: day, env });
+      assert.equal(queued, 20);
+    } finally {
+      configureBigQueryOutbox({ root: null });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+}];
