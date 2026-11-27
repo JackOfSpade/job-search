@@ -2,7 +2,7 @@ import { getJobSourceResolveConfig } from './sourceResolveConfig.js';
 import { ACTIVE_SOURCE_IDS, acceptProviderSearchResults, buildResolvedDescriptionWarning, consumeRecoveryBlockedUrl, filterJobsByDescriptionEvidence, hasResolvedJobDescription, indeedResumeWalkComplete, linkedInBrowserUnavailableWarning, listingReadProgress, mergeDescriptionRecoverySourceJobs, mergeResolvedDescriptionRecoveryCandidate, nextDescriptionRecoveryGuidance, overlayResolvedRecoveryRows, partitionResolvedDescriptionRecoveryCandidates, reconcileResolvedDescriptionRecovery, recoveryBlockedUrlsForSource, resolveSourceLabel, retiredListingKeys, snapshotDescriptionRecoveryJobs, sourceHealthWarningForRows } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 import { GOOGLE_APPLY_LINKS_RATE_LIMITED_CODE, buildPhysicalCardWalkPlan, enrichResolvedJobDescriptions, googleApplyLinksRateLimitedWarning, normalizeGoogleApplyOptions, preloadResolvedJobList, selectGoogleApplyUrl, withoutGlassdoorJobPageUrl } from '../browser/manualScraper.js';
 import { JOB_SEARCH_TEST_MODE } from '../../../../../shared/src/utils/jobSourceScope.js';
-import { applyMemberVerdicts, carryUnrunGroups, groupResumeByLocation, indeedGroupEndsResume, memberVerdictStamps, mergeIndeedGroupResults, orphanSoloRunRefusal, readCoordinatorRecoveryContext, restampMemberVerdicts } from './coordinatorRecovery.js';
+import { applyMemberVerdicts, carryUnrunGroups, groupResumeByLocation, indeedGroupEndsResume, memberVerdictStamps, mergeIndeedGroupResults, orphanSoloRunRefusal, readCoordinatorRecoveryState, restampMemberVerdicts } from './coordinatorRecovery.js';
 import { RECENT_INDEED_LOGIN_MS, clearLinkedInCeiling, indeedLoginStamp, jobsTelemetry, linkedInSameIpRetryDecision, linkedinCeiling, rememberLinkedInCeiling } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { admitContinuationProviderWork, assessDescriptionRecoveryCheckpoint, checkpointContinuationBeforeReply, descriptionRecoveryNotReadyWarning, descriptionRecoveryPersistenceWarning, loadDescriptionRecoveryCheckpoint, loadJobAnalysisSnapshot, requireDescriptionRecoveryCheckpointPersisted, requireSavedJobRecoveryCanvas, saveDescriptionRecoverySnapshotIfCurrent, withDescriptionRecoveryLock } from '../../../../../shared/electron/ipc/jobs/analysisStore.js';
 import { boardClosedRetirement, scoreSafeRowsWithBoardClosed } from '../../../../../shared/electron/ipc/officialPostingBoardClosed.js';
@@ -143,9 +143,9 @@ export function registerRecoveryHandlers(ctx) {
     }
     // A Coordinator run's manifest carries its frozen members; every filter
     // below then becomes per-member verdict data. Null for a plain Job Search.
-    const coordinatorRun = await readCoordinatorRecoveryContext(readRunState, canvasFilePath, nodeId, jobRunId);
+    const { run: coordinatorRun, manifestRead } = await readCoordinatorRecoveryState(readRunState, canvasFilePath, nodeId, jobRunId);
     // A run a single Job Search started on its own is never continued once a Coordinator runs that card.
-    const orphanRefusal = orphanSoloRunRefusal(coordinatorRun, ownerIsCoordinatorMember);
+    const orphanRefusal = orphanSoloRunRefusal(coordinatorRun, ownerIsCoordinatorMember, manifestRead);
     if (orphanRefusal) {
       logger.info(`[Jobs][${nodeId}] ${sourceId} Solve refused: coordinator-run-mismatch (an orphan run of a Coordinator member)`);
       return orphanRefusal;
@@ -1430,8 +1430,8 @@ export function registerRecoveryHandlers(ctx) {
       return { resolved: false, staleRun: true, items: [] };
     }
     // Null for a plain Job Search; see resolve-job-source.
-    const coordinatorRun = await readCoordinatorRecoveryContext(readRunState, canvasFilePath, nodeId, jobRunId);
-    const orphanRefusal = orphanSoloRunRefusal(coordinatorRun, ownerIsCoordinatorMember);
+    const { run: coordinatorRun, manifestRead } = await readCoordinatorRecoveryState(readRunState, canvasFilePath, nodeId, jobRunId);
+    const orphanRefusal = orphanSoloRunRefusal(coordinatorRun, ownerIsCoordinatorMember, manifestRead);
     if (orphanRefusal) {
       logger.info(`[Jobs][${nodeId}] Indeed Continue refused: coordinator-run-mismatch (an orphan run of a Coordinator member)`);
       return orphanRefusal;

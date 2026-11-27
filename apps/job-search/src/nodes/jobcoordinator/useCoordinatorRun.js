@@ -29,7 +29,7 @@ import { buildResumePayload, changedBriefMemberIds, COORDINATOR_BRIEF_CHANGED_NO
 import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource } from './coverage';
 import { planMemberCooldowns, describeCooldownPlan } from './cooldown';
 import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity, memberLabel, memberRunSettings, memberSearchWindows, unionSourceWindows } from './memberSnapshot';
-import { applyFrozenMemberWindows, buildPreSearchMarker, notePendingStep, preSearchProfileMismatch, readPreSearchMarker, resolvePreSearchRecovery } from './preSearchMarker';
+import { applyFrozenMemberWindows, buildPreSearchMarker, notePendingStep, preSearchProfileMismatch, readPreSearchMarker, resolvePreSearchRecovery, settlePendingStep } from './preSearchMarker';
 import { coordinatorStartupOfferFor } from './startupOffer';
 
 const outcome = (status, extra = {}) => ({ status, ...extra });
@@ -199,6 +199,16 @@ export function useCoordinatorRun({
         isCurrent: () => careerSnapshotBindingMatches({ careerSnapshotId: getNode(member.memberId)?.data?.careerSnapshotId }, member.careerSnapshotId),
         log: EventLogger.log,
       });
+      // The member's step is answered (or it never needed one): its hand-off is no longer open, so a
+      // run that ends before search-jobs commits must not leave it saved as paused. A cancelled
+      // preparation keeps its marker: Stop and quit pause a genuinely open hand-off.
+      if (!prep.cancelled) {
+        updateGlobal(id, (node) => {
+          const existing = readPreSearchMarker(node?.data?.manualAiPreSearch, id);
+          if (!existing || existing.runId !== manualAiRunId) return null;
+          return { manualAiPreSearch: settlePendingStep(existing, { runId: manualAiRunId, memberId: member.memberId }) };
+        });
+      }
       if (prep.cancelled) return { cancelled: true };
       if (prep.superseded) return { superseded: true, memberId: member.memberId };
       // The member's own card shows the role lock and queries a solo run would leave.
@@ -208,7 +218,7 @@ export function useCoordinatorRun({
       prepared.push({ member, prep, data: { ...live, ...prep.memberPatch } });
     }
     return { prepared };
-  }, [getNode, updateGlobal, write]);
+  }, [getNode, id, updateGlobal, write]);
 
   /** The Coordinator's own unfinished saved run, if any. Null when there is none or it is not ours. */
   const refreshResumeOffer = useCallback(async () => {

@@ -110,8 +110,16 @@ export function ResumePanel({ gatheredCount, doneSources, totalSources, finished
   const progress = totalSources > 0 ? ` ${doneSources} of ${totalSources} platforms were done.` : '';
   const resumeRef = useRef(null);
   // The startup scan found this run on load: put focus on Resume so one key press continues it.
-  // Focusing never starts anything; the run begins only when the button is pressed.
-  useEffect(() => { if (focusResume && !locked) resumeRef.current?.focus({ preventScroll: true }); }, [focusResume, locked]);
+  // Focusing never starts anything; the run begins only when the button is pressed. It never takes
+  // focus from where the person is typing (a stray Enter or Space would start a run), and happens once.
+  const focusedRef = useRef(false);
+  useEffect(() => {
+    if (!focusResume || locked || focusedRef.current) return;
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    if (active && active !== document.body) return;
+    focusedRef.current = true;
+    resumeRef.current?.focus({ preventScroll: true });
+  }, [focusResume, locked]);
   return (
     <div className="flex w-full flex-col items-center gap-1.5 px-3 py-3" role="status">
       <p className="text-center text-[11px] leading-snug text-white/60">

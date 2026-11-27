@@ -15,6 +15,7 @@ import { useToast } from '../../../../shared/src/components/ToastProvider';
 import { isSolveIpcCancellation, isSolveIpcFailure, solveIpcFailureMessage, warningForSolveIpcFailure } from '../../../../shared/src/utils/solveIpcFailure';
 import { isJobWorkflowDeletionPending } from '../../../../shared/src/utils/nodeDeletionLifecycle';
 import { useUnmountEffect } from '../../../../shared/src/hooks/useUnmountEffect';
+import { isJobCoordinatorEnabled } from '../../../../shared/src/utils/jobCoordinatorPlan';
 import { getMemberCoordinatorId } from '../../../../shared/src/utils/jobCoordinatorTopology';
 import { moduleFingerprint } from '../../../../shared/src/nodes/jobboard/mergeJobs';
 import { normalizedJobCareerSnapshotId } from '../../../../shared/src/utils/jobCareerSnapshotBinding';
@@ -629,7 +630,9 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
     // cards send no single location (the main process reads the pair's).
     const ownerIsCoordinator = getNode(data.hubId)?.type === 'jobcoordinator';
     // A Job Search a Coordinator now runs: a run it started on its own must not be continued from here.
-    const ownerIsCoordinatorMember = getNode(data.hubId)?.type !== 'jobcoordinator'
+    // Only when Coordinators are enabled: with the flag off the Job Search runs solo, as JobSearchNode treats it.
+    const ownerIsCoordinatorMember = isJobCoordinatorEnabled(window.electronAPI?.featureFlags)
+      && getNode(data.hubId)?.type !== 'jobcoordinator'
       && !!getMemberCoordinatorId(data.hubId, getNodes(), getEdges());
     if (hubDataAtClick.providerPhaseAwaitingResume === true || sourceActionRecoveryFenced) {
       addToast({

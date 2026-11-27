@@ -58,6 +58,18 @@ export function notePendingStep(marker, { runId, memberId, task = null, stepKey 
   };
 }
 
+/**
+ * The marker after one member's hand-off was answered: that member is no longer pending, and a
+ * marker with no open hand-off left is spent (null), so a run that ends afterwards never replays
+ * a stale window. A step from another run, or another member, changes nothing.
+ */
+export function settlePendingStep(marker, { runId, memberId, now = Date.now() }) {
+  if (!marker || marker.runId !== runId || !marker.members?.[memberId]) return marker;
+  const members = { ...marker.members, [memberId]: { ...marker.members[memberId], pending: null } };
+  if (!Object.values(members).some(entry => entry?.pending)) return null;
+  return { ...marker, members, updatedAt: now };
+}
+
 /** A well-formed marker of this Coordinator, or null. */
 export function readPreSearchMarker(value, coordinatorId) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;

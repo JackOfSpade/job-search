@@ -20,26 +20,35 @@ const cleanString = value => (typeof value === 'string' ? value.trim() : '');
  * handler's own import stays the single seam tests replace.
  */
 export async function readCoordinatorRecoveryContext(readRunState, canvasFilePath, nodeId, jobRunId) {
-  if (!canvasFilePath || !jobRunId || typeof readRunState !== 'function') return null;
+  return (await readCoordinatorRecoveryState(readRunState, canvasFilePath, nodeId, jobRunId)).run;
+}
+
+/**
+ * Same read, also saying whether the run's own manifest was actually read: `{ run, manifestRead }`.
+ * An unreadable or non-matching manifest is not evidence of a solo run.
+ */
+export async function readCoordinatorRecoveryState(readRunState, canvasFilePath, nodeId, jobRunId) {
+  if (!canvasFilePath || !jobRunId || typeof readRunState !== 'function') return { run: null, manifestRead: false };
   let state;
   try {
     state = await readRunState(canvasFilePath, Date.now(), { nodeId });
   } catch {
-    return null;
+    return { run: null, manifestRead: false };
   }
   const manifest = state?.manifest;
-  if (!manifest || manifest.runId !== jobRunId) return null;
-  return coordinatorRecoveryContextFromInputs(manifest.inputs);
+  if (!manifest || manifest.runId !== jobRunId) return { run: null, manifestRead: false };
+  return { run: coordinatorRecoveryContextFromInputs(manifest.inputs), manifestRead: true };
 }
 
 /**
  * A Job Search card that runs through a Coordinator never continues a run it started on its own
  * (an orphan run): that would scrape a job site outside any Coordinator. `ownerIsCoordinatorMember`
  * is the card's statement that a Coordinator now runs its hub; `coordinatorRun` is null for a
- * manifest with no frozen members. Returns the refusal to send, or null.
+ * manifest with no frozen members. Refuses only when the manifest was actually read
+ * (`manifestRead`); an unreadable one proves nothing. Returns the refusal to send, or null.
  */
-export function orphanSoloRunRefusal(coordinatorRun, ownerIsCoordinatorMember) {
-  if (ownerIsCoordinatorMember !== true || coordinatorRun) return null;
+export function orphanSoloRunRefusal(coordinatorRun, ownerIsCoordinatorMember, manifestRead = true) {
+  if (ownerIsCoordinatorMember !== true || coordinatorRun || manifestRead !== true) return null;
   return {
     success: false, resolved: false, items: [], nextBlockedUrl: null, coordinatorRunMismatch: true, error: 'coordinator-run-mismatch',
     message: 'This saved run was started by a single Job Search and cannot be continued now that a Job Search Coordinator runs it. Use the saved listings or discard it.',

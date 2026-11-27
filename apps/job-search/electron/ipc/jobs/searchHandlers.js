@@ -252,8 +252,9 @@ export function registerSearchHandlers(ctx) {
     let ageDays = activeSearchWindow.providerLookbackDays;
     // Per-platform windows may only NARROW the run window, and they belong to the
     // renderer's fresh selection: recoveries and the Board bootstrap keep the run
-    // window for every platform exactly as before.
-    let activeSourceSearchWindows = recoveredPreSearchWindow
+    // window for every platform exactly as before. A Coordinator run is the exception: its members
+    // froze their per-platform windows with the run, and narrowing never widens the recovered window.
+    let activeSourceSearchWindows = recoveredPreSearchWindow && !memberCtx
       ? {}
       : narrowJobSearchSourceWindows(sourceSearchWindows, activeSearchWindow);
     const sourceWindowFor = (sourceId) => (

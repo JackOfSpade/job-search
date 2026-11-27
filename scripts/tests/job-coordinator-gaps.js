@@ -8,7 +8,7 @@ import { coordinatorStartupOfferFor } from '../../apps/job-search/src/nodes/jobc
 import { buildCoordinatorSearchPayload, memberSearchWindows, unionSourceWindows } from '../../apps/job-search/src/nodes/jobcoordinator/memberSnapshot.js';
 import {
   applyFrozenMemberWindows, buildPreSearchMarker, notePendingStep, preSearchMarkerHasPendingStep, preSearchProfileMismatch,
-  readPreSearchMarker, resolvePreSearchRecovery,
+  readPreSearchMarker, resolvePreSearchRecovery, settlePendingStep,
 } from '../../apps/job-search/src/nodes/jobcoordinator/preSearchMarker.js';
 import { manualAiPreSearchRecoveryWindow } from '../../apps/job-search/electron/ipc/jobs/collection.js';
 import { orphanSoloRunRefusal } from '../../apps/job-search/electron/ipc/jobs/coordinatorRecovery.js';
@@ -62,9 +62,10 @@ export default [
       assert.ok(node.includes('focusResume={!!startupOffer && startupOffer.runId === resumeOffer.runId}'));
       assert.ok(node.includes('onResume={handleResume}'), 'Resume stays an explicit click');
       const panels = read('apps/job-search/src/nodes/jobcoordinator/CoordinatorPanels.jsx');
-      const focus = slice(panels, 'useEffect(() => { if (focusResume', ');');
+      const focus = slice(panels, 'const focusedRef = useRef(false);', '[focusResume, locked]');
       assert.ok(focus.includes('.focus('), 'focus moves to Resume');
       assert.ok(!focus.includes('onResume'), 'focusing never presses Resume');
+      assert.ok(focus.includes('document.activeElement') && focus.includes('document.body'), 'focus is never taken from where the person is typing');
     },
   },
   // ───────── automatic Solve ─────────
@@ -106,6 +107,13 @@ export default [
       assert.equal(notePendingStep(marker, { runId: 'another-run', memberId: 'm1' }), marker, 'a step of another run changes nothing');
       assert.equal(notePendingStep(marker, { runId: 'job-search-1', memberId: 'stranger' }), marker);
       assert.ok(readPreSearchMarker(noted, 'c1'));
+      // An answered hand-off is no longer pending; the last one spends the marker.
+      const both = notePendingStep(noted, { runId: 'job-search-1', memberId: 'm1' });
+      const oneLeft = settlePendingStep(both, { runId: 'job-search-1', memberId: 'm2' });
+      assert.equal(oneLeft.members.m2.pending, null);
+      assert.equal(preSearchMarkerHasPendingStep(oneLeft), true, 'another member is still open');
+      assert.equal(settlePendingStep(oneLeft, { runId: 'job-search-1', memberId: 'm1' }), null, 'no open hand-off left spends the marker');
+      assert.equal(settlePendingStep(noted, { runId: 'another-run', memberId: 'm2' }), noted, 'a step of another run changes nothing');
       assert.equal(readPreSearchMarker(noted, 'c2'), null, 'another Coordinator\'s marker is not ours');
       assert.equal(readPreSearchMarker({ ...noted, preSearchRecovery: { ...noted.preSearchRecovery, startedAt: 0 } }, 'c1'), null, 'a damaged checkpoint is not read');
       assert.equal(readPreSearchMarker('nope', 'c1'), null);
@@ -199,11 +207,15 @@ export default [
       assert.equal(orphanSoloRunRefusal({ members: [{ memberId: 'a' }] }, true), null, 'a Coordinator run continues');
       assert.equal(orphanSoloRunRefusal(null, false), null, 'a card no Coordinator runs is unchanged');
       assert.equal(orphanSoloRunRefusal(null, undefined), null);
+      assert.equal(orphanSoloRunRefusal(null, true, false), null, 'a manifest that could not be read proves nothing');
       assert.match(solveIpcFailureMessage(refusal), /Job Search Coordinator/u);
       const handlers = read('apps/job-search/electron/ipc/jobs/recoveryHandlers.js');
-      assert.equal((handlers.match(/orphanSoloRunRefusal\(coordinatorRun, ownerIsCoordinatorMember\)/gu) || []).length, 2, 'resolve-job-source and resume-job-source');
+      assert.equal((handlers.match(/orphanSoloRunRefusal\(coordinatorRun, ownerIsCoordinatorMember, manifestRead\)/gu) || []).length, 2, 'resolve-job-source and resume-job-source');
       const card = read('apps/job-search/src/nodes/JobSourceCardNode.jsx');
       assert.equal((card.match(/ownerIsCoordinatorMember,\n/gu) || []).length, 2, 'both Solve calls send the flag');
+      assert.ok(card.includes('isJobCoordinatorEnabled(window.electronAPI?.featureFlags)\n      && getNode(data.hubId)?.type'), 'the flag is only sent while Coordinators are enabled');
+      const searchSrc = read('apps/job-search/electron/ipc/jobs/searchHandlers.js');
+      assert.ok(searchSrc.includes('recoveredPreSearchWindow && !memberCtx\n      ? {}'), 'a Coordinator recovery keeps its per-platform windows');
       const search = read('apps/job-search/electron/ipc/jobs/searchHandlers.js');
       assert.ok(search.includes('has an unfinished checkpoint from before Coordinators'), 'a Coordinator run says how to clear a solo checkpoint');
     },
