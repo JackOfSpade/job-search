@@ -238,9 +238,531 @@ A lease whose process is gone is ignored. A per-folder cross-process lock orders
 The test rows were deleted afterwards.
 
 **Not moved yet:**
-- The role-screen verdict cache waits for the Coordinator session's change to `jobRoleScreenVerdicts.js`.
-- Job streams, seen-jobs history and Board listing state are the Coordinator session's.
+- The role-screen verdict cache, job streams, seen-jobs history and Board listing state: designed in "Hot stores: BigQuery only" below, not built yet.
 - The legacy `infinite-canvas` folders belong to the canvas app, which still runs on its own data.
+
+## Hot stores: BigQuery only
+
+Design of 2026-11-27 for the four stores the apps read and write while they
+run: the role-screen verdict cache, seen history, the job listing streams and
+the Board listing state. Nothing here is built yet. Sizes come from the
+2026-11-27 survey of the live folders and tables.
+
+**Owner rules this design follows.**
+- BigQuery is the only lasting home of each store. There is no local fallback
+  copy and no mirror next to a disk copy.
+- The internet connection is assumed to be on, so network dependence is no
+  reason to keep data local.
+- Local data is allowed only while the store is in use, which means while an
+  app is open. The store is loaded from BigQuery when it is needed, worked on
+  locally, pushed once at the end, and the local copy is deleted only after
+  BigQuery returns every pushed row.
+- Nothing in BigQuery is ever deleted. Usage stays well inside the free tier
+  (1 TiB of queries a month, 10 GiB of storage). Every new recurring query is
+  dry-run and its bytes billed are recorded before it is switched on.
+- Save plus restart must look identical.
+- The Board, seen-history matching, cooldowns and the Coordinator
+  solo-equivalence goldens (`scripts/tests/fixtures/job-coordinator-solo-golden/`)
+  must not change.
+
+### Choice per store
+
+| Store | Mechanism | Opened | Shared between apps | Existing BigQuery mirror |
+|---|---|---|---|---|
+| Role-screen verdicts | **hot record set** (new table `hot_records`, one row per changed verdict) | app start, eager | yes (`shared: true`) | `records` / `role-screen-verdicts` is frozen: no new rows, old rows kept |
+| Seen history (v1 CSV, `.pending.json`, v2 CSV) | **folder store** (existing), 3 named files | app start, eager | yes | `jobs_history` is frozen |
+| Job listing streams | **folder store, lazy, with append segments** | app start, metadata only; day files fetched on demand | yes | `listing_events` is frozen |
+| Board listing state | **hot record set**, one scope per Board, job bodies stored once | first use of that Board (with a background prefetch at app start) | no (Job Board only) | `records` / `board-listings` is frozen |
+
+**Why these choices.**
+- *Seen history* must come back byte-exact: row order drives collision
+  samples and cross-platform claim order, and v2 replaces rows in place. It
+  is small, about 1.4 MB now and roughly 6–11 MB at the 60-day steady state.
+  Whole-file versions are therefore the simplest exact copy, and the folder
+  store already provides them.
+- *Verdicts* are a keyed map of about 19k small entries, and most sessions
+  change only the `usedAt` of the hits. One row per changed entry costs about
+  1 MB per session. A whole-file version would cost 2.4–6 MB per session. The
+  existing `records` rows cannot be reused because they carry no deletions,
+  no evictions and no later `usedAt`.
+- *Streams* must come back byte-exact, because the Board saves positions as
+  byte offsets into the day files. They are append-only, and a past UTC day is
+  never written again, so pushing only the appended bytes stores the content
+  exactly once. They are too big to load at app start (87 MB now, up to about
+  1 GB at 30 days), so the day files are fetched only when a reader needs them.
+- *Board state* is a 281 MB append log after 2.6 days, and most of it is
+  repeated full job objects. What the Board actually needs is the fold (the
+  newest record per key), and `compactBoardListingStore` already writes it.
+  Pushing changed keys at release, with each distinct job body stored once,
+  turns about 100 MB a day of appends into the changed rows plus the new job
+  bodies.
+- **Rejected:** per-run load and push, and querying BigQuery on every
+  lookup. Both apps read these stores many times per run, and the Board reads
+  the streams days after a run. A per-run scope multiplies queries and start
+  latency, and it would race the other app. A per-lookup query bills at least
+  10 MB each time and adds 1–3 s to every lookup. App lifetime is the right
+  scope for all four stores.
+
+### Shared groundwork (build first)
+
+**G1. Folder-store fixes** (in `bigQueryFolderStore.js`). All folders benefit.
+1. **Two-phase rebuild.**
+   - *Phase 1* reads metadata only: `rel_path, chunk_index, content_sha256,
+     encoding, ingested_at, recorded_at`, without `content`. It picks each
+     file's winning version.
+   - *Phase 2* reads `content` only for the winners. It filters on
+     `recorded_at BETWEEN @lo AND @hi`, one range per winner day, so the
+     query reads only the partitions that hold the winners. Today's query
+     reads `content` for every version of the store, which grows with history:
+     the dry-run upper bound is 580 MB.
+   - Each phase bills at least 10 MiB.
+   - *Gate:* a dry run and a real run must show partition pruning
+     (`totalBytesBilled` close to the winners' size) before this replaces the
+     old query.
+2. **Crash during a rebuild** (crash case 2 in the folder-store map).
+   - Write `hydrating: {files: [...]}` to the state file before the first
+     file is written, and clear it afterwards.
+   - An open that finds `hydrating` with a dead lease deletes those files and
+     rebuilds again. Every one of them is already in BigQuery.
+3. **Crash during the delete loop** (crash case 4). Write the new manifest
+   and `pushedAt` before deleting files, not after.
+4. **Push confirmation** (`presentKeys`). Add `store = @store AND
+   recorded_at >= @pushStartedDay` so the check prunes by cluster and
+   partition instead of scanning all of `files.dedup_key`.
+5. **Outbox headroom.**
+   - Before enqueueing, compare the push size with the outbox's free bytes
+     (256 MB cap) and free buffer rows (50,000 cap).
+   - If the push does not fit, enqueue it in slices: flush and wait between
+     slices until the deadline. Whatever is left keeps the local copy and is
+     recorded as `pending`.
+   - Rows are never silently dropped. This matters once no disk copy exists.
+6. **Paged results.** Add `client.queryPages()`, which uses `getQueryResults`
+   with `maxResults` and `pageToken`. Rebuilds write each page to the target
+   file as it arrives instead of holding a whole store in the 4 GB shared
+   heap. This is needed for streams and the Board.
+
+**G2. Hot record set** (new module
+`shared/electron/bigquery/bigQueryRecordSet.js`, new table `hot_records`).
+- **Table `hot_records`**: the envelope, plus `store STRING REQUIRED`,
+  `scope STRING`, `record_type STRING`, `record_id STRING`, `seq INT64`,
+  `generation INT64`, `deleted BOOL` and `text STRING`.
+  - DAY-partitioned on `recorded_at`, which is the push time.
+  - Clustered by `[store, scope, record_type, record_id]`.
+  - `text` holds the record's exact JSON text. The `JSON` type is avoided on
+    purpose, because BigQuery does not keep object key order, and job objects
+    are hashed and iterated by the app.
+  - `dedup_key` = hash of `{store, scope, type, id, sha256(text), deleted,
+    pushId}`.
+- **Spec**: `{ store, scope, file, codec, shared? }`. The codec maps the
+  local file to `{type, id} → {text, seq}` and back. Its `write(records)`
+  must give the same in-app state as the file it came from.
+- **State file**: `<outbox>/records/<sha256(store+scope)[0:24]>.json`. It
+  holds the same leases and cross-process lock as the folder store, plus
+  `manifest: {type\nid: sha256(text)}`, `seqMax`, `generation`,
+  `genStartedAt`, `liveBytes`, `deltaBytesSinceGen`, and `pending` /
+  `hydrating` as in G1.
+- **Open.** The source rules are the folder store's:
+  - another live lease: `shared`;
+  - a local file exists: `disk`;
+  - otherwise rebuild from BigQuery. The rebuild runs two queries:
+    1. `SELECT MAX(recorded_at)` over `record_type = '__gen'` markers whose
+       `record_id` (the record count) matches a count query, which gives the
+       start T of the newest complete generation. These columns are tiny
+       (10 MiB billed).
+    2. `SELECT record_type, record_id, seq, deleted, text … WHERE store AND
+       scope AND recorded_at >= @T QUALIFY ROW_NUMBER() OVER (PARTITION BY
+       record_type, record_id ORDER BY ingested_at DESC) = 1`, paged
+       (`queryPages`). Deleted records are dropped, the rest are ordered by
+       `seq`, `codec.write` runs, and the file is written atomically.
+  - Rows still waiting in the outbox win over BigQuery, as in the folder
+    store.
+  - If BigQuery cannot be read, open fails, the app shows Retry/Quit, and
+    it never runs on an empty stand-in.
+- **Release** runs under the lock. Only the last lease holder pushes.
+  1. Decode the local file and diff it against the manifest:
+     - a changed or new record becomes a row;
+     - a record that is gone becomes a `deleted = true` row (a tombstone).
+       This covers forgotten verdicts, LRU evictions and pruned rows.
+       Nothing in BigQuery is removed.
+  2. A new record gets `seq = ++seqMax` in file order, and an existing record
+     keeps its seq.
+  3. Enqueue the rows (with G1.5 slicing), flush, and confirm by `dedup_key`.
+  4. Write the state, then delete the file.
+  5. **Generation rule:** when `deltaBytesSinceGen > 2 × liveBytes`, the push
+     instead writes every live record again as generation g+1 (with
+     `recorded_at` = now) and ends with a `__gen` marker. Rebuilds then read
+     only from T onward, so rebuild bytes stay at most about 3× the live size
+     however long the history gets. Old generations stay in BigQuery.
+- **Crash safety** follows the folder store:
+  - a crash while running leaves the file, which opens as `disk` with the
+    last confirmed manifest;
+  - a rebuild writes `.partial` and renames it at the end, so a crash during
+    a rebuild leaves no half file;
+  - an unconfirmed push is adopted at the next release.
+
+### Store 1: role-screen verdict cache
+
+- **Spec:** `{ store: 'role-screen-verdicts', scope: '', file:
+  <shared>/job-role-screen-verdicts.json, shared: true, codec }`.
+  - It is opened by `openJobAppBigQueryFolders`. A new `records` list is
+    added beside the folder list, so `jobAppBigQueryFolders` and its order,
+    which tests pin at `bigquery-store.js:589` and `:659`, are left untouched.
+  - It is released by `releaseBigQueryFolders` in the same quit budget, with
+    `otherAppRunning`.
+- **Codec.**
+  - Each record: type `verdict`, id = the key, text =
+    `JSON.stringify([key, outcome, reason, usedAt, companies])`.
+  - `write()` builds `{version: 3, entries}` in the module's own order.
+  - Make the LRU sort in `jobRoleScreenVerdicts.js:179` total, `(usedAt
+    desc, key asc)`, so the order of entries with the same `usedAt` is fixed
+    and a rebuilt file is byte-identical to the one that was pushed.
+  - Today ties keep insertion order. The fix changes only which of several
+    entries with the same millisecond is evicted at the 50,000 cap. The cache
+    holds 19,262 keys, so no current result changes.
+- **Runtime code stays as it is:** the locks, the `mtime:size` cache, the
+  legacy merge, eviction, `__setJobRoleScreenVerdictStoreForTests`, and the
+  pinned line `const ROLE_SCREEN_VERDICT_MAX_ENTRIES = 50_000;`. The file
+  stays where it is.
+- **One change in `write()`:** drop the `mirrorRoleScreenVerdicts(doc.entries)`
+  call, so the data is not written twice. The function stays exported for
+  the backfill and for `bigquery-store.js:234-243` and `:284-296`.
+- **Exactness:** every entry, `usedAt` included, is part of the diff, so the
+  LRU order survives restarts exactly.
+- **Local data:**
+  - `<shared>/job-role-screen-verdicts.json` exists from the first app's open
+    to the last app's confirmed release.
+  - The `.lock` file and `*.tmp` scratch files are transient.
+  - After the migration, none of the per-app userData files exist.
+- **Cost.**
+  - Rebuild: about 3.4 MB of text, 10–20 MB billed in two queries, about
+    2–4 s. It runs in parallel with the folder opens, so it adds little to
+    app start.
+  - About 60 rebuilds a month is roughly 1.2 GB of queries a month.
+  - Storage: about 2–5k touched entries × about 200 B per session, around
+    60 MB logical (about 15 MB physical) a month.
+  - Row size: about 200 B, far below any limit.
+
+### Store 2: seen history
+
+- **Spec:** `{ store: 'folder:infinite-canvas-shared/jobs-history', dir:
+  sharedRoot, files: ['jobs.jobs-history.csv',
+  'jobs.jobs-history.csv.pending.json', 'jobs.jobs-history.v2.csv'], shared:
+  true }`.
+  - It goes at the end of `jobAppBigQueryFolders`, after the research spec,
+    so `.find(spec => spec.files)` still finds research first.
+  - Update the exclusion assertion at `bigquery-store.js:661-664`, which
+    currently pins that `jobs.jobs-history.csv` is left alone.
+- **No change to how history is read or written.** The paths, the 60-day
+  prune, v2 replace/skip, the receipt and every reader stay byte-for-byte as
+  they are. Matching, cooldowns and the goldens therefore cannot change.
+- **Drop the two `mirrorJobsHistoryCsv` calls** in `jobsHistory.js`
+  (`appendJobsHistoryLocked`, `appendHistoryV2`). `jobsHistory.js` is not
+  moved or split. `jobsHistoryRows` stays for the backfill and for the test
+  at `bigquery-store.js:222`.
+- **Not part of this design:** v1 and `.pending.json` still have no
+  cross-process lock. Both apps keep sharing one disk copy, so the risk is
+  the same as today. Fixing it is a separate, recommended task.
+- **Local data:** the three files and `jobs.jobs-history.v2.csv.lock` exist
+  from the first app's open to the last app's confirmed release.
+- **Cost.**
+  - Rebuild, with G1.1 pruning to the winners' days: about 10–20 MB billed,
+    2–4 s.
+  - Push: a changed file is pushed whole, about 1.4 MB now and 6–11 MB at
+    steady state.
+  - At about 60 last-app-out quits with changes a month, that is up to
+    roughly 480 MB logical a month. CSV compresses well, so it is about
+    100 MB physical.
+  - *Revisit trigger:* if history passes 15% of storage, move it to a hot
+    record set with an order key.
+
+### Store 3: job listing streams
+
+- **Spec:** `{ store: 'folder:infinite-canvas-shared/job-streams', dir:
+  <shared>/job-streams, shared: true, lazy: true, appendOnly: /\.jsonl$/ }`.
+  It goes last in the list and has no `files` field.
+- **Lazy mode** is new in the folder store.
+  - Open runs the phase-1 metadata query only (10 MiB billed, about 1–2 s).
+    It stores a remote manifest `{rel: {sha, size, segments, local:false}}`
+    in the state file and downloads nothing.
+  - `ensureFolderFiles(spec, rels)` fetches the named files under the folder
+    lock, using phase 2 for exactly those files' partitions. It writes each
+    file atomically and marks it `local`. The other app reuses a file that is
+    already local after it takes the lock.
+  - `remoteFolderFiles(spec)` lists the files that exist only in BigQuery.
+- **Append segments** are new in the folder store.
+  - At release, a day file whose local bytes start with the version BigQuery
+    holds (the same sha over the first `size` bytes) is pushed as a segment:
+    only the new bytes. The segment rows carry `segment_offset INT64` and
+    `base_sha256 STRING`, new NULLABLE columns that `ensureTables` adds.
+  - Anything else is pushed whole.
+  - A rebuild joins the segments in offset order and checks every sha in the
+    chain.
+  - The result: a day's content is stored once, however many quits it spans.
+- **Changes in `jobListingStream.js`.** The file stays where it is; no
+  source-text test slices it.
+  - The read and position functions (`readJobListingStream`,
+    `readLatestJobListingStreamStatus`, `jobListingStreamTailPosition`) first
+    call a hook, installed by main.js, that runs `ensureFolderFiles` for the
+    day files they are about to open:
+    - the Board's intake: the saved position's day onward, one day at a time
+      as it reads, or from the oldest day when the position is null;
+    - the status read: the newest day;
+    - the bug report: the newest three days.
+  - `appendJobListingStreamRecords` makes sure today's file is local before
+    its first append, so an append never starts a new file over a day that
+    exists only remotely.
+  - `listJobListingStreams` and `runJobListingStreamMaintenance` work over
+    local plus remote days. Pruning a remote-only day records a tombstone in
+    the state file without downloading it, so age pruning, and "a reader
+    behind a removed day continues from the oldest kept day", behave exactly
+    as now.
+  - The pinned calls `runJobListingStreamMaintenance(jobListingStreamRoot()`
+    in `searchHandlers.js` and `main.js` stay.
+  - The call to `mirrorListingStreamRecords` in the append path is removed.
+    `listingStreamRows` stays for the backfill and the tests. Update
+    `bigquery-store.js:269-274`.
+- **`sendListingsToStream`** reads every kept day. That is 87 MB today: one
+  fetch of about 10 s the first time it runs in an app session, local after
+  that. It grows to about 1 GB at a full 30 days. *Follow-up:* keep its
+  content marks in a small `marks.json` in each stream folder, which the
+  folder store pushes like any other file, so it no longer needs every day
+  file.
+- **The legacy `infinite-canvas` app** resolves the same `job-streams` root
+  and holds no lease. After the cut-over it must not be run against this root.
+  The migration script refuses to start while it runs.
+- **Local data:**
+  - `stream.json` for each stream;
+  - today's day file once the Search appends;
+  - the day files a reader has fetched.
+  These exist from fetch or creation until the last app's confirmed release.
+  Days that are never read never come back to disk.
+- **Cost.**
+  - Open: 10 MiB.
+  - A day fetch bills about that day's size, at most about 40 MB. A typical
+    session fetches one or two days: about 40–80 MB, roughly 5–10 GB a month
+    across both apps.
+  - A full `sendListingsToStream` read is up to about 1 GB, once a session
+    where it is used.
+  - Storage is the content once: about 0.5–1 GB logical on busy months,
+    roughly 100–170 MB physical.
+  - A row is one 4M-character chunk, as today.
+
+### Store 4: Board listing state
+
+- **Spec**, created per Board: `{ store: 'board-listings', scope:
+  path.basename(storePath), file: storePath, shared: false, codec }`. The
+  file name already holds `sha256(canvas path)` and `sha256(board id)`, so it
+  is unique.
+- **Open.** At the top of the `board-intake-step`, `board-intake-state`,
+  `record-board-shown-listings` and `board-intake-forget` handlers in
+  `boardIntakeHandlers.js`, add `await ensureBoardListingStore(storePath)`.
+  This is one added line per handler; the strings the source-text tests pin
+  (`recordCoordinatorJudged(canvasFilePath, entries)`, `...boardSeenLoaders({
+  canvasFilePath, nodeId })`, `needsRoleScreen`, no gate strings) stay.
+- **Prefetch.** After the first window opens, the Job Board app opens in the
+  background every Board scope whose state file lists this canvas. Intake
+  usually finds the store ready.
+  - The cards themselves live in `job-board.json` and appear at once.
+  - Only intake and member-box counts wait for the rebuild.
+- **Release** happens at quit, inside the same budget, and when
+  `removeBoard` runs.
+- **Codec.** Add `compactedBoardListingRecords(state, at)` to
+  `boardListingStore.js`, taken out of `compactBoardListingStore`.
+  Compaction and the codec share it, so a rebuilt file is exactly a compacted
+  file. The fold, including the `rows` Map order through `seq`, is identical,
+  so the cards, seen-history checks and goldens stay identical.
+  - Record ids:
+    - `row`: the listing key;
+    - `run`: `streamId\nrunId`;
+    - `status` and `pos`: the stream id.
+  - Positions are now part of the push. They live nowhere else once the
+    local file is gone.
+  - **Job bodies** are separate records: type `job`, id = `sha256(job text)`.
+    A `row` record carries `jobSha` instead of `job`. A re-judge that changes
+    only `state` or `mark` pushes about 0.5 KB, not 16 KB.
+  - The `at` stamps of `run`, `status` and `pos` records are stored with
+    them, so a rebuild does not take `now`.
+- **Drop the call to `mirrorBoardListingRecords`** in
+  `appendBoardListingRecords`. `boardListingEntries` stays for the backfill
+  and for the test at `bigquery-store.js:239`.
+- **Local data:** the `.jsonl` exists from the Board's first use (or its
+  prefetch) in an app session until the confirmed release at quit. The
+  `*.compact.tmp` file is transient.
+- **Cost today:**
+  - The live fold is 10,079 keys: about 5 MB of row text plus about 150 MB
+    of distinct job bodies.
+  - A rebuild bills about 155–450 MB (generation rule) and takes about
+    5–15 s in the background.
+  - About 60 Board opens a month is 10–27 GB of queries.
+  - The first push after a day of new listings is about 60 MB of new job
+    bodies plus the changed rows. G1.5 slices it, and a push that does not
+    fit in the 20 s quit budget keeps the file and finishes at the next
+    release.
+  - A job body is at most a few hundred KB, a small fraction of the 100 MB
+    row limit.
+- **Open owner decision: Board growth.** The live set has no age limit and
+  grows by about 3.8k keys, roughly 60 MB of job bodies, per scrape day.
+  This is already true of the local file (281 MB in 2.6 days). After a month
+  it would be about 100k keys and 1.6 GB, which makes a minute-long rebuild
+  and a 1+ GB heap. BigQuery-only makes this visible but does not cause it.
+  A retention rule, such as keeping no job body for filtered or dropped rows
+  older than N days, would change what the Board can re-judge, so the owner
+  has to choose it. This design works unchanged under any rule chosen.
+
+### Local data over time (all four stores)
+
+| Moment | Verdicts | Seen history | Streams | Board state |
+|---|---|---|---|---|
+| Neither app open | none | none | none | none |
+| First app's window opening | file rebuilt (or reused from a crash) | 3 files rebuilt | `stream.json` only (manifest in the state file) | none |
+| While working | file, rewritten by screens | files, rewritten by appends | fetched days, today's day file | file once the Board is used or prefetched |
+| Second app opens | reuses the same files (`shared`) | same | same; fetches more days on demand | not used by Job Search |
+| One app quits, the other still open | kept (in use) | kept | kept | the Job Board pushes and deletes when it quits |
+| Last app quits, push confirmed | deleted | deleted | deleted (the folder is removed when empty) | deleted |
+| Push missed the budget or failed | kept, `pending` recorded; the next start opens as `disk` and the next release adopts or re-pushes | same | same | same |
+| Crash | kept; the next start opens as `disk` | same | same | same |
+
+The outbox (`bigquery-outbox/`) holds rows in flight and the seen-key files.
+Those are queue and dedup data, not a copy of any store.
+
+### Free-tier budget (estimates; recorded by build step 0)
+
+| Store | Queries a month | Storage a month (logical / physical) |
+|---|---|---|
+| Verdicts | about 1.2 GB | about 60 MB / 15 MB |
+| Seen history | about 1.2 GB | up to about 480 MB / 100 MB |
+| Streams | about 5–40 GB | about 0.5–1 GB / 100–170 MB |
+| Board state | about 10–27 GB | about 1.5–2 GB / 300–500 MB (job bodies, row changes, generations) |
+| **Total** | **under 70 GB of 1 TiB** | **about 0.5–0.8 GB physical** |
+
+**Queries are far inside the 1 TiB limit.** **Storage is the real limit,**
+because nothing in BigQuery is deleted. The dataset bills PHYSICAL bytes and
+holds 0.26 GB today. At these rates it reaches 10 GiB in roughly 12–18
+months, and Board job bodies are the largest part. Before then the owner
+has two options:
+- a Board retention rule (see Store 4);
+- accepting paid storage, at about $0.04 per GiB a month for active physical
+  storage.
+
+Whether the free 10 GiB is counted on physical bytes is still UNCONFIRMED
+(free-tier report). Build step 0 checks it.
+
+### Migration of on-disk data
+
+A new script, `scripts/bigquery-move-hot.mjs`, follows the pattern of
+`bigquery-move-cold.mjs`.
+- **Preconditions.** It refuses to run while Job Search, Job Board or the
+  legacy `infinite-canvas` app is running, and when the outbox is not
+  empty.
+- **Build check.** It also refuses until both apps have started once on the
+  new build, which shows as a state file with the new schema version.
+  Otherwise an old build could start, find nothing on disk and run empty.
+- **Safety.** It is safe to repeat, and it uses `--dry-run` to list what it
+  would move.
+- **Verify, then delete.** For every store, push, then rebuild from BigQuery
+  into a temporary directory and compare. A local file is deleted only when
+  it matches:
+  - folders must match byte for byte;
+  - record sets must decode to deep-equal records, and every `dedup_key`
+    must be present.
+
+1. **Verdicts.**
+   - Read `<shared>/job-role-screen-verdicts.json`, if it exists, and the
+     per-app files in Job Search, Job Board and `infinite-canvas`,
+     including any `.merged-into-shared` copies.
+   - Union them with the module's own legacy-merge rules (exported from
+     `jobRoleScreenVerdicts.js`). Today the union is 19,262 keys, every one
+     already in `records`.
+   - Push the union as generation 1 of `hot_records` / `role-screen-verdicts`,
+     verify it, then delete all those files.
+   - The runtime legacy merge then has nothing left to merge. Its code and
+     tests (`gs-ai-caches.js:31-35`, `:60-75`) stay.
+2. **Seen history.**
+   - Run `openBigQueryFolder`, which opens as `disk` because the files are
+     local, then `releaseBigQueryFolder` for the history spec: one whole push
+     of the three files, about 1.4 MB.
+   - Verify, then let the release delete them.
+   - The stale pre-split files under `~/Desktop/Job Search`
+     (`canvas.jobs-history.csv`, its `.pending.json` and the backups) are
+     already in `jobs_history` as `canvas.jobs-history.csv` (5,014 rows). The
+     script lists them with their row-presence check and deletes them only
+     with `--include-stale-history`, which needs the owner's yes.
+3. **Streams.**
+   - Push each day file whole, one day per slice to keep within the outbox
+     cap: 87 MB in 3 files.
+   - Push `stream.json`.
+   - Verify each file, then delete it.
+   - The Board's saved byte offsets stay valid, because the bytes are
+     identical.
+4. **Board state.**
+   - For each `*.board-listings.*.jsonl` in the workspace folder (one file,
+     281 MB), load the fold and push it as generation 1: rows without
+     `job`, distinct job bodies, runs, statuses and positions. That is about
+     155 MB in slices of at most 64 MB, with a flush between slices.
+   - Rebuild it into a temporary file and compare the fold with
+     `loadBoardListingState` of the original (rows, positions, runs and
+     statuses, in Map order).
+   - Delete the original.
+5. **Afterwards.**
+   - Report counts and bytes to `docs/bigquery-storage-design.md` (this
+     section's "Built" note).
+   - Run `node scripts/bigquery-backfill.mjs` once in `--dry-run` to show it
+     finds nothing left to backfill.
+
+### Build order
+
+Each step ships with its focused tests. The full suite runs once at the end
+of each batch.
+
+0. **Measure.** Dry-run and real-run every new query against today's
+   tables: G1.1 phases 1 and 2 for `folder:Job Board/official-postings`, the
+   `hot_records` queries on a test store, and a one-day stream fetch. Record
+   `totalBytesBilled`. Confirm that partition pruning applies, and confirm
+   the physical free-tier accounting.
+1. **G1 folder-store fixes**, with tests for:
+   - two-phase rebuild equivalence;
+   - `hydrating` recovery;
+   - state written before deletes;
+   - the pruned `presentKeys`;
+   - slicing and headroom.
+2. **Seen history on the folder store.**
+   - Add the spec and drop the `mirrorJobsHistoryCsv` calls.
+   - Update `bigquery-store.js:661-664`.
+   - Run `job-coordinator-history.js`, `job-coordinator-solo-equivalence.js`,
+     `job-coordinator-shared.js` and `job-run-staging.js`.
+   - Migrate.
+3. **`hot_records` and `bigQueryRecordSet.js`, then verdicts.**
+   - Add the table to `BIGQUERY_TABLES`.
+   - Write the codec, make the LRU sort total, add the eager open/release and
+     drop the mirror call.
+   - Run `gs-ai-caches.js`, `job-role-lock-regressions.js`,
+     `bigquery-store.js` and `job-coordinator-report.js`, plus a new
+     `bigquery-record-set.js`, registered in `scripts/test-runner.js`.
+   - Migrate.
+4. **Lazy folders and append segments, then streams.**
+   - Add the columns, `ensureFolderFiles`, the read and append hooks in
+     `jobListingStream.js`, and maintenance over remote days.
+   - Drop the `listing_events` mirror call.
+   - Run `job-listing-stream.js`, `job-listing-archive.js`,
+     `job-board-intake.js`, `job-coordinator-board.js`,
+     `job-coordinator-report.js`, `job-coordinator-main-run.js` and the
+     goldens.
+   - Migrate.
+5. **Board state.**
+   - Extract `compactedBoardListingRecords`, write the codec with job
+     bodies, add the lazy open in the handlers and the background prefetch,
+     and drop the mirror call.
+   - Run `job-board-intake.js`, `job-coordinator-board.js`,
+     `job-coordinator-solo-equivalence.js`, `app-split-move.js` and the
+     source-text tests that read `boardIntakeHandlers.js`.
+   - Migrate.
+6. **Docs.**
+   - Move the four inventory rows to "BigQuery only while in use", and fix
+     the stale figures: the verdict cap is 50,000, not 20k, and the Board
+     store is 281 MB, not ~20 MB.
+   - Mark `listing_events`, `jobs_history` and the `records` stores
+     `role-screen-verdicts` and `board-listings` as frozen archives.
+   - Close the owner decisions on Board retention and paid storage.
 
 ## Failure modes and recovery
 
