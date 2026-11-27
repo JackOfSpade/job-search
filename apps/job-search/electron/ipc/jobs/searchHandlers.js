@@ -116,7 +116,14 @@ export function registerSearchHandlers(ctx) {
   handleSafe('search-jobs', async (event, { queries: rawQueries, nodeId, careerSnapshotId, operationAuthority = null, lastCompletedRunAt = null, initialLookbackDays = null, searchWindow: requestedSearchWindow = null, sourceSearchWindows = null, canvasFilePath, preferredLocation, rawLocation, collectionLimits, enabledSourceIds, jobPreferences = '', jobPreferencePlan = null, jobPreferencesInterpretation = null, countryScope = '', resume = false, resumeRunId = null, finishWithStaged = false, providerPhaseOnly: requestedProviderPhaseOnly = false, profileFingerprint = null, manualAiPreSearchRecovery = null, sourceFinishedQueries = null, sourceReadKeys = null, sourceOwedKeys = null, memberReadKeys = null, runOrigin, profileInputMode, members = null, queryLocations = null, queryCountries = null, queryMembers = null }, signal) => {
     // Every scrape is a Coordinator run (coordinatorRun.js): a request without `members` is refused.
     const coordinator = admitCoordinatorRequest({ members, queries: rawQueries, queryLocations, queryCountries, queryMembers });
-    if (coordinator.refusal) return coordinator.refusal;
+    if (coordinator.refusal) {
+      // A resume or finish from a card that is not a Coordinator cannot be served here. Its checkpoint and saved
+      // listings are untouched; say so instead of reading like a failed scrape.
+      if ((resume || finishWithStaged) && coordinator.refusal.error === 'coordinator-required') {
+        return { ...coordinator.refusal, checkpointKept: true, message: 'Searches now start from a Job Search Coordinator. This saved search was not changed and its saved listings were kept.' };
+      }
+      return coordinator.refusal;
+    }
     let memberCtx = coordinator.ctx;
     ({ preferredLocation, countryScope, jobPreferences, jobPreferencePlan, jobPreferencesInterpretation, collectionLimits, enabledSourceIds } = coordinator.overrides);
     // Provider collection deliberately has no raw profile argument.  Still
@@ -518,7 +525,7 @@ export function registerSearchHandlers(ctx) {
         if (frozen.error || frozen.ctx.snapshotSetId !== manifestResumeCareerSnapshotId) {
           const error = priorIsCoordinatorRun
             ? 'This saved search and this resume request disagree about its members. Its checkpoint was kept.'
-            : 'This saved search was started by a single Job Search before Coordinators and cannot be resumed here. Finish it with its saved listings or discard it on its own card.';
+            : 'This saved search was started by a single Job Search before Coordinators and cannot be resumed here. Nothing was changed and its saved listings were kept.';
           retirePipeline('preflight-rejected', error);
           return { success: false, resumeQueryMismatch: true, error };
         }

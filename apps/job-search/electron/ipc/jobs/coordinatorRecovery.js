@@ -44,8 +44,16 @@ export async function readCoordinatorRecoveryState(readRunState, canvasFilePath,
  * Job Search started before Coordinators: it is never continued (that would scrape a job site outside
  * any Coordinator). Returns the refusal to send, or null when there is a Coordinator run.
  */
-export function orphanSoloRunRefusal(coordinatorRun) {
+export function orphanSoloRunRefusal(coordinatorRun, manifestRead = true) {
   if (coordinatorRun) return null;
+  // An unreadable or non-matching manifest proves nothing about who started the run: refuse, but as a
+  // retryable error, never as the final "single Job Search" verdict.
+  if (!manifestRead) {
+    return {
+      success: false, resolved: false, items: [], nextBlockedUrl: null, error: 'run-state-unreadable', retryable: true,
+      message: 'The saved run could not be read just now. Nothing was changed; try again.',
+    };
+  }
   return {
     success: false, resolved: false, items: [], nextBlockedUrl: null, coordinatorRunMismatch: true, error: 'coordinator-run-mismatch',
     message: 'This saved run was started by a single Job Search and cannot be continued now that only a Job Search Coordinator scrapes. Use the saved listings or discard it.',

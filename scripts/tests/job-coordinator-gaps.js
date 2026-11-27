@@ -210,7 +210,10 @@ export default [
       assert.equal(orphanSoloRunRefusal({ members: [{ memberId: 'a' }] }), null, 'a Coordinator run continues');
       assert.match(solveIpcFailureMessage(refusal), /Job Search Coordinator/u);
       const handlers = read('apps/job-search/electron/ipc/jobs/recoveryHandlers.js');
-      assert.equal((handlers.match(/orphanSoloRunRefusal\(coordinatorRun\)/gu) || []).length, 2, 'resolve-job-source and resume-job-source');
+      const unreadable = orphanSoloRunRefusal(null, false);
+      assert.equal(unreadable.error, 'run-state-unreadable', 'an unreadable manifest is not a solo verdict');
+      assert.equal(unreadable.retryable, true);
+      assert.equal((handlers.match(/orphanSoloRunRefusal\(coordinatorRun, manifestRead\)/gu) || []).length, 2, 'resolve-job-source and resume-job-source');
       assert.equal(handlers.includes('ownerIsCoordinatorMember'), false, 'no flag decides it: every run is a Coordinator run');
       const search = read('apps/job-search/electron/ipc/jobs/searchHandlers.js');
       assert.equal(search.includes('recoveredPreSearchWindow && !memberCtx'), false, 'a recovery keeps its per-platform windows');
@@ -259,6 +262,11 @@ export default [
         write([legacy, keep]);
         assert.equal(await discardLegacySoloContinuations(canvas, 'hub'), 1);
         assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).intents, [keep]);
+        // A legacy intent that already holds a fetched result is kept, not deleted.
+        const fetched = { ...legacy, intentId: 'c'.repeat(32), terminalResult: { completedAt: 1, resultKey: 'k', result: { jobs: [] } } };
+        write([fetched]);
+        assert.equal(await discardLegacySoloContinuations(canvas, 'hub'), 0, 'a fetched result is not discarded');
+        assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).intents.length, 1);
         // The list handler reports the discard once, as the notice.
         const core = read('shared/electron/ipc/jobs/coreHandlers.js');
         assert.ok(core.includes('discardedLegacySolo'), 'the list handler returns the discard count');

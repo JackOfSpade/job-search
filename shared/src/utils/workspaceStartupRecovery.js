@@ -9,6 +9,7 @@ import { ACTIVE_JOB_SOURCES } from './constants.js';
 import { moduleFingerprint } from '../nodes/jobboard/mergeJobs.js';
 import { findJobContinuationAppliedReceipt } from './jobContinuationReceipt.js';
 import { isJobSearchRunOwnerType } from './jobRunOwner.js';
+import { isOrphanSoloManifest } from './jobOrphanSoloManifest.js';
 
 /**
  * Build a read-only nested workspace index. Nodes below a group are not
@@ -526,7 +527,9 @@ export function createWorkspaceStartupRecoveryCoordinator({
           || !offer.runId
           || offer.autoResumeEligible === false
         ) continue;
-        const request = backgroundJobResumeRequest(node, offer, canvasFilePath);
+        // A run with no frozen members is an orphan of a single Job Search: search-jobs would refuse the
+        // request, so none is built; the mounted card offers its local finish or discard.
+        const request = isOrphanSoloManifest(offer, node.id) ? null : backgroundJobResumeRequest(node, offer, canvasFilePath);
         if (!request) {
           planned.push({ kind: 'jobhub', nodeId: node.id, runId: offer.runId, offer, state: 'awaiting-mounted-recovery' });
           continue;

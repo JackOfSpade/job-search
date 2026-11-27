@@ -6252,7 +6252,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         );
       }
       if (!searchResult?.success) {
-        throw new Error(searchResult?.error || 'Job search failed');
+        throw new Error(searchResult?.error === 'coordinator-required' ? (searchResult.message || 'Searches now start from a Job Search Coordinator. Your saved search was not changed.') : (searchResult?.error || 'Job search failed'));
       }
       if (searchResult.providerPhaseOnly === true) {
         // Main committed every page/source disposition before replying and

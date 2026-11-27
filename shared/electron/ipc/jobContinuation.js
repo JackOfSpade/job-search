@@ -716,7 +716,9 @@ export async function discardLegacySoloContinuations(canvasFilePath, nodeId) {
         parsed = JSON.parse(await fs.promises.readFile(filePath, 'utf8'));
       } catch { return 0; }
       if (!parsed || parsed.nodeId !== ownerNodeId || !Array.isArray(parsed.intents)) return 0;
-      const retained = parsed.intents.filter(intent => intent?.operation !== LEGACY_SOLO_OPERATION);
+      // An intent that already holds a fetched terminal result keeps its rows: only intents that would
+      // still need a provider call are discarded.
+      const retained = parsed.intents.filter(intent => intent?.operation !== LEGACY_SOLO_OPERATION || !!intent?.terminalResult);
       const discarded = parsed.intents.length - retained.length;
       if (discarded === 0) return 0;
       try {
