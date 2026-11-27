@@ -42,7 +42,7 @@ export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
 
   const addToast = useCallback(({
-    title, description, type = 'info', actionLabel = '', onAction = null, dedupeKey = '',
+    title, description, type = 'info', actionLabel = '', onAction = null, dedupeKey = '', onDismiss = null,
   }) => {
     const id = generateId();
     setToasts((prev) => {
@@ -58,6 +58,8 @@ export function ToastProvider({ children }) {
         type,
         actionLabel: String(actionLabel || ''),
         onAction: typeof onAction === 'function' ? onAction : null,
+        // Called when the user dismisses it (X or Clear all), never on a removal by code.
+        onDismiss: typeof onDismiss === 'function' ? onDismiss : null,
         dedupeKey: normalizedDedupeKey,
         createdAt: Date.now(),
       }];
@@ -71,11 +73,18 @@ export function ToastProvider({ children }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  // A notice that is no longer current (its source withdrew it).
+  const removeToastByDedupeKey = useCallback((dedupeKey) => {
+    const key = String(dedupeKey || '');
+    if (!key) return;
+    setToasts((prev) => (prev.some(t => t.dedupeKey === key) ? prev.filter(t => t.dedupeKey !== key) : prev));
+  }, []);
+
   const clearToasts = useCallback(() => setToasts([]), []);
 
   // Toast list changes should not force every useToast consumer in the canvas to
   // render again; only the provider's stable actions belong in context.
-  const contextValue = useMemo(() => ({ addToast, removeToast }), [addToast, removeToast]);
+  const contextValue = useMemo(() => ({ addToast, removeToast, removeToastByDedupeKey }), [addToast, removeToast, removeToastByDedupeKey]);
 
   return (
     <ToastContext.Provider value={contextValue}>
@@ -109,13 +118,15 @@ function ToastStack({ toasts, onRemove, onClearAll }) {
   // The last card unmounts under the pointer without a mouseleave, so the
   // next stack would open already fanned out. Reset when it goes.
   const resetPointer = () => { setHovered(false); setFocused(false); };
+  const notifyDismissed = (toast) => { try { toast?.onDismiss?.(); } catch { /* a listener never blocks the dismissal */ } };
   const remove = (id) => {
     // The pressed X leaves the DOM while focused, so no blur ever arrives.
     setFocused(false);
     if (ordered.length <= 1) setHovered(false);
+    notifyDismissed(ordered.find(toast => toast.id === id));
     onRemove(id);
   };
-  const clearAll = () => { resetPointer(); onClearAll(); };
+  const clearAll = () => { resetPointer(); ordered.forEach(notifyDismissed); onClearAll(); };
 
   if (ordered.length === 0) {
     return <div role="region" aria-label="Notifications" aria-live="polite" className="fixed top-4 right-4 z-[10001] pointer-events-none" />;

@@ -308,6 +308,30 @@ export function checkAlerts(state) {
   return [anomalyAlert(state?.daily?.ok ? state.daily : null), costAlert(state?.cost?.ok ? state.cost : null)].filter(Boolean);
 }
 
+/** One alert as shown: a new check result (a new `at`) is a new alert. */
+export const checkAlertId = alert => `${alert.key}:${alert.at}`;
+
+/** The alerts to show: the checks' alerts the user has not dismissed. */
+export function currentCheckAlerts(state) {
+  const dismissed = new Set(Array.isArray(state?.dismissed) ? state.dismissed : []);
+  return checkAlerts(state).filter(alert => !dismissed.has(checkAlertId(alert)));
+}
+
+/** Dismissed ids that still name a current alert (the rest are dropped). */
+export function pruneDismissed(state, dismissed = state?.dismissed) {
+  const live = new Set(checkAlerts(state).map(checkAlertId));
+  return [...new Set(Array.isArray(dismissed) ? dismissed : [])].filter(id => live.has(id));
+}
+
+/** Record that the user dismissed alert `id`, so a restart does not show it again. */
+export async function dismissCheckAlert(store, id) {
+  const state = store.read();
+  if (typeof id !== 'string' || !checkAlerts(state).some(alert => checkAlertId(alert) === id)) return false;
+  if ((state.dismissed || []).includes(id)) return true;
+  await store.save({ ...state, dismissed: pruneDismissed(state, [...(state.dismissed || []), id]) });
+  return true;
+}
+
 /** The bug-report section: what the last checks found, in a few lines. */
 export function bigQueryChecksMarkdown(state) {
   const lines = [];
@@ -456,6 +480,8 @@ export async function runDueBigQueryChecks({ client, store, now = Date.now(), ti
     }
   }
   state.alerts = checkAlerts(state);
+  // Read again: a dismissal may have been saved while the checks ran.
+  state.dismissed = pruneDismissed(state, store.read().dismissed);
   await store.save(state);
   return { state: store.read(), ran };
 }

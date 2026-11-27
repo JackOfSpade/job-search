@@ -9,10 +9,10 @@ import { fileURLToPath } from 'node:url';
 import {
   ANOMALY_MODEL, BIGQUERY_COST_SQL, COST_INTERVAL_MS, FREE_QUERY_BYTES, RUN_TELEMETRY_ANOMALY_SQL,
   anomalyWindows, anomalyWorthReporting, bigQueryChecksMarkdown, billingMonth, checkAlerts, costAlert,
-  CHECK_RETRY_MS, checksDue, createBigQueryChecksStore, readAnomalyRows, readCostRow, runDueBigQueryChecks,
+  CHECK_RETRY_MS, checkAlertId, checksDue, createBigQueryChecksStore, currentCheckAlerts, dismissCheckAlert, readAnomalyRows, readCostRow, runDueBigQueryChecks,
 } from '../../shared/electron/bigquery/runTelemetryChecks.js';
 import { BIGQUERY_CHECKS_CHANGED_CHANNEL } from '../../shared/electron/ipc/bigQueryChecks.js';
-import { bigQueryCheckToast } from '../../shared/src/hooks/useBigQueryCheckAlerts.js';
+import { bigQueryCheckToast, createBigQueryCheckToasts } from '../../shared/src/hooks/useBigQueryCheckAlerts.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = rel => fs.readFileSync(path.join(REPO, rel), 'utf8');
@@ -180,6 +180,51 @@ export default [{
     assert.ok(/setInterval\(\(\) => \{ void runDueChecks\(\{ retryAfterMs: CHECK_RETRY_MS \}\); \}, tickMs\)/.test(ipc), 'an hourly look while the app stays open');
   },
 }, {
+  name: 'bigquery checks: toasts follow the current alerts; a dismissal sticks across checks and restarts',
+  async run() {
+    await withScratch(async (file) => {
+      const costly = stubClient({ cost: costRow(FREE_QUERY_BYTES * 0.6) });
+      const store = createBigQueryChecksStore(file);
+      const { state } = await runDueBigQueryChecks({ client: costly, store, now: NOW, timeZone: TZ });
+      assert.deepEqual(state.alerts.map(alert => alert.kind), ['anomaly', 'cost']);
+
+      // The renderer side: launch shows both, oldest first (newest on top).
+      const toasts = [];
+      const dismissedIds = [];
+      const show = createBigQueryCheckToasts({
+        addToast: toast => toasts.push(toast),
+        removeToastByDedupeKey: key => { const at = toasts.findIndex(toast => toast.dedupeKey === key); if (at >= 0) toasts.splice(at, 1); },
+        dismiss: id => dismissedIds.push(id),
+      });
+      show(currentCheckAlerts(store.read()));
+      assert.equal(toasts.length, 2);
+      assert.ok(toasts.every(toast => toast.duration === 0 && typeof toast.onDismiss === 'function'));
+      // The user dismisses the cost toast; it is saved.
+      const costToast = toasts.find(toast => toast.type === 'error');
+      toasts.splice(toasts.indexOf(costToast), 1);
+      costToast.onDismiss();
+      const costId = checkAlertId(state.alerts[1]);
+      assert.deepEqual(dismissedIds, [costId]);
+      assert.equal(await dismissCheckAlert(store, costId), true);
+      assert.equal(await dismissCheckAlert(store, 'cost:unknown:1'), false, 'only a current alert can be dismissed');
+
+      // The next day's check: the old anomaly toast goes, the new one comes, the dismissed cost alert stays away.
+      const next = await runDueBigQueryChecks({ client: costly, store, now: NOW + 25 * HOUR, timeZone: TZ });
+      assert.deepEqual(next.ran, ['daily']);
+      show(currentCheckAlerts(next.state));
+      assert.equal(toasts.length, 1);
+      assert.equal(toasts[0].dedupeKey, `bigquery-check:anomaly:2026-11-27:2026-11-28:${NOW + 25 * HOUR}`);
+      show(checkAlerts(next.state));
+      assert.equal(toasts.length, 1, 'a dismissed alert is never re-added in the session');
+
+      // Restart: the same toasts as before it.
+      await store.flush();
+      const restarted = createBigQueryChecksStore(file);
+      assert.deepEqual(currentCheckAlerts(restarted.read()).map(checkAlertId), [checkAlertId(next.state.alerts[0])]);
+      assert.deepEqual(restarted.read().dismissed, [costId]);
+    });
+  },
+}, {
   name: 'bigquery checks: a failed query keeps the last good result, records the error, never throws, and retries next start',
   async run() {
     await withScratch(async (file) => {
@@ -218,7 +263,10 @@ export default [{
     assert.equal(toast.dedupeKey, 'bigquery-check:anomaly:a:b:5');
     assert.ok(read('shared/electron/preload.js').includes(`onBigQueryChecksChanged: createListener('${BIGQUERY_CHECKS_CHANGED_CHANNEL}')`));
     assert.ok(read('shared/electron/ipc/network.js').includes("registerHandler('get-bigquery-check-alerts'"));
-    assert.ok(read('shared/src/Canvas.jsx').includes('useBigQueryCheckAlerts(addToast);'));
+    assert.ok(read('shared/src/Canvas.jsx').includes('useBigQueryCheckAlerts(addToast, removeToastByDedupeKey);'));
+    assert.ok(read('shared/electron/preload.js').includes("dismissBigQueryCheckAlert: (id) => ipcRenderer.invoke('dismiss-bigquery-check-alert', id)"));
+    assert.ok(read('shared/electron/ipc/network.js').includes("registerHandler('dismiss-bigquery-check-alert'"));
+    assert.ok(read('shared/electron/ipc/bigQueryChecks.js').includes('broadcast(currentCheckAlerts(state))'));
     assert.ok(read('shared/electron/ipc/bugReport.js').includes('${scrapeAlarmsMarkdown(undefined, jobSourceHealth)}${bigQueryChecksMarkdown()}'));
     assert.ok(/if \(appRole\(\) === 'job-search'\) void bigQueryFoldersReady\.then\(ready => \(ready \? startBigQueryChecks\(\) : null\)\);/.test(read('shared/electron/main.js')));
     const dryRun = read('scripts/bigquery-dry-run-check.mjs');

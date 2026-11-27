@@ -183,6 +183,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Must match SCRAPE_ALARMS_CHANGED_CHANNEL in shared/electron/ipc/scrapeAlarms.js (a test pins it).
   onScrapeAlarmsChanged: createListener('scrape-alarms-changed'),
   getBigQueryCheckAlerts: () => ipcRenderer.invoke('get-bigquery-check-alerts'),
+  dismissBigQueryCheckAlert: (id) => ipcRenderer.invoke('dismiss-bigquery-check-alert', id),
   // Must match BIGQUERY_CHECKS_CHANGED_CHANNEL in shared/electron/ipc/bigQueryChecks.js (a test pins it).
   onBigQueryChecksChanged: createListener('bigquery-checks-changed'),
   resolveJobSource: (args) => ipcRenderer.invoke('resolve-job-source', args),

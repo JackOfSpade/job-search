@@ -71,6 +71,24 @@ export default [
 
           await act(async () => { api.addToast({ title: 'Later A' }); api.addToast({ title: 'Later B' }); });
           assert.equal(stack().dataset.expanded, 'false', 'a new stack after Clear all starts collapsed');
+
+          // onDismiss: told when the user dismisses (X or Clear all), never on a removal by code.
+          const told = [];
+          await act(async () => {
+            api.addToast({ title: 'Kept A', dedupeKey: 'k:a', onDismiss: () => told.push('a') });
+            api.addToast({ title: 'Kept B', dedupeKey: 'k:b', onDismiss: () => told.push('b') });
+            api.addToast({ title: 'Kept C', dedupeKey: 'k:c', onDismiss: () => told.push('c') });
+          });
+          await act(async () => api.removeToastByDedupeKey('k:b'));
+          assert.ok(!titles().includes('Kept B') && told.length === 0, 'withdrawn by code: removed, not reported as dismissed');
+          await act(async () => dismiss('Kept C').click());
+          assert.deepEqual(told, ['c']);
+          const clearAgain = () => [...window.document.querySelectorAll('button')].find(node => node.textContent.trim() === 'Clear all');
+          await act(async () => {
+            stack().firstElementChild.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true, relatedTarget: window.document.body }));
+          });
+          await act(async () => clearAgain().click());
+          assert.deepEqual(told, ['c', 'a'], 'Clear all reports each dismissed toast');
           await act(async () => root.unmount());
         });
       } finally {

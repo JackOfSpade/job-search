@@ -161,7 +161,7 @@ export function Canvas() {
     });
   }, [nodes, setEdges]);
 
-  const { addToast, removeToast } = useToast();
+  const { addToast, removeToast, removeToastByDedupeKey } = useToast();
 
   // ── Settings ────────────────────────────────────────────────────────────
   const { settings, updateSetting, updateShortcut, resetShortcuts, animationDuration } = useSettings();
@@ -445,7 +445,7 @@ export function Canvas() {
   // from the Local AI fallback manager above.
   useApplicationHandoffDock({ navigation, getCurrentFile, addToast });
   useScrapeAlarms(addToast);
-  useBigQueryCheckAlerts(addToast);
+  useBigQueryCheckAlerts(addToast, removeToastByDedupeKey);
 
   // ── Initial canvas population on mount ──────────────────────────────────
   // Each window is told what to show via the loaded URL's `init` query param,

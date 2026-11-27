@@ -1744,8 +1744,12 @@ summary and anomaly check over `run_telemetry`, and a weekly cost check.
   day's anomalies, one for cost when the month passes half of 1 TiB or its pace
   passes 1 TiB (`useBigQueryCheckAlerts`). The bug report gains a short
   "BigQuery Checks" section after Scrape Alarms. Results live in
-  `<userData>/bigquery-checks.json` (check results, not a copy of data), so a
-  restart shows the same toasts.
+  `<userData>/bigquery-checks.json` (check results and the ids of dismissed
+  alerts, not a copy of data), so a restart shows the same toasts. After each
+  check the renderer gets the current list and reconciles: new alerts are
+  added, toasts whose alert is no longer current are removed, and a dismissed
+  alert never comes back (a new check result, such as next week's cost check,
+  is a new alert).
 
 | Query | Dry-run upper bound (2026-11-27) | Billed per run | Runs per month | Per month |
 |---|---|---|---|---|

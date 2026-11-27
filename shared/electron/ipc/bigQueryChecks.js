@@ -2,7 +2,7 @@ import path from 'node:path';
 import electronPkg from 'electron';
 import logger from '../logger.js';
 import { atomicWriteJson } from '../utils/pathSafety.js';
-import { CHECK_RETRY_MS, CHECK_TICK_MS, bigQueryChecksMarkdown as checksMarkdown, checkAlerts, createBigQueryChecksStore, runDueBigQueryChecks } from '../bigquery/runTelemetryChecks.js';
+import { CHECK_RETRY_MS, CHECK_TICK_MS, bigQueryChecksMarkdown as checksMarkdown, createBigQueryChecksStore, currentCheckAlerts, dismissCheckAlert, runDueBigQueryChecks } from '../bigquery/runTelemetryChecks.js';
 
 /**
  * The Job Search app's daily anomaly and weekly cost checks over BigQuery
@@ -31,6 +31,8 @@ function sharedStore() {
   return store;
 }
 
+// The renderer gets the whole current list each time and reconciles: it adds
+// the new alerts and drops toasts whose alert is no longer current.
 const broadcast = (alerts) => {
   for (const window of electronPkg.BrowserWindow?.getAllWindows?.() || []) {
     if (!window.isDestroyed()) window.webContents.send(BIGQUERY_CHECKS_CHANGED_CHANNEL, alerts);
@@ -43,7 +45,7 @@ async function runDueChecks({ retryAfterMs }) {
   try {
     const { getBigQueryClient } = await import('../bigquery/bigQueryClient.js');
     const { state, ran } = await runDueBigQueryChecks({ client: getBigQueryClient(), store: sharedStore(), retryAfterMs, log: line => logger.info(line) });
-    if (ran.length) broadcast(checkAlerts(state));
+    if (ran.length) broadcast(currentCheckAlerts(state));
   } catch (error) {
     logger.warn(`[bigquery-checks] not run: ${error?.message || error}`);
   } finally {
@@ -66,7 +68,15 @@ export function startBigQueryChecks({ delayMs = START_DELAY_MS, tickMs = CHECK_T
 }
 
 export function listBigQueryCheckAlerts() {
-  try { return checkAlerts(sharedStore().read()); } catch { return []; }
+  try { return currentCheckAlerts(sharedStore().read()); } catch { return []; }
+}
+
+/** The user dismissed a check toast: it stays dismissed after a restart. */
+export async function dismissBigQueryCheckAlert(id) {
+  try { return await dismissCheckAlert(sharedStore(), id); } catch (error) {
+    logger.warn(`[bigquery-checks] dismissal not saved: ${error?.message || error}`);
+    return false;
+  }
 }
 
 /** For the bug report: what the last checks found. */
