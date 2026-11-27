@@ -255,6 +255,21 @@ export default [
       for (const kept of ['sourceCoverage', 'lastCompletedRunAt', 'discardJobRun', 'soloSeenRows']) assert.ok(!effect.includes(kept), `${kept} is not touched by the leftover clear`);
     },
   },
+  {
+    name: 'leftover cleanup runs once per mount, so a live Coordinator hand-off marker written later survives; paused re-analysis markers are never leftovers',
+    async run() {
+      const node = read('apps/job-search/src/nodes/JobSearchNode.jsx');
+      const effect = slice(node, '// Leftovers of a search this card ran on its own', '// Listen for individual job-source skips');
+      assert.ok(effect.includes('const leftoverCleanupDoneRef = useRef(false);'));
+      assert.ok(effect.includes('if (leftoverCleanupDoneRef.current) return undefined;'), 'a later marker write never re-runs the cleanup');
+      assert.ok(effect.includes('leftoverCleanupDoneRef.current = true;'));
+      assert.ok(!effect.includes('cancelled = true'), 'a dependency change must not abort the in-flight cleanup');
+      const gate = slice(node, 'function isMovedPreSearchManualAiResume', 'function isExactStagedPreSearchReconciliation');
+      assert.ok(gate.includes('pausedByUser === true'));
+      assert.ok(gate.includes("['job-preference-evaluation', 'job-scoring']"));
+      assert.ok(gate.includes('isLegacyPausedSavedJobReanalysis(resume, data)'));
+    },
+  },
   // ───────── removed single-source continuation ─────────
   {
     name: 'search-jobs-single-source is gone, and a saved solo continuation is discarded on load, never replayed',

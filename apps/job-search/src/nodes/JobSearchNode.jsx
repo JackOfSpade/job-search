@@ -549,7 +549,11 @@ function isReconciliablePreSearchManualAiResume(resume, nodeId) {
 const MOVED_SEARCH_QUEUE_LABELS = new Set(['Job search', 'Resuming job search', 'Resuming saved job search', 'Refreshing USAJobs']);
 
 // A pre-search manual-AI hand-off with no staged run behind it: only the removed scrape could continue it.
-function isMovedPreSearchManualAiResume(resume, nodeId) {
+// A paused or score-only re-analysis hand-off (including the legacy shape Continue still migrates)
+// is the person's own work and is never a leftover of the removed scrape.
+function isMovedPreSearchManualAiResume(resume, nodeId, data) {
+  if (resume?.pausedByUser === true || ['job-preference-evaluation', 'job-scoring'].includes(resume?.task)) return false;
+  if (isLegacyPausedSavedJobReanalysis(resume, data)) return false;
   return isReconciliablePreSearchManualAiResume(resume, nodeId);
 }
 
@@ -3595,21 +3599,24 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   // that only the removed scrape could have continued. Both are cleared once, with one notice.
   // Source coverage and seen-history rows are kept: a Coordinator reads them for this member.
   // A saved run (resumeOffer) is not touched here: it has its own Discard.
+  // Once per mount: a later marker write is a live Coordinator hand-off for this member, never a leftover.
+  const leftoverCleanupDoneRef = useRef(false);
   useEffect(() => {
+    if (leftoverCleanupDoneRef.current) return undefined;
+    leftoverCleanupDoneRef.current = true;
     if (isJobWorkflowDeletionPending(id)) return undefined;
     const live = getNode(id)?.data || {};
     const staleQueue = MOVED_SEARCH_QUEUE_LABELS.has(live.queuedModuleRun?.label);
     const marker = live.manualAiResume;
-    const stalePreSearch = isMovedPreSearchManualAiResume(marker, id) && !processingRunsRef.current.active;
+    const stalePreSearch = isMovedPreSearchManualAiResume(marker, id, live) && !processingRunsRef.current.active;
     if (!staleQueue && !stalePreSearch) return undefined;
-    let cancelled = false;
     void (async () => {
       try {
         if (stalePreSearch) {
           // The ledger acknowledges the cancellation before the card forgets the run.
           await settleManualAiRetirement({ runId: marker.runId, marker, retirementReason: 'search-moved-to-coordinator', requireCancellationAck: true });
         }
-        if (cancelled || !getNode(id)) return;
+        if (!isMountedRef.current || !getNode(id)) return;
         updateGlobal(id, (node) => {
           const current = node?.data || {};
           const patch = {};
@@ -3632,8 +3639,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         EventLogger.error(`[JobSearch][${id}] Could not clear a leftover of a search this module ran on its own:`, error);
       }
     })();
-    return () => { cancelled = true; };
-  }, [addToast, data.manualAiResume?.runId, data.queuedModuleRun?.label, getNode, id, settleManualAiRetirement, updateGlobal]);
+    return undefined;
+  }, [addToast, getNode, id, isMountedRef, settleManualAiRetirement, updateGlobal]);
 
   // Listen for individual job-source skips dispatched from JobSourceCardNode.
   // Each event drops the matching warning from data.scrapeWarnings; once the
