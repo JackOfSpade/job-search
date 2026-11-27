@@ -46,8 +46,13 @@
  *
  * Each stream folder also holds `send-index.ndjson`, a small append-only
  * index the writer keeps beside its appends: for every run its first and last
- * day, and for every day the listing keys that had text. A Solve or a run's
- * end reads it instead of the whole stream (readJobListingStreamIndex).
+ * day, and for every day the listing keys that had text, each key's content
+ * mark (its newest record that day), the keys each run wrote and the runs that
+ * started. A Solve or a run's end reads it instead of the whole stream
+ * (readJobListingStreamIndex), so a run's days held only in BigQuery are not
+ * fetched just to learn what was already sent (2026-11-27: a run's end fetched
+ * 91 MB for nothing new). Version 1 lines lack the marks; they still serve
+ * runStart and keysWithText, and the next append rewrites the index whole.
  *
  * Between app sessions the streams live only in BigQuery (Store 3 in
  * docs/bigquery-storage-design.md). While the folder is open in this process,
@@ -65,7 +70,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { sourceJobKey } from '../../src/utils/jobIdentity.js';
-import { listingHasText } from '../../src/utils/listingContent.js';
+import { listingContentText, listingHasText } from '../../src/utils/listingContent.js';
 import { folderStateFileIn, jobStreamsStore } from '../bigquery/bigQueryFolderPaths.js';
 
 export const JOB_LISTING_STREAM_VERSION = 1;
@@ -79,7 +84,17 @@ const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/u;
 const META_FILE = 'stream.json';
 /** The send index beside each stream's day files (see the header). */
 export const JOB_LISTING_STREAM_INDEX_FILE = 'send-index.ndjson';
-const INDEX_VERSION = 1;
+const INDEX_VERSION = 2;
+/** Index lines this build reads; only version 2 lines carry content marks. */
+const READABLE_INDEX_VERSIONS = new Set([1, 2]);
+
+/**
+ * What a listing says, as one short digest: a row that comes round again with
+ * the same mark is unchanged. The sender and the send index both use this.
+ */
+export function jobListingContentMark(job) {
+  return crypto.createHash('sha1').update(listingContentText(job)).digest('hex');
+}
 const dayName = day => `${day}.jsonl`;
 
 // ---------------------------------------------------------------- storage hooks
@@ -590,14 +605,30 @@ async function scanStreamFrom(dir, view, from) {
 function indexDelta(scanned) {
   const runs = {};
   const text = {};
+  const marks = {};
+  const sent = {};
+  const started = {};
   for (const { record, day } of scanned) {
     if (typeof record.runId === 'string' && record.runId) {
       const known = runs[record.runId];
       runs[record.runId] = known ? [known[0] < day ? known[0] : day, known[1] > day ? known[1] : day] : [day, day];
+      if (record.type === 'status' && record.code === 'run-started') (started[day] ||= new Set()).add(record.runId);
     }
-    if (record.job && typeof record.key === 'string' && listingHasText(record.job)) (text[day] ||= new Set()).add(record.key);
+    if (record.job && typeof record.key === 'string') {
+      if (listingHasText(record.job)) (text[day] ||= new Set()).add(record.key);
+      // A later record of the same key that day replaces the earlier mark, as a read in order would.
+      (marks[day] ||= {})[record.key] = jobListingContentMark(record.job);
+      if (typeof record.runId === 'string' && record.runId) ((sent[day] ||= {})[record.runId] ||= new Set()).add(record.key);
+    }
   }
-  return { runs, text: Object.fromEntries(Object.entries(text).map(([day, keys]) => [day, [...keys]])) };
+  const lists = map => Object.fromEntries(Object.entries(map).map(([day, keys]) => [day, [...keys]]));
+  return {
+    runs,
+    text: lists(text),
+    marks,
+    sent: Object.fromEntries(Object.entries(sent).map(([day, byRun]) => [day, lists(byRun)])),
+    started: lists(started),
+  };
 }
 
 /** Fold index lines (or deltas) into { runs: Map, text: Map(day -> Set), oldest }. */
@@ -614,10 +645,31 @@ function foldIndex(into, entry) {
     for (const key of keys) into.text.get(day).add(key);
     if (!into.oldest || day < into.oldest) into.oldest = day;
   }
+  for (const [day, byKey] of Object.entries(entry.marks || {})) {
+    if (!byKey || typeof byKey !== 'object') continue;
+    if (!into.marks.has(day)) into.marks.set(day, new Map());
+    const dayMarks = into.marks.get(day);
+    for (const [key, mark] of Object.entries(byKey)) if (typeof mark === 'string') dayMarks.set(key, mark);
+  }
+  for (const [day, byRun] of Object.entries(entry.sent || {})) {
+    if (!byRun || typeof byRun !== 'object') continue;
+    if (!into.sent.has(day)) into.sent.set(day, new Map());
+    const daySent = into.sent.get(day);
+    for (const [runId, keys] of Object.entries(byRun)) {
+      if (!Array.isArray(keys)) continue;
+      if (!daySent.has(runId)) daySent.set(runId, new Set());
+      for (const key of keys) daySent.get(runId).add(key);
+    }
+  }
+  for (const [day, runIds] of Object.entries(entry.started || {})) {
+    if (!Array.isArray(runIds)) continue;
+    if (!into.started.has(day)) into.started.set(day, new Set());
+    for (const runId of runIds) into.started.get(day).add(runId);
+  }
   return into;
 }
 
-const emptyIndex = () => ({ runs: new Map(), text: new Map(), oldest: null });
+const emptyIndex = () => ({ runs: new Map(), text: new Map(), marks: new Map(), sent: new Map(), started: new Map(), oldest: null, marked: true });
 
 async function readSendIndex(dir) {
   let text;
@@ -633,7 +685,8 @@ async function readSendIndex(dir) {
     if (!line.trim()) continue;
     let entry;
     try { entry = JSON.parse(line); } catch { return { invalid: true }; }
-    if (entry?.v !== INDEX_VERSION || !validPosition(entry.through)) return { invalid: true };
+    if (!READABLE_INDEX_VERSIONS.has(entry?.v) || !validPosition(entry.through)) return { invalid: true };
+    if (entry.v !== INDEX_VERSION) index.marked = false;
     foldIndex(index, entry);
     through = entry.through;
   }
@@ -672,23 +725,34 @@ async function updateSendIndex(dir) {
     let index = head && stamp && head.stamp === stamp ? { through: head.through, oldest: head.oldest, lazy: true } : await readSendIndex(dir);
     let usable = !index.missing && !index.invalid && !index.torn && await indexFits(dir, view, index.through);
     // Rewritten whole when unusable, and now and then to drop days pruned long ago.
-    const rewrite = !usable || (view.days.length > 0 && !!index.oldest && index.oldest < shiftDay(view.days[0], -7));
+    const rewrite = !usable || index.marked === false
+      || (view.days.length > 0 && !!index.oldest && index.oldest < shiftDay(view.days[0], -7));
     if (rewrite && index.lazy) {
       index = await readSendIndex(dir);
       usable = !index.missing && !index.invalid && !index.torn && await indexFits(dir, view, index.through);
     }
-    const scanned = await scanStreamFrom(dir, view, usable ? index.through : null);
+    // Marks cannot be added to an old index from its tail: scan it whole.
+    const extend = usable && index.marked !== false;
+    const scanned = await scanStreamFrom(dir, view, extend ? index.through : null);
     const delta = indexDelta(scanned.records);
     if (rewrite) {
-      const merged = foldIndex(usable ? index : emptyIndex(), delta);
+      const merged = foldIndex(extend ? index : emptyIndex(), delta);
       const oldest = view.days[0];
       const runs = {};
       for (const [runId, [first, last]] of merged.runs) if (!oldest || last >= oldest) runs[runId] = [oldest && first < oldest ? oldest : first, last];
       const kept = new Set(view.days);
       const text = {};
       for (const [day, keys] of merged.text) if (kept.has(day)) text[day] = [...keys];
+      // An old (version 1) index has no marks to keep: they come only from a
+      // scan of the whole stream, so a rewrite from it scans from the start.
+      const marks = {};
+      const sent = {};
+      const started = {};
+      for (const [day, byKey] of merged.marks) if (kept.has(day)) marks[day] = Object.fromEntries(byKey);
+      for (const [day, byRun] of merged.sent) if (kept.has(day)) sent[day] = Object.fromEntries([...byRun].map(([runId, keys]) => [runId, [...keys]]));
+      for (const [day, runIds] of merged.started) if (kept.has(day)) started[day] = [...runIds];
       const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-      await fs.promises.writeFile(tmp, `${JSON.stringify({ v: INDEX_VERSION, through: scanned.through, runs, text })}\n`, { encoding: 'utf8', mode: 0o600 });
+      await fs.promises.writeFile(tmp, `${JSON.stringify({ v: INDEX_VERSION, through: scanned.through, runs, text, marks, sent, started })}\n`, { encoding: 'utf8', mode: 0o600 });
       await fs.promises.rename(tmp, file);
       const oldestNow = [...Object.values(runs).map(span => span[0]), ...Object.keys(text)].sort()[0] || null;
       indexHeads.set(dir, { stamp: await indexStamp(file), through: scanned.through, oldest: oldestNow });
@@ -739,12 +803,30 @@ export async function readJobListingStreamIndex(root, streamId) {
   const keysWithText = new Set();
   for (const [day, keys] of merged.text) if (kept.has(day)) for (const key of keys) keysWithText.add(key);
   const oldest = view.days[0] || null;
+  const runStart = (runId) => {
+    const span = merged.runs.get(runId);
+    return span && oldest && span[1] >= oldest ? span[0] : null;
+  };
   return {
-    runStart: (runId) => {
-      const span = merged.runs.get(runId);
-      return span && oldest && span[1] >= oldest ? span[0] : null;
-    },
+    runStart,
     keysWithText,
+    // What a read of the kept days from runStart(runId) would learn, without
+    // reading them: each key's newest mark there, the keys this run wrote and
+    // whether it started. Null when an old index line has no marks.
+    runRecords: merged.marked === false ? null : (runId) => {
+      const marks = new Map();
+      const sent = new Set();
+      let started = false;
+      const start = runStart(runId);
+      if (!start) return { marks, sent, started };
+      for (const day of view.days) {
+        if (day < start) continue;
+        for (const [key, mark] of merged.marks.get(day) || []) marks.set(key, mark);
+        for (const key of merged.sent.get(day)?.get(runId) || []) sent.add(key);
+        if (merged.started.get(day)?.has(runId)) started = true;
+      }
+      return { marks, sent, started };
+    },
   };
 }
 

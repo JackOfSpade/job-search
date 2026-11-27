@@ -16,10 +16,9 @@
  */
 import { filterProvablyOutsideCountryScope } from '../../../../../shared/src/utils/jobLocation.js';
 import { filterJobsByPostedSince } from '../../../../../shared/electron/ipc/jobDateFilter.js';
-import crypto from 'node:crypto';
-import { listingContentText, listingHasText } from '../../../../../shared/src/utils/listingContent.js';
+import { listingHasText } from '../../../../../shared/src/utils/listingContent.js';
 import { normalizeJobsMarkup, repairJobsMojibake } from '../../../../../shared/src/utils/textEncoding.js';
-import { appendJobListingStreamRecords, jobListingStreamKeyFor, readJobListingStream, readJobListingStreamIndex } from '../../../../../shared/electron/ipc/jobListingStream.js';
+import { appendJobListingStreamRecords, jobListingContentMark, jobListingStreamKeyFor, readJobListingStream, readJobListingStreamIndex } from '../../../../../shared/electron/ipc/jobListingStream.js';
 import { normalizeJobCollectionLimits, resolveJobsPerPlatform } from '../../../../../shared/src/utils/jobCollectionLimits.js';
 import { anyMemberKeepsCountry, memberStatesForJob, withoutPairProvenance } from './coordinatorRun.js';
 
@@ -31,7 +30,7 @@ export const LISTING_STREAM_STATUS_CODES = Object.freeze([
 // What a listing said when it was last written, so a row that comes round
 // again unchanged is not written twice and a changed one becomes an update.
 function contentMark(job) {
-  return crypto.createHash('sha1').update(listingContentText(job)).digest('hex');
+  return jobListingContentMark(job);
 }
 
 /**
@@ -57,6 +56,15 @@ export async function sendListingsToStream({ root, streamId, runId, jobs = [], r
     for (const key of index.keysWithText) withText.add(key);
     const day = index.runStart(runId);
     start = day ? { day, offset: 0 } : false;
+    // The index already knows what that read would find, so a run's days held
+    // only in BigQuery are not fetched (they were, 91 MB, for nothing new).
+    const known = index.runRecords?.(runId);
+    if (known) {
+      for (const [key, mark] of known.marks) marks.set(key, mark);
+      for (const key of known.sent) sentByRun.add(key);
+      runKnown = known.started;
+      start = false;
+    }
   }
   for (let position = start || null, atEnd = start === false; !atEnd;) {
     const read = await readJobListingStream(root, streamId, position, { limit: 5000 });

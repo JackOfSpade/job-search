@@ -25,6 +25,7 @@ import {
   JOB_LISTING_STREAM_INDEX_FILE,
   JOB_LISTING_STREAM_RETENTION_MS,
   appendJobListingStreamRecords,
+  jobListingStreamKeyFor,
   configureJobListingStreamStorage,
   jobListingStreamKey,
   jobListingStreamTailPosition,
@@ -153,6 +154,7 @@ async function writeTwoDays(root, streamId = 'search-1') {
 
 const streamDir = (spec, streamId = 'search-1') => path.join(spec.dir, jobListingStreamKey(streamId));
 const day = at => new Date(at).toISOString().slice(0, 10);
+const jobListingStreamKeyForTest = n => jobListingStreamKeyFor(job(n));
 
 export default [{
   name: 'job streams: a lazy spec before seen history, shared, released after the other folders',
@@ -487,6 +489,56 @@ export default [{
     });
   },
 }, {
+  // 2026-11-27: a run's end with nothing new fetched the run's three days (91 MB) from BigQuery
+  // only to learn that everything had been sent. The index now answers that.
+  name: 'job streams: a run\'s end decided from the send index reads none of the run\'s older days, and an old index is rebuilt with marks',
+  async run() {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'job-streams-noread-'));
+    try {
+      const root = path.join(base, 'a');
+      await appendJobListingStreamRecords(root, 's', [{ type: 'status', code: 'run-started', runId: 'r1', run: {} }, listing(1, 'r1'), listing(2, 'r1')], { now: T0 });
+      await appendJobListingStreamRecords(root, 's', [listing(3, 'r1', { job: job(3, { snippet: 'Has text' }) })], { now: T0 + DAY });
+      await appendJobListingStreamRecords(root, 's', [listing(9, 'other')], { now: T0 + 2 * DAY });
+      const dir = path.join(root, jobListingStreamKey('s'));
+      const full = path.join(base, 'full');
+      fs.cpSync(root, full, { recursive: true });
+      // The run's older days cannot be read at all: only the index can answer.
+      const older = [day(T0), day(T0 + DAY)].map(d => path.join(dir, `${d}.jsonl`));
+      for (const file of older) fs.chmodSync(file, 0o000);
+      const item = { runId: 'r1', jobs: [job(1), job(2), job(3, { snippet: 'Has text' }), job(4)], finished: true, now: () => T0 + 2 * DAY + 5 };
+      let viaIndex;
+      try { viaIndex = await sendListingsToStream({ root, streamId: 's', ...item }); } finally { for (const file of older) fs.chmodSync(file, 0o600); }
+      const viaFull = await sendListingsToStream({ root: full, streamId: 's', ...item, fullRead: true });
+      assert.deepEqual(viaIndex, viaFull, 'same counts without reading the older days');
+      assert.deepEqual(await readAll(root, 's'), await readAll(full, 's'), 'same records written');
+      assert.equal(viaIndex.listings, 1, 'only the new listing is written');
+
+      // A version 1 index (no marks) still answers runStart, is not trusted for marks, and the next append rewrites it.
+      const old = path.join(base, 'old');
+      fs.cpSync(full, old, { recursive: true });
+      const indexFile = path.join(old, jobListingStreamKey('s'), JOB_LISTING_STREAM_INDEX_FILE);
+      const v1 = fs.readFileSync(indexFile, 'utf8').split('\n').filter(Boolean).map(line => {
+        const { marks: _m, sent: _s, started: _st, ...rest } = JSON.parse(line);
+        return JSON.stringify({ ...rest, v: 1 });
+      });
+      fs.writeFileSync(indexFile, `${v1.join('\n')}\n`);
+      const legacy = await readJobListingStreamIndex(old, 's');
+      assert.equal(legacy.runStart('r1'), day(T0));
+      assert.equal(legacy.runRecords, null, 'no marks from a version 1 index');
+      await appendJobListingStreamRecords(old, 's', [listing(5, 'r2')], { now: T0 + 2 * DAY + 10 });
+      const rewritten = fs.readFileSync(indexFile, 'utf8').split('\n').filter(Boolean);
+      assert.equal(rewritten.length, 1, 'rewritten whole');
+      assert.equal(JSON.parse(rewritten[0]).v, 2);
+      const upgraded = await readJobListingStreamIndex(old, 's');
+      const r1 = upgraded.runRecords('r1');
+      assert.deepEqual([...r1.sent].sort(), [jobListingStreamKeyForTest(1), jobListingStreamKeyForTest(2), jobListingStreamKeyForTest(3), jobListingStreamKeyForTest(4)].sort());
+      assert.equal(r1.started, true);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  },
+},
+{
   name: 'job streams: sendListingsToStream with the send index gives exactly what the full read gives',
   async run() {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'job-streams-index-'));
