@@ -31,7 +31,7 @@ import {
 import { BOARD_BODY_TRIM_EVERY_MS, boardLocationSiblingKeys, runBoardBodyTrimPass } from './boardBodyTrim.js';
 import { createBoardBodySources } from './boardBodyRestore.js';
 import {
-  BOARD_LIVE_TRIM_RATIO, boardCapacityForWindow, boardCapacityRecords, boardLiveCapacity, boardLiveLimits, boardLiveReadLimit, boardLiveStopAtCap, boardStreamHoldsAfterStep,
+  BOARD_LIVE_TRIM_RATIO, boardCapacityForWindow, boardCapacityRecords, boardLiveCapacity, boardLiveLimitsFor, boardLiveReadLimit, boardStreamHoldsAfterStep,
 } from './boardLiveCap.js';
 import { isBigQueryOutboxConfigured } from '../../../../../shared/electron/bigquery/bigQueryOutbox.js';
 import { bigQueryMirrorDisabledByEnv } from '../../../../../shared/electron/bigquery/bigQueryMirror.js';
@@ -288,8 +288,10 @@ export function registerBoardIntakeHandlers(ctx) {
   // once hidden rows do become stubs: the Board is held in BigQuery and holds stubs (or made some in this
   // process). Until then (today's 208 MB Board on its first start, before its first push) and wherever
   // no stub can be made, the 240 MB ceiling stays, so a Board never opens full.
+  // While Board preferences are on, their pool is kept whole (it is read in full), so the Board stops at the
+  // ceiling instead of the cap: switching them on does not make today's Board full at once.
   const liveLimits = typeof ctx.boardLiveLimits === 'function' ? ctx.boardLiveLimits
-    : ({ storePath, state }) => boardLiveLimits({ stopAtCap: boardLiveStopAtCap() && canStub(storePath, state) });
+    : ({ storePath, state, overrideActive = false }) => boardLiveLimitsFor({ overrideActive, canStub: !overrideActive && canStub(storePath, state) });
   const canStub = typeof ctx.boardCanStub === 'function' ? ctx.boardCanStub
     : (storePath, state) => isBoardListingStoreInBigQuery(storePath) && (stubsMade.has(storePath) || summarizeBoardListingState(state).bodyStubbed > 0);
   // Pushing the Board during the session (boardListingRecordSet.js); a test passes its own.
@@ -526,7 +528,7 @@ export function registerBoardIntakeHandlers(ctx) {
     let rejudged = null;
     let rejudgedLeft = 0;
     // Full: no stream record is read, so new listings wait in the stream (boardLiveCap.js).
-    const limits = liveLimits({ storePath, state });
+    const limits = liveLimits({ storePath, state, overrideActive: trim?.overrideActive === true });
     const capacityBefore = boardLiveCapacity(state, { limits });
     let readStreamIds = [];
     try {
@@ -610,7 +612,7 @@ export function registerBoardIntakeHandlers(ctx) {
   // ruled out, and those below 70 in full, come only through
   // `board-intake-candidates`, which the Board reads while its preference
   // override is on.
-  handleSafe('board-intake-state', async (_event, { canvasFilePath, nodeId, includeRows = false, known = null } = {}) => {
+  handleSafe('board-intake-state', async (_event, { canvasFilePath, nodeId, includeRows = false, known = null, overrideActive = false } = {}) => {
     const storePath = boardListingStorePath(canvasFilePath, nodeId);
     if (!storePath) return { success: true, summary: summarizeBoardListingState(null), statuses: {}, rows: [], filtered: [], hiddenKeys: [] };
     await ensureBoardListingStore(storePath);
@@ -618,7 +620,7 @@ export function registerBoardIntakeHandlers(ctx) {
     // Copying every listing to the window for nothing freezes it for a moment each time.
     const revision = { id: state.id, all: state.revision, rows: state.rowsRevision };
     // How full the Board is (the toast and member boxes follow it); computed from the record, so it is cheap.
-    const capacity = boardCapacityForWindow(boardLiveCapacity(state, { limits: liveLimits({ storePath, state }) }), Date.now());
+    const capacity = boardCapacityForWindow(boardLiveCapacity(state, { limits: liveLimits({ storePath, state, overrideActive: overrideActive === true }) }), Date.now());
     // A hidden row kept as a stub that is now a location sibling of a shown card gets its text back first:
     // the Board waits for that fetch before it builds on its own, so the "Multiple locations" card is the
     // same as without stubs. After a failed fetch (BigQuery cannot be read) it builds without waiting.

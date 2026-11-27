@@ -51,6 +51,17 @@ export function boardLiveLimits({ stopAtCap = boardLiveStopAtCap(), cap = BOARD_
   return { cap, stopAt: stopAtCap ? cap : Math.max(cap, ceiling), stopAtCap: !!stopAtCap };
 }
 
+/**
+ * The limits the handlers apply to one Board: the stop at the cap once its
+ * hidden rows can become stubs (`canStub`), the ceiling where they cannot.
+ * While Board preferences are on (`overrideActive`) their pool, every
+ * filtered and scored row, is kept whole because it is read in full, so the
+ * ceiling applies then too: switching them on does not stop the Board at once.
+ */
+export function boardLiveLimitsFor({ canStub = false, overrideActive = false, stopAtCap = boardLiveStopAtCap() } = {}) {
+  return boardLiveLimits({ stopAtCap: !!stopAtCap && !!canStub && !overrideActive });
+}
+
 function episodeStart(state, key) {
   const position = state?.positions?.get?.(key);
   const at = Number(position?.offset);

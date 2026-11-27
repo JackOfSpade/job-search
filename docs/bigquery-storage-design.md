@@ -2488,10 +2488,15 @@ waiting listings are taken oldest first with none skipped.
   failed fetch waits 5 minutes. Cost: one restore of the pool's push days per
   time the override is switched on (today's Board: about 200 MB). With the
   override on, the pool's text counts in `liveBytes` as it did before
-  stubbing, so a Board with Board preferences on can fill again (about 76 MB a
-  day of new hidden text while scraping); the full toast then says to clear
-  the Board preferences, which is what makes room. This is a limit of the
-  override (it reads every saved listing in full), not of normal use.
+  stubbing, so the Board stops at the 240 MB ceiling instead of the cap
+  (`boardLiveLimitsFor`; the window passes `overrideActive` to
+  `board-intake-state` and the step, so a restart computes the same limit):
+  switching Board preferences on does not stop today's 208 MB Board at once.
+  It can still fill while they stay on (about 76 MB a day of new hidden text
+  while scraping, so about half a day from today's size); the full toast then
+  says to clear the Board preferences, which is what makes room (the pool
+  becomes stubs again after the next push). This is a limit of the override
+  (it reads every saved listing in full), not of normal use.
 - *Member outcome on a stub.* A member-outcomes record on a stubbed
   Coordinator row kept the stub of the old origin's whole job, so a restore
   brought back the old score and assessment. What the outcome adds (score,

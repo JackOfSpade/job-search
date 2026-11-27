@@ -1684,7 +1684,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     let known = null;
     const refresh = async () => {
       const order = ++asked;
-      const state = await window.electronAPI.boardIntakeState({ canvasFilePath, nodeId: id, includeRows: true, known });
+      const state = await window.electronAPI.boardIntakeState({ canvasFilePath, nodeId: id, includeRows: true, known, overrideActive: intakeOverrideActiveRef.current === true });
       // An answer overtaken by a newer one is dropped.
       if (stopped || !state?.success || order < applied) return;
       applied = order;

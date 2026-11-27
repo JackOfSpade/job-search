@@ -21,7 +21,7 @@ import {
 import { runBoardIntakeStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
 import {
   BOARD_FULL_SINCE_KEY, BOARD_LIVE_CAP_BYTES, BOARD_LIVE_CEILING_BYTES, boardCapacityRecords, boardLiveCapacity, boardLiveLimits, boardLiveReadLimit,
-  boardLiveStopAtCap, boardStreamHoldsAfterStep,
+  boardLiveLimitsFor, boardLiveStopAtCap, boardStreamHoldsAfterStep,
 } from '../../apps/job-board/electron/ipc/jobs/boardLiveCap.js';
 import { registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
 import { BOARD_FULL_TOAST_EVERY_MS, boardFullToastContent, boardFullToastPlan } from '../../apps/job-board/src/utils/boardFullToast.js';
@@ -130,6 +130,12 @@ export default [
       assert.equal(boardLiveStopAtCap({ INFINITE_CANVAS_BOARD_STOP_AT_CAP: '0' }), false);
       assert.deepEqual(boardLiveLimits({ stopAtCap: false }), { cap: BOARD_LIVE_CAP_BYTES, stopAt: BOARD_LIVE_CEILING_BYTES, stopAtCap: false });
       assert.deepEqual(boardLiveLimits({ stopAtCap: true }), { cap: BOARD_LIVE_CAP_BYTES, stopAt: BOARD_LIVE_CAP_BYTES, stopAtCap: true });
+      // The handlers' choice: the cap once stubs can be made; the ceiling without them, and while Board preferences
+      // are on (their pool is kept whole), so switching them on does not stop today's Board at once.
+      assert.equal(boardLiveLimitsFor({ canStub: true, stopAtCap: true }).stopAt, BOARD_LIVE_CAP_BYTES);
+      assert.equal(boardLiveLimitsFor({ canStub: false, stopAtCap: true }).stopAt, BOARD_LIVE_CEILING_BYTES);
+      assert.equal(boardLiveLimitsFor({ canStub: true, overrideActive: true, stopAtCap: true }).stopAt, BOARD_LIVE_CEILING_BYTES);
+      assert.equal(boardLiveLimitsFor({ canStub: true, stopAtCap: false }).stopAt, BOARD_LIVE_CEILING_BYTES);
       assert.equal(BOARD_LIVE_CAP_BYTES, 160 * 1024 * 1024);
       assert.equal(BOARD_LIVE_CEILING_BYTES, 240 * 1024 * 1024);
       const limits = { cap: 1000, stopAt: 2000, stopAtCap: false };
