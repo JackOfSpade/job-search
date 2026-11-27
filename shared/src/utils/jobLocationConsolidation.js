@@ -446,6 +446,11 @@ function buildConsolidatedRow(members, primaryMember) {
   const appliedCheckAt = earliestAppliedCheckAt(members);
   if (appliedCheckAt) row[APPLIED_CHECK_FIELD] = appliedCheckAt;
   else delete row[APPLIED_CHECK_FIELD];
+  // A Board card is held to its floor by the best score of any posting it
+  // stands for: a merged card whose representative is a location sibling
+  // below 70 still shows when another member scored 70 or more.
+  const boardBest = members.map(member => member?.boardBestScore).filter(Number.isFinite);
+  if (boardBest.length > 0) row.boardBestScore = Math.max(...boardBest, ...members.map(member => Number(member?.matchScore)).filter(Number.isFinite));
   const reuseCardId = jobCardId(primary);
   if (reuseCardId) row.reuseCardId = reuseCardId;
   if (primary?.cardData) row.reuseCardData = primary.cardData;

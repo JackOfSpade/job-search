@@ -20,6 +20,7 @@ import {
   BOARD_CARD_MIN_SCORE, boardCardFloorScore, hubCardFilter, isJobCardVisible,
 } from '../../shared/src/utils/jobCardFilters.js';
 import { consolidateJobLocations } from '../../shared/src/utils/jobLocationConsolidation.js';
+import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 import { jobBoardOverrideListings } from '../../shared/src/utils/jobBoardPreferenceOverride.js';
 import {
   forgetJobBoardIntake, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot,
@@ -339,6 +340,45 @@ export default [
       const restarted = JSON.parse(JSON.stringify({ board, cards }));
       assert.deepEqual(visible(restarted.board, restarted.cards), visible(board, cards));
       assert.deepEqual(visible(board, cards), [true, false, true, true, true, false]);
+    },
+  },
+  {
+    name: 'board hide below 70: built cards carry the best score to the floor, and a merged card led by a sub-70 sibling stays shown',
+    async run() {
+      const dir = tempDir();
+      try {
+        const { canvas } = harness(dir);
+        const board = canvas('canvas');
+        const shared = { title: 'Data Analyst', company: 'Harbor', description: DESCRIPTION };
+        const open = { verdict: 'open', basis: 'open-marker', board: 'indeed', at: new Date(T0).toISOString() };
+        await board.append([
+          // X scores 78 with no liveness verdict; its sibling Y scores 62 and is known open, so Y leads the merged card.
+          soloRow('k1', 78, { ...shared, location: 'Austin, TX', url: 'https://www.indeed.com/viewjob?jk=harbor0000000001' }),
+          soloRow('k2', 62, { ...shared, location: 'Denver, CO', url: 'https://www.indeed.com/viewjob?jk=harbor0000000002', listingLiveness: open }),
+          // A Coordinator listing: origin member A scored 60, B (connected, matched) 82.
+          memberRow('k3', 60, 82, { title: 'Platform Analyst', company: 'Slate' }),
+        ]);
+        const state = await board.call('board-intake-state', { includeRows: true });
+        const consolidated = consolidateJobLocations(state.rows).jobs;
+        const merged = consolidated.find(job => job.title === 'Data Analyst');
+        assert.equal(merged.postingVariants.length, 2);
+        assert.equal(merged.matchScore, 62, 'the sibling leads the merged card, as before hiding');
+        assert.equal(merged.boardBestScore, 78);
+        const built = buildJobTreeNodes({
+          displayedJobs: consolidated,
+          bucketTree: {
+            roles: [{ name: 'Analytics', jobIndices: consolidated.map((_, index) => index) }],
+            likelihoodBands: [{ label: 'Strong (70-100%)', minScore: 70, maxScore: 100 }],
+            salaryRanges: [{ label: 'Any', minSalary: 0, maxSalary: null }],
+          },
+          originalPos: { x: 0, y: 0 }, hubId: 'board-1', baseNodeId: 'base',
+        });
+        const cards = built.newNodes.filter(node => node.type === 'jobcard');
+        const visible = cards.filter(node => isJobCardVisible(node.data, hubCardFilter({}))).map(node => node.data.title).sort();
+        assert.deepEqual(visible, ['Data Analyst', 'Platform Analyst'], 'every listing scored 70 or more is a card, on the built cards too');
+        assert.equal(cards.find(node => node.data.title === 'Platform Analyst').data.boardBestScore, 82);
+        assert.equal(state.summary.hiddenBelowThreshold, 1, 'only the sibling counts as hidden');
+      } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
 ];

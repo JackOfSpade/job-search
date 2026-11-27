@@ -1207,6 +1207,10 @@ export function buildJobTreeNodes({
         hubId,
         title: job.title, company: job.company, location: job.location,
         salary: job.salary, snippet: job.snippet, matchScore: job.matchScore,
+        // The Board's best score over the Coordinator members that matched the
+        // listing; the card floor reads it (isBelowBoardCardFloor). Cleared on a
+        // reused card when the latest row has none.
+        boardBestScore: Number.isFinite(job.boardBestScore) ? job.boardBestScore : undefined,
         // Keep the original semantic source on the card. Dropping these fields
         // would invalidate its lookup receipt on Generate or the next Combine.
         description: job.description, employer: job.employer, hiringOrganization: job.hiringOrganization,
