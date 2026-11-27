@@ -1,0 +1,246 @@
+/**
+ * Trimming the text of Board rows that are never shown, once BigQuery holds it
+ * (docs/bigquery-storage-design.md, "Board size and start latency", section 2).
+ *
+ * Trim set: rows that carry a job and are never cards: `filtered`, and
+ * `scored` with a best score below 70. A row stays whole when any of these
+ * holds:
+ *   - no source in BigQuery confirms its text (the pre-stream rows, and every
+ *     row while nothing has loaded the archive or the stream folder);
+ *   - it has a card on the canvas (`protectedKeys`, sent by the Board);
+ *   - it is a location sibling of a shown card (board-intake-state sends it);
+ *   - the other-plan re-judge would pick it (boardRowJudgedByOtherPlan): that
+ *     path runs inside the intake step and must never wait on BigQuery;
+ *   - the Board preference override is on (its pool is every filtered and
+ *     scored row, read through board-intake-candidates);
+ *   - its own job no longer reproduces its mark (a restore could never match).
+ *
+ * Confirmation is strict: a source counts only when a query returns a record
+ * from which a restore reproduces the row's text exactly (checked here, against
+ * the text the row still holds) and so its mark. Rows only queued in the
+ * outbox never count.
+ *
+ * What is removed: description, snippet and fullText. The job keeps every other
+ * field and gains `bodyTrim` (boardListingStore.js holds the field helpers):
+ *   { v, mark, contentHash, chars, at, text?, literal?, from }
+ *   from: { kind: 'archive', platform, listingKey, recordId, scrapedAt }
+ *      or { kind: 'stream', store, relPath, contentSha256, size, offset, end }
+ * `text` and `literal` say where the archive's one text goes back (archive
+ * only); a stream restore takes the fields from the stream's own record.
+ *
+ * A pass runs on a snapshot outside the store's write path and applies the trim
+ * through the same serialized append as intake (appendBoardListingRecordsWith),
+ * only to rows unchanged since the snapshot. It never runs inside
+ * runBoardIntakeStep, so neither the intake nor the goldens' harness waits on it.
+ */
+import crypto from 'node:crypto';
+import { jobTitleCompanyLocationKey, sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
+import { normalizeText } from '../../../../../shared/src/utils/jobLocationConsolidation.js';
+import {
+  BOARD_BODY_FIELDS, appendBoardListingRecordsWith, boardJobBodyOf, boardJobBodyTrimmed, boardListingMark, boardRestoredJob,
+  boardRowRecord, boardRowShown, boardSameBody, boardTrimmedJob, loadBoardListingState,
+} from './boardListingStore.js';
+import { boardMemberRun, boardRowJudgedByOtherPlan, memberVerdictRow } from './boardIntake.js';
+
+export const BOARD_BODY_TRIM_VERSION = 1;
+/** Rows a pass checks at most (one presence query per source). */
+export const BOARD_BODY_TRIM_MAX_KEYS = 5000;
+/** Limit on each presence query, and on a restore. */
+export const BOARD_BODY_TRIM_TIMEOUT_MS = 20000;
+/** A pass runs at most this often per Board while it is open. */
+export const BOARD_BODY_TRIM_EVERY_MS = 60 * 60 * 1000;
+/** The archive keeps one text of at most this many characters (listingArchive.js ARCHIVE_TEXT_MAX_CHARS). */
+export const BOARD_ARCHIVE_TEXT_MAX_CHARS = 60000;
+/** Archive records that carry the text (a card or sighting record has none; a tombstone neither). */
+export const BOARD_ARCHIVE_TEXT_KINDS = Object.freeze(['detail']);
+const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * How far before a row's judgement its archive record can be: the stream keeps
+ * 30 days, the archive serves a text up to 14 days old, plus 2 days of margin.
+ * A record outside the window only fails to confirm.
+ */
+export const BOARD_ARCHIVE_LOOKBACK_MS = 46 * DAY_MS;
+
+// The archive's own key and content hash (apps/job-search/electron/ipc/jobs/listingArchive.js
+// archiveListingKey / archiveContentHash), kept here so the Board app does not load the
+// archive run's code; a test pins them equal.
+const sha256 = value => crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
+const collapse = value => String(value ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+
+export function boardArchiveListingKey(job, platform = job?.source) {
+  if (typeof platform !== 'string' || !platform || !job) return null;
+  const withSource = { ...job, source: platform };
+  const key = sourceJobKey(withSource);
+  if (!key) return null;
+  if (!job.jobkey && key === jobTitleCompanyLocationKey(withSource)) return null;
+  return `${platform}:${key}`;
+}
+
+export function boardArchiveContentHash(job) {
+  const text = job?.snippet || job?.description || '';
+  return sha256([job?.title, job?.company, job?.location, text].map(value => collapse(value).toLowerCase()).join('\u0001')).slice(0, 32);
+}
+
+/** A row that is never a card and still carries its text. */
+export function boardRowInTrimSet(row) {
+  if (!row?.job || boardJobBodyTrimmed(row.job)) return false;
+  return row.state === 'filtered' || (row.state === 'scored' && !boardRowShown(row));
+}
+
+/** True when the other-plan re-judge would pick the row, for any of its members. */
+export function boardRowPickedByOtherPlan(row, state) {
+  const run = state?.runs?.get(`${row.streamId || ''}\n${row.runId}`) || {};
+  if (!row.verdicts) return boardRowJudgedByOtherPlan(row, run);
+  return Object.entries(row.verdicts).some(([memberId, verdict]) => boardRowJudgedByOtherPlan(memberVerdictRow(row, verdict), boardMemberRun(run, memberId)));
+}
+
+const consolidationGroupKey = job => `${normalizeText(job?.title)}\n${normalizeText(job?.company)}`;
+
+/** Hidden scored rows with the title and company of a shown row (boardShownRows sends them in full). */
+export function boardLocationSiblingKeys(state) {
+  const scored = [...(state?.rows?.values?.() || [])].filter(row => row.state === 'scored' && row.job);
+  const groups = new Set(scored.filter(boardRowShown).map(row => consolidationGroupKey(row.job)));
+  return new Set(scored.filter(row => !boardRowShown(row) && groups.has(consolidationGroupKey(row.job))).map(row => row.key));
+}
+
+/** The rows a pass may trim, oldest first. */
+export function boardBodyTrimCandidates(state, { protectedKeys = [], overrideActive = false } = {}) {
+  if (overrideActive) return [];
+  const kept = new Set(Array.isArray(protectedKeys) ? protectedKeys : []);
+  const siblings = boardLocationSiblingKeys(state);
+  return [...(state?.rows?.values?.() || [])]
+    .filter(row => boardRowInTrimSet(row) && !kept.has(row.key) && !siblings.has(row.key)
+      && !boardRowPickedByOtherPlan(row, state) && boardListingMark(row.job) === row.mark)
+    .sort((a, b) => a.at - b.at);
+}
+
+/**
+ * The archive record a row's text would come back from, when one text can
+ * restore it exactly: the archive keeps `snippet || description`, clipped to
+ * 60,000 characters, and no fullText. Null when the archive cannot hold it.
+ */
+export function boardArchiveSource(row) {
+  const job = row?.job;
+  const platform = job?.source;
+  const listingKey = boardArchiveListingKey(job, platform);
+  if (!listingKey || job.fullText !== undefined) return null;
+  const body = boardJobBodyOf(job);
+  const text = (typeof job.snippet === 'string' && job.snippet) || (typeof job.description === 'string' && job.description) || '';
+  if (!text || text.length > BOARD_ARCHIVE_TEXT_MAX_CHARS) return null;
+  const fields = Object.keys(body).filter(field => body[field] === text);
+  const literal = Object.fromEntries(Object.entries(body).filter(([field]) => !fields.includes(field)));
+  // Another field with other text (a snippet and a different description) cannot come back from one text.
+  if (Object.values(literal).some(value => value !== '' && value !== null)) return null;
+  const layout = { text: fields, literal };
+  const back = boardArchiveBody(text, layout);
+  if (!boardSameBody(job, back) || boardListingMark(boardRestoredJob(boardTrimmedJob(job, {}), back)) !== row.mark) return null;
+  return { platform, listingKey, contentHash: boardArchiveContentHash(job), layout };
+}
+
+/** The text fields an archive text restores, by the layout pinned at trim time. */
+export function boardArchiveBody(text, layout) {
+  const body = { ...(layout?.literal || {}) };
+  for (const field of layout?.text || []) if (BOARD_BODY_FIELDS.includes(field)) body[field] = text;
+  return body;
+}
+
+const chars = body => Object.values(body).reduce((sum, value) => sum + (typeof value === 'string' ? value.length : 0), 0);
+
+/** Resolves `work`, or rejects after `ms` (the work itself is not cancelled; its answer is dropped). */
+export function withBoardTimeout(work, ms, what) {
+  let timer = null;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error(`${what} timed out after ${ms} ms.`), { code: 'BODY_TIMEOUT' })), Math.max(1, ms));
+    timer.unref?.();
+  });
+  return Promise.race([Promise.resolve().then(() => work), timeout]).finally(() => clearTimeout(timer));
+}
+
+const rowSignature = row => JSON.stringify([row.state, row.reason, row.mark, row.at, row.originMemberId || null, row.planKey || null]);
+
+/**
+ * One trim pass over a Board's record. `sources` (boardBodyRestore.js
+ * createBoardBodySources): `ready()` (false: trim nothing, e.g. a source table
+ * gained a partition expiration), `archive.confirm(items, { since })` → Map
+ * key → { recordId, scrapedAt } and `stream.confirm(rows)` → Map key → `from`.
+ * A source that fails or runs out of time confirms nothing this pass.
+ * Returns { candidates, confirmed, trimmed, failures }.
+ */
+export async function runBoardBodyTrimPass({
+  storePath, sources, protectedKeys = [], overrideActive = false, now = Date.now,
+  maxKeys = BOARD_BODY_TRIM_MAX_KEYS, timeoutMs = BOARD_BODY_TRIM_TIMEOUT_MS, log = () => {},
+}) {
+  const result = { candidates: 0, confirmed: 0, trimmed: 0, failures: [] };
+  if (!sources || !Array.isArray(protectedKeys)) return result;
+  if (sources.ready && !(await Promise.resolve().then(() => sources.ready()).catch(() => false))) return result;
+  const state = await loadBoardListingState(storePath);
+  const candidates = boardBodyTrimCandidates(state, { protectedKeys, overrideActive }).slice(0, Math.max(0, Math.floor(maxKeys)));
+  result.candidates = candidates.length;
+  if (candidates.length === 0) return result;
+  const snapshot = new Map(candidates.map(row => [row.key, { signature: rowSignature(row), body: boardJobBodyOf(row.job), row }]));
+  const at = Number(now());
+  const confirmed = new Map();
+
+  if (sources.archive) {
+    const items = [];
+    for (const row of candidates) {
+      const source = boardArchiveSource(row);
+      if (source) items.push({ key: row.key, ...source });
+    }
+    if (items.length > 0) {
+      const since = Math.min(...candidates.filter(row => items.some(item => item.key === row.key)).map(row => Number(row.at) || at)) - BOARD_ARCHIVE_LOOKBACK_MS;
+      try {
+        const found = await withBoardTimeout(sources.archive.confirm(items, { since }), timeoutMs, 'The listing archive check');
+        for (const item of items) {
+          const hit = found?.get?.(item.key);
+          if (!hit?.recordId) continue;
+          const row = snapshot.get(item.key).row;
+          confirmed.set(item.key, {
+            v: BOARD_BODY_TRIM_VERSION, mark: row.mark, contentHash: item.contentHash, chars: chars(snapshot.get(item.key).body), at,
+            text: item.layout.text, literal: item.layout.literal,
+            from: { kind: 'archive', platform: item.platform, listingKey: item.listingKey, recordId: hit.recordId, scrapedAt: hit.scrapedAt || null },
+          });
+        }
+      } catch (error) {
+        result.failures.push(`archive: ${error?.message || error}`);
+      }
+    }
+  }
+  if (sources.stream) {
+    const rest = candidates.filter(row => !confirmed.has(row.key));
+    if (rest.length > 0) {
+      try {
+        const found = await withBoardTimeout(sources.stream.confirm(rest), timeoutMs, 'The job stream check');
+        for (const row of rest) {
+          const from = found?.get?.(row.key);
+          if (!from || from.kind !== 'stream') continue;
+          confirmed.set(row.key, {
+            v: BOARD_BODY_TRIM_VERSION, mark: row.mark, contentHash: boardArchiveContentHash(row.job), chars: chars(snapshot.get(row.key).body), at, from,
+          });
+        }
+      } catch (error) {
+        result.failures.push(`stream: ${error?.message || error}`);
+      }
+    }
+  }
+  result.confirmed = confirmed.size;
+  for (const failure of result.failures) log(failure);
+  if (confirmed.size === 0) return result;
+
+  // Compare and set, inside the serialized append: only a row nothing changed since the snapshot.
+  const { appended } = await appendBoardListingRecordsWith(storePath, (current) => {
+    const siblings = boardLocationSiblingKeys(current);
+    const kept = new Set(protectedKeys);
+    const records = [];
+    for (const [key, bodyTrim] of confirmed) {
+      const row = current.rows.get(key);
+      const was = snapshot.get(key);
+      if (!row || rowSignature(row) !== was.signature || !boardSameBody(row.job, was.body)) continue;
+      if (!boardRowInTrimSet(row) || kept.has(key) || siblings.has(key) || boardRowPickedByOtherPlan(row, current)) continue;
+      records.push(boardRowRecord({ ...row, job: boardTrimmedJob(row.job, bodyTrim) }));
+    }
+    return records;
+  }, { now: at });
+  result.trimmed = appended;
+  return result;
+}

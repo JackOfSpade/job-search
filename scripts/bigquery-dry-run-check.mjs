@@ -25,6 +25,7 @@ import { roleScreenVerdictRecordSetSpec } from '../shared/electron/bigquery/role
 import { boardListingRecordSetSpec } from '../apps/job-board/electron/ipc/jobs/boardListingRecordSet.js';
 import { queryListingArchive, queryListingArchiveSnapshot, queryListingCoverage, queryListingCoverageSnapshot } from '../shared/electron/bigquery/listingArchiveStore.js';
 import { queryRunTelemetryDaily } from '../shared/electron/bigquery/runTelemetry.js';
+import { boardBodyQueries } from '../apps/job-board/electron/ipc/jobs/boardBodyRestore.js';
 import { runCostCheck, runDailyChecks } from '../shared/electron/bigquery/runTelemetryChecks.js';
 import { readBigQueryUsageRows } from './ai-spend-report.mjs';
 
@@ -80,6 +81,8 @@ export async function dryRunEverything(client = getBigQueryClient()) {
   await queryListingCoverageSnapshot({ platform: 'indeed', searchKeys: ['x'], client: dryRunClient(client, results, 'listing_coverage snapshot', options => (options.query.includes('covered_from IS NOT NULL') ? [{ record: claim }] : [])), timeoutMs: 60000 });
   await queryListingArchive({ searchKey: 'x', from: new Date(month.lo).toISOString(), to: new Date(day).toISOString(), client: dryRunClient(client, results, 'listing_archive rehydrate 30d') });
   await queryListingCoverage({ searchKey: 'x', client: dryRunClient(client, results, 'listing_coverage rehydrate') });
+  // Board body trimming: the hourly presence checks (46 days of archive, one stream day) and the archive restore.
+  for (const [kind, options] of Object.entries(boardBodyQueries(client, { store: streams.store }))) await run(`board body ${kind}`, options);
   // The usage report.
   await readBigQueryUsageRows({ client: dryRunClient(client, results, 'ai-spend-report') });
   // Run telemetry: the daily summary over 30 days (report 4.6; no runtime reader).

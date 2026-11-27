@@ -356,7 +356,14 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
 
   const tableRef = name => `\`${projectId}.${datasetId}.${name}\``;
 
-  return { ensureTables, load, query, queryPages, tableRef, destination: { projectId, datasetId, location } };
+  /** A table's metadata (one metadata call; no query, nothing billed), e.g. its partition expiration. */
+  async function tableMetadata(name) {
+    const bq = await client();
+    const [metadata] = await bq.dataset(datasetId).table(name).getMetadata();
+    return metadata || {};
+  }
+
+  return { ensureTables, load, query, queryPages, tableRef, tableMetadata, destination: { projectId, datasetId, location } };
 }
 
 let shared = null;

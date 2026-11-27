@@ -96,7 +96,7 @@ export default [
         const kept = Object.fromEntries(Object.entries(await b.rows()).filter(([title]) => title.startsWith('Engineer')));
         assert.deepEqual(kept, { 'Engineer 1': 'scored', 'Engineer 4': 'filtered', 'Engineer 7': 'waiting' });
         assert.deepEqual(summarizeBoardListingState(await loadBoardListingState(b.storePath)), {
-          scored: 1, filtered: 1, waiting: 1, unscored: 0, dropped: 4, droppedByReason: { seen: 1, applied: 1, role: 1, language: 1 }, hiddenBelowThreshold: 0, total: 7,
+          scored: 1, filtered: 1, waiting: 1, unscored: 0, dropped: 4, droppedByReason: { seen: 1, applied: 1, role: 1, language: 1 }, hiddenBelowThreshold: 0, bodyTrimmed: 0, bodyUnavailable: 0, total: 7,
         });
         assert.deepEqual(b.calls.evaluate, [{ titles: ['Engineer 1', 'Engineer 4', 'Engineer 5'], plan: 'product roles' }],
           'seen, applied, wrong-language and undescribed listings never reach the preference check');

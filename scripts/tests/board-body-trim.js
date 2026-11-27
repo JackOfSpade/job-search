@@ -1,0 +1,579 @@
+// Board body trimming (docs/bigquery-storage-design.md, "Board size and start
+// latency", section 2): a hidden row gives its text back to BigQuery only once
+// a query shows BigQuery holds a record that restores it exactly; the batched
+// fetch brings it back when the row must be judged again or read in full; and
+// the owner's scenario: a listing ruled out (or below 70) for member A is
+// judged for a member B connected later on the stream's full copy, without
+// any fetch and in the same number of steps as without trimming.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { configureSharedAppDataRoot } from '../../shared/electron/ipc/sharedAppData.js';
+import { configureBigQueryOutbox } from '../../shared/electron/bigquery/bigQueryOutbox.js';
+import { jobStreamsFolderSpec, openBigQueryFolder, releaseBigQueryFolder, releaseBigQueryFolders } from '../../shared/electron/bigquery/bigQueryFolderStore.js';
+import {
+  appendJobListingStreamRecords, configureJobListingStreamStorage, jobListingStreamKey, readJobListingStream, runJobListingStreamMaintenance,
+} from '../../shared/electron/ipc/jobListingStream.js';
+import { archiveContentHash, archiveListingKey } from '../../apps/job-search/electron/ipc/jobs/listingArchive.js';
+import {
+  appendBoardListingRecords, boardJobBodyTrimmed, boardListingMark, boardListingStorePath, boardRowShown, loadBoardListingState, summarizeBoardListingState,
+} from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
+import { runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
+import {
+  boardArchiveContentHash, boardArchiveListingKey, boardBodyTrimCandidates, runBoardBodyTrimPass,
+} from '../../apps/job-board/electron/ipc/jobs/boardBodyTrim.js';
+import { createBoardBodySources, restoreBoardRowBodies } from '../../apps/job-board/electron/ipc/jobs/boardBodyRestore.js';
+import { boardBodyTrimRunning, boardShownRows, registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
+
+const DAY = 24 * 60 * 60 * 1000;
+const T0 = Date.UTC(2026, 10, 20, 12, 0, 0);
+const CAREER_A = 'a'.repeat(64);
+const CAREER_B = 'b'.repeat(64);
+const LONG = 'Builds customer-facing product features end to end with the data team. '.repeat(12);
+const ms = value => Date.parse(value?.value ?? value);
+const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'board-body-trim-'));
+const isAlive = () => true;
+
+const job = (n, extra = {}) => ({
+  title: `Engineer ${n}`, company: 'Example Co', location: 'Austin, TX', source: 'indeed',
+  url: `https://www.indeed.com/viewjob?jk=${String(n).padStart(16, '0')}`, snippet: LONG, ...extra,
+});
+const soloRow = (n, state, score = null, extra = {}) => {
+  const base = job(n, extra.job || {});
+  return {
+    t: 'row', key: `k${n}`, streamId: 'search-1', runId: extra.runId === undefined ? 'r1' : extra.runId, state, mark: boardListingMark(base),
+    ...(extra.planKey ? { planKey: extra.planKey } : {}),
+    job: { ...base, ...(score !== null ? { matchScore: score, careerSnapshotId: CAREER_A } : {}), preferenceAssessment: { status: state === 'filtered' ? 'filtered' : 'accepted' } },
+  };
+};
+
+/** An archive source that confirms what it is asked, as a query returning each record would. */
+function confirmingArchive({ refuse = new Set(), during = null } = {}) {
+  const asked = [];
+  return {
+    asked,
+    ready: async () => true,
+    archive: {
+      async confirm(items, { since }) {
+        asked.push({ keys: items.map(item => item.key), since });
+        if (during) await during();
+        return new Map(items.filter(item => !refuse.has(item.key)).map(item => [item.key, { recordId: `rec-${item.key}-0123456789`, scrapedAt: new Date(T0).toISOString() }]));
+      },
+    },
+  };
+}
+
+/**
+ * An in-memory BigQuery for both sources: `listing_archive` rows, and the
+ * `folder_files` table the job streams push to. Queries are recognised by their
+ * leading comment and answered as the SQL would, partition bounds included.
+ */
+function fakeBigQuery({ expiration = null } = {}) {
+  const rows = [];
+  const queries = [];
+  const fake = {
+    rows, queries, failQuery: null, hang: false,
+    tableRef: table => `\`${table}\``,
+    async ensureTables() {},
+    async tableMetadata() { return { timePartitioning: { type: 'DAY', field: 'recorded_at', ...(expiration ? { expirationMs: expiration } : {}) } }; },
+    async load({ table, filePath }) {
+      rows.push(...fs.readFileSync(filePath, 'utf8').split('\n').filter(Boolean).map(line => ({ ...JSON.parse(line), _table: table })));
+      return { ok: true };
+    },
+    async query({ query, params }) {
+      const kind = query.split('\n')[0];
+      queries.push({ kind, params });
+      if (fake.hang) return new Promise(() => {});
+      if (fake.failQuery) throw fake.failQuery();
+      const archive = rows.filter(row => row._table === 'listing_archive');
+      const files = rows.filter(row => row._table === 'folder_files' && row.store === params.store);
+      const meta = row => Object.fromEntries(Object.entries(row).filter(([key]) => !['content', '_table', 'dedup_key'].includes(key)));
+      if (kind === '-- listing_archive:body-presence') {
+        return { rows: archive.filter(row => ms(row.recorded_at) >= ms(params.since) && params.platforms.includes(row.platform) && params.keys.includes(row.listing_key)
+          && params.hashes.includes(row.content_hash) && params.kinds.includes(row.record_kind)).map(row => ({ dedup_key: row.dedup_key, listing_key: row.listing_key, content_hash: row.content_hash, recorded_at: row.recorded_at })) };
+      }
+      if (kind === '-- listing_archive:body-restore') {
+        return { rows: archive.filter(row => ms(row.recorded_at) >= ms(params.lo) && ms(row.recorded_at) < ms(params.hi) && params.ids.includes(row.dedup_key) && params.keys.includes(row.listing_key))
+          .map(row => ({ dedup_key: row.dedup_key, listing_key: row.listing_key, content_hash: row.content_hash, text: row.record?.text ?? null })) };
+      }
+      if (kind === '-- folder_files:body-presence') {
+        return { rows: files.filter(row => ms(row.recorded_at) >= ms(params.since) && params.paths.includes(row.rel_path)).map(meta) };
+      }
+      if (kind === '-- files:versions') {
+        const rels = params.rels ? new Set(params.rels) : null;
+        return { rows: files.filter(row => !rels || rels.has(row.rel_path)).map(meta) };
+      }
+      if (kind === '-- files:contents') {
+        const ranges = Object.keys(params).filter(key => /^lo\d+$/.test(key)).map(key => [params[key], params[`hi${key.slice(2)}`]]);
+        const shas = new Set(params.shas);
+        const grouped = new Map();
+        for (const row of files.filter(item => shas.has(item.content_sha256) && ranges.some(([lo, hi]) => ms(item.recorded_at) >= lo && ms(item.recorded_at) <= hi))) {
+          grouped.set([row.rel_path, row.chunk_index, row.content_sha256, row.base_sha256 ?? '', row.segment_offset ?? ''].join('\n'), row);
+        }
+        return { rows: [...grouped.values()].map(row => ({ rel_path: row.rel_path, chunk_index: row.chunk_index, content_sha256: row.content_sha256, base_sha256: row.base_sha256 ?? null, segment_offset: row.segment_offset ?? null, content: row.content })) };
+      }
+      if (kind === '-- files:present') {
+        const keys = new Set(params.keys);
+        return { rows: [...new Set(files.filter(row => keys.has(row.dedup_key)).map(row => row.dedup_key))].map(dedup_key => ({ dedup_key })) };
+      }
+      if (kind.startsWith('-- hot_records')) return { rows: [] };
+      throw new Error(`unexpected query ${kind}`);
+    },
+  };
+  return fake;
+}
+
+/** An archive record of a listing as listingArchive.js writes it, loaded into the fake table. */
+function archiveRow(fake, jobValue, { at = T0, kind = 'detail', text = jobValue.snippet || jobValue.description } = {}) {
+  const dedup = `${archiveListingKey(jobValue)}|${archiveContentHash(jobValue)}|${at}`.replace(/[^A-Za-z0-9]/gu, '').slice(0, 60).toLowerCase();
+  fake.rows.push({
+    _table: 'listing_archive', dedup_key: dedup, platform: jobValue.source, listing_key: archiveListingKey(jobValue), content_hash: archiveContentHash(jobValue),
+    record_kind: kind, recorded_at: new Date(at).toISOString(), ingested_at: new Date(at).toISOString(), record: kind === 'detail' ? { text } : {},
+  });
+  return dedup;
+}
+
+async function store(dir, rows) {
+  const storePath = boardListingStorePath(path.join(dir, 'canvas.json'), 'board-1');
+  if (rows.length) await appendBoardListingRecords(storePath, rows, { now: T0 });
+  return storePath;
+}
+
+/** A Board on a Coordinator stream with members A and B (job-coordinator-board.js's harness, two careers). */
+function coordinatorBoard({ streamRoot, storePath, filterFor = {}, restoreBodies = undefined }) {
+  const calls = { evaluate: 0, score: 0 };
+  let clock = T0;
+  const deps = {
+    readStream: (streamId, position, options) => readJobListingStream(streamRoot, streamId, position, options),
+    loadSeen: async () => ({ dropSeen: () => ({ seen: [], applied: [] }) }),
+    hasDescription: j => String(j.snippet || '').length >= 200,
+    filterLanguage: jobs => jobs,
+    evaluate: async ({ jobs, run }) => {
+      calls.evaluate += 1;
+      const accepted = []; const filtered = [];
+      jobs.forEach((j, index) => {
+        const isFiltered = (filterFor[run.jobPreferences] || []).includes(j.title);
+        const out = { ...j, roleScreen: { outcome: 'match' }, preferenceAssessment: { status: isFiltered ? 'filtered' : 'accepted', by: run.jobPreferences } };
+        (isFiltered ? filtered : accepted).push({ index, job: out });
+      });
+      return { accepted, filtered, wrongRole: [] };
+    },
+    // A scores every listing 60, B 82.
+    score: async ({ jobs, careerSnapshotId }) => { calls.score += 1; return jobs.map(j => ({ ...j, matchScore: careerSnapshotId === CAREER_B ? 82 : 60, careerSnapshotId })); },
+    save: async (records) => { await appendBoardListingRecords(storePath, records, { now: (clock += 1) }); },
+    ...(restoreBodies ? { restoreBodies } : {}),
+  };
+  const run = { members: { A: { jobPreferences: 'a', jobPreferencePlan: { titles: ['Engineer'] }, careerSnapshotId: CAREER_A }, B: { jobPreferences: 'b', jobPreferencePlan: { titles: ['Engineer'] }, careerSnapshotId: CAREER_B } } };
+  const step = async connectedMembers => runBoardIntakeStep({ streamIds: ['coord-1'], connectedMembers, state: await loadBoardListingState(storePath), deps });
+  const untilDone = async (connectedMembers) => {
+    let steps = 0;
+    for (let last = null; !last?.done; steps += 1) { last = await step(connectedMembers); if (steps > 20) throw new Error('never caught up'); }
+    return steps;
+  };
+  const append = (records, at = T0) => appendJobListingStreamRecords(streamRoot, 'coord-1', records, { now: at });
+  return { deps, calls, run, step, untilDone, append, load: () => loadBoardListingState(storePath) };
+}
+
+const stripAt = row => JSON.stringify({ ...row, at: undefined });
+
+export default [
+  {
+    name: 'board body trim: the archive key and content hash are the archive\'s own',
+    run() {
+      for (const value of [job(1), job(2, { snippet: '', description: '  Two\tspaces  ' }), job(3, { jobkey: 'abc', source: 'linkedin' }), { title: 'X', company: 'Y', location: 'Z', source: 'indeed' }]) {
+        assert.equal(boardArchiveListingKey(value), archiveListingKey(value));
+        assert.equal(boardArchiveContentHash(value), archiveContentHash(value));
+      }
+    },
+  },
+  {
+    name: 'board body trim: only hidden rows a source confirms are trimmed; shown, protected, sibling, other-plan, override and unconfirmed rows keep their text',
+    async run() {
+      const dir = tempDir();
+      try {
+        const plan = { titles: ['Engineer'], softPreferences: [{ criterion: 'remote' }] };
+        const rows = [
+          soloRow(1, 'filtered'),
+          soloRow(2, 'scored', 60),
+          soloRow(3, 'scored', 80), // shown
+          soloRow(4, 'scored', 55), // protected: a card on the canvas
+          soloRow(5, 'scored', 65, { runId: null }), // pre-stream, and the archive does not confirm it
+          { ...soloRow(6, 'filtered', null, { runId: 'r-old' }), job: { ...soloRow(6, 'filtered').job, preferenceAssessment: { matches: [{ criterion: 'not in the plan' }] } } },
+          { ...soloRow(7, 'scored', 50), job: { ...soloRow(7, 'scored', 50).job, title: 'Engineer 3' } }, // a location sibling of row 3
+          { ...soloRow(8, 'filtered'), job: { ...soloRow(8, 'filtered').job, snippet: `${LONG} edited` } }, // its own job no longer gives its mark
+          { ...soloRow(9, 'filtered'), job: { ...soloRow(9, 'filtered').job, snippet: 'One text', description: 'Another text' } },
+        ];
+        rows[6].mark = boardListingMark(rows[6].job);
+        rows[8].mark = boardListingMark(rows[8].job);
+        const storePath = await store(dir, [{ t: 'run', streamId: 'search-1', runId: 'r-old', run: { jobPreferencePlan: plan } }, ...rows]);
+        // A copy: the folded record in memory is the one later appends update.
+        const before = structuredClone(await loadBoardListingState(storePath));
+        assert.deepEqual(boardBodyTrimCandidates(before, { protectedKeys: ['k4'] }).map(row => row.key).sort(), ['k1', 'k2', 'k5', 'k9']);
+        assert.deepEqual(boardBodyTrimCandidates(before, { protectedKeys: ['k4'], overrideActive: true }), [], 'the override pool keeps its text');
+
+        const sources = confirmingArchive({ refuse: new Set(['k5']) });
+        const result = await runBoardBodyTrimPass({ storePath, sources, protectedKeys: ['k4'], now: () => T0 + 5000 });
+        assert.deepEqual(sources.asked[0].keys.sort(), ['k1', 'k2', 'k5'], 'two different texts cannot come back from the archive\'s one text, so k9 is not asked');
+        assert.equal(sources.asked[0].since, T0 - 46 * DAY, 'the window reaches back from the oldest row\'s judgement');
+        assert.deepEqual({ candidates: result.candidates, confirmed: result.confirmed, trimmed: result.trimmed }, { candidates: 4, confirmed: 2, trimmed: 2 });
+        const after = await loadBoardListingState(storePath);
+        for (const key of ['k1', 'k2']) {
+          const row = after.rows.get(key);
+          assert.equal(boardJobBodyTrimmed(row.job), true);
+          assert.equal(row.job.snippet, undefined);
+          assert.equal(row.mark, before.rows.get(key).mark, 'the mark is still the full text\'s');
+          assert.equal(row.at, before.rows.get(key).at, 'a trim is not a new judgement');
+          assert.equal(row.job.bodyTrim.mark, row.mark);
+          assert.equal(row.job.bodyTrim.contentHash, archiveContentHash(before.rows.get(key).job));
+          assert.deepEqual(row.job.bodyTrim.from, { kind: 'archive', platform: 'indeed', listingKey: archiveListingKey(before.rows.get(key).job), recordId: `rec-${key}-0123456789`, scrapedAt: new Date(T0).toISOString() });
+          assert.deepEqual(row.job.bodyTrim.text, ['snippet']);
+          assert.equal(row.job.preferenceAssessment.status, before.rows.get(key).job.preferenceAssessment.status, 'judgement stays');
+          assert.equal(row.job.matchScore, before.rows.get(key).job.matchScore);
+        }
+        for (const key of ['k3', 'k4', 'k5', 'k6', 'k7', 'k8', 'k9']) assert.deepEqual(after.rows.get(key), before.rows.get(key), `${key} keeps its text`);
+        assert.equal(summarizeBoardListingState(after).bodyTrimmed, 2);
+        assert.equal(summarizeBoardListingState(after).hiddenBelowThreshold, summarizeBoardListingState(before).hiddenBelowThreshold, 'visibility does not change');
+        // A second pass asks nothing about rows already trimmed.
+        const again = confirmingArchive({ refuse: new Set(['k5']) });
+        await runBoardBodyTrimPass({ storePath, sources: again, protectedKeys: ['k4'], now: () => T0 + 6000 });
+        assert.deepEqual(again.asked[0].keys, ['k5']);
+        // No protected keys named (an older Board window): nothing is trimmed.
+        assert.equal((await runBoardBodyTrimPass({ storePath, sources: confirmingArchive(), protectedKeys: null })).candidates, 0);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board body trim: compare and set skips a row an intake step changed during the query',
+    async run() {
+      const dir = tempDir();
+      try {
+        const storePath = await store(dir, [soloRow(1, 'filtered'), soloRow(2, 'filtered')]);
+        const changed = { ...soloRow(2, 'filtered'), job: { ...soloRow(2, 'filtered').job, snippet: `${LONG} now remote` } };
+        changed.mark = boardListingMark(changed.job);
+        const sources = confirmingArchive({ during: () => appendBoardListingRecords(storePath, [changed], { now: T0 + 1 }) });
+        const result = await runBoardBodyTrimPass({ storePath, sources, protectedKeys: [], now: () => T0 + 10 });
+        assert.equal(result.confirmed, 2);
+        assert.equal(result.trimmed, 1);
+        const state = await loadBoardListingState(storePath);
+        assert.equal(boardJobBodyTrimmed(state.rows.get('k1').job), true);
+        assert.equal(state.rows.get('k2').job.snippet, `${LONG} now remote`, 'the new judgement stands, whole');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board body trim: the archive presence check and restore against BigQuery, exact text only, and no trim while a source table could expire rows',
+    async run() {
+      const dir = tempDir();
+      try {
+        const rows = [soloRow(1, 'filtered'), soloRow(2, 'scored', 40), soloRow(3, 'filtered'), soloRow(4, 'filtered')];
+        const storePath = await store(dir, rows);
+        const client = fakeBigQuery();
+        archiveRow(client, rows[0].job);
+        archiveRow(client, rows[1].job, { at: T0 - 10 * DAY });
+        archiveRow(client, rows[2].job, { kind: 'card' }); // a card record carries no text
+        archiveRow(client, rows[3].job, { at: T0 - 60 * DAY }); // outside the window
+        // An archive that may expire rows confirms nothing.
+        const expiring = fakeBigQuery({ expiration: 30 * DAY });
+        expiring.rows.push(...client.rows);
+        assert.equal((await runBoardBodyTrimPass({ storePath, sources: createBoardBodySources({ client: expiring }), protectedKeys: [] })).confirmed, 0);
+        assert.equal(expiring.queries.length, 0, 'nothing is even asked');
+
+        const sources = createBoardBodySources({ client });
+        const result = await runBoardBodyTrimPass({ storePath, sources, protectedKeys: [], now: () => T0 + 1000 });
+        assert.equal(result.trimmed, 2);
+        assert.deepEqual(client.queries.map(query => query.kind), ['-- listing_archive:body-presence']);
+        const state = await loadBoardListingState(storePath);
+        assert.deepEqual(['k1', 'k2', 'k3', 'k4'].map(key => boardJobBodyTrimmed(state.rows.get(key).job)), [true, true, false, false]);
+
+        const trimmed = ['k1', 'k2'].map(key => state.rows.get(key));
+        const back = await restoreBoardRowBodies(trimmed, { client });
+        assert.equal(client.queries.filter(query => query.kind === '-- listing_archive:body-restore').length, 1, 'one batched query');
+        assert.deepEqual([...back.unavailable], []);
+        for (const [index, row] of trimmed.entries()) {
+          const full = back.restored.get(row.key);
+          assert.equal(full.snippet, LONG);
+          assert.equal(full.bodyTrim, undefined);
+          assert.equal(boardListingMark(full), row.mark);
+          assert.deepEqual(Object.keys(full).sort(), Object.keys(rows[index].job).sort());
+          for (const key of Object.keys(rows[index].job)) assert.deepEqual(full[key], rows[index].job[key]);
+        }
+        // A record whose text is not the trimmed text does not restore it.
+        client.rows.find(row => row.listing_key === archiveListingKey(rows[0].job)).record.text = 'Something else entirely';
+        const wrong = await restoreBoardRowBodies(trimmed, { client });
+        assert.deepEqual([...wrong.unavailable], ['k1']);
+        assert.equal(wrong.restored.has('k2'), true);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board body trim: a text-less re-read of a trimmed row is "saying less", and a judgement never runs on a trimmed job',
+    async run() {
+      const dir = tempDir();
+      try {
+        const storePath = await store(dir, [soloRow(1, 'scored', 50)]);
+        await runBoardBodyTrimPass({ storePath, sources: confirmingArchive(), protectedKeys: [], now: () => T0 + 1 });
+        const trimmed = (await loadBoardListingState(storePath)).rows.get('k1');
+        assert.equal(boardJobBodyTrimmed(trimmed.job), true);
+        const judged = [];
+        const deps = {
+          readStream: async () => ({ records: [{ type: 'listing', key: 'k1', runId: 'r1', job: job(1, { snippet: '' }), next: { day: '2026-11-20', offset: 10 } }], position: { day: '2026-11-20', offset: 10 }, atEnd: true }),
+          loadSeen: async () => ({ dropSeen: () => ({ seen: [], applied: [] }) }),
+          hasDescription: () => true, filterLanguage: jobs => jobs,
+          evaluate: async ({ jobs }) => { judged.push(...jobs); return { accepted: jobs.map((j, index) => ({ index, job: j })), filtered: [], wrongRole: [] }; },
+          score: async ({ jobs }) => jobs.map(j => ({ ...j, matchScore: 90 })),
+          save: records => appendBoardListingRecords(storePath, records, { now: T0 + 2 }),
+        };
+        const result = await runBoardIntakeStep({ streamIds: ['search-1'], state: await loadBoardListingState(storePath), deps });
+        assert.equal(result.counts.unchanged, 1);
+        assert.equal(judged.length, 0);
+        assert.deepEqual((await loadBoardListingState(storePath)).rows.get('k1'), trimmed, 'the trimmed row is not taken back to waiting');
+        // A record that somehow carries a trimmed job is refused before any judge sees it.
+        deps.readStream = async () => ({ records: [{ type: 'listing', key: 'k9', runId: 'r1', job: { ...trimmed.job, title: 'Other' }, next: { day: '2026-11-20', offset: 20 } }], position: { day: '2026-11-20', offset: 20 }, atEnd: true });
+        await assert.rejects(runBoardIntakeStep({ streamIds: ['search-1'], state: await loadBoardListingState(storePath), deps }), error => error.code === 'BODY_TRIMMED');
+        assert.equal(judged.length, 0);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board body trim: a re-judge fetches trimmed text in one batch; hidden results go back trimmed, shown ones keep the text; a failed fetch changes nothing; a gone text is marked and not picked again',
+    async run() {
+      const dir = tempDir();
+      try {
+        const storePath = await store(dir, [soloRow(1, 'filtered'), soloRow(2, 'filtered'), soloRow(3, 'filtered')]);
+        await runBoardBodyTrimPass({ storePath, sources: confirmingArchive(), protectedKeys: [], now: () => T0 + 1 });
+        const trimmedState = structuredClone(await loadBoardListingState(storePath));
+        const originals = new Map([1, 2, 3].map(n => [`k${n}`, soloRow(n, 'filtered').job]));
+        const fetches = [];
+        const deps = {
+          loadSeen: async () => ({ dropSeen: () => ({ seen: [], applied: [] }) }),
+          hasDescription: j => String(j.snippet || '').length >= 200, filterLanguage: jobs => jobs,
+          // The new preferences take Engineer 1 (scored 90: shown) and Engineer 2 (scored 40: hidden), and rule out 3 again.
+          evaluate: async ({ jobs }) => {
+            const accepted = []; const filtered = [];
+            jobs.forEach((j, index) => { assert.equal(j.snippet, LONG, 'judged on the full text'); (j.title === 'Engineer 3' ? filtered : accepted).push({ index, job: { ...j, preferenceAssessment: { status: 'new' } } }); });
+            return { accepted, filtered, wrongRole: [] };
+          },
+          score: async ({ jobs, careerSnapshotId }) => jobs.map(j => ({ ...j, matchScore: j.title === 'Engineer 1' ? 90 : 40, careerSnapshotId })),
+          save: records => appendBoardListingRecords(storePath, records, { now: T0 + 100 }),
+        };
+        // A failed fetch: the step throws and no row changes.
+        const fileBefore = fs.readFileSync(storePath, 'utf8');
+        await assert.rejects(runBoardReevaluationStep({ state: trimmedState, select: row => row.state === 'filtered', careerSnapshotId: CAREER_A,
+          deps: { ...deps, restoreBodies: async () => { throw new Error('network'); } } }), /network/);
+        assert.equal(fs.readFileSync(storePath, 'utf8'), fileBefore);
+
+        const result = await runBoardReevaluationStep({ state: trimmedState, select: row => row.state === 'filtered', careerSnapshotId: CAREER_A, deps: { ...deps,
+          restoreBodies: async (rows) => {
+            fetches.push(rows.map(row => row.key));
+            return { restored: new Map(rows.map(row => [row.key, { ...originals.get(row.key), preferenceAssessment: row.job.preferenceAssessment }])), unavailable: new Set() };
+          } } });
+        assert.deepEqual(fetches, [['k1', 'k2', 'k3']], 'one batched fetch');
+        assert.equal(result.counts.read, 3);
+        const after = await loadBoardListingState(storePath);
+        assert.equal(after.rows.get('k1').state, 'scored');
+        assert.equal(boardRowShown(after.rows.get('k1')), true);
+        assert.equal(after.rows.get('k1').job.snippet, LONG, 'a shown card keeps its text');
+        for (const key of ['k2', 'k3']) {
+          assert.equal(boardJobBodyTrimmed(after.rows.get(key).job), true, `${key} stays hidden and goes back trimmed`);
+          assert.deepEqual(after.rows.get(key).job.bodyTrim, trimmedState.rows.get(key).job.bodyTrim);
+        }
+        assert.equal(after.rows.get('k2').job.matchScore, 40);
+        assert.equal(after.rows.get('k3').job.preferenceAssessment.status, 'new');
+
+        // A text BigQuery no longer has: marked, never judged, and never picked again.
+        let asked = 0;
+        const gone = { ...deps, restoreBodies: async (rows) => { asked += rows.length; return { restored: new Map(), unavailable: new Set(rows.map(row => row.key)) }; } };
+        const first = await runBoardReevaluationStep({ state: after, select: row => row.state === 'filtered', careerSnapshotId: CAREER_A, deps: gone });
+        assert.equal(first.counts.read, 0);
+        const marked = (await loadBoardListingState(storePath)).rows.get('k3');
+        assert.ok(marked.job.bodyTrim.unavailable?.at > 0);
+        assert.equal(summarizeBoardListingState(await loadBoardListingState(storePath)).bodyUnavailable, 1);
+        const second = await runBoardReevaluationStep({ state: await loadBoardListingState(storePath), select: row => row.state === 'filtered', careerSnapshotId: CAREER_A, deps: gone });
+        assert.equal(second.done, true);
+        assert.equal(asked, 1, 'the marked row is not fetched again');
+        // Without a way to fetch text, trimmed rows are left alone rather than judged without it.
+        const none = await runBoardReevaluationStep({ state: await loadBoardListingState(storePath), select: row => ['filtered', 'scored'].includes(row.state), careerSnapshotId: CAREER_A, deps });
+        assert.equal(none.counts.read, 1, 'only the shown row with its text');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board body trim: a timed-out fetch rejects and restores nothing',
+    async run() {
+      const client = fakeBigQuery();
+      client.hang = true;
+      const row = { ...soloRow(1, 'filtered'), job: { ...soloRow(1, 'filtered').job, snippet: undefined, bodyTrim: { v: 1, mark: 'x', from: { kind: 'archive', platform: 'indeed', listingKey: 'indeed:x', recordId: 'rec-1234567890', scrapedAt: new Date(T0).toISOString() }, text: ['snippet'], literal: {} } } };
+      delete row.job.snippet;
+      await assert.rejects(restoreBoardRowBodies([row], { client, timeoutMs: 20 }), error => error.code === 'BODY_TIMEOUT');
+    },
+  },
+  {
+    name: 'board body trim: the handlers trim in the background after an idle caught-up step, at most hourly, and the override pool comes back whole',
+    async run() {
+      const dir = tempDir();
+      try {
+        configureSharedAppDataRoot(dir);
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        const storePath = await store(dir, [soloRow(1, 'filtered'), soloRow(2, 'scored', 30), soloRow(3, 'scored', 90)]);
+        const originals = new Map([['k1', soloRow(1, 'filtered').job], ['k2', soloRow(2, 'scored', 30).job]]);
+        const sources = confirmingArchive();
+        let restoreFails = false;
+        sources.restore = async (rows) => {
+          if (restoreFails) throw new Error('offline');
+          return { restored: new Map(rows.filter(row => row.key === 'k1').map(row => [row.key, originals.get(row.key)])), unavailable: new Set(rows.filter(row => row.key !== 'k1').map(row => row.key)) };
+        };
+        const handlers = new Map();
+        registerBoardIntakeHandlers({ handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null, boardBodySources: () => sources });
+        const call = (channel, args = {}) => handlers.get(channel)({}, { canvasFilePath, nodeId: 'board-1', ...args });
+        // A window that names no cards starts no pass.
+        await call('board-intake-step', { streamIds: [] });
+        assert.equal(boardBodyTrimRunning(storePath), null);
+        await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: false } });
+        const pass = boardBodyTrimRunning(storePath);
+        assert.ok(pass, 'the pass runs in the background');
+        assert.equal((await pass).trimmed, 2);
+        await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: false } });
+        assert.equal(boardBodyTrimRunning(storePath), null, 'not again within the hour');
+        assert.equal(sources.asked.length, 1);
+        const shown = boardShownRows(await loadBoardListingState(storePath));
+        assert.deepEqual(shown.rows.map(row => row.listingStreamKey), ['k3']);
+        assert.equal(shown.rows[0].snippet, LONG);
+
+        // The preference override reads the pool: k1 comes back whole, k2 is gone from BigQuery and left out (and marked).
+        const page = await call('board-intake-candidates', {});
+        assert.equal(page.success, true);
+        assert.deepEqual(page.filtered.map(row => [row.listingStreamKey, row.snippet, row.bodyTrim]), [['k1', LONG, undefined]]);
+        assert.deepEqual(page.scored.map(row => row.listingStreamKey), ['k3']);
+        assert.equal(page.bodyUnavailable, 1);
+        assert.ok((await loadBoardListingState(storePath)).rows.get('k2').job.bodyTrim.unavailable);
+        assert.equal(boardJobBodyTrimmed((await loadBoardListingState(storePath)).rows.get('k1').job), true, 'the fetched text is not written back');
+        restoreFails = true;
+        const failed = await call('board-intake-candidates', {});
+        assert.equal(failed.success, false);
+        assert.equal(failed.code, 'BODY_RESTORE_FAILED');
+      } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board body trim (owner scenario): a listing ruled out or below 70 for A is trimmed; B, connected later, is judged on the stream copy with its full text, gets its own verdict, and no fetch runs',
+    async run() {
+      for (const variant of ['ruled out', 'below 70']) {
+        const dir = tempDir();
+        try {
+          const outcome = async (trim) => {
+            const root = path.join(dir, trim ? 'trim' : 'plain');
+            const storePath = boardListingStorePath(path.join(root, 'canvas.json'), 'board-1');
+            fs.mkdirSync(root, { recursive: true });
+            let restoreCalls = 0;
+            const b = coordinatorBoard({
+              streamRoot: path.join(root, 'streams'), storePath,
+              filterFor: variant === 'ruled out' ? { a: ['Engineer 1'] } : {},
+              // Hangs forever: B must never wait on it.
+              restoreBodies: () => { restoreCalls += 1; return new Promise(() => {}); },
+            });
+            await b.append([
+              { type: 'status', code: 'run-started', runId: 'run-c', run: b.run },
+              { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(1), members: { A: {}, B: {} } },
+            ]);
+            await b.untilDone(['A']);
+            const forA = [...(await b.load()).rows.values()][0];
+            assert.equal(forA.state, variant === 'ruled out' ? 'filtered' : 'scored');
+            assert.equal(boardRowShown(forA), false);
+            if (trim) {
+              const result = await runBoardBodyTrimPass({ storePath, sources: confirmingArchive(), protectedKeys: [], now: () => T0 + 50 });
+              assert.equal(result.trimmed, 1);
+              assert.equal(boardJobBodyTrimmed([...(await b.load()).rows.values()][0].job), true);
+            }
+            const steps = await b.untilDone(['A', 'B']);
+            const row = [...(await b.load()).rows.values()][0];
+            return { steps, row, restoreCalls, calls: b.calls };
+          };
+          const plain = await outcome(false);
+          const trimmed = await outcome(true);
+          assert.equal(trimmed.restoreCalls, 0, 'no fetch from BigQuery');
+          assert.equal(trimmed.steps, plain.steps, 'the same number of steps');
+          assert.deepEqual(trimmed.calls, plain.calls, 'the same judging work');
+          assert.equal(trimmed.row.verdicts.B.state, 'scored');
+          assert.equal(trimmed.row.scores[CAREER_B].matchScore, 82);
+          assert.equal(trimmed.row.verdicts.A.state, variant === 'ruled out' ? 'filtered' : 'scored', 'A keeps its own verdict');
+          assert.equal(boardRowShown(trimmed.row), true);
+          assert.equal(trimmed.row.job.snippet, LONG, 'the card has its full text');
+          assert.equal(trimmed.row.job.bodyTrim, undefined);
+          assert.equal(stripAt(trimmed.row), stripAt(plain.row), 'the row is what it is without trimming');
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      }
+    },
+  },
+  {
+    name: 'board body trim (owner scenario, lazy streams): trimmed by the stream folder copy, B reads the day back from folder_files, and a pruned, tombstoned day still restores',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'board-body-trim-lazy-'));
+      const sharedRoot = path.join(dir, 'infinite-canvas-shared');
+      fs.mkdirSync(sharedRoot, { recursive: true });
+      let clock = T0;
+      try {
+        configureBigQueryOutbox({ root: sharedRoot, app: 'test', now: () => (clock += 1000) });
+        const spec = jobStreamsFolderSpec({ sharedRoot });
+        const client = fakeBigQuery();
+        const options = { client, pid: 61, isAlive };
+        const storePath = boardListingStorePath(path.join(dir, 'canvas.json'), 'board-1');
+        let restoreCalls = 0;
+        const b = coordinatorBoard({ streamRoot: spec.dir, storePath, filterFor: { a: ['Engineer 1', 'Engineer 2'], b: ['Engineer 2'] }, restoreBodies: () => { restoreCalls += 1; return new Promise(() => {}); } });
+        const sources = createBoardBodySources({ client, streamRoot: spec.dir, streamSpec: spec });
+
+        await openBigQueryFolder(spec, options);
+        await b.append([
+          { type: 'status', code: 'run-started', runId: 'run-c', run: b.run },
+          { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(1), members: { A: {}, B: {} } },
+          { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(2), members: { A: {}, B: {} } },
+        ]);
+        await b.untilDone(['A']);
+        // Before the push BigQuery holds nothing: nothing is trimmed.
+        assert.equal((await runBoardBodyTrimPass({ storePath, sources, protectedKeys: [] })).trimmed, 0);
+        await releaseBigQueryFolder(spec, options);
+        await openBigQueryFolder(spec, options);
+        // A reader brings the day back; its local bytes are the version BigQuery holds.
+        for (let position = null, atEnd = false; !atEnd;) ({ position, atEnd } = await readJobListingStream(spec.dir, 'coord-1', position, { limit: 50 }));
+        const pass = await runBoardBodyTrimPass({ storePath, sources, protectedKeys: [], now: () => T0 + 99 });
+        assert.equal(pass.trimmed, 2, pass.failures.join('; '));
+        const rel = `${jobListingStreamKey('coord-1')}/${new Date(T0).toISOString().slice(0, 10)}.jsonl`;
+        for (const row of (await b.load()).rows.values()) assert.equal(row.job.bodyTrim.from.relPath, rel);
+        assert.ok(client.queries.some(query => query.kind === '-- folder_files:body-presence'));
+
+        // The day leaves the disk again (only BigQuery holds it); B is connected and the day is read lazily.
+        await releaseBigQueryFolder(spec, options);
+        await openBigQueryFolder(spec, options);
+        assert.equal(fs.existsSync(path.join(spec.dir, ...rel.split('/'))), false);
+        client.queries.length = 0;
+        await b.untilDone(['A', 'B']);
+        assert.ok(client.queries.some(query => query.kind === '-- files:contents'), 'the day came from folder_files');
+        assert.equal(restoreCalls, 0);
+        const one = [...(await b.load()).rows.values()].find(row => row.job?.title === 'Engineer 1');
+        assert.deepEqual([one.verdicts.A.state, one.verdicts.B.state, one.scores[CAREER_B].matchScore], ['filtered', 'scored', 82]);
+        assert.equal(boardRowShown(one), true);
+        assert.equal(one.job.snippet, LONG);
+        // Engineer 2 is ruled out for B too, judged on the stream copy and saved whole; the next pass trims it again.
+        assert.equal((await runBoardBodyTrimPass({ storePath, sources, protectedKeys: [], now: () => T0 + 200 })).trimmed, 1);
+        const two = [...(await b.load()).rows.values()].find(row => row.job?.title === 'Engineer 2');
+        assert.equal(boardJobBodyTrimmed(two.job), true);
+
+        // Forty days on the day is pruned and tombstoned; the text still comes back from its chunks.
+        await b.append([{ type: 'status', code: 'run-finished', runId: 'run-c' }], T0 + 40 * DAY);
+        assert.equal((await runJobListingStreamMaintenance(spec.dir, { now: T0 + 40 * DAY })).ageRemoved, 1);
+        await releaseBigQueryFolder(spec, options);
+        assert.ok(client.rows.some(row => row.rel_path === rel && row.encoding === 'deleted'), 'the day is tombstoned');
+        await openBigQueryFolder(spec, options);
+        const back = await restoreBoardRowBodies([two], { client, streamSpec: spec });
+        assert.deepEqual([...back.unavailable], []);
+        assert.equal(back.restored.get(two.key).snippet, LONG);
+        assert.equal(boardListingMark(back.restored.get(two.key)), two.mark);
+      } finally {
+        await releaseBigQueryFolders({ client: { tableRef: t => t, query: async () => ({ rows: [] }) }, budgetMs: 1 }).catch(() => {});
+        configureJobListingStreamStorage(null);
+        configureBigQueryOutbox({ root: null });
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+];

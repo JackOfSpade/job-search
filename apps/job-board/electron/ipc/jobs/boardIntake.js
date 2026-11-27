@@ -28,7 +28,10 @@
 import crypto from 'node:crypto';
 import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobListingIdentity.js';
 import { listingHasText } from '../../../../../shared/src/utils/listingContent.js';
-import { boardListingMark, continuedBoardRun, derivedBoardRowState, rowVerdicts } from './boardListingStore.js';
+import {
+  boardJobBodyOf, boardJobBodyTrimmed, boardListingMark, boardRowRecord, boardRowShown as boardRowIsShown, boardSameBody, boardTrimmedJob,
+  continuedBoardRun, derivedBoardRowState, rowVerdicts,
+} from './boardListingStore.js';
 
 // Which scored listings are cards (best score at least 70); kept with the record so the summary can count them.
 export { boardRowBestScore, boardRowShown } from './boardListingStore.js';
@@ -199,7 +202,8 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
       const decidedForGood = !memberOutcomes && known?.state === 'dropped' && ['seen', 'applied', 'deleted'].includes(known.reason);
       // A copy without its text never replaces one the Board has read: a
       // throttled re-read would otherwise take a scored job back to waiting.
-      const saysLess = !!known?.job && listingHasText(known.job) && !listingHasText(job);
+      // A row whose text BigQuery holds instead (boardBodyTrim.js) has read it.
+      const saysLess = !!known?.job && (listingHasText(known.job) || boardJobBodyTrimmed(known.job)) && !listingHasText(job);
       const settled = memberOutcomes ? pendingMembers.length === 0 : (known?.mark === mark || decidedForGood);
       if (saysLess || (!taken.has(key) && settled)) {
         counts.unchanged += 1;
@@ -276,6 +280,9 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
  * Each entry: { key, job, mark, runId, wasShown }.
  */
 async function judgeListings(args) {
+  // Nothing is judged on a job whose text was trimmed: it is fetched back first (runBoardReevaluationStep).
+  const trimmed = args.entries.find(entry => boardJobBodyTrimmed(entry.job) || boardJobBodyTrimmed(entry.keepScore));
+  if (trimmed) throw Object.assign(new Error(`Listing ${trimmed.key} has no text to judge: it is kept in BigQuery and was not fetched back.`), { code: 'BODY_TRIMMED' });
   const memberEntries = args.entries.filter(entry => Array.isArray(entry.members));
   const legacyEntries = args.entries.filter(entry => !Array.isArray(entry.members));
   const rows = [];
@@ -795,6 +802,9 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
   const picked = [];
   for (const row of state.rows.values()) {
     if (!row.job) continue;
+    // A row whose text is kept only in BigQuery is judged again only when it can be fetched back,
+    // and never after a fetch found it gone (it would be picked on every pass).
+    if (boardJobBodyTrimmed(row.job) && (row.job.bodyTrim.unavailable || typeof deps.restoreBodies !== 'function')) continue;
     if (row.verdicts) {
       const members = selectedMembers(row);
       if (members.length > 0) picked.push({ row, members });
@@ -802,12 +812,35 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
   }
   // Longest-waiting first, so listings that keep failing cannot hold back the rest.
   const chosen = picked.sort((a, b) => a.row.at - b.row.at);
-  const batch = chosen.slice(0, Math.max(1, Math.floor(listingsPerStep)));
+  let batch = chosen.slice(0, Math.max(1, Math.floor(listingsPerStep)));
   if (batch.length === 0) return { counts, remaining: 0, done: true };
+  // Trimmed text comes back from BigQuery in one batched fetch, held in memory
+  // for this step only. A failed fetch throws before any row changes; a row
+  // whose text could not be fetched back is marked and left as it is.
+  const restored = new Map();
+  let save = deps.save;
+  const trimmedRows = batch.map(({ row }) => row).filter(row => boardJobBodyTrimmed(row.job));
+  if (trimmedRows.length > 0) {
+    const fetched = await deps.restoreBodies(trimmedRows);
+    for (const row of trimmedRows) {
+      const job = fetched?.restored?.get(row.key);
+      if (job && !boardJobBodyTrimmed(job) && boardListingMark(job) === row.mark) restored.set(row.key, job);
+    }
+    const unavailable = trimmedRows.filter(row => !restored.has(row.key));
+    if (unavailable.length > 0) {
+      const at = Number(deps.now?.()) || Date.now();
+      await deps.save(unavailable.map(row => boardRowRecord({ ...row, job: { ...row.job, bodyTrim: { ...row.job.bodyTrim, unavailable: { at } } } })));
+    }
+    batch = batch.filter(({ row }) => !boardJobBodyTrimmed(row.job) || restored.has(row.key));
+    // A row that stays hidden goes back trimmed, with the same marker: its source still holds the same text.
+    const trims = new Map(trimmedRows.filter(row => restored.has(row.key)).map(row => [row.key, { bodyTrim: row.job.bodyTrim, body: boardJobBodyOf(restored.get(row.key)) }]));
+    save = records => deps.save((Array.isArray(records) ? records : []).map(record => retrimmedRecord(record, trims.get(record?.key))));
+  }
+  const jobOf = row => restored.get(row.key) || row.job;
   let seen = null;
   await judgeInBatches({
     entries: batch.map(({ row, members }) => (members ? {
-      key: row.key, job: row.job, mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored',
+      key: row.key, job: jobOf(row), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored',
       // Held by the Board already: its own earlier history is not a reason to drop it.
       held: true,
       members,
@@ -819,18 +852,31 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
       priorScores: row.scores || null,
       keepScores: keepScores ? Object.fromEntries(members.filter(memberId => row.verdicts[memberId]?.state === 'scored').map(memberId => [memberId, true])) : null,
     } : {
-      key: row.key, job: stripJudgement(row.job), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored',
-      ...(keepScores && row.state === 'scored' ? { keepScore: row.job } : {}) })),
-    listingsPerBatch, batchesAtOnce, save: deps.save, counts, isDeleted: createBoardDeletedMatcher(deletedKeys), careerSnapshotId, deps,
+      key: row.key, job: stripJudgement(jobOf(row)), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored',
+      ...(keepScores && row.state === 'scored' ? { keepScore: jobOf(row) } : {}) })),
+    listingsPerBatch, batchesAtOnce, save, counts, isDeleted: createBoardDeletedMatcher(deletedKeys), careerSnapshotId, deps,
     runFor: (runId, streamId) => state.runs.get(runKey(streamId, runId)) || {},
     seenLoader: () => (seen ||= deps.loadSeen()),
   });
   counts.read = batch.length;
-  return { counts, remaining: chosen.length - batch.length, done: chosen.length === batch.length };
+  const left = chosen.length - Math.min(chosen.length, Math.max(1, Math.floor(listingsPerStep)));
+  return { counts, remaining: left, done: left === 0 };
+}
+
+/**
+ * A row judged again after its text was fetched back: still hidden (ruled
+ * out, or scored below 70) with the same mark and text, it is saved trimmed
+ * again under the same marker; shown, it keeps the text.
+ */
+function retrimmedRecord(record, trim) {
+  if (!trim || record?.t !== 'row' || !record.job || record.mark !== trim.bodyTrim.mark) return record;
+  if (!['filtered', 'scored'].includes(record.state) || boardRowIsShown(record) || !boardSameBody(record.job, trim.body)) return record;
+  const { unavailable: _unavailable, ...bodyTrim } = trim.bodyTrim;
+  return { ...record, job: boardTrimmedJob(record.job, bodyTrim) };
 }
 
 /** One member's verdict on a row, shaped like a row for the selectors. */
-function memberVerdictRow(row, verdict) {
+export function memberVerdictRow(row, verdict) {
   return {
     ...row,
     state: verdict?.state,

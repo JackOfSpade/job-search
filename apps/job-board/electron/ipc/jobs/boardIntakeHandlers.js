@@ -6,6 +6,7 @@
  * saves each as it finishes (boardIntake.js), so the first cards appear while
  * a long scrape is still running and an interrupted step redoes little. Nothing here starts, pauses or steers a search.
  */
+import path from 'node:path';
 import { filterAppliedListings } from '../../../../../shared/src/utils/applicationBundleIdentity.js';
 import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobListingIdentity.js';
 import { normalizeText } from '../../../../../shared/src/utils/jobLocationConsolidation.js';
@@ -23,7 +24,16 @@ import { loadAppliedListingKeys } from '../../../../../shared/electron/ipc/saved
 import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
 import { coordinatorIdsForStreams, readJobCoordinatorRegistry } from '../../../../../shared/electron/ipc/jobCoordinatorRegistry.js';
 import { BOARD_INTAKE_LISTINGS_PER_BATCH, BOARD_INTAKE_BATCHES_AT_ONCE, boardMemberRun, boardRowBestScore, boardRowJudgedByOtherPlan, boardRowMatchedMembers, boardRowShown, runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
-import { appendBoardListingRecords, boardListingStorePath, compactBoardListingStore, loadBoardListingState, removeBoardListingStore, summarizeBoardListingState } from './boardListingStore.js';
+import {
+  appendBoardListingRecords, appendBoardListingRecordsWith, boardJobBodyTrimmed, boardListingStorePath, boardRowRecord, compactBoardListingStore,
+  loadBoardListingState, removeBoardListingStore, summarizeBoardListingState,
+} from './boardListingStore.js';
+import { BOARD_BODY_TRIM_EVERY_MS, runBoardBodyTrimPass } from './boardBodyTrim.js';
+import { createBoardBodySources } from './boardBodyRestore.js';
+import { isBigQueryOutboxConfigured } from '../../../../../shared/electron/bigquery/bigQueryOutbox.js';
+import { bigQueryMirrorDisabledByEnv } from '../../../../../shared/electron/bigquery/bigQueryMirror.js';
+import { getBigQueryClient } from '../../../../../shared/electron/bigquery/bigQueryClient.js';
+import { isBigQueryFolderOpen, jobStreamsFolderSpec } from '../../../../../shared/electron/bigquery/bigQueryFolderStore.js';
 import { ensureBoardListingStore, releaseRemovedBoardListingStore } from './boardListingRecordSet.js';
 import { getScopedJobsTelemetry } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { UNSCORED_FALLBACK_SCORE, officialPostingConsumerJobs, restoreOfficialPostingConsumerIdentity, scoreRowsOnCareerRecord } from '../../../../../shared/electron/ipc/jobs/scoring.js';
@@ -38,6 +48,30 @@ const REEVALUATION_SELECTORS = Object.freeze({
 });
 
 const rejudgeNotBefore = new Map();
+
+// Body trimming (boardBodyTrim.js): at most one pass per Board an hour, never two at once.
+const trimNotBefore = new Map();
+const trimRunning = new Map();
+/** The trim pass running for a Board record now, if any (tests wait on it). */
+export function boardBodyTrimRunning(storePath) {
+  return trimRunning.get(storePath) || null;
+}
+
+let bodySourcesCache = null;
+/**
+ * The BigQuery sources trimming and restoring read, or null when the mirror
+ * is off (then nothing is trimmed and nothing trimmed can come back). The
+ * stream source counts only while this process has the lazy stream folder open.
+ */
+function defaultBoardBodySources() {
+  if (!isBigQueryOutboxConfigured() || bigQueryMirrorDisabledByEnv()) return null;
+  const streamRoot = jobListingStreamRoot();
+  const spec = streamRoot ? jobStreamsFolderSpec({ sharedRoot: path.dirname(streamRoot) }) : null;
+  const streamSpec = spec && isBigQueryFolderOpen(spec) ? spec : null;
+  const id = `${streamRoot}\n${streamSpec?.store || ''}`;
+  if (bodySourcesCache?.id !== id) bodySourcesCache = { id, sources: createBoardBodySources({ client: getBigQueryClient(), streamRoot, streamSpec }) };
+  return bodySourcesCache.sources;
+}
 
 /** Rows per `board-intake-candidates` page. */
 export const BOARD_INTAKE_CANDIDATES_PAGE = 500;
@@ -137,6 +171,39 @@ export function boardSeenLoaders({ canvasFilePath, nodeId = null }) {
 
 export function registerBoardIntakeHandlers(ctx) {
   const { handleSafe, resolvePinnedScoringInputForHandler, runScoreBatch, runGapReview } = ctx;
+  const bodySources = typeof ctx.boardBodySources === 'function' ? ctx.boardBodySources : defaultBoardBodySources;
+
+  /**
+   * After an idle, caught-up step: one trim pass in the background, at most
+   * hourly. The Board names its cards' listings (`protectedKeys`) and whether
+   * its preference override is on; without that nothing is trimmed.
+   */
+  const startBodyTrim = ({ storePath, nodeId, trim }) => {
+    if (!trim || typeof trim !== 'object' || !Array.isArray(trim.protectedKeys)) return null;
+    if (trimRunning.has(storePath) || Date.now() < (trimNotBefore.get(storePath) || 0)) return null;
+    const sources = bodySources();
+    if (!sources) return null;
+    trimNotBefore.set(storePath, Date.now() + BOARD_BODY_TRIM_EVERY_MS);
+    const run = runBoardBodyTrimPass({
+      storePath, sources, protectedKeys: trim.protectedKeys.filter(key => typeof key === 'string').slice(0, 100000), overrideActive: trim.overrideActive === true,
+      log: line => logger.warn(`[BoardIntake][${nodeId}] text trim: ${line}`),
+    }).then((result) => {
+      if (result.trimmed > 0) logger.info(`[BoardIntake][${nodeId}] kept the text of ${result.trimmed} hidden listing(s) only in BigQuery (${result.candidates} checked, ${result.confirmed} confirmed)`);
+      return result;
+    }, (error) => {
+      logger.warn(`[BoardIntake][${nodeId}] text trim failed and will be tried next hour: ${error?.message || error}`);
+      return null;
+    }).finally(() => { if (trimRunning.get(storePath) === run) trimRunning.delete(storePath); });
+    trimRunning.set(storePath, run);
+    return run;
+  };
+
+  /** Trimmed text back for `rows` (batched); null when BigQuery cannot be read in this process. */
+  const restoreBodies = (rows) => {
+    const sources = bodySources();
+    if (!sources) throw Object.assign(new Error('Listing text kept in BigQuery cannot be fetched: BigQuery is off.'), { code: 'BODY_UNREACHABLE' });
+    return sources.restore(rows);
+  };
 
   const intakeDeps = ({ canvasFilePath, storePath, nodeId, signal }) => ({
     readStream: (streamId, position, options) => readJobListingStream(jobListingStreamRoot(), streamId, position, options),
@@ -213,12 +280,13 @@ export function registerBoardIntakeHandlers(ctx) {
         return { ...job, unscored: true, matchScore: UNSCORED_FALLBACK_SCORE };
       });
     },
+    restoreBodies,
     save: records => appendBoardListingRecords(storePath, records, { now: Date.now() }),
   });
 
   // Take the next batch from the Board's streams (or judge again listings it
   // already holds, when `reevaluate` names which).
-  handleSafe('board-intake-step', async (_event, { canvasFilePath, nodeId, streamIds, deletedKeys = [], careerSnapshotId = null, reevaluate = null } = {}, signal) => {
+  handleSafe('board-intake-step', async (_event, { canvasFilePath, nodeId, streamIds, deletedKeys = [], careerSnapshotId = null, reevaluate = null, trim = null } = {}, signal) => {
     const storePath = boardListingStorePath(canvasFilePath, nodeId);
     if (!storePath) return { success: false, error: 'Save this canvas before the Job Board can take listings.' };
     await ensureBoardListingStore(storePath);
@@ -227,7 +295,8 @@ export function registerBoardIntakeHandlers(ctx) {
     const boardCareer = typeof careerSnapshotId === 'string' && careerSnapshotId ? careerSnapshotId : null;
     const telemetry = getScopedJobsTelemetry();
     const startedAt = Date.now();
-    const held = (summary) => ({ heldScored: summary.scored, heldFiltered: summary.filtered, heldWaiting: summary.waiting, heldUnscored: summary.unscored });
+    const held = (summary) => ({ heldScored: summary.scored, heldFiltered: summary.filtered, heldWaiting: summary.waiting, heldUnscored: summary.unscored,
+      heldBodyTrimmed: summary.bodyTrimmed, heldBodyUnavailable: summary.bodyUnavailable });
     const newestStatusAt = streams => Math.max(0, ...Object.values(streams || {}).map(stream => Number(stream?.status?.at) || 0)) || null;
     const previous = telemetry.boardIntake;
     const record = { ts: startedAt, startedAt, running: true, reevaluation: !!(reevaluate && REEVALUATION_SELECTORS[reevaluate]), ...held(summarizeBoardListingState(state)) };
@@ -285,6 +354,8 @@ export function registerBoardIntakeHandlers(ctx) {
       logger.info(`[BoardIntake][${nodeId}] step judged ${counts.read - counts.unchanged} listing(s) in ${record.durationMs}ms: ${counts.scored} scored, ${counts.filtered} filtered, ${counts.role} wrong role, ${counts.waiting} waiting, ${counts.unscored} unscored, ${counts.seen} already seen, ${counts.applied} applied, ${counts.deleted} deleted, ${counts.language} other language, ${counts.settings || 0} dropped by search settings; ${result.done ? 'caught up' : 'more to read'}`);
     }
     if (rejudged) logger.info(`[BoardIntake][${nodeId}] of those, ${rejudged.read} were judged again by their search's own preferences: ${rejudged.scored} scored, ${rejudged.filtered} filtered, ${rejudged.role} wrong role; ${rejudgedLeft} left`);
+    // Caught up with nothing new: hidden rows whose text BigQuery holds may give it back (in the background).
+    if (!reevaluate && result.done === true && !worked) startBodyTrim({ storePath, nodeId, trim });
     return { success: true, ...result, summary };
   }, { logTaskRegistration: false });
 
@@ -344,7 +415,31 @@ export function registerBoardIntakeHandlers(ctx) {
     ];
     const start = Math.max(0, Math.floor(Number(offset) || 0));
     const size = Math.min(BOARD_INTAKE_CANDIDATES_PAGE, Math.max(1, Math.floor(Number(limit) || BOARD_INTAKE_CANDIDATES_PAGE)));
-    const page = sequence.slice(start, start + size);
+    let page = sequence.slice(start, start + size);
+    // Rows whose text BigQuery holds come back with it, in one batched fetch per page, so the
+    // override judges what it judged before. Text that cannot come back is marked, and the row left out.
+    const trimmed = page.map(([, row]) => row).filter(row => boardJobBodyTrimmed(row.job) && !row.job.bodyTrim.unavailable);
+    let unavailableKeys = new Set(page.filter(([, row]) => boardJobBodyTrimmed(row.job) && row.job.bodyTrim.unavailable).map(([, row]) => row.key));
+    if (trimmed.length > 0) {
+      let fetched;
+      try {
+        fetched = await restoreBodies(trimmed);
+      } catch (error) {
+        logger.warn(`[BoardIntake][${nodeId}] listing text could not be fetched from BigQuery: ${error?.message || error}`);
+        return { success: false, error: 'Listing text could not be fetched from BigQuery. The current cards are kept.', code: 'BODY_RESTORE_FAILED' };
+      }
+      const gone = trimmed.filter(row => !fetched.restored.has(row.key));
+      if (gone.length > 0) {
+        const at = Date.now();
+        await appendBoardListingRecordsWith(storePath, latest => gone
+          .filter(row => latest.rows.get(row.key)?.mark === row.mark && boardJobBodyTrimmed(latest.rows.get(row.key)?.job))
+          .map(row => boardRowRecord({ ...row, job: { ...row.job, bodyTrim: { ...row.job.bodyTrim, unavailable: { at } } } })), { now: at });
+        logger.warn(`[BoardIntake][${nodeId}] the text of ${gone.length} listing(s) is no longer in BigQuery; they are left out of the preference check`);
+      }
+      unavailableKeys = new Set([...unavailableKeys, ...gone.map(row => row.key)]);
+      page = page.map(([list, row]) => [list, fetched.restored.has(row.key) ? { ...row, job: fetched.restored.get(row.key) } : row]);
+    }
+    page = page.filter(([, row]) => !unavailableKeys.has(row.key));
     return {
       success: true,
       revision: current,
@@ -352,6 +447,7 @@ export function registerBoardIntakeHandlers(ctx) {
       scored: page.filter(([list]) => list === 'scored').map(([, row]) => boardWindowRow(row)),
       next: start + size < sequence.length ? start + size : null,
       total: sequence.length,
+      ...(unavailableKeys.size > 0 ? { bodyUnavailable: unavailableKeys.size } : {}),
     };
   }, { logTaskRegistration: false });
 

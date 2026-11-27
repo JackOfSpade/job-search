@@ -6374,7 +6374,9 @@ function boardWorkTelemetryLines(records, ownership = {}) {
       // Older records have no settings field; skip the term rather than print a
       // misleading 0 or ?.
       const settingsTerm = nonnegativeCount(intake.settings) == null ? '' : ` · dropped by search settings ${intake.settings}`;
-      const held = `held: ${count(intake.heldScored)} scored, ${count(intake.heldFiltered)} filtered, ${count(intake.heldWaiting)} waiting for a description, ${count(intake.heldUnscored)} unscored`;
+      // Older records have no trim counts: the term is left out, not printed as 0.
+      const trimmedTerm = nonnegativeCount(intake.heldBodyTrimmed) == null ? '' : `; ${count(intake.heldBodyTrimmed)} with their text kept only in BigQuery (${count(intake.heldBodyUnavailable)} of them could not be fetched back)`;
+      const held = `held: ${count(intake.heldScored)} scored, ${count(intake.heldFiltered)} filtered, ${count(intake.heldWaiting)} waiting for a description, ${count(intake.heldUnscored)} unscored${trimmedTerm}`;
       const results = `read ${count(intake.read)} · unchanged ${count(intake.unchanged)} · scored ${count(intake.scored)} · filtered ${count(intake.filtered)} · wrong role ${count(intake.role)} · waiting ${count(intake.waiting)} · unscored ${count(intake.unscored)} · already seen ${count(intake.seen)} · applied ${count(intake.applied)} · deleted ${count(intake.deleted)} · other language ${count(intake.language)}${settingsTerm}`;
       lines.push(intake.running
         ? `  - Listing intake: a step has been running since ${at(intake.startedAt)}${intake.reevaluation ? ' (judging held listings again)' : ''}. ${held}.`

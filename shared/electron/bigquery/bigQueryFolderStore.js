@@ -784,6 +784,23 @@ function chainFor(spec, rel, reps, sha) {
 }
 
 /**
+ * The size of version `sha` of `rel` when `rows` (metadata rows of
+ * folder_files, as APPEND_VERSIONS_SQL selects them) hold every chunk of it and
+ * of every segment it is built on; null otherwise. A tombstone loaded after it
+ * does not matter: its chunks stay, and readBigQueryLazyFiles reads them.
+ */
+export function folderVersionHeld(rows, rel, sha) {
+  const reps = appendVersions((Array.isArray(rows) ? rows : []).filter(row => row?.rel_path === rel)).get(rel);
+  if (!reps || !sha) return null;
+  try {
+    const chain = chainFor(null, rel, reps, sha);
+    return chain[chain.length - 1].size;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Files of a lazy folder as BigQuery holds them: `targets` is [[relPath, sha]];
  * resolves to Map relPath -> Buffer. Every sha in each append chain is checked.
  * `meta` is the phase-1 rows of an earlier read, reused when it names the version.

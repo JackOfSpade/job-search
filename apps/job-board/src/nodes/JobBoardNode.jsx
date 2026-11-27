@@ -1721,6 +1721,13 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
             canvasFilePath, nodeId: id, streamIds,
             deletedKeys: Array.isArray(dismissedKeysRef.current) ? dismissedKeysRef.current : [],
             careerSnapshotId: boardCareerSnapshotIdForIntake,
+            // A listing with a card on this Board, and the preference override's pool while it is on,
+            // keep their text on disk; the host trims only hidden rows BigQuery is confirmed to hold.
+            trim: {
+              protectedKeys: getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id && typeof node.data?.listingStreamKey === 'string')
+                .map(node => node.data.listingStreamKey),
+              overrideActive: intakeOverrideActiveRef.current === true,
+            },
           });
           if (stopped) return;
           if (!result?.success) throw new Error(result?.error || 'The Job Board could not take new listings.');
@@ -1750,7 +1757,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       stopped = true; if (timer) clearTimeout(timer); setIntakeBacklog(false); setIntakeChecking(false);
       if (intakeRefreshRef.current === poll) intakeRefreshRef.current = null;
     };
-  }, [boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, id, intakeStreamKey]);
+  }, [boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, getNodes, id, intakeStreamKey]);
   // Board preferences just turned on: read the listings below 70 and those ruled out now, not at the next change.
   useEffect(() => {
     intakeOverrideActiveRef.current = intakeOverrideActive;

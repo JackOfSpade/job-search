@@ -746,6 +746,55 @@ export async function readJobListingStreamIndex(root, streamId) {
   };
 }
 
+const KEY_FIELD = /"key":("(?:[^"\\]|\\.)*")/gu;
+
+/**
+ * Where listings with text sit in the stream's local day files, for the Job
+ * Board's body trimmer (apps/job-board/electron/ipc/jobs/boardBodyTrim.js).
+ * For each of `keys`, the first record with text that `accept(key, job)`
+ * takes: { day, relPath, offset, end } (bytes; `end` is just past its newline;
+ * relPath is the day file's path under `root`). Only the days the send index
+ * names for a key are read, and a day only BigQuery holds is not fetched: its
+ * keys are simply not found. Null without a usable send index.
+ */
+export async function locateJobListingStreamRecords(root, streamId, keys, { accept = () => true } = {}) {
+  const dir = streamDir(root, streamId);
+  if (!dir) return null;
+  const wanted = new Set((Array.isArray(keys) ? keys : [...(keys || [])]).filter(key => typeof key === 'string' && key));
+  const view = await streamDays(dir);
+  if (view.hooks) await view.hooks.ensure(dir, JOB_LISTING_STREAM_INDEX_FILE);
+  const index = await readSendIndex(dir);
+  if (index.missing || index.invalid || !(await indexFits(dir, view, index.through))) return null;
+  const merged = foldIndex(index, indexDelta((await scanStreamFrom(dir, view, index.through)).records));
+  const found = new Map();
+  const prefix = path.basename(dir);
+  for (const day of view.days) {
+    const dayKeys = merged.text.get(day);
+    if (!dayKeys || ![...wanted].some(key => !found.has(key) && dayKeys.has(key))) continue;
+    let buffer;
+    try { buffer = await fs.promises.readFile(path.join(dir, dayName(day))); } catch { continue; }
+    for (let start = 0; start < buffer.length;) {
+      const end = buffer.indexOf(0x0a, start);
+      if (end === -1) break;
+      const line = buffer.toString('utf8', start, end);
+      const lineStart = start;
+      start = end + 1;
+      let named = false;
+      for (const match of line.matchAll(KEY_FIELD)) {
+        try { const key = JSON.parse(match[1]); if (wanted.has(key) && !found.has(key)) { named = true; break; } } catch { /* not a key */ }
+      }
+      if (!named) continue;
+      let record = null;
+      try { record = JSON.parse(line); } catch { record = null; }
+      if (!record || typeof record.key !== 'string' || !wanted.has(record.key) || found.has(record.key) || !record.job || !listingHasText(record.job)) continue;
+      if (!accept(record.key, record.job)) continue;
+      found.set(record.key, { day, relPath: `${prefix}/${dayName(day)}`, offset: lineStart, end: end + 1 });
+    }
+    if (found.size === wanted.size) break;
+  }
+  return found;
+}
+
 /** Remove day files older than the retention age. Returns how many were removed. */
 export async function pruneJobListingStream(root, streamId, { now, maxAgeMs = JOB_LISTING_STREAM_RETENTION_MS } = {}) {
   const dir = streamDir(root, streamId);

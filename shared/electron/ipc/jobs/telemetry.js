@@ -198,7 +198,7 @@ export const BOARD_RESEARCH_COUNTS = ['ts', 'minFitScore', 'total', 'eligible', 
 
 // Counts and timings of the Board's latest intake step that had listings to judge.
 export const BOARD_INTAKE_COUNTS = ['ts', 'startedAt', 'durationMs', 'read', 'unchanged', 'scored', 'filtered', 'waiting', 'unscored', 'seen', 'applied',
-  'deleted', 'language', 'role', 'settings', 'remaining', 'heldScored', 'heldFiltered', 'heldWaiting', 'heldUnscored', 'newestStatusAt'];
+  'deleted', 'language', 'role', 'settings', 'remaining', 'heldScored', 'heldFiltered', 'heldWaiting', 'heldUnscored', 'heldBodyTrimmed', 'heldBodyUnavailable', 'newestStatusAt'];
 
 export const BOARD_LOCATION_COUNTS = ['postings', 'jobs', 'handoffs', 'cacheHit', 'overflowPostings', 'noIdentityJobs',
   'resolved', 'foundUnresolved', 'rejected', 'notFound', 'failed', 'interrupted'];

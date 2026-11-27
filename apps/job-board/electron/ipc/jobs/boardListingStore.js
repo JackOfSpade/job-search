@@ -170,6 +170,44 @@ export function continuedBoardRun(previous, next) {
     ? { ...run, jobPreferencePlan: previous.jobPreferencePlan } : run;
 }
 
+/**
+ * The listing text a Board row may hand back to BigQuery once BigQuery is
+ * confirmed to hold it (boardBodyTrim.js): a row that is never shown keeps its
+ * identity and judgement, and its job carries `bodyTrim` in place of these.
+ */
+export const BOARD_BODY_FIELDS = Object.freeze(['description', 'snippet', 'fullText']);
+
+/** True when a row's job had its text trimmed (it is fetched back from BigQuery before any judgement). */
+export function boardJobBodyTrimmed(job) {
+  return !!job && typeof job === 'object' && !!job.bodyTrim && typeof job.bodyTrim === 'object' && !Array.isArray(job.bodyTrim);
+}
+
+/** The text fields a job carries (only those present), as trimming removes and a restore puts back. */
+export function boardJobBodyOf(job) {
+  const body = {};
+  for (const field of BOARD_BODY_FIELDS) if (job && job[field] !== undefined) body[field] = job[field];
+  return body;
+}
+
+/** True when `job` carries exactly `body` in its text fields. */
+export function boardSameBody(job, body) {
+  return BOARD_BODY_FIELDS.every(field => (job?.[field] === undefined ? body?.[field] === undefined : job[field] === body?.[field]));
+}
+
+/** A job without its text fields, carrying `bodyTrim` (where BigQuery holds them) instead. */
+export function boardTrimmedJob(job, bodyTrim) {
+  const rest = {};
+  for (const [key, value] of Object.entries(job || {})) if (!BOARD_BODY_FIELDS.includes(key) && key !== 'bodyTrim') rest[key] = value;
+  return { ...rest, bodyTrim };
+}
+
+/** A trimmed job with its text fields back (the marker goes). */
+export function boardRestoredJob(job, body) {
+  const rest = {};
+  for (const [key, value] of Object.entries(job || {})) if (!BOARD_BODY_FIELDS.includes(key) && key !== 'bodyTrim') rest[key] = value;
+  return { ...rest, ...body };
+}
+
 /** What a listing says, for telling an unchanged re-read from a real change. */
 export function boardListingMark(job) {
   return crypto.createHash('sha1').update(listingContentText(job)).digest('hex');
@@ -304,6 +342,54 @@ export async function appendBoardListingRecords(storePath, records, { now } = {}
 }
 
 /**
+ * Append records built from the current record inside the same serialized
+ * write as every other append, so `build(state)` sees exactly the record the
+ * lines land on (a compare and set). A record with its own `at` keeps it (a
+ * trimmed body is not a new judgement); the others are stamped `now`.
+ * Resolves to { state, appended }.
+ */
+export async function appendBoardListingRecordsWith(storePath, build, { now } = {}) {
+  const at = Number(now);
+  if (typeof storePath !== 'string' || !storePath) throw new Error('A Board listing store path is required.');
+  if (!Number.isFinite(at)) throw new Error('A timestamp is required to save Board listings.');
+  return serialized(storePath, async () => {
+    const state = await loadBoardListingState(storePath);
+    const built = await build(state);
+    const list = (Array.isArray(built) ? built : []).filter(record => record && typeof record === 'object' && typeof record.t === 'string');
+    if (list.length === 0) return { state, appended: 0 };
+    const stamped = list.map(record => ({ ...record, at: Number(record.at) > 0 ? Number(record.at) : at }));
+    const handle = await fs.promises.open(storePath, 'a+', 0o600);
+    try {
+      const { size } = await handle.stat();
+      let separator = '';
+      if (size > 0) {
+        const last = Buffer.alloc(1);
+        await handle.read(last, 0, 1, size - 1);
+        if (last[0] !== 0x0a) separator = '\n';
+      }
+      await handle.writeFile(`${separator}${stamped.map(record => JSON.stringify(record)).join('\n')}\n`, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    for (const record of stamped) applyRecord(state, record);
+    cache.set(storePath, { signature: await fileSignature(storePath), state });
+    return { state, appended: stamped.length };
+  });
+}
+
+/** The row line of a folded row, as a compaction writes it (with its own `at`). */
+export function boardRowRecord(row) {
+  return {
+    t: 'row', key: row.key, streamId: row.streamId, runId: row.runId, state: row.state,
+    ...(row.reason ? { reason: row.reason } : {}), mark: row.mark, ...(row.planKey ? { planKey: row.planKey } : {}),
+    ...(row.verdicts ? { verdicts: row.verdicts } : {}), ...(row.scores ? { scores: row.scores } : {}),
+    ...(row.originMemberId ? { originMemberId: row.originMemberId } : {}),
+    ...(row.job ? { job: row.job } : {}), ...(row.at ? { at: row.at } : {}),
+  };
+}
+
+/**
  * The newest record per key of a folded Board record, in the order a compacted
  * file holds them: runs, rows, statuses, then positions (never a position
  * ahead of its rows). Records with no time of their own are stamped `at`.
@@ -391,10 +477,17 @@ export function summarizeBoardListingState(state) {
   const dropped = {};
   // Scored listings kept but not shown as cards (best score below 70).
   let hiddenBelowThreshold = 0;
+  // Rows whose text BigQuery holds instead, and those whose text could not be fetched back.
+  let bodyTrimmed = 0;
+  let bodyUnavailable = 0;
   for (const row of state?.rows?.values?.() || []) {
     counts[row.state] = (counts[row.state] || 0) + 1;
     if (row.state === 'dropped' && row.reason) dropped[row.reason] = (dropped[row.reason] || 0) + 1;
     if (row.state === 'scored' && row.job && !boardRowShown(row)) hiddenBelowThreshold += 1;
+    if (boardJobBodyTrimmed(row.job)) {
+      bodyTrimmed += 1;
+      if (row.job.bodyTrim.unavailable) bodyUnavailable += 1;
+    }
   }
-  return { ...counts, droppedByReason: dropped, hiddenBelowThreshold, total: state?.rows?.size || 0 };
+  return { ...counts, droppedByReason: dropped, hiddenBelowThreshold, bodyTrimmed, bodyUnavailable, total: state?.rows?.size || 0 };
 }
