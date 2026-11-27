@@ -2448,16 +2448,21 @@ each day's new cards deleted each evening; hourly trim pass):
 |---|---:|---:|---:|---:|---:|
 | Open for 30 days (checkpoints only) | 209 MB | 14 MB | 76 MB | 1.8 MB/day | 0 h |
 | Quit every night | 209 MB | 18 MB | 76 MB | 1.8 MB/day | 0 h |
-| BigQuery down days 10-13 | 209 MB | 14 MB | 76 MB | 1.8 MB/day | 34 h, drained by day 14 |
+| BigQuery down days 10-13 | 209 MB | 14 MB | 76 MB | 1.8 MB/day | 34 h, drained by day 14; 1 toast |
+| No deletions, until full | 209 MB | 20 MB | 117 MB | 3.1 MB/day | from day 45 at 154 MB; 1 toast; up to 7.7k waiting; drained the day deletions began |
+| No deletions, BigQuery never reachable | 239 MB | 239 MB | 239 MB | stopped at the ceiling | from day 1; 1 toast for 30 days; 1.4k waiting on day 1, 112k on day 30 |
 
-Every streamed listing has a row at the end, and every stub's job comes back
-byte for byte. A second case fills a Board with rows that cannot be stubbed:
+Where the user deletes cards no toast shows and nothing waits at the end of
+any day. Every streamed listing not yet taken waits, unread, in the stream:
+the rows taken are always the oldest listings, with none skipped. Every
+stub's job comes back byte for byte, and a restart measures the same record. A second case fills a Board with rows that cannot be stubbed:
 it stops, nothing is read, and after deletions (through one Combine) the
 waiting listings are taken oldest first with none skipped.
 
 **Limit.** The growth after stubbing is the stubs themselves (about 3k a day
 at 630 B) and the kept cards. At 1.8 MB a day the 160 MB cap is reached
-about 75 days after the first push without other action. The follow-ups that
+about 75 days after the first push without other action; a user who deletes
+no cards grows 3.1 MB a day and reaches it on about day 45. The follow-ups that
 raise it are the line-by-line read and encode (then the cap can rise to
 400 MB, about 7 months), or a smaller stub (the store, scope and the second
 mark are redundant, about 150 B).

@@ -6,7 +6,8 @@
 // stubbable in the same session; the whole job comes back in one day-pruned
 // query; the owner's two-member scenario is unaffected; cards deleted through
 // one Combine give their space back; and a 30-day simulation on the measured
-// numbers never leaves the Board stuck full.
+// numbers never leaves the Board stuck full while the user deletes cards (one
+// who deletes none gets one sticky toast and waiting listings, none lost).
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -29,6 +30,8 @@ import { runBoardBodyTrimPass } from '../../apps/job-board/electron/ipc/jobs/boa
 import { BOARD_JOB_RESTORE_SQL, boardBodyQueries, createBoardBodySources, restoreBoardRowBodies } from '../../apps/job-board/electron/ipc/jobs/boardBodyRestore.js';
 import { boardCapacityRecords, boardLiveCapacity, boardLiveReadLimit } from '../../apps/job-board/electron/ipc/jobs/boardLiveCap.js';
 import { boardBodyTrimRunning, boardDeletedRowRecords, boardShownRows, registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
+import { boardCapacityForWindow } from '../../apps/job-board/electron/ipc/jobs/boardLiveCap.js';
+import { boardFullToastPlan } from '../../apps/job-board/src/utils/boardFullToast.js';
 import { jobBoardIntakeDeletedRowKeys, setJobBoardIntakeState, forgetJobBoardIntake } from '../../apps/job-board/src/utils/jobBoardIntakeCache.js';
 import { fakeHotBigQuery } from './bigquery-record-set.js';
 
@@ -438,7 +441,7 @@ export default [
     },
   },
   {
-    name: 'board row stub (simulation): 30 days at the measured rates (208 MB start, 3.8k keys a day, 13-20 KB a row) keep the Board under its cap, lose nothing, and drain waiting listings after an outage',
+    name: 'board row stub (simulation): 30 days at the measured rates (208 MB start, 3.8k keys a day, 13-20 KB a row): a user who deletes cards is never stuck full, one who deletes none gets one toast and waiting listings, nothing is lost, and waiting listings drain after an outage',
     async run() {
       // Scaled 1:100 in keys (each row keeps its real size): the 160 MB cap is 1.6 MB, 3.8k keys a day are 38.
       const SCALE = 100;
@@ -448,7 +451,17 @@ export default [
       const BODY = 'Owns SQL models, dashboards and pipelines with the analytics team. '.repeat(200); // about 13 KB
       const big = n => ({ ...job(n), snippet: BODY });
       const report = [];
-      for (const scenario of ['open for 30 days', 'quit every night', 'BigQuery down on days 10-13']) {
+      // Who deletes cards, when BigQuery is reachable, and how long the run is. The no-deletion user on a reachable
+      // BigQuery runs on until the cap (about 2.5 months) so its one toast is seen; its first 30 days are reported too.
+      const scenarios = [
+        { scenario: 'open for 30 days', deletes: true, days: 30, down: () => false },
+        { scenario: 'quit every night', deletes: true, days: 30, down: () => false, quit: true },
+        { scenario: 'BigQuery down on days 10-13', deletes: true, days: 30, down: day => day >= 10 && day < 14 },
+        { scenario: 'no deletions, open until full', deletes: false, days: 120, down: () => false, untilFull: true },
+        { scenario: 'no deletions, BigQuery never reachable', deletes: false, days: 30, down: () => true },
+      ];
+      const mb = bytes => Math.round(bytes * SCALE / 1048576);
+      for (const { scenario, deletes, days, down, quit = false, untilFull = false } of scenarios) {
         const dir = tempDir();
         try {
           const streamRoot = path.join(dir, 'streams');
@@ -493,8 +506,20 @@ export default [
           let lastStoppedDay = null;
           let pushes = 0;
           const daily = [];
-          for (let day = 0; day < 30; day += 1) {
-            const bigQueryUp = !(scenario.startsWith('BigQuery down') && day >= 10 && day < 14);
+          const waitingByDay = [];
+          let toastSaved = null; // the Board node's boardFullToast
+          let toasts = 0;
+          let toastHours = 0;
+          let fullDay = null;
+          let dayCount = 0;
+          let toastsBeforeDeleting = null;
+          let waitingAtFirstDelete = 0;
+          for (let day = 0; day < days; day += 1) {
+            dayCount = day + 1;
+            const bigQueryUp = !down(day);
+            // The no-deletion user starts deleting cards three days after the Board fills.
+            const deleting = deletes || (untilFull && fullDay !== null && day >= fullDay + 3);
+            if (deleting && !deletes && toastsBeforeDeleting === null) { toastsBeforeDeleting = toasts; waitingAtFirstDelete = waitingByDay[waitingByDay.length - 1]; }
             for (let hour = 0; hour < 24; hour += 1) {
               clock = Math.max(clock, T0 + day * DAY + hour * 3600 * 1000);
               // Scrapes in 8 working hours: 38 keys a day.
@@ -514,9 +539,14 @@ export default [
                 const result = await runBoardIntakeStep({ streamIds: ['search-1'], state, deps, liveBytesLimit: boardLiveReadLimit(boardLiveCapacity(state, { limits })) });
                 await compactBoardListingStore(storePath, { now: (clock += 1) });
                 const after = boardLiveCapacity(await loadBoardListingState(storePath), { limits, stoppedNow: !!result.full });
-                const episode = boardCapacityRecords(after, clock);
+                const capacityAt = clock; // the handler saves the episode and tells the window with one time
+                const episode = boardCapacityRecords(after, capacityAt);
                 if (episode.length) await appendBoardListingRecords(storePath, episode, { now: (clock += 1) });
                 if (after.stopped) stoppedThisHour = true;
+                // The window's toast (sticky, once an episode; boardFullToast.js).
+                const plan = boardFullToastPlan({ capacity: boardCapacityForWindow(after, capacityAt), saved: toastSaved, now: clock });
+                if (plan.markShown) { toasts += 1; toastSaved = { episode: plan.episode, shownAt: clock }; }
+                if (again === 0 && plan.show) toastHours += 1;
                 nearCap = after.liveBytes >= CAP * 0.9;
                 peak = Math.max(peak, after.liveBytes);
                 if (result.done || result.full) break;
@@ -531,39 +561,79 @@ export default [
                 }
                 if (pass.stubbed > 0) stubsMade = true;
                 // A quit pushes everything.
-                if (scenario === 'quit every night' && hour === 23) { memory.push(await loadBoardListingState(storePath), clock); pushes += 1; }
+                if (quit && hour === 23) { memory.push(await loadBoardListingState(storePath), clock); pushes += 1; }
               }
               // Evenings: the user deletes about half of the day's new cards, then a Combine runs.
-              if (hour === 18) {
+              if (deleting && hour === 18) {
                 const shown = boardShownRows(await loadBoardListingState(storePath)).rows.map(row => row.listingStreamKey).filter(key => !deleted.has(key));
                 shown.filter((_key, index) => index % 2 === 0).forEach(key => deleted.add(key));
                 deletedThroughCombine = [...deleted];
               }
             }
-            daily.push((await loadBoardListingState(storePath)).liveBytes);
+            const endOfDay = await loadBoardListingState(storePath);
+            daily.push(endOfDay.liveBytes);
+            waitingByDay.push(streamed.filter(key => !endOfDay.rows.has(key)).length);
+            if (stoppedHours > 0 && fullDay === null) fullDay = day;
+            if (untilFull && fullDay !== null && day >= Math.max(29, fullDay + 6)) break;
           }
           const final = await loadBoardListingState(storePath);
           const summary = summarizeBoardListingState(final);
-          report.push(`${scenario}: start ${(startBytes * SCALE / 1048576).toFixed(0)} MB, peak ${(peak * SCALE / 1048576).toFixed(0)} MB, day 30 ${(final.liveBytes * SCALE / 1048576).toFixed(0)} MB (cap 160), `
-            + `${summary.bodyStubbed} stubs, ${pushes} pushes, stopped ${stoppedHours} h; day 2 ${(daily[1] * SCALE / 1048576).toFixed(0)} MB, `
-            + `growth ${(((daily[29] - daily[2]) / 27) * SCALE / 1048576).toFixed(2)} MB a day; stub line ${Math.round([...final.rows.values()].filter(row => boardJobStubbed(row.job)).reduce((sum, row) => sum + lineBytes(row), 0) / Math.max(1, summary.bodyStubbed))} B; `
-            + `whole hidden rows ${[...final.rows.values()].filter(row => row.job && !boardJobBodyTrimmed(row.job) && !boardRowShown(row)).length}`);
-          // Nothing lost: every streamed listing has a row, every stub's whole job comes back exactly.
-          for (const key of streamed) assert.ok(final.rows.has(key), `${scenario}: ${key} was taken`);
+          const at30 = daily[Math.min(29, daily.length - 1)];
+          const perDay = (at30 - daily[2]) / (Math.min(29, daily.length - 1) - 2);
+          report.push(`${scenario}: ${dayCount} days, start ${mb(startBytes)} MB, peak ${mb(peak)} MB, day 2 ${mb(daily[1])} MB, day 30 ${mb(at30)} MB, last day ${mb(final.liveBytes)} MB (cap 160, ceiling 240); `
+            + `growth ${(perDay * SCALE / 1048576).toFixed(2)} MB a day; ${summary.bodyStubbed} stubs (${Math.round([...final.rows.values()].filter(row => boardJobStubbed(row.job)).reduce((sum, row) => sum + lineBytes(row), 0) / Math.max(1, summary.bodyStubbed))} B a line), `
+            + `${pushes} pushes, stopped ${stoppedHours} h${fullDay !== null ? ` (first on day ${fullDay + 1})` : ''}, ${toasts} toast(s) shown, visible ${toastHours} h; `
+            + `live MB by day ${daily.map(mb).join(',')}; waiting by day (x${SCALE}) ${waitingByDay.map(w => w * SCALE).join(',')}`);
+          if (process.env.BOARD_SIM_DEBUG) process.stderr.write(`${report[report.length - 1]}\n`);
+          // Nothing lost: the rows taken are the oldest streamed listings, and every other one still waits, unread, in the stream.
+          const taken = streamed.filter(key => final.rows.has(key));
+          assert.deepEqual(taken, streamed.slice(0, taken.length), `${scenario}: listings are taken oldest first, none skipped`);
+          const unread = [];
+          for (let position = final.positions.get('search-1') || null, atEnd = false; !atEnd;) {
+            const read = await readJobListingStream(streamRoot, 'search-1', position, { limit: 500 });
+            unread.push(...read.records.filter(record => record.type === 'listing').map(record => record.key));
+            ({ position, atEnd } = read);
+          }
+          assert.deepEqual(unread, streamed.slice(taken.length), `${scenario}: every listing not taken waits in the stream`);
+          // Every stub's whole job comes back exactly.
           const stubs = [...final.rows.values()].filter(row => boardJobStubbed(row.job));
-          const back = await restoreBoardRowBodies(stubs, { client: memory.client });
-          assert.equal(back.unavailable.size, 0, scenario);
-          for (const row of stubs) assert.equal(sha256(JSON.stringify(back.restored.get(row.key))), row.job.bodyTrim.from.jobSha);
-          // Day 2 on (the first push done), the live size stays under the cap; growth after day 2 leaves room for months.
-          assert.ok(Math.max(...daily.slice(1)) < CAP, `${scenario}: ${daily.slice(1).map(b => Math.round(b * SCALE / 1048576)).join(',')}`);
+          if (stubs.length) {
+            const back = await restoreBoardRowBodies(stubs, { client: memory.client });
+            assert.equal(back.unavailable.size, 0, scenario);
+            for (const row of stubs) assert.equal(sha256(JSON.stringify(back.restored.get(row.key))), row.job.bodyTrim.from.jobSha);
+          }
+          // A restart measures the same record.
+          assert.equal(foldBoardListingText(fs.readFileSync(storePath, 'utf8')).liveBytes, final.liveBytes, `${scenario}: a restart measures the same`);
+          if (deletes) {
+            // Day 2 on (the first push done), the live size stays under the cap.
+            assert.ok(Math.max(...daily.slice(1)) < CAP, `${scenario}: ${daily.slice(1).map(mb).join(',')}`);
+            assert.equal(waitingByDay[waitingByDay.length - 1], 0, `${scenario}: nothing waits at the end`);
+          }
           if (scenario.startsWith('BigQuery down')) {
             assert.ok(stoppedHours > 0, 'without BigQuery new rows cannot be stubbed and the Board fills');
             assert.ok(lastStoppedDay <= 14, 'once BigQuery is back the waiting listings drain');
-          } else {
+            assert.ok(toasts <= 1, 'one toast for the outage');
+          } else if (deletes) {
             assert.equal(stoppedHours, 0, `${scenario}: never full in normal use`);
+            assert.equal(toasts, 0, `${scenario}: no toast`);
             assert.ok(peak < CEILING, scenario);
-            const perDay = (daily[29] - daily[2]) / 27;
-            assert.ok(daily[29] + perDay * 30 < CAP, `${scenario}: 30 more days still fit (${Math.round(perDay * SCALE / 1048576)} MB a day)`);
+            assert.ok(at30 + perDay * 30 < CAP, `${scenario}: 30 more days still fit (${mb(perDay)} MB a day)`);
+          } else if (untilFull) {
+            // Never full in the first 30 days; then full at the cap with one sticky toast while listings wait;
+            // once the user deletes cards (through a Combine) the waiting listings drain.
+            assert.ok(fullDay >= 30, `${scenario}: not full in the first 30 days (full on day ${fullDay + 1})`);
+            assert.ok(Math.max(...daily.slice(1)) < CAP * 1.02, `${scenario}: it stops at the cap`);
+            assert.equal(toastsBeforeDeleting, 1, `${scenario}: one toast while full`);
+            assert.ok(waitingAtFirstDelete > 0, `${scenario}: listings waited while full`);
+            assert.equal(waitingByDay[waitingByDay.length - 1], 0, `${scenario}: after deletions nothing waits`);
+            assert.ok(daily[daily.length - 1] < CAP, scenario);
+          } else {
+            // No stub can be made: the 240 MB ceiling applies, the Board stops there with one sticky toast, and listings wait.
+            assert.equal(summary.bodyStubbed, 0);
+            assert.ok(stoppedHours > 0 && toasts === 1, `${scenario}: one toast (${toasts})`);
+            assert.ok(Math.max(...daily) < CEILING * 1.02, `${scenario}: it stops at the ceiling`);
+            assert.ok(waitingByDay[waitingByDay.length - 1] > 0, `${scenario}: listings wait`);
+            assert.ok(toastHours >= stoppedHours - 1, `${scenario}: the toast stays while stopped`);
           }
         } finally { fs.rmSync(dir, { recursive: true, force: true }); }
       }
