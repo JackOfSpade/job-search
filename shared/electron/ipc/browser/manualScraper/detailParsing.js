@@ -692,7 +692,7 @@ export function mergeGlassdoorPanelDetail(job, { domText = '', responseDetail = 
   const mergedJob = {
     ...job,
     ...(description ? { snippet: description, descriptionCapture: panelText ? 'glassdoor-panel-dom' : 'glassdoor-panel-response-json' } : {}),
-    ...(salaryRecovered ? { salary: responseSalary, salaryProvenance: ['posted', 'estimated'].includes(responseDetail?.salaryProvenance) ? responseDetail.salaryProvenance : 'unknown' } : {}),
+    ...(salaryRecovered ? { salaryRecoveredByDetail: true, salary: responseSalary, salaryProvenance: ['posted', 'estimated'].includes(responseDetail?.salaryProvenance) ? responseDetail.salaryProvenance : 'unknown' } : {}),
     ...(postedRecovered ? { posted: String(responseDetail.posted).trim() } : {}),
     ...(companyRecovered ? { company: String(responseDetail.company).trim() } : {}),
   };

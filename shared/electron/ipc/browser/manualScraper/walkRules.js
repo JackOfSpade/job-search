@@ -315,7 +315,7 @@ export function archivedPostingRow(card, archive) {
     snippet: text,
     descriptionSource: 'archive',
     ...(archive.descriptionCapture ? { descriptionCapture: archive.descriptionCapture } : {}),
-    ...(archive.salary ? { salary: archive.salary, salaryProvenance: archive.salaryProvenance || 'unknown' } : {}),
+    ...(archive.salary ? { salaryRecoveredByDetail: true, salary: archive.salary, salaryProvenance: archive.salaryProvenance || 'unknown' } : {}),
     ...(archive.listingLiveness ? { listingLiveness: archive.listingLiveness } : {}),
   };
   delete row.descriptionDeferredReason;

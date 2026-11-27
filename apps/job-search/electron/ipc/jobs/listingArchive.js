@@ -210,9 +210,9 @@ export function buildListingRecord(job, { searchKey = null, searchKeys = [], rea
       title: job.title ?? null, company: job.company ?? null, location: job.location ?? null,
       url: job.url ?? null, googleCardUrl: job.googleCardUrl ?? null, jobkey: job.jobkey ?? null,
       posted: job.posted ?? null,
-      // Recovered by the detail read on some routes (Glassdoor): a served row must carry what a live read would.
-      salary: job.salary ?? null,
-      salaryProvenance: job.salaryProvenance ?? null,
+      // Kept only when the detail read recovered it (Glassdoor): a list card's own salary is never stored,
+      // so a served row carries what a live read would add and nothing the card itself showed on another day.
+      ...(job.salaryRecoveredByDetail === true && job.salary ? { salary: job.salary, salaryProvenance: job.salaryProvenance ?? null, salaryRecovered: true } : {}),
     },
     readShape: ARCHIVE_READ_SHAPE,
     postedAbsolute: absolutePostedAt(job.posted, platform),
@@ -232,7 +232,7 @@ export function structuralDropReason(job, drop) {
   return null;
 }
 
-export function buildTombstoneRecord(job, { reason, at, adapterVersion = null, runId = null } = {}) {
+export function buildTombstoneRecord(job, { reason, at, adapterVersion = null, runId = null, searchKey = null } = {}) {
   const platform = job?.source;
   const listingKey = archiveListingKey(job, platform);
   const time = finiteMs(at);
@@ -244,6 +244,8 @@ export function buildTombstoneRecord(job, { reason, at, adapterVersion = null, r
     schemaVersion: ARCHIVE_RECORD_SCHEMA_VERSION,
     kind: 'tombstone',
     platform, listingKey, adapterVersion: version,
+    // The snapshot query matches by search key, so a tombstone must carry one to be the latest row for its listing.
+    searchKey: searchKey || null,
     reason,
     finalHostClass: evidence?.finalHostClass ?? null,
     scrapedAt: new Date(time).toISOString(),
@@ -470,7 +472,7 @@ export function evaluateArchiveServe({ card, record, platform, now = Date.now() 
   if (now - scrapedMs > (dated ? platformTtl : Math.min(platformTtl, ARCHIVE_TEXT_TTL_NO_DATE_MS))) return no('stale');
   // What the live detail read adds to the card: the salary, when the card's own is unusable.
   const fields = { text: record.text, descriptionCapture: record.descriptionCapture ?? null, listingLiveness: stamp };
-  if (!(parseSalaryToNumeric(card?.salary) > 0) && parseSalaryToNumeric(archived.salary) > 0) {
+  if (archived.salaryRecovered === true && !(parseSalaryToNumeric(card?.salary) > 0) && parseSalaryToNumeric(archived.salary) > 0) {
     fields.salary = archived.salary;
     fields.salaryProvenance = ['posted', 'estimated'].includes(archived.salaryProvenance) ? archived.salaryProvenance : 'unknown';
   }
@@ -698,7 +700,7 @@ export function createListingArchiveRun({
         const reason = row ? structuralDropReason(row, drop) : null;
         if (reason) tombs.push({ row, reason });
       }
-      await writeInChunks(tombs, ({ row, reason }) => buildTombstoneRecord(row, { reason, at: readAtByKey.get(archiveListingKey(row, row.source)) || startedAt, runId }));
+      await writeInChunks(tombs, ({ row, reason }) => buildTombstoneRecord(row, { reason, at: readAtByKey.get(archiveListingKey(row, row.source)) || startedAt, runId, searchKey: keyForPairs(row.source, row.pairIndexes) }));
     } catch (error) { warnOnce(error); }
   };
 

@@ -143,17 +143,57 @@ export default [
       const row = archivedPostingRow(c, evaluate(c, { ...base, listingLiveness: fresh }).fields);
       assert.deepEqual(row.listingLiveness, fresh);
       // Salary the live panel read recovers is carried when the card has none, and never overrides the card's own.
-      const withSalary = recordOf(liveRead(c, { salary: '$120K - $150K', salaryProvenance: 'posted' }));
+      const withSalary = recordOf(liveRead(c, { salary: '$120K - $150K', salaryProvenance: 'posted', salaryRecoveredByDetail: true }));
       assert.equal(evaluate(c, withSalary).fields.salary, '$120K - $150K');
       assert.equal(evaluate(c, withSalary).fields.salaryProvenance, 'posted');
       assert.equal(evaluate({ ...c, salary: '$130K - $140K' }, withSalary).fields.salary, undefined);
     },
   },
   {
+    name: 'serving rules: a salary that was only the list card\'s own chip is never stored or served',
+    run() {
+      const c = card(7);
+      const chipRead = liveRead(c, { salary: '$90K - $110K', salaryProvenance: 'estimated' });
+      const record = recordOf(chipRead);
+      assert.equal(record.card.salary, undefined, 'a card-chip salary is not archived');
+      assert.equal(evaluate(c, record).serve, true);
+      assert.equal(evaluate(c, record).fields.salary, undefined, 'today\'s card has no chip and a live read would add none');
+    },
+  },
+  {
+    name: 'tombstone through the snapshot filter: a later tombstone overrides an older detail record for the same search key',
+    async run() {
+      const c = card(8);
+      const detail = recordOf(liveRead(c), T0 - 3 * DAY);
+      const store = [detail];
+      // The same semantics as the store query: match by search key or listing key, latest row per listing key wins.
+      const load = async ({ searchKeys = [], listingKeys = [] }) => {
+        const latest = new Map();
+        for (const r of store.filter(r => searchKeys.includes(r.searchKey) || listingKeys.includes(r.listingKey))) {
+          const prev = latest.get(r.listingKey);
+          if (!prev || Date.parse(r.scrapedAt) >= Date.parse(prev.scrapedAt)) latest.set(r.listingKey, r);
+        }
+        return { ok: true, byListingKey: latest, rows: latest.size, durationMs: 1 };
+      };
+      const writer = makeRun([], { append: batch => { store.push(...batch); return batch.length; } }).run;
+      writer.noteRead('glassdoor', [c]);
+      const dropped = { ...liveRead(c), pairIndexes: [0], descriptionDeferredReason: 'indeed-page-unavailable' };
+      await writer.writeSettled({ rows: [], drops: [{ dropped, reason: 'dropped-settled' }] });
+      const tomb = store.find(r => r.kind === 'tombstone');
+      assert.ok(tomb, 'the structural drop is written as a tombstone');
+      assert.ok(tomb.searchKey, 'a tombstone carries the search key of the pairs that read it');
+      // The older detail record was stored under the same search key the pairs derive.
+      store[0] = { ...detail, searchKey: tomb.searchKey };
+      const { byListingKey } = await load({ searchKeys: [tomb.searchKey] });
+      assert.equal(byListingKey.get(detail.listingKey).kind, 'tombstone', 'the later tombstone is the latest row for its listing');
+      assert.equal(evaluate(c, byListingKey.get(detail.listingKey)).reason, 'tombstone');
+    },
+  },
+  {
     name: 'archive-on equals archive-off: the page rows match a live read field for field, with fewer detail opens',
     async run() {
       const cards = [card(1), card(2), card(3), card(4)];
-      const live = cards.map(c => liveRead(c, c.jobkey === 'gd-2' ? { salary: '$100K - $120K', salaryProvenance: 'posted' } : {}));
+      const live = cards.map(c => liveRead(c, c.jobkey === 'gd-2' ? { salary: '$100K - $120K', salaryProvenance: 'posted', salaryRecoveredByDetail: true } : {}));
       // Archive holds 1, 2 and 3; 3 was edited (title) since; 4 was never read.
       const records = [recordOf(live[0]), recordOf(live[1]), recordOf({ ...live[2], title: 'Data Engineer 3 (old title)' })];
       const openCount = async (prefillCards) => {
