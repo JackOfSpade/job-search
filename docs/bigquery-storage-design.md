@@ -1701,9 +1701,11 @@ summary and anomaly check over `run_telemetry`, and a weekly cost check.
 
 - **When.** In the Job Search app only, 90 s after the BigQuery folders are
   ready at start (`startBigQueryChecks`, `shared/electron/ipc/bigQueryChecks.js`).
-  The daily check runs when its last success is 24 h old or more, the cost check
-  when it is 7 days old or more, so most starts send no query. A failed check
-  keeps its last good result, records the error and retries at the next start.
+  It looks again hourly while the app stays open. Due-ness is by local day: the
+  daily check runs once a new full local day exists since the last checked one,
+  the cost check 7 local days after its last success, so most looks send no
+  query. A failed check keeps its last good result, records the error and
+  retries at the next start, or after 6 h while the app stays open.
   No BigQuery scheduled query is used: they would need a destination table
   (derived data) and bill the same bytes, while the in-app check costs nothing
   extra.

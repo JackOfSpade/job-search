@@ -16,8 +16,10 @@
  * billed 0 B). It is named explicitly so the model never drifts to TimesFM 3.0,
  * which moves to token pricing from 2026-12-01.
  *
- * Runs in the Job Search app at start, each check only when it is due (daily:
- * 24 h since its last success; cost: 7 days). Results and alerts are kept in a
+ * Runs in the Job Search app at start and then hourly while it stays open,
+ * each check only when it is due, by local day: the daily check once a new
+ * full local day exists since the last checked one; the cost check 7 local
+ * days after its last success. Results and alerts are kept in a
  * small JSON state (results of the checks, not a copy of any data), so the same
  * sticky toasts and bug-report lines come back after a restart. Nothing here
  * changes how a run behaves.
@@ -39,8 +41,14 @@ export const ANOMALY_MIN_HISTORY_DAYS = 14;
 // Days a catch-up check covers at most when the app was not opened for a while.
 export const ANOMALY_MAX_TARGET_DAYS = 7;
 export const SUMMARY_DAYS = 7;
-export const DAILY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const COST_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+// Local days between cost checks.
+export const COST_INTERVAL_DAYS = 7;
+// While the app stays open, how often it looks for a due check (no query unless one is due).
+export const CHECK_TICK_MS = 60 * 60 * 1000;
+// While the app stays open, a failed check waits this long before its retry
+// (a new start retries at once).
+export const CHECK_RETRY_MS = 6 * 60 * 60 * 1000;
 export const FREE_QUERY_BYTES = 1024 ** 4; // 1 TiB per month, per billing account.
 // A cost alert fires at half the free month, or when the pace would pass it.
 export const COST_ALERT_SHARE = 0.5;
@@ -400,20 +408,31 @@ export async function runCostCheck({ client, now }) {
   return { ok: true, error: null, ranAt: now, attemptAt: now, ...readCostRow(result.rows?.[0], { now }), bytesProcessed: num(result.bytesProcessed) };
 }
 
-export function checksDue(state, now) {
-  const lastDaily = Number(state?.daily?.ranAt) || 0;
+/**
+ * Which checks are due at `now`, by local day (never by 24 h elapsed, so an
+ * app opened a little earlier each day still checks each day). `retryAfterMs`
+ * holds back a check whose last attempt failed that recently (0: retry now).
+ */
+export function checksDue(state, now, { timeZone = 'UTC', retryAfterMs = 0 } = {}) {
+  const waiting = (check) => {
+    const attempt = Number(check?.attemptAt) || 0;
+    return Boolean(check?.error) && attempt > (Number(check?.ranAt) || 0) && now - attempt < retryAfterMs;
+  };
+  const lastTargetTo = Number(state?.daily?.ranAt) ? state.daily.targetTo ?? null : null;
+  const daily = anomalyWindows({ now, timeZone, lastTargetTo }) !== null && !waiting(state?.daily);
   const lastCost = Number(state?.cost?.ranAt) || 0;
-  return { daily: now - lastDaily >= DAILY_INTERVAL_MS, cost: now - lastCost >= COST_INTERVAL_MS };
+  const cost = (!lastCost || localDay(now, timeZone) >= addDays(localDay(lastCost, timeZone), COST_INTERVAL_DAYS)) && !waiting(state?.cost);
+  return { daily, cost };
 }
 
 /**
  * Run each check that is due, save the results and return the new state. A
  * failed check keeps its last good result, records the error, and is retried
- * at the next start. Never throws.
+ * at the next start (or, while open, after `retryAfterMs`). Never throws.
  */
-export async function runDueBigQueryChecks({ client, store, now = Date.now(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', log = () => {} } = {}) {
+export async function runDueBigQueryChecks({ client, store, now = Date.now(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', retryAfterMs = 0, log = () => {} } = {}) {
   const state = { ...store.read() };
-  const due = checksDue(state, now);
+  const due = checksDue(state, now, { timeZone, retryAfterMs });
   if (!due.daily && !due.cost) return { state, ran: [] };
   const ran = [];
   if (due.daily) {

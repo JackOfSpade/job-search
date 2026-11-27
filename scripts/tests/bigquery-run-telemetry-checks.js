@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   ANOMALY_MODEL, BIGQUERY_COST_SQL, COST_INTERVAL_MS, FREE_QUERY_BYTES, RUN_TELEMETRY_ANOMALY_SQL,
   anomalyWindows, anomalyWorthReporting, bigQueryChecksMarkdown, billingMonth, checkAlerts, costAlert,
-  createBigQueryChecksStore, readAnomalyRows, readCostRow, runDueBigQueryChecks,
+  CHECK_RETRY_MS, checksDue, createBigQueryChecksStore, readAnomalyRows, readCostRow, runDueBigQueryChecks,
 } from '../../shared/electron/bigquery/runTelemetryChecks.js';
 import { BIGQUERY_CHECKS_CHANGED_CHANNEL } from '../../shared/electron/ipc/bigQueryChecks.js';
 import { bigQueryCheckToast } from '../../shared/src/hooks/useBigQueryCheckAlerts.js';
@@ -150,6 +150,34 @@ export default [{
       // A week later the cost check is due again.
       assert.deepEqual((await runDueBigQueryChecks({ client: stubClient(), store: restarted, now: NOW + COST_INTERVAL_MS, timeZone: TZ })).ran, ['daily', 'cost']);
     });
+  },
+}, {
+  name: 'bigquery checks: due by local day, not 24 h elapsed; a failure waits before its in-app retry',
+  async run() {
+    await withScratch(async (file) => {
+      const store = createBigQueryChecksStore(file);
+      // Day 1 at 09:01:30 New York.
+      const day1 = Date.parse('2026-11-27T14:01:30Z');
+      await runDueBigQueryChecks({ client: stubClient(), store, now: day1, timeZone: TZ });
+      assert.deepEqual(checksDue(store.read(), day1 + HOUR, { timeZone: TZ }), { daily: false, cost: false }, 'same local day: nothing due');
+      // Day 2 at 08:59:30, under 24 h later: the daily check is due all the same.
+      const day2 = Date.parse('2026-11-28T13:59:30Z');
+      assert.deepEqual(checksDue(store.read(), day2, { timeZone: TZ }), { daily: true, cost: false });
+      // Left open past midnight: the hourly look finds it due.
+      assert.equal(checksDue(store.read(), Date.parse('2026-11-28T05:30:00Z'), { timeZone: TZ }).daily, true);
+      // The cost check: 7 local days after its last success, whatever the hour.
+      assert.equal(checksDue(store.read(), Date.parse('2026-12-04T05:30:00Z'), { timeZone: TZ }).cost, true);
+      assert.equal(checksDue(store.read(), Date.parse('2026-12-04T04:30:00Z'), { timeZone: TZ }).cost, false);
+      // A failure while open is retried after CHECK_RETRY_MS, a new start at once.
+      const failing = await runDueBigQueryChecks({ client: stubClient({ fail: 'anomalies' }), store, now: day2, timeZone: TZ });
+      assert.deepEqual(failing.ran, []);
+      assert.equal(checksDue(store.read(), day2 + HOUR, { timeZone: TZ, retryAfterMs: CHECK_RETRY_MS }).daily, false);
+      assert.equal(checksDue(store.read(), day2 + CHECK_RETRY_MS, { timeZone: TZ, retryAfterMs: CHECK_RETRY_MS }).daily, true);
+      assert.equal(checksDue(store.read(), day2 + HOUR, { timeZone: TZ }).daily, true);
+      await store.flush();
+    });
+    const ipc = read('shared/electron/ipc/bigQueryChecks.js');
+    assert.ok(/setInterval\(\(\) => \{ void runDueChecks\(\{ retryAfterMs: CHECK_RETRY_MS \}\); \}, tickMs\)/.test(ipc), 'an hourly look while the app stays open');
   },
 }, {
   name: 'bigquery checks: a failed query keeps the last good result, records the error, never throws, and retries next start',
