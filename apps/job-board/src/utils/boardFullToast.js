@@ -19,11 +19,18 @@ export const BOARD_FULL_TOAST_EVERY_MS = 24 * 60 * 60 * 1000;
 
 export const boardFullToastKey = boardId => `board-full:${boardId}`;
 
-/** The toast's words (docs/bigquery-storage-design.md, "Live-state cap", Toast). */
-export function boardFullToastContent() {
+/**
+ * The toast's words (docs/bigquery-storage-design.md, "Live-state cap", Toast).
+ * While Board preferences are on they read every saved listing in full, so
+ * the text of the listings kept below 70 stays on this computer and takes the
+ * room: clearing them is what makes room then, more than deleting cards.
+ */
+export function boardFullToastContent({ overrideActive = false } = {}) {
   return {
     title: 'Board is full',
-    description: 'This Board holds as many listings as memory safely allows. Delete cards to make room. New listings wait in the job stream and are added, oldest first, once there is space.',
+    description: overrideActive
+      ? 'This Board holds as many listings as memory safely allows. Your Board preferences read every saved listing in full, so their text is kept on this computer: clear the Board preferences to make room. New listings wait in the job stream and are added, oldest first, once there is space.'
+      : 'This Board holds as many listings as memory safely allows. Delete cards to make room. New listings wait in the job stream and are added, oldest first, once there is space.',
     type: 'warning',
   };
 }

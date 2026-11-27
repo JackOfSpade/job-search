@@ -78,6 +78,21 @@ export function boardTrimmedSiblingRows(state) {
   return [...siblings].map(key => state.rows.get(key)).filter(row => row && boardJobBodyTrimmed(row.job) && !row.job.bodyTrim.unavailable);
 }
 
+// The Board preference override reads every filtered and scored row in full. Rows whose text BigQuery
+// holds are fetched back once, in one batched fetch, and written back whole (the trim pass leaves the
+// pool alone while the override is on, so they stay whole until it is cleared, and then become stubs
+// again without a new push). Every later read of the pool is then local: nothing is fetched again per
+// change of the rows. A failed fetch waits a few minutes before the next one.
+const overrideRestoreNotBefore = new Map();
+/** Rows fetched back per query (each query reads the push days of its rows once). */
+export const BOARD_OVERRIDE_RESTORE_CHUNK = 20000;
+/** Limit on each of those fetches (a whole pool's text is larger than a page's). */
+export const BOARD_OVERRIDE_RESTORE_TIMEOUT_MS = 120000;
+/** After a failed fetch, the override's pool is not fetched again for this long. */
+export const BOARD_OVERRIDE_RESTORE_RETRY_MS = 5 * 60 * 1000;
+const inOverridePool = row => (row.state === 'filtered' || row.state === 'scored') && !!row.job;
+const trimmedInPool = state => [...state.rows.values()].filter(row => inOverridePool(row) && boardJobBodyTrimmed(row.job) && !row.job.bodyTrim.unavailable);
+
 // Live-state cap (boardLiveCap.js): whether a Board has stream holds on file (unknown until read once per process).
 const boardHasHolds = new Map();
 const sameHolds = (a, b) => JSON.stringify(Object.entries(a || {}).map(([id, hold]) => [id, hold?.day ?? null]).sort())
@@ -323,10 +338,48 @@ export function registerBoardIntakeHandlers(ctx) {
   };
 
   /** Trimmed text back for `rows` (batched); null when BigQuery cannot be read in this process. */
-  const restoreBodies = (rows) => {
+  const restoreBodies = (rows, options) => {
     const sources = bodySources();
     if (!sources) throw Object.assign(new Error('Listing text kept in BigQuery cannot be fetched: BigQuery is off.'), { code: 'BODY_UNREACHABLE' });
-    return sources.restore(rows);
+    return options ? sources.restore(rows, options) : sources.restore(rows);
+  };
+
+  /**
+   * The override pool's rows whose text BigQuery holds, fetched back and
+   * written back whole (compare and set: a row changed since is left for the
+   * next read). A row whose text is gone is marked unavailable. Throws when
+   * the fetch fails; then no row changes. Returns the rows written.
+   */
+  const writeBackOverridePool = async ({ storePath, nodeId, rows }) => {
+    if (Date.now() < (overrideRestoreNotBefore.get(storePath) || 0)) {
+      throw Object.assign(new Error('Listing text could not be fetched from BigQuery a moment ago; it is tried again in a few minutes.'), { code: 'BODY_RESTORE_WAIT' });
+    }
+    const restored = new Map();
+    try {
+      for (let start = 0; start < rows.length; start += BOARD_OVERRIDE_RESTORE_CHUNK) {
+        const fetched = await restoreBodies(rows.slice(start, start + BOARD_OVERRIDE_RESTORE_CHUNK), { timeoutMs: BOARD_OVERRIDE_RESTORE_TIMEOUT_MS });
+        for (const [key, job] of fetched.restored) restored.set(key, job);
+      }
+    } catch (error) {
+      overrideRestoreNotBefore.set(storePath, Date.now() + BOARD_OVERRIDE_RESTORE_RETRY_MS);
+      throw error;
+    }
+    const snapshot = new Map(rows.map(row => [row.key, row]));
+    const at = Date.now();
+    const { appended } = await appendBoardListingRecordsWith(storePath, (current) => {
+      const records = [];
+      for (const [key, was] of snapshot) {
+        const row = current.rows.get(key);
+        if (!row || row.mark !== was.mark || row.at !== was.at || JSON.stringify(row.job?.bodyTrim) !== JSON.stringify(was.job.bodyTrim)) continue;
+        const job = restored.get(key);
+        records.push(boardRowRecord({ ...row, job: job || { ...row.job, bodyTrim: { ...row.job.bodyTrim, unavailable: { at } } } }));
+      }
+      return records;
+    }, { now: at });
+    const gone = rows.length - restored.size;
+    logger.info(`[BoardIntake][${nodeId}] Board preferences read every saved listing: the text of ${restored.size} listing(s) came back from BigQuery and is kept on this computer until they are cleared`);
+    if (gone > 0) logger.warn(`[BoardIntake][${nodeId}] the text of ${gone} listing(s) is no longer in BigQuery; they are left out of the preference check`);
+    return appended;
   };
 
   /**
@@ -604,9 +657,26 @@ export function registerBoardIntakeHandlers(ctx) {
     const storePath = boardListingStorePath(canvasFilePath, nodeId);
     if (!storePath) return { success: true, revision: null, filtered: [], scored: [], next: null, total: 0 };
     await ensureBoardListingStore(storePath);
-    const state = await loadBoardListingState(storePath);
-    const current = { id: state.id, rows: state.rowsRevision };
+    let state = await loadBoardListingState(storePath);
+    let current = { id: state.id, rows: state.rowsRevision };
     if (revision && (revision.id !== current.id || revision.rows !== current.rows)) return { success: true, stale: true, revision: current };
+    // Rows whose text BigQuery holds come back whole first, once (see writeBackOverridePool), so the
+    // override judges what it judged before and no later read fetches anything.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const trimmedRows = trimmedInPool(state);
+      if (trimmedRows.length === 0) break;
+      try {
+        await writeBackOverridePool({ storePath, nodeId, rows: trimmedRows });
+      } catch (error) {
+        logger.warn(`[BoardIntake][${nodeId}] listing text could not be fetched from BigQuery: ${error?.message || error}`);
+        return { success: false, error: 'Listing text could not be fetched from BigQuery. The current cards are kept.', code: 'BODY_RESTORE_FAILED' };
+      }
+      state = await loadBoardListingState(storePath);
+      current = { id: state.id, rows: state.rowsRevision };
+      // A reader past its first page started on rows that have changed since: it starts again.
+      if (revision) return { success: true, stale: true, revision: current };
+    }
+    if (trimmedInPool(state).length > 0) return { success: false, error: 'Listing text could not be fetched from BigQuery. The current cards are kept.', code: 'BODY_RESTORE_FAILED' };
     const all = [...state.rows.values()];
     const sequence = [
       ...all.filter(row => row.state === 'filtered' && row.job).map(row => ['filtered', row]),
@@ -614,31 +684,9 @@ export function registerBoardIntakeHandlers(ctx) {
     ];
     const start = Math.max(0, Math.floor(Number(offset) || 0));
     const size = Math.min(BOARD_INTAKE_CANDIDATES_PAGE, Math.max(1, Math.floor(Number(limit) || BOARD_INTAKE_CANDIDATES_PAGE)));
-    let page = sequence.slice(start, start + size);
-    // Rows whose text BigQuery holds come back with it, in one batched fetch per page, so the
-    // override judges what it judged before. Text that cannot come back is marked, and the row left out.
-    const trimmed = page.map(([, row]) => row).filter(row => boardJobBodyTrimmed(row.job) && !row.job.bodyTrim.unavailable);
-    let unavailableKeys = new Set(page.filter(([, row]) => boardJobBodyTrimmed(row.job) && row.job.bodyTrim.unavailable).map(([, row]) => row.key));
-    if (trimmed.length > 0) {
-      let fetched;
-      try {
-        fetched = await restoreBodies(trimmed);
-      } catch (error) {
-        logger.warn(`[BoardIntake][${nodeId}] listing text could not be fetched from BigQuery: ${error?.message || error}`);
-        return { success: false, error: 'Listing text could not be fetched from BigQuery. The current cards are kept.', code: 'BODY_RESTORE_FAILED' };
-      }
-      const gone = trimmed.filter(row => !fetched.restored.has(row.key));
-      if (gone.length > 0) {
-        const at = Date.now();
-        await appendBoardListingRecordsWith(storePath, latest => gone
-          .filter(row => latest.rows.get(row.key)?.mark === row.mark && boardJobBodyTrimmed(latest.rows.get(row.key)?.job))
-          .map(row => boardRowRecord({ ...row, job: { ...row.job, bodyTrim: { ...row.job.bodyTrim, unavailable: { at } } } })), { now: at });
-        logger.warn(`[BoardIntake][${nodeId}] the text of ${gone.length} listing(s) is no longer in BigQuery; they are left out of the preference check`);
-      }
-      unavailableKeys = new Set([...unavailableKeys, ...gone.map(row => row.key)]);
-      page = page.map(([list, row]) => [list, fetched.restored.has(row.key) ? { ...row, job: fetched.restored.get(row.key) } : row]);
-    }
-    page = page.filter(([, row]) => !unavailableKeys.has(row.key));
+    // Text that could not come back (marked unavailable) is left out of the preference check.
+    const unavailableKeys = new Set(sequence.slice(start, start + size).filter(([, row]) => boardJobBodyTrimmed(row.job)).map(([, row]) => row.key));
+    const page = sequence.slice(start, start + size).filter(([, row]) => !unavailableKeys.has(row.key));
     return {
       success: true,
       revision: current,

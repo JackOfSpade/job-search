@@ -339,7 +339,7 @@ export function createBoardBodySources({ client, streamRoot = null, streamSpec =
     board,
     archive,
     stream,
-    restore: rows => restoreBoardRowBodies(rows, { client, streamSpec }),
+    restore: (rows, { timeoutMs } = {}) => restoreBoardRowBodies(rows, { client, streamSpec, ...(Number.isFinite(timeoutMs) ? { timeoutMs } : {}) }),
   };
 }
 

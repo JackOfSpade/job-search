@@ -17,7 +17,7 @@ import {
 } from '../../shared/electron/ipc/jobListingStream.js';
 import { archiveContentHash, archiveListingKey } from '../../apps/job-search/electron/ipc/jobs/listingArchive.js';
 import {
-  appendBoardListingRecords, boardJobBodyTrimmed, boardListingMark, boardListingStorePath, boardRowShown, loadBoardListingState, summarizeBoardListingState,
+  appendBoardListingRecords, boardJobBodyTrimmed, boardListingMark, boardListingStorePath, boardRowShown, boardTrimmedJob, loadBoardListingState, summarizeBoardListingState,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
 import { runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
 import {
@@ -431,7 +431,9 @@ export default [
         const originals = new Map([['k1', soloRow(1, 'filtered').job], ['k2', soloRow(2, 'scored', 30).job]]);
         const sources = confirmingArchive();
         let restoreFails = false;
+        let restoreCalls = 0;
         sources.restore = async (rows) => {
+          restoreCalls += 1;
           if (restoreFails) throw new Error('offline');
           return { restored: new Map(rows.filter(row => row.key === 'k1').map(row => [row.key, originals.get(row.key)])), unavailable: new Set(rows.filter(row => row.key !== 'k1').map(row => row.key)) };
         };
@@ -459,11 +461,28 @@ export default [
         assert.deepEqual(page.scored.map(row => row.listingStreamKey), ['k3']);
         assert.equal(page.bodyUnavailable, 1);
         assert.ok((await loadBoardListingState(storePath)).rows.get('k2').job.bodyTrim.unavailable);
-        assert.equal(boardJobBodyTrimmed((await loadBoardListingState(storePath)).rows.get('k1').job), true, 'the fetched text is not written back');
+        const written = (await loadBoardListingState(storePath)).rows.get('k1').job;
+        assert.deepEqual(written, originals.get('k1'), 'the fetched text is written back whole, once, while the override is on');
+        assert.equal(page.revision.rows, (await loadBoardListingState(storePath)).rowsRevision, 'the page is of the rows after the write');
+        assert.equal(restoreCalls, 1);
+        // Every later read of the pool is local: nothing is fetched again when the rows change.
+        await appendBoardListingRecords(storePath, [soloRow(4, 'filtered')], { now: T0 + 5000 });
+        const again = await call('board-intake-candidates', {});
+        assert.deepEqual(again.filtered.map(row => row.listingStreamKey), ['k1', 'k4']);
+        assert.equal(restoreCalls, 1, 'no second fetch');
+        // While the override is on the pool is not trimmed again.
+        assert.equal(boardBodyTrimCandidates(await loadBoardListingState(storePath), { protectedKeys: [], overrideActive: true }).length, 0);
+        // A row trimmed before the override began whose fetch fails: the read fails, the cards are kept, and the next
+        // read within a few minutes does not ask BigQuery again.
+        const k5 = soloRow(5, 'filtered');
+        await appendBoardListingRecords(storePath, [{ ...k5, job: boardTrimmedJob(k5.job, { v: 1, mark: k5.mark, chars: 1, at: T0, from: { kind: 'archive', platform: 'indeed', listingKey: 'indeed:5', recordId: 'rec-5' } }) }], { now: T0 + 6000 });
         restoreFails = true;
         const failed = await call('board-intake-candidates', {});
         assert.equal(failed.success, false);
         assert.equal(failed.code, 'BODY_RESTORE_FAILED');
+        assert.equal(restoreCalls, 2);
+        assert.equal((await call('board-intake-candidates', {})).code, 'BODY_RESTORE_FAILED');
+        assert.equal(restoreCalls, 2, 'a failed fetch waits before the next');
       } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },

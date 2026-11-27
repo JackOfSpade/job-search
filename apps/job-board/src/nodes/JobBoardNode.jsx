@@ -1809,12 +1809,12 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       updateGlobal(id, node => ({ boardFullToast: { ...(node?.data?.boardFullToast || {}), episode: plan.episode, shownAt: Date.now() } }));
     }
     addToast({
-      ...boardFullToastContent(),
+      ...boardFullToastContent({ overrideActive: intakeOverrideActive }),
       dedupeKey: key,
       onDismiss: () => updateGlobal(id, node => ({ boardFullToast: { ...(node?.data?.boardFullToast || {}), dismissedAt: Date.now() } })),
     });
     return undefined;
-  }, [addToast, fullToastRecheck, id, intakeCapacity, removeToastByDedupeKey, savedFullToast, updateGlobal]);
+  }, [addToast, fullToastRecheck, id, intakeCapacity, intakeOverrideActive, removeToastByDedupeKey, savedFullToast, updateGlobal]);
   // Board preferences just turned on: read the listings below 70 and those ruled out now, not at the next change.
   useEffect(() => {
     intakeOverrideActiveRef.current = intakeOverrideActive;
