@@ -55,7 +55,7 @@ function fakeFilesBigQuery() {
     async query({ query, params }) {
       const kind = query.split('\n')[0];
       queries.push({ kind, params });
-      const files = rows.filter(row => row._table === 'files' && row.store === params.store);
+      const files = rows.filter(row => row._table === 'folder_files' && row.store === params.store);
       const inRanges = (row) => {
         const ranges = Object.keys(params).filter(key => /^lo\d+$/.test(key)).map(key => [params[key], params[`hi${key.slice(2)}`]]);
         return ranges.some(([lo, hi]) => ms(row.recorded_at) >= lo && ms(row.recorded_at) <= hi);

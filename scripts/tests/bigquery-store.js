@@ -64,7 +64,7 @@ function fakeFolderBigQuery({ failLoad = null, failQuery = null } = {}) {
     tableRef: table => `\`${table}\``,
     async load({ table, filePath }) {
       if (failLoad) throw failLoad();
-      if (table === 'files') rows.push(...fs.readFileSync(filePath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)));
+      if (table === 'folder_files') rows.push(...fs.readFileSync(filePath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)));
       return { ok: true };
     },
     async query({ query, params }) {

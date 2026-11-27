@@ -5,7 +5,7 @@
  *
  *   open     at app start, when no other running app has the folder open and
  *            it is not on disk, it is rebuilt from BigQuery: the newest version
- *            of every file in the `files` table, plus versions still waiting in
+ *            of every file in the `folder_files` table, plus versions still waiting in
  *            the outbox. A folder already on disk (another app has it open, or
  *            a crash left it) is used as it is.
  *   release  at quit, the last app with the folder open pushes once: every file
@@ -38,6 +38,7 @@ import { withCrossProcessLock } from '../utils/crossProcessLock.js';
 import { bigQueryOutboxDir, bigQueryOutboxHeadroom, buildBigQueryRow, enqueueBigQueryRows, flushBigQueryBuffer, flushBigQueryOutbox, readBigQueryOutboxRows } from './bigQueryOutbox.js';
 import { FILE_CHUNK_CHARS, fileRows } from './bigQueryMirror.js';
 import { folderStateFileIn, jobStreamsStore } from './bigQueryFolderPaths.js';
+import { FOLDER_FILES_TABLE } from './bigQueryTables.js';
 import { forgetBigQueryRecordSet, openBigQueryRecordSet, openedBigQueryRecordSets, releaseBigQueryRecordSet } from './bigQueryRecordSet.js';
 import { roleScreenVerdictRecordSetSpec } from './roleScreenVerdictRecordSet.js';
 
@@ -220,7 +221,7 @@ function newestVersions(rows) {
  * (scripts/bigquery-move-hot.mjs --measure); rebuilds use readBigQueryFolderFiles.
  */
 export async function readFolderRowsFromBigQuery(client, store) {
-  const files = client.tableRef('files');
+  const files = client.tableRef(FOLDER_FILES_TABLE);
   const { rows } = await client.query({
     query: `WITH latest AS (
   SELECT rel_path, ARRAY_AGG(STRUCT(content_sha256 AS sha, encoding, ingested_at) ORDER BY ingested_at DESC, recorded_at DESC LIMIT 1)[OFFSET(0)] AS v
@@ -281,7 +282,7 @@ GROUP BY rel_path, chunk_index, content_sha256`,
 
 /** Every recurring query the folder store runs, for dry runs (scripts/bigquery-move-hot.mjs --measure). */
 export function folderQueries(client, spec, { ranges = [{ lo: 0, hi: DAY_MS - 1 }], shas = ['x'], keys = ['x'], lo = 0, hi = DAY_MS - 1 } = {}) {
-  const files = client.tableRef('files');
+  const files = client.tableRef(FOLDER_FILES_TABLE);
   return {
     versions: { query: VERSIONS_SQL(files), params: { store: spec.store } },
     contents: contentsQuery(files, spec.store, ranges, shas),
@@ -296,7 +297,7 @@ export function folderQueries(client, spec, { ranges = [{ lo: 0, hi: DAY_MS - 1 
  */
 export async function readBigQueryFolderFiles(spec, { client, only = null } = {}) {
   await flushBigQueryBuffer();
-  const files = client.tableRef('files');
+  const files = client.tableRef(FOLDER_FILES_TABLE);
   // Phase 1: metadata only, no `content`.
   const { rows: meta } = await client.query({ query: VERSIONS_SQL(files), params: { store: spec.store } });
   const winners = newestVersions(meta.filter(row => row.store === undefined || row.store === spec.store));
@@ -339,11 +340,24 @@ export async function readBigQueryFolderFiles(spec, { client, only = null } = {}
 }
 
 /** This store's rows still waiting in the outbox (open and sealed batches). */
+/** A folder's rows still in the outbox: folder_files, plus `files` rows an older build queued. */
+async function readFolderOutboxRows(store) {
+  const match = row => row.store === store;
+  return [
+    ...await readBigQueryOutboxRows(FOLDER_FILES_TABLE, match, { hint: store }),
+    ...await readBigQueryOutboxRows('files', match, { hint: store }),
+  ];
+}
+
 async function readPendingRows(store) {
   const outbox = bigQueryOutboxDir();
-  const files = [path.join(outbox, 'open', 'files.ndjson')];
-  for (const name of await fs.promises.readdir(path.join(outbox, 'sealed')).catch(() => [])) {
-    if (name.startsWith('files__') && name.endsWith('.ndjson')) files.push(path.join(outbox, 'sealed', name));
+  // folder_files, plus `files` batches an older build queued (the flush moves them).
+  const files = [];
+  for (const table of [FOLDER_FILES_TABLE, 'files']) {
+    files.push(path.join(outbox, 'open', `${table}.ndjson`));
+    for (const name of await fs.promises.readdir(path.join(outbox, 'sealed')).catch(() => [])) {
+      if (name.startsWith(`${table}__`) && name.endsWith('.ndjson')) files.push(path.join(outbox, 'sealed', name));
+    }
   }
   const rows = [];
   for (const file of files) {
@@ -538,7 +552,7 @@ async function presentKeys(client, store, keys, { lo, hi } = {}) {
   const ranged = Number.isFinite(lo) && Number.isFinite(hi);
   for (let i = 0; i < keys.length; i += 10000) {
     const { rows } = await client.query({
-      query: PRESENT_SQL(client.tableRef('files'), ranged),
+      query: PRESENT_SQL(client.tableRef(FOLDER_FILES_TABLE), ranged),
       params: { store, keys: keys.slice(i, i + 10000), ...(ranged ? { lo, hi } : {}) },
     });
     for (const row of rows) present.add(row.dedup_key);
@@ -598,7 +612,7 @@ export async function releaseBigQueryFolder(spec, { client, pid = process.pid, i
     for (const rel of Object.keys(state.manifest)) {
       if (local.has(rel)) continue;
       const stamp = new Date(now()).toISOString();
-      rows.push(buildBigQueryRow('files', {
+      rows.push(buildBigQueryRow(FOLDER_FILES_TABLE, {
         identity: { store: spec.store, relPath: rel, deleted: true, pushId },
         recordedAt: stamp,
         columns: { store: spec.store, rel_path: rel, content_sha256: null, size_bytes: 0, modified_at: stamp, encoding: TOMBSTONE_ENCODING, chunk_index: 0, chunk_count: 1, content: null },
@@ -607,7 +621,7 @@ export async function releaseBigQueryFolder(spec, { client, pid = process.pid, i
     const localManifest = Object.fromEntries([...local].map(([rel, item]) => [rel, item.sha]));
     let outcome = 'unchanged';
     if (rows.length) {
-      enqueueBigQueryRows('files', rows);
+      enqueueBigQueryRows(FOLDER_FILES_TABLE, rows);
       await flushBigQueryBuffer();
       let error = null;
       while (Date.now() < deadline) {
@@ -693,7 +707,7 @@ function appendContentsQuery(files, store, ranges, shas) {
 
 /** Every recurring query of a lazy folder, for dry runs (scripts/bigquery-move-hot.mjs --measure). */
 export function lazyFolderQueries(client, spec, { ranges = [{ lo: 0, hi: DAY_MS - 1 }], shas = ['x'], rels = ['x'] } = {}) {
-  const files = client.tableRef('files');
+  const files = client.tableRef(FOLDER_FILES_TABLE);
   return {
     versions: { query: APPEND_VERSIONS_SQL(files), params: { store: spec.store } },
     versionsFor: { query: APPEND_VERSIONS_SQL(files, true), params: { store: spec.store, rels } },
@@ -771,7 +785,7 @@ export async function readBigQueryLazyFiles(spec, targets, { client, meta = null
   if (!client) throw new Error(`No BigQuery client to read ${spec.store}.`);
   const out = new Map();
   if (!targets.length) return out;
-  const files = client.tableRef('files');
+  const files = client.tableRef(FOLDER_FILES_TABLE);
   const known = meta && targets.every(([rel, sha]) => meta.some(row => row.rel_path === rel && row.content_sha256 === sha));
   let rows = known ? meta : null;
   if (!rows) {
@@ -843,7 +857,7 @@ export function appendSegmentRows(store, relPath, data, { base = null, offset = 
   const parts = chunkText(body, chunkChars);
   const segmentSha = sha256(segment);
   const fileSha = sha256(data);
-  return parts.map((content, index) => buildBigQueryRow('files', {
+  return parts.map((content, index) => buildBigQueryRow(FOLDER_FILES_TABLE, {
     identity: { store, relPath, base, offset: base ? offset : 0, segment: segmentSha, epoch, index },
     recordedAt,
     columns: {
@@ -965,7 +979,7 @@ async function openLazyFolder(spec, { client, pid, isAlive, now, app, log }) {
       // Phase 1 only: what BigQuery holds, without content. The new columns
       // are added first, so this read never names a column the table lacks.
       await client.ensureTables?.();
-      ({ rows: meta } = await client.query({ query: APPEND_VERSIONS_SQL(client.tableRef('files')), params: { store: spec.store } }));
+      ({ rows: meta } = await client.query({ query: APPEND_VERSIONS_SQL(client.tableRef(FOLDER_FILES_TABLE)), params: { store: spec.store } }));
       meta = meta.filter(row => row.store === undefined || row.store === spec.store);
       const manifest = {};
       const sizes = {};
@@ -1068,7 +1082,7 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
         state.roots = base.roots;
       } else if (present) {
         const missing = state.pending.keys.filter(key => !present.has(key));
-        const queued = new Set((await readBigQueryOutboxRows('files', row => row.store === spec.store, { hint: spec.store })).map(row => row.dedup_key));
+        const queued = new Set((await readFolderOutboxRows(spec.store)).map(row => row.dedup_key));
         if (missing.every(key => queued.has(key))) {
           base = { manifest: state.pending.manifest, sizes: state.pending.sizes || {}, epochs: state.pending.epochs || {}, roots: state.pending.roots || state.roots || {} };
           carried = { keys: state.pending.keys, lo: state.pending.lo, hi: state.pending.hi };
@@ -1081,13 +1095,13 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
     const pushId = `${now()}-${pid}-${crypto.randomBytes(4).toString('hex')}`;
     const rows = [];
     const stamp = new Date(now()).toISOString();
-    const tombstones = removed.map(rel => buildBigQueryRow('files', {
+    const tombstones = removed.map(rel => buildBigQueryRow(FOLDER_FILES_TABLE, {
       identity: { store: spec.store, relPath: rel, deleted: true, pushId },
       recordedAt: stamp,
       columns: { store: spec.store, rel_path: rel, content_sha256: null, size_bytes: 0, modified_at: stamp, encoding: TOMBSTONE_ENCODING, chunk_index: 0, chunk_count: 1, content: null },
     }));
     if (tombstones.length) {
-      enqueueBigQueryRows('files', tombstones);
+      enqueueBigQueryRows(FOLDER_FILES_TABLE, tombstones);
       rows.push(...tombstones);
       for (const rel of removed) {
         delete next.manifest[rel];
@@ -1120,7 +1134,7 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
         : fileRows(spec.store, rel, data, { modifiedAt: stat.mtimeMs, identityExtra: { pushId } });
       // G1.5: never let the outbox caps drop a row; what does not fit stays local for the next release.
       if (!(await outboxRoomFor(fileRowsOut, client, deadline))) { incomplete = true; continue; }
-      enqueueBigQueryRows('files', fileRowsOut);
+      enqueueBigQueryRows(FOLDER_FILES_TABLE, fileRowsOut);
       await flushBigQueryBuffer();
       rows.push(...fileRowsOut);
       next.manifest[rel] = sha;

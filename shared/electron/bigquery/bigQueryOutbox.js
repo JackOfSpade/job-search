@@ -16,8 +16,9 @@
  *     append.lock / flush.lock            cross-process locks
  *
  * Idempotency: each row carries a dedup_key; a key already loaded or already
- * queued in this process is dropped, and the *_dedup views hide any duplicate
- * that slips through (two processes, a lost seen file). Each load job's id is
+ * queued in this process is dropped, and readers keep one row per key (QUALIFY
+ * on dedup_key over the base table), which hides any duplicate that slips
+ * through (two processes, a lost seen file). Each load job's id is
  * derived from its batch's content, so a load whose reply was lost is found
  * again instead of loaded twice.
  */
@@ -25,7 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { withCrossProcessLock } from '../utils/crossProcessLock.js';
-import { BIGQUERY_TABLES, isBigQueryTable } from './bigQueryTables.js';
+import { BIGQUERY_TABLES, FOLDER_FILES_TABLE, FOLDER_STORE_PREFIX, bigQueryTableForRow, isBigQueryTable } from './bigQueryTables.js';
 
 const BUFFER_FLUSH_MS = 2000;
 const BUFFER_MAX_ROWS = 2000;
@@ -159,7 +160,8 @@ export function buildBigQueryRow(table, { identity, recordedAt, columns = {}, ap
   if (!isBigQueryTable(table)) throw new Error(`Unknown BigQuery table: ${table}`);
   const nowIso = new Date(config?.now?.() ?? Date.now()).toISOString();
   const row = {
-    dedup_key: bigQueryDedupKey(table, identity ?? columns),
+    // A table moved out of another keeps that table's keys (dedupKeyTable).
+    dedup_key: bigQueryDedupKey(BIGQUERY_TABLES[table].dedupKeyTable ?? table, identity ?? columns),
     recorded_at: toTimestamp(recordedAt, nowIso),
     ingested_at: nowIso,
     app: app ?? config?.app ?? null,
@@ -181,9 +183,12 @@ export function buildBigQueryRow(table, { identity, recordedAt, columns = {}, ap
 export function enqueueBigQueryRows(table, rows, { lowPriority = false } = {}) {
   if (!config || !isBigQueryTable(table) || !Array.isArray(rows) || !rows.length) return 0;
   let queued = 0;
-  const loaded = seen.get(table)?.set;
+  const offered = table;
   for (const row of rows) {
     if (!row || typeof row.dedup_key !== 'string') continue;
+    // Folder-store rows offered for `files` belong in folder_files (same key).
+    const table = bigQueryTableForRow(offered, row);
+    const loaded = seen.get(table)?.set;
     if (queuedKeys.get(table)?.has(row.dedup_key) || loaded?.has(row.dedup_key)) continue;
     if (bufferRows >= BUFFER_HARD_MAX_ROWS || (lowPriority && lowPriorityRows >= BUFFER_HARD_MAX_ROWS * LOW_PRIORITY_ROW_SHARE)) { droppedSinceState += 1; continue; }
     rememberQueued(table, row.dedup_key);
@@ -348,6 +353,44 @@ async function sealOpenFiles() {
 }
 
 /**
+ * Folder-store rows (store `folder:*`) that an older build queued for `files`
+ * move to a folder_files batch before any load, keeping their keys (the
+ * folder_files spec hashes as `files`). Runs under flush.lock, after the open
+ * files are sealed. The folder part is written first: a crash in between
+ * leaves the rows in both batches, and both tables dedup on the key.
+ */
+async function retargetFolderRows() {
+  const marker = `"store":${JSON.stringify(FOLDER_STORE_PREFIX).slice(0, -1)}`;
+  for (const name of await fs.promises.readdir(sub('sealed')).catch(() => [])) {
+    if (!name.startsWith('files__') || !name.endsWith('.ndjson')) continue;
+    const source = sub('sealed', name);
+    const text = await fs.promises.readFile(source, 'utf8').catch(() => '');
+    if (!text.includes(marker)) continue;
+    const keep = [];
+    const move = [];
+    for (const line of text.split('\n')) {
+      if (!line) continue;
+      let row = null;
+      try { row = JSON.parse(line); } catch { /* torn: sanitizeBatch drops it */ }
+      (row && bigQueryTableForRow('files', row) === FOLDER_FILES_TABLE ? move : keep).push(line);
+    }
+    if (!move.length) continue;
+    const target = batchName(FOLDER_FILES_TABLE);
+    const partial = sub('sealed', `${target}.partial`);
+    await fs.promises.writeFile(partial, `${move.join('\n')}\n`, { mode: 0o600 });
+    await fs.promises.rename(partial, sub('sealed', target));
+    if (keep.length) {
+      const tmp = `${source}.${process.pid}.retarget.partial`;
+      await fs.promises.writeFile(tmp, `${keep.join('\n')}\n`, { mode: 0o600 });
+      await fs.promises.rename(tmp, source);
+    } else {
+      await fs.promises.rm(source, { force: true });
+    }
+    warn(`[bigquery] batch ${name}: ${move.length} folder-store row(s) moved to ${target}`);
+  }
+}
+
+/**
  * Stream-split a sealed batch larger than maxBytes into line-aligned batches.
  * Splits on the byte 0x0A only: readline would also split on U+2028/U+2029,
  * which JSON.stringify leaves unescaped inside strings.
@@ -503,6 +546,7 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
     return await withCrossProcessLock(sub('flush.lock'), async () => {
       await recoverLeftovers();
       await sealOpenFiles();
+      await retargetFolderRows();
       const names = [];
       for (const name of (await fs.promises.readdir(sub('sealed'))).filter(entry => entry.endsWith('.ndjson')).sort()) {
         names.push(...await splitOversizedBatch(name, maxBatchBytes));

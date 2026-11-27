@@ -5,12 +5,20 @@
  *
  * Every table shares one envelope:
  *   dedup_key    128-bit hex digest of the record's identity and content. The
- *                same record loaded twice has the same key; the *_dedup views
- *                keep one row per key.
+ *                same record loaded twice has the same key. Readers keep one
+ *                row per key on the base table, filtered on its partition and
+ *                clustering columns, with
+ *                QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1.
+ *                The *_dedup views are for ad hoc use only: code never reads
+ *                them, because a filter on a view cannot reach below its window
+ *                and so scans the whole table (docs/bigquery-free-tier-report.md 4.3).
  *   recorded_at  when the record happened (the store's own timestamp), else
  *                when it was mirrored. Tables are partitioned by its day.
  *   ingested_at  when the record entered the local outbox.
  *   app          'job-search' | 'job-board' | 'backfill' | another writer name.
+ *
+ * A spec's `dedupKeyTable` names the table whose name is hashed into its
+ * dedup_key (default: its own), so rows moved to a new table keep their keys.
  */
 
 export const BIGQUERY_DESTINATION = Object.freeze({
@@ -81,6 +89,23 @@ export const BIGQUERY_TABLES = Object.freeze({
       col('base_sha256'), col('segment_offset', 'INT64'),
     ],
   },
+  // BigQuery-only folders (bigQueryFolderStore.js; stores named `folder:*`):
+  // the same columns as `files`, kept apart so a folder rebuild never scans the
+  // partitions of the mirrored file stores (docs/bigquery-storage-design.md,
+  // "Schema review 2026-11-27"). Keys are hashed as `files` rows, so a folder
+  // row has the key it would have had there.
+  folder_files: {
+    description: 'Folder stores (folder:*) kept in BigQuery between sessions.',
+    clustering: ['store', 'rel_path'],
+    dedupKeyTable: 'files',
+    fields: [
+      ...ENVELOPE,
+      col('store', 'STRING', 'REQUIRED'), col('rel_path', 'STRING', 'REQUIRED'),
+      col('content_sha256'), col('size_bytes', 'INT64'), col('modified_at', 'TIMESTAMP'),
+      col('encoding'), col('chunk_index', 'INT64'), col('chunk_count', 'INT64'), col('content'),
+      col('base_sha256'), col('segment_offset', 'INT64'),
+    ],
+  },
   // Hot record sets (bigQueryRecordSet.js; docs/bigquery-storage-design.md,
   // "Hot stores: BigQuery only"): one row per changed record of a store the
   // apps keep on disk only while open. `text` is the record's exact JSON text
@@ -141,6 +166,15 @@ export const BIGQUERY_TABLES = Object.freeze({
     ],
   },
 });
+
+/** The table of the BigQuery-only folders (stores named `folder:*`). */
+export const FOLDER_FILES_TABLE = 'folder_files';
+export const FOLDER_STORE_PREFIX = 'folder:';
+
+/** The table a row offered for `table` belongs in: folder-store `files` rows go to folder_files. */
+export function bigQueryTableForRow(table, row) {
+  return table === 'files' && typeof row?.store === 'string' && row.store.startsWith(FOLDER_STORE_PREFIX) ? FOLDER_FILES_TABLE : table;
+}
 
 export const BIGQUERY_TABLE_NAMES = Object.freeze(Object.keys(BIGQUERY_TABLES));
 
