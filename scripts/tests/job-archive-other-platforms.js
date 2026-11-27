@@ -131,6 +131,20 @@ export default [
     },
   },
   {
+    name: 'review fixes: old LinkedIn/Dice records, card-sourced dates and rewritten salaries are never served',
+    run() {
+      for (const source of ['linkedin', 'dice']) {
+        const c = card(source, 9);
+        const rec = recordOf(liveRowFor(source, c, { listingLiveness: OPEN_STAMP }));
+        assert.equal(evaluate(source, c, { ...rec, adapterVersion: 1 }).reason, 'adapter-version');
+      }
+      // A date the card itself showed (not recovered by the detail read) is not stamped on a blank card.
+      const z = card('ziprecruiter', 9);
+      const cardDated = recordOf(liveRowFor('ziprecruiter', z));
+      assert.equal(evaluate('ziprecruiter', z, { ...cardDated, card: { ...cardDated.card, posted: '2026-11-20' } }).reason, 'posted-recovered');
+    },
+  },
+  {
     name: 'ziprecruiter: a blank card date is filled with the absolute date the earlier read recovered, never a relative one',
     run() {
       const c = card('ziprecruiter', 4);

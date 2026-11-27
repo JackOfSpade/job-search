@@ -824,7 +824,7 @@ export function mergeExpandedJobDetail(job, {
     ...job,
     ...(hasDescriptionText ? { snippet: text } : {}),
     ...(hasDescriptionText && descriptionCapture ? { descriptionCapture } : {}),
-    ...(jsonLdDate && !job?.posted ? { posted: jsonLdDate } : {}),
+    ...(jsonLdDate && !job?.posted ? { posted: jsonLdDate, postedRecoveredByDetail: true } : {}),
     ...(salaryChanged ? { salary: reconciledSalary, salaryProvenance: 'unknown' } : {}),
     // Marks a salary the detail read produced, so the listing archive stores and serves only that one.
     ...((salaryChanged && reconciledSalary) || (jsonLdSalary && !existingSalaryUsable && !salaryChanged) ? { salaryRecoveredByDetail: true } : {}),

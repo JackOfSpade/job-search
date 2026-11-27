@@ -3037,7 +3037,12 @@ export function registerSearchHandlers(ctx) {
         const readLinkedInRows = linkedinToRead.length > 0 ? enrichLinkedInDescriptionsLocked : async () => ({ jobs: [] });
         await assertSearchCurrent();
         // Served rows are saved like read ones, so a stop or crash keeps them.
-        if (linkedinServed.length > 0) await stageLinkedInDescriptions(linkedinServed);
+        if (linkedinServed.length > 0) {
+          try { await stageLinkedInDescriptions(linkedinServed); } catch (error) {
+            if (error instanceof JobOperationSupersededError) throw error;
+            logger?.warn?.(`[LinkedIn] could not checkpoint archive-served descriptions: ${error?.message || error}`);
+          }
+        }
         const lkResult = await readLinkedInRows(linkedinToRead, combinedSignal, {
           preferAuthenticated: preferLinkedInAuthenticated,
           onCheckpoint: stageLinkedInDescriptions,

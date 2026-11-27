@@ -50,7 +50,7 @@ export const ARCHIVE_READ_SHAPE = 2;
  * served and a claim from another version is never reused.
  */
 export const ARCHIVE_ADAPTER_VERSIONS = Object.freeze({
-  indeed: 1, ziprecruiter: 1, linkedin: 1, dice: 1, glassdoor: 1, google: 1, usajobs: 1, remoteok: 1, weworkremotely: 1,
+  indeed: 1, ziprecruiter: 1, linkedin: 2, dice: 2, glassdoor: 1, google: 1, usajobs: 1, remoteok: 1, weworkremotely: 1,
 });
 
 /** How each platform's date filter is sent (the key records the kind, never the value). */
@@ -212,6 +212,8 @@ export function buildListingRecord(job, { searchKey = null, searchKeys = [], rea
       title: job.title ?? null, company: job.company ?? null, location: job.location ?? null,
       url: job.url ?? null, googleCardUrl: job.googleCardUrl ?? null, jobkey: job.jobkey ?? null,
       posted: job.posted ?? null,
+      // Set only when the detail read filled a blank card date, so serving never stamps a card-sourced date on a blank card.
+      ...(job.postedRecoveredByDetail === true && job.posted ? { postedRecovered: true } : {}),
       // Kept only when the detail read recovered it (Glassdoor): a list card's own salary is never stored,
       // so a served row carries what a live read would add and nothing the card itself showed on another day.
       ...(job.salaryRecoveredByDetail === true && job.salary ? { salary: job.salary, salaryProvenance: job.salaryProvenance ?? null, salaryRecovered: true } : {}),
@@ -473,7 +475,7 @@ export function evaluateArchiveServe({ card, record, platform, now = Date.now() 
   // recovered is what it would fill again, so it is served; a relative label cannot be carried to another day.
   let servedPosted = null;
   if (!livePosted && collapse(archived.posted)) {
-    if (!DETAIL_FILLS_POSTED.has(platform) || !absolutePostedAt(archived.posted, platform)) return no('posted-recovered');
+    if (archived.postedRecovered !== true || !DETAIL_FILLS_POSTED.has(platform) || !absolutePostedAt(archived.posted, platform)) return no('posted-recovered');
     servedPosted = archived.posted;
   }
   // A list chip the card cannot use is repaired (or cleared) by the live detail read. Only a salary the earlier read
@@ -725,7 +727,9 @@ export function createListingArchiveRun({
         if (!key) continue;
         const text = String(row.snippet || row.description || '');
         if (row.descriptionDeferredReason || text.replace(/\s+/g, ' ').trim().length < DETAIL_MIN_CHARS || text === String(prev.snippet || prev.description || '')) continue;
-        httpReadByKey.set(key, { salaryRecovered: collapse(row.salary) !== '' && collapse(row.salary) !== collapse(prev.salary) });
+        // Recovered only when the card's salary was unusable and the read gave a usable one; a rewritten usable salary is never stored.
+        const salaryRecovered = !(parseSalaryToNumeric(prev.salary) > 0) && parseSalaryToNumeric(row.salary) > 0 && collapse(row.salary) !== collapse(prev.salary);
+        httpReadByKey.set(key, { salaryRecovered });
         if (readAtByKey.size < ARCHIVE_MAX_READ_TIMES || readAtByKey.has(key)) readAtByKey.set(key, at);
         noteReuseRow(sourceId, key, row);
       }

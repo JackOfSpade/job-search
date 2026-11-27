@@ -317,7 +317,7 @@ export function archivedPostingRow(card, archive) {
     ...(archive.alsoDescription ? { description: text } : {}),
     descriptionSource: 'archive',
     ...(archive.descriptionCapture ? { descriptionCapture: archive.descriptionCapture } : {}),
-    ...(archive.posted ? { posted: archive.posted } : {}),
+    ...(archive.posted ? { posted: archive.posted, postedRecoveredByDetail: true } : {}),
     ...(archive.salary ? { salaryRecoveredByDetail: true, salary: archive.salary, salaryProvenance: archive.salaryProvenance || 'unknown' } : {}),
     ...(archive.salaryProvenanceOverride ? { salaryProvenance: archive.salaryProvenanceOverride } : {}),
     ...(archive.listingLiveness ? { listingLiveness: archive.listingLiveness } : {}),
