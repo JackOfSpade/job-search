@@ -401,6 +401,8 @@ These came out of a second review. Each was found by one agent and checked by an
 
 **Before building, measure the overlap.** Count it from a saved run's `dedupDrops` with reason `cross-source-title-company-location`. Count only drops where the Glassdoor copy was dropped, the kept copy came from a platform that ran earlier, and both locations are known. Build G1 only if the number justifies it.
 
+**Measured 2026-11-27 (BigQuery, read-only; suggestions only).** Among shown listings from 09-25 to 11-26, about 9–10% of distinct jobs were on two or more platforms (6.3% with a shared city, 10.8% on title and company alone). Indeed, ZipRecruiter and Glassdoor keys were 30–43% copies of other boards; LinkedIn, Dice and Google 11–19%. Indeed and Dice usually saw shared jobs before Glassdoor. Details, SQL bytes and caveats: docs/bigquery-free-tier-report.md, section 9.1 a.
+
 **Trade-offs.**
 - **Salary data.** The earlier copy now wins, but today the Glassdoor copy supplies its salary data (`reconcileGlassdoorSalaryFromDescription`, `searchHandlers.js:2790`). **(proposed)** When the Glassdoor card shows a salary on the results page, copy it onto the kept copy before the skip.
 - **Distinct openings collapse.** Two genuinely different openings with the same title, company and city become one. Post-gather dedup has the same false positive.
@@ -423,6 +425,8 @@ These came out of a second review. Each was found by one agent and checked by an
 
 **Trade-offs.**
 - A genuinely different opening with the same title, company and city, or an intentional repost, is hidden for up to 60 days.
+
+**Measured 2026-11-27 (BigQuery, read-only).** Same-platform reposts under a new URL on a later day were 2.2% of shown listings (Google 6.1%, LinkedIn 2.0%, Dice 1.9%, median 6 days apart); the cross-platform share is in G1 above. A same-URL re-sighting is invisible in the history, so this is a lower bound. Details: docs/bigquery-free-tier-report.md, section 9.1 a.
 - This departs from the history's documented "fail open" stance. Requiring both cities keeps that risk down.
 - Size it first: join a saved run's opened rows to the history on title|company|location where the history source differs.
 
