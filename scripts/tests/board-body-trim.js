@@ -24,7 +24,7 @@ import {
   boardArchiveContentHash, boardArchiveListingKey, boardBodyTrimCandidates, runBoardBodyTrimPass,
 } from '../../apps/job-board/electron/ipc/jobs/boardBodyTrim.js';
 import { createBoardBodySources, restoreBoardRowBodies } from '../../apps/job-board/electron/ipc/jobs/boardBodyRestore.js';
-import { boardBodyTrimRunning, boardShownRows, registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
+import { boardBodyTrimRunning, boardShownRows, boardSiblingRestoreRunning, registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 10, 20, 12, 0, 0);
@@ -657,6 +657,43 @@ export default [
         client.query = async () => { throw new Error('backend error'); };
         await assert.rejects(restoreBoardRowBodies(trimmed, { client }), /backend error/u);
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board body trim: a trimmed hidden row that becomes a location sibling of a newly shown card gets its text back, in the background',
+    async run() {
+      const dir = tempDir();
+      try {
+        configureSharedAppDataRoot(dir);
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        const storePath = await store(dir, [soloRow(2, 'scored', 60)]);
+        const original = soloRow(2, 'scored', 60).job;
+        const sources = confirmingArchive();
+        const restored = [];
+        sources.restore = async (rows) => { restored.push(rows.map(row => row.key)); return { restored: new Map(rows.map(row => [row.key, original])), unavailable: new Set() }; };
+        const handlers = new Map();
+        registerBoardIntakeHandlers({ handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null, boardBodySources: () => sources });
+        const call = (channel, args = {}) => handlers.get(channel)({}, { canvasFilePath, nodeId: 'board-1', ...args });
+        await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: false } });
+        assert.equal((await boardBodyTrimRunning(storePath)).trimmed, 1);
+        assert.equal(boardSiblingRestoreRunning(storePath), null, 'not a sibling yet: nothing to bring back');
+        // The same posting in Denver scores 80 and is shown: the Austin row is now its location sibling.
+        await appendBoardListingRecords(storePath, [soloRow(5, 'scored', 80, { job: { title: 'Engineer 2', location: 'Denver, CO' } })], { now: T0 + 5000 });
+        const sent = boardShownRows(await loadBoardListingState(storePath));
+        assert.equal(sent.rows.find(row => row.listingStreamKey === 'k2').snippet, undefined, 'without its text the sibling could not be merged');
+        await call('board-intake-step', { streamIds: [] });
+        const run = boardSiblingRestoreRunning(storePath);
+        assert.ok(run, 'the fetch runs after the step, not inside it');
+        assert.equal(await run, 1);
+        assert.deepEqual(restored, [['k2']]);
+        const after = await loadBoardListingState(storePath);
+        assert.equal(boardJobBodyTrimmed(after.rows.get('k2').job), false);
+        assert.deepEqual(after.rows.get('k2').job, original, 'the row is whole again, as it was');
+        const now = boardShownRows(after);
+        assert.equal(now.rows.find(row => row.listingStreamKey === 'k2').snippet, LONG);
+        // A sibling is never trimmed again.
+        assert.deepEqual(boardBodyTrimCandidates(after, { protectedKeys: [] }).map(row => row.key), []);
+      } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
 ];

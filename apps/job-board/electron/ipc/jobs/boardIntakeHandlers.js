@@ -28,7 +28,7 @@ import {
   appendBoardListingRecords, appendBoardListingRecordsWith, boardJobBodyTrimmed, boardListingStorePath, boardRowRecord, compactBoardListingStore,
   loadBoardListingState, removeBoardListingStore, summarizeBoardListingState,
 } from './boardListingStore.js';
-import { BOARD_BODY_TRIM_EVERY_MS, runBoardBodyTrimPass } from './boardBodyTrim.js';
+import { BOARD_BODY_TRIM_EVERY_MS, boardLocationSiblingKeys, runBoardBodyTrimPass } from './boardBodyTrim.js';
 import { createBoardBodySources } from './boardBodyRestore.js';
 import {
   BOARD_LIVE_TRIM_RATIO, boardCapacityForWindow, boardCapacityRecords, boardLiveCapacity, boardLiveLimits, boardLiveReadLimit, boardStreamHoldsAfterStep,
@@ -58,6 +58,22 @@ const trimRunning = new Map();
 /** The trim pass running for a Board record now, if any (tests wait on it). */
 export function boardBodyTrimRunning(storePath) {
   return trimRunning.get(storePath) || null;
+}
+
+// A hidden row trimmed earlier that is now a location sibling of a shown card
+// gets its text back (it is never trimmed while it is one): one fetch at a
+// time per Board, in the background, and a failed one waits half an hour.
+const siblingRestoreRunning = new Map();
+const siblingRestoreNotBefore = new Map();
+/** The sibling text restore running for a Board record now, if any (tests wait on it). */
+export function boardSiblingRestoreRunning(storePath) {
+  return siblingRestoreRunning.get(storePath) || null;
+}
+
+/** Trimmed rows that are location siblings of a shown card now (their text can still come back). */
+export function boardTrimmedSiblingRows(state) {
+  const siblings = boardLocationSiblingKeys(state);
+  return [...siblings].map(key => state.rows.get(key)).filter(row => row && boardJobBodyTrimmed(row.job) && !row.job.bodyTrim.unavailable);
 }
 
 // Live-state cap (boardLiveCap.js): whether a Board has stream holds on file (unknown until read once per process).
@@ -252,6 +268,43 @@ export function registerBoardIntakeHandlers(ctx) {
     return sources.restore(rows);
   };
 
+  /**
+   * Put back the text of trimmed rows that became location siblings of a shown
+   * card, so the window's "Multiple locations" card is the same as without
+   * trimming (it clusters on the description). Compare and set: a row changed
+   * since is left for the next step. Never inside the step, so it never slows
+   * the listings being judged.
+   */
+  const startSiblingRestore = ({ storePath, nodeId, state }) => {
+    if (siblingRestoreRunning.has(storePath) || Date.now() < (siblingRestoreNotBefore.get(storePath) || 0)) return null;
+    const rows = boardTrimmedSiblingRows(state).slice(0, BOARD_INTAKE_CANDIDATES_PAGE);
+    if (rows.length === 0) return null;
+    const run = (async () => {
+      const fetched = await restoreBodies(rows);
+      const snapshot = new Map(rows.map(row => [row.key, row]));
+      const at = Date.now();
+      const { appended } = await appendBoardListingRecordsWith(storePath, (current) => {
+        const records = [];
+        for (const [key, was] of snapshot) {
+          const row = current.rows.get(key);
+          if (!row || row.mark !== was.mark || row.at !== was.at || JSON.stringify(row.job?.bodyTrim) !== JSON.stringify(was.job.bodyTrim)) continue;
+          // The row is the one fetched for (same mark, time and marker), so its restored job is its whole job.
+          const job = fetched.restored.get(key);
+          records.push(boardRowRecord({ ...row, job: job || { ...row.job, bodyTrim: { ...row.job.bodyTrim, unavailable: { at } } } }));
+        }
+        return records;
+      }, { now: at });
+      if (appended > 0) logger.info(`[BoardIntake][${nodeId}] brought back the text of ${fetched.restored.size} hidden listing(s) that now list a location of a shown card`);
+      return appended;
+    })().catch((error) => {
+      siblingRestoreNotBefore.set(storePath, Date.now() + 30 * 60 * 1000);
+      logger.warn(`[BoardIntake][${nodeId}] the text of location siblings could not be fetched and will be tried again: ${error?.message || error}`);
+      return 0;
+    }).finally(() => { if (siblingRestoreRunning.get(storePath) === run) siblingRestoreRunning.delete(storePath); });
+    siblingRestoreRunning.set(storePath, run);
+    return run;
+  };
+
   const intakeDeps = ({ canvasFilePath, storePath, nodeId, signal }) => ({
     readStream: (streamId, position, options) => readJobListingStream(jobListingStreamRoot(), streamId, position, options),
     readLatestStatus: streamId => readLatestJobListingStreamStatus(jobListingStreamRoot(), streamId),
@@ -402,7 +455,8 @@ export function registerBoardIntakeHandlers(ctx) {
       if (!capacity.stopped && capacity.stoppedSince !== null) logger.info(`[BoardIntake][${nodeId}] there is room again: listings waiting in the job stream are taken, oldest first`);
     }
     if (!reevaluate) await syncBoardStreamHolds({ storePath, nodeId, streamIds: readStreamIds, streams: result.streams, stopped: capacity.stopped || !!result.full });
-    const summary = summarizeBoardListingState(await loadBoardListingState(storePath));
+    const stateAfter = await loadBoardListingState(storePath);
+    const summary = summarizeBoardListingState(stateAfter);
     const { counts } = result;
     const worked = counts.read > counts.unchanged;
     Object.assign(record, counts, held(summary), {
@@ -419,6 +473,8 @@ export function registerBoardIntakeHandlers(ctx) {
     if (rejudged) logger.info(`[BoardIntake][${nodeId}] of those, ${rejudged.read} were judged again by their search's own preferences: ${rejudged.scored} scored, ${rejudged.filtered} filtered, ${rejudged.role} wrong role; ${rejudgedLeft} left`);
     // Caught up with nothing new, or near the cap: hidden rows whose text BigQuery holds may give it back (in the background).
     if (!reevaluate && ((result.done === true && !worked) || capacity.liveBytes >= capacity.cap * BOARD_LIVE_TRIM_RATIO)) startBodyTrim({ storePath, nodeId, trim });
+    // A trimmed hidden row that a newly shown card made its location sibling gets its text back.
+    startSiblingRestore({ storePath, nodeId, state: stateAfter });
     const { full: _full, ...rest } = result;
     return {
       success: true, ...rest, summary, capacity: boardCapacityForWindow(capacity, capacityAt),
