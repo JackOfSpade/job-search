@@ -67,6 +67,33 @@ const lowPriorityTables = new Set();
 let bufferTimer = null;
 const seen = new Map(); // table -> { set: Set of loaded keys, loaded: boolean }
 const queuedKeys = new Map(); // table -> Set of keys this process queued
+const batchListeners = new Set();
+
+/**
+ * A flush result that waiting cannot change (no outbox, no loader). The
+ * quit's release has no short cap, so its retry loops stop on these instead
+ * of waiting out the backstop.
+ */
+export function bigQueryFlushCannotProceed(result) {
+  return result?.skipped === 'not-configured' || result?.skipped === 'no-loader';
+}
+
+/**
+ * Calls `listener({ phase: 'loading' | 'loaded', table, keys, bytes })` as
+ * each batch is handed to BigQuery and once it has loaded (`bytes[i]` is the
+ * size of the row with `keys[i]`). The quit's saving progress uses it.
+ * Returns the unsubscribe.
+ */
+export function onBigQueryOutboxBatch(listener) {
+  batchListeners.add(listener);
+  return () => { batchListeners.delete(listener); };
+}
+
+function tellBatchListeners(event) {
+  for (const listener of [...batchListeners]) {
+    try { listener(event); } catch { /* progress never stops a load */ }
+  }
+}
 
 function hashHex(text, length = 32) {
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, length);
@@ -577,6 +604,8 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
         }
         const batchHash = hashHex(text, 40);
         const attempts = Number(state.batchAttempts?.[batchHash]) || 1;
+        const batch = batchListeners.size ? { table, keys: rows.map(line => JSON.parse(line).dedup_key), bytes: rows.map(line => Buffer.byteLength(line) + 1) } : null;
+        if (batch) tellBatchListeners({ phase: 'loading', ...batch });
         let outcome = null;
         let failure = null;
         try {
@@ -618,7 +647,8 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
           }
         }
         // Loaded: remember its keys, then delete the local batch.
-        const keys = rows.map(line => JSON.parse(line).dedup_key);
+        const keys = batch?.keys || rows.map(line => JSON.parse(line).dedup_key);
+        if (batch) tellBatchListeners({ phase: 'loaded', ...batch });
         await fs.promises.appendFile(sub('seen', `${table}.keys`), keys.join('\n') + '\n', { mode: 0o600 });
         const known = await seenFor(table);
         for (const key of keys) known.add(key);

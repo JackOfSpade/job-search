@@ -35,12 +35,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { withCrossProcessLock } from '../utils/crossProcessLock.js';
-import { bigQueryOutboxDir, bigQueryOutboxHeadroom, buildBigQueryRow, enqueueBigQueryRows, flushBigQueryBuffer, flushBigQueryOutbox, readBigQueryOutboxRows } from './bigQueryOutbox.js';
+import { bigQueryFlushCannotProceed, bigQueryOutboxDir, bigQueryOutboxHeadroom, buildBigQueryRow, enqueueBigQueryRows, flushBigQueryBuffer, flushBigQueryOutbox, readBigQueryOutboxRows } from './bigQueryOutbox.js';
 import { FILE_CHUNK_CHARS, fileRows } from './bigQueryMirror.js';
 import { folderStateFileIn, jobStreamsStore } from './bigQueryFolderPaths.js';
 import { FOLDER_FILES_TABLE } from './bigQueryTables.js';
 import { forgetBigQueryRecordSet, openBigQueryRecordSet, openedBigQueryRecordSets, releaseBigQueryRecordSet } from './bigQueryRecordSet.js';
 import { roleScreenVerdictRecordSetSpec } from './roleScreenVerdictRecordSet.js';
+import { createBigQueryReleaseProgress } from './bigQueryReleaseProgress.js';
 
 const FOLDER_LOCK = { staleMs: 10 * 60 * 1000, timeoutMs: 10 * 60 * 1000 };
 export const TOMBSTONE_ENCODING = 'deleted';
@@ -575,7 +576,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
  * `verify(files)` (Map relPath -> Buffer of what was pushed), when given, runs
  * after BigQuery confirmed the push and before anything is deleted; false keeps the files.
  */
-export async function releaseBigQueryFolder(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, deadline = Infinity, log = () => {}, otherAppRunning = () => false, verify = null } = {}) {
+export async function releaseBigQueryFolder(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, deadline = Infinity, log = () => {}, otherAppRunning = () => false, verify = null, progress = null } = {}) {
+  progress?.phase('checking');
   // Writes already under way finish first, so they are in what is pushed (bounded by the deadline).
   if (typeof spec.beforeRelease === 'function') {
     let timer;
@@ -585,7 +587,7 @@ export async function releaseBigQueryFolder(spec, { client, pid = process.pid, i
     ]);
     clearTimeout(timer);
   }
-  if (spec.lazy) return releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, log, otherAppRunning, verify });
+  if (spec.lazy) return releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, log, otherAppRunning, verify, progress });
   const { file, lock } = statePaths(spec);
   return withCrossProcessLock(lock, async () => {
     const state = await readState(file, spec);
@@ -621,6 +623,7 @@ export async function releaseBigQueryFolder(spec, { client, pid = process.pid, i
     const localManifest = Object.fromEntries([...local].map(([rel, item]) => [rel, item.sha]));
     let outcome = 'unchanged';
     if (rows.length) {
+      progress?.expect(rows);
       enqueueBigQueryRows(FOLDER_FILES_TABLE, rows);
       await flushBigQueryBuffer();
       let error = null;
@@ -628,11 +631,14 @@ export async function releaseBigQueryFolder(spec, { client, pid = process.pid, i
         const result = await flushBigQueryOutbox({ loader: client, force: true }).catch(failure => ({ error: failure?.message || String(failure) }));
         error = result?.error || null;
         if (error) break;
+        if (bigQueryFlushCannotProceed(result)) { error = `outbox ${result.skipped}`; break; }
         if (!result?.skipped && !result?.remainingBatches) break;
         await sleep(500);
       }
       const range = recordedRange(rows);
+      progress?.phase('confirming');
       const present = error ? new Set() : await presentKeys(client, spec.store, rows.map(row => row.dedup_key), range).catch(() => new Set());
+      progress?.confirm(present);
       if (!rows.every(row => present.has(row.dedup_key))) {
         log(`[bigquery] ${spec.store}: push not confirmed${error ? ` (${error})` : ''}; the local copy stays and is pushed again next quit.`);
         state.pending = { manifest: localManifest, keys: rows.map(row => row.dedup_key), ...range };
@@ -1057,7 +1063,7 @@ async function outboxRoomFor(rows, client, deadline) {
   }
 }
 
-async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, log, otherAppRunning, verify }) {
+async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, log, otherAppRunning, verify, progress = null }) {
   const { file, lock } = statePaths(spec);
   const result = await withCrossProcessLock(lock, async () => {
     const state = await readState(file, spec);
@@ -1082,10 +1088,15 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
         state.roots = base.roots;
       } else if (present) {
         const missing = state.pending.keys.filter(key => !present.has(key));
-        const queued = new Set((await readFolderOutboxRows(spec.store)).map(row => row.dedup_key));
+        const queuedRows = await readFolderOutboxRows(spec.store);
+        const queued = new Set(queuedRows.map(row => row.dedup_key));
         if (missing.every(key => queued.has(key))) {
           base = { manifest: state.pending.manifest, sizes: state.pending.sizes || {}, epochs: state.pending.epochs || {}, roots: state.pending.roots || state.roots || {} };
           carried = { keys: state.pending.keys, lo: state.pending.lo, hi: state.pending.hi };
+          // The earlier push's rows still queued are part of what this quit sends.
+          const waiting = new Set(missing);
+          progress?.expect(queuedRows.filter(row => waiting.has(row.dedup_key)));
+          progress?.confirm(state.pending.keys.filter(key => present.has(key)));
         }
       }
       if (present) delete state.pending;
@@ -1101,6 +1112,7 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
       columns: { store: spec.store, rel_path: rel, content_sha256: null, size_bytes: 0, modified_at: stamp, encoding: TOMBSTONE_ENCODING, chunk_index: 0, chunk_count: 1, content: null },
     }));
     if (tombstones.length) {
+      progress?.expect(tombstones);
       enqueueBigQueryRows(FOLDER_FILES_TABLE, tombstones);
       rows.push(...tombstones);
       for (const rel of removed) {
@@ -1134,6 +1146,7 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
         : fileRows(spec.store, rel, data, { modifiedAt: stat.mtimeMs, identityExtra: { pushId } });
       // G1.5: never let the outbox caps drop a row; what does not fit stays local for the next release.
       if (!(await outboxRoomFor(fileRowsOut, client, deadline))) { incomplete = true; continue; }
+      progress?.expect(fileRowsOut);
       enqueueBigQueryRows(FOLDER_FILES_TABLE, fileRowsOut);
       await flushBigQueryBuffer();
       rows.push(...fileRowsOut);
@@ -1150,6 +1163,7 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
         const flushed = await flushBigQueryOutbox({ loader: client, force: true }).catch(failure => ({ error: failure?.message || String(failure) }));
         error = flushed?.error || null;
         if (error) break;
+        if (bigQueryFlushCannotProceed(flushed)) { error = `outbox ${flushed.skipped}`; break; }
         if (!flushed?.skipped && !flushed?.remainingBatches) break;
         await sleep(500);
       }
@@ -1157,7 +1171,9 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
       const los = [own.lo, carried?.lo].filter(Number.isFinite);
       const his = [own.hi, carried?.hi].filter(Number.isFinite);
       const range = los.length && his.length ? { lo: Math.min(...los), hi: Math.max(...his) } : {};
+      progress?.phase('confirming');
       const present = error ? new Set() : await presentKeys(client, spec.store, keys, range).catch(() => new Set());
+      progress?.confirm(present);
       if (!keys.every(key => present.has(key))) {
         log(`[bigquery] ${spec.store}: push not confirmed${error ? ` (${error})` : ''}; the local copy stays and is pushed again next quit.`);
         state.pending = { manifest: next.manifest, sizes: next.sizes, epochs: next.epochs, roots: next.roots, keys, ...range };
@@ -1236,8 +1252,13 @@ export async function openBigQueryFolders(specs, options = {}) {
 // other folders (2). A spec may carry its own rank.
 const FOLDER_RELEASE_RANK = 2;
 
-/** Release every folder and record set this process opened, within `budgetMs`. Never throws. */
-export async function releaseBigQueryFolders({ budgetMs = 20000, ...options } = {}) {
+/**
+ * Release every folder and record set this process opened, within `budgetMs`
+ * (no limit unless given: the quit passes what is left of its safety
+ * backstop). `onProgress(snapshot)` follows each store's push
+ * (bigQueryReleaseProgress.js). Never throws.
+ */
+export async function releaseBigQueryFolders({ budgetMs = Infinity, onProgress = null, ...options } = {}) {
   const deadline = Date.now() + budgetMs;
   const results = [];
   // The app's quit passes no client; without one nothing could load or be
@@ -1249,10 +1270,15 @@ export async function releaseBigQueryFolders({ budgetMs = 20000, ...options } = 
     ...openedBigQueryRecordSets().map(spec => ({ spec, rank: Number.isFinite(spec.rank) ? spec.rank : FOLDER_RELEASE_RANK, records: true })),
     ...[...opened.values()].map(spec => ({ spec, rank: Number.isFinite(spec.rank) ? spec.rank : FOLDER_RELEASE_RANK, records: false })),
   ].sort((a, b) => a.rank - b.rank);
+  const progress = typeof onProgress === 'function' ? createBigQueryReleaseProgress({ onProgress }) : null;
+  progress?.plan(queue.map(({ spec }) => spec.store));
   for (const { spec, records } of queue) {
+    let result = null;
     try {
-      results.push(await (records ? releaseBigQueryRecordSet : releaseBigQueryFolder)(spec, { ...options, deadline }));
+      result = await (records ? releaseBigQueryRecordSet : releaseBigQueryFolder)(spec, { ...options, deadline, progress: progress?.forStore(spec.store) ?? null });
+      results.push(result);
     } catch (error) { options.log?.(`[bigquery] ${spec.store}: release failed: ${error?.message || error}`); }
+    progress?.finish(spec.store, result);
     if (records) forgetBigQueryRecordSet(spec);
     else {
       opened.delete(spec.store);
@@ -1260,6 +1286,7 @@ export async function releaseBigQueryFolders({ budgetMs = 20000, ...options } = 
       try { await spec.onClose?.(); } catch { /* the hooks only route reads */ }
     }
   }
+  progress?.close();
   return results;
 }
 

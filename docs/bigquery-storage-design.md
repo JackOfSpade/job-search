@@ -220,7 +220,7 @@ Stores that runs read now also live only in BigQuery between app runs. Each one 
 - **One push:** every file that changed since the version BigQuery holds, plus a tombstone row (`encoding = 'deleted'`) for every removed file. Unchanged files are not pushed again.
 - **Then the outbox is flushed.**
 - **The local copy is deleted only once BigQuery returns every pushed row's `dedup_key`.** A file written after the scan stays for the next push.
-- **The quit budget is 20 s.** A push that misses it keeps the folder and records its keys. If those rows load later, the next release counts that push as done instead of sending it again.
+- **The quit waits for the push, with no 20 s cap** (owner, 2026-11-27: a large push may take longer, "but show saving progress"). A small "Saving to BigQuery" window (`shared/electron/quitSavingWindow.js`) lists each store with rows and bytes sent of its total and rows confirmed, under an overall bar, fed by `releaseBigQueryFolders({ onProgress })` (`bigQueryReleaseProgress.js`, from the outbox's batch events). A 10 min safety backstop remains (`quitWorkGate.js`). A push that misses it, fails, or is cut short by a force quit keeps the folder and records its keys. If those rows load later, the next release counts that push as done instead of sending it again.
 
 **Leases and manifests** live in `<shared>/bigquery-outbox/folders/<hash>.json`:
 - the process ids holding the folder;
@@ -744,8 +744,9 @@ store disappears behind the stray file. Two guards, both required:
     2026-11-27, 173.8 MB.
   - *Quit order.* The BigQuery release at quit waits (up to 6 s,
     `shared/electron/quitWorkGate.js`) for the page and browser closers that
-    stop running searches, and its budget is what is left of the 25 s quit
-    backstop (at most 20 s). The streams release first lets appends already
+    stop running searches, and its budget is what is left of the 10 min release
+    backstop (the rest of the cleanup keeps its 25 s backstop, which waits
+    past 25 s only while the release runs). The streams release first lets appends already
     queued finish (`drainJobListingStreamWrites`, at most 5 s), so a run's last
     status reaches the push instead of being refused after the release.
 - **Cost.**
@@ -867,7 +868,7 @@ store disappears behind the stray file. Two guards, both required:
   - About 60 Board opens a month is 10–27 GB of queries.
   - The first push after a day of new listings is about 60 MB of new job
     bodies plus the changed rows. G1.5 slices it, and a push that does not
-    fit in the 20 s quit budget keeps the file and finishes at the next
+    fit in the quit's 10 min backstop keeps the file and finishes at the next
     release.
   - A job body is at most a few hundred KB, a small fraction of the 100 MB
     row limit.

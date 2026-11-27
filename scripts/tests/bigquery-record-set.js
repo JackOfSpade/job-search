@@ -583,6 +583,29 @@ export default [{
     });
   },
 }, {
+  name: 'quit progress: a record set reports each row sent and confirmed, the marker included',
+  async run() {
+    await withShared(async ({ spec, now }) => {
+      const client = fakeHotBigQuery();
+      await openBigQueryRecordSet(spec, { client, now });
+      writeVerdicts(spec, [['a', 'match'], ['b', 'mismatch'], ...fillers]);
+      const snapshots = [];
+      const results = await releaseBigQueryFolders({ client, now, onProgress: snapshot => snapshots.push(snapshot) });
+      const result = results.find(item => item.store === spec.store);
+      const mine = snapshots.map(snapshot => snapshot.stores.find(store => store.store === spec.store));
+      const last = mine.at(-1);
+      assert.equal(last.phase, 'done');
+      assert.equal(last.outcome, result.outcome);
+      assert.equal(last.label, 'role-screen-verdicts');
+      assert.ok(last.rows > 40, 'the verdicts were pushed');
+      assert.equal(last.rows, client.rows.filter(row => row.store === spec.store).length, 'every row it pushed (and the generation marker) is counted');
+      assert.equal(last.confirmedRows, last.rows);
+      assert.equal(last.sentBytes, last.bytes);
+      assert.ok(mine.some(store => store.phase === 'confirming'), 'the confirmation step is shown');
+      assert.ok(snapshots.at(-1).overall.rows >= last.rows);
+    });
+  },
+}, {
   name: 'record set (G0.1): the production verdict getter refuses to write a store this process has not opened',
   async run() {
     await withShared(async ({ sharedRoot, spec, now }) => {

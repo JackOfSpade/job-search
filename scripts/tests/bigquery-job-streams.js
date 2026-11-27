@@ -637,12 +637,12 @@ export default [{
     });
   },
 }, {
-  name: 'quit: the BigQuery release waits (bounded) for running work to stop, inside the quit backstop',
+  name: 'quit: the BigQuery release waits (bounded) for running work to stop, and has no 20 s cap',
   async run() {
     let clock = 0;
-    const gate = createQuitWorkGate({ waitMs: 50, backstopMs: 25000, now: () => clock });
+    const gate = createQuitWorkGate({ waitMs: 50, backstopMs: 25000, releaseBackstopMs: 600000, now: () => clock });
     await gate.wait();
-    assert.equal(gate.releaseBudgetMs(), 20000, 'no quit begun: no wait, the full budget');
+    assert.equal(gate.releaseBudgetMs(), 598500, 'no quit begun: no wait, the whole release backstop');
     gate.begin();
     let done = false;
     const waiting = gate.wait().then(() => { done = true; });
@@ -651,17 +651,101 @@ export default [{
     gate.workStopped();
     await waiting;
     clock = 6000;
-    assert.equal(gate.releaseBudgetMs(), 17500, 'what is left of the backstop, less a margin');
-    clock = 24000;
+    assert.equal(gate.releaseBudgetMs(), 592500, 'what is left of the release backstop, less a margin (no 20 s cap)');
+    clock = 599000;
     assert.equal(gate.releaseBudgetMs(), 5000);
+    assert.ok(createQuitWorkGate().releaseBudgetMs() > 9 * 60 * 1000, 'the default release budget is minutes, not 20 s');
     const timed = createQuitWorkGate({ waitMs: 20 });
     timed.begin();
     const started = Date.now();
     await timed.wait();
     assert.ok(Date.now() - started < 1000, 'a stuck closer does not hold the release');
     const main = fs.readFileSync(path.resolve('shared/electron/main.js'), 'utf8');
-    assert.match(main, /addAppModule\(\{ shutdown: async \(\) => \{[\s\S]*?await quitWorkGate\.wait\(\);[\s\S]*?await releaseBigQueryFolders\(\{\s*budgetMs: quitWorkGate\.releaseBudgetMs\(\)/);
+    assert.match(main, /addAppModule\(\{ shutdown: async \(\) => \{[\s\S]*?await quitWorkGate\.wait\(\);[\s\S]*?await quitWorkGate\.trackRelease\([\s\S]*?await releaseBigQueryFolders\(\{\s*budgetMs: quitWorkGate\.releaseBudgetMs\(\)/);
     assert.match(main, /quitWorkGate\.begin\(\);\s*const claudeRunnerStop = shutdownAppModules\(\);/);
     assert.match(main, /closeAllPages\(\),\s*closeStealthBrowser\(true\),\s*stopAppModules\(\),\s*\]\)\.finally\(\(\) => quitWorkGate\.workStopped\(\)\);/);
+    assert.match(main, /const backstop = quitWorkGate\.backstop\(\);[\s\S]*?await Promise\.race\(\[cleanup\(\), backstop\.done\]\);/);
+    assert.doesNotMatch(main, /QUIT_BACKSTOP_MS = 25000/, 'the old 25 s race over the whole cleanup is gone');
+  },
+}, {
+  name: 'quit: the backstop waits past its short limit only while a release runs, up to the release backstop',
+  async run() {
+    const gate = createQuitWorkGate({ backstopMs: 20, releaseBackstopMs: 400 });
+    // Nothing releasing: the short backstop.
+    let started = Date.now();
+    const idle = gate.backstop();
+    await idle.done;
+    assert.ok(Date.now() - started < 300, 'no release: the short backstop ends the wait');
+    // A release that outlasts the short backstop holds it until the release ends.
+    let finishRelease;
+    const release = gate.trackRelease(() => new Promise((resolve) => { finishRelease = resolve; }));
+    started = Date.now();
+    const held = gate.backstop();
+    let ended = false;
+    void held.done.then(() => { ended = true; });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(ended, false, 'a release under way keeps the quit waiting');
+    assert.equal(gate.releasing(), true);
+    finishRelease('ok');
+    assert.equal(await release, 'ok');
+    await held.done;
+    assert.ok(Date.now() - started < 300, 'ends as soon as the release ends');
+    // A release that never ends is cut off by the release backstop (its rows stay on disk).
+    void gate.trackRelease(() => new Promise(() => {}));
+    started = Date.now();
+    await gate.backstop().done;
+    assert.ok(Date.now() - started >= 390, 'the release backstop is the hard limit');
+    const cancelled = gate.backstop();
+    cancelled.cancel();
+  },
+}, {
+  name: 'quit progress: a folder push reports its rows, bytes sent and confirmed per store, live',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      await openBigQueryFolder(spec, { client, pid: 95, isAlive });
+      await writeTwoDays(spec.dir);
+      const snapshots = [];
+      const released = await releaseBigQueryFolders({ client, pid: 95, isAlive, onProgress: snapshot => snapshots.push(snapshot) });
+      assert.equal(released.find(result => result.store === spec.store).outcome, 'pushed');
+      assert.ok(snapshots.length >= 3, 'several updates, not just the end');
+      const mine = snapshots.map(snapshot => snapshot.stores.find(store => store.store === spec.store));
+      assert.equal(mine[0].phase, 'waiting', 'every store is listed from the first update');
+      const last = mine.at(-1);
+      const pushedRows = client.rows.filter(row => row.store === spec.store).length;
+      assert.equal(last.phase, 'done');
+      assert.equal(last.outcome, 'pushed');
+      assert.equal(last.label, spec.store.split('/').pop(), 'shown by its short name');
+      assert.equal(last.rows, pushedRows, 'the total is the rows this store pushed');
+      assert.equal(last.sentRows, last.rows);
+      assert.equal(last.confirmedRows, last.rows);
+      assert.ok(last.bytes > 0 && last.sentBytes === last.bytes && last.confirmedBytes === last.bytes);
+      assert.ok(mine.some(store => store.phase === 'sending' && store.sentRows < store.rows), 'shows rows queued before they are sent');
+      assert.ok(mine.some(store => store.sentRows === store.rows && store.confirmedRows === 0), 'sent before confirmed');
+      const fractions = snapshots.map(snapshot => snapshot.overall.fraction);
+      assert.ok(fractions.every((value, index) => index === 0 || value >= fractions[index - 1]), 'the overall bar never goes back');
+      assert.equal(fractions.at(-1), 1);
+      assert.equal(snapshots.at(-1).overall.done, snapshots.at(-1).overall.stores);
+    });
+  },
+}, {
+  name: 'quit progress: a push BigQuery does not confirm ends kept, not confirmed, and the store stays on disk',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      await openBigQueryFolder(spec, { client, pid: 96, isAlive });
+      await writeTwoDays(spec.dir);
+      client.failLoad = () => Object.assign(new Error('network down'), { code: 'ECONNRESET' });
+      const snapshots = [];
+      const released = await releaseBigQueryFolders({ client, pid: 96, isAlive, onProgress: snapshot => snapshots.push(snapshot) });
+      assert.equal(released.find(result => result.store === spec.store).outcome, 'kept');
+      const last = snapshots.at(-1).stores.find(store => store.store === spec.store);
+      assert.equal(last.phase, 'done');
+      assert.equal(last.outcome, 'kept');
+      assert.ok(last.rows > 0);
+      assert.equal(last.confirmedRows, 0);
+      assert.equal(last.sendingRows, 0, 'nothing is shown as still on the way once the store is done');
+      assert.ok(fs.existsSync(streamDir(spec)), 'the local copy stays for the next start');
+    });
   },
 }];

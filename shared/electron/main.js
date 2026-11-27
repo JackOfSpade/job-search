@@ -7,7 +7,8 @@ import { appHas, appRole } from './appRole.js';
 import { addAppModule, appJobHandlerDefaults, appJobHandlerGroups, appModules, runAppModules } from './appModules.js';
 import { bigQueryMirrorDisabledByEnv, startBigQueryMirror, stopBigQueryMirror } from './bigquery/bigQueryMirror.js';
 import { openJobAppBigQueryFolders, releaseBigQueryFolders } from './bigquery/bigQueryFolderStore.js';
-import { createQuitWorkGate } from './quitWorkGate.js';
+import { QUIT_RELEASE_BACKSTOP_MS, QUIT_WORK_BACKSTOP_MS, createQuitWorkGate } from './quitWorkGate.js';
+import { createQuitSavingWindow } from './quitSavingWindow.js';
 import { configureCareerSnapshotDataRoot } from './ipc/jobs/careerInput.js';
 import { registerJobsHandlersWithDependencies } from './ipc/jobs/registration.js';
 import { recheckClaudeUsageAfterWake } from './ipc/claudePause.js';
@@ -74,8 +75,9 @@ const isBackgroundE2E = isBackgroundE2ERuntime();
 // Resolves true once the folders kept only in BigQuery are on disk (bigquery/bigQueryFolderStore.js).
 let bigQueryFoldersReady = Promise.resolve(true);
 // At quit, the BigQuery stores are released only after running work stopped (bounded; quitWorkGate.js).
-const QUIT_BACKSTOP_MS = 25000;
-const quitWorkGate = createQuitWorkGate({ backstopMs: QUIT_BACKSTOP_MS });
+// The rest of the cleanup keeps a 25 s backstop; a release under way may run up
+// to 10 min while the "Saving to BigQuery" window shows its progress.
+const quitWorkGate = createQuitWorkGate({ backstopMs: QUIT_WORK_BACKSTOP_MS, releaseBackstopMs: QUIT_RELEASE_BACKSTOP_MS });
 // Unlike background smoke this remains a visible, focusable, fully featured
 // application.  It suppresses only the native menu for the disposable
 // computer-use acceptance fixture (see acceptanceNoNativeMenu.js).
@@ -1383,11 +1385,19 @@ if (!gotTheLock) {
           addAppModule({ shutdown: async () => {
             // A write after a store's release is refused, so running work stops first.
             await quitWorkGate.wait();
-            await releaseBigQueryFolders({
-              budgetMs: quitWorkGate.releaseBudgetMs(), log: line => logger.warn(line),
-              otherAppRunning: () => ['job-search', 'job-board'].some(role => role !== appRole() && isAppRunning(sharedRoot, role)),
+            // No short cap: the quit waits for the push while a small window shows its progress.
+            await quitWorkGate.trackRelease(async () => {
+              const saving = createQuitSavingWindow({
+                createWindow: options => new BrowserWindow(options), log: line => logger.warn(line),
+              });
+              try {
+                await releaseBigQueryFolders({
+                  budgetMs: quitWorkGate.releaseBudgetMs(), log: line => logger.warn(line), onProgress: saving.update,
+                  otherAppRunning: () => ['job-search', 'job-board'].some(role => role !== appRole() && isAppRunning(sharedRoot, role)),
+                });
+                await stopBigQueryMirror();
+              } finally { saving.close(); }
             });
-            await stopBigQueryMirror();
           } });
         }
       }
@@ -1610,14 +1620,13 @@ app.on('before-quit', async (event) => {
       // graceful 12s exit deadline, and bounded TERM/KILL fallback;
       // the former 2s app.exit backstop could terminate the main process while
       // Chrome was still checkpointing the Cookies database.
-      let forceQuitTimeoutId;
+      // The backstop waits past its 25 s only while the BigQuery release runs
+      // (up to 10 min); what that release did not confirm stays on disk for the next start.
+      const backstop = quitWorkGate.backstop();
       try {
-        await Promise.race([
-          cleanup(),
-          new Promise(resolve => { forceQuitTimeoutId = setTimeout(resolve, QUIT_BACKSTOP_MS); }),
-        ]);
+        await Promise.race([cleanup(), backstop.done]);
       } finally {
-        if (forceQuitTimeoutId) clearTimeout(forceQuitTimeoutId);
+        backstop.cancel();
       }
     } catch (err) {
       console.error('[Main] Error during cleanup:', err);

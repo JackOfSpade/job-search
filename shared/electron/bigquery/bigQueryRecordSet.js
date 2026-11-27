@@ -47,6 +47,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { withCrossProcessLock } from '../utils/crossProcessLock.js';
 import {
+  bigQueryFlushCannotProceed,
   bigQueryOutboxDir,
   bigQueryOutboxHeadroom,
   buildBigQueryRow,
@@ -432,6 +433,7 @@ async function loadOutbox(client, deadline) {
     const result = await flushBigQueryOutbox({ loader: client, force: true }).catch(failure => ({ error: message(failure) }));
     error = result?.error || null;
     if (error) break;
+    if (bigQueryFlushCannotProceed(result)) { error = `outbox ${result.skipped}`; break; }
     if (!result?.skipped && !result?.remainingBatches) break;
     await sleep(500);
   }
@@ -443,7 +445,7 @@ async function loadOutbox(client, deadline) {
  * state.pending before it is queued, and load them. Returns the ids BigQuery
  * confirmed (already adopted into the manifest) and the last load error.
  */
-async function sendPlans(spec, client, state, stateFile, plans, deadline) {
+async function sendPlans(spec, client, state, stateFile, plans, deadline, progress = null) {
   const handed = [];
   let index = 0;
   let error = null;
@@ -482,7 +484,9 @@ async function sendPlans(spec, client, state, stateFile, plans, deadline) {
   }
   const confirmed = new Set();
   if (handed.length && !error) {
+    progress?.phase('confirming');
     const present = await presentKeys(client, spec, handed).catch((failure) => { error = message(failure); return new Set(); });
+    progress?.confirm(present);
     for (const plan of handed) {
       if (!present.has(plan.key)) continue;
       const id = `${plan.type}\n${plan.id}`;
@@ -503,8 +507,9 @@ async function sendPlans(spec, client, state, stateFile, plans, deadline) {
  * as removed. `verify(records)` (the migration) runs once every row is
  * confirmed and before the file is deleted; false keeps the file.
  */
-export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, deadline = Infinity, log = () => {}, otherAppRunning = () => false, forceGeneration = false, removed = false, verify = null } = {}) {
+export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, deadline = Infinity, log = () => {}, otherAppRunning = () => false, forceGeneration = false, removed = false, verify = null, progress = null } = {}) {
   const { file, lock } = statePaths(spec);
+  progress?.phase('checking');
   const outcome = (name, extra = {}) => ({ store: spec.store, scope: scopeOf(spec), outcome: name, pushed: 0, deleted: 0, kept: 0, ...extra });
   return withCrossProcessLock(lock, async () => {
     const state = await readState(file, spec);
@@ -587,7 +592,9 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
       let pushed = 0;
       let confirmedAll = true;
       if (plans.length) {
-        const sent = await sendPlans(spec, client, state, file, plans, deadline);
+        // The quit's progress counts each row by its key and size (the same row sendPlans builds).
+        progress?.expect(plans.map(plan => rowOf(spec, plan)));
+        const sent = await sendPlans(spec, client, state, file, plans, deadline, progress);
         pushed += sent.confirmed.size;
         confirmedAll = sent.confirmed.size === plans.length;
         if (!confirmedAll) log(`[bigquery] ${spec.store}: ${plans.length - sent.confirmed.size} of ${plans.length} rows not confirmed${sent.error ? ` (${sent.error})` : ''}; the local copy stays and is pushed again next quit.`);
@@ -600,7 +607,8 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
           text: JSON.stringify({ generation: gen, startedAt: state.genInProgress.startedAt, count: local.records.length }),
           marker: { startedAt: state.genInProgress.startedAt, count: local.records.length },
         };
-        const sent = await sendPlans(spec, client, state, file, [marker], deadline);
+        progress?.expect([rowOf(spec, marker)]);
+        const sent = await sendPlans(spec, client, state, file, [marker], deadline, progress);
         if (sent.confirmed.size === 1) {
           state.generation = gen;
           state.genStartedAt = state.genInProgress.startedAt;
