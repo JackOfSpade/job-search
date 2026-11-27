@@ -326,10 +326,44 @@ function isStray(state) {
   return Boolean(state.pushedAt) && state.leases.length === 0 && !state.pending && !state.hydrating && !state.deleting;
 }
 
-function manifestOf(records) {
+/**
+ * The manifest of a rebuilt set. `previous` is the manifest the state held:
+ * an entry BigQuery had confirmed with the same text and rev keeps its push
+ * time (`at`, the row's recorded_at), so a reader can find that row's
+ * partition again (boardBodyRestore.js). A record only the outbox holds gets
+ * no `at`: it is not confirmed yet.
+ */
+function manifestOf(records, previous = {}) {
   const manifest = {};
-  for (const record of records) manifest[idKey(record.type, record.id)] = { sha: textHash(record.text), seq: record.seq, rev: record.rev, gen: record.gen };
+  for (const record of records) {
+    const id = idKey(record.type, record.id);
+    const sha = textHash(record.text);
+    const before = previous?.[id];
+    const at = before && before.sha === sha && before.rev === record.rev && Number.isFinite(before.at) ? before.at : null;
+    manifest[id] = { sha, seq: record.seq, rev: record.rev, gen: record.gen, ...(at !== null ? { at } : {}) };
+  }
   return manifest;
+}
+
+/**
+ * What BigQuery is confirmed to hold of a record set, read from its state
+ * file (no query): Map `${type}\n${id}` → { sha, at } for every manifest
+ * entry with a push time that no unconfirmed row of the same record may still
+ * replace. Rows only queued in the outbox are not in it. Empty when the set
+ * has never been pushed.
+ */
+export async function readBigQueryRecordSetConfirmed(spec, { outboxDir = bigQueryOutboxDir() } = {}) {
+  const out = new Map();
+  if (!outboxDir) return out;
+  let state;
+  try { state = JSON.parse(await fs.promises.readFile(recordSetStateFile(spec, outboxDir), 'utf8')); } catch { return out; }
+  if (!state || state.store !== spec.store || String(state.scope ?? '') !== scopeOf(spec)) return out;
+  const pending = state.pending?.rows && typeof state.pending.rows === 'object' ? state.pending.rows : {};
+  for (const [id, entry] of Object.entries(state.manifest || {})) {
+    if (!entry || typeof entry.sha !== 'string' || !Number.isFinite(entry.at) || pending[id]) continue;
+    out.set(id, { sha: entry.sha, at: entry.at });
+  }
+  return out;
 }
 
 function raiseCounters(state, built) {
@@ -381,7 +415,7 @@ export async function openBigQueryRecordSet(spec, { client, pid = process.pid, i
         }
         const built = await readBigQueryRecordSet(spec, { client, genSince: state.genStartedAt });
         raiseCounters(state, built);
-        state.manifest = manifestOf(built.records);
+        state.manifest = manifestOf(built.records, state.manifest);
         const records = stray ? spec.codec.merge(built.records, strayRecords) : built.records;
         state.hydrating = { files: [spec.file], ...(stray ? { stray: true } : {}) };
         await writeState(file, state);
@@ -427,7 +461,8 @@ const pendingEntry = plan => ({ key: plan.key, sha: plan.sha, seq: plan.seq, rev
 function adopt(manifest, id, entry) {
   if (entry.type === GENERATION_MARKER_TYPE || id.startsWith(`${GENERATION_MARKER_TYPE}\n`)) return;
   if (entry.deleted) delete manifest[id];
-  else manifest[id] = { sha: entry.sha, seq: entry.seq, rev: entry.rev, gen: entry.gen };
+  // `at` is the row's recorded_at (its partition), kept so the row can be read back by day.
+  else manifest[id] = { sha: entry.sha, seq: entry.seq, rev: entry.rev, gen: entry.gen, ...(Number.isFinite(entry.at) ? { at: entry.at } : {}) };
 }
 
 async function loadOutbox(client, deadline) {
@@ -510,16 +545,21 @@ async function sendPlans(spec, client, state, stateFile, plans, deadline, progre
  * as removed. `verify(records)` (the migration) runs once every row is
  * confirmed and before the file is deleted; false keeps the file.
  */
-export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, deadline = Infinity, log = () => {}, otherAppRunning = () => false, forceGeneration = false, removed = false, verify = null, progress = null } = {}) {
+export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, deadline = Infinity, log = () => {}, otherAppRunning = () => false, forceGeneration = false, removed = false, verify = null, progress = null, keep = false } = {}) {
   const { file, lock } = statePaths(spec);
   progress?.phase('checking');
   const outcome = (name, extra = {}) => ({ store: spec.store, scope: scopeOf(spec), outcome: name, pushed: 0, deleted: 0, kept: 0, ...extra });
   return withCrossProcessLock(lock, async () => {
     const state = await readState(file, spec);
-    state.leases = liveLeases(state.leases, isAlive).filter(lease => lease.pid !== pid);
-    if (state.leases.length || (spec.shared && otherAppRunning())) {
-      await writeState(file, state);
-      return outcome('in-use');
+    if (keep) {
+      // A checkpoint: this process keeps its lease and its file; another live holder means it is not ours alone to push.
+      if (removed || !opened.has(setKey(spec)) || liveLeases(state.leases, isAlive).some(lease => lease.pid !== pid)) return outcome('in-use');
+    } else {
+      state.leases = liveLeases(state.leases, isAlive).filter(lease => lease.pid !== pid);
+      if (state.leases.length || (spec.shared && otherAppRunning())) {
+        await writeState(file, state);
+        return outcome('in-use');
+      }
     }
     try {
       const stamp = Math.max(now(), (Number(state.lastStampAt) || 0) + 1);
@@ -534,6 +574,7 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
         }
       }
       const local = removed ? { text: null, sha: null, records: [] } : await withFileLock(spec, () => readLocal(spec));
+      if (!local && keep) return outcome('unchanged');
       if (!local) {
         // The runtime never deletes the file, so an absent file is not taken as
         // "every record removed": nothing is pushed and nothing is tombstoned.
@@ -547,7 +588,8 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
 
       const liveBytes = local.records.reduce((sum, record) => sum + Buffer.byteLength(record.text), 0);
       let gen = state.genInProgress?.generation ?? null;
-      if (gen === null && local.records.length && (forceGeneration || (liveBytes > 0 && state.deltaBytesSinceGen > GENERATION_FACTOR * liveBytes))) {
+      // A checkpoint never starts a generation (a quit does); one in progress is continued.
+      if (!keep && gen === null && local.records.length && (forceGeneration || (liveBytes > 0 && state.deltaBytesSinceGen > GENERATION_FACTOR * liveBytes))) {
         gen = Math.max(state.generation, Number(state.maxGenSeen) || 0) + 1;
         state.genInProgress = { generation: gen, startedAt: stamp };
       }
@@ -627,6 +669,12 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
         await writeState(file, state);
         return outcome('kept', { pushed, kept: 1 });
       }
+      if (keep) {
+        // Every row of the checkpoint is confirmed; the file and the lease stay (the quit pushes what changes after).
+        if (!Object.keys(state.pending?.rows || {}).length) delete state.pending;
+        await writeState(file, state);
+        return outcome(plans.length ? 'checkpointed' : 'unchanged', { pushed, kept: 1 });
+      }
       if (typeof verify === 'function' && !(await verify(local.records))) {
         log(`[bigquery] ${spec.store}: the copy BigQuery rebuilds does not match ${spec.file}; it stays on disk.`);
         await writeState(file, state);
@@ -658,6 +706,17 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
       throw error;
     }
   }, STATE_LOCK);
+}
+
+/**
+ * Push what changed in an open record set without releasing it (the file and
+ * this process's lease stay): the same diff, rows and confirmation query as a
+ * release, so BigQuery holds the records now and not only after the quit.
+ * Resolves to { outcome: 'checkpointed' | 'unchanged' | 'kept' | 'in-use', pushed }.
+ * Never starts a generation; refuses when another live process holds the set.
+ */
+export function checkpointBigQueryRecordSet(spec, options = {}) {
+  return releaseBigQueryRecordSet(spec, { ...options, keep: true, removed: false, forceGeneration: false, verify: null });
 }
 
 /** This process no longer holds the record set (after its release). */

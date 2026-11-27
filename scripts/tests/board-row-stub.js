@@ -1,0 +1,625 @@
+// Board row stubs (owner decisions T2, P1, H1, D1, 2026-11-27;
+// docs/bigquery-storage-design.md, "Board size and start latency"): a hidden
+// row whose whole job the Board's own push put in hot_board_records keeps only
+// a stub locally; the record set's manifest (written only from rows a query
+// confirmed) is the confirmation, and a checkpoint push makes new rows
+// stubbable in the same session; the whole job comes back in one day-pruned
+// query; the owner's two-member scenario is unaffected; cards deleted through
+// one Combine give their space back; and a 30-day simulation on the measured
+// numbers never leaves the Board stuck full.
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { configureBigQueryOutbox } from '../../shared/electron/bigquery/bigQueryOutbox.js';
+import { configureSharedAppDataRoot } from '../../shared/electron/ipc/sharedAppData.js';
+import { recordSetStateFile, releaseBigQueryRecordSet } from '../../shared/electron/bigquery/bigQueryRecordSet.js';
+import { appendJobListingStreamRecords, readJobListingStream } from '../../shared/electron/ipc/jobListingStream.js';
+import {
+  appendBoardListingRecords, appendBoardListingRecordsWith, boardJobBodyTrimmed, boardJobStubbed, boardListingMark, boardListingStorePath, boardRowShown,
+  compactBoardListingStore, foldBoardListingText, loadBoardListingState, summarizeBoardListingState,
+} from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
+import {
+  __resetBoardListingRecordSetsForTests, boardJobSha, boardListingConfirmedJobs, boardListingRecordSetSpec, checkpointBoardListingStore, ensureBoardListingStore,
+  isBoardListingStoreInBigQuery,
+} from '../../apps/job-board/electron/ipc/jobs/boardListingRecordSet.js';
+import { runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
+import { runBoardBodyTrimPass } from '../../apps/job-board/electron/ipc/jobs/boardBodyTrim.js';
+import { BOARD_JOB_RESTORE_SQL, boardBodyQueries, createBoardBodySources, restoreBoardRowBodies } from '../../apps/job-board/electron/ipc/jobs/boardBodyRestore.js';
+import { boardCapacityRecords, boardLiveCapacity, boardLiveReadLimit } from '../../apps/job-board/electron/ipc/jobs/boardLiveCap.js';
+import { boardBodyTrimRunning, boardDeletedRowRecords, boardShownRows, registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
+import { jobBoardIntakeDeletedRowKeys, setJobBoardIntakeState, forgetJobBoardIntake } from '../../apps/job-board/src/utils/jobBoardIntakeCache.js';
+import { fakeHotBigQuery } from './bigquery-record-set.js';
+
+const DAY = 24 * 60 * 60 * 1000;
+const T0 = Date.UTC(2026, 10, 27, 12, 0, 0);
+const CAREER_A = 'a'.repeat(64);
+const CAREER_B = 'b'.repeat(64);
+const LONG = 'Builds customer-facing product features end to end with the data team. '.repeat(12);
+const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'board-row-stub-'));
+const isoDay = at => new Date(at).toISOString().slice(0, 10);
+const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');
+
+const job = (n, extra = {}) => ({
+  title: `Engineer ${n}`, company: `Example ${n}`, location: 'Austin, TX', source: 'indeed',
+  url: `https://www.indeed.com/viewjob?jk=${String(n).padStart(16, '0')}`, snippet: LONG, ...extra,
+});
+const judgement = { fitAssessment: { summary: 'x'.repeat(2000) }, requirementAssessments: [{ requirement: 'SQL', status: 'met', evidence: 'y'.repeat(800) }] };
+const soloRow = (n, state, score = null, extra = {}) => {
+  const base = job(n, extra.job || {});
+  return {
+    t: 'row', key: `k${n}`, streamId: 'search-1', runId: 'r1', state, mark: boardListingMark(base), planKey: 'p1',
+    job: { ...base, ...(score !== null ? { matchScore: score, careerSnapshotId: CAREER_A, ...judgement } : {}), ...(extra.add || {}),
+      preferenceAssessment: { status: state === 'filtered' ? 'filtered' : 'accepted', matches: [{ criterion: 'remote', met: true, note: 'z'.repeat(300) }] } },
+  };
+};
+
+/** The fake hot table, also answering the stub restore as the SQL would (days, store, scope, ids, no tombstones, first copy per key). */
+function hotClient() {
+  const client = fakeHotBigQuery();
+  const base = client.query;
+  client.ensureTables = async () => {};
+  client.tableMetadata = async () => ({ timePartitioning: { type: 'DAY', field: 'recorded_at' } });
+  client.query = async (options) => {
+    if (!options.query.startsWith('-- hot_board_records:job-restore')) return base(options);
+    client.queries.push({ kind: '-- hot_board_records:job-restore', params: options.params });
+    const { days, store, scope, ids } = options.params;
+    const seen = new Set();
+    const rows = client.rows.filter(row => row._table === 'hot_board_records' && days.includes(isoDay(Date.parse(row.recorded_at))) && row.store === store && row.scope === scope
+      && row.record_type === 'job' && ids.includes(row.record_id) && row.deleted !== true)
+      .filter(row => (seen.has(row.dedup_key) ? false : seen.add(row.dedup_key)));
+    return { rows: rows.map(row => ({ record_id: row.record_id, text: row.text })) };
+  };
+  return client;
+}
+
+async function withHotBoard(fn) {
+  const dir = tempDir();
+  const sharedRoot = path.join(dir, 'shared');
+  fs.mkdirSync(sharedRoot, { recursive: true });
+  let clock = T0;
+  const now = () => (clock += 1000);
+  const env = process.env.INFINITE_CANVAS_BIGQUERY;
+  delete process.env.INFINITE_CANVAS_BIGQUERY;
+  try {
+    configureBigQueryOutbox({ root: sharedRoot, app: 'test', now });
+    const storePath = boardListingStorePath(path.join(dir, 'job-board.json'), 'board-1');
+    return await fn({ dir, storePath, spec: boardListingRecordSetSpec(storePath), client: hotClient(), now });
+  } finally {
+    __resetBoardListingRecordSetsForTests();
+    configureBigQueryOutbox({ root: null });
+    if (env === undefined) delete process.env.INFINITE_CANVAS_BIGQUERY; else process.env.INFINITE_CANVAS_BIGQUERY = env;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * An in-memory hot_board_records for runtime tests: `push(state)` holds every
+ * whole job of the record as a push would (sha → text, day), `sources` is what
+ * the handlers pass the trim pass, and the restore reads it through the real
+ * restoreBoardRowBodies with the real SQL's parameters.
+ */
+function memoryBoardStore(scope = 'scope-1') {
+  const pushed = new Map();
+  const queries = [];
+  const client = {
+    tableRef: table => `\`${table}\``,
+    ensureTables: async () => {},
+    tableMetadata: async () => ({}),
+    hang: false,
+    async query({ query, params }) {
+      queries.push({ kind: query.split('\n')[0], params });
+      if (client.hang) return new Promise(() => {});
+      assert.ok(query.startsWith('-- hot_board_records:job-restore'), query);
+      return { rows: params.ids.filter(id => pushed.has(id) && params.days.includes(isoDay(pushed.get(id).at))).map(id => ({ record_id: id, text: pushed.get(id).text })) };
+    },
+  };
+  const push = (state, at) => {
+    for (const row of state.rows.values()) {
+      if (!row.job || boardJobBodyTrimmed(row.job)) continue;
+      const text = JSON.stringify(row.job);
+      const sha = sha256(text);
+      if (!pushed.has(sha)) pushed.set(sha, { text, at });
+    }
+  };
+  const sources = {
+    ready: async () => true,
+    board: { store: 'board-listings', scopeOf: () => scope, confirmed: async () => new Map([...pushed].map(([sha, value]) => [sha, value.at])) },
+    restore: rows => restoreBoardRowBodies(rows, { client }),
+  };
+  return { pushed, queries, client, push, sources };
+}
+
+/** A Board on a Coordinator stream with members A (scores 60) and B (scores 82). */
+function coordinatorBoard({ streamRoot, storePath, filterFor = {}, restoreBodies = undefined }) {
+  const calls = { evaluate: 0, score: 0 };
+  let clock = T0;
+  const deps = {
+    readStream: (streamId, position, options) => readJobListingStream(streamRoot, streamId, position, options),
+    loadSeen: async () => ({ dropSeen: () => ({ seen: [], applied: [] }) }),
+    hasDescription: j => String(j.snippet || '').length >= 200,
+    filterLanguage: jobs => jobs,
+    evaluate: async ({ jobs, run }) => {
+      calls.evaluate += 1;
+      const accepted = []; const filtered = [];
+      jobs.forEach((j, index) => {
+        const isFiltered = (filterFor[run.jobPreferences] || []).includes(j.title);
+        const out = { ...j, roleScreen: { outcome: 'match' }, preferenceAssessment: { status: isFiltered ? 'filtered' : 'accepted', by: run.jobPreferences } };
+        (isFiltered ? filtered : accepted).push({ index, job: out });
+      });
+      return { accepted, filtered, wrongRole: [] };
+    },
+    score: async ({ jobs, careerSnapshotId }) => { calls.score += 1; return jobs.map(j => ({ ...j, matchScore: careerSnapshotId === CAREER_B ? 82 : 60, careerSnapshotId, ...judgement })); },
+    save: async (records) => { await appendBoardListingRecords(storePath, records, { now: (clock += 1) }); },
+    ...(restoreBodies ? { restoreBodies } : {}),
+  };
+  const run = { members: { A: { jobPreferences: 'a', jobPreferencePlan: { titles: ['Engineer'] }, careerSnapshotId: CAREER_A }, B: { jobPreferences: 'b', jobPreferencePlan: { titles: ['Engineer'] }, careerSnapshotId: CAREER_B } } };
+  const step = async connectedMembers => runBoardIntakeStep({ streamIds: ['coord-1'], connectedMembers, state: await loadBoardListingState(storePath), deps });
+  const untilDone = async (connectedMembers) => {
+    let steps = 0;
+    for (let last = null; !last?.done; steps += 1) { last = await step(connectedMembers); if (steps > 20) throw new Error('never caught up'); }
+    return steps;
+  };
+  const append = (records, at = T0) => appendJobListingStreamRecords(streamRoot, 'coord-1', records, { now: at });
+  return { deps, calls, run, untilDone, append, load: () => loadBoardListingState(storePath) };
+}
+
+const stripAt = row => JSON.stringify({ ...row, at: undefined });
+const lineBytes = row => Buffer.byteLength(JSON.stringify(row)) + 1;
+
+export default [
+  {
+    name: 'board row stub: the record set keeps each confirmed row\'s push time, a checkpoint pushes during the session, and only rows a query confirmed count',
+    async run() {
+      await withHotBoard(async ({ storePath, spec, client }) => {
+        assert.equal((await ensureBoardListingStore(storePath, { client })).source, 'bigquery');
+        assert.equal(isBoardListingStoreInBigQuery(storePath), true);
+        await appendBoardListingRecords(storePath, [soloRow(1, 'filtered'), soloRow(2, 'scored', 60)], { now: T0 });
+        assert.equal((await boardListingConfirmedJobs(storePath)).size, 0, 'nothing pushed yet');
+        const first = await checkpointBoardListingStore(storePath, { client });
+        assert.equal(first.outcome, 'checkpointed');
+        assert.ok(fs.existsSync(storePath), 'the file stays: the Board is still open');
+        assert.equal(isBoardListingStoreInBigQuery(storePath), true);
+        const state = await loadBoardListingState(storePath);
+        const confirmed = await boardListingConfirmedJobs(storePath);
+        for (const key of ['k1', 'k2']) {
+          const sha = boardJobSha(state.rows.get(key).job);
+          const row = client.rows.find(item => item.record_type === 'job' && item.record_id === sha);
+          assert.ok(row, 'the job record is in hot_board_records');
+          assert.equal(confirmed.get(sha), Date.parse(row.recorded_at), 'its push time is the row\'s recorded_at');
+        }
+        // A push whose load fails confirms nothing: the new row is only queued.
+        await appendBoardListingRecords(storePath, [soloRow(3, 'filtered')], { now: T0 + 10 });
+        client.failLoad = () => new Error('load failed');
+        assert.equal((await checkpointBoardListingStore(storePath, { client })).outcome, 'kept');
+        client.failLoad = null;
+        const k3 = boardJobSha((await loadBoardListingState(storePath)).rows.get('k3').job);
+        assert.equal((await boardListingConfirmedJobs(storePath)).has(k3), false, 'queued in the outbox, not confirmed');
+        // The quit pushes the rest; a restart rebuilds from BigQuery and keeps every push time.
+        assert.equal((await releaseBigQueryRecordSet(spec, { client })).outcome, 'pushed');
+        assert.equal(fs.existsSync(storePath), false);
+        const atQuit = await boardListingConfirmedJobs(storePath);
+        assert.ok(atQuit.has(k3));
+        __resetBoardListingRecordSetsForTests();
+        assert.equal((await ensureBoardListingStore(storePath, { client })).source, 'bigquery');
+        assert.deepEqual([...(await boardListingConfirmedJobs(storePath))].sort(), [...atQuit].sort(), 'a rebuild keeps the push times it had');
+        // A record whose rebuilt text differs from the manifest's (a newer version) has no push time until it is confirmed.
+        const stateFile = JSON.parse(fs.readFileSync(recordSetStateFile(spec), 'utf8'));
+        assert.ok(Object.values(stateFile.manifest).every(entry => Number.isFinite(entry.at)));
+      });
+    },
+  },
+  {
+    name: 'board row stub: a trim pass keeps only a stub of hidden rows BigQuery holds; shown and protected rows stay whole; the job comes back in one day-pruned query after the next quit tombstones it',
+    async run() {
+      await withHotBoard(async ({ storePath, spec, client }) => {
+        await ensureBoardListingStore(storePath, { client });
+        const rows = [soloRow(1, 'filtered'), soloRow(2, 'scored', 60), soloRow(3, 'scored', 80), soloRow(4, 'scored', 55),
+          // H1: a capped card (raw score 75, shown score 65) is hidden, like any card shown below 70.
+          soloRow(5, 'scored', 65, { add: { rawScore: 75, scoreStatus: 'capped' } })];
+        await appendBoardListingRecords(storePath, rows, { now: T0 });
+        const before = structuredClone(await loadBoardListingState(storePath));
+        assert.equal(boardRowShown(before.rows.get('k5')), false, 'H1: the shown score decides');
+        assert.deepEqual(boardShownRows(before).rows.map(row => row.listingStreamKey), ['k3']);
+        // Not pushed yet: nothing to stub.
+        const sources = createBoardBodySources({ client });
+        assert.equal((await runBoardBodyTrimPass({ storePath, sources, protectedKeys: ['k4'], now: () => T0 + 5 })).trimmed, 0);
+        await checkpointBoardListingStore(storePath, { client });
+        const result = await runBoardBodyTrimPass({ storePath, sources, protectedKeys: ['k4'], now: () => T0 + 6 });
+        assert.deepEqual([result.trimmed, result.stubbed, result.unconfirmedChars], [3, 3, 0], result.failures.join('; '));
+        const after = await loadBoardListingState(storePath);
+        assert.ok(after.liveBytes < before.liveBytes - 3 * 2000, 'the stubs free their jobs\' space');
+        for (const key of ['k1', 'k2', 'k5']) {
+          const row = after.rows.get(key);
+          const was = before.rows.get(key);
+          assert.equal(boardJobStubbed(row.job), true);
+          assert.ok(lineBytes(row) < 1024, `a stub line is about 0.5 KB (${lineBytes(row)} B)`);
+          assert.deepEqual({ ...row, job: undefined }, { ...was, job: undefined }, 'every row field stays as it was');
+          assert.equal(row.job.matchScore, was.job.matchScore);
+          assert.equal(row.job.bodyTrim.from.jobSha, boardJobSha(was.job));
+          assert.deepEqual([row.job.title, row.job.company, row.job.url], [was.job.title, was.job.company, was.job.url]);
+          assert.equal(boardRowShown(row), boardRowShown(was), 'visibility does not change');
+        }
+        assert.deepEqual(after.rows.get('k5').job.rawScore, 75);
+        assert.deepEqual(after.rows.get('k3'), before.rows.get('k3'), 'a shown row stays whole');
+        assert.deepEqual(after.rows.get('k4'), before.rows.get('k4'), 'a row with a card stays whole');
+        assert.deepEqual(boardShownRows(after), boardShownRows(before), 'the window gets the same cards and hidden keys');
+        assert.equal(summarizeBoardListingState(after).bodyStubbed, 3);
+
+        // The quit pushes the stubs and tombstones the old job records; nothing is deleted from the table.
+        assert.equal((await releaseBigQueryRecordSet(spec, { client })).outcome, 'pushed');
+        const k2Sha = boardJobSha(before.rows.get('k2').job);
+        assert.ok(client.rows.some(row => row.record_id === k2Sha && row.deleted === true), 'a tombstone for the replaced job');
+        assert.ok(client.rows.some(row => row.record_id === k2Sha && typeof row.text === 'string'), 'its text row is still in the table');
+        __resetBoardListingRecordSetsForTests();
+        await ensureBoardListingStore(storePath, { client });
+        const restarted = await loadBoardListingState(storePath);
+        assert.deepEqual([...restarted.rows.values()].map(stripAt), [...after.rows.values()].map(stripAt), 'a restart shows the same record');
+        client.queries.length = 0;
+        const back = await restoreBoardRowBodies(['k1', 'k2', 'k5'].map(key => restarted.rows.get(key)), { client });
+        assert.deepEqual([...back.unavailable], []);
+        for (const key of ['k1', 'k2', 'k5']) assert.deepEqual(back.restored.get(key), before.rows.get(key).job, 'the whole job, exactly');
+        const asked = client.queries.filter(query => query.kind === '-- hot_board_records:job-restore');
+        assert.equal(asked.length, 1, 'one query for the batch');
+        assert.deepEqual(asked[0].params.days, [isoDay(after.rows.get('k2').job.bodyTrim.from.pushedAt)]);
+        assert.equal(asked[0].params.scope, spec.scope);
+      });
+    },
+  },
+  {
+    name: 'board row stub: the step handler pushes the Board during the session when enough hidden text is unconfirmed, stubs it, and only then stops at the cap',
+    async run() {
+      await withHotBoard(async ({ dir, storePath, client }) => {
+        configureSharedAppDataRoot(dir);
+        try {
+          const canvasFilePath = path.join(dir, 'job-board.json');
+          await ensureBoardListingStore(storePath, { client });
+          await appendBoardListingRecords(storePath, [soloRow(1, 'filtered'), soloRow(2, 'scored', 60), soloRow(3, 'scored', 90)], { now: T0 });
+          const handlers = new Map();
+          const checkpoints = [];
+          registerBoardIntakeHandlers({
+            handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null,
+            boardBodySources: () => createBoardBodySources({ client }),
+            boardCheckpoint: async (target) => { const result = await checkpointBoardListingStore(target, { client }); checkpoints.push(result.outcome); return result; },
+            boardCheckpointMinChars: 1000,
+          });
+          const call = (channel, args = {}) => handlers.get(channel)({}, { canvasFilePath, nodeId: 'board-1', ...args });
+          const first = await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: false } });
+          assert.equal(first.capacity.stopAtCap, false, 'no stubs yet: the ceiling applies (a Board never opens full)');
+          const run = boardBodyTrimRunning(storePath);
+          const result = await run;
+          assert.deepEqual(checkpoints, ['checkpointed'], 'pushed during the session, once');
+          assert.equal(result.stubbed, 2, (result.failures || []).join('; '));
+          assert.ok(fs.existsSync(storePath), 'the Board stays open');
+          const second = await call('board-intake-step', { streamIds: [] });
+          assert.equal(second.capacity.stopAtCap, true, 'stubs are made: the stop at the cap is on');
+          assert.equal(second.summary.bodyStubbed, 2);
+        } finally { configureSharedAppDataRoot(null); }
+      });
+    },
+  },
+  {
+    name: 'board row stub: the restore query reads the base table with QUALIFY on the pinned days, and is in the dry-run list',
+    run() {
+      const sql = BOARD_JOB_RESTORE_SQL('`hot_board_records`');
+      assert.match(sql, /QUALIFY ROW_NUMBER\(\) OVER \(PARTITION BY dedup_key ORDER BY ingested_at\) = 1/u);
+      assert.match(sql, /DATE\(recorded_at\) IN UNNEST\(@days\)/u);
+      assert.doesNotMatch(sql, /_dedup/u);
+      assert.doesNotMatch(sql, /\bSELECT \*/u);
+      const queries = boardBodyQueries({ tableRef: table => `\`${table}\`` });
+      assert.equal(queries.boardJobRestore.query, sql);
+    },
+  },
+  {
+    name: 'board row stub: a stub whose text is gone or changed is unavailable, a hung restore times out, and a stubbed row is judged only after its job came back',
+    async run() {
+      const dir = tempDir();
+      try {
+        const storePath = boardListingStorePath(path.join(dir, 'canvas.json'), 'board-1');
+        await appendBoardListingRecords(storePath, [soloRow(1, 'scored', 60), soloRow(2, 'scored', 50)], { now: T0 });
+        const memory = memoryBoardStore();
+        memory.push(await loadBoardListingState(storePath), T0 + 1000);
+        const whole = structuredClone(await loadBoardListingState(storePath));
+        assert.equal((await runBoardBodyTrimPass({ storePath, sources: memory.sources, protectedKeys: [], now: () => T0 + 2000 })).stubbed, 2);
+        const stubs = [...(await loadBoardListingState(storePath)).rows.values()];
+        // k2's record holds other text under its id: not accepted.
+        const k2 = stubs.find(row => row.key === 'k2').job.bodyTrim.from.jobSha;
+        memory.pushed.set(k2, { ...memory.pushed.get(k2), text: JSON.stringify({ ...whole.rows.get('k2').job, title: 'Other' }) });
+        const back = await restoreBoardRowBodies(stubs, { client: memory.client });
+        assert.deepEqual([...back.restored.keys()], ['k1']);
+        assert.deepEqual([...back.unavailable], ['k2']);
+        memory.client.hang = true;
+        await assert.rejects(restoreBoardRowBodies(stubs, { client: memory.client, timeoutMs: 20 }), /timed out/u);
+        memory.client.hang = false;
+        // A re-judge of every kept listing fetches the stubs back first and judges whole jobs.
+        const judged = [];
+        let clock = T0 + 3000;
+        const deps = {
+          loadSeen: async () => ({ dropSeen: () => ({ seen: [], applied: [] }) }), hasDescription: () => true, filterLanguage: jobs => jobs,
+          evaluate: async ({ jobs }) => { judged.push(...jobs.map(j => j.snippet)); return { accepted: jobs.map((j, index) => ({ index, job: j })), filtered: [], wrongRole: [] }; },
+          score: async ({ jobs }) => jobs.map(j => ({ ...j, matchScore: 61 })),
+          restoreBodies: rows => restoreBoardRowBodies(rows, { client: memory.client }),
+          save: records => appendBoardListingRecords(storePath, records, { now: (clock += 1) }),
+        };
+        const step = await runBoardReevaluationStep({ state: await loadBoardListingState(storePath), select: row => row.state === 'scored', careerSnapshotId: CAREER_A, deps });
+        assert.equal(step.counts.read, 1, 'k2 is unavailable and left as it is');
+        assert.deepEqual(judged, [LONG], 'judged on the whole job');
+        const after = await loadBoardListingState(storePath);
+        assert.equal(boardJobBodyTrimmed(after.rows.get('k1').job), false, 'judged again, the job is new: saved whole until a push confirms it');
+        assert.ok(after.rows.get('k2').job.bodyTrim.unavailable);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board row stub (owner scenario): a listing hidden and stubbed for A; B, connected later with an overlapping role, is judged on the full stream copy, gets its own verdict, and the card is what it is without stubs',
+    async run() {
+      for (const variant of ['ruled out', 'below 70']) {
+        const dir = tempDir();
+        try {
+          const outcome = async (stub) => {
+            const root = path.join(dir, stub ? 'stub' : 'plain');
+            const storePath = boardListingStorePath(path.join(root, 'canvas.json'), 'board-1');
+            fs.mkdirSync(root, { recursive: true });
+            let restoreCalls = 0;
+            const b = coordinatorBoard({
+              streamRoot: path.join(root, 'streams'), storePath,
+              filterFor: variant === 'ruled out' ? { a: ['Engineer 1'] } : {},
+              restoreBodies: () => { restoreCalls += 1; return new Promise(() => {}); },
+            });
+            await b.append([
+              { type: 'status', code: 'run-started', runId: 'run-c', run: b.run },
+              { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(1), members: { A: {}, B: {} } },
+              { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(2), members: { A: {}, B: {} } },
+            ]);
+            await b.untilDone(['A']);
+            for (const row of (await b.load()).rows.values()) assert.equal(boardRowShown(row), false);
+            if (stub) {
+              const memory = memoryBoardStore();
+              memory.push(await b.load(), T0 + 40);
+              assert.equal((await runBoardBodyTrimPass({ storePath, sources: memory.sources, protectedKeys: [], now: () => T0 + 50 })).stubbed, 2);
+              const stubbed = [...(await b.load()).rows.values()][0];
+              assert.equal(boardJobStubbed(stubbed.job), true);
+              assert.equal(stubbed.verdicts.A.state, variant === 'ruled out' ? 'filtered' : 'scored', 'A\'s verdict is kept on the stub');
+            }
+            const steps = await b.untilDone(['A', 'B']);
+            const state = await b.load();
+            return { steps, state, row: [...state.rows.values()][0], restoreCalls, calls: b.calls };
+          };
+          const plain = await outcome(false);
+          const stubbed = await outcome(true);
+          assert.equal(stubbed.restoreCalls, 0, 'no fetch from BigQuery');
+          assert.equal(stubbed.steps, plain.steps, 'the same number of steps');
+          assert.deepEqual(stubbed.calls, plain.calls, 'the same judging work');
+          assert.equal(stubbed.row.verdicts.B.state, 'scored');
+          assert.equal(stubbed.row.scores[CAREER_B].matchScore, 82);
+          assert.equal(stubbed.row.verdicts.A.state, variant === 'ruled out' ? 'filtered' : 'scored', 'A keeps its own verdict');
+          assert.equal(boardRowShown(stubbed.row), true);
+          assert.equal(stubbed.row.job.snippet, LONG, 'the card has the full listing');
+          assert.equal(stubbed.row.job.bodyTrim, undefined);
+          assert.equal(stripAt(stubbed.row), stripAt(plain.row), 'the row is what it is without stubs');
+          assert.deepEqual(boardShownRows(stubbed.state).rows, boardShownRows(plain.state).rows, 'the same cards');
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      }
+    },
+  },
+  {
+    name: 'board row stub: cards deleted through one Combine drop their rows and free their space; a card on the canvas is never dropped; the window learns the dropped keys (D1)',
+    async run() {
+      const dir = tempDir();
+      try {
+        configureSharedAppDataRoot(dir);
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        const storePath = boardListingStorePath(canvasFilePath, 'board-1');
+        await appendBoardListingRecords(storePath, [soloRow(1, 'scored', 80), soloRow(2, 'scored', 85), soloRow(3, 'scored', 60)], { now: T0 });
+        const state = await loadBoardListingState(storePath);
+        assert.deepEqual(boardDeletedRowRecords(state, ['stream:k1', 'stream:k2'], { protectedKeys: ['k2'] }).map(record => [record.key, record.state, record.reason, record.job]),
+          [['k1', 'dropped', 'deleted', undefined]]);
+        const handlers = new Map();
+        registerBoardIntakeHandlers({
+          handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null,
+          boardBodySources: () => null,
+        });
+        const call = (channel, args = {}) => handlers.get(channel)({}, { canvasFilePath, nodeId: 'board-1', ...args });
+        const before = (await loadBoardListingState(storePath)).liveBytes;
+        // Deleted, but not through a Combine yet: nothing is dropped (an Undo still finds the row).
+        await call('board-intake-step', { streamIds: [], deletedKeys: ['stream:k1'], deletedSettledKeys: [] });
+        assert.equal((await loadBoardListingState(storePath)).rows.get('k1').state, 'scored');
+        await call('board-intake-step', { streamIds: [], deletedKeys: ['stream:k1'], deletedSettledKeys: ['stream:k1'], trim: { protectedKeys: [], overrideActive: false } });
+        const after = await loadBoardListingState(storePath);
+        assert.deepEqual([after.rows.get('k1').state, after.rows.get('k1').reason, after.rows.get('k1').job], ['dropped', 'deleted', null]);
+        assert.ok(after.liveBytes < before - 2000, 'its space is freed');
+        const window = await call('board-intake-state', { includeRows: true });
+        assert.deepEqual(window.deletedRowKeys, ['k1']);
+        setJobBoardIntakeState('board-1', window);
+        assert.deepEqual([...jobBoardIntakeDeletedRowKeys('board-1')], ['k1'], 'the Combine keeps a card brought back for it from its own data');
+        forgetJobBoardIntake('board-1');
+      } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board row stub (simulation): 30 days at the measured rates (208 MB start, 3.8k keys a day, 13-20 KB a row) keep the Board under its cap, lose nothing, and drain waiting listings after an outage',
+    async run() {
+      // Scaled 1:100 in keys (each row keeps its real size): the 160 MB cap is 1.6 MB, 3.8k keys a day are 38.
+      const SCALE = 100;
+      const CAP = Math.round(160 * 1024 * 1024 / SCALE);
+      const CEILING = Math.round(240 * 1024 * 1024 / SCALE);
+      const CHECKPOINT_CHARS = Math.round(16 * 1024 * 1024 / SCALE);
+      const BODY = 'Owns SQL models, dashboards and pipelines with the analytics team. '.repeat(200); // about 13 KB
+      const big = n => ({ ...job(n), snippet: BODY });
+      const report = [];
+      for (const scenario of ['open for 30 days', 'quit every night', 'BigQuery down on days 10-13']) {
+        const dir = tempDir();
+        try {
+          const streamRoot = path.join(dir, 'streams');
+          const storePath = boardListingStorePath(path.join(dir, 'canvas.json'), 'board-1');
+          const memory = memoryBoardStore();
+          let clock = T0;
+          // Outcomes by key: 2 % shown (85), 30 % scored below 70 (55), 50 % ruled out, 18 % the wrong role (dropped).
+          const fate = n => { const r = (n * 2654435761) % 100; return r < 2 ? 'shown' : r < 32 ? 'low' : r < 82 ? 'filtered' : 'role'; };
+          const numberOf = j => Number(j.title.split(' ')[1]);
+          const deps = {
+            readStream: (streamId, position, options) => readJobListingStream(streamRoot, streamId, position, options),
+            loadSeen: async () => ({ dropSeen: () => ({ seen: [], applied: [] }) }),
+            hasDescription: () => true, filterLanguage: jobs => jobs,
+            evaluate: async ({ jobs }) => ({
+              accepted: jobs.map((j, index) => ({ index, job: { ...j, preferenceAssessment: { status: 'accepted' } } })).filter(item => ['shown', 'low'].includes(fate(numberOf(item.job)))),
+              filtered: jobs.map((j, index) => ({ index, job: { ...j, preferenceAssessment: { status: 'filtered', notes: 'p'.repeat(1500) } } })).filter(item => fate(numberOf(item.job)) === 'filtered'),
+              wrongRole: jobs.map((j, index) => (fate(numberOf(j)) === 'role' ? index : -1)).filter(index => index >= 0),
+            }),
+            score: async ({ jobs }) => jobs.map(j => ({ ...j, matchScore: fate(numberOf(j)) === 'shown' ? 85 : 55, careerSnapshotId: CAREER_A, ...judgement })),
+            save: records => appendBoardListingRecords(storePath, records, { now: (clock += 1) }),
+          };
+          // Today's Board: 2.08 MB (208 MB / 100), written before the new build, so never pushed.
+          let n = 0;
+          const seed = [];
+          while (seed.reduce((sum, row) => sum + lineBytes(row), 0) < 208 * 1024 * 1024 / SCALE) {
+            n += 1;
+            const f = fate(n);
+            if (f === 'role') continue;
+            const base = big(n);
+            seed.push({ t: 'row', key: `k${n}`, streamId: 'search-1', runId: 'r0', state: f === 'filtered' ? 'filtered' : 'scored', mark: boardListingMark(base), planKey: 'p',
+              job: { ...base, ...(f === 'filtered' ? { preferenceAssessment: { status: 'filtered', notes: 'p'.repeat(1500) } } : { matchScore: f === 'shown' ? 85 : 55, careerSnapshotId: CAREER_A, ...judgement }) } });
+          }
+          await appendBoardListingRecords(storePath, seed, { now: T0 });
+          const startBytes = (await loadBoardListingState(storePath)).liveBytes;
+          await appendJobListingStreamRecords(streamRoot, 'search-1', [{ type: 'status', code: 'run-started', runId: 'r1', run: { careerSnapshotId: CAREER_A } }], { now: T0 });
+          const streamed = [];
+          const deleted = new Set();
+          let deletedThroughCombine = [];
+          let stubsMade = false; // the handler stops at the cap once this process has made stubs (until then the ceiling)
+          let peak = 0;
+          let stoppedHours = 0;
+          let lastStoppedDay = null;
+          let pushes = 0;
+          const daily = [];
+          for (let day = 0; day < 30; day += 1) {
+            const bigQueryUp = !(scenario.startsWith('BigQuery down') && day >= 10 && day < 14);
+            for (let hour = 0; hour < 24; hour += 1) {
+              clock = Math.max(clock, T0 + day * DAY + hour * 3600 * 1000);
+              // Scrapes in 8 working hours: 38 keys a day.
+              if (hour >= 9 && hour < 17) {
+                const records = [];
+                for (let i = 0; i < (hour === 9 ? 3 : 5); i += 1) { n += 1; records.push({ type: 'listing', key: `k${n}`, runId: 'r1', job: big(n) }); streamed.push(`k${n}`); }
+                await appendJobListingStreamRecords(streamRoot, 'search-1', records, { now: clock });
+              }
+              const limits = { cap: CAP, stopAt: stubsMade ? CAP : CEILING, stopAtCap: stubsMade };
+              // The handler's order: rows of cards deleted through a Combine, steps at the read limit, compaction, the episode.
+              const settled = deletedThroughCombine.filter(key => deleted.has(key)).map(key => `stream:${key}`);
+              if (settled.length) await appendBoardListingRecordsWith(storePath, current => boardDeletedRowRecords(current, settled), { now: (clock += 1) });
+              let stoppedThisHour = false;
+              let nearCap = false;
+              for (let again = 0; again < 40; again += 1) {
+                const state = await loadBoardListingState(storePath);
+                const result = await runBoardIntakeStep({ streamIds: ['search-1'], state, deps, liveBytesLimit: boardLiveReadLimit(boardLiveCapacity(state, { limits })) });
+                await compactBoardListingStore(storePath, { now: (clock += 1) });
+                const after = boardLiveCapacity(await loadBoardListingState(storePath), { limits, stoppedNow: !!result.full });
+                const episode = boardCapacityRecords(after, clock);
+                if (episode.length) await appendBoardListingRecords(storePath, episode, { now: (clock += 1) });
+                if (after.stopped) stoppedThisHour = true;
+                nearCap = after.liveBytes >= CAP * 0.9;
+                peak = Math.max(peak, after.liveBytes);
+                if (result.done || result.full) break;
+              }
+              if (stoppedThisHour) { stoppedHours += 1; lastStoppedDay = day; }
+              // Hourly trim pass (startBodyTrim): push first (a checkpoint) when enough hidden text is unconfirmed, or near the cap.
+              if (bigQueryUp) {
+                let pass = await runBoardBodyTrimPass({ storePath, sources: memory.sources, protectedKeys: [], now: () => (clock += 1) });
+                if (pass.unconfirmedChars >= CHECKPOINT_CHARS || (nearCap && pass.unconfirmedChars > 0)) {
+                  memory.push(await loadBoardListingState(storePath), clock); pushes += 1;
+                  pass = await runBoardBodyTrimPass({ storePath, sources: memory.sources, protectedKeys: [], now: () => (clock += 1) });
+                }
+                if (pass.stubbed > 0) stubsMade = true;
+                // A quit pushes everything.
+                if (scenario === 'quit every night' && hour === 23) { memory.push(await loadBoardListingState(storePath), clock); pushes += 1; }
+              }
+              // Evenings: the user deletes about half of the day's new cards, then a Combine runs.
+              if (hour === 18) {
+                const shown = boardShownRows(await loadBoardListingState(storePath)).rows.map(row => row.listingStreamKey).filter(key => !deleted.has(key));
+                shown.filter((_key, index) => index % 2 === 0).forEach(key => deleted.add(key));
+                deletedThroughCombine = [...deleted];
+              }
+            }
+            daily.push((await loadBoardListingState(storePath)).liveBytes);
+          }
+          const final = await loadBoardListingState(storePath);
+          const summary = summarizeBoardListingState(final);
+          report.push(`${scenario}: start ${(startBytes * SCALE / 1048576).toFixed(0)} MB, peak ${(peak * SCALE / 1048576).toFixed(0)} MB, day 30 ${(final.liveBytes * SCALE / 1048576).toFixed(0)} MB (cap 160), `
+            + `${summary.bodyStubbed} stubs, ${pushes} pushes, stopped ${stoppedHours} h; day 2 ${(daily[1] * SCALE / 1048576).toFixed(0)} MB, `
+            + `growth ${(((daily[29] - daily[2]) / 27) * SCALE / 1048576).toFixed(2)} MB a day; stub line ${Math.round([...final.rows.values()].filter(row => boardJobStubbed(row.job)).reduce((sum, row) => sum + lineBytes(row), 0) / Math.max(1, summary.bodyStubbed))} B; `
+            + `whole hidden rows ${[...final.rows.values()].filter(row => row.job && !boardJobBodyTrimmed(row.job) && !boardRowShown(row)).length}`);
+          // Nothing lost: every streamed listing has a row, every stub's whole job comes back exactly.
+          for (const key of streamed) assert.ok(final.rows.has(key), `${scenario}: ${key} was taken`);
+          const stubs = [...final.rows.values()].filter(row => boardJobStubbed(row.job));
+          const back = await restoreBoardRowBodies(stubs, { client: memory.client });
+          assert.equal(back.unavailable.size, 0, scenario);
+          for (const row of stubs) assert.equal(sha256(JSON.stringify(back.restored.get(row.key))), row.job.bodyTrim.from.jobSha);
+          // Day 2 on (the first push done), the live size stays under the cap; growth after day 2 leaves room for months.
+          assert.ok(Math.max(...daily.slice(1)) < CAP, `${scenario}: ${daily.slice(1).map(b => Math.round(b * SCALE / 1048576)).join(',')}`);
+          if (scenario.startsWith('BigQuery down')) {
+            assert.ok(stoppedHours > 0, 'without BigQuery new rows cannot be stubbed and the Board fills');
+            assert.ok(lastStoppedDay <= 14, 'once BigQuery is back the waiting listings drain');
+          } else {
+            assert.equal(stoppedHours, 0, `${scenario}: never full in normal use`);
+            assert.ok(peak < CEILING, scenario);
+            const perDay = (daily[29] - daily[2]) / 27;
+            assert.ok(daily[29] + perDay * 30 < CAP, `${scenario}: 30 more days still fit (${Math.round(perDay * SCALE / 1048576)} MB a day)`);
+          }
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      }
+      process.stderr.write(`[board-row-stub] simulation (x${SCALE} scale):\n  ${report.join('\n  ')}\n`);
+    },
+  },
+  {
+    name: 'board row stub (simulation): a Board full of rows that cannot be stubbed stops, its listings wait, and after deletions they are taken oldest first',
+    async run() {
+      const dir = tempDir();
+      try {
+        const streamRoot = path.join(dir, 'streams');
+        const storePath = boardListingStorePath(path.join(dir, 'canvas.json'), 'board-1');
+        let clock = T0;
+        const order = [];
+        const deps = {
+          readStream: (streamId, position, options) => readJobListingStream(streamRoot, streamId, position, options),
+          loadSeen: async () => ({ dropSeen: () => ({ seen: [], applied: [] }) }), hasDescription: () => true, filterLanguage: jobs => jobs,
+          evaluate: async ({ jobs }) => ({ accepted: jobs.map((j, index) => ({ index, job: j })), filtered: [], wrongRole: [] }),
+          score: async ({ jobs }) => { order.push(...jobs.map(j => j.title)); return jobs.map(j => ({ ...j, matchScore: 90, careerSnapshotId: CAREER_A })); },
+          save: records => appendBoardListingRecords(storePath, records, { now: (clock += 1) }),
+        };
+        // Ten shown cards fill the Board.
+        await appendBoardListingRecords(storePath, Array.from({ length: 10 }, (_v, i) => soloRow(i + 1, 'scored', 90)), { now: T0 });
+        const live = (await loadBoardListingState(storePath)).liveBytes;
+        const limits = { cap: live, stopAt: live, stopAtCap: true };
+        for (let i = 0; i < 6; i += 1) await appendJobListingStreamRecords(streamRoot, 'search-1', [{ type: 'listing', key: `w${i}`, runId: 'r1', job: job(100 + i) }], { now: T0 + i * 1000 });
+        const step = async () => {
+          const state = await loadBoardListingState(storePath);
+          const result = await runBoardIntakeStep({ streamIds: ['search-1'], state, deps, careerSnapshotId: CAREER_A, liveBytesLimit: boardLiveReadLimit(boardLiveCapacity(state, { limits })), listingsPerStep: 2 });
+          const after = boardLiveCapacity(await loadBoardListingState(storePath), { limits, stoppedNow: !!result.full });
+          const episode = boardCapacityRecords(after, (clock += 1));
+          if (episode.length) await appendBoardListingRecords(storePath, episode, { now: (clock += 1) });
+          return result;
+        };
+        const full = await step();
+        assert.ok(full.full);
+        assert.equal(full.counts.read, 0, 'nothing is read: the listings wait in the stream');
+        // The user deletes four cards; through one Combine their rows go and reading resumes, oldest first.
+        await appendBoardListingRecordsWith(storePath, current => boardDeletedRowRecords(current, ['stream:k1', 'stream:k2', 'stream:k3', 'stream:k4']), { now: (clock += 1) });
+        for (let i = 0; i < 10 && order.length < 6; i += 1) await step();
+        assert.deepEqual(order.slice(0, 2), ['Engineer 100', 'Engineer 101'], 'the oldest waiting listings first');
+        assert.ok(order.length >= 2);
+        const state = await loadBoardListingState(storePath);
+        assert.ok(state.liveBytes <= live + 2 * 3000, 'it reads only up to the limit again');
+        // Whatever still waits is still in the stream, unread.
+        const unread = [];
+        for (let position = state.positions.get('search-1') || null, atEnd = false; !atEnd;) {
+          const read = await readJobListingStream(streamRoot, 'search-1', position, { limit: 50 });
+          unread.push(...read.records.filter(record => record.type === 'listing').map(record => record.key));
+          ({ position, atEnd } = read);
+        }
+        assert.deepEqual([...order.map(title => `w${Number(title.split(' ')[1]) - 100}`), ...unread], ['w0', 'w1', 'w2', 'w3', 'w4', 'w5'], 'nothing lost, nothing skipped');
+        assert.equal(foldBoardListingText(fs.readFileSync(storePath, 'utf8')).liveBytes, state.liveBytes, 'a restart measures the same');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+];
+

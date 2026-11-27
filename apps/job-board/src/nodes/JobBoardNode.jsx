@@ -42,7 +42,7 @@ import { deleteChildrenByHubId } from '../../../../shared/src/nodes/_shared/hubC
 import { boardDeletedJobKeys, dropDeletedFromBuild, splitBoardDeletedJobs } from '../../../../shared/src/utils/jobListingIdentity.js';
 import { JobBoardStreamStatus } from './jobboard/JobBoardStreamStatus.jsx';
 import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLinks.js';
-import { holdJobBoardIntake, jobBoardHiddenKeysWithoutCombine, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeCandidates, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
+import { holdJobBoardIntake, jobBoardHiddenKeysWithoutCombine, jobBoardIntakeDeletedRowKeys, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeCandidates, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
 import { approvedJobBoardCareerOverrideSnapshotId as boardOwnCareerSnapshotId } from '../../../../shared/src/utils/jobBoardCareerOverride.js';
 import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, reuseLiveBoardCards } from './jobboard/carryBoardView.js';
 import { getRunningApplicationDocument } from '../../../../shared/src/utils/applicationDocumentRuns.js';
@@ -1658,6 +1658,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   const boardCareerSnapshotIdForIntake = boardOwnCareerSnapshotId(data) || null;
   const dismissedKeysRef = useRef(data.dismissedJobKeys);
   dismissedKeysRef.current = data.dismissedJobKeys;
+  // The deleted keys the last finished Combine started with (set by the Combine).
+  const deletedThroughCombineRef = useRef([]);
   useEffect(() => {
     if (!combining) {
       intakeHoldReleaseRef.current?.();
@@ -1731,6 +1733,12 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
             canvasFilePath, nodeId: id, streamIds,
             deletedKeys: Array.isArray(dismissedKeysRef.current) ? dismissedKeysRef.current : [],
             careerSnapshotId: boardCareerSnapshotIdForIntake,
+            // Deleted through a whole Combine and still deleted (no live card holds them): their rows are
+            // dropped, which frees the space they take (an Undo before then still finds its row).
+            deletedSettledKeys: (() => {
+              const still = new Set(boardDeletedJobKeys(dismissedKeysRef.current, getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id)));
+              return (Array.isArray(deletedThroughCombineRef.current) ? deletedThroughCombineRef.current : []).filter(key => still.has(key));
+            })(),
             // A listing with a card on this Board, and the preference override's pool while it is on,
             // keep their text on disk; the host trims only hidden rows BigQuery is confirmed to hold.
             trim: {
@@ -2029,7 +2037,11 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       const existingBoardCards = (getNodes() || []).filter(
         n => n?.type === 'jobcard' && n?.data?.hubId === id,
       );
-      const protectedBoardCards = existingBoardCards.filter(isProtectedJobCard);
+      // A card brought back (Undo) after the host dropped its deleted listing's row keeps its own
+      // canvas data, as a protected card does: nothing rebuilds the row or scores it again.
+      const droppedRowKeys = jobBoardIntakeDeletedRowKeys(id);
+      const protectedBoardCards = existingBoardCards.filter(card => isProtectedJobCard(card)
+        || (typeof card?.data?.listingStreamKey === 'string' && droppedRowKeys.has(card.data.listingStreamKey)));
       const candidateCountBeforeDismissal = union.length;
       // A card the user deleted from this Board stays deleted: its listing
       // keys are saved on the Board and matching rows are left out here. A
@@ -2147,6 +2159,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           markBoardPreferencesCombined();
           if (canvasFilePath) await recordBoardListingsSeen([], completedAtCombine);
           autoResumedManualAiRunRef.current = null;
+          // Keys deleted through a whole Combine: the host may now drop their rows (an Undo before then still finds its row).
+          deletedThroughCombineRef.current = dismissedJobKeysAtCombine;
           await completeManualAiRun(manualAiRunId);
           return { status: 'completed' };
         }
@@ -2595,6 +2609,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         await recordBoardListingsSeen(shown, completedAtCombine);
       }
       recordCombineStage('cleanup', 'completed');
+      // Keys deleted through a whole Combine: the host may now drop their rows (an Undo before then still finds its row).
+      deletedThroughCombineRef.current = dismissedJobKeysAtCombine;
       await completeManualAiRun(manualAiRunId);
       return { status: 'completed' };
     } catch (err) {

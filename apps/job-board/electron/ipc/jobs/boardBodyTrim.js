@@ -20,6 +20,16 @@
  * the text the row still holds) and so its mark. Rows only queued in the
  * outbox never count.
  *
+ * Stubs (owner decision T2): a row whose whole job BigQuery holds in
+ * hot_board_records (the Board's own push, at a quit or a checkpoint during
+ * the session, confirmed by the record set's manifest) keeps only a stub job
+ * (boardStubJob: identity and the shown score, about 0.5 KB) and its row
+ * fields as they are. `bodyTrim` is then
+ *   { v, stub: true, mark, chars, at, from: { kind: 'board', store, scope, jobSha, pushedAt } }
+ * and the restore reads that one job record back by its sha, on its push day.
+ * The same exemptions hold. Stubs come first; the archive and the stream
+ * folder trim only the bodies of rows no push has confirmed yet.
+ *
  * What is removed: description, snippet and fullText. The job keeps every other
  * field and gains `bodyTrim` (boardListingStore.js holds the field helpers):
  *   { v, mark, contentHash, chars, at, text?, literal?, from }
@@ -38,7 +48,7 @@ import { jobTitleCompanyLocationKey, sourceJobKey } from '../../../../../shared/
 import { normalizeText } from '../../../../../shared/src/utils/jobLocationConsolidation.js';
 import {
   BOARD_BODY_FIELDS, appendBoardListingRecordsWith, boardJobBodyOf, boardJobBodyTrimmed, boardListingMark, boardRestoredJob,
-  boardRowRecord, boardRowShown, boardSameBody, boardTrimmedJob, loadBoardListingState,
+  boardRowRecord, boardRowShown, boardSameBody, boardStubJob, boardTrimmedJob, loadBoardListingState,
 } from './boardListingStore.js';
 import { boardMemberRun, boardRowJudgedByOtherPlan, memberVerdictRow } from './boardIntake.js';
 
@@ -65,6 +75,8 @@ export const BOARD_ARCHIVE_LOOKBACK_MS = 46 * DAY_MS;
 // archiveListingKey / archiveContentHash), kept here so the Board app does not load the
 // archive run's code; a test pins them equal.
 const sha256 = value => crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
+/** The id hot_board_records stores a job under (boardListingRecordSet.js boardJobSha). */
+const jobSha = job => sha256(JSON.stringify(job));
 const collapse = value => String(value ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
 
 export function boardArchiveListingKey(job, platform = job?.source) {
@@ -161,28 +173,53 @@ const rowSignature = row => JSON.stringify([row.state, row.reason, row.mark, row
 
 /**
  * One trim pass over a Board's record. `sources` (boardBodyRestore.js
- * createBoardBodySources): `ready()` (false: trim nothing, e.g. a source table
+ * createBoardBodySources): `board.confirmed(storePath)` → Map jobSha → push
+ * time (the record set's manifest, no query), with `board.store` and
+ * `board.scopeOf(storePath)`; `ready()` (false: trim nothing, e.g. a source table
  * gained a partition expiration), `archive.confirm(items, { since })` → Map
  * key → { recordId, scrapedAt } and `stream.confirm(rows)` → Map key → `from`.
  * A source that fails or runs out of time confirms nothing this pass.
- * Returns { candidates, confirmed, trimmed, failures }.
+ * Returns { candidates, confirmed, trimmed, stubbed, unconfirmedChars, failures }.
  */
 export async function runBoardBodyTrimPass({
   storePath, sources, protectedKeys = [], overrideActive = false, now = Date.now,
   maxKeys = BOARD_BODY_TRIM_MAX_KEYS, timeoutMs = BOARD_BODY_TRIM_TIMEOUT_MS, log = () => {},
 }) {
-  const result = { candidates: 0, confirmed: 0, trimmed: 0, failures: [] };
+  // unconfirmedChars: the whole jobs (as JSON) of candidates no push has confirmed yet; above a limit the caller pushes first.
+  const result = { candidates: 0, confirmed: 0, trimmed: 0, stubbed: 0, unconfirmedChars: 0, failures: [] };
   if (!sources || !Array.isArray(protectedKeys)) return result;
   if (sources.ready && !(await Promise.resolve().then(() => sources.ready()).catch(() => false))) return result;
   const state = await loadBoardListingState(storePath);
-  const candidates = boardBodyTrimCandidates(state, { protectedKeys, overrideActive }).slice(0, Math.max(0, Math.floor(maxKeys)));
-  result.candidates = candidates.length;
-  if (candidates.length === 0) return result;
-  const snapshot = new Map(candidates.map(row => [row.key, { signature: rowSignature(row), body: boardJobBodyOf(row.job), row }]));
+  const every = boardBodyTrimCandidates(state, { protectedKeys, overrideActive });
   const at = Number(now());
   const confirmed = new Map();
+  // Whole rows BigQuery holds become stubs; this reads no table, so every candidate is checked.
+  const stubShas = new Map();
+  if (sources.board && typeof sources.board.confirmed === 'function' && every.length > 0) {
+    try {
+      const found = await withBoardTimeout(sources.board.confirmed(storePath), timeoutMs, 'The Board record check');
+      for (const row of every) {
+        const text = JSON.stringify(row.job);
+        const sha = sha256(text);
+        const pushedAt = found?.get?.(sha);
+        if (!Number.isFinite(pushedAt)) { result.unconfirmedChars += text.length; continue; }
+        stubShas.set(row.key, sha);
+        confirmed.set(row.key, {
+          v: BOARD_BODY_TRIM_VERSION, stub: true, mark: row.mark, chars: text.length, at,
+          from: { kind: 'board', store: sources.board.store, scope: sources.board.scopeOf(storePath), jobSha: sha, pushedAt },
+        });
+      }
+    } catch (error) {
+      result.failures.push(`board: ${error?.message || error}`);
+    }
+  }
+  // The archive and stream checks are queries: at most `maxKeys` rows a pass, of those no push confirmed.
+  const candidates = every.filter(row => !confirmed.has(row.key)).slice(0, Math.max(0, Math.floor(maxKeys)));
+  result.candidates = candidates.length + confirmed.size;
+  if (result.candidates === 0) return result;
+  const snapshot = new Map([...candidates, ...every.filter(row => confirmed.has(row.key))].map(row => [row.key, { signature: rowSignature(row), body: boardJobBodyOf(row.job), row }]));
 
-  if (sources.archive) {
+  if (sources.archive && candidates.length > 0) {
     const items = [];
     for (const row of candidates) {
       const source = boardArchiveSource(row);
@@ -207,7 +244,7 @@ export async function runBoardBodyTrimPass({
       }
     }
   }
-  if (sources.stream) {
+  if (sources.stream && candidates.length > 0) {
     const rest = candidates.filter(row => !confirmed.has(row.key));
     if (rest.length > 0) {
       try {
@@ -238,10 +275,18 @@ export async function runBoardBodyTrimPass({
       const was = snapshot.get(key);
       if (!row || rowSignature(row) !== was.signature || !boardSameBody(row.job, was.body)) continue;
       if (!boardRowInTrimSet(row) || kept.has(key) || siblings.has(key) || boardRowPickedByOtherPlan(row, current)) continue;
-      records.push(boardRowRecord({ ...row, job: boardTrimmedJob(row.job, bodyTrim) }));
+      if (bodyTrim.stub) {
+        // The whole job must still be the one BigQuery holds.
+        if (jobSha(row.job) !== stubShas.get(key)) continue;
+        records.push(boardRowRecord({ ...row, job: boardStubJob(row.job, bodyTrim) }));
+      } else records.push(boardRowRecord({ ...row, job: boardTrimmedJob(row.job, bodyTrim) }));
     }
     return records;
   }, { now: at });
   result.trimmed = appended;
+  if (appended > 0) {
+    const after = await loadBoardListingState(storePath);
+    result.stubbed = [...stubShas.keys()].filter(key => after.rows.get(key)?.job?.bodyTrim?.stub === true).length;
+  }
   return result;
 }

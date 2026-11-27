@@ -7,10 +7,14 @@
  * every worker thread share one 4,192 MB heap, and a release or rebuild holds
  * about 6x the live size, so:
  *
- *   cap      160 MB  the Board is "full": the sticky toast shows. Reading stops
- *                    here only once the stop is switched on (owner decision T2,
- *                    INFINITE_CANVAS_BOARD_STOP_AT_CAP=1).
- *   ceiling  240 MB  until then reading stops here instead.
+ *   cap      160 MB  the Board is "full": reading stops here and the sticky
+ *                    toast shows. On with owner decision T2 (2026-11-27): hidden
+ *                    rows BigQuery holds keep only a stub, so the cap is reached
+ *                    only by rows the user can delete. The handler applies it
+ *                    wherever the Board is held in BigQuery (stubs can be made);
+ *                    INFINITE_CANVAS_BOARD_STOP_AT_CAP=0 switches it off.
+ *   ceiling  240 MB  the safety net: where no stub can be made (BigQuery off),
+ *                    or with the stop switched off, reading stops here instead.
  *
  * Stopped, a step reads no stream records: positions hold, new listings wait
  * in the job stream unread, and are taken oldest first (the stream's
@@ -37,9 +41,9 @@ export const BOARD_FULL_SINCE_KEY = '\nboard-full';
 export const BOARD_STOPPED_SINCE_KEY = '\nboard-stopped';
 const EPISODE_DAY = '2000-01-01';
 
-/** True when the admission stop is switched on at the cap (owner decision T2); otherwise the ceiling applies. */
+/** True unless the admission stop at the cap (owner decision T2, on by default) is switched off; then the ceiling applies. */
 export function boardLiveStopAtCap(env = process.env) {
-  return env?.INFINITE_CANVAS_BOARD_STOP_AT_CAP === '1';
+  return env?.INFINITE_CANVAS_BOARD_STOP_AT_CAP !== '0';
 }
 
 /** The limits a Board runs under. */

@@ -208,6 +208,45 @@ export function boardRestoredJob(job, body) {
   return { ...rest, ...body };
 }
 
+/**
+ * What a stub keeps of a hidden row's job (owner decision T2): the fields the
+ * Board reads from a row it does not show, and nothing else. Identity (seen
+ * history, the deletion keys, location siblings, the archive key), the score
+ * the card floor reads (the shown score: a capped card is hidden too) and
+ * whether it is an unscored placeholder. The whole job stays in
+ * hot_board_records (its record id is the sha256 of its text, pinned in
+ * `bodyTrim.from.jobSha`) and comes back before any judgement or display.
+ * The row itself (state, reason, mark, runId, planKey, verdicts, scores) is
+ * kept as it is, so selection and a Coordinator member's verdicts read the
+ * same values with or without the stub.
+ */
+export const BOARD_STUB_JOB_FIELDS = Object.freeze([
+  'source', 'jobkey', 'id', 'url', 'googleCardUrl', 'title', 'company', 'location', 'listingStreamKey',
+  'matchScore', 'rawScore', 'scoreStatus', 'unscored', 'careerSnapshotId',
+]);
+const STUB_VARIANT_FIELDS = Object.freeze(['url', 'googleCardUrl', 'title', 'company', 'location', 'source', 'jobkey']);
+const scalar = value => value === null || ['string', 'number', 'boolean'].includes(typeof value);
+const pickScalars = (value, fields) => Object.fromEntries(fields.filter(field => value?.[field] !== undefined && scalar(value[field])).map(field => [field, value[field]]));
+
+/** True when a row's job is a stub: only `bodyTrim.from.jobSha`'s record in BigQuery holds the whole job. */
+export function boardJobStubbed(job) {
+  return boardJobBodyTrimmed(job) && job.bodyTrim.stub === true && job.bodyTrim.from?.kind === 'board';
+}
+
+/**
+ * The stub of a hidden row's job. The other-plan selector reads only the
+ * criteria its preference check matched, so those stay (names only).
+ */
+export function boardStubJob(job, bodyTrim) {
+  const stub = pickScalars(job, BOARD_STUB_JOB_FIELDS);
+  if (Array.isArray(job?.postingVariants)) stub.postingVariants = job.postingVariants.slice(0, 50).map(variant => pickScalars(variant, STUB_VARIANT_FIELDS));
+  const matches = job?.preferenceAssessment?.matches;
+  if (Array.isArray(matches) && matches.length > 0) {
+    stub.preferenceAssessment = { matches: matches.slice(0, 200).map(match => ({ criterion: typeof match?.criterion === 'string' ? match.criterion.slice(0, 300) : null })) };
+  }
+  return { ...stub, bodyTrim };
+}
+
 /** What a listing says, for telling an unchanged re-read from a real change. */
 export function boardListingMark(job) {
   return crypto.createHash('sha1').update(listingContentText(job)).digest('hex');
@@ -513,6 +552,7 @@ export function summarizeBoardListingState(state) {
   let hiddenBelowThreshold = 0;
   // Rows whose text BigQuery holds instead, and those whose text could not be fetched back.
   let bodyTrimmed = 0;
+  let bodyStubbed = 0;
   let bodyUnavailable = 0;
   for (const row of state?.rows?.values?.() || []) {
     counts[row.state] = (counts[row.state] || 0) + 1;
@@ -520,8 +560,9 @@ export function summarizeBoardListingState(state) {
     if (row.state === 'scored' && row.job && !boardRowShown(row)) hiddenBelowThreshold += 1;
     if (boardJobBodyTrimmed(row.job)) {
       bodyTrimmed += 1;
+      if (boardJobStubbed(row.job)) bodyStubbed += 1;
       if (row.job.bodyTrim.unavailable) bodyUnavailable += 1;
     }
   }
-  return { ...counts, droppedByReason: dropped, hiddenBelowThreshold, bodyTrimmed, bodyUnavailable, total: state?.rows?.size || 0 };
+  return { ...counts, droppedByReason: dropped, hiddenBelowThreshold, bodyTrimmed, bodyStubbed, bodyUnavailable, total: state?.rows?.size || 0 };
 }

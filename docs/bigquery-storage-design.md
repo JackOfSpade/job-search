@@ -2350,3 +2350,114 @@ What the check against the code changed in this section:
   the archive check skips sightings and tombstones and pins the `recordId`,
   `@since` uses the stream day, and the trimmer refuses to trim if a source
   table gains a partition expiration.
+
+### Owner decisions (decided 2026-11-27)
+
+The owner approved the four changes and said "go with your recommendations".
+No decision in this section is open any more.
+
+- **T2: yes.** A hidden row whose whole job the Board's own push put in
+  `hot_board_records` keeps only a stub locally: the row fields as they are
+  (key, state, reason, mark, `runId`, `planKey`, verdicts, scores,
+  origin) and a stub job (`boardStubJob`: identity, the shown score,
+  `rawScore`/`scoreStatus`, the matched criteria names, about 0.5 KB a line;
+  measured 630 B). The whole job comes back from BigQuery in one batched,
+  day-pruned query before any judgement or display. The stop at the cap is
+  on by default (`INFINITE_CANVAS_BOARD_STOP_AT_CAP=0` switches it off); the
+  240 MB ceiling stays as the safety net (see "Built" below).
+- **P1: the Board's own push, confirmed by the record set's manifest.** It is
+  the simplest correct source: it is written at runtime, it holds every row
+  (today's included, after the first push), and its manifest only ever
+  adopts rows a BigQuery query returned (`presentKeys`), so a row queued in
+  the outbox never counts. A checkpoint push during the session
+  (`checkpointBigQueryRecordSet`) makes new rows stubbable in the same
+  session instead of only after the next quit.
+- **T1: not built.** Verified on real data: a dry run (69,393,854 B) and one
+  query (63,963,136 B billed) over `listing_events` since 2026-11-25 found
+  9,366 listing and 2,457 update events, 6,397 listings with a snippet and
+  1,825 with a description (most capped at 500 characters), so it does hold
+  text for most stream rows. It is still not needed: `hot_board_records`
+  holds every Board row whole once the first push lands, which confirms
+  today's rows too, and a stub frees about 97 % of a row where a body trim
+  frees about 32 %. A second source would add code and queries for no
+  space.
+- **H1: hidden.** A capped card (raw score at least 70, shown score below 70)
+  counts as below 70: the shown score is what the user sees. `boardRowShown`
+  already reads the shown `matchScore`; a test pins it.
+- **D1: kept.** A card brought back (Undo) after its row was dropped keeps
+  its own canvas data: the Combine treats a card whose listing key the host
+  reports as `dropped:deleted` (`deletedRowKeys` in `board-intake-state`) as a
+  protected card (`attachProtectedCards`), so nothing rebuilds or rescores
+  it.
+- **Deletions that free space: built.** The Board sends
+  `deletedSettledKeys` (the deleted keys the last finished Combine started
+  with, still deleted and held by no live card); the host writes
+  `dropped:deleted` (no job; a Coordinator row's members all get the same
+  verdict) inside the serialized append, never for a key with a card on the
+  canvas.
+
+### Built 2026-11-27 (stubs, P1, deletions)
+
+- `shared/electron/bigquery/bigQueryRecordSet.js`: the manifest keeps each
+  confirmed row's push time (`at`, its `recorded_at`), and a rebuild keeps it
+  for an unchanged record (`manifestOf(records, previous)`); rows only the
+  outbox holds get none. `readBigQueryRecordSetConfirmed(spec)` reads the
+  confirmed entries from the state file (no query).
+  `checkpointBigQueryRecordSet(spec)` is a release with `keep: true`: the same
+  diff, rows and confirmation query, but the lease and the file stay, no new
+  generation starts, and it refuses when another live process holds the set.
+- `boardListingRecordSet.js`: `boardJobSha`, `boardListingConfirmedJobs`
+  (jobSha → push time), `checkpointBoardListingStore`,
+  `isBoardListingStoreInBigQuery`. Timed as `record-set-checkpoint`.
+- `boardListingStore.js`: `BOARD_STUB_JOB_FIELDS`, `boardStubJob`,
+  `boardJobStubbed`; the summary counts `bodyStubbed`.
+- `boardBodyTrim.js`: the pass stubs first (the manifest, every candidate,
+  no query), compare and set includes the job's sha; the archive and stream
+  checks run only for rows no push confirmed. It reports `unconfirmedChars`.
+- `boardBodyRestore.js`: `BOARD_JOB_RESTORE_SQL` (base table, QUALIFY, the
+  pushes' days as an array of DATEs, store/scope/record_type/record_id,
+  `deleted IS NOT TRUE`; the text's sha256 must be its id and the job must
+  give the row's mark), halved by days on the bytes limit; the expiration
+  check now covers `hot_board_records`. Dry run: 0 B (the table is still
+  empty: the first push is the first quit, or checkpoint, on this build). It
+  is in `boardBodyQueries`, so `scripts/bigquery-dry-run-check.mjs` runs it.
+- `boardIntake.js`: a stub judged again is saved whole (its job is new) and
+  becomes a stub again once a push confirms it.
+- `boardIntakeHandlers.js`: the trim run pushes first (a checkpoint) when the
+  hidden text no push confirmed passes 16 MB, or near the cap;
+  `boardDeletedRowRecords` and `deletedSettledKeys`; `deletedRowKeys` in the
+  state. The stop at the cap applies once the Board is held in BigQuery and
+  holds stubs (or made some in this process). Before that (today's 208 MB
+  Board on its first start of the new build) the ceiling applies, so the
+  Board never opens full and no toast shows while the first push and stub
+  pass run (they start at once, since the Board is above 90 % of the cap).
+- `boardLiveCap.js`: `boardLiveStopAtCap` defaults to on.
+- Renderer: `JobBoardNode.jsx` sends `deletedSettledKeys` and protects cards
+  of dropped rows; `jobBoardIntakeCache.js` keeps `deletedRowKeys`.
+- Cost: a checkpoint is a load job (free) and one `hot_records:present`
+  query (10 MiB minimum), at most once an hour per Board while it has
+  unconfirmed hidden text: at most about 7 GiB a month. A restore bills only
+  the pushes' days of one Board, clustered by record id.
+
+**Simulation** (`scripts/tests/board-row-stub.js`, scaled 1:100 in keys,
+rows at their real size; 208 MB start, 38 keys a scaled day = 3.8k a day,
+2 % shown, 30 % scored below 70, 50 % ruled out, 18 % wrong role; half of
+each day's new cards deleted each evening; hourly trim pass):
+
+| Scenario | Peak | Day 2 | Day 30 | Growth | Stopped |
+|---|---:|---:|---:|---:|---:|
+| Open for 30 days (checkpoints only) | 209 MB | 14 MB | 76 MB | 1.8 MB/day | 0 h |
+| Quit every night | 209 MB | 18 MB | 76 MB | 1.8 MB/day | 0 h |
+| BigQuery down days 10-13 | 209 MB | 14 MB | 76 MB | 1.8 MB/day | 34 h, drained by day 14 |
+
+Every streamed listing has a row at the end, and every stub's job comes back
+byte for byte. A second case fills a Board with rows that cannot be stubbed:
+it stops, nothing is read, and after deletions (through one Combine) the
+waiting listings are taken oldest first with none skipped.
+
+**Limit.** The growth after stubbing is the stubs themselves (about 3k a day
+at 630 B) and the kept cards. At 1.8 MB a day the 160 MB cap is reached
+about 75 days after the first push without other action. The follow-ups that
+raise it are the line-by-line read and encode (then the cap can rise to
+400 MB, about 7 months), or a smaller stub (the store, scope and the second
+mark are redundant, about 150 B).

@@ -19,6 +19,9 @@ import path from 'node:path';
 import { boardJobBodyOf, boardJobBodyTrimmed, boardListingMark, boardRestoredJob, boardSameBody } from './boardListingStore.js';
 import { BOARD_ARCHIVE_TEXT_KINDS, BOARD_BODY_TRIM_TIMEOUT_MS, boardArchiveBody, boardArchiveContentHash, withBoardTimeout } from './boardBodyTrim.js';
 import { FOLDER_FILES_TABLE } from '../../../../../shared/electron/bigquery/bigQueryTables.js';
+import { HOT_BOARD_RECORDS_TABLE } from '../../../../../shared/electron/bigquery/bigQueryRecordSet.js';
+import { BIGQUERY_STORES } from '../../../../../shared/electron/bigquery/bigQueryStoreHooks.js';
+import { BOARD_JOB_RECORD_TYPE, boardListingConfirmedJobs } from './boardListingRecordSet.js';
 import { LISTING_ARCHIVE_TABLE } from '../../../../../shared/electron/bigquery/listingArchiveStore.js';
 import { folderVersionHeld, lazyFolderView, readBigQueryLazyFiles } from '../../../../../shared/electron/bigquery/bigQueryFolderStore.js';
 import { locateJobListingStreamRecords } from '../../../../../shared/electron/ipc/jobListingStream.js';
@@ -104,6 +107,59 @@ WHERE DATE(recorded_at) IN UNNEST(@days)
   AND dedup_key IN UNNEST(@ids)
 QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1`;
 
+// A stub's whole job (owner decision T2): its job record by id (the sha256 of
+// its text) on the day it was pushed. Clustered store, scope, record_type,
+// record_id; the day list prunes to the pushes' partitions. Every column
+// filtered before the QUALIFY is part of the row's identity (and so of its
+// dedup_key): a tombstone is its own row with its own rev.
+export const BOARD_JOB_RESTORE_SQL = table => `-- hot_board_records:job-restore
+SELECT record_id, text
+FROM ${table}
+WHERE DATE(recorded_at) IN UNNEST(@days)
+  AND store = @store
+  AND scope = @scope
+  AND record_type = '${BOARD_JOB_RECORD_TYPE}'
+  AND record_id IN UNNEST(@ids)
+  AND deleted IS NOT TRUE
+QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1`;
+const BOARD_JOB_TYPES = Object.freeze({ days: ['DATE'], ids: ['STRING'] });
+
+/**
+ * Stubbed jobs' text from hot_board_records, one query per Board over the
+ * days their pushes sit in (halved like the archive's when the days pass the
+ * bytes limit). `wanted`: [{ jobSha, day }]. Resolves to Map jobSha → text,
+ * only for a text whose sha256 is its id.
+ */
+async function boardJobTexts(client, { store, scope }, wanted, { timeoutMs }) {
+  const out = new Map();
+  if (wanted.length === 0) return out;
+  const run = async (days) => {
+    const inDays = new Set(days);
+    const ids = [...new Set(wanted.filter(item => inDays.has(item.day)).map(item => item.jobSha))];
+    if (ids.length === 0) return;
+    try {
+      const { rows } = await client.query({
+        query: BOARD_JOB_RESTORE_SQL(client.tableRef(HOT_BOARD_RECORDS_TABLE)),
+        params: { days, store, scope, ids },
+        types: BOARD_JOB_TYPES,
+        maximumBytesBilled: BODY_MAX_BYTES_BILLED,
+        jobTimeoutMs: timeoutMs,
+      });
+      for (const row of rows || []) {
+        if (typeof row.text !== 'string' || typeof row.record_id !== 'string') continue;
+        if (crypto.createHash('sha256').update(row.text).digest('hex') === row.record_id) out.set(row.record_id, row.text);
+      }
+    } catch (error) {
+      if (!isBytesLimitError(error) || days.length < 2) throw error;
+      const half = Math.ceil(days.length / 2);
+      await Promise.all([run(days.slice(0, half)), run(days.slice(half))]);
+    }
+  };
+  await client.ensureTables?.();
+  await run([...new Set(wanted.map(item => item.day))].sort());
+  return out;
+}
+
 // clustered store, rel_path; the `content` column is not read. The columns are
 // those of the folder store's version read, so folderVersionHeld can follow a chain.
 export const BOARD_STREAM_PRESENCE_SQL = table => `-- folder_files:body-presence
@@ -132,10 +188,15 @@ export function boardBodyQueries(client, { store = 'folder:infinite-canvas-share
       params: { since: iso(since), store, paths: ['x/2026-11-27.jsonl'] },
       types: { since: 'STRING', paths: ['STRING'] },
     },
+    boardJobRestore: {
+      query: BOARD_JOB_RESTORE_SQL(client.tableRef(HOT_BOARD_RECORDS_TABLE)),
+      params: { days: [isoDay(Date.now())], store: BIGQUERY_STORES.boardListings, scope: 'job-board.board-listings.x.jsonl', ids: ['x'] },
+      types: BOARD_JOB_TYPES,
+    },
   };
 }
 
-const PRUNABLE_TABLES = [LISTING_ARCHIVE_TABLE, FOLDER_FILES_TABLE];
+const PRUNABLE_TABLES = [LISTING_ARCHIVE_TABLE, FOLDER_FILES_TABLE, HOT_BOARD_RECORDS_TABLE];
 
 /**
  * The BigQuery sources of a trim pass and the restore, for one process.
@@ -265,8 +326,16 @@ export function createBoardBodySources({ client, streamRoot = null, streamSpec =
     },
   } : null;
 
+  // The Board's own push (hot_board_records): confirmed by the record set's manifest, no query.
+  const board = {
+    store: BIGQUERY_STORES.boardListings,
+    scopeOf: storePath => path.basename(storePath),
+    confirmed: storePath => boardListingConfirmedJobs(storePath),
+  };
+
   return {
     ready,
+    board,
     archive,
     stream,
     restore: rows => restoreBoardRowBodies(rows, { client, streamSpec }),
@@ -358,10 +427,32 @@ export async function restoreBoardRowBodies(rows, { client, streamSpec = null, t
     else unavailable.add(row.key);
   };
   const work = async () => {
+    const boardRows = list.filter(row => row.job.bodyTrim.from?.kind === 'board' && typeof row.job.bodyTrim.from.jobSha === 'string'
+      && row.job.bodyTrim.from.store && row.job.bodyTrim.from.scope && Number.isFinite(row.job.bodyTrim.from.pushedAt));
+    if (boardRows.length > 0) {
+      // One query per Board, over the days its stubs' jobs were pushed.
+      const byScope = new Map();
+      for (const row of boardRows) {
+        const { store, scope } = row.job.bodyTrim.from;
+        const id = `${store}\n${scope}`;
+        if (!byScope.has(id)) byScope.set(id, { store, scope, rows: [] });
+        byScope.get(id).rows.push(row);
+      }
+      await Promise.all([...byScope.values()].map(async (group) => {
+        const texts = await boardJobTexts(client, group, group.rows.map(row => ({ jobSha: row.job.bodyTrim.from.jobSha, day: isoDay(row.job.bodyTrim.from.pushedAt) })), { timeoutMs });
+        for (const row of group.rows) {
+          let job = null;
+          try { job = texts.has(row.job.bodyTrim.from.jobSha) ? JSON.parse(texts.get(row.job.bodyTrim.from.jobSha)) : null; } catch { job = null; }
+          // The whole job as it was pushed: its sha is its id, and it still gives the row's mark.
+          if (job && typeof job === 'object' && !boardJobBodyTrimmed(job) && boardListingMark(job) === row.mark) restored.set(row.key, job);
+          else unavailable.add(row.key);
+        }
+      }));
+    }
     const archiveRows = list.filter(row => row.job.bodyTrim.from?.kind === 'archive' && row.job.bodyTrim.from.recordId);
     const streamRows = list.filter(row => row.job.bodyTrim.from?.kind === 'stream' && row.job.bodyTrim.from.relPath && row.job.bodyTrim.from.contentSha256
       && (row.job.bodyTrim.from.store || streamSpec?.store));
-    for (const row of list) if (!archiveRows.includes(row) && !streamRows.includes(row)) unavailable.add(row.key);
+    for (const row of list) if (!boardRows.includes(row) && !archiveRows.includes(row) && !streamRows.includes(row)) unavailable.add(row.key);
     if (archiveRows.length > 0) {
       const texts = await archiveTexts(client, archiveRows.map(row => ({
         recordId: row.job.bodyTrim.from.recordId, platform: row.job.bodyTrim.from.platform, listingKey: row.job.bodyTrim.from.listingKey,

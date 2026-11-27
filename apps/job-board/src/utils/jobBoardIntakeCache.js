@@ -19,6 +19,7 @@ const EMPTY = Object.freeze({
   revision: null,
   rowsByStream: new Map(),
   hiddenByStream: new Map(),
+  deletedRowKeys: new Set(),
   filteredByStream: new Map(),
   candidates: null,
   statuses: {},
@@ -94,7 +95,7 @@ const sameRevision = (left, right) => !!left && !!right && left.id === right.id 
  * reads every listing's text again because a status line changed.
  * The override pool is kept while the rows are unchanged.
  */
-export function setJobBoardIntakeState(boardId, { rows = [], filtered = [], hiddenKeys = [], statuses = {}, summary = null, rowsUnchanged = false, revision = null } = {}) {
+export function setJobBoardIntakeState(boardId, { rows = [], filtered = [], hiddenKeys = [], deletedRowKeys = [], statuses = {}, summary = null, rowsUnchanged = false, revision = null } = {}) {
   if (typeof boardId !== 'string' || !boardId) return;
   const value = entry(boardId);
   const latest = value.pending || value.current;
@@ -106,6 +107,8 @@ export function setJobBoardIntakeState(boardId, { rows = [], filtered = [], hidd
     revision: nextRevision,
     rowsByStream: rowsUnchanged ? latest.rowsByStream : group(rows),
     hiddenByStream: rowsUnchanged ? latest.hiddenByStream : groupKeys(hiddenKeys),
+    // Listings whose row was dropped after their card was deleted: a card brought back for one is kept from its own data.
+    deletedRowKeys: rowsUnchanged ? (latest.deletedRowKeys || new Set()) : new Set((Array.isArray(deletedRowKeys) ? deletedRowKeys : []).filter(key => typeof key === 'string')),
     // An older app process sent the ruled-out listings with every state; the override pool replaces them.
     filteredByStream: nextCandidates ? nextCandidates.filteredByStream : (rowsUnchanged ? latest.filteredByStream : group(filtered)),
     candidates: nextCandidates,
@@ -121,6 +124,12 @@ export function setJobBoardIntakeState(boardId, { rows = [], filtered = [], hidd
     value.pending = null;
   }
   emit();
+}
+
+/** Listing keys whose row the host dropped after its card was deleted (owner decision D1). */
+export function jobBoardIntakeDeletedRowKeys(boardId) {
+  const snapshot = jobBoardIntakeSnapshot(boardId);
+  return snapshot?.deletedRowKeys instanceof Set ? snapshot.deletedRowKeys : new Set();
 }
 
 /**

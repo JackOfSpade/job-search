@@ -122,10 +122,12 @@ export default [
     },
   },
   {
-    name: 'board live cap: limits are 160 MB (toast) and 240 MB (reading) until the stop at the cap is switched on; episodes keep reading stopped down to 95 %',
+    name: 'board live cap: limits are 160 MB (toast and, by default, reading) and the 240 MB ceiling when the stop is off; episodes keep reading stopped down to 95 %',
     async run() {
-      assert.equal(boardLiveStopAtCap({}), false);
+      // On by default with owner decision T2; the switch turns it off.
+      assert.equal(boardLiveStopAtCap({}), true);
       assert.equal(boardLiveStopAtCap({ INFINITE_CANVAS_BOARD_STOP_AT_CAP: '1' }), true);
+      assert.equal(boardLiveStopAtCap({ INFINITE_CANVAS_BOARD_STOP_AT_CAP: '0' }), false);
       assert.deepEqual(boardLiveLimits({ stopAtCap: false }), { cap: BOARD_LIVE_CAP_BYTES, stopAt: BOARD_LIVE_CEILING_BYTES, stopAtCap: false });
       assert.deepEqual(boardLiveLimits({ stopAtCap: true }), { cap: BOARD_LIVE_CAP_BYTES, stopAt: BOARD_LIVE_CAP_BYTES, stopAtCap: true });
       assert.equal(BOARD_LIVE_CAP_BYTES, 160 * 1024 * 1024);

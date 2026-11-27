@@ -10,7 +10,7 @@
  * timings show they are needed.
  */
 
-export const BIGQUERY_TIMING_KINDS = Object.freeze(['app-start', 'record-set-open', 'ensure-tables', 'archive-snapshot', 'coverage-read', 'query']);
+export const BIGQUERY_TIMING_KINDS = Object.freeze(['app-start', 'record-set-open', 'record-set-checkpoint', 'ensure-tables', 'archive-snapshot', 'coverage-read', 'query']);
 export const BIGQUERY_TIMINGS_MAX = 120;
 // Queries are kept apart, so a long session's queries never push out the start.
 export const BIGQUERY_QUERY_TIMINGS_MAX = 200;
@@ -104,6 +104,8 @@ export function bigQueryTimingsMarkdown(snapshot = bigQueryTimings()) {
         lines.push(`- ${clock(item.at)} table setup (ensureTables): ${ms(item.ms)}${item.skipped ? ' (skipped: schema version stored)' : ''}${flag}`);
       } else if (item.kind === 'record-set-open') {
         lines.push(`- ${clock(item.at)} record set ${item.store || '?'} open: ${ms(item.ms)}${item.source ? ` (${item.source})` : ''}${flag}`);
+      } else if (item.kind === 'record-set-checkpoint') {
+        lines.push(`- ${clock(item.at)} record set ${item.store || '?'} pushed during the session: ${ms(item.ms)}${flag}`);
       } else {
         const detail = [item.rows !== undefined ? `rows ${item.rows}` : null, item.count !== undefined ? `platforms ${item.count}` : null, item.reason ? `reason ${item.reason}` : null].filter(Boolean).join(' · ');
         lines.push(`- ${clock(item.at)} ${item.kind}: ${ms(item.ms)}${detail ? ` · ${detail}` : ''}${flag}`);

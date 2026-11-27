@@ -4,8 +4,9 @@
 // One toast per Board per episode in which it reads no new listings (the
 // owner's "full": new listings wait in the job stream). That is the stop
 // episode (`capacity.stopped`, `capacity.stoppedSince`, saved with the Board's
-// record): at the 240 MB ceiling until the stop at the cap is switched on
-// (owner decision T2), at the cap after. Reaching the cap alone, while the
+// record): at the 160 MB cap since owner decision T2 (hidden rows BigQuery
+// holds are stubs, so deleting cards does free room), at the 240 MB ceiling
+// where no stub can be made. Reaching the cap alone, while the
 // Board still adds listings, raises no toast. The Board node keeps
 // `boardFullToast` = { episode, shownAt, dismissedAt } in its own data, so a
 // dismissal survives a restart and a restart shows the same toasts. A new

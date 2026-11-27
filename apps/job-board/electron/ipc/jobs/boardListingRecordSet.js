@@ -35,10 +35,12 @@ import { BIGQUERY_STORES } from '../../../../../shared/electron/bigquery/bigQuer
 import { timeBigQuery } from '../../../../../shared/electron/bigquery/bigQueryTimings.js';
 import {
   bigQueryRecordSetNeedsOpen,
+  checkpointBigQueryRecordSet,
   forgetBigQueryRecordSet,
   HOT_BOARD_RECORDS_TABLE,
   isBigQueryRecordSetOpen,
   openBigQueryRecordSet,
+  readBigQueryRecordSetConfirmed,
   releaseBigQueryRecordSet,
 } from '../../../../../shared/electron/bigquery/bigQueryRecordSet.js';
 import { defaultSharedAppDataRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
@@ -51,6 +53,11 @@ const LINE_ORDER = ['run', 'row', 'status', 'pos'];
 export const BOARD_RELEASE_RANK = 4;
 
 const jobShaOf = text => crypto.createHash('sha256').update(text).digest('hex');
+
+/** The id of a row's job record in BigQuery: the sha256 of the job's JSON text, as the codec stores it. */
+export function boardJobSha(job) {
+  return jobShaOf(JSON.stringify(job));
+}
 
 /** The record of a compacted line (row: `job` replaced in place by `jobSha`). */
 function lineRecords(line) {
@@ -216,6 +223,40 @@ export async function releaseRemovedBoardListingStore(storePath, { client = null
   } finally {
     forgetBigQueryRecordSet(spec);
   }
+}
+
+/** True when this process holds the Board's record in BigQuery (it can be pushed during the session). */
+export function isBoardListingStoreInBigQuery(storePath) {
+  return typeof storePath === 'string' && !!storePath && isBigQueryRecordSetOpen(boardListingRecordSetSpec(storePath));
+}
+
+/**
+ * The job records of this Board that BigQuery is confirmed to hold
+ * (hot_board_records, from the record set's own push, read from its state
+ * file; no query): Map jobSha → the push time of the confirmed row (its
+ * recorded_at, so a restore reads only that day). Rows still in the outbox do
+ * not count. Empty when the Board was never pushed.
+ */
+export async function boardListingConfirmedJobs(storePath, { outboxDir = undefined } = {}) {
+  const out = new Map();
+  if (typeof storePath !== 'string' || !storePath) return out;
+  const confirmed = await readBigQueryRecordSetConfirmed(boardListingRecordSetSpec(storePath), outboxDir === undefined ? {} : { outboxDir });
+  const prefix = `${BOARD_JOB_RECORD_TYPE}\n`;
+  for (const [id, entry] of confirmed) if (id.startsWith(prefix)) out.set(id.slice(prefix.length), entry.at);
+  return out;
+}
+
+/**
+ * Push the Board's changes to hot_board_records now, keeping it open (the
+ * quit's release does the same at the end). Rows pushed and confirmed here can
+ * be kept as stubs locally in this same session (boardBodyTrim.js).
+ */
+export async function checkpointBoardListingStore(storePath, { client = null, log = () => {}, pid = undefined, isAlive = undefined } = {}) {
+  if (!isBoardListingStoreInBigQuery(storePath)) return { outcome: 'not-open', pushed: 0 };
+  const spec = boardListingRecordSetSpec(storePath);
+  const bigQuery = client || (await import('../../../../../shared/electron/bigquery/bigQueryClient.js')).getBigQueryClient();
+  return timeBigQuery({ kind: 'record-set-checkpoint', store: `${spec.store}/${spec.scope}` },
+    () => checkpointBigQueryRecordSet(spec, { client: bigQuery, log, ...(pid ? { pid } : {}), ...(isAlive ? { isAlive } : {}) }));
 }
 
 /** Tests: forget which Boards this process opened. */

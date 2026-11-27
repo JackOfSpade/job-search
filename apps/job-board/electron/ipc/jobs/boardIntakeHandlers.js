@@ -31,13 +31,13 @@ import {
 import { BOARD_BODY_TRIM_EVERY_MS, boardLocationSiblingKeys, runBoardBodyTrimPass } from './boardBodyTrim.js';
 import { createBoardBodySources } from './boardBodyRestore.js';
 import {
-  BOARD_LIVE_TRIM_RATIO, boardCapacityForWindow, boardCapacityRecords, boardLiveCapacity, boardLiveLimits, boardLiveReadLimit, boardStreamHoldsAfterStep,
+  BOARD_LIVE_TRIM_RATIO, boardCapacityForWindow, boardCapacityRecords, boardLiveCapacity, boardLiveLimits, boardLiveReadLimit, boardLiveStopAtCap, boardStreamHoldsAfterStep,
 } from './boardLiveCap.js';
 import { isBigQueryOutboxConfigured } from '../../../../../shared/electron/bigquery/bigQueryOutbox.js';
 import { bigQueryMirrorDisabledByEnv } from '../../../../../shared/electron/bigquery/bigQueryMirror.js';
 import { getBigQueryClient } from '../../../../../shared/electron/bigquery/bigQueryClient.js';
 import { isBigQueryFolderOpen, jobStreamsFolderSpec } from '../../../../../shared/electron/bigquery/bigQueryFolderStore.js';
-import { ensureBoardListingStore, releaseRemovedBoardListingStore } from './boardListingRecordSet.js';
+import { checkpointBoardListingStore, ensureBoardListingStore, isBoardListingStoreInBigQuery, releaseRemovedBoardListingStore } from './boardListingRecordSet.js';
 import { getScopedJobsTelemetry } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { UNSCORED_FALLBACK_SCORE, officialPostingConsumerJobs, restoreOfficialPostingConsumerIdentity, scoreRowsOnCareerRecord } from '../../../../../shared/electron/ipc/jobs/scoring.js';
 import { hasResolvedJobDescription } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
@@ -55,6 +55,8 @@ const rejudgeNotBefore = new Map();
 // Body trimming (boardBodyTrim.js): at most one pass per Board an hour, never two at once.
 const trimNotBefore = new Map();
 const trimRunning = new Map();
+// Boards that made stubs in this process: the stop at the cap applies to them.
+const stubsMade = new Set();
 /** The trim pass running for a Board record now, if any (tests wait on it). */
 export function boardBodyTrimRunning(storePath) {
   return trimRunning.get(storePath) || null;
@@ -132,6 +134,40 @@ function defaultBoardBodySources() {
   const id = `${streamRoot}\n${streamSpec?.store || ''}`;
   if (bodySourcesCache?.id !== id) bodySourcesCache = { id, sources: createBoardBodySources({ client: getBigQueryClient(), streamRoot, streamSpec }) };
   return bodySourcesCache.sources;
+}
+
+/**
+ * Hidden text not yet confirmed in BigQuery (characters of whole jobs) above
+ * which a trim pass first pushes the Board's changes (a checkpoint), so new
+ * rows become stubs in the same session instead of at the next quit.
+ */
+export const BOARD_CHECKPOINT_MIN_CHARS = 16 * 1024 * 1024;
+
+/**
+ * Rows to drop because their cards were deleted through a whole Combine
+ * (`settledKeys`, which leave out keys a live card holds): a live row that
+ * carries a job becomes dropped:deleted, without its job, which frees its
+ * space. A listing with a card on the canvas (`protectedKeys`) is never
+ * dropped. A Coordinator row's members all get the same verdict, so no
+ * member judges it again. Built inside the serialized append (compare and set).
+ */
+export function boardDeletedRowRecords(state, settledKeys, { protectedKeys = [] } = {}) {
+  if (!Array.isArray(settledKeys) || settledKeys.length === 0) return [];
+  const isDeleted = createBoardDeletedMatcher(settledKeys);
+  const kept = new Set(Array.isArray(protectedKeys) ? protectedKeys : []);
+  const records = [];
+  for (const row of state.rows.values()) {
+    if (!row.job || row.state === 'dropped' || kept.has(row.key)) continue;
+    if (!isDeleted({ ...row.job, listingStreamKey: row.key }, { copies: false })) continue;
+    const verdicts = row.verdicts ? Object.fromEntries(Object.entries(row.verdicts).map(([memberId, verdict]) => [memberId, {
+      mark: verdict?.mark || row.mark, streamId: verdict?.streamId || row.streamId, ...(verdict?.runId ? { runId: verdict.runId } : {}), state: 'dropped', reason: 'deleted',
+    }])) : null;
+    records.push({
+      t: 'row', key: row.key, streamId: row.streamId, runId: row.runId, state: 'dropped', reason: 'deleted', mark: row.mark,
+      ...(verdicts ? { verdicts } : {}), ...(row.originMemberId ? { originMemberId: row.originMemberId } : {}),
+    });
+  }
+  return records;
 }
 
 /** Rows per `board-intake-candidates` page. */
@@ -233,25 +269,50 @@ export function boardSeenLoaders({ canvasFilePath, nodeId = null }) {
 export function registerBoardIntakeHandlers(ctx) {
   const { handleSafe, resolvePinnedScoringInputForHandler, runScoreBatch, runGapReview } = ctx;
   const bodySources = typeof ctx.boardBodySources === 'function' ? ctx.boardBodySources : defaultBoardBodySources;
-  // The live-state limits (boardLiveCap.js); a test passes small ones.
-  const liveLimits = typeof ctx.boardLiveLimits === 'function' ? ctx.boardLiveLimits : boardLiveLimits;
+  // The live-state limits (boardLiveCap.js); a test passes small ones. The stop at the cap is on (T2)
+  // once hidden rows do become stubs: the Board is held in BigQuery and holds stubs (or made some in this
+  // process). Until then (today's 208 MB Board on its first start, before its first push) and wherever
+  // no stub can be made, the 240 MB ceiling stays, so a Board never opens full.
+  const liveLimits = typeof ctx.boardLiveLimits === 'function' ? ctx.boardLiveLimits
+    : ({ storePath, state }) => boardLiveLimits({ stopAtCap: boardLiveStopAtCap() && canStub(storePath, state) });
+  const canStub = typeof ctx.boardCanStub === 'function' ? ctx.boardCanStub
+    : (storePath, state) => isBoardListingStoreInBigQuery(storePath) && (stubsMade.has(storePath) || summarizeBoardListingState(state).bodyStubbed > 0);
+  // Pushing the Board during the session (boardListingRecordSet.js); a test passes its own.
+  const checkpoint = typeof ctx.boardCheckpoint === 'function' ? ctx.boardCheckpoint : storePath => checkpointBoardListingStore(storePath);
+  const checkpointAtChars = Number.isFinite(ctx.boardCheckpointMinChars) ? ctx.boardCheckpointMinChars : null;
 
   /**
    * After an idle, caught-up step: one trim pass in the background, at most
    * hourly. The Board names its cards' listings (`protectedKeys`) and whether
    * its preference override is on; without that nothing is trimmed.
    */
-  const startBodyTrim = ({ storePath, nodeId, trim }) => {
+  const startBodyTrim = ({ storePath, nodeId, trim, nearCap = false }) => {
     if (!trim || typeof trim !== 'object' || !Array.isArray(trim.protectedKeys)) return null;
     if (trimRunning.has(storePath) || Date.now() < (trimNotBefore.get(storePath) || 0)) return null;
     const sources = bodySources();
     if (!sources) return null;
     trimNotBefore.set(storePath, Date.now() + BOARD_BODY_TRIM_EVERY_MS);
-    const run = runBoardBodyTrimPass({
+    const pass = () => runBoardBodyTrimPass({
       storePath, sources, protectedKeys: trim.protectedKeys.filter(key => typeof key === 'string').slice(0, 100000), overrideActive: trim.overrideActive === true,
       log: line => logger.warn(`[BoardIntake][${nodeId}] text trim: ${line}`),
-    }).then((result) => {
-      if (result.trimmed > 0) logger.info(`[BoardIntake][${nodeId}] kept the text of ${result.trimmed} hidden listing(s) only in BigQuery (${result.candidates} checked, ${result.confirmed} confirmed)`);
+    });
+    const run = (async () => {
+      let result = await pass();
+      // Hidden rows no push has confirmed yet: push the Board now (a checkpoint) and stub them in this session.
+      if (result.unconfirmedChars >= (checkpointAtChars ?? BOARD_CHECKPOINT_MIN_CHARS) || (nearCap && result.unconfirmedChars > 0)) {
+        const pushed = await checkpoint(storePath, { log: line => logger.warn(line) }).catch((error) => {
+          logger.warn(`[BoardIntake][${nodeId}] the Board could not be pushed to BigQuery during the session: ${error?.message || error}`);
+          return null;
+        });
+        if (pushed?.outcome === 'checkpointed' || pushed?.outcome === 'unchanged') {
+          const again = await pass();
+          result = { ...again, trimmed: result.trimmed + again.trimmed, stubbed: (result.stubbed || 0) + (again.stubbed || 0), checkpoint: pushed };
+        }
+      }
+      return result;
+    })().then((result) => {
+      if (result.stubbed > 0) stubsMade.add(storePath);
+      if (result.trimmed > 0) logger.info(`[BoardIntake][${nodeId}] kept ${result.trimmed} hidden listing(s) only in BigQuery (${result.stubbed || 0} as stubs; ${result.candidates} checked, ${result.confirmed} confirmed)`);
       return result;
     }, (error) => {
       logger.warn(`[BoardIntake][${nodeId}] text trim failed and will be tried next hour: ${error?.message || error}`);
@@ -386,11 +447,18 @@ export function registerBoardIntakeHandlers(ctx) {
 
   // Take the next batch from the Board's streams (or judge again listings it
   // already holds, when `reevaluate` names which).
-  handleSafe('board-intake-step', async (_event, { canvasFilePath, nodeId, streamIds, deletedKeys = [], careerSnapshotId = null, reevaluate = null, trim = null } = {}, signal) => {
+  handleSafe('board-intake-step', async (_event, { canvasFilePath, nodeId, streamIds, deletedKeys = [], deletedSettledKeys = [], careerSnapshotId = null, reevaluate = null, trim = null } = {}, signal) => {
     const storePath = boardListingStorePath(canvasFilePath, nodeId);
     if (!storePath) return { success: false, error: 'Save this canvas before the Job Board can take listings.' };
     await ensureBoardListingStore(storePath);
     const deps = intakeDeps({ canvasFilePath, storePath, nodeId, signal });
+    // Cards deleted through a whole Combine give their space back first (compare and set, in the serialized append).
+    if (Array.isArray(deletedSettledKeys) && deletedSettledKeys.length > 0) {
+      const settled = deletedSettledKeys.filter(key => typeof key === 'string' && key).slice(0, 100000);
+      const protectedKeys = Array.isArray(trim?.protectedKeys) ? trim.protectedKeys : [];
+      const { appended } = await appendBoardListingRecordsWith(storePath, current => boardDeletedRowRecords(current, settled, { protectedKeys }), { now: Date.now() });
+      if (appended > 0) logger.info(`[BoardIntake][${nodeId}] dropped ${appended} listing(s) whose cards were deleted, freeing their space`);
+    }
     const state = await loadBoardListingState(storePath);
     const boardCareer = typeof careerSnapshotId === 'string' && careerSnapshotId ? careerSnapshotId : null;
     const telemetry = getScopedJobsTelemetry();
@@ -405,7 +473,7 @@ export function registerBoardIntakeHandlers(ctx) {
     let rejudged = null;
     let rejudgedLeft = 0;
     // Full: no stream record is read, so new listings wait in the stream (boardLiveCap.js).
-    const limits = liveLimits();
+    const limits = liveLimits({ storePath, state });
     const capacityBefore = boardLiveCapacity(state, { limits });
     let readStreamIds = [];
     try {
@@ -472,7 +540,8 @@ export function registerBoardIntakeHandlers(ctx) {
     }
     if (rejudged) logger.info(`[BoardIntake][${nodeId}] of those, ${rejudged.read} were judged again by their search's own preferences: ${rejudged.scored} scored, ${rejudged.filtered} filtered, ${rejudged.role} wrong role; ${rejudgedLeft} left`);
     // Caught up with nothing new, or near the cap: hidden rows whose text BigQuery holds may give it back (in the background).
-    if (!reevaluate && ((result.done === true && !worked) || capacity.liveBytes >= capacity.cap * BOARD_LIVE_TRIM_RATIO)) startBodyTrim({ storePath, nodeId, trim });
+    const nearCap = capacity.liveBytes >= capacity.cap * BOARD_LIVE_TRIM_RATIO;
+    if (!reevaluate && ((result.done === true && !worked) || nearCap)) startBodyTrim({ storePath, nodeId, trim, nearCap });
     // A trimmed hidden row that a newly shown card made its location sibling gets its text back.
     startSiblingRestore({ storePath, nodeId, state: stateAfter });
     const { full: _full, ...rest } = result;
@@ -496,7 +565,7 @@ export function registerBoardIntakeHandlers(ctx) {
     // Copying every listing to the window for nothing freezes it for a moment each time.
     const revision = { id: state.id, all: state.revision, rows: state.rowsRevision };
     // How full the Board is (the toast and member boxes follow it); computed from the record, so it is cheap.
-    const capacity = boardCapacityForWindow(boardLiveCapacity(state, { limits: liveLimits() }), Date.now());
+    const capacity = boardCapacityForWindow(boardLiveCapacity(state, { limits: liveLimits({ storePath, state }) }), Date.now());
     if (known?.id === revision.id && known.all === revision.all) return { success: true, unchanged: true, revision, capacity };
     // A Coordinator's stream status is its members' status: the Board shows it on each member box.
     const statuses = Object.fromEntries(state.statuses);
@@ -509,6 +578,9 @@ export function registerBoardIntakeHandlers(ctx) {
     }
     const rowsUnchanged = known?.id === revision.id && known.rows === revision.rows;
     const shown = includeRows && !rowsUnchanged ? boardShownRows(state) : { rows: [], hiddenKeys: [] };
+    // Rows dropped after their cards were deleted: a card brought back for one is kept from its own data (owner decision D1).
+    const deletedRowKeys = includeRows && !rowsUnchanged
+      ? [...state.rows.values()].filter(row => row.state === 'dropped' && row.reason === 'deleted').map(row => row.key) : [];
     return {
       success: true,
       revision,
@@ -518,6 +590,7 @@ export function registerBoardIntakeHandlers(ctx) {
       rows: shown.rows,
       filtered: [],
       hiddenKeys: shown.hiddenKeys,
+      deletedRowKeys,
       capacity,
     };
   }, { logTaskRegistration: false });

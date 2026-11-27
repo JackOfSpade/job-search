@@ -902,6 +902,9 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
  */
 function retrimmedRecord(record, trim) {
   if (!trim || record?.t !== 'row' || !record.job || record.mark !== trim.bodyTrim.mark) return record;
+  // A stub stood for the whole job BigQuery holds; judged again, the job is a new one, so it is saved whole
+  // and becomes a stub again only once a push has confirmed it (boardBodyTrim.js).
+  if (trim.bodyTrim.stub === true) return record;
   if (!['filtered', 'scored'].includes(record.state) || boardRowIsShown(record) || !boardSameBody(record.job, trim.body)) return record;
   const { unavailable: _unavailable, ...bodyTrim } = trim.bodyTrim;
   return { ...record, job: boardTrimmedJob(record.job, bodyTrim) };
