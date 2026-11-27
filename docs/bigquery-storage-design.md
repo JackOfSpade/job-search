@@ -1772,19 +1772,30 @@ bodies from rows that are never shown, cap the Board live state, and take
 about 208 MB of live text) and the canvas `job-board.json` (Board `b70e8242`).
 Nothing here deletes BigQuery data or adds a local copy of any data.
 
+The section was checked against the code the same day ("Review against the
+code" at the end lists what that changed).
+
 ### What the measurements change
 
-- **Under the strict confirmation rule, no row can be trimmed today.**
-  `listing_archive` and `folder_files` both hold 0 rows (the archive appends
-  are low priority and are dropped when the outbox is full; the stream folder
-  is not migrated yet). The only copy of the stream in BigQuery is
-  `listing_events` (19,216 rows, written once by the backfill; nothing writes
-  it at runtime). It covers all 9,321 stream keys, and 8,530 of the 9,288
+- **Under the strict confirmation rule, no row can be trimmed today, and
+  none will be until something writes a source at runtime.**
+  `listing_archive` and `folder_files` both hold 0 rows. Archive appends are
+  low priority and are dropped when the outbox is full, and the stream folder
+  is not migrated yet. The only copy of the stream in BigQuery is
+  `listing_events` (19,216 rows, written once by the backfill;
+  `mirrorListingStreamRecords` has no callers, so nothing writes it at
+  runtime). It covers all 9,321 stream keys, and 8,530 of the 9,288
   job-bearing Board rows have a stream record with the same key and mark.
-  *Owner decision T1:* does `listing_events` count as "the job-stream segment
-  in BigQuery"? If yes, a one-off confirmation of today's rows bills about
-  89 MB (dry run: 88,741,088 B, since `listing_key` is not clustered there).
-  If no, trimming starts only as archive or stream-folder rows load.
+  - *Owner decision T1:* does `listing_events` count as "the job-stream
+    segment in BigQuery"? If yes, a one-off confirmation of today's rows
+    bills about 89 MB (dry run: 88,741,088 B, since `listing_key` is not
+    clustered there). It confirms only today's rows: new rows still need the
+    archive or the stream folder.
+  - *Prerequisite P1:* trimming of new rows needs a source that is really
+    written: either the stream folder migrated to `folder_files`, or archive
+    appends that are not dropped when the outbox is full. Until one of them
+    loads rows, the trimmer runs and trims nothing (safe, but no space is
+    freed).
 - **Trimming the body saves about 32 % of the trim set**, not most of it:
   of about 202 MB of job in filtered and scored-below-70 rows, 65 MB is
   `description` + `snippet`. The rest is judgement (`preferenceAssessment`
@@ -1793,18 +1804,42 @@ Nothing here deletes BigQuery data or adds a local copy of any data.
 - **About 400 MB live is not safe** (see "Cap" below); the safe cap with
   today's whole-string read and encode is 160 MB.
 - **Hidden rows dominate the live state and cannot be deleted by the user.**
-  Only 80 of 3,218 scored rows are at or above 70. After body trimming, today's
-  state is about 143 MB, and each scrape day adds about 3.8k keys at roughly
-  13 KB each after trimming (about 50 MB/day). Under a 160 MB cap the Board is
-  full within a day, and deleting the visible cards (about 30 KB each) frees
-  almost nothing. *Owner decision T2 (recommended):* let a hidden row whose
-  whole row and job records are confirmed in `hot_board_records` (the Store 4
-  push) keep only a stub locally: key, state, reason, mark, best score,
-  `runId`, `planKey`, verdict states, the score per snapshot, and the
-  `jobSha` of its job record (about 0.5 KB). This is the same rule as the
-  approved trim with one more confirmation source. With it the growth is
-  about 2 MB/day, and the cap is reached after months, not hours. Without T2
-  the cap works as specified but fills almost at once.
+  Only 80 of 3,218 scored rows are at or above 70. After body trimming,
+  today's state is about 143 MB. Each scrape day adds about 3.8k keys: about
+  13 KB each after trimming (about 50 MB/day), or about 20 KB each when no
+  source has confirmed them yet (P1 not met, about 76 MB/day). Under a
+  160 MB cap the Board is full within a day either way, and deleting the
+  visible cards (about 30 KB each) frees almost nothing.
+  - *Owner decision T2 (recommended):* let a hidden row whose whole row and
+    job records are confirmed in `hot_board_records` (the Store 4 push) keep
+    only a stub locally: key, state, reason, mark, best score, `runId`,
+    `planKey`, verdict states, the score per snapshot, and the `jobSha` of
+    its job record (about 0.5 KB). This is the same rule as the approved trim
+    with one more confirmation source. With it the growth is about 2 MB/day,
+    and the cap is reached after months, not hours.
+  - **Without T2 (and P1) the cap stops new listings within a day of
+    shipping, and the toast's advice cannot free the space.** So the cap's
+    admission stop ships together with T2 (see "Rollout order"); it is not
+    switched on alone.
+
+### Rollout order
+
+Each step stands on its own and can be committed and tested alone.
+
+1. `ensureTables` fast path (section 4). No dependencies.
+2. Hiding below 70 and the smaller `board-intake-state` (section 1). This
+   alone removes the 204 MB clone per rows change.
+3. Body trimming (section 2). It trims only what a source confirms, so it
+   frees space only after T1 or P1.
+4. The live-state measure, byte-based compaction, deletions that free space,
+   the stream holds and the full toast (section 3). The admission stop is
+   switched on only with T2, or when the owner accepts that the Board stops
+   taking listings within a day. Until then the Board measures, compacts,
+   and shows the toast at the cap, but keeps reading up to a hard ceiling of
+   240 MB (today's 208 MB plus the margin the measured peak allows, about
+   1.9 GB of the 4,192 MB heap). Above the ceiling it stops exactly as
+   described under "Admission". Today's Board (208 MB) therefore does not
+   open full on the first start of the new build.
 
 ### 1. Hiding cards below 70
 
@@ -1815,8 +1850,8 @@ Nothing here deletes BigQuery data or adds a local copy of any data.
   - solo row: `row.job.matchScore`;
   - Coordinator row: the highest `matchScore` among
     `boardRowMatchedMembers(row)`, read from `row.scores[snapshot]`. Not
-    `row.job.matchScore`, which is the origin member's score and can be 60
-    while another member scored 80.
+    `row.job.matchScore`, which is the origin member's score
+    (`memberRowRecord`) and can be 60 while another member scored 80.
   - `unscored` and `waiting` rows are unchanged (they are not cards today
     beyond the unscored placeholders, which stay).
   - *Owner decision H1:* the 45 capped cards (raw score at least 70, shown
@@ -1826,27 +1861,56 @@ Nothing here deletes BigQuery data or adds a local copy of any data.
 - **The score stays.** Row states, verdicts and scores are not touched, so a
   hidden listing is never scored again: an unchanged re-read is still
   `settled` (`boardIntake.js:200`).
-- **Host.** `board-intake-state` (`boardIntakeHandlers.js:268-273`) sends
-  only shown rows, plus `hidden: { belowThreshold, filtered }` counts.
-  Filtered rows are sent only when the request says the Board preference
-  override is active (`wantsCandidates: true`), and then as pages (below).
+- **Host.** `board-intake-state` (`boardIntakeHandlers.js`) sends:
+  - every shown row, each with `boardBestScore` (the value the rule used);
+  - `hidden: { belowThreshold, filtered }` counts and the hidden scored keys
+    (keys only);
+  - *location siblings:* a hidden scored row whose
+    `consolidationClusterKey` (normalized title + company,
+    `jobLocationConsolidation.js`) equals a shown row's, sent with its body
+    and marked `consolidationOnly`. Location consolidation merges equal or
+    AI-confirmed postings of one title and company across locations, and its
+    representative is the highest score, so a shown card can today list the
+    location of a sub-70 variant. Siblings keep that card identical. They
+    are few (same title and company as one of about 80 shown rows), are never
+    cards on their own, and are never trimmed while they are siblings;
+  - filtered rows and hidden scored rows in full only through the new
+    `board-intake-candidates` handler (pages of 500), which the renderer
+    calls only while the Board preference override is active. The override
+    pool is the same as today: every filtered row and every scored row,
+    hidden ones included (`jobBoardOverrideListings`), because the override
+    can score a hidden row at 70 or more.
   This cuts the per-revision structured clone from about 204 MB to about
-  2-3 MB.
+  2-3 MB when no override is active.
 - **Seen history stays as it is.** Hidden scored rows were recorded as shown
   until now, which is what drops them from other Boards and avoids a second
-  scoring. To keep that result, `board-intake-state` returns the hidden keys
-  (keys only), and the renderer passes them with the shown listings to
-  `record-board-shown-listings` (`hiddenKeys`); the host resolves identity
-  from its own rows. The seen-history writes are byte-identical to today's.
+  scoring. The renderer passes the hidden keys to
+  `record-board-shown-listings` as `hiddenKeys`, in the same Combine that
+  would have shown them; the host builds each identity row (`source`,
+  `company`, `title`, `location`, `url`, through the same `text()`) from its
+  own `row.job`, and Coordinator rows go through `recordCoordinatorShown`
+  for their matched members as today. The card fields these come from are
+  copied from the row (`buildJobTree.js`), so the writes are the same; a
+  test compares, on the real fold, the identity rows built from cards with
+  the ones built from rows, and the implementation does not ship while they
+  differ. A hidden key the user deleted is left out, as a deleted card is
+  today.
 - **Renderer.** `isJobCardVisible` / `hubCardFilter`
   (`shared/src/utils/jobCardFilters.js`) gain a fixed floor of 70 for Board
-  cards with a finite score, applied before the slider (the slider still
-  works above it; a `scoreThreshold` below 70, such as today's 3, has no
-  further effect). This hides the 2,868 existing sub-70 cards at once,
-  before any rebuild. The next Combine leaves sub-70 rows out because the
-  host no longer sends them, so `job-board.json` shrinks then. Cards with
-  user state (an application, a note, a pinned card) are kept by
-  `attachProtectedCards` as today.
+  cards, applied before the slider (the slider still works above it; a
+  `scoreThreshold` below 70, such as today's 3, has no further effect).
+  - The floor reads `boardBestScore` when the card has it, else
+    `matchScore` (today's 2,877 cards are all solo, where the two are equal).
+  - Exempt from the floor: unscored placeholders (`unscored` or a
+    `scoreStatus` starting with "unscored"; their fallback 50 is finite but
+    not a score) and cards with user state (`isProtectedJobCard`: an
+    application, a note, a pin). A card the user acted on stays visible
+    whatever its score.
+  - This hides the 2,868 existing sub-70 cards at once, before any rebuild.
+    The next Combine leaves sub-70 rows out because the host no longer sends
+    them, so `job-board.json` shrinks then. Research and compensation results
+    carried on those cards go with them; a row that comes back through the
+    override is researched again only when its card is shown.
 - **Count UI.** `JobBoardStreamStatus.jsx` adds "N hidden below 70" after
   "ruled out", from `summarizeBoardListingState` (new field
   `hiddenBelowThreshold`). It is a count only, with no control.
@@ -1854,20 +1918,36 @@ Nothing here deletes BigQuery data or adds a local copy of any data.
   research, generate) read visible cards and are unchanged.
 - **Goldens.** The Coordinator solo-equivalence goldens
   (`scripts/tests/fixtures/job-coordinator-solo-golden/`) include scored rows
-  at 67, 67, 67 and 69, but their `shown` count comes from the test's own
-  `markShown` over every scored row, and their scored-key list is the row
-  states. Neither changes (no row state changes, and seen recording is
-  identical), so the goldens are not edited.
-- **Restart.** Visibility is a function of the saved rows and the fixed
-  floor, so a restart shows the same cards.
+  at 67, 67, 67 and 69. Their `shown` count comes from the test's own
+  `markShown` over every scored row (it does not call `board-intake-state`),
+  and their scored-key list is the row states. Neither changes (no row state
+  changes, and seen recording is the same), so the goldens are not edited.
+  If the implementation finds the test reads Board cards or
+  `board-intake-state`, only the sub-70 part is updated and the commit says
+  so.
+- **Restart.** Visibility is a function of the saved rows, the saved card
+  data and the fixed floor, so a restart shows the same cards.
 
 ### 2. Trimming job bodies
 
 **Trim set.** Rows that are never shown and carry a job: `filtered`, and
 `scored` with `boardRowBestScore < 70`. Dropped rows already carry no job.
-Pre-stream rows (the 758 scored rows from before 2026-11-24 with no `runId`)
-are in the set only once a source confirms them. A row with a canvas card
-that has user state is never trimmed.
+A row leaves the set (keeps its body) when any of these holds:
+
+- no source confirms it yet. This covers the 758 pre-stream scored rows from
+  before 2026-11-24 with no `runId`;
+- it has a canvas card with user state;
+- it is a location sibling (section 1);
+- the other-plan re-judge would select it
+  (`boardRowJudgedByOtherPlan(row, run)`: a `runId`, no `planKey`, and
+  criteria its run's plan does not name). That selector is fixed by the
+  row's own run, so a row it does not select now is never selected later,
+  and the automatic re-judge never needs a restore. The 1,251 filtered and
+  652 scored rows it selects today are trimmed once they have been judged
+  again (they then carry a `planKey`);
+- the Board preference override is active: its pool (every filtered and
+  scored row) is not trimmed until the override is cleared, so a Combine
+  under an override never waits on BigQuery.
 
 **What is removed:** `description`, `snippet` and `fullText` (when present).
 Identity fields (`url`, `title`, `company`, keys), the other
@@ -1883,8 +1963,8 @@ job.bodyTrim = {
   contentHash,   // archiveContentHash(full job)
   chars,         // length of the removed text, for the size count
   at,            // when it was trimmed
-  from: { kind: 'archive', platform, listingKey, scrapedAt }
-     // or { kind: 'stream', store: 'folder:job-streams', relPath, contentSha256, offset }
+  from: { kind: 'archive', platform, listingKey, recordId, scrapedAt }
+     // or { kind: 'stream', store: 'folder:job-streams', relPath, contentSha256, segmentOffset, offset }
      // or { kind: 'events', listingKey, recordedAt }   (only with T1)
 };
 ```
@@ -1901,25 +1981,30 @@ before trimming, against the full body it still holds:
   to 60,000 characters. So it confirms only a row whose removed text fits in
   60,000 characters and whose `snippet` and `description` are equal or one
   is empty; restoring puts the text back in the field it came from. The
-  BigQuery side then must hold a record with the row's `listingKey` and
-  `contentHash`.
+  archive key is `${platform}:${sourceJobKey}` (`listingArchive.js`), built
+  from the row the same way. The BigQuery side must hold a text-bearing
+  record (not a sighting or tombstone) with that `listing_key` and
+  `content_hash`; its `dedup_key` (the archive's `recordId`) is pinned in
+  `from`.
 - *Stream folder:* the stream record with the same key and mark sits at a
-  known `(relPath, offset)` in a day file; the BigQuery side must hold every
-  chunk of the segment that covers that offset with the same
-  `content_sha256` the local stream recorded for it.
+  known `(relPath, offset)` in a day file. The BigQuery side must hold every
+  chunk of the segment that covers that offset, with the `content_sha256`
+  the local folder state recorded for it. That sha and the segment offset
+  are pinned in `from`.
 
 **Presence check** (one query per source per trim pass, at most 5,000 keys,
 reads no text):
 
 ```sql
 -- archive: clustered platform, listing_key; no `record` column read
-SELECT listing_key, content_hash
+SELECT dedup_key, listing_key, content_hash
 FROM `job-search-store-57140e.job_search.listing_archive`
 WHERE recorded_at >= @since
   AND platform IN UNNEST(@platforms)
   AND listing_key IN UNNEST(@keys)
   AND content_hash IN UNNEST(@hashes)
-QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY recorded_at) = 1;
+  AND record_kind IN UNNEST(@textKinds)
+QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1;
 
 -- stream folder: clustered store, rel_path; no `content` column read
 SELECT rel_path, content_sha256, base_sha256, segment_offset, chunk_index, chunk_count
@@ -1927,78 +2012,99 @@ FROM `job-search-store-57140e.job_search.folder_files`
 WHERE recorded_at >= @since
   AND store = 'folder:job-streams'
   AND rel_path IN UNNEST(@paths)
-QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY recorded_at) = 1;
+QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1;
 ```
 
-`@since` is the oldest candidate's `at` minus 2 days (a record is loaded
-after its read). Dry runs today: 0 B each (empty tables), so both bill the
-10 MiB minimum. At one pass per release plus at most one per hour while the
-Board is open, that is about 10 passes a day, about 0.2 GiB a month per
-source. Both go in `scripts/bigquery-dry-run-check.mjs`; the measured bytes
-are recorded here when the tables fill. Only rows a query returns count:
-rows queued in the outbox never confirm a trim.
+- `@since` is the oldest candidate's stream day (not its `row.at`, which is
+  when the Board judged it and can be weeks after the archive record) minus
+  2 days. A record outside the window only fails to confirm, which is safe.
+- The tables have no partition expiration (`bigQueryClient.js` creates them
+  with none) and the app never deletes rows, so a confirmed body stays.
+  The trimmer checks once per start that `listing_archive` and
+  `folder_files` still report no `expirationMs`, and trims nothing if one
+  appears.
+- Dry runs today: 0 B each (empty tables), so both bill the 10 MiB minimum.
+  At most one pass an hour while the Board is open, that is about 0.2 GiB a
+  month per source. Both go in `scripts/bigquery-dry-run-check.mjs`; the
+  measured bytes are recorded here when the tables fill.
+- Only rows a query returns count: rows queued in the outbox never confirm
+  a trim.
 
-**When it runs.**
+**When it runs.** Only while the Board is open, never at quit:
 
-- At release (quit), before encode, so the trimmed rows are what is pushed
-  and the release peak is smaller.
-- While the Board is open: in the `board-intake-step` handler after a
-  caught-up step, at most once an hour, and at once when the live state is
-  above 90 % of the cap. It runs after the step has returned its result, on
-  a snapshot of candidate keys; the BigQuery query runs outside the store's
-  write path. It then applies a trim only to a row whose `mark` and `at` are
-  unchanged since the snapshot (compare and set), as a new `row` record. A
-  row that an intake step changed meanwhile is skipped until the next pass.
-  So trimming never holds up intake, and intake never waits for it.
-- Not in `runBoardIntakeStep` itself, so the goldens' harness never runs it.
+- in the `board-intake-step` handler after a caught-up step that read
+  nothing new, at most once an hour, and at once when the live state is
+  above 90 % of the cap;
+- with a 20 s limit on the query; a query that fails or runs out of time
+  trims nothing and waits for the next hour;
+- the query runs on a snapshot of candidate keys, outside the store's write
+  path. The trim is then applied through the same serialized append as the
+  intake writes (`appendBoardListingRecords`), only to a row whose `mark`
+  and `at` are unchanged since the snapshot (compare and set), as a new
+  `row` record. A row an intake step changed meanwhile is skipped until the
+  next pass;
+- not in `runBoardIntakeStep` itself, so the goldens' harness never runs it.
+
+So trimming never holds up intake, and intake never waits for it. A quit
+makes no BigQuery query for trimming; the next release pushes rows already
+trimmed.
 
 **Re-fetch path.** `restoreBoardRowBodies(state, keys)` in a new
 `apps/job-board/electron/ipc/jobs/boardBodyRestore.js`:
 
-- groups the trimmed rows by source and fetches each group with one query:
-  - archive: the presence query above plus `JSON_VALUE(record, '$.text')`,
-    with `listing_key IN UNNEST(@keys) AND content_hash IN UNNEST(@hashes)`
-    (bills the matching records' text, cluster-pruned);
-  - stream folder: through the folder store's own lazy fetch
-    (`ensureFolderFiles`), one call per day file. A stream segment is a
-    whole-day chunk (about 35 MB), so a restore bills whole days; restores
-    are therefore batched by day.
+- groups the trimmed rows by source and day, and fetches each group with one
+  query:
+  - archive: `JSON_VALUE(record, '$.text')` by the pinned `dedup_key`s, with
+    the presence query's filters (bills the matching records' text,
+    cluster-pruned);
+  - stream folder: the pinned chunks read from `folder_files` directly by
+    `store`, `rel_path` and `content_sha256`, not through
+    `ensureFolderFiles`. The folder store skips a removed day and a
+    tombstone hides it, but the chunks stay in BigQuery, so a body trimmed
+    from a day pruned after 30 days is still restorable. A segment is a
+    whole-day chunk (about 35 MB), so a restore bills whole days and is
+    batched by day: each day is fetched at most once per restore;
+  - events (T1): `listing_events` by `recorded_at` partition and
+    `listing_key`.
 - puts the body back and checks `boardListingMark(job) === row.mark`;
-- holds restored bodies in memory for that step only. They are not written
-  back to the live state, so the trim stays and there is no second copy.
+- holds restored bodies in memory for that call only (at most 500 rows, the
+  candidates page). They are not written back unless the row becomes shown,
+  so the trim stays and there is no second copy.
 
-Callers:
+Callers (the automatic re-judge is not one: its rows are never trimmed):
 
-- `runBoardReevaluationStep` (`boardIntake.js:780-827`), for both the
-  renderer's `reevaluate:'unscored'` and the host's other-plan re-judge
-  (`boardRowJudgedByOtherPlan`), restores the step's trimmed rows first.
-- `applyMemberOutcomes` restores before a row whose outcome makes it shown;
-  a row that stays hidden stays trimmed.
-- The Board preference override (settings change): the renderer asks the
-  new `board-intake-candidates` handler for its candidate pool in pages of
-  500 rows, and the host restores each page. The override sees the same
-  bodies it sees today.
-- Intake of a re-delivered listing needs no restore: it judges the incoming
-  stream copy (`boardIntake.js:182`, `:215`).
+- The Board preference override, when it is switched on after rows were
+  trimmed: `board-intake-candidates` restores each page before returning it.
+  The override sees the same bodies it sees today. Its pool is then exempt
+  from further trimming until it is cleared.
+- `runBoardReevaluationStep` and `applyMemberOutcomes`, for a trimmed row
+  they are given (a restored or re-delivered row): a row whose new outcome
+  makes it shown is written with its restored body, and a row that stays
+  hidden is written trimmed with the same `bodyTrim` (its source still
+  holds the same body).
+- Intake of a re-delivered listing, and a new Coordinator member's verdict,
+  need no restore: they judge the incoming stream copy
+  (`boardIntake.js:182`, `:215`, `:468`).
 
 **Failure mode.** A judgement never runs on a trimmed job: the judging
 helpers (`hasDescription`, `filterLanguage`, `evaluate`, `score`) are passed
 only restored or incoming jobs, and a guard throws `BODY_TRIMMED` if a
-`bodyTrim` job reaches them (tested). If a restore fails (network, quota,
-BigQuery error) the step changes no row, keeps the selected rows selectable
-(no `planKey` is written), and returns `{ waiting: 'bodies' }`; the renderer
-retries with its existing backoff (up to 15 min). If a restore succeeds but
+`bodyTrim` job reaches them (tested). A restore has a 20 s limit. If it
+fails, the page or step changes no row and the renderer's existing failure
+backoff (up to 15 min) applies; the override Combine reports "listing text
+could not be fetched" and keeps the current cards. If a restore succeeds but
 the mark does not match or the source no longer has the record, the row is
-left unchanged, counted as `bodyUnavailable` in the status summary and the
-bug report counts, and logged; it is not judged.
+left unchanged, gets `bodyTrim.unavailable = { at }` so no caller selects it
+again, is counted as `bodyUnavailable` in the status summary and the bug
+report counts, and is logged; it is not judged.
 
 ### 3. Live-state cap
 
-**Measure.** `state.liveBytes`: the UTF-8 length of every live record as the
-codec would write it (each `row` line plus each referenced distinct `job`
-record, once), kept up to date in `applyRecord` as rows are added, replaced
-and trimmed. It costs one length per record and no extra copy. Today: about
-208 MB.
+**Measure.** `state.liveBytes`: the UTF-8 length of the latest line of each
+live key in the local file (row lines embed their job), plus the run,
+status and position lines, kept up to date in `applyRecord` as rows are
+added, replaced and trimmed (one length per record, no extra copy). This is
+also what a compaction writes. Today: about 208 MB.
 
 **Cap: 160 MB (`BOARD_LIVE_CAP_BYTES`).** Measured release/rebuild peak
 (read, decode, encode, outbox rows) is about 6x the live set, not 2x:
@@ -2007,70 +2113,94 @@ heap, plus the runtime's cached fold (about 1.5x live) when it is still held.
 Main and every worker thread share the 4,192 MB heap, and a worker OOM
 aborts the app.
 
-| live | release peak (6x) | cached fold (1.5x) | total heap | file at 3x records |
+| live | release peak (6x) | cached fold (1.5x) | total heap | file at 2x (byte compaction) |
 |---:|---:|---:|---:|---:|
-| 160 MB | 960 MB | 240 MB | about 1.2 GB | 480 MB |
-| 208 MB (today) | 1,250 MB | 310 MB | about 1.6 GB | 624 MB |
-| 400 MB | 2,400 MB | 600 MB | about 3.0 GB | 1.2 GB |
+| 160 MB | 960 MB | 240 MB | about 1.2 GB | 320 MB |
+| 208 MB (today) | 1,250 MB | 310 MB | about 1.6 GB | 416 MB |
+| 240 MB (hard ceiling) | 1,440 MB | 360 MB | about 1.8 GB | 400 MB (compacts at 400 MB) |
+| 400 MB | 2,400 MB | 600 MB | about 3.0 GB | 800 MB |
 
 - At 400 MB the release uses about three quarters of the shared heap, and
   the file string passes the 536,870,888-character limit of a single
   `readFile(..., 'utf8')` and of `encode()`'s joined string. So 400 MB is
   not safe until read, encode and write are line by line (follow-up; the cap
   constant can then rise).
-- Compaction becomes byte-based as well: compact when the file is at least
-  2x `liveBytes` or at least 400 MB, whichever comes first (today it waits
-  for 3x the records). This keeps the file under the string limit at the cap.
-- Today's 208 MB is over the cap; it falls under it once trimming (with
-  T1 or as sources fill) and the T2 stub apply. Until then the Board opens
-  full: it shows its cards, and new listings wait.
+- Compaction becomes byte-based: compact when the file is at least 2x
+  `liveBytes` or at least 400 MB, whichever comes first (today it waits for
+  3x the records). This keeps the file under the string limit up to the
+  ceiling.
 
-**Admission and backpressure.** The job stream is the queue.
+**Admission and backpressure.** The job stream is the queue. "Full" means
+`liveBytes` at or above the cap once the stop is on (rollout step 4), and at
+or above the 240 MB ceiling before that.
 
-- At the start of a step, when `liveBytes >= cap`, `runBoardIntakeStep`
-  reads no stream records. Positions do not move, so new listings wait in
-  the stream, unread, and are admitted oldest first (the read order is
-  `(day, offset)`) once there is room.
+- At the start of a step, when full, `runBoardIntakeStep` reads no stream
+  records. Positions do not move, so new listings wait in the stream, unread,
+  and are admitted oldest first (the read order is `(day, offset)`) once
+  there is room.
 - During a step, reading stops as soon as `liveBytes` reaches the cap, the
   same way it stops at the record budget (`boardIntake.js:213`); the
   position stops there.
 - It resumes below 95 % of the cap, so it does not flap.
 - Re-evaluation, deletions, shown-listing records and trimming still run
-  while full. Coordinator verdicts for a key already in the state are read
-  only when the reading resumes; full means no reads.
-- The step returns `{ full: { liveBytes, cap } }`; the renderer keeps its
-  slow (15 s) tick while full.
+  while full. A newly connected Coordinator member's reset read waits too
+  (full means no reads), so while full the owner scenario's member B waits
+  with every other listing; it is never judged on a trimmed body.
+- The step returns `done: false` and `full: { liveBytes, cap }`. The
+  renderer uses its slow (15 s) tick while full (not the 250 ms backlog
+  tick), and the member boxes say "waiting: Board full", not "caught up".
+  The other-plan re-judge, which runs only after a `done` step, waits too.
 
 **Stream retention.** Stream days are pruned after 30 days, and a reader
 whose day is gone continues from the oldest day left, which would skip
 waiting listings. While a Board is full it writes its oldest unread position
 per stream to `board-stream-holds.json` in the stream folder (`{ boardScope:
-{ streamId: { day, at } } }`; a position, not data). `pruneJobListingStream`
-keeps every day at or after the oldest hold; a hold older than 90 days or of
-a removed Board is ignored. In lazy BigQuery mode the held day stays
-readable (not tombstoned). The opt-in byte cap is unchanged.
+{ streamId: { day, at } } }`; a position, not data).
+`pruneJobListingStream` keeps every day at or after the oldest hold and does
+not mark it removed in lazy BigQuery mode (`markFolderFilesRemoved`), so the
+held day stays readable. A hold lasts until the Board reads past it or the
+Board is removed (`board-intake-forget` with `removeBoard`); it does not
+expire by age, since an expired hold would drop the waiting listings. The
+opt-in byte cap is unchanged.
 
 **Deleting cards frees space.** Today a deleted card's row stays `scored`
 with its full job. `board-intake-step` already receives the deleted keys
-(`JobBoardNode.jsx:1662`); the host now writes `{ t: 'row', state:
-'dropped', reason: 'deleted' }` (no job) for each live job-bearing row among
-them, which lowers `liveBytes` at once. Undo of a deletion: the renderer
-sends the restored card's keys with `restored: true`; the host rebuilds the
-row from the card node data (which carries description, snippet, scores and
-assessments, `buildJobTree.js:1192-1300`). If its mark equals the dropped
-row's mark the row returns as `scored`; otherwise it returns as `waiting`
-and is judged again. *Owner check D1:* whether undo is worth that, or a
-deleted card simply stays deleted after a rebuild.
+(`deletedKeys`, from `boardDeletedJobKeys`, which leaves out keys a live
+card still holds). The host writes `{ t: 'row', state: 'dropped', reason:
+'deleted' }` (no job) for a live job-bearing row among them once the key has
+been in the deleted keys through one Combine, so an undo right after the
+delete still finds its row. This lowers `liveBytes` then.
+
+- A card brought back after its row was dropped (a later undo) keeps its own
+  canvas data, which carries its description, scores and assessments. The
+  Board treats it like a protected card (`attachProtectedCards`), so the
+  next Combine keeps it. Its row is not rebuilt and the listing is not
+  scored again.
+- *Owner check D1:* whether a card brought back that way should instead
+  disappear at the next rebuild (simpler, but undo then only lasts until the
+  next Combine).
 
 **Toast.** While full, the Job Board shows one sticky toast per Board:
 `addToast({ title: 'Board is full', description: 'This Board holds as many
 listings as memory safely allows. Delete cards to make room. New listings
 wait in the job stream and are added, oldest first, once there is space.',
-type: 'warning', duration: 0, dedupeKey: 'board-full:<boardId>' })`. It
-follows the current state like the BigQuery check toasts
-(`createBigQueryCheckToasts`): newest on top, removed when the Board is no
-longer full, and a dismissed one is not shown again until the Board fills
-again after having had room. It never auto-dismisses.
+type: 'warning', dedupeKey: 'board-full:<boardId>', onDismiss })`. Toasts
+never auto-dismiss (`ToastProvider` has no timer), so no duration is passed.
+
+- It follows the state like the BigQuery check toasts
+  (`createBigQueryCheckToasts`): newest on top, removed with
+  `removeToastByDedupeKey` when the Board is no longer full.
+- The provider's dedupe only stops a second visible copy; a dismissed one
+  would come back on the next poll. So a dismissal is saved on the Board
+  node (`boardFullToastDismissedAt`), and the toast is shown again only for
+  a new full episode: the host keeps `fullSince` (set when the Board fills,
+  cleared below 95 %), and the toast shows when `fullSince` is later than
+  the saved dismissal. A restart therefore shows the same toasts.
+- At most one new episode toast per Board per day, so a Board that hovers
+  at the cap after each hourly trim does not raise one every hour.
+- Until T2, "Delete cards" frees little, because most of the space is
+  hidden rows. The toast text is reviewed with the owner when the stop is
+  switched on.
 
 ### 4. `ensureTables` off the cold start
 
@@ -2081,27 +2211,36 @@ start, on the first-window path (`openJobAppBigQueryFolders` before
 - **Schema version.** `bigQuerySchemaVersion()` in `bigQueryTables.js`:
   `sha256` of `{ projectId, datasetId, location, tables: [name, fields,
   clustering, partitioning, dedupViewSql(name)] sorted by name }`. After a
-  successful ensure it is written to `bigquery-outbox/bigquery-schema.json`
-  (`{ version, projectId, datasetId, at }`).
-- **Fast path.** When the stored version matches, `ensureTables` resolves at
-  once (timed as `ensure-tables` with `skipped: true`). This is every start
-  except the one after a schema change.
+  successful ensure it is added to `bigquery-outbox/bigquery-schema.json`
+  (`{ projectId, datasetId, versions: { <version>: at } }`), written to a
+  temporary file and renamed, under the outbox's cross-process lock.
+  Keeping every version ensured (not only the last) means two apps or
+  builds with different specs do not reset each other's fast path.
+- **Fast path.** When the stored file holds this build's version,
+  `ensureTables` resolves at once (timed as `ensure-tables` with
+  `skipped: true`). This is every start except the first one after a schema
+  change.
 - **Slow path, in parallel** (same tables, same results):
   1. `dataset.exists()`, then `createDataset` if missing;
-  2. one `dataset.getTables()` list call;
-  3. `Promise.all` over the 10 tables: create a missing one, or
-     `getMetadata()` then any `setMetadata` (columns, then clustering, in
-     that order within the table); alongside it, create a missing
-     `${name}_dedup` view.
+  2. one `dataset.getTables()` list call (tables and views; 20 entries, one
+     page), which replaces every `exists()`;
+  3. `Promise.all` over the 10 tables, each a chain: create the table if it
+     is missing, or `getMetadata()` then any `setMetadata` (columns, then
+     clustering, in that order); then create the `${name}_dedup` view if
+     the list lacked it. The view is created after its table within the
+     chain, since a view over a missing table fails.
   That is about three round trips (about 0.5 s) instead of 31. An
   `alreadyExists` (409) from a create, when two apps race, counts as done.
-- **Reset.** A load or query error that says the table or a column is
-  missing (`notFound`, "Unrecognized name") deletes the schema file and
-  clears the memoized `ensured`; the next call runs the slow path and the
-  load retries once.
-- **First window.** On a match nothing runs before the window. On a mismatch
-  the slow path still runs before the lazy stream open's phase-1 query
-  (which names `base_sha256` and `segment_offset`), now in about 0.5 s.
+  The clustering update stays as it is today (it sets this build's spec).
+- **Reset.** A load or query error that says a table or column is missing
+  (`notFound`, "Unrecognized name") deletes the schema file and clears the
+  memoized `ensured`; the next call runs the slow path and the load retries
+  once. A failed slow path writes no version, as `ensured` is cleared on
+  failure today.
+- **First window.** On a match nothing runs before the window. On a
+  mismatch the slow path still runs before the lazy stream open's phase-1
+  query (which names `base_sha256` and `segment_offset`), now in about
+  0.5 s.
 - **Latent race fixed.** The hot record-set opens (verdicts at start, Boards
   on first intake) now await `ensureTables` before `GENERATIONS_SQL`; on the
   fast path that costs nothing.
@@ -2109,15 +2248,22 @@ start, on the first-window path (`openJobAppBigQueryFolders` before
 ### Tests
 
 - `scripts/tests/board-hide-below-threshold.js`: best score over matched
-  members (60 for A and 80 for B is shown); `board-intake-state` sends only
-  shown rows and the counts; hidden keys reach seen history exactly as
-  before; the card filter floor; restart shows the same cards.
+  members (60 for A and 80 for B is shown, and the card floor reads
+  `boardBestScore`); `board-intake-state` sends only shown rows, the location
+  siblings and the counts; a shown card consolidates with a sub-70 sibling
+  exactly as before; the override pool through `board-intake-candidates`
+  equals today's `jobBoardOverrideListings`; hidden keys reach seen history
+  exactly as before (identity rows from rows equal those from cards); the
+  floor exempts unscored placeholders and protected cards; restart shows
+  the same cards.
 - `scripts/tests/board-body-trim.js`: trims only confirmed rows whose
-  restore reproduces the mark; keeps pre-stream rows until confirmed; a
-  text-less re-read of a trimmed row is "saying less"; compare and set skips
-  a row changed during the query; a judge helper given a trimmed job throws
-  `BODY_TRIMMED`; a failed restore changes no row and returns
-  `waiting: 'bodies'`.
+  restore reproduces the mark; keeps pre-stream rows, siblings, override
+  pools and rows the other-plan selector picks; a text-less re-read of a
+  trimmed row is "saying less"; compare and set skips a row changed during
+  the query; a judge helper given a trimmed job throws `BODY_TRIMMED`; a
+  failed or timed-out restore changes no row; a stream body restores from
+  `folder_files` after its day was pruned and tombstoned; an unavailable
+  body is marked and not selected again.
 - **Owner scenario** (in the same file): a Coordinator with members A and B.
   A rules the listing out or scores it 60; the row is trimmed. B is connected
   with an overlapping role; the stream resets for B and B is judged on the
@@ -2128,13 +2274,66 @@ start, on the first-window path (`openJobAppBigQueryFolders` before
   reads it lazily from `folder_files`. For two solo Searches the existing
   behaviour holds (an unchanged mark is not judged again; there is no
   per-module verdict outside a Coordinator).
-- `scripts/tests/board-live-cap.js`: `liveBytes` equals the encoded length;
-  at the cap the step reads nothing and the position does not move; the
-  oldest waiting listing is admitted first after a deletion frees room;
-  hysteresis at 95 %; holds keep stream days from pruning; the full toast is
-  sticky, deduped, removed when room frees, and stays dismissed.
-- `scripts/tests/bigquery-ensure-tables.js`: a matching version makes no
+- `scripts/tests/board-live-cap.js`: `liveBytes` equals the compacted file
+  length; at the cap the step reads nothing, the position does not move and
+  the step is not `done`; the oldest waiting listing is admitted first after
+  a deletion frees room; hysteresis at 95 %; holds keep stream days from
+  pruning and from being marked removed, and do not expire by age; a
+  deletion drops its row only after one Combine, and a card brought back is
+  kept from its own data without a new score; the full toast is deduped,
+  removed when room frees, stays dismissed across a restart, and shows
+  again only for a new episode at most once a day.
+- `scripts/tests/bigquery-ensure-tables.js`: a stored version makes no
   calls; a mismatch makes the parallel calls and creates the same tables,
-  columns, clustering and views as before; a `notFound` load resets the
-  version; a 409 race counts as done.
+  columns, clustering and views as before, each view after its table; two
+  specs' versions both stay stored; a `notFound` load resets the version; a
+  409 race counts as done; a failed slow path stores no version.
 - The Coordinator solo-equivalence goldens run unchanged.
+
+### Review against the code (2026-11-27)
+
+What the check against the code changed in this section:
+
+- *Cap stalls the Board at once.* Today's 208 MB is above 160 MB and no
+  source can confirm a trim yet, so the first start would have opened full
+  and stayed full. The stop now ships only with T2 (rollout step 4); before
+  that a 240 MB ceiling applies, and P1 names the missing runtime source.
+- *Restore inside intake.* The other-plan re-judge runs inline in
+  `board-intake-step` after a caught-up step, so a slow restore would have
+  held up the next step, and a failed one would have been re-selected every
+  pass. Rows that selector picks are no longer trimmed, so that path never
+  restores; restores have a 20 s limit, and an unavailable body is marked
+  and not selected again.
+- *Stream bodies after pruning.* `ensureFolderFiles` skips a removed day and
+  a tombstone hides it, so a body confirmed only by a stream day could not
+  have been restored after 30 days. The restore now reads the pinned chunks
+  from `folder_files` directly.
+- *Override pool.* The override scores filtered and all scored rows,
+  hidden ones included; the earlier text could be read as filtered only.
+  Its pool is now stated, and it is not trimmed while the override is on, so
+  a Combine never waits on BigQuery.
+- *Location consolidation.* Leaving sub-70 rows out would have changed shown
+  "Multiple locations" cards. Location siblings are now sent and kept.
+- *Card floor.* It would have hidden a Coordinator card shown for another
+  member's 80 (it read the origin's 60), unscored placeholders (fallback 50)
+  and cards the user applied to. It now reads `boardBestScore` and exempts
+  both.
+- *Holds.* A 90-day expiry would have dropped waiting listings, and in lazy
+  mode the held day would still have been marked removed. Holds no longer
+  expire by age and keep the day from being marked removed.
+- *Deletion undo.* Rebuilding a row from the card could change the mark and
+  score the listing again. The drop now waits one Combine, and a card
+  brought back later is kept from its own data.
+- *Toast.* `ToastProvider` has no `duration`; its dedupe does not keep a
+  dismissal. The dismissal is saved per full episode, survives a restart,
+  and new episodes toast at most once a day.
+- *Trim at quit.* Dropped: a quit no longer makes a BigQuery query.
+- *Measure.* `liveBytes` now counts the local lines (which embed the job),
+  not the BigQuery codec's records.
+- *ensureTables.* Views are created after their table; every ensured
+  version is kept, so two apps with different specs do not keep resetting
+  each other; the schema file is written atomically under the outbox lock.
+- *Presence queries.* QUALIFY orders by `ingested_at` like the dedup views,
+  the archive check skips sightings and tombstones and pins the `recordId`,
+  `@since` uses the stream day, and the trimmer refuses to trim if a source
+  table gains a partition expiration.
