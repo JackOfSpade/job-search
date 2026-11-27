@@ -14,9 +14,13 @@ export const MAX_COORDINATOR_MEMBERS = 16;
 // resume always agree on the pair list.
 export const MAX_COORDINATOR_PAIRS = 400;
 
-/** Whether this window may create and run Coordinators. */
-export function isJobCoordinatorEnabled(featureFlags) {
-  return featureFlags?.jobCoordinator === true;
+/**
+ * Coordinators are always available: the feature gate is removed (the environment flag and the
+ * preload `featureFlags` no longer exist). This stays only until the renderer readers that still
+ * call it are deleted, and always answers true.
+ */
+export function isJobCoordinatorEnabled() {
+  return true;
 }
 
 const normalizeQueryText = (value) => (typeof value === 'string' ? value.normalize('NFC').replace(/\s+/gu, ' ').trim() : '');

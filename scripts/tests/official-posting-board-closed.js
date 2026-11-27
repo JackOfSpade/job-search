@@ -17,6 +17,7 @@ import { claimJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jo
 import { readRunState, sanitizeLastRunReceipt } from '../../shared/electron/ipc/jobRunStaging.js';
 import { buildJobRecoverySnapshot, buildJobsPipelineSnapshot } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
+import { soloAsMember, soloSetId } from './soloAsMember.mjs';
 import {
   BOARD_CLOSED_REASONS, boardClosedBoardLabel, normalizeBoardClosed, normalizeOfficialPosting,
   officialResearchSettled, listingStateRank, OFFICIAL_POSTING_ROW_FIELDS, OFFICIAL_POSTING_TRAIL,
@@ -869,9 +870,6 @@ const pureTests = [
       assert.equal(readAllJobsSources().includes('resolveScoreSafePostings'), false, 'the research-before-scoring resolver is gone');
       assert.match(main, /dedupByTitleCompany\(preferDescribedRows\(platformCap\.jobs\)/u, 'the admission dedup also prefers open rows (and described copies within a tie)');
       assert.match(main, /\? \{ boardClosedSetAside: boardClosedAside\.length, boardClosedDropped \}/u);
-      const single = block("handleSafe('search-jobs-single-source',", 'registerRecoveryHandlers(ctx);');
-      assert.match(single, /kept = scoreSafeRowsWithBoardClosed\(descriptionEvidence\);/u);
-      assert.match(single, /await settleScrapedRowsForScoring\(kept,/u);
       const linked = recoveryBlock('const isLinkedInReEnrich =', "// Use the source's ordinary list extractor");
       assert.match(linked, /settleScrapedRowsForScoring\(\s*scoreSafeRowsWithBoardClosed\(filterJobsByDescriptionEvidence\(overlayResolvedRecoveryRows\(rows, snapshotRecoveryJobs\)\)\)/u);
       const generic = recoveryBlock('const runGenericResolve = async () =>', "checkpointContinuationBeforeReply('resolve-job-source')");
@@ -923,7 +921,7 @@ async function withSearchHarness(run) {
 
 async function runSearch({ canvasFilePath, careerSnapshotId, nodeId, rows, resolveOfficialPostings = async jobs => ({ jobs }), getOfficialPostingView, extraDependencies = {}, onProgress = null }) {
   const authority = await claimJobAnalysisOperationAuthority({ canvasFilePath, hubId: nodeId, operationId: `op-${nodeId}`,
-    semanticBase: { kind: 'search', careerSnapshotId, runId: null, fingerprint: `synthetic-${nodeId}`,
+    semanticBase: { kind: 'search', careerSnapshotId: soloSetId(careerSnapshotId), runId: null, fingerprint: `synthetic-${nodeId}`,
       analysisRevisionId: null, continuationId: null, sourceArtifactFingerprint: null } });
   assert.equal(authority.admitted, true);
   const bySource = new Map();
@@ -955,10 +953,10 @@ async function runSearch({ canvasFilePath, careerSnapshotId, nodeId, rows, resol
   });
   const sender = { id: 71933, isDestroyed: () => false, once() {}, on() {}, removeListener() {},
     send: (channel, payload) => { onProgress?.({ channel, payload }); } };
-  const result = await ipcMain.__getInvokeHandler('search-jobs')({ sender }, {
+  const result = await ipcMain.__getInvokeHandler('search-jobs')({ sender }, soloAsMember({
     queries: ['platform engineer'], nodeId, canvasFilePath, careerSnapshotId, operationAuthority: authority.receipt,
     enabledSourceIds: [...bySource.keys()], targetRole: '', preferredLocation: '',
-  });
+  }));
   return { result, calls, authority, sender };
 }
 

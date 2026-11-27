@@ -2,6 +2,7 @@ import { __analysisPathsForCurrentRequestForTests, __createDescriptionRecoveryCh
 import { readJobsSource, readJobsSources } from './jobsSourceFixture.mjs';
 import electronPkg from 'electron';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
+import { soloAsMember, soloSetId } from './soloAsMember.mjs';
 import { approvedCareerEvidenceCatalog, careerSnapshotPath, careerSnapshotStorageRoot, readCareerSnapshot, writeCareerSnapshotAtomically } from '../../shared/electron/ipc/careerSnapshot.js';
 import { buildCareerCleanLayer, writeCareerCleanLayer } from '../../shared/electron/ipc/careerCleanLayer.js';
 import { configureCareerSnapshotDataRoot } from '../../shared/electron/ipc/jobs/careerInput.js';
@@ -903,13 +904,13 @@ export default [
           hubId: nodeId,
           operationId: 'test-config-skipped-source',
           semanticBase: {
-            kind: 'test-config-skipped-source', careerSnapshotId: career.snapshotId,
+            kind: 'test-config-skipped-source', careerSnapshotId: soloSetId(career.snapshotId),
             runId: 'test-config-skipped-run', analysisRevisionId: null,
             fingerprint: null, continuationId: null, sourceArtifactFingerprint: null,
           },
         });
         assert(claim.admitted === true, 'the fixture must obtain the same durable authority required by provider IPC');
-        const result = await searchJobs({ sender }, {
+        const result = await searchJobs({ sender }, soloAsMember({
           nodeId,
           canvasFilePath: canvasPath,
           careerSnapshotId: career.snapshotId,
@@ -919,7 +920,7 @@ export default [
           // USAJobs is country-applicable here, so this reaches config-missing
           // finalization rather than the earlier all-country-skipped rejection.
           preferredLocation: 'New York, NY',
-        });
+        }));
         const state = await readRunState(canvasPath, Date.now(), { nodeId });
         const peek = await peekJobRun({ sender }, { canvasFilePath: canvasPath, nodeId });
         assert(result?.success === true

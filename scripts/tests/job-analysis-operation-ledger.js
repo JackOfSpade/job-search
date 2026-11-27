@@ -50,7 +50,7 @@ export default [
         await __saveJobAnalysisSnapshotForTests(parent);
         assert((await beginJobContinuation(canvas, {
           nodeId: 'hub', parentRunId: 'run-1', kind: 'late-source-refresh',
-          operation: 'search-jobs-single-source', sourceId: 'usajobs', careerSnapshotId: pin,
+          operation: 'resume-job-source', sourceId: 'usajobs', careerSnapshotId: pin,
           profileFingerprint: 'c'.repeat(64), operationAuthority: first.receipt,
           searchWindow: { startTimestamp: 1, endTimestamp: 2 }, canonicalLocation: 'Toronto',
           generationFingerprint: 'source-receipt', recoveryMode: 'automatic', now: Date.now(),

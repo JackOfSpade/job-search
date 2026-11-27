@@ -4,9 +4,7 @@ import {
   isRestorableMarketplaceStatusRecovery,
   marketplaceTerminalReceiptApplied,
 } from './marketplaceRunRecovery.js';
-import { flattenJobSearchQueries } from './jobSearchQueries.js';
 import { normalizeJobCollectionLimits } from './jobCollectionLimits.js';
-import { getRunnableJobSourceIds, normalizeEnabledJobSourceIds } from './jobPlatformSelection.js';
 import { ACTIVE_JOB_SOURCES } from './constants.js';
 import { moduleFingerprint } from '../nodes/jobboard/mergeJobs.js';
 import { findJobContinuationAppliedReceipt } from './jobContinuationReceipt.js';
@@ -264,106 +262,6 @@ function exactContinuationReceiptState(node, intent) {
   };
 }
 
-function lateSourceContinuationEntry(node, intent, canvasFilePath) {
-  const data = node?.data || {};
-  if (
-    intent?.kind !== 'late-source-refresh'
-    || intent.operation !== 'search-jobs-single-source'
-    || intent.sourceId !== 'usajobs'
-    || intent.recoveryMode !== 'automatic'
-    || intent.parentRunId !== data.jobRunId
-  ) return null;
-  const receiptState = exactContinuationReceiptState(node, intent);
-  if (receiptState) {
-    return {
-      kind: 'jobcontinuation', nodeId: node.id, runId: intent.parentRunId,
-      intent, ...receiptState,
-    };
-  }
-  if (!['done', 'sources-ready'].includes(data.hubState)) return null;
-  // Pre-fingerprint intents can still be recovered by the mounted owner, but
-  // are not exact enough for a hidden process to reconstruct provider input.
-  if (!intent.operationInputFingerprint) return {
-    kind: 'jobcontinuation', nodeId: node.id, runId: intent.parentRunId,
-    intent, state: 'awaiting-mounted-recovery',
-  };
-  const query = flattenJobSearchQueries(data.queries)[0] || '';
-  const profileFingerprint = typeof data.resumeFingerprint === 'string'
-    ? data.resumeFingerprint.trim()
-    : '';
-  const enabledSourceIds = normalizeEnabledJobSourceIds(data.enabledSourceIds);
-  const collectionLimits = normalizeJobCollectionLimits(data.collectionLimits);
-  const runnableSources = getRunnableJobSourceIds(
-    enabledSourceIds,
-    ACTIVE_JOB_SOURCES,
-    collectionLimits,
-  );
-  if (!query || !profileFingerprint || !runnableSources.includes('usajobs')) return null;
-  const preferredLocation = String(data.canonicalLocation || data.preferredLocation || '').trim();
-  const operationInput = {
-    query,
-    searchWindow: data.searchWindow || null,
-    collectionLimits,
-    enabledSourceIds,
-    preferredLocation,
-    jobPreferences: data.activeJobPreferences ?? data.jobPreferences ?? '',
-    preferencePlan: data.jobPreferencePlan ?? data.jobPreferencesInterpretation ?? null,
-  };
-  const operationAuthority = intent.operationAuthority || null;
-  const careerSnapshotId = sha256HexOrNull(intent.careerSnapshotId);
-  if (!operationAuthority || !careerSnapshotId || !sha256HexOrNull(intent.parentArtifactFingerprint)) return {
-    kind: 'jobcontinuation', nodeId: node.id, runId: intent.parentRunId,
-    intent, state: 'awaiting-mounted-recovery',
-  };
-  const parentArtifactFingerprint = intent.parentArtifactFingerprint;
-  const inheritedBase = operationAuthority?.semanticBase || {};
-  return {
-    kind: 'jobcontinuation',
-    nodeId: node.id,
-    runId: intent.parentRunId,
-    intent,
-    state: 'ready',
-    operationAuthority,
-    operationSemanticBase: {
-      kind: 'usajobs-late-append', careerSnapshotId, runId: intent.parentRunId,
-      fingerprint: inheritedBase.fingerprint ?? null, analysisRevisionId: inheritedBase.analysisRevisionId ?? null,
-      continuationId: intent.intentId || null, sourceArtifactFingerprint: parentArtifactFingerprint,
-    },
-    identity: {
-      canvasFilePath,
-      nodeId: node.id,
-      parentRunId: intent.parentRunId,
-      profileFingerprint,
-      kind: intent.kind,
-      operation: intent.operation,
-      sourceId: intent.sourceId,
-      searchWindow: data.searchWindow || null,
-      canonicalLocation: preferredLocation,
-      generationFingerprint: `${data.resultDisposition || ''}:${moduleFingerprint(data.scoredJobs)}`,
-      operationInput,
-      operationAuthority,
-      careerSnapshotId,
-      parentArtifactFingerprint,
-    },
-    request: {
-      query,
-      sourceId: 'usajobs',
-      searchWindow: data.searchWindow || null,
-      collectionLimits,
-      enabledSourceIds,
-      canvasFilePath,
-      nodeId: node.id,
-      jobRunId: intent.parentRunId,
-      preferredLocation,
-      jobPreferences: operationInput.jobPreferences,
-      preferencePlan: operationInput.preferencePlan,
-      operationAuthority,
-      careerSnapshotId,
-      parentArtifactFingerprint,
-    },
-  };
-}
-
 function sourceRecoveryContinuationEntry(node, nodes, intent, canvasFilePath) {
   const data = node?.data || {};
   if (
@@ -471,8 +369,7 @@ export function hiddenJobContinuationEntry({
   canvasFilePath,
 } = {}) {
   if (!node || node.type !== 'jobhub' || node.data?.locked || !intent) return null;
-  return lateSourceContinuationEntry(node, intent, canvasFilePath)
-    || sourceRecoveryContinuationEntry(node, nodes, intent, canvasFilePath);
+  return sourceRecoveryContinuationEntry(node, nodes, intent, canvasFilePath);
 }
 
 // A replay receipt must survive the first write into canvas state so a crash

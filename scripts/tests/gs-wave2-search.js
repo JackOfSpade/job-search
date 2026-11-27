@@ -108,19 +108,20 @@ export default [
       assert.match(source, /const readElsewhere = createReadElsewhereRegistry\(\);/u);
       assert.ok(at('readElsewhere.add(sourceId, jobs);\n      // Saved first, then sent') > at('const stageOnPage = async'));
       assert.match(source, /readElsewhere\.add\('dice', described\);/u);
-      assert.match(source, /createCrossPlatformShownMatcher\(historyRows\)/u);
       assert.match(source, /alreadyReadBySource\[sourceId\] = walkerAlreadyReadTest\(reasonHook\);/u);
       assert.match(source, /glassdoorCardSalaryCarryover\(card, allJobs\[at\]\)/u);
-      // G2 runs in a Coordinator run too: a card is left unopened only when every member's own history has it shown elsewhere.
-      assert.match(source, /if \(memberCtx\) \{[\s\S]{0,700}seenListing = await coordinatorSeenListingMatcher[\s\S]{0,300}shownElsewhere = coordinatorShownElsewhereMatcher\(memberCtx, runHistory\)/u);
+      // G2 runs per member: a card is left unopened only when every member's own history has it shown elsewhere.
+      assert.match(source, /seenListing = await coordinatorSeenListingMatcher[\s\S]{0,300}shownElsewhere = coordinatorShownElsewhereMatcher\(memberCtx, runHistory\)/u);
+      assert.equal(source.includes('createCrossPlatformShownMatcher'), false, 'the solo cross-platform matcher is gone from the search handler');
       // G3.
       assert.match(source, /dedupByTitleCompany\(preferDescribedRows\(platformCap\.jobs\)/u);
       assert.match(source, /const preferredLivenessOrder = preferDescribedRows\(livenessOrderInput\);/u);
       assert.equal(source.includes('preferOpenRows('), false);
-      // S2: history and applied checks before the single-search role screen.
-      assert.ok(at("const result = dedupAgainstHistory(screenPool, history);") < at('const roleUnscreened = screenPool.filter(job => needsRoleScreen(job));'));
-      assert.ok(at('filterAppliedListings(screenPool,') < at('const roleUnscreened'));
-      assert.match(source, /if \(canvasFilePath && !historyAppliedBeforeScreen\) \{/u);
+      // S2: the single-search history arm is gone; the per-brief history and the applied check run after the per-member screens.
+      assert.equal(source.includes('dedupAgainstHistory('), false);
+      assert.equal(source.includes('historyAppliedBeforeScreen'), false);
+      assert.ok(at('screenRowsByTitleGroup(screenPool, memberCtx') < at('filterAppliedListings(kept,'));
+      assert.match(source, /if \(canvasFilePath\) \{\s+await assertSearchCurrent\(\);[\s\S]{0,400}coordinatorHistoryHook\(roleScreened, memberCtx, canvasFilePath\)/u);
       // S3a: needsRoleScreen, the early Dice stamps and the per-member screen over the stamped pool.
       assert.match(source, /verdictsByUrl/u);
       assert.match(source, /via: 'dice-early'/u);

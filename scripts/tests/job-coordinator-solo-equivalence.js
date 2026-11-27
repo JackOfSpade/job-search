@@ -1,13 +1,15 @@
-// STANDING EQUIVALENCE TEST: a Job Search Coordinator with exactly ONE member must give
-// exactly the same RESULTS as that Job Search module run alone into the same Board: the same
-// cards and card content, the same drops, and the same history/cache effects on later runs.
-// The ROUTE may differ (the Coordinator takes a different path to the same results).
+// STANDING GOLDEN-RESULTS TEST: a Job Search Coordinator with exactly ONE member must give
+// exactly the results a Job Search module gave when it scraped alone: the same cards and card
+// content, the same drops, and the same history/cache effects on later runs. The solo route no
+// longer exists; its results were frozen as checked-in JSON (fixtures/job-coordinator-solo-golden)
+// before it was deleted, and this file compares the one-member Coordinator with those goldens.
+// A golden changes only by an explicit written decision in a commit message.
 //
-//   (a) RENDERER  the search payload a one-member Coordinator builds equals the solo payload.
-//   (b) MAIN      the search handler runs both ways over the same stubbed network: listings
-//                 delivered, drops, and the seen-history each route leaves for the next run.
+//   (a) PAYLOAD   the search payload a one-member Coordinator builds equals the frozen payload.
+//   (b) MAIN      the search handler over a stubbed network: listings delivered, drops, and the
+//                 seen-history the run leaves for the next one.
 //   (c) LATER     a second run (different clock, cooldown, edited brief) on the history the first left.
-//   (d) BOARD     both streams feed the real Board intake: cards, scores, verdicts, member box.
+//   (d) BOARD     the stream feeds the real Board intake: cards, scores, verdicts, member box.
 //
 // Seams (what is real, what is stubbed):
 //   - Real: search-jobs handler, the real fetchHttpSources with the real LinkedIn and RemoteOK
@@ -17,7 +19,7 @@
 //     Board's AI evaluation and scoring (deterministic functions), the career-snapshot pin.
 //   - Not reachable: a browser source (Indeed, Glassdoor, ...) launches a real browser through
 //     scrapeManualSources with no injection seam, so no handler run can include one. A browser
-//     source is covered on the renderer side (a) and by the emitter-level tests in
+//     source is covered on the payload side (a) and by the emitter-level tests in
 //     job-coordinator-main-run.js (pair-stamped rows, per-member outcomes).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -33,8 +35,8 @@ import { readJobListingStream } from '../../shared/electron/ipc/jobListingStream
 import { __setJobRoleScreenVerdictStoreForTests } from '../../shared/electron/ipc/jobRoleScreenVerdicts.js';
 import { screenJobRolesByTitle } from '../../shared/electron/ipc/jobPreferences.js';
 import { needsRoleScreen } from '../../shared/electron/ipc/jobs/pageTitleScreen.js';
-import { appendJobsHistory, createSeenListingMatcher } from '../../shared/electron/ipc/jobsHistory.js';
-import { loadCoordinatorHistory, loadSoloSeenHistory, recordCoordinatorJudged, recordCoordinatorShown, soloSeenRows } from '../../shared/electron/ipc/jobCoordinatorHistory.js';
+import { appendJobsHistory } from '../../shared/electron/ipc/jobsHistory.js';
+import { loadCoordinatorHistory, recordCoordinatorJudged, recordCoordinatorShown, soloSeenRows } from '../../shared/electron/ipc/jobCoordinatorHistory.js';
 import { hasResolvedJobDescription } from '../../shared/electron/ipc/jobs/sourceRules.js';
 import { filterNonEnglishJobs } from '../../shared/src/utils/jobLanguage.js';
 import { createListingStreamEmitter } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
@@ -43,14 +45,8 @@ import { runBoardIntakeStep } from '../../apps/job-board/electron/ipc/jobs/board
 import { boardSeenLoaders, registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
 import { ACTIVE_JOB_SOURCES } from '../../shared/src/utils/constants.js';
-import { normalizeJobCollectionLimits } from '../../shared/src/utils/jobCollectionLimits.js';
-import { getRunnableJobSourceIds, normalizeEnabledJobSourceIds } from '../../shared/src/utils/jobPlatformSelection.js';
 import { getSearchLocation, locationToLegacyText } from '../../shared/src/utils/jobSearchLocations.js';
-import {
-  coverageSourceIdsForLocation, partitionSourcesWithCareerComparison, resolveJobSearchSourceWindows,
-  sourceFinishedQueriesForRun, sourceOwedKeysForRun, sourceReadContextKey, sourceReadKeysForRun,
-} from '../../shared/src/utils/jobSearchSourceCoverage.js';
-import { initialJobSearchLookbackDays, normalizeResumeProfileFingerprint } from '../../shared/src/utils/jobSearchRunPrep.js';
+import { sourceReadContextKey } from '../../shared/src/utils/jobSearchSourceCoverage.js';
 import { anyMemberHasExplicitCap, applyMemberSettingsDrops, buildCoordinatorContext, coordinatorSeenListingMatcher, rowKeyOf } from '../../apps/job-search/electron/ipc/jobs/coordinatorRun.js';
 import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity } from '../../apps/job-search/src/nodes/jobcoordinator/memberSnapshot.js';
 import { planMemberCooldowns } from '../../apps/job-search/src/nodes/jobcoordinator/cooldown.js';
@@ -64,12 +60,10 @@ const COORDINATOR = 'coord-1';
 const BOARD = 'board-1';
 
 // ───────────────────────── FROZEN SOLO GOLDENS ─────────────────────────
-// The solo route is the oracle this file was written against. Its results are frozen as checked-in JSON so the
-// one-member Coordinator is compared with the golden, and the solo route can be deleted without losing the proof.
-// A golden changes only by an explicit written decision in the commit message. Regenerate with
-// UPDATE_COORDINATOR_GOLDENS=1 (never to make a failing test pass).
+// The goldens are the results the removed solo route gave, frozen as JSON. The one-member Coordinator is
+// compared with them. A golden changes only by an explicit written decision in the commit message; it is
+// never regenerated to make a failing test pass.
 const GOLDEN_DIR = new URL('./fixtures/job-coordinator-solo-golden/', import.meta.url);
-const UPDATING_GOLDENS = process.env.UPDATE_COORDINATOR_GOLDENS === '1';
 const ISO_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u;
 
 /** Clock-dependent values become offsets from a base instant, so the fixture is stable across runs, days and time zones. */
@@ -91,34 +85,13 @@ function canonicalize(value, base = clock) {
 
 function readGolden(name) {
   const file = new URL(`${name}.json`, GOLDEN_DIR);
-  assert.ok(fs.existsSync(file), `golden ${name}.json is missing; it is frozen from the solo route (UPDATE_COORDINATOR_GOLDENS=1 once, then reviewed)`);
+  assert.ok(fs.existsSync(file), `golden ${name}.json is missing; goldens are frozen results of the removed solo route and are never regenerated`);
   return JSON.parse(fs.readFileSync(file, 'utf8'));
-}
-
-/** Writes the golden when updating, otherwise asserts the solo route still equals it; returns the golden. */
-function checkGolden(name, soloActual, base = clock) {
-  const canonical = JSON.parse(JSON.stringify(canonicalize(soloActual, base)));
-  if (UPDATING_GOLDENS) {
-    fs.mkdirSync(GOLDEN_DIR, { recursive: true });
-    fs.writeFileSync(new URL(`${name}.json`, GOLDEN_DIR), `${JSON.stringify(canonical, null, 2)}\n`);
-    return canonical;
-  }
-  const golden = readGolden(name);
-  assert.deepEqual(canonical, golden, `solo route drifted from golden ${name}.json (a golden changes only by a written decision)`);
-  return golden;
 }
 
 const read = (relative) => fs.readFileSync(new URL(`../../${relative}`, import.meta.url), 'utf8');
 
-async function withGate(value, work) {
-  const before = process.env.INFINITE_CANVAS_COORDINATOR;
-  if (value == null) delete process.env.INFINITE_CANVAS_COORDINATOR; else process.env.INFINITE_CANVAS_COORDINATOR = value;
-  try { return await work(); } finally {
-    if (before == null) delete process.env.INFINITE_CANVAS_COORDINATOR; else process.env.INFINITE_CANVAS_COORDINATOR = before;
-  }
-}
-
-// ───────────────────────── (a) RENDERER ─────────────────────────
+// ───────────────────────── (a) PAYLOAD ─────────────────────────
 
 const RENDER_NOW = new Date(Date.UTC(2026, 10, 23, 12, 0, 0));
 const rnow = RENDER_NOW.getTime();
@@ -146,53 +119,6 @@ const prepFor = (data, extra = {}) => ({
   ...extra,
 });
 
-/**
- * What JobSearchNode.jsx sends to search-jobs for a fresh click, composed from the helpers the
- * node itself calls, in the node's own order (see the pinned fragments below). The node is a
- * React component, so its body cannot be called; this is the narrowest faithful seam.
- */
-async function soloSearchPayload({ data, nodeId, prep, now, compareCareerSnapshots = null }) {
-  const searchLocation = getSearchLocation(data);
-  const runCollectionLimits = normalizeJobCollectionLimits(data.collectionLimits);
-  let runEnabledSourceIds = normalizeEnabledJobSourceIds(data.enabledSourceIds);
-  let runActive = getRunnableJobSourceIds(runEnabledSourceIds, ACTIVE_JOB_SOURCES, runCollectionLimits);
-  const locationText = locationToLegacyText(searchLocation);
-  runActive = coverageSourceIdsForLocation(runActive, locationText);
-  runEnabledSourceIds = coverageSourceIdsForLocation(runEnabledSourceIds, locationText);
-  const partition = await partitionSourcesWithCareerComparison(data, runActive, { now: () => now, compareCareerSnapshots, isCurrent: () => true });
-  if (partition.due.length === 0) return { refused: 'platforms-recently-scraped' };
-  const fresh = partition.fresh.map(entry => entry.sourceId);
-  runEnabledSourceIds = runEnabledSourceIds.filter(sourceId => !fresh.includes(sourceId));
-  runActive = runActive.filter(sourceId => !fresh.includes(sourceId));
-  const windows = resolveJobSearchSourceWindows(data, nodeId, coverageSourceIdsForLocation(runActive, locationText), now, initialJobSearchLookbackDays(data));
-  const readContextKey = sourceReadContextKey(data.jobPreferences);
-  return {
-    queries: prep.flatQueries,
-    nodeId,
-    careerSnapshotId: data.careerSnapshotId,
-    lastCompletedRunAt: windows.runAnchor?.timestamp ?? null,
-    initialLookbackDays: initialJobSearchLookbackDays(data),
-    searchWindow: windows.runWindow,
-    collectionLimits: runCollectionLimits,
-    enabledSourceIds: runEnabledSourceIds,
-    preferredLocation: prep.canonicalLocation,
-    rawLocation: locationText,
-    profileLocations: data.resumeProfile?.locations || [],
-    jobPreferences: prep.jobPreferences,
-    jobPreferencePlan: prep.plan,
-    preferencePlan: prep.plan,
-    jobPreferencesInterpretation: prep.plan,
-    countryScope: prep.canonicalCountry,
-    profileFingerprint: normalizeResumeProfileFingerprint(data.resumeFingerprint),
-    sourceSearchWindows: windows.sourceWindows,
-    sourceFinishedQueries: sourceFinishedQueriesForRun(data, runActive, locationText),
-    sourceReadKeys: sourceReadKeysForRun(data, runActive, locationText, readContextKey),
-    sourceOwedKeys: sourceOwedKeysForRun(data, runActive, locationText),
-    runOrigin: 'initial',
-    profileInputMode: 'stored-profile',
-  };
-}
-
 /** What useCoordinatorRun.js sends for a Coordinator with this one member, in the hook's own order. */
 async function coordinatorSearchPayload({ data, memberId, prep, now, canvasFilePath = '/tmp/none/canvas.json', compareCareerSnapshots = null }) {
   const cooldown = await planMemberCooldowns([{ memberId, data }], { now: () => now, compareCareerSnapshots });
@@ -206,34 +132,6 @@ async function coordinatorSearchPayload({ data, memberId, prep, now, canvasFileP
     initialLookbackDays: built.local.lookbackDays || null,
     runOrigin: 'initial', carryOvers: [built.carry],
   });
-}
-
-/**
- * Fields that are legitimately route-specific, each with why. Everything else a solo payload
- * carries must be found, equal, in the Coordinator payload (the member holds the per-member ones).
- */
-const ROUTE_SPECIFIC = {
-  nodeId: 'the solo node id vs the Coordinator id (the member id inside is the node id: checked separately)',
-  manualAiRunId: 'a fresh run id per click',
-  operationAuthority: 'a per-click claim on a different hub id (null here)',
-  careerSnapshotId: 'run-level: the Coordinator hashes the member ids; the member snapshot carries the real one (compared)',
-  profileFingerprint: 'run-level: the Coordinator hashes the member fingerprints; the member carries the real one (compared)',
-  preferencePlan: 'solo sends the plan twice; the member carries it once as jobPreferencesInterpretation (compared)',
-};
-
-function soloComparable(payload) {
-  const comparable = { ...payload };
-  for (const field of Object.keys(ROUTE_SPECIFIC)) delete comparable[field];
-  // These two are compared through the member snapshot below.
-  comparable.careerSnapshotId = payload.careerSnapshotId;
-  comparable.profileFingerprint = payload.profileFingerprint;
-  // A query an earlier blocked run finished only matters if this run asks for it (the handler
-  // keeps `queries.filter(query => !finished.has(query))`), so a finished query this run does
-  // not ask for is not a result; a Coordinator only carries the ones its pairs ask for.
-  comparable.sourceFinishedQueries = Object.fromEntries(Object.entries(payload.sourceFinishedQueries)
-    .map(([sourceId, list]) => [sourceId, list.filter(query => payload.queries.includes(query))])
-    .filter(([, list]) => list.length > 0));
-  return comparable;
 }
 
 function coordinatorComparable(payload) {
@@ -283,27 +181,15 @@ function coordinatorComparable(payload) {
 
 const sortedIds = ids => [...ids].sort();
 
-async function assertPayloadsEqual(name, data, prep, goldenName = null) {
-  const solo = await soloSearchPayload({ data, nodeId: NODE, prep, now: RENDER_NOW });
+/** What a one-member Coordinator sends for this node's data, compared with the frozen payload of the removed solo route. */
+async function assertPayloadGolden(name, data, prep, goldenName = null) {
   const coordinator = await coordinatorSearchPayload({ data, memberId: NODE, prep, now: RENDER_NOW });
-  if (solo.refused || coordinator.refused) {
-    assert.equal(coordinator.refused, solo.refused, `${name}: a refusal must be the same on both routes`);
-    return { refused: solo.refused };
-  }
-  assert.deepEqual(solo.preferencePlan, solo.jobPreferencesInterpretation);
-  // The route-specific fields are removed from the solo side, except the two the member carries.
-  const left = soloComparable(solo);
+  if (coordinator.refused) return { refused: coordinator.refused };
   const right = coordinatorComparable(coordinator);
-  // The one-member Coordinator must equal the frozen solo payload (the solo route above stays as a second check).
   if (goldenName) {
-    const golden = checkGolden(goldenName, { ...left, enabledSourceIds: sortedIds(left.enabledSourceIds) }, rnow);
-    assert.deepEqual(canonicalize({ ...right, enabledSourceIds: sortedIds(right.enabledSourceIds) }, rnow), golden, `${name}: the Coordinator payload differs from the frozen solo golden`);
+    assert.deepEqual(canonicalize({ ...right, enabledSourceIds: sortedIds(right.enabledSourceIds) }, rnow), readGolden(goldenName), `${name}: the Coordinator payload differs from the frozen solo golden`);
   }
-  // The platform order is the order the run walks them in on the main side, which re-derives it
-  // from the active-platform list; only the SET of platforms is a result.
-  assert.deepEqual(sortedIds(right.enabledSourceIds), sortedIds(left.enabledSourceIds), `${name}: platforms`);
-  assert.deepEqual({ ...right, enabledSourceIds: null }, { ...left, enabledSourceIds: null }, `${name}: payloads differ`);
-  return { solo, coordinator };
+  return { payload: right };
 }
 
 // What the card's saved progress is keyed by: its structured place as legacy text.
@@ -451,7 +337,7 @@ const RUNS = [
 // A third run with the second run's brief: what the second run judged and showed is already known.
 RUNS.push({ ...RUNS[1] });
 
-// Rows each run's search keeps (url tail), solo. Run 1: LinkedIn 101 (its RemoteOK and Dice copies fold into it), 105, 106, 107
+// Rows each run's search keeps (url tail), as the frozen solo goldens kept them. Run 1: LinkedIn 101 (its RemoteOK and Dice copies fold into it), 105, 106, 107
 // (102 wrong role, 103 foreign, 104 and r4 and d4 old, 108 and later ones over the cap or shown on Dice, r3 not a match);
 // run 2: the new business analyst rows (101 is shown, 114 is shown on RemoteOK, 112 is over the cap, 113 is old).
 const EXPECTED_KEPT = [['101', 'r1', 'd5', '105', '106', 'r5', 'd3', '107'], ['110', '111', '109'], ['110']];
@@ -467,12 +353,12 @@ async function createWorld() {
   const originalTrash = electronPkg.shell.trashItem;
   electronPkg.shell.trashItem = async (target) => { await fsp.rm(target, { recursive: true, force: true }); };
   const routes = {};
-  for (const route of ['solo', 'coordinator']) {
+  for (const route of ['coordinator']) {
     const canvasFilePath = path.join(dir, route, 'canvas.json');
     await fsp.mkdir(path.dirname(canvasFilePath), { recursive: true });
     await fsp.writeFile(canvasFilePath, '{}');
     await appendJobsHistory(canvasFilePath, PRESEEDED_SHOWN);
-    routes[route] = { canvasFilePath, streamId: route === 'solo' ? NODE : COORDINATOR };
+    routes[route] = { canvasFilePath, streamId: COORDINATOR };
   }
   const handlers = new Map();
   registerBoardIntakeHandlers({ handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null });
@@ -488,16 +374,14 @@ async function createWorld() {
   };
 }
 
-/** One search-jobs call, the same stubbed network for both routes. */
+/** One search-jobs call through a one-member Coordinator over the stubbed network. */
 async function runSearch(world, route, runNumber) {
   const run = RUNS[runNumber];
   const { canvasFilePath, streamId } = world.routes[route];
   const data = run.data(world.snapshotId);
   const prep = prepFor(data, { jobPreferences: run.brief, plan: { version: 1, titles: run.titles }, flatQueries: run.queries, canonicalLocation: PLACE });
   const now = new Date();
-  const payload = route === 'solo'
-    ? await soloSearchPayload({ data, nodeId: NODE, prep, now })
-    : await coordinatorSearchPayload({ data, memberId: NODE, prep, now, canvasFilePath });
+  const payload = await coordinatorSearchPayload({ data, memberId: NODE, prep, now, canvasFilePath });
   assert.equal(payload.refused, undefined, `${route} run ${runNumber + 1} must not be refused`);
   const careerSnapshotId = payload.careerSnapshotId;
   const authority = await claimJobAnalysisOperationAuthority({
@@ -518,9 +402,9 @@ async function runSearch(world, route, runNumber) {
   });
   const sender = { id: 71949, isDestroyed: () => false, once() {}, on() {}, removeListener() {}, send() {} };
   try {
-    const result = await withGate(route === 'coordinator' ? '1' : null, () => ipcMain.__getInvokeHandler('search-jobs')({ sender }, {
+    const result = await ipcMain.__getInvokeHandler('search-jobs')({ sender }, {
       ...payload, nodeId: streamId, canvasFilePath, careerSnapshotId, operationAuthority: authority.receipt,
-    }));
+    });
     assert.equal(result?.success, true, `${route} run ${runNumber + 1}: ${JSON.stringify(result)?.slice(0, 300)}`);
     // The renderer ends a run with this call (the staged collection has served its purpose).
     const completion = await ipcMain.__getInvokeHandler('complete-job-run')({ sender }, {
@@ -681,11 +565,12 @@ async function seenHistory(world, route) {
   return soloSeenRows(history, NODE).map(row => `${row.source}|${row.company}|${row.title}|${row.location}|${row.url}`).sort();
 }
 
-// Drops the Coordinator reports itself that a solo run simply never sends: the stream applies them
+// Drops the Coordinator reports itself that the solo golden never held: the stream applies them
 // before anything is written (settings of the run, not judgements of the listing).
 const PRE_BOARD_DROPS = new Set(['cap', 'window', 'country', 'platform']);
 
-function compareBoards(label, solo, coordinator, roleMismatchKeys) {
+function compareBoards(label, golden, coordinator, roleMismatchKeys) {
+  const solo = golden;
   const keys = [...new Set([...solo.keys(), ...coordinator.keys()])].sort();
   for (const key of keys) {
     const s = solo.get(key);
@@ -732,29 +617,8 @@ async function seedAppliedReceipt(canvasFilePath, listingUrl) {
 export default [
   // ───────── (a) RENDERER ─────────
   {
-    name: 'solo equivalence (a): the fragments of the solo node and the Coordinator hook the oracles compose still exist, in that order',
+    name: 'solo equivalence (a): the fragments of the Coordinator hook the payload helper composes still exist, in that order',
     async run() {
-      const node = read('apps/job-search/src/nodes/JobSearchNode.jsx');
-      const order = [
-        'normalizeJobCollectionLimits(laneTurnData.collectionLimits)',
-        'normalizeEnabledJobSourceIds(laneTurnData.enabledSourceIds)',
-        'getRunnableJobSourceIds(',
-        'coverageSourceIdsForLocation(runActiveEnabledSourceIds, runCountryLocation)',
-        'partitionSourcesWithCareerComparison(laneTurnData, runActiveEnabledSourceIds',
-        'runEnabledSourceIds = runEnabledSourceIds.filter(',
-        'resolveJobSearchSourceWindows(',
-        'sourceFinishedQueriesForRun(laneTurnData, runActiveEnabledSourceIds, runSourceQueryLocationKey)',
-        'sourceReadKeysForRun(laneTurnData, runActiveEnabledSourceIds, runSourceQueryLocationKey, runSourceReadContextKey)',
-        'window.electronAPI.searchJobs({',
-        'enabledSourceIds: runEnabledSourceIds,',
-        'sourceOwedKeysForRun(laneTurnData, runActiveEnabledSourceIds, runSourceQueryLocationKey)',
-      ];
-      let from = 0;
-      for (const fragment of order) {
-        const at = node.indexOf(fragment, from);
-        assert.ok(at >= 0, `JobSearchNode.jsx no longer has, in order: ${fragment} (update soloSearchPayload to follow it)`);
-        from = at;
-      }
       const hook = read('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js');
       let hookFrom = 0;
       for (const fragment of ['planMemberCooldowns(admission.members', 'buildMemberSnapshot({', 'buildCoordinatorSearchPayload({', 'built.map(entry => entry.carry)']) {
@@ -770,14 +634,13 @@ export default [
     },
   },
   {
-    name: 'solo equivalence (a): a one-member Coordinator builds the solo search payload, first run',
+    name: 'solo equivalence (a): a one-member Coordinator builds the frozen search payload, first run',
     async run() {
       const snapshot = 'a'.repeat(64);
-      const { solo, coordinator } = await assertPayloadsEqual('first run', nodeData(snapshot), prepFor(nodeData(snapshot)), 'payload-first-run');
-      assert.deepEqual(sortedIds(solo.enabledSourceIds), ['dice', 'google', 'indeed', 'linkedin', 'remoteok']);
-      assert.deepEqual(solo.sourceFinishedQueries, {});
-      assert.deepEqual(coordinator.sourceOwedKeys, {});
-      assert.ok(Object.keys(ROUTE_SPECIFIC).length > 0, 'the route-specific fields are listed, with their reasons, above');
+      const { payload } = await assertPayloadGolden('first run', nodeData(snapshot), prepFor(nodeData(snapshot)), 'payload-first-run');
+      assert.deepEqual(sortedIds(payload.enabledSourceIds), ['dice', 'google', 'indeed', 'linkedin', 'remoteok']);
+      assert.deepEqual(payload.sourceFinishedQueries, {});
+      assert.deepEqual(payload.sourceOwedKeys, {});
     },
   },
   {
@@ -785,12 +648,12 @@ export default [
     async run() {
       const snapshot = 'a'.repeat(64);
       const data = nodeData(snapshot, second());
-      const { solo } = await assertPayloadsEqual('second run, same brief', data, prepFor(data), 'payload-second-run-same-brief');
+      const { payload } = await assertPayloadGolden('second run, same brief', data, prepFor(data), 'payload-second-run-same-brief');
       // The platform finished 2 hours ago is out of the run; what blocked runs left is carried; reads survive the same brief.
-      assert.equal(solo.enabledSourceIds.includes('remoteok'), false);
-      assert.deepEqual(solo.sourceOwedKeys.google, ['google:7']);
-      assert.deepEqual(solo.sourceReadKeys.dice, ['dice:9', 'dice:10']);
-      assert.deepEqual(solo.sourceFinishedQueries.indeed, ['data analyst']);
+      assert.equal(payload.enabledSourceIds.includes('remoteok'), false);
+      assert.deepEqual(payload.sourceOwedKeys.google, ['google:7']);
+      assert.deepEqual(payload.sourceReadKeys.dice, ['dice:9', 'dice:10']);
+      assert.deepEqual(payload.sourceFinishedQueries.indeed, ['data analyst']);
     },
   },
   {
@@ -798,60 +661,46 @@ export default [
     async run() {
       const snapshot = 'a'.repeat(64);
       const data = nodeData(snapshot, { ...second(), jobPreferences: 'business analyst roles, no senior' });
-      const { solo } = await assertPayloadsEqual('second run, edited brief', data, prepFor(data, { plan: { version: 1, titles: ['Business Analyst'] }, flatQueries: ['business analyst'] }), 'payload-second-run-edited-brief');
-      assert.equal(solo.sourceReadKeys.dice, undefined, 'reads are reused only under the brief that judged them');
-      assert.equal(solo.sourceReadKeys.indeed, undefined);
+      const { payload } = await assertPayloadGolden('second run, edited brief', data, prepFor(data, { plan: { version: 1, titles: ['Business Analyst'] }, flatQueries: ['business analyst'] }), 'payload-second-run-edited-brief');
+      assert.equal(payload.sourceReadKeys.dice, undefined, 'reads are reused only under the brief that judged them');
+      assert.equal(payload.sourceReadKeys.indeed, undefined);
     },
   },
   {
-    name: 'solo equivalence (a): every platform inside its 24 hours is refused the same way, and a platform the country cannot serve is out of both runs',
+    name: 'solo equivalence (a): every platform inside its 24 hours is refused, and a platform the country cannot serve is out of the run',
     async run() {
       const snapshot = 'a'.repeat(64);
       const allFresh = nodeData(snapshot, { enabledSourceIds: ['linkedin', 'remoteok'], sourceCoverage: {
         linkedin: { coverageStartedAt: rnow - 3 * HOUR, completedAt: rnow - 2 * HOUR, runId: 'r' },
         remoteok: { coverageStartedAt: rnow - 3 * HOUR, completedAt: rnow - 2 * HOUR, runId: 'r' },
       } });
-      assert.deepEqual(await assertPayloadsEqual('all fresh', allFresh, prepFor(allFresh)), { refused: 'platforms-recently-scraped' });
+      assert.deepEqual(await assertPayloadGolden('all fresh', allFresh, prepFor(allFresh)), { refused: 'platforms-recently-scraped' });
       const canada = nodeData(snapshot, { searchLocation: 'Toronto, ON, Canada', preferredLocation: 'Toronto, ON, Canada', enabledSourceIds: ['dice', 'linkedin'] });
-      const { solo } = await assertPayloadsEqual('canada', canada, prepFor(canada, { canonicalLocation: 'Toronto, ON, Canada', canonicalCountry: 'CA' }), 'payload-canada');
-      assert.equal(solo.enabledSourceIds.includes('dice'), false);
+      const { payload } = await assertPayloadGolden('canada', canada, prepFor(canada, { canonicalLocation: 'Toronto, ON, Canada', canonicalCountry: 'CA' }), 'payload-canada');
+      assert.equal(payload.enabledSourceIds.includes('dice'), false);
     },
   },
   // ───────── (b) (c) (d) MAIN, LATER RUNS, BOARD ─────────
   {
-    name: 'solo equivalence (b)(c)(d): the same stubbed sources through the real handler give the same Board, twice, on the history the first run left',
+    name: 'solo equivalence (b)(c)(d): the stubbed sources through the real handler give the golden Board, three runs, each on the history the one before left',
     async run() {
       const world = await createWorld();
       const roleMismatchKeys = new Set(); // the stream said wrong role for the member (any run so far)
       try {
         for (let runNumber = 0; runNumber < RUNS.length; runNumber += 1) {
           const label = `run ${runNumber + 1}`;
-          const handlerResults = {};
-          for (const route of ['solo', 'coordinator']) {
-            handlerResults[route] = (await runSearch(world, route, runNumber)).result;
-            await feedBoard(world, route);
-          }
-          // (b) what the handler returned: the same rows, in the same order, and the same coverage facts.
-          assert.deepEqual(resultView(handlerResults.coordinator), resultView(handlerResults.solo), `${label}: the search handler results differ`);
+          const golden = readGolden(`world-run-${runNumber + 1}`);
+          const handlerResult = (await runSearch(world, 'coordinator', runNumber)).result;
+          await feedBoard(world, 'coordinator');
+          // (b) what the handler returned: the same rows, in the same order, and the same coverage facts, as the frozen solo run.
+          assert.deepEqual(canonicalize(resultView(handlerResult)), golden.handler, `${label}: the Coordinator handler result differs from the frozen solo golden`);
           // The fixtures must keep exercising what they were written for: the rows each run keeps (the others
           // fall to the window, the country, the cap, the role screen, a cross-platform duplicate, history).
-          assert.deepEqual(handlerResults.solo.jobs.map(job => job.url.split('/').pop()).sort(), EXPECTED_KEPT[runNumber].slice().sort(), `${label}: fixture drift`);
-          assert.ok(handlerResults.coordinator.coordinatorSavings && !handlerResults.solo.coordinatorSavings, 'the two routes really are a Coordinator and a single search');
-          // (b) what each route delivered: the solo stream is the set the Board is offered; the Coordinator's, once its
+          assert.deepEqual(handlerResult.jobs.map(job => job.url.split('/').pop()).sort(), EXPECTED_KEPT[runNumber].slice().sort(), `${label}: fixture drift`);
+          assert.ok(handlerResult.coordinatorSavings, 'the run really is a Coordinator run');
+          // (b) what the run delivered: the golden stream is the set the Board is offered; the Coordinator's, once its
           // own member drops are mapped, must be the same set.
-          const [soloDelivered, coordinatorDelivered] = await Promise.all([deliveredFor(world, 'solo'), deliveredFor(world, 'coordinator')]);
-          const soloBoard = await boardCards(world, 'solo');
-          const shownSolo = await markShown(world, 'solo');
-          const soloHistory = await seenHistory(world, 'solo');
-          // The frozen solo results of this run: the oracle the Coordinator is compared with.
-          const golden = checkGolden(`world-run-${runNumber + 1}`, {
-            handler: resultView(handlerResults.solo),
-            delivered: [...soloDelivered.values()].sort((a, b) => a.key.localeCompare(b.key)),
-            board: [...soloBoard.entries()].sort(([a], [b]) => a.localeCompare(b)),
-            shown: shownSolo,
-            seenHistory: soloHistory,
-          });
-          assert.deepEqual(canonicalize(resultView(handlerResults.coordinator)), golden.handler, `${label}: the Coordinator handler result differs from the frozen solo golden`);
+          const coordinatorDelivered = await deliveredFor(world, 'coordinator');
           const goldenDelivered = new Map(golden.delivered.map(entry => [entry.key, entry]));
           const mapped = new Map([...coordinatorDelivered].filter(([, entry]) => !entry.drop).map(([key, entry]) => [key, canonicalize(entry.job)]));
           for (const [key, entry] of goldenDelivered) {
@@ -863,18 +712,14 @@ export default [
           for (const [key, entry] of coordinatorDelivered) if (entry.roleScreen?.outcome === 'mismatch') roleMismatchKeys.add(key);
           const coordinatorBoard = await boardCards(world, 'coordinator');
           compareBoards(label, new Map(golden.board), new Map([...coordinatorBoard].map(([key, card]) => [key, canonicalize(card)])), roleMismatchKeys);
-          // The history each route leaves for the next run.
+          // The history the run leaves for the next one.
           const shownCoordinator = await markShown(world, 'coordinator');
           assert.equal(shownCoordinator, golden.shown, `${label}: the same number of cards is shown`);
           assert.deepEqual(await seenHistory(world, 'coordinator'), golden.seenHistory, `${label}: the seen history the next run reads differs`);
           assert.ok(golden.shown > 0, `${label}: the fixtures must show some cards`);
-          // The solo route kept as a second check.
-          compareBoards(`${label} (live solo)`, soloBoard, coordinatorBoard, roleMismatchKeys);
-          assert.equal(shownCoordinator, shownSolo);
-          assert.deepEqual(await seenHistory(world, 'coordinator'), soloHistory);
         }
-        // The Boards end the same, and hold what the fixtures were written to produce.
-        const cards = await boardCards(world, 'solo');
+        // The frozen solo Board ends holding what the fixtures were written to produce (each run's cards were compared above).
+        const cards = new Map(readGolden(`world-run-${RUNS.length}`).board);
         const stateOf = state => [...cards].filter(([, card]) => card.state === state).map(([key]) => key.split('/').pop()).sort();
         assert.deepEqual(stateOf('scored'), ['101', '105', '106', '107', '108', '109', '111', '114', 'd1', 'd3', 'd5', 'r1', 'r2', 'r5'].sort());
         assert.deepEqual(stateOf('filtered'), ['110'], 'the second brief rules out the senior role');
@@ -883,10 +728,10 @@ export default [
     },
   },
   {
-    name: 'solo equivalence (b): a browser source\'s pages stream to the Board the same through a one-member Coordinator emitter as through a solo one',
+    name: 'solo equivalence (b): a browser source\'s pages stream to the Board through a one-member Coordinator emitter as they did through a solo one',
     async run() {
       // A browser source (Indeed here) cannot be run through the handler (it needs a real browser), so its page hook
-      // is compared at the emitter: country, date window, repeats and the platform limit, row by row.
+      // is checked at the emitter: country, date window, repeats and the platform limit, row by row, against the rows the solo emitter delivered.
       const snapshot = 'a'.repeat(64);
       const data = nodeData(snapshot, { searchLocation: PLACE, preferredLocation: PLACE, collectionLimits: { jobsPerPlatform: 3, pagesPerPlatform: 2 } });
       const prep = prepFor(data, { canonicalLocation: PLACE });
@@ -899,26 +744,24 @@ export default [
       ];
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solo-equivalence-emitter-'));
       try {
-        const delivered = {};
-        for (const route of ['solo', 'coordinator']) {
-          const streamId = `${route}-indeed`;
-          const emitter = createListingStreamEmitter({
-            root: dir, streamId, runId: `run-${route}`, location: PLACE, postedSinceFor: () => windowStart, jobsPerPlatform: 3,
-            ...(route === 'coordinator' ? { members: [built.snapshot], pairMembers: [[NODE]] } : {}), now: () => clock,
-          });
-          for (const [index, page] of pages.entries()) {
-            await emitter.page({ sourceId: 'indeed', query: 'analyst', queryIndex: 0, queryTotal: 1, page: index + 1, jobs: route === 'coordinator' ? page.map(job => ({ ...job, pairIndexes: [0] })) : page });
-          }
-          const { records } = await readJobListingStream(dir, streamId, null, { limit: 5000 });
-          delivered[route] = records.filter(record => record.type === 'listing').filter(record => !record.members?.[NODE]?.drop).map(record => jobContent(record.job));
+        const streamId = 'coordinator-indeed';
+        const emitter = createListingStreamEmitter({
+          root: dir, streamId, runId: 'run-coordinator', location: PLACE, postedSinceFor: () => windowStart, jobsPerPlatform: 3,
+          members: [built.snapshot], pairMembers: [[NODE]], now: () => clock,
+        });
+        for (const [index, page] of pages.entries()) {
+          await emitter.page({ sourceId: 'indeed', query: 'analyst', queryIndex: 0, queryTotal: 1, page: index + 1, jobs: page.map(job => ({ ...job, pairIndexes: [0] })) });
         }
-        assert.deepEqual(delivered.coordinator, delivered.solo);
-        assert.deepEqual(delivered.solo.map(job => job.title), ['Analyst 1', 'Analyst 4', 'Analyst 5'], 'the foreign and the old row are out, the repeat folded, the platform limit of 3 reached');
+        const { records } = await readJobListingStream(dir, streamId, null, { limit: 5000 });
+        const delivered = records.filter(record => record.type === 'listing').filter(record => !record.members?.[NODE]?.drop).map(record => jobContent(record.job));
+        // Frozen from the solo emitter: the foreign and the old row are out, the repeat folded, the platform limit of 3 reached.
+        assert.deepEqual(delivered.map(job => job.title), ['Analyst 1', 'Analyst 4', 'Analyst 5']);
+        assert.deepEqual(delivered, [row(1), row(4), row(5)].map(jobContent));
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
   {
-    name: 'solo equivalence (b): the pre-open check of a browser source skips the same cards solo and one-member Coordinator, with an explicit cap and a judged row',
+    name: 'solo equivalence (b): the pre-open check of a browser source skips the cards a solo run skipped, with an explicit cap and a judged row',
     async run() {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solo-eq-preopen-'));
       try {
@@ -930,53 +773,43 @@ export default [
         await recordCoordinatorShown(canvasFilePath, [{ job: shown, member }]);
         await recordCoordinatorJudged(canvasFilePath, [{ job: judged, member, kind: 'role' }]);
         const history = await loadCoordinatorHistory(canvasFilePath);
-        // What a solo run reads for pre-open: the legacy rows and the node's own shown rows, never a judged row.
-        const solo = createSeenListingMatcher(await loadSoloSeenHistory(canvasFilePath, NODE));
         for (const collectionLimits of [{ jobsPerPlatform: 3 }, { jobsPerPlatform: null }]) {
           const ctx = { members: [{ ...member, collectionLimits }] };
           // The handler's own choice: judged rows skip a card only when no member has an explicit cap.
           const coordinator = await coordinatorSeenListingMatcher(ctx, canvasFilePath, { includeJudged: !anyMemberHasExplicitCap(ctx), history });
+          const explicit = collectionLimits.jobsPerPlatform != null;
+          // Frozen from the solo run: its legacy and its own shown rows are skipped, a judged-only card never was, and a fresh one is read.
+          // With no explicit cap a judged row is skipped too (a solo run keeps re-collecting it only to fill its cap).
+          const expected = { legacy: true, shown: true, judged: !explicit, fresh: false };
           for (const [name, row] of [['legacy', legacy], ['shown', shown], ['judged', judged], ['fresh', fresh]]) {
-            const expected = solo(row);
-            const explicit = collectionLimits.jobsPerPlatform != null;
-            // With no explicit cap a judged row is skipped (a solo run keeps re-collecting it only to fill its cap).
-            const allowed = name === 'judged' && !explicit ? coordinator(row) === true || expected === false : coordinator(row) === expected;
-            assert.ok(allowed, `${name} card, cap ${JSON.stringify(collectionLimits)}: solo ${expected}, coordinator ${coordinator(row)}`);
+            assert.equal(coordinator(row) === true, expected[name], `${name} card, cap ${JSON.stringify(collectionLimits)}`);
           }
         }
-        assert.equal(solo(judged), false, 'solo never skips a judged-only card');
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
   {
-    name: 'solo equivalence (b)(d): a listing the user already applied to leaves a one-member Coordinator exactly as it leaves a solo search',
+    name: 'solo equivalence (b)(d): a listing the user already applied to leaves a one-member Coordinator as it left a solo search',
     async run() {
       const world = await createWorld();
       try {
         const appliedUrl = 'https://www.linkedin.com/jobs/view/105';
-        for (const route of ['solo', 'coordinator']) await seedAppliedReceipt(world.routes[route].canvasFilePath, appliedUrl);
-        const results = {};
-        for (const route of ['solo', 'coordinator']) {
-          results[route] = (await runSearch(world, route, 0)).result;
-          await feedBoard(world, route);
-        }
-        // The same rows, in the same order, and the same coverage facts.
-        assert.deepEqual(resultView(results.coordinator), resultView(results.solo), 'the search handler results differ');
-        const kept = results.solo.jobs.map(job => job.url.split('/').pop()).sort();
+        await seedAppliedReceipt(world.routes.coordinator.canvasFilePath, appliedUrl);
+        const result = (await runSearch(world, 'coordinator', 0)).result;
+        await feedBoard(world, 'coordinator');
+        // The frozen first run, without the applied listing: the same rows, in the same order, and the same coverage facts.
+        const golden = readGolden('world-run-1').handler;
+        const view = canonicalize(resultView(result));
+        assert.deepEqual(view.jobs, golden.jobs.filter(job => job.url !== appliedUrl), 'the rows differ from the frozen solo run minus the applied listing');
+        // The applied filter runs after the per-source results are taken, so those equal the frozen run's.
+        assert.deepEqual(view.sourceResults, golden.sourceResults);
+        const kept = result.jobs.map(job => job.url.split('/').pop()).sort();
         assert.deepEqual(kept, EXPECTED_KEPT[0].filter(tail => tail !== '105').sort(), 'only the applied listing leaves the first run (fixture drift)');
-        assert.ok(!results.coordinator.jobs.some(job => job.url === appliedUrl), 'the applied listing is not handed to the Board');
-        // And the same Board: what each route delivered and the cards shown.
-        const delivered = await deliveredFor(world, 'coordinator');
-        const roleMismatchKeys = new Set([...delivered].filter(([, entry]) => entry.roleScreen?.outcome === 'mismatch').map(([key]) => key));
-        const soloBoard = await boardCards(world, 'solo');
+        assert.ok(!result.jobs.some(job => job.url === appliedUrl), 'the applied listing is not handed to the Board');
+        // And the Board never shows it as a card.
         const coordinatorBoard = await boardCards(world, 'coordinator');
-        compareBoards('applied listing', soloBoard, coordinatorBoard, roleMismatchKeys);
-        const appliedKey = [...soloBoard.keys()].find(key => key.endsWith('/105'));
-        const cardState = (cards) => (appliedKey && cards.get(appliedKey)) ? cards.get(appliedKey).state : 'absent';
-        assert.notEqual(cardState(soloBoard), 'scored', 'solo never shows the applied listing');
-        assert.equal(cardState(coordinatorBoard), cardState(soloBoard), 'the Coordinator Board treats the applied listing as the solo Board does');
-        assert.equal(await markShown(world, 'coordinator'), await markShown(world, 'solo'));
-        assert.deepEqual(await seenHistory(world, 'coordinator'), await seenHistory(world, 'solo'));
+        const appliedKey = [...coordinatorBoard.keys()].find(key => key.endsWith('/105'));
+        assert.notEqual(appliedKey && coordinatorBoard.get(appliedKey).state, 'scored', 'the Board never shows the applied listing');
       } finally { await world.cleanup(); }
     },
   },

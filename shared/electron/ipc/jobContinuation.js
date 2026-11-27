@@ -48,7 +48,10 @@ const MAX_TERMINAL_RESULT_BYTES = 12 * 1024 * 1024;
 // refused every Solve on a 108 MB published snapshot as "superseded".
 const MAX_PARENT_ARTIFACT_BYTES = MAX_JOB_ANALYSIS_ARTIFACT_BYTES;
 const KINDS = new Set(['late-source-refresh', 'source-recovery']);
-const OPERATIONS = new Set(['search-jobs-single-source', 'resolve-job-source', 'resume-job-source']);
+const OPERATIONS = new Set(['resolve-job-source', 'resume-job-source']);
+// A single Job Search's background single-source refresh no longer exists. A sidecar intent saved
+// for it is discarded on load (discardLegacySoloContinuations), never replayed against a provider.
+const LEGACY_SOLO_OPERATION = 'search-jobs-single-source';
 const RECOVERY_MODES = new Set(['automatic', 'manual']);
 const PARENT_ARTIFACT_SLOTS = new Set(['current']);
 const withLock = createPathLock();
@@ -694,6 +697,41 @@ export async function listJobContinuations(canvasFilePath, nodeId) {
   });
 }
 
+/**
+ * Migration for the removed solo `search-jobs-single-source` continuation: any saved intent for it is
+ * deleted from the node's sidecar, so no later path can replay it against a provider. Returns how many
+ * were discarded (the caller reports the one-line notice).
+ */
+export async function discardLegacySoloContinuations(canvasFilePath, nodeId) {
+  const ownerNodeId = boundedToken(nodeId, 300);
+  if (!ownerNodeId) return 0;
+  return withRecoveryOwner(canvasFilePath, async (ownerCanvasFilePath) => {
+    const filePath = continuationPath(ownerCanvasFilePath, ownerNodeId);
+    if (!filePath) return 0;
+    return withLock(filePath, async () => {
+      let parsed;
+      try {
+        const stat = await fs.promises.lstat(filePath);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_FILE_BYTES) return 0;
+        parsed = JSON.parse(await fs.promises.readFile(filePath, 'utf8'));
+      } catch { return 0; }
+      if (!parsed || parsed.nodeId !== ownerNodeId || !Array.isArray(parsed.intents)) return 0;
+      const retained = parsed.intents.filter(intent => intent?.operation !== LEGACY_SOLO_OPERATION);
+      const discarded = parsed.intents.length - retained.length;
+      if (discarded === 0) return 0;
+      try {
+        if (retained.length === 0) await removeContinuationSidecar(filePath);
+        else await atomicWrite(filePath, { ...parsed, intents: retained });
+      } catch (error) {
+        logger.warn(`[JobContinuation] legacy solo continuation discard failed: ${error?.message || error}`);
+        return 0;
+      }
+      logger.warn(`[JobContinuation] Discarded ${discarded} saved background refresh(es) from a single Job Search; it is not replayed.`);
+      return discarded;
+    });
+  });
+}
+
 export async function claimJobContinuation(canvasFilePath, args = {}, { sender = null } = {}) {
   const identity = normalizeIdentity(args);
   const intentId = boundedToken(args.intentId, 64);
@@ -760,9 +798,6 @@ export async function publishJobContinuationParentUpdate(canvasFilePath, args, {
 
 function isTerminalContinuationResult(operation, result) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) return false;
-  if (operation === 'search-jobs-single-source') {
-    return result.success === true && Array.isArray(result.jobs);
-  }
   if (operation === 'resolve-job-source' || operation === 'resume-job-source') {
     return result.resolved === true && Array.isArray(result.items);
   }

@@ -22,7 +22,9 @@ import {
 import { abortNodeTasks, __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
 import { registerNonApiAiHandlers } from '../../shared/electron/ipc/nonApiAi.js';
 import { claimJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
+import { applyMemberVerdicts, carryUnrunGroups, groupResumeByLocation, indeedGroupEndsResume, memberVerdictStamps, mergeIndeedGroupResults } from '../../apps/job-search/electron/ipc/jobs/coordinatorRecovery.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
+import { soloAsMember, soloSetId } from './soloAsMember.mjs';
 import {
   classifyResearchEligibility, isResearchEligible, researchSkipReason, summarizeResearchEligibility,
   RESEARCH_ELIGIBILITY, RESEARCH_MIN_FIT_SCORE,
@@ -132,7 +134,7 @@ function assertNothingResearched(spent, jobs, { progress = spent.progress, held 
 
 async function runSearchJobs({ canvasFilePath, careerSnapshotId, nodeId, rows, traps, extraDependencies = {} }) {
   const authority = await claimJobAnalysisOperationAuthority({ canvasFilePath, hubId: nodeId, operationId: `op-${nodeId}`,
-    semanticBase: { kind: 'search', careerSnapshotId, runId: null, fingerprint: `synthetic-${nodeId}`,
+    semanticBase: { kind: 'search', careerSnapshotId: soloSetId(careerSnapshotId), runId: null, fingerprint: `synthetic-${nodeId}`,
       analysisRevisionId: null, continuationId: null, sourceArtifactFingerprint: null } });
   assert.equal(authority.admitted, true);
   const bySource = new Map();
@@ -153,10 +155,10 @@ async function runSearchJobs({ canvasFilePath, careerSnapshotId, nodeId, rows, t
     ...traps.dependencies, ...extraDependencies,
   });
   const client = sender(71960, traps.spent.progress);
-  const result = await ipcMain.__getInvokeHandler('search-jobs')({ sender: client }, {
+  const result = await ipcMain.__getInvokeHandler('search-jobs')({ sender: client }, soloAsMember({
     queries: ['platform engineer'], nodeId, canvasFilePath, careerSnapshotId, operationAuthority: authority.receipt,
     enabledSourceIds: [...bySource.keys()], targetRole: '', preferredLocation: '',
-  });
+  }));
   return { result, authority, sender: client };
 }
 
@@ -171,13 +173,6 @@ function searchRows() {
     ...KIND_NAMES.map(kind => rawRow(`Scored ${kind} Engineer`, FIT_KINDS[kind])),
   ];
 }
-
-const usaJobsResponse = items => new Response(JSON.stringify({ SearchResult: { SearchResultCountAll: items.length,
-  SearchResultItems: items.map((title, index) => ({ MatchedObjectId: `synthetic-${index}`, MatchedObjectDescriptor: {
-    PositionID: `synthetic-${index}`, PositionTitle: title, OrganizationName: 'Northwind Agency', PositionLocationDisplay: 'Remote',
-    PositionURI: `https://www.usajobs.gov/job/synthetic-${index}`, PublicationStartDate: new Date().toISOString(),
-    QualificationSummary: description(title), UserArea: { Details: { MajorDuties: [description(`${title} duties`)], Requirements: description(`${title} requirements`) } } } })) } }),
-{ status: 200, headers: { 'content-type': 'application/json' } });
 
 // The text a LinkedIn Solve or generic Solve source slice sees: any identifier
 // it does not receive throws, and every research function is a recorded trap.
@@ -218,44 +213,6 @@ export default [
         for (const title of ['Open Engineer', 'Pending Engineer', 'Closed Described Engineer']) assert.ok(titles.includes(title), `${title} is kept`);
         assert.equal(titles.includes('Closed Blank Engineer'), false, 'a confirmed-closed row with no description retires: nothing can score or research it');
         for (const kind of KIND_NAMES) assert.ok(titles.includes(`Scored ${kind} Engineer`), `a row carrying a ${kind} score is not researched either`);
-      });
-    },
-  },
-  {
-    name: 'research gate [2 search-jobs-single-source]: a late USAJobs refresh settles rows without research',
-    async run() {
-      await withSearchHarness(async ({ canvasFilePath }) => {
-        const traps = spendTraps();
-        __registerJobsHandlersForTests(traps.dependencies);
-        const nativeFetch = globalThis.fetch;
-        const savedEnv = { key: process.env.USAJOBS_API_KEY, email: process.env.USAJOBS_EMAIL };
-        const requested = [];
-        process.env.USAJOBS_API_KEY = 'synthetic-research-gate-key';
-        process.env.USAJOBS_EMAIL = 'synthetic@example.test';
-        globalThis.fetch = async input => {
-          requested.push(String(input?.url || input));
-          assert.match(String(input?.url || input), /^https:\/\/data\.usajobs\.gov\//u, 'only the provider is contacted');
-          return usaJobsResponse(['Federal Analyst One', 'Federal Analyst Two']);
-        };
-        try {
-          const client = sender(71961, traps.spent.progress);
-          const reply = await ipcMain.__getInvokeHandler('search-jobs-single-source')({ sender: client }, {
-            query: 'analyst', sourceId: 'usajobs', canvasFilePath, nodeId: 'research-gate-single-hub',
-            enabledSourceIds: ['usajobs'], preferredLocation: 'Austin, Texas, United States', maxAgeDays: 30,
-          });
-          assert.equal(reply.success, true, reply.error);
-          assert.ok(requested.length >= 1, 'the provider fetch ran');
-          assert.equal(reply.jobs.length, 2, JSON.stringify(reply.warning || reply));
-          assertNothingResearched(traps.spent, reply.jobs);
-          assert.equal(reply.officialPosting?.total ?? 0, 0, 'the reply reports no official lookups');
-          assert.equal(reply.officialPosting?.handoffs ?? 0, 0, 'the reply reports no research handoff');
-          assert.equal(reply.officialDedupDropped ?? 0, 0, 'no official dedup ran');
-        } finally {
-          globalThis.fetch = nativeFetch;
-          for (const [name, value] of [['USAJOBS_API_KEY', savedEnv.key], ['USAJOBS_EMAIL', savedEnv.email]]) {
-            if (value === undefined) delete process.env[name]; else process.env[name] = value;
-          }
-        }
       });
     },
   },
@@ -380,9 +337,8 @@ export default [
       const source = readJobsSource('recoveryHandlers');
       const handler = between(source, "handleSafe('resume-job-source',", "checkpointContinuationBeforeReply('resume-job-source')");
       assert.doesNotMatch(handler, RESEARCH_IDENTIFIERS, 'the whole resume handler names no research function');
-      // The resume scrape now branches on a Coordinator run; a plain Job Search (coordinatorRun null) takes the
-      // single-location `: await withSharedProfileLock(() => fetchIndeedListingsBrowser(` arm, which is the slice under test.
-      assert.ok(handler.includes(': await withSharedProfileLock(() => fetchIndeedListingsBrowser(\n        remainingQueries,'), 'the plain resume still runs one Indeed scrape under the shared profile lock');
+      // Only a Coordinator run is resumed: Indeed walks one run per location group under the shared profile lock.
+      assert.ok(handler.includes('const result = await withSharedProfileLock(async () => {\n        const groups = groupResumeByLocation('), 'the resume runs its Indeed scrapes under the shared profile lock');
       const slice = between(handler, 'const rowPairs = new Map();', 'const enrichment = {');
       const settleCalls = [];
       const { calls, context } = researchTrapContext({
@@ -396,7 +352,10 @@ export default [
         repairJobsMojibake: () => {}, normalizeJobsMarkup: () => {},
         filterJobsByDescriptionEvidence, scoreSafeRowsWithBoardClosed, filterNonEnglishJobs, sourceHealthWarningForRows: () => null,
         settleScrapedRowsForScoring: async (rows, options) => { settleCalls.push({ rows, options }); return { jobs: rows }; },
-        coordinatorRun: null, sourceJobKey: row => `${row.source}|${row.url}`,
+        coordinatorRun: { members: [{ memberId: 'member-1', enabledSourceIds: ['indeed'], collectionLimits: { jobsPerPlatform: null }, canonicalLocation: '', countryScope: '' }], queryMembers: [['member-1']], queryLocations: [''] },
+        groupResumeByLocation, mergeIndeedGroupResults, indeedGroupEndsResume, carryUnrunGroups, applyMemberVerdicts, memberVerdictStamps,
+        coordinatorSeenPartition: items => ({ kept: items, removed: 0, samples: [] }), loadCoordinatorHistory: async () => ({}),
+        sourceJobKey: row => `${row.source}|${row.url}`,
         remainingQueries: ['platform engineer'], resumeStartPages: [0], resumePageBudgets: null, resumeQueryIndexes: [0],
         ageDays: 30, location: '', normalizedCollectionLimits: { jobsPerPlatform: null }, activeSearchWindow: { startTimestamp: 0 },
         canvasFilePath: '/synthetic/canvas.json', nodeId: 'hub', jobRunId: 'run', sourceId: 'indeed', signal: new AbortController().signal,
@@ -424,7 +383,7 @@ export default [
       assert.deepEqual(calls, [], 'no research function is called outside the Board research handler');
       assert.equal([...`${outside}\n${readJobsSource('scoring')}`.matchAll(/rescoreMaterialOfficialText\(/gu)].length, 1, 'the rescore helper is defined once and called only inside the handler');
       assert.doesNotMatch(readAllJobsSources(), /resolveScoreSafePostings|dependencies\.resolveOfficialPostings|Finding official postings/u);
-      for (const [text, start, end] of [[source, "handleSafe('search-jobs',", "handleSafe('search-jobs-single-source',"], [savedSource, "handleSafe('score-jobs',", '\n}\n']]) {
+      for (const [text, start, end] of [[source, "handleSafe('search-jobs',", "handleSafe('send-search-listings',"], [savedSource, "handleSafe('score-jobs',", '\n}\n']]) {
         assert.doesNotMatch(between(text, start, end), RESEARCH_IDENTIFIERS, `${start} names no research function`);
       }
     },

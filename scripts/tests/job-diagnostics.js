@@ -9206,7 +9206,7 @@ export default [
     name: 'Job search: all country-inapplicable selections fail before mutating prior results',
     run: () => {
       const backend = readJobsSources('jobs', 'searchHandlers');
-      const policyStart = backend.indexOf('const sourceCountryPolicies = summarizeJobSourceCountryPolicies');
+      const policyStart = backend.indexOf('const sourceCountryPolicies = [...pairEligibility.runPolicies];');
       const runStart = backend.indexOf('const runStartedAt = initialRunStartedAt;', policyStart);
       const preflight = backend.slice(policyStart, runStart);
       assert(policyStart >= 0 && runStart > policyStart
@@ -15130,7 +15130,6 @@ export default [
         const jobsSource = `${readJobsSources('jobs', 'searchHandlers')}\n${readJobsSource('collection')}`;
         assert(jobsSource.includes('recordJobSourceDispatch(sourceId);')
           && jobsSource.includes('recordJobSourceDispatch(sid, activeRunId);')
-          && jobsSource.includes('recordJobSourceDispatch(sourceId, jobRunId);')
           && readJobsSource('telemetry').includes('dispatchedAt')
           && readJobsSource('telemetry').includes('terminalAt'),
         'timing receipts distinguish a UI searching announcement from actual HTTP/browser dispatch and terminal completion');

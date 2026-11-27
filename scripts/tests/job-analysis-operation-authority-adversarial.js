@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
+import { soloAsMember, soloSetId } from './soloAsMember.mjs';
 import { runInNewContext } from 'node:vm';
 import { appQuitPauseError, beginSenderQuitPause, handleSafe, isAppQuitPauseReason, nodeCancellationError, releaseSenderQuitPause } from '../../shared/electron/ipc/ipcUtils.js';
 import { beginJobContinuation, claimJobContinuation, checkpointJobContinuationResult, listJobContinuations,
@@ -240,7 +241,7 @@ export default [
         const claimed = await claimJobAnalysisOperationAuthority({ canvasFilePath: canvas, hubId: 'hub', operationId: 'quit-continuation', semanticBase: base() });
         await __saveJobAnalysisSnapshotForTests(snapshot({ canvasFilePath: canvas, authority: claimed.receipt }));
         begun = await beginJobContinuation(canvas, { nodeId: 'hub', parentRunId: 'run-1', sourceId: 'usajobs',
-          kind: 'late-source-refresh', operation: 'search-jobs-single-source', profileFingerprint: 'b'.repeat(64),
+          kind: 'late-source-refresh', operation: 'resume-job-source', profileFingerprint: 'b'.repeat(64),
           careerSnapshotId: pin, operationAuthority: claimed.receipt, generationFingerprint: 'quit-generation',
           canonicalLocation: 'Toronto', recoveryMode: 'automatic', now: Date.now() });
         assert(begun.ok, 'the standalone source continuation must start from its sealed parent');
@@ -251,20 +252,20 @@ export default [
         const end = source.indexOf('\nexport async function admitContinuationProviderWork', start);
         const beforeReply = runInNewContext(`(${source.slice(start, end)})`, {
           isAppQuitPauseReason, validateJobContinuationAuthority, checkpointJobContinuationResult,
-          continuationTerminalResult: (_op, result) => result.success === true && Array.isArray(result.jobs),
-        })('search-jobs-single-source');
+          continuationTerminalResult: (_op, result) => result.resolved === true && Array.isArray(result.items),
+        })('resume-job-source');
         const args = { canvasFilePath: canvas, nodeId: 'hub', jobRunId: 'run-1',
           continuationIntentId: begun.intent.intentId, continuationLeaseToken: lease.leaseToken,
           careerSnapshotId: pin, operationAuthority: claimed.receipt, parentArtifactFingerprint: begun.intent.parentArtifactFingerprint };
         const destructive = new AbortController(); destructive.abort(nodeCancellationError('node-deleted'));
-        assert(await beforeReply({ event: { sender }, args, signal: destructive.signal, result: { success: true, jobs: [] } }) === undefined,
+        assert(await beforeReply({ event: { sender }, args, signal: destructive.signal, result: { success: true, resolved: true, items: [] } }) === undefined,
           'ordinary destructive cancellation must keep its existing no-publication contract');
         const quitting = new AbortController(); quitting.abort(appQuitPauseError());
         const result = await beforeReply({ event: { sender }, args, signal: quitting.signal,
-          result: { success: true, jobs: [{ title: 'Completed before quit' }] } });
+          result: { success: true, resolved: true, items: [{ title: 'Completed before quit' }] } });
         assert(result?.continuationCheckpoint?.saved, 'quit must not skip an otherwise-valid terminal continuation receipt');
         const replay = await readJobContinuationResult(canvas, { ...begun.intent, leaseToken: lease.leaseToken }, { sender });
-        assert(replay.found && replay.result.jobs[0].title === 'Completed before quit', 'the accepted terminal result must replay from disk');
+        assert(replay.found && replay.result.items[0].title === 'Completed before quit', 'the accepted terminal result must replay from disk');
         beginSenderQuitPause(sender);
         const paused = await ipcMain.__getInvokeHandler('pause-job-run-and-cancel')({ sender }, {
           canvasFilePath: canvas, nodeId: 'hub', runId: 'run-1', cause: 'app-quit', operationAuthority: claimed.receipt,
@@ -1398,7 +1399,7 @@ export default [
       };
       try {
         await fs.promises.writeFile(canvas, '{}');
-        const s1 = await claimJobAnalysisOperationAuthority({ canvasFilePath: canvas, hubId, operationId: 's1', semanticBase: base() });
+        const s1 = await claimJobAnalysisOperationAuthority({ canvasFilePath: canvas, hubId, operationId: 's1', semanticBase: base('search', { careerSnapshotId: soloSetId(pin) }) });
         await stageDisplayedJobsHistory(canvas, [{ hubId, runId: 'previous-displayed-run', rows: [{
           source: 'remoteok', title: 'Previously displayed', company: 'Example', location: '', url: 'https://example.test/previous',
         }] }]);
@@ -1422,10 +1423,10 @@ export default [
           beforeSearchStageWrite: async () => { stageAttempts += 1; },
         });
         const search = ipcMain.__getInvokeHandler('search-jobs');
-        const searching = search({ sender }, {
+        const searching = search({ sender }, soloAsMember({
           queries: ['software engineer'], nodeId: hubId, careerSnapshotId: pin, operationAuthority: s1.receipt,
           canvasFilePath: canvas, enabledSourceIds: ['remoteok'], preferredLocation: '', targetRole: 'Software Engineer',
-        });
+        }));
         await providerCompletedGate;
         await claimJobAnalysisOperationAuthority({ canvasFilePath: canvas, hubId, operationId: 's2', semanticBase: base('search', { runId: 'run-2' }) });
         superseded = true;

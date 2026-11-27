@@ -410,9 +410,7 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
               nodeId: entry.nodeId,
               kind: 'jobsearch',
               lane: 'job-search',
-              label: entry.intent?.kind === 'late-source-refresh'
-                ? 'Resume saved USAJobs refresh'
-                : 'Resume saved description recovery',
+              label: 'Resume saved description recovery',
             });
             if (cancelled) return { ...entry, state: 'cancelled' };
             continuationClaim = await window.electronAPI?.claimJobContinuation?.({
@@ -439,9 +437,7 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
               continuationIntentId: entry.intent.intentId,
               continuationLeaseToken: continuationClaim.leaseToken,
             };
-            const result = entry.intent.operation === 'search-jobs-single-source'
-              ? await window.electronAPI?.searchJobsSingleSource?.(request)
-              : await window.electronAPI?.resumeJobSource?.(request);
+            const result = await window.electronAPI?.resumeJobSource?.(request);
             if (cancelled) return { ...entry, state: 'cancelled' };
             if (result?.operationSuperseded === true) {
               return { ...entry, state: 'operation-superseded' };

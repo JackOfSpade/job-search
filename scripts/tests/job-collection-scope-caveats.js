@@ -14,6 +14,7 @@ import {
 } from '../../shared/src/utils/jobCollectionScopeCaveats.js';
 import { classifyLayoutWarning } from '../../shared/src/utils/EventLogger.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
+import { soloAsMember, soloManifestArgs, soloSetId } from './soloAsMember.mjs';
 
 export default [
   {
@@ -355,7 +356,7 @@ export default [
         },
       };
       try {
-        await startRun(canvasPath, {
+        await startRun(canvasPath, soloManifestArgs({
           runId,
           startedAt,
           nodeId,
@@ -364,7 +365,7 @@ export default [
           careerSnapshotId,
           canonicalLocation: 'Canada',
           sourceIds: ['glassdoor', 'remoteok'],
-        });
+        }));
         await recordSourcePage(canvasPath, {
           expectedRunId: runId,
           nodeId,
@@ -393,7 +394,7 @@ export default [
           operationId: 'resume-empty-glassdoor-operation',
           semanticBase: {
             kind: 'resume',
-            careerSnapshotId,
+            careerSnapshotId: soloSetId(careerSnapshotId),
             runId,
             analysisRevisionId: null,
             fingerprint: null,
@@ -414,7 +415,7 @@ export default [
         const guard = setTimeout(() => destroy(), 20_000);
         let result;
         try {
-          result = await searchJobs({ sender }, {
+          result = await searchJobs({ sender }, soloAsMember({
             nodeId,
             canvasFilePath: canvasPath,
             queries,
@@ -425,7 +426,7 @@ export default [
             careerSnapshotId,
             operationAuthority,
             profileInputMode: 'stored-profile',
-          });
+          }));
         } finally {
           clearTimeout(guard);
         }

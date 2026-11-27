@@ -6,6 +6,6 @@ addAppModule({
   name: 'job-search-refusals',
   register: () => registerOtherAppHandlers([
     'finalize-displayed-job-history', 'record-resolve-merge', 'resolve-job-source', 'resume-job-source', 'search-jobs',
-    'search-jobs-single-source', 'send-search-listings',
+    'send-search-listings',
   ], 'Job Search'),
 });

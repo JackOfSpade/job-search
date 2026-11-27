@@ -61,7 +61,7 @@ export async function runJobContinuationAuthorityContract() {
     });
     const identity = {
       nodeId, parentRunId, profileFingerprint: 'c'.repeat(64), kind: 'late-source-refresh',
-      operation: 'search-jobs-single-source', sourceId: 'usajobs', careerSnapshotId,
+      operation: 'resume-job-source', sourceId: 'usajobs', careerSnapshotId,
       operationAuthority: first.receipt, parentArtifactFingerprint: digest,
       searchWindow: { startTimestamp: 1, endTimestamp: 2 }, canonicalLocation: 'Toronto',
       generationFingerprint: 'generation-contract', recoveryMode: 'automatic', now: Date.now(),
@@ -83,9 +83,7 @@ export async function runJobContinuationAuthorityContract() {
         const begun = await beginJobContinuation(canvas, {
           ...identity,
           kind: sourceRecovery ? 'source-recovery' : 'late-source-refresh',
-          operation: sourceRecovery
-            ? (automatic ? 'resume-job-source' : 'resolve-job-source')
-            : 'search-jobs-single-source',
+          operation: automatic ? 'resume-job-source' : 'resolve-job-source',
           sourceId: sourceRecovery ? 'linkedin' : 'usajobs',
           generationFingerprint: `${component}-${index}`,
           recoveryMode: sourceRecovery && !automatic ? 'manual' : 'automatic',
@@ -127,8 +125,8 @@ export async function runJobContinuationAuthorityContract() {
     assert.equal(third.admitted, true, 'S3 is an exact one-step S2 successor');
     const late = await checkpointJobContinuationResult(canvas, {
       nodeId, parentRunId, intentId: reboundS2.intent.intentId, leaseToken: reboundS2.leaseToken,
-      operation: 'search-jobs-single-source', careerSnapshotId,
-      operationAuthority: second.receipt, parentArtifactFingerprint: digest, result: { success: true, jobs: [] },
+      operation: 'resume-job-source', careerSnapshotId,
+      operationAuthority: second.receipt, parentArtifactFingerprint: digest, result: { success: true, resolved: true, items: [] },
     }, { sender });
     assert.equal(late.saved, false, 'late S1 cannot checkpoint after S2');
     assert.equal(late.operationSuperseded, true, 'late S2 cannot checkpoint after S3');

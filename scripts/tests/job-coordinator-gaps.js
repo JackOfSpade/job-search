@@ -3,6 +3,9 @@
 // single Job Search, and the applied-listing filter (its world fixtures live in job-coordinator-solo-equivalence.js).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { __jobContinuationPathForTests, discardLegacySoloContinuations, listJobContinuations } from '../../shared/electron/ipc/jobContinuation.js';
 import { createWorkspaceStartupRecoveryCoordinator } from '../../shared/src/utils/workspaceStartupRecovery.js';
 import { coordinatorStartupOfferFor } from '../../apps/job-search/src/nodes/jobcoordinator/startupOffer.js';
 import { buildCoordinatorSearchPayload, memberSearchWindows, unionSourceWindows } from '../../apps/job-search/src/nodes/jobcoordinator/memberSnapshot.js';
@@ -198,25 +201,19 @@ export default [
     },
   },
   {
-    name: 'orphan run: main refuses a card of a Coordinator member to continue a solo manifest, and the card says why',
+    name: 'orphan run: main refuses to continue any manifest without a Coordinator run, and the card says why',
     async run() {
-      const refusal = orphanSoloRunRefusal(null, true);
+      const refusal = orphanSoloRunRefusal(null);
       assert.equal(refusal.error, 'coordinator-run-mismatch');
       assert.equal(refusal.success, false);
       assert.equal(refusal.resolved, false);
-      assert.equal(orphanSoloRunRefusal({ members: [{ memberId: 'a' }] }, true), null, 'a Coordinator run continues');
-      assert.equal(orphanSoloRunRefusal(null, false), null, 'a card no Coordinator runs is unchanged');
-      assert.equal(orphanSoloRunRefusal(null, undefined), null);
-      assert.equal(orphanSoloRunRefusal(null, true, false), null, 'a manifest that could not be read proves nothing');
+      assert.equal(orphanSoloRunRefusal({ members: [{ memberId: 'a' }] }), null, 'a Coordinator run continues');
       assert.match(solveIpcFailureMessage(refusal), /Job Search Coordinator/u);
       const handlers = read('apps/job-search/electron/ipc/jobs/recoveryHandlers.js');
-      assert.equal((handlers.match(/orphanSoloRunRefusal\(coordinatorRun, ownerIsCoordinatorMember, manifestRead\)/gu) || []).length, 2, 'resolve-job-source and resume-job-source');
-      const card = read('apps/job-search/src/nodes/JobSourceCardNode.jsx');
-      assert.equal((card.match(/ownerIsCoordinatorMember,\n/gu) || []).length, 2, 'both Solve calls send the flag');
-      assert.ok(card.includes('isJobCoordinatorEnabled(window.electronAPI?.featureFlags)\n      && getNode(data.hubId)?.type'), 'the flag is only sent while Coordinators are enabled');
-      const searchSrc = read('apps/job-search/electron/ipc/jobs/searchHandlers.js');
-      assert.ok(searchSrc.includes('recoveredPreSearchWindow && !memberCtx\n      ? {}'), 'a Coordinator recovery keeps its per-platform windows');
+      assert.equal((handlers.match(/orphanSoloRunRefusal\(coordinatorRun\)/gu) || []).length, 2, 'resolve-job-source and resume-job-source');
+      assert.equal(handlers.includes('ownerIsCoordinatorMember'), false, 'no flag decides it: every run is a Coordinator run');
       const search = read('apps/job-search/electron/ipc/jobs/searchHandlers.js');
+      assert.equal(search.includes('recoveredPreSearchWindow && !memberCtx'), false, 'a recovery keeps its per-platform windows');
       assert.ok(search.includes('has an unfinished checkpoint from before Coordinators'), 'a Coordinator run says how to clear a solo checkpoint');
     },
   },
@@ -234,6 +231,38 @@ export default [
       const discard = slice(node, 'const handleDiscardOrphanRun = useCallback', '[addToast, canvasFilePath, clearAnalysisAuthorityForDestructiveDiscard');
       assert.ok(discard.includes('discardJobRun'));
       for (const forbidden of ['searchJobs', 'resumeJobSource', 'resolveJobSource', 'handleResumeRun']) assert.ok(!discard.includes(forbidden), `discard must not call ${forbidden}`);
+    },
+  },
+  // ───────── removed single-source continuation ─────────
+  {
+    name: 'search-jobs-single-source is gone, and a saved solo continuation is discarded on load, never replayed',
+    async run() {
+      for (const file of ['apps/job-search/electron/ipc/jobs/searchHandlers.js', 'shared/electron/preload.js', 'shared/electron/ipc/ipcUtils.js', 'apps/job-board/electron/otherApp.js',
+        'shared/src/hooks/useWorkspaceStartupRecovery.js', 'shared/src/utils/workspaceStartupRecovery.js']) {
+        assert.equal(/search-jobs-single-source|searchJobsSingleSource/u.test(read(file)), false, `${file} no longer knows the single-source search`);
+      }
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-solo-continuation-'));
+      try {
+        const canvas = path.join(dir, 'canvas.json');
+        fs.writeFileSync(canvas, '{}');
+        const file = __jobContinuationPathForTests(canvas, 'hub');
+        const write = intents => fs.writeFileSync(file, JSON.stringify({ version: 1, nodeId: 'hub', intents }));
+        const legacy = { intentId: 'a'.repeat(32), operation: 'search-jobs-single-source', sourceId: 'usajobs', parentRunId: 'run-1' };
+        // Only legacy intents: the sidecar goes away and nothing is listed.
+        write([legacy]);
+        assert.equal(await discardLegacySoloContinuations(canvas, 'hub'), 1);
+        assert.equal(fs.existsSync(file), false);
+        assert.deepEqual(await listJobContinuations(canvas, 'hub'), []);
+        assert.equal(await discardLegacySoloContinuations(canvas, 'hub'), 0, 'nothing left to discard');
+        // A mixed sidecar keeps every other intent byte for byte.
+        const keep = { intentId: 'b'.repeat(32), operation: 'resume-job-source', sourceId: 'indeed', parentRunId: 'run-1' };
+        write([legacy, keep]);
+        assert.equal(await discardLegacySoloContinuations(canvas, 'hub'), 1);
+        assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).intents, [keep]);
+        // The list handler reports the discard once, as the notice.
+        const core = read('shared/electron/ipc/jobs/coreHandlers.js');
+        assert.ok(core.includes('discardedLegacySolo'), 'the list handler returns the discard count');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
 ];

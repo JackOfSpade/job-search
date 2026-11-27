@@ -27,11 +27,6 @@ export function jobCoordinatorRegistryPath() {
   return root ? path.join(root, JOB_COORDINATOR_REGISTRY_FILE) : null;
 }
 
-/** Whether the Coordinator feature is on in this process (contract §0.3). */
-export function jobCoordinatorGateOn() {
-  return process.env.INFINITE_CANVAS_COORDINATOR === '1';
-}
-
 function normalizeRegistry(value) {
   const registry = { version: 1, coordinators: {} };
   const source = value && typeof value === 'object' && value.coordinators && typeof value.coordinators === 'object' && !Array.isArray(value.coordinators)
@@ -84,10 +79,9 @@ export async function publishJobCoordinator({ coordinatorId, members } = {}) {
 
 /**
  * The Coordinator ids whose members include any of `streamIds`, for a Board
- * that reads those streams. Empty with the gate off, so nothing changes.
+ * that reads those streams.
  */
 export async function coordinatorIdsForStreams(streamIds) {
-  if (!jobCoordinatorGateOn()) return [];
   const wanted = new Set(Array.isArray(streamIds) ? streamIds : []);
   if (wanted.size === 0) return [];
   const { coordinators } = await readJobCoordinatorRegistry();
@@ -97,7 +91,6 @@ export async function coordinatorIdsForStreams(streamIds) {
 /** Registers `publish-job-coordinator`; call once from the Job Search app's handler registration. */
 export function registerJobCoordinatorRegistryHandlers(handleSafe) {
   handleSafe('publish-job-coordinator', async (_event, { coordinatorId, members = null } = {}) => {
-    if (!jobCoordinatorGateOn()) return { success: false, error: 'The Job Search Coordinator is not enabled.' };
     try {
       await publishJobCoordinator({ coordinatorId, members });
       return { success: true };

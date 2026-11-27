@@ -19,7 +19,7 @@ import { coordinatorSeenMatcher, loadCoordinatorHistory, recordCoordinatorJudged
 import { callLLMRaw, callLLMText } from '../../../../../shared/electron/ipc/llm.js';
 import { loadAppliedListingKeys } from '../../../../../shared/electron/ipc/savedApplicationReceipts.js';
 import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
-import { coordinatorIdsForStreams, jobCoordinatorGateOn, readJobCoordinatorRegistry } from '../../../../../shared/electron/ipc/jobCoordinatorRegistry.js';
+import { coordinatorIdsForStreams, readJobCoordinatorRegistry } from '../../../../../shared/electron/ipc/jobCoordinatorRegistry.js';
 import { BOARD_INTAKE_LISTINGS_PER_BATCH, BOARD_INTAKE_BATCHES_AT_ONCE, boardMemberRun, boardRowJudgedByOtherPlan, boardRowMatchedMembers, runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
 import { appendBoardListingRecords, boardListingStorePath, compactBoardListingStore, loadBoardListingState, removeBoardListingStore, summarizeBoardListingState } from './boardListingStore.js';
 import { getScopedJobsTelemetry } from '../../../../../shared/electron/ipc/jobs/state.js';
@@ -250,7 +250,7 @@ export function registerBoardIntakeHandlers(ctx) {
     if (known?.id === revision.id && known.all === revision.all) return { success: true, unchanged: true, revision };
     // A Coordinator's stream status is its members' status: the Board shows it on each member box.
     const statuses = Object.fromEntries(state.statuses);
-    if (jobCoordinatorGateOn() && state.statuses.size > 0) {
+    if (state.statuses.size > 0) {
       const { coordinators } = await readJobCoordinatorRegistry().catch(() => ({ coordinators: {} }));
       for (const [coordinatorId, entry] of Object.entries(coordinators)) {
         if (!statuses[coordinatorId]) continue;

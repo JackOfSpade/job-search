@@ -57,9 +57,6 @@ export function claimExactJobRunExecution(canvasFilePath, nodeId, runId) {
 }
 
 function continuationTerminalResult(operation, result) {
-  if (operation === 'search-jobs-single-source') {
-    return result?.success === true && Array.isArray(result.jobs);
-  }
   return (operation === 'resolve-job-source' || operation === 'resume-job-source')
     && result?.resolved === true
     && Array.isArray(result.items);
@@ -79,9 +76,7 @@ export function checkpointContinuationBeforeReply(operation) {
       parentArtifactFingerprint: args.parentArtifactFingerprint,
     }, { sender: event.sender });
     if (!admission.ok) {
-      return operation === 'search-jobs-single-source'
-        ? { success: false, operationSuperseded: true, jobs: [], continuationCheckpoint: null }
-        : { success: false, resolved: false, operationSuperseded: true, items: [], continuationCheckpoint: null };
+      return { success: false, resolved: false, operationSuperseded: true, items: [], continuationCheckpoint: null };
     }
     const receipt = await checkpointJobContinuationResult(args.canvasFilePath, {
       nodeId: args.nodeId,

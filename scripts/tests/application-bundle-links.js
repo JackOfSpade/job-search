@@ -303,8 +303,8 @@ export default [
     assert.ok(!Object.hasOwn(winner, 'appliedCheckAt'), 'an unstamped duplicate leaves the kept row unstamped');
   } },
   { name: 'every search filter site stamps through the shared filterAppliedListings', async run() {
-    // searchHandlers.js: post-gather (single search runs it before the role screen, S2), the Coordinator path, and finish-from-saved.
-    const sites = { 'apps/job-search/electron/ipc/jobs/searchHandlers.js': 3, 'apps/job-search/electron/ipc/jobs/recoveryHandlers.js': 3 };
+    // searchHandlers.js: the one post-gather site after the per-member screens (the single-search arm is gone).
+    const sites = { 'apps/job-search/electron/ipc/jobs/searchHandlers.js': 1, 'apps/job-search/electron/ipc/jobs/recoveryHandlers.js': 3 };
     for (const [file, count] of Object.entries(sites)) {
       const source = await fs.readFile(new URL(`../../${file}`, import.meta.url), 'utf8');
       assert.equal(source.match(/filterAppliedListings\(/g)?.length, count, file);

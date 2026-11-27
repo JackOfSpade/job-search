@@ -6,7 +6,7 @@ import { abortNodeTasksAndWait, drainNodeTasksForQuit, getCurrentIpcRequestConte
 import { appendCareerConvergenceRound, buildJobRunCompletionReceipt, recordRunCompletedWithUnfinishedSources } from './telemetry.js';
 import { approvedSnapshotMatchesCareerDescriptors, assertCareerInputDescriptorsStillMatch, bindCareerCompileRun, careerCompileResumeStatus, careerInputFingerprint, careerProfileFingerprint, careerSnapshotRoot, ensureCareerCleanLayer, extractCareerFileSections, legacyProfileFromApprovedSnapshot, readOwnedStagedCareerAttachment, resolvePinnedScoringInput, stageCareerInputFiles } from './careerInput.js';
 import { discardJobAnalysisSnapshot, discardOwnedJobRun, discardUnknownOwnerJobRun, listDescriptionRecoveryCheckpoints, loadJobAnalysisSnapshot, mutatePersistedRunContinuations, normalizeCareerSnapshotIdentifier, pruneSupersededDescriptionRecoveryCheckpoints, removeDescriptionRecoveryCheckpoint, requireSavedJobRecoveryCanvas, sameJobAnalysisOperationAuthority, saveDescriptionRecoveryCheckpoint, saveJobAnalysisSnapshot, unsavedAnalysisScopeForCurrentRequest } from './analysisStore.js';
-import { beginJobContinuation, claimJobContinuation, completeJobContinuation, listJobContinuations, pauseJobContinuations, readJobContinuationResult, releaseJobContinuationExecution, retireTerminalJobContinuations } from '../jobContinuation.js';
+import { beginJobContinuation, claimJobContinuation, completeJobContinuation, discardLegacySoloContinuations, listJobContinuations, pauseJobContinuations, readJobContinuationResult, releaseJobContinuationExecution, retireTerminalJobContinuations } from '../jobContinuation.js';
 import { blankJobPreferencePlan, evaluateJobPreferences, interpretJobPreferences, isValidJobPreferencePlanSubmission, normalizeJobPreferencePlan, reapplyStoredJobPreferences, resolveSearchRoles, screenJobRolesByTitle } from '../jobPreferences.js';
 import { buildJobAnalysisSnapshot, normalizeSourceGatheredCount, officialPostingConsumerJobs, restoreOfficialPostingConsumerIdentity } from './scoring.js';
 import { callLLMRaw, callLLMText } from '../llm.js';
@@ -816,7 +816,11 @@ Return a JSON object with four arrays of search query strings:
   handleSafe('list-job-continuations', async (_event, {
     canvasFilePath,
     nodeId = null,
-  } = {}) => ({ intents: await listJobContinuations(canvasFilePath, nodeId) }));
+  } = {}) => {
+    // A saved single-Job-Search refresh is discarded here, never replayed; the count is the notice.
+    const discardedLegacySolo = await discardLegacySoloContinuations(canvasFilePath, nodeId);
+    return { intents: await listJobContinuations(canvasFilePath, nodeId), ...(discardedLegacySolo > 0 ? { discardedLegacySolo } : {}) };
+  });
 
   handleSafe('claim-job-continuation', async (event, args = {}) => claimJobContinuation(
     args.canvasFilePath,

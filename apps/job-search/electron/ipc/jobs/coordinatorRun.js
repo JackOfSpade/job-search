@@ -4,9 +4,8 @@
  * The contract is docs/job-search-coordinator-contract.md (section 2 and 4);
  * the reasons are in docs/job-search-coordinator-design.md.
  *
- * Everything here is inert unless the gate is on and the request carries
- * members. `searchHandlers.js` builds a `ctx` once from the request and every
- * Coordinator branch is `if (ctx)`; with no ctx a run is exactly what it was.
+ * Every scrape is a Coordinator run: `searchHandlers.js` builds a `ctx` once from the
+ * request's members, and a request without members is refused (`coordinator-required`).
  *
  * Rows carry two stamps while a run is in flight:
  *   - `pairIndexes`: the merged (query, location) pairs that found the row,
@@ -26,11 +25,6 @@ import { roleScreenTargetsKey } from '../../../../../shared/electron/ipc/jobRole
 import { sanitizeCoordinatorMembers } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { coordinatorSeenMatcher, loadCoordinatorHistory, partitionCoordinatorSeen, recordCoordinatorJudged, soloSeenRows } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
 import { createCrossPlatformShownMatcher } from '../../../../../shared/electron/ipc/jobsHistory.js';
-
-/** Contract 0.3: the feature gate, read in the main process. */
-export function isCoordinatorGateOn(env = process.env) {
-  return env?.INFINITE_CANVAS_COORDINATOR === '1';
-}
 
 const sha256Hex = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
 
@@ -81,7 +75,6 @@ export function memberUsesSource(member, sourceId) {
 /**
  * Normalize a request's members and merged pair list once. Returns
  * `{ ctx }` or `{ error, memberId? }`; the caller refuses the run on an error.
- * The gate is checked by the caller (it decides between "refuse" and "ignore").
  */
 export function buildCoordinatorContext({ members, queries, queryLocations, queryCountries, queryMembers }) {
   if (!Array.isArray(members) || members.length === 0) return { error: 'coordinator-members-invalid' };
@@ -119,13 +112,13 @@ export function buildCoordinatorContext({ members, queries, queryLocations, quer
 }
 
 /**
- * The gate and the request checks for `members`, in one call. Returns
+ * The request checks for `members`, in one call. A request without `members` is refused as `coordinator-required`. Returns
  * `{ refusal }` or `{ ctx, overrides }`: the overrides are the run-level values
  * a Coordinator run takes (each pair carries its own location and country, and
  * each brief value is per member), destructured over the request's own.
  */
 export function admitCoordinatorRequest(request) {
-  if (!isCoordinatorGateOn()) return { refusal: { success: false, error: 'coordinator-disabled', jobs: [] } };
+  if (request?.members == null) return { refusal: { success: false, error: 'coordinator-required', jobs: [] } };
   const built = buildCoordinatorContext(request);
   if (built.error) return { refusal: coordinatorRefusal(built) };
   const { ctx } = built;

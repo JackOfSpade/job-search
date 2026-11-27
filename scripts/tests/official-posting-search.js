@@ -9,6 +9,7 @@ import { __registerJobsHandlersForTests, getJobsTelemetry, reconcileSearchFunnel
 import { claimJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 import { readRunState, sanitizeLastRunReceipt } from '../../shared/electron/ipc/jobRunStaging.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
+import { soloAsMember, soloSetId } from './soloAsMember.mjs';
 import { reconcileGlassdoorSalaryFromDescription } from '../../apps/job-search/src/utils/jobSalaryReconciliation.js';
 import { filterNonEnglishJobs } from '../../shared/src/utils/jobLanguage.js';
 import { withListingClosed } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
@@ -69,7 +70,7 @@ export default [
         await fs.promises.writeFile(canvasFilePath, '{}');
         const { snapshotId: careerSnapshotId } = await writeApprovedCareerSnapshotFixture();
         const authority = await claimJobAnalysisOperationAuthority({ canvasFilePath, hubId: nodeId, operationId: 'official-search',
-          semanticBase: { kind: 'search', careerSnapshotId, runId: null, fingerprint: 'synthetic-official-search',
+          semanticBase: { kind: 'search', careerSnapshotId: soloSetId(careerSnapshotId), runId: null, fingerprint: 'synthetic-official-search',
             analysisRevisionId: null, continuationId: null, sourceArtifactFingerprint: null } });
         assert.equal(authority.admitted, true);
         __registerJobsHandlersForTests({
@@ -87,10 +88,10 @@ export default [
         });
         const sender = { id: 71921, isDestroyed: () => false, once() {}, on() {}, removeListener() {},
           send(channel, payload) { if (channel === 'job-source-progress') progress.push(payload); } };
-        const result = await ipcMain.__getInvokeHandler('search-jobs')({ sender }, {
+        const result = await ipcMain.__getInvokeHandler('search-jobs')({ sender }, soloAsMember({
           queries: ['platform engineer'], nodeId, canvasFilePath, careerSnapshotId, operationAuthority: authority.receipt,
           enabledSourceIds: ['remoteok'], targetRole: '', preferredLocation: '',
-        });
+        }));
         assert.equal(result.success, true, result.error);
         assert.equal(livenessCalls.length, 0, 'zero listing-liveness AI calls during search');
         assert.ok(phases.includes('before-final-stage') || phases.includes('before-gathered-stage'), 'the durable score-safe checkpoint still ran');
@@ -161,8 +162,6 @@ export default [
       const main = block("handleSafe('search-jobs',", "handleSafe('peek-job-run',");
       assert.ok(main.indexOf('kept = finalDeduped;') < main.indexOf('await settleScrapedRowsForScoring(kept,'));
       assert.ok(main.indexOf('await settleScrapedRowsForScoring(kept,') < main.indexOf("phase: 'before-final-stage'"));
-      const single = block("handleSafe('search-jobs-single-source',", "handleSafe('prepare-board-jobs-history',");
-      assert.match(single, /await settleScrapedRowsForScoring\(kept,/u);
       const linked = recoveryBlock('const isLinkedInReEnrich =', "// Use the source's ordinary list extractor");
       assert.match(linked, /const admitForScoring = async rows => \{\s*const officialResolution = await settleScrapedRowsForScoring/u);
       assert.match(linked, /const languageFilter = filterNonEnglishJobs\(officialResolution.jobs\)/u);

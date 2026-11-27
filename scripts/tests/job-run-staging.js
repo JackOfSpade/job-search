@@ -42,6 +42,7 @@ import { HANDOFF_CONCURRENCY, mapAutomaticHandoffs, runAutomaticHandoffWorkers }
 import { canClaimJobRunCollectionCompletion, exactJobRunCareerSnapshotBindingMatches } from '../../shared/src/utils/jobCareerSnapshotBinding.js';
 import electronPkg from 'electron';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
+import { soloAsMember, soloManifestArgs, soloSetId } from './soloAsMember.mjs';
 import { unresolvedOfficialPosting } from '../../shared/electron/ipc/officialPostingResolver.js';
 
 // These staging tests stub the newly added network/bridge boundary. Resolver
@@ -999,8 +1000,8 @@ export default [
         const firstGatheredAt = startedAt + 30_000;
         const searchWindow = freshJobSearchWindow(null, new Date(startedAt));
         try {
-          const initialAuthority = await claimStagingAuthority(canvasPath, nodeId, runId, careerSnapshotId);
-          await startRun(canvasPath, {
+          const initialAuthority = await claimStagingAuthority(canvasPath, nodeId, runId, soloSetId(careerSnapshotId));
+          await startRun(canvasPath, soloManifestArgs({
             runId,
             startedAt,
             queries: ['platform engineer'],
@@ -1012,7 +1013,7 @@ export default [
             searchWindow,
             maxAgeDays: searchWindow.providerLookbackDays,
             operationAuthority: initialAuthority,
-          });
+          }));
           await recordSourcePage(canvasPath, {
             nodeId,
             expectedRunId: runId,
@@ -1062,7 +1063,7 @@ export default [
             removeListener: () => {},
             send: () => {},
           };
-          const resumeAuthority = await claimStagingAuthority(canvasPath, nodeId, runId, careerSnapshotId, {
+          const resumeAuthority = await claimStagingAuthority(canvasPath, nodeId, runId, soloSetId(careerSnapshotId), {
             kind: 'resume', predecessor: initialAuthority,
           });
           let changedOnlyFinalWrites = 0;
@@ -1081,7 +1082,7 @@ export default [
             beforeSearchStageWrite: async ({ phase }) => { if (phase === 'before-final-stage') changedOnlyFinalWrites += 1; },
           });
           searchJobs = ipcMain.__getInvokeHandler('search-jobs');
-          const result = await searchJobs({ sender }, {
+          const result = await searchJobs({ sender }, soloAsMember({
             nodeId,
             canvasFilePath: canvasPath,
             queries: ['platform engineer'],
@@ -1091,7 +1092,7 @@ export default [
             profileFingerprint: fingerprint,
             careerSnapshotId,
             operationAuthority: resumeAuthority,
-          });
+          }));
           const after = await readRunState(canvasPath, Date.now(), { nodeId });
           assert(result?.success === true
             && result.collectionStartedAt === startedAt
@@ -1144,18 +1145,18 @@ export default [
         url: `https://www.linkedin.com/jobs/view/${9000 + n}`, posted: 'recently listed', source: 'linkedin',
         description: `Platform engineering role ${'x'.repeat(500)}` });
       try {
-        const initialAuthority = await claimStagingAuthority(canvasPath, nodeId, runId, careerSnapshotId);
-        await startRun(canvasPath, {
+        const initialAuthority = await claimStagingAuthority(canvasPath, nodeId, runId, soloSetId(careerSnapshotId));
+        await startRun(canvasPath, soloManifestArgs({
           runId, startedAt, queries, profileFingerprint: fingerprint, careerSnapshotId, canonicalLocation: '',
           nodeId, sourceIds: ['linkedin'], searchWindow, maxAgeDays: searchWindow.providerLookbackDays,
           operationAuthority: initialAuthority,
-        });
+        }));
         // What a Pause after query 1 leaves: that query's rows, terminal at its run position.
         assert(await recordSourcePage(canvasPath, {
           nodeId, expectedRunId: runId, sourceId: 'linkedin', query: queries[0], queryIndex: 0, page: 25,
           jobs: [row(1)], terminal: true, now: startedAt + 1, expectedOperationAuthority: initialAuthority,
         }) === true, 'the per-query checkpoint is written');
-        const resumeAuthority = await claimStagingAuthority(canvasPath, nodeId, runId, careerSnapshotId, {
+        const resumeAuthority = await claimStagingAuthority(canvasPath, nodeId, runId, soloSetId(careerSnapshotId), {
           kind: 'resume', predecessor: initialAuthority,
         });
         const seen = [];
@@ -1180,10 +1181,10 @@ export default [
           },
         });
         const sender = { id: 68_100, isDestroyed: () => false, once: () => {}, on: () => {}, removeListener: () => {}, send: () => {} };
-        await ipcMain.__getInvokeHandler('search-jobs')({ sender }, {
+        await ipcMain.__getInvokeHandler('search-jobs')({ sender }, soloAsMember({
           nodeId, canvasFilePath: canvasPath, queries, canonicalLocation: '', resume: true, resumeRunId: runId,
           profileFingerprint: fingerprint, careerSnapshotId, operationAuthority: resumeAuthority,
-        });
+        }));
         assert(seen.length === 1 && seen[0].scope.includes('linkedin'),
           `the resumed run dispatches LinkedIn again, got ${JSON.stringify(seen)}`);
         assert(seen[0].plan?.length === 2 && seen[0].plan[0].terminal === true && seen[0].plan[1].terminal !== true
@@ -3822,7 +3823,7 @@ export default [
       const canvasPath = path.join(root, 'workspace.json');
       try {
         const { snapshotId: careerSnapshotId } = await writeApprovedCareerSnapshotFixture();
-        const authority = await claimStagingAuthority(canvasPath, 'exact-resume-hub', 'run-observed-by-renderer', careerSnapshotId);
+        const authority = await claimStagingAuthority(canvasPath, 'exact-resume-hub', 'run-observed-by-renderer', soloSetId(careerSnapshotId));
         registerJobsHandlers();
         const searchJobs = ipcMain.__getInvokeHandler('search-jobs');
         const sender = {
@@ -3833,7 +3834,7 @@ export default [
           removeListener: () => {},
           send: () => {},
         };
-        const result = await searchJobs({ sender }, {
+        const result = await searchJobs({ sender }, soloAsMember({
           nodeId: 'exact-resume-hub',
           canvasFilePath: canvasPath,
           queries: ['platform engineer'],
@@ -3842,7 +3843,7 @@ export default [
           profileFingerprint: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
           careerSnapshotId,
           operationAuthority: authority,
-        });
+        }));
         const after = await readRunState(canvasPath, Date.now(), { nodeId: 'exact-resume-hub' });
         assert(result.success === false && result.resumeRunMissing === true && after == null,
           `a missing exact token must not invoke the fresh start path or create a replacement manifest, got ${JSON.stringify({ result, after })}`);
@@ -3854,8 +3855,8 @@ export default [
       const mismatchCanvasPath = path.join(mismatchRoot, 'workspace.json');
       try {
         const { snapshotId: careerSnapshotId } = await writeApprovedCareerSnapshotFixture();
-        const authority = await claimStagingAuthority(mismatchCanvasPath, 'exact-resume-hub', 'profile-bound-run', careerSnapshotId);
-        await startRun(mismatchCanvasPath, {
+        const authority = await claimStagingAuthority(mismatchCanvasPath, 'exact-resume-hub', 'profile-bound-run', soloSetId(careerSnapshotId));
+        await startRun(mismatchCanvasPath, soloManifestArgs({
           runId: 'profile-bound-run',
           startedAt: Date.now(),
           nodeId: 'exact-resume-hub',
@@ -3865,7 +3866,7 @@ export default [
           operationAuthority: authority,
           canonicalLocation: '',
           sourceIds: ['indeed'],
-        });
+        }));
         const searchJobs = ipcMain.__getInvokeHandler('search-jobs');
         const sender = {
           id: 66_003,
@@ -3875,7 +3876,7 @@ export default [
           removeListener: () => {},
           send: () => {},
         };
-        const result = await searchJobs({ sender }, {
+        const result = await searchJobs({ sender }, soloAsMember({
           nodeId: 'exact-resume-hub',
           canvasFilePath: mismatchCanvasPath,
           queries: ['platform engineer'],
@@ -3884,7 +3885,7 @@ export default [
           profileFingerprint: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
           careerSnapshotId,
           operationAuthority: authority,
-        });
+        }));
         const after = await readRunState(mismatchCanvasPath, Date.now(), { nodeId: 'exact-resume-hub' });
         assert(result.success === false && result.resumeProfileMismatch === true
           && after?.manifest?.runId === 'profile-bound-run',
@@ -3934,8 +3935,8 @@ export default [
       let manifestReads = 0;
       let replacedAtStageBoundary = false;
       try {
-        const initialAuthority = await claimStagingAuthority(canvasPath, nodeId, runId, careerSnapshotId);
-        await startRun(canvasPath, {
+        const initialAuthority = await claimStagingAuthority(canvasPath, nodeId, runId, soloSetId(careerSnapshotId));
+        await startRun(canvasPath, soloManifestArgs({
           runId,
           startedAt: 1,
           queries: ['platform engineer'],
@@ -3945,7 +3946,7 @@ export default [
           nodeId,
           sourceIds: ['remoteok'],
           operationAuthority: initialAuthority,
-        });
+        }));
         manifestPath = path.join(root, (await fs.promises.readdir(root)).find(name => (
           /^workspace\.jobs-run\..+\.json$/.test(name)
         )));
@@ -3973,10 +3974,10 @@ export default [
         __resetJobsTelemetryForTests();
         registerJobsHandlers();
         const searchJobs = ipcMain.__getInvokeHandler('search-jobs');
-        const resumeAuthority = await claimStagingAuthority(canvasPath, nodeId, runId, careerSnapshotId, {
+        const resumeAuthority = await claimStagingAuthority(canvasPath, nodeId, runId, soloSetId(careerSnapshotId), {
           kind: 'resume', predecessor: initialAuthority,
         });
-        const result = await searchJobs({ sender }, {
+        const result = await searchJobs({ sender }, soloAsMember({
           nodeId,
           canvasFilePath: canvasPath,
           queries: ['platform engineer'],
@@ -3985,7 +3986,7 @@ export default [
           profileFingerprint: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
           careerSnapshotId,
           operationAuthority: resumeAuthority,
-        });
+        }));
         const after = await readRunState(canvasPath, Date.now(), { nodeId });
         const remoteDispatches = getJobsTelemetry()?.sourceRunHistory?.remoteok || [];
         assert(replacedAtStageBoundary
@@ -5220,42 +5221,16 @@ export default [
   {
     name: 'search-jobs: the bulk AI role screen merges unstamped rows positionally without cross-source id collisions',
     run: () => {
-      // On a RESUME, `deduped` is seeded from the crashed run's staged
-      // rows, which already carry a `roleScreen` stamp from the interrupted
-      // attempt. Before this fix, the handler re-sent the WHOLE deduped
-      // pool to screenJobRolesByTitle on every resume, spending an extra
-      // handoff, and -- because this is a non-deterministic semantic call --
-      // could flip an already-accepted row into a drop for a reason the
-      // report never surfaces. The fix filters to `roleUnscreened` (rows
-      // lacking a stamp) before the call, and rebuilds the kept pool from the
-      // FULL `deduped` list afterward so previously-screened rows pass
-      // through untouched instead of being replaced by (or re-judged into)
-      // the fresh screen's output.
+      // On a RESUME, `deduped` is seeded from the crashed run's staged rows, which already carry a
+      // role verdict from the interrupted attempt; they must never be judged again. The single-brief bulk
+      // screen is gone: the per-member screen (screenRowsByTitleGroup) sends only the rows that lack a
+      // verdict for a member of the group, and the positional merge below is the helper that keeps a
+      // previously-screened row untouched.
       const source = readJobsSources('jobs', 'searchHandlers');
-      const stageStart = source.indexOf('const roleScreenTitles = Array.isArray(activeJobPreferencePlan?.titles)');
-      const stageEnd = source.indexOf('// Drop anything we\'ve already shown the user on a previous run.', stageStart);
-      const stage = source.slice(stageStart, stageEnd);
-      assert(stageStart >= 0 && stageEnd > stageStart, 'could not locate the search-jobs bulk role-screen stage -- has it been renamed or restructured?');
-
-      const unscreenedAt = stage.indexOf('const roleUnscreened = screenPool.filter(job => needsRoleScreen(job));');
-      const guardAt = stage.indexOf('if (roleScreenTitles.length > 0 && roleUnscreened.length > 0) {', unscreenedAt);
-      const callAt = stage.indexOf('const roleScreen = await screenJobRolesByTitle({', guardAt);
-      const jobsArgAt = stage.indexOf('jobs: roleUnscreened,', callAt);
-      const rebuildAt = stage.indexOf('roleScreened = mergeRoleScreenedJobs(', jobsArgAt);
-      assert(unscreenedAt >= 0 && guardAt > unscreenedAt && callAt > guardAt && jobsArgAt > callAt && rebuildAt > jobsArgAt,
-        'the screen must be gated on rows lacking a roleScreen stamp (roleUnscreened), and that filtered set -- not the full deduped pool -- must be what is sent to screenJobRolesByTitle');
-      // The old bug sent the full pool directly; assert that shape is gone
-      // from the call args (this must fail against the pre-fix source, where
-      // there was no roleUnscreened variable and the full pool was
-      // passed straight through).
-      assert(!stage.includes('jobs: deduped,'),
-        'the full (unfiltered) deduped pool must never be passed directly as the screen\'s `jobs` argument');
-
-      const rebuildBlockEnd = stage.indexOf('roleDropped = Number(roleScreen?.counts?.dropped)', rebuildAt);
-      const rebuild = stage.slice(rebuildAt, rebuildBlockEnd);
-      assert(rebuild.includes('mergeRoleScreenedJobs(screenPool, roleScreen)')
-        && !rebuild.includes('sourceJobKey('),
-      'the rebuild must consume the screen\'s positional verdicts instead of joining through non-global provider ids');
+      assert(source.includes('screenRowsByTitleGroup(screenPool, memberCtx, memberDrops')
+        && !source.includes('roleUnscreened')
+        && !source.includes('jobs: deduped,'),
+      'the only role screen is the per-member one: no solo bulk screen sends the whole deduped pool');
 
       const alreadyScreened = {
         source: 'saved', jobkey: 'duplicate-native-id', title: 'Saved engineer',
@@ -6161,7 +6136,7 @@ export default [
         parentRunId: 'continuation-run',
         profileFingerprint: 'b'.repeat(64),
         kind: 'late-source-refresh',
-        operation: 'search-jobs-single-source',
+        operation: 'resume-job-source',
         sourceId: 'usajobs',
         searchWindow: {
           startTimestamp: Date.UTC(2026, 8, 1),
@@ -6266,7 +6241,7 @@ export default [
             parentRunId: 'uncapped-run',
             profileFingerprint: 'c'.repeat(64),
             kind: 'late-source-refresh',
-            operation: 'search-jobs-single-source',
+            operation: 'resume-job-source',
             sourceId: 'usajobs',
             searchWindow: { startTimestamp: 1_700_000_000_000, anchorTimestamp: 1_700_000_000_000, completionTimestamp: null, capped: false, capReason: null, providerLookbackDays: 30 },
             canonicalLocation: 'Toronto, ON',

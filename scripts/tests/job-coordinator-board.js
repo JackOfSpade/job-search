@@ -20,11 +20,6 @@ const job = (n, extra = {}) => ({
   url: `https://www.indeed.com/viewjob?jk=${String(n).padStart(16, '0')}`, snippet: LONG, ...extra,
 });
 
-async function withGate(value, fn) {
-  const before = process.env.INFINITE_CANVAS_COORDINATOR;
-  if (value == null) delete process.env.INFINITE_CANVAS_COORDINATOR; else process.env.INFINITE_CANVAS_COORDINATOR = value;
-  try { return await fn(); } finally { if (before == null) delete process.env.INFINITE_CANVAS_COORDINATOR; else process.env.INFINITE_CANVAS_COORDINATOR = before; }
-}
 
 /** A Board over real stream and store files; the judge accepts everything except what a member's preferences rule out. */
 function board(dir, { filterFor = {} } = {}) {
@@ -95,18 +90,12 @@ export default [
         registerJobCoordinatorRegistryHandlers((channel, fn) => handlers.set(channel, fn));
         const publish = handlers.get('publish-job-coordinator');
         assert.ok(publish);
-        await withGate(null, async () => {
-          assert.equal((await publish({}, { coordinatorId: 'coord-1', members: ['A'] })).success, false);
-          assert.equal(fs.existsSync(jobCoordinatorRegistryPath()), false);
-        });
-        await withGate('1', async () => {
-          assert.equal((await publish({}, { coordinatorId: 'coord-1', members: ['A', 'B'] })).success, true);
-          assert.equal((await publish({}, { coordinatorId: 'coord-2', members: ['Z'] })).success, true);
-          assert.equal((await publish({}, { coordinatorId: '', members: [] })).success, false);
-          assert.deepEqual(await coordinatorIdsForStreams(['B', 'Q']), ['coord-1']);
-          assert.deepEqual(await coordinatorIdsForStreams(['Q']), []);
-        });
-        await withGate(null, async () => assert.deepEqual(await coordinatorIdsForStreams(['B']), []));
+        assert.equal(fs.existsSync(jobCoordinatorRegistryPath()), false);
+        assert.equal((await publish({}, { coordinatorId: 'coord-1', members: ['A', 'B'] })).success, true);
+        assert.equal((await publish({}, { coordinatorId: 'coord-2', members: ['Z'] })).success, true);
+        assert.equal((await publish({}, { coordinatorId: '', members: [] })).success, false);
+        assert.deepEqual(await coordinatorIdsForStreams(['B', 'Q']), ['coord-1']);
+        assert.deepEqual(await coordinatorIdsForStreams(['Q']), []);
       } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
@@ -267,10 +256,8 @@ export default [
           { type: 'listing', runId: 'rc', sourceId: 'indeed', job: job(5), members: { Z: {} } },
         ], { now: T0 });
         const stepArgs = { canvasFilePath, nodeId: 'board-1', streamIds: ['A'] };
-        const off = await withGate(null, () => handlers.get('board-intake-step')({}, stepArgs, undefined));
-        assert.equal(off.streams['coord-9'], undefined, 'gate off: the Coordinator stream is not read');
-        const on = await withGate('1', () => handlers.get('board-intake-step')({}, stepArgs, undefined));
-        assert.ok(on.streams['coord-9'], 'gate on: the Coordinator stream is read');
+        const on = await handlers.get('board-intake-step')({}, stepArgs, undefined);
+        assert.ok(on.streams['coord-9'], 'the Coordinator stream is read');
         assert.equal(on.counts.unchanged, 1, 'its record names no connected member');
       } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
     },
@@ -535,10 +522,9 @@ export default [
         ], { now: T0 });
         await publishJobCoordinator({ coordinatorId: 'coord-1', members: ['A', 'B'] });
         const read = () => handlers.get('board-intake-state')({}, { canvasFilePath, nodeId: 'board-1' });
-        const on = await withGate('1', read);
+        const on = await read();
         assert.equal(on.statuses.A.code, 'searching');
         assert.equal(on.statuses.B.code, 'done');
-        assert.equal(Object.keys((await withGate(null, read)).statuses).sort().join(), 'B,coord-1', 'gate off: unchanged');
       } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },

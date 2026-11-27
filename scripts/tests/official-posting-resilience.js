@@ -14,6 +14,7 @@ import { __freezeOfficialPostingJobForTests } from '../../apps/job-board/electro
 import { __registerJobsHandlersForTests, getJobsTelemetry, registerJobsHandlers } from '../../dev/electron/ipc/jobs.js';
 import { claimJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
+import { soloAsMember, soloSetId } from './soloAsMember.mjs';
 
 const DESCRIPTION = 'Requirements include experience building reliable dispatch services and maintaining reconciliation workflows. '
   + 'Engineers design operational interfaces for route planners and validate migration changes with repeatable checks. '
@@ -41,7 +42,7 @@ async function search(rows, { prepareStore } = {}) {
     await fs.writeFile(canvasFilePath, '{}');
     const { snapshotId: careerSnapshotId } = await writeApprovedCareerSnapshotFixture();
     const authority = await claimJobAnalysisOperationAuthority({ canvasFilePath, hubId: nodeId, operationId: 'search-one',
-      semanticBase: { kind: 'search', careerSnapshotId, runId: null, fingerprint: 'synthetic-resilience',
+      semanticBase: { kind: 'search', careerSnapshotId: soloSetId(careerSnapshotId), runId: null, fingerprint: 'synthetic-resilience',
         analysisRevisionId: null, continuationId: null, sourceArtifactFingerprint: null } });
     assert.equal(authority.admitted, true);
     __registerJobsHandlersForTests({
@@ -59,10 +60,10 @@ async function search(rows, { prepareStore } = {}) {
     try {
       const sender = { id: 72991, isDestroyed: () => false, once() {}, on() {}, removeListener() {},
         send(channel, payload) { if (channel === 'job-source-progress') progress.push(payload); } };
-      const result = await ipcMain.__getInvokeHandler('search-jobs')({ sender }, {
+      const result = await ipcMain.__getInvokeHandler('search-jobs')({ sender }, soloAsMember({
         queries: ['software engineer'], nodeId, canvasFilePath, careerSnapshotId, operationAuthority: authority.receipt,
         enabledSourceIds: ['remoteok'], targetRole: '', preferredLocation: '',
-      });
+      }));
       return { result, telemetry: structuredClone(getJobsTelemetry()), resolverCalls, progress };
     } finally { registerJobsHandlers(); }
   });

@@ -69,18 +69,19 @@ export default [
     },
   },
   {
-    name: 'role rules and factory follow the gate',
+    name: 'gate removed: role rules allow the module and the factory always builds it',
     async run() {
       assert.equal(appRoleAllowsModule('job-search', 'jobcoordinator'), true);
       assert.equal(appRoleAllowsModule('job-board', 'jobcoordinator'), false);
       const previous = globalThis.window;
       try {
-        globalThis.window = { electronAPI: { featureFlags: { jobCoordinator: false } } };
-        assert.equal(NODE_FACTORIES.jobcoordinator, undefined);
-        globalThis.window = { electronAPI: { featureFlags: { jobCoordinator: true } } };
-        const created = NODE_FACTORIES.jobcoordinator({ x: 1, y: 2 });
-        assert.equal(created.type, 'jobcoordinator');
-        assert.equal(created.data.hubState, 'empty');
+        // No flag of any kind decides this any more, so a window without featureFlags builds one too.
+        for (const electronAPI of [{}, { featureFlags: { jobCoordinator: false } }]) {
+          globalThis.window = { electronAPI };
+          const created = NODE_FACTORIES.jobcoordinator({ x: 1, y: 2 });
+          assert.equal(created.type, 'jobcoordinator');
+          assert.equal(created.data.hubState, 'empty');
+        }
       } finally {
         if (previous === undefined) delete globalThis.window; else globalThis.window = previous;
       }
@@ -144,13 +145,20 @@ export default [
     },
   },
   {
-    name: 'gate plumbing exists in main, preload, palette, and Canvas wiring',
+    name: 'gate removed in main and preload; the Coordinator wiring remains',
     async run() {
-      assert.match(read('shared/electron/main.js'), /INFINITE_CANVAS_COORDINATOR === '1'/);
+      for (const file of ['shared/electron/main.js', 'shared/electron/preload.js', 'shared/electron/ipc/jobCoordinatorRegistry.js',
+        'apps/job-search/electron/ipc/jobs/coordinatorRun.js', 'apps/job-search/electron/ipc/jobs/searchHandlers.js',
+        'apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js']) {
+        const text = read(file);
+        assert.equal(text.includes('INFINITE_CANVAS_COORDINATOR'), false, `${file} must not read the gate`);
+        assert.equal(text.includes('--job-coordinator'), false, `${file} must not pass the gate flag`);
+        assert.equal(text.includes('coordinator-disabled'), false, `${file} must not refuse as disabled`);
+        assert.equal(text.includes('isCoordinatorGateOn') || text.includes('jobCoordinatorGateOn'), false, `${file} must not call a gate`);
+      }
       const preload = read('shared/electron/preload.js');
-      assert.match(preload, /--job-coordinator=1/);
+      assert.equal(preload.includes('featureFlags'), false);
       assert.match(preload, /publishJobCoordinator: \(args\) => ipcRenderer\.invoke\('publish-job-coordinator', args\)/);
-      assert.match(read('shared/src/components/sidebar/JobsTab.jsx'), /isJobCoordinatorEnabled\(window\.electronAPI\?\.featureFlags\)/);
       assert.match(read('shared/src/hooks/useCanvasActions.js'), /canConnectCoordinatorEdge/);
       assert.match(read('shared/src/Canvas.jsx'), /canDetachCoordinatorEdges/);
       assert.match(read('apps/job-search/src/nodeTypes.js'), /jobcoordinator: JobCoordinatorNode/);

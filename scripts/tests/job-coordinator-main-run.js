@@ -15,7 +15,7 @@ import { createPageTitleScreen, partitionByPageTitleScreen } from '../../shared/
 import {
   anyMemberHasExplicitCap, coordinatorSeenListingMatcher, coordinatorShownElsewhereMatcher,
   applyMemberSettingsDrops, buildCoordinatorContext, coordinatorHistoryHook, coordinatorManifestArgs, createPairProvenanceIndex, foldDuplicateOutcomes,
-  foldPairProvenance, isCoordinatorGateOn, memberOutcomeFor, memberStatesForJob, pairSourceEligibility, restrictPlanToEligible, rowKeyOf,
+  foldPairProvenance, memberOutcomeFor, memberStatesForJob, pairSourceEligibility, restrictPlanToEligible, rowKeyOf,
   screenRowsByTitleGroup, stampPairProvenance, suggestMemberQueryRewordings, titleGroupsOf, withoutPairProvenance,
 } from '../../apps/job-search/electron/ipc/jobs/coordinatorRun.js';
 import { MAX_COORDINATOR_PAIRS } from '../../shared/src/utils/jobCoordinatorPlan.js';
@@ -59,38 +59,22 @@ function ctxOf(members = [member('m1'), member('m2', { canonicalLocation: 'Canad
   return built.ctx;
 }
 
-async function withGate(value, work) {
-  const before = process.env.INFINITE_CANVAS_COORDINATOR;
-  if (value == null) delete process.env.INFINITE_CANVAS_COORDINATOR; else process.env.INFINITE_CANVAS_COORDINATOR = value;
-  try { return await work(); } finally {
-    if (before == null) delete process.env.INFINITE_CANVAS_COORDINATOR; else process.env.INFINITE_CANVAS_COORDINATOR = before;
-  }
-}
-
 export default [
   {
-    name: 'search-jobs refuses members with the gate off, and an invalid Coordinator request with it on, before any I/O',
+    name: 'search-jobs refuses a request without members, and an invalid Coordinator request, before any I/O',
     async run() {
       __registerJobsHandlersForTests({});
       const searchJobs = ipcMain.__getInvokeHandler('search-jobs');
       const sender = { id: 98_501, isDestroyed: () => false, once() {}, on() {}, removeListener() {}, send() {} };
       const payload = { nodeId: 'coordinator-1', canvasFilePath: '/tmp/none/canvas.json', ...request([member('m1'), member('m2')]) };
-      const off = await withGate(null, () => searchJobs({ sender }, payload));
-      assert.deepEqual([off.success, off.error], [false, 'coordinator-disabled']);
-      const bad = await withGate('1', () => searchJobs({ sender }, { ...payload, queryMembers: [['m1'], [], ['m1']] }));
+      for (const solo of [{ ...payload, members: undefined }, { ...payload, members: null }]) {
+        const refused = await searchJobs({ sender }, solo);
+        assert.deepEqual([refused.success, refused.error], [false, 'coordinator-required']);
+      }
+      const bad = await searchJobs({ sender }, { ...payload, queryMembers: [['m1'], [], ['m1']] });
       assert.deepEqual([bad.success, bad.error], [false, 'coordinator-pairs-invalid']);
-      const missing = await withGate('1', () => searchJobs({ sender }, { ...payload, members: [member('m1'), member('m2', { careerSnapshotId: 'x' })] }));
+      const missing = await searchJobs({ sender }, { ...payload, members: [member('m1'), member('m2', { careerSnapshotId: 'x' })] });
       assert.deepEqual([missing.error, missing.memberId], ['coordinator-member-snapshot-missing', 'm2']);
-      const listings = ipcMain.__getInvokeHandler('send-search-listings');
-      assert.equal((await withGate(null, () => listings({ sender }, { canvasFilePath: '/tmp/none/c.json', nodeId: 'n', runId: 'r', jobs: [], members: [member('m1')] }))).error, 'coordinator-disabled');
-    },
-  },
-  {
-    name: 'gate is the environment variable and nothing else',
-    async run() {
-      assert.equal(isCoordinatorGateOn({ INFINITE_CANVAS_COORDINATOR: '1' }), true);
-      assert.equal(isCoordinatorGateOn({ INFINITE_CANVAS_COORDINATOR: 'true' }), false);
-      assert.equal(isCoordinatorGateOn({}), false);
     },
   },
   {
@@ -124,7 +108,7 @@ export default [
       const handlersSource = fs.readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/searchHandlers.js', import.meta.url), 'utf8');
       assert.match(handlersSource, /import \{[^}]*\bbuildCoordinatorContext\b[^}]*\} from '\.\/coordinatorRun\.js'/);
       // A Coordinator run never slices at the summed cap.
-      assert.match(handlersSource, /memberCtx \? Infinity : resolveJobsPerPlatform\(normalizedCollectionLimits\)/);
+      assert.match(handlersSource, /const platformCap = capPlatformJobsAfterWindow\(\s*countryEligible,\s*\(sourceId\) => postedSinceFor\(sourceId\),[^;]*?Infinity,\s*\);/);
       assert.equal(buildCoordinatorContext(request(Array.from({ length: 17 }, (_x, i) => member(`m${i}`)))).error, 'coordinator-members-invalid');
     },
   },
@@ -687,7 +671,7 @@ export default [
     async run() {
       const handlersSource = fs.readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/searchHandlers.js', import.meta.url), 'utf8');
       // Wiring: the index is primed from all recovered rows, and sightings feed it.
-      assert.match(handlersSource, /for \(const row of memberCtx \? recoveredStagedRows : \[\]\) \{\s*if \(row\?\.job && row\.sourceId\) pairProvenance\.record\(row\.sourceId, \[row\.job\]\);/u);
+      assert.match(handlersSource, /for \(const row of recoveredStagedRows\) \{\s*if \(row\?\.job && row\.sourceId\) pairProvenance\.record\(row\.sourceId, \[row\.job\]\);/u);
       assert.match(handlersSource, /pairProvenance\.record\(sourceId, stampPairProvenance\(jobs, queryIndex\)\)/u);
       // Behaviour: two staged copies of one listing, one per pair, restore the union.
       const index = createPairProvenanceIndex();
@@ -770,9 +754,9 @@ export default [
       const source = fs.readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/searchHandlers.js', import.meta.url), 'utf8');
       // Wired for the card hook and for the post-gather drop of API rows; the solo history reads include the node's own shown rows.
       assert.match(source, /shownElsewhere = coordinatorShownElsewhereMatcher\(memberCtx, runHistory\)/u);
-      assert.match(source, /\} else if \(memberCtx && canvasFilePath\) \{[\s\S]{0,300}dropShownElsewhere\(screenPool, coordinatorShownElsewhereMatcher\(memberCtx/u);
+      assert.match(source, /if \(canvasFilePath\) \{\s*\/\/ A row is dropped only when every member has it shown elsewhere\.[\s\S]{0,300}dropShownElsewhere\(screenPool, coordinatorShownElsewhereMatcher\(memberCtx/u);
       assert.equal(/\bloadJobsHistory\(/u.test(source), false, 'no solo history read is brief-less any more');
-      assert.ok((source.match(/loadSoloSeenHistory\(canvasFilePath, nodeId\)/gu) || []).length >= 5);
+      assert.equal((source.match(/loadSoloSeenHistory\(/gu) || []).length, 0, 'the search handler reads no solo history: every read is per member');
     },
   },
   {

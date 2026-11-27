@@ -64,8 +64,7 @@ export default [
       assert.equal(coordinatorLastCompletedRunAt(members), 100);
       assert.equal(coordinatorLastCompletedRunAt([...members, { memberId: 'w' }]), null, 'a first-run member means a full lookback');
       assert.equal(memberRunInputs(members).x.jobPreferences, 'p');
-      assert.equal(isJobCoordinatorEnabled({ jobCoordinator: true }), true);
-      assert.equal(isJobCoordinatorEnabled(undefined), false);
+      assert.equal(isJobCoordinatorEnabled(undefined), true, 'the gate is removed: Coordinators are always enabled');
     },
   },
   {

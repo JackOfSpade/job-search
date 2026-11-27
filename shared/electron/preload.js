@@ -134,7 +134,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   reapplyJobPreferences: (args) => ipcRenderer.invoke('reapply-job-preferences', args),
   resolveJobSearchLocation: (args) => ipcRenderer.invoke('resolve-job-search-location', args),
   searchJobs: (args) => ipcRenderer.invoke('search-jobs', args),
-  searchJobsSingleSource: (args) => ipcRenderer.invoke('search-jobs-single-source', args),
   scoreJobs: (args) => ipcRenderer.invoke('score-jobs', args),
   claimJobAnalysisOperation: (args) => ipcRenderer.invoke('claim-job-analysis-operation', args),
   revokeJobAnalysisOperation: (args) => ipcRenderer.invoke('revoke-job-analysis-operation', args),
@@ -212,11 +211,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Which of the three apps this window belongs to (shared/src/utils/appRoleRules.js).
   appRole: ((typeof process !== 'undefined' && Array.isArray(process.argv) ? process.argv : [])
     .find(argument => typeof argument === 'string' && argument.startsWith('--app-role=')) || '').slice('--app-role='.length) || 'all',
-  // Feature gates read by the main process (INFINITE_CANVAS_COORDINATOR=1) and passed as argv.
-  featureFlags: {
-    jobCoordinator: (typeof process !== 'undefined' && Array.isArray(process.argv) ? process.argv : []).includes('--job-coordinator=1'),
-  },
-  // The Job Search app publishes a Coordinator's members for the Board (gated).
+  // The Job Search app publishes a Coordinator's members for the Board.
   publishJobCoordinator: (args) => ipcRenderer.invoke('publish-job-coordinator', args),
   scoreBoardPreferenceJobs: (args) => ipcRenderer.invoke('score-board-preference-jobs', args),
   // A Job Board taking listings from the saved streams it reads.

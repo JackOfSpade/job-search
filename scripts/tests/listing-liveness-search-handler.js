@@ -8,6 +8,7 @@ import { claimJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jo
 import { finalizeListingEvidence, LISTING_LIVENESS_RULES } from '../../shared/electron/ipc/listingLiveness.js';
 import { recordListingEvidence } from '../../shared/electron/ipc/listingLivenessStore.js';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
+import { soloAsMember, soloSetId } from './soloAsMember.mjs';
 import { officialPostingSemanticInputHash } from '../../shared/electron/ipc/officialPostingSemantic.js';
 import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
 
@@ -57,7 +58,7 @@ async function withSearchHarness(run) {
 async function runSearch({ canvasFilePath, careerSnapshotId, nodeId, rows, evidence = new Map(),
   callListingLiveness, listingLivenessCalibrationStore, settleBoardClosedRowsForTests } = {}) {
   const authority = await claimJobAnalysisOperationAuthority({ canvasFilePath, hubId: nodeId, operationId: `op-${nodeId}`,
-    semanticBase: { kind: 'search', careerSnapshotId, runId: null, fingerprint: `synthetic-${nodeId}`,
+    semanticBase: { kind: 'search', careerSnapshotId: soloSetId(careerSnapshotId), runId: null, fingerprint: `synthetic-${nodeId}`,
       analysisRevisionId: null, continuationId: null, sourceArtifactFingerprint: null } });
   assert.equal(authority.admitted, true);
   const bySource = new Map();
@@ -93,10 +94,10 @@ async function runSearch({ canvasFilePath, careerSnapshotId, nodeId, rows, evide
   });
   const sender = { id: 71949, isDestroyed: () => false, once() {}, on() {}, removeListener() {},
     send(channel, payload) { spent.progress.push({ channel, payload }); } };
-  const result = await ipcMain.__getInvokeHandler('search-jobs')({ sender }, {
+  const result = await ipcMain.__getInvokeHandler('search-jobs')({ sender }, soloAsMember({
     queries: ['synthetic engineer'], nodeId, canvasFilePath, careerSnapshotId, operationAuthority: authority.receipt,
     enabledSourceIds: [...bySource.keys()], targetRole: '', preferredLocation: '',
-  });
+  }));
   return { result, telemetry: getJobsTelemetry().search, spent };
 }
 

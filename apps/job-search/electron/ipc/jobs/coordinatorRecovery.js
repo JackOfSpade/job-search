@@ -4,8 +4,7 @@
 // filters that a single brief applies as drops (country, history, cap) become
 // per-member verdicts here: a row leaves only when every member that asked for
 // it drops it, and each row carries `members` so the stream write records each
-// member's own verdict. Everything is inert when the run manifest has no
-// members, so a plain Job Search recovers exactly as before.
+// member's own verdict. A manifest with no members is an orphan of a single Job Search and is refused.
 
 import { filterProvablyOutsideCountryScope } from '../../../../../shared/src/utils/jobLocation.js';
 import { memberStatesForJob, memberUsesSource } from './coordinatorRun.js';
@@ -41,17 +40,15 @@ export async function readCoordinatorRecoveryState(readRunState, canvasFilePath,
 }
 
 /**
- * A Job Search card that runs through a Coordinator never continues a run it started on its own
- * (an orphan run): that would scrape a job site outside any Coordinator. `ownerIsCoordinatorMember`
- * is the card's statement that a Coordinator now runs its hub; `coordinatorRun` is null for a
- * manifest with no frozen members. Refuses only when the manifest was actually read
- * (`manifestRead`); an unreadable one proves nothing. Returns the refusal to send, or null.
+ * Every scrape is a Coordinator run, so a manifest with no frozen members is an orphan of a single
+ * Job Search started before Coordinators: it is never continued (that would scrape a job site outside
+ * any Coordinator). Returns the refusal to send, or null when there is a Coordinator run.
  */
-export function orphanSoloRunRefusal(coordinatorRun, ownerIsCoordinatorMember, manifestRead = true) {
-  if (ownerIsCoordinatorMember !== true || coordinatorRun || manifestRead !== true) return null;
+export function orphanSoloRunRefusal(coordinatorRun) {
+  if (coordinatorRun) return null;
   return {
     success: false, resolved: false, items: [], nextBlockedUrl: null, coordinatorRunMismatch: true, error: 'coordinator-run-mismatch',
-    message: 'This saved run was started by a single Job Search and cannot be continued now that a Job Search Coordinator runs it. Use the saved listings or discard it.',
+    message: 'This saved run was started by a single Job Search and cannot be continued now that only a Job Search Coordinator scrapes. Use the saved listings or discard it.',
   };
 }
 

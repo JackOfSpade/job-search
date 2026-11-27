@@ -14,13 +14,9 @@ The design is `docs/job-search-coordinator-design.md`. This contract fixes the i
    - It judges Coordinator records only for members it is connected to.
    - A Coordinator row's `originHubId` is the origin member's id. That member is the first passing *connected* member, so the Board's existing grouping and readers work unchanged.
    - `originMemberId` equals `originHubId` for these rows.
-3. **Gate.**
-   - The feature is gated by the environment variable `INFINITE_CANVAS_COORDINATOR=1`, read in the main process.
-   - The renderer sees it through preload as `window.electronAPI.featureFlags?.jobCoordinator === true`.
-   - With the gate off:
-     - nothing new appears in the palette or factory, and Coordinator edges are refused;
-     - `search-jobs` refuses a `members` payload;
-     - an existing `jobcoordinator` node in a saved canvas renders as a disabled placeholder and is never deleted.
+3. **Gate (removed).**
+   - There is no gate: the environment variable `INFINITE_CANVAS_COORDINATOR` and the preload `featureFlags` no longer exist (docs/coordinator-only-scraping-and-listing-archive.md, D1).
+   - `search-jobs` is the only scrape entry and refuses a request without `members` as `coordinator-required`. The old single-source search is removed; a saved continuation for it is discarded on load, never replayed.
 
 4. **Known, accepted difference from a solo run: a wrong-role Dice listing the early text read skipped.**
    - Dice's list carries no text. A solo search's early Dice read leaves a role-mismatched row out of its text pass and removes it from its results, but never tells the Board, so that row stays `waiting` (no text, never a card).
@@ -76,7 +72,7 @@ The design is `docs/job-search-coordinator-design.md`. This contract fixes the i
   | `jobPreferencePlan` | `null` |
   | `profileFingerprint` | sha256 of the member fingerprints in Coordinator order |
 
-- In the main process, `members` is accepted only when the gate is on and `members.length >= 1`. It is normalized once into `memberCtx`. Every existing branch runs exactly as today when `memberCtx` is null.
+- In the main process, `members` is required and `members.length >= 1`. It is normalized once into `memberCtx`; a request without members is refused as `coordinator-required`, and there are no `memberCtx`-null branches.
 - Admission:
   - The receipt's `semanticBase.careerSnapshotId` must equal the snapshot-set id.
   - Every member's `careerSnapshotId` must resolve through `resolveRequiredPinnedCareerInputForHandler`. Otherwise the run is refused with `error: 'coordinator-member-snapshot-missing'` and `memberId`.

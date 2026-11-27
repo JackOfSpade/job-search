@@ -120,7 +120,7 @@ export default [
         parentRunId: 'same-run',
         profileFingerprint,
         kind: 'late-source-refresh',
-        operation: 'search-jobs-single-source',
+        operation: 'resume-job-source',
         sourceId: 'usajobs',
         searchWindow: { startTimestamp: 100, anchorTimestamp: 100, providerLookbackDays: 1 },
         canonicalLocation: 'Toronto, ON',
@@ -164,7 +164,7 @@ export default [
           careerSnapshotId: identityA.careerSnapshotId,
           operationAuthority: identityA.operationAuthority,
           parentArtifactFingerprint: identityA.parentArtifactFingerprint,
-          result: { success: true, jobs: [{ id: 'durable-result' }], warning: null },
+          result: { success: true, resolved: true, items: [{ id: 'durable-result' }], warning: null },
         }, { sender: senderA });
         assert(checkpoint.saved && checkpoint.resultKey && checkpoint.processEpoch,
           `terminal provider output is durable before its invoke can reply: ${JSON.stringify(checkpoint)}`);
@@ -200,7 +200,7 @@ export default [
           operationAuthority: identityA.operationAuthority,
           parentArtifactFingerprint: identityA.parentArtifactFingerprint,
         }, { sender: senderC });
-        assert(replay.found && replay.result?.jobs?.[0]?.id === 'durable-result'
+        assert(replay.found && replay.result?.items?.[0]?.id === 'durable-result'
           && replay.resultKey === checkpoint.resultKey,
         'a crash/remount before autosave replays the exact staged terminal result without provider work');
         releaseJobContinuationExecution(begunA.intent.intentId, replayClaim.leaseToken, senderC);
@@ -468,7 +468,7 @@ export default [
         parentRunId: 'run',
         profileFingerprint,
         kind: 'late-source-refresh',
-        operation: 'search-jobs-single-source',
+        operation: 'resume-job-source',
         sourceId: 'usajobs',
         searchWindow: { startTimestamp: 100, anchorTimestamp: 100, providerLookbackDays: 1 },
         canonicalLocation: 'Toronto, ON',

@@ -186,20 +186,23 @@ export default [
     },
   },
   {
-    name: 'recovery country scope: resume-job-source and resolve-job-source both apply the country filter',
+    name: 'recovery country scope: resume-job-source and resolve-job-source both apply each member\'s own country filter',
     run: () => {
       const src = readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/recoveryHandlers.js', import.meta.url), 'utf8');
+      const recovery = readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/coordinatorRecovery.js', import.meta.url), 'utf8');
       const grab = (start, end) => {
         const a = src.indexOf(start);
         const b = src.indexOf(end, a);
         assert(a > 0 && b > a, `region ${start} found`);
         return src.slice(a, b);
       };
-      const resume = grab("handleSafe('resume-job-source'", 'const ageFiltered');
-      assert(resume.includes('filterProvablyOutsideCountryScope(extracted, location)'), 'resume filters by country before the age filter');
-      const resolve = grab("handleSafe('resolve-job-source'", 'const ageFiltered');
-      assert(resolve.includes('filterProvablyOutsideCountryScope(admittedRows, resolveLocation)'), 'resolve filters by country before the age filter');
-      assert(/handleSafe\('resolve-job-source'[^\n]*preferredLocation/.test(src), 'resolve destructures preferredLocation');
+      // The run has no location of its own: a recovered row is kept or dropped by every member's own scope, after the age filter.
+      assert(recovery.includes('filterProvablyOutsideCountryScope('), 'the per-member verdicts apply the shared country filter');
+      for (const handler of ["handleSafe('resume-job-source'", "handleSafe('resolve-job-source'"]) {
+        const region = grab(handler, 'const memberStamps');
+        assert(region.includes('applyMemberVerdicts(items, coordinatorRun.members'), `${handler} judges country per member`);
+        assert(!region.includes('filterProvablyOutsideCountryScope('), `${handler} applies no run-level country filter`);
+      }
     },
   },
   {

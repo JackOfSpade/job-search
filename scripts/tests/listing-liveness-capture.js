@@ -402,7 +402,7 @@ export default [
       const recovery = await fs.readFile(new URL('apps/job-search/electron/ipc/jobs/recoveryHandlers.js', SOURCE_ROOT), 'utf8');
       const saved = await fs.readFile(new URL('apps/job-search/electron/ipc/jobs/savedJobHandlers.js', SOURCE_ROOT), 'utf8');
       // score-jobs lives in the saved-job handler module, Solve and Continue in the recovery module; search in the search module.
-      const handlers = [['search-jobs', entry, "handleSafe('search-jobs-single-source',"], ['search-jobs-single-source', entry, '\n}\n'],
+      const handlers = [['search-jobs', entry, "handleSafe('send-search-listings',"],
         ['score-jobs', saved, '\n}\n'], ['resolve-job-source', recovery, "handleSafe('resume-job-source',"], ['resume-job-source', recovery, "ipcMain.handle('record-resolve-merge',"]];
       for (const [channel, source, nextMarker] of handlers) {
         const section = between(source, `handleSafe('${channel}',`, nextMarker);

@@ -111,7 +111,8 @@ export default [
         && driver.includes('queryIndexes: queryIndexes.slice(challengedQi)')
         && handler.includes('effectiveResumeState.queryIndexes.length === remainingQueries.length')
         && handler.includes('Number.isSafeInteger(index) && index >= 0')
-        && handler.includes('true, resumeQueryIndexes,'),
+        && handler.includes('queryIndexes: resumeQueryIndexes')
+        && handler.includes('true, group.queryIndexes,'),
       'Indeed challenge/login continuation must retain validated original query indexes when it resumes filtered work');
     },
   },
@@ -5685,7 +5686,7 @@ export default [
       assert(!fs.existsSync(path.resolve('electron/ipc/appliedJobs.js'))
         && !fs.existsSync(path.resolve('src/utils/locationIdentity.js')),
       'the retired applied store and its private identity helper are removed');
-      assert(searchSource.includes('dedupAgainstHistory'),
+      assert(searchSource.includes('coordinatorHistoryHook'),
         'shown-job history dedup remains the source of truth for later searches');
       return { bundleGeneration: true, appliedTracking: false, historyDedup: true };
     },

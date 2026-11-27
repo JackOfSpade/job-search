@@ -66,8 +66,8 @@ export default [
         ids.add(config.appId);
       }
       const main = read('../../shared/electron/main.js');
-      assert.ok(main.includes('additionalArguments: [`--app-role=${appRole()}`, '), 'the window is told which app it belongs to');
-      assert.ok(main.includes('`--job-coordinator=${'), 'the window is told whether the Job Search Coordinator is enabled');
+      assert.ok(main.includes('additionalArguments: [`--app-role=${appRole()}`]'), 'the window is told which app it belongs to');
+      assert.equal(main.includes('--job-coordinator'), false, 'the Coordinator gate flag is gone: Coordinators are always enabled');
       const board = read('../../apps/job-board/electron/boardApp.js');
       assert.ok(board.includes("if (appHas('jobBoard')) startApplicationSyncServer()") && /if \(!appHas\('jobBoard'\)\) return;\s*try \{/u.test(board),
         'application bundle services start only in the Job Board app');
