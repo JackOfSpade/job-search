@@ -32,6 +32,7 @@ import { boardCapacityRecords, boardLiveCapacity, boardLiveReadLimit } from '../
 import { boardBodyTrimRunning, boardDeletedRowRecords, boardShownRows, registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
 import { boardCapacityForWindow } from '../../apps/job-board/electron/ipc/jobs/boardLiveCap.js';
 import { boardFullToastPlan } from '../../apps/job-board/src/utils/boardFullToast.js';
+import { jobBoardDeletionsAwaitCombine } from '../../apps/job-board/src/utils/jobBoardStreamIntake.js';
 import { jobBoardIntakeDeletedRowKeys, setJobBoardIntakeState, forgetJobBoardIntake } from '../../apps/job-board/src/utils/jobBoardIntakeCache.js';
 import { fakeHotBigQuery } from './bigquery-record-set.js';
 
@@ -500,6 +501,11 @@ export default [
           const streamed = [];
           const deleted = new Set();
           let deletedThroughCombine = [];
+          // A Combine runs when the Board took new rows since the last one, or (stopped) when deleted cards wait for one
+          // (jobBoardDeletionsAwaitCombine): deleting cards alone changes no listing, so nothing else would start it.
+          let rowsChangedSinceCombine = false;
+          let stoppedNowSim = false;
+          let deletionCombines = 0;
           let stubsMade = false; // the handler stops at the cap once this process has made stubs (until then the ceiling)
           let peak = 0;
           let stoppedHours = 0;
@@ -543,6 +549,8 @@ export default [
                 const episode = boardCapacityRecords(after, capacityAt);
                 if (episode.length) await appendBoardListingRecords(storePath, episode, { now: (clock += 1) });
                 if (after.stopped) stoppedThisHour = true;
+                stoppedNowSim = after.stopped;
+                if (result.counts.read > result.counts.unchanged) rowsChangedSinceCombine = true;
                 // The window's toast (sticky, once an episode; boardFullToast.js).
                 const plan = boardFullToastPlan({ capacity: boardCapacityForWindow(after, capacityAt), saved: toastSaved, now: clock });
                 if (plan.markShown) { toasts += 1; toastSaved = { episode: plan.episode, shownAt: clock }; }
@@ -563,11 +571,17 @@ export default [
                 // A quit pushes everything.
                 if (quit && hour === 23) { memory.push(await loadBoardListingState(storePath), clock); pushes += 1; }
               }
-              // Evenings: the user deletes about half of the day's new cards, then a Combine runs.
+              // Evenings: the user deletes about half of the day's new cards.
               if (deleting && hour === 18) {
                 const shown = boardShownRows(await loadBoardListingState(storePath)).rows.map(row => row.listingStreamKey).filter(key => !deleted.has(key));
                 shown.filter((_key, index) => index % 2 === 0).forEach(key => deleted.add(key));
+              }
+              // The Board's own rebuild: only when it is behind its listings, or stopped with deletions waiting for a Combine.
+              const awaiting = jobBoardDeletionsAwaitCombine({ stopped: stoppedNowSim, deletedKeys: [...deleted], settledKeys: deletedThroughCombine });
+              if (rowsChangedSinceCombine || awaiting) {
+                if (awaiting && !rowsChangedSinceCombine) deletionCombines += 1;
                 deletedThroughCombine = [...deleted];
+                rowsChangedSinceCombine = false;
               }
             }
             const endOfDay = await loadBoardListingState(storePath);
@@ -582,7 +596,7 @@ export default [
           const perDay = (at30 - daily[2]) / (Math.min(29, daily.length - 1) - 2);
           report.push(`${scenario}: ${dayCount} days, start ${mb(startBytes)} MB, peak ${mb(peak)} MB, day 2 ${mb(daily[1])} MB, day 30 ${mb(at30)} MB, last day ${mb(final.liveBytes)} MB (cap 160, ceiling 240); `
             + `growth ${(perDay * SCALE / 1048576).toFixed(2)} MB a day; ${summary.bodyStubbed} stubs (${Math.round([...final.rows.values()].filter(row => boardJobStubbed(row.job)).reduce((sum, row) => sum + lineBytes(row), 0) / Math.max(1, summary.bodyStubbed))} B a line), `
-            + `${pushes} pushes, stopped ${stoppedHours} h${fullDay !== null ? ` (first on day ${fullDay + 1})` : ''}, ${toasts} toast(s) shown, visible ${toastHours} h; `
+            + `${pushes} pushes, ${deletionCombines} Combine(s) started by deletions alone, stopped ${stoppedHours} h${fullDay !== null ? ` (first on day ${fullDay + 1})` : ''}, ${toasts} toast(s) shown, visible ${toastHours} h; `
             + `live MB by day ${daily.map(mb).join(',')}; waiting by day (x${SCALE}) ${waitingByDay.map(w => w * SCALE).join(',')}`);
           if (process.env.BOARD_SIM_DEBUG) process.stderr.write(`${report[report.length - 1]}\n`);
           // Nothing lost: the rows taken are the oldest streamed listings, and every other one still waits, unread, in the stream.
@@ -626,6 +640,7 @@ export default [
             assert.equal(toastsBeforeDeleting, 1, `${scenario}: one toast while full`);
             assert.ok(waitingAtFirstDelete > 0, `${scenario}: listings waited while full`);
             assert.equal(waitingByDay[waitingByDay.length - 1], 0, `${scenario}: after deletions nothing waits`);
+            assert.ok(deletionCombines > 0, `${scenario}: while stopped, deleting cards starts the Combine that frees their space`);
             assert.ok(daily[daily.length - 1] < CAP, scenario);
           } else {
             // No stub can be made: the 240 MB ceiling applies, the Board stops there with one sticky toast, and listings wait.
@@ -672,7 +687,12 @@ export default [
         const full = await step();
         assert.ok(full.full);
         assert.equal(full.counts.read, 0, 'nothing is read: the listings wait in the stream');
-        // The user deletes four cards; through one Combine their rows go and reading resumes, oldest first.
+        // The user deletes four cards. Stopped, nothing new arrives, so the Board starts the Combine itself
+        // (jobBoardDeletionsAwaitCombine); through it their rows go and reading resumes, oldest first.
+        const deletedCards = ['stream:k1', 'stream:k2', 'stream:k3', 'stream:k4'];
+        assert.equal(jobBoardDeletionsAwaitCombine({ stopped: true, deletedKeys: deletedCards, settledKeys: [] }), true, 'stopped with deletions waiting: a Combine starts');
+        assert.equal(jobBoardDeletionsAwaitCombine({ stopped: true, deletedKeys: deletedCards, settledKeys: deletedCards }), false, 'once through a Combine: no second one');
+        assert.equal(jobBoardDeletionsAwaitCombine({ stopped: false, deletedKeys: deletedCards, settledKeys: [] }), false, 'not stopped: new listings start Combines as usual');
         await appendBoardListingRecordsWith(storePath, current => boardDeletedRowRecords(current, ['stream:k1', 'stream:k2', 'stream:k3', 'stream:k4']), { now: (clock += 1) });
         for (let i = 0; i < 10 && order.length < 6; i += 1) await step();
         assert.deepEqual(order.slice(0, 2), ['Engineer 100', 'Engineer 101'], 'the oldest waiting listings first');

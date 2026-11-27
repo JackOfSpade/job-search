@@ -97,6 +97,21 @@ export function jobBoardFullModuleStatus(module) {
   };
 }
 
+/**
+ * True when a Board that reads nothing (stopped at its limit) has deleted
+ * cards whose rows still wait for a finished Combine before the host drops
+ * them (and frees their space). While stopped no listing arrives, so nothing
+ * else starts that Combine: the Board starts one itself. `deletedKeys` are the
+ * deleted keys no live card holds (boardDeletedJobKeys); `settledKeys` those
+ * the last finished Combine started with. After a restart none are settled,
+ * so a stopped Board combines once and then frees the space.
+ */
+export function jobBoardDeletionsAwaitCombine({ stopped = false, deletedKeys = [], settledKeys = [] } = {}) {
+  if (!stopped || !Array.isArray(deletedKeys) || deletedKeys.length === 0) return false;
+  const settled = new Set(Array.isArray(settledKeys) ? settledKeys : []);
+  return deletedKeys.some(key => typeof key === 'string' && key && !settled.has(key));
+}
+
 /** While a search is still sending, the Board rebuilds its cards at most this often. */
 export const JOB_BOARD_REBUILD_MIN_GAP_ACTIVE_MS = 5 * 60 * 1000;
 /** Quiet time after the newest listing before a rebuild starts. */

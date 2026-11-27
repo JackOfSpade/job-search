@@ -46,7 +46,7 @@ import { holdJobBoardIntake, jobBoardHiddenKeysWithoutCombine, jobBoardIntakeDel
 import { approvedJobBoardCareerOverrideSnapshotId as boardOwnCareerSnapshotId } from '../../../../shared/src/utils/jobBoardCareerOverride.js';
 import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, reuseLiveBoardCards } from './jobboard/carryBoardView.js';
 import { getRunningApplicationDocument } from '../../../../shared/src/utils/applicationDocumentRuns.js';
-import { JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardFullModuleStatus, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs } from '../utils/jobBoardStreamIntake.js';
+import { JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardDeletionsAwaitCombine, jobBoardFullModuleStatus, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs } from '../utils/jobBoardStreamIntake.js';
 import { boardFullToastContent, boardFullToastKey, boardFullToastPlan } from '../utils/boardFullToast.js';
 import { ACTIVE_JOB_SEARCH_STATES, attachCompensationRemoteResidences, unionScoredJobs, moduleCombineFingerprint, combineSignature, normalizeJobMatchScore, staleReason, isLegacyCombineSignature, emptyReplacementIneligibilityReason, shouldKeepCompletedBoardSnapshotVisible } from '../../../../shared/src/nodes/jobboard/mergeJobs';
 import { runBoardResearchStage, removedLookupEntry, MAX_BOARD_REMOVED_LOOKUPS } from './jobboard/jobBoardResearchStage.js';
@@ -1660,6 +1660,9 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   dismissedKeysRef.current = data.dismissedJobKeys;
   // The deleted keys the last finished Combine started with (set by the Combine).
   const deletedThroughCombineRef = useRef([]);
+  // A stopped Board with deleted cards whose rows wait for a Combine: it combines on its own (nothing else would start one).
+  const [deletionsAwaitCombine, setDeletionsAwaitCombine] = useState(false);
+  const deletedNotHeldByCards = useCallback(() => boardDeletedJobKeys(dismissedKeysRef.current, getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id)), [getNodes, id]);
   useEffect(() => {
     if (!combining) {
       intakeHoldReleaseRef.current?.();
@@ -1736,7 +1739,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
             // Deleted through a whole Combine and still deleted (no live card holds them): their rows are
             // dropped, which frees the space they take (an Undo before then still finds its row).
             deletedSettledKeys: (() => {
-              const still = new Set(boardDeletedJobKeys(dismissedKeysRef.current, getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id)));
+              const still = new Set(deletedNotHeldByCards());
               return (Array.isArray(deletedThroughCombineRef.current) ? deletedThroughCombineRef.current : []).filter(key => still.has(key));
             })(),
             // A listing with a card on this Board, and the preference override's pool while it is on,
@@ -1753,6 +1756,9 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           // Full: nothing was read, and the listings wait in the stream; it is not a backlog being judged.
           full = !!result.full;
           setIntakeCapacity(result.capacity);
+          setDeletionsAwaitCombine(jobBoardDeletionsAwaitCombine({
+            stopped: full || result.capacity?.stopped === true, deletedKeys: deletedNotHeldByCards(), settledKeys: deletedThroughCombineRef.current,
+          }));
           setIntakeBacklog(!done && !full);
           failures = 0;
           setIntakeNotice(null);
@@ -1779,7 +1785,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       stopped = true; if (timer) clearTimeout(timer); setIntakeBacklog(false); setIntakeChecking(false);
       if (intakeRefreshRef.current === poll) intakeRefreshRef.current = null;
     };
-  }, [boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, getNodes, id, intakeStreamKey, setIntakeCapacity]);
+  }, [boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, deletedNotHeldByCards, getNodes, id, intakeStreamKey, setIntakeCapacity]);
   // While the Board reads nothing, its member boxes say their listings wait, not where the search is.
   const intakeStopped = intakeCapacity?.stopped === true;
   const streamStatusModules = useMemo(
@@ -2680,8 +2686,12 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     && !officialPostingRefreshRunRef.current && !careerOverrideRunRef.current;
   const anyStreamActive = connectedModules.some(module => module.streamActive === true);
   useEffect(() => {
+    // Read again here: the flag is from the last intake tick, and the Combine that settled the keys may have just ended.
+    const deletionsWait = deletionsAwaitCombine && readyModules.length > 0 && jobBoardDeletionsAwaitCombine({
+      stopped: true, deletedKeys: deletedNotHeldByCards(), settledKeys: deletedThroughCombineRef.current,
+    });
     const delay = jobBoardRebuildDelayMs({
-      behind: boardBehindListings,
+      behind: boardBehindListings || deletionsWait,
       canBuild: boardCanBuildNow,
       // Listings still being judged arrive like a live search's: without this a
       // backlog rebuilt the whole Board seconds after each build ended.
@@ -2703,7 +2713,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     }, delay);
     return () => clearTimeout(timer);
     // intakeVersion restarts the quiet period each time a listing arrives.
-  }, [anyStreamActive, boardBehindListings, boardCanBuildNow, intakeBacklog, intakeChecking, intakeVersion, liveSignature]);
+  }, [anyStreamActive, boardBehindListings, boardCanBuildNow, deletedNotHeldByCards, deletionsAwaitCombine, intakeBacklog, intakeChecking, intakeVersion, liveSignature, readyModules.length]);
 
   // Listings kept below 70 are recorded as seen by the Combine that would have
   // shown them as cards. A Board whose every listing scored below 70 has no
