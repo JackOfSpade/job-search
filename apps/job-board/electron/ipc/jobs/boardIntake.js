@@ -29,7 +29,7 @@ import crypto from 'node:crypto';
 import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobListingIdentity.js';
 import { listingHasText } from '../../../../../shared/src/utils/listingContent.js';
 import {
-  boardJobBodyOf, boardJobBodyTrimmed, boardListingMark, boardRowRecord, boardRowShown as boardRowIsShown, boardSameBody, boardTrimmedJob,
+  boardJobBodyOf, boardJobBodyTrimmed, boardJobStubbed, boardListingMark, boardRowRecord, boardRowShown as boardRowIsShown, boardSameBody, boardStubJob, boardTrimmedJob,
   continuedBoardRun, derivedBoardRowState, rowVerdicts,
 } from './boardListingStore.js';
 
@@ -721,7 +721,7 @@ function connectedOutcomes(outcomes, connected) {
 }
 
 /** A listing without what the scorers added to it, so a new origin's score is not mixed with an old one. */
-function withoutScoreFields(job, scores) {
+export function boardWithoutScoreFields(job, scores) {
   if (!job || typeof job !== 'object') return job;
   const rest = { ...withoutJudgement(job) };
   delete rest.roleScreens;
@@ -761,11 +761,38 @@ function applyMemberOutcomes({ row, outcomes, connected, runId = null }) {
     if (next) { verdicts[memberId] = next; changed = true; }
   }
   if (!changed) return null;
+  const base = boardWithoutScoreFields(row.job, row.scores);
   const record = memberRowRecord({
     key: row.key, streamId: row.streamId, runId: row.runId, mark: row.mark, verdicts, scores: row.scores || {},
-    base: withoutScoreFields(row.job, row.scores), order: Object.keys(row.verdicts), connected,
+    base, order: Object.keys(row.verdicts), connected,
   });
+  // A stub stands for the whole job BigQuery holds: the new origin's score, assessment and role screens go in
+  // `bodyTrim.overlay`, which a restore puts over that job (boardBodyRestore.js), and the row stays a stub.
+  if (record.job && boardJobStubbed(row.job)) record.job = restubbedMemberJob(row.job, record.job, base);
   return { record, working: { ...row, ...record, job: record.job || null, reason: record.reason || null } };
+}
+
+/**
+ * A Coordinator row's stub after its job was built again from its verdicts
+ * (`built`, from `base`, the stub without score fields): what the build added
+ * to the base is kept as `bodyTrim.overlay`, so the restored job is the one
+ * the same build gives on the whole job (boardMemberStubRestoredJob).
+ */
+function restubbedMemberJob(stub, built, base) {
+  const overlay = {};
+  for (const [field, value] of Object.entries(built)) {
+    if (field === 'bodyTrim') continue;
+    if (!Object.hasOwn(base, field) || JSON.stringify(base[field]) !== JSON.stringify(value)) overlay[field] = value;
+  }
+  const { overlay: _previous, ...bodyTrim } = stub.bodyTrim;
+  return boardStubJob(built, Object.keys(overlay).length > 0 ? { ...bodyTrim, overlay } : bodyTrim);
+}
+
+/** A stub's whole job (`whole`, as BigQuery holds it) with the overlay a later member outcome left on the stub. */
+export function boardMemberStubRestoredJob(row, whole) {
+  const overlay = row?.job?.bodyTrim?.overlay;
+  if (!overlay || typeof overlay !== 'object' || Array.isArray(overlay)) return whole;
+  return { ...boardWithoutScoreFields(whole, row.scores), ...overlay };
 }
 
 /** Members whose verdict on a row is a match (shown as a card). */

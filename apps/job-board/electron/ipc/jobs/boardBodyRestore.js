@@ -22,6 +22,7 @@ import { FOLDER_FILES_TABLE } from '../../../../../shared/electron/bigquery/bigQ
 import { HOT_BOARD_RECORDS_TABLE } from '../../../../../shared/electron/bigquery/bigQueryRecordSet.js';
 import { BIGQUERY_STORES } from '../../../../../shared/electron/bigquery/bigQueryStoreHooks.js';
 import { BOARD_JOB_RECORD_TYPE, boardListingConfirmedJobs } from './boardListingRecordSet.js';
+import { boardMemberStubRestoredJob } from './boardIntake.js';
 import { LISTING_ARCHIVE_TABLE } from '../../../../../shared/electron/bigquery/listingArchiveStore.js';
 import { folderVersionHeld, lazyFolderView, readBigQueryLazyFiles } from '../../../../../shared/electron/bigquery/bigQueryFolderStore.js';
 import { locateJobListingStreamRecords } from '../../../../../shared/electron/ipc/jobListingStream.js';
@@ -443,8 +444,10 @@ export async function restoreBoardRowBodies(rows, { client, streamSpec = null, t
         for (const row of group.rows) {
           let job = null;
           try { job = texts.has(row.job.bodyTrim.from.jobSha) ? JSON.parse(texts.get(row.job.bodyTrim.from.jobSha)) : null; } catch { job = null; }
-          // The whole job as it was pushed: its sha is its id, and it still gives the row's mark.
-          if (job && typeof job === 'object' && !boardJobBodyTrimmed(job) && boardListingMark(job) === row.mark) restored.set(row.key, job);
+          // The whole job as it was pushed: its sha is its id, and it still gives the row's mark. A member
+          // outcome applied to the stub since then (bodyTrim.overlay) goes over it, as it would have on the whole row.
+          const whole = job && typeof job === 'object' && !boardJobBodyTrimmed(job) && boardListingMark(job) === row.mark ? boardMemberStubRestoredJob(row, job) : null;
+          if (whole && boardListingMark(whole) === row.mark) restored.set(row.key, whole);
           else unavailable.add(row.key);
         }
       }));

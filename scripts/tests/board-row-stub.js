@@ -408,6 +408,50 @@ export default [
     },
   },
   {
+    name: 'board row stub: a member outcome on a stubbed Coordinator row keeps the new origin (bodyTrim.overlay), so its restore is the job the same outcome gives without stubs',
+    async run() {
+      const dir = tempDir();
+      try {
+        const outcome = async (stub) => {
+          const root = path.join(dir, stub ? 'stub' : 'plain');
+          const storePath = boardListingStorePath(path.join(root, 'canvas.json'), 'board-1');
+          fs.mkdirSync(root, { recursive: true });
+          // A scores 60 (the origin), B rules the listing out: hidden either way.
+          const b = coordinatorBoard({ streamRoot: path.join(root, 'streams'), storePath, filterFor: { b: ['Engineer 1'] } });
+          await b.append([
+            { type: 'status', code: 'run-started', runId: 'run-c', run: b.run },
+            { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(1), members: { A: {}, B: {} } },
+          ]);
+          await b.untilDone(['A', 'B']);
+          const [held] = (await b.load()).rows.values();
+          assert.equal(held.originMemberId, 'A');
+          assert.equal(boardRowShown(held), false);
+          const memory = memoryBoardStore();
+          if (stub) {
+            memory.push(await b.load(), T0 + 40);
+            assert.equal((await runBoardBodyTrimPass({ storePath, sources: memory.sources, protectedKeys: [], now: () => T0 + 50 })).stubbed, 1);
+          }
+          // The search's own screen drops A for its settings: B, which ruled the listing out, is now the origin.
+          await b.append([{ type: 'member-outcomes', key: held.key, runId: 'run-c', sourceId: 'indeed', members: { A: { drop: 'cap' } } }], T0 + 60);
+          await b.untilDone(['A', 'B']);
+          const [row] = (await b.load()).rows.values();
+          const whole = stub ? (await restoreBoardRowBodies([row], { client: memory.client })).restored.get(row.key) : row.job;
+          return { row, whole };
+        };
+        const plain = await outcome(false);
+        const stubbed = await outcome(true);
+        assert.equal(plain.row.state, 'filtered');
+        assert.equal(plain.row.originMemberId, 'B');
+        assert.equal(boardJobStubbed(stubbed.row.job), true, 'the row stays a stub');
+        assert.ok(stubbed.row.job.bodyTrim.overlay, 'what the outcome changed is kept with the stub');
+        assert.equal(stubbed.row.job.matchScore, plain.row.job.matchScore, 'the stub reads the new origin\'s score');
+        assert.deepEqual(stubbed.whole, plain.whole, 'the restored job is the one the same outcome gives without stubs (not A\'s old job)');
+        assert.equal(stubbed.whole.preferenceAssessment.by, 'b');
+        assert.equal(stubbed.whole.snippet, LONG);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
     name: 'board row stub: cards deleted through one Combine drop their rows and free their space; a card on the canvas is never dropped; the window learns the dropped keys (D1)',
     async run() {
       const dir = tempDir();
