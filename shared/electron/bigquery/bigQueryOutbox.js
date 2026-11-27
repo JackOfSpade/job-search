@@ -487,6 +487,50 @@ export async function updateBigQueryOutboxState(mutate) {
   }, APPEND_LOCK);
 }
 
+// ---------------------------------------------------------------- table setup version
+
+// The schema versions `ensureTables` has set up for this outbox's destination
+// (bigQueryClient.js). Every version ensured is kept, so two apps or builds with
+// different table specs do not reset each other's fast path.
+const SCHEMA_FILE = 'bigquery-schema.json';
+const SCHEMA_VERSIONS_KEEP = 50;
+
+/** { projectId, datasetId, versions: { <version>: at } } as stored, or null (none, unreadable or no outbox). */
+export async function readBigQuerySchemaVersions() {
+  if (!config) return null;
+  try {
+    const parsed = JSON.parse(await fs.promises.readFile(sub(SCHEMA_FILE), 'utf8'));
+    return parsed && typeof parsed === 'object' && parsed.versions && typeof parsed.versions === 'object' ? parsed : null;
+  } catch { return null; }
+}
+
+/** Add `version` for the destination: a temporary file renamed into place, under the append lock. */
+export async function recordBigQuerySchemaVersion({ projectId, datasetId, version, at = Date.now() } = {}) {
+  if (!config || typeof version !== 'string' || !version) return false;
+  await fs.promises.mkdir(config.dir, { recursive: true, mode: 0o700 });
+  return withCrossProcessLock(sub('append.lock'), async () => {
+    const current = await readBigQuerySchemaVersions();
+    const same = current && current.projectId === projectId && current.datasetId === datasetId;
+    const entries = Object.entries(same ? current.versions : {}).filter(([key]) => key !== version);
+    entries.push([version, at]);
+    const versions = Object.fromEntries(entries.sort((a, b) => Number(a[1]) - Number(b[1])).slice(-SCHEMA_VERSIONS_KEEP));
+    const tmp = sub(`${SCHEMA_FILE}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
+    await fs.promises.writeFile(tmp, JSON.stringify({ projectId, datasetId, versions }, null, 2), { mode: 0o600 });
+    await fs.promises.rename(tmp, sub(SCHEMA_FILE));
+    return true;
+  }, APPEND_LOCK);
+}
+
+/** Forget every stored version (a table or column turned out missing), under the append lock. */
+export async function clearBigQuerySchemaVersions() {
+  if (!config) return false;
+  await fs.promises.mkdir(config.dir, { recursive: true, mode: 0o700 });
+  return withCrossProcessLock(sub('append.lock'), async () => {
+    await fs.promises.rm(sub(SCHEMA_FILE), { force: true });
+    return true;
+  }, APPEND_LOCK);
+}
+
 export function bigQueryBackoffMs(failures) {
   const exp = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.max(0, failures - 1));
   return Math.round(exp * (0.75 + Math.random() * 0.5));

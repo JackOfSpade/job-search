@@ -21,6 +21,8 @@
  * dedup_key (default: its own), so rows moved to a new table keep their keys.
  */
 
+import { createHash } from 'node:crypto';
+
 export const BIGQUERY_DESTINATION = Object.freeze({
   projectId: 'job-search-store-57140e',
   datasetId: 'job_search',
@@ -210,4 +212,23 @@ export function isBigQueryTable(name) {
 /** `CREATE VIEW` text for a table's one-row-per-dedup_key view. */
 export function dedupViewSql(table, { projectId, datasetId } = BIGQUERY_DESTINATION) {
   return `SELECT * EXCEPT(_rank) FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) AS _rank FROM \`${projectId}.${datasetId}.${table}\`) WHERE _rank = 1`;
+}
+
+/** Every table is partitioned by the day of `recorded_at` (bigQueryClient.js ensureTables). */
+export const BIGQUERY_TABLE_PARTITIONING = Object.freeze({ type: 'DAY', field: 'recorded_at' });
+
+/**
+ * The version of what `ensureTables` sets up for `destination`: a hash of the
+ * destination and, per table (sorted by name), its fields, clustering,
+ * partitioning and dedup view text. A stored match lets a start skip the setup
+ * calls (bigQueryClient.js); any change to a spec gives a new version.
+ */
+export function bigQuerySchemaVersion({ projectId, datasetId, location } = BIGQUERY_DESTINATION, tables = BIGQUERY_TABLES) {
+  const spec = {
+    projectId, datasetId, location,
+    tables: Object.keys(tables).sort().map(name => [
+      name, tables[name].fields, tables[name].clustering, BIGQUERY_TABLE_PARTITIONING, dedupViewSql(name, { projectId, datasetId }),
+    ]),
+  };
+  return createHash('sha256').update(JSON.stringify(spec)).digest('hex');
 }

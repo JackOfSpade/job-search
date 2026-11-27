@@ -238,6 +238,9 @@ function takeRow(best, row) {
  */
 export async function readBigQueryRecordSet(spec, { client, genSince = 0 }) {
   await flushBigQueryBuffer();
+  // The tables (and their columns) exist before the first read names them; on
+  // the fast path (schema version stored) this makes no BigQuery call.
+  await client.ensureTables?.();
   const { generations: genQuery, rebuild } = recordSetQueries(client, spec, { genSince: Number(genSince) || 0 });
   const { rows: markers } = await client.query(genQuery);
   const candidates = markers

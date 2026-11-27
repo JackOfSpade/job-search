@@ -18,7 +18,7 @@ import { createListingArchiveRun } from '../../apps/job-search/electron/ipc/jobs
 function fakeBigQuery({ fail = false } = {}) {
   const table = () => ({ async exists() { return [true]; }, async getMetadata() { return [{ schema: { fields: [] }, clustering: { fields: [] } }]; }, async setMetadata() { return []; } });
   return {
-    dataset: () => ({ async exists() { return [true]; }, table }),
+    dataset: () => ({ async exists() { return [true]; }, async getTables() { return [[]]; }, async createTable() { return []; }, table }),
     async createQueryJob() {
       if (fail) throw new Error('no route');
       return [{

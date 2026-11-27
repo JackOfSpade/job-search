@@ -740,6 +740,7 @@ export default [{
     const fakeBigQuery = (behavior) => ({
       dataset: () => ({
         exists: async () => [true],
+        getTables: async () => [Object.keys(BIGQUERY_TABLES).flatMap(name => [{ id: name }, { id: `${name}_dedup` }])],
         table: (name) => ({
           exists: async () => [true],
           getMetadata: async () => [{ schema: { fields: BIGQUERY_TABLES[name.replace(/_dedup$/, '')]?.fields || [] } }],

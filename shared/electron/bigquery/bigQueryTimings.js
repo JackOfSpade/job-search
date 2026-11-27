@@ -40,6 +40,7 @@ export function recordBigQueryTiming(entry = {}, { now = Date.now } = {}) {
       at: num(entry.at) ?? now(),
       ms: num(entry.ms),
       ok: entry.ok !== false,
+      ...(entry.skipped === true ? { skipped: true } : {}),
       ...(text(entry.tag) ? { tag: text(entry.tag) } : {}),
       ...(text(entry.store, 200) ? { store: text(entry.store, 200) } : {}),
       ...(text(entry.source, 40) ? { source: text(entry.source, 40) } : {}),
@@ -100,7 +101,7 @@ export function bigQueryTimingsMarkdown(snapshot = bigQueryTimings()) {
         lines.push(`- ${clock(item.at)} app start opens: ${ms(item.ms)}${flag}`);
         for (const part of item.parts || []) lines.push(`    - ${part.store || '?'}: ${ms(part.ms)}${part.source ? ` (${part.source})` : ''}${part.ok ? '' : ' · failed'}`);
       } else if (item.kind === 'ensure-tables') {
-        lines.push(`- ${clock(item.at)} table setup (ensureTables): ${ms(item.ms)}${flag}`);
+        lines.push(`- ${clock(item.at)} table setup (ensureTables): ${ms(item.ms)}${item.skipped ? ' (skipped: schema version stored)' : ''}${flag}`);
       } else if (item.kind === 'record-set-open') {
         lines.push(`- ${clock(item.at)} record set ${item.store || '?'} open: ${ms(item.ms)}${item.source ? ` (${item.source})` : ''}${flag}`);
       } else {

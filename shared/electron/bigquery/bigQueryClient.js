@@ -7,8 +7,9 @@
  * (`gcloud auth application-default login`, kept outside the repo in
  * ~/.config/gcloud). No key file is read or written by this code.
  */
-import { BIGQUERY_DESTINATION, BIGQUERY_TABLES, dedupViewSql } from './bigQueryTables.js';
+import { BIGQUERY_DESTINATION, BIGQUERY_TABLES, BIGQUERY_TABLE_PARTITIONING, bigQuerySchemaVersion, dedupViewSql } from './bigQueryTables.js';
 import { bigQueryQueryTag, recordBigQueryTiming } from './bigQueryTimings.js';
+import { clearBigQuerySchemaVersions, readBigQuerySchemaVersions, recordBigQuerySchemaVersion } from './bigQueryOutbox.js';
 
 // Per-query guards. BigQuery checks maximumBytesBilled against a query's upper
 // bound before cluster and JSON-path pruning, not against what it bills, so a
@@ -33,17 +34,56 @@ export function isPermanentLoadError(error) {
   return reasons.some(reason => reason === 'invalid' || reason === 'invalidQuery');
 }
 
-function loadError(message, { permanent = false, retryWithNewJobId = false, cause = null } = {}) {
+/**
+ * Errors that say a table, dataset or column this build expects is missing:
+ * the stored schema version is wrong (the tables changed outside this app), so
+ * the setup runs again and the work is retried once.
+ */
+export function isMissingSchemaError(error) {
+  const message = String(error?.message || '');
+  if (/Unrecognized name|Not found: (Table|Dataset)|Provided Schema does not match/i.test(message)) return true;
+  const reasons = [
+    error?.reason,
+    error?.errors?.[0]?.reason,
+    error?.response?.data?.error?.errors?.[0]?.reason,
+    error?.errorResult?.reason,
+  ];
+  return reasons.includes('notFound') && !/Not found: Job/i.test(message);
+}
+
+const isAlreadyExists = error => (error?.code ?? error?.response?.status) === 409
+  || error?.errors?.[0]?.reason === 'duplicate' || /Already Exists/i.test(String(error?.message || ''));
+
+/** A create that another app finished first (409) counts as done. */
+async function created(create) {
+  try { await create(); } catch (error) { if (!isAlreadyExists(error)) throw error; }
+}
+
+/** Where the set-up schema versions are kept: the shared outbox (bigquery-schema.json). */
+const OUTBOX_SCHEMA_STORE = Object.freeze({
+  read: readBigQuerySchemaVersions,
+  record: recordBigQuerySchemaVersion,
+  clear: clearBigQuerySchemaVersions,
+});
+
+function loadError(message, { permanent = false, retryWithNewJobId = false, missingSchema = false, cause = null } = {}) {
   const error = new Error(message);
   error.permanent = permanent;
   error.retryWithNewJobId = retryWithNewJobId;
+  if (missingSchema) error.missingSchema = true;
   if (cause) error.cause = cause;
   error.code = cause?.code ?? null;
   return error;
 }
 
-export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigquery = null } = {}) {
+/**
+ * `schemaStore` keeps the schema versions already set up ({ read, record,
+ * clear }; default: the shared outbox, none when it is not configured; null
+ * turns the fast path off).
+ */
+export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigquery = null, schemaStore = OUTBOX_SCHEMA_STORE } = {}) {
   const { projectId, datasetId, location } = destination;
+  const schemaVersion = bigQuerySchemaVersion({ projectId, datasetId, location });
   let clientPromise = null;
   let ensured = null;
 
@@ -53,50 +93,80 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
     return clientPromise;
   };
 
-  /** Create the dataset, tables and dedup views if missing; add new columns. Idempotent. */
+  /** True when this build's schema version is stored for the destination: the setup already ran. */
+  async function schemaStored() {
+    try {
+      const stored = await schemaStore?.read?.();
+      return !!stored && stored.projectId === projectId && stored.datasetId === datasetId
+        && Object.prototype.hasOwnProperty.call(stored.versions || {}, schemaVersion);
+    } catch { return false; }
+  }
+
+  /**
+   * The setup calls: the dataset, one list of its tables and views, then the
+   * tables in parallel, each a chain (create it, or read its metadata and add
+   * missing columns, then clustering), followed by its dedup view (a view over
+   * a missing table fails, so the view waits for its own table).
+   */
+  async function setUp() {
+    const bq = await client();
+    const dataset = bq.dataset(datasetId);
+    const [datasetExists] = await dataset.exists();
+    if (!datasetExists) {
+      await created(() => bq.createDataset(datasetId, {
+        location,
+        storageBillingModel: 'PHYSICAL',
+        description: 'Job Search permanent append-only store (docs/bigquery-storage-design.md)',
+      }));
+    }
+    const [listed] = await dataset.getTables();
+    const present = new Set((listed || []).map(item => item?.id).filter(Boolean));
+    const chains = Object.entries(BIGQUERY_TABLES).map(async ([name, spec]) => {
+      if (!present.has(name)) {
+        await created(() => dataset.createTable(name, {
+          schema: { fields: spec.fields },
+          timePartitioning: { ...BIGQUERY_TABLE_PARTITIONING },
+          clustering: { fields: spec.clustering },
+          description: spec.description,
+        }));
+      } else {
+        const table = dataset.table(name);
+        const [metadata] = await table.getMetadata();
+        const have = new Set((metadata.schema?.fields || []).map(field => field.name));
+        const missing = spec.fields.filter(field => !have.has(field.name)).map(field => ({ ...field, mode: 'NULLABLE' }));
+        if (missing.length) await table.setMetadata({ schema: { fields: [...(metadata.schema?.fields || []), ...missing] } });
+        // Clustering can change in place; it applies to data written afterwards.
+        if (JSON.stringify(metadata.clustering?.fields || []) !== JSON.stringify(spec.clustering)) {
+          await table.setMetadata({ clustering: { fields: spec.clustering } });
+        }
+      }
+      if (!present.has(`${name}_dedup`)) {
+        await created(() => dataset.createTable(`${name}_dedup`, {
+          view: { query: dedupViewSql(name, { projectId, datasetId }), useLegacySql: false },
+          description: `${name}, one row per dedup_key (the first one loaded).`,
+        }));
+      }
+    });
+    // Every chain settles before a failure is thrown, so a retry never races one still running.
+    const failed = (await Promise.allSettled(chains)).find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
+  }
+
+  /**
+   * Create the dataset, tables and dedup views if missing; add new columns.
+   * Idempotent. Skipped (no BigQuery call) when this build's schema version is
+   * stored; a successful setup stores it, a failed one stores nothing.
+   */
   async function ensureTables() {
     if (ensured) return ensured;
     const setupStarted = performance.now();
+    let skipped = false;
     ensured = (async () => {
-      const bq = await client();
-      const dataset = bq.dataset(datasetId);
-      const [datasetExists] = await dataset.exists();
-      if (!datasetExists) {
-        await bq.createDataset(datasetId, {
-          location,
-          storageBillingModel: 'PHYSICAL',
-          description: 'Job Search permanent append-only store (docs/bigquery-storage-design.md)',
-        });
-      }
-      for (const [name, spec] of Object.entries(BIGQUERY_TABLES)) {
-        const table = dataset.table(name);
-        const [exists] = await table.exists();
-        if (!exists) {
-          await dataset.createTable(name, {
-            schema: { fields: spec.fields },
-            timePartitioning: { type: 'DAY', field: 'recorded_at' },
-            clustering: { fields: spec.clustering },
-            description: spec.description,
-          });
-        } else {
-          const [metadata] = await table.getMetadata();
-          const have = new Set((metadata.schema?.fields || []).map(field => field.name));
-          const missing = spec.fields.filter(field => !have.has(field.name)).map(field => ({ ...field, mode: 'NULLABLE' }));
-          if (missing.length) await table.setMetadata({ schema: { fields: [...(metadata.schema?.fields || []), ...missing] } });
-          // Clustering can change in place; it applies to data written afterwards.
-          if (JSON.stringify(metadata.clustering?.fields || []) !== JSON.stringify(spec.clustering)) {
-            await table.setMetadata({ clustering: { fields: spec.clustering } });
-          }
-        }
-        const view = dataset.table(`${name}_dedup`);
-        const [viewExists] = await view.exists();
-        if (!viewExists) {
-          await dataset.createTable(`${name}_dedup`, {
-            view: { query: dedupViewSql(name, { projectId, datasetId }), useLegacySql: false },
-            description: `${name}, one row per dedup_key (the first one loaded).`,
-          });
-        }
-      }
+      if (await schemaStored()) { skipped = true; return; }
+      await setUp();
+      try {
+        await schemaStore?.record?.({ projectId, datasetId, version: schemaVersion, at: Date.now() });
+      } catch { /* the next start runs the setup again */ }
     })();
     try { await ensured; } catch (error) {
       ensured = null;
@@ -104,8 +174,26 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
       throw error;
     }
     // Timed once per client: later calls return the settled promise.
-    recordBigQueryTiming({ kind: 'ensure-tables', ms: performance.now() - setupStarted });
+    recordBigQueryTiming({ kind: 'ensure-tables', ms: performance.now() - setupStarted, skipped });
     return ensured;
+  }
+
+  /** A table or column was missing: forget the stored version, so the next ensureTables runs the setup. */
+  async function resetSchema() {
+    ensured = null;
+    try { await schemaStore?.clear?.(); } catch { /* the setup still runs in this process */ }
+  }
+
+  /** Run `work` again once, after the setup, when it failed on a missing table or column. */
+  async function retryOnMissingSchema(work, canRetry = () => true) {
+    try {
+      return await work();
+    } catch (error) {
+      if (!isMissingSchemaError(error) || !canRetry()) throw error;
+      await resetSchema();
+      try { await ensureTables(); } catch { throw error; }
+      return work();
+    }
   }
 
   async function jobOutcome(bq, jobId) {
@@ -121,8 +209,22 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
     }
   }
 
-  /** Outbox loader: one sealed NDJSON batch -> one load job with a content-derived id. */
-  async function load({ table, filePath, jobId, maxBadRecords = 0 }) {
+  /**
+   * Outbox loader: one sealed NDJSON batch -> one load job with a content-derived id.
+   * A job that fails on a missing table or column runs the setup and is tried
+   * once more, under a new id (the failed job keeps its own).
+   */
+  async function load(options) {
+    try {
+      return await loadOnce(options);
+    } catch (error) {
+      if (!error?.missingSchema) throw error;
+      await resetSchema();
+      return loadOnce({ ...options, jobId: `${options.jobId}_schema` });
+    }
+  }
+
+  async function loadOnce({ table, filePath, jobId, maxBadRecords = 0 }) {
     if (!BIGQUERY_TABLES[table]) throw loadError(`Unknown table ${table}`, { permanent: true });
     try {
       await ensureTables();
@@ -148,18 +250,19 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
         // This batch's job already exists: an earlier reply was lost.
         metadata = await waitForJob(bq, jobId).catch((inner) => { throw loadError(inner?.message || String(inner), { cause: inner }); });
       } else if (isPermanentLoadError(error)) {
-        throw loadError(error?.message || String(error), { permanent: true, cause: error });
+        throw loadError(error?.message || String(error), { permanent: true, missingSchema: isMissingSchemaError(error), cause: error });
       } else {
-        throw loadError(error?.message || String(error), { cause: error });
+        throw loadError(error?.message || String(error), { missingSchema: isMissingSchemaError(error), cause: error });
       }
     }
     const failure = metadata?.status?.errorResult;
     if (failure) {
       const detail = (metadata.status.errors || []).slice(0, 5).map(item => item.message).join(' | ');
       const message = `${failure.message || failure.reason}${detail ? ` — ${detail}` : ''}`;
-      if (failure.reason === 'invalid') throw loadError(message, { permanent: true });
+      const missingSchema = isMissingSchemaError({ message, errorResult: failure });
+      if (failure.reason === 'invalid') throw loadError(message, { permanent: true, missingSchema });
       // The job ran and failed for another reason: retry under a new id.
-      throw loadError(message, { retryWithNewJobId: true });
+      throw loadError(message, { retryWithNewJobId: true, missingSchema });
     }
     return { ok: true, outputRows: Number(metadata?.statistics?.load?.outputRows) || 0, badRecords: Number(metadata?.statistics?.load?.badRecords) || 0 };
   }
@@ -212,7 +315,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
       const [rows] = await job.getQueryResults();
       return { rows, bytesProcessed };
     };
-    return dryRun ? run() : timed(sql, run, result => result.rows?.length);
+    return retryOnMissingSchema(() => (dryRun ? run() : timed(sql, run, result => result.rows?.length)));
   }
 
   /**
@@ -223,7 +326,9 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
   async function queryPages({ query: sql, params, types, maximumBytesBilled = DEFAULT_MAX_BYTES_BILLED, pageRows = 20000, onPage, jobTimeoutMs = null } = {}) {
     if (typeof sql !== 'string' || !sql.trim()) throw new Error('A query is required.');
     if (typeof onPage !== 'function') throw new Error('onPage is required.');
-    return timed(sql, async () => {
+    // Retried only while no page has reached onPage, so no row is handed over twice.
+    let delivered = 0;
+    return retryOnMissingSchema(() => timed(sql, async () => {
       const bq = await client();
       const [job] = await bq.createQueryJob({
         query: sql,
@@ -240,12 +345,13 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
       do {
         const [rows, next] = await job.getQueryResults({ maxResults: pageRows, autoPaginate: false, ...(pageToken ? { pageToken } : {}) });
         count += rows.length;
+        delivered += 1;
         await onPage(rows);
         pageToken = next?.pageToken || null;
       } while (pageToken);
       const [metadata] = await job.getMetadata();
       return { rows: count, bytesProcessed: Number(metadata?.statistics?.totalBytesProcessed) || 0 };
-    }, result => result.rows);
+    }, result => result.rows), () => delivered === 0);
   }
 
   const tableRef = name => `\`${projectId}.${datasetId}.${name}\``;
