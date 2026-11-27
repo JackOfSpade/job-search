@@ -196,3 +196,75 @@ export async function queryListingArchiveSnapshot({
     return emptySnapshot(String(error?.message || error).slice(0, 500), startedAt);
   }
 }
+
+// ---------------------------------------------------------------- run-start coverage read
+
+export const COVERAGE_SNAPSHOT_MAX_ROWS = 200000;
+
+/**
+ * The coverage side of the run-start read (gap lowering, off by default): the
+ * coverage claims of one platform for the given search keys, and the sightings
+ * of the runs that wrote them. Two bounded queries under one time limit.
+ *
+ * Fails open like queryListingArchiveSnapshot: never throws, and on a timeout,
+ * a query error, no credentials or no network it returns { ok: false, claims: [],
+ * sightings: [], error } so the run walks everything it would have walked.
+ * `truncated` is true when a row limit cut either list; callers must then treat
+ * the sightings as incomplete.
+ */
+export async function queryListingCoverageSnapshot({
+  platform, searchKeys = [], coveredSince = null, timeoutMs = ARCHIVE_SNAPSHOT_TIMEOUT_MS, client = null,
+} = {}) {
+  const startedAt = Date.now();
+  const fail = error => ({ ok: false, claims: [], sightings: [], truncated: false, error, durationMs: Date.now() - startedAt });
+  try {
+    const plat = text(platform);
+    const searches = [...new Set((Array.isArray(searchKeys) ? searchKeys : []).map(text).filter(Boolean))];
+    if (!plat) return fail('A platform is required.');
+    if (!searches.length) return { ok: true, claims: [], sightings: [], truncated: false, durationMs: 0 };
+    if (searches.length > ARCHIVE_SNAPSHOT_MAX_KEYS) return fail('Too many keys for one snapshot.');
+    const bq = client || getBigQueryClient();
+    let timer = null;
+    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve('timeout'), Math.max(1, timeoutMs)); timer.unref?.(); });
+    const run = async () => {
+      const claimRows = (await bq.query({
+        query: `SELECT TO_JSON_STRING(record) AS record
+          FROM ${bq.tableRef(LISTING_COVERAGE_TABLE)}
+          WHERE platform = @platform AND covered_from IS NOT NULL AND search_key IN UNNEST(@searchKeys)
+            AND (@coveredSince IS NULL OR covered_to >= DATE(@coveredSince))
+          LIMIT @maxRows`,
+        params: { platform: plat, searchKeys: searches, coveredSince: day(coveredSince), maxRows: COVERAGE_SNAPSHOT_MAX_ROWS },
+        types: { coveredSince: 'STRING', searchKeys: ['STRING'] },
+        maximumBytesBilled: SNAPSHOT_MAX_BYTES_BILLED,
+        jobTimeoutMs: Math.max(1000, timeoutMs),
+      })).rows || [];
+      const claims = [...new Map(claimRows.map(row => parse(row.record)).filter(record => record?.recordId).map(record => [record.recordId, record])).values()];
+      const starts = [...new Set(claims.map(claim => stamp(claim.walkStartedAt)).filter(Boolean))];
+      let sightings = [];
+      let truncated = claimRows.length >= COVERAGE_SNAPSHOT_MAX_ROWS;
+      if (starts.length > 0) {
+        const sightingRows = (await bq.query({
+          query: `SELECT TO_JSON_STRING(record) AS record
+            FROM ${bq.tableRef(LISTING_COVERAGE_TABLE)}
+            WHERE platform = @platform AND covered_from IS NULL AND search_key IN UNNEST(@searchKeys)
+              AND scraped_at IN (SELECT TIMESTAMP(start) FROM UNNEST(@starts) AS start)
+            LIMIT @maxRows`,
+          params: { platform: plat, searchKeys: searches, starts, maxRows: COVERAGE_SNAPSHOT_MAX_ROWS },
+          types: { searchKeys: ['STRING'], starts: ['STRING'] },
+          maximumBytesBilled: SNAPSHOT_MAX_BYTES_BILLED,
+          jobTimeoutMs: Math.max(1000, timeoutMs),
+        })).rows || [];
+        truncated = truncated || sightingRows.length >= COVERAGE_SNAPSHOT_MAX_ROWS;
+        sightings = [...new Map(sightingRows.map(row => parse(row.record)).filter(record => record?.recordId).map(record => [record.recordId, record])).values()];
+      }
+      return { claims, sightings, truncated };
+    };
+    const outcome = await Promise.race([run().then(result => ({ result }), error => ({ error })), timeout]);
+    clearTimeout(timer);
+    if (outcome === 'timeout') return fail(`Coverage snapshot timed out after ${timeoutMs} ms.`);
+    if (outcome.error) return fail(String(outcome.error?.message || outcome.error).slice(0, 500));
+    return { ok: true, ...outcome.result, durationMs: Date.now() - startedAt };
+  } catch (error) {
+    return fail(String(error?.message || error).slice(0, 500));
+  }
+}

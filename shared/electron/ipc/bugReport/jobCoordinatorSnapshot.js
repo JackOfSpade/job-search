@@ -171,6 +171,18 @@ function savingsLines(savings) {
     for (const [name, entry] of Object.entries(archive.evidence?.e2 && typeof archive.evidence.e2 === 'object' ? archive.evidence.e2 : {}).slice(0, 12)) {
       lines.push(`      - E2 \`${safeCode(name)}\`: archived in window ${count(entry?.archived)} · missing now ${count(entry?.missingNow)}`);
     }
+    const coverage = archive.coverage && typeof archive.coverage === 'object' ? archive.coverage : null;
+    if (coverage) {
+      const on = Array.isArray(coverage.enabledPlatforms) ? coverage.enabledPlatforms.map(id => `\`${safeCode(id)}\``).join(', ') : '';
+      lines.push(`      - coverage claims: gap lowering on for ${on || 'no platform'}${coverage.evidenceOnly === true ? ' · evidence only' : ''}${coverage.unavailableReason ? ` · unavailable (${safeCode(coverage.unavailableReason)})` : ''} · ${count(coverage.ms)} ms`);
+      for (const [sourceId, entry] of Object.entries(coverage.platforms && typeof coverage.platforms === 'object' ? coverage.platforms : {}).slice(0, 12)) {
+        const reasons = Object.entries(entry?.reasons && typeof entry.reasons === 'object' ? entry.reasons : {}).map(([code, n]) => `${safeCode(code)} ${count(n)}`).join(', ');
+        lines.push(`        - \`${safeCode(sourceId)}\`: ${entry?.applied === true ? 'applied' : 'shadow'} · pairs ${count(entry?.pairs)} (with a proof ${count(entry?.pairsWithClaim)}) · claims ${count(entry?.claims)} · sightings ${count(entry?.sightings)} · ${entry?.lowered === true ? `lowered by ${count(entry?.wouldLowerDays)} day(s), ${count(entry?.servedRows)} archived listing(s) taken` : `not lowered (${safeCode(entry?.reason || 'unknown')})`}${reasons ? ` · pair reasons ${reasons}` : ''}`);
+      }
+      for (const [name, entry] of Object.entries(coverage.evidence?.claims && typeof coverage.evidence.claims === 'object' ? coverage.evidence.claims : {}).slice(0, 12)) {
+        lines.push(`      - E2 claim \`${safeCode(name.replace(/:/g, '_'))}\`: claimed ${count(entry?.claimed)} · missing now ${count(entry?.missingNow)} · late indexed ${count(entry?.lateIndexed)}`);
+      }
+    }
     const e6 = archive.evidence?.e6;
     if (e6 && typeof e6 === 'object') lines.push(`      - E6: crossed local midnight ${e6.crossedLocalMidnight === true ? 'yes' : 'no'} · UTC offset changed ${e6.utcOffsetChangedDuringRun === true ? 'yes' : 'no'}`);
   }

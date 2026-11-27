@@ -22,6 +22,7 @@ import { normalizeJobPreferencePlan, screenJobRolesByTitle } from '../../../../.
 import { createListingStreamEmitter, sendListingsToStream } from './listingStreamEmitter.js';
 import { createCoordinatorSavingsRecorder } from './coordinatorSavings.js';
 import { archiveDetailReusePlatforms, createListingArchiveRun } from './listingArchive.js';
+import { archiveCoveragePlatforms, createCoverageRun } from './listingCoverage.js';
 import { admitCoordinatorRequest, admitCoordinatorSnapshots, buildCoordinatorContext, rowKeyOf, applyMemberSettingsDrops, coordinatorHistoryHook, coordinatorManifestArgs, anyMemberKeepsCountry, coordinatorSeenListingMatcher, coordinatorShownElsewhereMatcher, anyMemberHasExplicitCap, memberStatesForJob, recordCoordinatorRunVerdicts, coordinatorRefusal, foldDuplicateOutcomes, memberOutcomeFor, pairSourceEligibility, restrictPlanToEligible, createPairProvenanceIndex, screenRowsByTitleGroup, stampPairProvenance, suggestMemberQueryRewordings } from './coordinatorRun.js';
 import { memberRunInputs } from '../../../../../shared/src/utils/jobCoordinatorPlan.js';
 import { sanitizeCoordinatorMembers } from '../../../../../shared/electron/ipc/jobRunStaging.js';
@@ -279,6 +280,13 @@ export function registerSearchHandlers(ctx) {
     const postedSinceBySource = () => Object.fromEntries(
       Object.entries(activeSourceSearchWindows || {}).map(([id, window]) => [id, window.startTimestamp]),
     );
+    // Coverage gap lowering (listingCoverage.js, every platform off by default): the days a platform's walk actually
+    // covers. It only ever shortens the walk; every member-facing window above stays the request's own.
+    let coverageWalk = { horizonBySource: {}, postedSinceBySource: {} };
+    const walkAgeDaysFor = (sourceId) => coverageWalk.horizonBySource[sourceId] ?? ageDaysFor(sourceId);
+    const walkPostedSinceFor = (sourceId) => coverageWalk.postedSinceBySource[sourceId] ?? postedSinceFor(sourceId);
+    const walkAgeDaysBySource = () => ({ ...ageDaysBySource(), ...coverageWalk.horizonBySource });
+    const walkPostedSinceBySource = () => ({ ...postedSinceBySource(), ...coverageWalk.postedSinceBySource });
     let activeJobPreferences = typeof jobPreferences === 'string' ? jobPreferences.slice(0, 4000) : '';
     let activeJobPreferencePlan = normalizeJobPreferencePlan(jobPreferencePlan || jobPreferencesInterpretation);
     const normalizedRunOrigin = resume
@@ -1079,6 +1087,32 @@ export function registerSearchHandlers(ctx) {
       snapshotPlatforms: archiveEvidenceOn ? null : archiveServePlatforms,
     });
     if (!skipProviderCollection) void archiveRun.startSnapshot();
+    // Coverage claims (off per platform until E1/E2 pass). A platform whose switch is on waits for the plan (bounded),
+    // because its walk depends on it; with every switch off the plan is only evidence and runs beside the walk.
+    // A resume or carried start pages never lower a walk, and any failure leaves the request whole.
+    const coverageEnabled = new Set([...archiveCoveragePlatforms()].filter(id => activeSourceIds.includes(id)));
+    const coverageRun = createCoverageRun({
+      archiveRun,
+      sourceIds: activeSourceIds,
+      queries,
+      pairs: { eligible: pairEligibility.eligible },
+      runId: activeRunId,
+      startedAt: initialRunStartedAt,
+      windowDaysFor: ageDaysFor,
+      postedSinceFor,
+      enabled: (skipProviderCollection || resume || queryPlans) ? new Set() : coverageEnabled,
+      evidence: archiveEvidenceOn && !skipProviderCollection && !resume && !queryPlans,
+      logger,
+    });
+    const coveragePlanPromise = coverageRun.plan().catch(() => null);
+    const coveragePlan = coverageEnabled.size > 0 && coverageRun.considered.length > 0 ? await coveragePlanPromise : null;
+    if (coveragePlan) {
+      coverageWalk = { horizonBySource: coveragePlan.horizonBySource, postedSinceBySource: coveragePlan.postedSinceBySource };
+      archiveRun.setWalkPlan({ horizonBySource: coveragePlan.horizonBySource, skipped: coveragePlan.skipped });
+      for (const [sourceId, days] of Object.entries(coveragePlan.horizonBySource)) {
+        logger.info(`[Jobs][${nodeId}] ${sourceId}: earlier complete walks cover the older days, so this search reads the last ${days} day(s) and takes the rest from the archive`);
+      }
+    }
     // Saved employer posting text for a page's cards (S9). One lookup per page,
     // a few cards at a time, and the whole call is abandoned after a short wait:
     // a slow store means no prefill for that page, never a stalled walk. The
@@ -1105,8 +1139,8 @@ export function registerSearchHandlers(ctx) {
       prefillBySource,
       ...(queryPlans ? { startPageBySourceQuery: queryPlans } : {}),
       collectionStartTimestamp: activeSearchWindow.startTimestamp,
-      maxAgeDaysBySource: ageDaysBySource(),
-      collectionStartTimestampBySource: postedSinceBySource(),
+      maxAgeDaysBySource: walkAgeDaysBySource(),
+      collectionStartTimestampBySource: walkPostedSinceBySource(),
       onSightings: (...args) => recordSightings(...args),
     }, location, normalizedCollectionLimits, countryScope, {
       locations: memberCtx.locations,
@@ -1594,9 +1628,9 @@ export function registerSearchHandlers(ctx) {
       emitProgress({ nodeId, sourceId: 'indeed', status: 'searching', count: 0, completed: 0, total: queryTotal });
       let indeedResult;
       try {
-        const r = await fetchIndeedListingsBrowser(indeedPlan.queries, combinedSignal, ageDaysFor('indeed'), null, (detail) => {
+        const r = await fetchIndeedListingsBrowser(indeedPlan.queries, combinedSignal, walkAgeDaysFor('indeed'), null, (detail) => {
           emitProgress({ nodeId, sourceId: 'indeed', status: 'searching', count: 0, detail, completed: getCompletedQueriesFromDetail(detail, queryTotal), total: queryTotal });
-        }, indeedPlan.startPages, stageOnPage, location, normalizedCollectionLimits, indeedPlan.pageBudgets, true, activeIndeedIndexes, postedSinceFor('indeed'), alreadyReadBySource.indeed || null,
+        }, indeedPlan.startPages, stageOnPage, location, normalizedCollectionLimits, indeedPlan.pageBudgets, true, activeIndeedIndexes, walkPostedSinceFor('indeed'), alreadyReadBySource.indeed || null,
           // Listings still owed from before Indeed's date moved are opened whatever their date.
           owedBySource.indeed || null,
           titleScreenBySource.indeed || null,
@@ -1944,6 +1978,14 @@ export function registerSearchHandlers(ctx) {
     let browserOut;
     let httpResults;
     let gatherBranches = null;
+    // Covered days a lowered platform no longer walks: the archived listings of each pair, staged like a page of results.
+    if (coveragePlan && !skipProviderCollection) {
+      for (const [name, served] of coveragePlan.servedByPair) {
+        if (!served.rows.length) continue;
+        const sourceId = name.slice(0, name.indexOf('#'));
+        await stageOnPage({ sourceId, query: queries[served.queryIndex], queryIndex: served.queryIndex, page: 0, jobs: served.rows, terminal: false });
+      }
+    }
     try {
       // This branch deliberately does no browser work and does not acquire the
       // profile lock merely to reset diagnostics: a gathered recovery must
@@ -1960,7 +2002,7 @@ export function registerSearchHandlers(ctx) {
           }, async (sourceId, result) => {
             await afterSearchProviderResult(sourceId, result);
             await assertSearchCurrent();
-          }, ageDaysBySource(), carriedQueriesBySource, {
+          }, walkAgeDaysBySource(), carriedQueriesBySource, {
             // LinkedIn checkpoints each finished query through the browser
             // sources' page ledger, and a resume skips the ones already terminal.
             queryPlansBySource: resumeStartPages,
@@ -4053,7 +4095,8 @@ export function registerSearchHandlers(ctx) {
     // Sightings, and coverage claims for complete natural-stop walks only; then the archive's own summary.
     await archiveRun.finish({ completedSourceIds, sourceResults, collectionDisposition, hasUnfinishedSources: finalGatingSourceIds.size > 0 });
     await archiveRun.settleSnapshot(1500);
-    const archiveSummary = archiveRun.summary();
+    await Promise.race([coveragePlanPromise, new Promise((resolve) => { const timer = setTimeout(resolve, 1500); timer.unref?.(); })]);
+    const archiveSummary = { ...archiveRun.summary(), coverage: coverageRun.summary() };
     archiveRun.close();
     const completedAt = Date.now();
     const pausedSourceIds = [...finalGatingSourceIds];

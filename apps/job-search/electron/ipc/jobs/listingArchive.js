@@ -60,7 +60,7 @@ export const ARCHIVE_DATE_KINDS = Object.freeze({
 });
 
 /** Platforms whose results may ever back a coverage claim (design: "Per-platform date filters"). */
-const CLAIM_PLATFORMS = new Set(['indeed', 'ziprecruiter', 'linkedin', 'usajobs', 'dice']);
+export const CLAIM_PLATFORMS = new Set(['indeed', 'ziprecruiter', 'linkedin', 'usajobs', 'dice']);
 /** Parameters the key schema knows; any other one makes the archive bypass. */
 const KEY_PARAMETERS = new Set(['radius', 'radiusUnit', 'remote', 'jobType', 'sort', 'country']);
 /** Walk stops that prove the end of results (never a block, cap, error or user finish). */
@@ -305,6 +305,7 @@ export function coverageSpan({ platform, startedAt, horizonDays, timeZone = null
 export function buildCoverageClaim({
   platform, searchKey, runId, runStartedAt, horizonDays, stopReasons = [], pagesWalked = null, rowsRead = null,
   cap = null, adapterVersion = null, complete = true, blocked = false, landedDateParameter = undefined, sentDateParameter = null,
+  sightingCount = null,
 } = {}) {
   const reasons = [...(stopReasons instanceof Set ? stopReasons : stopReasons || [])].map(reason => (typeof reason === 'string' ? reason : reason?.stopReason)).filter(Boolean);
   if (!searchKey || !runId || !complete || blocked || cap != null) return { claim: null, skipped: cap != null ? 'capped' : blocked ? 'blocked' : !complete ? 'incomplete' : 'no-key' };
@@ -328,6 +329,8 @@ export function buildCoverageClaim({
       pagesWalked: Number.isFinite(pagesWalked) ? pagesWalked : null,
       rowsRead: Number.isFinite(rowsRead) ? rowsRead : null,
       cap: null, timeZone: span.timeZone,
+      // Unique listings this walk saw for the search key: a later run serves the span only when it loads exactly this many sightings.
+      sightingCount: Number.isSafeInteger(sightingCount) && sightingCount >= 0 ? sightingCount : null,
       scrapedAt: new Date(runStartedAt).toISOString(),
     },
   };
@@ -443,7 +446,7 @@ const CLOSED_BASES = new Set(['closed-marker', 'both']);
  * everything after the gather, is untouched). Pure. `{ serve: true, fields }` or `{ serve: false, reason }`:
  * any refusal reads the detail live, exactly as an archive-off run does.
  */
-export function evaluateArchiveServe({ card, record, platform, now = Date.now() } = {}) {
+export function evaluateArchiveServe({ card, record, platform, now = Date.now(), fromArchive = false } = {}) {
   const no = reason => ({ serve: false, reason });
   if (!record || typeof record !== 'object') return no('no-record');
   if (record.kind === 'tombstone') return no('tombstone');
@@ -474,18 +477,20 @@ export function evaluateArchiveServe({ card, record, platform, now = Date.now() 
   // The detail read fills a blank card date (ZipRecruiter's JSON-LD datePosted). An absolute date the earlier read
   // recovered is what it would fill again, so it is served; a relative label cannot be carried to another day.
   let servedPosted = null;
-  if (!livePosted && collapse(archived.posted)) {
+  if (!fromArchive && !livePosted && collapse(archived.posted)) {
     if (archived.postedRecovered !== true || !DETAIL_FILLS_POSTED.has(platform) || !absolutePostedAt(archived.posted, platform)) return no('posted-recovered');
     servedPosted = archived.posted;
   }
   // A list chip the card cannot use is repaired (or cleared) by the live detail read. Only a salary the earlier read
   // recovered says what that repair gave, so without one the detail is read live.
   const archivedSalaryUsable = archived.salaryRecovered === true && parseSalaryToNumeric(archived.salary) > 0;
-  if (collapse(card?.salary) && !(parseSalaryToNumeric(card?.salary) > 0) && !archivedSalaryUsable) return no('salary-unresolved');
+  if (!fromArchive && collapse(card?.salary) && !(parseSalaryToNumeric(card?.salary) > 0) && !archivedSalaryUsable) return no('salary-unresolved');
   // ZipRecruiter's reconciliation can change a usable chip; one that differs from the salary the earlier read recovered is read live.
-  if (platform === 'ziprecruiter' && archivedSalaryUsable && parseSalaryToNumeric(card?.salary) > 0 && collapse(card.salary) !== collapse(archived.salary)) return no('salary-changed');
+  if (!fromArchive && platform === 'ziprecruiter' && archivedSalaryUsable && parseSalaryToNumeric(card?.salary) > 0 && collapse(card.salary) !== collapse(archived.salary)) return no('salary-changed');
   let dated = false;
-  if (!NO_TRUSTED_CARD_DATE.has(platform) && livePosted) {
+  // Coverage serving has no live card: the archived card is the card, so only whether its own label is a usable date matters.
+  if (fromArchive) dated = !NO_TRUSTED_CARD_DATE.has(platform) && Boolean(livePosted && parsePostedDate(livePosted, new Date(scrapedMs)));
+  else if (!NO_TRUSTED_CARD_DATE.has(platform) && livePosted) {
     const liveAt = parsePostedDate(livePosted, new Date(now));
     const archivedAt = parsePostedDate(archived.posted, new Date(scrapedMs));
     if (liveAt && archivedAt) {
@@ -561,6 +566,9 @@ export function createListingArchiveRun({
   });
   const sightings = []; // [{ sourceId, queryIndex, page, rank, key, posted }]
   const sightedKeys = new Map(); // sourceId -> Set(listingKey), for evidence
+  const weakSighted = new Map(); // sourceId -> cards shown without a usable listing key (a claim cannot name them)
+  let walkHorizons = {}; // sourceId -> days actually walked (gap lowering); absent = the request's own
+  const skippedPairs = new Set(); // `${sourceId}#${pairIndex}`: pairs this run did not walk
   const counts = { listings: 0, details: 0, tombstones: 0, sightings: 0, claims: 0, queued: 0, skippedNoReadTime: 0, skippedWeakKey: 0, skippedDerived: 0, skippedNoSearchKey: 0, sightingsDropped: 0 };
   const claimsSkipped = {};
   let snapshot = null;
@@ -677,7 +685,7 @@ export function createListingArchiveRun({
     if (typeof sourceId !== 'string' || !Number.isSafeInteger(queryIndex)) return;
     (Array.isArray(jobs) ? jobs : []).forEach((job, position) => {
       const key = archiveListingKey(job, sourceId);
-      if (!key) return;
+      if (!key) { weakSighted.set(sourceId, (weakSighted.get(sourceId) || 0) + 1); return; }
       if (!sightedKeys.has(sourceId)) sightedKeys.set(sourceId, new Set());
       sightedKeys.get(sourceId).add(key);
       if (sightings.length >= ARCHIVE_MAX_SIGHTINGS) { counts.sightingsDropped += 1; return; }
@@ -810,6 +818,11 @@ export function createListingArchiveRun({
         await new Promise(resolve => setImmediate(resolve));
       }
       counts.sightings = sightingRecords.length;
+      const sightedByKey = new Map();
+      for (const record of sightingRecords) {
+        if (!sightedByKey.has(record.searchKey)) sightedByKey.set(record.searchKey, new Set());
+        sightedByKey.get(record.searchKey).add(record.listingKey);
+      }
       const runComplete = !hasUnfinishedSources && collectionDisposition !== 'user-finished-partial' && collectionDisposition !== 'user-finished';
       const completed = new Set(completedSourceIds);
       const capped = new Set(cappedSourceIds);
@@ -822,17 +835,20 @@ export function createListingArchiveRun({
         const reasonList = [...(result.stopReasons instanceof Set ? result.stopReasons : result.stopReasons || [])];
         if (reasonList.some(reason => CAP_STOP_REASONS.has(typeof reason === 'string' ? reason : reason?.stopReason))) capped.add(sourceId);
         if (Number(result.errors) > 0) { claimsSkipped.errors = (claimsSkipped.errors || 0) + 1; continue; }
-        const horizonDays = windowDaysFor(sourceId);
+        // A card without a usable key cannot be named by a claim, and a dropped sighting leaves the span unprovable.
+        if (weakSighted.get(sourceId) > 0) { claimsSkipped['weak-key-sighting'] = (claimsSkipped['weak-key-sighting'] || 0) + 1; continue; }
+        if (counts.sightingsDropped > 0) { claimsSkipped['sightings-dropped'] = (claimsSkipped['sightings-dropped'] || 0) + 1; continue; }
+        const horizonDays = walkHorizonFor(sourceId);
         const sentDateParameter = ARCHIVE_DATE_KINDS[sourceId] === 'seconds' ? Math.floor(horizonDays * 86400) : horizonDays;
         const seenKeys = new Set();
         for (const [name, built] of keyByPair) {
-          if (!name.startsWith(`${sourceId}#`) || seenKeys.has(built.key)) continue;
+          if (!name.startsWith(`${sourceId}#`) || seenKeys.has(built.key) || skippedPairs.has(name)) continue;
           seenKeys.add(built.key);
           const { claim, skipped } = buildCoverageClaim({
             platform: sourceId, searchKey: built.key, runId, runStartedAt: startedAt, horizonDays,
             stopReasons: result.stopReasons, pagesWalked: result.pagesWalked, rowsRead: Array.isArray(result.jobs) ? result.jobs.length : null,
             cap: capped.has(sourceId) ? 1 : null, complete: runComplete && completed.has(sourceId),
-            blocked: !completed.has(sourceId), sentDateParameter,
+            blocked: !completed.has(sourceId), sentDateParameter, sightingCount: sightedByKey.get(built.key)?.size ?? 0,
           });
           if (claim) claims.push(claim); else claimsSkipped[skipped] = (claimsSkipped[skipped] || 0) + 1;
         }
@@ -886,6 +902,9 @@ export function createListingArchiveRun({
     return out;
   };
 
+  /** Days a source's walk actually covers: the request's own unless the coverage plan lowered it. */
+  const walkHorizonFor = (sourceId) => walkHorizons[sourceId] ?? windowDaysFor(sourceId);
+
   /** What `lastRunSavings.archive` records. */
   const summary = ({ endedAt = now() } = {}) => ({
     version: 1,
@@ -929,5 +948,15 @@ export function createListingArchiveRun({
     httpReadByKey.clear();
   };
 
-  return { startSnapshot, settleSnapshot, noteRead, noteSighting, writeSettled, finish, summary, lookup, close, keysByPlatform, prefillFromArchive, serveHttpRows, noteHttpRead };
+  /** The coverage plan's decision, which claims written at the end of the run must describe. */
+  const setWalkPlan = ({ horizonBySource = {}, skipped = [] } = {}) => {
+    walkHorizons = { ...horizonBySource };
+    skippedPairs.clear();
+    for (const name of skipped) skippedPairs.add(name);
+  };
+  const pairKey = (sourceId, pairIndex) => keyByPair.get(`${sourceId}#${pairIndex}`)?.key ?? null;
+  /** This run's sightings, for the passive comparison against earlier claims. */
+  const sightingsView = () => sightings.map(entry => ({ ...entry, searchKey: keyByPair.get(`${entry.sourceId}#${entry.queryIndex}`)?.key ?? null }));
+
+  return { startedAt, startSnapshot, settleSnapshot, noteRead, noteSighting, writeSettled, finish, summary, lookup, close, keysByPlatform, prefillFromArchive, serveHttpRows, noteHttpRead, setWalkPlan, walkHorizonFor, pairKey, sightingsView, hasPairKey: (sourceId, pairIndex) => keyByPair.has(`${sourceId}#${pairIndex}`) };
 }

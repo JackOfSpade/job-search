@@ -239,6 +239,7 @@ import job_coordinator_mixed_dates from './tests/job-coordinator-mixed-dates.js'
 import job_listing_archive from './tests/job-listing-archive.js';
 import job_archive_detail_reuse from './tests/job-archive-detail-reuse.js';
 import job_archive_other_platforms from './tests/job-archive-other-platforms.js';
+import job_archive_coverage from './tests/job-archive-coverage.js';
 import job_coordinator_main_run from './tests/job-coordinator-main-run.js';
 import job_coordinator_recovery from './tests/job-coordinator-recovery.js';
 import job_coordinator_renderer_node from './tests/job-coordinator-renderer-node.js';
@@ -562,6 +563,7 @@ const testGroups = [
   ['job-listing-archive.js', job_listing_archive],
   ['job-archive-detail-reuse.js', job_archive_detail_reuse],
   ['job-archive-other-platforms.js', job_archive_other_platforms],
+  ['job-archive-coverage.js', job_archive_coverage],
   ['job-coordinator-main-run.js', job_coordinator_main_run],
   ['job-coordinator-recovery.js', job_coordinator_recovery],
   ['job-coordinator-renderer-node.js', job_coordinator_renderer_node],
