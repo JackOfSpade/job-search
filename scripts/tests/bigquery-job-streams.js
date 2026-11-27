@@ -713,7 +713,7 @@ export default [{
     await timed.wait();
     assert.ok(Date.now() - started < 1000, 'a stuck closer does not hold the release');
     const main = fs.readFileSync(path.resolve('shared/electron/main.js'), 'utf8');
-    assert.match(main, /addAppModule\(\{ shutdown: async \(\) => \{[\s\S]*?await quitWorkGate\.wait\(\);[\s\S]*?await quitWorkGate\.trackRelease\([\s\S]*?await releaseBigQueryFolders\(\{\s*budgetMs: quitWorkGate\.releaseBudgetMs\(\)/);
+    assert.match(main, /addAppModule\(\{ shutdown: async \(\) => \{[\s\S]*?await quitWorkGate\.wait\(\);[\s\S]*?await quitWorkGate\.trackRelease\([\s\S]*?const budgetMs = quitWorkGate\.releaseBudgetMs\(\);[\s\S]*?await releaseBigQueryFolders\(\{\s*budgetMs, /);
     assert.match(main, /quitWorkGate\.begin\(\);\s*const claudeRunnerStop = shutdownAppModules\(\);/);
     assert.match(main, /closeAllPages\(\),\s*closeStealthBrowser\(true\),\s*stopAppModules\(\),\s*\]\)\.finally\(\(\) => quitWorkGate\.workStopped\(\)\);/);
     assert.match(main, /const backstop = quitWorkGate\.backstop\(\);[\s\S]*?await Promise\.race\(\[cleanup\(\), backstop\.done\]\);/);

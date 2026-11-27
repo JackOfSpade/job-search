@@ -8,6 +8,7 @@ import { addAppModule, appJobHandlerDefaults, appJobHandlerGroups, appModules, r
 import { bigQueryMirrorDisabledByEnv, startBigQueryMirror, stopBigQueryMirror } from './bigquery/bigQueryMirror.js';
 import { startBigQueryChecks } from './ipc/bigQueryChecks.js';
 import { openJobAppBigQueryFolders, releaseBigQueryFolders } from './bigquery/bigQueryFolderStore.js';
+import { bigQueryQuitLogPath, startBigQueryQuitLog } from './bigquery/bigQueryQuitLog.js';
 import { QUIT_RELEASE_BACKSTOP_MS, QUIT_WORK_BACKSTOP_MS, createQuitWorkGate } from './quitWorkGate.js';
 import { createQuitSavingWindow } from './quitSavingWindow.js';
 import { configureCareerSnapshotDataRoot } from './ipc/jobs/careerInput.js';
@@ -1393,12 +1394,22 @@ if (!gotTheLock) {
               const saving = createQuitSavingWindow({
                 createWindow: options => new BrowserWindow(options), log: line => logger.warn(line),
               });
+              // The logger dies with the process; this file tells the next bug report how the save went.
+              const budgetMs = quitWorkGate.releaseBudgetMs();
+              const quitLog = startBigQueryQuitLog({ file: bigQueryQuitLogPath(app.getPath('userData')), app: appRole(), budgetMs });
+              const startedAt = Date.now();
               try {
                 await releaseBigQueryFolders({
-                  budgetMs: quitWorkGate.releaseBudgetMs(), log: line => logger.warn(line), onProgress: saving.update,
+                  budgetMs, onProgress: saving.update,
+                  log: (line) => { logger.warn(line); quitLog.line(line); },
+                  onStoreDone: quitLog.store,
                   otherAppRunning: () => ['job-search', 'job-board'].some(role => role !== appRole() && isAppRunning(sharedRoot, role)),
                 });
                 await stopBigQueryMirror();
+                quitLog.end({ ms: Date.now() - startedAt });
+              } catch (error) {
+                quitLog.end({ ms: Date.now() - startedAt, ok: false, error });
+                throw error;
               } finally { saving.close(); }
             });
           } });

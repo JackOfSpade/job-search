@@ -84,6 +84,7 @@ import { describeBoardMergeInputs } from '../../src/utils/jobBoardMergeSummary.j
 import { scrapeAlarmsMarkdown } from './scrapeAlarms.js';
 import { bigQueryChecksMarkdown } from './bigQueryChecks.js';
 import { bigQueryTimingsMarkdown } from '../bigquery/bigQueryTimings.js';
+import { bigQueryQuitLogMarkdown, bigQueryQuitLogPath } from '../bigquery/bigQueryQuitLog.js';
 
 // Captured at module load: the moment this code first ran in the main process.
 // Used to detect when a user edits a source file but forgets to restart
@@ -2915,7 +2916,7 @@ Not applicable: this app runs no searches. Its Boards read saved listing streams
 ## Issue Description
 ${description}
 ${filterSummaryMarkdown}
-${scrapeAlarmsMarkdown(undefined, jobSourceHealth)}${bigQueryChecksMarkdown()}${bigQueryTimingsMarkdown()}
+${scrapeAlarmsMarkdown(undefined, jobSourceHealth)}${bigQueryChecksMarkdown()}${bigQueryTimingsMarkdown()}${bigQueryQuitLogMarkdown(bigQueryQuitLogPath(app.getPath('userData')))}
 ## Application State Summary
 - Nodes: ${sectionOmitted('nodes') ? '*(omitted by filter code)*' : (nodes ? nodes.length : 0)}
 - Edges: ${sectionOmitted('edges') ? '*(omitted by filter code)*' : (edges ? edges.length : 0)}

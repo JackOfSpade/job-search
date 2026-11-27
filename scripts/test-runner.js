@@ -20,6 +20,7 @@ import bigquery_store from './tests/bigquery-store.js';
 import bigquery_job_streams from './tests/bigquery-job-streams.js';
 import bigquery_record_set from './tests/bigquery-record-set.js';
 import bigquery_quit_progress from './tests/bigquery-quit-progress.js';
+import bigquery_quit_log from './tests/bigquery-quit-log.js';
 import bigquery_seen_history from './tests/bigquery-seen-history.js';
 import bigquery_board_listings from './tests/bigquery-board-listings.js';
 import bigquery_query_shape from './tests/bigquery-query-shape.js';
@@ -349,6 +350,7 @@ const testGroups = [
   ['bigquery-job-streams.js', bigquery_job_streams],
   ['bigquery-record-set.js', bigquery_record_set],
   ['bigquery-quit-progress.js', bigquery_quit_progress],
+  ['bigquery-quit-log.js', bigquery_quit_log],
   ['bigquery-seen-history.js', bigquery_seen_history],
   ['bigquery-board-listings.js', bigquery_board_listings],
   ['bigquery-query-shape.js', bigquery_query_shape],

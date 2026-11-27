@@ -1289,7 +1289,8 @@ const FOLDER_RELEASE_RANK = 2;
  * backstop). `onProgress(snapshot)` follows each store's push
  * (bigQueryReleaseProgress.js). Never throws.
  */
-export async function releaseBigQueryFolders({ budgetMs = Infinity, onProgress = null, ...options } = {}) {
+// `onStoreDone({ store, result, ms, error })` hears each store as it finishes (the quit's durable log, bigQueryQuitLog.js).
+export async function releaseBigQueryFolders({ budgetMs = Infinity, onProgress = null, onStoreDone = null, ...options } = {}) {
   const deadline = Date.now() + budgetMs;
   const results = [];
   // The app's quit passes no client; without one nothing could load or be
@@ -1305,10 +1306,13 @@ export async function releaseBigQueryFolders({ budgetMs = Infinity, onProgress =
   progress?.plan(queue.map(({ spec }) => spec.store));
   for (const { spec, records } of queue) {
     let result = null;
+    const startedAt = Date.now();
+    let failure = null;
     try {
       result = await (records ? releaseBigQueryRecordSet : releaseBigQueryFolder)(spec, { ...options, deadline, progress: progress?.forStore(spec.store) ?? null });
       results.push(result);
-    } catch (error) { options.log?.(`[bigquery] ${spec.store}: release failed: ${error?.message || error}`); }
+    } catch (error) { failure = error; options.log?.(`[bigquery] ${spec.store}: release failed: ${error?.message || error}`); }
+    try { onStoreDone?.({ store: spec.store, result, ms: Date.now() - startedAt, error: failure }); } catch { /* a listener cannot stop the release */ }
     progress?.finish(spec.store, result);
     if (records) forgetBigQueryRecordSet(spec);
     else {
