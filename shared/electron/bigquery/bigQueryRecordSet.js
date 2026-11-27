@@ -27,11 +27,17 @@
  * (continued over later quits if it does not fit) and ends it with a `__gen`
  * marker; rebuilds read only from the newest complete generation onward.
  *
- * A spec is { store, scope, file, codec, shared?, fileLock?, rank? }:
+ * A spec is { store, scope, file, codec, shared?, fileLock?, withFile?, rank? }:
  *   codec.decode(text) -> [{ type, id, text }] in file order (throws on a file
  *                         it cannot read, which keeps the file)
  *   codec.encode(records) -> file text, or null for "no file"
  *   codec.merge(base, stray) -> records (G0.2; without it a stray file stops the open)
+ *   codec.orderGroup(type) -> the group whose order the seq rule keeps (default
+ *                         one group for the whole file), or null for a type
+ *                         whose place in the file carries no meaning (its seq
+ *                         is kept once given, and never re-sent for order)
+ *   withFile(fn)        runs fn in turn with the runtime's own writes to the
+ *                         file (in place of the cross-process `fileLock`)
  * State: <outbox>/records/<sha256(store\nscope)[0:24]>.json, with the folder
  * store's leases and cross-process lock.
  */
@@ -112,7 +118,11 @@ function alive(pid) {
 
 const liveLeases = (leases, isAlive) => leases.filter(lease => lease && isAlive(lease.pid));
 
-const withFileLock = (spec, fn) => (spec.fileLock ? withCrossProcessLock(spec.fileLock, fn, FILE_LOCK) : fn());
+const withFileLock = (spec, fn) => {
+  if (typeof spec.withFile === 'function') return spec.withFile(fn);
+  return spec.fileLock ? withCrossProcessLock(spec.fileLock, fn, FILE_LOCK) : fn();
+};
+const orderGroupOf = (spec, type) => (typeof spec.codec.orderGroup === 'function' ? spec.codec.orderGroup(type) : '');
 
 /** The local file decoded: { text, sha, records: [{ type, id, text }] } with one entry per id, or null when absent. */
 async function readLocal(spec) {
@@ -464,8 +474,12 @@ async function sendPlans(spec, client, state, stateFile, plans, deadline) {
  * Release this process's hold on a record set. Resolves to
  * { store, scope, outcome: 'in-use' | 'unchanged' | 'pushed' | 'kept', pushed, deleted, kept }.
  * `forceGeneration` writes every live record again as the next generation.
+ * `removed`: the store itself was deleted (a deleted Board). Every record gets
+ * a tombstone (nothing in BigQuery is removed) and the state records the scope
+ * as removed. `verify(records)` (the migration) runs once every row is
+ * confirmed and before the file is deleted; false keeps the file.
  */
-export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, deadline = Infinity, log = () => {}, otherAppRunning = () => false, forceGeneration = false } = {}) {
+export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, deadline = Infinity, log = () => {}, otherAppRunning = () => false, forceGeneration = false, removed = false, verify = null } = {}) {
   const { file, lock } = statePaths(spec);
   const outcome = (name, extra = {}) => ({ store: spec.store, scope: scopeOf(spec), outcome: name, pushed: 0, deleted: 0, kept: 0, ...extra });
   return withCrossProcessLock(lock, async () => {
@@ -487,7 +501,7 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
           if (present?.has(entry.key)) { adopt(state.manifest, id, entry); delete candidates[id]; }
         }
       }
-      const local = await withFileLock(spec, () => readLocal(spec));
+      const local = removed ? { text: null, sha: null, records: [] } : await withFileLock(spec, () => readLocal(spec));
       if (!local) {
         // The runtime never deletes the file, so an absent file is not taken as
         // "every record removed": nothing is pushed and nothing is tombstoned.
@@ -510,8 +524,11 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
       // Diff in file order (the seq rule keeps that order exactly).
       const plans = [];
       const seen = new Set();
-      let last = -1;
+      // One `last` per order group; a type with no group keeps any seq it holds.
+      const lastByGroup = new Map();
       for (const record of local.records) {
+        const group = orderGroupOf(spec, record.type);
+        const last = group === null ? -Infinity : (lastByGroup.get(group) ?? -1);
         const id = idKey(record.type, record.id);
         seen.add(id);
         const sha = textHash(record.text);
@@ -519,16 +536,16 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
         const waiting = candidates[id];
         if (waiting && !waiting.deleted && waiting.sha === sha && waiting.seq > last && waiting.gen === rowGen) {
           plans.push({ ...waiting, type: record.type, id: record.id, text: record.text });
-          last = waiting.seq;
+          if (group !== null) lastByGroup.set(group, waiting.seq);
           continue;
         }
         const keepSeq = Boolean(held) && held.seq > last;
         // Unchanged, unless an unconfirmed row for it may still land, or a generation needs it rewritten.
-        if (held && held.sha === sha && keepSeq && !waiting && (gen === null || held.gen === gen)) { last = held.seq; continue; }
+        if (held && held.sha === sha && keepSeq && !waiting && (gen === null || held.gen === gen)) { if (group !== null) lastByGroup.set(group, held.seq); continue; }
         const seq = keepSeq ? held.seq : ++state.seqMax;
         const rev = gen !== null && held && held.sha === sha && keepSeq && !waiting ? held.rev : ++state.revMax;
         plans.push({ type: record.type, id: record.id, text: record.text, sha, seq, rev, gen: rowGen, at: stamp, deleted: false });
-        last = seq;
+        if (group !== null) lastByGroup.set(group, seq);
       }
       const gone = new Set([...Object.keys(state.manifest), ...Object.keys(candidates).filter(id => candidates[id]?.key && !candidates[id].deleted)]);
       for (const id of gone) {
@@ -571,17 +588,23 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
         await writeState(file, state);
         return outcome('kept', { pushed, kept: 1 });
       }
+      if (typeof verify === 'function' && !(await verify(local.records))) {
+        log(`[bigquery] ${spec.store}: the copy BigQuery rebuilds does not match ${spec.file}; it stays on disk.`);
+        await writeState(file, state);
+        return outcome('kept', { pushed, kept: 1 });
+      }
 
       // Every row is in BigQuery: record that, then delete the file only if it
       // is still what was pushed (G1.3).
       delete state.pending;
       state.pushedAt = stamp;
+      if (removed) state.removedAt = stamp;
       state.deleting = true;
       await writeState(file, state);
       let deleted = 0;
       await withFileLock(spec, async () => {
         const now_ = await fs.promises.readFile(spec.file, 'utf8').catch(error => (error?.code === 'ENOENT' ? null : Promise.reject(error)));
-        if (now_ !== null && sha256(now_) === local.sha) { await removeLocal(spec); deleted = 1; }
+        if (now_ !== null && (removed || sha256(now_) === local.sha)) { await removeLocal(spec); deleted = 1; }
       });
       delete state.deleting;
       // Written meanwhile: it stays, opens as 'disk' next start, and is pushed next quit.

@@ -4,7 +4,11 @@
  * (with --load) load every queued batch. Safe to repeat: rows already loaded
  * are skipped by their dedup keys. See docs/bigquery-storage-design.md.
  *
- *   node scripts/bigquery-backfill.mjs [--load] [--canvas-dir <dir>]... [--no-test-runs]
+ *   node scripts/bigquery-backfill.mjs [--load] [--canvas-dir <dir> --include-hot-stores]... [--no-test-runs]
+ *       --canvas-dir is read only with --include-hot-stores: a canvas folder holds
+ *       the Board listing files and per-canvas history CSVs, which live in
+ *       BigQuery's hot_records/files tables now (docs/bigquery-storage-design.md,
+ *       "Backfill guard"); copying them into the frozen tables would be a second copy.
  *   node scripts/bigquery-backfill.mjs --load-only     # just flush the outbox
  *
  * Uses Google application-default credentials (gcloud auth application-default login).
@@ -38,8 +42,10 @@ if (runningApps.length && !flag('--load-only')) {
 configureBigQueryOutbox({ root: sharedRoot, app: 'backfill', maxBytes: Infinity });
 
 if (!flag('--load-only')) {
+  const canvasDirs = flag('--include-hot-stores') ? values('--canvas-dir') : [];
+  if (values('--canvas-dir').length && !canvasDirs.length) console.log('--canvas-dir skipped: the Board listing files there are a hot store (add --include-hot-stores to copy them anyway).');
   const counts = await runBigQueryBackfill({
-    sharedRoot, userDataDirs, canvasDirs: values('--canvas-dir'), aiTestRunsDirs, log: line => console.log(line),
+    sharedRoot, userDataDirs, canvasDirs, aiTestRunsDirs, log: line => console.log(line),
   });
   console.log('queued rows by table:', counts);
 }

@@ -34,7 +34,7 @@ const ms = value => Date.parse(value?.value ?? value);
 
 // An in-memory `hot_records` (and `records`) table. Each query is recognised
 // by its leading comment and answered the way the SQL would.
-function fakeHotBigQuery({ frozenVerdictKeys = [] } = {}) {
+export function fakeHotBigQuery({ frozenVerdictKeys = [] } = {}) {
   const rows = [];
   const queries = [];
   const fake = {

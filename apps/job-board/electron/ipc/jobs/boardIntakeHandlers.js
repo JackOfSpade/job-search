@@ -22,6 +22,7 @@ import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedA
 import { coordinatorIdsForStreams, readJobCoordinatorRegistry } from '../../../../../shared/electron/ipc/jobCoordinatorRegistry.js';
 import { BOARD_INTAKE_LISTINGS_PER_BATCH, BOARD_INTAKE_BATCHES_AT_ONCE, boardMemberRun, boardRowJudgedByOtherPlan, boardRowMatchedMembers, runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
 import { appendBoardListingRecords, boardListingStorePath, compactBoardListingStore, loadBoardListingState, removeBoardListingStore, summarizeBoardListingState } from './boardListingStore.js';
+import { ensureBoardListingStore, releaseRemovedBoardListingStore } from './boardListingRecordSet.js';
 import { getScopedJobsTelemetry } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { UNSCORED_FALLBACK_SCORE, officialPostingConsumerJobs, restoreOfficialPostingConsumerIdentity, scoreRowsOnCareerRecord } from '../../../../../shared/electron/ipc/jobs/scoring.js';
 import { hasResolvedJobDescription } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
@@ -173,6 +174,7 @@ export function registerBoardIntakeHandlers(ctx) {
   handleSafe('board-intake-step', async (_event, { canvasFilePath, nodeId, streamIds, deletedKeys = [], careerSnapshotId = null, reevaluate = null } = {}, signal) => {
     const storePath = boardListingStorePath(canvasFilePath, nodeId);
     if (!storePath) return { success: false, error: 'Save this canvas before the Job Board can take listings.' };
+    await ensureBoardListingStore(storePath);
     const deps = intakeDeps({ canvasFilePath, storePath, nodeId, signal });
     const state = await loadBoardListingState(storePath);
     const boardCareer = typeof careerSnapshotId === 'string' && careerSnapshotId ? careerSnapshotId : null;
@@ -244,6 +246,7 @@ export function registerBoardIntakeHandlers(ctx) {
   handleSafe('board-intake-state', async (_event, { canvasFilePath, nodeId, includeRows = false, known = null } = {}) => {
     const storePath = boardListingStorePath(canvasFilePath, nodeId);
     if (!storePath) return { success: true, summary: summarizeBoardListingState(null), statuses: {}, rows: [], filtered: [] };
+    await ensureBoardListingStore(storePath);
     const state = await loadBoardListingState(storePath);
     // Copying every listing to the window for nothing freezes it for a moment each time.
     const revision = { id: state.id, all: state.revision, rows: state.rowsRevision };
@@ -286,6 +289,7 @@ export function registerBoardIntakeHandlers(ctx) {
   handleSafe('record-board-shown-listings', async (_event, { canvasFilePath, nodeId, shown = [] } = {}) => {
     const storePath = boardListingStorePath(canvasFilePath, nodeId);
     if (!storePath) return { success: false, error: 'Save this canvas before listings can be recorded as seen.' };
+    await ensureBoardListingStore(storePath);
     const state = await loadBoardListingState(storePath);
     const text = value => (typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim().slice(0, 2000) : '');
     const rows = [];
@@ -316,7 +320,9 @@ export function registerBoardIntakeHandlers(ctx) {
   handleSafe('board-intake-forget', async (_event, { canvasFilePath, nodeId, streamId = null, removeBoard = false } = {}) => {
     const storePath = boardListingStorePath(canvasFilePath, nodeId);
     if (!storePath) return { success: true };
-    if (removeBoard === true) await removeBoardListingStore(storePath);
+    await ensureBoardListingStore(storePath);
+    // A removed Board's records get tombstones in BigQuery (nothing there is deleted).
+    if (removeBoard === true) { await removeBoardListingStore(storePath); await releaseRemovedBoardListingStore(storePath, { log: line => logger.warn(line) }); }
     else if (typeof streamId === 'string' && streamId) await appendBoardListingRecords(storePath, [{ t: 'forget', streamId }], { now: Date.now() });
     return { success: true };
   });

@@ -850,6 +850,44 @@ store disappears behind the stray file. Two guards, both required:
     release.
   - A job body is at most a few hundred KB, a small fraction of the 100 MB
     row limit.
+- **Built 2026-11-27** (`boardListingRecordSet.js` codec, spec and
+  `ensureBoardListingStore`; `boardListingHotMove.js` migration, both in
+  `apps/job-board/electron/ipc/jobs/`; `compactedBoardListingRecords`,
+  `foldBoardListingText` and `withBoardListingStoreFile` in
+  `boardListingStore.js`; tests `scripts/tests/bigquery-board-listings.js`).
+  Differences from the text above:
+  - No separate prefetch: the Board node asks `board-intake-state` as soon as
+    it mounts, which opens that Board, so only the Boards in the open canvas
+    are fetched, as the window opens. Nothing scans state files.
+  - The record set gained `codec.orderGroup`: run, row, status and pos each
+    keep their own order with the `seq` rule, and job bodies have none, so a
+    new run (written before the rows in a compacted file) or a new job body
+    does not re-send every later record. `spec.withFile` runs the record set's
+    file reads, rebuild and delete in turn with the runtime's own writes.
+  - G0.1 for Boards: a run that does not open BigQuery (BigQuery off, the dev
+    runtime, the smoke test) refuses a Board whose state file exists in the
+    real shared root's outbox (`defaultSharedAppDataRoot()`), since Board
+    files live beside the canvas and the throwaway shared root does not cover
+    them; a Board BigQuery has never held works locally as before.
+  - A Board released at quit (or removed) is not opened again by the same
+    process; a call then fails instead of rebuilding during quit.
+  - `removeBoard` releases with `removed: true` (a tombstone per record,
+    `removedAt` in the state). Nothing in the renderer calls it yet.
+  - The rebuild still holds the whole store in memory and writes the file in
+    one go (no line-by-line paging into the file); about 2x the live size.
+  - Dry runs not recorded: `hot_records` does not exist yet (it is created by
+    the first load), so `--measure` reports the record-set queries as failed
+    until then. Expected: the rebuild reads the live set (about 155 MB now)
+    up to about 3x with the generation rule; generations and present queries
+    bill the 10 MiB minimum.
+  Migration: the new build's quits push a Board on disk (it opens as `disk`;
+  the first 155 MB push spans quits). `node --max-old-space-size=6144
+  scripts/bigquery-move-hot.mjs [--workspace <dir>]` step 4 pushes every
+  `*.board-listings.*.jsonl` in the workspace folder as generation 1 with no
+  deadline, rebuilds it and compares folds before the release deletes it.
+  Not run against the real data yet. `bigquery-backfill.mjs` reads
+  `--canvas-dir` only with `--include-hot-stores`.
+
 - **Open owner decision: Board growth.** The live set has no age limit and
   grows by about 3.8k keys, roughly 60 MB of job bodies, per scrape day.
   This is already true of the local file (281 MB in 2.6 days). After a month

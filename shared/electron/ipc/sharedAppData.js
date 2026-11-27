@@ -26,6 +26,15 @@ export function configureSharedAppDataRoot(root) {
 
 export function sharedAppDataRoot() {
   if (configuredRoot) return configuredRoot;
+  return defaultSharedAppDataRoot();
+}
+
+/**
+ * The real shared root under appData, even when a run names another one (a
+ * run that does not open the BigQuery stores works in a throwaway root, and
+ * uses this to see whether a store it must not write lives in BigQuery).
+ */
+export function defaultSharedAppDataRoot() {
   try {
     const appData = app?.getPath?.('appData');
     return typeof appData === 'string' && path.isAbsolute(appData) ? path.join(appData, SHARED_APP_DATA_FOLDER) : null;

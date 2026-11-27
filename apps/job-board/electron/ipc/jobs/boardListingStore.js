@@ -39,7 +39,6 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { listingContentText } from '../../../../../shared/src/utils/listingContent.js';
 import { normalizeJobListingStreamPosition } from '../../../../../shared/electron/ipc/jobListingStream.js';
-import { mirrorBoardListingRecords } from '../../../../../shared/electron/bigquery/bigQueryStoreHooks.js';
 
 export const BOARD_LISTING_STATES = Object.freeze(['scored', 'filtered', 'waiting', 'unscored', 'dropped']);
 export const BOARD_LISTING_DROP_REASONS = Object.freeze(['seen', 'applied', 'deleted', 'language', 'role', 'settings']);
@@ -214,11 +213,7 @@ export async function loadBoardListingState(storePath) {
   if (cached?.signature === signature) return cached.state;
   const state = emptyBoardListingState();
   if (signature !== 'absent') {
-    const text = await fs.promises.readFile(storePath, 'utf8');
-    for (const line of text.split('\n')) {
-      if (!line.trim()) continue;
-      try { applyRecord(state, JSON.parse(line)); } catch { /* a line torn by a crash */ }
-    }
+    foldBoardListingText(await fs.promises.readFile(storePath, 'utf8'), state);
   }
   cache.set(storePath, { signature, state });
   return state;
@@ -262,9 +257,55 @@ export async function appendBoardListingRecords(storePath, records, { now } = {}
       await handle.close();
     }
     for (const record of stamped) applyRecord(state, record);
-    mirrorBoardListingRecords(storePath, stamped);
     cache.set(storePath, { signature: await fileSignature(storePath), state });
     return state;
+  });
+}
+
+/**
+ * The newest record per key of a folded Board record, in the order a compacted
+ * file holds them: runs, rows, statuses, then positions (never a position
+ * ahead of its rows). Records with no time of their own are stamped `at`.
+ * Compaction writes these lines, and the BigQuery codec
+ * (boardListingRecordSet.js) maps them to records and back, so a Board rebuilt
+ * from BigQuery is exactly a compacted file.
+ */
+export function compactedBoardListingRecords(state, at) {
+  const lines = [];
+  for (const [key, run] of state.runs) {
+    const [streamId, runId] = key.split('\n');
+    lines.push({ t: 'run', streamId, runId, run, at });
+  }
+  for (const row of state.rows.values()) {
+    lines.push({ t: 'row', key: row.key, streamId: row.streamId, runId: row.runId, state: row.state,
+      ...(row.reason ? { reason: row.reason } : {}), mark: row.mark, ...(row.planKey ? { planKey: row.planKey } : {}),
+      ...(row.verdicts ? { verdicts: row.verdicts } : {}), ...(row.scores ? { scores: row.scores } : {}),
+      ...(row.originMemberId ? { originMemberId: row.originMemberId } : {}),
+      ...(row.job ? { job: row.job } : {}), at: row.at || at });
+  }
+  for (const [streamId, status] of state.statuses) lines.push({ t: 'status', streamId, status, at });
+  // Positions last, as in every append: never a position ahead of its rows.
+  for (const [streamId, position] of state.positions) lines.push({ t: 'pos', streamId, position, at });
+  return lines;
+}
+
+/** Fold the text of a Board file (newest record per key wins; a torn line is skipped). */
+export function foldBoardListingText(text, state = emptyBoardListingState()) {
+  for (const line of String(text || '').split('\n')) {
+    if (!line.trim()) continue;
+    try { applyRecord(state, JSON.parse(line)); } catch { /* a line torn by a crash */ }
+  }
+  return state;
+}
+
+/**
+ * Run `work` in turn with this process's writes to the Board file, then drop
+ * the folded copy (the file may have been rebuilt, pushed or deleted).
+ * The BigQuery record set reads, rebuilds and deletes the file through it.
+ */
+export function withBoardListingStoreFile(storePath, work) {
+  return serialized(storePath, async () => {
+    try { return await work(); } finally { cache.delete(storePath); }
   });
 }
 
@@ -279,21 +320,7 @@ export async function compactBoardListingStore(storePath, { now, minRecords = 20
     const state = await loadBoardListingState(storePath);
     const needed = state.rows.size + state.positions.size + state.runs.size + state.statuses.size;
     if (state.records < minRecords || state.records < needed * ratio) return false;
-    const lines = [];
-    for (const [key, run] of state.runs) {
-      const [streamId, runId] = key.split('\n');
-      lines.push({ t: 'run', streamId, runId, run, at });
-    }
-    for (const row of state.rows.values()) {
-      lines.push({ t: 'row', key: row.key, streamId: row.streamId, runId: row.runId, state: row.state,
-        ...(row.reason ? { reason: row.reason } : {}), mark: row.mark, ...(row.planKey ? { planKey: row.planKey } : {}),
-        ...(row.verdicts ? { verdicts: row.verdicts } : {}), ...(row.scores ? { scores: row.scores } : {}),
-        ...(row.originMemberId ? { originMemberId: row.originMemberId } : {}),
-        ...(row.job ? { job: row.job } : {}), at: row.at || at });
-    }
-    for (const [streamId, status] of state.statuses) lines.push({ t: 'status', streamId, status, at });
-    // Positions last, as in every append: never a position ahead of its rows.
-    for (const [streamId, position] of state.positions) lines.push({ t: 'pos', streamId, position, at });
+    const lines = compactedBoardListingRecords(state, at);
     const tmp = `${storePath}.${process.pid}.compact.tmp`;
     const handle = await fs.promises.open(tmp, 'w', 0o600);
     try {
