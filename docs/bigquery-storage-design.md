@@ -34,8 +34,9 @@ write site (local store) ──► mirror hook (sync, no network, never throws)
 ```
 
 - **Local disk is the runtime store.** No run reads BigQuery or waits on it. A
-  hook only builds rows and queues them in memory, so the apps work offline
-  unchanged.
+  hook only builds rows and queues them in memory. The exception is the
+  BigQuery-only folders (below): they are rebuilt from BigQuery at app start
+  and pushed once at quit.
 - **Outbox.** The outbox lives under the shared root
   (`~/Library/Application Support/infinite-canvas-shared/bigquery-outbox/`), so
   both apps feed one queue. Appends, seals and state writes take
@@ -124,17 +125,17 @@ a hook at their write site and were backfilled once.
 | Jobs history v2 | `<shared>/jobs.jobs-history.v2.csv` | (not yet created) | rewritten per judged/shown batch | **Disk + BQ** | `jobs_history` |
 | History staging receipt | `<history>.pending.json` | <1 KB | per displayed run | Disk only (in-flight) | — |
 | Role-screen verdicts | `<shared>/job-role-screen-verdicts.json` (older: per-app userData) | 1.7–2.3 MB | whole file rewritten per screening pass; LRU cap 20k | **Disk + BQ** | `records` / `role-screen-verdicts` |
-| Research cache | `<shared>/company-research-cache.json` | (not yet created) | merge-rewrite per burst of answers | **Disk + BQ** | `records` / `company-research-cache` |
+| Research cache | `<shared>/company-research-cache.json` | (not yet created) | merge-rewrite per burst of answers | **BigQuery only** between runs (folder) | `files` / `folder:infinite-canvas-shared/company-research-cache.json`; backfill rows in `records` / `company-research-cache` |
 | Coordinator registry | `<shared>/job-coordinators.json` | <10 KB | on membership change | **Disk + BQ** | `records` / `job-coordinators` |
-| Career snapshots | `<shared>/career-snapshot-store/career-snapshots/<id>.json` | 7.8 MB | create-once per approved import | **Disk + BQ** | `files` / `career-snapshots` |
-| Career incremental / clean layers | `<shared>/career-snapshot-store/{incremental-compilations,clean-layers}` | small | optimization caches | Disk only (derived) | — |
+| Career snapshots | `<shared>/career-snapshot-store/career-snapshots/<id>.json` | 7.8 MB | create-once per approved import | **BigQuery only** between runs (folder) | `files` / `folder:infinite-canvas-shared/career-snapshot-store`; backfill rows in `files` / `career-snapshots` |
+| Career incremental / clean layers | `<shared>/career-snapshot-store/{incremental-compilations,clean-layers}` | small | optimization caches | **BigQuery only** between runs (part of the career-snapshot folder) | `files` / `folder:infinite-canvas-shared/career-snapshot-store` |
 | App presence | `<shared>/apps/<role>.json` | bytes | every few seconds | Disk only (hot) | — |
 | Run staging / manifest / last-run | `<canvasDir>/<base>.jobs-staging*.jsonl`, `.jobs-run*.json`, `.jobs-last-run*.json` | transient | many writes per run; deleted on clean finish | Disk only (in-flight; raw rows reach job streams) | — |
 | Board listing store | `<canvasDir>/<base>.board-listings.<h>.<h>.jsonl` | ~20 MB | appended per judged batch; compacted | **Disk + BQ** (rows, run, status; `pos` stays local) | `records` / `board-listings` |
 | AI usage log | was `<userData>/claude-task-usage.jsonl` | 0.3–4.2 MB (moved) | one line per AI call (≈260–4,100/day) | **BigQuery only** | `records` / `claude-task-usage` |
 | AI replay samples | was `<userData>/ai-replay-samples/<task>/*.json` | 1.6–46 MB (moved) | one ~51 KB sample per AI call | **BigQuery only, sampled** (≤12/task/day/app) | `records` / `ai-replay-samples` |
-| Official postings | `<userData>/official-postings/{aliases,texts}` (judge log: BigQuery only) | 27–28 MB | per resolved posting / per judge call | **Disk + BQ**; judge log **BigQuery only** | `records` / `official-posting-records`, `official-posting-judgments`; `files` / `official-posting-texts` |
-| Application improvement | `<userData>/application-improvement/` | 8 MB | per generate/save | **Disk + BQ** | `records` / `application-edit-pairs`, `-summaries`, `career-imports`; backfill also copies archive/reviews files |
+| Official postings | `<userData>/official-postings/{aliases,texts}` (judge log: BigQuery only) | 27–28 MB | per resolved posting / per judge call | **BigQuery only** between runs (folder); judge log **BigQuery only** | `files` / `folder:<app>/official-postings`; judge log `records` / `official-posting-judgments`; backfill rows in `records` / `official-posting-records`, `files` / `official-posting-texts` |
+| Application improvement | `<userData>/application-improvement/` | 8 MB | per generate/save | **BigQuery only** between runs (folder) | `files` / `folder:<app>/application-improvement`; backfill rows in `records` / `application-edit-pairs`, `-summaries`, `career-imports` |
 | Requirements carry | `<userData>/local-ai-requirements-carry/<job>.json` | 0.6 MB | per converged audit; 30-day retention | **Disk + BQ** | `files` / `local-ai-requirements-carry` |
 | Authority anchors | `<userData>/local-ai-authority-anchors/` | 0.5 MB | per application; holds `.integrity-key` (a secret) | **Disk only** (secret material) | — |
 | Glassdoor location ids | `<userData>/config.json` → `jobs.glassdoorLocIds` | <1 KB | per new location | **Disk + BQ** | `records` / `glassdoor-location-ids` |
@@ -192,200 +193,54 @@ nothing is lost.
 - A test-run file is `files_dedup WHERE store = 'ai-test-runs' AND rel_path =
   …`, with the chunks joined in `chunk_index` order.
 
-**Hot stores (pending).** These are the stores runs read: job streams,
-seen-jobs history, Board listing state, career snapshots, the verdict,
-research and official-posting caches, and application-edit state. The user
-ruled that network dependency does not matter, and that temporary local data
-plus one push at the end is acceptable to avoid delays during processing. The
-plan:
-- each run loads what it needs from BigQuery at start;
-- it keeps working state on local disk while it runs;
-- it pushes once at the end;
-- it then deletes the local copy.
+## BigQuery-only folders
 
-That rework touches the run and intake paths the Coordinator session owns, and
-is scheduled with it.
+Stores that runs read now also live only in BigQuery between app runs. Each one is a folder that the app keeps on disk only while it runs; the app code reads and writes it as before. The code is in `bigquery/bigQueryFolderStore.js`.
 
-## Schemas
+| Folder | Store name in `files` |
+|---|---|
+| `<shared>/career-snapshot-store/` (snapshots, clean layers, incremental compilations) | `folder:infinite-canvas-shared/career-snapshot-store` |
+| `<shared>/company-research-cache.json` (that one file) | `folder:infinite-canvas-shared/company-research-cache.json` |
+| `<userData>/official-postings/` (aliases, texts) | `folder:<app folder>/official-postings`, e.g. `folder:Job Board/official-postings` |
+| `<userData>/application-improvement/` (state, watch list, career imports, reviews, archive) | `folder:<app folder>/application-improvement` |
 
-Every table starts with the same envelope:
+**Open, at app start.** The first window waits until every folder is open, and the four folders open at once.
+- **Another app already has the folder open:** the folder on disk is used as it is.
+- **A crash left the folder on disk:** it is used as it is.
+- **Otherwise the folder is rebuilt from BigQuery.** Every file gets its newest version (by `ingested_at`), and a newer version still waiting in the outbox wins.
+- **If BigQuery cannot be read,** the app shows "Your saved data could not be loaded from BigQuery" with Retry and Quit. It never runs on an empty stand-in, because that stand-in would overwrite the real data at the next push.
 
-- `dedup_key STRING REQUIRED`
-- `recorded_at TIMESTAMP REQUIRED`: the record's own time, or the mirror time
-  when the record has none
-- `ingested_at TIMESTAMP REQUIRED`
-- `app STRING`: `job-search`, `job-board` or `backfill`
+**Release, at quit.** Only the last app holding the folder pushes. A shared folder also stays while the other job app runs, even a build that predates this change.
+- **One push:** every file that changed since the version BigQuery holds, plus a tombstone row (`encoding = 'deleted'`) for every removed file. Unchanged files are not pushed again.
+- **Then the outbox is flushed.**
+- **The local copy is deleted only once BigQuery returns every pushed row's `dedup_key`.** A file written after the scan stays for the next push.
+- **The quit budget is 20 s.** A push that misses it keeps the folder and records its keys. If those rows load later, the next release counts that push as done instead of sending it again.
 
-Tables are DAY-partitioned on `recorded_at`. Every table has a
-`<table>_dedup` view. `JSON` columns hold the full original record, so no field
-is lost when a typed column is missing.
+**Leases and manifests** live in `<shared>/bigquery-outbox/folders/<hash>.json`:
+- the process ids holding the folder;
+- the content hash BigQuery holds for every file;
+- any push not yet confirmed.
 
-| Table | Typed columns | Clustered by |
-|---|---|---|
-| `listing_events` | `stream_id, run_id, event_type` (listing/update/status/member-outcomes), `source_id, listing_key, query, query_index, page, title, company, location, url, payload JSON` | `source_id, event_type` |
-| `jobs_history` | `history_file, seen_date DATE, source, company, title, location, url, payload JSON` (v2's `brief`, `state` and `briefKey` are in `payload`) | `source` |
-| `records` | `store REQUIRED, record_type, record_id, source_path, payload JSON` | `store, record_type` |
-| `files` | `store, rel_path, content_sha256, size_bytes, modified_at, encoding` (utf8/base64), `chunk_index, chunk_count, content`. Files over 4 Mi characters are split; rebuild with `STRING_AGG(content, '' ORDER BY chunk_index)` | `store` |
-| `listing_archive` | `schema_version INT64 REQUIRED, record_kind, platform, search_key, listing_key, content_hash, scraped_at, record JSON`. `dedup_key` is the archive's `recordId` | `platform, search_key, record_kind` |
-| `listing_coverage` | `schema_version INT64 REQUIRED, platform, search_key, covered_from DATE, covered_to DATE, scraped_at, record JSON`. `dedup_key` is the `recordId` | `platform, search_key` |
+A lease whose process is gone is ignored. A per-folder cross-process lock orders the opens and releases of the two apps.
 
-**Identity rules** (what makes a new row):
+**Scripts.** `scripts/application-improvement-state.mjs` opens and releases the improvement folder and the shared career snapshots around its command while no job app runs. While one runs, the app owns the folders.
 
-- **Listing and update events:** stream + record without `at`. Re-emitting the
-  same content in the same run is one row, but changed content is a new row.
-- **Status lines:** every line is a new row.
-- **Jobs history:** each CSV row.
-- **Verdicts:** key + outcome + reason + companies, ignoring `usedAt`.
-- **Research:** key + result + negative.
-- **Log lines:** the whole line.
-- **Files:** path + content SHA + chunk.
+**Reading a file outside the apps:** `files WHERE store = … AND rel_path = …`, newest `ingested_at`. Join the chunks of that `content_sha256` in `chunk_index` order. A tombstone means the file was removed.
 
-## Read API
+**Speed, measured live on 2026-11-26** with a copy of the Job Board's official postings (5,331 files, 26 MB):
 
-```js
-import { queryBigQuery, getBigQueryClient } from 'shared/electron/bigquery/bigQueryClient.js';
-const { rows, bytesProcessed } = await queryBigQuery({
-  query: `SELECT source_id, COUNT(*) n FROM ${getBigQueryClient().tableRef('listing_events_dedup')}
-          WHERE event_type = 'listing' AND recorded_at >= @since GROUP BY 1`,
-  params: { since: '2026-11-01' },
-});
-```
+| Step | Time |
+|---|---|
+| First push | 14.2 s |
+| Rebuild | 11.3 s, byte-identical |
+| A one-file change | 6.0 s |
 
-- **Batch only.** It is not for a run's hot path.
-- **Cost guard.** `maximumBytesBilled` defaults to 50 GB per query, so a
-  runaway query cannot spend the monthly free 1 TB in one go. `dryRun: true`
-  returns the bytes a query would scan.
-- **Status.** `bigQueryMirrorStatus()` returns `state.json`: last success, last
-  error, backoff, rows loaded per table, and failed batches.
+The test rows were deleted afterwards.
 
-## Listing archive interface
-
-This interface is for the Coordinator session. Its archive spec is in
-docs/coordinator-only-scraping-and-listing-archive.md, under "The BigQuery
-interface it needs". That session owns the archive itself: keys, the local
-index, serving rules and eviction. The archive works with this interface
-absent or failing.
-
-**Module:** `shared/electron/bigquery/listingArchiveStore.js`. Table names
-starting `listing_archive` or `listing_coverage` are reserved for the archive.
-
-```js
-import { onArchiveAppend, queryListingArchive, queryListingCoverage } from '…/shared/electron/bigquery/listingArchiveStore.js';
-
-onArchiveAppend(records);   // after each batched archive write; returns rows queued
-```
-
-**What a record carries:**
-
-- `recordId`: required, 8–128 characters of `[A-Za-z0-9_.:-]`, for example
-  `sha256(key + contentHash + scrapedAt)`. It becomes the `dedup_key`.
-- `schemaVersion`: an integer, default 1.
-- `kind`: `'coverage'` goes to `listing_coverage`; any other kind (card,
-  detail, sighting, tombstone…) goes to `listing_archive`.
-- Indexed into typed columns: `platform`, `searchKey`, `listingKey` (or
-  `key`), `contentHash`, `scrapedAt`, and for coverage `coveredFrom` /
-  `coveredTo`.
-- The whole record is also kept as JSON in `record`.
-
-**How `onArchiveAppend` behaves:**
-
-- **Append-only.** Rows are never rewritten.
-- **Idempotent.** A repeated `recordId` folds in the process, in the seen-key
-  files and in the `_dedup` views.
-- **Non-blocking.** It is synchronous and queues to the local outbox without
-  touching the network. It never throws; malformed records are skipped and
-  counted.
-- **Bounded.** One call takes at most 5,000 records. The outbox has a 256 MB
-  disk cap; rows past it are dropped and counted.
-- **Off is a no-op.** It does nothing when the mirror is off (tests,
-  `INFINITE_CANVAS_BIGQUERY=0`).
-
-**Manual rehydrate after a local wipe.** These queries never run on a run's
-path; rows reach BigQuery only after a flush, which takes minutes.
-
-```js
-await queryListingArchive({ searchKey, from: '2026-11-01', to: '2026-11-30', kinds: ['card'] }); // records scraped in [from, to], oldest first
-await queryListingCoverage({ searchKey, from, to });                                           // coverage overlapping [from, to]
-```
-
-Both return the original records as published. Rehydrated rows must pass the
-archive's own serving rules.
-
-**Run-start snapshot.** The archive is BigQuery-only, so a run reads it once
-at start:
-
-```js
-const snap = await queryListingArchiveSnapshot({ platform, listingKeys, searchKeys, since });
-// { ok, byListingKey: Map<listingKey, latestRecord>, rows, durationMs, error? }
-```
-
-- **One batched query** over `listing_archive`: one platform, rows with a
-  matching listing key or search key, `recorded_at >= since`. It keeps the
-  latest record per listing key, ordered by `scraped_at`, then `ingested_at`.
-- **Inputs are bounded:** each key list takes at most 20,000 keys.
-- **Fails open.** It never throws. After a 10 s timeout (`timeoutMs`), or on
-  any query, credential or network error, it returns
-  `{ ok: false, byListingKey: new Map() }`, and the run reads everything live.
-  - **Server-side bounds:** the job is cancelled after the same timeout and is
-    capped at 5 GB billed.
-  - **Lag:** records from the last few minutes may not be loaded yet, so a miss
-    always means "read live".
-- **Cost.** The table is clustered by `platform, listing_key, search_key,
-  record_kind` and partitioned by day, so `since` and `platform` prune the
-  scan. A live call against the empty table took 1.2 s.
-
-## Cost (free tier: 10 GiB storage, 1 TiB queries a month; batch loads free)
-
-The free storage allowance is per month and covers the dataset's billed bytes.
-With the `PHYSICAL` model, those are compressed bytes, including 48 h of time
-travel and 7 days of fail-safe.
-
-**Measured after the backfill (2026-11-26):** about 959 MB logical.
-
-| Table | Rows | Logical size |
-|---|---|---|
-| `listing_events` | 19,216 | 94 MB |
-| `jobs_history` | 12,896 | 5 MB |
-| `records` | 54,728 | 280 MB |
-| `files` | 3,577 | 580 MB, of which 530 MB is AI test runs |
-
-BigQuery fills in physical byte statistics a few hours after a load. The gzip
-ratio of the same data is 4.2× for job streams and 5.8× for replay samples,
-which puts the backfill at roughly 0.2 GB physical.
-
-To check the real figure:
-
-```sql
-SELECT table_name, total_rows, total_logical_bytes/1e9 AS logical_gb, total_physical_bytes/1e9 AS physical_gb
-FROM `job-search-store-57140e.region-us`.INFORMATION_SCHEMA.TABLE_STORAGE
-WHERE table_schema = 'job_search';
-```
-
-**Growth per year**, physical at ~4.5×:
-
-| Source | Typical (scraping ~⅓ of days, few tasks at the cap) | Worst case (every day, every task at the cap) |
-|---|---|---|
-| Job streams (18–37 MB per active day) | ~3 GB logical → ~0.7 GB | 13.5 GB → ~3 GB |
-| AI replay samples (cap 12/task/day/app × ~51 KB; ~25 tasks) | ~2 GB → ~0.35 GB | 11 GB → ~1.9 GB |
-| Usage, judgments, verdicts, Board rows, history, postings | ~1 GB → ~0.2 GB | 2 GB → ~0.4 GB |
-| Files (snapshots, reports, texts, test runs) | ~0.5 GB → ~0.1 GB | 1 GB → ~0.2 GB |
-| **Total** | **~1.4 GB/yr: free for ~7 years** | **~5.5 GB/yr: free for ~1.8 years** |
-
-Without the replay cap, a busy day of up to 4,100 AI calls × 51 KB would add up
-to ~75 GB logical a year.
-
-Queries cost almost nothing at this scale. A full scan of every `_dedup` view is
-a few GB, against 1 TiB free per month. Each query is capped at 50 GB billed.
-
-**If storage nears 10 GiB:**
-
-1. Lower `AI_REPLAY_MIRROR_PER_TASK_PER_DAY`
-   (`shared/electron/bigquery/bigQueryStoreHooks.js`).
-2. Or accept a few cents a month: physical storage is about $0.04/GiB/month
-   active and $0.02 long-term, and tables untouched for 90 days become
-   long-term automatically.
-
-The $1/month budget alert reports any spend.
+**Not moved yet:**
+- The role-screen verdict cache waits for the Coordinator session's change to `jobRoleScreenVerdicts.js`.
+- Job streams, seen-jobs history and Board listing state are the Coordinator session's.
+- The legacy `infinite-canvas` folders belong to the canvas app, which still runs on its own data.
 
 ## Failure modes and recovery
 
@@ -402,6 +257,8 @@ The $1/month budget alert reports any spend.
 | Seen file lost | some rows re-sent | `_dedup` views hide them |
 | Two apps flushing | `flush.lock` lets one run; the other skips | automatic |
 | Outbox grows while offline for long | it stops at `OUTBOX_MAX_BYTES` (256 MB, counting open + sealed + failed); further rows are dropped and counted in `state.droppedRows` / `lastDropAt` | loads when back online; re-queue dropped rows with the backfill (idempotent) |
+| BigQuery unreadable at app start | a folder kept only in BigQuery cannot be rebuilt | the app asks Retry / Quit and never opens an empty folder |
+| Quit push unconfirmed (deadline, load error) | the folder stays on disk; its keys are recorded | the next start uses the disk copy; the next quit adopts the push if it loaded, else pushes again |
 | Accidental table drop | data lost beyond 7-day fail-safe | contact Google support within 7 days; time travel restores within 48 h (`FOR SYSTEM_TIME AS OF`) |
 
 ## Backfill result
