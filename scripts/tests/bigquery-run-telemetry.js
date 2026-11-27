@@ -193,14 +193,14 @@ export default [{
     assert.ok(spec.clustering.every(name => spec.fields.some(field => field.name === name)));
     const sql = RUN_TELEMETRY_DAILY_SQL('`p.d.run_telemetry`');
     const at = sql.indexOf('QUALIFY');
-    assert.ok(at > 0 && sql.slice(0, at).includes('recorded_at >= TIMESTAMP(@from)'), 'the partition filter prunes before the dedup');
+    assert.ok(at > 0 && sql.slice(0, at).includes('recorded_at >= TIMESTAMP(@from, @tz)'), 'the partition filter prunes before the dedup');
     assert.ok(!/_dedup\b/.test(sql), 'no *_dedup view');
     assert.ok(!/SELECT \*/.test(sql), 'names its columns');
     const calls = [];
     const client = { tableRef: name => `\`p.d.${name}\``, query: async (options) => { calls.push(options); return { rows: [], bytesProcessed: 0 }; } };
     await queryRunTelemetryDaily({ from: '2026-11-01', to: '2026-12-01', client, dryRun: true });
     assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0].params, { from: '2026-11-01', to: '2026-12-01' });
+    assert.deepEqual(calls[0].params, { from: '2026-11-01', to: '2026-12-01', tz: 'UTC' });
     assert.equal(calls[0].dryRun, true);
     assert.ok(calls[0].query.includes('`p.d.run_telemetry`'));
   },

@@ -1707,7 +1707,7 @@ summary and anomaly check over `run_telemetry`, and a weekly cost check.
   No BigQuery scheduled query is used: they would need a destination table
   (derived data) and bill the same bytes, while the in-app check costs nothing
   extra.
-- **Daily summary.** `RUN_TELEMETRY_DAILY_SQL` over the last 7 UTC days,
+- **Daily summary.** `RUN_TELEMETRY_DAILY_SQL` over the 7 full local days before today (the anomaly check's day boundaries),
   totalled (runs, failed, kept, sent, AI calls and cost, warnings).
 - **Anomalies.** `RUN_TELEMETRY_ANOMALY_SQL` (`runTelemetryChecks.js`): per local
   day (the machine's time zone), per-run means per app (failed share, kept,

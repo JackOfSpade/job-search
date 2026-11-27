@@ -281,7 +281,7 @@ export function startRunTelemetry({ now = Date.now, mirror = mirrorRunTelemetry 
  * the run's dedup identity or constant within it, so `app` may sit inside.
  */
 export const RUN_TELEMETRY_DAILY_SQL = table => `-- run_telemetry:daily
-SELECT DATE(recorded_at) AS day, app, COUNT(*) AS runs, COUNTIF(failed) AS failed_runs,
+SELECT DATE(recorded_at, @tz) AS day, app, COUNT(*) AS runs, COUNTIF(failed) AS failed_runs,
   SUM(results_pages) AS results_pages, SUM(detail_loads) AS detail_loads,
   SUM(archive_hits) AS archive_hits, SUM(archive_served) AS archive_served, SUM(archive_audits) AS archive_audits,
   SUM(raw_listings) AS raw_listings, SUM(kept_listings) AS kept_listings, SUM(listings_sent) AS listings_sent,
@@ -291,13 +291,13 @@ FROM (
   SELECT recorded_at, app, failed, results_pages, detail_loads, archive_hits, archive_served, archive_audits,
     raw_listings, kept_listings, listings_sent, ai_calls, ai_cost_usd, warnings, duration_ms
   FROM ${table}
-  WHERE recorded_at >= TIMESTAMP(@from) AND recorded_at < TIMESTAMP(@to)
+  WHERE recorded_at >= TIMESTAMP(@from, @tz) AND recorded_at < TIMESTAMP(@to, @tz)
   QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1)
 GROUP BY day, app
 ORDER BY day, app`;
 
-/** Daily totals for a date range; `client` is a bigQueryClient (dry-run capable). */
-export async function queryRunTelemetryDaily({ from, to, client = null, dryRun = false } = {}) {
+/** Daily totals for a date range (days in `tz`, UTC unless given); `client` is a bigQueryClient (dry-run capable). */
+export async function queryRunTelemetryDaily({ from, to, tz = 'UTC', client = null, dryRun = false } = {}) {
   const bq = client || (await import('./bigQueryClient.js')).getBigQueryClient();
-  return bq.query({ query: RUN_TELEMETRY_DAILY_SQL(bq.tableRef(RUN_TELEMETRY_TABLE)), params: { from: String(from), to: String(to) }, dryRun });
+  return bq.query({ query: RUN_TELEMETRY_DAILY_SQL(bq.tableRef(RUN_TELEMETRY_TABLE)), params: { from: String(from), to: String(to), tz: String(tz) }, dryRun });
 }

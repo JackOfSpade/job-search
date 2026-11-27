@@ -119,12 +119,13 @@ export default [{
       const first = await runDueBigQueryChecks({ client, store, now: NOW, timeZone: TZ });
       assert.deepEqual(first.ran, ['daily', 'cost']);
       assert.deepEqual(client.calls.map(call => call.query.split('\n')[0]), ['-- run_telemetry:daily', '-- run_telemetry:anomalies', '-- bigquery:cost-check']);
-      assert.deepEqual(client.calls[0].params, { from: '2026-11-20', to: '2026-11-28' });
+      assert.deepEqual(client.calls[0].params, { from: '2026-11-20', to: '2026-11-27', tz: TZ }, 'the 7 full local days before today');
       assert.deepEqual(client.calls[1].params, { historyFrom: '2026-10-01', targetFrom: '2026-11-26', targetTo: '2026-11-27', tz: TZ, minHistory: 14 });
       assert.equal(client.calls[2].params.monthStart, '2026-11-01');
       assert.ok(client.calls.every(call => call.dryRun === undefined && call.maximumBytesBilled === undefined), 'the client default cap (2 GiB) applies');
       const { state } = first;
-      assert.deepEqual(state.daily.summary, { days: 2, runs: 5, failedRuns: 1, keptListings: 200, listingsSent: 160, aiCalls: 20, aiCostUsd: 0.72, warnings: 2 });
+      assert.deepEqual(state.daily.summary, { from: '2026-11-20', to: '2026-11-27', days: 2, runs: 5, failedRuns: 1, keptListings: 200, listingsSent: 160, aiCalls: 20, aiCostUsd: 0.72, warnings: 2 });
+      assert.match(bigQueryChecksMarkdown(state), /last 7 days \(2026-11-20\.\.2026-11-26\): 5 runs/, 'the bug-report line names its days');
       assert.equal(state.daily.anomalies.length, 1);
       assert.equal(state.cost.bytesBilled, 4575985664);
       assert.equal(state.alerts.length, 1, 'one anomaly toast; cost is far under the threshold');

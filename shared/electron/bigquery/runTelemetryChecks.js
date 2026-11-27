@@ -3,7 +3,8 @@
  * (docs/bigquery-free-tier-report.md 4.6 and 4.13; docs/bigquery-storage-design.md,
  * "Run telemetry checks"):
  *
- * - daily summary: the last 7 days of run_telemetry, totalled (RUN_TELEMETRY_DAILY_SQL);
+ * - daily summary: the last 7 full local days of run_telemetry (the days before
+ *   today, the same boundaries as the anomaly windows), totalled (RUN_TELEMETRY_DAILY_SQL);
  * - anomaly check: AI.DETECT_ANOMALIES pinned to `TimesFM 2.5` over per-day,
  *   per-run means built inline from run_telemetry (no summary table is stored);
  * - weekly cost check: bytes billed this month in this project
@@ -309,7 +310,7 @@ export function bigQueryChecksMarkdown(state) {
     if (daily.error) lines.push(`- Daily check: last attempt ${daily.attemptAt ? new Date(daily.attemptAt).toISOString() : '?'} failed: ${String(daily.error).slice(0, 200)}${daily.ranAt ? ` · last success ${when}` : ''}`);
     if (daily.ok || daily.ranAt) {
       const s = daily.summary || {};
-      lines.push(`- Daily check ${when} (days ${daily.targetFrom}..${daily.targetTo}, ${ANOMALY_MODEL}): ${(daily.anomalies || []).length} anomalies over ${daily.seriesChecked ?? 0} series; last ${SUMMARY_DAYS} days: ${s.runs ?? 0} runs, ${s.failedRuns ?? 0} failed, ${s.keptListings ?? 0} kept, ${s.listingsSent ?? 0} sent, ${s.aiCalls ?? 0} AI calls $${s.aiCostUsd ?? 0}`);
+      lines.push(`- Daily check ${when} (days ${daily.targetFrom}..${daily.targetTo}, ${ANOMALY_MODEL}): ${(daily.anomalies || []).length} anomalies over ${daily.seriesChecked ?? 0} series; last ${SUMMARY_DAYS} days${s.from && s.to ? ` (${s.from}..${addDays(s.to, -1)})` : ''}: ${s.runs ?? 0} runs, ${s.failedRuns ?? 0} failed, ${s.keptListings ?? 0} kept, ${s.listingsSent ?? 0} sent, ${s.aiCalls ?? 0} AI calls $${s.aiCostUsd ?? 0}`);
       for (const item of (daily.anomalies || []).slice(0, 8)) lines.push(`  - ${item.app}${item.platform ? `/${item.platform}` : ''} ${item.metric} ${item.day}: ${item.value} (band ${item.lower}..${item.upper}, p ${item.probability})`);
     }
   }
@@ -364,10 +365,12 @@ const errorText = error => String(error?.message || error).replace(/\s+/g, ' ').
 /** The daily summary and the anomaly check. Throws on a query failure. */
 export async function runDailyChecks({ client, now, timeZone, lastTargetTo = null }) {
   const table = client.tableRef(RUN_TELEMETRY_TABLE);
-  const today = localDay(now, 'UTC');
+  // The 7 full local days before today: [today - 7, today).
+  const today = localDay(now, timeZone);
+  const summaryFrom = addDays(today, -SUMMARY_DAYS);
   const summary = await client.query({
     query: RUN_TELEMETRY_DAILY_SQL(table),
-    params: { from: addDays(today, -SUMMARY_DAYS), to: addDays(today, 1) },
+    params: { from: summaryFrom, to: today, tz: timeZone },
   });
   const windows = anomalyWindows({ now, timeZone, lastTargetTo });
   let anomaly = { rows: [], bytesProcessed: 0 };
@@ -381,7 +384,7 @@ export async function runDailyChecks({ client, now, timeZone, lastTargetTo = nul
   return {
     ok: true, error: null, ranAt: now, attemptAt: now,
     targetFrom: windows?.targetFrom ?? lastTargetTo, targetTo: windows?.targetTo ?? lastTargetTo, timeZone,
-    summary: readSummaryRows(summary.rows),
+    summary: { ...readSummaryRows(summary.rows), from: summaryFrom, to: today },
     ...read,
     bytesProcessed: { summary: num(summary.bytesProcessed), anomalies: num(anomaly.bytesProcessed) },
   };
