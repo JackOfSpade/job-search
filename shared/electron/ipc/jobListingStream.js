@@ -907,9 +907,6 @@ async function removeDays(dir, days, view) {
   return removed;
 }
 
-/** A suggested total for an explicit `maxBytes` (about 1 GiB). Not applied by default. */
-export const JOB_LISTING_STREAM_MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
-
 /**
  * Keep the streams small: remove day files past the retention age. Only when a
  * caller passes `maxBytes` (never by default: reader positions are unknown
