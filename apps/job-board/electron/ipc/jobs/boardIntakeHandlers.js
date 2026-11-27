@@ -81,7 +81,7 @@ export function boardTrimmedSiblingRows(state) {
 // The Board preference override reads every filtered and scored row in full. Rows whose text BigQuery
 // holds are fetched back once, in one batched fetch, and written back whole (the trim pass leaves the
 // pool alone while the override is on, so they stay whole until it is cleared, and then become stubs
-// again without a new push). Every later read of the pool is then local: nothing is fetched again per
+// again once a push confirms them, as any whole hidden row does). Every later read of the pool is then local: nothing is fetched again per
 // change of the rows. A failed fetch waits a few minutes before the next one.
 const overrideRestoreNotBefore = new Map();
 /** Rows fetched back per query (each query reads the push days of its rows once). */
