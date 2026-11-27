@@ -37,6 +37,7 @@ import { readListingEvidence } from '../../../../../shared/electron/ipc/listingL
 import { normalizeListingLiveness } from '../../../../../shared/electron/ipc/officialPostingFields.js';
 import { parsePostedDate } from '../../../../../shared/electron/ipc/jobDateFilter.js';
 import { hasResolvedJobDescription } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
+import { archivedPostingRow } from '../../../../../shared/electron/ipc/browser/manualScraper/walkRules.js';
 import { parseSalaryToNumeric } from '../../../../../shared/src/nodes/jobsearch/buildJobTree.js';
 
 export const ARCHIVE_RECORD_SCHEMA_VERSION = 1;
@@ -181,14 +182,15 @@ export function absolutePostedAt(posted, platform) {
  * archived. `readAt` is when the row was read (never now): a record must not
  * look fresher than its read.
  */
-export function buildListingRecord(job, { searchKey = null, searchKeys = [], readAt, adapterVersion = null, runId = null } = {}) {
+export function buildListingRecord(job, { searchKey = null, searchKeys = [], readAt, adapterVersion = null, runId = null, textVerified = true } = {}) {
   const platform = job?.source;
   const listingKey = archiveListingKey(job, platform);
   const at = finiteMs(readAt);
   const version = adapterVersion ?? ARCHIVE_ADAPTER_VERSIONS[platform];
   if (!listingKey || !at || !Number.isInteger(version)) return null;
   const { text, truncated } = clipText(job.snippet || job.description || '', ARCHIVE_TEXT_MAX_CHARS);
-  const usable = !job.descriptionDeferredReason && text.replace(/\s+/g, ' ').trim().length >= DETAIL_MIN_CHARS;
+  // `textVerified: false`: the row's text was not read by this run's detail read (an HTTP list teaser), so it is a card.
+  const usable = textVerified !== false && !job.descriptionDeferredReason && text.replace(/\s+/g, ' ').trim().length >= DETAIL_MIN_CHARS;
   const contentHash = archiveContentHash(job);
   const scrapedAt = new Date(at).toISOString();
   const liveness = stampOf(job.listingLiveness);
@@ -393,10 +395,21 @@ export async function loadArchiveSnapshot({
 
 // ---------------------------------------------------------------- serving (detail reuse)
 
-/** Detail text reuse per platform. Glassdoor first: its ~30 s panel open is the slow part. Others stay off until proven. */
+/**
+ * Detail text reuse per platform. Glassdoor first (its ~30 s panel open is the slow part), then the other browser
+ * platforms through the card prefill seam and LinkedIn and Dice through their HTTP detail reads. All are on by
+ * default under the same serving rules and the sampled live audit (owner decision 2026-11-26); the env switch
+ * turns any of them off.
+ */
 export const ARCHIVE_DETAIL_REUSE_DEFAULTS = Object.freeze({
-  glassdoor: true, google: false, indeed: false, ziprecruiter: false, linkedin: false, dice: false,
+  glassdoor: true, google: true, indeed: true, ziprecruiter: true, linkedin: true, dice: true,
 });
+/** Platforms whose live detail read sets `description` as well as `snippet` (Glassdoor, ZipRecruiter and Google set only `snippet`). */
+/** Platforms whose detail merge (mergeExpandedJobDetail) fills a blank card date from the page's own datePosted. */
+const DETAIL_FILLS_POSTED = new Set(['ziprecruiter', 'google']);
+/** Platforms whose detail text comes from an HTTP read after the walk, not from the results page. */
+const HTTP_DETAIL_SOURCES = new Set(['linkedin', 'dice']);
+const DESCRIPTION_AND_SNIPPET = new Set(['indeed', 'linkedin', 'dice']);
 /** One live read in this many reuse hits is still made, compared by content hash and counted (shadow audit). */
 export const ARCHIVE_AUDIT_EVERY = 20;
 /** Text TTL: 7 days where no liveness read is lost (Glassdoor, Google), otherwise 14. A card with no usable date gets at most 7. */
@@ -456,8 +469,19 @@ export function evaluateArchiveServe({ card, record, platform, now = Date.now() 
   const archived = record.card && typeof record.card === 'object' ? record.card : {};
   if (!sameText(card?.title, archived.title) || !sameText(card?.company, archived.company) || !sameText(card?.location, archived.location)) return no('card-changed');
   const livePosted = collapse(card?.posted);
-  // The detail read fills a blank card date; the archive cannot say what it would have filled.
-  if (!livePosted && collapse(archived.posted)) return no('posted-recovered');
+  // The detail read fills a blank card date (ZipRecruiter's JSON-LD datePosted). An absolute date the earlier read
+  // recovered is what it would fill again, so it is served; a relative label cannot be carried to another day.
+  let servedPosted = null;
+  if (!livePosted && collapse(archived.posted)) {
+    if (!DETAIL_FILLS_POSTED.has(platform) || !absolutePostedAt(archived.posted, platform)) return no('posted-recovered');
+    servedPosted = archived.posted;
+  }
+  // A list chip the card cannot use is repaired (or cleared) by the live detail read. Only a salary the earlier read
+  // recovered says what that repair gave, so without one the detail is read live.
+  const archivedSalaryUsable = archived.salaryRecovered === true && parseSalaryToNumeric(archived.salary) > 0;
+  if (collapse(card?.salary) && !(parseSalaryToNumeric(card?.salary) > 0) && !archivedSalaryUsable) return no('salary-unresolved');
+  // ZipRecruiter's reconciliation can change a usable chip; one that differs from the salary the earlier read recovered is read live.
+  if (platform === 'ziprecruiter' && archivedSalaryUsable && parseSalaryToNumeric(card?.salary) > 0 && collapse(card.salary) !== collapse(archived.salary)) return no('salary-changed');
   let dated = false;
   if (!NO_TRUSTED_CARD_DATE.has(platform) && livePosted) {
     const liveAt = parsePostedDate(livePosted, new Date(now));
@@ -472,6 +496,10 @@ export function evaluateArchiveServe({ card, record, platform, now = Date.now() 
   if (now - scrapedMs > (dated ? platformTtl : Math.min(platformTtl, ARCHIVE_TEXT_TTL_NO_DATE_MS))) return no('stale');
   // What the live detail read adds to the card: the salary, when the card's own is unusable.
   const fields = { text: record.text, descriptionCapture: record.descriptionCapture ?? null, listingLiveness: stamp };
+  if (servedPosted) fields.posted = servedPosted;
+  if (DESCRIPTION_AND_SNIPPET.has(platform)) fields.alsoDescription = true;
+  // Google's detail merge always stamps the salary provenance unknown, so the served row does too.
+  if (platform === 'google') fields.salaryProvenanceOverride = 'unknown';
   if (archived.salaryRecovered === true && !(parseSalaryToNumeric(card?.salary) > 0) && parseSalaryToNumeric(archived.salary) > 0) {
     fields.salary = archived.salary;
     fields.salaryProvenance = ['posted', 'estimated'].includes(archived.salaryProvenance) ? archived.salaryProvenance : 'unknown';
@@ -522,6 +550,7 @@ export function createListingArchiveRun({
   // The run-start read covers the platforms that serve (and, when evidence is on, all of them).
   const snapshotKeys = snapshotPlatforms ? Object.fromEntries(Object.entries(keysByPlatform).filter(([platform]) => snapshotPlatforms.has(platform))) : keysByPlatform;
   const readAtByKey = new Map();
+  const httpReadByKey = new Map(); // listing key -> { salaryRecovered } for rows an HTTP detail read (LinkedIn, Dice) read this run
   const reuseStats = {}; // platform -> counters
   const auditPending = new Map(); // listing key -> { sourceId, hash }
   const statsFor = sourceId => (reuseStats[sourceId] ||= {
@@ -654,6 +683,60 @@ export function createListingArchiveRun({
     });
   };
 
+  /**
+   * HTTP detail reads (LinkedIn enrichment, Dice full text): the rows whose archived text may stand in for the read, and
+   * the rest, which are read live as before. Same lookup, serving rules and audit sample as the card prefill; anything
+   * unusable (platform off, snapshot unavailable or late, a failed rule, an error) leaves every row in `rest`.
+   */
+  const serveHttpRows = async (rows, sourceId) => {
+    const list = Array.isArray(rows) ? rows : [];
+    const none = { served: [], rest: list };
+    if (!servePlatforms.has(sourceId) || list.length === 0) return none;
+    try {
+      const found = await prefillFromArchive(list, sourceId);
+      if (found.size === 0) return none;
+      const served = [];
+      const rest = [];
+      list.forEach((row, index) => {
+        const hit = found.get(index);
+        const built = hit?.archive ? archivedPostingRow(row, hit.archive) : null;
+        if (!built) { rest.push(row); return; }
+        delete built._diceId;
+        served.push(built);
+      });
+      statsFor(sourceId).servedKept += served.length;
+      return { served, rest };
+    } catch { return none; }
+  };
+
+  /**
+   * After a live HTTP detail read: remember which rows it really read (the text changed and is long enough; a
+   * fallback to the list teaser is not a read), when, and whether it recovered the salary. Settles the shadow audit
+   * of the rows that were read live instead of served; an audited row the read did not give text for counts as unreadable.
+   */
+  const noteHttpRead = (sourceId, input, output) => {
+    try {
+      const at = now();
+      const before = new Map((Array.isArray(input) ? input : []).filter(row => row?.url).map(row => [row.url, row]));
+      for (const row of Array.isArray(output) ? output : []) {
+        const prev = row?.url ? before.get(row.url) : null;
+        if (!prev) continue;
+        const key = archiveListingKey(row, sourceId);
+        if (!key) continue;
+        const text = String(row.snippet || row.description || '');
+        if (row.descriptionDeferredReason || text.replace(/\s+/g, ' ').trim().length < DETAIL_MIN_CHARS || text === String(prev.snippet || prev.description || '')) continue;
+        httpReadByKey.set(key, { salaryRecovered: collapse(row.salary) !== '' && collapse(row.salary) !== collapse(prev.salary) });
+        if (readAtByKey.size < ARCHIVE_MAX_READ_TIMES || readAtByKey.has(key)) readAtByKey.set(key, at);
+        noteReuseRow(sourceId, key, row);
+      }
+      for (const row of before.values()) {
+        const key = archiveListingKey(row, sourceId);
+        const pending = key ? auditPending.get(key) : null;
+        if (pending) { statsFor(pending.sourceId).auditUnreadable += 1; auditPending.delete(key); }
+      }
+    } catch { /* evidence is best effort */ }
+  };
+
   const writeInChunks = async (items, build) => {
     for (let from = 0; from < items.length; from += ARCHIVE_WRITE_CHUNK) {
       const records = [];
@@ -691,9 +774,13 @@ export function createListingArchiveRun({
         if (!readAt) { counts.skippedNoReadTime += 1; continue; }
         const searchKey = keyForPairs(platform, row.pairIndexes);
         if (!searchKey) counts.skippedNoSearchKey += 1;
-        items.push({ row, readAt, searchKey, searchKeys: allKeysForPairs(platform, row.pairIndexes) });
+        // LinkedIn and Dice text comes from an HTTP detail read this run confirmed; any other row of theirs holds a list teaser.
+        const httpRead = HTTP_DETAIL_SOURCES.has(platform) ? httpReadByKey.get(key) : null;
+        const textVerified = !HTTP_DETAIL_SOURCES.has(platform) || Boolean(httpRead);
+        const built = httpRead?.salaryRecovered ? { ...row, salaryRecoveredByDetail: true } : row;
+        items.push({ row: built, readAt, searchKey, textVerified, searchKeys: allKeysForPairs(platform, row.pairIndexes) });
       }
-      await writeInChunks(items, ({ row, readAt, searchKey, searchKeys }) => buildListingRecord(row, { searchKey, searchKeys, readAt, runId }));
+      await writeInChunks(items, ({ row, readAt, searchKey, searchKeys, textVerified }) => buildListingRecord(row, { searchKey, searchKeys, readAt, runId, textVerified }));
       const tombs = [];
       for (const drop of Array.isArray(drops) ? drops : []) {
         const row = drop?.dropped;
@@ -835,7 +922,8 @@ export function createListingArchiveRun({
     sightings.length = 0;
     sightedKeys.clear();
     auditPending.clear();
+    httpReadByKey.clear();
   };
 
-  return { startSnapshot, settleSnapshot, noteRead, noteSighting, writeSettled, finish, summary, lookup, close, keysByPlatform, prefillFromArchive };
+  return { startSnapshot, settleSnapshot, noteRead, noteSighting, writeSettled, finish, summary, lookup, close, keysByPlatform, prefillFromArchive, serveHttpRows, noteHttpRead };
 }

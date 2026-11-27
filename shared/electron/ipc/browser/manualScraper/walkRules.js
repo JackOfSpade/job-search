@@ -313,9 +313,13 @@ export function archivedPostingRow(card, archive) {
   const row = {
     ...card,
     snippet: text,
+    // Indeed, LinkedIn and Dice reads set both fields.
+    ...(archive.alsoDescription ? { description: text } : {}),
     descriptionSource: 'archive',
     ...(archive.descriptionCapture ? { descriptionCapture: archive.descriptionCapture } : {}),
+    ...(archive.posted ? { posted: archive.posted } : {}),
     ...(archive.salary ? { salaryRecoveredByDetail: true, salary: archive.salary, salaryProvenance: archive.salaryProvenance || 'unknown' } : {}),
+    ...(archive.salaryProvenanceOverride ? { salaryProvenance: archive.salaryProvenanceOverride } : {}),
     ...(archive.listingLiveness ? { listingLiveness: archive.listingLiveness } : {}),
   };
   delete row.descriptionDeferredReason;

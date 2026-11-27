@@ -1859,6 +1859,15 @@ export function registerSearchHandlers(ctx) {
       });
       return { rows, verdicts };
     };
+    // Dice's detail page read, with archived text standing in where every serving rule holds (a fault reads live).
+    const enrichDiceWithArchive = async (rows) => {
+      const { served, rest } = await archiveRun.serveHttpRows(rows, 'dice');
+      const read = rest.length > 0 ? await enrichDiceDescriptions(rest, combinedSignal) : [];
+      archiveRun.noteHttpRead('dice', rest, read);
+      const out = [...served, ...read];
+      Object.defineProperty(out, 'structurallyDroppedUrls', { value: [...(read.structurallyDroppedUrls || [])] });
+      return out;
+    };
     const readDiceFullText = async (rows) => {
       const found = { byUrl: new Map(), closedUrls: new Set(), verdictsByUrl: new Map() };
       try {
@@ -1872,7 +1881,7 @@ export function registerSearchHandlers(ctx) {
         const screened = await screenDiceRowsByTitleGroup(open);
         open = screened.rows;
         found.verdictsByUrl = screened.verdicts;
-        const enriched = open.length > 0 ? await enrichDiceDescriptions(open, combinedSignal) : [];
+        const enriched = open.length > 0 ? await enrichDiceWithArchive(open) : [];
         found.closedUrls = new Set(enriched.structurallyDroppedUrls || []);
         for (const job of enriched) if (job?.url) found.byUrl.set(job.url, job);
         if (!combinedSignal.aborted) await listingStream.update(enriched);
@@ -2847,7 +2856,7 @@ export function registerSearchHandlers(ctx) {
       const early = (await diceFullText) || { byUrl: new Map(), closedUrls: new Set() };
       await assertSearchCurrent();
       const diceToRead = diceKept.filter(job => !early.byUrl.has(job.url) && !early.closedUrls.has(job.url));
-      const read = diceToRead.length > 0 ? await enrichDiceDescriptions(diceToRead, combinedSignal) : [];
+      const read = diceToRead.length > 0 ? await enrichDiceWithArchive(diceToRead) : [];
       const enriched = [...diceKept.filter(job => early.byUrl.has(job.url)).map(job => ({ ...job, ...early.byUrl.get(job.url) })), ...read];
       Object.defineProperty(enriched, 'structurallyDroppedUrls', { value: [...early.closedUrls, ...(read.structurallyDroppedUrls || [])] });
       await assertSearchCurrent();
@@ -3005,7 +3014,9 @@ export function registerSearchHandlers(ctx) {
         // Only rows still lacking text are opened (G4): a resumed run recovers rows
         // the earlier attempt already read, and each page load costs guest budget.
         // The results merge back by url below.
-        const linkedinToRead = filterJobsByDescriptionEvidence(linkedinKept).dropped;
+        const linkedinNeedingText = filterJobsByDescriptionEvidence(linkedinKept).dropped;
+        // Archived text stands in for the read where every serving rule holds; the rest is read live.
+        const { served: linkedinServed, rest: linkedinToRead } = await archiveRun.serveHttpRows(linkedinNeedingText, 'linkedin');
         // Stage each batch of descriptions as it is read (G5), under the same
         // authority checks as every other stage write, so a Stop, a removed
         // source card or a crash keeps what was read. A failed write is logged by
@@ -3025,6 +3036,8 @@ export function registerSearchHandlers(ctx) {
         };
         const readLinkedInRows = linkedinToRead.length > 0 ? enrichLinkedInDescriptionsLocked : async () => ({ jobs: [] });
         await assertSearchCurrent();
+        // Served rows are saved like read ones, so a stop or crash keeps them.
+        if (linkedinServed.length > 0) await stageLinkedInDescriptions(linkedinServed);
         const lkResult = await readLinkedInRows(linkedinToRead, combinedSignal, {
           preferAuthenticated: preferLinkedInAuthenticated,
           onCheckpoint: stageLinkedInDescriptions,
@@ -3049,7 +3062,8 @@ export function registerSearchHandlers(ctx) {
           try { await stageLinkedInDescriptions(lkResult.uncheckpointedJobs); } catch (error) { logger.warn(`[Jobs][${nodeId}] LinkedIn descriptions read before the stop were not saved: ${error?.message || error}`); }
         }
         if (lkCancelled || combinedSignal.aborted) await throwIfSearchAborted();
-        const enrichedByUrl = new Map(enriched.map(j => [j.url, j]));
+        archiveRun.noteHttpRead('linkedin', linkedinToRead, enriched);
+        const enrichedByUrl = new Map([...linkedinServed, ...enriched].map(j => [j.url, j]));
         const structurallyDropped = new Set(structuralDroppedKeys);
         kept = kept.filter(j => !structurallyDropped.has(sourceJobKey(j)))
           .map(j => j.source === 'linkedin' && enrichedByUrl.has(j.url) ? enrichedByUrl.get(j.url) : j);

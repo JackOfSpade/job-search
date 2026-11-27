@@ -155,6 +155,9 @@ export default [
       const { run, appended } = makeRun();
       const rows = [job(1), job(2), job(3, { descriptionSource: 'employer-posting' }), { source: 'google', title: 'No key', company: 'C', location: 'L', snippet: LONG }, job(9)];
       run.noteRead('linkedin', [job(1), job(2), job(3)]);
+      // LinkedIn text comes from an HTTP detail read; the run confirms the rows that read gave text for.
+      const teaser = n => ({ ...job(n), snippet: '', description: '' });
+      run.noteHttpRead('linkedin', [teaser(1), teaser(2)], [job(1), job(2)]);
       await run.writeSettled({ rows, drops: [{ dropped: job(5, { descriptionDeferredReason: 'indeed-page-unavailable' }), reason: 'dropped-settled' }, { dropped: job(6), reason: 'dropped-settled' }] });
       const kinds = appended.map(record => `${record.kind}:${record.listingKey}`).sort();
       assert.deepEqual(kinds, ['detail:linkedin:li-1', 'detail:linkedin:li-2', 'tombstone:linkedin:li-5'].sort());

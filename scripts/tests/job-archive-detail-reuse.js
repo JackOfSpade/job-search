@@ -43,10 +43,10 @@ const makeRun = (records, overrides = {}) => {
 
 export default [
   {
-    name: 'detail reuse defaults: Glassdoor on, the rest off; the env switch can turn all off or name platforms',
+    name: 'detail reuse defaults: every platform on (owner decision 2026-11-26); the env switch can turn all off or name platforms',
     run() {
-      assert.deepEqual([...archiveDetailReusePlatforms({})], ['glassdoor']);
-      assert.equal(ARCHIVE_DETAIL_REUSE_DEFAULTS.indeed, false);
+      assert.deepEqual([...archiveDetailReusePlatforms({})].sort(), ['dice', 'glassdoor', 'google', 'indeed', 'linkedin', 'ziprecruiter']);
+      assert.equal(ARCHIVE_DETAIL_REUSE_DEFAULTS.indeed, true);
       assert.equal(archiveDetailReusePlatforms({ INFINITE_CANVAS_ARCHIVE_DETAIL_REUSE: '0' }).size, 0);
       assert.deepEqual([...archiveDetailReusePlatforms({ INFINITE_CANVAS_ARCHIVE_DETAIL_REUSE: 'glassdoor, indeed, bogus' })].sort(), ['glassdoor', 'indeed']);
       assert.equal(ARCHIVE_AUDIT_EVERY, 20);

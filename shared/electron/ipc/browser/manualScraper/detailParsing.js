@@ -826,6 +826,8 @@ export function mergeExpandedJobDetail(job, {
     ...(hasDescriptionText && descriptionCapture ? { descriptionCapture } : {}),
     ...(jsonLdDate && !job?.posted ? { posted: jsonLdDate } : {}),
     ...(salaryChanged ? { salary: reconciledSalary, salaryProvenance: 'unknown' } : {}),
+    // Marks a salary the detail read produced, so the listing archive stores and serves only that one.
+    ...((salaryChanged && reconciledSalary) || (jsonLdSalary && !existingSalaryUsable && !salaryChanged) ? { salaryRecoveredByDetail: true } : {}),
     // Structured detail pay includes schema.org unitText. Let it repair a
     // present-but-unusable list chip (e.g. Glassdoor "US$19 - US$20 (Employer
     // provided)"), while leaving every already-parseable list salary untouched.

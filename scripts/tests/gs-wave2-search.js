@@ -127,11 +127,11 @@ export default [
       assert.match(source, /via: 'dice-early'/u);
       assert.match(source, /screenRowsByTitleGroup\(screenPool, memberCtx, memberDrops, \(\{ jobs, titles, memberId \}\)/u);
       // S7: run-level filters before the early read, then the early stage.
-      assert.ok(at('anyMemberKeepsCountry(memberCtx.members, rows)') < at('const enriched = open.length > 0 ? await enrichDiceDescriptions(open, combinedSignal)'));
+      assert.ok(at('anyMemberKeepsCountry(memberCtx.members, rows)') < at('const enriched = open.length > 0 ? await enrichDiceWithArchive(open)'));
       assert.match(source, /capPlatformJobsAfterWindow\(candidates, \(sourceId\) => postedSinceFor\(sourceId\)/u);
       assert.match(source, /phase: 'before-dice-early-stage'/u);
       // G4 and G5.
-      assert.match(source, /const linkedinToRead = filterJobsByDescriptionEvidence\(linkedinKept\)\.dropped;/u);
+      assert.match(source, /const linkedinNeedingText = filterJobsByDescriptionEvidence\(linkedinKept\)\.dropped;/u);
       assert.match(source, /onCheckpoint: stageLinkedInDescriptions,/u);
       assert.match(source, /lkResult\.uncheckpointedJobs/u);
       assert.match(source, /phase: 'before-linkedin-checkpoint-stage'/u);
