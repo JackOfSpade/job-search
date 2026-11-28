@@ -126,6 +126,7 @@ async function startCombineCommitFixture({ unmatchedProtected = false } = {}) {
     boardDeletedJobKeys, dropDeletedFromBuild,
     manualAiRunId: 'board-manual-run', combineToken: Symbol('combine'), combineStartedAt: 1,
     bucketTree: { roles: [{ name: 'Synthetic role', jobIndices: [0, 1] }] }, mergeStats: {}, perModule: [], locationStats: {},
+    carriedJobsAtCombine: () => 0,
     getNode: nodeId => nodes.find(node => node.id === nodeId), getNodes: () => nodes, getEdges: () => edges,
     setNodes: update => { nodes = typeof update === 'function' ? update(nodes) : update; }, updateGlobal,
     cancelled: () => false, liveCombineInputs: () => liveInputs, boardInputSignature: inputSignature,

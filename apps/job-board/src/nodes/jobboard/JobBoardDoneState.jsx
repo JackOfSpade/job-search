@@ -288,7 +288,7 @@ export function JobBoardDoneState({
             onPointerDown={(e) => e.stopPropagation()}
             disabled={actionsBusy}
             className="nodrag flex items-center justify-center gap-1 px-2 py-1 rounded-full bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/70 disabled:opacity-50 text-[10px] transition-colors"
-            title="Clear the combined board (keeps the connected search modules)"
+            title="Clear the cards and categories on this board. Jobs the connected searches finish from now on still appear here, grouped into categories."
           >
             <Trash2 size={9} />
           </button>

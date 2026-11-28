@@ -99,6 +99,7 @@ import { transformSync } from 'esbuild';
 import { createDraftWriteBarrier } from '../../shared/electron/utils/draftWriteBarrier.js';
 import { abortNodeTasks, getCurrentIpcRequestContext, handleSafe } from '../../shared/electron/ipc/ipcUtils.js';
 import { registerNetworkHandlers } from '../../shared/electron/ipc/network.js';
+import { addBoardDeletedJobKeys, boardDeletedJobKeys, splitBoardDeletedJobs } from '../../shared/src/utils/jobListingIdentity.js';
 
 async function assertRendererCancellationCause() {
   // Exercise the exposed preload API and real main-process task registry.
@@ -14041,6 +14042,54 @@ export default [
         && boardSource.slice(successfulCombineStart, successfulCombineEnd).includes('combineSourceRuns: sourceRunsAtCombine')
         && boardSource.slice(successfulCombineStart, successfulCombineEnd).includes('clearProvenance: null'),
       'manual Clear stores bounded exact source-run provenance only after its undo snapshot, while confirmed empty replacement and a successful Combine refresh it and retire the clear receipt');
+      // Clear removes what the Board shows, not the searches feeding it: the
+      // cleared cards' listings stay deleted from this Board (with earlier
+      // deletions), so the automatic rebuild shows only listings that arrive after.
+      assert(!handleClearSource.includes('dismissedJobKeys: []')
+        && handleClearSource.includes('const dismissedJobKeys = addBoardDeletedJobKeys(currentData.dismissedJobKeys, clearedCards);')
+        && handleClearSource.indexOf('const clearedCards =') < handleClearSource.indexOf('clearBoardChildren();'),
+      'Clear keeps the cleared cards\' listings, and earlier deletions, as deleted from this Board before removing the cards');
+      {
+        const shown = { title: 'Shown Engineer', company: 'Example Co', url: 'https://www.indeed.com/viewjob?jk=000000000000000a', listingStreamKey: 'stream-a' };
+        const earlierDeleted = { title: 'Deleted Engineer', company: 'Example Co', url: 'https://www.indeed.com/viewjob?jk=000000000000000b' };
+        const arrivedLater = { title: 'New Engineer', company: 'Example Co', url: 'https://www.indeed.com/viewjob?jk=000000000000000c' };
+        const earlierKeys = addBoardDeletedJobKeys([], [{ data: earlierDeleted }]);
+        const afterClear = addBoardDeletedJobKeys(earlierKeys, [{ data: shown }]);
+        const { kept, removed } = splitBoardDeletedJobs([shown, earlierDeleted, arrivedLater], boardDeletedJobKeys(afterClear, []));
+        assert(kept.length === 1 && kept[0] === arrivedLater && removed.length === 2,
+          'after Clear the next build leaves out the cleared and earlier-deleted listings and keeps one that arrived later');
+      }
+      {
+        // Deleting one site's copy of a job must not drop another site's live
+        // card for it; the check reads each saved key and card once.
+        const text = 'Builds customer-facing product features end to end with a small team. '.repeat(12);
+        const onLinkedIn = { title: 'Copy Engineer', company: 'Example Co', location: 'Austin, TX', source: 'linkedin', url: 'https://linkedin.test/jobs/1', snippet: text };
+        const onIndeed = { ...onLinkedIn, source: 'indeed', url: 'https://www.indeed.com/viewjob?jk=00000000000000d1' };
+        const others = Array.from({ length: 40 }, (_, n) => ({ data: { title: `Other ${n}`, company: 'Elsewhere', location: 'Austin, TX', source: 'indeed', url: `https://www.indeed.com/viewjob?jk=${String(n).padStart(16, 'e')}`, snippet: text } }));
+        const saved = addBoardDeletedJobKeys([], [{ data: onLinkedIn }]);
+        assert(saved.some(key => key.startsWith('copy:')), 'a deleted card saves its listing-copy key');
+        const withLiveCopy = boardDeletedJobKeys(saved, [...others, { data: onIndeed }]);
+        const withoutLiveCopy = boardDeletedJobKeys(saved, others);
+        assert(!withLiveCopy.some(key => key.startsWith('copy:')) && withoutLiveCopy.some(key => key.startsWith('copy:'))
+          && withLiveCopy.filter(key => !key.startsWith('copy:')).length === withoutLiveCopy.filter(key => !key.startsWith('copy:')).length,
+        'a saved copy key stops counting only while another site\'s copy of that job is a live card');
+      }
+      {
+        // A cancelled rebuild only freezes the Board when the person stopped it, not when Clear did.
+        const timerAt = boardSource.indexOf('const clearsBefore = boardClearCountRef.current;');
+        assert(timerAt >= 0
+          && boardSource.includes("else if (outcome?.status === 'cancelled' && boardClearCountRef.current === clearsBefore) setStoppedBuildSignature(signature);")
+          && handleClearSource.includes('boardClearCountRef.current += 1;')
+          && handleClearSource.includes('setStoppedBuildSignature(null);')
+          && handleClearSource.indexOf('setStoppedBuildSignature(null);') < handleClearSource.indexOf('epoch.bump();'),
+        'Clear keeps the Board building listings that arrive or finish after it, even when it stopped a rebuild');
+        const emptyAt = boardSource.indexOf('if (candidateCountBeforeDismissal > 0 || preferenceOverrideAtCombine) {');
+        const emptyEnd = boardSource.indexOf("return { status: 'completed' };", emptyAt);
+        const emptyCommit = boardSource.slice(emptyAt, emptyEnd);
+        assert(emptyAt >= 0 && emptyCommit.includes('mergeStats: {') && emptyCommit.includes('...mergeStats,')
+          && emptyCommit.includes('carriedJobs: carriedJobsAtCombine(),'),
+        'a Combine that leaves every candidate out as deleted keeps its merge receipt, so a report can account for the deletions');
+      }
       const persistedRun = { sourceHubId: 'jobhub-1', runId: 'run-1' };
       assert(JSON.stringify(boundedCombinedSourceRuns([persistedRun])) === JSON.stringify([persistedRun])
         && JSON.stringify(boundedCombinedSourceRuns([{ id: 'jobhub-1', runId: 'run-1' }])) === JSON.stringify([persistedRun])

@@ -68,7 +68,7 @@ export default [
           combining: mode === 'combine', officialPostingRefreshing: mode === 'lookup',
           officialPostingProgress: { completed: 1, total: 2 } }, document => {
           const action = [...document.querySelectorAll('button')].find(button => button.textContent === label);
-          const clear = [...document.querySelectorAll('button')].find(button => button.title.startsWith('Clear the combined board'));
+          const clear = [...document.querySelectorAll('button')].find(button => button.title.startsWith('Clear the cards and categories on this board'));
           assert(action && clear);
           assert.equal(action.disabled, mode !== 'idle');
           assert.equal(clear.disabled, mode !== 'idle');

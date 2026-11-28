@@ -70,29 +70,55 @@ export function isListingCopyKey(key) {
   return typeof key === 'string' && key.startsWith(PREFIX);
 }
 
-/** Reads copy keys once and returns a test for whether a row is another site's copy of one of them. */
-export function createListingCopyMatcher(keys) {
+function readCopyKeys(keys) {
   const byId = new Map();
   for (const key of Array.isArray(keys) ? keys : []) {
     if (!isListingCopyKey(key)) continue;
     try {
       const [id, region, source, sig] = JSON.parse(key.slice(PREFIX.length));
       if (!byId.has(id)) byId.set(id, []);
-      byId.get(id).push({ region, source, sig: String(sig).split('.') });
+      byId.get(id).push({ key, region, source, sig: String(sig).split('.') });
     } catch { /* not a key this version can read */ }
   }
-  if (byId.size === 0) return () => false;
-  return (job) => {
-    let own;
-    for (const posting of postingsOf(job)) {
-      for (const saved of byId.get(posting.id) || []) {
-        if (saved.source === posting.source) continue;
-        if (saved.region && posting.region && saved.region !== posting.region) continue;
-        own ??= signature(job) || [];
-        if (own.length !== SLOTS || saved.sig.length !== SLOTS) continue;
-        if (own.filter((value, slot) => value === saved.sig[slot]).length >= COPY_MIN_OVERLAP * SLOTS) return true;
+  return byId;
+}
+
+/** Each saved key in `byId` that `job` is another site's copy of; stops at the first when `first`. */
+function copiesMatchedBy(job, byId, first) {
+  const matched = [];
+  let own;
+  for (const posting of postingsOf(job)) {
+    for (const saved of byId.get(posting.id) || []) {
+      if (saved.source === posting.source) continue;
+      if (saved.region && posting.region && saved.region !== posting.region) continue;
+      own ??= signature(job) || [];
+      if (own.length !== SLOTS || saved.sig.length !== SLOTS) continue;
+      if (own.filter((value, slot) => value === saved.sig[slot]).length >= COPY_MIN_OVERLAP * SLOTS) {
+        matched.push(saved.key);
+        if (first) return matched;
       }
     }
-    return false;
-  };
+  }
+  return matched;
+}
+
+/** Reads copy keys once and returns a test for whether a row is another site's copy of one of them. */
+export function createListingCopyMatcher(keys) {
+  const byId = readCopyKeys(keys);
+  if (byId.size === 0) return () => false;
+  return job => copiesMatchedBy(job, byId, true).length > 0;
+}
+
+/**
+ * The copy keys among `keys` that one of `jobs` is another site's copy of.
+ * Reads each key and each job once, so a long saved list stays cheap.
+ */
+export function listingCopyKeysMatchedBy(keys, jobs) {
+  const byId = readCopyKeys(keys);
+  const matched = new Set();
+  if (byId.size === 0) return matched;
+  for (const job of Array.isArray(jobs) ? jobs : []) {
+    for (const key of copiesMatchedBy(job, byId, false)) matched.add(key);
+  }
+  return matched;
 }

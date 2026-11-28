@@ -39,7 +39,7 @@ import {
   waitForRendererCommitFrame,
 } from '../../../../shared/src/nodes/jobsearch/manualAiRunReceipts';
 import { deleteChildrenByHubId } from '../../../../shared/src/nodes/_shared/hubChildCleanup';
-import { boardDeletedJobKeys, dropDeletedFromBuild, splitBoardDeletedJobs } from '../../../../shared/src/utils/jobListingIdentity.js';
+import { addBoardDeletedJobKeys, boardDeletedJobKeys, dropDeletedFromBuild, splitBoardDeletedJobs } from '../../../../shared/src/utils/jobListingIdentity.js';
 import { JobBoardStreamStatus } from './jobboard/JobBoardStreamStatus.jsx';
 import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLinks.js';
 import { holdJobBoardIntake, jobBoardHiddenKeysWithoutCombine, jobBoardIntakeDeletedRowKeys, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeCandidates, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
@@ -1319,6 +1319,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
 
   useUnmountEffect(cleanupBoard);
 
+  const boardClearCountRef = useRef(0);
   const handleClear = useCallback(async () => {
     if (officialPostingRefreshRunRef.current || getOfficialPostingPreparation(canvasFilePath, id)?.owner === 'board-refresh') return;
     if (cancellationInFlightRef.current) return;
@@ -1328,6 +1329,10 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     }
     const cancellationToken = Symbol('job-board-clear');
     cancellationInFlightRef.current = cancellationToken;
+    // A rebuild this Clear stops is not one the person stopped: listings that
+    // arrive or finish after the Clear must still be built.
+    boardClearCountRef.current += 1;
+    setStoppedBuildSignature(null);
     const cancellationIntentPromise = persistBoardCancellationIntent('board-cleared');
     epoch.bump();
     moduleRunQueue.cancelQueuedRunsForNode(id, 'Job Board cleared');
@@ -1371,11 +1376,18 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     // Undo must restore the board exactly as it looked before the user cleared
     // it, including the absence of this post-clear receipt.
     document.dispatchEvent(new CustomEvent('canvas-take-snapshot'));
+    // Clear removes what the Board shows now, not the searches feeding it: the
+    // cleared cards' listings are kept as deleted from this Board, as a deleted
+    // card's are, so the next build (the automatic one when new listings finish
+    // included) shows only listings that were not on it, in fresh categories.
+    const clearedCards = (getNodes() || []).filter(node => node?.type === 'jobcard' && node?.data?.hubId === id);
+    const dismissedJobKeys = addBoardDeletedJobKeys(currentData.dismissedJobKeys, clearedCards);
     const clearProvenance = {
       clearedAt: Date.now(),
       priorCombineSignature,
       priorResultCount,
       priorSourceRuns,
+      clearedCardCount: clearedCards.length,
     };
     clearBoardChildren();
     updateGlobal(id, {
@@ -1384,7 +1396,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       scoreThreshold: 0, scoreRangeMin: 0, scoreRangeMax: 100,
       sourceFilter: null, jobTaxonomy: null, finalSourceCounts: {}, mergeStats: null,
       combineSignature: null, combineSourceRuns: null, researchRemovedLookups: null, stale: false, staleReason: null,
-      dismissedJobKeys: [],
+      dismissedJobKeys,
       clearProvenance,
       manualAiResume: null,
       boardCancellation: null,
@@ -1392,7 +1404,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       queuedModuleRun: null,
     });
     EventLogger.log(`[JobBoard] cleared id=${id}`);
-  }, [addToast, id, data, getNode, cancelBoardTaskAndRetireManualAi, clearBoardChildren, updateGlobal, epoch, moduleRunQueue, persistBoardCancellationIntent, officialPostingRefreshRunRef, canvasFilePath]);
+  }, [addToast, id, data, getNode, getNodes, cancelBoardTaskAndRetireManualAi, clearBoardChildren, updateGlobal, epoch, moduleRunQueue, persistBoardCancellationIntent, officialPostingRefreshRunRef, canvasFilePath]);
 
   const completeManualAiRun = useCallback(async (runId) => {
     if (!runId) return true;
@@ -2149,6 +2161,14 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         `${mergeStats.collisionUpgrades} score-upgrade(s), ` +
         `${mergeStats.collisionAssessmentUpgrades} assessment-upgrade(s))`
       );
+      // Earlier rows a Board re-scan kept on its Searches (they are in the
+      // union but not in the latest run's own count).
+      const carriedJobsAtCombine = () => completedAtCombine.reduce((sum, module) => {
+        const sourceData = getNode(module.id)?.data;
+        return sum + (sourceData?.jobRunId === module.runId && Number.isSafeInteger(sourceData?.carriedJobCount)
+          ? Math.max(0, sourceData.carriedJobCount)
+          : 0);
+      }, 0);
       if (union.length === 0) {
         if (candidateCountBeforeDismissal > 0 || preferenceOverrideAtCombine) {
           // The user deleted every saved candidate from this Board, or the
@@ -2167,6 +2187,19 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
             hubState: 'done', resultCount: liveApplicationCardIds.length, moduleCount: completedAtCombine.length,
             scoreRangeMin: 0, scoreRangeMax: 100, scoreThreshold: 0,
             sourceFilter: null, finalSourceCounts: {}, jobTaxonomy: null,
+            // The same receipt a Combine with cards keeps, so a report can tell
+            // every candidate was left out as deleted (after a Clear, say).
+            mergeStats: {
+              ...mergeStats,
+              resultCount: 0,
+              modules: completedAtCombine.length,
+              perModule,
+              locationVariantGroups: 0,
+              locationVariantPostingsCollapsed: 0,
+              locationVariantProtectedRetained: 0,
+              researchRemoved: 0,
+              carriedJobs: carriedJobsAtCombine(),
+            },
             combineSignature: sigAtCombine,
             combineSourceRuns: sourceRunsAtCombine,
             researchRemovedLookups,
@@ -2533,14 +2566,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
             locationVariantPostingsCollapsed: locationStats.postingsCollapsed,
             locationVariantProtectedRetained: locationStats.protectedRetained,
             researchRemoved: boardResearch.removed || 0,
-            // Earlier rows a Board re-scan kept on its Searches (they are in
-            // the union but not in the latest run's own count).
-            carriedJobs: completedAtCombine.reduce((sum, module) => {
-              const sourceData = getNode(module.id)?.data;
-              return sum + (sourceData?.jobRunId === module.runId && Number.isSafeInteger(sourceData?.carriedJobCount)
-                ? Math.max(0, sourceData.carriedJobCount)
-                : 0);
-            }, 0),
+            carriedJobs: carriedJobsAtCombine(),
           },
           // Baseline for staleness detection (connection/data drift vs. this combine).
           combineSignature: sigAtCombine,
@@ -2706,6 +2732,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     if (delay == null) return undefined;
     const timer = setTimeout(async () => {
       const signature = liveSignature;
+      const clearsBefore = boardClearCountRef.current;
       const outcome = await handleCombineRef.current({ fromListingStream: true }).catch(error => ({ status: 'failed', error: error?.message }));
       lastBuildEndedAtRef.current = Date.now();
       if (outcome?.status === 'completed') rebuildFailuresRef.current = 0;
@@ -2713,7 +2740,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // Something else is in the way (a card lookup, an import): look again in a minute, not every few seconds.
       else if (outcome?.status === 'busy' || outcome?.status === 'not-ready') rebuildFailuresRef.current = Math.max(1, rebuildFailuresRef.current);
       // Stopped by the person: the same listings are not built again on their own.
-      else if (outcome?.status === 'cancelled') setStoppedBuildSignature(signature);
+      // A Clear cancels the build too, but keeps the Board building new listings.
+      else if (outcome?.status === 'cancelled' && boardClearCountRef.current === clearsBefore) setStoppedBuildSignature(signature);
     }, delay);
     return () => clearTimeout(timer);
     // intakeVersion restarts the quiet period each time a listing arrives.

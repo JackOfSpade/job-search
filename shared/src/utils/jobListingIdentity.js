@@ -1,6 +1,6 @@
 // Listing identity shared by seen-history and Board dismissal. Keep both paths
 // on the same key so a dismissed consolidated card covers every posting variant.
-import { createListingCopyMatcher, isListingCopyKey, listingCopyKeys } from './jobListingCopies.js';
+import { createListingCopyMatcher, isListingCopyKey, listingCopyKeys, listingCopyKeysMatchedBy } from './jobListingCopies.js';
 import { googleJobsDocumentId } from './jobListingUrl.js';
 
 // Preserve a provider's listing identity while dropping search/session noise.
@@ -76,12 +76,9 @@ export function boardDeletedJobKeys(savedKeys, liveCards) {
   if (!keys.some(isListingCopyKey)) return keys;
   // Deleting one of two cards for the same job must not take the other away.
   const liveCopies = new Set(cards.flatMap(card => listingCopyKeys(card?.data)));
-  return keys.filter((key) => {
-    if (!isListingCopyKey(key)) return true;
-    if (liveCopies.has(key)) return false;
-    const isCopy = createListingCopyMatcher([key]);
-    return !cards.some(card => isCopy(card?.data));
-  });
+  const copyKeys = keys.filter(key => isListingCopyKey(key) && !liveCopies.has(key));
+  const copiedByLiveCard = listingCopyKeysMatchedBy(copyKeys, cards.map(card => card?.data));
+  return keys.filter(key => !isListingCopyKey(key) || (!liveCopies.has(key) && !copiedByLiveCard.has(key)));
 }
 
 export function addBoardDeletedJobKeys(savedKeys, deletedCards) {
