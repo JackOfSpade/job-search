@@ -273,8 +273,8 @@ function queryJobDescriptionForm(article, route) {
 export function extractOfficialPostingPageData({ body, sourceUrl, employer = '', now } = {}) {
   if (typeof body !== 'string' || Buffer.byteLength(body) > MAX_BYTES) return [];
   const source = https(sourceUrl); if (!source || conflictingNativeJobDescriptionId(source)) return [];
-  const nuxt = extractOfficialPostingNuxtData({ body, sourceUrl, employer, now });
-  if (nativeRolesRoute(sourceUrl)) return nuxt;
+  // Nuxt data is bound to this same roles route, so no other page needs its parse.
+  if (nativeRolesRoute(sourceUrl)) return extractOfficialPostingNuxtData({ body, sourceUrl, employer, now });
   const doc = JSDOM.fragment(body);
   const currentRoute = currentJobRoute(sourceUrl);
   if (currentRoute && currentJobScripts(doc).length) {

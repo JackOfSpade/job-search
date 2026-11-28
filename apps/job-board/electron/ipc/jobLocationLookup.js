@@ -542,18 +542,21 @@ const lookupCache = new Map();
 
 export function __resetJobLocationLookupCacheForTests() { lookupCache.clear(); }
 
+function lookupCacheEntryExpired(entry, now) {
+  const ttl = entry.outcome.outcome === 'found' ? FOUND_TTL_MS : MISS_TTL_MS;
+  return now - entry.createdAt > ttl;
+}
+
 function pruneLookupCache(now) {
   for (const [id, entry] of lookupCache) {
-    const ttl = entry.outcome.outcome === 'found' ? FOUND_TTL_MS : MISS_TTL_MS;
-    if (now - entry.createdAt > ttl) lookupCache.delete(id);
+    if (lookupCacheEntryExpired(entry, now)) lookupCache.delete(id);
   }
 }
 
 function cachedOutcome(id, now) {
   const entry = lookupCache.get(id);
   if (!entry) return null;
-  const ttl = entry.outcome.outcome === 'found' ? FOUND_TTL_MS : MISS_TTL_MS;
-  if (now - entry.createdAt > ttl) { lookupCache.delete(id); return null; }
+  if (lookupCacheEntryExpired(entry, now)) { lookupCache.delete(id); return null; }
   return entry.outcome;
 }
 

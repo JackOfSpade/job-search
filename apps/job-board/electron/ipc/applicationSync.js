@@ -804,8 +804,10 @@ export function mergeSelectedApplicationPanel(incomingHtml, storedHtml, document
 // and cover-letter Sync can render concurrently and interleave their renames:
 // the later HTML can be paired with the earlier PDF. Serialize only callers
 // targeting the same directory; unrelated applications still sync in parallel.
+// The key uses the same canonical spelling as workspace registration, so two
+// spellings of one folder on a case-insensitive volume share one queue.
 export function withApplicationSyncWorkspaceLock(workspaceDir, fn) {
-  const key = path.resolve(workspaceDir);
+  const key = canonicalPathKey(workspaceDir);
   const previous = workspaceSyncQueues.get(key) || Promise.resolve();
   const result = previous.catch(() => {}).then(fn);
   const tail = result.then(() => {}, () => {});
@@ -1412,8 +1414,12 @@ export async function startApplicationSyncServer() {
     if (generation !== serverLifecycleGeneration) return false;
     const current = http.createServer(async (request, response) => {
       const origin = String(request.headers.origin || '');
-      const url = new URL(request.url || '/', `http://127.0.0.1:${APPLICATION_SYNC_PORT}`);
-      if (url.pathname !== APPLICATION_SYNC_PATH) return sendJson(response, 404, { success: false, error: 'Not found.' }, origin);
+      // A malformed request target ("//[") makes URL throw; inside this async
+      // handler that would be an unhandled rejection instead of a 404.
+      let pathname = '';
+      try { pathname = new URL(request.url || '/', `http://127.0.0.1:${APPLICATION_SYNC_PORT}`).pathname; }
+      catch { pathname = ''; }
+      if (pathname !== APPLICATION_SYNC_PATH) return sendJson(response, 404, { success: false, error: 'Not found.' }, origin);
       if (request.method === 'OPTIONS') return sendJson(response, 204, {}, origin);
       if (request.method !== 'POST' || (origin && origin !== 'null' && origin !== 'file://')) return sendJson(response, 403, { success: false, error: 'Sync requests must come from a saved local application file.' }, origin);
       try {

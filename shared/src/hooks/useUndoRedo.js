@@ -151,8 +151,9 @@ export function useUndoRedo({ nodes, edges, drawings, setNodes, setEdges, setDra
     // active-run snapshot until a stable target is found. Checking only the
     // top before removing current could select [pre-run, active, current]'s
     // active middle entry and restore its source-card graph without a worker.
+    const topIsCurrent = fingerprint(past[past.length - 1]) === currentFp;
     let targetIndex = past.length - 1;
-    if (fingerprint(past[targetIndex]) === currentFp) targetIndex -= 1;
+    if (topIsCurrent) targetIndex -= 1;
     while (
       targetIndex >= 0
       && hasActiveExternalRunState(past[targetIndex]?.nodes, { recursive: false })
@@ -162,7 +163,7 @@ export function useUndoRedo({ nodes, edges, drawings, setNodes, setEdges, setDra
     if (targetIndex < 0) {
       // Drop unusable active snapshots but retain a matching stable current
       // entry, if present, as the new history baseline.
-      pastRef.current = fingerprint(past[past.length - 1]) === currentFp
+      pastRef.current = topIsCurrent
         ? [past[past.length - 1]]
         : [];
       syncHistoryLen();

@@ -935,7 +935,8 @@ export async function expandDescriptionsByPanel(page, jobs, sourceId, overlayBas
       // user-facing job.url while googleCardUrl remains the click/dedup key.
       if (sourceId === 'google' && !selectionAssessment.selectionMismatch) {
         const applyPanel = await waitForGoogleApplyDestination(page, job.applySource);
-        const applyCandidates = await googleApplyRedirects.resolve(applyPanel.candidates);
+        // A cancel stops following redirects; unread ones stay as they were.
+        const applyCandidates = await googleApplyRedirects.resolve(applyPanel.candidates, signal);
         const applyResult = { ...applyPanel, candidates: applyCandidates, url: selectGoogleApplyUrl(applyCandidates, job.applySource) };
         const applyOptions = normalizeGoogleApplyOptions(applyCandidates);
         manualScraperTelemetry.googleApplyCapture = addGoogleApplyCapture(manualScraperTelemetry.googleApplyCapture, {

@@ -22,7 +22,7 @@ import { getBudgetSnapshot } from './scrapeBudget.js';
 import { getRateLimiterSnapshot } from './rateLimiter.js';
 import { getKnownTaskIds, taskModelRoutingSnapshot } from './llm.js';
 import { getNonApiAiHandoffLifecycle } from './nonApiAi.js';
-import { buildWindowSizeLine, closeReportDiagnostic, reportCorrelationDigest, redactReportLogSecrets, redactReportPath, reportBrowserBuildLabel, redactReportLocalPathsInText, redactReportOpaqueIds, redactReportUrl, redactReportUrlsInText, redactReportEventHistoryLine, renderSessionRows, renderSessionTraceBlocks } from './bugReport/helpers.js';
+import { buildWindowSizeLine, clipReportText, closeReportDiagnostic, projectReportDiagnostic, reportCorrelationDigest, redactReportLogSecrets, redactReportPath, reportBrowserBuildLabel, redactReportLocalPathsInText, redactReportOpaqueIds, redactReportUrl, redactReportUrlsInText, redactReportEventHistoryLine, renderSessionRows, renderSessionTraceBlocks } from './bugReport/helpers.js';
 import { buildMainProcessLogsMarkdown, buildReverseChronologicalLogBlock, eventHistoryHeading, enforceClipboardMarkdownCap } from './bugReport/clipboardCap.js';
 import { buildFilterSummaryMarkdown, codeIncludesFull } from './bugReport/filterSummary.js';
 import { codeIncludesApplicationOutput } from './bugReport/applicationOutput.js';
@@ -92,12 +92,6 @@ import { bigQueryQuitLogMarkdown, bigQueryQuitLogPath } from '../bigquery/bigQue
 // keep running the old code, producing the maddening "I changed it, why isn't
 // it doing the new thing?" failure mode.
 const PROCESS_START_MS = Date.now();
-
-function truncateDiagnosticText(value, max) {
-  const text = String(value || '');
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
-}
 
 // Keep Node Diagnostics aligned with JobCardNode's Open Listing action. The
 // report needs only the effective route class, never the raw Google identity
@@ -876,7 +870,7 @@ function buildPersistedWorkspaceSnapshot(frontEndState) {
             else if (v === true) hits.push(`${key}=true`);
             else if (typeof v === 'string') {
               hits.push(ECHOABLE_TRANSIENT_STRING_KEYS.has(key)
-                ? `${key}="${truncateDiagnosticText(redactReportUrlsInText(v), 60)}"`
+                ? `${key}="${clipReportText(redactReportUrlsInText(v), 60)}"`
                 : `${key}=set (${v.length} chars, value withheld)`);
             }
             else if (v) hits.push(`${key}=set`);
@@ -1093,12 +1087,19 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
       // `jobboard` legitimately never stores scoredJobs (it reads them from
       // connected hubs at Combine and spawns the cascade), so its results count
       // (shown above) is the signal there — flagging ∅ on a board is noise.
+      if (n.type === 'jobcoordinator') previewParts.push(`preSearchHandoff: ${d.manualAiPreSearch ? 'saved' : 'none'}`);
       if (n.type === 'jobhub') {
         const dropLock = getHubDropLockReason({ type: 'jobhub', data: d });
         previewParts.push(`careerIdentity: ${hubHasAcceptedInitialDrop({ type: 'jobhub', data: d }) ? 'present' : 'none'}`);
         previewParts.push(`dropLock: ${dropLock || 'none'}`);
         if (d.careerImportCompilation) previewParts.push(`careerCompilation: ${['compiling', 'paused', 'failed', 'approved'].includes(d.careerImportCompilation.status) ? d.careerImportCompilation.status : 'unknown'}`);
-        if (d.manualAiResume) previewParts.push(`manualAiRecovery: ${d.manualAiResume.pausedByUser ? 'paused' : 'saved'}; compilerRunMatches: ${!!d.manualAiResume.runId && d.manualAiResume.runId === d.careerImportCompilation?.manualAiRunId}`);
+        if (d.manualAiResume) {
+          // Which node's run the marker names: a member's copy of a Job Search Coordinator's
+          // hand-off can be neither continued nor discarded by the member, so name it.
+          const [runPrefix, runOwner] = String(d.manualAiResume.runId || '').split(':');
+          const markerOwner = runPrefix !== 'job-search' || !runOwner ? 'unknown' : (runOwner === n.id ? 'self' : 'other-node');
+          previewParts.push(`manualAiRecovery: ${d.manualAiResume.pausedByUser ? 'paused' : 'saved'}; runOwner: ${markerOwner}; task: ${typeof d.manualAiResume.task === 'string' ? d.manualAiResume.task.slice(0, 60) : '—'}; preSearchRecovery: ${d.manualAiResume.preSearchRecovery ? 'yes' : 'no'}; compilerRunMatches: ${!!d.manualAiResume.runId && d.manualAiResume.runId === d.careerImportCompilation?.manualAiRunId}`);
+        }
         // Surface completion history without exposing career-file or job
         // payload. Clearing career identity retains these timestamps as module
         // history, and replacement searches continue from that history.
@@ -1223,7 +1224,9 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
         // it using redacted identities instead.
         if (d.combineSignature != null) previewParts.push('combineSignature: present (opaque source provenance)');
       }
-      if (d.errorMessage) previewParts.push(`err: ${truncateDiagnosticText(d.errorMessage, 60)}`);
+      // Free text inside a table cell: redact URLs/paths/credentials/ids and
+      // escape pipes and newlines, which would otherwise split the row.
+      if (d.errorMessage) previewParts.push(`err: ${projectReportDiagnostic(d.errorMessage, 'recorded', 60)}`);
       if (d.isRateLimit) previewParts.push(`rateLimit: true`);
       // Warnings: show total + block-severity + DISTINCT source breakdown. The
       // hub renders one card per source but stores one warning per blocked
@@ -1351,7 +1354,7 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
       }
       if (d.platformId) previewParts.push(`platform: ${d.platformId}`);
       if (d.status) previewParts.push(`status: ${d.status}`);
-      if (d.statusMessage) previewParts.push(`statusMsg: ${truncateDiagnosticText(d.statusMessage, 100)}`);
+      if (d.statusMessage) previewParts.push(`statusMsg: ${projectReportDiagnostic(d.statusMessage, 'recorded', 100)}`);
       if (d.listingUrl) {
         try {
           const u = new URL(d.listingUrl);
@@ -2077,7 +2080,7 @@ function buildAuthWindowMarkdown() {
         const profileLock = getSharedProfileLockSnapshot?.() || {};
         const activeProfileWorkflow = profileLock.active || null;
         const fifoNote = activeProfileWorkflow
-          ? ` · app FIFO active: \`${truncateDiagnosticText(String(activeProfileWorkflow.label || 'unnamed workflow').replace(/`/g, "'"), 120)}\` for ${Number.isFinite(activeProfileWorkflow.since) ? `${Math.max(0, Math.round((Date.now() - activeProfileWorkflow.since) / 1000))}s` : 'an unknown duration'}${Number.isFinite(profileLock.queueDepth) ? ` (queue depth ${profileLock.queueDepth})` : ''}`
+          ? ` · app FIFO active: \`${clipReportText(String(activeProfileWorkflow.label || 'unnamed workflow').replace(/`/g, "'"), 120)}\` for ${Number.isFinite(activeProfileWorkflow.since) ? `${Math.max(0, Math.round((Date.now() - activeProfileWorkflow.since) / 1000))}s` : 'an unknown duration'}${Number.isFinite(profileLock.queueDepth) ? ` (queue depth ${profileLock.queueDepth})` : ''}`
           : '';
         const lockNote = scrapeChrome
           ? `⚪ singleton not running — but the job scraper's OWN Chrome is 🟢 running (pid ${scrapeChrome.pid ?? '—'}, launched ${secondsAgo(scrapeChrome.launchedAt) === null ? '—' : `${secondsAgo(scrapeChrome.launchedAt)}s ago`}) on the shared profile, so the profile lock is **held**${fifoNote}`
@@ -2194,7 +2197,7 @@ function buildRecentMainProcessLogLines({ filter } = {}) {
         // evidence; query and fragment values are not safe to export.
         const raw = redactReportOpaqueIds(redactReportLogSecrets(redactReportLocalPathsInText(redactReportUrlsInText(l.message || '')).replace(/\r?\n/g, ' ⏎ ')));
         const cap = /SITE_CHANGED|\[diag |\[timeout-state |\[PageTitleScreen\] off-target query| failed: .* stack: at /i.test(raw) ? 1400 : 500;
-        const msg = truncateDiagnosticText(raw, cap);
+        const msg = clipReportText(raw, cap);
         return `[${t}] ${lvl} ${msg}`;
       });
     }

@@ -442,6 +442,16 @@ export default [
       const missingCoverReview = mergePasteReviewDelta(incompletePrior, { decision: 'pass', findings: [], patches: [] }, noChange());
       assert(missingCoverReview.review === null, 'a slot missing from both sides must null out the review');
       assert(missingCoverReview.errors.some(message => /qualityReview\.coverLetter/.test(message)), `expected a qualityReview.coverLetter error, got ${JSON.stringify(missingCoverReview.errors)}`);
+
+      // A pasted delta list holding a non-object entry is reported by
+      // position, never thrown on while the list is indexed.
+      const malformedEntries = mergePasteReviewDelta(priorReview, {
+        decision: 'pass', findings: [], patches: [], checklist: [null], qualityReview: { criteria: ['resume-crit'] },
+      }, noChange());
+      assert(malformedEntries.review === null, 'a malformed delta entry must null out the review');
+      assert(malformedEntries.errors.some(message => /^checklist entry at position 0/.test(message))
+        && malformedEntries.errors.some(message => /^qualityReview\.criteria entry at position 0/.test(message)),
+      `expected positional errors for both malformed lists, got ${JSON.stringify(malformedEntries.errors)}`);
       return { ok: true };
     },
   },

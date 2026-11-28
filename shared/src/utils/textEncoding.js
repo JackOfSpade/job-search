@@ -43,7 +43,10 @@ function decodeUtf8Tolerant(bytes) {
       if (c < 0x80 || c > 0xbf) { ok = false; break; }
       cp = (cp << 6) | (c & 0x3f);
     }
-    if (!ok || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) { res += String.fromCharCode(b); i++; continue; }
+    // An overlong form (E0 80 80 spelling U+0000, F0 80 80 80, ...) is not
+    // valid UTF-8 and was never produced by a real encoder, so keep its bytes.
+    const overlong = (len === 3 && cp < 0x800) || (len === 4 && cp < 0x10000);
+    if (!ok || overlong || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) { res += String.fromCharCode(b); i++; continue; }
     res += String.fromCodePoint(cp);
     i += len;
   }

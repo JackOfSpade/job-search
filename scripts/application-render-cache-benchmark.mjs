@@ -80,7 +80,7 @@ try {
     })().catch(error => { console.error(error); app.exit(1); });
   `;
   await runInlineElectronEntry({
-    source: entry, sourcefile: 'application-render-cache-benchmark.mjs', resolveDir: process.cwd(),
+    source: entry, sourcefile: 'application-render-cache-benchmark.mjs', resolveDir: repoRoot,
     outfile: path.join(root, 'main.cjs'), timeoutMs: 300_000, echo: true, failureLabel: 'Isolated render benchmark',
     define: { __APPLICATION_RENDERER_SOURCE_SHA256__: JSON.stringify(applicationRendererSourceDigest()) },
   });

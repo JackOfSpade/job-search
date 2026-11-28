@@ -163,7 +163,7 @@ export const MarketplaceCardNode = React.memo(function MarketplaceCardNode({ id,
   // The price the linear plan says this listing should be at when a cadence
   // reminder is due. Plan edits can change that eventual suggestion, but they
   // must not manufacture a reminder before the first interval has elapsed.
-  const planSuggestedPrice = mustSellPlanActive
+  const suggestedPrice = reminderActive && mustSellPlanActive
     ? calculatePriceDropSuggestion({
       startingPrice,
       targetPrice,
@@ -172,7 +172,6 @@ export const MarketplaceCardNode = React.memo(function MarketplaceCardNode({ id,
       weeks: reminderWeeks,
     })
     : null;
-  const suggestedPrice = reminderActive ? planSuggestedPrice : null;
   const staticGlowColor = normalizeStaticGlowColor(data.staticGlowColor);
   const hasStaticGlow = !!staticGlowColor;
 

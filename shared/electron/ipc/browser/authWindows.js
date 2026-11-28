@@ -2432,19 +2432,19 @@ export async function openNativeIndeedChallengeWindow(url, sender = null, { chal
             logger.info(`[StealthBrowser] Native Indeed challenge window closed after an affirmative clean page observation at ${cleanObservationAtExit.url}; accepting the verified handoff.`);
             void settle({
               result: 'cleared', currentUrl: cleanObservationAtExit.url, title: cleanObservationAtExit.title,
-              exitCode: code, signal, closeDisposition: 'user-close-after-clean-observation',
+              exitCode: code, signal: exitSignal, closeDisposition: 'user-close-after-clean-observation',
               processExitObserved: true, cookieFlushMs: waitedMs, cookieFlushPhase: 'post-close-observe',
               cookieStoreCommitted: committed,
             });
             return;
           }
           void settle({
-            result: 'closed', exitCode: code, signal, processExitObserved: true,
+            result: 'closed', exitCode: code, signal: exitSignal, processExitObserved: true,
             cookieFlushMs: waitedMs, cookieFlushPhase: 'post-close-observe', cookieStoreCommitted: committed,
           });
         }).catch(error => {
           updateNativeChallenge({ terminalSource: 'child-exit', postCloseVerify: { outcome: 'verify-error', reason: String(error?.message || error).slice(0, 180) } });
-          void settle({ result: 'closed', exitCode: code, signal, processExitObserved: true });
+          void settle({ result: 'closed', exitCode: code, signal: exitSignal, processExitObserved: true });
         });
       });
       // Frozen-page tracking for the stall rule above.

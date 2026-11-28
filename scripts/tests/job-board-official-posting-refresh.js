@@ -1054,5 +1054,66 @@ function BoardProbe({ navigation, capture, addToast }) {
       assert.equal(source.split('carryBoardDeadSourceUrls(').length - 1, 1, 'there is no earlier carry from the Combine snapshot');
     },
   },
+  {
+    name: 'nested canvas dive-out keeps a parent-level result written during its fade, and abandons cleanly after a stack reset',
+    async run() {
+      const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'canvas-navigation-dive-out-'));
+      let bundle;
+      try {
+        const entry = path.join(directory, 'Probe.jsx');
+        await fs.writeFile(entry, `
+import React, { useState } from ${JSON.stringify(path.resolve('node_modules/react/index.js'))};
+import { ReactFlowProvider, useNodesState } from ${JSON.stringify(path.resolve('node_modules/@xyflow/react/dist/esm/index.js'))};
+import { useCanvasNavigation } from ${JSON.stringify(path.resolve('shared/src/hooks/useCanvasNavigation.js'))};
+export function Probe(props) { return <ReactFlowProvider initialNodes={props.initialNodes}><CanvasProbe {...props} /></ReactFlowProvider>; }
+function CanvasProbe({ initialNodes, capture }) {
+  const [nodes, setNodes] = useNodesState(initialNodes);
+  const [edges, setEdges] = useState([]);
+  const [drawings, setDrawings] = useState([]);
+  const navigation = useCanvasNavigation({ nodes, edges, drawings, setNodes, setEdges, setDrawings,
+    clearHistory() {}, animationDuration: 80 });
+  capture({ nodes, navigation });
+  return <span>{navigation.depth}</span>;
+}
+`);
+        bundle = await bundleComponent(entry);
+        const { React, act, createRoot, Probe } = bundle.module;
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        await withDom(async window => {
+          let latest = {};
+          const initialNodes = [
+            { id: 'parent-card', type: 'text', position: { x: 0, y: 0 }, data: { text: 'before' } },
+            { id: 'nested', type: 'group', position: { x: 0, y: 0 }, data: { title: 'Nested', canvasData: { nodes: [], edges: [], drawings: [] } } },
+          ];
+          const root = createRoot(window.document.getElementById('root'));
+          try {
+            await act(async () => root.render(React.createElement(Probe, { initialNodes, capture: value => { latest = { ...latest, ...value }; } })));
+            await act(async () => { latest.navigation.diveIn('nested'); await wait(150); });
+            assert.equal(latest.navigation.depth, 1);
+            await act(async () => { latest.navigation.diveOut(); await wait(5); });
+            // The 40ms fade-out half has not elapsed: the swap is still pending.
+            // Its own act, so the stack update commits before the swap runs.
+            await act(async () => {
+              assert.equal(latest.navigation.updateNodeDataGlobally('parent-card', { text: 'after' }), true);
+            });
+            await act(async () => { await wait(150); });
+            assert.equal(latest.navigation.depth, 0);
+            assert.equal(latest.nodes.find(node => node.id === 'parent-card').data.text, 'after',
+              'a result written into the parent level during the fade must survive the swap back');
+            assert.equal(latest.navigation.isAnimating, false);
+
+            await act(async () => { latest.navigation.diveIn('nested'); await wait(150); });
+            assert.equal(latest.navigation.depth, 1);
+            await act(async () => { latest.navigation.diveOut(); await wait(5); });
+            await act(async () => { assert.equal(latest.navigation.resetStack(), true); });
+            await act(async () => { await wait(150); });
+            assert.equal(latest.navigation.depth, 0);
+            assert.equal(latest.navigation.isAnimating, false, 'no fade is left running after the stack was reset');
+            assert.equal(latest.navigation.animPhase, null);
+          } finally { await act(async () => root.unmount()); }
+        });
+      } finally { await bundle?.dispose(); await fs.rm(directory, { recursive: true, force: true }); }
+    },
+  },
 
 ];

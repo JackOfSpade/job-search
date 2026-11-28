@@ -1202,6 +1202,24 @@ export default [
       await Promise.all([first, second, unrelated]);
       assert(order.indexOf('first:end') < order.indexOf('second:start'),
         'same-workspace Sync operations must complete in FIFO order');
+      // On a case-insensitive volume two spellings of one folder are one workspace and share its queue.
+      if (process.platform === 'darwin' || process.platform === 'win32') {
+        const caseOrder = [];
+        let releaseLower;
+        const lowerGate = new Promise(resolve => { releaseLower = resolve; });
+        const lower = __withApplicationSyncWorkspaceLockForTests('/tmp/company/application', async () => {
+          caseOrder.push('lower:start');
+          await lowerGate;
+          caseOrder.push('lower:end');
+        });
+        const upper = __withApplicationSyncWorkspaceLockForTests('/tmp/Company/Application', async () => { caseOrder.push('upper:start'); });
+        await Promise.resolve();
+        await Promise.resolve();
+        assert(!caseOrder.includes('upper:start'), 'a differently cased spelling of the same workspace waits behind the active edit');
+        releaseLower();
+        await Promise.all([lower, upper]);
+        assert(caseOrder.indexOf('lower:end') < caseOrder.indexOf('upper:start'), 'differently cased spellings run in FIFO order');
+      }
       return { order };
     },
   },

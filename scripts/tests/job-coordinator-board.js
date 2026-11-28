@@ -81,6 +81,23 @@ export default [
     },
   },
   {
+    name: 'coordinator registry: past the cap the least recently updated Coordinators go, never the one just published',
+    async run() {
+      const dir = tempDir();
+      try {
+        configureSharedAppDataRoot(dir);
+        const coordinators = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`old-${i}`, { members: ['A'], updatedAt: 1000 + i }]));
+        fs.writeFileSync(jobCoordinatorRegistryPath(), JSON.stringify({ version: 1, coordinators }));
+        const written = await publishJobCoordinator({ coordinatorId: 'newest', members: ['B'] });
+        assert.equal(Object.keys(written.coordinators).length, 200, 'the file is written already capped');
+        const ids = Object.keys((await readJobCoordinatorRegistry()).coordinators);
+        assert.equal(ids.length, 200);
+        assert.ok(ids.includes('newest'), 'the newly published Coordinator is kept');
+        assert.ok(!ids.includes('old-0'), 'the least recently updated one is dropped');
+      } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
     name: 'coordinator registry: the IPC is refused with the gate off, and stream expansion only adds Coordinators with a requested member',
     async run() {
       const dir = tempDir();

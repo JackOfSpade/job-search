@@ -9,6 +9,7 @@ import { beginOfficialPostingPreparation, boardClaimBlockingGeneration, getOffic
 import { OFFICIAL_POSTING_LABELS, normalizeOfficialPosting, officialPostingLookupStatus } from '../../shared/electron/ipc/officialPostingFields.js';
 import { OFFICIAL_POSTING_NEGATIVE_PROOF_TRAIL } from '../../shared/electron/ipc/officialPostingNegativePolicy.js';
 import { normalizeJobListingExternalUrl } from '../../shared/src/utils/jobListingUrl.js';
+import { isManualAiRunOwnedByOtherNode } from '../../shared/src/nodes/jobsearch/manualAiRunReceipts.js';
 import { jobCardSourceLinks, pickCurrentJobSourceLink } from '../../shared/src/utils/jobSourceLinks.js';
 import { createModuleRunQueue } from '../../shared/src/utils/moduleRunQueue.js';
 import {
@@ -386,6 +387,7 @@ export default [
         const active = { current: null };
         const context = {
           id: node.id, isCardOfficialPostingRunId,
+          isCoordinatorOwnedManualAiRun: (runId, nodeId) => isManualAiRunOwnedByOtherNode(runId, 'job-search', nodeId),
           activeManualAiRunIdRef: active, retiredManualAiRunIdsRef: { current: new Set() },
           boardRunControlRef: { current: null }, jobRunIdRef: { current: 'gather-1' },
           getNode: () => node, getNodes: () => [node], getEdges: () => [],

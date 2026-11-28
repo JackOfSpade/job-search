@@ -18,6 +18,7 @@ import { fetchOfficialPosting } from '../shared/electron/ipc/officialPostingFetc
 import { snapshotOfficialPostingLead } from '../shared/electron/ipc/officialPostingSnapshot.js';
 import { readParallelKey } from '../shared/electron/ipc/parallelSearch.js';
 import { mulberry32, shuffle } from './lib/seeded-random.mjs';
+import { isPathInside, resolveThroughExistingParentSync } from './lib/outside-repo.mjs';
 
 export const ARMS = Object.freeze(['app', 'parallel-live', 'parallel-default']);
 export const PARALLEL_EXTRACT_ENDPOINT = 'https://api.parallel.ai/v1/extract';
@@ -64,8 +65,8 @@ export function parseArgs(argv = []) {
   if (!opts.canvas) throw new Error('--canvas <canvas.json> is required.');
   if (!opts.out) throw new Error('--out <dir> is required: a private directory outside the repo.');
   opts.out = path.resolve(opts.out);
-  const relative = path.relative(REPO_ROOT, opts.out);
-  if (!relative || (!relative.startsWith('..') && !path.isAbsolute(relative))) throw new Error('--out must be outside the repo.');
+  // Real paths, so a symlink cannot place the private output inside the checkout.
+  if (isPathInside(resolveThroughExistingParentSync(opts.out), resolveThroughExistingParentSync(REPO_ROOT))) throw new Error('--out must be outside the repo.');
   return opts;
 }
 

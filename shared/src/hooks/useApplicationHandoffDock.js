@@ -343,14 +343,20 @@ export function useApplicationHandoffDock({ navigation, getCurrentFile, addToast
         ));
         publishApplicationHandoffs(retainUnreadableApplicationItems(nextItems, currentPreviousItems, candidateJobIds));
       } finally {
-        tickBusyRef.current = false;
-        // Run whatever was asked for while this pass held the guard. Cleared
-        // before dispatching so the follow-up pass can itself queue another.
-        const queued = queuedRefreshRef.current;
-        queuedRefreshRef.current = null;
-        if (queued && !disposed) {
-          if (queued.all) void discover(null);
-          else for (const jobId of queued.jobIds) void discover(jobId);
+        // A pass that outlived its effect leaves the guard and the queue
+        // alone: cleanup already released both, and a remounted effect may
+        // now own them (its first pass would otherwise be queued here and
+        // then dropped, leaving the dock empty until the safety interval).
+        if (!disposed) {
+          tickBusyRef.current = false;
+          // Run whatever was asked for while this pass held the guard. Cleared
+          // before dispatching so the follow-up pass can itself queue another.
+          const queued = queuedRefreshRef.current;
+          queuedRefreshRef.current = null;
+          if (queued) {
+            if (queued.all) void discover(null);
+            else for (const jobId of queued.jobIds) void discover(jobId);
+          }
         }
       }
     };
@@ -441,6 +447,10 @@ export function useApplicationHandoffDock({ navigation, getCurrentFile, addToast
 
     return () => {
       disposed = true;
+      // Released here rather than by a pass still in flight, which now
+      // belongs to no effect (see discover's finally).
+      tickBusyRef.current = false;
+      queuedRefreshRef.current = null;
       window.clearInterval(idCheckInterval);
       window.clearInterval(safetyInterval);
       unsubscribeRefresh();

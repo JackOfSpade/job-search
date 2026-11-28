@@ -1840,12 +1840,17 @@ export function materializeNonApiPrompt({
 // career-profile-repair carries both edit-repair and adjudication answers.
 const EDIT_PROTOCOL_TASKS = new Set(['career-profile-repair']);
 
+// "expected 3, received 2" from a safe diagnostic's allowlisted counts.
+function safeDiagnosticCountSummary(safe) {
+  return Object.entries(safe.counts)
+    .map(([key, value]) => `${key.replace(/Count$/, '')} ${value}`)
+    .join(', ');
+}
+
 function safeCorrectionGuidance(diagnostic, validationCode, task) {
   const safe = cloneSafeValidationDiagnostic(diagnostic);
   if (safe?.stage === 'research-sections' && SAFE_RESEARCH_SECTION_REASONS.has(safe.reason)) {
-    const countBits = Object.entries(safe.counts)
-      .map(([key, value]) => `${key.replace(/Count$/, '')} ${value}`)
-      .join(', ');
+    const countBits = safeDiagnosticCountSummary(safe);
     const instruction = {
       MISSING_SECTION: 'Include every requested BEGIN RESEARCH / END RESEARCH section exactly once.',
       EMPTY_SECTION: 'Put non-empty current facts and direct source URLs inside every requested section.',
@@ -1860,9 +1865,7 @@ function safeCorrectionGuidance(diagnostic, validationCode, task) {
     return `The prior raw research response failed the safe section check (${safe.reason.toLowerCase().replace(/_/g, ' ')}${countBits ? `: ${countBits}` : ''}). ${instruction}`;
   }
   if (safe?.stage === 'research-assessment' && SAFE_RESEARCH_ASSESSMENT_REASONS.has(safe.reason)) {
-    const countBits = Object.entries(safe.counts)
-      .map(([key, value]) => `${key.replace(/Count$/, '')} ${value}`)
-      .join(', ');
+    const countBits = safeDiagnosticCountSummary(safe);
     const instruction = {
       ASSESSMENT_COVERAGE_INVALID: 'Return exactly one JSON assessment row for every requested researchId.',
       ASSESSMENT_IDENTITY_INVALID: 'Copy each researchId and preferenceId exactly into its matching JSON assessment row; do not duplicate or swap rows.',
@@ -1873,9 +1876,7 @@ function safeCorrectionGuidance(diagnostic, validationCode, task) {
     return `The prior structured research assessment failed the safe provenance check (${safe.reason.toLowerCase().replace(/_/g, ' ')}${countBits ? `: ${countBits}` : ''}). ${instruction} Return the complete JSON assessment again, not BEGIN/END RESEARCH sections.`;
   }
   if (safe?.stage === 'compensation-assessment' && SAFE_COMPENSATION_ASSESSMENT_REASONS.has(safe.reason)) {
-    const countBits = Object.entries(safe.counts)
-      .map(([key, value]) => `${key.replace(/Count$/, '')} ${value}`)
-      .join(', ');
+    const countBits = safeDiagnosticCountSummary(safe);
     const instruction = {
       COMPENSATION_COHORT_COVERAGE_INVALID: 'Return exactly one cohort JSON object for every requested researchId.',
       COMPENSATION_COHORT_IDENTITY_INVALID: 'Copy each requested researchId exactly once and keep every cohort with its own research section.',

@@ -1108,12 +1108,7 @@ async function saveJobAnalysisSnapshotWithLimit(snapshot, { maxBytes } = {}) {
       // Nothing was written: the previous snapshot stays the recovery point.
       // Leave a durable record of the refused save before the caller sees the
       // same error it always did.
-      if (error?.code === 'JOB_ANALYSIS_ARTIFACT_TOO_LARGE') {
-        error.oversizeRefusalRecorded = true;
-        await recordAnalysisRecoveryLifecycle({
-          ...lifecycle, operation: 'snapshot-save', result: 'failed', reason: 'artifact-too-large',
-        });
-      }
+      await recordOversizeSaveRefusal(error, snapshot, lifecycle.ownerId, 'artifact-too-large');
       throw error;
     }
     const { snapshot: persisted, serialized } = prepared;
@@ -2277,8 +2272,6 @@ export async function listDescriptionRecoveryCheckpoints(canvasFilePath) {
   return { checkpoints, ignored };
 }
 
-// Report assembly is intentionally synchronous. This mirrors the async IPC
-// listing above but exposes metadata only, never checkpoint job content/paths.
 async function readBoundedRegularCheckpoint(filePath, maxBytes = MAX_DESCRIPTION_RECOVERY_CHECKPOINT_BYTES) {
   const noFollow = fs.constants?.O_NOFOLLOW;
   const nonBlocking = fs.constants?.O_NONBLOCK;
@@ -2345,6 +2338,8 @@ function readBoundedRegularCheckpointSync(filePath, maxBytes = MAX_DESCRIPTION_R
   }
 }
 
+// Report assembly is intentionally synchronous. This mirrors the async IPC
+// listing above but exposes metadata only, never checkpoint job content/paths.
 export function listDescriptionRecoveryCheckpointsSync(canvasFilePath) {
   const paths = analysisPathsForCanvas(canvasFilePath);
   const prefix = descriptionRecoveryCheckpointPrefix(canvasFilePath);
@@ -2455,7 +2450,13 @@ async function saveDescriptionRecoverySnapshotIfCurrentUnrecorded(snapshot, { no
   // record, it named bytes that never reach disk, so the continuation refused
   // its own next save in the same pass ("checkpoint failed") and the recovered
   // rows were withheld from the card.
-  if (!(snapshot?.collectionEvidence?.runId === snapshot?.runId && snapshot?.runId)) {
+  // The snapshot's own record is normalized here too: the in-lock copy below
+  // writes the normalized form, so an unnormalized or invalid record would
+  // otherwise make the digest name bytes that are never written.
+  const ownEvidence = collectionEvidenceForSnapshot(snapshot);
+  if (ownEvidence) {
+    snapshot = { ...snapshot, collectionEvidence: ownEvidence };
+  } else if (snapshot?.runId) {
     try {
       const carried = collectionEvidenceForSnapshot(
         snapshot, null, parseJobAnalysisSnapshotText(await fs.promises.readFile(jsonPath, 'utf8')),
@@ -2823,11 +2824,9 @@ export function assessDescriptionRecoverySnapshotOwnership({ snapshot, origin, n
   if (sourceHubId !== nodeId || snapshotNodeId !== nodeId) return { ok: false, reason: 'hub-mismatch' };
   if (snapshotRunId !== jobRunId) return { ok: false, reason: 'run-mismatch' };
   if (careerSnapshotId != null && snapshot?.careerSnapshotId !== careerSnapshotId) return { ok: false, reason: 'career-snapshot-mismatch' };
-  if (operationAuthority != null) {
-    const expected = jobAnalysisOperationAuthorityReceipt(operationAuthority);
-    const actual = snapshotOperationAuthority(snapshot);
-    if (!expected || !actual || expected.operationId !== actual.operationId || expected.revision !== actual.revision
-      || JSON.stringify(expected.semanticBase) !== JSON.stringify(actual.semanticBase)) return { ok: false, reason: 'operation-authority-mismatch' };
+  if (operationAuthority != null
+    && !sameJobAnalysisOperationAuthority(operationAuthority, snapshotOperationAuthority(snapshot))) {
+    return { ok: false, reason: 'operation-authority-mismatch' };
   }
   return { ok: true, reason: null };
 }
@@ -2837,12 +2836,8 @@ export function isLiveDescriptionRecoveryRun(manifest, nodeId, jobRunId, { caree
     && manifest?.runId === jobRunId
     && manifest?.inputs?.nodeId === nodeId
     && (careerSnapshotId == null || manifest?.inputs?.careerSnapshotId === careerSnapshotId)
-    && (operationAuthority == null || (() => {
-      const expected = jobAnalysisOperationAuthorityReceipt(operationAuthority);
-      const actual = jobAnalysisOperationAuthorityReceipt(manifest?.inputs?.operationAuthority);
-      return !!expected && !!actual && expected.operationId === actual.operationId && expected.revision === actual.revision
-        && JSON.stringify(expected.semanticBase) === JSON.stringify(actual.semanticBase);
-    })());
+    && (operationAuthority == null
+      || sameJobAnalysisOperationAuthority(operationAuthority, manifest?.inputs?.operationAuthority));
 }
 
 export async function assessDescriptionRecoveryCheckpoint({ snapshot, origin, nodeId, jobRunId, canvasFilePath } = {}) {

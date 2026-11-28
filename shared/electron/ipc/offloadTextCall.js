@@ -1,7 +1,7 @@
 // One stateless text call through the local `offload complete` CLI (DeepSeek).
 // Workers resend their whole message list on every call, so
 // no session file is kept. Failures throw the same ClaudeRunnerError codes the
-// stage runner uses (OFFLOAD_*), which callers treat as "fall back to Claude".
+// stage runner uses (OFFLOAD_*); a routed call never falls back to Claude.
 import childProcess from 'node:child_process';
 import crypto from 'node:crypto';
 import { CLAUDE_HANDOFF_SYSTEM_PROMPT, ClaudeRunnerError } from './claudeCli.js';

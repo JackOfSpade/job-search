@@ -208,8 +208,9 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
       if (namedOutcomes && Object.keys(memberOutcomes).length === 0) { counts.unchanged += 1; position = record.next; continue; }
       // A Coordinator record is unchanged only when every member it names has
       // already judged this content; the others are judged now.
-      const pendingMembers = memberOutcomes && !taken.has(key)
-        ? Object.keys(memberOutcomes).filter(memberId => !verdictSettled(rowVerdicts(state.rows.get(key))[memberId], mark, record.runId))
+      const storedVerdicts = memberOutcomes && !taken.has(key) ? rowVerdicts(state.rows.get(key)) : null;
+      const pendingMembers = storedVerdicts
+        ? Object.keys(memberOutcomes).filter(memberId => !verdictSettled(storedVerdicts[memberId], mark, record.runId))
         : (memberOutcomes ? Object.keys(memberOutcomes) : null);
       const decidedForGood = !memberOutcomes && known?.state === 'dropped' && ['seen', 'applied', 'deleted'].includes(known.reason);
       // A copy without its text never replaces one the Board has read: a
@@ -401,12 +402,15 @@ async function judgeSingleBriefListings({ entries, streamId, counts, isDeleted, 
     entry.job = entry.keepScore;
     decide(entry, 'scored');
   }
-  return pending.map(entry => ({
-    t: 'row', key: entry.key, streamId: entry.streamId || streamId, runId: entry.runId, state: entry.state,
-    ...(entry.reason ? { reason: entry.reason } : {}), mark: entry.mark,
-    ...(boardRunPlanKey(runFor(entry.runId || '', entry.streamId || streamId)) ? { planKey: boardRunPlanKey(runFor(entry.runId || '', entry.streamId || streamId)) } : {}),
-    ...(entry.state !== 'dropped' ? { job: entry.job } : {}),
-  }));
+  return pending.map((entry) => {
+    const planKey = boardRunPlanKey(runFor(entry.runId || '', entry.streamId || streamId));
+    return {
+      t: 'row', key: entry.key, streamId: entry.streamId || streamId, runId: entry.runId, state: entry.state,
+      ...(entry.reason ? { reason: entry.reason } : {}), mark: entry.mark,
+      ...(planKey ? { planKey } : {}),
+      ...(entry.state !== 'dropped' ? { job: entry.job } : {}),
+    };
+  });
 }
 
 const MEMBER_DROP_REASONS = new Set(['country', 'window', 'platform', 'cap', 'read']);
@@ -517,13 +521,17 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
     for (const item of rest) if (!kept.has(item.job)) sharedDecide(item, 'dropped', 'language');
   }
 
-  const verdictBase = (item, memberRun) => ({
-    mark: item.mark,
-    streamId: item.streamId || streamId,
-    ...(item.runId ? { runId: item.runId } : {}),
-    ...(boardRunPlanKey(memberRun) ? { planKey: boardRunPlanKey(memberRun) } : {}),
-    ...(boardTargetsKey(memberRun?.jobPreferencePlan) ? { targetsKey: boardTargetsKey(memberRun.jobPreferencePlan) } : {}),
-  });
+  const verdictBase = (item, memberRun) => {
+    const planKey = boardRunPlanKey(memberRun);
+    const targetsKey = boardTargetsKey(memberRun?.jobPreferencePlan);
+    return {
+      mark: item.mark,
+      streamId: item.streamId || streamId,
+      ...(item.runId ? { runId: item.runId } : {}),
+      ...(planKey ? { planKey } : {}),
+      ...(targetsKey ? { targetsKey } : {}),
+    };
+  };
 
   // Group the brief-dependent work: same run, titles, plan, preferences and career data.
   // Per-brief seen history: a member that already showed or judged this

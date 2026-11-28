@@ -276,6 +276,12 @@ const identityKey = (job) => {
   try { return officialPostingPreparationSourceKey(projectOfficialPostingGenerationJob(job)); } catch { return ''; }
 };
 
+/** A link form the card holds that this row alone among the rebuilt rows offers. */
+function sharesUniqueForm(cardForms, rowForms, holders) {
+  for (const form of cardForms) if (rowForms.has(form) && holders.get(form) === 1) return true;
+  return false;
+}
+
 const sameArray = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length
   && a.every((value, index) => value === b[index]);
 
@@ -320,7 +326,7 @@ export function carryBoardDeadSourceUrls(jobs, cards) {
       for (const card of marked) {
         const same = (identity && card.identity === identity)
           || (card.sourceJobKey && card.sourceJobKey === job.sourceJobKey)
-          || [...card.forms].some(form => forms.has(form) && holders.get(form) === 1);
+          || sharesUniqueForm(card.forms, forms, holders);
         if (same) carried.push(card.dead.filter(url => forms.has(url)));
       }
     }

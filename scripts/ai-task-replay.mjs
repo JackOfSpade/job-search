@@ -633,7 +633,7 @@ async function replayMain(opts, outDir, journal) {
     if (!node) throw Object.assign(new Error('No Job Board/Search node with a preference plan and rows was found in the canvas.'), { userFacing: true });
     const { rows, eligible, total } = chooseRows(task, node.data);
     console.log(`board node ${node.type ?? '?'} ${node.id ?? '?'}: ${total} rows, ${eligible} with a Claude ${task} result`);
-    if (!eligible) throw new Error('No row carries a Claude result for this task.');
+    if (!eligible) throw Object.assign(new Error('No row carries a Claude result for this task.'), { userFacing: true });
     prepareOutDir(outDir);
     const app = await loadApp();
     const profile = app.claudeTaskProfile(task) || {};

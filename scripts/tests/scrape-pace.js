@@ -493,6 +493,21 @@ export default [{
     }
   },
 }, {
+  name: 'the telemetry snapshot deep-copies nested pace counters so a reader cannot change the live record',
+  run() {
+    startPace();
+    notePaceChallengeStart(SOURCE, { srcName: 'ZipRecruiter', challengeOnly: true, now: 1_000 });
+    notePaceChallengeEnd(SOURCE, { srcName: 'ZipRecruiter', now: 2_000, input: 'input' });
+    const snapshot = paceOf();
+    snapshot.checkInput.input = 99;
+    snapshot.challenges.detail = 99;
+    snapshot.opensBetweenChallenges.push(99);
+    const live = paceOf();
+    assert.equal(live.checkInput.input, 1);
+    assert.equal(live.challenges.detail, 1);
+    assert.deepEqual(live.opensBetweenChallenges, [0]);
+  },
+}, {
   name: 'Indeed records its own source, query and challenge rows and the preflight time',
   async run() {
     const src = readFileSync(new URL('../../apps/job-search/electron/extractors/indeedBrowser.js', import.meta.url), 'utf8');

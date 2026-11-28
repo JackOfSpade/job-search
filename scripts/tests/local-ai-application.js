@@ -5313,6 +5313,55 @@ export default [
     },
   },
   {
+    name: 'Application save: a failed save whose cleanup also fails stops claiming a save in flight',
+    run: async () => {
+      const project = await createCanvasProject();
+      const workDir = path.join(project.root, 'failed-cleanup-after-failed-save-workspace');
+      const resumeHtmlPath = path.join(workDir, 'Application.html');
+      const jobListingPath = path.join(workDir, 'Original Job Listing.md');
+      const resumeHtml = '<!doctype html><html data-print="ink-only"><body><section data-ic-document-panel="resume"><main class="page"><p>Resume</p></main></section><script id="ic-application-bundle-data" type="application/json">{}</script></body></html>';
+      const jobListing = '# Listing\n';
+      const senderId = 9121;
+      const sender = { id: senderId, isDestroyed: () => false, once: () => {}, on: () => {}, removeListener: () => {} };
+      let failCleanup = true;
+      try {
+        await fs.promises.mkdir(workDir, { recursive: true });
+        await Promise.all([
+          fs.promises.writeFile(resumeHtmlPath, resumeHtml, 'utf8'),
+          fs.promises.writeFile(jobListingPath, jobListing, 'utf8'),
+        ]);
+        registerPendingApplicationWorkspace({
+          workDir, senderId, company: 'Acme', resumeHtmlPath, jobListingPath,
+          artifactData: { resumeHtml, jobListing },
+          onBeforeDiscard: async () => {
+            if (failCleanup) throw new Error('synthetic cleanup preparation failure');
+          },
+        });
+        registerJobApplicationHandlers();
+        const saveApplication = ipcMain.__getInvokeHandler('save-application');
+        const discardApplication = ipcMain.__getInvokeHandler('discard-application');
+        // No saved canvas: the save fails inside its try, and the terminal cleanup then fails too.
+        const failedSave = await saveApplication({ sender }, {
+          resumeHtmlPath, resumePdfPath: null, coverLetterPdfPath: null, jobListingPath,
+          generationAuditPath: null, workDir, jobTitle: 'Developer', location: 'Lakeview',
+          canvasFilePath: null, suppressReveal: true,
+        });
+        const claimAfterFailure = isPendingApplicationWorkspaceSaveInFlight(workDir);
+        failCleanup = false;
+        const retriedDiscard = await discardApplication({ sender }, { workDir });
+        assert(failedSave?.success === false
+          && failedSave.errorCode === 'APPLICATION_WORKSPACE_CLEANUP_FAILED'
+          && claimAfterFailure === false
+          && retriedDiscard?.success === true && retriedDiscard.discarded === true
+          && !fs.existsSync(workDir),
+        `the retained record must accept an explicit discard retry, got ${JSON.stringify({ failedSave, claimAfterFailure, retriedDiscard })}`);
+        return { failedCode: failedSave.errorCode, retried: retriedDiscard.discarded };
+      } finally {
+        await fs.promises.rm(project.root, { recursive: true, force: true });
+      }
+    },
+  },
+  {
     name: 'Application status: a terminal receipt cannot close a bridge lane while its private cleanup is in flight',
     run: async () => {
       const project = await createCanvasProject();

@@ -784,12 +784,16 @@ export function quantityFindings(sentence, bodies, ctx) {
   // differently (postingCountSupports); a count neither the quotes nor the
   // posting state, for that noun, is not supported.
   const postingQuantities = ctx.postingText ? extractQuantities(String(ctx.postingText), { permissive: true }) : [];
-  const claims = extractQuantities(blankOut(sentence, ctx.trustedNames || []), { skipPopulationNouns: ctx.skipPopulationNouns !== false });
+  const claimText = blankOut(sentence, ctx.trustedNames || []);
+  const claims = extractQuantities(claimText, { skipPopulationNouns: ctx.skipPopulationNouns !== false });
+  // Claim offsets index the range-normalized text extractQuantities reads
+  // ("3-4" becomes "3 to 4"), so the tail must be read from that same text.
+  const normalizedClaimText = normalizeRanges(claimText.replace(APOSTROPHES, "'"));
   const findings = [];
   const seen = new Set();
   for (const claim of claims) {
     // An experience span is the duration gate's claim to judge; this rule reads the other counts.
-    const tail = sentence.slice(claim.end, claim.end + 60);
+    const tail = normalizedClaimText.slice(claim.end, claim.end + 60);
     if (/^\s*\+?\s*(?:years?|yrs?)\b(?:\s+of)?\s+(?:[\p{L}'-]+\s+){0,3}?(?:experience|expertise|background)\b/iu.test(tail)) continue;
     // A count is supported only by a count of the same thing (countsSameThing).
     if (quantitySupported(claim, evidence.filter(found => countsSameThing(claim, found)))) continue;

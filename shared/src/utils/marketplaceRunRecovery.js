@@ -110,11 +110,12 @@ export function marketplaceResearchInputKey(items, category = '', sourcePlan = [
 }
 
 export function marketplaceResearchIdentityMatches(recovery, items, category = '', sourcePlan = recovery?.input?.sourcePlan) {
-  return recovery?.version === RECOVERY_VERSION
-    && recovery?.input?.sourcePlan?.version === MARKETPLACE_SOURCE_PLAN_VERSION
-    && recovery?.input?.sourcePlan?.contract === 'marketplace-comp-source-v1'
-    && recovery.inputKey === marketplaceResearchInputKey(items, category, sourcePlan)
-    && JSON.stringify(recovery.input) === JSON.stringify(marketplaceResearchInput(items, category, sourcePlan));
+  if (recovery?.version !== RECOVERY_VERSION
+    || recovery?.input?.sourcePlan?.version !== MARKETPLACE_SOURCE_PLAN_VERSION
+    || recovery?.input?.sourcePlan?.contract !== 'marketplace-comp-source-v1') return false;
+  // The key is the serialized input, so one serialization answers both checks.
+  const expected = marketplaceResearchInputKey(items, category, sourcePlan);
+  return recovery.inputKey === expected && JSON.stringify(recovery.input) === expected;
 }
 
 export function marketplaceResearchInputMatches(recovery, items, category = '', sourcePlan = recovery?.input?.sourcePlan) {

@@ -28,17 +28,17 @@ const MAX_CHECK_IDS = 16;
 const CHECK_ID_RE = /^[a-z][a-z0-9-]{0,39}$/u;
 // checkObservationFingerprint (apps/job-board/electron/ipc/localAiApplication.js) truncates
 // its digest to this many hex characters; restated here rather than imported
-// because this file deliberately carries zero imports (see its own header,
-// "Do not add prompts, responses, ... here" — a dependency-free module is
-// easier to audit for exactly that promise). A cross-file test pins the two
-// widths together.
+// because this file imports only the one-way job digest (see its own header,
+// "Do not add prompts, responses, ... here" — a module with no other
+// dependency is easier to audit for exactly that promise). A cross-file test
+// pins the two widths together.
 const CHECK_FINGERPRINT_HEX_CHARS = 8;
 const CHECK_FINGERPRINT_RE = new RegExp(`^[0-9a-f]{${CHECK_FINGERPRINT_HEX_CHARS}}$`, 'u');
 const REPORT_LIMIT = 20;
 
 // Every stage a paste handoff can be answered at — localAiApplication.js's
-// PASTE_APPLICATION_STAGES, restated rather than imported (this file carries
-// zero imports, see its header). A stage missing here prints as `unknown`,
+// PASTE_APPLICATION_STAGES, restated rather than imported (this file imports
+// only the job digest, see its header). A stage missing here prints as `unknown`,
 // which is how the requirements/career-match rounds of every current-protocol
 // job read on 2026-10-15; a cross-file test now pins the two lists together.
 const SAFE_STAGES = new Set(['requirements', 'requirements-audit', 'requirements-adjudication',

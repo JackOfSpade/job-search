@@ -7284,4 +7284,16 @@ export default [
       assert(pieces.length === 1 && pieces[0].points.length === 3, `a tangent touch must not cut the stroke, got ${JSON.stringify(pieces.map(p => p.points))}`);
     },
   },
+{
+    name: 'Eraser: a stroke the eraser never cuts comes back unchanged, and a legacy points array erases into stroke objects',
+    run: () => {
+      const far = { id: 'far', color: '#fff', points: [{ x: 100, y: 100 }, { x: 120, y: 100 }] };
+      const untouched = pixelEraseStroke(far, { x: 0, y: 0 }, 5);
+      assert(untouched.length === 1 && untouched[0] === far, 'an uncut stroke must be returned as the same object so it keeps its id');
+      const grazed = { id: 'g2', points: [{ x: -10, y: 5 }, { x: 10, y: 5 }] };
+      assert(pixelEraseStroke(grazed, { x: 0, y: 0 }, 5)[0] === grazed, 'a grazed stroke must be returned as the same object');
+      const legacy = pixelEraseStroke([{ x: -10, y: 0 }, { x: 10, y: 0 }], { x: 0, y: 0 }, 5);
+      assert(legacy.length === 2 && legacy.every(piece => !Array.isArray(piece) && !('0' in piece) && Array.isArray(piece.points)), `a legacy stroke must split into plain stroke objects, got ${JSON.stringify(legacy)}`);
+    },
+  },
 ];

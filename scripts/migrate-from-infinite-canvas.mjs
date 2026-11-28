@@ -9,6 +9,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { formatPlainWorkspace, parseWorkspaceText } from '../shared/electron/ipc/workspaceContentPool.js';
 import { appendJobsHistory, configureSharedJobsHistoryRoot, loadJobsHistory } from '../shared/electron/ipc/jobsHistory.js';
 import { appendBoardListingRecords, boardListingMark, boardListingStorePath } from '../apps/job-board/electron/ipc/jobs/boardListingStore.js';
@@ -76,12 +77,15 @@ export async function migrate({ source, out, shared, now = Date.now() }) {
   const report = { boards: [] };
 
   for (const level of levels(workspace)) {
-    const hubs = new Map(level.nodes.filter(node => node.type === 'jobhub').map(node => [node.id, node]));
-    for (const old of level.nodes.filter(node => node.type === 'jobboard')) {
-      const cards = level.nodes.filter(node => node.type === 'jobcard' && node.data?.hubId === old.id);
+    // A level may omit nodes or edges, as splitLevel() and levels() allow.
+    const nodes = level.nodes || [];
+    const edges = level.edges || [];
+    const hubs = new Map(nodes.filter(node => node.type === 'jobhub').map(node => [node.id, node]));
+    for (const old of nodes.filter(node => node.type === 'jobboard')) {
+      const cards = nodes.filter(node => node.type === 'jobcard' && node.data?.hubId === old.id);
       if (cards.length === 0) continue; // a cleared Board stays empty
-      const connected = level.edges.flatMap(edge => (edge.source === old.id ? [edge.target] : edge.target === old.id ? [edge.source] : [])).filter(id => hubs.has(id));
-      const connectedIds = level.nodes.filter(node => connected.includes(node.id)).map(node => node.id);
+      const connected = edges.flatMap(edge => (edge.source === old.id ? [edge.target] : edge.target === old.id ? [edge.source] : [])).filter(id => hubs.has(id));
+      const connectedIds = nodes.filter(node => connected.includes(node.id)).map(node => node.id);
       const storePath = boardListingStorePath(boardPath, old.id);
       if (fs.existsSync(storePath)) throw new Error(`Refusing to overwrite ${storePath}`);
       const records = [];
@@ -107,7 +111,7 @@ export async function migrate({ source, out, shared, now = Date.now() }) {
         return { id, fingerprint: held.length ? moduleCombineFingerprint(held, data.locationSnapshot?.remoteResidences || data.remoteResidences || {}) : 'state:done' };
       }));
       for (const target of levels(board)) {
-        const node = target.nodes.find(candidate => candidate.id === old.id);
+        const node = (target.nodes || []).find(candidate => candidate.id === old.id);
         if (node) node.data.combineSignature = signature;
       }
       report.boards.push({ id: old.id, cards: cards.length, rows, stored: state.rows.size });
@@ -131,12 +135,12 @@ export async function migrate({ source, out, shared, now = Date.now() }) {
   for (const [file, value] of [[searchPath, search], [boardPath, board]]) {
     fs.writeFileSync(file, formatPlainWorkspace(JSON.stringify(value)), { flag: 'wx', mode: 0o600 });
     const read = parseWorkspaceText(fs.readFileSync(file, 'utf8'));
-    report[path.basename(file)] = [...levels(read)].map(level => level.nodes.reduce((sum, node) => ({ ...sum, [node.type]: (sum[node.type] || 0) + 1 }), { edges: level.edges.length }));
+    report[path.basename(file)] = [...levels(read)].map(level => (level.nodes || []).reduce((sum, node) => ({ ...sum, [node.type]: (sum[node.type] || 0) + 1 }), { edges: (level.edges || []).length }));
   }
   return report;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === new URL(import.meta.url).pathname.replaceAll('%20', ' ')) {
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const arg = name => { const at = process.argv.indexOf(`--${name}`); return at > 0 ? process.argv[at + 1] : null; };
   const options = { source: arg('source'), out: arg('out'), shared: arg('shared') };
   if (Object.values(options).some(value => !value || !path.isAbsolute(value))) throw new Error('--source, --out and --shared must be absolute paths.');

@@ -59,19 +59,21 @@ export function useCanvasKeyboardShortcuts({
         return;
       }
 
+      // With no node selected, Copy and Cut leave the key alone so the
+      // browser still copies text highlighted in a node's read-only view.
       if (k === 'c' && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
         const selectedNodes = getNodes().filter(n => n.selected);
         if (selectedNodes.length === 0) return;
+        e.preventDefault();
         EventLogger.log('Shortcut triggered: Copy');
         copyNodes(selectedNodes);
         return;
       }
 
       if (k === 'x' && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
         const selectedNodes = getNodes().filter(n => n.selected);
         if (selectedNodes.length === 0) return;
+        e.preventDefault();
         EventLogger.log('Shortcut triggered: Cut');
         cutNodes(selectedNodes);
         return;

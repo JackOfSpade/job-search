@@ -124,6 +124,63 @@ const dockTests = [
     },
   },
   {
+    name: 'application dock: a remounted discovery runs at once even while the unmounted pass is still reading',
+    async run() {
+      const source = readFileSync(new URL('../../shared/src/hooks/useApplicationHandoffDock.js', import.meta.url), 'utf8');
+      const start = source.indexOf('export function useApplicationHandoffDock(');
+      const nodes = [jobCard('card', pasteJob('job-1'))];
+      let release;
+      let entered;
+      const waiting = new Promise(resolve => { entered = resolve; });
+      const gate = new Promise(resolve => { release = resolve; });
+      let reads = 0;
+      const publications = [];
+      const effects = [];
+      const hook = runInNewContext(`(${source.slice(start).replace('export function', 'function')})`, {
+        appHas: () => true,
+        useRef: value => ({ current: value }),
+        useEffect: effect => effects.push(effect),
+        candidateIdSignature: candidates => candidates.map(node => node.data.localApplication.id).sort().join(','),
+        LOCAL_AI_POLL_INTERVAL_MS: 2500, APPLICATION_DISCOVERY_INTERVAL_MS: 20_000, HANDOFF_CONCURRENCY: 2,
+        selectApplicationHandoffCandidates,
+        getApplicationHandoffs: () => publications.at(-1) || [],
+        mapAutomaticHandoffs: (items, _limit, fn) => Promise.all(items.map(fn)),
+        jobIntegrityFailureMessage: () => '',
+        applicationDockRequest, applicationDockItemState, workingApplicationDockRequest, brokenApplicationDockRequest,
+        retainUnreadableApplicationItems,
+        publishApplicationHandoffs: items => publications.push(items),
+        subscribeApplicationHandoffRefresh: () => () => {},
+        EventLogger: { log() {} },
+        document: { addEventListener() {}, removeEventListener() {} },
+        window: { setInterval: () => 1, clearInterval() {}, electronAPI: {
+          getLocalApplicationHandoff: async ({ jobId }) => {
+            reads++;
+            if (reads === 1) { entered(); await gate; }
+            return { success: true, handoff: handoffRecord({ jobId }) };
+          },
+        } },
+      });
+      hook({ navigation: { enumerateAllNodes: () => nodes }, getCurrentFile: () => '/canvas/board.json' });
+      const mainEffect = effects[1];
+      const firstCleanup = mainEffect();
+      let secondCleanup;
+      try {
+        await waiting;
+        // React StrictMode replays the effect: the first pass is still awaiting
+        // its read when the effect is torn down and set up again.
+        firstCleanup();
+        secondCleanup = mainEffect();
+        for (let attempt = 0; reads < 2 && attempt < 30; attempt++) await new Promise(resolve => setImmediate(resolve));
+        assert(reads === 2, 'the remounted effect reads at once instead of queueing behind the dead pass');
+        for (let attempt = 0; !publications.flat().length && attempt < 30; attempt++) await new Promise(resolve => setImmediate(resolve));
+        assert(publications.flat().some(item => item.jobId === 'job-1'), 'the remounted effect publishes the pending bundle');
+        release();
+        for (let attempt = 0; attempt < 10; attempt++) await new Promise(resolve => setImmediate(resolve));
+        assert(publications.flat().some(item => item.jobId === 'job-1'), 'the dead pass never republishes over it');
+      } finally { release(); secondCleanup?.(); }
+    },
+  },
+  {
     name: 'application dock: only genuinely finished paste bundles give up their slot',
     run: () => {
       const nodes = [

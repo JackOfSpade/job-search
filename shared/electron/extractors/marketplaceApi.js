@@ -51,6 +51,16 @@ export function createTimeoutSignal(baseSignal, timeoutMs) {
   return AbortSignal.any([baseSignal, AbortSignal.timeout(timeoutMs)].filter(Boolean));
 }
 
+// A request the caller cancelled is not a source result: returning an empty or
+// failed result here would let the caller checkpoint it as this source's answer,
+// and a resumed run would restore that instead of fetching again. A hard timeout
+// (AbortSignal.timeout above) leaves the caller's signal untouched, so it stays a
+// reportable failure.
+function rethrowIfCallerCancelled(signal, error) {
+  if (!signal?.aborted) return;
+  throw error ?? signal.reason ?? Object.assign(new Error('Aborted'), { name: 'AbortError' });
+}
+
 // ── Reverb Internal REST API (ACTIVE listings) ──────────────────────────────
 // Reverb PERMANENTLY retired its public Price Guide (sold-transaction) API in
 // mid-2026: /api/priceguide AND /api/priceguide/<id>/transactions now return
@@ -122,6 +132,7 @@ export async function fetchReverbActiveListings(query, signal) {
     'reverb',
   );
   if (!res.ok) {
+    rethrowIfCallerCancelled(signal, res.error);
     if (res.warning) logger.warn(`[Reverb] ${res.warning.code}: ${res.warning.evidence}`);
     else logger.warn(`[Reverb] listings API returned ${res.status}`);
     return { items: [], warning: res.warning };
@@ -258,6 +269,7 @@ export async function fetchPriceChartingComps(query, signal = null, { category }
   try {
     res = await fetch(url, { headers: PRICECHARTING_HEADERS, signal: createTimeoutSignal(signal, apiTimeout('pricecharting-api')) });
   } catch (e) {
+    rethrowIfCallerCancelled(signal, e);
     logger.warn(`[PriceCharting] fetch failed: ${String(e?.message || e).slice(0, 160)}`);
     return { items: [], url, warning: { code: 'task-failed', severity: 'block', evidence: `fetch failed: ${String(e?.message || e).slice(0, 200)}` } };
   }
@@ -269,6 +281,7 @@ export async function fetchPriceChartingComps(query, signal = null, { category }
   try {
     html = await res.text();
   } catch (e) {
+    rethrowIfCallerCancelled(signal, e);
     logger.warn(`[PriceCharting] body read failed: ${String(e?.message || e).slice(0, 160)}`);
     return { items: [], url, warning: { code: 'task-failed', severity: 'block', evidence: `fetch failed: ${String(e?.message || e).slice(0, 200)}` } };
   }
@@ -371,6 +384,7 @@ export async function fetchAptDecoComps(query, signal = null, { category } = {})
   try {
     res = await fetch(url, { headers: APTDECO_HEADERS, signal: createTimeoutSignal(signal, apiTimeout('aptdeco-api')) });
   } catch (e) {
+    rethrowIfCallerCancelled(signal, e);
     logger.warn(`[AptDeco] fetch failed: ${String(e?.message || e).slice(0, 160)}`);
     return { items: [], url, warning: { code: 'task-failed', severity: 'block', evidence: `fetch failed: ${String(e?.message || e).slice(0, 200)}` } };
   }
@@ -383,6 +397,7 @@ export async function fetchAptDecoComps(query, signal = null, { category } = {})
   try {
     html = await res.text();
   } catch (e) {
+    rethrowIfCallerCancelled(signal, e);
     logger.warn(`[AptDeco] body read failed: ${String(e?.message || e).slice(0, 160)}`);
     return { items: [], url, warning: { code: 'task-failed', severity: 'block', evidence: `fetch failed: ${String(e?.message || e).slice(0, 200)}` } };
   }

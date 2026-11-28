@@ -201,7 +201,13 @@ export async function runSourceRecoveryPublicationContract() {
           snapshot, sourceRecoverySnapshot: snapshot, scoringJobs: jobs, descriptionRecoveryJobs: jobs,
           descriptionRecoveryState: null, operationAuthority, nodeId: 'hub', canvasFilePath,
         });
-        const next = buildJobAnalysisSnapshot(args).snapshot;
+        const built = buildJobAnalysisSnapshot(args).snapshot;
+        // Pass 2 carries an unreadable copy of the collection record. The save
+        // replaces it with the saved scrape's record, and the continuation
+        // digest must name those written bytes.
+        const next = pass === 2
+          ? { ...built, collectionEvidence: { runId: 'run', disposition: 'not-a-disposition' } }
+          : built;
         assert.deepEqual(next.operationAuthority, operationAuthority, 'the production rebuild retains write authority');
         const saved = await __saveDescriptionRecoverySnapshotIfCurrentForTests(next, {
           nodeId: 'hub', jobRunId: 'run', sender, continuation: ownership,
@@ -210,6 +216,8 @@ export async function runSourceRecoveryPublicationContract() {
         assert.equal(saved.globalSaved, true);
         assert.equal((await __loadDescriptionRecoveryCheckpointForTests(canvasFilePath, 'hub', 'run')).snapshot.jobs[0].snippet, jobs[0].snippet);
         assert.equal((await validateJobContinuationAuthority(canvasFilePath, ownership, { sender })).ok, true, 'own publication preserves exact replay admission');
+        const written = JSON.parse(await fs.readFile(getJobAnalysisPaths(canvasFilePath, null, 'hub').jsonPath, 'utf8'));
+        assert.equal(written.collectionEvidence?.disposition, 'unfinished-sources', 'the saved collection record survives every Solve save');
         snapshot = next;
       }
       let unauthorizedPublish = false;

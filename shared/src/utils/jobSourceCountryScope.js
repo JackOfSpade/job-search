@@ -39,7 +39,7 @@ function normalizedKey(value) {
 /** Normalise source aliases before consulting the country policy. */
 function normalizeJobSourceId(sourceId) {
   const id = normalizedKey(sourceId).replace(/\s+/g, '-');
-  return SOURCE_ALIASES[id] || id;
+  return Object.hasOwn(SOURCE_ALIASES, id) ? SOURCE_ALIASES[id] : id;
 }
 
 /**

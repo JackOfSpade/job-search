@@ -632,16 +632,19 @@ export function getManualScraperTelemetry() {
     browser: manualScraperTelemetry.browser ? { ...manualScraperTelemetry.browser } : null,
     // Defensive copies here too: the report and any caller must not be able to
     // mutate the live rings the next pace hook writes into.
-    pace: Object.fromEntries(Object.entries(manualScraperTelemetry.pace || {}).map(([key, pace]) => [
-      key,
-      {
-        ...pace,
-        challenges: { ...(pace?.challenges || {}) },
-        opensBetweenChallenges: Array.isArray(pace?.opensBetweenChallenges)
-          ? [...pace.opensBetweenChallenges]
-          : [],
-      },
-    ])),
+    // A pace record also holds nested counters (checkInput, panelInterrupts,
+    // openChallenge, listCheckStop, descriptionRoute), so it is deep-copied.
+    pace: Object.fromEntries(Object.entries(manualScraperTelemetry.pace || {}).map(([key, pace]) => {
+      const copy = structuredClone(pace ?? {});
+      return [
+        key,
+        {
+          ...copy,
+          challenges: copy.challenges || {},
+          opensBetweenChallenges: Array.isArray(copy.opensBetweenChallenges) ? copy.opensBetweenChallenges : [],
+        },
+      ];
+    })),
   };
 }
 

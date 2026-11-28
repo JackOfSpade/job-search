@@ -34,6 +34,10 @@ export const CanvasThumbnail = React.memo(function CanvasThumbnail({ canvasData,
       });
     });
 
+    // Strokes with no points add no bounds; with no nodes either there is
+    // nothing to frame, and Infinity would make the viewBox NaN.
+    if (!Number.isFinite(minX)) return { viewBox: '0 0 100 100', nodeRects: rects, drawingPaths: [], edgeLines: [] };
+
     if (maxX - minX < 50) { minX -= 25; maxX += 25; }
     if (maxY - minY < 50) { minY -= 25; maxY += 25; }
 

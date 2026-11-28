@@ -82,6 +82,11 @@ function dockState(doc) {
   return { state, rect: roundedRect(el.getBoundingClientRect()) };
 }
 
+// A target that could not be sampled at all: no points were tested.
+function unsampledTarget(id, status, rect) {
+  return { id, status, rect, reachable: 0, sampled: 0, occludedBy: null, occluderInDock: false };
+}
+
 export function collectPointerProbes(doc = globalThis.document, win = globalThis.window) {
   try {
     const result = {
@@ -96,43 +101,19 @@ export function collectPointerProbes(doc = globalThis.document, win = globalThis
     for (const target of POINTER_PROBE_TARGETS) {
       const el = doc.querySelector(target.selector);
       if (!el) {
-        result.targets.push({
-          id: target.id,
-          status: 'missing',
-          rect: null,
-          reachable: 0,
-          sampled: 0,
-          occludedBy: null,
-          occluderInDock: false,
-        });
+        result.targets.push(unsampledTarget(target.id, 'missing', null));
         continue;
       }
 
       const rect = roundedRect(el.getBoundingClientRect());
 
       if (rect.width <= 0 || rect.height <= 0) {
-        result.targets.push({
-          id: target.id,
-          status: 'no-layout',
-          rect,
-          reachable: 0,
-          sampled: 0,
-          occludedBy: null,
-          occluderInDock: false,
-        });
+        result.targets.push(unsampledTarget(target.id, 'no-layout', rect));
         continue;
       }
 
       if (!supportsElementFromPoint) {
-        result.targets.push({
-          id: target.id,
-          status: 'unsupported',
-          rect,
-          reachable: 0,
-          sampled: 0,
-          occludedBy: null,
-          occluderInDock: false,
-        });
+        result.targets.push(unsampledTarget(target.id, 'unsupported', rect));
         continue;
       }
 
@@ -148,15 +129,7 @@ export function collectPointerProbes(doc = globalThis.document, win = globalThis
       }
 
       if (points.length === 0) {
-        result.targets.push({
-          id: target.id,
-          status: 'offscreen',
-          rect,
-          reachable: 0,
-          sampled: 0,
-          occludedBy: null,
-          occluderInDock: false,
-        });
+        result.targets.push(unsampledTarget(target.id, 'offscreen', rect));
         continue;
       }
 

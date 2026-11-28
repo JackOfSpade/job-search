@@ -444,7 +444,17 @@ export default [
       assert.ok(run.includes("operation.claim('crash-resume'"));
       assert.ok(run.includes('frozenResumeMembers(offer, turn)'));
       assert.ok(node.includes('<ResumePanel'));
-      assert.ok(node.includes('Finish with saved') || read('CoordinatorPanels.jsx').includes('Finish with saved listings'));
+      // Stop scrape ends a saved search so the next Run starts fresh: with its streamed listings, or by removing an empty run.
+      assert.ok(read('CoordinatorPanels.jsx').includes('<Square size={10} />Stop scrape'));
+      assert.ok(!read('CoordinatorPanels.jsx').includes('Finish with saved listings'));
+      assert.ok(node.includes('void resumeRun({ finishWithSavedListings: true, onVerified: resumeSourceProgress });'));
+      assert.ok(node.includes('void discardEmptySavedRun();'));
+      assert.ok(run.includes("detail: { hubId: id, clearPersistedProgress: true, onlyInFlight: true },"));
+      assert.ok(run.includes("if (finishReason === 'user-finished-partial' && !cancelled()) resetInFlightSourceCards();"));
+      const stopFn = run.slice(run.indexOf('const stop = useCallback('), run.indexOf('const pauseForQuit = useCallback('));
+      assert.ok(stopFn.includes('resetInFlightSourceCards();'), 'Stop clears platforms left on Searching');
+      const card = fs.readFileSync('apps/job-search/src/nodes/JobSourceCardNode.jsx', 'utf8');
+      assert.ok(card.includes("if (event.detail?.onlyInFlight === true && !['searching', 'pending'].includes(progressRef.current?.status)) return;"));
       assert.ok(node.includes('data.briefsFrozenNote'));
       // The paused run's Try again finishes it; Run cannot wipe it.
       assert.ok(node.includes("coordinatorRun.finishRun({ reason: 'all-blocks-resolved' })"));

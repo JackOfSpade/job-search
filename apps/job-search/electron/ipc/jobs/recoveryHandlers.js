@@ -29,12 +29,13 @@ import { readRunState } from '../../../../../shared/electron/ipc/jobRunStaging.j
 import { reconcileGlassdoorSalaryFromDescription } from '../../../src/utils/jobSalaryReconciliation.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { loadCoordinatorHistory, loadSoloSeenHistory, partitionCoordinatorSeen } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
+import { withSharedProfileLock } from '../../../../../shared/electron/ipc/sharedProfileLock.js';
 
+/** Seen-history dedup for a Coordinator run, in the `{ kept, removed, samples }` shape `dedupAgainstHistory` returns. */
 function coordinatorSeenPartition(rows, members, history) {
   const { kept, removed } = partitionCoordinatorSeen(rows, members, history);
   return { kept, removed: removed.length, samples: [] };
 }
-import { withSharedProfileLock } from '../../../../../shared/electron/ipc/sharedProfileLock.js';
 
 /**
  * Apply the results of a Google apply-link retry to already-saved rows.

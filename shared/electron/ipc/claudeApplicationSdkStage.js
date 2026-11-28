@@ -15,6 +15,7 @@ import {
   CLAUDE_WORKFLOW_UNFINISHED_MESSAGE,
   ClaudeRunnerError,
   createClaudeBackgroundTasks,
+  MESSAGES,
   OUTPUT_CAP_BYTES,
   withWorkflowTool,
 } from './claudeCli.js';
@@ -82,7 +83,7 @@ export async function runClaudeSdkStage({
 } = {}) {
   // Refused before the query starts: no app stage may offer WebSearch or WebFetch.
   assertNoBuiltInWebTools(tools, allowBuiltInWebTools);
-  if (signal?.aborted) throw new ClaudeRunnerError('CLAUDE_CANCELLED', 'Claude run was cancelled.');
+  if (signal?.aborted) throw new ClaudeRunnerError('CLAUDE_CANCELLED', MESSAGES.cancelled);
   const promptTokens = estimateClaudePromptTokens(systemAppend, text);
   if (promptTokens > CLAUDE_PROMPT_TOKEN_BUDGET) {
     throw new ClaudeRunnerError(CLAUDE_PROMPT_TOO_LONG, claudePromptTooLongMessage(promptTokens));
@@ -357,15 +358,14 @@ export async function runClaudeSdkStage({
     };
   }
 
-  const onAbort = () => interrupt(new ClaudeRunnerError('CLAUDE_CANCELLED', 'Claude run was cancelled.', detail()));
+  const onAbort = () => interrupt(new ClaudeRunnerError('CLAUDE_CANCELLED', MESSAGES.cancelled, detail()));
   signal?.addEventListener?.('abort', onAbort, { once: true });
   // Close the race between the first aborted check and installing the listener.
   if (signal?.aborted) onAbort();
+  const timeoutMinutes = Math.round(timeoutMs / 60000);
   timer = setTimeoutImpl(() => interrupt(backgroundTasks.workflowStarted
-    ? new ClaudeRunnerError(CLAUDE_WORKFLOW_UNFINISHED,
-      `Claude's workflow did not finish within ${Math.round(timeoutMs / 60000)} minutes, so its answer was not used.`, detail())
-    : new ClaudeRunnerError('CLAUDE_TIMEOUT',
-      `Claude did not finish this stage within ${Math.round(timeoutMs / 60000)} minutes.`, detail())), timeoutMs);
+    ? new ClaudeRunnerError(CLAUDE_WORKFLOW_UNFINISHED, MESSAGES.workflowTimeout(timeoutMinutes), detail())
+    : new ClaudeRunnerError('CLAUDE_TIMEOUT', MESSAGES.timeout(timeoutMinutes), detail())), timeoutMs);
   timer?.unref?.();
   const work = consume().catch(error => {
     if (interrupted) throw interrupted;
@@ -377,7 +377,7 @@ export async function runClaudeSdkStage({
     failed.detail = { ...failed.detail, ...detail() };
     if (error?.code === 'ENOENT') {
       failed.code = 'CLAUDE_CLI_MISSING';
-      failed.message = 'Claude Code is not installed or not on PATH. Install it and sign in with your Claude subscription, then retry.';
+      failed.message = MESSAGES.missing;
     }
     throw failed;
   });

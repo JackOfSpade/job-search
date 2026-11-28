@@ -177,6 +177,8 @@ export default [
     assert.deepEqual(applicationListingKeys({ officialPosting: official({ outcome: 'link-only', sourceUrl: '', officialApplyUrl: `${key}/` }) }), [key]);
     // A parameter that carries the id on a shared path is identity and stays.
     assert.deepEqual(applicationListingKeys({ officialPosting: official({ sourceUrl: 'https://acme.test/careers/job?reqId=77' }) }), ['https://acme.test/careers/job?reqId=77']);
+    // A malformed escape in the last path segment still yields the page's key.
+    assert.deepEqual(applicationListingKeys({ officialPosting: official({ sourceUrl: 'https://acme.test/careers/100%' }) }), ['https://acme.test/careers/100%']);
   } },
   { name: 'a bundle saved before official keys existed is matched through its saved listing header', async run() {
     await withReceiptFixture(async ({ canvasFilePath, out }) => {

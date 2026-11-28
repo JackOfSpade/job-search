@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertDurableOutDir, createRunJournal } from './ai-test-journal.mjs';
+import { isPathInside, resolveThroughExistingParentSync } from './lib/outside-repo.mjs';
 import {
   PARALLEL_EXTRACT_ENDPOINT, USABLE_MIN_CHARS, closedSignal, companyHit, hostOf, loadCanvasRows, median,
   pageFileName, parallelExtractBody, parseParallelExtract, seededShuffle, storedPostingUrls, titleHit, urlKey,
@@ -52,8 +53,8 @@ export function parseArgs(argv = []) {
   if (!opts.canvas) throw new Error('--canvas <canvas.json> is required.');
   if (!opts.out) throw new Error('--out <dir> is required: a private directory outside the repo.');
   opts.out = path.resolve(opts.out);
-  const relative = path.relative(REPO_ROOT, opts.out);
-  if (!relative || (!relative.startsWith('..') && !path.isAbsolute(relative))) throw new Error('--out must be outside the repo.');
+  // Real paths, so a symlink cannot place the private output inside the checkout.
+  if (isPathInside(resolveThroughExistingParentSync(opts.out), resolveThroughExistingParentSync(REPO_ROOT))) throw new Error('--out must be outside the repo.');
   return opts;
 }
 

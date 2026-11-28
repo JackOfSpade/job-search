@@ -63,6 +63,9 @@ export async function startBigQueryMirror({ root, app, loader = null, intervalMs
     loader = getBigQueryClient();
   }
   activeLoader = loader;
+  // A second start replaces the first one's timers instead of running both.
+  if (flushTimer) clearInterval(flushTimer);
+  if (firstFlushTimer) clearTimeout(firstFlushTimer);
   const tick = async ({ force = false } = {}) => {
     try {
       const result = await flushBigQueryOutbox({ loader: activeLoader, force });

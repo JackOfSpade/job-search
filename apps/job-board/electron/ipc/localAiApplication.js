@@ -4792,6 +4792,9 @@ async function bumpPasteRejectionStreak(jobId, stage, checkIds, root, dir, revis
   const prior = pasteRejectionStreakByJob.get(jobId);
   const streak = prior && prior.stage === stage && prior.key === key ? prior.streak + 1 : 1;
   const idCounts = bumpPasteRejectionIdCounts(prior, stage, ids);
+  // Re-inserted, not overwritten in place, so the eviction below drops the
+  // least recently rejected job rather than the one rejecting right now.
+  pasteRejectionStreakByJob.delete(jobId);
   pasteRejectionStreakByJob.set(jobId, { stage, key, checkIds: ids, streak, idCounts });
   while (pasteRejectionStreakByJob.size > MAX_REMEMBERED_PASTE_CORRECTIONS) {
     pasteRejectionStreakByJob.delete(pasteRejectionStreakByJob.keys().next().value);
@@ -16608,7 +16611,18 @@ export function subscribeLocalApplicationDiscards(listener) {
   localApplicationDiscardListeners.add(listener);
   return () => { localApplicationDiscardListeners.delete(listener); };
 }
+// A closed bundle's folder is gone, so nothing can hydrate, hand off or
+// reject that job again. Its per-job process memory would otherwise stay for
+// the life of the process: the hydrated career-authority index has no other
+// bound, and the correction and streak maps would hold it until evicted.
+function releaseClosedLocalApplicationJobMemory(jobId) {
+  if (!jobId) return;
+  hydratedCareerAuthorityByJobId.delete(jobId);
+  pasteCorrectionsByJob.delete(jobId);
+  clearPasteRejectionStreak(jobId);
+}
 function notifyLocalApplicationDiscarded(event) {
+  releaseClosedLocalApplicationJobMemory(event?.jobId);
   for (const listener of [...localApplicationDiscardListeners]) {
     try {
       const pending = listener(event);

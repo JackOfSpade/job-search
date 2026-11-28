@@ -81,7 +81,7 @@ import { HARD_BLOCK_RETRY_WAIT_MS } from '../../../../../../shared/src/utils/job
 import { finalizeListingEvidence } from '../../../../../../shared/electron/ipc/listingLiveness.js';
 import { recordListingEvidence } from '../../../../../../shared/electron/ipc/listingLivenessStore.js';
 
-        const DETAIL_DESCRIPTION_WAIT_MS = 6000;      // bounded client-hydration recovery for navigation detail pages
+const DETAIL_DESCRIPTION_WAIT_MS = 6000;     // bounded client-hydration recovery for navigation detail pages
 // Cloudflare can append its challenge iframe/Turnstile container just after
 // DOMContentLoaded. Do not decide a fresh detail page is terminal before that
 // injection window has passed.

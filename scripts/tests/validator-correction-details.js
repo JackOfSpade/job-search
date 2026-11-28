@@ -97,6 +97,14 @@ export default [
     assert(prefs.parseJobPreferenceResearchSections(research, [A]).has(A), 'preference prose remains presentation only');
     assert(lines.diagnoseMarkedSections(research, { expectedIds: [A], label: 'RESEARCH', outsideTextAllowed: true, ordered: true, caseInsensitive: false }).length === 0, 'no false preface guidance');
   } },
+  { name: 'W4 preference research corrections read real research-<hex> ids as markers, naming only the actual fault', run: () => {
+    const R1 = 'research-' + '1'.repeat(20), R2 = 'research-' + '2'.repeat(20);
+    let error;
+    try { prefs.parseJobPreferenceResearchSections(mark('RESEARCH', R2, 'Synthetic evidence') + '\n' + mark('RESEARCH', R1, 'Synthetic evidence'), [R1, R2]); } catch (caught) { error = caught; }
+    assert(error && Array.isArray(error.correctionRuleIds), 'out-of-order sections are rejected with correction rules');
+    assert(JSON.stringify(error.correctionRuleIds) === JSON.stringify(['SECTIONS_ORDER']),
+      `valid markers must not be reported malformed or missing, got ${JSON.stringify(error.correctionRuleIds)}`);
+  } },
   { name: 'W4 ladder correction entities retain cohort identity when grouping bands', run: async () => {
     const error = await captureW4Failure(w4ReproCases.find(spec => spec.name === 'ladder batch'));
     assert(error.correctionDetails.find(line => line.startsWith('bands ')).includes(A + ':bands.0'), 'band index must retain the researchId namespace');

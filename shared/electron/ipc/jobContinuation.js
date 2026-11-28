@@ -284,6 +284,25 @@ function normalizeIdentity(args = {}) {
   };
 }
 
+/** The identity fields an intent is stored and keyed by, in their stored order. */
+function persistedIdentity(source) {
+  return {
+    nodeId: source.nodeId,
+    parentRunId: source.parentRunId,
+    profileFingerprint: source.profileFingerprint,
+    kind: source.kind,
+    operation: source.operation,
+    sourceId: source.sourceId,
+    careerSnapshotId: source.careerSnapshotId,
+    operationAuthority: source.operationAuthority,
+    parentArtifactFingerprint: source.parentArtifactFingerprint,
+    searchWindowFingerprint: source.searchWindowFingerprint,
+    locationFingerprint: source.locationFingerprint,
+    generationFingerprint: source.generationFingerprint,
+    ...(source.operationInputFingerprint ? { operationInputFingerprint: source.operationInputFingerprint } : {}),
+  };
+}
+
 function intentIdFor(identity) {
   return sha(stableJson(identity)).slice(0, 40);
 }
@@ -328,21 +347,9 @@ function normalizeIntent(value, nodeId) {
     || !parentArtifactSlot || !parentArtifactPublicationReceipt) return null;
   if (![searchWindowFingerprint, locationFingerprint, generationFingerprint].every(v => /^[a-f0-9]{64}$/.test(v || ''))) return null;
   if (value.operationInputFingerprint != null && !/^[a-f0-9]{64}$/.test(operationInputFingerprint || '')) return null;
-  const normalizedIdentity = {
-    nodeId: identity.nodeId,
-    parentRunId: identity.parentRunId,
-    profileFingerprint: identity.profileFingerprint,
-    kind: identity.kind,
-    operation: identity.operation,
-    sourceId: identity.sourceId,
-    careerSnapshotId: identity.careerSnapshotId,
-    operationAuthority: identity.operationAuthority,
-    parentArtifactFingerprint: identity.parentArtifactFingerprint,
-    searchWindowFingerprint,
-    locationFingerprint,
-    generationFingerprint,
-    ...(operationInputFingerprint ? { operationInputFingerprint } : {}),
-  };
+  const normalizedIdentity = persistedIdentity({
+    ...identity, searchWindowFingerprint, locationFingerprint, generationFingerprint, operationInputFingerprint,
+  });
   if (intentIdFor(normalizedIdentity) !== intentId) return null;
   const terminalResult = normalizeTerminalResult(value.terminalResult, normalizedIdentity.operation);
   return {
@@ -379,6 +386,17 @@ async function readBoundedNoFollowRegularFile(filePath) {
   return (await readBoundedNoFollowRegularFileResult(filePath)).bytes;
 }
 
+function bytesDigest(bytes) {
+  return crypto.createHash('sha256').update(bytes).digest('hex');
+}
+
+/** The sealed parent artifact an intent's slot names: the hub's current snapshot or the run's checkpoint. */
+function parentArtifactPath(canvasFilePath, intent) {
+  return intent.parentArtifactSlot === 'current'
+    ? getJobAnalysisPaths(canvasFilePath, null, intent.nodeId)?.jsonPath
+    : getJobDescriptionRecoveryCheckpointPath(canvasFilePath, intent.parentRunId, null);
+}
+
 function recordReceipt(record) {
   return jobAnalysisOperationAuthorityReceipt({
     operationId: record?.operationId, semanticBase: record?.semanticBase, revision: record?.revision,
@@ -401,17 +419,14 @@ async function validateStoredParentArtifact(canvasFilePath, record, intent) {
   const current = recordReceipt(record);
   const embedded = jobAnalysisOperationAuthorityReceipt(intent?.parentArtifactPublicationReceipt);
   if (!current || !embedded) return { ok: false, reason: 'parent-artifact-superseded' };
-  const paths = getJobAnalysisPaths(canvasFilePath, null, intent.nodeId);
-  const filePath = intent.parentArtifactSlot === 'current'
-    ? paths?.jsonPath
-    : getJobDescriptionRecoveryCheckpointPath(canvasFilePath, intent.parentRunId, null);
+  const filePath = parentArtifactPath(canvasFilePath, intent);
   if (!filePath) return { ok: false, reason: 'parent-artifact-unavailable' };
   const read = await readBoundedNoFollowRegularFileResult(filePath);
   const bytes = read.bytes;
   // An unreadable parent is not proof it was superseded. Name the actual
   // reason so a refused Solve can be diagnosed from the log and report.
   if (!bytes && read.reason && read.reason !== 'parent-artifact-unavailable') return { ok: false, reason: read.reason };
-  const digest = bytes && crypto.createHash('sha256').update(bytes).digest('hex');
+  const digest = bytes && bytesDigest(bytes);
   const permitted = [{ digest: intent.parentArtifactFingerprint, receipt: embedded }, ...(intent.parentArtifactUpdates || [])];
   const publication = [record?.publications?.[intent.parentArtifactSlot], record?.pendingPublications?.[intent.parentArtifactSlot]]
     .find(row => row?.digest === digest && permitted.some(update => update.digest === digest
@@ -465,12 +480,13 @@ async function deriveParentArtifactUnderAuthority(canvasFilePath, record, identi
  */
 async function dropSupersededSourceRecoveryIntents(canvasFilePath, record, store, keep) {
   const retained = [];
+  const liveIntentIds = new Set([...executionsByLeaseToken.values()].map(execution => execution.intentId));
   for (const intent of store.intents) {
     const candidate = intent.intentId !== keep.intentId
       && intent.kind === 'source-recovery'
       && intent.parentRunId === keep.parentRunId
       && intent.parentArtifactSlot === keep.parentArtifactSlot
-      && ![...executionsByLeaseToken.values()].some(execution => execution.intentId === intent.intentId);
+      && !liveIntentIds.has(intent.intentId);
     if (candidate) {
       const parent = await validateStoredParentArtifact(canvasFilePath, record, intent);
       if (!parent.ok && parent.reason === 'parent-artifact-superseded') continue;
@@ -773,12 +789,10 @@ export async function publishJobContinuationParentUpdate(canvasFilePath, args, {
   const admitted = await withExactContinuationAuthority(canvasFilePath, {
     ...intent, leaseToken: args.leaseToken,
   }, { sender, requireLease: true }, async ({ store, intent: current, filePath, record, stagePublication }) => {
-    const parentPath = current.parentArtifactSlot === 'current'
-      ? getJobAnalysisPaths(record.canvasFilePath, null, current.nodeId)?.jsonPath
-      : getJobDescriptionRecoveryCheckpointPath(record.canvasFilePath, current.parentRunId, null);
+    const parentPath = parentArtifactPath(record.canvasFilePath, current);
     const bytes = parentPath && await readBoundedNoFollowRegularFile(parentPath);
     if (!bytes) return { saved: false, reason: 'parent-artifact-unavailable' };
-    const priorDigest = crypto.createHash('sha256').update(bytes).digest('hex');
+    const priorDigest = bytesDigest(bytes);
     const priorPublication = [record.publications?.[current.parentArtifactSlot], record.pendingPublications?.[current.parentArtifactSlot]]
       .find(row => row?.digest === priorDigest);
     if (!priorPublication) return { saved: false, reason: 'parent-artifact-superseded' };
@@ -1138,7 +1152,7 @@ export async function rebindJobContinuationOwners(oldCanvasFilePath, newCanvasFi
         const artifactPath = getJobAnalysisPaths(newScope.canvasPath, null, nodeId)?.jsonPath;
         const artifactBytes = artifactPath ? await readBoundedNoFollowRegularFile(artifactPath) : null;
         if (!artifactBytes) throw new Error('parent-artifact-unavailable');
-        const digest = crypto.createHash('sha256').update(artifactBytes).digest('hex');
+        const digest = bytesDigest(artifactBytes);
         let snapshot;
         try { snapshot = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(artifactBytes)); } catch { throw new Error('parent-artifact-invalid'); }
         currentArtifact = { digest, snapshot };
@@ -1156,21 +1170,7 @@ export async function rebindJobContinuationOwners(oldCanvasFilePath, newCanvasFi
             .some(receipt => sameAuthorityReceipt(snapshotReceipt, receipt))) {
           throw new Error('parent-artifact-mismatch');
         }
-        const identity = {
-          nodeId: intent.nodeId,
-          parentRunId: intent.parentRunId,
-          profileFingerprint: intent.profileFingerprint,
-          kind: intent.kind,
-          operation: intent.operation,
-          sourceId: intent.sourceId,
-          careerSnapshotId: intent.careerSnapshotId,
-          operationAuthority: intent.operationAuthority,
-          parentArtifactFingerprint: digest,
-          searchWindowFingerprint: intent.searchWindowFingerprint,
-          locationFingerprint: intent.locationFingerprint,
-          generationFingerprint: intent.generationFingerprint,
-          ...(intent.operationInputFingerprint ? { operationInputFingerprint: intent.operationInputFingerprint } : {}),
-        };
+        const identity = persistedIdentity({ ...intent, parentArtifactFingerprint: digest });
         reboundIntents.push({
           ...intent,
           ...identity,

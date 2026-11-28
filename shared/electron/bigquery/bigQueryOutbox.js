@@ -127,6 +127,7 @@ export function configureBigQueryOutbox({ root, app = null, now = () => Date.now
   buffer = new Map();
   bufferRows = 0;
   lowPriorityRows = 0;
+  lowPriorityTables.clear();
   seen.clear();
   queuedKeys.clear();
   outboxSize = { bytes: 0, at: -Infinity };
@@ -314,6 +315,9 @@ export async function flushBigQueryBuffer() {
   bufferRows = 0;
   lowPriorityRows = 0;
   let written = 0;
+  // Tables whose rows are on disk (or were dropped on purpose): a failure part
+  // way puts back only the others, so a retry never appends a table twice.
+  const settled = new Set();
   try {
     await ensureDirs();
     await withCrossProcessLock(sub('append.lock'), async () => {
@@ -321,7 +325,7 @@ export async function flushBigQueryBuffer() {
         // Drop rows a seen file (another process, an earlier session) already holds.
         const known = await seenFor(table);
         const fresh = rows.filter(row => !known.has(row.dedup_key));
-        if (!fresh.length) continue;
+        if (!fresh.length) { settled.add(table); continue; }
         const lines = [];
         let size = await outboxBytes();
         for (const row of fresh) {
@@ -331,22 +335,25 @@ export async function flushBigQueryBuffer() {
           size += bytes;
           lines.push(line);
         }
-        if (!lines.length) continue;
+        if (!lines.length) { settled.add(table); continue; }
         // A crash can leave the open file without its last newline; start on a
         // fresh line so the torn line swallows none of these rows.
         const openFile = sub('open', `${table}.ndjson`);
         const separator = await endsWithoutNewline(openFile) ? '\n' : '';
         await fs.promises.appendFile(openFile, `${separator}${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+        settled.add(table);
         outboxSize = { bytes: size, at: outboxSize.at };
         written += lines.length;
       }
     }, APPEND_LOCK);
   } catch (error) {
-    // Put the rows back so a later flush retries them.
+    // Put the unwritten rows back so a later flush retries them.
     for (const [table, rows] of pending) {
+      if (settled.has(table)) continue;
       if (!buffer.has(table)) buffer.set(table, []);
       buffer.get(table).unshift(...rows);
       bufferRows += rows.length;
+      if (lowPriorityTables.has(table)) lowPriorityRows += rows.length;
     }
     throw error;
   }
@@ -543,17 +550,21 @@ function loadJobId(table, batchHash, attempt) {
 /**
  * What a crash, a quit mid-flush or a failed load can leave behind, cleaned up
  * before loading (runs under flush.lock):
- *   sealed/*.partial      an interrupted split; its original batch still exists
- *   state.json.*.tmp      an interrupted state write
+ *   sealed/*.partial      an interrupted split or retarget; its original batch still exists
+ *   sealed/*.clean        an interrupted sanitize; its original batch still exists
+ *   state.json.*.tmp      an interrupted state write (bigquery-schema.json.*.tmp likewise)
  *   failed/ over its cap  oldest quarantined batches
  */
 async function recoverLeftovers() {
   for (const name of await fs.promises.readdir(sub('sealed')).catch(() => [])) {
-    if (name.endsWith('.partial')) await fs.promises.rm(sub('sealed', name), { force: true });
+    if (name.endsWith('.partial') || name.endsWith('.clean')) await fs.promises.rm(sub('sealed', name), { force: true });
   }
-  for (const name of await fs.promises.readdir(config.dir).catch(() => [])) {
-    if (/^state\.json\..+\.tmp$/.test(name)) await fs.promises.rm(sub(name), { force: true });
-  }
+  // Their writers hold append.lock, so under it no write is in flight.
+  await withCrossProcessLock(sub('append.lock'), async () => {
+    for (const name of await fs.promises.readdir(config.dir).catch(() => [])) {
+      if (/^(state|bigquery-schema)\.json\..+\.tmp$/.test(name)) await fs.promises.rm(sub(name), { force: true });
+    }
+  }, APPEND_LOCK);
   await trimFailed();
 }
 
@@ -572,16 +583,20 @@ async function trimFailed() {
 }
 
 /**
- * A batch's loadable lines: each must parse as a JSON object with a
- * dedup_key. A torn last line (crash mid-append) or any other broken line is
+ * A batch's loadable lines and their dedup keys: each must parse as a JSON
+ * object with a dedup_key. A torn last line (crash mid-append) or any other broken line is
  * dropped and counted; the batch file is rewritten without it.
  */
 async function sanitizeBatch(filePath) {
   const text = await fs.promises.readFile(filePath, 'utf8');
   const lines = text.split('\n').filter(Boolean);
   const good = [];
+  const keys = [];
   for (const line of lines) {
-    try { const row = JSON.parse(line); if (row && typeof row === 'object' && typeof row.dedup_key === 'string') good.push(line); } catch { /* torn */ }
+    try {
+      const row = JSON.parse(line);
+      if (row && typeof row === 'object' && typeof row.dedup_key === 'string') { good.push(line); keys.push(row.dedup_key); }
+    } catch { /* torn */ }
   }
   const dropped = lines.length - good.length;
   if (dropped) {
@@ -590,7 +605,7 @@ async function sanitizeBatch(filePath) {
     await fs.promises.rename(tmp, filePath);
   }
   const clean = dropped ? (good.length ? `${good.join('\n')}\n` : '') : text;
-  return { text: clean, rows: good, dropped };
+  return { text: clean, rows: good, keys, dropped };
 }
 
 /**
@@ -635,7 +650,7 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
       for (const name of names) {
         const table = name.split('__')[0];
         const filePath = sub('sealed', name);
-        const { text, rows, dropped } = await sanitizeBatch(filePath);
+        const { text, rows, keys, dropped } = await sanitizeBatch(filePath);
         if (dropped) {
           result.droppedLines += dropped;
           warn(`[bigquery] batch ${name}: dropped ${dropped} broken line(s) (a crash mid-write)`);
@@ -648,7 +663,7 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
         }
         const batchHash = hashHex(text, 40);
         const attempts = Number(state.batchAttempts?.[batchHash]) || 1;
-        const batch = batchListeners.size ? { table, keys: rows.map(line => JSON.parse(line).dedup_key), bytes: rows.map(line => Buffer.byteLength(line) + 1) } : null;
+        const batch = batchListeners.size ? { table, keys, bytes: rows.map(line => Buffer.byteLength(line) + 1) } : null;
         if (batch) tellBatchListeners({ phase: 'loading', ...batch });
         let outcome = null;
         let failure = null;
@@ -691,7 +706,6 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
           }
         }
         // Loaded: remember its keys, then delete the local batch.
-        const keys = batch?.keys || rows.map(line => JSON.parse(line).dedup_key);
         if (batch) tellBatchListeners({ phase: 'loaded', ...batch });
         await fs.promises.appendFile(sub('seen', `${table}.keys`), keys.join('\n') + '\n', { mode: 0o600 });
         const known = await seenFor(table);

@@ -1248,6 +1248,10 @@ export function registerMarketplaceHandlers() {
       operation: 'analysis',
     }));
     if (!claim.claimed) throw new Error('This exact marketplace analysis is already running in another window.');
+    // The sidecar's input key moves from the staging key to the content-bound
+    // key once the photos are staged. A cancellation tombstone must name the
+    // key the sidecar holds at that moment, or the store rejects it.
+    let tombstoneInputKey = provisionalInputKey;
     try {
     let durableRecovery = recovery;
     let imageIdentities = Array.isArray(recovery?.input?.imageIdentities)
@@ -1312,6 +1316,7 @@ export function registerMarketplaceHandlers() {
         throw new Error(`Could not bind staged photo content (${bound.reason || 'unknown recovery error'}).`);
       }
       durableRecovery = contentBoundRecovery;
+      tombstoneInputKey = exactInputKey;
       barrier = { saved: true, recovery: contentBoundRecovery };
     }
     if (canvasFilePath && !barrier.saved) {
@@ -1442,7 +1447,7 @@ If the photos show MORE THAN ONE distinct product (a bundle/lot), pick the SINGL
     } catch (error) {
       await tombstoneMarketplaceManualAiCancellation({
         error, signal, claim, canvasFilePath, nodeId, kind: 'sellhub',
-        runId: analysisRunId, inputKey: provisionalInputKey,
+        runId: analysisRunId, inputKey: tombstoneInputKey,
       });
       throw error;
     } finally {
@@ -2725,9 +2730,10 @@ Be confident — don't mark everything "good." If you're unsure, lean "good" unl
     const ids = [...new Set(Array.isArray(platformIds) ? platformIds.filter(Boolean) : [])];
     if (ids.length === 0) return { results: {} };
     const recoveryIds = Array.isArray(recovery?.input?.platformIds) ? recovery.input.platformIds : ids;
-    const currentWatchUrls = Object.fromEntries(recoveryIds.map(platformId => [
+    const watchUrlsFor = platformIdList => Object.fromEntries(platformIdList.map(platformId => [
       platformId, getMarketplaceWatchUrls(platformId),
     ]));
+    const currentWatchUrls = watchUrlsFor(recoveryIds);
     const exactStatusInput = marketplaceStatusInput(recoveryIds, currentWatchUrls);
     const exactStatusKey = marketplaceStatusInputKey(recoveryIds, currentWatchUrls);
     const matchesRecovery = recovery?.runId === runId
@@ -2740,9 +2746,17 @@ Be confident — don't mark everything "good." If you're unsure, lean "good" unl
     if (autoResume && !matchesRecovery) {
       throw new Error('Marketplace status auto-resume input no longer matches its durable checkpoint.');
     }
+    // A fresh scan records the watch URLs of the platforms it actually covers.
+    // `currentWatchUrls` follows the stale recovery's platform list, so reusing
+    // it would save empty URLs for any newly requested platform and make the
+    // later auto-resume comparison fail.
     let durableRecovery = matchesRecovery
       ? recovery
-      : newMarketplaceStatusRecovery({ runId: runId || crypto.randomUUID(), platformIds: ids, watchUrlsByPlatform: currentWatchUrls });
+      : newMarketplaceStatusRecovery({
+        runId: runId || crypto.randomUUID(),
+        platformIds: ids,
+        watchUrlsByPlatform: recoveryIds === ids ? currentWatchUrls : watchUrlsFor(ids),
+      });
     if (!ids.every(platformId => durableRecovery.remainingPlatformIds.includes(platformId))) {
       throw new Error('Marketplace status resume requested a platform outside the durable remaining set.');
     }

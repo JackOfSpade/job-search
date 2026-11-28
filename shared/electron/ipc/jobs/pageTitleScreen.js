@@ -65,13 +65,19 @@ const MAX_SAMPLES_PER_QUERY = 12;
  */
 export const PAGE_TITLE_SCREEN_FAILURE_BREAKER = 2;
 
-/** Resolve after ms, or at once when ms <= 0. */
-function delay(ms) {
-  return new Promise(resolve => {
-    if (!(ms > 0)) { resolve(); return; }
-    const timer = setTimeout(resolve, ms);
+/**
+ * Resolve when `settled` does or ms has passed (at once when ms <= 0). The
+ * timer is cleared once `settled` wins, so a page whose verdicts land early
+ * does not keep a wait of up to the call timeout alive.
+ */
+function settledOrDelay(settled, ms) {
+  if (!(ms > 0)) return Promise.race([settled, Promise.resolve()]);
+  let timer;
+  const elapsed = new Promise(resolve => {
+    timer = setTimeout(resolve, ms);
     timer.unref?.();
   });
+  return Promise.race([settled, elapsed]).finally(() => clearTimeout(timer));
 }
 
 /**
@@ -230,7 +236,7 @@ export function createPageTitleScreen({ screenTitles, titleGroups = null, wantsA
         // Coordinator runs: each member's own verdict for the row, once its
         // group's screen has answered (null before, and always null without groups).
         memberVerdictsAt: index => groupResults?.[index] || null,
-        wait: ms => Promise.race([settled, delay(ms)]),
+        wait: ms => settledOrDelay(settled, ms),
         waitMs,
         settled,
         recordPartition,

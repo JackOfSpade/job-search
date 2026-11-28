@@ -657,19 +657,24 @@ export function createClaudeApplicationRunner({
       && jobStageProfile(jobId, stage).model === CLAUDE_SONNET_MODEL ? 'Opus' : null;
   }
 
+  // The model label and effort a stage runs on in this job, or null without a stage.
+  function stageProfileLabel(jobId, stage) {
+    if (!nonEmptyString(stage)) return null;
+    const { model, effort } = jobStageProfile(jobId, stage);
+    return { model: MODEL_FAMILIES[model]?.label || model, effort };
+  }
+
   // What a retry of this stage will run on, for the failed state's buttons.
   function retryProfile(jobId, stage) {
-    if (!nonEmptyString(stage)) return {};
-    const { model, effort } = jobStageProfile(jobId, stage);
-    return { retryModel: MODEL_FAMILIES[model]?.label || model, retryEffort: effort };
+    const label = stageProfileLabel(jobId, stage);
+    return label ? { retryModel: label.model, retryEffort: label.effort } : {};
   }
 
   // The call that actually failed. Differs from the retry profile when a
   // failure in a side call (the editorial plan) fails the write stage.
   function failedCallProfile(jobId, stage) {
-    if (!nonEmptyString(stage)) return {};
-    const { model, effort } = jobStageProfile(jobId, stage);
-    return { failedModel: MODEL_FAMILIES[model]?.label || model, failedEffort: effort };
+    const label = stageProfileLabel(jobId, stage);
+    return label ? { failedModel: label.model, failedEffort: label.effort } : {};
   }
 
   function laneFor(jobId, laneKey) {

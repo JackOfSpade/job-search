@@ -1003,22 +1003,18 @@ export async function waitForReady(page, sourceId, overlayBase, signal, resumeUr
       // (Reset / hub close) and the hard-block return above (nothing to solve). A
       // periodic heartbeat keeps an unattended wait visible in the logs.
       const challengeElapsedMs = Date.now() - challengeStartedAt;
-      const formatChallengeElapsed = (ms) => {
-        const sec = Math.floor(ms / 1000);
-        return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m${sec % 60}s`;
-      };
       if (Date.now() - lastChallengeBeatAt >= CHALLENGE_ACTIVITY_BEAT_MS) {
         lastChallengeBeatAt = Date.now();
         recordActivityBeat({
           ...overlayBase, tabLayout: overlayTabLayout(page),
-          status: `⚠️ Complete the challenge above to continue (${formatChallengeElapsed(challengeElapsedMs)} waiting)`,
+          status: `⚠️ Complete the challenge above to continue (${formatWaitDuration(challengeElapsedMs)} waiting)`,
           challenge: true,
         });
       }
       if (Date.now() - lastChallengeHeartbeat >= challengeHeartbeatIntervalMs(challengeHeartbeats)) {
         lastChallengeHeartbeat = Date.now();
         challengeHeartbeats++;
-        logger.info(`[BrowserScraper] ${overlayBase.srcName}: still waiting for the user to solve the challenge (${formatChallengeElapsed(challengeElapsedMs)} elapsed)`);
+        logger.info(`[BrowserScraper] ${overlayBase.srcName}: still waiting for the user to solve the challenge (${formatWaitDuration(challengeElapsedMs)} elapsed)`);
       }
       // No timeout — but past 15 and 30 minutes the wait says out loud that it
       // is still holding the walk, on the source card as well as in the log.

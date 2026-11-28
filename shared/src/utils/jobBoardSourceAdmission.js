@@ -310,6 +310,21 @@ export function describeReceiptMismatch(actual, expected) {
 }
 
 
+// Admissions the Board cannot act on itself: each carries a reason telling the
+// person what to do on the Job Search or its Coordinator first.
+const BLOCKED_ADMISSION_KINDS = new Set([
+  'continuation-requires-run-token',
+  'career-cleared-awaiting-files',
+  'fresh-import-requires-clear',
+  'terminal-requires-fresh-input',
+  'terminal-not-combinable',
+  'awaiting-coordinator-search',
+  'career-import-paused',
+  'career-import-compiling',
+  'career-import-failed',
+  'career-import-requires-approval',
+]);
+
 /**
  * Split selected sources without dispatching work, so terminal rows are never
  * sent to a Search executor and a paused generation stays distinguishable.
@@ -326,16 +341,7 @@ export function partitionJobBoardSourceAdmissions(sources) {
       partition.rescore.push(entry);
     } else if (admission.kind === 'continue-existing') {
       partition.continuations.push(entry);
-    } else if (admission.kind === 'continuation-requires-run-token'
-      || admission.kind === 'career-cleared-awaiting-files'
-      || admission.kind === 'fresh-import-requires-clear'
-      || admission.kind === 'terminal-requires-fresh-input'
-      || admission.kind === 'terminal-not-combinable'
-      || admission.kind === 'awaiting-coordinator-search'
-      || admission.kind === 'career-import-paused'
-      || admission.kind === 'career-import-compiling'
-      || admission.kind === 'career-import-failed'
-      || admission.kind === 'career-import-requires-approval') {
+    } else if (BLOCKED_ADMISSION_KINDS.has(admission.kind)) {
       partition.blocked.push(entry);
     } else {
       partition.other.push(entry);

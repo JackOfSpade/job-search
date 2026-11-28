@@ -3439,11 +3439,8 @@ export function assertDesignSystemIntact() {
 
     for (const [file, key] of [['resume.html', 'mainExtractionOk'], ['cover-letter.html', 'coverMainExtractionOk']]) {
       const htmlPath = path.join(dir, file);
-      if (!fs.existsSync(htmlPath)) {
-        result.missing.push(file);
-        result.ok = false;
-        continue;
-      }
+      // The runtime-file loop above already recorded a missing template.
+      if (!fs.existsSync(htmlPath)) continue;
       result[key] = /<main[\s\S]*<\/main>/i.test(fs.readFileSync(htmlPath, 'utf8'));
       if (!result[key]) result.ok = false;
     }

@@ -478,6 +478,11 @@ export default [
       assert.equal(calibrated, 1);
       assert.equal(closed.listingCheck.action, 'refuse-final');
       assert.equal(closed.boardClosed.reason, 'ai-confirmed-closed');
+      const unwritable = await checkListingForGeneration({ ...options, deadline: deadline(),
+        calibrationStore: { ...calibration(), recordAiAnswer: async () => { throw Object.assign(new Error('synthetic'), { code: 'EISDIR' }); } },
+        callText: async () => ({ rows: [{ id: 'r1', verdict: 'closed', quote: '' }] }) });
+      assert.equal(unwritable.listingCheck.action, 'refuse-final', 'a failed calibration write keeps the valid AI decision');
+      assert.equal(unwritable.boardClosed.reason, 'ai-confirmed-closed');
       let skippedAiCalls = 0;
       const pending = await checkListingForGeneration({ ...options, deadline: AT + 89_999,
         callText: async () => { skippedAiCalls += 1; return { rows: [{ id: 'r1', verdict: 'closed', quote: '' }] }; } });

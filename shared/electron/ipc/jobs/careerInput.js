@@ -201,6 +201,10 @@ export function careerInputSensitiveError(filePath) {
   return error;
 }
 
+function careerInputTooLargeError(displayName) {
+  return new Error(`${displayName} is larger than the ${Math.floor(CAREER_INPUT_MAX_FILE_BYTES / (1024 * 1024))} MiB career-file safety limit. Split or reduce the file before importing it.`);
+}
+
 export async function assertCareerInputRegularSingleLink(stat, displayName, canonicalPath) {
   if (!stat?.isFile?.() || stat.isSymbolicLink?.()) {
     if (/\.app$/i.test(displayName)) {
@@ -221,7 +225,7 @@ export async function assertCareerInputRegularSingleLink(stat, displayName, cano
     throw careerInputHardlinkError();
   }
   if (stat.size > CAREER_INPUT_MAX_FILE_BYTES) {
-    throw new Error(`${displayName} is larger than the ${Math.floor(CAREER_INPUT_MAX_FILE_BYTES / (1024 * 1024))} MiB career-file safety limit. Split or reduce the file before importing it.`);
+    throw careerInputTooLargeError(displayName);
   }
 }
 
@@ -421,7 +425,7 @@ export async function copyCareerInputToStaging(filePath, stagedPath, { afterInsp
       if (bytesRead === 0) break;
       copied += bytesRead;
       if (copied > CAREER_INPUT_MAX_FILE_BYTES) {
-        throw new Error(`${binding.displayName} is larger than the ${Math.floor(CAREER_INPUT_MAX_FILE_BYTES / (1024 * 1024))} MiB career-file safety limit. Split or reduce the file before importing it.`);
+        throw careerInputTooLargeError(binding.displayName);
       }
       const chunk = buffer.subarray(0, bytesRead);
       hash.update(chunk);
@@ -454,7 +458,7 @@ export async function boundedCareerInputDescriptor(filePath) {
       if (bytesRead === 0) break;
       read += bytesRead;
       if (read > CAREER_INPUT_MAX_FILE_BYTES) {
-        throw new Error(`${binding.displayName} is larger than the ${Math.floor(CAREER_INPUT_MAX_FILE_BYTES / (1024 * 1024))} MiB career-file safety limit. Split or reduce the file before importing it.`);
+        throw careerInputTooLargeError(binding.displayName);
       }
       hash.update(buffer.subarray(0, bytesRead));
     }
@@ -954,13 +958,10 @@ export function careerProfileFingerprint(profile, careerData) {
 }
 
 /**
- * Extract an ordered career corpus while allowing independent document
- * handoffs to be answered concurrently. The profile pass below remains
- * deliberately dependent on the complete joined corpus.
- *
- * A failed or cancelled sibling aborts the shared extraction signal and waits
- * for all sibling promises to settle before propagating the failure. That
- * prevents an invisible manual-AI request from surviving a failed drop.
+ * Extract an ordered career corpus. Files are read locally one at a time, in
+ * drop order; the profile pass that follows depends on the complete joined
+ * corpus. A refused or cancelled file aborts the shared extraction signal and
+ * stops the whole drop before any later file is read.
  */
 export async function extractCareerFileSections(
   paths,

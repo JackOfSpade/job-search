@@ -359,6 +359,8 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       if (event.detail?.hubId !== data.hubId) return;
       const sourceIds = event.detail?.sourceIds;
       if (Array.isArray(sourceIds) && !sourceIds.includes(data.sourceId)) return;
+      // A run that ended early clears only the platforms it left mid-search; finished ones keep their counts.
+      if (event.detail?.onlyInFlight === true && !['searching', 'pending'].includes(progressRef.current?.status)) return;
       rejectProgressUntilResetRef.current = false;
       appliedRollbackReceiptNonceRef.current = null;
       // A rejected resume auth preflight has not sent provider work. It clears

@@ -351,6 +351,21 @@ export default [
     },
   },
   {
+    name: 'Board preferences stage: a check reply without a candidate pool reports the unanswered jobs by count',
+    run: async () => {
+      const rule = item('r1', 'Exclude internal tools', 'role');
+      const source = { id: 'hub', careerSnapshotId: SNAPSHOT, jobPreferences: 'Old brief', scoredJobs: [],
+        preferenceCandidatePool: [listing('Unanswered')] };
+      const options = { override: { ...applyJobBoardPreferenceBrief({}, 'New brief'), plan: plan([rule]) }, nodeId: 'board', manualAiRunId: 'run',
+        interpret: async () => { throw new Error('the plan is already saved'); },
+        reapply: async () => { throw new Error('no stored answers'); },
+        evaluate: async () => ({ success: true }),
+        score: async () => { throw new Error('nothing passed'); },
+      };
+      await assert.rejects(runBoardPreferenceOverrideStage([source], options), /1 saved job\(s\) came back without a preference result/);
+    },
+  },
+  {
     name: 'Board preferences stage: a job in two Searches on one career record is checked and scored once',
     run: async () => {
       const rule = item('r1', 'Exclude internal tools', 'role');

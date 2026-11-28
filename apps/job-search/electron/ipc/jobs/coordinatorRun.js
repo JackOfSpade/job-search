@@ -302,13 +302,18 @@ export function memberStatesForJob(members, job, sourceId, now = new Date()) {
     const state = {};
     const verdict = job?.roleScreens?.[member.memberId];
     if (verdict && typeof verdict === 'object' && typeof verdict.outcome === 'string') {
-      state.roleScreen = { outcome: verdict.outcome, ...(verdict.reason ? { reason: verdict.reason } : {}), ...(verdict.via ? { via: verdict.via } : {}) };
+      state.roleScreen = roleScreenState(verdict);
     }
     const drop = settingsDropFor(member, job, sourceId, now);
     if (drop) state.drop = drop;
     if (Object.keys(state).length > 0) out[member.memberId] = state;
   }
   return Object.keys(out).length > 0 ? out : null;
+}
+
+/** A role-screen verdict as a member-outcomes record carries it: the outcome, and its reason and path when known. */
+function roleScreenState(verdict) {
+  return { outcome: verdict.outcome, ...(verdict.reason ? { reason: verdict.reason } : {}), ...(verdict.via ? { via: verdict.via } : {}) };
 }
 
 function settingsDropFor(member, job, sourceId, now, readKeys = null) {
@@ -481,7 +486,7 @@ export function memberOutcomeFor(job, ctx, outcomes, { seenBy = null, admitted =
     if (unseen && !unseen.has(member.memberId)) continue;
     const state = {};
     const verdict = job?.roleScreens?.[member.memberId];
-    if (verdict?.outcome) state.roleScreen = { outcome: verdict.outcome, ...(verdict.reason ? { reason: verdict.reason } : {}), ...(verdict.via ? { via: verdict.via } : {}) };
+    if (verdict?.outcome) state.roleScreen = roleScreenState(verdict);
     const drop = drops[member.memberId]?.drop;
     if (drop && !(drop === 'cap' && typeof admitted === 'function' && admitted(member.memberId, job))) state.drop = drop;
     if (Object.keys(state).length > 0) out[member.memberId] = state;

@@ -60,7 +60,9 @@ export function createSharedVerifierGate(run) {
   return function verifyOnce(key, signal = null) {
     if (signal?.aborted) return Promise.reject(signal.reason);
     let entry = inFlight.get(key);
-    if (!entry) {
+    // A run whose every caller already cancelled is aborted but can still be
+    // settling. A new caller must not join it and inherit that cancellation.
+    if (!entry || entry.controller.signal.aborted) {
       const controller = new AbortController();
       const created = { controller, subscribers: 0, promise: null };
       created.promise = Promise.resolve().then(() => run(key, controller.signal)).finally(() => {

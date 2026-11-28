@@ -164,11 +164,12 @@ export async function readVerifiedSavedApplicationBundles(canvas) {
       const dir = await resolveTrustedSavedApplicationOutputDirectory(canvas, receipt);
       let listingKeys = receipt.listingKeys;
       let audit = null;
+      let listing = null;
       if (!Array.isArray(listingKeys) || !listingKeys.length) {
         // Legacy receipts lack identity. Require the generation audit to bind
         // both the receipt and exact listing bytes before using its header URL.
         audit = JSON.parse(await readOwnedFile(dir, path.join(dir, 'Generation Audit.json'), { maxBytes: 4 * 1024 * 1024 }));
-        const listing = await readOwnedFile(dir, path.join(dir, 'Original Job Listing.md'), { maxBytes: 4 * 1024 * 1024 });
+        listing = await readOwnedFile(dir, path.join(dir, 'Original Job Listing.md'), { maxBytes: 4 * 1024 * 1024 });
         if (audit.jobId !== jobId || audit.finalArtifacts?.resultSha256 !== receipt.resultSha256
           || audit.finalArtifacts?.originalJobListingSha256 !== contentHash(listing)) continue;
         const header = listing.split(/\r?\n---\r?\n/)[0];
@@ -183,7 +184,7 @@ export async function readVerifiedSavedApplicationBundles(canvas) {
       // audit binds that file's exact bytes. A bundle whose header cannot be
       // read keeps the keys it has.
       try {
-        const listing = await readOwnedFile(dir, path.join(dir, 'Original Job Listing.md'), { maxBytes: 4 * 1024 * 1024 });
+        listing ??= await readOwnedFile(dir, path.join(dir, 'Original Job Listing.md'), { maxBytes: 4 * 1024 * 1024 });
         if (audit.finalArtifacts?.originalJobListingSha256 === contentHash(listing)) {
           const header = listing.split(/\r?\n---\r?\n/)[0];
           const official = /^\*\*Official posting:\*\*[ \t]+<([^>\r\n]+)>[ \t]*$/m.exec(header)?.[1];

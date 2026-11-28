@@ -455,7 +455,8 @@ export async function restoreBoardRowBodies(rows, { client, streamSpec = null, t
     const archiveRows = list.filter(row => row.job.bodyTrim.from?.kind === 'archive' && row.job.bodyTrim.from.recordId);
     const streamRows = list.filter(row => row.job.bodyTrim.from?.kind === 'stream' && row.job.bodyTrim.from.relPath && row.job.bodyTrim.from.contentSha256
       && (row.job.bodyTrim.from.store || streamSpec?.store));
-    for (const row of list) if (!boardRows.includes(row) && !archiveRows.includes(row) && !streamRows.includes(row)) unavailable.add(row.key);
+    const fetchable = new Set([...boardRows, ...archiveRows, ...streamRows]);
+    for (const row of list) if (!fetchable.has(row)) unavailable.add(row.key);
     if (archiveRows.length > 0) {
       const texts = await archiveTexts(client, archiveRows.map(row => ({
         recordId: row.job.bodyTrim.from.recordId, platform: row.job.bodyTrim.from.platform, listingKey: row.job.bodyTrim.from.listingKey,

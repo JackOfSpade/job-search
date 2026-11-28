@@ -21,15 +21,15 @@ export function isInterruptedBoardChild(plan, sourceId) {
 
 
 
-/**
- * The id of an unfinished search run on disk that belongs to this Search and
- * is not the run its saved results came from, or null.
- */
 /** True when the lookup itself failed, so nothing is known about the disk. */
 export function unfinishedRunLookupFailed(info) {
   return !info || info.success === false;
 }
 
+/**
+ * The id of an unfinished search run on disk that belongs to this Search and
+ * is not the run its saved results came from, or null.
+ */
 export function ownedUnfinishedRunOnDisk(info, { nodeId, savedRunId = null } = {}) {
   if (info?.found !== true || typeof nodeId !== 'string' || !nodeId || info.nodeId !== nodeId) return null;
   const runId = typeof info.runId === 'string' ? info.runId.trim() : '';

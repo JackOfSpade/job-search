@@ -79,6 +79,19 @@ export function isJobAnalysisSnapshotAfterClear(snapshot, meta, jobAnalysisClear
   return createdAt === watermark && !!clearedRunId && !!snapshotRunId;
 }
 
+// Artifact states that leave nothing of the cleared hub resumable: absent,
+// owned by another hub or run, written after the clear, or cleared now.
+const SAFE_OWNERSHIP_NOOP_STATES = new Set(['missing', 'ownership-mismatch', 'foreign-paired', 'post-clear', 'post-clear-paired', 'cleared']);
+
+// An `ownership-mismatch` cleanup result is a safe no-op only when it names at
+// least one artifact and every artifact is in a safe state.
+export function isSafeJobAnalysisOwnershipNoop(result) {
+  if (result?.reason !== 'ownership-mismatch') return false;
+  const artifacts = Object.values(result?.artifacts || {});
+  return artifacts.length > 0
+    && artifacts.every(artifact => SAFE_OWNERSHIP_NOOP_STATES.has(artifact?.state));
+}
+
 // `discard-job-analysis-snapshot` reports ownership per artifact. A completely
 // absent bundle, or one proven to belong to another hub, is an expected no-op;
 // everything else that fails needs an honest warning because old recovery data
@@ -91,13 +104,7 @@ export function careerFilesCleanupNeedsWarning(cleanup) {
       continue;
     }
     if (value?.reason === 'cleanup-failed') return true;
-    if (value?.ok !== true) {
-      const artifacts = Object.values(value?.artifacts || {});
-      const safeForeignNoop = value?.reason === 'ownership-mismatch'
-        && artifacts.length > 0
-        && artifacts.every(artifact => ['missing', 'ownership-mismatch', 'foreign-paired', 'post-clear', 'post-clear-paired', 'cleared'].includes(artifact?.state));
-      if (!safeForeignNoop) return true;
-    }
+    if (value?.ok !== true && !isSafeJobAnalysisOwnershipNoop(value)) return true;
   }
   return false;
 }

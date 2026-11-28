@@ -836,6 +836,12 @@ export default [
       let cError = null;
       try { await c; } catch (error) { cError = error; }
       assert(cError?.message === 'gone' && sharedSignal.aborted === true, 'the run aborts once every caller is cancelled');
+      // A caller arriving while that aborted run is still settling starts a
+      // fresh run instead of inheriting the earlier callers' cancellation.
+      const abortedSignal = sharedSignal;
+      const late = await verify('p', new AbortController().signal);
+      assert(late.connected === true && sharedSignal !== abortedSignal && sharedSignal.aborted === false,
+        'a new caller never joins a run every earlier caller cancelled');
       return { ok: true };
     },
   }

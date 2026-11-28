@@ -2897,6 +2897,8 @@ export default [
       const branch = hub.slice(branchStart, branchEnd);
       assert(branch.includes('ensureBlockedCompSourceCards(recovery.scrapeWarnings);'),
         'restoring comps-ready (and an already-comps-ready hub) refills the blocked comp cards from the sidecar warnings');
+      assert(branch.includes('skippedWarningsRef.current = recovery.skippedWarnings;'),
+        'a restored pause keeps the sources skipped before the restart, so a later skip or price does not drop them');
       assert((hub.split('ensureBlockedCompSourceCards(recovery.scrapeWarnings)').length - 1) === 1,
         'exactly one recovery call site: never for other phases, a locked hub, or before hydration');
       return { compRespawnSeeded: true, compRespawnGapOnly: true, compRespawnCompsReadyOnly: true };

@@ -26,7 +26,8 @@ const MAX_COORDINATORS = 20;
 const MAX_MEMBERS = 64;
 const SAFE_CODE = /^[A-Za-z0-9._:-]{1,60}$/u;
 
-const digest = value => `#${reportCorrelationDigest(value)}`;
+// reportCorrelationDigest already returns the `#`-prefixed label (or 'not recorded').
+const digest = value => reportCorrelationDigest(value);
 const safeCode = value => (typeof value === 'string' && SAFE_CODE.test(value) ? value : 'other');
 const timestamp = value => completionTimestampIso(value) || 'not recorded';
 

@@ -2916,7 +2916,7 @@ async function rebindJobRecoveryOwnersForCanvasPath(oldPath, newPath) {
       await rebindJobContinuationOwners(newOwner, oldOwner);
       await rebindJobAnalysisRecoveryOwners(newOwner, oldOwner, { alreadyExclusive: true });
       await marketplace.rollback?.();
-      return { success: false, reason: staging.reason || 'staging-migration-failed' };
+      return { success: false, reason: staging?.reason || 'staging-migration-failed' };
     }
     const marketplaceCommit = await marketplace.commit?.();
     if (!marketplaceCommit?.success) {

@@ -54,7 +54,8 @@ export function getJobCollectionSafetyForMode(mode, collectionLimits) {
  */
 export function getJobPlatformSafety(sourceId, collectionLimits) {
   const id = String(sourceId || '').trim();
-  const mode = JOB_PLATFORM_COLLECTION_SAFETY[id];
+  // Own keys only, so an id such as 'constructor' stays an unreviewed source.
+  const mode = Object.hasOwn(JOB_PLATFORM_COLLECTION_SAFETY, id) ? JOB_PLATFORM_COLLECTION_SAFETY[id] : undefined;
   const safety = getJobCollectionSafetyForMode(mode || 'finite-both', collectionLimits);
   const normalizedLimits = normalizeJobCollectionLimits(collectionLimits);
   // Each blank field independently selects an Auto limit. Unknown collectors

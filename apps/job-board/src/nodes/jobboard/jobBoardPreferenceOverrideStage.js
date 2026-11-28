@@ -74,8 +74,10 @@ export async function runBoardPreferenceOverrideStage(modules, {
     const stored = unanswered.filter(job => hasStoredPreferenceVerdicts([job], record.plan));
     const storedSet = new Set(stored);
     const toAsk = unanswered.filter(job => !storedSet.has(job));
+    // A reply without a pool leaves its jobs unanswered, which the check after
+    // both calls reports by count instead of failing on the missing array.
     const collect = (rows) => {
-      for (const row of rows) {
+      for (const row of Array.isArray(rows) ? rows : []) {
         assessments[jobBoardOverrideJobKey(row)] = row.preferenceAssessment;
         sharedAnswers.set(jobBoardOverrideJobKey(row), row.preferenceAssessment);
       }
@@ -83,7 +85,7 @@ export async function runBoardPreferenceOverrideStage(modules, {
     if (stored.length) {
       const result = await reapply({ jobs: stored.map(listingOnly), preferencePlan: record.plan });
       if (result?.success === false) throw new Error(result.error || 'Failed to re-apply the saved preference results.');
-      collect(result.candidatePool);
+      collect(result?.candidatePool);
       totals.reused += stored.length;
     }
     if (cancelled()) return { cancelled: true };

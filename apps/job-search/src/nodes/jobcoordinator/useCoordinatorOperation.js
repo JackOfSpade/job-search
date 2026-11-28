@@ -7,6 +7,7 @@
  */
 import { useCallback, useRef } from 'react';
 import { createJobAnalysisOperationLedger, jobAnalysisOperationMatches } from '../../utils/jobAnalysisOperationLedger';
+import { waitForJobRendererCommit } from '../../utils/jobRendererCommit';
 import { normalizedJobCareerSnapshotId } from '../../../../../shared/src/utils/jobCareerSnapshotBinding';
 import { waitForRendererCommitFrame } from '../../../../../shared/src/nodes/jobsearch/manualAiRunReceipts';
 import { EventLogger } from '../../../../../shared/src/utils/EventLogger';
@@ -49,12 +50,12 @@ export function useCoordinatorOperation({ id, canvasFilePath, getNode, updateGlo
         : null));
       // A React write can stay batched after the host's acknowledgement; wait
       // until the receipt is observable so the caller's own check does not cancel it.
-      for (let attempt = 0; attempt <= 8; attempt += 1) {
-        if (!ledger.canCommit(capability)) return null;
-        if (jobAnalysisOperationMatches(getNode(id)?.data, capability)) return capability;
-        if (attempt < 8) await waitForRendererCommitFrame();
-      }
-      return null;
+      const observed = await waitForJobRendererCommit({
+        isCurrent: () => ledger.canCommit(capability),
+        isCommitted: () => jobAnalysisOperationMatches(getNode(id)?.data, capability),
+        waitForFrame: waitForRendererCommitFrame,
+      });
+      return observed ? capability : null;
     };
     const queued = claimTailRef.current.then(runClaim, runClaim);
     claimTailRef.current = queued.catch(() => {});

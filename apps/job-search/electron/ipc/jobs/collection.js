@@ -512,7 +512,7 @@ export async function runCooldownProbe(nodeId, waitsMs, initialPool, signal, pro
 // - weworkremotely: RSS feed at weworkremotely.com/remote-jobs.rss (zero WAF)
 // Indeed is NOT one of them. It runs a real local Chrome through its own
 // launcher (fetchIndeedListingsBrowser, apps/job-search/electron/extractors/indeedBrowser.js) —
-// see BROWSER_SCRAPE_ORDER above, which lists it first. An earlier comment here
+// see BROWSER_SCRAPE_ORDER (shared/electron/ipc/jobs/sourceRules.js), which lists it first. An earlier comment here
 // claimed a Scrapfly REST path with no local browser; that path no longer
 // exists, and believing it makes every Indeed anti-bot finding unattributable.
 
@@ -556,7 +556,7 @@ const PAGE_DELAY_MS = [6000, 14000];
 
 // Location helpers (deriveLocationParam / summarizeLocationAdherence /
 // LOCATION_TREATMENT) live in shared/src/utils/jobLocation.js — dependency-free + unit-
-// tested there; imported at the top of this file.
+// tested there. The callers here receive the location already derived by them.
 
 // Google for Jobs accepts no reliable location parameter. Put the canonical
 // location into its keyword query instead, but do not repeat a place the query

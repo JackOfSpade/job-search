@@ -51,11 +51,6 @@ import electronPkg from 'electron';
 
 const { shell } = electronPkg;
 
-// "Finish with saved listings" note for one deliberately-unfinished source.
-// A source whose manifest already said `blocked` had stopped on a block or an
-// extractor error earlier in the run, which is a different fact from a source
-// that was simply still pending. Never `block` severity: the person chose to
-// finish, so neither note may gate the run or the card.
 // One results page asks the saved-posting store about its cards at most this
 // many at a time, and the whole page's lookup is abandoned after this long.
 const PREFILL_CONCURRENCY = 4;
@@ -97,6 +92,11 @@ export async function prefillCardsFromOfficialPostings(cards, sourceId, { store,
   return timedOut ? new Map() : found;
 }
 
+// "Finish with saved listings" note for one deliberately-unfinished source.
+// A source whose manifest already said `blocked` had stopped on a block or an
+// extractor error earlier in the run, which is a different fact from a source
+// that was simply still pending. Never `block` severity: the person chose to
+// finish, so neither note may gate the run or the card.
 export function finishedWithSavedSourceWarning(priorStatus) {
   if (priorStatus === 'blocked') {
     return {
@@ -2256,8 +2256,8 @@ export function registerSearchHandlers(ctx) {
     // Process API Results
     for (const res of apiResults) {
       if (!sourceResults[res.sourceId]) sourceResults[res.sourceId] = { jobs: [], errors: 0, warnings: [] };
-      // Pre-cap match count (one fetch per API source). > jobs gathered = the
-      // The collected/source result is already bounded by the persisted limit.
+      // Pre-cap match count (one fetch per API source). The collected source
+      // result is already bounded by the persisted limit.
       if (res.gathered != null) sourceResults[res.sourceId].gathered = res.gathered;
       if (res.providerGathered != null) sourceResults[res.sourceId].providerGathered = res.providerGathered;
       if (res.relevanceDropped != null) sourceResults[res.sourceId].relevanceDropped = res.relevanceDropped;
@@ -2389,10 +2389,20 @@ export function registerSearchHandlers(ctx) {
     // stays (the Glassdoor copy used to supply it after the post-gather dedup).
     // Applied to the run's own copy of the row, in the result set and on the Board.
     const salaryCarriedRows = [];
+    // First index of each (source, listing) in allJobs, built once on the first
+    // Glassdoor match. A carried salary never changes a row's identity key.
+    let allJobsIndexByKey = null;
     for (const { card, kept: stagedCopy } of readElsewhereMatches) {
       if (card?.source !== 'glassdoor' || !stagedCopy) continue;
+      if (!allJobsIndexByKey) {
+        allJobsIndexByKey = new Map();
+        allJobs.forEach((job, index) => {
+          const key = `${job?.source}|${sourceJobKey(job)}`;
+          if (!allJobsIndexByKey.has(key)) allJobsIndexByKey.set(key, index);
+        });
+      }
       const copyKey = `${stagedCopy.source}|${sourceJobKey(stagedCopy)}`;
-      const at = allJobs.findIndex(job => `${job?.source}|${sourceJobKey(job)}` === copyKey);
+      const at = allJobsIndexByKey.get(copyKey) ?? -1;
       if (at < 0) continue;
       const carried = glassdoorCardSalaryCarryover(card, allJobs[at]);
       if (carried === allJobs[at]) continue;
@@ -3794,6 +3804,8 @@ export function registerSearchHandlers(ctx) {
       };
     }
     jobsTelemetry.pipeline = { ...(jobsTelemetry.pipeline || {}), phase: 'finalizing-search', ts: Date.now(), active: true, pendingSources: [] };
+    const platformDuplicateDropped = Object.values(platformCap.sourceStats)
+      .reduce((sum, stats) => sum + Math.max(0, Number(stats?.duplicateDropped) || 0), 0);
     jobsTelemetry.search = {
       ts: Date.now(),
       requestContext: runRequestContext,
@@ -3818,12 +3830,10 @@ export function registerSearchHandlers(ctx) {
       // The explicit cap stage makes the conservation equation truthful: the
       // old report called every post-window loss a cross-platform dedup even
       // when a configured platform allowance was what removed the rows.
-      platformDuplicateDropped: Object.values(platformCap.sourceStats)
-        .reduce((sum, stats) => sum + Math.max(0, Number(stats?.duplicateDropped) || 0), 0),
+      platformDuplicateDropped,
       platformCapDropped: Object.values(platformCap.sourceStats)
         .reduce((sum, stats) => sum + Math.max(0, Number(stats?.capDropped) || 0), 0),
-      platformUnique: windowEligible.length - Object.values(platformCap.sourceStats)
-        .reduce((sum, stats) => sum + Math.max(0, Number(stats?.duplicateDropped) || 0), 0),
+      platformUnique: windowEligible.length - platformDuplicateDropped,
       platformCapped: platformCap.jobs.length,
       deduped: deduped.length,
       dedupProvenance,

@@ -28,6 +28,7 @@ function addCandidate(candidates, path, kind) {
 
 function extractPaths(nodes, candidates) {
   nodes.forEach((node) => {
+    if (!node) return;
     if ((node.type === 'document' || node.type === 'listing') && node.data?.filePath) {
       addCandidate(candidates, node.data.filePath, 'file');
     }
@@ -130,9 +131,10 @@ export function collectTrashEligiblePaths(deletedNodes, allNodes) {
   extractPaths(deleted, candidates);
   const deletedNodeIds = collectDeletedNodeIds(deleted);
   const livePaths = representedPaths(allNodes, deletedNodeIds);
+  const livePathList = [...livePaths];
 
   return [...candidates.values()]
     .filter(({ path, kind }) => !livePaths.has(path)
-      && (kind !== 'folder' || ![...livePaths].some((livePath) => isKnownDescendantPath(livePath, path))))
+      && (kind !== 'folder' || !livePathList.some((livePath) => isKnownDescendantPath(livePath, path))))
     .map(({ path }) => path);
 }

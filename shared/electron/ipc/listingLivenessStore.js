@@ -75,6 +75,8 @@ export function recordOfficialExpiryCandidates(row, candidates, { truncated = fa
         ? candidate.evidence : null, verdict: null });
   }
   if (!entries.length) return false;
+  // Re-insert so the oldest-first eviction below never drops this fresh entry.
+  map.delete(key);
   map.set(key, { candidates: entries, truncated: truncated === true || seen.size > MAX_EXPIRY_CANDIDATES });
   while (map.size > MAX_ENTRIES) map.delete(map.keys().next().value);
   return true;

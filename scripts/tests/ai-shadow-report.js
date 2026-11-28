@@ -114,6 +114,19 @@ export default [
     },
   },
   {
+    name: 'ai shadow report: the Claude baseline test uses only its rated samples as n',
+    async run() {
+      // 100 samples, only 10 rated (all accepted). Against the 10 rated answers an
+      // 80% config is within noise; counting all 100 samples would call it below.
+      const rows = makeRows({ samples: 100, claudeAccepted: 100, configs: [flash('off', { valid: i => i % 5 !== 0 })] });
+      rows.forEach((row, index) => { if (index >= 10) row.claude = { ...row.claude, outcome: null }; });
+      const [group] = summarize(rows, { minSamples: 30 }).groups;
+      assert.equal(group.claude.rated, 10);
+      assert.equal(group.claude.acceptanceRate, 1);
+      assert.equal(find(group, 'deepseek-flash', 'off').belowClaude, false);
+    },
+  },
+  {
     name: 'ai shadow report: a config not within noise of the best config is rejected',
     async run() {
       // Claude is weak (60%) so both clear the Claude test, but 70% is far below the 100% best.

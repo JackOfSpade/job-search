@@ -226,7 +226,8 @@ export async function runBoardBodyTrimPass({
       if (source) items.push({ key: row.key, ...source });
     }
     if (items.length > 0) {
-      const since = Math.min(...candidates.filter(row => items.some(item => item.key === row.key)).map(row => Number(row.at) || at)) - BOARD_ARCHIVE_LOOKBACK_MS;
+      const itemKeys = new Set(items.map(item => item.key));
+      const since = Math.min(...candidates.filter(row => itemKeys.has(row.key)).map(row => Number(row.at) || at)) - BOARD_ARCHIVE_LOOKBACK_MS;
       try {
         const found = await withBoardTimeout(sources.archive.confirm(items, { since }), timeoutMs, 'The listing archive check');
         for (const item of items) {

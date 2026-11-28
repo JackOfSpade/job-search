@@ -303,7 +303,7 @@ export async function readBigQueryFolderFiles(spec, { client, only = null } = {}
   // Phase 1: metadata only, no `content`.
   const { rows: meta } = await client.query({ query: VERSIONS_SQL(files), params: { store: spec.store } });
   const winners = newestVersions(meta.filter(row => row.store === undefined || row.store === spec.store));
-  const pending = newestVersions(await readPendingRows(spec.store));
+  const pending = newestVersions(await readFolderOutboxRows(spec.store));
   for (const [rel, version] of pending) {
     if (!winners.has(rel) || version.ingestedAt >= winners.get(rel).ingestedAt) winners.set(rel, { ...version, pending: true });
   }
@@ -341,35 +341,13 @@ export async function readBigQueryFolderFiles(spec, { client, only = null } = {}
   return out;
 }
 
-/** This store's rows still waiting in the outbox (open and sealed batches). */
-/** A folder's rows still in the outbox: folder_files, plus `files` rows an older build queued. */
+/** A folder's rows still in the outbox (open and sealed batches): folder_files, plus `files` rows an older build queued (the flush moves them). */
 async function readFolderOutboxRows(store) {
   const match = row => row.store === store;
   return [
     ...await readBigQueryOutboxRows(FOLDER_FILES_TABLE, match, { hint: store }),
     ...await readBigQueryOutboxRows('files', match, { hint: store }),
   ];
-}
-
-async function readPendingRows(store) {
-  const outbox = bigQueryOutboxDir();
-  // folder_files, plus `files` batches an older build queued (the flush moves them).
-  const files = [];
-  for (const table of [FOLDER_FILES_TABLE, 'files']) {
-    files.push(path.join(outbox, 'open', `${table}.ndjson`));
-    for (const name of await fs.promises.readdir(path.join(outbox, 'sealed')).catch(() => [])) {
-      if (name.startsWith(`${table}__`) && name.endsWith('.ndjson')) files.push(path.join(outbox, 'sealed', name));
-    }
-  }
-  const rows = [];
-  for (const file of files) {
-    const text = await fs.promises.readFile(file, 'utf8').catch(() => '');
-    for (const line of text.split('\n')) {
-      if (!line.includes(store)) continue;
-      try { const row = JSON.parse(line); if (row?.store === store) rows.push(row); } catch { /* a torn line has no row */ }
-    }
-  }
-  return rows;
 }
 
 async function writeFileAtomic(full, data) {
@@ -810,23 +788,30 @@ export async function readBigQueryLazyFiles(spec, targets, { client, meta = null
   const out = new Map();
   if (!targets.length) return out;
   const files = client.tableRef(FOLDER_FILES_TABLE);
-  const known = meta && targets.every(([rel, sha]) => meta.some(row => row.rel_path === rel && row.content_sha256 === sha));
+  const versionKey = (rel, sha) => `${rel}\n${sha}`;
+  const metaVersions = meta ? new Set(meta.map(row => versionKey(row.rel_path, row.content_sha256))) : null;
+  const known = metaVersions && targets.every(([rel, sha]) => metaVersions.has(versionKey(rel, sha)));
   let rows = known ? meta : null;
   if (!rows) {
     await client.ensureTables?.();
     rows = (await client.query({ query: APPEND_VERSIONS_SQL(files, true), params: { store: spec.store, rels: targets.map(([rel]) => rel) } })).rows;
   }
-  const versions = appendVersions(rows.filter(row => (row.store === undefined || row.store === spec.store) && targets.some(([rel]) => rel === row.rel_path)));
+  const targetRels = new Set(targets.map(([rel]) => rel));
+  const versions = appendVersions(rows.filter(row => (row.store === undefined || row.store === spec.store) && targetRels.has(row.rel_path)));
   const chains = targets.map(([rel, sha]) => [rel, sha, chainFor(spec, rel, versions.get(rel), sha)]);
   const reps = chains.flatMap(([, , chain]) => chain);
   const chunks = new Map(reps.map(rep => [rep, new Map()]));
   const { rows: contents } = await client.query(appendContentsQuery(files, spec.store, dayRanges(reps.flatMap(rep => rep.times)), [...new Set(reps.map(rep => rep.sha))]));
+  // Content rows by file and representation, so each chain takes only its own.
+  const contentsByRep = new Map();
+  for (const row of contents) {
+    const key = `${row.rel_path}\n${repKey(row.content_sha256, row.base_sha256 ?? null, Number(row.segment_offset))}`;
+    if (!contentsByRep.has(key)) contentsByRep.set(key, []);
+    contentsByRep.get(key).push(row);
+  }
   for (const [rel, , chain] of chains) {
     for (const rep of chain) {
-      for (const row of contents) {
-        if (row.rel_path !== rel || row.content_sha256 !== rep.sha || repKey(row.content_sha256, row.base_sha256 ?? null, Number(row.segment_offset)) !== rep.key) continue;
-        chunks.get(rep).set(Number(row.chunk_index), row.content ?? '');
-      }
+      for (const row of contentsByRep.get(`${rel}\n${rep.key}`) || []) chunks.get(rep).set(Number(row.chunk_index), row.content ?? '');
     }
   }
   for (const [rel, sha, chain] of chains) {

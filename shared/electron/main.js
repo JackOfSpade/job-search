@@ -1262,7 +1262,7 @@ if (!gotTheLock) {
           } catch (imgErr) {
             await pinnedFile?.close().catch(() => {});
             pinnedFile = null;
-            console.error(`[local-file] ${ext} sips transcode failed:`, imgErr);
+            logger.error(`[local-file] ${ext} sips transcode failed:`, imgErr);
             return new Response('Image decode error', { status: 500 });
           }
         }
@@ -1336,7 +1336,7 @@ if (!gotTheLock) {
           logger.warn(`[Security] Blocked unsafe local-file target after binding (${error.code})`);
           return new Response('Access Denied', { status: 403 });
         }
-        console.error('Failed to handle local-file protocol', error);
+        logger.error('[local-file] Failed to handle local-file protocol', error);
         return new Response('Internal Error', { status: 500 });
       }
     });
@@ -1643,7 +1643,7 @@ app.on('before-quit', async (event) => {
         backstop.cancel();
       }
     } catch (err) {
-      console.error('[Main] Error during cleanup:', err);
+      logger.error('[Main] Error during cleanup:', err);
     } finally {
       app.exit(0);
     }

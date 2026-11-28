@@ -84,6 +84,10 @@ export function createJobScoreReuseStore({
 
   const canRecall = () => !!id && typeof recall === 'function';
 
+  const evictOldest = () => {
+    while (rows.size > limit) rows.delete(rows.keys().next().value);
+  };
+
   const load = async () => {
     if (!canRecall()) return 0;
     let stored = null;
@@ -97,11 +101,7 @@ export function createJobScoreReuseStore({
       if (rows.has(fingerprint)) continue;
       rows.set(fingerprint, row);
     }
-    while (rows.size > limit) {
-      const oldest = rows.keys().next();
-      if (oldest.done) break;
-      rows.delete(oldest.value);
-    }
+    evictOldest();
     return entries.length;
   };
 
@@ -118,11 +118,7 @@ export function createJobScoreReuseStore({
       if (!fingerprint || !isPlainObject(entry.row)) continue;
       rows.set(fingerprint, withoutIndex(deepCopy(entry.row)));
     }
-    while (rows.size > limit) {
-      const oldest = rows.keys().next();
-      if (oldest.done) break;
-      rows.delete(oldest.value);
-    }
+    evictOldest();
     if (typeof remember !== 'function') return Promise.resolve();
     const payload = { version: 1, rows: Object.fromEntries(rows) };
     try {

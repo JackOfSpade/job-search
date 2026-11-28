@@ -6,7 +6,7 @@
 export const JOB_SEARCH_RUN_OWNER_TYPES = Object.freeze(['jobhub', 'jobcoordinator']);
 
 export function isJobSearchRunOwnerType(type) {
-  return type === 'jobhub' || type === 'jobcoordinator';
+  return JOB_SEARCH_RUN_OWNER_TYPES.includes(type);
 }
 
 export function isJobSearchRunOwnerNode(node) {

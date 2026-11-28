@@ -153,7 +153,7 @@ export function filterJobsByAge(jobs, maxAgeDays, now = new Date()) {
   const cutoff = now.getTime() - maxAgeDays * 86400000;
   return jobs.filter(j => {
     if (j?.postedWindowExempt === true) return true;
-    const d = parsePostedDate(j.posted, now);
+    const d = parsePostedDate(j?.posted, now);
     return !d || postedDateMeetsAgeCutoff(d, cutoff);
   });
 }

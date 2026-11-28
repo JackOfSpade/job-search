@@ -12,6 +12,7 @@
 import {
   jobSearchHistoricalAnchor,
   jobSearchNextAnchor,
+  normalizeJobSearchInitialLookbackDays,
   resolveJobSearchDateWindow,
 } from './jobSearchDateWindow.js';
 import { normalizeCompletionTimestamp } from './completionTimestamp.js';
@@ -20,7 +21,6 @@ import { ACTIVE_JOB_SOURCES } from './constants.js';
 import { normalizeJobCollectionLimits } from './jobCollectionLimits.js';
 import { getRunnableJobSourceIds, normalizeEnabledJobSourceIds } from './jobPlatformSelection.js';
 import { getSearchLocation, locationToLegacyText } from './jobSearchLocations.js';
-import { normalizeJobSearchInitialLookbackDays } from './jobSearchDateWindow.js';
 import { careerChangeLiftsCooldown } from './careerTextDifference.js';
 
 const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -267,12 +267,7 @@ export function sourceCoverageCareerStampPatch(data) {
  * earliest moment a cooling platform becomes due (null when none is cooling).
  */
 export function jobSearchRescrapeAvailability(data, now = Date.now()) {
-  const runnable = getRunnableJobSourceIds(
-    normalizeEnabledJobSourceIds(data?.enabledSourceIds),
-    ACTIVE_JOB_SOURCES,
-    normalizeJobCollectionLimits(data?.collectionLimits),
-  );
-  const sourceIds = coverageSourceIdsForLocation(runnable, locationToLegacyText(getSearchLocation(data || {})));
+  const sourceIds = runnableCoverageSourceIds(data);
   const { due, fresh } = partitionSourcesByRescrapeAge(data, sourceIds, now);
   return {
     sourceIds,
@@ -296,6 +291,19 @@ export function coverageSourceIdsForLocation(sourceIds, searchLocationText) {
   const ids = uniqueSourceIds(sourceIds);
   const applicable = getCountryApplicableJobSourceIds(ids, String(searchLocationText || '').trim());
   return applicable.length > 0 ? applicable : ids;
+}
+
+/**
+ * The platforms a fresh run of this card takes part in: switched on, runnable
+ * under its collection limits, and able to serve its search country.
+ */
+function runnableCoverageSourceIds(data) {
+  const runnable = getRunnableJobSourceIds(
+    normalizeEnabledJobSourceIds(data?.enabledSourceIds),
+    ACTIVE_JOB_SOURCES,
+    normalizeJobCollectionLimits(data?.collectionLimits),
+  );
+  return coverageSourceIdsForLocation(runnable, locationToLegacyText(getSearchLocation(data || {})));
 }
 
 /** Prefer a platform's own bookmark; otherwise fall back to the hub anchor. */
@@ -365,12 +373,7 @@ export function resolveJobSearchSourceWindows(
  * Glassdoor-only run moved the hub date to the 19th).
  */
 export function resolveNextJobSearchRunWindow(data, nodeId, now = new Date()) {
-  const runnable = getRunnableJobSourceIds(
-    normalizeEnabledJobSourceIds(data?.enabledSourceIds),
-    ACTIVE_JOB_SOURCES,
-    normalizeJobCollectionLimits(data?.collectionLimits),
-  );
-  const sourceIds = coverageSourceIdsForLocation(runnable, locationToLegacyText(getSearchLocation(data || {})));
+  const sourceIds = runnableCoverageSourceIds(data);
   const initialLookbackDays = normalizeJobSearchInitialLookbackDays(data?.initialLookbackDays ?? data?.maxAgeDays);
   const { runWindow, runAnchor } = resolveJobSearchSourceWindows(data, nodeId, sourceIds, now, initialLookbackDays);
   return { window: runWindow, anchor: runAnchor, initialLookbackDays };

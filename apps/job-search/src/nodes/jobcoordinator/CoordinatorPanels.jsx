@@ -105,8 +105,8 @@ export function DonePanel({ summary, resultText }) {
   );
 }
 
-/** A saved run this Coordinator left unfinished: continue it, or finish with what it saved. */
-export function ResumePanel({ gatheredCount, doneSources, totalSources, finishedWithSaved, locked, onResume, onFinishWithSaved, focusResume = false }) {
+/** A saved run this Coordinator left unfinished: continue it, or stop it so the next Run starts fresh. */
+export function ResumePanel({ gatheredCount, doneSources, totalSources, finishedWithSaved, locked, onResume, onStopScrape, focusResume = false }) {
   const progress = totalSources > 0 ? ` ${doneSources} of ${totalSources} platforms were done.` : '';
   const resumeRef = useRef(null);
   // The startup scan found this run on load: put focus on Resume so one key press continues it.
@@ -131,10 +131,10 @@ export function ResumePanel({ gatheredCount, doneSources, totalSources, finished
           <Play size={10} />{finishedWithSaved ? 'Finish the saved search' : 'Resume'}
         </button>
       )}
-      {!locked && !finishedWithSaved && gatheredCount > 0 && (
-        <button type="button" onClick={onFinishWithSaved} onPointerDown={stop}
+      {!locked && !finishedWithSaved && (
+        <button type="button" onClick={onStopScrape} onPointerDown={stop}
           className="nodrag flex w-full items-center justify-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 py-1.5 text-[11px] text-white/60 hover:bg-white/10">
-          <FastForward size={10} />Finish with saved listings
+          <Square size={10} />Stop scrape
         </button>
       )}
     </div>

@@ -2181,7 +2181,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
                     className="nodrag shrink-0 rounded border border-white/15 px-2 py-0.5 text-[11px] font-medium text-blue-200 hover:bg-white/10"
                     onClick={copyRecommendedRange}
                     aria-label="Copy recommended salary range"
-                    title="Copy the range as min-max numbers, without currency or separators"
+                    title="Copy the range as min - max numbers with thousands separators, without currency"
                   >Copy</button>
                 </div>
                 <p className="mt-1.5 text-white/65">{personalRecommendation.explanation}</p>

@@ -89,10 +89,11 @@ export function migrateGroupNodes(nodes) {
       const { nodes: innerNodes, edges: innerEdges, drawings: innerDrawings,
               collapsed: _collapsed, pushedNodes: _pushedNodes, items: _items, ...restData } = node.data;
       const { dragHandle: _dragHandle, ...restNode } = node;
+      const dims = getNodeDims(node);
       changed = true;
       return {
         ...restNode,
-        style: { width: getNodeDims(node).w, height: getNodeDims(node).h },
+        style: { width: dims.w, height: dims.h },
         data: {
           ...restData,
           canvasData: {

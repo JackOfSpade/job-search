@@ -306,6 +306,8 @@ function applyRecord(state, record, bytes = null) {
   if (record.t !== 'pos') state.revision += 1;
   if (record.t === 'row' && (SHOWN_STATES.has(record.state) || SHOWN_STATES.has(state.rows.get(record.key)?.state))) state.rowsRevision += 1;
   if (record.t === 'row' && typeof record.key === 'string' && record.key && BOARD_LISTING_STATES.includes(record.state)) {
+    const verdicts = normalizeBoardVerdicts(record.verdicts);
+    const scores = normalizeBoardScores(record.scores);
     state.rows.set(record.key, {
       key: record.key,
       streamId: typeof record.streamId === 'string' ? record.streamId : null,
@@ -314,8 +316,8 @@ function applyRecord(state, record, bytes = null) {
       reason: typeof record.reason === 'string' ? record.reason : null,
       mark: typeof record.mark === 'string' ? record.mark : null,
       ...(typeof record.planKey === 'string' ? { planKey: record.planKey } : {}),
-      ...(normalizeBoardVerdicts(record.verdicts) ? { verdicts: normalizeBoardVerdicts(record.verdicts) } : {}),
-      ...(normalizeBoardScores(record.scores) ? { scores: normalizeBoardScores(record.scores) } : {}),
+      ...(verdicts ? { verdicts } : {}),
+      ...(scores ? { scores } : {}),
       ...(shortString(record.originMemberId) ? { originMemberId: record.originMemberId } : {}),
       job: STATES_WITH_JOB.has(record.state) && record.job && typeof record.job === 'object' ? record.job : null,
       at: Number(record.at) || 0,
@@ -463,13 +465,7 @@ export function compactedBoardListingRecords(state, at) {
     const [streamId, runId] = key.split('\n');
     lines.push({ t: 'run', streamId, runId, run, at });
   }
-  for (const row of state.rows.values()) {
-    lines.push({ t: 'row', key: row.key, streamId: row.streamId, runId: row.runId, state: row.state,
-      ...(row.reason ? { reason: row.reason } : {}), mark: row.mark, ...(row.planKey ? { planKey: row.planKey } : {}),
-      ...(row.verdicts ? { verdicts: row.verdicts } : {}), ...(row.scores ? { scores: row.scores } : {}),
-      ...(row.originMemberId ? { originMemberId: row.originMemberId } : {}),
-      ...(row.job ? { job: row.job } : {}), at: row.at || at });
-  }
+  for (const row of state.rows.values()) lines.push({ ...boardRowRecord(row), at: row.at || at });
   for (const [streamId, status] of state.statuses) lines.push({ t: 'status', streamId, status, at });
   // Positions last, as in every append: never a position ahead of its rows.
   for (const [streamId, position] of state.positions) lines.push({ t: 'pos', streamId, position, at });
@@ -539,9 +535,13 @@ export async function compactBoardListingStore(storePath, { now, minRecords = 20
 /** Remove a Board's record entirely (the Board was deleted). */
 export async function removeBoardListingStore(storePath) {
   if (typeof storePath !== 'string' || !storePath) return false;
-  cache.delete(storePath);
-  await fs.promises.rm(storePath, { force: true });
-  return true;
+  // In turn with this process's writes, so an append already queued (a trim
+  // pass, an intake batch) cannot land after the file is gone and recreate it.
+  return serialized(storePath, async () => {
+    cache.delete(storePath);
+    await fs.promises.rm(storePath, { force: true });
+    return true;
+  });
 }
 
 /** Counts by state, and by drop reason, for the Board's own display and the bug report. */

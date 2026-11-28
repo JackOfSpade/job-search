@@ -76,6 +76,12 @@ export function useCanvasWASD({ isAnimatingRef }) {
       // Shift is allowed: it's the speed-boost modifier (read below as keys.shift).
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
+      // Pressing Shift while a pan key is already held starts no new key
+      // repeat, so record it here or the boost waits for the next pan keydown.
+      if (k === 'shift') {
+        keys.shift = true;
+        return;
+      }
       if (k === 'w' || k === 'a' || k === 's' || k === 'd' || k === 'arrowup' || k === 'arrowleft' || k === 'arrowdown' || k === 'arrowright') {
         keys[k] = true;
         keys.shift = e.shiftKey;

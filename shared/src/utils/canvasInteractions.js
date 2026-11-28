@@ -1,4 +1,4 @@
-import { normalizeJobAnalysisClearRunId } from './jobAnalysisRecovery.js';
+import { isSafeJobAnalysisOwnershipNoop, normalizeJobAnalysisClearRunId } from './jobAnalysisRecovery.js';
 import { isJobSearchRunOwnerType } from './jobRunOwner.js';
 import { jobBoardCareerOverrideRunIds } from './jobBoardCareerOverride.js';
 import { INTERVIEW_RUN_ID_RE, MAX_RETIREMENT_RECEIPTS } from './interviewRunIdGrammar.js';
@@ -439,6 +439,15 @@ export async function retireDeletedManualAiRuns(nodes) {
   return runIds.map(runId => ({ runId }));
 }
 
+// A node's saved Search/Board cleanup receipts, keyed by run id in saved order.
+function manualAiCleanupReceiptsByRunId(data) {
+  return new Map(
+    (Array.isArray(data.manualAiCleanupReceipts) ? data.manualAiCleanupReceipts : [])
+      .filter(item => item?.runId)
+      .map(item => [item.runId, item]),
+  );
+}
+
 /** Reattach exact cleanup receipts when a pending deletion/clear is retained. */
 export function applyManualAiRetirementReceiptsToNodes(nodes, receipts) {
   // Receipt restoration is reached on a failed destructive transaction. Do
@@ -472,13 +481,7 @@ export function applyManualAiRetirementReceiptsToNodes(nodes, receipts) {
     }
     const nextData = { ...(node?.data || {}) };
     if (node?.type === 'jobboard' && candidates.length > 0) {
-      const cleanupReceiptsByRunId = new Map(
-        (Array.isArray(nextData.manualAiCleanupReceipts)
-          ? nextData.manualAiCleanupReceipts
-          : [])
-          .filter(item => item?.runId)
-          .map(item => [item.runId, item]),
-      );
+      const cleanupReceiptsByRunId = manualAiCleanupReceiptsByRunId(nextData);
       for (const candidate of candidates) {
         if (currentMarker?.runId === candidate.runId) {
           nextData.manualAiResume = {
@@ -509,13 +512,7 @@ export function applyManualAiRetirementReceiptsToNodes(nodes, receipts) {
       const cleanupError = candidates.some(candidate => candidate.cancellationPending === true)
         ? 'Deletion cancellation did not finish. Retry the saved cleanup.'
         : 'Deletion was restored because saved manual-AI cleanup did not finish.';
-      const cleanupReceiptsByRunId = new Map(
-        (Array.isArray(nextData.manualAiCleanupReceipts)
-          ? nextData.manualAiCleanupReceipts
-          : [])
-          .filter(item => item?.runId)
-          .map(item => [item.runId, item]),
-      );
+      const cleanupReceiptsByRunId = manualAiCleanupReceiptsByRunId(nextData);
       const matchingCurrentReceipt = currentMarker?.runId
         ? candidates.find(candidate => candidate.runId === currentMarker.runId) || null
         : null;
@@ -800,11 +797,7 @@ export function collectDeletedJobAnalysisDiscards(nodes, canvasFilePath, cleared
 // and needs an honest cleanup warning. Never silently accept malformed JSON,
 // uncertain removal, or an unknown state either.
 export function isSafeJobAnalysisCleanupNoop(result) {
-  if (result?.reason !== 'ownership-mismatch') return false;
-  const artifacts = Object.values(result?.artifacts || {});
-  const safeStates = new Set(['missing', 'ownership-mismatch', 'foreign-paired', 'post-clear', 'post-clear-paired', 'cleared']);
-  return artifacts.length > 0
-    && artifacts.every(artifact => safeStates.has(artifact?.state));
+  return isSafeJobAnalysisOwnershipNoop(result);
 }
 
 /**

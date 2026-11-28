@@ -304,10 +304,12 @@ export default [
     },
   },
   {
-    name: 'leftover cleanup runs once per mount, so a live Coordinator hand-off marker written later survives; paused re-analysis markers are never leftovers',
+    name: 'leftover cleanup runs once per mount and forgets an old copy of a Coordinator hand-off without retiring it; paused re-analysis markers are never leftovers',
     async run() {
       const node = read('apps/job-search/src/nodes/JobSearchNode.jsx');
       const effect = slice(node, '// Leftovers of a search this card ran on its own', '// Listen for individual job-source skips');
+      assert.ok(effect.includes('const coordinatorCopy = isCoordinatorOwnedManualAiRun(marker?.runId, id);'));
+      assert.ok(effect.includes('if (stalePreSearch && !coordinatorCopy) {'), 'the Coordinator keeps its live step');
       assert.ok(effect.includes('const leftoverCleanupDoneRef = useRef(false);'));
       assert.ok(effect.includes('if (leftoverCleanupDoneRef.current) return undefined;'), 'a later marker write never re-runs the cleanup');
       assert.ok(effect.includes('leftoverCleanupDoneRef.current = true;'));
@@ -316,6 +318,24 @@ export default [
       assert.ok(gate.includes('pausedByUser === true'));
       assert.ok(gate.includes("['job-preference-evaluation', 'job-scoring']"));
       assert.ok(gate.includes('isLegacyPausedSavedJobReanalysis(resume, data)'));
+    },
+  },
+  {
+    name: "a member never mirrors, cancels or discards a Coordinator's AI hand-off as its own",
+    async run() {
+      const { isManualAiRunOwnedByOtherNode } = await import('../../shared/src/nodes/jobsearch/manualAiRunReceipts.js');
+      assert.equal(isManualAiRunOwnedByOtherNode('job-search:coord-1:abc', 'job-search', 'member-1'), true);
+      assert.equal(isManualAiRunOwnedByOtherNode('job-search:member-1:abc', 'job-search', 'member-1'), false);
+      assert.equal(isManualAiRunOwnedByOtherNode('job-board:coord-1:abc', 'job-search', 'member-1'), false);
+      assert.equal(isManualAiRunOwnedByOtherNode(null, 'job-search', 'member-1'), false);
+      const node = read('apps/job-search/src/nodes/JobSearchNode.jsx');
+      const pending = slice(node, "const onPending = (event) => {", "activeManualAiRunIdRef.current = detail.runId;");
+      const guard = pending.indexOf('if (isCoordinatorOwnedManualAiRun(detail.runId, id)) return;');
+      assert.ok(guard > 0 && guard < pending.indexOf('settleManualAiRetirement'), 'guard runs before any retirement');
+      const cancelled = slice(node, 'const onManualAiNodeCancelled = (event) => {', 'stopHandler();');
+      assert.ok(cancelled.includes('if (isCoordinatorOwnedManualAiRun(detail.runId, id)) return;'));
+      const discard = slice(node, 'const handleDiscardManualAiRecovery = useCallback(', 'User discarded paused manual-AI handoff');
+      assert.ok(discard.includes('if (!isCoordinatorOwnedManualAiRun(runId, id)) {'), "Discard never cancels the Coordinator's step");
     },
   },
   // ───────── removed single-source continuation ─────────

@@ -209,23 +209,17 @@ export function acceptProviderSearchResults(jobs) {
 // name now preserves rows; it no longer applies a title gate.
 export const applyFinalJobTitleRelevanceGate = acceptProviderSearchResults;
 
-// Resolve windows can extract list cards from a page whose detail panel is
-// unavailable (Glassdoor's DOM fallback deliberately emits blank snippets).
-// A resolver must use the exact same admission contract as scoring: a long
-// enough description and no explicit deferral marker. Otherwise a partial
-// panel read can be called "recovered" here and then rejected later, leaving
-// the recovery pool unchanged while retry guidance is reset indefinitely.
+// Matches MAX_UNREAD_LISTINGS_PER_SOURCE in shared/src/utils/jobSearchSourceCoverage.js.
+// It was 200: one 2026-11-22 Glassdoor block left 842 listings unread, so most
+// of them could not be kept as owed for the next scan.
+export const MAX_UNREAD_LISTINGS_PER_SOURCE = 1000;
+
 /**
  * Split one platform's rows into the listings whose description was read and
  * the ones that came back without one. Keys are `sourceJobKey`, the identity a
  * list card carries before its description is opened, so the next scan can
  * recognise the card without opening it.
  */
-// Matches MAX_UNREAD_LISTINGS_PER_SOURCE in shared/src/utils/jobSearchSourceCoverage.js.
-// It was 200: one 2026-11-22 Glassdoor block left 842 listings unread, so most
-// of them could not be kept as owed for the next scan.
-export const MAX_UNREAD_LISTINGS_PER_SOURCE = 1000;
-
 export function listingReadProgress(jobs, readElsewhereKeys = null) {
   const readKeys = [];
   const unreadListings = [];
@@ -435,21 +429,21 @@ export function preferDescribedRows(rows) {
   return sorted.every((item, at) => item === ranked[at]) ? list : sorted.map(item => item.row);
 }
 
+// Resolve windows can extract list cards from a page whose detail panel is
+// unavailable (Glassdoor's DOM fallback deliberately emits blank snippets).
+// A resolver must use the exact same admission contract as scoring: a long
+// enough description and no explicit deferral marker. Otherwise a partial
+// panel read can be called "recovered" here and then rejected later, leaving
+// the recovery pool unchanged while retry guidance is reset indefinitely.
 export function hasResolvedJobDescription(job) {
-  // Deliberately delegate instead of duplicating the condition. This helper is
-  // also passed directly to Array#filter in the postprocessor-failure fallback;
-  // accepting a second parameter there would accidentally receive the array
-  // index as a character threshold and let short rows through.
-  return filterJobsByDescriptionEvidence([job]).jobs.length === 1;
+  // Deliberately share filterJobsByDescriptionEvidence's condition instead of
+  // duplicating it. This helper is also passed directly to Array#filter in the
+  // postprocessor-failure fallback; accepting a second parameter there would
+  // accidentally receive the array index as a character threshold and let
+  // short rows through.
+  return meetsDescriptionEvidence(job, JOB_DESCRIPTION_EVIDENCE_MIN_CHARS);
 }
 
-/**
- * Keep the specific description-recovery failure when the resolver recovered
- * list rows but no usable job descriptions. In particular, a terminal
- * Glassdoor hard block must not be rewritten as the generic "click Solve
- * again" warning: there is no interactive challenge, and immediate retries
- * only repeat the visible-window open/close loop.
- */
 /**
  * Human-facing name for a source id. Shared so description-recovery messages
  * cannot hard-code one platform: the recovery path is source-generic, and a
@@ -467,6 +461,13 @@ export function resolveSourceLabel(sourceId) {
           : String(sourceId || 'This source');
 }
 
+/**
+ * Keep the specific description-recovery failure when the resolver recovered
+ * list rows but no usable job descriptions. In particular, a terminal
+ * Glassdoor hard block must not be rewritten as the generic "click Solve
+ * again" warning: there is no interactive challenge, and immediate retries
+ * only repeat the visible-window open/close loop.
+ */
 export function buildResolvedDescriptionWarning(sourceId, rootWarning, completeRows = [], emptyRows = []) {
   if (!Array.isArray(emptyRows) || emptyRows.length === 0) return rootWarning || null;
 
@@ -662,6 +663,13 @@ export function sourceHealthWarningForRows(sourceId, rows, nodeId) {
   return warning;
 }
 
+// The one admission condition for scoring: enough description text and no
+// explicit deferral marker.
+function meetsDescriptionEvidence(job, shortThreshold) {
+  if (job?.descriptionDeferredReason) return false;
+  return String(job?.snippet || job?.description || '').replace(/\s+/g, ' ').trim().length >= shortThreshold;
+}
+
 /**
  * Keep only listings with enough employer-supplied text to be worth ranking.
  *
@@ -674,8 +682,7 @@ export function filterJobsByDescriptionEvidence(jobs, shortThreshold = JOB_DESCR
   const retained = [];
   const dropped = [];
   for (const job of Array.isArray(jobs) ? jobs : []) {
-    const text = String(job?.snippet || job?.description || '').replace(/\s+/g, ' ').trim();
-    if (!job?.descriptionDeferredReason && text.length >= shortThreshold) retained.push(job);
+    if (meetsDescriptionEvidence(job, shortThreshold)) retained.push(job);
     else dropped.push(job);
   }
   return {

@@ -57,28 +57,20 @@ async function owner(args = {}) {
   const nodeId = cleanToken(args.nodeId);
   const kind = KINDS.has(args.kind) ? args.kind : null;
   if (!canvasFilePath || !nodeId || !kind) return null;
-  const base = path.basename(canvasFilePath).replace(/\.json$/i, '');
   return {
     canvasFilePath,
     nodeId,
     kind,
-    filePath: path.join(
-      path.dirname(canvasFilePath),
-      `${base}.marketplace-recovery.${hash(canvasFilePath)}.${hash(nodeId)}.json`,
-    ),
+    filePath: `${recoveryFilePrefix(canvasFilePath)}${hash(nodeId)}.json`,
   };
 }
 
 async function cancellationFenceOwner(canvasFilePath) {
   const canonicalPath = await canonicalCanvasFile(canvasFilePath);
   if (!canonicalPath) return null;
-  const base = path.basename(canonicalPath).replace(/\.json$/i, '');
   return {
     canvasFilePath: canonicalPath,
-    filePath: path.join(
-      path.dirname(canonicalPath),
-      `${base}.marketplace-cancellation-fences.${hash(canonicalPath)}.json`,
-    ),
+    filePath: cancellationFencePathForRawCanvas(canonicalPath),
   };
 }
 

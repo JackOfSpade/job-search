@@ -212,12 +212,23 @@ export function useCanvasNavigation({
     const t3 = setTimeout(() => {
       navTimersRef.current = navTimersRef.current.filter(id => id !== t3);
       if (!canMutateCanvas()) return;
+      // Read the stack as it is NOW, as diveIn re-reads its node: a job result
+      // written into a parent level during the fade-out (updateNodeDataGlobally)
+      // lives only in the latest stack, and syncing from the click-time copy
+      // would silently drop it.
+      const latestStack = stackRef.current;
+      if (targetIndex >= latestStack.length) {
+        // The stack was reset under the fade (a workspace load); there is no
+        // longer a level to return to.
+        setIsAnimating(false); setAnimPhase(null); isNavigatingRef.current = false;
+        return;
+      }
       const { nodes: cn, edges: ce, drawings: cd } = syncStackUpward(
         nodesRef.current, edgesRef.current, drawingsRef.current,
-        currentStack, currentStack.length - 1, targetIndex
+        latestStack, latestStack.length - 1, targetIndex
       );
 
-      const targetViewport = currentStack[targetIndex].viewport;
+      const targetViewport = latestStack[targetIndex].viewport;
       stateSwapRef.current = true;
       setStackGuarded(s => s.slice(0, targetIndex));
       setNodes(cn);

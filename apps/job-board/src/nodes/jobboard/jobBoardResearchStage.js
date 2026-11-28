@@ -29,12 +29,12 @@ const attemptedLookup = value => {
 };
 /** What a later Combine needs to skip or continue researching a row this Board removed, or null. */
 export async function removedLookupEntry(job) {
-  if (!finishedLookup(job?.officialPosting)) {
+  const posting = finishedLookup(job?.officialPosting);
+  if (!posting) {
     const attempt = attemptedLookup(job?.officialPosting);
     return attempt ? { key: await sourceDigest(job), officialPosting: attempt, postedBy: job.postedBy } : null;
   }
-  const posting = finishedLookup(job.officialPosting);
-  return posting ? { key: await sourceDigest(job), officialPosting: posting, postedBy: job.postedBy, ...removedByResearch(job) } : null;
+  return { key: await sourceDigest(job), officialPosting: posting, postedBy: job.postedBy, ...removedByResearch(job) };
 }
 // Finished company research that removed the job. Asked again, it can come back
 // unclear and bring back a job the strict rules already removed.

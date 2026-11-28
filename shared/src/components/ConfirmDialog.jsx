@@ -36,8 +36,9 @@ const VARIANT_STYLES = {
  *               "delete on disk?" where the caller can also restore the
  *               canvas deletion that triggered the prompt.
  *
- * Escape and clicking the backdrop both resolve to onCancel — they match the
- * passive "close this dialog" intent. Use the X explicitly to undo.
+ * Escape and clicking the backdrop both mean "no further action": they
+ * resolve to onAbort when the caller supplied one (undoing what triggered the
+ * prompt), else to onCancel.
  */
 export function ConfirmDialog({ title, message, confirmLabel = 'Confirm', cancelLabel = 'Cancel', onConfirm, onCancel, onAbort, variant = 'danger' }) {
   const style = VARIANT_STYLES[variant] || VARIANT_STYLES.danger;

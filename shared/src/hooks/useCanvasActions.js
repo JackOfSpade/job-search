@@ -55,8 +55,7 @@ export function useCanvasActions({
     if (isAnimatingRef?.current) return;
     if (params.source === params.target) return;
     // Coordinator edges follow their own rules; any other edge passes untouched.
-    const verdict = canConnectCoordinatorEdge(params, getNodes(), getEdges(), {
-    });
+    const verdict = canConnectCoordinatorEdge(params, getNodes(), getEdges());
     if (!verdict.ok) {
       addToast?.({ title: 'Can’t connect', description: verdict.label, type: 'info' });
       return;

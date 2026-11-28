@@ -743,9 +743,7 @@ export async function retryIndeedJobDescriptions(jobs, signal = null, profileDir
       if (signal?.aborted) break;
       const job = targets[index];
       const host = indeedHostForLocation(job.location || '');
-      const safeJobUrl = safeIndeedJobUrl(job);
-      const safeJobKey = /^[a-z0-9_-]+$/i.test(String(job.jobkey || '')) ? String(job.jobkey) : '';
-      const jobUrl = safeJobUrl || (safeJobKey ? `https://${host}/viewjob?jk=${encodeURIComponent(safeJobKey)}` : null);
+      const jobUrl = indeedDetailUrl(job, host);
       if (!jobUrl) continue;
       try {
         const navigationResponse = await page.goto(jobUrl, { waitUntil: 'networkidle2', timeout: 30000 });
@@ -828,13 +826,21 @@ function safeIndeedJobUrl(job) {
   return null;
 }
 
+// The detail page to open for a row: its own safe Indeed link, else the
+// viewjob page for its key on `host`. A DOM-derived key comes straight from a
+// card href and is not shape-checked, so only a plain key is spliced in.
+function indeedDetailUrl(job, host) {
+  const safeJobKey = /^[a-z0-9_-]+$/i.test(String(job.jobkey || '')) ? String(job.jobkey) : '';
+  return safeIndeedJobUrl(job) || (safeJobKey ? `https://${host}/viewjob?jk=${encodeURIComponent(safeJobKey)}` : null);
+}
+
 export async function runIndeedReEnrichPass(page, { jobs, stage, label, waitUntil, timeout, settleMs, gapMs,
   signal = null, host = 'www.indeed.com', officialClosedKeys = new Set(), runtime = null } = {}) {
   let recovered = 0;
   for (let ri = 0; ri < jobs.length; ri++) {
     if (signal?.aborted) break;
     const job = jobs[ri];
-    const jobUrl = safeIndeedJobUrl(job) || (job.jobkey ? `https://${host}/viewjob?jk=${job.jobkey}` : null);
+    const jobUrl = indeedDetailUrl(job, host);
     if (!jobUrl) continue;
     try {
       const navigationResponse = await page.goto(jobUrl, { waitUntil, timeout });

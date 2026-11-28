@@ -475,14 +475,18 @@ export function postingNamedAttestedSkillTerms(evidenceCatalog, careerSkillEvide
   return snapshotRequiredSkillTerms(evidenceCatalog, careerSkillEvidence, { postingOnly: true }) ?? [];
 }
 
-/** Required posting-named terms no skills item carries as a whole term. */
-export function missingPostingNamedSkillTerms(skills, evidenceCatalog, careerSkillEvidence = null) {
-  const required = postingNamedAttestedSkillTerms(evidenceCatalog, careerSkillEvidence);
+// The required names no skills item carries as a whole term.
+function skillTermsMissingFromItems(required, skills) {
   if (!required.length) return [];
   const items = (Array.isArray(skills) ? skills : [])
     .flatMap(group => (group && Array.isArray(group.items) ? group.items : []))
     .filter(item => typeof item === 'string');
   return required.filter(name => !items.some(item => snapshotSkillTermOccurs(name, item)));
+}
+
+/** Required posting-named terms no skills item carries as a whole term. */
+export function missingPostingNamedSkillTerms(skills, evidenceCatalog, careerSkillEvidence = null) {
+  return skillTermsMissingFromItems(postingNamedAttestedSkillTerms(evidenceCatalog, careerSkillEvidence), skills);
 }
 
 export const POSTING_NAMED_SKILLS_RULE = `the skills block is the index a recruiter or applicant-tracking filter reads, so it carries every name from context.careerSkillEvidence whose indexEligible value is true, that one of the accepted plan’s job-listing quotes states and that one of the accepted plan’s career-data quotes also states, each matched as a whole term, and never more than ${MAX_REQUIRED_POSTING_SKILL_TERMS} such names, highest-priority first; a skill whose declaredInSkillsSection value is false is permitted only when a job-listing quote names it; write each in exactly the spelling that inventory gives it, file it under the group that fits it, and cite the career-data quote that states it; to make room, drop terms this posting never asks about, never a name it asks for`;
@@ -513,11 +517,7 @@ export function requiredCareerAttestedSkillTerms(evidenceCatalog, careerSkillEvi
 }
 
 export function missingRequiredCareerSkillTerms(skills, evidenceCatalog, careerSkillEvidence = null) {
-  const required = requiredCareerAttestedSkillTerms(evidenceCatalog, careerSkillEvidence);
-  const items = (Array.isArray(skills) ? skills : [])
-    .flatMap(group => (group && Array.isArray(group.items) ? group.items : []))
-    .filter(item => typeof item === 'string');
-  return required.filter(name => !items.some(item => snapshotSkillTermOccurs(name, item)));
+  return skillTermsMissingFromItems(requiredCareerAttestedSkillTerms(evidenceCatalog, careerSkillEvidence), skills);
 }
 
 // Kept under its established exported name because queued prompts interpolate
@@ -1963,7 +1963,8 @@ export function validateStructuredResumeDraft(raw, { sourceRoles, evidenceIds, e
   // those describe how a source may spell a name and must not leak into
   // rejection prose.
   if (careerEvidenceIds) {
-    const missing = missingPostingNamedSkillTerms(skills, verifiedEvidence, careerSkillEvidence);
+    const postingRequiredTerms = postingNamedAttestedSkillTerms(verifiedEvidence, careerSkillEvidence);
+    const missing = skillTermsMissingFromItems(postingRequiredTerms, skills);
     if (missing.length) {
       offend(offenses, POSTING_NAMED_SKILL_TERM_RULE, 'skills',
         `skills omits ${missing.join(', ')}: ${missing.length === 1 ? 'a technology name' : 'technology names'} this posting’s own requirement quotes state and your cited career-data evidence also states. The skills block is the index a recruiter filters on, so add ${missing.length === 1 ? 'it' : 'each'} to the group that fits, written in its canonical capitalization even where the career data spells it in lowercase (grounding ignores letter case), and cite the career-data quote that states it; make room by dropping terms this posting never asks about.`, skills.map(group => group.id));
@@ -1972,7 +1973,7 @@ export function validateStructuredResumeDraft(raw, { sourceRoles, evidenceIds, e
     // above gives those omissions their more useful, job-specific wording; this
     // rule names only the additional prioritized career terms that kept an
     // otherwise valid block from collapsing to one token.
-    const postingRequired = new Set(postingNamedAttestedSkillTerms(verifiedEvidence, careerSkillEvidence));
+    const postingRequired = new Set(postingRequiredTerms);
     const missingCareer = missingRequiredCareerSkillTerms(skills, verifiedEvidence, careerSkillEvidence)
       .filter(name => !postingRequired.has(name));
     if (missingCareer.length) {

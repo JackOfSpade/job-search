@@ -1,7 +1,7 @@
 import { isJobSearchRunOwnerType } from './jobRunOwner.js';
 import { TRANSIENT_PROCESSING_HUB_STATES } from './persistenceTransientState.js';
 import { hasActiveJobBoardCareerOverrideRun } from './jobBoardCareerOverride.js';
-import { INTERVIEW_RUN_ID_RE, MAX_RETIREMENT_RECEIPTS } from './interviewRunIdGrammar.js';
+import { INTERVIEW_RUN_ID_RE } from './interviewRunIdGrammar.js';
 
 // External-lifecycle data must not participate in undo. It is stripped from
 // fingerprints and merged from the live nodes on restore so Undo cannot revive
@@ -84,7 +84,6 @@ const INTERVIEW_HELPER_EXTERNAL_FIELDS = [
 // These are UI-owned receipts, not generic "has a run id" flags: malformed
 // canvas data must not permanently fence Undo/navigation.
 const INTERVIEW_HELPER_RUN_ID_RE = INTERVIEW_RUN_ID_RE;
-const INTERVIEW_HELPER_MAX_RETIREMENT_RECEIPTS = MAX_RETIREMENT_RECEIPTS;
 // Keep navigation/Undo from recursing through corrupt imported group data.
 // A tree outside this envelope is treated as externally active so callers
 // keep the current canvas rather than restoring/deleting through an unknown
@@ -217,16 +216,16 @@ function hasInterviewHelperRetirementReceipt(value) {
 
 function hasInterviewHelperRetirementReceipts(value) {
   if (!Array.isArray(value)) return false;
-  // The UI ignores malformed entries, de-duplicates valid run ids, then keeps
-  // the latest 32. Matching it preserves genuine retry work without allowing
-  // a malformed array by itself to create a permanent external-run guard.
+  // The UI ignores malformed entries and de-duplicates valid run ids (keeping
+  // the latest few). Any one valid receipt is genuine retry work, while a
+  // malformed array by itself never creates a permanent external-run guard.
   const validRunIds = new Set();
   for (const receipt of value) {
     if (!hasInterviewHelperRetirementReceipt(receipt)) continue;
     validRunIds.delete(receipt.runId);
     validRunIds.add(receipt.runId);
   }
-  return [...validRunIds].slice(-INTERVIEW_HELPER_MAX_RETIREMENT_RECEIPTS).length > 0;
+  return validRunIds.size > 0;
 }
 
 function hasExternallyOwnedInterviewHelperState(data) {
@@ -243,8 +242,11 @@ function hasExternallyOwnedInterviewHelperState(data) {
   );
 }
 
-function hasSafeNestedCanvasTree(nodes) {
-  if (!Array.isArray(nodes)) return false;
+// Walks a nested canvas tree depth-first within the depth/size envelope above.
+// Returns 'unsafe' for a tree outside it (a repeated node or child array, a
+// non-array child list, too deep or too many nodes), 'found' as soon as
+// `visit` returns true for a node, and 'complete' otherwise.
+function walkBoundedCanvasTree(nodes, visit = null) {
   const stack = nodes.map(node => ({ node, depth: 0 })).reverse();
   const seenNodes = new WeakSet();
   const seenArrays = new WeakSet([nodes]);
@@ -252,17 +254,21 @@ function hasSafeNestedCanvasTree(nodes) {
   while (stack.length) {
     const { node, depth } = stack.pop();
     if (!node || typeof node !== 'object') continue;
-    if (seenNodes.has(node) || depth > MAX_EXTERNAL_RUN_TREE_DEPTH || visited >= MAX_EXTERNAL_RUN_TREE_NODES) return false;
+    if (seenNodes.has(node) || depth > MAX_EXTERNAL_RUN_TREE_DEPTH || visited >= MAX_EXTERNAL_RUN_TREE_NODES) return 'unsafe';
     seenNodes.add(node);
     visited += 1;
+    if (visit?.(node)) return 'found';
     const children = node.data?.canvasData?.nodes;
     if (children == null) continue;
-    if (!Array.isArray(children) || depth >= MAX_EXTERNAL_RUN_TREE_DEPTH) return false;
-    if (seenArrays.has(children)) return false;
+    if (!Array.isArray(children) || seenArrays.has(children) || depth >= MAX_EXTERNAL_RUN_TREE_DEPTH) return 'unsafe';
     seenArrays.add(children);
     for (let index = children.length - 1; index >= 0; index -= 1) stack.push({ node: children[index], depth: depth + 1 });
   }
-  return true;
+  return 'complete';
+}
+
+function hasSafeNestedCanvasTree(nodes) {
+  return Array.isArray(nodes) && walkBoundedCanvasTree(nodes) === 'complete';
 }
 
 export function hasActiveExternalRunState(nodes, { recursive = true } = {}) {
@@ -285,29 +291,9 @@ export function hasActiveExternalRunState(nodes, { recursive = true } = {}) {
     return false;
   };
   if (!recursive) return nodes.some(hasActive);
-
-  const stack = nodes.map(node => ({ node, depth: 0 })).reverse();
-  const seenNodes = new WeakSet();
-  const seenArrays = new WeakSet([nodes]);
-  let visited = 0;
-  while (stack.length) {
-    const { node, depth } = stack.pop();
-    if (!node || typeof node !== 'object') continue;
-    // A duplicate object/array can make the otherwise tree-only lifecycle
-    // ambiguous; fail closed instead of looping or allowing navigation.
-    if (seenNodes.has(node) || depth > MAX_EXTERNAL_RUN_TREE_DEPTH || visited >= MAX_EXTERNAL_RUN_TREE_NODES) return true;
-    seenNodes.add(node);
-    visited += 1;
-    if (hasActive(node)) return true;
-    const children = node.data?.canvasData?.nodes;
-    if (children == null) continue;
-    if (!Array.isArray(children) || seenArrays.has(children) || depth >= MAX_EXTERNAL_RUN_TREE_DEPTH) return true;
-    seenArrays.add(children);
-    for (let index = children.length - 1; index >= 0; index -= 1) {
-      stack.push({ node: children[index], depth: depth + 1 });
-    }
-  }
-  return false;
+  // A duplicate object/array can make the otherwise tree-only lifecycle
+  // ambiguous; fail closed instead of looping or allowing navigation.
+  return walkBoundedCanvasTree(nodes, hasActive) !== 'complete';
 }
 
 function nonRestorableFields(node) {

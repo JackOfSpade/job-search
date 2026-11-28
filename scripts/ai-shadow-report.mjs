@@ -114,8 +114,9 @@ function decide(claude, configs, minSamples) {
   const enough = configs.filter(config => config.n >= minSamples);
   for (const config of configs) {
     config.enoughSamples = config.n >= minSamples;
+    // The baseline's rate is over its rated samples only, so that is its n.
     config.belowClaude = claude.acceptanceRate !== null && config.enoughSamples
-      && significantlyBelow(claude.acceptanceRate, claude.samples, config.validRate, config.n);
+      && significantlyBelow(claude.acceptanceRate, claude.rated, config.validRate, config.n);
     config.tooManyFailures = config.failureRate > MAX_FAILURE_RATE;
     config.eligible = false;
   }

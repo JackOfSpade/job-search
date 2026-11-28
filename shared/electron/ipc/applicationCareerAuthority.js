@@ -333,8 +333,21 @@ function roleMayCite(state, role, roleId, unit) {
   if (unit.kind === 'skill' && skillBoundToRole(state, state.skillsById.get(unit.entityId), roleId)) return true;
   // Header-only role records restate fields already rendered. They are legal
   // only when this role genuinely carries no substantive linked evidence.
-  return unit.kind === 'role' && unit.entityId === roleId && ![...state.achievementsById.values()].some(item => item.roleId === roleId)
-    && ![...state.skillsById.values()].some(item => skillBoundToRole(state, item, roleId));
+  return unit.kind === 'role' && unit.entityId === roleId && !roleHasLinkedEvidence(state, roleId);
+}
+
+// Whether a role has any linked achievement or role-bound skill. The answer is
+// fixed for a built authority, and the citable-ID list asks it once per catalog
+// row, so it is computed once per role.
+function roleHasLinkedEvidence(state, roleId) {
+  if (!state.roleHasLinkedEvidence) state.roleHasLinkedEvidence = new Map();
+  let linked = state.roleHasLinkedEvidence.get(roleId);
+  if (linked === undefined) {
+    linked = [...state.achievementsById.values()].some(item => item.roleId === roleId)
+      || [...state.skillsById.values()].some(item => skillBoundToRole(state, item, roleId));
+    state.roleHasLinkedEvidence.set(roleId, linked);
+  }
+  return linked;
 }
 
 export function validateAuthorityRoleEvidence(authority, roleId, evidenceIds) {

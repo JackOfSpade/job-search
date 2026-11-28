@@ -53,6 +53,8 @@ export default [
       assert.match(text, /Last-run savings: complete yes/);
       assert.match(text, /`glassdoor`: .*detailSolo 60/);
       assert.match(text, /newest status `run-finished`/);
+      assert.match(text, /Coordinator `#[0-9a-f]{10}`/, 'a module id prints as one #-prefixed digest');
+      assert.ok(!text.includes('`##') && !text.includes('#not recorded'), 'no doubled digest prefix');
       assert.ok(!text.includes(SECRET_BRIEF) && !text.includes('run-abc') && !text.includes('coord-1') && !text.includes('m-a'), 'briefs and raw ids stay out');
     },
   },

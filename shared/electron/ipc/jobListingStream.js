@@ -273,6 +273,7 @@ function normalizeRecord(record, at) {
   if (!named(job.title) && !named(job.url)) return null;
   const key = typeof record.key === 'string' && record.key ? record.key : jobListingStreamKeyFor(job);
   if (!key) return null;
+  const members = normalizeJobListingStreamMembers(record.members);
   return {
     ...base,
     key,
@@ -283,7 +284,7 @@ function normalizeRecord(record, at) {
       queryIndex: Number.isSafeInteger(record.queryIndex) ? record.queryIndex : null,
       page: Number.isSafeInteger(record.page) ? record.page : null,
     } : {}),
-    ...(normalizeJobListingStreamMembers(record.members) ? { members: normalizeJobListingStreamMembers(record.members) } : {}),
+    ...(members ? { members } : {}),
     job,
   };
 }

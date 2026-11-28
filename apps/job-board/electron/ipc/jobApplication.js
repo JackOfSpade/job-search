@@ -2857,6 +2857,11 @@ export function registerJobApplicationHandlers() {
         }`);
       }
       throw error;
+    } finally {
+      // Every finished save releases its record, except when the terminal
+      // failure cleanup itself failed: that record stays for an explicit
+      // discard retry, so it must stop claiming a save is still running.
+      if (pendingApplicationArtifacts.get(resolvedWorkDir) === pending) pending.saveInFlight = false;
     }
   });
 }

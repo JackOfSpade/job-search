@@ -257,7 +257,13 @@ export function normalizeCountry(raw) {
   const s = String(raw || '').trim();
   if (!s) return '';
   const key = s.toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
-  return COUNTRY_ALIASES[key] || s;
+  return countryAlias(key) || s;
+}
+
+// Own keys only: a place such as "Constructor" must not resolve to an
+// inherited Object property.
+function countryAlias(key) {
+  return Object.hasOwn(COUNTRY_ALIASES, key) ? COUNTRY_ALIASES[key] : null;
 }
 
 // Recognize a target that is JUST a country (e.g. "Canada", "United States").
@@ -267,7 +273,7 @@ export function normalizeCountry(raw) {
 // country-membership mode instead of city/subdivision matching.
 function detectCountryTarget(seg) {
   const key = String(seg || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
-  return COUNTRY_ALIASES[key] || null;
+  return countryAlias(key);
 }
 
 // Countries recognized in ANY comma slot ("USA, Denver, Colorado"). Every other
@@ -551,13 +557,16 @@ const SUBDIVISION_COUNTRY = Object.fromEntries([
   ...Object.keys(CA_PROVINCES).map(code => [code, 'Canada']),
 ]);
 
+// Full subdivision names with their spaces removed ("newyork") → code. Names
+// are unique, so this answers the same as scanning SUBDIVISIONS in order.
+const SUBDIVISION_CODE_BY_COMPACT_NAME = new Map(
+  Object.entries(SUBDIVISIONS).map(([code, name]) => [name.replace(/\s/g, ''), code]),
+);
+
 // Resolve an alpha-only token ("co", "newyork") to its subdivision code, or ''.
 function subdivisionCodeForAlpha(key) {
-  if (SUBDIVISIONS[key]) return key;
-  for (const [candidate, name] of Object.entries(SUBDIVISIONS)) {
-    if (name.replace(/\s/g, '') === key) return candidate;
-  }
-  return '';
+  if (Object.hasOwn(SUBDIVISIONS, key)) return key;
+  return SUBDIVISION_CODE_BY_COMPACT_NAME.get(key) || '';
 }
 
 function normalizedLocationKey(raw) {

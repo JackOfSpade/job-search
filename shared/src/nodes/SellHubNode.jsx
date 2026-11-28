@@ -663,8 +663,6 @@ export const SellHubNode = React.memo(function SellHubNode({ id, data }) {
     const hubPos = getNode(id)?.position || { x: 0, y: 0 };
     // Same circle layout as spawnCompSourceCards, so a re-spawned card lands
     // where the live paused view had it (its index in ACTIVE_COMP_SOURCES).
-    // Same circle layout as spawnCompSourceCards, so a re-spawned card lands
-    // where the live paused view had it (its index in ACTIVE_COMP_SOURCES).
     const count  = ACTIVE_COMP_SOURCES.length;
     const HUB_W = 280, HUB_H = 240;     // approx hub footprint while researching
     const CARD_W = 140, CARD_H = 48;
@@ -747,6 +745,11 @@ export const SellHubNode = React.memo(function SellHubNode({ id, data }) {
     const recovery = data.marketplaceRunResume;
     if (!isRestorableMarketplaceRecovery(recovery)) return;
     if (recovery.phase === 'comps-ready') {
+      // Sources skipped before a restart live only in the marker. Without them
+      // the next skip would checkpoint, and price, as if they were never skipped.
+      if (skippedWarningsRef.current.length === 0 && Array.isArray(recovery.skippedWarnings) && recovery.skippedWarnings.length > 0) {
+        skippedWarningsRef.current = recovery.skippedWarnings;
+      }
       if (hubState !== 'comps-ready') {
         terminalAppliedThisProcessRef.current.add(recovery.runId);
         pendingItemsRef.current = recovery.pendingItems;

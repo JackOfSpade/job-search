@@ -464,6 +464,7 @@ export function createTextDocumentSessionRegistry({
         // session created for the same path after StrictMode reattachment.
         if (this.canEvict() && [...this.aliases].every(alias => sessions.get(alias) === this)) {
           if (this.feedbackTimer) clearTimer(this.feedbackTimer);
+          this.feedbackTimer = null;
           for (const alias of this.aliases) {
             if (sessions.get(alias) === this) sessions.delete(alias);
           }
@@ -734,24 +735,32 @@ export function createTextDocumentSessionRegistry({
           // turn an attempted reattach into data loss. It also cannot leave a
           // clean-looking editor writing from an unverified baseline: retain
           // the draft behind the same explicit Reload/Keep mine decision.
-          if (priorSnapshot.content !== null) {
-            this.suspended = true;
-            this.emit({
-              status: 'done',
-              content: priorSnapshot.content,
-              diskContent: priorSnapshot.diskContent,
-              externalChange: true,
-              saveStatus: priorSnapshot.saveStatus,
-              error: error?.message || 'Failed to reload file',
-            });
-          } else {
-            this.emit({ status: 'error', content: null, diskContent: null, error: error?.message || 'Failed to reload file' });
-          }
+          this.retainDraftAfterFailedRead(priorSnapshot, error);
           this.drainQueuedWatch();
         }
       } finally {
         this.maybeScheduleEviction();
       }
+    }
+
+    // A re-read failed after the views were switched to loading. Restore the
+    // draft that existed before the attempt behind the explicit Reload/Keep
+    // mine decision, pausing writes because the disk state is now unknown.
+    retainDraftAfterFailedRead(priorSnapshot, error) {
+      const message = error?.message || 'Failed to reload file';
+      if (priorSnapshot.content === null) {
+        this.emit({ status: 'error', content: null, diskContent: null, error: message });
+        return;
+      }
+      this.suspended = true;
+      this.emit({
+        status: 'done',
+        content: priorSnapshot.content,
+        diskContent: priorSnapshot.diskContent,
+        externalChange: true,
+        saveStatus: priorSnapshot.saveStatus,
+        error: message,
+      });
     }
 
     async reloadFromDisk() {
@@ -789,19 +798,7 @@ export function createTextDocumentSessionRegistry({
         // so the user can retry Reload or choose Keep mine. The failed read
         // itself is an unknown external state, so pause writes even if this
         // session had appeared clean before the attempt.
-        if (priorSnapshot.content !== null) {
-          this.suspended = true;
-          this.emit({
-            status: 'done',
-            content: priorSnapshot.content,
-            diskContent: priorSnapshot.diskContent,
-            externalChange: true,
-            saveStatus: priorSnapshot.saveStatus,
-            error: error?.message || 'Failed to reload file',
-          });
-        } else {
-          this.emit({ status: 'error', content: null, diskContent: null, error: error?.message || 'Failed to reload file' });
-        }
+        this.retainDraftAfterFailedRead(priorSnapshot, error);
         this.drainQueuedWatch();
       } finally {
         this.maybeScheduleEviction();

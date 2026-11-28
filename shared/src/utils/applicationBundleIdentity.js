@@ -20,7 +20,11 @@ export function officialPostingUrlKeys(raw) {
     }
     url.searchParams.sort();
     const full = url.href;
-    const lastSegment = decodeURIComponent(url.pathname.split('/').pop() || '');
+    const rawSegment = url.pathname.split('/').pop() || '';
+    // A malformed escape in the last segment must not cost the page its keys:
+    // compare against the raw segment instead.
+    let lastSegment = rawSegment;
+    try { lastSegment = decodeURIComponent(rawSegment); } catch { /* keep the raw segment */ }
     for (const [key, value] of [...url.searchParams.entries()]) {
       if (key === 'gh_src' || (lastSegment && value === lastSegment)) url.searchParams.delete(key);
     }

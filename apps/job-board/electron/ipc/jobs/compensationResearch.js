@@ -692,33 +692,7 @@ async function runFreshRoleFamilyPipeline(prepared, results, { signal } = {}) {
             for (const rawBatch of contributors) await fetchRawBatch(rawBatch, workerSignal, rawBatch.researchText);
           }
         }
-        const validated = validateRoleFamilyExperienceBandsBatchSubmission(value, batch, sections);
-        const validEntries = [];
-        for (const entry of batch) {
-          const result = validated.get(entry.researchId);
-          if (!result.available) {
-            results.set(entry.key, { error: unavailableExperienceBandsError(entry.role) });
-            continue;
-          }
-          validEntries.push({
-            entry,
-            value: {
-              ...result.entry,
-              verifiedDate: new Date().toISOString(),
-              reusedFrom: String(result.row?.reusedFrom || '').trim(),
-            },
-          });
-        }
-        saveRoleFamilyExperienceBandsBatch(validEntries.map(({ entry, value: savedEntry }) => ({
-          roleFamily: entry.role,
-          value: savedEntry,
-        })));
-        for (const { entry } of validEntries) {
-          const saved = getRoleFamilyExperienceBands(entry.role);
-          results.set(entry.key, validExperienceBandCache(saved)
-            ? { ...saved, cacheHit: false }
-            : { error: new Error(`Grounded experience-band research returned no auditable ladder for ${entry.role}.`) });
-        }
+        commitRoleFamilyLadders(batch, validateRoleFamilyExperienceBandsBatchSubmission(value, batch, sections), results);
         queue.complete();
       },
     });
@@ -730,6 +704,39 @@ async function runFreshRoleFamilyPipeline(prepared, results, { signal } = {}) {
     }
   }
   return results;
+}
+
+// Records one accepted extraction for `entries`: an honest empty ladder becomes
+// an unavailable result, and every usable row is committed together. A crash
+// cannot otherwise cache only a prefix and rewrite this stable assessment
+// slice differently on restart. Each result is read back from the saved cache.
+function commitRoleFamilyLadders(entries, validated, results) {
+  const validEntries = [];
+  for (const entry of entries) {
+    const result = validated.get(entry.researchId);
+    if (!result.available) {
+      results.set(entry.key, { error: unavailableExperienceBandsError(entry.role) });
+      continue;
+    }
+    validEntries.push({
+      entry,
+      value: {
+        ...result.entry,
+        verifiedDate: new Date().toISOString(),
+        reusedFrom: String(result.row?.reusedFrom || '').trim(),
+      },
+    });
+  }
+  saveRoleFamilyExperienceBandsBatch(validEntries.map(({ entry, value: savedEntry }) => ({
+    roleFamily: entry.role,
+    value: savedEntry,
+  })));
+  for (const { entry } of validEntries) {
+    const saved = getRoleFamilyExperienceBands(entry.role);
+    results.set(entry.key, validExperienceBandCache(saved)
+      ? { ...saved, cacheHit: false }
+      : { error: new Error(`Grounded experience-band research returned no auditable ladder for ${entry.role}.`) });
+  }
 }
 
 async function getExperienceBandsForRoleFamilies(roleFamilies, { signal } = {}) {
@@ -845,36 +852,7 @@ async function getExperienceBandsForRoleFamilies(roleFamilies, { signal } = {}) 
             for (const rawBatch of contributingRawBatches) await refreshRawBatch(rawBatch, rawBatch.researchText);
           }
         }
-        const validated = validateRoleFamilyExperienceBandsBatchSubmission(value, batch, sections);
-        const validEntries = [];
-        for (const entry of missingEntries) {
-          const result = validated.get(entry.researchId);
-          if (!result.available) {
-            results.set(entry.key, { error: unavailableExperienceBandsError(entry.role) });
-            continue;
-          }
-          validEntries.push({
-            entry,
-            value: {
-              ...result.entry,
-              verifiedDate: new Date().toISOString(),
-              reusedFrom: String(result.row?.reusedFrom || '').trim(),
-            },
-          });
-        }
-        // Commit every usable row from this accepted response together. A
-        // crash cannot otherwise cache only a prefix and rewrite this stable
-        // assessment slice differently on restart.
-        saveRoleFamilyExperienceBandsBatch(validEntries.map(({ entry, value: savedEntry }) => ({
-          roleFamily: entry.role,
-          value: savedEntry,
-        })));
-        for (const { entry } of validEntries) {
-          const saved = getRoleFamilyExperienceBands(entry.role);
-          results.set(entry.key, validExperienceBandCache(saved)
-            ? { ...saved, cacheHit: false }
-            : { error: new Error(`Grounded experience-band research returned no auditable ladder for ${entry.role}.`) });
-        }
+        commitRoleFamilyLadders(missingEntries, validateRoleFamilyExperienceBandsBatchSubmission(value, batch, sections), results);
       } catch (error) {
         for (const entry of missingEntries) results.set(entry.key, { error });
       }

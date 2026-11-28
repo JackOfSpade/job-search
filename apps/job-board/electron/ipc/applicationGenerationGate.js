@@ -109,7 +109,7 @@ export async function evaluateApplicationGenerationGate({ root, callText, signal
   // rejected; reviewableBundleCount), before the recurrence handoff, so it
   // costs no AI call. The limit is read from SESSION_DUE_COUNT, the same
   // constant the status command reports `due` by.
-  const sessionCount = reviewableBundleCount(state);
+  const sessionCount = reviewableBundleCount(state, editedPairs);
   if (sessionCount >= SESSION_DUE_COUNT) {
     return { blocked: true, checked: false, patterns: [], editedBundleCount: editedPairs.length,
       reason: 'session-due', sessionDue: { count: sessionCount, limit: SESSION_DUE_COUNT } };

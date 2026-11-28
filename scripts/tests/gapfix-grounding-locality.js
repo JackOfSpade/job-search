@@ -469,6 +469,15 @@ export default [
     },
   },
   {
+    name: 'Experience spans after a numeric range: the span is still left to the duration gate (unit)',
+    run() {
+      const ctx = { meaningful, trustedNames: [], exemptTokens: [], skipPopulationNouns: true };
+      // "3-4" is read as "3 to 4", which shifts every later offset; the span after it must still be recognized.
+      assert(quantityFindings('Ran 12 years of experience in audits', ['Ran audits'], ctx).length === 0, 'a plain span is not a count');
+      assert(quantityFindings('Ran 3-4 audits with 12 years of experience', ['Ran 3 to 4 audits'], ctx).length === 0, 'a span after a range is not a count');
+    },
+  },
+  {
     // Round-3 blocker 1. A sentence about the candidate's own work in the present tense ("My scorecards feed ...", "I track ...")
     // passed none of the older candidate readings, so a "your team" anywhere in it freed the posting's tool names for the
     // candidate's work. The freedom is now decided per clause and never granted to a clause with a first-person word.

@@ -853,6 +853,18 @@ export async function getStealthBrowser() {
 export async function createStealthPage() {
   const browser = await getStealthBrowser();
   const page = await browser.newPage();
+  try {
+    await configureStealthPage(page);
+  } catch (error) {
+    // The caller never receives a page that failed setup, so it cannot close
+    // it; close it here rather than leave a tab open on the shared browser.
+    await page.close().catch(() => {});
+    throw error;
+  }
+  return page;
+}
+
+async function configureStealthPage(page) {
   const profile = getSessionProfile();
 
   await page.setUserAgent(profile.ua, profile.clientHints);
@@ -910,8 +922,6 @@ export async function createStealthPage() {
       req.continue({}, 0);
     }
   });
-
-  return page;
 }
 
 // Bound page.content() and retry once past a destroyed execution context. When an
@@ -1319,7 +1329,7 @@ export function getJobLoginPlatforms() {
 }
 
 export function getJobLoginConfig(platformId) {
-  return JOB_LOGIN_PLATFORMS[platformId] || null;
+  return Object.hasOwn(JOB_LOGIN_PLATFORMS, platformId) ? JOB_LOGIN_PLATFORMS[platformId] : null;
 }
 
 // ── Dice API Key Auto-Refresh ─────────────────────────────────────────────────
@@ -1775,5 +1785,5 @@ export function getSellMonitorPlatforms() {
  * Get sell monitor config for a specific platform.
  */
 export function getSellMonitorConfig(platformId) {
-  return SELL_MONITOR_PLATFORMS[platformId] || null;
+  return Object.hasOwn(SELL_MONITOR_PLATFORMS, platformId) ? SELL_MONITOR_PLATFORMS[platformId] : null;
 }

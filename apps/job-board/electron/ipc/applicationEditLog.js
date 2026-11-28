@@ -311,14 +311,20 @@ const hasEditNotes = pair => (typeof pair?.editNotes === 'string' && pair.editNo
  * watch list only; five of them gave a session nothing to review and, under
  * the window-extension rule, blocked generation with no way to clear it.
  * `countSinceSession` still counts every bundle, for information.
+ *
+ * `editedPairs`, when given, must be editedPairsSinceSession(state): a caller
+ * that already holds it passes it so each pair's documents are not parsed and
+ * diffed a second time.
  */
-export function reviewableBundleCount(state) {
+export function reviewableBundleCount(state, editedPairs = null) {
   const since = sinceSession(state);
+  const editedIds = Array.isArray(editedPairs) ? new Set(editedPairs.map(({ pair }) => pair.id)) : null;
+  const hasContentEdit = pair => (editedIds ? editedIds.has(pair.id) : editDiffs(pair.generated, pair.saved).length > 0);
   const ids = new Set();
   for (const pair of state?.pairs || []) {
     if (!(Date.parse(pair.generatedAt) >= since)) continue;
     if (pair.supersededAt) { if (pair.supersededReason === 'same-build') ids.add(pair.id); continue; }
-    if (hasEditNotes(pair) || editDiffs(pair.generated, pair.saved).length > 0) ids.add(pair.id);
+    if (hasEditNotes(pair) || hasContentEdit(pair)) ids.add(pair.id);
   }
   // Summary rows outlive the 100-pair retention, so an edit whose full pair
   // was pruned by later bundles still counts. They also outlive a model

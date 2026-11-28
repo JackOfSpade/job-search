@@ -1,5 +1,7 @@
 export function matchesShortcut(event, binding) {
-  if (!binding) return false;
+  // Chrome fires keydown events with no `key` (for example when autofill
+  // fills a field); such an event matches no shortcut.
+  if (!binding || typeof binding.key !== 'string' || typeof event?.key !== 'string') return false;
   const isMod = event.ctrlKey || event.metaKey;
   if (binding.meta && !isMod) return false;
   if (!binding.meta && isMod) return false;

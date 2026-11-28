@@ -115,6 +115,7 @@ export default [
       assert(getJobCollectionSafetyForMode('finite-both', { jobsPerPlatform: 40, pagesPerPlatform: 4 }).enabled, 'finite limits enable a finite-only collector');
       const unknown = getJobPlatformSafety('future-unreviewed-board', bothAll);
       assert(unknown.enabled === false && unknown.code === 'unreviewed-auto-collector', 'unknown Auto collectors are conservatively disabled with a UI warning');
+      assert(getJobPlatformSafety('constructor', bothAll).code === 'unreviewed-auto-collector', 'an inherited object key is not a reviewed collector');
       for (const partialAuto of [jobsAll, pagesAll]) {
         const partialUnknown = getJobPlatformSafety('future-unreviewed-board', partialAuto);
         assert(partialUnknown.enabled === false && partialUnknown.code === 'unreviewed-auto-collector',

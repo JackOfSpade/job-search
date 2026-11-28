@@ -600,6 +600,9 @@ export function useLocalAiFallbackManager({ navigation, getCurrentFile, addToast
       const canvasFilePath = ctxRef.current.getCurrentFile?.();
       if (!canvasFilePath || !api?.findSavedApplicationLinks) return;
       const cards = allNodes.filter(node => node.type === 'jobcard' && !node.data?.localApplication);
+      // First card wins for a duplicated id, the same card a linear find returned.
+      const cardsById = new Map();
+      for (const node of cards) if (!cardsById.has(node.id)) cardsById.set(node.id, node);
       const jobs = cards.map(node => ({ nodeId: node.id, url: node.data?.url,
         googleCardUrl: node.data?.googleCardUrl, postingVariants: node.data?.postingVariants,
         // A card found on another board is the applied job when its verified employer posting is the same page.
@@ -645,7 +648,7 @@ export function useLocalAiFallbackManager({ navigation, getCurrentFile, addToast
       const deferredIds = new Set();
       for (const link of links) {
         linkedIds.add(link.nodeId);
-        const original = cards.find(node => node.id === link.nodeId);
+        const original = cardsById.get(link.nodeId);
         const live = findLive(link.nodeId);
         if (ctxRef.current.navigation?.removeNodesGlobally && listingUnchanged(live, original)
           && shouldRemoveCardFoundAfterApplication(live, link.localApplication, findLive)) {
@@ -669,7 +672,7 @@ export function useLocalAiFallbackManager({ navigation, getCurrentFile, addToast
         const prior = match?.priorRoleApplication;
         if (!match || typeof match.nodeId !== 'string' || !prior || typeof prior !== 'object' || linkedIds.has(match.nodeId)) continue;
         matchedIds.add(match.nodeId);
-        const original = cards.find(node => node.id === match.nodeId);
+        const original = cardsById.get(match.nodeId);
         ctxRef.current.navigation?.updateNodeDataGlobally?.(match.nodeId, node => {
           if (!listingUnchanged(node, original)) return null;
           const stored = node.data?.priorRoleApplication;

@@ -1819,13 +1819,15 @@ function computeJobRelevanceDecision(roleText, query, geoTerms = EMPTY_GEO) {
     // slash aliases ("Backend Engineer / Software Developer"). Locality must
     // consider every valid realization of the concept, not only the first exact
     // occurrence chosen above for compact telemetry.
-    const conceptSpans = (concept) => [
+    // Computed once per concept: the pairwise check below would otherwise
+    // rescan the title for the right-hand concept once per left-hand span.
+    const conceptSpans = matchedConcepts.map(concept => [
       spansFor([concept.queryTerm]),
       ...aliasesFor(concept.queryTerm).map(spansFor),
-    ].flat();
-    const locallyCorroborated = matchedConcepts.some((left, i) =>
-      matchedConcepts.slice(i + 1).some(right =>
-        conceptSpans(left).some(a => conceptSpans(right).some(b => samePhrase(a, b))),
+    ].flat());
+    const locallyCorroborated = conceptSpans.some((leftSpans, i) =>
+      conceptSpans.slice(i + 1).some(rightSpans =>
+        leftSpans.some(a => rightSpans.some(b => samePhrase(a, b))),
       ),
     );
     if (!locallyCorroborated) {
@@ -1938,9 +1940,8 @@ export function filterWholeFeedJobsByTitleRelevance(jobs, queries, geoTerms = EM
     // normal pipeline markup cleanup still owns the persisted job fields.
     const title = decodeHtmlEntities(repairMojibake(String(job?.title || '')));
     const decisions = queryEntries.map(entry => computeJobRelevanceDecision(title, entry.query, entry.geo));
-    const matched = decisions
-      .map((decision, index) => relevanceEvidenceFromDecision(decision, roleQueries[index]))
-      .filter(Boolean);
+    const evidenceByQuery = decisions.map((decision, index) => relevanceEvidenceFromDecision(decision, roleQueries[index]));
+    const matched = evidenceByQuery.filter(Boolean);
     if (roleQueries.length > 0 && matched.length === 0) {
       // Keep the bounded diagnostic sample useful: a title sharing one role
       // concept is more valuable when debugging a zero than an arbitrary
@@ -1956,7 +1957,7 @@ export function filterWholeFeedJobsByTitleRelevance(jobs, queries, geoTerms = EM
     // the row with the pairs whose query kept it, so a member is handed only the
     // rows its own query keeps (as its own search would), not another member's.
     items.push(geoByQuery
-      ? { ...job, pairIndexes: decisions.map((decision, index) => (relevanceEvidenceFromDecision(decision, roleQueries[index]) ? queryEntries[index].index : null)).filter(index => index !== null) }
+      ? { ...job, pairIndexes: evidenceByQuery.map((evidence, index) => (evidence ? queryEntries[index].index : null)).filter(index => index !== null) }
       : job);
     if (relevanceTrace.length < 20) {
       const extras = typeof traceExtrasForJob === 'function'
@@ -2901,7 +2902,11 @@ function decodeScriptText(text) {
 }
 
 function compactText(value, maxLen = 500) {
-  if (value == null) return '';
+  // Only scalar text is usable. An object-valued provider field (a `snippet`
+  // or `location` object without the expected sub-field) would otherwise
+  // stringify to "[object Object]", which then counts as a real description
+  // or place name downstream.
+  if (typeof value !== 'string' && typeof value !== 'number') return '';
   const text = stripHtml(typeof value === 'string' ? value : String(value));
   return text.replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }

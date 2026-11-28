@@ -433,9 +433,17 @@ async function readRendererAttachmentForBridge(filePath) {
 
 // Back-compat shim: old call sites passed `signal` as the second positional.
 // Detect a plain AbortSignal and wrap it as `{ signal, task: undefined }`.
-// New call sites should pass `{ signal, task }`.
+// New call sites should pass `{ signal, task }`. Any other object is an options
+// bag, whichever keys it carries: an options object holding only keys outside
+// a fixed list (for example only `attachmentSourcePaths`) must never be
+// mistaken for the signal itself.
+function isAbortSignalLike(value) {
+  return (typeof AbortSignal !== 'undefined' && value instanceof AbortSignal)
+    || (typeof value?.aborted === 'boolean' && typeof value?.addEventListener === 'function');
+}
+
 function normalizeOpts(opts) {
-  if (opts && typeof opts === 'object' && (opts.task !== undefined || opts.signal !== undefined || opts.hints !== undefined || opts.responseSchema !== undefined || opts.cachedPrefix !== undefined || opts.grounding !== undefined || opts.meta !== undefined || opts.retryOnTruncation !== undefined || opts.displayOnlyPromptSuffix !== undefined || opts.responseValidator !== undefined || opts.measureProgressUnits !== undefined || opts.measureResponseUnits !== undefined || opts.manualHandoff !== undefined || Object.keys(opts).length === 0)) {
+  if (opts && typeof opts === 'object' && !isAbortSignalLike(opts)) {
     const suppliedManualHandoff = opts.manualHandoff && typeof opts.manualHandoff === 'object'
       ? opts.manualHandoff
       : {};

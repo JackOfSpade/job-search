@@ -64,9 +64,9 @@ export const ARCHIVE_DATE_KINDS = Object.freeze({
 export const CLAIM_PLATFORMS = new Set(['indeed', 'ziprecruiter', 'linkedin', 'usajobs', 'dice']);
 /** Parameters the key schema knows; any other one makes the archive bypass. */
 const KEY_PARAMETERS = new Set(['radius', 'radiusUnit', 'remote', 'jobType', 'sort', 'country']);
-/** Walk stops that prove the end of results (never a block, cap, error or user finish). */
 /** Stop reasons that mean a cap, not the provider, ended the walk or trimmed its rows. */
 export const CAP_STOP_REASONS = new Set(['per-source-cap', 'jobs-per-platform', 'auto-jobs-per-platform']);
+/** Walk stops that prove the end of results (never a block, cap, error or user finish). */
 export const NATURAL_STOP_REASONS = new Set(['age-window', 'empty-page', 'no-new-jobs', 'short-page', 'provider-total', 'completed']);
 
 const DEFAULT_HOSTS = Object.freeze({
@@ -343,7 +343,7 @@ export function buildCoverageClaim({
 export function classifySnapshotFailure(message) {
   const text = String(message || '');
   if (/timed out|timeout/i.test(text)) return 'timeout';
-  if (/credential|could not load the default|unauthori[sz]ed|permission|ADC|authentication|invalid_grant|not logged in/i.test(text)) return 'no-credentials';
+  if (/credential|could not load the default|unauthori[sz]ed|permission|\bADC\b|authentication|invalid_grant|not logged in/i.test(text)) return 'no-credentials';
   if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ETIMEDOUT|network|offline|getaddrinfo|socket hang up/i.test(text)) return 'offline';
   return 'error';
 }
@@ -410,11 +410,11 @@ export async function loadArchiveSnapshot({
 export const ARCHIVE_DETAIL_REUSE_DEFAULTS = Object.freeze({
   glassdoor: true, google: true, indeed: true, ziprecruiter: true, linkedin: true, dice: true,
 });
-/** Platforms whose live detail read sets `description` as well as `snippet` (Glassdoor, ZipRecruiter and Google set only `snippet`). */
 /** Platforms whose detail merge (mergeExpandedJobDetail) fills a blank card date from the page's own datePosted. */
 const DETAIL_FILLS_POSTED = new Set(['ziprecruiter', 'google']);
 /** Platforms whose detail text comes from an HTTP read after the walk, not from the results page. */
 const HTTP_DETAIL_SOURCES = new Set(['linkedin', 'dice']);
+/** Platforms whose live detail read sets `description` as well as `snippet` (Glassdoor, ZipRecruiter and Google set only `snippet`). */
 const DESCRIPTION_AND_SNIPPET = new Set(['indeed', 'linkedin', 'dice']);
 /** One live read in this many reuse hits is still made, compared by content hash and counted (shadow audit). */
 export const ARCHIVE_AUDIT_EVERY = 20;

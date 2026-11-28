@@ -188,7 +188,6 @@ export function createClaudeTaskActivity({ now = () => Date.now(), onChange = ()
           }
           break;
         }
-        case 'rate-limited': task.rateLimitResetsAt = event.resetsAt; break;
         case 'tool-result':
           if (event.isError) addStep(task, 'Tool failed');
           // The tool is done; until the next delta the turn belongs to Claude.

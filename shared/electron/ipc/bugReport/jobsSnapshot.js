@@ -12,8 +12,7 @@ import { getCurrentRequestJobAnalysisPaths, listDescriptionRecoveryCheckpointsSy
 import { JOB_DESCRIPTION_EVIDENCE_MIN_CHARS } from '../jobs/sourceRules.js';
 import { getNonApiAiHandoffLifecycleSnapshot, SAFE_NON_API_AI_CANCEL_CAUSES, SAFE_NON_API_AI_LOG_ERROR_CODES, SAFE_VALIDATION_DIAGNOSTIC_REASONS } from '../nonApiAi.js';
 import { callReportSource } from '../reportSources.js';
-import { formatScrapePaceLine, getManualScraperTelemetry } from '../browser/manualScraper/scrapeTelemetry.js';
-import { describeDescriptionRouteIneligible } from '../browser/manualScraper/scrapeTelemetry.js';
+import { describeDescriptionRouteIneligible, formatScrapePaceLine, getManualScraperTelemetry } from '../browser/manualScraper/scrapeTelemetry.js';
 import { LISTING_LIVENESS_COUNT_FIELDS } from '../listingLivenessTelemetry.js';
 import { getJobsSettings, getGlassdoorLocIdCache, hasStoredDiceApiKey } from '../settings.js';
 import { getJobAnalysisPaths } from '../jobAnalysisPaths.js';
@@ -66,12 +65,13 @@ export function describeCardWalkDescriptionRoute(route) {
   if (!route || typeof route !== 'object' || Array.isArray(route)) return [];
   const n = value => Math.max(0, Math.floor(Number(value) || 0));
   const code = value => (CARD_WALK_ROUTE_STOP_CODES.has(value) ? value : 'unknown');
+  const ineligible = describeDescriptionRouteIneligible(route.jobPageIneligible);
   return [
     `job-page ${n(route.fromJobPage)}/${n(route.jobPageEligible)} described (${n(route.jobPageOpened)} opened${n(route.jobPageClosed) > 0 ? `, ${n(route.jobPageClosed)} closed` : ''})`,
     `panel-fallback ${n(route.fromPanel)}/${n(route.panelFallback)} described`,
     `job-page-stop ${code(route.stopReason)}${route.routeOffAtStart === true ? ' (route already off)' : ''}`,
     `source job-page-stop ${code(route.sourceStopReason)}`,
-    ...(describeDescriptionRouteIneligible(route.jobPageIneligible) ? [`job pages not allowed: ${describeDescriptionRouteIneligible(route.jobPageIneligible)}`] : []),
+    ...(ineligible ? [`job pages not allowed: ${ineligible}`] : []),
     ...(n(route.silentMisses) > 0 ? [`job-page-unread ${n(route.silentMisses)} (sent to panel)`] : []),
     ...(route.detailTabFailed === true ? ['job-page tab could not open (sent to panel)'] : []),
     ...(CARD_WALK_PANEL_BLOCK_CODES.has(route.panelBlock) ? [`panel-only-block ${route.panelBlock}`] : []),
@@ -1863,7 +1863,7 @@ function ownedSnapshotRecord(canvasFilePath, fallbackDir, ownerId, kind) {
     if (parsed.metadataOnly) {
       if (snapshotReportMetadataOwnedByHub(parsed.reportMetadata, canvasFilePath, ownerId)) {
         return {
-          state: 'parseable', parsed: { ...parsed, legacyOwned: candidate.legacy }, ownerId, observed, primaryObserved, ignored, primaryInvalid,
+          state: 'parseable', parsed: { ...parsed, legacyOwned: candidate.legacy }, ownerId, observed, primaryObserved, ignored, primaryInvalid, metadataEnvelopeRejected,
         };
       }
       // A structurally valid bounded envelope is not a malformed payload, but
@@ -3659,6 +3659,7 @@ ${scoreReadyDiffLine}- Reanalysis scoring: ${completion ? `input ${completionInp
         // "every query reached the end" and "coverage unproven".
         const isExhausted = exhaustedByStop || revealExhausted;
         const exhaustionEvidence = exhaustedByStop ? 'source-stop' : revealExhausted ? 'scroll-end' : null;
+        const collectionCaps = collectionBoundCaps(source, stopReason);
 
         if (merged.has(sourceId)) {
           const existing = merged.get(sourceId);
@@ -3694,7 +3695,6 @@ ${scoreReadyDiffLine}- Reanalysis scoring: ${completion ? `input ${completionInp
             existing.unavailableDetailDropped = Math.max(existing.unavailableDetailDropped || 0, unavailableDetailDropped);
           }
           if (source?.locationScopeUnenforced === true) existing.locationScopeUnenforced = true;
-          const collectionCaps = collectionBoundCaps(source, stopReason);
           if (collectionCaps.length > 0) {
             existing.configuredCaps = [...new Map([
               ...(existing.configuredCaps || []),
@@ -3718,8 +3718,8 @@ ${scoreReadyDiffLine}- Reanalysis scoring: ${completion ? `input ${completionInp
           warning,
           countrySkipped,
           locationScopeUnenforced: source?.locationScopeUnenforced === true,
-          configuredCaps: collectionBoundCaps(source, stopReason),
-          configuredCap: collectionBoundCaps(source, stopReason)[0] || null,
+          configuredCaps: collectionCaps,
+          configuredCap: collectionCaps[0] || null,
         });
       }
     }
@@ -4292,7 +4292,8 @@ function diagnosticSourceData(source) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
-// Exported so Node Diagnostics reads the same admission as the Board section.
+// The source's admission kind as the Board's own classifier reports it, limited
+// to the fixed codes this report may print.
 function sourceAdmissionKind(source) {
   const sourceData = diagnosticSourceData(source);
   // Renderer report redaction replaces `scoredJobs` with a count. Terminal
@@ -5309,11 +5310,6 @@ function recoveryOfferReasons(value) {
   return [...new Set(value.filter(reason => typeof reason === 'string' && RECOVERY_OFFER_REASONS.has(reason)))].slice(0, 8);
 }
 
-/**
- * Render mounted Job Search recovery UI state supplied by the renderer. This
- * intentionally lives beside durable recovery diagnostics so RECOVERY and FULL
- * can distinguish a stale manifest from a peek/UI-admission failure.
- */
 const REQUEST_CONTEXT_FIELDS = ['radius', 'radiusUnit', 'remote', 'jobType', 'sort', 'country'];
 
 /**
@@ -5336,6 +5332,11 @@ export function requestContextLines(context, indent = '') {
   return lines;
 }
 
+/**
+ * Render mounted Job Search recovery UI state supplied by the renderer. This
+ * intentionally lives beside durable recovery diagnostics so RECOVERY and FULL
+ * can distinguish a stale manifest from a peek/UI-admission failure.
+ */
 export function buildJobRecoveryOfferSnapshot(states = []) {
   if (!Array.isArray(states) || states.length === 0) return '';
   const rows = states

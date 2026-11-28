@@ -265,6 +265,11 @@ export default [
         await removeBoardListingStore(storePath);
         assert.equal(fs.existsSync(storePath), false);
         assert.equal((await loadBoardListingState(storePath)).rows.size, 0);
+        // An append still in flight when the Board is removed lands first, so it cannot recreate the file afterwards.
+        const appending = appendBoardListingRecords(storePath, [{ t: 'pos', streamId: 's', position: { day: '2026-11-23', offset: 1 } }], { now: T0 + 103 });
+        await removeBoardListingStore(storePath);
+        await appending;
+        assert.equal(fs.existsSync(storePath), false, 'a removal waits for the append queued before it');
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },

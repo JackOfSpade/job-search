@@ -158,14 +158,3 @@ export function memberRunInputs(members) {
   }
   return out;
 }
-
-/** Group member ids by an exact key (e.g. their role-screen targets key). */
-export function groupMembersBy(members, keyOf) {
-  const groups = new Map();
-  for (const member of Array.isArray(members) ? members : []) {
-    const key = keyOf(member);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(member);
-  }
-  return groups;
-}

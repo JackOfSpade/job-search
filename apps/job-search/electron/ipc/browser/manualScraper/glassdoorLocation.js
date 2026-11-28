@@ -42,6 +42,9 @@ export function glassdoorCandidateCountryIso(candidate) {
   return '';
 }
 
+// US state and Canadian province names keyed by their lower-case postal code.
+const SCOPE_SUBDIVISIONS = { ...US_STATES, ...CA_PROVINCES };
+
 export function glassdoorTextHasScopeTerm(text, term) {
   const normalized = String(term || '').trim().toLowerCase();
   if (!normalized) return true;
@@ -49,7 +52,7 @@ export function glassdoorTextHasScopeTerm(text, term) {
   if (new RegExp(`\\b${esc(normalized)}\\b`, 'i').test(text)) return true;
   // Autocomplete labels often abbreviate province/state names ("Toronto, ON")
   // even when the request is written out ("Toronto, Ontario, Canada").
-  const subdivisions = { ...US_STATES, ...CA_PROVINCES };
+  const subdivisions = SCOPE_SUBDIVISIONS;
   const compact = normalized.replace(/[^a-z]/g, '');
   const code = Object.hasOwn(subdivisions, compact)
     ? compact
@@ -203,7 +206,6 @@ export const GLASSDOOR_LOOKUP_RETRY_STATUSES = [408, 425, 429, 500, 502, 503, 50
 
 export const GLASSDOOR_LOOKUP_MAX_ATTEMPTS = 2;   // per endpoint, per host
 
-// per endpoint, per host
 export const GLASSDOOR_LOOKUP_BACKOFF_MS = 800;
 
 export const GLASSDOOR_LOOKUP_FETCH_TIMEOUT_MS = 8000;
@@ -394,11 +396,11 @@ export async function resolveGlassdoorLocId(page, location, signal, runCache = n
   // which is why .com is only ever a LOOKUP fallback, tried after the country
   // host fails at the transport layer, and still subject to the same country
   // validation below. The search navigation itself never changes host.
-  const desiredHost = normalizeLocationInput(location).countryCode === 'CA'
+  const normalizedRequest = normalizeLocationInput(location);
+  const desiredHost = normalizedRequest.countryCode === 'CA'
     ? 'www.glassdoor.ca'
     : 'www.glassdoor.com';
   const hosts = desiredHost === 'www.glassdoor.com' ? [desiredHost] : [desiredHost, 'www.glassdoor.com'];
-  const normalizedRequest = normalizeLocationInput(location);
   const subdivisionName = normalizedRequest.subdivisionCode
     ? (US_STATES[normalizedRequest.subdivisionCode.toLowerCase()] || CA_PROVINCES[normalizedRequest.subdivisionCode.toLowerCase()] || normalizedRequest.subdivision)
     : normalizedRequest.subdivision;

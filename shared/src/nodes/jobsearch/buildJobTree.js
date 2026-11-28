@@ -1322,10 +1322,13 @@ export function buildJobTreeNodes({
   // This is a validated provider taxonomy. Normalization retains fixed score
   // bands and canonical salary placement, while the caller rejects missing or
   // incomplete role assignments before this renderer can replace a board.
+  // Resolved once per job: reading the official posting's pay is not free, and
+  // both the taxonomy check and the placement below need the same text.
+  const shownSalaries = displayedJobs.map(shownSalary);
   const taxonomy = sanitizeJobTaxonomy(
     bucketTree,
     displayedJobs.length,
-    displayedJobs.map(shownSalary),
+    shownSalaries,
     displayedJobs,
   );
   const bands = taxonomy.likelihoodBands;
@@ -1343,7 +1346,7 @@ export function buildJobTreeNodes({
   const tree = new Map(); // bandLabel -> Map(rangeLabel -> Map(roleName -> jobs[]))
   displayedJobs.forEach((job, index) => {
     const band = placeBand(job.matchScore, bands);
-    const range = placeRange(parseSalaryToNumeric(shownSalary(job)), realRanges, unspecified);
+    const range = placeRange(parseSalaryToNumeric(shownSalaries[index]), realRanges, unspecified);
     const role = roleByIdx.get(index);
     if (!tree.has(band.label)) tree.set(band.label, new Map());
     const byRange = tree.get(band.label);

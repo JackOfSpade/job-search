@@ -36,13 +36,14 @@ export function publishJobRunStatus(nodeId, entry, now = Date.now()) {
   // fresh timestamp on its own never re-renders the panel. startedAt survives
   // every re-publish of this nodeId and restarts only after the node was
   // cleared; changedAt moves whenever the person-visible status changes.
+  const statusChanged = !previous || statusKey(previous) !== statusKey(next);
   next.startedAt = Number.isFinite(previous?.startedAt) ? previous.startedAt : now;
-  next.changedAt = !previous || statusKey(previous) !== statusKey(next)
+  next.changedAt = statusChanged
     ? now
     : Number.isFinite(previous.changedAt) ? previous.changedAt : now;
   entries.set(nodeId, next);
   // A new handler alone changes nothing on screen, so it does not re-render.
-  if (!previous || statusKey(previous) !== statusKey(next) || Boolean(previous.onPause) !== Boolean(next.onPause)) publishSnapshot();
+  if (statusChanged || Boolean(previous.onPause) !== Boolean(next.onPause)) publishSnapshot();
   else snapshot = Object.freeze([...entries.values()]);
 }
 

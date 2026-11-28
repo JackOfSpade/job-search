@@ -42,8 +42,11 @@ export function memberHistoryKey(kind, member) {
   return briefKeyFor(kind, keyInput(member)) || '';
 }
 
+/** The verdict kinds that depend on the listing itself, so are recorded as 'judged'. */
+const JUDGED_KINDS = ['role', 'preference', 'country', 'language'];
+
 export function memberHistoryKeys(member) {
-  return new Set(['role', 'preference', 'country', 'language'].map(kind => memberHistoryKey(kind, member)).filter(Boolean));
+  return new Set(JUDGED_KINDS.map(kind => memberHistoryKey(kind, member)).filter(Boolean));
 }
 
 const memberIdOf = member => (typeof member?.memberId === 'string' ? member.memberId : null);
@@ -125,26 +128,34 @@ const historyRow = job => ({
 });
 
 /**
- * Record verdicts that depend on the listing itself (role, preference,
- * country, language). Entries: { job, member, kind }. Never call this for a
- * failed read, a cap, a date-window or a platform drop.
+ * Group entries by member and brief key, one history append per group.
+ * `kindOf(entry)` names the brief key's kind, or null to skip the entry.
  */
-export async function recordCoordinatorJudged(canvasFilePath, entries) {
-  if (!canvasFilePath) return { written: 0 };
+function groupHistoryEntries(entries, kindOf) {
   const groups = new Map();
   for (const entry of Array.isArray(entries) ? entries : []) {
     const memberId = memberIdOf(entry?.member);
-    if (!memberId || !['role', 'preference', 'country', 'language'].includes(entry.kind)) continue;
-    const briefKey = memberHistoryKey(entry.kind, entry.member);
+    const kind = memberId ? kindOf(entry) : null;
+    if (!kind) continue;
+    const briefKey = memberHistoryKey(kind, entry.member);
     if (!briefKey) continue;
     const groupKey = `${memberId}\u0000${briefKey}`;
     if (!groups.has(groupKey)) groups.set(groupKey, { brief: memberId, briefKey, rows: [] });
     const row = historyRow(entry.job);
     if (row.title || row.url) groups.get(groupKey).rows.push(row);
   }
+  return [...groups.values()].filter(group => group.rows.length > 0);
+}
+
+/**
+ * Record verdicts that depend on the listing itself (role, preference,
+ * country, language). Entries: { job, member, kind }. Never call this for a
+ * failed read, a cap, a date-window or a platform drop.
+ */
+export async function recordCoordinatorJudged(canvasFilePath, entries) {
+  if (!canvasFilePath) return { written: 0 };
   let written = 0;
-  for (const group of groups.values()) {
-    if (group.rows.length === 0) continue;
+  for (const group of groupHistoryEntries(entries, entry => (JUDGED_KINDS.includes(entry.kind) ? entry.kind : null))) {
     try {
       const result = await appendJudgedJobsHistory(canvasFilePath, group.rows, { brief: group.brief, briefKey: group.briefKey });
       written += Number(result?.written) || 0;
@@ -158,20 +169,8 @@ export async function recordCoordinatorJudged(canvasFilePath, entries) {
 /** Record listings a Board showed, for the member briefs that matched them. Entries: { job, member }. */
 export async function recordCoordinatorShown(canvasFilePath, entries) {
   if (!canvasFilePath) return { written: 0 };
-  const groups = new Map();
-  for (const entry of Array.isArray(entries) ? entries : []) {
-    const memberId = memberIdOf(entry?.member);
-    if (!memberId) continue;
-    const briefKey = memberHistoryKey('preference', entry.member);
-    if (!briefKey) continue;
-    const groupKey = `${memberId}\u0000${briefKey}`;
-    if (!groups.has(groupKey)) groups.set(groupKey, { brief: memberId, briefKey, rows: [] });
-    const row = historyRow(entry.job);
-    if (row.title || row.url) groups.get(groupKey).rows.push(row);
-  }
   let written = 0;
-  for (const group of groups.values()) {
-    if (group.rows.length === 0) continue;
+  for (const group of groupHistoryEntries(entries, () => 'preference')) {
     const result = await appendShownJobsHistoryV2(canvasFilePath, group.rows, { brief: group.brief, briefKey: group.briefKey });
     written += Number(result?.written) || 0;
   }

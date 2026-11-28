@@ -1017,6 +1017,20 @@ export default [
     },
   },
 {
+    name: 'repairMojibake: an overlong UTF-8 spelling is not decoded into a different character',
+    run: () => {
+      // E0 80 80 would spell U+0000 and F0 80 80 80 the same; neither is valid
+      // UTF-8, so the bytes stay as they arrived instead of becoming a NUL.
+      const overlong3 = 'a' + String.fromCharCode(0xe0, 0x80, 0x80) + 'b';
+      const overlong4 = 'a' + String.fromCharCode(0xf0, 0x80, 0x80, 0x80) + 'b';
+      assert(repairMojibake(overlong3) === overlong3, `3-byte overlong kept → ${JSON.stringify(repairMojibake(overlong3))}`);
+      assert(repairMojibake(overlong4) === overlong4, `4-byte overlong kept → ${JSON.stringify(repairMojibake(overlong4))}`);
+      const e2 = String.fromCharCode(0xe2);
+      assert(repairMojibake('we' + e2 + String.fromCharCode(0x80, 0x99) + 'd') === 'we’d', 'a valid 3-byte sequence is still repaired');
+      return { ok: true };
+    },
+  },
+{
     name: 'detectLanguage: English JD stays English (no false-positive chip)',
     run: () => {
       const en = 'Senior Data Engineer. We are looking for an engineer to join our team. You will work on data pipelines and build scalable systems. Requirements: 5 years of experience with SQL and Python.';

@@ -500,6 +500,9 @@ export default [{
       fs.writeFileSync(path.join(outbox, 'sealed', 'records__2026-11-26T00-00-00-000Z__bbbb.ndjson.partial'), line(5).slice(0, 10));
       fs.writeFileSync(path.join(outbox, 'state.json'), JSON.stringify({ failures: 7, nextAttemptAt: Date.now() + 3600000 }));
       fs.writeFileSync(path.join(outbox, 'state.json.999.abcd.tmp'), '{');
+      // An interrupted sanitize rewrite and an interrupted schema-version write.
+      fs.writeFileSync(path.join(outbox, 'sealed', 'records__2026-11-26T00-00-00-000Z__cccc.ndjson.999.clean'), line(7));
+      fs.writeFileSync(path.join(outbox, 'bigquery-schema.json.999.abcd.tmp'), '{');
       const loader = fakeLoader();
       const warnings = [];
       assert.equal(await startBigQueryMirror({ root: dir, app: 'test', loader, firstFlushDelayMs: 1, logger: { warn: m => warnings.push(m) } }), true);
@@ -512,6 +515,7 @@ export default [{
       assert.deepEqual(loadedIds, ['1', '3', '4', '6'], 'every whole row loads once, despite the backoff the crashed session left');
       for (const sub of ['open', 'sealed', 'failed']) assert.deepEqual(fs.readdirSync(path.join(outbox, sub)), [], `${sub}/ is empty`);
       assert.ok(!fs.existsSync(path.join(outbox, 'state.json.999.abcd.tmp')));
+      assert.ok(!fs.existsSync(path.join(outbox, 'bigquery-schema.json.999.abcd.tmp')));
       const state = JSON.parse(fs.readFileSync(path.join(outbox, 'state.json'), 'utf8'));
       assert.equal(state.droppedBrokenLines, 1);
       assert.equal(state.failures, 0);
@@ -521,6 +525,23 @@ export default [{
       configureBigQueryOutbox({ root: null });
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  },
+}, {
+  name: 'bigquery: a buffer flush that fails part way puts back only the tables it did not write',
+  async run() {
+    await withOutbox(async (dir) => {
+      const outbox = path.join(dir, 'bigquery-outbox');
+      enqueueBigQueryRows('records', [sampleRow(1)]);
+      enqueueBigQueryRows('jobs_history', jobsHistoryRows('jobs.jobs-history.csv', 'url,seen_date\nhttps://example.test/1,2026-11-01\n'));
+      // The second table's open file cannot be appended to.
+      fs.mkdirSync(path.join(outbox, 'open', 'jobs_history.ndjson'), { recursive: true });
+      await assert.rejects(flushBigQueryBuffer());
+      fs.rmSync(path.join(outbox, 'open', 'jobs_history.ndjson'), { recursive: true, force: true });
+      assert.equal(await flushBigQueryBuffer(), 1, 'only the unwritten table is retried');
+      const lines = file => fs.readFileSync(path.join(outbox, 'open', file), 'utf8').split('\n').filter(Boolean).length;
+      assert.equal(lines('records.ndjson'), 1, 'the written table is not appended twice');
+      assert.equal(lines('jobs_history.ndjson'), 1);
+    });
   },
 }, {
   name: 'bigquery: two apps starting at once load each outbox batch once',

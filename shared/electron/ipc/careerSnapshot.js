@@ -230,16 +230,18 @@ const PROFILE_SEMANTIC_SET_ARRAY_KEYS = new Set([
   'otherEvidence', 'segmentCoverage',
 ]);
 
+// Sorts by each item's canonical JSON, serializing every item once rather than
+// twice per comparison.
+function sortByCanonicalJson(items) {
+  return items.map(item => [canonicalJson(item), item])
+    .sort(([leftJson], [rightJson]) => (leftJson < rightJson ? -1 : leftJson > rightJson ? 1 : 0))
+    .map(([, item]) => item);
+}
+
 function semanticProfileValue(value, key = '') {
   if (Array.isArray(value)) {
     const items = value.map(item => semanticProfileValue(item));
-    return PROFILE_SEMANTIC_SET_ARRAY_KEYS.has(key)
-      ? items.sort((left, right) => {
-        const leftJson = canonicalJson(left);
-        const rightJson = canonicalJson(right);
-        return leftJson < rightJson ? -1 : leftJson > rightJson ? 1 : 0;
-      })
-      : items;
+    return PROFILE_SEMANTIC_SET_ARRAY_KEYS.has(key) ? sortByCanonicalJson(items) : items;
   }
   if (!isObject(value)) return value;
   return Object.fromEntries(Object.entries(value).map(([childKey, childValue]) => [childKey, semanticProfileValue(childValue, childKey)]));
@@ -258,17 +260,13 @@ function canonicalProfileDigest(profile) {
 // findings intact for repair; this normalized form exists only for convergence
 // detection and its compact receipt.
 function normalizedUnresolvedFindingDigest(findings) {
-  const normalized = findings.map(finding => ({
+  const normalized = sortByCanonicalJson(findings.map(finding => ({
     severity: finding.severity,
     category: finding.category,
     segmentIds: [...finding.segmentIds].sort(),
     entityIds: [...finding.entityIds].sort(),
     detail: finding.detail.normalize('NFC').trim(),
-  })).sort((left, right) => {
-    const leftJson = canonicalJson(left);
-    const rightJson = canonicalJson(right);
-    return leftJson < rightJson ? -1 : leftJson > rightJson ? 1 : 0;
-  });
+  })));
   return sha256(canonicalJson(normalized));
 }
 

@@ -512,6 +512,9 @@ export default [
       assert(!PLATFORM_AUTH_COOKIES.aptdeco.includes('aptdecofrontend'), 'aptdecofrontend must not be an auth signal (exists anonymously)');
       // The sell-monitor config opts into cookie-first verification.
       assert(getSellMonitorConfig('aptdeco')?.verifyViaCookie === true, 'aptdeco must opt into verifyViaCookie');
+      // An inherited Object property name is not a platform.
+      assert(getSellMonitorConfig('constructor') === null && getJobLoginConfig('toString') === null,
+        'platform lookups must not return inherited Object properties');
       // Pure match rule: token present (non-empty) → logged in.
       const names = PLATFORM_AUTH_COOKIES.aptdeco;
       assert(cookieListHasAuth([{ name: 'token', value: 'eyJhbGci...' }, { name: 'aptdecofrontend', value: 'abc' }], names) === true, 'token present → logged in');

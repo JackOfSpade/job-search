@@ -7,6 +7,7 @@ import fsDefault from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import electronPkg from 'electron';
+import { resolveClaudeBinary } from './claudeCli.js';
 import { CLAUDE_LIMIT_PROBE_MS, CLAUDE_LIMIT_RESET_GRACE_MS, CLAUDE_LIMIT_TYPES } from './claudeLimitConstants.js';
 
 export const DEFAULT_CLAUDE_ACCOUNT_ID = 'default';
@@ -33,12 +34,13 @@ function executableExists(fs, filePath) {
   }
 }
 
+// The same search order as every Claude call, checked through the injected fs.
 function findClaudeBinary({ env = process.env, home = os.homedir(), fs = fsDefault } = {}) {
-  const candidates = [];
-  for (const entry of String(env?.PATH || '').split(path.delimiter)) if (entry) candidates.push(path.join(entry, 'claude'));
-  if (home) candidates.push(path.join(home, '.local', 'bin', 'claude'));
-  candidates.push('/opt/homebrew/bin/claude', '/usr/local/bin/claude');
-  return candidates.find(candidate => executableExists(fs, candidate)) || null;
+  try {
+    return resolveClaudeBinary({ env, homedir: home, isExecutable: candidate => executableExists(fs, candidate) });
+  } catch {
+    return null;
+  }
 }
 
 function parseAuthStatus(text) {
@@ -307,8 +309,14 @@ export function createClaudeAccounts({
       limitType: limitTypeOf(limitType),
     });
     const state = loadRegistry();
-    const next = listEntries().find(entry => entry.id !== target && isEligible(entry, at));
-    const switched = Boolean(next && next.id !== state.activeId && next.id !== target);
+    const entries = listEntries();
+    // A persisted choice that still has usage stays; a late failure from another
+    // account's call must not move work off it.
+    const persisted = state.activeId && state.activeId !== target ? entries.find(entry => entry.id === state.activeId) : null;
+    const next = persisted && isEligible(persisted, at)
+      ? persisted
+      : entries.find(entry => entry.id !== target && isEligible(entry, at));
+    const switched = Boolean(next && next.id !== state.activeId);
     if (switched) {
       state.activeId = next.id;
       persistRegistry();
@@ -338,6 +346,8 @@ export function createClaudeAccounts({
     if (login) return Promise.resolve(loginFailure('busy'));
     const executable = binaryPath();
     if (!executable) return Promise.resolve(loginFailure('cli-missing'));
+    // Without the user data folder the account could be neither kept nor found again.
+    if (!rootDir()) return Promise.resolve(loginFailure('failed'));
     const id = `acct-${crypto.randomBytes(4).toString('hex')}`;
     const dir = path.join(rootDir(), id);
     try {

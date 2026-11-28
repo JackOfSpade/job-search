@@ -763,7 +763,6 @@ export function SettingsPanel({ isOpen, onClose, settings, updateSetting, update
                 { keys: `${isMac ? '⌘' : 'Ctrl+'}O`, desc: 'Open canvas' },
                 { keys: `${isMac ? '⌘' : 'Ctrl+'}S`, desc: 'Save canvas' },
                 { keys: `${isMac ? '⌘⇧' : 'Ctrl+Shift+'}E`, desc: 'Export PNG' },
-                { keys: `${isMac ? '⌘' : 'Ctrl+'}F`, desc: 'Search' },
                 { keys: '?',                       desc: 'Open settings' },
               ].map(s => (
                 <div key={s.desc} className="flex items-center justify-between py-1">

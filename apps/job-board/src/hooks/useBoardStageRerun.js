@@ -4,7 +4,7 @@ import { BOARD_STAGE_RUN_PREFIX } from '../../../../shared/src/utils/jobBoardCar
 import { isJobWorkflowDeletionPending } from '../../../../shared/src/utils/nodeDeletionLifecycle.js';
 import { BOARD_STAGES } from '../nodes/jobboard/boardStageRerun.js';
 import { EventLogger } from '../../../../shared/src/utils/EventLogger.js';
-import { retainedBoardOwner } from './useBoardOfficialPostingRefresh.js';
+import { boardUnlocked, retainedBoardOwner } from './useBoardOfficialPostingRefresh.js';
 
 // Only the salary stage writes through global node updates. Listings and
 // grouping rebuild the Board's tree with this canvas level's React Flow API,
@@ -85,7 +85,7 @@ export function useBoardStageRerun(options) {
     const inScope = () => (mounted.current || retainedBoardOwner(latest.current, canvasFilePath, nodeId)) && !run.cancelled
       && latest.current.canvasFilePath === canvasFilePath && latest.current.nodeId === nodeId
       && (typeof latest.current.getCurrentFile !== 'function' || latest.current.getCurrentFile() === canvasFilePath)
-      && !isJobWorkflowDeletionPending(nodeId) && !!getNode(nodeId) && !getNode(nodeId)?.data?.locked;
+      && !isJobWorkflowDeletionPending(nodeId) && boardUnlocked(getNode(nodeId));
     const active = () => runRef.current === run && inScope();
     try {
       setProgress({ stage, queued: true });

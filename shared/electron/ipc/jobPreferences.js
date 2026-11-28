@@ -918,7 +918,7 @@ export async function screenJobRolesByTitle({
   }
 
   // ── Step 2: snippet pass, for unsure jobs that have a usable description ──
-  const snippetRows = [];
+  let snippetRows = [];
   pool.forEach((job, index) => {
     if (!snippetPass || verdictsByIndex[index]?.outcome !== 'unclear') return;
     const snippet = roleScreenSnippet(job);
@@ -932,16 +932,17 @@ export async function screenJobRolesByTitle({
   if (snippetRows.length > 0 && verdictStore && typeof verdictStore.lookupSnippets === 'function') {
     try {
       const saved = await verdictStore.lookupSnippets(targetsKey, snippetRows.map(row => row.snippetKey));
-      for (let position = snippetRows.length - 1; position >= 0; position -= 1) {
-        const hit = saved.get(snippetRows[position].snippetKey);
-        if (!hit) continue;
+      const unanswered = snippetRows.filter(row => {
+        const hit = saved.get(row.snippetKey);
+        if (!hit) return true;
         if (hit.outcome === 'mismatch') {
-          verdictsByIndex[snippetRows[position].index] = { outcome: 'mismatch', reason: hit.reason, via: 'snippet' };
+          verdictsByIndex[row.index] = { outcome: 'mismatch', reason: hit.reason, via: 'snippet' };
           snippetDropped += 1;
         }
-        snippetRows.splice(position, 1);
         snippetSaved += 1;
-      }
+        return false;
+      });
+      snippetRows = unanswered;
     } catch { /* saved answers are an optimization only */ }
   }
   const snippetAnswers = [];
@@ -2353,7 +2354,10 @@ export function validateJobPreferenceResearchBatchSubmission(value, { requests, 
 
 export function parseJobPreferenceResearchSections(rawResearch, expectedResearchIds) {
   try { return parseJobPreferenceResearchSectionsCore(rawResearch, expectedResearchIds); } catch (error) {
-    const problems = diagnoseMarkedSections(rawResearch, { expectedIds: expectedResearchIds, label: 'RESEARCH', idPattern: '[a-f0-9]{24}', caseInsensitive: false, outsideTextAllowed: true, ordered: true, decoratedLookalikes: true });
+    // Same id grammar as the parser's markers: research ids are `research-<hex>`
+    // (researchIdForRequest), so a bare-hex pattern read every valid marker as
+    // malformed and reported every section missing.
+    const problems = diagnoseMarkedSections(rawResearch, { expectedIds: expectedResearchIds, label: 'RESEARCH', idPattern: '[a-z0-9-]+', caseInsensitive: false, outsideTextAllowed: true, ordered: true, decoratedLookalikes: true });
     if (!problems.length) throw error;
     throw validationFailure({ error, code: error.code ?? null, validationDiagnostic: error.validationDiagnostic, details: problems.map(p => p.line), ruleIds: problems.map(p => p.correctionRuleId) });
   }

@@ -66,6 +66,17 @@ export async function compareCareerSnapshotTexts(currentSnapshotId, previousSnap
   return differences;
 }
 
+// A checkpoint I/O failure after the run's sidecars are already gone must come
+// back as a failed cleanup result, as discardOwnedJobRun reports it, rather than
+// throwing past the continuation cleanup that follows it.
+async function removeRunCheckpointReportingFailure(canvasFilePath, nodeId, runId) {
+  try {
+    return await removeDescriptionRecoveryCheckpoint(canvasFilePath, nodeId, runId);
+  } catch (error) {
+    return { removed: false, reason: 'cleanup-failed', error: error?.message || String(error) };
+  }
+}
+
 export function registerCoreHandlers(ctx) {
   const { handleSafe, ipcMain, compileCareerSnapshot } = ctx;
   // This acknowledgement is the durable admission boundary for analysis
@@ -1076,7 +1087,7 @@ Return a JSON object with four arrays of search query strings:
     // subsequent recovery banner unable to Solve its own deferred listings.
     // Only a fully committed, cleanup-cleared terminal transaction may retire it.
     const checkpointCleanup = completion?.ok === true && completion?.cleared === true
-      ? await removeDescriptionRecoveryCheckpoint(canvasFilePath, nodeId, runId)
+      ? await removeRunCheckpointReportingFailure(canvasFilePath, nodeId, runId)
       : { removed: false, reason: 'terminal-not-finalized' };
     const checkpointCleared = checkpointCleanup?.removed === true
       || (checkpointCleanup?.removed === false && !checkpointCleanup?.reason);
@@ -1145,7 +1156,7 @@ Return a JSON object with four arrays of search query strings:
       ? admission.value
       : { ok: false, cleared: false, operationAuthorityMismatch: true };
     if (admission.admitted && discarded?.ok === true) {
-      const checkpointCleanup = await removeDescriptionRecoveryCheckpoint(canvasFilePath, nodeId, runId);
+      const checkpointCleanup = await removeRunCheckpointReportingFailure(canvasFilePath, nodeId, runId);
       discarded = { ...discarded, checkpointCleanup, ok: checkpointCleanup?.reason !== 'cleanup-failed' };
     }
     if (discarded?.ok === true && discarded?.cleared === true) {

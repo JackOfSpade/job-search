@@ -31,11 +31,15 @@ function normalizeRegistry(value) {
   const registry = { version: 1, coordinators: {} };
   const source = value && typeof value === 'object' && value.coordinators && typeof value.coordinators === 'object' && !Array.isArray(value.coordinators)
     ? value.coordinators : {};
-  for (const [id, entry] of Object.entries(source).slice(0, MAX_COORDINATORS)) {
-    if (!validId(id) || !entry || typeof entry !== 'object' || !Array.isArray(entry.members)) continue;
-    const members = [...new Set(entry.members.filter(validId))].slice(0, MAX_MEMBERS);
-    registry.coordinators[id] = { members, updatedAt: Number(entry.updatedAt) || 0 };
-  }
+  const valid = Object.entries(source)
+    .filter(([id, entry]) => validId(id) && entry && typeof entry === 'object' && Array.isArray(entry.members))
+    .map(([id, entry]) => [id, { members: [...new Set(entry.members.filter(validId))].slice(0, MAX_MEMBERS), updatedAt: Number(entry.updatedAt) || 0 }]);
+  // Past the cap, the least recently updated Coordinators go. A newly published
+  // one is added last, so cutting by file order would drop it on the next read.
+  const kept = valid.length > MAX_COORDINATORS
+    ? new Set([...valid].sort((a, b) => b[1].updatedAt - a[1].updatedAt).slice(0, MAX_COORDINATORS).map(([id]) => id))
+    : null;
+  for (const [id, entry] of valid) if (!kept || kept.has(id)) registry.coordinators[id] = entry;
   return registry;
 }
 
@@ -61,9 +65,11 @@ export async function publishJobCoordinator({ coordinatorId, members } = {}) {
   if (!file) throw new Error('The shared app data folder is not available.');
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
   return withCrossProcessLock(`${file}.lock`, async () => {
-    const registry = await readJobCoordinatorRegistry();
-    if (members === null) delete registry.coordinators[coordinatorId];
-    else registry.coordinators[coordinatorId] = { members: [...new Set(members.filter(validId))].slice(0, MAX_MEMBERS), updatedAt: Date.now() };
+    const read = await readJobCoordinatorRegistry();
+    if (members === null) delete read.coordinators[coordinatorId];
+    else read.coordinators[coordinatorId] = { members: [...new Set(members.filter(validId))].slice(0, MAX_MEMBERS), updatedAt: Date.now() };
+    // Apply the cap before writing, so the file and its mirror never hold more than it.
+    const registry = normalizeRegistry(read);
     const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
     try {
       await fs.promises.writeFile(temp, JSON.stringify(registry), 'utf8');

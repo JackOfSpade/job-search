@@ -359,6 +359,15 @@ export default [
       assert.deepEqual(applied.horizonBySource, {});
       assert.ok(Date.now() - started < 2000, 'a hung read is abandoned at the time limit');
       assert.equal(hung.summary().unavailableReason, 'timeout');
+      // A plan abandoned at the deadline that finishes later never reports a lowering it did not apply.
+      let releaseRecords;
+      const late = new Promise((resolve) => { releaseRecords = resolve; });
+      const { coverage: slow } = makeCoverage({ timeoutMs: 30, loadRecords: () => late });
+      assert.deepEqual((await slow.plan()).horizonBySource, {});
+      releaseRecords({ ok: true, byListingKey: RECORDS, rows: RECORDS.size, durationMs: 1 });
+      await new Promise(resolve => setTimeout(resolve, 20));
+      assert.equal(slow.summary().unavailableReason, 'timeout');
+      assert.equal(slow.summary().platforms.linkedin?.lowered, false, 'the late plan does not rewrite the saved summary');
       assert.equal(makeCoverage({ mirrorActive: () => false }).coverage.summary().unavailableReason, null, 'before planning there is nothing to report');
     },
   },

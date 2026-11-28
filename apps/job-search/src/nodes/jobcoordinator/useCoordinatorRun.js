@@ -62,6 +62,14 @@ export function useCoordinatorRun({
   }, [id, updateGlobal]);
 
   /** Everything this Coordinator ends up with reaches the stream, however it got there. */
+  // A run that ends before every platform finished (Stop, or stopping a saved search) leaves the
+  // unfinished platforms' cards on "Searching…". Clear only those; finished platforms keep their counts.
+  const resetInFlightSourceCards = useCallback(() => {
+    document.dispatchEvent(new CustomEvent('job-source-progress-reset', {
+      detail: { hubId: id, clearPersistedProgress: true, onlyInFlight: true },
+    }));
+  }, [id]);
+
   const sendListings = useCallback(async ({ jobs, jobRunId, finished = false }) => {
     if (!canvasFilePath || !jobRunId || !window.electronAPI?.sendSearchListings) return null;
     const live = getNode(id)?.data || {};
@@ -198,6 +206,14 @@ export function useCoordinatorRun({
     });
     addToast({ title: 'Job Search Coordinator', description: message, type: 'error' });
   }, [addToast, write]);
+
+  // A run that returns early after it was queued or began preparing (nothing due, a newer
+  // claim, a commit that never landed) must not leave the card showing a wait it no longer has.
+  // A cancelled run is left alone: Stop and quit write the card's state themselves.
+  const releaseTransientState = useCallback((priorState, cancelled) => {
+    if (cancelled() || !['queued', 'interpreting-preferences'].includes(hubStateRef.current)) return;
+    write({ hubState: priorState, queuedModuleRun: null });
+  }, [write]);
 
   /** Prepare each member in turn: a member's AI step may be a manual hand-off, one at a time. */
   const prepareMembers = useCallback(async (admitted, { manualAiRunId, cancelled }) => {
@@ -427,7 +443,12 @@ export function useCoordinatorRun({
       // decides it. A member with nothing due sits the run out; nothing due
       // anywhere refuses the run like a solo click would.
       const cooldown = recovered
-        ? { dueByMember: recovered.dueByMember, unionDue: [...new Set(Object.values(recovered.dueByMember).flat())] }
+        ? {
+          dueByMember: recovered.dueByMember,
+          unionDue: [...new Set(Object.values(recovered.dueByMember).flat())],
+          earliestNextEligibleAt: null,
+          careerChangeNote: '',
+        }
         : await planMemberCooldowns(admission.members, {
           compareCareerSnapshots: window.electronAPI?.compareCareerSnapshots
             ? (args) => window.electronAPI.compareCareerSnapshots(args)
@@ -442,17 +463,20 @@ export function useCoordinatorRun({
         }
       }
       if (cooldown.unionDue.length === 0) {
-        const nextAt = new Date(cooldown.earliestNextEligibleAt).toLocaleString();
+        // A saved pre-search step records no next-eligible time, so it names none.
+        const nextAtSentence = Number.isFinite(cooldown.earliestNextEligibleAt)
+          ? ` The next one can run after ${new Date(cooldown.earliestNextEligibleAt).toLocaleString()}.`
+          : '';
+        const careerChangeNote = cooldown.careerChangeNote || '';
         addToast({
           title: 'Already searched in the last 24 hours',
-          description: `Every selected job site finished a search in the last 24 hours. The next one can run after ${nextAt}.${cooldown.careerChangeNote}`,
+          description: `Every selected job site finished a search in the last 24 hours.${nextAtSentence}${careerChangeNote}`,
           type: 'info',
         });
         EventLogger.log(`[JobCoordinator][${id}] Every member's platforms were scraped in the last 24 hours — nothing scraped`);
         return outcome('not-ready', {
           reason: 'platforms-recently-scraped',
-          error: 'Every selected job platform finished a scrape in the last 24 hours. '
-            + `The next one can run after ${nextAt}.${cooldown.careerChangeNote}`,
+          error: `Every selected job platform finished a scrape in the last 24 hours.${nextAtSentence}${careerChangeNote}`,
         });
       }
       const admitted = admission.members.filter(member => (cooldown.dueByMember[member.memberId] || []).length > 0);
@@ -607,10 +631,11 @@ export function useCoordinatorRun({
       admissionRef.current = false;
       if (token) guard.finish(token);
       lease?.release?.();
+      releaseTransientState(priorState, cancelled);
       // A run that ended unfinished (or was refused for a saved one) leaves a checkpoint to offer.
       void refreshResumeOffer();
     }
-  }, [addToast, canvasFilePath, cards, data, epoch, failRun, refreshResumeOffer, settleSearch, getEdges, getNode, getNodes, id, moduleRunQueue, operation, prepareMembers, updateGlobal, write, guard, jobRunIdRef]);
+  }, [addToast, canvasFilePath, cards, data, epoch, failRun, refreshResumeOffer, releaseTransientState, settleSearch, getEdges, getNode, getNodes, id, moduleRunQueue, operation, prepareMembers, updateGlobal, write, guard, jobRunIdRef]);
 
   /**
    * Continue the saved run with the briefs it started with, or finish it with
@@ -725,9 +750,12 @@ export function useCoordinatorRun({
         }
         throw new Error(result?.error || 'Resuming the saved search failed');
       }
-      return await settleSearch({
+      const settled = await settleSearch({
         result, careerSnapshotId: identity.careerSnapshotId, enabledSourceIds: payload.enabledSourceIds, cancelled, finishReason,
       });
+      // Stopping a saved search ends it here: platforms it never finished must not keep showing "Searching…".
+      if (finishReason === 'user-finished-partial' && !cancelled()) resetInFlightSourceCards();
+      return settled;
     } catch (error) {
       if (cancelled() || isNodeDeletedAbort(error)) return outcome('cancelled');
       EventLogger.error(`[JobCoordinator][${id}] Resume failed:`, error);
@@ -737,9 +765,42 @@ export function useCoordinatorRun({
       admissionRef.current = false;
       if (token) guard.finish(token);
       lease?.release?.();
+      releaseTransientState(priorState, cancelled);
       void refreshResumeOffer();
     }
-  }, [canvasFilePath, cards, data, epoch, failRun, getNode, guard, id, jobRunIdRef, moduleRunQueue, operation, refreshResumeOffer, resumeOffer, settleSearch, updateGlobal, write]);
+  }, [canvasFilePath, cards, data, epoch, failRun, getNode, guard, id, jobRunIdRef, moduleRunQueue, operation, refreshResumeOffer, releaseTransientState, resetInFlightSourceCards, resumeOffer, settleSearch, updateGlobal, write]);
+
+  /**
+   * Stop a saved run that gathered no listings. There is nothing to finish with, so its checkpoint
+   * is removed under a destructive clear receipt and the next Run starts fresh. Scan dates are not
+   * moved: no platform's coverage was committed.
+   */
+  const discardEmptySavedRun = useCallback(async () => {
+    const offer = resumeOffer;
+    if (!offer?.runId || !canvasFilePath || admissionRef.current) return { success: false };
+    admissionRef.current = true;
+    try {
+      const clear = await window.electronAPI?.clearJobAnalysisOperation?.({ canvasFilePath, hubId: id });
+      const authority = clear?.cleared === true && clear?.receipt ? clear.receipt : null;
+      const discarded = authority
+        ? await window.electronAPI?.discardJobRun?.({ canvasFilePath, nodeId: id, runId: offer.runId, operationAuthority: authority })
+        : null;
+      if (discarded?.ok !== true) {
+        addToast({ title: 'Stop was not completed', description: 'The saved search could not be removed safely, so it was kept.', type: 'error' });
+        return { success: false };
+      }
+      EventLogger.log(`[JobCoordinator][${id}] Stopped the saved run ${offer.runId}, which had gathered no listings`);
+      resetInFlightSourceCards();
+      return { success: true };
+    } catch (error) {
+      EventLogger.error(`[JobCoordinator][${id}] Stopping the saved run failed:`, error);
+      addToast({ title: 'Stop was not completed', description: error?.message || 'The saved search was kept.', type: 'error' });
+      return { success: false, error: error?.message };
+    } finally {
+      admissionRef.current = false;
+      void refreshResumeOffer();
+    }
+  }, [addToast, canvasFilePath, id, refreshResumeOffer, resetInFlightSourceCards, resumeOffer]);
 
   /** Stop: durable pause on the backend, then back to rest. The saved run stays on disk. */
   const stop = useCallback(async ({ cause = 'user-stopped' } = {}) => {
@@ -770,10 +831,11 @@ export function useCoordinatorRun({
     operation.revoke();
     setPrepStatus(null);
     write({ hubState: live.lastRunSummary ? 'done' : 'empty', queuedModuleRun: null, errorMessage: null });
+    resetInFlightSourceCards();
     // The stopped run is now a saved one: offer to continue it.
     void refreshResumeOffer();
     return { success: true };
-  }, [addToast, canvasFilePath, epoch, getNode, id, moduleRunQueue, operation, refreshResumeOffer, write, jobRunIdRef]);
+  }, [addToast, canvasFilePath, epoch, getNode, id, moduleRunQueue, operation, refreshResumeOffer, resetInFlightSourceCards, write, jobRunIdRef]);
 
   /** Quit: a Coordinator holding a run pauses it durably, like a Job Search card does. */
   const pauseForQuit = useCallback(async (options = {}) => {
@@ -798,7 +860,7 @@ export function useCoordinatorRun({
 
   return {
     syncRefsFromNode,
-    run, stop, resumeRun, pauseForQuit, resumeOffer, startupOffer, refreshResumeOffer, finishRun, finishRunRef, guard, prepStatus,
+    run, stop, resumeRun, discardEmptySavedRun, pauseForQuit, resumeOffer, startupOffer, refreshResumeOffer, finishRun, finishRunRef, guard, prepStatus,
     refs: { scrapeWarningsRef, pendingJobsRef, gatheredCountRef, jobRunIdRef, hubStateRef, warningOverridesRef, skippedDuringSearchRef },
     sendListings,
   };

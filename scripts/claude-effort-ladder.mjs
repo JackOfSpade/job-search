@@ -177,6 +177,15 @@ function readRunLogEvents(runsDir) {
 
 const atOf = event => (Number.isFinite(event?.at) ? event.at : Date.parse(event?.at) || 0);
 
+/** The records of the newest `keep` jobs ({ start, record } per jobId), oldest first. */
+function newestJobRecords(newestPerJob, keep) {
+  return [...newestPerJob.values()]
+    .sort((a, b) => atOf(b.start) - atOf(a.start) || a.record.id.localeCompare(b.record.id))
+    .slice(0, keep)
+    .sort((a, b) => atOf(a.start) - atOf(b.start) || a.record.id.localeCompare(b.record.id))
+    .map(entry => entry.record);
+}
+
 function editorialCost(runId, costs) {
   const value = costs.get(runId);
   return Number.isFinite(value) ? value : null;
@@ -239,11 +248,7 @@ export async function captureEditorialRecords(runsDir, { limit = DEFAULT_EDITORI
     if (!previous || atOf(start) >= atOf(previous.start)) newestPerJob.set(start.jobId, { start, record });
   }
   stats.jobs = newestPerJob.size;
-  const chosen = [...newestPerJob.values()]
-    .sort((a, b) => atOf(b.start) - atOf(a.start) || a.record.id.localeCompare(b.record.id))
-    .slice(0, keep)
-    .sort((a, b) => atOf(a.start) - atOf(b.start) || a.record.id.localeCompare(b.record.id))
-    .map(entry => entry.record);
+  const chosen = newestJobRecords(newestPerJob, keep);
   stats.kept = chosen.length;
   return { records: chosen, stats };
 }
@@ -322,11 +327,7 @@ export function captureStageRecords(runsDir, { stage = '', limit = DEFAULT_STAGE
     if (!previous || atOf(start) >= atOf(previous.start)) newestPerJob.set(start.jobId, { start, record });
   }
   stats.jobs = newestPerJob.size;
-  const chosen = [...newestPerJob.values()]
-    .sort((a, b) => atOf(b.start) - atOf(a.start) || a.record.id.localeCompare(b.record.id))
-    .slice(0, keep)
-    .sort((a, b) => atOf(a.start) - atOf(b.start) || a.record.id.localeCompare(b.record.id))
-    .map(entry => entry.record);
+  const chosen = newestJobRecords(newestPerJob, keep);
   stats.kept = chosen.length;
   return { records: chosen, stats };
 }
@@ -910,7 +911,7 @@ export function createCaptureCallText({
       let missDetail = null;
       let storedAnswer = null;
       if (!stored || typeof stored.answer !== 'string') {
-        missDetail = null;
+        // A plain miss: no stored answer for this key.
       } else if (stored.valid === false) {
         missDetail = 'the stored row is marked valid:false';
       } else {
@@ -997,7 +998,7 @@ export function createCaptureCallText({
           const text = typeof reply?.text === 'string' ? reply.text : '';
           let cellValid = true;
           let error = null;
-          try { await acceptAnswer(modules, { task, answer: text, responseSchema, responseValidator }); } catch (failure) { cellValid = false; error = errorMessage(failure); }
+          try { await acceptAnswer(modules, { task, answer: text, responseSchema, responseValidator, plannerPrompt: prompt }); } catch (failure) { cellValid = false; error = errorMessage(failure); }
           row = {
             recordId, key, task, config: config.id, rep, ok: true, valid: cellValid, error,
             costUsd: Number.isFinite(reply?.costUsd) ? reply.costUsd : null,

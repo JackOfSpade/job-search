@@ -100,6 +100,20 @@ export default [
     },
   },
   {
+    name: 'Marketplace: a request the caller cancelled throws instead of returning a result that could be checkpointed',
+    async run() {
+      const original = globalThis.fetch;
+      const controller = new AbortController();
+      const cancel = new Error('Node deleted');
+      globalThis.fetch = async () => { controller.abort(cancel); throw cancel; };
+      try {
+        for (const fetcher of [fetchAptDecoComps, fetchPriceChartingComps, fetchReverbListings]) {
+          await assert.rejects(() => fetcher('mid century sofa', controller.signal), error => error === cancel);
+        }
+      } finally { globalThis.fetch = original; }
+    },
+  },
+  {
     // Measured 2026-11-05 by running the real extractors on the April fixtures in scripts/fixtures (no real saved rows exist).
     name: 'Marketplace fields: healthy fixtures read clean, with the measured yields',
     run() {

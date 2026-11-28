@@ -257,6 +257,25 @@ export default [
     },
   },
   {
+    name: 'Indeed: an object-valued snippet or location without the expected sub-field is empty, never "[object Object]"',
+    run() {
+      const jobs = extractIndeedJobsFromHtml('<html><body></body></html>', [{
+        jobkey: 'abc123def4567890', title: 'Engineer', company: 'Acme',
+        location: { unexpected: 'shape' }, snippet: { unexpected: 'shape' }, pubDate: 1767225600000,
+      }]);
+      // The description-less JSON row has no DOM card, so it is gated out;
+      // what matters is that the junk text never made it look described.
+      assert.equal(jobs.length, 0);
+      const described = extractIndeedJobsFromHtml('<html><body></body></html>', [{
+        jobkey: 'abc123def4567890', title: 'Engineer', company: 'Acme',
+        location: { unexpected: 'shape' }, snippet: { text: 'Builds things.' },
+      }]);
+      assert.equal(described.length, 1);
+      assert.equal(described[0].location, '');
+      assert.equal(described[0].snippet, 'Builds things.');
+    },
+  },
+  {
     name: 'Dice key harvest: a miss after scripts were read alarms through the real refresh, a found key clears it, and an unloaded page stays silent',
     async run() {
       const KEY = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';

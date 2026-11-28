@@ -32,6 +32,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isPathInside, resolveThroughExistingParentSync } from './lib/outside-repo.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const SCANNED_TREES = Object.freeze([
@@ -168,6 +169,7 @@ export function scanForLeaks(text, {
     .map(token => ({ token, pattern: tokenPattern(normalize(token)) }));
   const grams = ngramWords > 0 ? [...oracleNgrams(text, ngramWords)].filter(gram => !ignored.some(phrase => ` ${phrase} `.includes(` ${gram} `))) : [];
   const gramSet = new Set(grams);
+  const gramStarts = new Set(grams.map(gram => gram.split(' ', 1)[0]));
   const findings = [];
   for (const tree of trees) {
     for (const file of walk(path.join(root, tree), root)) {
@@ -188,6 +190,8 @@ export function scanForLeaks(text, {
       for (const match of content.matchAll(/[\p{L}\p{N}]+/gu)) stream.push({ word: match[0].toLowerCase(), offset: match.index });
       let first = null; const lines = []; let count = 0;
       for (let index = 0; index + ngramWords <= stream.length; index += 1) {
+        // Most windows start with a word no oracle n-gram starts with; skip them before joining.
+        if (!gramStarts.has(stream[index].word)) continue;
         const gram = stream.slice(index, index + ngramWords).map(entry => entry.word).join(' ');
         if (!gramSet.has(gram)) continue;
         first ??= gram; count += 1;
@@ -207,8 +211,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   // The scanned root defaults to this repository; a test points it at a fixture tree.
   const scanRoot = path.resolve(process.env.CAREER_ORACLE_SCAN_ROOT || ROOT);
-  const resolvedOracle = path.resolve(oraclePath);
-  if (resolvedOracle.startsWith(`${ROOT}${path.sep}`) || resolvedOracle.startsWith(`${scanRoot}${path.sep}`)) {
+  // Real paths, so a symlink outside the repository cannot point the gate at a file inside it.
+  const resolvedOracle = resolveThroughExistingParentSync(oraclePath);
+  if ([ROOT, scanRoot].some(tree => isPathInside(resolvedOracle, resolveThroughExistingParentSync(tree)))) {
     console.error('The oracle file must live outside the repository.');
     process.exit(2);
   }

@@ -7,6 +7,15 @@ export function createPrefixedManualAiRunId(prefix, nodeId) {
   return `${prefix}:${nodeId}:${entropy}`;
 }
 
+// True when a prefixed run id names a different node as its owner. A Job Search
+// Coordinator runs its AI steps under a member's node id but with its own run
+// id; that run is the Coordinator's to resume, cancel or discard, never the member's.
+export function isManualAiRunOwnedByOtherNode(runId, prefix, nodeId) {
+  if (typeof runId !== 'string' || !nodeId) return false;
+  const [runPrefix, ownerId] = runId.split(':');
+  return runPrefix === prefix && Boolean(ownerId) && ownerId !== nodeId;
+}
+
 export function rememberBoundedRunId(runIds, runId, limit = 32) {
   if (!(runIds instanceof Set) || !runId) return;
   runIds.add(runId);

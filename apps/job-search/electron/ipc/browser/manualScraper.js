@@ -57,13 +57,8 @@ import {
   CONTENT_TIMEOUT_MS,
   UNLIMITED_PAGE_BACKSTOP,
   UNLIMITED_JOB_BACKSTOP,
-  DESC_CHANGE_POLL_MS,
-  DESC_CHANGE_TIMEOUT_MS,
-  DESC_RETRY_PAUSE_MS,
-  DESC_CLICK_DELAY_MS,
   SITE_CHANGED_ABORT_THRESHOLD,
   DESC_STALE_THRESHOLD,
-  DETAIL_BLOCK_COOLDOWNS_MS,
   detailBlockCooldownMs,
   DETAIL_BLOCK_MAX_REPROBES,
   DETAIL_BLOCK_WARNING_CODES,
@@ -82,8 +77,6 @@ import {
   splitPrefilledPostings,
   didDetailBlockReprobeRecover,
   composeDetailBlockReprobeResult,
-  CONTENT_SELECTORS,
-  NEXT_PAGE_SELECTORS,
   HARD_NAVIGATION_PAGER_SOURCES,
   SCROLL_SOURCES,
   DESC_CONFIGS,
@@ -96,7 +89,6 @@ import {
   providerTotalShortfallRecoveryReceipt,
   zipRecruiterProviderTotalShortfallWarning,
   WALK_GUARD_MAX,
-  WALK_GUARD_DETAIL_MAX_CHARS,
   WALK_GUARD_KINDS,
   appendWalkGuard,
 } from '../../../../../shared/electron/ipc/browser/manualScraper/walkRules.js';
@@ -206,8 +198,6 @@ export {
   resetChallengeLoopMemory,
   sourceRefusedSolvedChecks,
 } from '../../../../../shared/electron/ipc/browser/manualScraper/pageReadiness.js';
-import {
-} from './manualScraper/googleApply.js';
 export {
   selectGoogleApplyUrl,
   normalizeGoogleApplyOptions,
@@ -293,66 +283,17 @@ import {
 } from '../../../../../shared/electron/ipc/stealthBrowser.js';
 import { logger } from '../../../../../shared/electron/logger.js';
 import { partitionByPageTitleScreen } from '../../../../../shared/electron/ipc/jobs/pageTitleScreen.js';
-import { GOOGLE_POSTED_TEXT_PATTERN } from './googlePostedDate.js';
 import { isProfileLockCollision } from '../../../../../shared/electron/ipc/browserLaunchTelemetry.js';
 import { humanDelay } from '../../../../../shared/electron/utils/humanDelay.js';
-import { CA_PROVINCES, US_STATES } from '../../../../../shared/src/utils/jobLocation.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { HARD_BLOCK_RETRY_WAIT_MS } from '../../../../../shared/src/utils/jobSourceWarningPolicy.js';
-import { JOB_COLLECTION_AUTO_LIMITS, resolveJobsPerPlatform, resolvePageCeiling } from '../../../../../shared/src/utils/jobCollectionLimits.js';
+import { resolveJobsPerPlatform, resolvePageCeiling } from '../../../../../shared/src/utils/jobCollectionLimits.js';
 import { isBackgroundE2E, backgroundE2EDisabledError } from '../../../../../shared/electron/utils/backgroundE2e.js';
-import { LISTING_LIVENESS_RULES } from '../../../../../shared/electron/ipc/listingLiveness.js';
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /** Lowercased hostname, or '' for anything unparseable. Never throws. */
 function safeUrlHost(rawUrl) {
   try { return new URL(String(rawUrl || '')).hostname.toLowerCase(); } catch { return ''; }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ── Description expansion ─────────────────────────────────────────────────────
 // Clicks each job card and captures the full description from the side panel.
@@ -448,23 +389,6 @@ export async function enrichResolvedJobDescriptions(page, jobs, sourceId, signal
     clearManualScraperTelemetry('finished');
   }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ── Detached list page recovery ──────────────────────────────────────────────
 /**

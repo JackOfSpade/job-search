@@ -52,7 +52,8 @@ export function segmentCircleIntersections(a, b, C, R) {
 /**
  * Pixel-erase a single stroke against the eraser circle at C with radius R.
  * Uses true line-circle intersections so erasure is continuous (not chunk-like).
- * Returns an array of sub-strokes (each is { ...stroke, points: [...] }).
+ * Returns an array of sub-strokes (each is { ...stroke, points: [...] }), or
+ * `[stroke]` itself when the eraser did not cut it.
  */
 export function pixelEraseStroke(stroke, C, R, halfStroke = 0) {
   const pts = strokePoints(stroke);
@@ -66,7 +67,10 @@ export function pixelEraseStroke(stroke, C, R, halfStroke = 0) {
   let prevInside = insideCircle(pts[0]);
   if (!prevInside) current.push(pts[0]);
 
-  const strokeId = stroke.id || generateId();
+  // A legacy stroke is a bare points array; its pieces become `{ id, points }`
+  // objects rather than spreading the array's indices into them.
+  const base = Array.isArray(stroke) ? {} : stroke;
+  const strokeId = base.id || generateId();
 
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i], b = pts[i + 1];
@@ -79,7 +83,7 @@ export function pixelEraseStroke(stroke, C, R, halfStroke = 0) {
         current.push(b);
       } else {
         // Entering or staying inside — commit current sub-stroke
-        if (current.length >= 2) result.push({ ...stroke, id: `${strokeId}-erased-${generateId()}`, points: current });
+        if (current.length >= 2) result.push({ ...base, id: `${strokeId}-erased-${generateId()}`, points: current });
         current = [];
       }
       prevInside = bIn;
@@ -92,7 +96,7 @@ export function pixelEraseStroke(stroke, C, R, halfStroke = 0) {
       if (!prevInside) {
         // Going inside: add crossing point, commit sub-stroke
         current.push(cross);
-        if (current.length >= 2) result.push({ ...stroke, id: `${strokeId}-erased-${generateId()}`, points: current });
+        if (current.length >= 2) result.push({ ...base, id: `${strokeId}-erased-${generateId()}`, points: current });
         current = [];
       } else {
         // Coming out: start new sub-stroke from crossing
@@ -106,7 +110,7 @@ export function pixelEraseStroke(stroke, C, R, halfStroke = 0) {
 
       // End the current sub-stroke at the entry point
       current.push(enter);
-      if (current.length >= 2) result.push({ ...stroke, id: `${strokeId}-erased-${generateId()}`, points: current });
+      if (current.length >= 2) result.push({ ...base, id: `${strokeId}-erased-${generateId()}`, points: current });
 
       // Start a new sub-stroke from the exit point
       current = [exit, b];
@@ -114,6 +118,12 @@ export function pixelEraseStroke(stroke, C, R, halfStroke = 0) {
     }
   }
 
-  if (current.length >= 2) result.push({ ...stroke, id: `${strokeId}-erased-${generateId()}`, points: current });
+  // A stroke the eraser never cut (it passed nearby or only grazed it) comes
+  // back as the same object, so the caller sees no change and the stroke keeps
+  // its id instead of being re-created on every eraser move.
+  if (result.length === 0 && current.length === pts.length && current.every((point, index) => point === pts[index])) {
+    return [stroke];
+  }
+  if (current.length >= 2) result.push({ ...base, id: `${strokeId}-erased-${generateId()}`, points: current });
   return result;
 }

@@ -243,6 +243,28 @@ export default [
     },
   },
   {
+    name: 'official-posting missing-text trail keeps its proof codes when a full trail is compacted',
+    async run() {
+      await withStore(async ({ store, root }) => {
+        const others = ['free-lead', 'careers-page', 'ats-adapter', 'json-ld', 'structured-proof', 'domain-proof', 'salary-anchor',
+          'description-anchor', 'quoted-match', 'cache-hit', 'recent-miss', 'worker-research', 'title-mismatch', 'location-mismatch',
+          'employer-mismatch', 'tenant-unproven', 'poster-tenant', 'salary-mismatch', 'no-anchor', 'invalid-quotes', 'ambiguous',
+          'closed', 'unreadable', 'stub-text', 'no-resolution', 'reverified', 'material-jd-change', 'closure-page-read',
+          'page-unreadable', 'judge-location-equivalent', 'judge-title-split'];
+        const trail = ['semantic-match-v1', ...others];
+        assert.equal(trail.length, 32);
+        const job = row(); const record = await store.save(job, { officialPosting: posting({ trail }), description: TEXT });
+        await fs.unlink(textPath(root, record.officialPosting.contentHash));
+        const view = await officialPostingView({ ...job, officialPosting: record.officialPosting }, { store });
+        assert.equal(view.description, job.snippet);
+        const saved = (await store.find(job)).officialPosting.trail;
+        assert.ok(saved.length <= 32);
+        assert.ok(saved.includes('official-text-missing'));
+        assert.ok(saved.includes('semantic-match-v1'), 'a full trail must not drop its semantic proof to make room');
+      });
+    },
+  },
+  {
     name: 'official-posting missing text is refetched again after a failed fetch but not after a page that answered with other text',
     async run() {
       await withStore(async ({ store, root }) => {

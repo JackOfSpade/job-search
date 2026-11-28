@@ -203,15 +203,12 @@ export function createJobRoleScreenVerdictStore(dir, { maxEntries = ROLE_SCREEN_
 
   async function write(entries) {
     // Keep the most recently used entries only.
-    let rows = [...entries.entries()];
-    if (rows.length > maxEntries) {
-      rows.sort((a, b) => b[1].usedAt - a[1].usedAt);
-      rows = rows.slice(0, maxEntries);
+    if (entries.size > maxEntries) {
+      const rows = [...entries.entries()].sort((a, b) => b[1].usedAt - a[1].usedAt).slice(0, maxEntries);
       entries.clear();
       for (const [key, value] of rows) entries.set(key, value);
     }
-    const doc = { version: VERSION, entries: rows.map(([key, value]) => [key, value.outcome, value.reason, value.usedAt, value.companies]) };
-    await atomicWriteFile(file, `${JSON.stringify(doc)}\n`, {
+    await atomicWriteFile(file, `${JSON.stringify(docOf(entries))}\n`, {
       fs,
       mkdir: true,
       flag: null,

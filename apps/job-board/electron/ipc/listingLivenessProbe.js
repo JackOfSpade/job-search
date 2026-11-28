@@ -539,8 +539,10 @@ export async function checkListingForGeneration({
     aborted(signal);
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
     const answer = validateListingLivenessResponse(parsed, members).rows[0];
-    const store = calibrationStore || getListingLivenessCalibrationStore();
-    await store.recordAiAnswer?.({ ruleKey, evidence, verdict: answer.verdict, now: now() });
+    try {
+      const store = calibrationStore || getListingLivenessCalibrationStore();
+      await store.recordAiAnswer?.({ ruleKey, evidence, verdict: answer.verdict, now: now() });
+    } catch { /* Calibration availability cannot discard a valid page decision. */ }
     aborted(signal);
     const stamped = answer.verdict === 'closed'
       ? withListingClosed(pending, { board, reason: 'ai-confirmed-closed', basis: 'ai', now: new Date(now()) })

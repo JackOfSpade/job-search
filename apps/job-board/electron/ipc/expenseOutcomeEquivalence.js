@@ -2,7 +2,7 @@
 // generalize to work, effort, time, headcount or an accomplished reduction.
 const PURPOSE_RE = /\bto\s+(?:reduce|lower)\s+(?<before>(?:[\p{L}-]+\s+){0,4})(?<noun>expenses?|costs?)\b(?<after>\s+of\s+(?:[\p{L}-]+\s*){1,3})?/iu;
 const INTENT_TRANSFER_RE = /\b(?<actor>we|i|our\s+(?:team|company|organization)|the\s+[\p{L}-]+)\s+(?<bridge>[^.;]{0,100}?)\b(?:decid(?:ed|ing)|plan(?:ned|ning)?|intend(?:ed|ing)?|aim(?:ed|ing)?|chose|choose|sought)\s+to\s+(?<verb>offload|shift|transfer)\b/iu;
-const COST_RE = /\b(?<before>(?:[\p{L}-]+\s+){0,4})(?<noun>expenses?|costs?)\b(?<after>\s+of\s+(?:[\p{L}-]+\s*){1,3})?/giu;
+const COST_RE = /\b(?<before>(?:[\p{L}-]+\s+){0,4})(?<noun>expenses?|costs?)\b(?<after>\s+of\s+(?:[\p{L}-]+\s*){1,3})?/iu;
 const FIRST_PARTY_RE = /^(?:we|i|our\s+(?:team|company|organization))$/iu;
 const ORGANIZATION_RE = /^the\s+(?:team|company|organization|business|agency|district|clinic|library|warehouse|school|hospital|office|department)$/iu;
 // The only outcome nouns are cost and expense. Their modifiers are copied from
@@ -35,7 +35,8 @@ export function supportsExpensePurpose(claimText, boundQuotes) {
   if (!purpose) return false;
   const claimKind = descriptor(purpose.groups);
   const frameStart = Math.max(claim.lastIndexOf('.', purpose.index), claim.lastIndexOf(';', purpose.index), claim.lastIndexOf('!', purpose.index)) + 1;
-  const frame = claim.slice(frameStart, claim.indexOf('.', purpose.index) < 0 ? undefined : claim.indexOf('.', purpose.index));
+  const frameEnd = claim.indexOf('.', purpose.index);
+  const frame = claim.slice(frameStart, frameEnd < 0 ? undefined : frameEnd);
   // The equivalence never supplies a figure or magnitude. The check is local
   // to the cost claim, so a later sentence's unrelated third-party reference
   // cannot be mistaken for "one third" of the expense.
@@ -48,7 +49,6 @@ export function supportsExpensePurpose(claimText, boundQuotes) {
     const tail = quote.slice(intent.index + intent[0].length, intent.index + intent[0].length + 125);
     // The quote must move the expense away, not merely discuss a transfer.
     const cost = COST_RE.exec(tail);
-    COST_RE.lastIndex = 0;
     if (!cost) continue;
     if (descriptor(cost.groups) !== claimKind) continue;
     if (!/\b(?:away|out|off|to\s+(?:(?:a|an|the)\s+)?third[ -]party|to\s+(?:(?:a|an|the)\s+)?(?:another|external|outside))\b/iu.test(quote.slice(intent.index))) continue;

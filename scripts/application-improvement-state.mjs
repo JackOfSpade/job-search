@@ -29,9 +29,15 @@ async function withBigQueryFolders(dataRoot, run) {
     for (const spec of specs) { await openBigQueryFolder(spec, { client }); openedSpecs.push(spec); }
     return await run();
   } finally {
+    // Every opened folder is released, even when an earlier release fails.
     for (const spec of openedSpecs) {
-      const result = await releaseBigQueryFolder(spec, { client, log: line => console.error(line) });
-      if (result.outcome === 'kept') process.exitCode ||= 1;
+      try {
+        const result = await releaseBigQueryFolder(spec, { client, log: line => console.error(line) });
+        if (result.outcome === 'kept') process.exitCode ||= 1;
+      } catch (error) {
+        console.error(`Could not release ${spec.store}: ${error?.message || error}`);
+        process.exitCode ||= 1;
+      }
     }
   }
 }

@@ -50,6 +50,21 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
       void Promise.resolve().then(() => { if (!cancelled) setPlan([]); });
       return undefined;
     }
+    // A terminal result already applied in an earlier process only needs its
+    // sidecar retired; the node mirror is cleared once main confirms it.
+    const acknowledgeTerminalReplay = async (entry, kind, resumeKey) => {
+      const acknowledged = await window.electronAPI?.acknowledgeMarketplaceRecovery?.({
+        canvasFilePath, nodeId: entry.nodeId, kind, runId: entry.runId, inputKey: entry.recovery?.inputKey,
+        appliedProcessEpoch: entry.nodeData?.[resumeKey]?.terminalApplied?.appliedProcessEpoch,
+        reason: 'terminal-state-observed-after-restart',
+      });
+      if (cancelled) return { ...entry, state: 'cancelled' };
+      if (acknowledged?.success && acknowledged?.completed) {
+        updateNodeDataGlobally(entry.nodeId, { [resumeKey]: null });
+        return { ...entry, state: 'terminal-acknowledged' };
+      }
+      return { ...entry, state: 'terminal-ack-deferred', error: acknowledged?.error || acknowledged?.reason };
+    };
     void coordinator.discover({ canvasFilePath, rootNodes: rootNodesRef.current }).then(async (next) => {
       // Nothing has acted on this plan yet: give its claims back so the
       // effect's next run offers the same recoveries instead of losing them.
@@ -72,17 +87,7 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
         if (entry.kind === 'sellhub' && entry.state === 'terminal-replay-ready') {
           if (typeof updateNodeDataGlobally !== 'function') return { ...entry, state: 'update-unavailable' };
           if (terminalMarketplaceReplayDisposition(entry) === 'acknowledge') {
-            const acknowledged = await window.electronAPI?.acknowledgeMarketplaceRecovery?.({
-              canvasFilePath, nodeId: entry.nodeId, kind: 'sellhub', runId: entry.runId, inputKey: entry.recovery?.inputKey,
-              appliedProcessEpoch: entry.nodeData?.marketplaceRunResume?.terminalApplied?.appliedProcessEpoch,
-              reason: 'terminal-state-observed-after-restart',
-            });
-            if (cancelled) return { ...entry, state: 'cancelled' };
-            if (acknowledged?.success && acknowledged?.completed) {
-              updateNodeDataGlobally(entry.nodeId, { marketplaceRunResume: null });
-              return { ...entry, state: 'terminal-acknowledged' };
-            }
-            return { ...entry, state: 'terminal-ack-deferred', error: acknowledged?.error || acknowledged?.reason };
+            return acknowledgeTerminalReplay(entry, 'sellhub', 'marketplaceRunResume');
           }
           const terminal = entry.recovery?.result;
           if (entry.recovery?.phase === 'analysis-result' && terminal?.product) {
@@ -105,17 +110,7 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
         if (entry.kind === 'marketplacestatus' && entry.state === 'terminal-replay-ready') {
           if (typeof updateNodeDataGlobally !== 'function') return { ...entry, state: 'update-unavailable' };
           if (terminalMarketplaceReplayDisposition(entry) === 'acknowledge') {
-            const acknowledged = await window.electronAPI?.acknowledgeMarketplaceRecovery?.({
-              canvasFilePath, nodeId: entry.nodeId, kind: 'marketplace-status', runId: entry.runId, inputKey: entry.recovery?.inputKey,
-              appliedProcessEpoch: entry.nodeData?.marketplaceStatusRunResume?.terminalApplied?.appliedProcessEpoch,
-              reason: 'terminal-state-observed-after-restart',
-            });
-            if (cancelled) return { ...entry, state: 'cancelled' };
-            if (acknowledged?.success && acknowledged?.completed) {
-              updateNodeDataGlobally(entry.nodeId, { marketplaceStatusRunResume: null });
-              return { ...entry, state: 'terminal-acknowledged' };
-            }
-            return { ...entry, state: 'terminal-ack-deferred', error: acknowledged?.error || acknowledged?.reason };
+            return acknowledgeTerminalReplay(entry, 'marketplace-status', 'marketplaceStatusRunResume');
           }
           updateNodeDataGlobally(entry.nodeId, (node) => ({
             marketplaceStatusRunResume: markMarketplaceTerminalApplied(entry.recovery, entry.processEpoch),

@@ -240,4 +240,13 @@ export default [
       assert(filterProvablyOutsideCountryScope(rows, '').dropped === 0, 'no location drops nothing (the unfixed Solve behaviour)');
     },
   },
+  {
+    name: 'job source country scope: a place named like an object property is an ordinary city',
+    run: () => {
+      const parsed = normalizeLocationInput('Constructor');
+      assert(parsed.subdivisionCode === '' && parsed.city === 'Constructor', 'not read as a subdivision');
+      assert(parsed.boardReady === 'Constructor', 'kept verbatim');
+      assert(normalizeLocationInput('New York').subdivisionCode === 'NY', 'a spaced full name still resolves');
+    },
+  },
 ];

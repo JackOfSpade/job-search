@@ -17,6 +17,11 @@ export function retainedBoardOwner(options, canvasFilePath = options.canvasFileP
   return owner?.type === 'jobboard' && !owner.data?.locked;
 }
 
+// One lookup per scope check: a run's late node updaters call it once per card.
+export function boardUnlocked(board) {
+  return !!board && !board.data?.locked;
+}
+
 /** Board-owned metadata work has its own lifetime; it never creates an application. */
 export function useBoardOfficialPostingRefresh(options) {
   const latest = useRef(options);
@@ -86,7 +91,7 @@ export function useBoardOfficialPostingRefresh(options) {
     const inScope = () => (mounted.current || retainedBoardOwner(latest.current, canvasFilePath, nodeId)) && !run.cancelled
       && latest.current.canvasFilePath === canvasFilePath && latest.current.nodeId === nodeId
       && (typeof latest.current.getCurrentFile !== 'function' || latest.current.getCurrentFile() === canvasFilePath)
-      && !isJobWorkflowDeletionPending(nodeId) && !!getNode(nodeId) && !getNode(nodeId)?.data?.locked;
+      && !isJobWorkflowDeletionPending(nodeId) && boardUnlocked(getNode(nodeId));
     const active = () => runRef.current === run && inScope();
     try {
       setProgress({ completed: 0, total: 0, queued: true });

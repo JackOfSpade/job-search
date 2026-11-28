@@ -26,7 +26,7 @@ import { recordBigQueryTiming } from '../../../../../shared/electron/bigquery/bi
 import { parsePostedDate } from '../../../../../shared/electron/ipc/jobDateFilter.js';
 import { archivedPostingRow } from '../../../../../shared/electron/ipc/browser/manualScraper/walkRules.js';
 import {
-  ARCHIVE_ADAPTER_VERSIONS, ARCHIVE_SNAPSHOT_LOOKBACK_MS, CLAIM_PLATFORMS, evaluateArchiveServe, localIsoDay, startOfLocalDay,
+  ARCHIVE_ADAPTER_VERSIONS, ARCHIVE_SNAPSHOT_LOOKBACK_MS, CLAIM_PLATFORMS, classifySnapshotFailure, evaluateArchiveServe, localIsoDay, startOfLocalDay,
 } from './listingArchive.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -207,14 +207,6 @@ export function servedRowsForPlan({ plan, sightings = [], records = new Map(), p
 
 // ---------------------------------------------------------------- run-start read
 
-const failureReason = (message) => {
-  const text = String(message || '');
-  if (/timed out|timeout/i.test(text)) return 'timeout';
-  if (/credential|could not load the default|unauthori[sz]ed|permission|authentication|invalid_grant|not logged in/i.test(text)) return 'no-credentials';
-  if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ETIMEDOUT|network|offline|getaddrinfo|socket hang up/i.test(text)) return 'offline';
-  return 'error';
-};
-
 /**
  * One run's coverage planner. `archiveRun` is the listing archive run (its search keys, pair keys, walk plan and
  * sightings). `plan()` reads the claims and sightings of the considered platforms in one bounded, time-limited step,
@@ -248,11 +240,14 @@ export function createCoverageRun({
     let timer = null;
     try {
       const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve('timeout'), Math.max(1, timeoutMs)); timer.unref?.(); });
-      const work = planInner();
+      const work = planInner(state.perSource);
       const outcome = await Promise.race([work.catch(() => 'error'), deadline]);
       clearTimeout(timer);
       state.planned = true;
       state.ms = Date.now() - started;
+      // An abandoned plan keeps running in the background; the summary reports it as it stood at the deadline,
+      // never as a lowering that was applied.
+      if (outcome === 'timeout') state.perSource = structuredClone(state.perSource);
       const failed = outcome === 'timeout' || outcome === 'error';
       recordBigQueryTiming({ kind: 'coverage-read', ms: state.ms, ok: !failed, count: considered.length, ...(failed ? { reason: outcome } : {}) });
       if (failed) { state.unavailableReason = outcome === 'error' ? 'error' : 'timeout'; return empty(); }
@@ -260,12 +255,12 @@ export function createCoverageRun({
     } catch (error) {
       clearTimeout(timer);
       state.planned = true;
-      state.unavailableReason = failureReason(error?.message);
+      state.unavailableReason = classifySnapshotFailure(error?.message);
       return empty();
     }
   };
 
-  async function planInner() {
+  async function planInner(perSource) {
     const applied = empty();
     const since = new Date(startedAt - ARCHIVE_SNAPSHOT_LOOKBACK_MS).toISOString();
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || null;
@@ -279,8 +274,8 @@ export function createCoverageRun({
     for (const [sourceId, result] of loadedBySource) {
       if (!result) continue;
       state.loaded.set(sourceId, result);
-      const entry = state.perSource[sourceId] = { applied: enabled.has(sourceId), pairs: 0, pairsWithClaim: 0, claims: result.ok ? result.claims.length : 0, sightings: result.ok ? result.sightings.length : 0, lowered: false, wouldLowerDays: 0, reason: null, reasons: {} };
-      if (!result.ok) { entry.reason = `snapshot-${failureReason(result.error)}`; continue; }
+      const entry = perSource[sourceId] = { applied: enabled.has(sourceId), pairs: 0, pairsWithClaim: 0, claims: result.ok ? result.claims.length : 0, sightings: result.ok ? result.sightings.length : 0, lowered: false, wouldLowerDays: 0, reason: null, reasons: {} };
+      if (!result.ok) { entry.reason = `snapshot-${classifySnapshotFailure(result.error)}`; continue; }
       if (result.truncated) { entry.reason = 'snapshot-truncated'; continue; }
       // A pair without a search key cannot be proven, and a source has one horizon.
       if (allEligiblePairs(sourceId).some(index => !archiveRun.hasPairKey(sourceId, index))) { entry.reason = 'pair-without-key'; continue; }
@@ -310,7 +305,7 @@ export function createCoverageRun({
       if (needed.size > 0) {
         let loaded = null;
         try { loaded = await loadRecords({ platform: sourceId, listingKeys: [...needed], since, timeoutMs }); } catch { loaded = null; }
-        if (!loaded?.ok) { entry.reason = `records-${failureReason(loaded?.error)}`; continue; }
+        if (!loaded?.ok) { entry.reason = `records-${classifySnapshotFailure(loaded?.error)}`; continue; }
         records = loaded.byListingKey || new Map();
       }
       const servedByPair = new Map();

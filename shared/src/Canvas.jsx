@@ -361,9 +361,13 @@ export function Canvas() {
 
   const customFitView = useCustomFitView(reactFlowWrapper, nodes, drawings, isNavigationAnimatingRef);
 
-  const workflowCurrentFileRef = useRef(null);
-  const getWorkflowCurrentFile = useCallback(() => workflowCurrentFileRef.current, []);
-  const { pauseWorkflowsForQuit, releaseQuitPause } = useQuitWorkflowPause({ navigation, getCurrentFile: getWorkflowCurrentFile });
+  // Queued work may outlive an individual card view (for example while a job
+  // branch is collapsed). Expose a stable accessor so that work resumes beside
+  // the canvas's *current* file after Save As, rather than a stale closure.
+  // The quit pause below reads it too, so it is declared before persistence.
+  const currentFileRef = useRef(null);
+  const getCurrentFile = useCallback(() => currentFileRef.current, []);
+  const { pauseWorkflowsForQuit, releaseQuitPause } = useQuitWorkflowPause({ navigation, getCurrentFile });
   const {
     saveCanvas, loadCanvas, exportCanvasToPNG,
     hasUnsavedChanges, setHasUnsavedChanges, currentFile, setCurrentFile,
@@ -381,7 +385,7 @@ export function Canvas() {
     isAnimatingRef: isNavigationAnimatingRef,
     updateSetting,
   });
-  React.useLayoutEffect(() => { workflowCurrentFileRef.current = currentFile; }, [currentFile]);
+  React.useLayoutEffect(() => { currentFileRef.current = currentFile; }, [currentFile]);
 
   useCanvasInitialization({
     nodes, edges, drawings, currentFile, setCurrentFile, hasUnsavedChanges, setHasUnsavedChanges,
@@ -401,15 +405,6 @@ export function Canvas() {
     hydrated: !loadState.active,
     updateNodeDataGlobally: navigation.updateNodeDataGlobally,
   });
-
-  // Queued work may outlive an individual card view (for example while a job
-  // branch is collapsed). Expose a stable accessor so that work resumes beside
-  // the canvas's *current* file after Save As, rather than a stale closure.
-  const currentFileRef = useRef(currentFile);
-  React.useLayoutEffect(() => {
-    currentFileRef.current = currentFile;
-  }, [currentFile]);
-  const getCurrentFile = useCallback(() => currentFileRef.current, []);
 
   // Exposes currentFile to descendants (e.g. JobSearchNode) alongside the
   // navigation helpers via the same context, avoiding a second provider.
@@ -875,10 +870,7 @@ export function Canvas() {
     // persist style when the user customized at least one text/link node, since
     // pure document-node updates (e.g. backgroundColor only) shouldn't override
     // the remembered text style.
-    const targetTypes = customizeTargetIds
-      .map(id => nodes.find(n => n.id === id)?.type)
-      .filter(Boolean);
-    if (targetTypes.some(t => t === 'text' || t === 'link')) {
+    if (nodes.some(n => targetIds.has(n.id) && (n.type === 'text' || n.type === 'link'))) {
       const styleFields = {};
       for (const k of ['fontSize', 'fontFamily', 'textColor', 'backgroundColor']) {
         if (updates[k] !== undefined) styleFields[k] = updates[k];

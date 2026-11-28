@@ -307,17 +307,6 @@ export function buildCalibratedScore(score, fitAssessment) {
   };
 }
 
-/**
- * Normalize one fresh scoring batch before it reaches card construction. This
- * is intentionally exported as a pure seam: semantic validation failures must
- * count as visible placeholders, not quietly retain the provider's raw score.
- */
-/**
- * Rescores, once, the eligible rows whose official text materially differs from
- * the scrape they were scored on. Elsewhere a second score would only re-roll
- * noise: repeat scoring of identical text moved scores about as much as the
- * official text did. A failed rescore keeps the original score and is counted.
- */
 /** One career record's scoring pass, outside any Search snapshot. A row with no valid score comes back in `failed`. */
 export async function scoreRowsOnCareerRecord({ jobs, careerSnapshotId, nodeId, signal, callScore, runGapReview, readPinned, attemptKind }) {
   const pinned = await readPinned({ careerSnapshotId });
@@ -347,6 +336,12 @@ export async function scoreRowsOnCareerRecord({ jobs, careerSnapshotId, nodeId, 
 
 export { scoreRowsOnCareerRecord as __scoreRowsOnCareerRecordForReplay };
 
+/**
+ * Rescores, once, the eligible rows whose official text materially differs from
+ * the scrape they were scored on. Elsewhere a second score would only re-roll
+ * noise: repeat scoring of identical text moved scores about as much as the
+ * official text did. A failed rescore keeps the original score and is counted.
+ */
 export async function rescoreMaterialOfficialText({ rows, indexes, counts, nodeId, signal, callScore, runGapReview, readPinned }) {
   const targets = indexes.filter(index => {
     const posting = normalizeOfficialPosting(rows[index]?.officialPosting);
@@ -460,6 +455,11 @@ export async function runGapReviewPass(scoredJobs, { postingJob, candidateText, 
   return { telemetry, attempted: true };
 }
 
+/**
+ * Normalize one fresh scoring batch before it reaches card construction. This
+ * is intentionally exported as a pure seam: semantic validation failures must
+ * count as visible placeholders, not quietly retain the provider's raw score.
+ */
 export function prepareLiveScoringResults(rawScores, batch, options = {}) {
   const raw = Array.isArray(rawScores) ? rawScores : [];
   const jobs = Array.isArray(batch) ? batch : [];
@@ -537,14 +537,6 @@ export function mergeRecoveredScoreRows(alignedScores, recoveryIndices, recovere
   return merged;
 }
 
-/**
- * Validate one manual job-scoring submission against the locally reindexed
- * batch shown in its handoff prompt. The first handoff may be partial so the
- * caller can immediately open the existing targeted recovery for only missing
- * or evidence-invalid rows. The targeted recovery itself is strict: keeping
- * that smaller request pending gives the person a precise correction loop
- * instead of silently persisting placeholders.
- */
 // One plain-language remedy per scoring rule. The rejection banner used to
 // repeat a single evidence-reuse sentence whatever actually failed, which told
 // a person to fix a rule their rows never broke.
@@ -558,6 +550,14 @@ export const SCORING_REQUIREMENT_EVIDENCE_FIXES = Object.freeze({
   'scoring.score-invalid': 'give matchScore as an integer from 0 to 100',
 });
 
+/**
+ * Validate one manual job-scoring submission against the locally reindexed
+ * batch shown in its handoff prompt. The first handoff may be partial so the
+ * caller can immediately open the existing targeted recovery for only missing
+ * or evidence-invalid rows. The targeted recovery itself is strict: keeping
+ * that smaller request pending gives the person a precise correction loop
+ * instead of silently persisting placeholders.
+ */
 export function validateJobScoringSubmissionCore(value, batch, {
   candidateText = '',
   candidateRoles = [],
@@ -1137,7 +1137,7 @@ export function explainScoreRow(score, job, options = {}) {
   const add = (ruleId, entity = '') => findings.push({ ruleId, entity });
   const validScore = !!score && typeof score === 'object' && Number.isInteger(score.matchScore) && score.matchScore >= 0 && score.matchScore <= 100;
   if (!validScore) add('scoring.score-invalid');
-  for (const path of (hasRequiredScoringEvidenceBlank(score) ? blankScoringEvidencePaths(score) : [])) add('scoring.evidence-blank', path);
+  for (const path of blankScoringEvidencePaths(score)) add('scoring.evidence-blank', path);
   const quotes = new Map();
   for (const field of ['requirementAssessments', 'materialGaps']) for (const [i, row] of (Array.isArray(score?.[field]) ? score[field] : []).entries()) {
     const path = `${field}.${i}`, quote = String(row?.jobEvidence || '').normalize('NFC').replace(/\s+/gu, ' ').trim().toLocaleLowerCase();

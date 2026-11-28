@@ -138,6 +138,14 @@ function csvEscape(v) {
   return /[,"]/.test(s) ? `"${s}"` : s;
 }
 
+// The whole v1 file for these rows: header, one line per row, trailing newline.
+function historyCsvV1(rows) {
+  const body = rows
+    .map(r => [r.seen_date, r.source, r.company, r.title, r.location || '', r.url].map(csvEscape).join(','))
+    .join('\n');
+  return `${HEADER}\n${body}\n`;
+}
+
 function parseCsvLine(line) {
   const out = [];
   let cur = '', inQ = false;
@@ -400,15 +408,7 @@ async function appendJobsHistoryLocked(canvasFilePath, filePath, jobs) {
     // URL collision is conclusive only when the visible listing identity also
     // agrees. False negatives merely re-show a duplicate; false positives hide
     // a genuine opportunity, so URL conflicts deliberately fail open.
-    const seenOwners = new Map();
-    const addOwner = (key, owner) => {
-      const owners = seenOwners.get(key) || [];
-      owners.push(owner);
-      seenOwners.set(key, owners);
-    };
-    for (const r of fresh) {
-      for (const k of dedupKeysFor(r)) addOwner(k, r);
-    }
+    const seenOwners = buildKeyIndex(fresh);
 
     const today = new Date().toISOString().slice(0, 10);
     const newRows = [];
@@ -453,7 +453,7 @@ async function appendJobsHistoryLocked(canvasFilePath, filePath, jobs) {
         batchKeys.add(k);
         batchKeyOwners.set(k, job);
       });
-      keys.forEach(k => addOwner(k, job));
+      addToKeyIndex(seenOwners, job);
       newRows.push({
         seen_date: today,
         source: String(job.source || ''),
@@ -472,13 +472,7 @@ async function appendJobsHistoryLocked(canvasFilePath, filePath, jobs) {
     const unreadable = readStats.unreadable || 0;
     if (newRows.length === 0 && pruned === 0 && unreadable === 0) return { written: 0, pruned: 0, skips };
 
-    const all = [...fresh, ...newRows];
-    const body = all
-      .map(r => [r.seen_date, r.source, r.company, r.title, r.location || '', r.url].map(csvEscape).join(','))
-      .join('\n');
-    const content = `${HEADER}\n${body}\n`;
-
-    await atomicWriteHistory(filePath, content);
+    await atomicWriteHistory(filePath, historyCsvV1([...fresh, ...newRows]));
 
     return { written: newRows.length, pruned, unreadable, skips };
   } catch (err) {
@@ -496,18 +490,18 @@ async function appendJobsHistoryLocked(canvasFilePath, filePath, jobs) {
 export function createSeenListingMatcher(historyRows) {
   const rows = Array.isArray(historyRows) ? historyRows : [];
   if (rows.length === 0) return () => false;
-  const historyByKey = new Map();
-  for (const row of rows) {
-    for (const key of dedupKeysFor(row)) {
-      const matches = historyByKey.get(key) || [];
-      matches.push(row);
-      historyByKey.set(key, matches);
-    }
-  }
-  return job => dedupKeysFor(job).some((key) => {
-    const matches = historyByKey.get(key);
-    if (!matches?.length) return false;
-    return !key.startsWith('u:') || matches.some(row => appearsToBeSameListing(row, job));
+  const historyByKey = buildKeyIndex(rows);
+  return job => Boolean(firstMatchedHistoryKey(historyByKey, job));
+}
+
+// The first of a job's dedup keys that an earlier row holds. A URL key counts
+// only when that row's visible listing fields agree too, so a shared or
+// poisoned normalized URL never hides a different title/company/location.
+function firstMatchedHistoryKey(historyByKey, job) {
+  return dedupKeysFor(job).find((key) => {
+    const rows = historyByKey.get(key);
+    if (!rows?.length) return false;
+    return !key.startsWith('u:') || rows.some(row => appearsToBeSameListing(row, job));
   });
 }
 
@@ -564,24 +558,12 @@ export function dedupAgainstHistory(jobs, historyRows) {
   // conclusive only when source/title/company/location also agree; otherwise
   // fail open and keep the candidate so a provider's reused URL cannot silently
   // hide a genuinely different opportunity.
-  const historyByKey = new Map();
-  for (const r of historyRows) {
-    for (const k of dedupKeysFor(r)) {
-      const rows = historyByKey.get(k) || [];
-      rows.push(r);
-      historyByKey.set(k, rows);
-    }
-  }
+  const historyByKey = buildKeyIndex(historyRows);
   const kept = [];
   let removed = 0;
   const samples = [];
   for (const job of jobs) {
-    const keys = dedupKeysFor(job);
-    const matchedKey = keys.find((key) => {
-      const rows = historyByKey.get(key);
-      if (!rows?.length) return false;
-      return !key.startsWith('u:') || rows.some(row => appearsToBeSameListing(row, job));
-    });
+    const matchedKey = firstMatchedHistoryKey(historyByKey, job);
     if (matchedKey) {
       removed++;
       if (samples.length < MAX_DEDUP_SAMPLES) {
@@ -655,6 +637,14 @@ export function briefKeyFor(kind, member = {}) {
   return '';
 }
 
+// The whole v2 file for these rows, in the same shape as historyCsvV1.
+function historyCsvV2(rows) {
+  const body = rows
+    .map(r => [r.seen_date, r.source, r.company, r.title, r.location || '', r.url, r.brief, r.state, r.briefKey].map(csvEscape).join(','))
+    .join('\n');
+  return `${HEADER_V2}\n${body}\n`;
+}
+
 function parseHistoryV2(content) {
   const lines = String(content || '').split(/\r?\n/).filter(l => l.length > 0);
   const out = [];
@@ -690,15 +680,17 @@ export async function loadJobsHistoryV2(canvasFilePath) {
   }
 }
 
+function addToKeyIndex(index, row) {
+  for (const key of dedupKeysFor(row)) {
+    const list = index.get(key) || [];
+    list.push(row);
+    index.set(key, list);
+  }
+}
+
 function buildKeyIndex(rows) {
   const index = new Map();
-  for (const row of rows) {
-    for (const key of dedupKeysFor(row)) {
-      const list = index.get(key) || [];
-      list.push(row);
-      index.set(key, list);
-    }
-  }
+  for (const row of rows) addToKeyIndex(index, row);
   return index;
 }
 
@@ -772,18 +764,10 @@ async function appendHistoryV2(canvasFilePath, rows, { brief, briefKey } = {}, s
           replaced += 1;
         }
         added.push(incoming);
-        for (const key of dedupKeysFor(incoming)) {
-          const list = index.get(key) || [];
-          list.push(incoming);
-          index.set(key, list);
-        }
+        addToKeyIndex(index, incoming);
       }
       if (added.length === 0 && pruned === 0) return { written: 0, pruned: 0, replaced: 0 };
-      const all = [...fresh.filter(live), ...added.filter(live)];
-      const body = all
-        .map(r => [r.seen_date, r.source, r.company, r.title, r.location || '', r.url, r.brief, r.state, r.briefKey].map(csvEscape).join(','))
-        .join('\n');
-      await atomicWriteHistory(filePath, `${HEADER_V2}\n${body}\n`);
+      await atomicWriteHistory(filePath, historyCsvV2([...fresh.filter(live), ...added.filter(live)]));
       return { written: added.length, pruned, replaced };
     });
   } catch (err) {
@@ -874,21 +858,16 @@ async function readTextOrNull(file) {
 function mergeStrayV1(baseText, strayText) {
   const existing = baseText === null ? [] : parseHistoryV1(baseText);
   const fresh = existing.filter(r => isWithinAge(r.seen_date));
-  const owners = new Map();
-  const addOwner = (row) => { for (const key of dedupKeysFor(row)) { const list = owners.get(key) || []; list.push(row); owners.set(key, list); } };
-  fresh.forEach(addOwner);
+  const owners = buildKeyIndex(fresh);
   const added = [];
   for (const row of parseHistoryV1(strayText).filter(r => isWithinAge(r.seen_date))) {
-    const keys = dedupKeysFor(row);
-    if (!keys.length) continue;
-    const hit = keys.some(key => (owners.get(key) || []).some(owner => !key.startsWith('u:') || appearsToBeSameListing(owner, row)));
-    if (hit) continue;
+    if (!dedupKeysFor(row).length) continue;
+    if (firstMatchedHistoryKey(owners, row)) continue;
     added.push(row);
-    addOwner(row);
+    addToKeyIndex(owners, row);
   }
   if (!added.length) return null;
-  const body = [...fresh, ...added].map(r => [r.seen_date, r.source, r.company, r.title, r.location || '', r.url].map(csvEscape).join(',')).join('\n');
-  return { text: `${HEADER}\n${body}\n`, added: added.length };
+  return { text: historyCsvV1([...fresh, ...added]), added: added.length };
 }
 
 const isReceiptRow = row => row && ['source', 'company', 'title', 'location', 'url'].every(key => typeof row[key] === 'string');
@@ -942,17 +921,10 @@ function mergeStrayV2(baseText, strayText) {
       matched.forEach(row => removed.add(row));
     }
     added.push(incoming);
-    for (const key of dedupKeysFor(incoming)) {
-      const list = index.get(key) || [];
-      list.push(incoming);
-      index.set(key, list);
-    }
+    addToKeyIndex(index, incoming);
   }
   if (!added.length) return null;
-  const body = [...fresh.filter(live), ...added.filter(live)]
-    .map(r => [r.seen_date, r.source, r.company, r.title, r.location || '', r.url, r.brief, r.state, r.briefKey].map(csvEscape).join(','))
-    .join('\n');
-  return { text: `${HEADER_V2}\n${body}\n`, added: added.length };
+  return { text: historyCsvV2([...fresh.filter(live), ...added.filter(live)]), added: added.length };
 }
 
 /**

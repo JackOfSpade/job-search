@@ -3277,6 +3277,14 @@ export default [
           && !envelopeRejectedFallback.includes('run `small-duplicate-effective`'),
         'an owned legacy fallback retains the warning that its modern primary rejected a metadata envelope');
 
+        // The same warning must survive when the owned legacy fallback is itself
+        // oversized and is verified from its bounded metadata envelope only.
+        fs.writeFileSync(pathsFor(hubId).legacyCanvasJsonPath, oversizedPayload(metadataFor(hubId, 'legacy-envelope-after-rejection')), 'utf8');
+        const envelopeRejectedMetadataFallback = buildJobRecoverySnapshot(canvas, new Set([hubId]), new Set([hubId]));
+        assert(envelopeRejectedMetadataFallback.includes('ownership-verified report metadata only (bounded prefix)')
+          && envelopeRejectedMetadataFallback.includes('⚠️ modern report metadata envelope rejected before legacy fallback'),
+        'a metadata-only owned legacy fallback retains the warning that its modern primary rejected a metadata envelope');
+
         const validAgain = metadataFor(hubId, 'envelope-valid-again');
         writeSnapshot(hubId, oversizedPayload(validAgain));
         const nonFirstSecond = metadataFor(secondHubId, 'envelope-nonfirst-second');
@@ -4747,6 +4755,26 @@ export default [
       assert(section.includes('appBundle: none'), 'a cleared pointer is stated, not omitted');
       assert(section.includes('appBundle: unknown ('), 'a status that is not a closed word is not echoed');
       assert(!section.includes('PRIVATE_FOLDER') && !section.includes('PRIVATE_STATUS'), 'no path or free text reaches the report');
+    },
+  },
+{
+    name: 'Node Diagnostics error and status text cannot leak a path or URL token, or split its table row',
+    run: () => {
+      const nodes = [
+        { id: 'hub-err', type: 'sellhub', data: { errorMessage: "ENOENT open '/Users/jack/PRIVATE_DIR/x.json' | next\nline" } },
+        { id: 'card-status', type: 'marketplacecard', data: { statusMessage: 'fetch https://shop.example.test/item?token=SECRET_TOKEN failed' } },
+      ];
+      const report = generateMarkdown({
+        description: 'Why the error?', nodes, edges: [], drawings: [], frontEndState: {},
+        nodeInternals: nodes.map(node => ({ id: node.id, type: node.type, position: { x: 0, y: 0 }, selected: false })),
+        nodeComponentStates: [], eventLogs: [], filterCode: 'FULL',
+      }).markdown;
+      const section = report.split('## Node Diagnostics')[1]?.split('\n## ')[0] || '';
+      assert(section.includes('err: ENOENT open'), 'the error is still shown');
+      assert(section.includes('statusMsg: fetch https://shop.example.test/'), 'the status keeps the URL identity');
+      assert(!section.includes('PRIVATE_DIR') && !section.includes('SECRET_TOKEN'), 'paths and query tokens are redacted');
+      const errRow = section.split('\n').find(line => line.includes('err: ENOENT'));
+      assert(errRow && errRow.includes('\\| next line'), 'a pipe is escaped and a newline does not split the row');
     },
   },
 {

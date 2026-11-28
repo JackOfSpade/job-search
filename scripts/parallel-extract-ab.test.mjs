@@ -31,6 +31,8 @@ test('parseArgs rejects unknown flags, unknown arms, bad numbers and an --out in
   assert.throws(() => parseArgs([]), /--canvas/u);
   assert.throws(() => parseArgs(['--canvas', 'c.json']), /--out/u);
   assert.throws(() => parseArgs(['--canvas', 'c.json', '--out', fileURLToPath(new URL('../scripts/out', import.meta.url))]), /outside the repo/u);
+  // A folder whose name starts with '..' is still inside the repo.
+  assert.throws(() => parseArgs(['--canvas', 'c.json', '--out', fileURLToPath(new URL('../..private-out', import.meta.url))]), /outside the repo/u);
 });
 
 test('titleHit needs 60% of the title words of 3+ letters', () => {

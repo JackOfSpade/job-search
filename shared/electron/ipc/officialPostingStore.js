@@ -5,7 +5,7 @@ import { atomicWriteFile } from '../utils/atomicWrite.js';
 import { sourceJobKey } from '../../src/utils/jobIdentity.js';
 import { googleJobsDocumentId } from '../../src/utils/jobListingUrl.js';
 import { atomicWriteJson, ensureDirectoryWithinRoot } from '../utils/pathSafety.js';
-import { OFFICIAL_LEVELS, TEXT_LEVELS, normalizeOfficialPosting } from './officialPostingFields.js';
+import { OFFICIAL_LEVELS, TEXT_LEVELS, boundedOfficialPostingTrail, normalizeOfficialPosting } from './officialPostingFields.js';
 import { coreTitle, locationsCompatible } from './officialPostingMatch.js';
 import { officialPostingConsolidatedMemberShapes, officialPostingSemanticProofMatches } from './officialPostingSemantic.js';
 import { strictEmployerEqual } from './officialSourceHosts.js';
@@ -363,7 +363,7 @@ export async function officialPostingView(job, { store, refetch, requireSemantic
   try { description = await store.readText(posting.contentHash); missing = description === null; } catch { description = null; }
   if (missing) description = await restoreMissingText(record, store, refetch);
   if (typeof description !== 'string') {
-    const failed = { ...posting, trail: [...new Set([...(posting.trail || []), 'official-text-missing'])].slice(-32) };
+    const failed = { ...posting, trail: boundedOfficialPostingTrail([...(posting.trail || []), 'official-text-missing']) };
     try { await store.save(job, { officialPosting: failed, expectedRecord: record }); } catch { /* A storage fault still falls back to the scraped listing. */ }
     return scrapedView(job, failed);
   }

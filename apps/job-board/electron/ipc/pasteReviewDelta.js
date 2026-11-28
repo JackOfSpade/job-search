@@ -759,6 +759,19 @@ export function applyPasteDocumentPatches(documents, patches) {
 
 // --- review merge ------------------------------------------------------
 
+// The delta's own list comes straight from a pasted response. An entry that
+// is not an {id, ...} object names no slot to fill, so it is reported by its
+// position, the same way every other defect in a round is reported, rather
+// than thrown on while the list is indexed.
+function deltaEntriesById(deltaList, label, errors) {
+  const byId = new Map();
+  (Array.isArray(deltaList) ? deltaList : []).forEach((entry, index) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) errors.push(`${label} at position ${index} supplied by the delta must be an object with an id.`);
+    else byId.set(entry.id, entry);
+  });
+  return byId;
+}
+
 // Merges one list of {id, ...} entries by id: the delta's entry wins where
 // supplied, the prior review's entry carries forward otherwise, and a slot
 // neither side carries is reported by name rather than silently dropped —
@@ -776,10 +789,10 @@ export function applyPasteDocumentPatches(documents, patches) {
 // `priorList` IS the canonical id source here. A future second caller of this
 // function must re-check that same premise before reusing it as-is.
 function mergeById(priorList, deltaList, label) {
-  const priorById = new Map((Array.isArray(priorList) ? priorList : []).map(entry => [entry.id, entry]));
-  const deltaById = new Map((Array.isArray(deltaList) ? deltaList : []).map(entry => [entry.id, entry]));
-  const ids = (Array.isArray(priorList) ? priorList : []).map(entry => entry.id);
   const errors = [];
+  const priorById = new Map((Array.isArray(priorList) ? priorList : []).map(entry => [entry.id, entry]));
+  const deltaById = deltaEntriesById(deltaList, label, errors);
+  const ids = (Array.isArray(priorList) ? priorList : []).map(entry => entry.id);
   const merged = ids.map(id => {
     if (deltaById.has(id)) return deltaById.get(id);
     if (priorById.has(id)) return priorById.get(id);
@@ -845,12 +858,12 @@ function mergeGradedCriteria(priorList, deltaList, criteriaCatalog, staleSinceBa
     if (document === 'bundle') return Boolean(staleSinceBaseline?.resume) || Boolean(staleSinceBaseline?.coverLetter);
     return false;
   };
+  const errors = [];
   const priorById = new Map((Array.isArray(priorList) ? priorList : []).map(entry => [entry.id, entry]));
-  const deltaById = new Map((Array.isArray(deltaList) ? deltaList : []).map(entry => [entry.id, entry]));
+  const deltaById = deltaEntriesById(deltaList, 'qualityReview.criteria entry', errors);
   const ids = catalog.length
     ? catalog.map(criterion => criterion?.id)
     : (Array.isArray(priorList) ? priorList : []).map(entry => entry.id);
-  const errors = [];
   const merged = ids.map(id => {
     if (deltaById.has(id)) return deltaById.get(id);
     if (!priorById.has(id)) {

@@ -131,11 +131,33 @@ async function forgetBoardStreamHolds({ storePath, nodeId, streamId = null, root
   try {
     const previous = (await readJobListingStreamHolds(root))[scope] || {};
     const next = streamId ? Object.fromEntries(Object.entries(previous).filter(([id]) => id !== streamId)) : {};
-    if (!sameHolds(previous, next) && await setJobListingStreamHolds(root, scope, next, { now: Date.now() })) boardHasHolds.set(storePath, Object.keys(next).length > 0);
-    else if (sameHolds(previous, next)) boardHasHolds.set(storePath, Object.keys(next).length > 0);
+    if (sameHolds(previous, next) || await setJobListingStreamHolds(root, scope, next, { now: Date.now() })) boardHasHolds.set(storePath, Object.keys(next).length > 0);
   } catch (error) {
     logger.warn(`[BoardIntake][${nodeId}] stream holds not removed: ${error?.message || error}`);
   }
+}
+
+/**
+ * Write fetched-back text over trimmed rows (compare and set, in the
+ * serialized append): only a row still the one fetched for (same mark, time
+ * and marker) is written, whole when its text came back (`restored`: key →
+ * job), marked unavailable when it did not. Returns the rows written.
+ */
+async function writeBackRestoredRows(storePath, rows, restored) {
+  const snapshot = new Map(rows.map(row => [row.key, row]));
+  const at = Date.now();
+  const { appended } = await appendBoardListingRecordsWith(storePath, (current) => {
+    const records = [];
+    for (const [key, was] of snapshot) {
+      const row = current.rows.get(key);
+      if (!row || row.mark !== was.mark || row.at !== was.at || JSON.stringify(row.job?.bodyTrim) !== JSON.stringify(was.job.bodyTrim)) continue;
+      // The row is the one fetched for, so its restored job is its whole job.
+      const job = restored.get(key);
+      records.push(boardRowRecord({ ...row, job: job || { ...row.job, bodyTrim: { ...row.job.bodyTrim, unavailable: { at } } } }));
+    }
+    return records;
+  }, { now: at });
+  return appended;
 }
 
 let bodySourcesCache = null;
@@ -372,18 +394,7 @@ export function registerBoardIntakeHandlers(ctx) {
       overrideRestoreNotBefore.set(storePath, Date.now() + BOARD_OVERRIDE_RESTORE_RETRY_MS);
       throw error;
     }
-    const snapshot = new Map(rows.map(row => [row.key, row]));
-    const at = Date.now();
-    const { appended } = await appendBoardListingRecordsWith(storePath, (current) => {
-      const records = [];
-      for (const [key, was] of snapshot) {
-        const row = current.rows.get(key);
-        if (!row || row.mark !== was.mark || row.at !== was.at || JSON.stringify(row.job?.bodyTrim) !== JSON.stringify(was.job.bodyTrim)) continue;
-        const job = restored.get(key);
-        records.push(boardRowRecord({ ...row, job: job || { ...row.job, bodyTrim: { ...row.job.bodyTrim, unavailable: { at } } } }));
-      }
-      return records;
-    }, { now: at });
+    const appended = await writeBackRestoredRows(storePath, rows, restored);
     const gone = rows.length - restored.size;
     logger.info(`[BoardIntake][${nodeId}] Board preferences read every saved listing: the text of ${restored.size} listing(s) came back from BigQuery and is kept on this computer until they are cleared`);
     if (gone > 0) logger.warn(`[BoardIntake][${nodeId}] the text of ${gone} listing(s) is no longer in BigQuery; they are left out of the preference check`);
@@ -403,19 +414,7 @@ export function registerBoardIntakeHandlers(ctx) {
     if (rows.length === 0) return null;
     const run = (async () => {
       const fetched = await restoreBodies(rows);
-      const snapshot = new Map(rows.map(row => [row.key, row]));
-      const at = Date.now();
-      const { appended } = await appendBoardListingRecordsWith(storePath, (current) => {
-        const records = [];
-        for (const [key, was] of snapshot) {
-          const row = current.rows.get(key);
-          if (!row || row.mark !== was.mark || row.at !== was.at || JSON.stringify(row.job?.bodyTrim) !== JSON.stringify(was.job.bodyTrim)) continue;
-          // The row is the one fetched for (same mark, time and marker), so its restored job is its whole job.
-          const job = fetched.restored.get(key);
-          records.push(boardRowRecord({ ...row, job: job || { ...row.job, bodyTrim: { ...row.job.bodyTrim, unavailable: { at } } } }));
-        }
-        return records;
-      }, { now: at });
+      const appended = await writeBackRestoredRows(storePath, rows, fetched.restored);
       if (appended > 0) logger.info(`[BoardIntake][${nodeId}] brought back the text of ${fetched.restored.size} hidden listing(s) that now list a location of a shown card`);
       return appended;
     })().catch((error) => {

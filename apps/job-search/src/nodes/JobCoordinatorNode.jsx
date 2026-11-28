@@ -143,9 +143,16 @@ function ActiveCoordinator({ id, data }) {
     });
     return () => EventLogger.unregisterNodeState(id);
   }, [data.locked, id, preSearchVisible, resumeFinishedWithSaved, resumeFound, resumeStage, resumeVisible]);
-  const handleFinishWithSaved = useCallback(() => {
-    void resumeRun({ finishWithSavedListings: true, onVerified: resumeSourceProgress });
-  }, [resumeRun, resumeSourceProgress]);
+  // Stop scrape: end the saved search so the next Run starts fresh. Listings it gathered were already
+  // streamed to the Board, so the run is finished with them; a run that gathered none is removed.
+  const { discardEmptySavedRun } = coordinatorRun;
+  const handleStopScrape = useCallback(() => {
+    if (Math.max(0, Number(resumeOffer?.gatheredCount) || 0) > 0) {
+      void resumeRun({ finishWithSavedListings: true, onVerified: resumeSourceProgress });
+    } else {
+      void discardEmptySavedRun();
+    }
+  }, [discardEmptySavedRun, resumeOffer, resumeRun, resumeSourceProgress]);
   // In sources-ready the retry is the finish that failed; a fresh run there would wipe the gathered listings.
   const handleRetry = useCallback(() => {
     if (hubState === 'sources-ready') void coordinatorRun.finishRun({ reason: 'all-blocks-resolved' });
@@ -217,7 +224,7 @@ function ActiveCoordinator({ id, data }) {
           finishedWithSaved={resumeOffer.collectionDisposition === 'user-finished-partial'}
           locked={!!data.locked}
           onResume={handleResume}
-          onFinishWithSaved={handleFinishWithSaved}
+          onStopScrape={handleStopScrape}
           focusResume={!!startupOffer && startupOffer.runId === resumeOffer.runId}
         />
       )}

@@ -409,7 +409,8 @@ export async function verifySellMonitorLogin(platformId, { signal = null } = {})
     // positive logged-in evidence. Flag when the body shows no logged-in marker and the
     // HTML is shell-sized, so the bug report surfaces a possible false-positive
     // 'connected' (with the smoking-gun <title>) instead of it reading as confirmed.
-    const hasLoggedInMarker = LOGGED_IN_BODY_TOKENS.some(s => lastVisibleText.toLowerCase().includes(s));
+    const lastVisibleTextLower = lastVisibleText.toLowerCase();
+    const hasLoggedInMarker = LOGGED_IN_BODY_TOKENS.some(s => lastVisibleTextLower.includes(s));
     const ambiguousShell = !hasLoggedInMarker && (lastTrace.htmlBytes || 0) < AMBIGUOUS_SHELL_MAX_BYTES;
     return {
       connected: true,

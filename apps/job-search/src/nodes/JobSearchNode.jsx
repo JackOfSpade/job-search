@@ -79,6 +79,7 @@ import { isJobBoardUserCancellation } from '../../../../shared/src/utils/jobBoar
 import { hasStoredPreferenceVerdicts, mergeScoredJobs, splitKeptScores } from '../../../../shared/src/utils/jobSearchPreferenceReevaluation';
 import { CopyBriefButton } from './jobsearch/CopyBriefButton';
 import {
+  isManualAiRunOwnedByOtherNode,
   normalizeManualAiCleanupReceipts,
   rememberBoundedRunId,
   removeManualAiCleanupReceipt,
@@ -548,6 +549,11 @@ function isReconciliablePreSearchManualAiResume(resume, nodeId) {
 
 // Queue markers of the searches this card used to start itself (the card queues no search now).
 const MOVED_SEARCH_QUEUE_LABELS = new Set(['Job search', 'Resuming job search', 'Resuming saved job search', 'Refreshing USAJobs']);
+
+// A run id whose owner segment names another node: a Job Search Coordinator's run for this member.
+function isCoordinatorOwnedManualAiRun(runId, nodeId) {
+  return isManualAiRunOwnedByOtherNode(runId, 'job-search', nodeId);
+}
 
 // A pre-search manual-AI hand-off with no staged run behind it: only the removed scrape could continue it.
 // A paused or score-only re-analysis hand-off (including the legacy shape Continue still migrates)
@@ -2447,12 +2453,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     const scoreResult = {
       success: true, scoredJobs: [], collectionOnly: true, aiSkipped: false, testMode: false,
     };
-    if (cancelled() || !canCommit()) return searchRunOutcome('cancelled', { runId: jobRunId });
     if (!careerSnapshotIsStillCurrent()) return searchRunOutcome('superseded', { runId: jobRunId });
-    if (scoreResult?.operationSuperseded === true) return searchRunOutcome('superseded', { runId: jobRunId });
-    if (!scoreResult.success) {
-      throw new Error(scoreResult.error || 'Failed to score jobs');
-    }
 
     if (resultMode === 'append') {
       const appendCommitted = await appendJobsToDoneCanvas({
@@ -3629,7 +3630,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   // that only the removed scrape could have continued. Both are cleared once, with one notice.
   // Source coverage and seen-history rows are kept: a Coordinator reads them for this member.
   // A saved run (resumeOffer) is not touched here: it has its own Discard.
-  // Once per mount: a later marker write is a live Coordinator hand-off for this member, never a leftover.
+  // Once per mount: a marker written later belongs to a live hand-off of this card's own work.
   const leftoverCleanupDoneRef = useRef(false);
   useEffect(() => {
     if (leftoverCleanupDoneRef.current) return undefined;
@@ -3638,11 +3639,15 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     const live = getNode(id)?.data || {};
     const staleQueue = MOVED_SEARCH_QUEUE_LABELS.has(live.queuedModuleRun?.label);
     const marker = live.manualAiResume;
-    const stalePreSearch = isMovedPreSearchManualAiResume(marker, id, live) && !processingRunsRef.current.active;
+    // An older build mirrored a Coordinator's hand-off onto its member. The Coordinator owns
+    // that run and keeps its own marker, so the copy is forgotten without retiring the run.
+    const coordinatorCopy = isCoordinatorOwnedManualAiRun(marker?.runId, id);
+    const stalePreSearch = coordinatorCopy
+      || (isMovedPreSearchManualAiResume(marker, id, live) && !processingRunsRef.current.active);
     if (!staleQueue && !stalePreSearch) return undefined;
     void (async () => {
       try {
-        if (stalePreSearch) {
+        if (stalePreSearch && !coordinatorCopy) {
           // The ledger acknowledges the cancellation before the card forgets the run.
           await settleManualAiRetirement({ runId: marker.runId, marker, retirementReason: 'search-moved-to-coordinator', requireCancellationAck: true });
         }
@@ -3657,7 +3662,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           }
           return Object.keys(patch).length > 0 ? patch : null;
         });
-        EventLogger.log(`[JobSearch][${id}] Cleared a leftover of a search this module ran on its own (queue=${staleQueue}, preSearchHandoff=${stalePreSearch})`);
+        EventLogger.log(`[JobSearch][${id}] Cleared a leftover of a search this module ran on its own (queue=${staleQueue}, preSearchHandoff=${stalePreSearch}, coordinatorCopy=${coordinatorCopy})`);
         addToast({
           title: 'Old search leftover cleared',
           description: 'Searches now start from a Job Search Coordinator. Career files, scan dates and saved jobs were kept.',
@@ -3946,7 +3951,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       // "kept" count. The IPC side doesn't know the renderer dropped same-source
       // existing jobs first (replace-and-dedup), so without this the report says
       // "new: 11" when the actual net change may be 0 (11 replaced 11).
-      window.electronAPI.recordResolveMerge?.({
+      window.electronAPI?.recordResolveMerge?.({
         sourceId: resolvedSourceId,
         // The merge event is emitted after an async browser Solve. Keep it on
         // the exact source-card generation so a late result cannot decorate a
@@ -4962,6 +4967,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     const onManualAiNodeCancelled = (event) => {
       const detail = event.detail || {};
       if (detail.nodeId !== id || isCardOfficialPostingRunId(detail.runId)) return;
+      // A Coordinator's run settles its own cancellation; this card has nothing to stop.
+      if (isCoordinatorOwnedManualAiRun(detail.runId, id)) return;
       if (!detail.runId) {
         // An unscoped legacy event cannot prove which generation it belongs
         // to. The pipeline that owned the dialog still observes its backend
@@ -5011,6 +5018,10 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       const detail = event.detail || {};
       if (detail.nodeId !== id || !detail.runId) return;
       if (isCardOfficialPostingRunId(detail.runId)) return;
+      // A Job Search Coordinator asks its AI steps under this member's id but keeps its own
+      // pre-search marker. Mirroring the step here would leave a hand-off this card can neither
+      // continue nor safely discard, and retiring it would cancel the Coordinator's live step.
+      if (isCoordinatorOwnedManualAiRun(detail.runId, id)) return;
       if (retiredManualAiRunIdsRef.current.has(detail.runId)) return;
       const activeRunId = activeManualAiRunIdRef.current;
       if (activeRunId && activeRunId !== detail.runId) {
@@ -5285,7 +5296,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     let reanalysisOperation = null;
     const cancelled = () => epochCancelled()
       || (typeof options.parentCancelled === 'function' && options.parentCancelled())
-      || (false)
       || (reanalysisOperation != null && !canCommitAnalysisOperation(reanalysisOperation));
     // The Board verifies a child's terminal receipt against the live hub, so
     // report exactly the run token and disposition this re-score committed.
@@ -5845,7 +5855,15 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     careerComparisonInFlightRef.current = requestKey;
     window.electronAPI.compareCareerSnapshots({ currentSnapshotId, previousSnapshotIds: pending })
       .then((comparison) => {
-        updateGlobal(id, (node) => careerCooldownComparisonPatch(node?.data, currentSnapshotId, comparison?.differences));
+        // The IPC layer reports a failed comparison as a resolved
+        // `{ success: false }`, not a rejection. Treat it like the rejection
+        // below, or clearing the key would re-send it on every data change.
+        const differences = comparison?.success === false ? null : comparison?.differences;
+        if (!differences || typeof differences !== 'object') {
+          EventLogger.log(`[JobSearch][${id}] Career data comparison failed; the 24-hour cooldown applies: ${comparison?.error || 'no differences returned'}`);
+          return;
+        }
+        updateGlobal(id, (node) => careerCooldownComparisonPatch(node?.data, currentSnapshotId, differences));
         if (careerComparisonInFlightRef.current === requestKey) careerComparisonInFlightRef.current = '';
       })
       .catch((error) => {
@@ -7059,9 +7077,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       const retryableTransient = outcome?.status === 'busy'
         || outcome?.status === 'cancelled'
         || (
-          false
-        )
-        || (
           outcome?.status === 'not-ready'
           && (
             isJobWorkflowDeletionPending(id)
@@ -7131,9 +7146,12 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     setManualAiDiscardBusy(true);
     try {
       // The ledger must acknowledge the cancellation before the card forgets
-      // the run, so a Discard can never orphan a live backend task.
-      await settleManualAiRetirement({ runId, marker,
-        retirementReason: 'user-discarded', requireCancellationAck: true });
+      // the run, so a Discard can never orphan a live backend task. A copy of a
+      // Coordinator's hand-off is only forgotten: the run is the Coordinator's.
+      if (!isCoordinatorOwnedManualAiRun(runId, id)) {
+        await settleManualAiRetirement({ runId, marker,
+          retirementReason: 'user-discarded', requireCancellationAck: true });
+      }
       updateGlobal(id, node => {
         const current = node?.data || {};
         if (current?.manualAiResume?.runId !== runId) return null;
@@ -7942,7 +7960,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                       type="button"
                       className="nodrag mt-3 px-3 py-1 rounded-full bg-blue-500/15 text-blue-300 hover:bg-blue-500/25 text-[10px] border border-blue-500/20 transition-colors"
                       onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => { e.stopPropagation(); if (careerCompilationUnstarted) compileRetainedCareerFiles(); else compileRetainedCareerFiles(); }}
+                      onClick={(e) => { e.stopPropagation(); compileRetainedCareerFiles(); }}
                     >
                       {careerCompilationFailed ? 'Retry Career Compilation' : 'Compile Career Files'}
                     </button>

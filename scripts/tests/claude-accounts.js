@@ -198,4 +198,37 @@ export default [
       assert.equal(bound.env.KEEP, 'yes');
     },
   },
+  {
+    name: 'claude accounts: a late limit from another account does not move work off a persisted account with usage',
+    async run() {
+      const f = fixture({ statusFor: loggedIn('other@example.com') });
+      const first = 'acct-0000aaaa';
+      const second = 'acct-0000bbbb';
+      const entries = [first, second].map((id, index) => {
+        const dir = path.join(f.userDataDir, 'claude-accounts', id);
+        fs.mkdirSync(dir, { recursive: true });
+        return { id, dir, addedAt: index + 1 };
+      });
+      fs.writeFileSync(path.join(f.userDataDir, 'claude-accounts', 'accounts.json'), JSON.stringify({
+        version: 1, activeId: second, accounts: entries,
+      }));
+      await f.accounts.listClaudeAccounts();
+      const marked = f.accounts.markClaudeAccountLimited('default', { resetsAt: null, limitType: 'five_hour' });
+      assert.equal(marked.nextAccountId, null, 'no switch: the persisted account still has usage');
+      assert.equal(f.accounts.activeClaudeAccountId(), second);
+      assert.equal(registryOf(f.userDataDir).activeId, second);
+      f.accounts.markClaudeAccountLimited(second, { resetsAt: null, limitType: 'five_hour' });
+      assert.equal(f.accounts.activeClaudeAccountId(), first, 'the next eligible account takes over once the persisted one is limited');
+    },
+  },
+  {
+    name: 'claude accounts: adding an account without a user data folder is refused and creates nothing',
+    async run() {
+      const root = tempRoot();
+      const before = fs.readdirSync(process.cwd());
+      const accounts = createClaudeAccounts({ userDataDir: () => '', home: root, env: {}, binary: '/fake/bin/claude', spawn: fakeCli().spawn });
+      assertRefused(await accounts.addClaudeAccount(), 'failed');
+      assert.deepEqual(fs.readdirSync(process.cwd()), before, 'no account folder lands in the working directory');
+    },
+  },
 ];

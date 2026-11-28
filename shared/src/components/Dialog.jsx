@@ -38,26 +38,24 @@ export function Dialog({ title, children, onClose, probePassthrough = false }) {
   });
 
   // ── Drag-to-move, clamped to window ──────────────────────────────────────
+  // Holds the active drag's { onMove, onEnd } so a new drag or an unmount can
+  // detach the previous window listeners.
   const dragListenersRef = useRef(null);
-  
-  useEffect(() => {
-    return () => {
-      if (dragListenersRef.current) {
-        window.removeEventListener('pointermove', dragListenersRef.current.onMove);
-        window.removeEventListener('pointerup', dragListenersRef.current.onUp);
-        window.removeEventListener('pointercancel', dragListenersRef.current.onCancel);
-      }
-    };
-  }, []);
+  const detachDragListeners = () => {
+    const listeners = dragListenersRef.current;
+    if (!listeners) return;
+    window.removeEventListener('pointermove', listeners.onMove);
+    window.removeEventListener('pointerup', listeners.onEnd);
+    window.removeEventListener('pointercancel', listeners.onEnd);
+    dragListenersRef.current = null;
+  };
+
+  useEffect(() => detachDragListeners, []);
 
   const handleHeaderPointerDown = (e) => {
     if (e.button !== 0) return;
     e.stopPropagation();
-    if (dragListenersRef.current) {
-      window.removeEventListener('pointermove', dragListenersRef.current.onMove);
-      window.removeEventListener('pointerup', dragListenersRef.current.onUp);
-      window.removeEventListener('pointercancel', dragListenersRef.current.onCancel);
-    }
+    detachDragListeners();
     e.currentTarget.setPointerCapture(e.pointerId);
     const rect = dialogRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -72,27 +70,15 @@ export function Dialog({ title, children, onClose, probePassthrough = false }) {
       const y = Math.max(0, Math.min(window.innerHeight - dH, ev.clientY - offY));
       setPos({ x, y });
     };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup',   onUp);
-      window.removeEventListener('pointercancel', onCancel);
-      dragListenersRef.current = null;
-    };
+    // Pointer cancellation does not guarantee a following pointerup, so both
+    // end the drag. Without this, the window-level move listener could keep
+    // moving the dialog after an interrupted touch or pen drag.
+    const onEnd = () => detachDragListeners();
 
-    // Pointer cancellation does not guarantee a following pointerup. Without
-    // this cleanup, the window-level move listener can keep moving the dialog
-    // after an interrupted touch or pen drag.
-    const onCancel = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup',   onUp);
-      window.removeEventListener('pointercancel', onCancel);
-      dragListenersRef.current = null;
-    };
-    
-    dragListenersRef.current = { onMove, onUp, onCancel };
+    dragListenersRef.current = { onMove, onEnd };
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup',   onUp);
-    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('pointerup',   onEnd);
+    window.addEventListener('pointercancel', onEnd);
   };
 
   const dialogStyle = pos

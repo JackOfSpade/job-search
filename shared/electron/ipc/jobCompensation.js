@@ -983,7 +983,7 @@ function remoteResidenceKeyFor(context = {}, rawLocation = '') {
               : '';
   const provisional = !structuredPermittedCountry && (!region || region === 'unknown')
     && Boolean(permittedCountry)
-    && !['country', 'subdivision'].includes(parseRemoteListingLocation(rawLocation).scope);
+    && !['country', 'subdivision'].includes(rawPlace.scope);
   return { key, permittedCountry, provisional };
 }
 
