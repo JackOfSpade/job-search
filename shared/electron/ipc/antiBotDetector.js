@@ -10,8 +10,7 @@
  * Detection layers (in order, most specific first):
  *   1. HTTP status (403/429/503 are tells)
  *   2. Final-URL pattern (captcha / challenge / signin paths)
- *   3. Body-keyword sniff (Cloudflare interstitial, eBay "Pardon Our
- *      Interruption", PerimeterX, generic "access denied"/"unusual
+ *   3. Body-keyword sniff (Cloudflare interstitial, PerimeterX, generic "access denied"/"unusual
  *      traffic", etc.)
  *   4. Volume sanity check (response far shorter than expected, or zero
  *      items extracted when the platform normally returns many)
@@ -31,7 +30,7 @@ const SOFT_GATE_SCAN_CHARS = 100000; // soft-gate keyword sniff — contribution
                                      // appears at ~50-100KB into 775KB HTML, past the old 5000-char window)
 const API_SCAN_CHARS       = 2000;   // raw API body keyword sniff
 const SNIPPET_STRIP_MAX_CHARS = 3000000; // htmlTextSnippet: bound the <style>/<script> strip input.
-                                     // Must exceed a full page (eBay SRPs are ~1.8MB with a >100KB
+                                     // Must exceed a full page (large SRPs are ~1.8MB with a >100KB
                                      // inline <style> in <head>) so the strip sees each block's close
                                      // tag; only guards against a pathologically huge body.
 
@@ -89,17 +88,11 @@ const KEYWORD_SIGNALS = [
     severity: 'block',
     suggestion: 'PerimeterX/HUMAN challenge. This source is hardened; the scraper needs a residential proxy + slower request pacing or it should be swapped for an official API.' },
 
-  // eBay-specific
-  { pat: /pardon our interruption|are you a human/i,
-    code: 'ebay-anti-bot',
-    severity: 'block',
-    suggestion: 'eBay anti-bot interstitial. Slow request rate per session, or rotate to a fresh stealth profile.' },
-
   // Generic "verify you're human" / security-check interstitials served INLINE at a
   // 200 (NO challenge-path redirect) to the app's CDP/stealth browser while the
   // user's NORMAL browser is unaffected — i.e. an anti-bot fingerprint block on the
-  // automated session, NOT an account/auth requirement. eBay ("Please verify
-  // yourself to continue"), AptDeco ("Human Verification … solve a puzzle", often
+  // automated session, NOT an account/auth requirement. A forced "Please verify
+  // yourself to continue" wall, a "Human Verification … solve a puzzle" page (often
   // HTTP 405), and Cloudflare's managed-challenge wrapper ("Performing security
   // verification … verifies you are not a bot"). Kept whole-phrase and in sync with
   // authWindows.js detectAuthChallengeDomSignal so a 200-served wall can't be
@@ -159,7 +152,7 @@ const URL_SIGNALS = [
 
 // ── Explicit "zero results" sentinels ─────────────────────────────────────────
 // Phrases a site renders in its OWN empty-state when a search legitimately
-// matched nothing — e.g. Swappa sells only electronics, so a guitar query returns
+// matched nothing — e.g. a specialist site sells only electronics, so a guitar query returns
 // "No products match this criteria" / "Showing 0 results". That is NOT a block,
 // NOT stale selectors, and NOT a wrong-URL picker — it is the site's authoritative
 // "0 results" answer. Detecting it lets the volume-sanity layer return null
@@ -172,7 +165,7 @@ const URL_SIGNALS = [
 // (authWindows.js), which concludes immediately on a definitive empty page rather
 // than holding the full human-scale grace.
 const NO_RESULTS_SENTINELS = [
-  // Swappa: "<h2>No products match this criteria ...</h2>"
+  // Empty-state: "<h2>No products match this criteria ...</h2>"
   /no products? match(?:es)? this (?:criteria|search)/i,
   // "Showing 0 results" / "Showing <b>0</b> results" — entity/tag-tolerant 0.
   /showing\s*(?:<[^>]+>\s*)*0(?:\s*<\/[^>]+>)*\s*(?:results?|listings?|items?|products?)/i,
@@ -184,7 +177,7 @@ const NO_RESULTS_SENTINELS = [
   /\b(?:we )?(?:could ?n.?t|did(?: not|n.?t)) find any\b/i,
   // "Your search did not match any …".
   /your search (?:did not|did ?n.?t) match any/i,
-  // eBay's empty SRP: count heading "<b>0</b> results for <query>" + the dedicated
+  // An empty SRP: count heading "<b>0</b> results for <query>" + the dedicated
   // null-search block "No exact matches found". Neither matched the generic patterns
   // above — "0 results for" lacks a trailing found/match, and "no exact matches" puts
   // a word between "no" and "matches". On innerText (the Solve-window path) both read
@@ -211,11 +204,11 @@ export function matchesNoResultsSentinel(text) {
 // page came back empty — the site's own "0 results" copy, a model-picker's tiles
 // ("Select your model…"), or real listings the extractor missed (= drift) —
 // WITHOUT the user having to paste the page HTML (the gap that made the "stuck on
-// Swappa" report un-diagnosable from the report alone).
+// specialist site" report un-diagnosable from the report alone).
 function htmlTextSnippet(html, maxChars = 220) {
   if (!html) return '';
   // Strip non-visible blocks (script/style/noscript) BEFORE bounding the window.
-  // eBay-class pages carry a >100KB inline <style> in <head>; slicing to a small
+  // Large SRPs carry a >100KB inline <style> in <head>; slicing to a small
   // window first would cut off its closing </style>, the non-greedy strip would
   // never match the orphaned open tag, and raw CSS would leak into the snippet —
   // defeating the field meant to tell genuine-empty / model-picker / selector-
@@ -239,7 +232,7 @@ function htmlTextSnippet(html, maxChars = 220) {
  * @param {number} [ctx.itemsExtracted]      How many records the extractor produced (null if N/A)
  * @param {number} [ctx.expectedMinItems]    Floor below which "zero or near-zero" is suspicious (default 0 — set to e.g. 5 for established platforms)
  * @param {number} [ctx.expectedBodySize]    This source's LEARNED typical good-response body size (chars); 0/absent → use the absolute floor
- * @param {string} [ctx.sourceLabel]         For the evidence string ("eBay Sold", "LinkedIn", etc.)
+ * @param {string} [ctx.sourceLabel]         For the evidence string ("Glassdoor", "LinkedIn", etc.)
  * @param {object} [ctx.yieldStats]          Extractor health: { seen, noFields, claimedTotal? } — lets a sub-floor count be recognized as a genuinely-thin query (not a block) rather than firing a false zero-extracted + unclearable Solve
  * @returns {null | {code, severity, evidence, suggestion}}
  */
@@ -314,7 +307,7 @@ export function detectAntiBotSignal(ctx = {}) {
   // Skip entirely when the extractor returned a healthy item count: a real wall
   // serves the challenge INSTEAD of content, so if we got a full result set the
   // keyword matched ambient chrome (a reCAPTCHA/hCaptcha script the site loads
-  // on every page), not a block. Without this gate, e.g. Mercari — which embeds
+  // on every page), not a block. Without this gate, e.g. a client-rendered site — which embeds
   // grecaptcha on every search page — gets its 20 returned sold comps mislabeled
   // as a hard "captcha-presented" block, triggering a phantom Solve prompt and
   // an unwarranted rate-limiter penalty.
@@ -335,7 +328,7 @@ export function detectAntiBotSignal(ctx = {}) {
   }
 
   // Layer 3.1 — explicit <title> sniff. A challenge page often carries its only
-  // marker in the <title> (AptDeco's wall is titled "Human Verification"), which can
+  // marker in the <title> (one wall is titled "Human Verification"), which can
   // sit past HTML_SCAN_CHARS in a large SSR shell or be passed separately by a caller
   // that extracted it (the verify trace's pageTitle). Same content-served gate.
   if (title && !contentServed) {
@@ -353,7 +346,7 @@ export function detectAntiBotSignal(ctx = {}) {
   }
 
   // Layer 3.5 — explicit empty state. A page where the SITE ITSELF declares zero
-  // matches (its own empty-state copy, e.g. Swappa "No products match this
+  // matches (its own empty-state copy, e.g. "No products match this
   // criteria" / "Showing 0 results") must NOT fire a throttle: no Solve card, no
   // rate-limiter penalty, no captcha-resolve grace window. Guarded by the SAME
   // low-count condition Layer 4 uses, so it can only ever short-circuit the empty
@@ -372,7 +365,7 @@ export function detectAntiBotSignal(ctx = {}) {
   // count is only a block/drift tell if the SCRAPE FAILED. Two independent proofs
   // that it instead SUCCEEDED on a genuinely-thin query — where a Solve card would
   // be unclearable because there is no wall to clear — short-circuit to null:
-  //   (a) the site's OWN result-count header (eBay's "1 result"): we extracted
+  //   (a) the site's OWN result-count header (the site's "1 result"): we extracted
   //       everything it claims (itemsExtracted >= claimedTotal), or it claims fewer
   //       than the floor. Immune to selector drift — a drifted page reads "50
   //       results" while we got 1, so neither test passes and it still warns below.
@@ -417,7 +410,7 @@ export function detectAntiBotSignal(ctx = {}) {
     // Always stamp the landing URL: a 0-item result on a BIG body where the
     // finalUrl isn't the expected results page is almost never selector rot —
     // it's the scraper landing on a product-picker / disambiguation / login /
-    // interstitial page (e.g. Swappa's /search?q= is a model-picker, not a
+    // interstitial page (e.g. a specialist site's /search?q= is a model-picker, not a
     // listings page). Without finalUrl in the evidence, "0 items" can't tell
     // those apart, and a bug report shows a confusing "good on the site, 0 here."
     const where = finalUrl ? ` [finalUrl=${finalUrl}]` : '';
@@ -454,7 +447,7 @@ export function detectAntiBotSignal(ctx = {}) {
 
 const API_JSON_ERROR_PATTERNS = [
   // Checked BEFORE the generic access-denied pattern below — a permanently
-  // retired endpoint (Reverb's public /api/priceguide returning `{"Error":
+  // retired endpoint (a public /api/priceguide returning `{"Error":
   // "This endpoint is no longer publicly available."}` under HTTP 403, found
   // live 2026-07-09) reads identically to a transient block by status code
   // alone, but "retry later" / "check auth" advice is actively wrong: no
@@ -516,7 +509,7 @@ export function detectApiAntiBotSignal(ctx = {}) {
         else if (e && typeof e === 'object') { push(e.message); push(e.code); push(e.detail); }
       }
     }
-    // Case-insensitive fallback: some APIs capitalize their error key (Reverb's
+    // Case-insensitive fallback: some APIs capitalize their error key (one API's
     // priceguide 403 body is `{"Error": "..."}`, not `{"error": "..."}`) — the
     // exact-cased lookups above silently miss it, which is exactly what let the
     // deprecated-endpoint message get discarded in favor of a bare "HTTP 403"

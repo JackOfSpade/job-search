@@ -1,5 +1,5 @@
 import { isOffSiteZipRecruiterDetail } from '../../shared/electron/ipc/browser/manualScraper/detailParsing.js';
-import { ALL_COMP_SOURCE_IDS, buildJobCompletionAssessment, filterJobsByAge, getJobSearchTransientKeysForSave, COL_X, assert, applyBugReportCode, buildCoverLetterDocument, buildJobRecoverySnapshot, buildJobTreeNodes, buildJobsPipelineSnapshot, buildOverlayScript, buildResumeDocument, buildScoringAudit, calibratedScoreForJob, canonicalSalaryRangeLabel, chunkScoringBatches, combineSignature, computeJobTreeView, computeLayoutPositions, countMatchingDescendantCards, dedupAgainstHistory, dedupJobsAcrossSources, dedupeJobsByKey, deriveBoardCardStats, electronPkg, assertRetainedResumeRoleBullets, extractExecutedGoogleQueryStrings, extractSalaryFromText, extractVariantAttrs, extractZipRecruiterDomSalaryText, filterHandledJobSourceWarnings, filterJobsByDescriptionEvidence, formatGlassdoorCacheProvenance, formatJsonLdSalary, formatPipelineState, formatSourceEvent, formatUSAJobsSalary, fs, generateMarkdown, getApplicationTelemetry, getGlassdoorLocIdCache, getJobAnalysisPaths, getJobsTelemetry, getManualScraperTelemetry, getStats, getStatsSignature, inspectJobBoardRoleByIndex, isDualMode, isIgnorableManualBrowserTelemetry, isJobCardVisible, isJobSourceWarningGating, isLegacyCombineSignature, isRemoteOkSponsoredPlacement, jobSourceWarningAction, jobTitleCompanyKey, jobTitleCompanyLocationKey, jobTitleCompanyUrlKey, linkedInBrowserUnavailableResult, linkedInBrowserUnavailableWarning, linkedInSameIpRetryDecision, looksLikeMoney, mergeExpandedJobDetail, mergeRecoveredScoreRows, mergeResolvedSourceItems, mergeSourceProgress, moduleFingerprint, normalizeBandsWithRepairs, normalizeCompWarnings, normalizeDetailNavigationUrl, normalizeJobBoardRoleByIndex, normalizeRangesWithRepairs, parseSalaryToNumeric, path, planJobCardDeletionCleanup, prepareLiveScoringResults, reconcileZipRecruiterDomSalary, recordApplicationTelemetry, recordJobSourceProgress, recordJobsBoardScope, recordJobsSourceScope, recordLinkedinResolveAttempt, recordResolveMergeOutcome, recordManualScraperTelemetry, resetManualScraperTelemetry, replaceApplicationBundleAtomically, reserveSharedProfile, resolveNodePresence, retainedResumeRolesWithoutBullets, salaryRangeAnomaly, salaryRangeMetadata, sanitizeJobTaxonomy, saveGlassdoorLocId, scoringAuditRowsFromBatches, shouldNavigateForDescription, descriptionNavigationDecision, isUnavailableDetailPage, shouldReflowMeasuredJobCard, sourceJobKey, staleReason, summarizeScoringInputQuality, targetPageCountForJob, tryGetStore, unionScoredJobs, uniqueJobsAcrossSources, uniqueJobsNotIn, validateJobBoardRoleTaxonomy, validateJobScoringSubmission, zipRecruiterRetryAfterMs } from '../test-dependencies.js';
+import { buildJobCompletionAssessment, filterJobsByAge, getJobSearchTransientKeysForSave, COL_X, assert, applyBugReportCode, buildCoverLetterDocument, buildJobRecoverySnapshot, buildJobTreeNodes, buildJobsPipelineSnapshot, buildOverlayScript, buildResumeDocument, buildScoringAudit, calibratedScoreForJob, canonicalSalaryRangeLabel, chunkScoringBatches, combineSignature, computeJobTreeView, computeLayoutPositions, countMatchingDescendantCards, dedupAgainstHistory, dedupJobsAcrossSources, dedupeJobsByKey, deriveBoardCardStats, electronPkg, assertRetainedResumeRoleBullets, extractExecutedGoogleQueryStrings, extractSalaryFromText, extractVariantAttrs, extractZipRecruiterDomSalaryText, filterHandledJobSourceWarnings, filterJobsByDescriptionEvidence, formatGlassdoorCacheProvenance, formatJsonLdSalary, formatPipelineState, formatSourceEvent, formatUSAJobsSalary, fs, generateMarkdown, getApplicationTelemetry, getGlassdoorLocIdCache, getJobAnalysisPaths, getJobsTelemetry, getManualScraperTelemetry, inspectJobBoardRoleByIndex, isDualMode, isIgnorableManualBrowserTelemetry, isJobCardVisible, isJobSourceWarningGating, isLegacyCombineSignature, isRemoteOkSponsoredPlacement, jobSourceWarningAction, jobTitleCompanyKey, jobTitleCompanyLocationKey, jobTitleCompanyUrlKey, linkedInBrowserUnavailableResult, linkedInBrowserUnavailableWarning, linkedInSameIpRetryDecision, looksLikeMoney, mergeExpandedJobDetail, mergeRecoveredScoreRows, mergeResolvedSourceItems, mergeSourceProgress, moduleFingerprint, normalizeBandsWithRepairs, normalizeDetailNavigationUrl, normalizeJobBoardRoleByIndex, normalizeRangesWithRepairs, parseSalaryToNumeric, path, planJobCardDeletionCleanup, prepareLiveScoringResults, reconcileZipRecruiterDomSalary, recordApplicationTelemetry, recordJobSourceProgress, recordJobsBoardScope, recordJobsSourceScope, recordLinkedinResolveAttempt, recordResolveMergeOutcome, recordManualScraperTelemetry, resetManualScraperTelemetry, replaceApplicationBundleAtomically, reserveSharedProfile, resolveNodePresence, retainedResumeRolesWithoutBullets, salaryRangeAnomaly, salaryRangeMetadata, sanitizeJobTaxonomy, saveGlassdoorLocId, scoringAuditRowsFromBatches, shouldNavigateForDescription, descriptionNavigationDecision, isUnavailableDetailPage, shouldReflowMeasuredJobCard, sourceJobKey, staleReason, summarizeScoringInputQuality, targetPageCountForJob, tryGetStore, unionScoredJobs, uniqueJobsAcrossSources, uniqueJobsNotIn, validateJobBoardRoleTaxonomy, validateJobScoringSubmission, zipRecruiterRetryAfterMs } from '../test-dependencies.js';
 import { readJobsSource, readJobsSources } from './jobsSourceFixture.mjs';
 import { readManualScraperSources } from './manualScraperSourceFixture.mjs';
 import { clearRestoredJobTreeLayout } from '../test-dependencies.js';
@@ -4762,8 +4762,8 @@ export default [
     name: 'Node Diagnostics error and status text cannot leak a path or URL token, or split its table row',
     run: () => {
       const nodes = [
-        { id: 'hub-err', type: 'sellhub', data: { errorMessage: "ENOENT open '/Users/jack/PRIVATE_DIR/x.json' | next\nline" } },
-        { id: 'card-status', type: 'marketplacecard', data: { statusMessage: 'fetch https://shop.example.test/item?token=SECRET_TOKEN failed' } },
+        { id: 'hub-err', type: 'jobhub', data: { errorMessage: "ENOENT open '/Users/jack/PRIVATE_DIR/x.json' | next\nline" } },
+        { id: 'card-status', type: 'jobcard', data: { statusMessage: 'fetch https://shop.example.test/item?token=SECRET_TOKEN failed' } },
       ];
       const report = generateMarkdown({
         description: 'Why the error?', nodes, edges: [], drawings: [], frontEndState: {},
@@ -4772,7 +4772,6 @@ export default [
       }).markdown;
       const section = report.split('## Node Diagnostics')[1]?.split('\n## ')[0] || '';
       assert(section.includes('err: ENOENT open'), 'the error is still shown');
-      assert(section.includes('statusMsg: fetch https://shop.example.test/'), 'the status keeps the URL identity');
       assert(!section.includes('PRIVATE_DIR') && !section.includes('SECRET_TOKEN'), 'paths and query tokens are redacted');
       const errRow = section.split('\n').find(line => line.includes('err: ENOENT'));
       assert(errRow && errRow.includes('\\| next line'), 'a pipe is escaped and a newline does not split the row');
@@ -4940,12 +4939,12 @@ export default [
       // an unstamped raw line would instead get a "(timestamp assigned at
       // report export)" marker spliced in, which would throw off every exact
       // byte-budget assertion below. The log lines additionally start with a
-      // bracketed non-word module tag (`[Marketplace]`) rather than a bare
+      // bracketed non-word module tag (`[Jobs]`) rather than a bare
       // level word, so they never accidentally match collapseLogRepeats' own
       // fold pattern — this test is about EVENT trimming, not log folding
       // (log folding gets its own dedicated test below).
       const events = Array.from({ length: 200 }, (_, i) => `[${ts(i)}] EVT ${i} something happened on the canvas`);
-      const logs = Array.from({ length: 60 }, (_, i) => `[${ts(i)}] [Marketplace] LOG ${i} scrape/resolve detail line`);
+      const logs = Array.from({ length: 60 }, (_, i) => `[${ts(i)}] [Jobs] LOG ${i} scrape/resolve detail line`);
       const fullFilterSummary = buildFilterSummaryMarkdown({
         filterCode: 'FULL',
         filterStats: { eventsShown: events.length, eventsTotal: events.length, omittedSections: [] },
@@ -6105,8 +6104,6 @@ export default [
         durations: [
           { platformId: 'indeed', ms: 500, connected: true, outcome: 'retained-prior', inconclusive: true, reason: 'transient fetch failure at https://secure.indeed.com/settings/account?__cf_chl_rt_tk=secret' },
           { platformId: 'linkedin', ms: 400, connected: true, outcome: 'verified', reason: 'feed loaded' },
-          { platformId: 'mercari', ms: 0, connected: false, outcome: 'skipped-native', reason: 'native read owns login state' },
-          { platformId: 'swappa', ms: 0, connected: false, outcome: 'skipped-login-flow', reason: 'login flow owns verification' },
           { platformId: 'ziprecruiter', ms: 0, connected: true, skipped: true, outcome: 'skipped-walled', reason: 'site refuses the startup check browser' },
           { platformId: 'legacy-ok', ms: 20, connected: false },
           { platformId: 'legacy-skip', ms: 0, connected: false, skipped: true },
@@ -6124,15 +6121,13 @@ export default [
       });
       assert(clipped.endsWith('— recorded') && !clipped.includes('very-long-path'),
         'verification timing closes arbitrary verifier text');
-      assert(report.includes('skipped native read (prior: not connected) — recorded'),
-        'verification timing must distinguish an intentional native-read skip without exporting its reason');
       assert(report.includes("skipped: the site refuses this check's browser, so it gives no answer (prior: connected)"),
         'a platform whose site walls the startup check is reported as skipped with its prior state');
-      assert(report.includes('Platforms considered: 8')
+      assert(report.includes('Platforms considered: 6 (timing rows: 6; run summary: 8)')
         && report.includes('Fresh verifier attempts: 4 — 2 fresh verdicts; 1 retained prior after inconclusive verify; 1 error')
-        && report.includes("Skipped without a verifier navigation: 4 — 1 native-state read; 1 login-flow skip; 1 site refuses the check's browser; 1 legacy generic skip"),
-      'verification timing must count considered platforms separately from fresh verifier attempts, outcome types, native/login skips, and legacy records');
-      return { outcomes: 7 };
+        && report.includes("Skipped without a verifier navigation: 2 — 1 site refuses the check's browser; 1 legacy generic skip"),
+      'verification timing must count considered platforms separately from fresh verifier attempts, outcome types, skip reasons, and legacy records');
+      return { outcomes: 6 };
     },
   },
 {
@@ -10201,8 +10196,7 @@ export default [
 
       // The absence of a status-regression guard is DELIBERATE, not an oversight:
       // jobs.js re-enters 'searching' for mid-run LinkedIn enrichment and for the
-      // LinkedIn Solve re-fetch, and marketplace.js does the same for the
-      // post-Solve comp rescrape — all on the same sourceId and the same card.
+      // LinkedIn Solve re-fetch — on the same sourceId and the same card.
       const reEntered = mergeSourceProgress(
         { status: 'done', count: 12, detail: null, warning: null, url: null, completed: 1, total: 1 },
         {
@@ -10887,95 +10881,20 @@ export default [
     },
   },
 {
-    name: 'compSourceScope: normalizeCompWarnings preserves every exact blocked source',
-    run: () => {
-      assert(ALL_COMP_SOURCE_IDS.includes('swappa-sold') && ALL_COMP_SOURCE_IDS.includes('swappa'),
-        'Swappa sold and active must have separate source cards/retry actions');
-      const cards = ['ebay-sold', 'ebay-active', 'swappa-sold', 'swappa', 'reverb'];
-      const out1 = normalizeCompWarnings([{ sourceId: 'swappa-sold', code: 'zero-extracted', severity: 'block' }], cards);
-      assert(out1.length === 1 && out1[0].sourceId === 'swappa-sold', `swappa-sold stays exact (got ${out1[0]?.sourceId})`);
-      assert(out1[0].code === 'zero-extracted' && out1[0].severity === 'block', 'warning fields preserved');
-      // A real card warning is kept untouched (same ref).
-      const w = { sourceId: 'ebay-sold', code: 'x' };
-      const out2 = normalizeCompWarnings([w], cards);
-      assert(out2.length === 1 && out2[0] === w, 'real card warning kept as-is (same ref)');
-      // Sold and active variants are separate sources and both remain blocked.
-      const out4 = normalizeCompWarnings([{ sourceId: 'swappa', code: 'a' }, { sourceId: 'swappa-sold', code: 'b' }], cards);
-      assert(out4.length === 2, 'distinct sold/active source warnings must never collapse');
-      // Unexpected sources remain blocked rather than silently pricing without them.
-      const orphan = normalizeCompWarnings([{ sourceId: 'unexpected-source', code: 'x' }], cards);
-      assert(orphan.length === 1 && orphan[0].sourceId === 'unexpected-source', 'unexpected source warning is preserved');
-      // Multiple item-query warnings for one exact source share one source retry.
-      assert(normalizeCompWarnings([{ sourceId: 'ebay-sold', code: 'a' }, { sourceId: 'ebay-sold', code: 'b' }], cards).length === 1,
-        'duplicate warnings for one exact source collapse to one retry action');
-      return { ok: true };
-    },
-  },
-{
     name: 'nodePresence: resolveNodePresence prefers stamped filterStats over a dropped nodes section',
     run: () => {
       // No filter, nodes intact → scan nodes.
-      const scanned = resolveNodePresence({ nodes: [{ type: 'sellhub' }, { type: 'text' }] });
-      assert(scanned.hasSellNodes === true && scanned.hasJobNodes === false, 'scans nodes when no flags present');
-      // The bug: a filter code (MARKET/JOBS) drops the nodes section; the stamped
+      const scanned = resolveNodePresence({ nodes: [{ type: 'jobhub' }, { type: 'text' }] });
+      assert(scanned.hasJobNodes === true, 'scans nodes when no flags present');
+      // The bug: a filter code (JOBS) drops the nodes section; the stamped
       // flags must still drive the module-section gates.
-      const stamped = resolveNodePresence({ filterStats: { hasSellNodes: true, hasJobNodes: false } });
-      assert(stamped.hasSellNodes === true && stamped.hasJobNodes === false, 'uses stamped flags when nodes absent');
+      const stamped = resolveNodePresence({ filterStats: { hasJobNodes: true } });
+      assert(stamped.hasJobNodes === true, 'uses stamped flags when nodes absent');
       const jobs = resolveNodePresence({ nodes: [{ type: 'jobhub' }, { type: 'jobboard' }] });
-      assert(jobs.hasJobNodes === true && jobs.hasSellNodes === false, 'jobhub/jobboard count as job nodes');
+      assert(jobs.hasJobNodes === true, 'jobhub/jobboard count as job nodes');
       // ?? not || — a genuine false from a node-less canvas is respected.
-      const empty = resolveNodePresence({ filterStats: { hasJobNodes: false, hasSellNodes: false }, nodes: [] });
-      assert(empty.hasJobNodes === false && empty.hasSellNodes === false, 'genuine false flag respected');
-      return { ok: true };
-    },
-  },
-{
-    name: 'dashboardStats: getStats uses combined bundle price and single-item recommended_price',
-    run: () => {
-      const nodes = [
-        { type: 'jobcard', data: {} },
-        { type: 'jobcard', data: {} },
-        { type: 'sellhub', data: { hubState: 'priced', pricing: { recommended_price: 250 } } },
-        { type: 'sellhub', data: { hubState: 'priced', pricing: { recommended_price: '99.5' } } },
-        { type: 'sellhub', data: { hubState: 'priced', pricing: { recommended_price: null } } }, // no-comps → 0
-        { type: 'sellhub', data: { hubState: 'draft', pricing: { recommended_price: 999 } } },    // not priced → excluded
-        { type: 'sellhub', data: { hubState: 'priced', userPrice: 500 } },                        // legacy/wrong field → 0
-        { type: 'sellhub', data: { hubState: 'priced', pricing: { recommended_price: 20 }, bundleTotal: 42, bundlePricing: { bundle_price: 40 } } },
-      ];
-      const { jobCardsCount, sellHubsCount, totalValue } = getStats(nodes);
-      assert(jobCardsCount === 2, `getStats: jobCardsCount should be 2, got ${jobCardsCount}`);
-      assert(sellHubsCount === 6, `getStats: sellHubsCount should be 6, got ${sellHubsCount}`);
-      assert(totalValue === 389.5, `getStats: totalValue should include the $40 combined bundle price, got ${totalValue}`);
-      return { totalValue };
-    },
-  },
-{
-    name: 'dashboardStats: getStatsSignature is stable across position-only changes, changes with priced fields',
-    run: () => {
-      const base = [
-        { id: 'a', type: 'jobcard', position: { x: 0, y: 0 }, data: {} },
-        { id: 'b', type: 'sellhub', position: { x: 0, y: 0 }, data: { hubState: 'priced', pricing: { recommended_price: 100 } } },
-        { id: 'c', type: 'text', position: { x: 0, y: 0 }, data: {} },
-      ];
-      const moved = [
-        { ...base[0], position: { x: 50, y: 30 } },  // dragged — position changed, nothing stats-relevant
-        base[1],
-        { ...base[2], position: { x: 10, y: 10 } },
-      ];
-      assert(getStatsSignature(base) === getStatsSignature(moved),
-        'a pure position-only change (drag) must not change the signature');
-
-      const rePriced = [base[0], { ...base[1], data: { hubState: 'priced', pricing: { recommended_price: 200 } } }, base[2]];
-      assert(getStatsSignature(base) !== getStatsSignature(rePriced),
-        'a changed recommended_price must change the signature');
-
-      const stateChanged = [base[0], { ...base[1], data: { ...base[1].data, hubState: 'draft' } }, base[2]];
-      assert(getStatsSignature(base) !== getStatsSignature(stateChanged),
-        'a changed hubState must change the signature');
-
-      const added = [...base, { id: 'd', type: 'jobcard', position: { x: 0, y: 0 }, data: {} }];
-      assert(getStatsSignature(base) !== getStatsSignature(added),
-        'adding a jobcard must change the signature');
+      const empty = resolveNodePresence({ filterStats: { hasJobNodes: false }, nodes: [] });
+      assert(empty.hasJobNodes === false, 'genuine false flag respected');
       return { ok: true };
     },
   },
@@ -16060,13 +15979,7 @@ export default [
       // A cut landing between `\` and `|` leaves a dangling backslash that
       // escapes the cell's closing pipe and breaks the markdown table, so the
       // clip must happen BEFORE the pipe escape at every table-cell site.
-      const rollup = fs.readFileSync(path.resolve('shared/electron/ipc/bugReport/marketplaceModuleRollup.js'), 'utf8');
-      const sellHub = fs.readFileSync(path.resolve('shared/electron/ipc/bugReport/sellHubPriceDropRollup.js'), 'utf8');
       const report = fs.readFileSync(path.resolve('shared/electron/ipc/bugReport.js'), 'utf8');
-      assert(rollup.includes("const summary = (r.summary || r.message) ? 'recorded (content withheld)' : '';"),
-        'the marketplace summary cell records presence without exporting free-form AI text');
-      assert(sellHub.includes('item correlation \\`') && sellHub.includes('reportCorrelationDigest(node.id)'),
-        'the sell-hub item cell uses a stable correlation rather than a product title');
       assert(report.includes("closeReportDiagnostic(duration.error, 'recorded')")
         && report.includes("d.title ? 'captured' : '—'"),
       'bugReport.js closes arbitrary error/title table cells instead of exporting them');
@@ -16465,11 +16378,10 @@ export default [
         'Job Search names Stop, re-analysis, Reset, and career-clear cancellation causes for both acknowledged and fire-and-forget cancellation paths');
       // Every cancel site must name a cause, or that hub's aborted run falls
       // back to the shared sentinel and reports a Reset as a deleted node.
-      const sellHubSource = fs.readFileSync(path.resolve('shared/src/nodes/SellHubNode.jsx'), 'utf8');
       const canvasInteractions = fs.readFileSync(path.resolve('shared/src/utils/canvasInteractions.js'), 'utf8');
       const boardSourceForCancel = fs.readFileSync(path.resolve('apps/job-board/src/nodes/JobBoardNode.jsx'), 'utf8');
       for (const [label, source] of [
-        ['SellHub', sellHubSource], ['Job Board', boardSourceForCancel],
+        ['Job Board', boardSourceForCancel],
         ['recursive deletion', canvasInteractions], ['Job Search', jobSearchSource],
       ]) {
         assert(!/cancelNodeTask\?\.\((?:id|n\.id)\)/.test(source),

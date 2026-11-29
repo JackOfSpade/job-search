@@ -131,7 +131,7 @@ export async function dismissCookieBanner(page) {
     '[data-testid="gdpr-banner-accept"]',
     '#onetrust-accept-btn-handler',
     '.fc-cta-consent',
-    // eBay specific
+    // Site-specific consent banner
     '#gdpr-banner-accept',
     // Google consent
     'button[aria-label="Accept all"]',

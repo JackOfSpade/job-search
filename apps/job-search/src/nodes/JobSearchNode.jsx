@@ -2205,8 +2205,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
    * warning) can re-enter scoring without re-fetching the resume + search.
    *
    * The caller is responsible for: owning the processing guard, capturing the
-   * cancellation epoch, and releasing only its own guard token. Mirrors the marketplace
-   * synthesizeAndPrice pattern.
+   * cancellation epoch, and releasing only its own guard token.
    */
   // Post-scoring: store the scored jobs and summary counts, then mark done.
   // The Job Board Module buckets and spawns the results cascade; it reads

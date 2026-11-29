@@ -393,12 +393,11 @@ export function createNonOverlappingRunner(fn) {
 // A visible captcha-resolve window takes over the shared Chrome profile, which
 // requires first CLOSING the headless stealth browser (one userDataDir = one
 // browser). That close detaches any scrape pages in flight on the stealth
-// browser. The sell-side price-check pipeline can't observe that close directly,
-// so we stamp a watermark here; the marketplace scrape compares it before/after
-// its run to tell whether a handoff (e.g. a JOB-side captcha-resolve, which the
-// sell-side browser lock does NOT gate) detached its pages mid-scrape — turning
-// an otherwise-cryptic "Navigating frame was detached" into an explained
-// "browser contention" line in the bug report.
+// browser. A job scrape can't observe that close directly, so we stamp a
+// watermark here; the scrape compares it before/after its run to tell whether a
+// handoff detached its pages mid-scrape — turning an otherwise-cryptic
+// "Navigating frame was detached" into an explained "browser contention" line in
+// the bug report.
 let _lastCaptchaHandoffAt = 0;
 
 /**
@@ -413,13 +412,13 @@ export function getLastCaptchaHandoffAt() {
 
 // Human-verification / challenge / signup interstitials are NOT a logged-in state —
 // the user is still mid-flow. These slip past AUTH_LOGIN_URL_PATTERN in the auto-close
-// poll (eBay's captcha splash is /splashui/captcha, and the /signin in its `ru=`
+// poll (a captcha splash served at /splashui/captcha, and the /signin in its `ru=`
 // query is URL-encoded so the login pattern misses it), and such a splash page
 // carries enough nav chrome ("Sign out") to false-trip the DOM logged-in heuristic
 // — which auto-closed the window WHILE the user was still solving the captcha
 // (the reported bug). The poll keeps WAITING while this matches, auto-closing only
 // once the URL settles on a real post-auth page. Tokens are chosen to never match a
-// logged-in home (ebay.com, /feed, /mypage, /jobseeker/home, …) — see test-runner.
+// logged-in home (/feed, /mypage, /jobseeker/home, …) — see test-runner.
 const AUTH_CHALLENGE_URL_PATTERN = /captcha|splashui|\/challenge|checkpoint|__cf_chl|cf_chl_|cf-chl|\/signup|verif(y|ication)|two[-_]?step|two[-_]?factor|\/2fa|\/otp/i;
 export function isAuthChallengeUrl(url) {
   return AUTH_CHALLENGE_URL_PATTERN.test(String(url || ''));
@@ -443,13 +442,13 @@ function isIndeedChallengeUrl(url) {
 
 // Post-login confirmation interstitials — the user IS already authenticated, but
 // the platform is showing a one-time security prompt that needs a click before
-// it settles on the real destination. eBay's "Trust this device?" page
-// (accounts.ebay.com/acctsec/trust-a-device?...&ru=<dest>) is the reported case:
+// it settles on the real destination. A "Trust this device?" page
+// (served at /acctsec/trust-a-device?...&ru=<dest>) is the reported case:
 // it carries full logged-in nav chrome ("Sign out"), so the DOM logged-in
 // heuristic fires and the window auto-closed before the user could click "Trust"
-// — leaving the device permanently untrusted, so eBay re-prompts the 2FA/trust
+// — leaving the device permanently untrusted, so the site re-prompts the 2FA/trust
 // step on every future login (the reported hassle). Keep WAITING here (like a
-// challenge) so the user can complete the prompt; once they click through, eBay
+// challenge) so the user can complete the prompt; once they click through, the site
 // redirects to its `ru=` target and the normal auto-close fires on the settled
 // page. Closing the window manually still confirms login via the post-close
 // verify, so this never traps the user — declining the trust step still leaves
@@ -462,8 +461,7 @@ export function isPostLoginInterstitialUrl(url) {
 // A URL whose PATH is a login / sign-in / auth screen — i.e. a logged-out bounce.
 // `auth(?!or)` matches /auth but not /author; `account/login` covers nested login
 // routes. This is the SINGLE source of login-URL detection, shared by the login-
-// window auto-close (below), the HTTP verify (accounts.js), the native hub read
-// (nativeChromeReader.js), and the hub-scan auth-wall (listingStatusCheck.js) — they
+// window auto-close (below) and the HTTP verify (accounts.js) — they
 // had drifted into 5 near-copies (one even used bare `auth`, matching /author). PURE.
 const AUTH_LOGIN_URL_PATTERN = /\/(signin|sign-in|login|log-in|authenticate|account\/login|auth(?!or))/i;
 export function isLoginUrlPath(url) {
@@ -684,25 +682,14 @@ export function captchaResolveHostMismatchDiagnostic(originalHost, currentUrl, c
 }
 
 // Platforms whose login must run in a plain, hand-operated Chrome process — NO
-// Puppeteer/CDP attached. Two distinct reasons:
-//   • Google rejects CDP-controlled Chrome for sign-in. The platform delegates to
-//     Google SSO, so under CDP the Google page bounces straight back to the
-//     platform's own login screen — an endless loop the user can't escape. Indeed
-//     hits this; Mercari does too (its "Continue with Google" callback lands on
-//     mercari.com/account/googleauth then re-renders the login page — the reported
-//     "keeps redirecting google login back to mercari login page" bug). Mercari is
-//     ALSO a native-READ platform (NATIVE_READ_PLATFORMS), so its pages already
-//     need real Chrome — login belongs on the same path.
-//   • Cloudflare Turnstile rejects the challenge completion under CDP: the
-//     `interactiveEnd` postMessage is dropped as coming from an "unexpected source"
-//     (the CDP/pptr:evaluate context doesn't match the window Turnstile registered),
-//     so no clearance token is ever minted and the "Verify you are human" widget
-//     re-spawns forever. Swappa added Turnstile to its login page (it "worked
-//     before" under CDP); the only fix is a real, non-automated browser.
-// Google's own sign-in is the first reason at its source: under CDP the form
-// accepts the account, then lands on accounts.google.com/v3/signin/rejected
-// ("Couldn't sign you in — This browser or app may not be secure").
-export const NATIVE_LOGIN_PLATFORMS = new Set(['indeed', 'swappa', 'mercari', 'google']);
+// Puppeteer/CDP attached. Google rejects CDP-controlled Chrome for sign-in. The
+// platform delegates to Google SSO, so under CDP the Google page bounces straight
+// back to the platform's own login screen — an endless loop the user can't escape.
+// Indeed hits this. Google's own sign-in is the same reason at its source: under
+// CDP the form accepts the account, then lands on
+// accounts.google.com/v3/signin/rejected ("Couldn't sign you in — This browser or
+// app may not be secure").
+export const NATIVE_LOGIN_PLATFORMS = new Set(['indeed', 'google']);
 // Native-login platforms whose landed URL is never cached as connected on its
 // own: the post-close HTTP verify must also pass. Google has no login-only cookie
 // registered in PLATFORM_AUTH_COOKIES, so the verify is the only proof that the
@@ -735,21 +722,6 @@ const NATIVE_LOGIN_SUCCESS_URLS = {
     'myjobs.indeed.com/saved',
     'secure.indeed.com/settings/account',
   ],
-  // Login URL carries ?next=/my/swappa, so a completed login lands on the seller
-  // hub — a precise, logged-in-only marker the osascript tab poll can detect.
-  swappa: [
-    'swappa.com/my/swappa',
-  ],
-  // Login URL is Mercari's dedicated /login/ page carrying login_callback=/mypage/
-  // listings/active/ (PLATFORM_LOGIN_URLS.mercari), so a completed login returns to
-  // /mypage — the same marker mercari's verifyUrl checks (connectedFinalUrlMustContain:
-  // 'mercari.com/mypage'). While still ON /login/ isNativeLoginSuccess returns false
-  // (the URL carries /login), so the poll waits for the human; the Google-OAuth
-  // callback (mercari.com/account/googleauth) is also explicitly rejected so the poll
-  // doesn't false-succeed mid-redirect.
-  mercari: [
-    'mercari.com/mypage',
-  ],
   // The sign-in form's continue target. Matched on the HOST as well
   // (isOutsideLoggedInUrlMarker in isNativeLoginSuccess): the signed-out landing
   // page google.com/account/about can carry this string in its query.
@@ -759,34 +731,23 @@ const NATIVE_LOGIN_SUCCESS_URLS = {
 };
 
 // Per-platform substrings that appear in the page <title> ONLY when logged OUT —
-// even though the URL still carries the success marker. Mercari serves its
-// login form INLINE at the auth-gated hub (HTTP 200, NO redirect to /login),
-// client-rendered over an SSR shell whose <title> is the generic marketing SEO
-// string. So a logged-out load of mercari.com/mypage/listings/ has the success
-// marker in the URL but this generic title — without this gate isNativeLoginSuccess
-// false-succeeds and the window is closed on the login confirmation before
-// the user can sign in (the reported "keeps refreshing / can't complete human
-// verification" symptom). A real logged-in /mypage renders a "My Listings"-style
-// title, so this rejects the logged-out shell without blocking a real login.
-const NATIVE_LOGIN_LOGGED_OUT_TITLE_MARKERS = {
-  mercari: [
-    'go-to marketplace',          // "Your Go-to Marketplace for Deals on Used & Secondhand Items | Mercari"
-    'deals on used',
-    'log in to mercari',          // the inline form's own heading, if it reaches the title
-  ],
-};
+// even though the URL still carries the success marker. Empty today: the two
+// signals below (generic login/challenge shells) cover every native-login
+// platform. Add a platform here when its auth-gated hub serves its login form
+// INLINE (HTTP 200, no /login redirect) under a marketing <title>, which would
+// otherwise make isNativeLoginSuccess false-succeed on the logged-out shell.
+const NATIVE_LOGIN_LOGGED_OUT_TITLE_MARKERS = {};
 
 // Generic <title>s that mean logged-OUT / mid-challenge on ANY platform — a login
 // screen ("Sign in", "Log in to …", "Sign up") or a Cloudflare interstitial / human
-// verification ("Just a moment…", "Verify you are human", the Swappa challenge the
-// user hit at swappa.com/my/swappa). Kept whole-phrase so a logged-in hub title
-// can't match. Restores login-shaped title / "just a moment" rejection without a
-// bare "sign in" substring that would catch logged-in account/security pages, AND
-// gives the native hub-READ classifier a TOGGLE-FREE challenge signal (Swappa's CF
-// page reads 'logged-out' → WAIT for the human to solve it, instead of thrashing
-// the tab through the hub URLs).
+// verification ("Just a moment…", "Verify you are human"). Kept whole-phrase so a
+// logged-in hub title can't match. Restores login-shaped title / "just a moment"
+// rejection without a bare "sign in" substring that would catch logged-in
+// account/security pages, AND gives the native hub-READ classifier a TOGGLE-FREE
+// challenge signal (a CF interstitial reads 'logged-out' → WAIT for the human to
+// solve it, instead of thrashing the tab through the hub URLs).
 const GENERIC_LOGGED_OUT_TITLE_MARKERS = [
-  'just a moment',          // Cloudflare interstitial / Turnstile (Swappa human verification)
+  'just a moment',          // Cloudflare interstitial / Turnstile human verification
   'verify you are human',
   'checking your browser',
   'sign in to',
@@ -804,11 +765,10 @@ const GENERIC_LOGGED_OUT_TITLE_MARKERS = [
 const GENERIC_LOGGED_OUT_TITLE_EXACT = new Set(['sign in', 'log in', 'login', 'sign up']);
 
 // True when a page <title> is one a platform serves ONLY when logged OUT at an
-// auth-gated URL that still carries the success/host marker (Mercari's inline,
+// auth-gated URL that still carries the success/host marker (a site's inline,
 // client-rendered login form over a generic SSR shell) OR a generic login/challenge
 // shell on any platform. The SINGLE source of that judgment, shared by both the
-// native LOGIN success check (isNativeLoginSuccess) and the native hub-READ
-// login-state classifier (nativeChromeReader's nativeReadLoginState) so the two can
+// native LOGIN success check (isNativeLoginSuccess) so the two can
 // never drift. Empty/absent title → false (no signal; never override the URL/host
 // logic). PURE for tests.
 export function isLoggedOutTitleForPlatform(platformId, title) {
@@ -817,19 +777,6 @@ export function isLoggedOutTitleForPlatform(platformId, title) {
   if (GENERIC_LOGGED_OUT_TITLE_EXACT.has(t.trim())) return true;
   if (GENERIC_LOGGED_OUT_TITLE_MARKERS.some(marker => t.includes(marker))) return true;
   return (NATIVE_LOGIN_LOGGED_OUT_TITLE_MARKERS[platformId] || []).some(marker => t.includes(marker));
-}
-
-// Platforms that serve their LOGIN FORM inline at the SAME URL as their post-login
-// success marker (Mercari: /mypage/listings/ shows the login form when logged out —
-// HTTP 200, no /login redirect). For these the native URL marker is ambiguous, so
-// native auto-detect must require a SETTLED, non-empty title (an empty/loading title
-// at the marker URL must NOT auto-succeed and close the window mid-login — the
-// reported "Mercari lands on login page / keeps refreshing"), AND the result is
-// re-confirmed by the HTTP verify (render-wait) before caching connected — see
-// isTrustedNativeLoginResult in accounts.js.
-const NATIVE_LOGIN_INLINE_PLATFORMS = new Set(['mercari']);
-export function isInlineLoginPlatform(platformId) {
-  return NATIVE_LOGIN_INLINE_PLATFORMS.has(platformId);
 }
 
 const activeAuthWindows = new Map();
@@ -1122,7 +1069,7 @@ export function isNativeLoginSuccess(platformId, url, title = '') {
     || /just a moment|additional verification required|verify you are human|checking your browser/i.test(titleLower)) return false;
   if (/\/account\/googleauth\b/i.test(lower)) return false;
   if (!lower || /accounts\.google\.com|\/auth\b|\/login\b|\/signin\b|sign-in/i.test(lower)) return false;
-  // Reject the logged-out inline login form that some platforms (Mercari) serve
+  // Reject the logged-out inline login form that some platforms serve
   // AT the auth-gated success URL with HTTP 200 and no redirect: the URL marker
   // matches but the <title> is the generic marketing/SEO string (or the login
   // heading), not a logged-in page. Without this, clicking Login while logged
@@ -1131,13 +1078,6 @@ export function isNativeLoginSuccess(platformId, url, title = '') {
   // A platform with a logged-in host marker (Google) succeeds only ON that host,
   // never on a page that merely names it in a query string.
   if (isOutsideLoggedInUrlMarker(platformId, lower)) return false;
-  // Inline-login platforms: the success URL ALSO serves the login form, so an empty/
-  // loading title at that URL must NOT count as success — otherwise the very first
-  // poll (before the page's <title> settles) auto-closes the window before the user
-  // can sign in. A real logged-in hub renders a non-empty title; the logged-out shell
-  // renders a generic title already rejected above. (accounts.js additionally
-  // re-confirms inline-login auto-detects via the HTTP verify.)
-  if (isInlineLoginPlatform(platformId) && !titleLower.trim()) return false;
   return (NATIVE_LOGIN_SUCCESS_URLS[platformId] || []).some(marker => lower.includes(marker));
 }
 
@@ -1163,56 +1103,20 @@ export const PLATFORM_LOGIN_URLS = {
   glassdoor:     'https://www.glassdoor.com/profile/login_input.htm',
   ziprecruiter:  'https://www.ziprecruiter.com/login',
   dice:          'https://www.dice.com/dashboard/login',
-  // Marketplace — selling destinations
-  ebay:          'https://signin.ebay.com/ws/eBayISAPI.dll?SignIn',
-  facebook:      'https://www.facebook.com/login',
-  // Mercari is a NATIVE_LOGIN_PLATFORMS member (Google SSO loops under CDP). Point at
-  // Mercari's OWN dedicated login page (the exact URL it redirects a logged-out
-  // /mypage/listings/ request to) rather than the auth-gated hub: in a raw `--app`
-  // window the hub's client-side bounce / inline form-render leaves a BLANK grey
-  // screen the user can't sign into (the reported "mercari log in is grey screen" —
-  // observed landing on chrome://newtab with an empty <title>), whereas the dedicated
-  // /login/ page server-renders the form reliably. This mirrors the WORKING swappa
-  // config (dedicated /login with a return param), the one native-login URL that has
-  // never gone grey in the same `--app` window. login_callback returns to
-  // /mypage/listings/active/ post-login, so the precise mercari.com/mypage success
-  // marker (NATIVE_LOGIN_SUCCESS_URLS.mercari) still fires; an already-logged-in user
-  // is redirected straight through to /mypage and auto-confirms immediately.
-  mercari:       'https://www.mercari.com/login/?login_callback=%2Fmypage%2Flistings%2Factive%2F',
-  poshmark:      'https://poshmark.com/login',
-  depop:         'https://www.depop.com/login/',
-  // ?next=%2Fmy%2Fswappa so a completed login redirects to the seller hub — a precise
-  // logged-in marker for native auto-close (NATIVE_LOGIN_SUCCESS_URLS.swappa). The
-  // next path is URL-encoded to match how Swappa's own login flow emits it (seen in
-  // the CF redirect: /login?next=%2Fmy%2Fswappa). The post-login URL is decoded
-  // (/my/swappa), so the success marker is unaffected by this encoding.
-  swappa:        'https://swappa.com/login?next=%2Fmy%2Fswappa',
-  reverb:        'https://reverb.com/login',
-  // AptDeco has NO server login route (/login, /signin, /users/sign_in all 404) —
-  // sign-in is a client-side modal. Open the create-listing page, which shows an
-  // "Already have an account? Sign in" entry to that modal AND is the verifyUrl,
-  // so it renders the logged-in seller form on success. The auto-close poller
-  // won't fire (this MinimalLayout page has no sign-out link in the DOM), so login
-  // is confirmed when the user closes the window → checkAndLogin re-runs
-  // verifySellMonitorLogin (its body-signal check is verified for both states).
-  aptdeco:       'https://www.aptdeco.com/sell/new',
-  // Marketplace — pricing data only
-  stockx:        'https://stockx.com/login',
 };
 
 /**
  * Per-platform auth cookies — names of cookies that are set *only when
  * logged in* and not present (or empty) when anonymous. Used by the
  * auto-close poller as a more reliable signal than DOM scraping for SPAs
- * (Facebook etc.) that lazy-render their account menu, so "Log out" isn't
- * in the initial DOM and HTML-text scraping fails.
+ * that lazy-render their account menu, so "Log out" isn't in the initial DOM
+ * and HTML-text scraping fails.
  *
- * Cookie names are stable platform contracts — Facebook's `c_user` has
- * held for years. Missing entries here fall back to DOM-signal detection.
- * HttpOnly cookies are visible to puppeteer's `page.cookies()` via CDP.
+ * Cookie names are stable platform contracts. Missing entries here fall back to
+ * DOM-signal detection. HttpOnly cookies are visible to puppeteer's
+ * `page.cookies()` via CDP.
  */
 export const PLATFORM_AUTH_COOKIES = {
-  facebook:    ['c_user'],          // numeric user id; absent or "0" when logged out
   linkedin:    ['li_at'],           // long-lived session token
   indeed:      ['PPID'],            // Indeed's logged-in session cookie — already the SOLE authentication
                                     // proof used by the Indeed scrape preflight (indeedBrowser.js
@@ -1227,12 +1131,6 @@ export const PLATFORM_AUTH_COOKIES = {
                                     // Confirmed by profile diff: present in a logged-in profile, absent in an anonymous
                                     // one. gdId / gdsid / cass / GSESSIONID appear in BOTH states, so they are NOT
                                     // login-only and would false-trip — do not add them here.
-  reverb:      ['user_credentials'], // persistent signed credentials; `has_logged_in` is only historical and survives logout.
-  aptdeco:     ['token'],            // JWT session credential, set only when logged in (confirmed via cookieStore on a live
-                                     // logged-in session; NOT HttpOnly so the poller can read it). Deliberately NOT
-                                     // `aptdecofrontend` — that's a Rack/Rails server session that also exists for anonymous
-                                     // visitors, so it would false-trip. AptDeco's logged-in DOM is client-rendered, so this
-                                     // cookie is the ONLY render-safe login signal (the body-text sniff races the auth swap).
   // Others fall through to DOM signal — add here as we confirm them.
 };
 
@@ -1246,7 +1144,7 @@ export const PLATFORM_AUTH_COOKIES = {
  * login redirect for anonymous users, not just empty content).
  *
  * A marker here must also be CO-SATISFIABLE with that platform's verify-side
- * connectedFinalUrlMustContain (JOB_LOGIN_PLATFORMS / SELL_MONITOR_PLATFORMS):
+ * connectedFinalUrlMustContain (JOB_LOGIN_PLATFORMS):
  * one URL has to be able to satisfy both, or the window auto-closes on a URL the
  * HTTP verify then reads as logged-OUT. Google has no entry for exactly that
  * reason — google.com/account/about is on the SIGNED-OUT path, while a logged-in
@@ -1281,16 +1179,6 @@ export const PLATFORM_COOKIE_DOMAINS = {
   glassdoor:     ['.glassdoor.com', '.glassdoor.ca', '.glassdoor.co.uk', '.glassdoor.co.in', '.glassdoor.com.au', '.glassdoor.de', '.glassdoor.fr'],
   ziprecruiter:  ['.ziprecruiter.com'],
   dice:          ['.dice.com'],
-  // Marketplace — selling + pricing
-  ebay:          ['.ebay.com'],
-  facebook:      ['.facebook.com'],
-  mercari:       ['.mercari.com'],
-  poshmark:      ['.poshmark.com'],
-  depop:         ['.depop.com'],
-  swappa:        ['.swappa.com'],
-  reverb:        ['.reverb.com'],
-  aptdeco:       ['.aptdeco.com'],
-  stockx:        ['.stockx.com'],
 };
 
 // True if any of `names` is present in `cookies` with a non-empty, non-"0" value.
@@ -1303,7 +1191,7 @@ export function cookieListHasAuth(cookies, names) {
 
 // Read the live profile cookies and report whether this platform's configured
 // auth cookie (PLATFORM_AUTH_COOKIES) is set. Used as a render-safe PRIMARY login
-// signal for SPA platforms (AptDeco) whose logged-in DOM is client-rendered, so a
+// signal for SPA platforms whose logged-in DOM is client-rendered, so a
 // body-text verify races the client auth swap. Returns false on any error — never
 // a false "logged in".
 export async function hasPlatformAuthCookie(platformId) {
@@ -1348,7 +1236,7 @@ export { isBrowserProcessExited, waitForBrowserProcessExit };
 /**
  * Close a visible login browser robustly. Two failure modes this guards against,
  * both reported as "the browser goes into the wheel of death and won't close
- * after login" (depop, eBay):
+ * after login" (SPA and OAuth flows):
  *
  *   1. beforeunload prompts — OAuth/signup/SPA login pages often register a
  *      "Leave site? Changes may not be saved" handler. A programmatic close then
@@ -1425,7 +1313,7 @@ export async function openLoginWindow(platformId, sender = null, signal = null) 
     // silently uses an empty profile, or fails outright. The previous order
     // (launch login → then close singleton) produced a window that looked
     // logged-out even after a successful prior login, and post-login cookies
-    // didn't always reach disk in time for verifySellMonitorLogin.
+    // didn't always reach disk in time for verifyPlatformLogin.
     await closeStealthBrowser();
     throwIfSignalAborted(signal, 'Login window cancelled before launch');
 
@@ -1675,7 +1563,7 @@ export async function openLoginWindow(platformId, sender = null, signal = null) 
 
         // DOM signal — fallback for platforms without a known auth cookie.
         // Uses innerHTML (NOT innerText) so sign-out links hidden inside
-        // collapsed account-menu dropdowns (eBay's "Hi Xiao!" menu, etc.)
+        // collapsed account-menu dropdowns (a "Hi <name>!" account menu, etc.)
         // still count — those are display:none until hover, and innerText
         // excludes display:none content. Still fails for SPAs that
         // lazy-render menu contents (Facebook) — hence the cookie path.
@@ -1921,7 +1809,7 @@ async function openNativeLoginWindow({ platformId, url, executablePath, sender =
       const tabs = await getNativeChromeTabs(appleScriptTarget);
       // Match the tab for THIS platform's flow by domain — the platform's own
       // site plus Google (flows that delegate to Google SSO). Was hardcoded to
-      // indeed/google; derived now so each native platform (swappa, …) finds its tab.
+      // indeed/google; derived now so each native platform finds its tab.
       const domains = nativeLoginTabDomains(platformId);
       const matchingTab = tabs.find(t => {
         const u = String(t.url || '').toLowerCase();
@@ -2886,7 +2774,7 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
     // Cookie-consent overlays are NOT captchas, but they cover the page and
     // gate/hide results the same way — and the user is mid-interaction with one.
     // We must not declare the page "empty" and auto-close while one is up (that
-    // closed the Swappa window out from under a user about to accept cookies,
+    // closed the page window out from under a user about to accept cookies,
     // reporting 0 results when results were rendered behind the panel). Named
     // CMP roots first, then prominent generic cookie/consent/gdpr containers.
     const CONSENT_SELECTOR_STRING = [
@@ -2901,7 +2789,7 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
     // ── Dynamic readiness (inline-extract path) ──────────────────────────────
     // Once the anti-bot gate is passed (no challenge widgets), we DON'T guess
     // "page loaded" from a fixed body-text length — that proxy fires before a
-    // heavy results grid (e.g. eBay sold) finishes hydrating, yielding 0 items.
+    // heavy results grid finishes hydrating, yielding 0 items.
     // Instead we poll the extractor and wait for its item COUNT to stabilize:
     // a fast page settles in one tick; a lazily-loading grid waits exactly as
     // long as items keep arriving. The constants govern stability *detection*,
@@ -2916,9 +2804,9 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
     // user is still clearing something — a cookie wall, captcha, or login — that
     // gates the results, NOT that the page is genuinely empty. The headless loop
     // accepts empty after ~2.4s (READINESS.MAX_ZERO_READS @ CAPTCHA_POLL_MS),
-    // which is far too fast here: it closed the Swappa window out from under a
+    // which is far too fast here: it closed the page window out from under a
     // user mid cookie-accept. Give a human-scale grace instead. Detection of the
-    // overlay is unreliable across sites (Swappa's panel slipped past the consent
+    // overlay is unreliable across sites (a panel slipped past the consent
     // selectors), so the grace — not detection — is what guarantees the user has
     // time. A detected consent overlay merely RESETS it; positive results settle
     // immediately (below); the 5-min window timeout is the absolute backstop.
@@ -2994,8 +2882,8 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
           }
           const innerText = document.body?.innerText || '';
           // bodyText (bounded) lets the poll loop test a definitive "0 results"
-          // empty-state sentinel — a genuinely-empty page (e.g. Swappa for a
-          // non-electronics query) has nothing for the user to clear, so we
+          // empty-state sentinel — a genuinely-empty page (e.g. a specialist site for a
+          // non-matching query) has nothing for the user to clear, so we
           // conclude immediately instead of holding the full empty grace.
           return { hits, textLength: innerText.length, consentVisible, bodyText: innerText.slice(0, 20000) };
         }, CHALLENGE_SELECTORS, CONSENT_SELECTOR_STRING).catch(() => null);
@@ -3171,9 +3059,9 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
               //    measured fresh.
               //  - empty-noresults: no challenge, no consent wall, AND the page
               //    shows the site's OWN definitive "0 results" empty-state (e.g.
-              //    Swappa "No products match this criteria"). Nothing for the user
+              //    "No products match this criteria"). Nothing for the user
               //    to clear, so conclude immediately rather than holding the full
-              //    30s human-scale grace (the "stuck on Swappa" report).
+              //    30s human-scale grace (the "stuck on an empty page" report).
               //  - otherwise the user may still be clearing an overlay we don't
               //    recognize, or the page is still hydrating: hold a HUMAN-scale
               //    grace before concluding empty / latching selector drift.
@@ -3217,7 +3105,7 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
                 // The extractor is broken (not the captcha): a substantial body
                 // still yields SITE_CHANGED after the full grace. Closing and
                 // rescraping headless would just fail again. Surface as
-                // stale-selectors via the resolve payload so marketplace.js can
+                // stale-selectors via the resolve payload so the scrape caller can
                 // emit the right warning to the source card (Retry, not Solve).
                 siteChangedError = lastSiteChangedThrow;
                 logger.warn(`[StealthBrowser] ${currentHost} still throws SITE_CHANGED after ${Math.round((Date.now() - substantialThrowSince) / 1000)}s on a ${probe.textLength}-char body — code fix needed, closing`);

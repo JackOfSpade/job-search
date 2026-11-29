@@ -1,7 +1,6 @@
 import Store from 'electron-store';
 import electronPkg from 'electron';
 import { handleSafe } from './ipcUtils.js';
-import { normalizeMarketplaceWatchUrls } from '../../src/utils/marketplaceWatchUrls.js';
 import { isValidCompensationExperienceBandLadder } from './jobCompensation.js';
 import { logger } from '../logger.js';
 import { applicationProtocolSetting, V2_APPLICATION_PROTOCOL_SETTING } from './applicationProtocolSetting.js';
@@ -124,10 +123,6 @@ function getStore() {
   if (_store) return _store;
   _store = new Store({
     defaults: {
-      // Aggregate seller pages scanned by the Marketplace Status Module, keyed
-      // by platformId: dashboards, notification centers, messages, sold-items
-      // tabs, etc. Legacy per-listing checks also use them as extra evidence.
-      marketplaceWatchUrls: {},
       application: { protocol: V2_APPLICATION_PROTOCOL_SETTING },
       // Per-source credentials for job-search APIs that require keys. Used by
       // dev/electron/ipc/jobs.js fetchApiSources. Storing here (vs .env) lets the
@@ -216,7 +211,6 @@ export function rendererStoreSnapshot(data) {
     // Do not spread the persisted store into IPC. The current renderer only
     // consumes these two sections; an allowlist means a future main-process
     // credential cannot leak merely because it was added to electron-store.
-    marketplaceWatchUrls: storeData.marketplaceWatchUrls || {},
     application: { protocol: applicationProtocolSetting(storeData.application?.protocol) },
     jobs: rendererJobsSettingsSnapshot(storeData.jobs),
   };
@@ -236,7 +230,7 @@ export function mergeSettingsSection(current, value) {
 // Sections other than `application` and `jobs` that a renderer may write.
 // Dotted names are refused because electron-store resolves them as nested
 // paths, which would reach main-process-owned fields such as `jobs.diceApiKey`.
-const RENDERER_WRITABLE_SECTIONS = new Set(['marketplaceWatchUrls']);
+const RENDERER_WRITABLE_SECTIONS = new Set();
 
 export function isRendererWritableSection(section) {
   return typeof section === 'string' && !section.includes('.') && RENDERER_WRITABLE_SECTIONS.has(section);
@@ -466,15 +460,4 @@ export function saveRoleFamilyExperienceBandsBatch(entries) {
   }
   if (saved.length) store.set('jobs.roleFamilyExperienceBands', map);
   return saved;
-}
-
-/**
- * Platform-wide hub pages (dashboard, notifications, etc.) configured through
- * Settings → Marketplace Monitors. Marketplace Status scans only these pages;
- * legacy per-listing checks use them as extra evidence alongside a listing URL.
- */
-export function getMarketplaceWatchUrls(platformId) {
-  if (!platformId) return [];
-  const all = tryGetStore()?.get('marketplaceWatchUrls') || {};
-  return normalizeMarketplaceWatchUrls(all[platformId]);
 }

@@ -20,17 +20,12 @@ import { TextNode } from './nodes/TextNode';
 import { CanvasNode } from './nodes/CanvasNode';
 import { ResizeCorrection } from './utils/canvasInteractions';
 import { LinkNode } from './nodes/LinkNode';
-import {SellHubNode} from './nodes/SellHubNode';
-import { MarketplaceCardNode } from './nodes/MarketplaceCardNode';
-import { MarketplaceStatusNode } from './nodes/MarketplaceStatusNode';
-import { CompSourceCardNode } from './nodes/CompSourceCardNode';
 import { sanitizeEdgesForSave } from './utils/serializationUtils';
 import {CustomizeDialog} from './components/CustomizeDialog';
 
 import { createTextNode } from './utils/nodeFactory';
 import { canDetachCoordinatorEdges } from './utils/jobCoordinatorConnection.js';
 import { Sidebar } from './components/Sidebar';
-import { getStats, getStatsSignature } from './utils/dashboardStats';
 import { ContextMenu } from './components/ContextMenu';
 import { CanvasToolbar } from './components/CanvasToolbar';
 import { CanvasCursors } from './components/CanvasCursors';
@@ -94,10 +89,6 @@ const nodeTypes = {
   text: TextNode,
   group: CanvasNode, // Keep 'group' key for backward compatibility of saved nodes, but map it to CanvasNode
   link: LinkNode,
-  sellhub: SellHubNode,
-  marketplacecard: MarketplaceCardNode,
-  marketplacestatus: MarketplaceStatusNode,
-  compsourcecard: CompSourceCardNode,
   // A box for a module that lives in the other job app (shared/src/utils/jobModuleLinks.js).
   jobhublink: ModuleLinkNode,
   jobboardlink: ModuleLinkNode,
@@ -888,26 +879,11 @@ export function Canvas() {
     return buildCustomizationDialogData(nodes.filter(n => targetIds.has(n.id)));
   }, [customizeTargetIds, nodes]);
 
-  // Dashboard stats: computed once per node change here so <Sidebar> can be a
-  // plain shallow-memo on primitive counts (no per-frame rescans in a comparator).
-  // Memoized on a cheap signature rather than `nodes` directly — `nodes`'
-  // reference changes on every drag/pan frame, which used to re-run getStats'
-  // full rescan (incl. re-pricing every sellhub) on every frame of any drag.
-  const statsSignature = useMemo(() => getStatsSignature(nodes), [nodes]);
-  // Intentionally keyed on statsSignature, not nodes: nodes' reference changes
-  // on every drag frame, and re-running getStats() then would defeat the
-  // whole point of the signature.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const sidebarStats = useMemo(() => getStats(nodes), [statsSignature]);
-
   const loadPercent = Math.round(Math.max(0, Math.min(1, loadState.progress || 0)) * 100);
 
   return (
     <div className="w-screen h-screen bg-neutral-950 flex">
       <Sidebar
-        jobCardsCount={sidebarStats.jobCardsCount}
-        sellHubsCount={sidebarStats.sellHubsCount}
-        totalValue={sidebarStats.totalValue}
         onReportBugClick={handleReportBugClick}
       />
 

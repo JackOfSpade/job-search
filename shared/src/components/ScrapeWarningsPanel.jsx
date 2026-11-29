@@ -3,8 +3,8 @@ import { ShieldAlert, ChevronDown, ChevronUp, Copy } from 'lucide-react';
 
 /**
  * Collapsible panel for per-source anti-bot / throttle warnings produced
- * during a multi-source scrape. Used by both SellHubPricedState and
- * JobSearchDoneState — the ephemeral comp/job source cards show warnings
+ * during a multi-source scrape. Used by JobSearchDoneState — the ephemeral
+ * job source cards show warnings
  * inline, but their data needs to survive after the cards are reaped,
  * which is what this panel does.
  *

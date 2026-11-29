@@ -4,7 +4,6 @@ import { validateGapReviewSubmission as gapValidator, w4Lines as lines, __reject
 import {
   assert, w4Jobs as jobs, w4Preferences as prefs,
   w4Taxonomy as taxonomy, w4Location as location, w4Consolidation as consolidation,
-  w4Marketplace as market, w4Hub as hub,
 } from '../test-dependencies.js';
 
 const A = 'a'.repeat(24), B = 'b'.repeat(24), C = 'c'.repeat(24);
@@ -18,9 +17,6 @@ const range = () => ({ comparable: true, min: -1, max: -2, currency: 'EUR', sour
 const cohort = id => ({ researchId: id, assessments: [{ index: 0, comparableRanges: [range(), range()] }] });
 const ladder = id => ({ researchId: id, roleFamily: 'Synthetic role', bands: [{ label: '', minYears: 2, maxYears: 5 }], sources: [{ name: '', url: 'bad' }], evidenceQuote: '', sourceDate: '' });
 const mark = (label, id, body) => `BEGIN ${label} ${id}\n${body}\nEND ${label} ${id}`;
-const expectedHub = [A, B].map(scanId => ({ scanId, prepared: { llmInputs: [{ spec: { url: `https://hub.example.test/${scanId}` } }] } }));
-const priceItems = [A, B].map(itemId => ({ itemId, soldComps: [], activeComps: [] }));
-const badPrice = itemId => ({ itemId, compSourceUrls: ['https://wrong.example.test'], compSources: ['wrong'], pricing: { market_summary: { sold_count: 3, active_count: 2 }, comp_breakdown: { anchor_count: 3, adjusted_count: 1, bound_count: 0 } } });
 
 export const w4ReproCases = [
   { name: 'scoring strict', minimum: 2, call: () => jobs.validateJobScoringSubmission({ scores: [{ index: 0, matchScore: -1 }, { index: 1, matchScore: -1 }, { index: 2, matchScore: 80, requirementAssessments: [{ jobEvidence: '', status: 'direct', candidateEvidence: '' }] }] }, [{}, {}, {}], { requireComplete: true }) },
@@ -36,8 +32,6 @@ export const w4ReproCases = [
   { name: 'compensation coverage', repro: 'R6', minimum: 1, call: () => jobs.validateCompensationEvidenceBatchSubmission({ cohorts: [{ researchId: A, assessments: [] }, { researchId: B, assessments: [{ index: 0, comparableRanges: [] }] }] }, requests, sections) },
   { name: 'ladder single', minimum: 2, call: () => jobs.validateRoleFamilyExperienceBandsSubmission(ladder(A), 'ZQX-SENTINEL-ROLE', source) },
   { name: 'ladder batch', minimum: 2, call: () => jobs.validateRoleFamilyExperienceBandsBatchSubmission({ ladders: [ladder(A), ladder(B)] }, [{ researchId: A, role: 'Synthetic role' }, { researchId: B, role: 'Synthetic role' }], sections) },
-  { name: 'price', minimum: 2, call: () => market.validateBatchPriceSynthesisSubmission({ items: priceItems.map(row => badPrice(row.itemId)) }, priceItems) },
-  { name: 'hub', minimum: 2, call: () => hub.validateHubScanBatchSubmission({ platforms: [{ scanId: 'wrong', attention: [] }, { scanId: A, attention: 'bad' }] }, expectedHub) },
   { name: 'compensation sections', minimum: 2, call: () => jobs.parseCompensationResearchSections('Unwanted preface\nBEGIN COMPENSATION RESEARCH malformed', [A, B]) },
   { name: 'preference sections', minimum: 2, call: () => prefs.parseJobPreferenceResearchSections(`BEGIN RESEARCH foreign\ntext\nEND RESEARCH foreign`, [A, B]) },
   { name: 'lookup sections', minimum: 2, call: () => location.parseJobLocationLookupSections('Unwanted preface\nBEGIN JOB LOCATION LOOKUP malformed', [A, B]) },

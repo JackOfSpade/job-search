@@ -112,13 +112,13 @@ export default [
     name: 'useDragCorrections routes file drags onto a jobboard as a career-override hub event',
     run: () => {
       const source = read('shared/src/hooks/useDragCorrections.js');
-      assert(/const HUB_DROP_TARGET_TYPES = new Set\(\['jobhub', 'sellhub'\]\);/.test(source), 'hub type set unchanged');
+      assert(/const HUB_DROP_TARGET_TYPES = new Set\(\['jobhub'\]\);/.test(source), 'hub type set unchanged');
       const finder = scopeOf(source, 'function findHubDropTarget(', 'function findGroupDropTarget(');
       assert(/if \(filePayloadFromDraggedNodes\(dragSet\)\.length > 0\) \{/.test(finder)
         && /n\.type === 'jobboard'/.test(finder),
         'jobboard is only resolved for a drag carrying file payloads');
       assert(finder.indexOf("n.type === 'jobboard'") > finder.indexOf('HUB_DROP_TARGET_TYPES.has(n.type)'),
-        'jobhub/sellhub resolution keeps priority over jobboard');
+        'jobhub resolution keeps priority over jobboard');
       const stop = scopeOf(source, 'const onNodeDragStop = useCallback(', '// --- sub-canvas (group) absorption ---');
       assert(/if \(targetHub && targetHub\.type === 'jobboard' && filePayload\.length > 0\) \{/.test(stop), 'jobboard drop branch exists');
       const boardBranch = scopeOf(stop, "targetHub.type === 'jobboard' &&", 'if (targetHub && filePayload.length > 0) {');

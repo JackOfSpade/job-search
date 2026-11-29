@@ -13,8 +13,8 @@ import { TwoStepConfirmButton } from '../../../../../shared/src/nodes/jobsearch/
  *   - Click "Score current results" here to skip every remaining block at
  *     once and proceed to scoring with the partial data.
  *
- * Mirrors the SellHub 'comps-ready' decision UX so the spend on AI scoring
- * tokens is gated behind explicit user consent when sources were blocked.
+ * The spend on AI scoring tokens is gated behind explicit user consent when
+ * sources were blocked.
  */
 export function JobSearchSourcesReadyState({
   blockedCount,

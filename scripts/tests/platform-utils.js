@@ -1,4 +1,4 @@
-import { _resetLaunchCollisions, _resetRateLimiter, appendJobsHistory, applyRefuteVerdicts, assert, atsSafePdfFontExpression, autosaveDebounceMs, beginMarketplaceStatusRun, bestMarketplaceStatusColumnCount, buildCoverLetterDocument, buildResumeDocument, buildScoredJob, cancelNodeTasksRecursively, cancelTimeout, clamp, CODE_EXT_RE, collectMarketplaceListings, completeMarketplaceStatusPlatform, computeLedger, CONDITION_VALUES, decryptSecret, dedupAgainstHistory, deepAddElements, deepUpdateNode, DEFAULT_CONDITION, derivationTooltip, deriveTimeoutBudget, detectAntiBotSignal, detectApiAntiBotSignal, docSaveDebounceMs, effectiveConcurrency, electronPkg, encryptSecret, extractDomain, filterJobsByAge, FINGERPRINT_PROFILES, finishMarketplaceStatusRun, formatConditionForPricingPrompt, formatConditionGuideForPrompt, fs, generateId, getCanonicalDomain, getCanvasData, getConditionDef, getEnvValue, getKnownTaskIds, getLaunchCollisions, getMarketplaceStatusActiveRuns, getNodeDims, getNodesBounds, getRandomUA, getRateLimiterSnapshot, getSessionProfile, isAllowedOpenFileExt, isCoolingDown, isExistingFile, isProfileLockCollision, isSensitivePath, isWithinDirectory, LANGUAGE_LABELS, languageLabel, LEDGER_CAP, ledgerById, loadJobsHistory, MARKETPLACE_STATUS_GRID, marketplaceListingsSignature, marketplaceStatusCheckingIds, marketplaceStatusNodeWidth, markManualSolveRequired, matchesNoResultsSentinel, maxUndoHistory, mergeMarketplaceStatusResults, mergeRendererJobsSettingsUpdate, mergeSettingsSection, mergeSourceIntoComps, MINING_TARGET, normalizeQuoteText, normalizeRoleFamilyExperienceBandCache, os, parseAiJson, parsePostedDate, parseScopeEnvBoolean, path, PDFDocument, PDFLib, pickEdgeHandles, PRODUCT_CONDITIONS, PRODUCT_IMAGE_EXT_RE, publishMarketplaceStatusCheckingIds, readPlainTextDocumentWithReason, recordLaunchCollision, recordOutcome, rendererJobsSettingsSnapshot, rendererJobsSettingsUpdate, rendererStoreSnapshot, replaceTimeout, resetManualSolveTracking, retryWarningRequiringAction, roleFamilyExperienceBandCacheEntry, splitCareerDataByFile, stripConditionFromGeneratedTitle, strokePoints, structuralEdge, subscribeMarketplaceStatusCheckingIds, taskModelRoutingSnapshot, TIMINGS, updateResolvedSourceWarning, wasManualSolveRequired, wrapUntrustedText } from '../test-dependencies.js';
+import { _resetLaunchCollisions, _resetRateLimiter, appendJobsHistory, applyRefuteVerdicts, assert, atsSafePdfFontExpression, autosaveDebounceMs, buildCoverLetterDocument, buildResumeDocument, buildScoredJob, cancelNodeTasksRecursively, cancelTimeout, clamp, CODE_EXT_RE, computeLedger, decryptSecret, dedupAgainstHistory, deepAddElements, deepUpdateNode, derivationTooltip, deriveTimeoutBudget, detectAntiBotSignal, detectApiAntiBotSignal, docSaveDebounceMs, effectiveConcurrency, electronPkg, encryptSecret, extractDomain, filterJobsByAge, FINGERPRINT_PROFILES, fs, generateId, getCanonicalDomain, getCanvasData, getEnvValue, getKnownTaskIds, getLaunchCollisions, getNodeDims, getNodesBounds, getRandomUA, getRateLimiterSnapshot, getSessionProfile, isAllowedOpenFileExt, isCoolingDown, isExistingFile, isProfileLockCollision, isSensitivePath, isWithinDirectory, LANGUAGE_LABELS, languageLabel, LEDGER_CAP, ledgerById, loadJobsHistory, markManualSolveRequired, matchesNoResultsSentinel, maxUndoHistory, mergeRendererJobsSettingsUpdate, mergeSettingsSection, MINING_TARGET, normalizeQuoteText, normalizeRoleFamilyExperienceBandCache, os, parseAiJson, parsePostedDate, parseScopeEnvBoolean, path, PDFDocument, PDFLib, pickEdgeHandles, PRODUCT_IMAGE_EXT_RE, readPlainTextDocumentWithReason, recordLaunchCollision, recordOutcome, rendererJobsSettingsSnapshot, rendererJobsSettingsUpdate, rendererStoreSnapshot, replaceTimeout, resetManualSolveTracking, roleFamilyExperienceBandCacheEntry, splitCareerDataByFile, strokePoints, structuralEdge, taskModelRoutingSnapshot, TIMINGS, wasManualSolveRequired, wrapUntrustedText } from '../test-dependencies.js';
 import { NON_API_AI_TRANSPORT } from '../test-dependencies.js';
 import Store from 'electron-store';
 import { getBodyBaseline, getBudgetSnapshot, recordSample } from '../../shared/electron/ipc/scrapeBudget.js';
@@ -143,63 +143,6 @@ export default [
     },
   },
 {
-    name: 'marketplace retry merge: only clean non-empty retries clear a blocked source',
-    run: () => {
-      const prev = {
-        sold: [{ source: 'ebay-sold', price: 1 }, { source: 'mercari', price: 2 }],
-        active: [{ source: 'ebay-active', price: 3 }],
-      };
-      const merged = mergeSourceIntoComps(prev, {
-        sourceId: 'ebay-sold', category: 'sold',
-        items: [{ source: 'ebay-sold', price: 9 }],
-      });
-      // ebay-sold replaced, mercari kept, active carried through untouched
-      assert(merged.sold.length === 2, `sold count (got ${merged.sold.length})`);
-      assert(merged.sold.find(i => i.source === 'ebay-sold').price === 9, 'ebay-sold replaced with fresh item');
-      assert(merged.sold.some(i => i.source === 'mercari'), 'other-source sold item retained');
-      assert(merged.active === prev.active, 'untouched bucket carried through by reference');
-      // missing/empty inputs are safe
-      const fromNull = mergeSourceIntoComps(null, { sourceId: 's', items: [{ source: 's' }] });
-      assert(fromNull.sold.length === 1 && fromNull.active.length === 0, 'null prev → seeded comps');
-      const warnings = [{ sourceId: 'ebay-sold', code: 'scrape-timeout' }, { sourceId: 'poshmark', code: 'stale-selectors' }];
-      const stillBlocked = updateResolvedSourceWarning(warnings, 'ebay-sold', { code: 'task-failed', severity: 'block' });
-      assert(stillBlocked.length === 2 && stillBlocked.some(w => w.sourceId === 'ebay-sold' && w.code === 'task-failed'),
-        'partial retry replaces the source warning instead of clearing it');
-      const clean = updateResolvedSourceWarning(stillBlocked, 'ebay-sold', null);
-      assert(clean.length === 1 && clean[0].sourceId === 'poshmark', 'clean retry clears only that source warning');
-      const lowYield = { code: 'zero-extracted', severity: 'throttle' };
-      assert(retryWarningRequiringAction(lowYield, [{ source: 'ebay-sold' }]) === lowYield,
-        'partial data with any warning remains blocked until clean retry or explicit Skip');
-      assert(retryWarningRequiringAction(null, [{ source: 'ebay-sold' }]) === null,
-        'clean non-empty retry clears the blocked source');
-      assert(retryWarningRequiringAction(lowYield, []) === lowYield,
-        'zero-item low-yield retry should remain actionable');
-      const silentEmpty = retryWarningRequiringAction(null, []);
-      assert(silentEmpty?.severity === 'block' && silentEmpty?.code === 'retry-empty',
-        'zero-item retry without a source warning must remain blocked until explicit Skip');
-      const hardBlock = { code: 'captcha', severity: 'block' };
-      assert(retryWarningRequiringAction(hardBlock, [{ source: 'ebay-sold' }]) === hardBlock,
-        'hard blocks remain actionable even if partial items were recovered');
-      // noChallengeConfirmed: a Solve that proved there was no challenge clears the
-      // gate regardless of count — breaks the eBay "1 result" unclearable loop.
-      assert(retryWarningRequiringAction(null, [], { noChallengeConfirmed: true }) === null,
-        'no-challenge-confirmed empty retry clears the gate (no unclearable Solve loop)');
-      assert(retryWarningRequiringAction(lowYield, [], { noChallengeConfirmed: true }) === null,
-        'no-challenge-confirmed accepts the page even with a residual low-yield warning');
-      // A BLOCK-severity timeout (e.g. swappa-sold's readiness-loop timeout on a
-      // genuine 0-results page) ALSO clears under noChallengeConfirmed — this is
-      // what lets a multi-item bundle whose source is truly empty finish instead
-      // of stranding in error/retry-empty (the "swappa/ebay unable to finish" bug).
-      assert(retryWarningRequiringAction(hardBlock, [], { noChallengeConfirmed: true }) === null,
-        'no-challenge-confirmed clears even a block-severity empty (bundle truly-empty source can finish)');
-      assert(retryWarningRequiringAction(lowYield, []) === lowYield,
-        'WITHOUT the no-challenge proof, an empty low-yield retry still stays blocked');
-      assert(retryWarningRequiringAction(hardBlock, []) === hardBlock,
-        'WITHOUT the no-challenge proof, a block-severity empty retry still stays blocked');
-      return { ok: true };
-    },
-  },
-{
     name: 'buildScoredJob: matched merge vs placeholder fallbacks (shared real-time/batch shape)',
     run: () => {
       const job = { title: 'X', company: 'Y' };
@@ -311,8 +254,8 @@ export default [
       // 3) A real block page that ALSO contains "no results" must still be a block
       //    (Layer 3 keyword sniff runs first).
       const blocked = detectAntiBotSignal({
-        html: 'Pardon Our Interruption... we noticed unusual traffic. No results found.',
-        itemsExtracted: 0, expectedMinItems: 3, sourceLabel: 'ebay',
+        html: 'Access Denied. We noticed unusual traffic from your network. No results found.',
+        itemsExtracted: 0, expectedMinItems: 3, sourceLabel: 'indeed',
       });
       assert(blocked && blocked.code !== 'zero-extracted' && blocked.severity, `block page with "no results" copy still flags a block (got ${JSON.stringify(blocked)})`);
       // 4) Populated page (items >= threshold) never reaches the gate → null.
@@ -514,128 +457,6 @@ export default [
     },
   },
 {
-    name: 'Marketplace status scan: collects listing cards across nested canvases, grouped by platform',
-    run: () => {
-      const nodes = [
-        { id: 'a', type: 'marketplacecard', data: { platformId: 'ebay', listingUrl: ' https://ebay.com/itm/1 ', productSnapshot: { title: 'Kayak' } } },
-        { id: 'b', type: 'marketplacecard', data: { platformId: 'ebay', listingUrl: '', productSnapshot: { title: 'Paddle' } } }, // url-less placeholder
-        { id: 'sticky', type: 'text', data: { text: 'not a card' } },
-        // A card buried two canvases deep must still be found (group → canvasData → group → canvasData).
-        { id: 'g1', type: 'group', data: { canvasData: { nodes: [
-          { id: 'c', type: 'marketplacecard', data: { platformId: 'mercari', listingUrl: 'https://mercari.com/x', productSnapshot: { title: 'Lamp' } } },
-          { id: 'g2', type: 'group', data: { canvasData: { nodes: [
-            { id: 'd', type: 'marketplacecard', data: { platformId: 'ebay', listingUrl: 'https://ebay.com/itm/2' } },
-          ] } } },
-        ] } } },
-        { id: 'noplat', type: 'marketplacecard', data: { listingUrl: 'https://x' } }, // no platformId → ignored
-      ];
-      const byPlatform = collectMarketplaceListings(nodes);
-      assert(byPlatform.size === 2, `status scan: expected ebay+mercari, got ${[...byPlatform.keys()].join(',')}`);
-      const ebay = byPlatform.get('ebay');
-      assert(ebay.listingCount === 3, `status scan: ebay count incl. nested + url-less = 3, got ${ebay.listingCount}`);
-      assert(!('listingUrls' in ebay) && !('titles' in ebay), 'status scan: per-listing content is not retained for platform-level hub scans');
-      assert(byPlatform.get('mercari').listingCount === 1, 'status scan: nested mercari card counted once');
-      assert(collectMarketplaceListings(null).size === 0, 'status scan: nullish input → empty map');
-      const sameCountsDifferentUrls = collectMarketplaceListings([
-        { id: 'x', type: 'marketplacecard', data: { platformId: 'ebay', listingUrl: 'https://different.example/item' } },
-        { id: 'y', type: 'marketplacecard', data: { platformId: 'ebay' } },
-        { id: 'z', type: 'marketplacecard', data: { platformId: 'ebay' } },
-        { id: 'm', type: 'marketplacecard', data: { platformId: 'mercari' } },
-      ]);
-      assert(marketplaceListingsSignature(byPlatform) === marketplaceListingsSignature(sameCountsDifferentUrls),
-        'status scan signature ignores irrelevant listing URL/title edits');
-      return { platforms: byPlatform.size, ebayCount: ebay.listingCount };
-    },
-  },
-{
-    name: 'Marketplace status progress: completes platforms incrementally without clearing overlapping runs',
-    run: () => {
-      const active = new Map();
-      let checking = beginMarketplaceStatusRun(active, 'bulk', ['ebay', 'facebook', 'mercari']);
-      assert([...checking].sort().join(',') === 'ebay,facebook,mercari', 'bulk run starts every platform spinner');
-
-      let completion = completeMarketplaceStatusPlatform(active, {
-        nodeId: 'status-node',
-        runId: 'bulk',
-        platformId: 'ebay',
-      }, 'status-node');
-      assert(completion.accepted && !completion.checkingIds.has('ebay') && completion.checkingIds.has('facebook'),
-        'first completed platform stops independently while remaining platforms keep checking');
-
-      checking = beginMarketplaceStatusRun(active, 'single', ['ebay']);
-      assert(checking.has('ebay') && checking.has('facebook') && checking.has('mercari'),
-        'a new single-platform run can coexist with the unfinished bulk run');
-
-      completion = completeMarketplaceStatusPlatform(active, {
-        nodeId: 'other-node',
-        runId: 'bulk',
-        platformId: 'facebook',
-      }, 'status-node');
-      assert(!completion.accepted && completion.checkingIds.has('facebook'),
-        'progress for another module is ignored');
-
-      checking = finishMarketplaceStatusRun(active, 'bulk');
-      assert(checking.size === 1 && checking.has('ebay'),
-        'finishing the bulk run does not clear a platform owned by another run');
-
-      completion = completeMarketplaceStatusPlatform(active, {
-        nodeId: 'status-node',
-        runId: 'single',
-        platformId: 'ebay',
-      }, 'status-node');
-      assert(completion.accepted && marketplaceStatusCheckingIds(active).size === 0,
-        'the final platform completion clears the last spinner');
-
-      const newer = { status: 'ok', lastChecked: '2026-06-14T10:02:00.000Z' };
-      const stale = { status: 'error', lastChecked: '2026-06-14T10:01:00.000Z' };
-      const merged = mergeMarketplaceStatusResults({ ebay: newer }, { ebay: stale, mercari: stale });
-      assert(merged.ebay === newer && merged.mercari === stale,
-        'an older bulk response cannot overwrite a newer recheck, but still fills missing platforms');
-
-      const sameTime = '2026-06-14T10:03:00.000Z';
-      const seq2 = { status: 'new', lastChecked: sameTime, _statusUpdate: { epoch: 'process-a', sequence: 2 } };
-      const seq1 = { status: 'old', lastChecked: sameTime, _statusUpdate: { epoch: 'process-a', sequence: 1 } };
-      assert(mergeMarketplaceStatusResults({ ebay: seq2 }, { ebay: seq1 }).ebay === seq2,
-        'monotonic completion sequence prevents an equal-timestamp stale response from winning');
-
-      const shared = getMarketplaceStatusActiveRuns('remount-status-node');
-      beginMarketplaceStatusRun(shared, 'remount-run', ['ebay', 'mercari']);
-      publishMarketplaceStatusCheckingIds('remount-status-node');
-      let remountedChecking = new Set();
-      const unsubscribe = subscribeMarketplaceStatusCheckingIds('remount-status-node', (next) => {
-        remountedChecking = next;
-      });
-      assert(remountedChecking.has('ebay') && remountedChecking.has('mercari'),
-        'a remounted status module restores the shared in-flight platform set');
-      completeMarketplaceStatusPlatform(shared, {
-        nodeId: 'remount-status-node',
-        runId: 'remount-run',
-        platformId: 'ebay',
-      }, 'remount-status-node');
-      publishMarketplaceStatusCheckingIds('remount-status-node');
-      assert(!remountedChecking.has('ebay') && remountedChecking.has('mercari'),
-        'the remounted module receives later incremental completions');
-      finishMarketplaceStatusRun(shared, 'remount-run');
-      publishMarketplaceStatusCheckingIds('remount-status-node');
-      unsubscribe();
-      return { ok: true };
-    },
-  },
-{
-    name: 'Marketplace status layout: fixed-width geometry chooses a compact 16:9 grid',
-    run: () => {
-      const expectedTwoColWidth = 2 * MARKETPLACE_STATUS_GRID.CARD_W
-        + MARKETPLACE_STATUS_GRID.GAP
-        + 2 * MARKETPLACE_STATUS_GRID.PAD;
-      assert(marketplaceStatusNodeWidth(2) === expectedTwoColWidth, 'status layout width follows fixed card/gap/padding geometry');
-      assert(bestMarketplaceStatusColumnCount(1) === 1, 'single platform uses one column');
-      assert(bestMarketplaceStatusColumnCount(4, [104, 104, 104, 104], 110) === 2,
-        'four equal platform cards choose a balanced two-column grid');
-      assert(bestMarketplaceStatusColumnCount(0) === 1, 'empty/invalid count retains safe one-column geometry');
-      return { twoColWidth: expectedTwoColWidth };
-    },
-  },
-{
     name: 'Nested-canvas deep ops: deepUpdateNode + deepAddElements reach arbitrarily deep, without disturbing siblings',
     run: () => {
       const tree = () => [
@@ -688,29 +509,29 @@ export default [
       // getCanonicalDomain is exported + called directly, so it must not throw on null/undefined.
       assert(getCanonicalDomain(null) === '', 'getCanonicalDomain(null) → "" (no throw)');
       assert(getCanonicalDomain(undefined) === '', 'getCanonicalDomain(undefined) → "" (no throw)');
-      assert(getCanonicalDomain('m.ebay.com') === 'ebay.com', 'subdomain canonicalizes to the policy key');
+      assert(getCanonicalDomain('m.indeed.com') === 'indeed.com', 'subdomain canonicalizes to the policy key');
       assert(getCanonicalDomain('foo.unknown.io') === 'foo.unknown.io', 'unknown host passes through');
       assert(extractDomain('not a url') === 'unknown', 'invalid URL → unknown');
-      assert(extractDomain('https://www.ebay.com/sch/i.html') === 'ebay.com', 'valid URL → canonical host (www stripped)');
+      assert(extractDomain('https://www.indeed.com/jobs') === 'indeed.com', 'valid URL → canonical host (www stripped)');
 
       // A block arms a cooldown and tightens the multiplier above 1; repeated blocks clamp at a ceiling.
       _resetRateLimiter();
-      recordOutcome('ebay.com', 'block');
-      assert(isCoolingDown('ebay.com') === true, 'a block arms a cooldown window');
-      const t1 = getRateLimiterSnapshot().domains['ebay.com'].tighten;
+      recordOutcome('indeed.com', 'block');
+      assert(isCoolingDown('indeed.com') === true, 'a block arms a cooldown window');
+      const t1 = getRateLimiterSnapshot().domains['indeed.com'].tighten;
       assert(t1 > 1, `first block raises tighten above 1 (got ${t1})`);
-      for (let i = 0; i < 12; i++) recordOutcome('ebay.com', 'block');
-      const tA = getRateLimiterSnapshot().domains['ebay.com'].tighten;
-      recordOutcome('ebay.com', 'block');
-      const tB = getRateLimiterSnapshot().domains['ebay.com'].tighten;
+      for (let i = 0; i < 12; i++) recordOutcome('indeed.com', 'block');
+      const tA = getRateLimiterSnapshot().domains['indeed.com'].tighten;
+      recordOutcome('indeed.com', 'block');
+      const tB = getRateLimiterSnapshot().domains['indeed.com'].tighten;
       assert(tA === tB && tA > t1, `tighten clamps at a ceiling under sustained blocks (${tA} === ${tB})`);
 
       // 'ok' relaxes the multiplier back toward the floor.
       _resetRateLimiter();
-      recordOutcome('reverb.com', 'block');
-      const blocked = getRateLimiterSnapshot().domains['reverb.com'].tighten;
-      recordOutcome('reverb.com', 'ok');
-      const relaxed = getRateLimiterSnapshot().domains['reverb.com'].tighten;
+      recordOutcome('linkedin.com', 'block');
+      const blocked = getRateLimiterSnapshot().domains['linkedin.com'].tighten;
+      recordOutcome('linkedin.com', 'ok');
+      const relaxed = getRateLimiterSnapshot().domains['linkedin.com'].tighten;
       assert(relaxed < blocked, `an ok relaxes the tighten multiplier (${blocked} → ${relaxed})`);
 
       // Global concurrency shrinks under sustained cross-domain pressure but never below the floor.
@@ -749,57 +570,6 @@ export default [
       assert(Object.hasOwn(persisted, '__proto__') && persisted.__proto__.roleFamily === 'updated safely',
         'a special-name entry survives the same JSON persistence boundary used by electron-store');
       return { keys: Object.keys(cache) };
-    },
-  },
-{
-    name: 'productConditions: canonical six-tier list + prompt formatting',
-    run: () => {
-      assert(CONDITION_VALUES.length === 6, `six condition tiers (got ${CONDITION_VALUES.length})`);
-      assert(PRODUCT_CONDITIONS.length === CONDITION_VALUES.length, 'values mirror the condition objects');
-      assert(CONDITION_VALUES.includes(DEFAULT_CONDITION), 'default condition is a real tier (no rename drift)');
-      assert(getConditionDef('nope') === null, 'unknown condition → null');
-      assert(getConditionDef(DEFAULT_CONDITION)?.value === DEFAULT_CONDITION, 'known condition resolves');
-      assert(formatConditionForPricingPrompt('') === 'Unknown', 'empty condition → Unknown');
-      assert(typeof formatConditionForPricingPrompt(DEFAULT_CONDITION) === 'string' && formatConditionForPricingPrompt(DEFAULT_CONDITION).length > 0, 'known condition formats to a non-empty string');
-      assert(typeof formatConditionGuideForPrompt() === 'string' && formatConditionGuideForPrompt().length > 0, 'guide is a non-empty string');
-      return { ok: true };
-    },
-  },
-{
-    name: 'productConditions: generated titles identify the item without condition clauses',
-    run: () => {
-      assert(
-        stripConditionFromGeneratedTitle(
-          'Modern Round Wood Coffee Table with Tree Ring Pattern - Excellent Condition',
-          'Used - Excellent',
-        ) === 'Modern Round Wood Coffee Table with Tree Ring Pattern',
-        'reported trailing Excellent Condition clause is removed',
-      );
-      assert(stripConditionFromGeneratedTitle('Like New Sony WH-1000XM4 Headphones', 'Like New') === 'Sony WH-1000XM4 Headphones',
-        'leading Like New condition is removed');
-      assert(stripConditionFromGeneratedTitle('Apple iPhone XS (Used - Good)', 'Used - Good') === 'Apple iPhone XS',
-        'parenthesized canonical condition is removed');
-      assert(stripConditionFromGeneratedTitle('Nintendo Switch OLED - Fair', 'Used - Fair') === 'Nintendo Switch OLED',
-        'selected condition grade is removed when it is a trailing clause');
-      assert(stripConditionFromGeneratedTitle('Excellent Condition', 'Used - Excellent') === '',
-        'condition-only title is discarded so identification fallback can be used');
-      assert(stripConditionFromGeneratedTitle('Used - Good', 'Used - Good') === '',
-        'canonical condition-only title is discarded as one clause');
-      assert(stripConditionFromGeneratedTitle('Apple iPhone - Refurbished - 256GB', 'Used - Excellent') === 'Apple iPhone - 256GB',
-        'separator-delimited condition clause is removed from the middle');
-      assert(stripConditionFromGeneratedTitle('Sony WH-1000XM4 - Excellent', 'Used - Excellent') === 'Sony WH-1000XM4',
-        'bare grade clause matching selected condition is removed');
-      assert(stripConditionFromGeneratedTitle('New Balance 574 Core Sneakers', 'New') === 'New Balance 574 Core Sneakers',
-        'identity word New is preserved when it is part of a brand name');
-      assert(stripConditionFromGeneratedTitle('New Nintendo 3DS XL', 'New') === 'New Nintendo 3DS XL',
-        'identity word New is preserved when it is part of a model name');
-      assert(stripConditionFromGeneratedTitle('Good Cook Nonstick Baking Pan', 'Used - Good') === 'Good Cook Nonstick Baking Pan',
-        'identity word Good is preserved when it is not a condition clause');
-      assert(stripConditionFromGeneratedTitle('Mint Mobile Phone', 'Like New') === 'Mint Mobile Phone',
-        'bare grade-like word is preserved inside a brand identity');
-      assert(stripConditionFromGeneratedTitle('Good, Bad and Ugly DVD', 'Used - Excellent') === 'Good, Bad and Ugly DVD',
-        'bare grade-like word is preserved at the start of a proper title');
-      return { ok: true };
     },
   },
 {
@@ -1606,7 +1376,6 @@ export default [
     name: 'settings: update-settings refuses dotted section names that would reach nested main-process fields',
     run: async () => {
       const { isRendererWritableSection } = await import('../../shared/electron/ipc/settings.js');
-      assert(isRendererWritableSection('marketplaceWatchUrls') === true, 'the watch-url section is writable');
       for (const name of ['jobs.diceApiKey', 'application.protocol', 'jobs.glassdoorLocIds', 'other', '', null, 7]) {
         assert(isRendererWritableSection(name) === false, `${String(name)} is not a generic writable section`);
       }

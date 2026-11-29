@@ -314,7 +314,7 @@ export const CODE_DEFINITIONS = {
 
   XSESS: {
     label: 'Exclude Session Verify Traces',
-    description: 'Omit the verbose per-platform "Last verify trace" blocks (target/final URL + bodyHead HTML dumps) under Marketplace/Job Platform Sessions. The compact session summary tables (connected? / last reason) are kept.',
+    description: 'Omit the verbose per-platform "Last verify trace" blocks (target/final URL + bodyHead HTML dumps) under Job Platform Sessions. The compact session summary tables (connected? / last reason) are kept.',
     excludeSections: ['sessionTraces'],
   },
 
@@ -401,9 +401,9 @@ export const CODE_DEFINITIONS = {
 
   AUTH: {
     label: 'Login/Auth Windows',
-    description: 'Login/session diagnostics — auth-window launch mode, current login URL/title, session verifier traces, account-related main-process logs, and (since AUTH now implies PERSIST) the close-lifecycle table with each window’s Chrome executable, profile directory, and whether the cookie store was checkpointed before close. Use for Google/Indeed/marketplace login loops, “browser may not be secure” errors, or a login that reports success but still reads logged out.',
+    description: 'Login/session diagnostics — auth-window launch mode, current login URL/title, session verifier traces, account-related main-process logs, and (since AUTH now implies PERSIST) the close-lifecycle table with each window’s Chrome executable, profile directory, and whether the cookie store was checkpointed before close. Use for Google/Indeed login loops, “browser may not be secure” errors, or a login that reports success but still reads logged out.',
     logFilter: line =>
-      /auth|login|log.?in|logged|sign.?in|session|account|cookie|verify|verified|not connected|connected|StealthBrowser|Accounts|google|indeed|glassdoor|ziprecruiter|facebook|ebay|poshmark|mercari|swappa/i.test(line),
+      /auth|login|log.?in|logged|sign.?in|session|account|cookie|verify|verified|not connected|connected|StealthBrowser|Accounts|google|indeed|glassdoor|ziprecruiter|facebook/i.test(line),
     excludeSections: HEAVY_DUMP_SECTIONS,
   },
 
@@ -447,7 +447,7 @@ export const CODE_DEFINITIONS = {
 
   JOBRESOLVE: {
     label: 'Job Source Solve & Continue',
-    description: 'Job Search source-card Solve/Continue/retry audit — the visible resolver launch, current-run description-recovery snapshot ownership/readiness, bounded per-source/run Solve outcomes (including retry/Skip recommendation and checkpoint result), per-source progress, returned-item merge, and relevant task lifecycle. Use when a Job Search source card says Solve/Continue did nothing, reopened repeatedly, or reports that its recovery snapshot belongs to another hub/run. Keeps the compact job pipeline/recovery evidence while dropping heavy canvas, media, session-trace, and per-job audit detail. This is separate from the SellHub-only RESOLVE code.',
+    description: 'Job Search source-card Solve/Continue/retry audit — the visible resolver launch, current-run description-recovery snapshot ownership/readiness, bounded per-source/run Solve outcomes (including retry/Skip recommendation and checkpoint result), per-source progress, returned-item merge, and relevant task lifecycle. Use when a Job Search source card says Solve/Continue did nothing, reopened repeatedly, or reports that its recovery snapshot belongs to another hub/run. Keeps the compact job pipeline/recovery evidence while dropping heavy canvas, media, session-trace, and per-job audit detail.',
     logFilter: line =>
       /\[JobSearch\].*(?:\bResolved\b|source[- ]?(?:retry|resolved|progress)|(?:pre[- ]score )?description[- ]recovery|recovery checkpoint|\b(?:Solve|Continue|retry|cancel(?:led)?)\b)|\[JobSource\].*(?:\bResolve\b|\bContinue\b|queue cancelled)|\[Jobs\].*(?:requested source resolve|opening resolve(?: window)?|resolve-job-source|resume-job-source|description[- ]recovery(?:-snapshot)?|recovery snapshot|Saved AI prompt snapshot|source[- ]?progress|\b(?:Solve|Continue|retry|cancel(?:led)?)\b)|\b(?:resolve-job-source|resume-job-source|job-source-(?:retry-start|resolved|progress)|description[- ]recovery-(?:snapshot-(?:stale|unavailable)|not-ready)|current[- ]run (?:recovery )?snapshot|User (?:requested source resolve|opening resolve)|Registered task|cancel[- ]node[- ]task)\b/i.test(line),
     excludeSections: ['nodes', 'edges', 'drawings', 'nodeInternals', 'nodeComponentStates', 'imageState', 'mediaState', 'sessionTraces', 'jobAuditDetail'],
@@ -469,37 +469,6 @@ export const CODE_DEFINITIONS = {
     // Keep `nodes`, `edges`, and `nodeComponentStates`; only unrelated bulky
     // visual/layout payloads are omitted.
     excludeSections: ['drawings', 'nodeInternals', 'imageState', 'mediaState', 'jobAuditDetail'],
-  },
-
-  MARKET: {
-    label: 'Marketplace Pricing Pipeline',
-    description: 'Sell-hub pricing audit — photo analysis, multi-source comp scrape (per-source counts, warnings, blocks), captcha resolve outcomes, AI synthesis (FMV, match quality), and platform-fit results. Drops heavy node/edge/media dumps and narrows the event log to marketplace pipeline events (the marketplaceTelemetry section is always kept).',
-    logFilter: line =>
-      /price|pric|sell.?hub|marketplace|comp.?source|scrape|captcha|resolve|block|throttle|stale.?selector|fmv|synthesis|platform.?fit|ebay|poshmark|mercari|swappa|stockx|reverb/i.test(line),
-    excludeSections: HEAVY_DUMP_SECTIONS,
-  },
-
-  RESOLVE: {
-    label: 'Source Resolve Queue',
-    description: 'SellHub source-resolve/retry diagnostics — captcha Solve windows, resolved-source drains, rescrape-source IPC tasks, source card progress, and marketplace browser-queue waits. Use for “source retries stuck/in progress after solving” reports. Keeps the compact SellHub Source Resolve Queue section but drops heavy node payloads/diagnostics.',
-    logFilter: line =>
-      /resolved source|source resolve|resolve\/rescrape|queued .*resolve|applying queued source resolve|source retr|rescrape-source|Rescrap(?:e|ing)|captcha-resolve|price-source-progress|BrowserPool|marketplace browser|queued behind/i.test(line),
-    excludeSections: HEAVY_DUMP_SECTIONS,
-  },
-
-  SELL: {
-    label: 'SellHub State & Price Drops',
-    description: 'SellHub UI/state audit — price-drop plan fields, target price commits (including $0/free targets), listing cards, and focused sell-form controls. Keeps lightweight node data so the compact SellHub Price-Drop Plans section can render, but drops the heavy node diagnostics table and media/image dumps.',
-    logFilter: line =>
-      /sell.?hub|price.?drop|target price|must sell|listing card|marketplacecard|\[Focus\].*(target price|must sell|price-drop|sell)/i.test(line),
-    excludeSections: ['edges', 'drawings', 'nodeInternals', 'nodeComponentStates', 'imageState', 'mediaState'],
-  },
-
-  STATUS: {
-    label: 'Listing Status Checks',
-    description: 'Listing status-check audit — per-card "Check" / "Check All" runs: the per-URL verdict trace, whether the identity anchor matched each page, and sold/ended/needs-login/unknown outcomes. Use for "Check All said X but the listing is Y", "my deletion was not detected", or "card stuck on unknown" reports. The per-URL trace + listing-URL shape live in Node Diagnostics (`listing:` and `checkTrace[…]`); this also narrows the event log to status-check lines.',
-    logFilter: line =>
-      /status check|check.?all|checking .* status|Result: (live|sold|ended|unknown|needs.?login|error)|ListingStatusCheck|needs.?login|lastCheckTrace/i.test(line),
   },
 
   STALL: {

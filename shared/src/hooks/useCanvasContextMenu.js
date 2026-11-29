@@ -235,7 +235,6 @@ export function useCanvasContextMenu({
     if (menu.type === 'node') {
       const isText     = menu.node.type === 'text';
       const isLink     = menu.node.type === 'link';
-      const isMarketplaceCard = menu.node.type === 'marketplacecard';
       const isLocked   = menu.node.data?.locked;
       const supportsCustomize = nodeSupportsCustomization(menu.node.type);
 
@@ -256,9 +255,9 @@ export function useCanvasContextMenu({
         items.push({ divider: true });
         items.push({
           label: 'Customize',
-          disabled: isLocked && !isMarketplaceCard,
-          onClick: isLocked && !isMarketplaceCard ? undefined : () => {
-            const targetIds = isMarketplaceCard ? [menu.node.id] : getTargetNodeIds(reactFlow, menu.node.id);
+          disabled: isLocked,
+          onClick: isLocked ? undefined : () => {
+            const targetIds = getTargetNodeIds(reactFlow, menu.node.id);
             document.dispatchEvent(new CustomEvent('open-multi-customize', { detail: { ids: targetIds } }));
             closeMenu();
           }

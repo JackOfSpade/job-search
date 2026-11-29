@@ -31,8 +31,7 @@ import { recordListingEvidence } from '../../../../shared/electron/ipc/listingLi
 import { getCurrentIpcRequestContext } from '../../../../shared/electron/ipc/ipcUtils.js';
 import { DICE_REQUEST_PARAMETERS, LINKEDIN_SORT_BY, diceIncludesRemote } from '../ipc/jobs/searchRequestParameters.js';
 import { LINKEDIN_LOGIN_WALL_RE, linkedInDescriptionPacing } from '../../../../shared/electron/extractors/linkedInPageRules.js';
-import { DESKTOP_CHROME_UA, apiTimeout, compsFromAlgoliaHits, createTimeoutSignal, extractAlgoliaHits } from '../../../../shared/electron/extractors/marketplaceApi.js';
-export { extractAlgoliaHits, fetchAptDecoComps, fetchPriceChartingComps, fetchReverbListings, filterPriceChartingByRelevance, parsePriceChartingHtml, reverbListingsToComps } from '../../../../shared/electron/extractors/marketplaceApi.js';
+import { DESKTOP_CHROME_UA, apiTimeout, createTimeoutSignal } from '../../../../shared/electron/extractors/apiFetch.js';
 export { LINKEDIN_LOGIN_WALL_RE, linkedInDescriptionPacing } from '../../../../shared/electron/extractors/linkedInPageRules.js';
 
 const DICE_MAX_RETRIES = 3;
@@ -2874,15 +2873,6 @@ export async function fetchWeWorkRemotelyJobs(queries, signal = null, geoTerms =
   logger.info(`[WWR RSS] ${items.length}/${admission.providerGathered} role-matched feed jobs, ${withDesc}/${items.length} have descriptions`);
 
   return { ...admission, warning: r.warning, ...(feedShapeMissing ? { pageShapeFailures: 1 } : {}) };
-}
-
-
-// Map AptDeco's embedded Algolia records → the standard comp shape. PURE (no I/O)
-// for testability. Keeps only available/saleable, positively-priced listings;
-// de-duped by product URL. `price` is the current ask (the comp value);
-// `original_price`/MSRP is retail context and is NOT used as the comp price.
-export function parseAptDecoComps(html) {
-  return compsFromAlgoliaHits(extractAlgoliaHits(html));
 }
 
 

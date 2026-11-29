@@ -593,7 +593,7 @@ export default [
     name: 'claude task worker: photos travel as labelled images, and Haiku answers pass the model check',
     async run() {
       const { worker, state } = harness({
-        entries: [entry('a', { task: 'vision-product-analysis', hasAttachments: true })],
+        entries: [entry('a', { task: 'job-scoring', hasAttachments: true })],
         prepareImage: () => ({ mimeType: 'image/jpeg', data: 'AAAA' }),
         runStage: () => answer,
       });
@@ -742,7 +742,7 @@ export default [
     name: 'claude task worker offload: tasks with tools or photos never route',
     async run() {
       const { worker, state } = harness({
-        entries: [entry('a', { task: 'job-compensation-research-batch' }), entry('b', { task: 'vision-product-analysis', hasAttachments: true })],
+        entries: [entry('a', { task: 'job-compensation-research-batch' }), entry('b', { task: 'job-scoring', hasAttachments: true })],
         prepareImage: () => ({ mimeType: 'image/jpeg', data: 'AAAA' }),
         runStage: () => answer,
         routeFor: () => OFFLOAD_ROUTE,

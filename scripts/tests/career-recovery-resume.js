@@ -202,7 +202,7 @@ export default [
         const sent = [];
         const sender = makeSender(9131, sent);
         handleSafe('career-recovery-missing-at-admission', async (_event, _args, signal) => requestNonApiAi({
-          prompt: 'NEEDS A FILE', task: 'vision-product-analysis', responseSchema: SCHEMA, signal,
+          prompt: 'NEEDS A FILE', task: 'career-profile-compile', responseSchema: SCHEMA, signal,
           attachmentPaths: [`${directory}/never-existed.pdf`], attachmentIdentities: ['career-input:0001:deadbeef'], hostStagedAttachments: true,
         }));
         const refused = await ipcMain.__getInvokeHandler('career-recovery-missing-at-admission')({ sender }, { nodeId: 'n', manualAiRunId: `career-missing-${process.pid}` });
@@ -213,7 +213,7 @@ export default [
         // The file vanishes AFTER admission (external cleanup): the dock-remount
         // replay must refuse rather than re-show a prompt that names a ghost.
         handleSafe('career-recovery-missing-at-replay', async (_event, _args, signal) => requestNonApiAi({
-          prompt: 'NEEDS A FILE TOO', task: 'vision-product-analysis', responseSchema: SCHEMA, signal,
+          prompt: 'NEEDS A FILE TOO', task: 'career-profile-compile', responseSchema: SCHEMA, signal,
           attachmentPaths: [present], attachmentIdentities: ['career-input:0001:cafe'], hostStagedAttachments: true,
         }));
         const pending = ipcMain.__getInvokeHandler('career-recovery-missing-at-replay')({ sender }, { nodeId: 'n2', manualAiRunId: `career-missing-2-${process.pid}` });
@@ -247,7 +247,7 @@ export default [
         const keys = [];
         for (const attachment of [a, b]) {
           handleSafe(`career-recovery-legacy-${keys.length}`, async (_event, _args, signal) => requestNonApiAi({
-            prompt: 'SAME PROMPT', task: 'vision-product-analysis', responseSchema: SCHEMA, signal, attachmentPaths: [attachment],
+            prompt: 'SAME PROMPT', task: 'career-profile-compile', responseSchema: SCHEMA, signal, attachmentPaths: [attachment],
           }));
           const run = ipcMain.__getInvokeHandler(`career-recovery-legacy-${keys.length}`)({ sender }, { nodeId: 'legacy-node', manualAiRunId: `career-legacy-${process.pid}-${keys.length}` });
           const requests = await waitForRequests(sent, keys.length + 1);
@@ -261,7 +261,7 @@ export default [
         const sharedKeys = [];
         for (const [index, attachment] of [a, b].entries()) {
           handleSafe(`career-recovery-legacy-shared-${index}`, async (_event, _args, signal) => requestNonApiAi({
-            prompt: 'SAME PROMPT', task: 'vision-product-analysis', responseSchema: SCHEMA, signal, attachmentPaths: [attachment],
+            prompt: 'SAME PROMPT', task: 'career-profile-compile', responseSchema: SCHEMA, signal, attachmentPaths: [attachment],
           }));
           const run = ipcMain.__getInvokeHandler(`career-recovery-legacy-shared-${index}`)({ sender }, { nodeId: 'legacy-node', manualAiRunId: runId });
           const requests = await waitForRequests(sent, keys.length + index + 1);

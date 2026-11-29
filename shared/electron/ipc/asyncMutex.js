@@ -1,4 +1,4 @@
-// FIFO async-mutex factory. Each caller (sharedProfileLock.js, statusCheckLock.js,
+// FIFO async-mutex factory. Each caller (sharedProfileLock.js,
 // jobRoleScreenVerdicts.js, listingLivenessCalibration.js) creates its own
 // queue from it, so unrelated work never waits behind another queue.
 //

@@ -4,8 +4,7 @@ import { useReactFlow } from '@xyflow/react';
 import { EventLogger } from '../utils/EventLogger';
 import { perfDiagnosticsSnapshot } from '../utils/perfDiagnostics';
 import { applyBugReportCode } from '../utils/bugReportCodes';
-import { isJobNodeType, isSellNodeType } from '../utils/nodePresence';
-import { buildSellHubResolveSnapshot } from '../utils/sellHubResolveSnapshot';
+import { isJobNodeType } from '../utils/nodePresence';
 import { redactNodeForIssueReport } from '../utils/issueReportRedaction';
 import { collectCompactJobBoardTopology } from '../utils/jobBoardReportTopology';
 import { boundedCombinedSourceRuns } from '../utils/jobBoardProvenance';
@@ -338,7 +337,6 @@ export function useIssueReporter({
           // survive a filter code that drops the `nodes` section — otherwise a
           // JOBS/MARKET report loses the very diagnostics it was meant to surface.
           hasJobNodes: (allNodesDeep || []).some(n => isJobNodeType(n?.type)),
-          hasSellNodes: (allNodesDeep || []).some(n => isSellNodeType(n?.type)),
           currentNodeIds,
           currentJobHubIds,
           jobBoardStates: allJobBoardStates.slice(0, 25),
@@ -375,7 +373,6 @@ export function useIssueReporter({
         },
         nodeInternals,
         nodeComponentStates,
-        sellHubResolveStates: buildSellHubResolveSnapshot(reportNodes, nodeComponentStates),
         eventLogs: filteredLogs,
         eventHistoryMetadata: EventLogger.getEventHistoryMetadata(),
         lastSaveError: EventLogger.getLastSaveError(),

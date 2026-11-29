@@ -36,9 +36,8 @@ export const __saveJobAnalysisSnapshotForTests = snapshot => (
 export { JSDOM } from 'jsdom';
 export * as PDFLib from 'pdf-lib';
 export { PDFDocument } from 'pdf-lib';
-export { EBAY_ACTIVE_EXTRACTOR, EBAY_SOLD_EXTRACTOR, MERCARI_SOLD_EXTRACTOR, POSHMARK_SOLD_EXTRACTOR, SWAPPA_SOLD_EXTRACTOR, priceChartingQuery } from '../shared/electron/extractors/marketplace.js';
 export { GLASSDOOR_EXTRACTOR, GOOGLE_JOBS_EXTRACTOR } from '../apps/job-search/electron/extractors/jobs.js';
-export { getJobSearchTransientKeysForSave, JOBBOARD_TRANSIENT_KEYS, SELLHUB_TRANSIENT_KEYS, TRANSIENT_PROCESSING_HUB_STATES } from '../shared/src/utils/persistenceTransientState.js';
+export { getJobSearchTransientKeysForSave, JOBBOARD_TRANSIENT_KEYS, TRANSIENT_PROCESSING_HUB_STATES } from '../shared/src/utils/persistenceTransientState.js';
 export { jobTitleCompanyKey, jobTitleCompanyUrlKey, jobTitleCompanyLocationKey, sourceJobKey, dedupeJobsByKey, uniqueJobsNotIn, dedupJobsAcrossSources, uniqueJobsAcrossSources } from '../shared/src/utils/jobIdentity.js';
 export { createSourceProgressRunGuard, mergeSourceProgress, isTerminalSourceStatus } from '../shared/src/utils/sourceProgress.js';
 export { buildPinnedTitleQueryBundle, flattenJobSearchQueries } from '../shared/src/utils/jobSearchQueries.js';
@@ -55,21 +54,15 @@ export { buildJobScoringRequestParts } from '../shared/electron/ipc/jobScoringCa
 export { isProfileLockCollision, recordLaunchCollision, getLaunchCollisions, _resetLaunchCollisions } from '../shared/electron/ipc/browserLaunchTelemetry.js';
 export { detectAntiBotSignal, matchesNoResultsSentinel, detectApiAntiBotSignal, safeApiFetch } from '../shared/electron/ipc/antiBotDetector.js';
 export { cancellationError, nodeCancellationError } from '../shared/electron/ipc/ipcUtils.js';
-export { getStats, getStatsSignature } from '../shared/src/utils/dashboardStats.js';
 export { resolveNodePresence } from '../shared/src/utils/nodePresence.js';
-export { ALL_COMP_SOURCE_IDS, CANVAS_ZOOM_LIMITS, getNodeDims, getNodesBounds, SELL_PLATFORMS, SELL_PLATFORM_BY_ID } from '../shared/src/utils/constants.js';
-export { mergeSourceIntoComps, retryWarningRequiringAction, updateResolvedSourceWarning } from '../shared/src/utils/compsMerge.js';
+export { CANVAS_ZOOM_LIMITS, getNodeDims, getNodesBounds } from '../shared/src/utils/constants.js';
 export { mergeResolvedSourceItems } from '../apps/job-search/src/utils/jobSourceResolveMerge.js';
-export { collectMarketplaceListings, marketplaceListingsSignature } from '../shared/src/utils/marketplaceStatusScan.js';
-export { bestMarketplaceStatusColumnCount, MARKETPLACE_STATUS_GRID, marketplaceStatusNodeWidth } from '../shared/src/utils/marketplaceStatusLayout.js';
-export { normalizeMarketplaceWatchUrls } from '../shared/src/utils/marketplaceWatchUrls.js';
 export { deepUpdateNode, deepAddElements, getCanvasData } from '../shared/src/utils/navigationUtils.js';
 export { buildCustomizationDialogData, filterNodeCustomizationUpdates, nodeSupportsCustomization } from '../shared/src/utils/nodeCustomization.js';
 export { buildJobTreeNodes, clearRestoredJobTreeLayout, computeLayoutPositions, computeJobTreeView, countMatchingDescendantCards, COL_X, canonicalSalaryRangeLabel, normalizeBandsWithRepairs, normalizeRangesWithRepairs, parseSalaryToNumeric, salaryRangeAnomaly, salaryRangeMetadata, sanitizeJobTaxonomy, shouldReflowMeasuredJobCard } from '../shared/src/nodes/jobsearch/buildJobTree.js';
 export { unionScoredJobs, moduleFingerprint, combineSignature, staleReason, isLegacyCombineSignature, deriveBoardCardStats } from '../shared/src/nodes/jobboard/mergeJobs.js';
 export { planJobCardDeletionCleanup } from '../shared/src/utils/jobCardDeletionCleanup.js';
-export { buildGeoTermSet, extractIndeedJobsFromHtml, extractSalaryFromText, filterWholeFeedJobsByTitleRelevance, jobRelevanceMatch, jobRelevanceEvidence, jobRelevanceRejection, reverbListingsToComps, parsePriceChartingHtml, filterPriceChartingByRelevance, dicePostedBucket, fetchDiceListings, extractJobPostingDescription, extractJobPostingBaseSalary, formatDiceBaseSalary, extractDiceSalaryBadge, formatUSAJobsSalary, formatRemoteOkSalary, fetchLinkedInJobs, fetchRemoteOKJobs, linkedInApiRequestPacing, linkedInDescriptionPacing, linkedInPacingWaitMs, linkedInPageStopReason, remoteOkTagsFromQueries, runApiTransportRetry, shouldRetryApiTransportFailure, wwrCategoriesFromQueries, parseAptDecoComps, extractAlgoliaHits, linkedInBrowserUnavailableResult, isRemoteOkSponsoredPlacement, isPlaceholderIndeedJobKey } from '../apps/job-search/electron/extractors/apiExtractors.js';
-export { isPriceChartingApplicable, isAptDecoApplicable } from '../shared/src/utils/compSourceScope.js';
+export { buildGeoTermSet, extractIndeedJobsFromHtml, extractSalaryFromText, filterWholeFeedJobsByTitleRelevance, jobRelevanceMatch, jobRelevanceEvidence, jobRelevanceRejection, dicePostedBucket, fetchDiceListings, extractJobPostingDescription, extractJobPostingBaseSalary, formatDiceBaseSalary, extractDiceSalaryBadge, formatUSAJobsSalary, formatRemoteOkSalary, fetchLinkedInJobs, fetchRemoteOKJobs, linkedInApiRequestPacing, linkedInDescriptionPacing, linkedInPacingWaitMs, linkedInPageStopReason, remoteOkTagsFromQueries, runApiTransportRetry, shouldRetryApiTransportFailure, wwrCategoriesFromQueries, linkedInBrowserUnavailableResult, isRemoteOkSponsoredPlacement, isPlaceholderIndeedJobKey } from '../apps/job-search/electron/extractors/apiExtractors.js';
 export { assertCandidateDashPunctuation, buildResumeDocument, buildCoverLetterDocument, embedApplicationSyncConfig, extractVariantAttrs, getDesignSystemDir, isDualMode, decodeTextEscapes, normaliseResumeDownloadBundle, sanitizeDocumentMainHtml, webFontFacesReadyExpression } from '../apps/job-board/electron/ipc/resumeHtml.js';
 export { enDashIsRange } from '../apps/job-board/electron/ipc/dashRanges.js';
 export { applyDualPdf, atsSafePdfFontExpression, pageTextMeasurementExpression, renderedPageLayoutIssues } from '../apps/job-board/electron/ipc/resumeRender.js';
@@ -87,13 +80,13 @@ export const queueLocalApplicationJob = __queueLegacyLocalApplicationFixtureForT
 export { LOCAL_AI_FALLBACK_IDLE_STATUSES, LOCAL_AI_CARD_POLL_IDLE_STATUSES, LOCAL_AI_JOB_INTEGRITY_ERROR_CODE, brokenLocalAiJobDriveState, jobIntegrityFailureMessage, registerMountedJobCard, unregisterMountedJobCard, isJobCardMounted, selectFallbackLocalAiJobs, selectOrphanedLocalAiJobs, failedOrphanRetireDecision, LOCAL_AI_FAILED_ORPHAN_RETIRE_MS } from '../shared/src/utils/localAiFallback.js';
 export { canRegenerateLocalApplication, canSaveImportedLocalApplication, queuedLocalApplicationSettlement, replacedLocalApplicationForCleanup } from '../shared/src/utils/localAiApplicationLifecycle.js';
 export { collectNodesDeep } from '../shared/src/utils/navigationUtils.js';
-export { collectNestedStartupRecoveryGraph, createWorkspaceStartupRecoveryCoordinator, isNestedStartupRecoveryCandidate, terminalMarketplaceReplayDisposition } from '../shared/src/utils/workspaceStartupRecovery.js';
+export { collectNestedStartupRecoveryGraph, createWorkspaceStartupRecoveryCoordinator, isNestedStartupRecoveryCandidate } from '../shared/src/utils/workspaceStartupRecovery.js';
 export { replaceApplicationBundleAtomically } from '../apps/job-board/electron/ipc/applicationFileTransaction.js';
 export { LEDGER_CAP, MINING_TARGET, splitCareerDataByFile, normalizeQuoteText, computeLedger, applyRefuteVerdicts, ledgerById, derivationTooltip } from '../apps/job-board/src/utils/achievementLedger.js';
 export { createEmptySkillOpportunityHistogram, normalizeOpportunityName, assertValidSkillOpportunityHistogram, migrateSkillOpportunityHistogram, mergeSkillOpportunityAnalysis, replaceSkillOpportunityAnalysis } from '../shared/src/utils/skillOpportunityHistogram.js';
 export { skillOpportunityHistogramFilePath, loadSkillOpportunityHistogram, recordSkillOpportunityAnalysis, __resetSkillOpportunityHistogramCacheForTests } from '../shared/electron/ipc/skillOpportunityStore.js';
-export { fingerprint, persistenceContentFingerprint, migrateGroupNodes, migrateLegacyJobHubResults, migrateMarketplaceCardCreatedAt, migrateJobHubPageCeiling, migrateStaleJobHubInputLock, migrateInterruptedJobHubResults, migrateRetiredBatchScoringState, migrateMergedTargetRoleIntoBrief, migrateJobHubTitleSourceSingleMode, migrateUnscoredPlaceholderStatus, runNodeMigrations, CURRENT_SCHEMA_VERSION, sanitizeEdgesForSave, sanitizeNodesForSave } from '../shared/src/utils/serializationUtils.js';
-export { calculatePriceDropSuggestion, createdAtMsFromCardId, isPriceDropReminderDue, MS_PER_WEEK, normalizePriceDropMustSellDate, normalizePriceDropReminderWeeks, normalizePriceDropStartingPrice, normalizePriceDropStartingTier, normalizePriceDropTargetPrice, oldestPriceDropCardCreatedAtIso, priceDropDeadlineReminderDelayMs, priceDropStartingPrice, priceDropReminderDelayMs, priceDropReminderCountThroughMustSell, priceDropMustSellDateMs, priceDropMustSellDayEndMs, resolvePriceDropStartingTier } from '../shared/src/utils/priceDropReminder.js';
+export { fingerprint, persistenceContentFingerprint, migrateGroupNodes, migrateLegacyJobHubResults, migrateJobHubPageCeiling, migrateStaleJobHubInputLock, migrateInterruptedJobHubResults, migrateRetiredBatchScoringState, migrateMergedTargetRoleIntoBrief, migrateJobHubTitleSourceSingleMode, migrateRemoveMarketplaceNodes, REMOVED_MARKETPLACE_NODE_TYPES, migrateUnscoredPlaceholderStatus, runNodeMigrations, CURRENT_SCHEMA_VERSION, sanitizeEdgesForSave, sanitizeNodesForSave } from '../shared/src/utils/serializationUtils.js';
+
 export { matchesQuery, nextSearchMatchIndex } from '../shared/src/utils/searchMatch.js';
 export { cancelTimeout, replaceTimeout } from '../shared/src/utils/latestTimeout.js';
 export { hasActiveExternalRunState, mergeNonRestorableEdgesFromLive, mergeNonRestorableNodeDataFromLive } from '../shared/src/utils/undoNonRestorableState.js';
@@ -140,13 +133,6 @@ export {
   jobScoringMaxTokens,
   listingEvaluationBatchSize,
   listingEvaluationMaxTokens,
-  marketplaceHubScanBatchEstimatedTokens,
-  marketplaceHubScanBatchFits,
-  marketplaceHubScanMaxPagesForPlatform,
-  priceSynthesisBatchEstimatedTokens,
-  priceSynthesisBatchFits,
-  priceSynthesisBatchMaxComps,
-  priceSynthesisBatchMaxTokens,
   RESEARCH_MIN_FIT_SCORE,
 } from '../shared/electron/ipc/resultCaps.js';
 export { JOB_COLLECTION_LIMITS_DEFAULT, JOB_COLLECTION_LIMITS_MAX, JOB_COLLECTION_AUTO_LIMITS, JOB_COLLECTION_PAGE_CEILING, normalizeJobCollectionLimits, isUnlimitedPages, isAutoJobCollection, resolveJobsPerPlatform, resolvePageCeiling, resolveBrowserPageBudgets, describeJobCollectionLimits } from '../shared/src/utils/jobCollectionLimits.js';
@@ -164,13 +150,9 @@ export * as w4Preferences from '../shared/electron/ipc/jobPreferences.js';
 export * as w4Taxonomy from '../shared/electron/ipc/jobTaxonomy.js';
 export * as w4Location from '../apps/job-board/electron/ipc/jobLocationLookup.js';
 export * as w4Consolidation from '../apps/job-board/electron/ipc/jobLocationConsolidation.js';
-export * as w4Marketplace from '../shared/electron/ipc/marketplace.js';
-export * as w4Hub from '../shared/electron/ipc/listingStatusCheck.js';
 export { withSharedProfileLock, getSharedProfileLockSnapshot } from '../shared/electron/ipc/sharedProfileLock.js';
-export { withStatusCheckLock, getStatusCheckQueueDepth } from '../shared/electron/ipc/statusCheckLock.js';
-export { withMarketplaceBrowserLock, getMarketplaceBrowserQueueDepth } from '../shared/electron/ipc/marketplaceBrowserLock.js';
-export { createAggregatingProgress } from '../shared/electron/ipc/compProgressAggregator.js';
-export { buildFinalListingTitle, buildRefreshResearchItems, buildResearchItems, computeBundleTotal, recoverRefreshExtraItems, selectBundleHeadline, selectListingPriceTiers, buildItemQuery, bundleSynergyForPrices, deriveBundlePricingResult, normalizeBundlePricingResult } from '../shared/src/utils/bundlePricing.js';
+
+
 export { clearMissingPreviewRelinkCache, clearMissingPreviewRelinkDiagnostics, clearMissingPreviewSearchRoots, findExactFilenameBelow, getMissingPreviewRelinkDiagnostics, rememberMissingPreviewSearchRoot, resolveMissingPreviewPath } from '../shared/electron/ipc/missingPreviewRelink.js';
 export { __recoveryRebindJournalForTests, assertDeleteTargetNotRepresented, cleanupStaleOwnedTempFiles, createFileWatchRegistry, readValidatedTextFile, inspectAllowedOpenFilePath, registerFilesystemHandlers, resolvePortableFilePaths, resolvePortableImagePath, isAllowedOpenFileExt, syncTextParentDirectory, validateMutablePath, writeValidatedTextFile } from '../shared/electron/ipc/filesystem.js';
 export { __compactErrorStackForTests, __runWithIpcRequestContextForTests, abortNodeTasks, abortNodeTasksAndWait, handleSafe, snapshotActiveNodeTasks } from '../shared/electron/ipc/ipcUtils.js';
@@ -178,7 +160,7 @@ export { isTrustedCanvasNavigation } from '../shared/electron/canvasNavigation.j
 export { decodeLocalFileRequestPath } from '../shared/electron/localFileProtocol.js';
 export { getBrowserPoolQueueState, pauseBrowserPool, queueScrape, readPageContentBounded } from '../shared/electron/ipc/browserPool.js';
 export { buildTrustedNativeLoginVerdict, getSoftLoginWallMatch, getStatusCacheSync, isConfirmedDisconnectedVerdict, clearAllSessionStatusCache, selectRestorableStatuses, isTrustedNativeLoginResult, writeStatusCache } from '../shared/electron/ipc/accounts.js';
-export { withBrowserSigninOffArgs, BROWSER_SIGNIN_OFF_ARGS, closeOwnedBrowserProcess, getIndeedSessionResetOrigins, getJobLoginConfig, getJobLoginPlatforms, getSellMonitorConfig, isIndeedCookieDomain, reserveSharedProfile, toPuppeteerExtraAbortSignal } from '../shared/electron/ipc/stealthBrowser.js';
+export { withBrowserSigninOffArgs, BROWSER_SIGNIN_OFF_ARGS, closeOwnedBrowserProcess, getIndeedSessionResetOrigins, getJobLoginConfig, getJobLoginPlatforms, isIndeedCookieDomain, reserveSharedProfile, toPuppeteerExtraAbortSignal } from '../shared/electron/ipc/stealthBrowser.js';
 export { default as os } from 'node:os';
 // Legacy staging fixtures intentionally predate immutable career authority.
 // Keep their compatibility path explicit and test-only; production code never
@@ -264,58 +246,42 @@ export const completeRunWithReceipt = async (canvasFilePath, receipt, options = 
 export { readStagedJobs, readRunState, clearRunWithResult, computeResumeStartPagesByQuery, jobRunPathScopeForCanvas, lastRunReceiptPathForCanvas, readLastRunReceipt, normalizeJobRunProfileFingerprint, sanitizeJobPreferencePlan, sanitizeJobPreferences, sanitizeLastRunReceipt, writeLastRunReceipt, pauseRunForManualResume, isJobRunAutomaticRecoveryEligible, RESUMABLE_MAX_AGE_MS };
 export { blankJobPreferencePlan, evaluateJobPreferences, hasJobPreferences, interpretJobPreferences, isValidJobPreferencePlanSubmission, listingIdsForRootBatch, normalizeJobPreferencePlan, resolveSearchRoles, screenJobRolesByTitle, validateJobPreferenceListingSubmission, validateJobPreferencePlanSubmission, validateJobRoleAuditSubmission } from '../shared/electron/ipc/jobPreferences.js';
 export { dedupAgainstHistory, dedupKeysFor, appendJobsHistory, loadJobsHistory } from '../shared/electron/ipc/jobsHistory.js';
-export { clipReportText, modelTag, overPricedSoldFlag, redactReportEventHistoryLine, redactReportUrlsInText, renderSessionTraceBlocks, visitCanvasNodes } from '../shared/electron/ipc/bugReport/helpers.js';
+export { clipReportText, modelTag, redactReportEventHistoryLine, redactReportUrlsInText, renderSessionTraceBlocks, visitCanvasNodes } from '../shared/electron/ipc/bugReport/helpers.js';
 export { looksLikeMoney, classifyUnparseableSalary, mojibakeExcerpt } from '../shared/electron/ipc/bugReport/jobQualityChecks.js';
-export { buildMarketplacePipelineSnapshot } from '../shared/electron/ipc/bugReport/marketplaceSnapshot.js';
 export { buildJobCompletionAssessment, buildJobRecoverySnapshot, buildJobsPipelineSnapshot, buildNonApiAiHandoffLifecycleMarkdown, collapseConsecutiveIdentical, formatChallengeTextEvidence, formatSourceEvent, formatGlassdoorCacheProvenance, formatPipelineState, postPipelineRecoveryAttemptCount } from '../shared/electron/ipc/bugReport/jobsSnapshot.js';
 export { getJobAnalysisPaths } from '../shared/electron/ipc/jobAnalysisPaths.js';
 export { buildNativeChallengeHistoryEvidence, generateMarkdown, registerBugReportHandlers } from '../shared/electron/ipc/bugReport.js';
 export { formatJsonLdSalary, extractZipRecruiterDomSalaryText, glassdoorRequestedCountry, glassdoorUrlHasLocationId, glassdoorLocationProof, glassdoorDateFilterReapplyUrl, isGlassdoorCanonicalResultsUrl, parseClaimedResultTotal, zipRecruiterSearchPageNumber, shouldTryZipRecruiterDirectContinuation, REVEAL_STABLE_PASSES, validateGlassdoorLocationPick, glassdoorCachedLocationUsable, upgradeGlassdoorCountryRootCache, glassdoorLookupAttemptIsTransient, classifyGlassdoorLookupFailure, summarizeGlassdoorLookupAttempts, describeGlassdoorLocationFailure, reconcileZipRecruiterDomSalary, mergeExpandedJobDetail, extractGlassdoorPanelResponseDetail, mergeGlassdoorPanelDetail, glassdoorPanelResponseIdentity, normalizeDetailNavigationUrl, pinGlassdoorDetailUrlToListHost, ADVANCE_CONTROL_LABEL_PATTERNS, isDetachedDetailFrameError, hasManualVerificationText, hasManualHardBlockText, classifyManualChallengeSignals, CHALLENGE_INTERSTITIAL_MAX_CHARS, challengeHeartbeatIntervalMs, resolveManualChallengeTransition, resolveManualDetailChallengeDisposition, shouldNavigateForDescription, descriptionNavigationDecision, isZipRecruiterClosedDetailRedirect, isUnavailableDetailPage, zipRecruiterRetryAfterMs, isAppcastTemporaryRestriction, zipRecruiterAppcastRestrictionBackoffMs, isZipRecruiterDetailErrorShell, zipRecruiterDetailErrorShellBackoffMs, resolveManualSourceStopReason, browserClosedWarning, manualPageCapForTasks, didDetailBlockReprobeRecover, composeDetailBlockReprobeResult, recordIssuedManualQuery, recordManualScraperTelemetry, recordChallengeDetectedTelemetry, getManualScraperTelemetry, resetManualScraperTelemetry, recordActivityBeat, setActivitySink, scrapeManualSources, isIgnorableManualBrowserTelemetry, mergeDescriptionDetailMissWarning, extractGoogleApplyCandidatesFromDocument, buildDescriptionCardTargets, buildPhysicalCardWalkPlan, descriptionExpansionStrategy, descriptionPanelPacing, descriptionPanelRetryAllowed, selectGoogleApplyUrl, inspectDescriptionCardTargetAvailability, readDescriptionCardDomKey, readDescriptionPanelText, assessDetailSelection, assessDescriptionPanelUpdate, isGlassdoorPanelRateLimitResponse, isGoogleDescriptionPanelRateLimitResponse, readActiveGoogleDetailTitle, inspectGlassdoorOpportunityModal } from '../apps/job-search/electron/ipc/browser/manualScraper.js';
 export { buildOverlayScript } from '../shared/electron/ipc/browser/scraperOverlay.js';
 export { acceptIndeedScoreSafeDescription, classifyIndeedSessionPreflight, describeIndeedQueryOutcomes, indeedHostForLocation, indeedQueryPageEnd, isIndeedScoreSafeDescription, needsIndeedDescriptionRetry, recordIndeedEnrichmentAttempt, resolveIndeedPageBudgets, shouldHandoffIndeedChallengeToNative } from '../apps/job-search/electron/extractors/indeedBrowser.js';
-export { classifyCompScrapeFailure, computeMissingLogins, getMarketplaceTelemetry, normalizePricingNotes } from '../shared/electron/ipc/marketplace.js';
-export { deriveHubScanStatus, resolveAttentionSourceUrls, prepareHubPages, annotateReadState, summarizeReadState, stripHtmlForAnalysis, stripReadStateTokens, READ_STATE_READ_TOKEN, READ_STATE_UNREAD_TOKEN } from '../shared/electron/ipc/listingStatusCheck.js';
-export { nativeLoginAppleScriptTarget, canAuthCookieBypassLoginUrl, classifyNativeIndeedChallengeTab, classifyVisibleWindowNavigation, createNonOverlappingRunner, getLoginAutoCloseWaitReason, isAuthChallengeUrl, isBrowserProcessExited, isNativeIndeedChallengeCleared, isNativeIndeedChallengeHardBlock, isNativeIndeedChallengePending, nativeIndeedChallengeIsStalled, isPostLoginInterstitialUrl, isStrictIndeedHttpsUrl, nativeIndeedChallengeExitDisposition, nativeIndeedChallengeTabIdentity, selectNativeIndeedChallengeTab, shouldAutoCloseCaptchaResolveWithoutExtractor, validateVisibleWindowUrl, visibleWindowLaunchOptions, waitForBrowserProcessExit, PLATFORM_AUTH_COOKIES, PLATFORM_COOKIE_DOMAINS, PLATFORM_AUTH_GATED_URLS, PLATFORM_LOGIN_URLS, PUPPETEER_OSCRYPT_PARITY_ARGS, CAPTCHA_RESOLVE_CHALLENGE_SELECTORS, cookieListHasAuth, isNativeLoginSuccess, isLoggedOutTitleForPlatform, isInlineLoginPlatform, NATIVE_LOGIN_PLATFORMS, unwrapInlineExtractorItems, areCaptchaResolveHostsEquivalent, captchaResolveHostMismatchDiagnostic, buildAuthAttemptRecord, isLoginUrlPath, profileCookieStorePaths, hasProfileCookieCommitAdvanced, waitForNativeProfileCookieCommit } from '../shared/electron/ipc/browser/authWindows.js';
-export { APPLICATION_COVER_LETTER_SCHEMA, APPLICATION_DIRECT_COVER_LETTER_SCHEMA, JOB_TAXONOMY_CLASSIFY_SCHEMA, JOB_TAXONOMY_PLAN_SCHEMA, JOB_SCORING_SCHEMA, LETTER_GROUNDING_AUDIT_SCHEMA, LETTER_NEEDS_SCHEMA, LETTER_PLAN_SCHEMA, PRICE_SYNTHESIS_SCHEMA } from '../shared/electron/ipc/aiSchemas.js';
+
+export { nativeLoginAppleScriptTarget, canAuthCookieBypassLoginUrl, classifyNativeIndeedChallengeTab, classifyVisibleWindowNavigation, createNonOverlappingRunner, getLoginAutoCloseWaitReason, isAuthChallengeUrl, isBrowserProcessExited, isNativeIndeedChallengeCleared, isNativeIndeedChallengeHardBlock, isNativeIndeedChallengePending, nativeIndeedChallengeIsStalled, isPostLoginInterstitialUrl, isStrictIndeedHttpsUrl, nativeIndeedChallengeExitDisposition, nativeIndeedChallengeTabIdentity, selectNativeIndeedChallengeTab, shouldAutoCloseCaptchaResolveWithoutExtractor, validateVisibleWindowUrl, visibleWindowLaunchOptions, waitForBrowserProcessExit, PLATFORM_AUTH_COOKIES, PLATFORM_COOKIE_DOMAINS, PLATFORM_AUTH_GATED_URLS, PLATFORM_LOGIN_URLS, PUPPETEER_OSCRYPT_PARITY_ARGS, CAPTCHA_RESOLVE_CHALLENGE_SELECTORS, cookieListHasAuth, isNativeLoginSuccess, isLoggedOutTitleForPlatform, NATIVE_LOGIN_PLATFORMS, unwrapInlineExtractorItems, areCaptchaResolveHostsEquivalent, captchaResolveHostMismatchDiagnostic, buildAuthAttemptRecord, isLoginUrlPath, profileCookieStorePaths, hasProfileCookieCommitAdvanced, waitForNativeProfileCookieCommit } from '../shared/electron/ipc/browser/authWindows.js';
+export { APPLICATION_COVER_LETTER_SCHEMA, APPLICATION_DIRECT_COVER_LETTER_SCHEMA, JOB_TAXONOMY_CLASSIFY_SCHEMA, JOB_TAXONOMY_PLAN_SCHEMA, JOB_SCORING_SCHEMA, LETTER_GROUNDING_AUDIT_SCHEMA, LETTER_NEEDS_SCHEMA, LETTER_PLAN_SCHEMA } from '../shared/electron/ipc/aiSchemas.js';
 export { JOB_TAXONOMY_CHUNK_SIZE, buildJobTaxonomyPlanSummary, inspectJobTaxonomyRoleIndexes, normalizeJobTaxonomyPlan, validateJobTaxonomyPlan, runBoundedJobTaxonomy } from '../shared/electron/ipc/jobTaxonomy.js';
 export { deriveLocationParam, summarizeLocationAdherence, filterProvablyOutsideCountryScope, pickGlassdoorLocation, describeLocationTreatment, LOCATION_TREATMENT } from '../shared/src/utils/jobLocation.js';
 export { detectLanguage, englishShare, filterNonEnglishJobs, summarizeJobLanguages } from '../shared/src/utils/jobLanguage.js';
 export { reconcileGlassdoorSalaryFromDescription } from '../apps/job-search/src/utils/jobSalaryReconciliation.js';
 export { repairMojibake, hasMojibake, repairJobsMojibake, normalizeJobMarkup, normalizeJobsMarkup, decodeHtmlEntities, stripHtmlToText } from '../shared/src/utils/textEncoding.js';
 export { foldVerificationSample, orderByVerification, verificationScore } from '../shared/src/utils/scrapeOrder.js';
-export { JOBHUB_CAREER_IDENTITY_FIELDS, buildJobHubCareerClearPatch, canHubAcceptInitialDrop, canSellHubAcceptDisplayPhotoDrop, canSellHubReplaceFailedInitialPhotos, getHubDropRejectLabel, getHubFileDropMode, hubHasAcceptedInitialDrop } from '../shared/src/utils/hubDropEligibility.js';
+export { JOBHUB_CAREER_IDENTITY_FIELDS, buildJobHubCareerClearPatch, canHubAcceptInitialDrop, getHubDropRejectLabel, getHubFileDropMode, hubHasAcceptedInitialDrop } from '../shared/src/utils/hubDropEligibility.js';
 export { applyBugReportCode, previewBugReportCode } from '../shared/src/utils/bugReportCodes.js';
 export { buildFilterSummaryMarkdown, codeIncludesFull } from '../shared/electron/ipc/bugReport/filterSummary.js';
 export { buildMainProcessLogsMarkdown, newestFirstLogLines, timestampedLogLines } from '../shared/electron/ipc/bugReport/clipboardCap.js';
-export { buildSellHubPriceDropRollup } from '../shared/electron/ipc/bugReport/sellHubPriceDropRollup.js';
-export { buildSellHubResolveRollup, buildSellHubResolveSnapshot } from '../shared/src/utils/sellHubResolveSnapshot.js';
 export { createJobSearchTestMode, parseJobSearchEnvBoolean } from '../shared/src/utils/jobSourceScope.js';
-export { createMarketplaceTestMode, parseMarketplaceEnvBoolean, getScopedCompSourceIds, isCompSourceEnabledInScope, normalizeCompWarnings } from '../shared/src/utils/compSourceScope.js';
-export { isMarketplaceSourceLifecycleAbort } from '../shared/electron/ipc/marketplace.js';
 export { getJobAuthPreflightSourceIds, JOB_AUTH_PREFLIGHT_SOURCE_IDS } from '../apps/job-search/src/utils/jobAuthPreflight.js';
-export { getMarketplaceHubStatusLabel } from '../shared/src/components/monitorStatusLabels.js';
-export { appendPhotoFiles, appendPhotoPaths, normalizePhotoPathList, removePhotoPathAt } from '../shared/src/utils/photoPathList.js';
-export { filesToDropPayloads, filesToProductImagePaths, getLocalFilePath, summarizeFileExtensions } from '../shared/src/utils/fileDropUtils.js';
-export { buildMarketplaceModuleRollup } from '../shared/electron/ipc/bugReport/marketplaceModuleRollup.js';
-export { NATIVE_READ_PLATFORMS, shouldUseNativeRead, isAppleEventsJsDisabledError, nativeReadLooksChallenged, nativeReadLooksLoggedOut, parseNativeReadOutput, nativeReadToFetchResult, nativeReadLoginState, withAppleEventsJsEnabled, ensureAppleEventsJsEnabled } from '../shared/electron/ipc/browser/nativeChromeReader.js';
+export { filesToDropPayloads, getLocalFilePath, summarizeFileExtensions } from '../shared/src/utils/fileDropUtils.js';
 export { shouldUseNativeTextUndo } from '../shared/src/utils/nativeTextUndo.js';
 export { matchesRedoShortcut } from '../shared/src/utils/keyboardShortcuts.js';
 export { syncUncontrolledTextValue } from '../shared/src/utils/uncontrolledTextValue.js';
 export { enqueueUniqueSourceResolve } from '../shared/src/utils/sourceResolveQueue.js';
-export { getRequiredCompLoginPlatformIds } from '../shared/src/utils/marketplaceLoginPreflight.js';
 export { createModuleRunQueue } from '../shared/src/utils/moduleRunQueue.js';
 export { deleteChildrenByHubId } from '../shared/src/nodes/_shared/hubChildCleanup.js';
-export { getConnectedHubCards } from '../shared/src/utils/connectedHubCards.js';
 export { getCanonicalDomain, extractDomain, effectiveConcurrency, isCoolingDown, recordOutcome, getRateLimiterSnapshot, _resetRateLimiter } from '../shared/electron/ipc/rateLimiter.js';
 export { encryptSecret, decryptSecret, getRoleFamilyExperienceBandCache, normalizeRoleFamilyExperienceBandCache, roleFamilyExperienceBandCacheEntry, saveRoleFamilyExperienceBandsBatch, mergeSettingsSection, mergeRendererJobsSettingsUpdate, rendererJobsSettingsSnapshot, rendererJobsSettingsUpdate, rendererStoreSnapshot, getGlassdoorLocIdCache, saveGlassdoorLocId, tryGetStore } from '../shared/electron/ipc/settings.js';
 export { callLLMText, callLLMRaw, callLLMVision, createHostStagedVisionCaller, checkPromptFits, getKnownTaskIds, taskMaxTokensFor, taskModelRoutingSnapshot } from '../shared/electron/ipc/llm.js';
 export { returnHandoffToPerson, __promptForRetryForTests, __defaultSafeValidationDiagnosticForTests, NON_API_AI_TRANSPORT, HANDOFF_CODE_ALPHABET, SAFE_NON_API_AI_LOG_ERROR_CODES, SAFE_VALIDATION_DIAGNOSTIC_REASONS, __durableStepKeysForTests, __reloadDurableStateForTests, __selectDurableStepForTests, __nonApiAiProgressScopeSnapshotForTests, __pruneInactiveEphemeralProgressScopesForTests, canonicalizeGeneratedUntrustedBoundaryNonces, deriveHandoffCode, durableRunHasAnyTask, durableRunSettlementSummary, hardenStructuredTaskPrompt, NonApiAiCodeMismatchError, _resetNonApiAiHandoffLifecycle, getNonApiAiHandoffLifecycle, materializeNonApiPrompt, registerNonApiAiHandlers, requestNonApiAi, validateNonApiAiSubmission } from '../shared/electron/ipc/nonApiAi.js';
 export { default as electronPkg, ipcMain } from 'electron';
 export { wrapUntrustedText } from '../shared/electron/ipc/promptSafety.js';
-export { PRODUCT_CONDITIONS, CONDITION_VALUES, DEFAULT_CONDITION, getConditionDef, formatConditionForPricingPrompt, formatConditionGuideForPrompt, stripConditionFromGeneratedTitle } from '../shared/src/utils/productConditions.js';
-export { beginMarketplaceStatusRun, completeMarketplaceStatusPlatform, finishMarketplaceStatusRun, getMarketplaceStatusActiveRuns, marketplaceStatusCheckingIds, mergeMarketplaceStatusResults, publishMarketplaceStatusCheckingIds, subscribeMarketplaceStatusCheckingIds } from '../shared/src/utils/marketplaceStatusProgress.js';
-export { marketplaceResearchInput, marketplaceResearchInputKey, marketplaceResearchInputMatches, marketplaceStatusInputMatches, mergeMarketplaceSourceCheckpoint, mergeMarketplaceStatusPrepared, newMarketplaceRecovery, newMarketplaceStatusRecovery, recordMarketplaceStatusResult } from '../shared/src/utils/marketplaceRunRecovery.js';
-export { __marketplaceRecoveryStoreForTests, abandonMarketplaceRecovery, acknowledgeMarketplaceRecovery, acquireMarketplaceRecoveryClaim, beginMarketplaceRecovery, checkpointMarketplaceRecovery, peekMarketplaceRecovery } from '../shared/electron/ipc/marketplaceRecoveryStore.js';
 export { TIMINGS, autosaveDebounceMs, docSaveDebounceMs, maxUndoHistory } from '../shared/src/utils/timings.js';
 export { generateId } from '../shared/src/utils/idGenerator.js';
 export { clamp } from '../shared/src/utils/mathUtils.js';

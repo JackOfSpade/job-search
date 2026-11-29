@@ -1,9 +1,3 @@
-import {
-  isAutomaticMarketplaceResolveIntent,
-  isRestorableMarketplaceRecovery,
-  isRestorableMarketplaceStatusRecovery,
-  marketplaceTerminalReceiptApplied,
-} from './marketplaceRunRecovery.js';
 import { normalizeJobCollectionLimits } from './jobCollectionLimits.js';
 import { ACTIVE_JOB_SOURCES } from './constants.js';
 import { moduleFingerprint } from '../nodes/jobboard/mergeJobs.js';
@@ -82,10 +76,6 @@ export function isNestedStartupRecoveryCandidate(node) {
     case 'jobhub':
     case 'jobcoordinator':
       return isPotentialJobSearchRecovery(node);
-    case 'sellhub':
-      return isRestorableMarketplaceRecovery(node.data?.marketplaceRunResume);
-    case 'marketplacestatus':
-      return isRestorableMarketplaceStatusRecovery(node.data?.marketplaceStatusRunResume);
     default:
       return false;
   }
@@ -150,22 +140,6 @@ function buildWorkspaceStartupRecoverySignature(rootNodes) {
       sourceId: data.sourceId || null,
       persistedProgress: data.persistedProgress || null,
     };
-    if (node.type === 'sellhub') return {
-      id: node.id, type: node.type,
-      locked: !!data.locked,
-      marketplaceRunResume: data.marketplaceRunResume || null,
-      hubState: data.hubState || null,
-      product: data.product || null,
-      extraItems: data.extraItems || null,
-      itemPricings: data.itemPricings || null,
-      pricingNotes: data.pricingNotes || null,
-    };
-    if (node.type === 'marketplacestatus') return {
-      id: node.id, type: node.type,
-      locked: !!data.locked,
-      marketplaceStatusRunResume: data.marketplaceStatusRunResume || null,
-      platformStatus: data.platformStatus || null,
-    };
     return { id: node.id, type: node.type };
   });
   const edgeSnapshot = edges.map(edge => ({
@@ -178,8 +152,6 @@ function buildWorkspaceStartupRecoverySignature(rootNodes) {
 
 function hasManualStop(data) {
   return data?.manualAiResume?.autoResumeEligible === false
-    || data?.marketplaceRunResume?.autoResumeEligible === false
-    || data?.marketplaceStatusRunResume?.autoResumeEligible === false;
 }
 
 const sha256HexOrNull = (value) => (typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : null);
@@ -322,64 +294,6 @@ export function hiddenJobContinuationEntry({
   return sourceRecoveryContinuationEntry(node, nodes, intent, canvasFilePath);
 }
 
-// A replay receipt must survive the first write into canvas state so a crash
-// before autosave cannot lose the terminal result. Once a later launch observes
-// that exact result in the persisted node, it is safe to consume the receipt.
-export function terminalMarketplaceReplayDisposition(entry) {
-  if (!entry || !['sellhub', 'marketplacestatus'].includes(entry.kind) || entry.state !== 'terminal-replay-ready') return null;
-  return entry.alreadyApplied ? 'acknowledge' : 'apply';
-}
-
-// Sidecar payloads are JSON data, but object key order may differ after the
-// canvas serializer round-trips them. Compare the actual structured terminal
-// value rather than a coarse truthy field or JSON string order.
-function exactTerminalValueEqual(left, right) {
-  if (Object.is(left, right)) return true;
-  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return Array.isArray(left)
-      && Array.isArray(right)
-      && left.length === right.length
-      && left.every((value, index) => exactTerminalValueEqual(value, right[index]));
-  }
-  const leftKeys = Object.keys(left).sort();
-  const rightKeys = Object.keys(right).sort();
-  return leftKeys.length === rightKeys.length
-    && leftKeys.every((key, index) => key === rightKeys[index]
-      && exactTerminalValueEqual(left[key], right[key]));
-}
-
-function exactTerminalMarkerMatches(marker, recovery) {
-  return marker?.runId === recovery?.runId
-    && marker?.phase === recovery?.phase
-    && marker?.inputKey === recovery?.inputKey
-    && marker?.updatedAt === recovery?.updatedAt
-    && exactTerminalValueEqual(marker?.result, recovery?.result);
-}
-
-function sellTerminalAlreadyApplied(data, recovery) {
-  const terminal = recovery?.result;
-  if (marketplaceTerminalReceiptApplied(recovery, data?.marketplaceRunResume)) return true;
-  if (!exactTerminalMarkerMatches(data?.marketplaceRunResume, recovery) || !terminal) return false;
-  if (recovery.phase === 'analysis-result') {
-    return data.hubState === 'draft' && exactTerminalValueEqual(data.product, terminal.product);
-  }
-  if (recovery.phase === 'priced-result') {
-    return data.hubState === 'priced'
-      && Object.keys(terminal).every(key => exactTerminalValueEqual(data[key], terminal[key]));
-  }
-  return false;
-}
-
-function marketplaceStatusTerminalAlreadyApplied(data, recovery) {
-  if (marketplaceTerminalReceiptApplied(recovery, data?.marketplaceStatusRunResume)) return true;
-  if (recovery?.phase !== 'status-result'
-    || !exactTerminalMarkerMatches(data?.marketplaceStatusRunResume, recovery)) return false;
-  return Object.entries(recovery.completedResults || {}).every(([platformId, result]) => (
-    exactTerminalValueEqual(data?.platformStatus?.[platformId], result)
-  ));
-}
-
 /**
  * A small coordinator with no provider/browser action of its own. It claims
  * only after exact recovery inspection and leaves actual execution to an
@@ -389,7 +303,6 @@ function marketplaceStatusTerminalAlreadyApplied(data, recovery) {
 export function createWorkspaceStartupRecoveryCoordinator({
   peekJobRun,
   listJobContinuations,
-  peekMarketplaceRecovery,
 } = {}) {
   const claimed = new Set();
 
@@ -404,13 +317,7 @@ export function createWorkspaceStartupRecoveryCoordinator({
 
     for (const node of nodes) {
       const data = node?.data || {};
-      // Marketplace mirrors may not have reached the debounced canvas save
-      // when their main-process sidecar is already durable. Therefore each
-      // unlocked marketplace owner may be probed, but never executed, from its
-      // exact sidecar. The public candidate helper remains conservative so a
-      // cleared/reset node is not represented as a recovery candidate itself.
-      const canProbeMarketplaceSidecar = node.type === 'sellhub' || node.type === 'marketplacestatus';
-      if ((!isNestedStartupRecoveryCandidate(node) && !canProbeMarketplaceSidecar) || data.locked || hasManualStop(data)) continue;
+      if (!isNestedStartupRecoveryCandidate(node) || data.locked || hasManualStop(data)) continue;
 
       // A Coordinator run is frozen from its members at start, so a hidden canvas
       // must never rebuild one from node data: its mounted node resumes it from
@@ -482,81 +389,6 @@ export function createWorkspaceStartupRecoveryCoordinator({
         continue;
       }
 
-      if (node.type === 'sellhub') {
-        if (typeof peekMarketplaceRecovery !== 'function') {
-          planned.push({ kind: 'sellhub', nodeId: node.id, state: 'awaiting-sidecar' });
-          continue;
-        }
-        let recovered;
-        try {
-          recovered = await peekMarketplaceRecovery({ canvasFilePath, nodeId: node.id, kind: 'sellhub' });
-        } catch {
-          planned.push({ kind: 'sellhub', nodeId: node.id, state: 'sidecar-unavailable' });
-          continue;
-        }
-        const recovery = recovered?.found === true && isRestorableMarketplaceRecovery(recovered.recovery)
-          ? recovered.recovery
-          : null;
-        if (!recovery) continue;
-        const runId = recovery.runId;
-        const claimKey = `${canvasFilePath}:sellhub:${node.id}:${runId}`;
-        if (claimed.has(claimKey)) continue;
-        claim(claimKey);
-        // Exact headless source-rescrape intents are provider-safe and resume
-        // once. Native CAPTCHA/login work and the general comps-ready pricing
-        // decision remain explicit human pauses.
-        let state;
-        if (recovery.manualPause?.status === 'manual-required') state = 'human-paused';
-        else if (isAutomaticMarketplaceResolveIntent(recovery)) state = 'source-rescrape-ready';
-        else if (recovery.manualPause || recovery.phase === 'comps-ready') state = 'deliberate-comps-ready';
-        else if (['analysis-result', 'priced-result'].includes(recovery.phase)) state = 'terminal-replay-ready';
-        else if (recovery.phase === 'scrape') state = 'ready';
-        else if (recovery.phase === 'synthesis') state = 'manual-ai-paused';
-        else state = 'analysis-deferred';
-        const alreadyApplied = sellTerminalAlreadyApplied(data, recovery);
-        planned.push({
-          kind: 'sellhub', nodeId: node.id, runId, recovery, nodeData: data,
-          processEpoch: recovered.processEpoch || null,
-          alreadyApplied, state,
-        });
-        continue;
-      }
-
-      if (node.type === 'marketplacestatus') {
-        if (typeof peekMarketplaceRecovery !== 'function') {
-          planned.push({ kind: 'marketplacestatus', nodeId: node.id, state: 'awaiting-sidecar' });
-          continue;
-        }
-        let recovered;
-        try {
-          recovered = await peekMarketplaceRecovery({ canvasFilePath, nodeId: node.id, kind: 'marketplace-status' });
-        } catch {
-          planned.push({ kind: 'marketplacestatus', nodeId: node.id, state: 'sidecar-unavailable' });
-          continue;
-        }
-        const recovery = recovered?.found === true && isRestorableMarketplaceStatusRecovery(recovered.recovery)
-          ? recovered.recovery
-          : null;
-        if (!recovery) continue;
-        const runId = recovery.runId;
-        const claimKey = `${canvasFilePath}:marketplacestatus:${node.id}:${runId}`;
-        if (claimed.has(claimKey)) continue;
-        claim(claimKey);
-        planned.push({
-          kind: 'marketplacestatus',
-          nodeId: node.id,
-          runId,
-          recovery,
-          nodeData: data,
-          processEpoch: recovered.processEpoch || null,
-          alreadyApplied: marketplaceStatusTerminalAlreadyApplied(data, recovery),
-          state: recovery.manualPause
-            ? 'human-paused'
-            : recovery.phase === 'status-result' || recovery.remainingPlatformIds.length === 0
-              ? 'terminal-replay-ready'
-              : 'ready',
-        });
-      }
     }
 
     Object.defineProperty(planned, 'claims', { value: taken });

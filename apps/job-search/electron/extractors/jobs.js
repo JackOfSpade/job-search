@@ -6,7 +6,7 @@
  * warning — the user is told to update the scraper code rather than silently
  * getting 0 jobs. There are no fallback chains.
  *
- * Exceptions: Swappa (0 = no model match, not broken), PriceCharting (niche source, 0 is valid).
+ * Empty results always mean a broken extractor.
  *
  * Each source exports:
  *   - An extractor JS string (IIFE that runs in page context)

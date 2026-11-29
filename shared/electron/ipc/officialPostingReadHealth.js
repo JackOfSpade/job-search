@@ -17,7 +17,7 @@ const PER_VENDOR = { minAttempts: 5, minBad: 3, maxShare: 0.5 };
 const OFFICIAL_READ_WINDOW = 50;
 const OFFICIAL_RECENT_READS = 100;
 // A block already has its own message, and these renders never tried to read the site.
-// 202 is a firewall challenge: AptDeco answered one live on 2026-11-05, and it is the only status on the 8 unread pages in the log.
+// 202 is a firewall challenge: one board answered with it live on 2026-11-05, and it is the only status on the 8 unread pages in the log.
 const KNOWN_BLOCK_STATUSES = new Set([202, 401, 403, 429]);
 const RENDER_NOT_A_READ = new Set(['aborted', 'busy', 'blocked', 'unsafe-address']);
 const VENDOR = /^[a-z0-9][a-z0-9_-]{0,39}$/u;

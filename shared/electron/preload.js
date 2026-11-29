@@ -266,41 +266,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   removeClaudeAccount: id => ipcRenderer.invoke('claude-accounts:remove', { id }),
   cancelClaudeAccountLogin: () => ipcRenderer.invoke('claude-accounts:cancel-login'),
 
-  // ── Price Check Module ──────────────────────────────────────────────────
-  analyzePhotos: (args) => ipcRenderer.invoke('analyze-photos', args),
-  scrapePriceComps: (args) => ipcRenderer.invoke('scrape-price-comps', args),
-  rescrapeSource: (args) => ipcRenderer.invoke('rescrape-source', args),
-  synthesizePricesBatch: (args) => ipcRenderer.invoke('synthesize-prices-batch', args),
-  synthesizeBundlePrice: (args) => ipcRenderer.invoke('synthesize-bundle-price', args),
-  assessPlatformFit: (args) => ipcRenderer.invoke('assess-platform-fit', args),
-  resolveCaptcha: (args) => ipcRenderer.invoke('resolve-captcha', args),
-  // ── Marketplace Status Module ───────────────────────────────────────────
-  // Scrapes each platform's aggregate notification hub (the watch URLs in
-  // Settings) for anything needing the seller's attention — NOT per-listing.
-  checkMarketplaceStatus: (args) => ipcRenderer.invoke('check-marketplace-status', args),
-  onMarketplaceStatusProgress: createListener('marketplace-status-progress'),
-  onMarketplaceStatusCheckpoint: createListener('marketplace-status-checkpoint'),
-  peekMarketplaceRecovery: (args) => ipcRenderer.invoke('peek-marketplace-recovery', args),
-  checkpointMarketplaceRecovery: (args) => ipcRenderer.invoke('checkpoint-marketplace-recovery', args),
-  abandonMarketplaceRecovery: (args) => ipcRenderer.invoke('abandon-marketplace-recovery', args),
-  abandonMarketplaceRecoveryBatch: (args) => ipcRenderer.invoke('abandon-marketplace-recovery-batch', args),
-  acknowledgeMarketplaceRecovery: (args) => ipcRenderer.invoke('acknowledge-marketplace-recovery', args),
-  checkSellMonitorAuth: async (args) => {
-    const res = await ipcRenderer.invoke('check-sell-monitor-auth', args);
-    return res.success ? res : { platform: args.platformId, connected: false };
-  },
-  checkJobPlatformAuth: async (args) => {
-    const res = await ipcRenderer.invoke('check-job-platform-auth', args);
-    return res.success ? res : { platform: args.platformId, connected: false };
-  },
-
-  onPriceSourceProgress: createListener('price-source-progress'),
-  onMarketplaceScrapeCheckpoint: createListener('marketplace-scrape-checkpoint'),
-  onMarketplaceAnalysisCheckpoint: createListener('marketplace-analysis-checkpoint'),
-  // Emitted while a sell-side browser op is serialized behind another (queued
-  // behind N), then with queuedBehind:0 once it acquires the shared browser.
-  onPriceQueueStatus: createListener('price-queue-status'),
-
   // ── Accounts Module ───────────────────────────────────────────────────
   getVerifyState: async () => {
     const res = await ipcRenderer.invoke('get-verify-state');
@@ -326,6 +291,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   resetPlatformSession: async (args) => {
     return await ipcRenderer.invoke('reset-platform-session', args);
+  },
+  checkJobPlatformAuth: async (args) => {
+    const res = await ipcRenderer.invoke('check-job-platform-auth', args);
+    return res.success ? res : { platform: args.platformId, connected: false };
   },
 
   exportBugReport:             (payload) => ipcRenderer.invoke('export-bug-report', payload),

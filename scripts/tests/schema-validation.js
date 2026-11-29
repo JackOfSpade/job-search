@@ -102,10 +102,6 @@ export default [
       const liveSchemas = Object.entries(responseSchemas)
         .filter(([name, value]) => name.endsWith('_SCHEMA') && value && typeof value === 'object')
         .map(([name, value]) => ({ name, problems: auditResponseSchemaVocabulary(value) }));
-      liveSchemas.push({
-        name: 'buildPlatformFitSchema',
-        problems: auditResponseSchemaVocabulary(responseSchemas.buildPlatformFitSchema(['fixture-platform'])),
-      });
       const invalid = liveSchemas.filter(({ problems }) => problems.length > 0);
       assert(invalid.length === 0,
         `every exported live response schema uses the locally enforced vocabulary: ${invalid.map(({ name, problems }) => `${name}: ${problems[0].path}`).join(', ')}`);

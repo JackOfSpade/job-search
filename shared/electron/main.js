@@ -1,5 +1,5 @@
 import electronPkg from 'electron';
-const { app, BrowserWindow, Menu, protocol, nativeImage } = electronPkg;
+const { app, BrowserWindow, Menu, protocol } = electronPkg;
 import path from 'path';
 import os from 'node:os';
 import { registerFilesystemHandlers } from './ipc/filesystem.js';
@@ -47,7 +47,6 @@ import { attachRendererRecovery, hasStoppedRenderer, recordRendererCrash } from 
 import { configureAiRecording } from './ipc/aiReplaySamples.js';
 import { configureModelCalibration, registerModelCalibrationHandler } from './ipc/aiModelCalibration.js';
 import { recordClaudePauseEvent } from './ipc/claudePauseDiagnostics.js';
-import { registerMarketplaceHandlers } from './ipc/marketplace.js';
 import { registerAccountsHandlers, schedulePlatformVerification, verifyAllPlatforms } from './ipc/accounts.js';
 import { closeAllPages } from './ipc/browserPool.js';
 import { closeAllAuthWindows, closeStealthBrowser } from './ipc/stealthBrowser.js';
@@ -129,67 +128,14 @@ const LOCAL_FILE_MIME_TYPES = {
 // H.265 decoder; TIFF/JXL aren't supported either). Everything Chromium handles
 // natively (jpg/png/gif/webp/bmp/avif/ico/svg) streams through untouched.
 const DISPLAY_TRANSCODE_EXT = new Set(['.heic', '.heif', '.tiff', '.tif', '.jxl']);
-const MARKETPLACE_PREVIEW_EXT = new Set([
-  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif', '.ico',
-  '.heic', '.heif', '.tiff', '.tif', '.jxl',
-]);
-const MARKETPLACE_PREVIEW_MAX_BYTES = 10 * 1024 * 1024;
-const MARKETPLACE_PREVIEW_DEFAULT_DIMENSION = 1600;
-const MARKETPLACE_PREVIEW_QUALITY_STEPS = [82, 72, 60, 48, 36, 24];
-const MARKETPLACE_PREVIEW_CACHE_MAX_BYTES = 80 * 1024 * 1024;
-const marketplacePreviewCache = new Map();
 let stopAppPresence = () => {};
-let marketplacePreviewCacheBytes = 0;
-
-function clampNumber(value, fallback, min, max) {
-  // Number(null) === 0 (finite), so a missing query param must be rejected
-  // before the Number() coercion — otherwise an absent maxBytes/maxDimension
-  // silently clamps to `min` instead of using `fallback`.
-  if (value == null || value === '') return fallback;
-  const n = Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, Math.round(n)));
-}
-
-function resizeNativeImageToFit(image, maxDimension) {
-  const size = image.getSize();
-  const width = Number(size?.width) || 0;
-  const height = Number(size?.height) || 0;
-  if (width <= 0 || height <= 0) return image;
-
-  const scale = Math.min(1, maxDimension / Math.max(width, height));
-  if (scale >= 1) return image;
-
-  return image.resize({
-    width: Math.max(1, Math.round(width * scale)),
-    height: Math.max(1, Math.round(height * scale)),
-    quality: 'best',
-  });
-}
-
-function encodeNativeImageUnderLimit(image, { maxBytes, maxDimension }) {
-  let dimension = maxDimension;
-  while (dimension >= 128) {
-    const resized = resizeNativeImageToFit(image, dimension);
-    if (!resized || resized.isEmpty()) return null;
-
-    for (const quality of MARKETPLACE_PREVIEW_QUALITY_STEPS) {
-      const buffer = resized.toJPEG(quality);
-      if (buffer.length <= maxBytes) return buffer;
-    }
-
-    dimension = Math.floor(dimension * 0.65);
-  }
-  return null;
-}
 
 /**
  * sips only accepts a pathname or directory for --out and internally stages a
  * temporary file before rename.  Give it a fresh host-only directory rather
  * than a shared os.tmpdir filename; bind the expected result before returning
  * any bytes.  This deliberately has no disk cache: an untrusted cache hit is
- * worse than a repeat conversion, while the in-memory preview LRU above never
- * reopens a filesystem path.
+ * worse than a repeat conversion.
  */
 async function createPrivateSipsJpegBuffer(filePath, workDirectory, sipsArgs, sourceReservation = null) {
   if (sourceReservation) {
@@ -210,60 +156,6 @@ async function createPrivateSipsJpegBuffer(filePath, workDirectory, sipsArgs, so
     // recursively chasing a symlink during an error path.
     await removePrivateLocalFileWorkDirectory(output.directory, { storageRoot: workDirectory }).catch(() => {});
   }
-}
-
-async function createSipsPreviewBuffer(filePath, {
-  maxBytes,
-  maxDimension,
-  workDirectory,
-  sourceReservation,
-}) {
-  let dimension = maxDimension;
-  while (dimension >= 128) {
-    for (const quality of MARKETPLACE_PREVIEW_QUALITY_STEPS) {
-      try {
-        const buffer = await createPrivateSipsJpegBuffer(filePath, workDirectory, [
-          '-Z', String(dimension),
-          '-s', 'format', 'jpeg',
-          '-s', 'formatOptions', String(quality),
-        ], sourceReservation);
-        if (buffer.length <= maxBytes) return buffer;
-      } catch {
-        return null;
-      }
-    }
-    dimension = Math.floor(dimension * 0.65);
-  }
-  return null;
-}
-
-async function createMarketplacePreviewBuffer(filePath, {
-  maxBytes,
-  maxDimension,
-  workDirectory,
-  sourceReservation,
-}) {
-  await assertPrivateLocalFileReservation(workDirectory, sourceReservation);
-  const sourceImage = nativeImage.createFromPath(filePath);
-  if (sourceImage && !sourceImage.isEmpty()) {
-    const directBuffer = encodeNativeImageUnderLimit(sourceImage, { maxBytes, maxDimension });
-    if (directBuffer) return directBuffer;
-  }
-
-  const sipsBuffer = await createSipsPreviewBuffer(filePath, {
-    maxBytes,
-    maxDimension,
-    workDirectory,
-    sourceReservation,
-  });
-  if (sipsBuffer) return sipsBuffer;
-
-  const thumbnail = await nativeImage.createThumbnailFromPath(filePath, {
-    width: maxDimension,
-    height: maxDimension,
-  });
-  if (!thumbnail || thumbnail.isEmpty()) return null;
-  return encodeNativeImageUnderLimit(thumbnail, { maxBytes, maxDimension });
 }
 
 // External image decoders accept only a pathname.  Do not hand them a
@@ -313,35 +205,6 @@ async function materializePinnedLocalFile(pinnedFile, extension = '') {
   }
 }
 
-function getMarketplacePreviewCache(key) {
-  const hit = marketplacePreviewCache.get(key);
-  if (!hit) return null;
-  marketplacePreviewCache.delete(key);
-  marketplacePreviewCache.set(key, hit);
-  return hit.buffer;
-}
-
-function setMarketplacePreviewCache(key, buffer) {
-  // Two protocol requests for the same source can finish their preview work at
-  // nearly the same time. Replacing an existing entry must first remove its
-  // prior byte count; otherwise one Map entry is charged twice and the LRU
-  // budget eventually evicts healthy, unrelated previews too early.
-  const previous = marketplacePreviewCache.get(key);
-  if (previous) {
-    marketplacePreviewCache.delete(key);
-    marketplacePreviewCacheBytes -= previous.bytes || 0;
-  }
-  marketplacePreviewCache.set(key, { buffer, bytes: buffer.length });
-  marketplacePreviewCacheBytes += buffer.length;
-
-  while (marketplacePreviewCacheBytes > MARKETPLACE_PREVIEW_CACHE_MAX_BYTES) {
-    const oldestKey = marketplacePreviewCache.keys().next().value;
-    if (!oldestKey) break;
-    const oldest = marketplacePreviewCache.get(oldestKey);
-    marketplacePreviewCache.delete(oldestKey);
-    marketplacePreviewCacheBytes -= oldest?.bytes || 0;
-  }
-}
 
 // In the Rollup CJS bundle, __dirname and __filename are CJS globals — no
 // declaration needed. This file is always built as CJS (see vite.config.js).
@@ -1097,11 +960,7 @@ if (!gotTheLock) {
       .catch((err) => logger.warn(`[BugReport] could not prune saved reports: ${err?.message || err}`));
 
     protocol.handle('local-file', async (request) => {
-      let requestParams = new URLSearchParams();
       let pinnedFile = null;
-      try {
-        requestParams = new URL(request.url).searchParams;
-      } catch { /* malformed legacy URL; path decoder below has its own fallback */ }
       try {
         const decodedPath = decodeLocalFileRequestPath(request.url);
         // ── Protocol Security Hardening ──────────────────────────────────────────
@@ -1110,7 +969,6 @@ if (!gotTheLock) {
         // 3. Bind the resolved regular file through the descriptor guard below.
         const absolutePath = path.resolve(decodedPath);
         const normalizedPath = path.normalize(absolutePath);
-        const previewMode = requestParams.get('preview');
         const requestedExt = path.extname(normalizedPath).toLowerCase();
         const isImageRequest = isProductImageExtension(requestedExt);
         
@@ -1168,65 +1026,6 @@ if (!gotTheLock) {
 
         const ext = path.extname(targetPath).toLowerCase();
         const contentType = LOCAL_FILE_MIME_TYPES[ext] || 'application/octet-stream';
-        if (previewMode === 'marketplace' && MARKETPLACE_PREVIEW_EXT.has(ext)) {
-          const maxBytes = clampNumber(
-            requestParams.get('maxBytes'),
-            MARKETPLACE_PREVIEW_MAX_BYTES,
-            64 * 1024,
-            MARKETPLACE_PREVIEW_MAX_BYTES,
-          );
-          const maxDimension = clampNumber(
-            requestParams.get('maxDimension'),
-            MARKETPLACE_PREVIEW_DEFAULT_DIMENSION,
-            128,
-            4096,
-          );
-          const cacheKey = `${targetPath}|${stat.mtimeMs}|${stat.size}|${maxBytes}|${maxDimension}`;
-          const cachedPreview = getMarketplacePreviewCache(cacheKey);
-          if (cachedPreview) {
-            await pinnedFile.close();
-            pinnedFile = null;
-            return new Response(cachedPreview, {
-              status: 200,
-              headers: {
-                'Content-Type': 'image/jpeg',
-                'Content-Length': String(cachedPreview.length),
-                'Cache-Control': 'no-cache',
-              },
-            });
-          }
-          await assertPinnedLocalFileBinding(pinnedFile);
-          const materialized = await materializePinnedLocalFile(pinnedFile, ext);
-          let previewBuffer;
-          try {
-            previewBuffer = await createMarketplacePreviewBuffer(materialized.sourcePath, {
-              maxBytes,
-              maxDimension,
-              workDirectory: materialized.workDirectory,
-              sourceReservation: materialized.sourceReservation,
-            });
-          } finally {
-            await materialized.cleanup();
-          }
-          if (previewBuffer) {
-            setMarketplacePreviewCache(cacheKey, previewBuffer);
-            await pinnedFile.close();
-            pinnedFile = null;
-            return new Response(previewBuffer, {
-              status: 200,
-              headers: {
-                'Content-Type': 'image/jpeg',
-                'Content-Length': String(previewBuffer.length),
-                'Cache-Control': 'no-cache',
-              },
-            });
-          }
-          if (stat.size > maxBytes) {
-            await pinnedFile.close();
-            pinnedFile = null;
-            return new Response('Preview unavailable', { status: 415 });
-          }
-        }
 
         // ── Non-native image → JPEG transcoding via sips ──────────────────────
         // Chromium can't decode HEIC/HEIF (no H.265 decoder), TIFF, or JXL, so
@@ -1316,9 +1115,9 @@ if (!gotTheLock) {
         }
 
         await assertPinnedLocalFileBinding(pinnedFile);
-        // Read from an explicit offset: a failed preview above has already
-        // consumed this descriptor to its end, and a stream without `start`
-        // continues from the current position (an empty body).
+        // Read from an explicit offset so the body always starts at the first
+        // byte; a stream without `start` continues from the descriptor's
+        // current position (an empty body).
         const stream = createPinnedLocalReadStream(pinnedFile, { start: 0 });
         pinnedFile = null; // the stream owns descriptor cleanup now
         return new Response(Readable.toWeb(stream), {
@@ -1423,7 +1222,6 @@ if (!gotTheLock) {
     registerFilesystemHandlers();
     registerJobsHandlersWithDependencies({}, { groups: appJobHandlerGroups(), defaults: appJobHandlerDefaults() });
     for (const module of appModules()) module.register?.();
-    registerMarketplaceHandlers();
     registerAccountsHandlers();
     registerBugReportHandlers();
     registerNetworkHandlers();
@@ -1474,15 +1272,15 @@ if (!gotTheLock) {
     void bigQueryFoldersReady.then(ready => { if (ready) createWindow(initialCanvasWindowSpec(process.argv)); });
 
     // Logins are checked only by an app that uses them: job sites by Job
-    // Search, marketplaces by Infinite Canvas. The Job Board signs in nowhere.
-    if (process.env.INFINITE_CANVAS_E2E !== '1' && (appHas('jobSearch') || appHas('marketplace'))) {
+    // Search. The Job Board signs in nowhere.
+    if (process.env.INFINITE_CANVAS_E2E !== '1' && appHas('jobSearch')) {
       // Mark every platform pending before the delayed worker pool begins. The
       // renderer can mount and show accurate "Checking connections" state, and
       // auth-gated actions can await their selected platform instead of reading
       // an empty/stale cache during this grace period.
       schedulePlatformVerification();
       // Let the renderer mount and auto-load the workspace before launching the
-      // Chrome-based marketplace/account verifier windows. The verifier still runs
+      // Chrome-based account verifier windows. The verifier still runs
       // every normal launch; UI automation disables it to stay isolated and avoid
       // leaving unrelated browser processes behind.
       setTimeout(() => {

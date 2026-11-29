@@ -28,7 +28,6 @@ import bigquery_run_telemetry from './tests/bigquery-run-telemetry.js';
 import bigquery_run_telemetry_checks from './tests/bigquery-run-telemetry-checks.js';
 import bigquery_timings from './tests/bigquery-timings.js';
 import bigquery_ensure_tables from './tests/bigquery-ensure-tables.js';
-import marketplace_monitor from './tests/marketplace-monitor.js';
 import ai_models from './tests/ai-models.js';
 import fixtures_canvas from './tests/fixtures-canvas.js';
 import job_diagnostics from './tests/job-diagnostics.js';
@@ -39,11 +38,11 @@ import claude_task_worker from './tests/claude-task-worker.js';
 import claude_pause_notice from './tests/claude-pause-notice.js';
 import claude_pause_diagnostics from './tests/claude-pause-diagnostics.js';
 import claude_accounts from './tests/claude-accounts.js';
-import marketplace_extractors_auth from './tests/marketplace-extractors-auth.js';
+import job_extractors_auth from './tests/job-extractors-auth.js';
+import job_diagnostics_locks from './tests/job-diagnostics-locks.js';
 import jobs_location_language from './tests/jobs-location-language.js';
 import job_source_country_scope from './tests/job-source-country-scope.js';
 import job_collection_scope_caveats from './tests/job-collection-scope-caveats.js';
-import marketplace_diagnostics_locks from './tests/marketplace-diagnostics-locks.js';
 import platform_utils from './tests/platform-utils.js';
 import skill_opportunities from './tests/skill-opportunities.js';
 import resume_download_bundle from './tests/resume-download-bundle.js';
@@ -97,7 +96,6 @@ import job_source_health from './tests/job-source-health.js';
 import scrape_alarms from './tests/scrape-alarms.js';
 import scrape_health_official from './tests/scrape-health-official.js';
 import scrape_health_liveness from './tests/scrape-health-liveness.js';
-import scrape_health_marketplace from './tests/scrape-health-marketplace.js';
 import scrape_health_job_sources from './tests/scrape-health-job-sources.js';
 import official_posting_closed_visibility from './tests/official-posting-closed-visibility.js';
 import official_posting_handoff_context from './tests/official-posting-handoff-context.js';
@@ -358,7 +356,6 @@ const testGroups = [
   ['bigquery-run-telemetry-checks.js', bigquery_run_telemetry_checks],
   ['bigquery-timings.js', bigquery_timings],
   ['bigquery-ensure-tables.js', bigquery_ensure_tables],
-  ['marketplace-monitor.js', marketplace_monitor],
   ['ai-models.js', ai_models],
   ['fixtures-canvas.js', fixtures_canvas],
   ['job-diagnostics.js', job_diagnostics],
@@ -373,11 +370,11 @@ const testGroups = [
   ['claude-pause-notice.js', claude_pause_notice],
   ['claude-pause-diagnostics.js', claude_pause_diagnostics],
   ['claude-accounts.js', claude_accounts],
-  ['marketplace-extractors-auth.js', marketplace_extractors_auth],
+  ['job-extractors-auth.js', job_extractors_auth],
+  ['job-diagnostics-locks.js', job_diagnostics_locks],
   ['jobs-location-language.js', jobs_location_language],
   ['job-source-country-scope.js', job_source_country_scope],
   ['job-collection-scope-caveats.js', job_collection_scope_caveats],
-  ['marketplace-diagnostics-locks.js', marketplace_diagnostics_locks],
   ['platform-utils.js', platform_utils],
   ['skill-opportunities.js', skill_opportunities],
   ['resume-download-bundle.js', resume_download_bundle],
@@ -431,7 +428,6 @@ const testGroups = [
   ['scrape-alarms.js', scrape_alarms],
   ['scrape-health-official.js', scrape_health_official],
   ['scrape-health-liveness.js', scrape_health_liveness],
-  ['scrape-health-marketplace.js', scrape_health_marketplace],
   ['scrape-health-job-sources.js', scrape_health_job_sources],
   ['official-posting-closed-visibility.js', official_posting_closed_visibility],
   ['official-posting-handoff-context.js', official_posting_handoff_context],

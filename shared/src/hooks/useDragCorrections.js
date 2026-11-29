@@ -6,7 +6,6 @@ import { ResizeCorrection, ResizeActive, TitleZoneCorrection, TitleZoneActive } 
 import { findNonOverlappingPlacement } from '../utils/layoutUtils';
 import { getHubDropRejectLabel, getHubFileDropMode } from '../utils/hubDropEligibility';
 import { buildHubHoverState, filePayloadFromDraggedNodes, fileSupportedByHub } from '../utils/hubNodeDrop';
-import { appendPhotoFiles } from '../utils/photoPathList';
 import { collectAbsorptionClosure, partitionEdgesForMove, buildGroupHoverState } from '../utils/nestedCanvasAbsorption';
 import { markJobWorkflowRelocationPending, settleJobWorkflowRelocation } from '../utils/nodeDeletionLifecycle';
 import { markJobTreeLayoutUserArranged } from '../nodes/jobsearch/buildJobTree';
@@ -16,7 +15,7 @@ import { markJobCardsUserPositioned } from '../nodes/jobsearch/buildJobTree';
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const HUB_DROP_TARGET_TYPES = new Set(['jobhub', 'sellhub']);
+const HUB_DROP_TARGET_TYPES = new Set(['jobhub']);
 
 function findHubDropTarget(dragSet, getIntersectingNodes) {
   for (const dragged of dragSet) {
@@ -29,7 +28,7 @@ function findHubDropTarget(dragSet, getIntersectingNodes) {
     if (targetHub) return targetHub;
   }
   // A Job Board is a career-file target only — it is resolved solely for a
-  // drag that carries document file payloads, after jobhub/sellhub, so a
+  // drag that carries document file payloads, after jobhub, so a
   // non-file drag over a Board (and sub-canvas absorption precedence) stays
   // exactly as before. A locked Board is still found so its "Locked" reject
   // cue can paint instead of the drag silently showing nothing. An Interview
@@ -230,7 +229,7 @@ export function useDragCorrections({ setNodes, setEdges, getNodes, getEdges, get
       logHoverTransition('group', previousGroupId, newGroupId, groupHoverState);
     }
 
-    // --- hub (jobhub/sellhub) drop hover — no closure math involved ---
+    // --- hub (jobhub) drop hover — no closure math involved ---
     // Gated on the same type test onNodeDragStop uses to resolve its own
     // targetHub. Without it, dragging a Job Search over another Job Search
     // would light the target up with "Unsupported component" even though the
@@ -347,8 +346,8 @@ export function useDragCorrections({ setNodes, setEdges, getNodes, getEdges, get
     }
 
     // Existing document nodes can be dropped onto workflow hubs as shortcuts to
-    // their underlying files, and any node type (including jobhub/jobboard/
-    // sellhub themselves) can now be absorbed into a sub-canvas group. A drop
+    // their underlying files, and any node type (including jobhub/jobboard
+    // themselves) can now be absorbed into a sub-canvas group. A drop
     // can geometrically overlap both a hub and a group at once, so precedence
     // matters: the hub branch only has something to do with a drag set that
     // is actually carrying files, so it wins ONLY in that case — otherwise a
@@ -362,7 +361,7 @@ export function useDragCorrections({ setNodes, setEdges, getNodes, getEdges, get
 
       // A Job Board takes career files as its career override. It has its own
       // verdict (jobBoardCareerDropVerdict via buildHubHoverState) and is never
-      // routed through the jobhub/sellhub lifecycle rules below.
+      // routed through the jobhub lifecycle rules below.
       if (targetHub && targetHub.type === 'jobboard' && filePayload.length > 0) {
         const draggedIds = dragSet.map(n => n.id);
         const verdict = buildHubHoverState(targetHub, dragSet);
@@ -389,7 +388,7 @@ export function useDragCorrections({ setNodes, setEdges, getNodes, getEdges, get
       // An Interview Helper takes text career files as its career data. Same
       // shape as the Job Board branch above — the file node is NOT consumed,
       // it snaps back to where it was — but with the plain career-files mode
-      // the Helper's own listener consumes; it never uses the jobhub/sellhub
+      // the Helper's own listener consumes; it never uses the jobhub
       // lifecycle rules below.
       if (targetHub && targetHub.type === 'interviewhelper' && filePayload.length > 0) {
         const draggedIds = dragSet.map(n => n.id);
@@ -426,20 +425,6 @@ export function useDragCorrections({ setNodes, setEdges, getNodes, getEdges, get
             return;
           }
           EventLogger.log(`Rejected ${filePayload.length} document node(s) for ${targetHub.type}; restored drag position`);
-          return;
-        }
-
-        if (dropMode === 'display-photos') {
-          const { imagePaths, added } = appendPhotoFiles(targetHub.data?.imagePaths || [], acceptedFiles);
-          if (added > 0) {
-            setNodes(nds => nds.map(n =>
-              n.id === targetHub.id
-                ? { ...n, data: { ...(n.data || {}), imagePaths } }
-                : n
-            ));
-          }
-          restoreDragStartPositions(draggedIds);
-          EventLogger.log(`Dropped ${acceptedFiles.length}/${filePayload.length} document node(s) onto ${targetHub.type} ${targetHub.id} mode=${dropMode} applied=${added}`);
           return;
         }
 

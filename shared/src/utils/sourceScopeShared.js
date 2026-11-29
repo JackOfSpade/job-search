@@ -1,5 +1,5 @@
 // Shared env-resolution primitives for the dev/test source-scope modules
-// (jobSourceScope.js + compSourceScope.js). These were byte-identical copies in
+// (jobSourceScope.js). These were byte-identical copies in
 // both sibling files; consolidating here removes the drift hazard (e.g. adding a
 // truthy spelling to one TRUE_VALUES set but not the other). Framework-agnostic
 // so both `src/` and `electron/` can import it; renderer builds use the matching

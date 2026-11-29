@@ -9,8 +9,6 @@ import {
   jobScoringMaxTokens,
   listingEvaluationMaxTokens,
   BATCH_OUTPUT_TOKEN_BUDGET,
-  marketplaceHubScanBatchMaxTokens,
-  priceSynthesisBatchMaxTokens,
   roleFamilyAssessmentMaxTokens,
 } from './resultCaps.js';
 import { NON_API_AI_TRANSPORT, requestNonApiAi } from './nonApiAi.js';
@@ -38,38 +36,6 @@ import { CAREER_SNAPSHOT_TASK_OUTPUT_TOKEN_LIMITS } from './careerSnapshot.js';
  *   - itemCount: e.g. number of jobs to score in one call
  */
 const TASK_MAX_TOKENS = {
-  // Product JSON scales with photo count: more photos → richer notable_features.
-  // 1 photo ≈ 1024, 7 photos ≈ 2200, capped at 4096 so a 30-photo dump can't
-  // request a runaway budget. The 1024 floor was what truncated the iPhone-XS
-  // case on a 7-photo upload, so multi-photo cases now start above that.
-  'vision-product-analysis':   ({ photoCount = 1 } = {}) =>
-    Math.min(4096, 1024 + Math.max(0, photoCount - 1) * 200),
-  // Thinking budget scales roughly linearly with comp count — the
-  // anchor/adjusted/bound classification prompt asks the model to reason
-  // about each item individually. Real-world calibration observed up to
-  // ~200 tokens of reasoning per comp plus ~600 tokens of visible output; a
-  // formula seed of 7000 was measured to truncate a 40-comp batch at 8383
-  // tokens, so the floor moved well above that. 40 items → 11000 (headroom
-  // above the observed 8648-token need).
-  // Versioned item-keyed batches are packed by this exact formula in
-  // marketplace.js. One Ki-token is reserved for the response envelope; each
-  // independent pricing result gets 900 tokens plus 200 per supplied comp.
-  'price-synthesis-batch':     ({ itemCount = 1, totalCompCount = 0 } = {}) =>
-    priceSynthesisBatchMaxTokens(itemCount, totalCompCount),
-  // Reasoning-heavy models can consume ~1460 thinking + ~50-230 visible
-  // tokens for this task — real-world p95 is 1374, max 1510. 2048 sits above
-  // the observed max so the cap is adequate on the first attempt (this
-  // transport has no cap-raise retry to catch a truncation after the fact).
-  'platform-fit-assessment':   2048,  // per-platform fit verdict + short reason
-  // Bundle reasoning considers every item even though its visible explanation
-  // stays bundle-only. Scale beyond the two-item baseline for thinking headroom.
-  'bundle-price-synthesis':    ({ itemCount = 2 } = {}) =>
-    Math.min(8192, 2048 + Math.max(0, itemCount - 2) * 350),
-  // Hub scans return an attention list across a whole dashboard/feed. They are
-  // packed by one conservative estimate in listingStatusCheck.js (a one-platform
-  // scan is a batch of one): per-platform JSON/reasoning plus each hub page.
-  'marketplace-hub-scan-batch': ({ platformCount = 1, urlCount = 1 } = {}) =>
-    marketplaceHubScanBatchMaxTokens(platformCount, urlCount),
   // Career-profile compilation is a bounded structured evidence index.  Its
   // independent audit passes return discrepancy rows rather than copies of the
   // corpus, while repair returns the complete corrected candidate snapshot.

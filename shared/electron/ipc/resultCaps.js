@@ -34,62 +34,6 @@ export const CAREER_CLEAN_RESPONSE_TOKEN_LIMIT = Math.floor(
   BATCH_OUTPUT_TOKEN_BUDGET * CAREER_CLEAN_BUDGET_SHARE_NUMERATOR / CAREER_CLEAN_BUDGET_SHARE_DENOMINATOR,
 );
 
-// ── Versioned multi-item handoff estimates ──────────────────────────
-// These return the UNCLAMPED estimate as well as the prompt cap. Packers must
-// compare the estimate to the usable ceiling; checking only the clamped cap
-// would make an oversized batch look safe after it had already overflowed.
-const PRICE_BATCH_BASE_TOKENS = 1024;
-const PRICE_BATCH_ITEM_TOKENS = 900;
-const PRICE_BATCH_COMP_TOKENS = 200;
-export function priceSynthesisBatchEstimatedTokens(itemCount = 1, totalCompCount = 0) {
-  const items = positiveCount(itemCount);
-  const comps = Math.max(0, Math.floor(Number(totalCompCount) || 0));
-  return PRICE_BATCH_BASE_TOKENS + items * PRICE_BATCH_ITEM_TOKENS + comps * PRICE_BATCH_COMP_TOKENS;
-}
-export function priceSynthesisBatchMaxTokens(itemCount = 1, totalCompCount = 0) {
-  return Math.min(BATCH_OUTPUT_TOKEN_BUDGET, priceSynthesisBatchEstimatedTokens(itemCount, totalCompCount));
-}
-export function priceSynthesisBatchFits(itemCount = 1, totalCompCount = 0) {
-  return priceSynthesisBatchEstimatedTokens(itemCount, totalCompCount) <= BATCH_OUTPUT_TOKEN_BUDGET;
-}
-export function priceSynthesisBatchMaxComps(itemCount = 1) {
-  const items = positiveCount(itemCount);
-  return Math.max(0, Math.floor(
-    (BATCH_OUTPUT_TOKEN_BUDGET - PRICE_BATCH_BASE_TOKENS - items * PRICE_BATCH_ITEM_TOKENS)
-      / PRICE_BATCH_COMP_TOKENS,
-  ));
-}
-
-const HUB_SCAN_BATCH_BASE_TOKENS = 1024;
-const HUB_SCAN_PLATFORM_TOKENS = 2688;
-const HUB_SCAN_PAGE_TOKENS = 448;
-export function marketplaceHubScanBatchEstimatedTokens(platformCount = 1, urlCount = 1) {
-  const platforms = positiveCount(platformCount);
-  const urls = positiveCount(urlCount);
-  return HUB_SCAN_BATCH_BASE_TOKENS + platforms * HUB_SCAN_PLATFORM_TOKENS + urls * HUB_SCAN_PAGE_TOKENS;
-}
-export function marketplaceHubScanBatchMaxTokens(platformCount = 1, urlCount = 1) {
-  return Math.min(BATCH_OUTPUT_TOKEN_BUDGET, marketplaceHubScanBatchEstimatedTokens(platformCount, urlCount));
-}
-export function marketplaceHubScanBatchFits(platformCount = 1, urlCount = 1) {
-  return marketplaceHubScanBatchEstimatedTokens(platformCount, urlCount) <= BATCH_OUTPUT_TOKEN_BUDGET;
-}
-export function marketplaceHubScanMaxPagesForPlatform() {
-  return Math.max(1, Math.floor(
-    (BATCH_OUTPUT_TOKEN_BUDGET - HUB_SCAN_BATCH_BASE_TOKENS - HUB_SCAN_PLATFORM_TOKENS)
-      / HUB_SCAN_PAGE_TOKENS,
-  ));
-}
-// Ordinary platforms (two pages each) per hub scan call, from the same
-// per-platform and per-page arithmetic as the estimate above.
-const HUB_SCAN_ORDINARY_PAGES_PER_PLATFORM = 2;
-export function marketplaceHubScanMaxPlatformsPerBatch() {
-  return Math.max(1, Math.floor(
-    (BATCH_OUTPUT_TOKEN_BUDGET - HUB_SCAN_BATCH_BASE_TOKENS)
-      / (HUB_SCAN_PLATFORM_TOKENS + HUB_SCAN_ORDINARY_PAGES_PER_PLATFORM * HUB_SCAN_PAGE_TOKENS),
-  ));
-}
-
 // ── Compensation-research fit gate ────────────────────────────────────────────
 // Minimum matchScore a job must clear before the competitive-pay check runs
 // on it. Compensation research is NOT cheap: each cohort (jobs grouped by

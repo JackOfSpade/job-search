@@ -37,13 +37,6 @@ const DOMAIN_POLICIES = {
   'linkedin.com': { rpm: 1,  baseCooldownMs: 60000 },  // aggressively defended, daily cap
   'indeed.com':   { rpm: 5,  baseCooldownMs: 12000 },
   'glassdoor.com':{ rpm: 3,  baseCooldownMs: 20000 },  // Cloudflare-heavy
-  'stockx.com':   { rpm: 3,  baseCooldownMs: 20000 },  // PerimeterX
-  'ebay.com':     { rpm: 15, baseCooldownMs: 4000 },   // moderate tolerance
-  'poshmark.com': { rpm: 5,  baseCooldownMs: 12000 },
-  'mercari.com':  { rpm: 8,  baseCooldownMs: 8000 },
-  'reverb.com':   { rpm: 10, baseCooldownMs: 6000 },
-  'swappa.com':   { rpm: 10, baseCooldownMs: 6000 },
-  'depop.com':    { rpm: 5,  baseCooldownMs: 12000 },
 };
 const DEFAULT_POLICY = { rpm: 5, baseCooldownMs: 12000 };
 const DOMAIN_POLICY_ENTRIES = Object.entries(DOMAIN_POLICIES);
@@ -81,7 +74,7 @@ let pressure = 0;              // global, decays toward 0
 export const perDomainLimit = MAX_PER_DOMAIN;
 
 // ── Domain canonicalization ───────────────────────────────────────────────────
-/** Canonicalize a raw hostname against known policy keys (e.g. 'm.ebay.com' → 'ebay.com'). */
+/** Canonicalize a raw hostname against known policy keys (e.g. 'm.indeed.com' → 'indeed.com'). */
 export function getCanonicalDomain(rawDomain) {
   // Coerce up front: this is exported and called directly, so a null/undefined
   // (or non-string) domain must not throw below.
@@ -89,8 +82,7 @@ export function getCanonicalDomain(rawDomain) {
   for (const [key] of DOMAIN_POLICY_ENTRIES) {
     // Hostname-boundary match, not substring containment — a plain
     // `.includes(key)` would match e.g. "notlinkedin.com.example.org"
-    // against the "linkedin.com" policy. User-pasted marketplace watch
-    // URLs (not just hardcoded platform configs) can reach this.
+    // against the "linkedin.com" policy.
     if (domain === key || domain.endsWith('.' + key)) return key;
   }
   return domain;

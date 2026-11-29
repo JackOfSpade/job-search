@@ -253,10 +253,10 @@ export function isJobWorkflowDeletionPending(nodeId) {
 // evidence that the user deleted anything — this is the same principle
 // collectDeletedJobRunDiscards documents at canvasInteractions.js:453-457,
 // applied to a second non-deletion unmount cause: nested-canvas absorption
-// (dragging a hub/board/SellHub into a sub-canvas group) unmounts the moved
+// (dragging a hub/board into a sub-canvas group) unmounts the moved
 // node exactly like a delete would, and each module's unmount handler treats
 // unmount as "this hub is gone" (Job Search deletes its source cards, Job
-// Board aborts its backend run, SellHub deletes its comp/marketplace cards).
+// Board aborts its backend run).
 // Mark the relocated ids synchronously before the `setNodes` that removes
 // them so those handlers can tell a move apart from a real delete.
 //
@@ -267,7 +267,7 @@ export function isJobWorkflowDeletionPending(nodeId) {
 const pendingJobWorkflowRelocations = new Map();
 
 export function markJobWorkflowRelocationPending(nodes) {
-  return markPending(pendingJobWorkflowRelocations, nodes, ['jobhub', 'jobcoordinator', 'jobboard', 'sellhub']);
+  return markPending(pendingJobWorkflowRelocations, nodes, ['jobhub', 'jobcoordinator', 'jobboard']);
 }
 
 export function settleJobWorkflowRelocation(ids) {

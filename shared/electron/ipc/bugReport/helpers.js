@@ -1,7 +1,7 @@
 import { sha256Hex } from '../../utils/sha256Hex.js';
 
-// Shared utilities for bug-report markdown generation. Each is used by at
-// least two snapshot builders (jobs, marketplace, persisted-workspace), so
+// Shared utilities for bug-report markdown generation. Each is used by more
+// than one snapshot builder (jobs, persisted-workspace), so
 // they live here rather than being duplicated or buried in one module.
 
 // Providers use several path families for listing/product slugs. Those
@@ -240,8 +240,7 @@ export function buildWindowSizeLine(frontEndState) {
   return '';
 }
 
-// Human age ("32s ago" / "5m ago" / "2h14m ago" / "never") for a timestamp —
-// shared by the marketplace module/status rollups' check-recency columns.
+// Human age ("32s ago" / "5m ago" / "2h14m ago" / "never") for a timestamp.
 export function formatAge(ts) {
   if (!ts) return 'never';
   const s = Math.round((Date.now() - ts) / 1000);
@@ -263,9 +262,9 @@ function isoWithAge(ts, fallback) {
 // Depth-first walk over a canvas node tree, descending into every node's nested
 // `data.canvasData.nodes` (grouped sub-canvases) — the same type-agnostic
 // recursion the navigation/serialization layers use. Invokes `fn(node)` for each
-// node. Shared by the marketplace-module and sell-hub price-drop rollups so the
-// "find every node of type X anywhere on the canvas" traversal can't drift between
-// report sections. Non-array input is a no-op.
+// node. Lets any report section that needs "find every node of type X anywhere on
+// the canvas" share one traversal (so the result can't drift between sections).
+// Non-array input is a no-op.
 export function visitCanvasNodes(nodes, fn) {
   if (!Array.isArray(nodes)) return;
   for (const node of nodes) {
@@ -279,9 +278,8 @@ export function visitCanvasNodes(nodes, fn) {
 // Renders the model that actually served an AI stage (recorded per stage via the
 // LLM layer's `meta` out-param). `fallback` (optional, `{ attempts, reason,
 // counts, preferredModel }`) describes earlier models that failed before this one
-// served the call. Job scoring still fills it from the call's `meta.fallback`;
-// marketplace records saved by earlier versions may carry it too, and a missing
-// `fallback` simply renders the bare model.
+// served the call. Job scoring still fills it from the call's `meta.fallback`,
+// and a missing `fallback` simply renders the bare model.
 export const modelTag = (model, fallback) => {
   if (!model) return '';
   const preferredModel = fallback?.preferredModel || '';
@@ -317,7 +315,7 @@ export const reportCorrelationDigest = (value, fallback = 'not recorded') => {
 
 // Decides whether a pipeline's telemetry belongs to the current canvas window
 // and produces the section-header note that explains the attribution. The
-// telemetry singletons (jobs/marketplace) are shared across every open window
+// telemetry singletons (jobs) are shared across every open window
 // — without this scope check, the most recent run from window B would appear
 // in window A's bug report. The originating window id (webContents id) is the
 // authoritative scope: if it differs from the window that requested the
@@ -347,31 +345,11 @@ export const pipelineScope = (nodeId, windowId, currentNodeIds, reportWindowId, 
   };
 };
 
-// Sanity flag for a recommended price that exceeds the highest ACTUAL sold comp.
-// Pricing above the entire sold range won't speed a sale and usually means the
-// model over-reached (common on a weak fallback). Compares against the real
-// fed-comp max (soldKeptStats), NOT the model's self-reported market summary,
-// and stays silent when an active listing legitimately sits that high (market may
-// have moved up). Returns the warning text, or null when nothing is off.
-export const overPricedSoldFlag = (recommendedPrice, soldKeptStats, activeKeptStats) => {
-  const recP = recommendedPrice;
-  const soldMax = soldKeptStats?.max;
-  const activeMax = activeKeptStats?.max;
-  if (!(typeof recP === 'number' && recP > 0)) return null;
-  if (!(typeof soldMax === 'number' && soldMax > 0)) return null;
-  if (recP <= soldMax) return null;
-  if (typeof activeMax === 'number' && activeMax >= recP) return null; // active competition justifies it
-  const over = Math.round((recP - soldMax) * 100) / 100;
-  const pct = Math.round(((recP - soldMax) / soldMax) * 1000) / 10;
-  const med = soldKeptStats?.median;
-  return `Recommended $${recP} is ABOVE the highest actual sold comp ($${soldMax}) by $${over} (${pct}%) — nothing sold that high, so for a quick sale it is likely over-priced (common when a weak fallback model anchors aggressively).${med != null ? ` Median sold was $${med}.` : ''}`;
-};
-
 // ── Session snapshot rendering ────────────────────────────────────────────────
-// The Marketplace-Sessions and Job-Platform-Sessions report sections render the
-// SAME table + per-platform verify trace from the SAME session cache, differing
-// only in platform list and heading text. These two helpers own that rendering
-// so the two sections can't drift (a new trace field is added in one place).
+// The Job-Platform-Sessions report section renders a table + per-platform verify
+// trace from the session cache.
+// These helpers own that rendering
+// so a new trace field is added in one place.
 
 /** Markdown table rows for a platform list against the session cache. */
 export const renderSessionRows = (platforms, cache) => platforms.map(p => {

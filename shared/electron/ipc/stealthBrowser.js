@@ -987,7 +987,7 @@ export async function fetchHtmlAuthed(url, { timeoutMs = 25000, signal } = {}) {
     try {
       response = await page.goto(url, { waitUntil: 'networkidle2', timeout: timeoutMs - 5000 });
     } catch (e) {
-      // Tolerate the network-idle timeout — many marketplace dashboards keep
+      // Tolerate the network-idle timeout — many job dashboards keep
       // background polls open. As long as the document loaded we can still
       // read it.
       if (!/timeout|ERR_ABORTED|net::ERR_/i.test(e?.message || '')) throw e;
@@ -1006,8 +1006,8 @@ export async function fetchHtmlAuthed(url, { timeoutMs = 25000, signal } = {}) {
 
 /**
  * Like fetchHtmlAuthed, but skips the aggressive image/media request
- * interception that createStealthPage installs. Used by verifySellMonitorLogin
- * specifically — eBay's anti-bot returns a CAPTCHA / login wall when image
+ * interception that createStealthPage installs. Used by verifyPlatformLogin
+ * specifically — job sites' anti-bot returns a CAPTCHA / login wall when image
  * requests are systematically aborted, which made every verify attempt
  * spuriously return "not logged in" even for fully-authenticated sessions.
  * The scraper path keeps the blocking because it saves real bandwidth at
@@ -1038,7 +1038,7 @@ export async function fetchHtmlClean(url, { timeoutMs = 25000, signal, waitForRe
 
     // Bounded client-render settle for SPA verify pages (opt-in via waitForRenderMs).
     // Under 'domcontentloaded' the content() below captures only the SSR shell; some
-    // marketplaces (Mercari) client-render their LOGIN FORM over a generic shell, so
+    // some job sites client-render their LOGIN FORM over a generic shell, so
     // the body sign-in sniff races the render and misses → a logged-out user gets
     // mis-verified as connected. Give the client a capped window to paint, kept
     // INSIDE the content() budget so a wedged page still falls through to the
@@ -1650,140 +1650,4 @@ async function _browserRefreshDiceApiKey() {
     }
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best-effort temp cleanup */ }
   }
-}
-
-// ── Sell Monitor Platform Registry ──────────────────────────────────────────
-// Centralized config for platforms that require login for sell monitoring.
-// Previously duplicated in marketplace.js — now single source of truth.
-
-// sellerUrl: the page used to monitor active listings (seller-only access)
-// verifyUrl: the page used by verifySellMonitorLogin to confirm a login
-//   completed. Distinct because seller pages often redirect non-seller
-//   accounts to onboarding flows (eBay /sh/lst/active → /sh/landing or
-//   even /signin if the redirect chain passes through signin.ebay.com),
-//   producing a false "not logged in" verdict for users who genuinely
-//   completed login but don't have a seller subscription. The verify URL
-//   is a universal account/profile page that any logged-in user can reach.
-const SELL_MONITOR_PLATFORMS = {
-  ebay:      {
-    name: 'eBay',
-    sellerUrl: 'https://www.ebay.com/sh/lst/active',
-    verifyUrl: 'https://www.ebay.com/mye/myebay/summary',
-    connectedFinalUrlMustContain: 'ebay.com/mye/myebay/summary',
-  },
-  poshmark:  {
-    name: 'Poshmark',
-    sellerUrl: 'https://poshmark.com/closet',
-    verifyUrl: 'https://poshmark.com/feed',
-    connectedFinalUrlMustContain: 'poshmark.com/feed',
-    bodySignals: [
-      'log in to poshmark',
-      'login - poshmark',
-      'sign up to buy and sell',
-    ],
-    bodyScanChars: 1200,
-  },
-  depop:     {
-    name: 'Depop',
-    sellerUrl: 'https://www.depop.com/products/create/',
-    verifyUrl: 'https://www.depop.com/products/create/',
-    connectedFinalUrlMustContain: 'depop.com/products/create',
-    bodySignals: [
-      'sign up or log in',
-      'log in to depop',
-    ],
-    bodyScanChars: 1200,
-  },
-  mercari:   {
-    name: 'Mercari',
-    sellerUrl: 'https://www.mercari.com/mypage/listings/',
-    verifyUrl: 'https://www.mercari.com/mypage/listings/',
-    connectedFinalUrlMustContain: 'mercari.com/mypage',
-    bodySignals: [
-      'log in to mercari',
-      'sign up for mercari',
-      'email address password log in',
-    ],
-    bodyScanChars: 2000,
-    // Mercari serves its login form CLIENT-rendered over a generic SSR shell at the
-    // auth-gated /mypage URL (HTTP 200, no /login redirect). Without a render settle,
-    // fetchHtmlClean captures only the ~19KB shell (generic SEO <title>, no form),
-    // the bodySignals above never match, and a logged-OUT user falls through to a
-    // false connected:true. This bounded wait lets the form paint so the existing
-    // sign-in sniff catches it. Kept inside the verify timeout budget.
-    verifyRenderWaitMs: 2000,
-  },
-  swappa:    {
-    name: 'Swappa',
-    sellerUrl: 'https://swappa.com/user/listings',
-    verifyUrl: 'https://swappa.com/my/swappa',
-    connectedFinalUrlMustContain: 'swappa.com/my/swappa',
-    bodySignals: [
-      'log in to swappa',
-      'login to swappa',
-      'sign in to swappa',
-    ],
-    bodyScanChars: 1200,
-  },
-  facebook:  {
-    name: 'Facebook',
-    sellerUrl: 'https://www.facebook.com/marketplace/you/selling',
-    verifyUrl: 'https://www.facebook.com/me',
-    bodySignals: [
-      'log into facebook',
-      'email or mobile number password',
-      'forgot password? create new account',
-    ],
-    bodyScanChars: 1200,
-  },
-  reverb:    {
-    name: 'Reverb',
-    sellerUrl: 'https://reverb.com/my/selling/listings',
-    verifyUrl: 'https://reverb.com/my/selling/listings',
-    connectedFinalUrlMustContain: 'reverb.com/my/selling/listings',
-    bodySignals: [
-      'log in to reverb',
-      'sign in to reverb',
-    ],
-    bodyScanChars: 1200,
-  },
-  aptdeco:   {
-    name: 'AptDeco',
-    // AptDeco has no /login or /account route (both 404); the create-listing page
-    // IS its auth gate — anonymous users see the listing intro plus an "Already
-    // have an account? Sign in" prompt (verified live), which vanishes once logged
-    // in. Same create-page-as-verify pattern as Depop. No connectedFinalUrlMustContain
-    // (the logged-in redirect target is unverified) — the body sniff is the guard.
-    sellerUrl: 'https://www.aptdeco.com/sell/new',
-    verifyUrl: 'https://www.aptdeco.com/sell/new',
-    // AptDeco's logged-in content is CLIENT-rendered, so the body-text sniff races
-    // the auth swap and false-reads a logged-in user as logged out. Verify via the
-    // `token` auth cookie (PLATFORM_AUTH_COOKIES.aptdeco) FIRST — render-safe. The
-    // bodySignals below remain the fallback for the cookie-absent (logged-out) case.
-    verifyViaCookie: true,
-    bodySignals: [
-      'already have an account? sign in',
-      'already have an account',
-    ],
-    bodyScanChars: 800,
-  },
-};
-
-/**
- * Get list of platforms that require login for sell monitoring.
- */
-export function getSellMonitorPlatforms() {
-  return Object.entries(SELL_MONITOR_PLATFORMS).map(([id, config]) => ({
-    id,
-    name: config.name,
-    sellerUrl: config.sellerUrl,
-    verifyUrl: config.verifyUrl || config.sellerUrl,
-  }));
-}
-
-/**
- * Get sell monitor config for a specific platform.
- */
-export function getSellMonitorConfig(platformId) {
-  return Object.hasOwn(SELL_MONITOR_PLATFORMS, platformId) ? SELL_MONITOR_PLATFORMS[platformId] : null;
 }

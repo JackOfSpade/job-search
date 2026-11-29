@@ -352,7 +352,7 @@ export class EventLoggerSingleton {
   }
 
   // ── Component state registry ───────────────────────────────────────────────
-  // CanvasNode / SellHubNode re-register via an effect whenever the snapshotted
+  // CanvasNode re-registers via an effect whenever the snapshotted
   // fields change, so the bug report can capture "what was each node's React
   // state at the moment the user clicked Generate Report" — e.g. isEditing,
   // isResizing, edgeCursorStyle. Catches things the JSON application state doesn't expose.

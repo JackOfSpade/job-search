@@ -105,11 +105,6 @@ const JOBSEARCH_SOURCES_READY_TRANSIENT_KEYS = [
   'achievementsMining',
 ];
 
-export const SELLHUB_TRANSIENT_KEYS = [
-  'queuedModuleRun',
-  'platformFitPending',
-];
-
 // The queue label is renderer-owned and has no worker behind it after restart.
 // Completed results, selectedSearchModuleIds, searchExecutionOrder,
 // manualAiResume, and boardScanResume are deliberately durable: together they

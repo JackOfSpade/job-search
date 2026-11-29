@@ -1,7 +1,7 @@
 let nextRunId = 1;
 
 // Calls that do not opt into a lane intentionally retain the original app-wide
-// FIFO behavior. Marketplace and application work rely on that quota guard.
+// FIFO behavior. Application work relies on that quota guard.
 const DEFAULT_LANE = 'global';
 
 function normalizeLane(lane) {
