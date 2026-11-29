@@ -161,6 +161,41 @@ function jobTreeChildIds(node) {
     : [];
 }
 
+/**
+ * Deleting a job-tree parent must take its whole subtree with it. Returns the
+ * requested nodes (same references, same order) followed by every live
+ * descendant reachable through `childIds` that belongs to the parent's hub.
+ * Locked descendants are kept, and the walk does not continue below a locked
+ * group; a locked requested group is itself retained, so it cascades nothing.
+ * Cycles, repeated ids and ids naming missing nodes are tolerated.
+ */
+export function expandJobTreeDeletion(requestedNodes, liveNodes) {
+  const requested = Array.isArray(requestedNodes) ? requestedNodes : [];
+  const live = new Map();
+  for (const node of Array.isArray(liveNodes) ? liveNodes : []) {
+    if (node?.id !== undefined && node.id !== null && !live.has(node.id)) live.set(node.id, node);
+  }
+  const seen = new Set(requested.map((node) => node?.id));
+  const walked = new Set();
+  const added = [];
+  const queue = requested.filter((node) => node?.type === 'jobgroup' && !node.data?.locked);
+  for (let i = 0; i < queue.length; i += 1) {
+    const parent = queue[i];
+    if (walked.has(parent.id)) continue;
+    walked.add(parent.id);
+    for (const childId of jobTreeChildIds(parent)) {
+      const child = live.get(childId);
+      if (!isOwnedJobTreeNode(child, parent.data.hubId) || child.data?.locked) continue;
+      if (!seen.has(child.id)) {
+        seen.add(child.id);
+        added.push(child);
+      }
+      if (child.type === 'jobgroup') queue.push(child);
+    }
+  }
+  return added.length > 0 ? [...requested, ...added] : [...requested];
+}
+
 // One scoring rubric, shared by every run and every saved taxonomy. Allowing the
 // bucketing model to move these thresholds made a score of 55 "Good fit" even
 // though the scoring rubric defines 40–69 as a partial/stretch outcome.

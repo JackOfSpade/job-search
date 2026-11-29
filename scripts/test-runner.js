@@ -291,6 +291,8 @@ import autosave_recovery from './tests/autosave-recovery.js';
 import workspace_content_pool from './tests/workspace-content-pool.js';
 import workspace_save_delta from './tests/workspace-save-delta.js';
 import job_tree_user_arranged_layout from './tests/job-tree-user-arranged-layout.js';
+import job_tree_cascade_delete from './tests/job-tree-cascade-delete.js';
+import board_deletion_session from './tests/board-deletion-session.js';
 import job_card_bundle_indicator from './tests/job-card-bundle-indicator.js';
 import job_card_prior_role_indicator from './tests/job-card-prior-role-indicator.js';
 import application_authority_workflow from './tests/application-authority-workflow.js';

@@ -1,0 +1,149 @@
+import assert from 'node:assert';
+import fs from 'node:fs';
+
+import { expandJobTreeDeletion } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+
+const readSource = (relative) => fs.readFileSync(new URL(relative, import.meta.url), 'utf8');
+
+const group = (id, kind, childIds, extra = {}, hubId = 'hub') => ({
+  id,
+  type: 'jobgroup',
+  position: { x: 0, y: 0 },
+  data: { hubId, kind, childIds, ...extra },
+});
+const card = (id, hubId = 'hub', extra = {}) => ({
+  id,
+  type: 'jobcard',
+  position: { x: 0, y: 0 },
+  data: { hubId, ...extra },
+});
+
+// hub -> B -> (S1 -> (R1 -> c1,c2 ; R2 -> c3), S2 -> (R3 -> c4))
+const tree = () => [
+  { id: 'hub', type: 'jobboard', position: { x: 0, y: 0 }, data: {} },
+  group('B', 'band', ['S1', 'S2']),
+  group('S1', 'salary', ['R1', 'R2']),
+  group('S2', 'salary', ['R3']),
+  group('R1', 'role', ['c1', 'c2']),
+  group('R2', 'role', ['c3']),
+  group('R3', 'role', ['c4']),
+  card('c1'),
+  card('c2'),
+  card('c3'),
+  card('c4'),
+];
+
+const ids = (nodes) => nodes.map((n) => n.id);
+const byId = (nodes, id) => nodes.find((n) => n.id === id);
+
+export default [
+  {
+    name: 'expandJobTreeDeletion cascades band -> salary -> role -> cards from the top group',
+    run: async () => {
+      const live = tree();
+      const out = expandJobTreeDeletion([byId(live, 'B')], live);
+      assert.deepStrictEqual(ids(out), ['B', 'S1', 'S2', 'R1', 'R2', 'R3', 'c1', 'c2', 'c3', 'c4']);
+      assert(out[0] === byId(live, 'B'), 'the requested node keeps its identity');
+      assert(out[5] === byId(live, 'R3'), 'added nodes are the live node objects');
+    },
+  },
+  {
+    name: 'expandJobTreeDeletion on a middle group removes only its subtree',
+    run: async () => {
+      const live = tree();
+      const out = expandJobTreeDeletion([byId(live, 'S1')], live);
+      assert.deepStrictEqual(ids(out), ['S1', 'R1', 'R2', 'c1', 'c2', 'c3']);
+      for (const kept of ['B', 'S2', 'R3', 'c4', 'hub']) {
+        assert(!ids(out).includes(kept), `${kept} must stay`);
+      }
+    },
+  },
+  {
+    name: 'expandJobTreeDeletion never adds a child id that belongs to a different hub',
+    run: async () => {
+      const live = [
+        ...tree(),
+        card('x1', 'other-hub'),
+        group('xg', 'role', [], {}, 'other-hub'),
+      ];
+      byId(live, 'R1').data.childIds = ['c1', 'x1', 'xg'];
+      const out = expandJobTreeDeletion([byId(live, 'R1')], live);
+      assert.deepStrictEqual(ids(out), ['R1', 'c1']);
+    },
+  },
+  {
+    name: 'expandJobTreeDeletion keeps a locked descendant group and its whole subtree',
+    run: async () => {
+      const live = tree();
+      byId(live, 'S2').data.locked = true;
+      const out = expandJobTreeDeletion([byId(live, 'B')], live);
+      assert.deepStrictEqual(ids(out), ['B', 'S1', 'R1', 'R2', 'c1', 'c2', 'c3']);
+    },
+  },
+  {
+    name: 'expandJobTreeDeletion keeps a locked descendant card but still adds its unlocked siblings',
+    run: async () => {
+      const live = tree();
+      byId(live, 'c2').data.locked = true;
+      const out = expandJobTreeDeletion([byId(live, 'R1')], live);
+      assert.deepStrictEqual(ids(out), ['R1', 'c1']);
+    },
+  },
+  {
+    name: 'expandJobTreeDeletion terminates on a cyclic childIds graph',
+    run: async () => {
+      const live = [
+        group('A', 'band', ['B', 'A']),
+        group('B', 'salary', ['A', 'c1', 'B']),
+        card('c1'),
+      ];
+      const out = expandJobTreeDeletion([byId(live, 'A')], live);
+      assert.deepStrictEqual(ids(out), ['A', 'B', 'c1']);
+    },
+  },
+  {
+    name: 'expandJobTreeDeletion skips child ids that name no live node',
+    run: async () => {
+      const live = tree();
+      byId(live, 'R1').data.childIds = ['ghost', 'c1', 'c2'];
+      const out = expandJobTreeDeletion([byId(live, 'R1')], live);
+      assert.deepStrictEqual(ids(out), ['R1', 'c1', 'c2']);
+    },
+  },
+  {
+    name: 'expandJobTreeDeletion does not duplicate a descendant that was also requested',
+    run: async () => {
+      const live = tree();
+      const requested = [byId(live, 'B'), byId(live, 'S1')];
+      const out = expandJobTreeDeletion(requested, live);
+      assert.deepStrictEqual(ids(out), ['B', 'S1', 'S2', 'R1', 'R2', 'R3', 'c1', 'c2', 'c3', 'c4']);
+      assert.strictEqual(new Set(ids(out)).size, out.length, 'no id appears twice');
+      assert(out[1] === requested[1], 'the requested descendant stays at its requested position');
+    },
+  },
+  {
+    name: 'expandJobTreeDeletion returns the same nodes for non-group requests',
+    run: async () => {
+      const live = tree();
+      const requested = [byId(live, 'c1'), byId(live, 'hub')];
+      const out = expandJobTreeDeletion(requested, live);
+      assert.deepStrictEqual(ids(out), ['c1', 'hub']);
+      assert(out[0] === requested[0] && out[1] === requested[1], 'same object references');
+    },
+  },
+  {
+    name: 'useCanvasOSDeletion expands the request with expandJobTreeDeletion before the locked filter',
+    run: async () => {
+      const source = readSource('../../shared/src/hooks/useCanvasOSDeletion.js');
+      assert(/import \{ expandJobTreeDeletion \} from '\.\.\/nodes\/jobsearch\/buildJobTree\.js';/.test(source),
+        'expandJobTreeDeletion is imported from buildJobTree');
+      const start = source.indexOf('const onBeforeDelete');
+      assert(start >= 0, 'onBeforeDelete is defined');
+      const callIndex = source.indexOf('expandJobTreeDeletion(', start);
+      const lockedIndex = source.indexOf('const lockedIds', start);
+      assert(callIndex > start, 'expandJobTreeDeletion is called inside onBeforeDelete');
+      assert(lockedIndex > start, 'the locked filter is inside onBeforeDelete');
+      assert(callIndex < lockedIndex, 'the cascade runs before the locked filter');
+    },
+  },
+];

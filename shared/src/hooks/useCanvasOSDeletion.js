@@ -16,6 +16,7 @@ import {
   collectSurvivingRepresentedPaths,
   collectTrashEligiblePaths,
 } from '../utils/osDeletionPaths';
+import { expandJobTreeDeletion } from '../nodes/jobsearch/buildJobTree.js';
 import { planJobCardDeletionCleanup } from '../utils/jobCardDeletionCleanup';
 import { textDocumentSessions } from '../utils/textDocumentSessions';
 import { useJobSearchCoordinator } from '../contexts/useJobSearchCoordinator';
@@ -55,7 +56,15 @@ export function useCanvasOSDeletion({
   const moduleRunQueue = useModuleRunQueue();
   const committedTransactionsRef = useRef(new Map());
 
-  const onBeforeDelete = useCallback(async ({ nodes: requestedNodes, edges: requestedEdges }) => {
+  const onBeforeDelete = useCallback(async ({ nodes: requestedNodesInput, edges: requestedEdges }) => {
+    // Deleting a job-tree parent cascades to its whole subtree, so every later
+    // step (lock filter, workflow lifecycle, card cleanup, edges) sees it.
+    const originalRequestedNodes = requestedNodesInput || [];
+    const requestedNodes = expandJobTreeDeletion(originalRequestedNodes, getNodes?.() ?? []);
+    const cascadedCount = requestedNodes.length - originalRequestedNodes.length;
+    if (cascadedCount > 0) {
+      EventLogger.log(`[JobTree] delete cascaded to ${cascadedCount} descendant node(s)`);
+    }
     const lockedIds = new Set((requestedNodes || [])
       .filter(node => node?.data?.locked)
       .map(node => node.id));
