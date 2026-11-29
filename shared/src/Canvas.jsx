@@ -658,8 +658,10 @@ export function Canvas() {
       addToast({ title: 'Can’t disconnect', description: verdict.label, type: 'info' });
       return false;
     }
+    // Every user deletion (keyboard included) gets an undo point; a duplicate snapshot is a no-op.
+    takeSnapshot();
     return onBeforeDelete(request);
-  }, [onBeforeDelete, getNodes, addToast]);
+  }, [onBeforeDelete, getNodes, addToast, takeSnapshot]);
 
   const { onConnect, onDragStart, clearCanvas, duplicateNodes, copyNodes, cutNodes, pasteNodes } = useCanvasActions({
     moveNodesToActiveLevel: navigation.moveNodesToActiveLevel,

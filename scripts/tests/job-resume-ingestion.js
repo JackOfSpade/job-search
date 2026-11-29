@@ -2123,7 +2123,7 @@ export default [
           && canvas.includes('enumerateAllNodes: navigation.enumerateAllNodes,')
           && canvas.includes('getNodes,\n    getEdges,\n    setNodes,')
           && canvas.includes('onBeforeDelete={onBeforeDeleteGuarded}')
-          && canvas.includes('    return onBeforeDelete(request);\n  }, [onBeforeDelete, getNodes, addToast]);')
+          && canvas.includes('    takeSnapshot();\n    return onBeforeDelete(request);\n  }, [onBeforeDelete, getNodes, addToast, takeSnapshot]);')
           && promptStart >= 0 && abortResolve > promptStart && abortReturn > abortResolve
           && deletionTextSettle > abortReturn
           && boardCancellation > deletionTextSettle

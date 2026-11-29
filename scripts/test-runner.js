@@ -639,6 +639,8 @@ const testGroups = [
   ['workspace-content-pool.js', workspace_content_pool],
   ['workspace-save-delta.js', workspace_save_delta],
   ['job-tree-user-arranged-layout.js', job_tree_user_arranged_layout],
+  ['job-tree-cascade-delete.js', job_tree_cascade_delete],
+  ['board-deletion-session.js', board_deletion_session],
   ['job-card-bundle-indicator.js', job_card_bundle_indicator],
   ['job-card-prior-role-indicator.js', job_card_prior_role_indicator],
   ['application-authority-workflow.js', application_authority_workflow],

@@ -40,6 +40,7 @@ import {
 } from '../../../../shared/src/nodes/jobsearch/manualAiRunReceipts';
 import { deleteChildrenByHubId } from '../../../../shared/src/nodes/_shared/hubChildCleanup';
 import { addBoardDeletedJobKeys, boardDeletedJobKeys, dropDeletedFromBuild, splitBoardDeletedJobs } from '../../../../shared/src/utils/jobListingIdentity.js';
+import { permanentBoardDeletedKeys, rememberBoardDeletedKeysAtStart } from '../../../../shared/src/utils/boardDeletionSession.js';
 import { JobBoardStreamStatus } from './jobboard/JobBoardStreamStatus.jsx';
 import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLinks.js';
 import { holdJobBoardIntake, jobBoardHiddenKeysWithoutCombine, jobBoardIntakeDeletedRowKeys, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeCandidates, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
@@ -1672,6 +1673,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   const boardCareerSnapshotIdForIntake = boardOwnCareerSnapshotId(data) || null;
   const dismissedKeysRef = useRef(data.dismissedJobKeys);
   dismissedKeysRef.current = data.dismissedJobKeys;
+  // The deleted keys the Board starts this app run with are the baseline whose deletion is already permanent.
+  useEffect(() => { rememberBoardDeletedKeysAtStart(id, dismissedKeysRef.current); }, [id]);
   // The deleted keys the last finished Combine started with (set by the Combine).
   const deletedThroughCombineRef = useRef([]);
   // A stopped Board with deleted cards whose rows wait for a Combine: it combines on its own (nothing else would start one).
@@ -1727,7 +1730,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       for (let left = summary.unscored; left > 0 && !stopped;) {
         const result = await window.electronAPI.boardIntakeStep({
           canvasFilePath, nodeId: id, streamIds, reevaluate: 'unscored',
-          deletedKeys: Array.isArray(dismissedKeysRef.current) ? dismissedKeysRef.current : [],
+          // This session's deletions stay undoable until the app closes.
+          deletedKeys: permanentBoardDeletedKeys(id, Array.isArray(dismissedKeysRef.current) ? dismissedKeysRef.current : []),
           careerSnapshotId: boardCareerSnapshotIdForIntake,
         });
         if (stopped) return;
@@ -1749,13 +1753,14 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         if (streamIds.length > 0) {
           const result = await window.electronAPI.boardIntakeStep({
             canvasFilePath, nodeId: id, streamIds,
-            deletedKeys: Array.isArray(dismissedKeysRef.current) ? dismissedKeysRef.current : [],
+            // This session's deletions stay undoable until the app closes.
+            deletedKeys: permanentBoardDeletedKeys(id, Array.isArray(dismissedKeysRef.current) ? dismissedKeysRef.current : []),
             careerSnapshotId: boardCareerSnapshotIdForIntake,
             // Deleted through a whole Combine and still deleted (no live card holds them): their rows are
             // dropped, which frees the space they take (an Undo before then still finds its row).
             deletedSettledKeys: (() => {
               const still = new Set(deletedNotHeldByCards());
-              return (Array.isArray(deletedThroughCombineRef.current) ? deletedThroughCombineRef.current : []).filter(key => still.has(key));
+              return permanentBoardDeletedKeys(id, (Array.isArray(deletedThroughCombineRef.current) ? deletedThroughCombineRef.current : []).filter(key => still.has(key)));
             })(),
             // A listing with a card on this Board, and the preference override's pool while it is on,
             // keep their text on disk; the host trims only hidden rows BigQuery is confirmed to hold.
