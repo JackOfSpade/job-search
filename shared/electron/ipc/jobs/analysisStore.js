@@ -90,7 +90,7 @@ export function checkpointContinuationBeforeReply(operation) {
       result,
     }, { sender: event.sender });
     if (continuationTerminalResult(operation, result) && receipt?.saved !== true) {
-      throw new Error(`The ${operation} result could not be saved for exact restart replay.`);
+      throw new Error(`The ${operation} result could not be saved for exact restart replay (${receipt?.reason || 'unknown'}).`);
     }
     return receipt?.saved === true ? { continuationCheckpoint: receipt } : null;
   };

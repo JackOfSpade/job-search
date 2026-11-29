@@ -1,7 +1,42 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import electronPkg from 'electron';
 
 const LIMIT = 10;
+const DEFAULT_SAMPLE_INTERVAL_MS = 30_000;
+const MAX_TIMESTAMP = 8_640_000_000_000_000;
+const BYTES_PER_MB = 1_048_576;
+
+function byteCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function safeRendererMemory(value) {
+  if (!value || typeof value !== 'object') return null;
+  const workingSetBytes = byteCount(value.workingSetBytes);
+  const peakWorkingSetBytes = byteCount(value.peakWorkingSetBytes);
+  if (workingSetBytes === null || peakWorkingSetBytes === null) return null;
+  if (!Number.isFinite(value.sampledAt) || value.sampledAt < 0 || value.sampledAt > MAX_TIMESTAMP) return null;
+  return { sampledAt: value.sampledAt, workingSetBytes, peakWorkingSetBytes };
+}
+
+function megabytes(bytes) {
+  return (bytes / BYTES_PER_MB).toFixed(1);
+}
+
+// Default sampler: Electron's per-process metrics (sizes are in kilobytes) for this window's
+// renderer. Returns null whenever Electron or the renderer pid is unavailable.
+function defaultSampleMemory(win) {
+  const pid = win?.webContents?.getOSProcessId?.();
+  const metrics = electronPkg?.app?.getAppMetrics?.();
+  if (!pid || !Array.isArray(metrics)) return null;
+  const entry = metrics.find(metric => metric?.pid === pid);
+  const working = entry?.memory?.workingSetSize;
+  const peak = entry?.memory?.peakWorkingSetSize;
+  if (!Number.isFinite(working) || !Number.isFinite(peak)) return null;
+  return { workingSetBytes: Math.round(working * 1024), peakWorkingSetBytes: Math.round(peak * 1024) };
+}
+
 const REASONS = new Set(['abnormal-exit', 'killed', 'crashed', 'oom', 'launch-failed', 'integrity-failure']);
 const FILE = 'renderer-crashes.json';
 
@@ -13,6 +48,7 @@ function safeReceipt(value) {
     exitCode: Number.isSafeInteger(value.exitCode) ? value.exitCode : null,
     savedWorkspaceBytes: Number.isSafeInteger(value.savedWorkspaceBytes) && value.savedWorkspaceBytes >= 0
       ? value.savedWorkspaceBytes : null,
+    rendererMemory: safeRendererMemory(value.rendererMemory),
   };
 }
 
@@ -36,10 +72,17 @@ export function recordRendererCrash(userData, details, canvasPath, now = Date.no
   fs.renameSync(temporary, file);
 }
 
+function rendererMemoryPhrase(row) {
+  const memory = row.rendererMemory;
+  if (!memory) return ' · renderer memory not sampled';
+  const seconds = Math.round((row.at - memory.sampledAt) / 1000);
+  return ` · renderer memory ${megabytes(memory.workingSetBytes)} MB (peak ${megabytes(memory.peakWorkingSetBytes)} MB) ${seconds}s before the crash`;
+}
+
 export function buildRendererCrashMarkdown(userData) {
   const rows = readRendererCrashes(userData);
   return `## Renderer Crash Recovery\n> Bounded receipts survive app restarts. No canvas contents, filenames, URLs or crash-stack text are retained.\n\n${rows.length
-    ? rows.map(row => `- ${new Date(row.at).toISOString()} · reason \`${row.reason}\` · exit ${row.exitCode ?? 'unknown'} · saved workspace ${row.savedWorkspaceBytes ?? 'unknown'} bytes`).join('\n')
+    ? rows.map(row => `- ${new Date(row.at).toISOString()} · reason \`${row.reason}\` · exit ${row.exitCode ?? 'unknown'} · saved workspace ${row.savedWorkspaceBytes ?? 'unknown'} bytes${rendererMemoryPhrase(row)}`).join('\n')
     : '- No renderer crash receipt retained (older builds did not record these events).'}\n`;
 }
 
@@ -47,13 +90,46 @@ export function hasStoppedRenderer(win) {
   return !!win && !win.isDestroyed() && (win.__rendererStopped === true || win.webContents?.isCrashed?.() === true);
 }
 
-export function attachRendererRecovery(win, { isQuitting, record, showMessageBox, reload, log = () => {} }) {
+export function attachRendererRecovery(win, {
+  isQuitting, record, showMessageBox, reload, log = () => {},
+  sampleMemory = () => defaultSampleMemory(win),
+  sampleIntervalMs = DEFAULT_SAMPLE_INTERVAL_MS,
+  now = Date.now,
+}) {
   const contents = win.webContents;
   let showing = false;
+  let detached = false;
+  let sampling = false;
+  let lastSample = null;
+  let timer = null;
+  const stopSampling = () => {
+    detached = true;
+    if (timer !== null) clearInterval(timer);
+    timer = null;
+  };
+  const takeSample = async () => {
+    if (detached || sampling) return;
+    sampling = true;
+    try {
+      const sampled = await sampleMemory();
+      const memory = safeRendererMemory(sampled && { ...sampled, sampledAt: now() });
+      if (memory && !detached) lastSample = memory;
+    } catch { /* sampling is best-effort diagnostics */ }
+    finally { sampling = false; }
+  };
+  const onClosed = () => stopSampling();
+  timer = setInterval(() => {
+    if (win.isDestroyed()) { stopSampling(); return; }
+    takeSample();
+  }, sampleIntervalMs);
+  timer.unref?.();
+  win.once?.('closed', onClosed);
   const onGone = async (_event, details) => {
     if (win.isDestroyed() || details?.reason === 'clean-exit') return;
     win.__rendererStopped = true;
-    try { record(details); } catch { log('Could not persist renderer crash receipt'); }
+    const rendererMemory = lastSample;
+    lastSample = null; // never attribute this sample to a later crash
+    try { record({ ...details, rendererMemory }); } catch { log('Could not persist renderer crash receipt'); }
     if (showing || isQuitting()) return;
     showing = true;
     try {
@@ -73,6 +149,8 @@ export function attachRendererRecovery(win, { isQuitting, record, showMessageBox
   contents.on('render-process-gone', onGone);
   contents.on('did-finish-load', onLoaded);
   return () => {
+    stopSampling();
+    win.removeListener?.('closed', onClosed);
     contents.removeListener('render-process-gone', onGone);
     contents.removeListener('did-finish-load', onLoaded);
   };

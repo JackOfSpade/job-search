@@ -22,6 +22,7 @@ import {
   readJobContinuationResult,
   validateJobContinuationAuthority,
   publishJobContinuationParentUpdate,
+  __jobContinuationPathForTests,
 } from '../../shared/electron/ipc/jobContinuation.js';
 import {
   buildJobAnalysisSnapshot,
@@ -501,7 +502,160 @@ export async function runCoordinatorPauseSealContract() {
   }
 }
 
+async function solveFixture(prefix) {
+  const sender = { once() {} };
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  const canvasFilePath = path.join(dir, 'canvas.json');
+  await fs.writeFile(canvasFilePath, '{}');
+  const careerSnapshotId = 'a'.repeat(64);
+  const operationAuthority = (await claimJobAnalysisOperationAuthority({
+    canvasFilePath, hubId: 'hub', operationId: `${prefix}contract`,
+    semanticBase: { kind: 'search', careerSnapshotId },
+  })).receipt;
+  const row = { source: 'linkedin', title: 'Engineer', company: 'Example', url: 'https://example.invalid/job', snippet: 'Job description. '.repeat(50) };
+  const build = jobs => buildJobAnalysisSnapshot({
+    jobs, descriptionRecoveryJobs: jobs, profile: {}, careerData: {}, careerSnapshotId,
+    operationAuthority, nodeId: 'hub', snapshotContext: { sourceHubId: 'hub', runId: 'run', canvasFilePath },
+  }).snapshot;
+  const snapshot = build([row]);
+  await __saveJobAnalysisSnapshotForTests(snapshot);
+  assert.equal((await __createDescriptionRecoveryCheckpointForTests(snapshot)).saved, true);
+  return { sender, dir, canvasFilePath, careerSnapshotId, operationAuthority, row, build };
+}
+
+/** Begin, claim, publish a parent update and checkpoint one Solve's result. */
+async function solveOnce(fx, pass, makeResult) {
+  const { sender, canvasFilePath, careerSnapshotId, operationAuthority, row } = fx;
+  const begun = await beginJobContinuation(canvasFilePath, {
+    nodeId: 'hub', parentRunId: 'run', profileFingerprint: 'c'.repeat(64),
+    kind: 'source-recovery', operation: 'resolve-job-source', sourceId: 'linkedin',
+    careerSnapshotId, operationAuthority, recoveryMode: 'manual', now: Date.now(),
+  });
+  assert.equal(begun.ok, true, `Solve ${pass} begins: ${JSON.stringify(begun)}`);
+  const execution = await claimJobContinuation(canvasFilePath, { ...begun.intent, allowManualResume: true }, { sender });
+  assert.equal(execution.ok, true, `Solve ${pass} claims: ${JSON.stringify(execution)}`);
+  const ownership = {
+    nodeId: 'hub', parentRunId: 'run', intentId: execution.intent.intentId, leaseToken: execution.leaseToken,
+    operation: 'resolve-job-source', careerSnapshotId, operationAuthority,
+    parentArtifactFingerprint: execution.intent.parentArtifactFingerprint,
+  };
+  const jobs = [{ ...row, snippet: `Recovered pass ${pass}. `.repeat(50) }];
+  const published = await __saveDescriptionRecoverySnapshotIfCurrentForTests(fx.build(jobs), {
+    nodeId: 'hub', jobRunId: 'run', sender, continuation: ownership,
+  });
+  assert.equal(published.saved, true, `Solve ${pass} publishes its parent: ${JSON.stringify(published)}`);
+  const result = makeResult(jobs, pass);
+  const receipt = await checkpointJobContinuationResult(canvasFilePath, { ...ownership, result }, { sender });
+  assert.equal(releaseJobContinuationExecution(execution.intent.intentId, execution.leaseToken, sender), true);
+  return { ownership, result, receipt };
+}
+
+async function replayLatest(fx, ownership) {
+  const [listed] = await listJobContinuations(fx.canvasFilePath, 'hub');
+  const execution = await claimJobContinuation(fx.canvasFilePath, { ...listed, allowManualResume: true }, { sender: fx.sender });
+  assert.equal(execution.ok, true, 'the retained Solve is claimable for replay');
+  try {
+    return await readJobContinuationResult(fx.canvasFilePath, { ...ownership, leaseToken: execution.leaseToken }, { sender: fx.sender });
+  } finally {
+    releaseJobContinuationExecution(execution.intent.intentId, execution.leaseToken, fx.sender);
+  }
+}
+
+async function resultPayloadNames(canvasFilePath) {
+  const sidecar = __jobContinuationPathForTests(canvasFilePath, 'hub');
+  const prefix = `${path.basename(sidecar).replace(/\.json$/, '')}.result-`;
+  return (await fs.readdir(path.dirname(sidecar))).filter(name => name.startsWith(prefix)).sort();
+}
+
+async function runExternalTerminalResultContract() {
+  const fx = await solveFixture('ic-external-result-');
+  try {
+    const bigItem = index => ({ ...fx.row, url: `https://example.invalid/job/${index}`, snippet: `${index} `.padEnd(1024 * 1024, 'd') });
+    const big = await solveOnce(fx, 1, (_jobs, pass) => ({
+      resolved: true, items: Array.from({ length: 14 }, (_, index) => bigItem(index)), replaceSourceItems: true, pass,
+    }));
+    assert.ok(Buffer.byteLength(JSON.stringify(big.result)) > 12 * 1024 * 1024, 'fixture exceeds the former 12 MiB cap');
+    assert.equal(big.receipt.saved, true, `a >12 MiB result is saved: ${JSON.stringify(big.receipt)}`);
+    const sidecar = __jobContinuationPathForTests(fx.canvasFilePath, 'hub');
+    const sidecarText = await fs.readFile(sidecar, 'utf8');
+    assert.ok(Buffer.byteLength(sidecarText) < 1024 * 1024, 'the sidecar stores no inline result');
+    const stored = JSON.parse(sidecarText).intents[0].terminalResult;
+    assert.equal(stored.external, true);
+    assert.equal(Object.hasOwn(stored, 'result'), false);
+    assert.equal(stored.resultKey, big.receipt.resultKey);
+    const names = await resultPayloadNames(fx.canvasFilePath);
+    assert.deepEqual(names, [`${path.basename(sidecar).replace(/\.json$/, '')}.result-${big.receipt.resultKey}.json`]);
+    const payloadPath = path.join(path.dirname(sidecar), names[0]);
+    assert.equal(sha(await fs.readFile(payloadPath)), big.receipt.resultKey, 'payload is content addressed');
+    const replay = await replayLatest(fx, big.ownership);
+    assert.equal(replay.found, true);
+    assert.deepEqual(replay.result, big.result, 'the exact original result replays');
+    // Same length, different bytes: only the digest can notice.
+    const bytes = await fs.readFile(payloadPath);
+    bytes[bytes.length >> 1] = bytes[bytes.length >> 1] === 0x7a ? 0x79 : 0x7a;
+    await fs.writeFile(payloadPath, bytes);
+    const corrupted = await replayLatest(fx, big.ownership);
+    assert.deepEqual({ found: corrupted.found, reason: corrupted.reason }, { found: false, reason: 'result-unreadable' });
+    await fs.writeFile(payloadPath, bytes.subarray(0, bytes.length - 10));
+    assert.equal((await replayLatest(fx, big.ownership)).reason, 'result-unreadable', 'truncated payload is unreadable');
+    await fs.rm(payloadPath);
+    assert.equal((await replayLatest(fx, big.ownership)).reason, 'result-unreadable', 'missing payload is unreadable');
+  } finally {
+    await fs.rm(fx.dir, { recursive: true, force: true });
+  }
+}
+
+async function runExternalPayloadCleanupContract() {
+  const fx = await solveFixture('ic-external-cleanup-');
+  try {
+    let last = null;
+    const keys = [];
+    for (let pass = 1; pass <= 3; pass++) {
+      last = await solveOnce(fx, pass, (jobs, n) => ({ resolved: true, items: jobs, replaceSourceItems: true, pass: n }));
+      assert.equal(last.receipt.saved, true, JSON.stringify(last.receipt));
+      keys.push(last.receipt.resultKey);
+    }
+    assert.equal((await listJobContinuations(fx.canvasFilePath, 'hub')).length, 1);
+    const sidecar = __jobContinuationPathForTests(fx.canvasFilePath, 'hub');
+    assert.deepEqual(await resultPayloadNames(fx.canvasFilePath),
+      [`${path.basename(sidecar).replace(/\.json$/, '')}.result-${keys[2]}.json`],
+      'only the retained intent keeps a payload');
+    assert.equal((await replayLatest(fx, last.ownership)).result.pass, 3);
+  } finally {
+    await fs.rm(fx.dir, { recursive: true, force: true });
+  }
+}
+
+async function runLegacyInlineTerminalResultContract() {
+  const fx = await solveFixture('ic-legacy-inline-');
+  try {
+    const solved = await solveOnce(fx, 1, (jobs, pass) => ({ resolved: true, items: jobs, replaceSourceItems: true, pass }));
+    assert.equal(solved.receipt.saved, true);
+    const sidecar = __jobContinuationPathForTests(fx.canvasFilePath, 'hub');
+    const store = JSON.parse(await fs.readFile(sidecar, 'utf8'));
+    const { operation, completedAt, resultKey } = store.intents[0].terminalResult;
+    store.intents[0].terminalResult = { operation, completedAt, resultKey, result: solved.result };
+    await fs.writeFile(sidecar, `${JSON.stringify(store)}\n`);
+    for (const name of await resultPayloadNames(fx.canvasFilePath)) await fs.rm(path.join(path.dirname(sidecar), name));
+    const replay = await replayLatest(fx, solved.ownership);
+    assert.equal(replay.found, true, `legacy inline result replays: ${JSON.stringify(replay)}`);
+    assert.deepEqual(replay.result, solved.result);
+    assert.equal(replay.resultKey, resultKey);
+  } finally {
+    await fs.rm(fx.dir, { recursive: true, force: true });
+  }
+}
+
 export default [{
+  name: 'terminal results over 12 MiB are stored in verified content-addressed payload files beside a small sidecar',
+  run: runExternalTerminalResultContract,
+}, {
+  name: 'superseded Solves leave only the retained intent payload on disk',
+  run: runExternalPayloadCleanupContract,
+}, {
+  name: 'a legacy sidecar with an inline terminal result still replays',
+  run: runLegacyInlineTerminalResultContract,
+}, {
   name: 'job continuation authority contract: renderer claim scope, sealed parent, exact S1→S2→S3, and late checkpoint fence',
   run: runJobContinuationAuthorityContract,
 }, {
@@ -524,5 +678,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   await runRepeatedSolveRetirementContract();
   await runLargeParentArtifactContract();
   await runCoordinatorPauseSealContract();
+  await runExternalTerminalResultContract();
+  await runExternalPayloadCleanupContract();
+  await runLegacyInlineTerminalResultContract();
   console.log('job continuation authority contract passed, including all 4 renderer claim paths');
 }

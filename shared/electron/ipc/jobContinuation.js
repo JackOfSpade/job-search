@@ -184,16 +184,98 @@ function sameAuthorityReceipt(left, right) {
     && stableJson(a.semanticBase) === stableJson(b.semanticBase);
 }
 
+/*
+ * Terminal results live in content-addressed payload files beside their
+ * sidecar: `<sidecar-without-.json>.result-<sha256>.json`. The sidecar is
+ * rewritten whole on every change, so it only stores the key and length.
+ */
+function resultPayloadPath(sidecarPath, resultKey) {
+  return `${sidecarPath.replace(/\.json$/, '')}.result-${resultKey}.json`;
+}
+
+/** Payload file names (exact pattern only) that belong to one sidecar path. */
+async function listResultPayloads(sidecarPath) {
+  const prefix = `${path.basename(sidecarPath).replace(/\.json$/, '')}.result-`;
+  let entries;
+  try { entries = await fs.promises.readdir(path.dirname(sidecarPath), { withFileTypes: true }); } catch (error) {
+    if (error?.code === 'ENOENT') return [];
+    throw error;
+  }
+  const payloads = [];
+  for (const entry of entries) {
+    if (!entry.name.startsWith(prefix)) continue;
+    const key = entry.name.slice(prefix.length).match(/^([a-f0-9]{64})\.json$/)?.[1];
+    if (key) payloads.push({ name: entry.name, key });
+  }
+  return payloads;
+}
+
+/** Remove payload files whose key is not in `keep`. Never throws. */
+async function pruneResultPayloads(sidecarPath, keep = new Set()) {
+  try {
+    const dir = path.dirname(sidecarPath);
+    let removed = false;
+    for (const { name, key } of await listResultPayloads(sidecarPath)) {
+      if (keep.has(key)) continue;
+      try {
+        await fs.promises.unlink(path.join(dir, name));
+        removed = true;
+      } catch (error) {
+        if (error?.code !== 'ENOENT') logger.warn(`[JobContinuation] result payload cleanup failed: ${error?.message || error}`);
+      }
+    }
+    if (removed) await fsyncDirectory(dir).catch(() => {});
+  } catch (error) {
+    logger.warn(`[JobContinuation] result payload cleanup failed: ${error?.message || error}`);
+  }
+}
+
 async function removeContinuationSidecar(filePath) {
   await fs.promises.unlink(filePath).catch(error => {
     if (error?.code !== 'ENOENT') throw error;
   });
   await fsyncDirectory(path.dirname(filePath));
+  await pruneResultPayloads(filePath);
+}
+
+async function readBoundedPayloadBytes(payloadPath, expectedBytes) {
+  let handle = null;
+  try {
+    const before = await fs.promises.lstat(payloadPath);
+    if (!before.isFile() || before.isSymbolicLink() || before.size !== expectedBytes
+      || before.size > MAX_JOB_ANALYSIS_ARTIFACT_BYTES) return null;
+    handle = await fs.promises.open(payloadPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.size !== expectedBytes || opened.dev !== before.dev || opened.ino !== before.ino) return null;
+    const bytes = await handle.readFile();
+    return bytes.length === expectedBytes ? bytes : null;
+  } catch { return null; }
+  finally { try { await handle?.close(); } catch { /* noop */ } }
+}
+
+/** Load and verify an external terminal result; null when unreadable. */
+async function readExternalTerminalResult(sidecarPath, terminalResult) {
+  const bytes = await readBoundedPayloadBytes(
+    resultPayloadPath(sidecarPath, terminalResult.resultKey), terminalResult.resultBytes,
+  );
+  if (!bytes || bytesDigest(bytes) !== terminalResult.resultKey) return null;
+  try {
+    const parsed = JSON.parse(bytes.toString('utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
 }
 
 function normalizeTerminalResult(value, operation) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   if (value.operation !== operation || !timestamp(value.completedAt)) return null;
+  if (value.external === true) {
+    const key = boundedToken(value.resultKey, 64);
+    if (!/^[a-f0-9]{64}$/.test(key || '') || !Number.isSafeInteger(value.resultBytes)
+      || value.resultBytes < 1 || value.resultBytes > MAX_JOB_ANALYSIS_ARTIFACT_BYTES) return null;
+    return {
+      operation, completedAt: value.completedAt, resultKey: key, resultBytes: value.resultBytes, external: true,
+    };
+  }
   if (!value.result || typeof value.result !== 'object' || Array.isArray(value.result)) return null;
   let serialized;
   try { serialized = JSON.stringify(value.result); } catch { return null; }
@@ -622,6 +704,11 @@ async function atomicWrite(filePath, store) {
     syncDirectory: 'best-effort',
     tempPath: () => `${filePath}.tmp-${process.pid}-${crypto.randomBytes(8).toString('hex')}`,
   });
+  // Drop payloads no intent of the durable store references any more.
+  const referenced = new Set((store?.intents || [])
+    .map(intent => intent?.terminalResult?.resultKey)
+    .filter(key => typeof key === 'string'));
+  await pruneResultPayloads(filePath, referenced);
 }
 
 async function withRecoveryOwner(canvasFilePath, callback) {
@@ -845,7 +932,8 @@ export async function checkpointJobContinuationResult(canvasFilePath, {
   if (!isTerminalContinuationResult(op, result)) return { saved: false, nonterminal: true, reason: 'nonterminal' };
   let serialized;
   try { serialized = JSON.stringify(result); } catch { return { saved: false, reason: 'invalid-result' }; }
-  if (Buffer.byteLength(serialized, 'utf8') > MAX_TERMINAL_RESULT_BYTES) {
+  const resultBytes = Buffer.byteLength(serialized, 'utf8');
+  if (resultBytes > MAX_JOB_ANALYSIS_ARTIFACT_BYTES) {
     return { saved: false, reason: 'result-too-large' };
   }
   const execution = exactExecution(token, leaseToken, sender, canvasFilePath);
@@ -864,8 +952,21 @@ export async function checkpointJobContinuationResult(canvasFilePath, {
       operation: op,
       completedAt: Date.now(),
       resultKey: sha(serialized),
-      result,
+      resultBytes,
+      external: true,
     };
+    // The payload is durable before any sidecar can reference it.
+    try {
+      const payloadPath = resultPayloadPath(filePath, terminalResult.resultKey);
+      await atomicWriteFile(payloadPath, serialized, {
+        syncFile: true,
+        syncDirectory: 'best-effort',
+        tempPath: () => `${payloadPath}.tmp-${process.pid}-${crypto.randomBytes(8).toString('hex')}`,
+      });
+    } catch (error) {
+      logger.warn(`[JobContinuation] terminal result payload write failed: ${error?.message || error}`);
+      return { saved: false, reason: 'write-failed' };
+    }
     store.intents = store.intents.map(intent => intent.intentId === token
       ? { ...intent, terminalResult, updatedAt: terminalResult.completedAt }
       : intent);
@@ -911,15 +1012,20 @@ export async function readJobContinuationResult(canvasFilePath, {
   }
   const admitted = await withExactContinuationAuthority(canvasFilePath, {
     ...execution.intent, nodeId: ownerNodeId, parentRunId: runToken, intentId: token, leaseToken,
-  }, { sender, requireLease: true }, async ({ intent }) => {
+  }, { sender, requireLease: true }, async ({ intent, filePath }) => {
     if (!intent.terminalResult) return { found: false, reason: 'result-absent' };
+    let replayed = intent.terminalResult.result;
+    if (intent.terminalResult.external === true) {
+      replayed = await readExternalTerminalResult(filePath, intent.terminalResult);
+      if (!replayed) return { found: false, reason: 'result-unreadable' };
+    }
     return {
       found: true,
       operation: intent.operation,
       resultKey: intent.terminalResult.resultKey,
       completedAt: intent.terminalResult.completedAt,
       processEpoch: PROCESS_EPOCH,
-      result: intent.terminalResult.result,
+      result: replayed,
     };
   });
   return admitted.admitted ? admitted.value : { found: false, operationSuperseded: true, reason: admitted.reason };
@@ -1103,6 +1209,25 @@ export async function retireTerminalJobContinuations(canvasFilePath, {
  * new path to a renderer.
  */
 export async function rebindJobContinuationOwners(oldCanvasFilePath, newCanvasFilePath) {
+  // Create-exclusive; on EEXIST the existing file must be byte-identical.
+  // Returns true when this call created the file.
+  const createOrVerifyFile = async (destination, bytes, mode, directory) => {
+    try {
+      const handle = await fs.promises.open(destination, 'wx', mode);
+      try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+      await fsyncDirectory(directory);
+      return true;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+      const existingStat = await fs.promises.lstat(destination);
+      if (!existingStat.isFile() || existingStat.isSymbolicLink() || existingStat.size !== bytes.length) {
+        throw new Error(existingStat.isFile() && !existingStat.isSymbolicLink() ? 'destination-sidecar-conflict' : 'unsafe-destination');
+      }
+      const existing = await fs.promises.readFile(destination);
+      if (!existing.equals(bytes)) throw new Error('destination-sidecar-conflict');
+      return false;
+    }
+  };
   const oldScope = jobRunPathScopeForCanvas(oldCanvasFilePath);
   const newScope = jobRunPathScopeForCanvas(newCanvasFilePath);
   if (!oldScope || !newScope) return { success: false, reason: 'invalid-canvas-path' };
@@ -1188,22 +1313,36 @@ export async function rebindJobContinuationOwners(oldCanvasFilePath, newCanvasFi
       }
       const reboundBytes = Buffer.from(`${JSON.stringify({ ...parsed, intents: reboundIntents })}\n`, 'utf8');
       if (reboundBytes.length > MAX_FILE_BYTES) throw new Error('sidecar-too-large');
-      try {
-        const handle = await fs.promises.open(destination, 'wx', sourceStat.mode & 0o777);
-        try { await handle.writeFile(reboundBytes); await handle.sync(); } finally { await handle.close(); }
-        await fsyncDirectory(newScope.dir);
+      // Carry every referenced, verifiable result payload first: the new
+      // sidecar must never reference a payload that is not yet durable.
+      const referencedKeys = new Set(parsed.intents
+        .map(intent => normalizeIntent(intent, nodeId)?.terminalResult)
+        .filter(terminal => terminal?.external === true)
+        .map(terminal => `${terminal.resultKey}:${terminal.resultBytes}`));
+      for (const entry of referencedKeys) {
+        const [key, size] = entry.split(':');
+        const payloadBytes = await readBoundedPayloadBytes(resultPayloadPath(source, key), Number(size));
+        // An unreadable payload is already an unreplayable result; do not let it block Save As.
+        if (!payloadBytes || bytesDigest(payloadBytes) !== key) continue;
+        const payloadDestination = resultPayloadPath(destination, key);
+        if (await createOrVerifyFile(payloadDestination, payloadBytes, sourceStat.mode & 0o777, newScope.dir)) {
+          created.push(payloadDestination);
+        }
+      }
+      if (await createOrVerifyFile(destination, reboundBytes, sourceStat.mode & 0o777, newScope.dir)) {
         created.push(destination);
-      } catch (error) {
-        if (error?.code !== 'EEXIST') throw error;
-        const existingStat = await fs.promises.lstat(destination);
-        if (!existingStat.isFile() || existingStat.isSymbolicLink() || existingStat.size > MAX_FILE_BYTES) throw new Error('unsafe-destination');
-        const existing = await fs.promises.readFile(destination);
-        if (!existing.equals(reboundBytes)) throw new Error('destination-sidecar-conflict');
       }
     }
     for (const name of names) {
       sourceDeletionStarted = true;
-      await fs.promises.unlink(path.join(oldScope.dir, name));
+      const sourceSidecar = path.join(oldScope.dir, name);
+      const oldPayloads = await listResultPayloads(sourceSidecar);
+      await fs.promises.unlink(sourceSidecar);
+      for (const payload of oldPayloads) {
+        await fs.promises.unlink(path.join(oldScope.dir, payload.name)).catch(error => {
+          if (error?.code !== 'ENOENT') throw error;
+        });
+      }
     }
     await fsyncDirectory(oldScope.dir);
     return { success: true, migratedCount: names.length };

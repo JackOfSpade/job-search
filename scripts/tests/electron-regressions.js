@@ -428,6 +428,83 @@ export default [
       detach(); assert(wc.listenerCount('render-process-gone') === 0);
     }
   } },
+  { name: 'renderer recovery: a crash record carries the latest memory sample and detach stops sampling', async run() {
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const wc = new EventEmitter(); const win = { webContents: wc, isDestroyed: () => false };
+    let calls = 0; const recorded = [];
+    const detach = attachRendererRecovery(win, {
+      isQuitting: () => true, record: details => recorded.push(details), reload: async () => {},
+      showMessageBox: async () => ({ response: 1 }), sampleIntervalMs: 5,
+      sampleMemory: async () => {
+        calls++;
+        if (calls === 1) throw new Error('sampler failed');
+        return { workingSetBytes: 1000 + calls, peakWorkingSetBytes: 5000 };
+      },
+    });
+    for (let tries = 0; calls < 3 && tries < 200; tries++) await wait(5);
+    assert(calls >= 3, 'the sampler must run repeatedly after an earlier sampler error');
+    await wait(1);
+    wc.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 5 });
+    assert(recorded.length === 1 && recorded[0].reason === 'crashed' && recorded[0].exitCode === 5);
+    const memory = recorded[0].rendererMemory;
+    assert(memory && memory.workingSetBytes > 1001 && memory.workingSetBytes <= 1000 + calls && memory.peakWorkingSetBytes === 5000,
+      'record must receive the sampled byte values');
+    assert(Number.isFinite(memory.sampledAt) && Math.abs(Date.now() - memory.sampledAt) < 5000);
+    detach(); await wait(1);
+    const afterDetach = calls;
+    await wait(40);
+    assert(calls === afterDetach, 'detach must stop further sampling');
+
+    // The default sampler must be safe without a matching Electron renderer process.
+    const defaultWc = new EventEmitter(); defaultWc.getOSProcessId = () => 2147483000;
+    const defaultRecords = [];
+    const detachDefault = attachRendererRecovery({ webContents: defaultWc, isDestroyed: () => false }, {
+      isQuitting: () => true, record: details => defaultRecords.push(details), sampleIntervalMs: 5,
+    });
+    await wait(30);
+    defaultWc.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 5 });
+    detachDefault();
+    assert(defaultRecords.length === 1 && defaultRecords[0].rendererMemory === null);
+  } },
+  { name: 'renderer recovery: receipts print renderer memory with peak and age, or say it was not sampled', run() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'renderer-crash-memory-'));
+    try {
+      recordRendererCrash(root, {
+        reason: 'crashed', exitCode: 5,
+        rendererMemory: { sampledAt: 10_000, workingSetBytes: 1536 * 1048576, peakWorkingSetBytes: 2000 * 1048576, extra: 'x' },
+      }, null, () => 42_000);
+      const stored = readRendererCrashes(root);
+      assert(stored.length === 1 && !('extra' in stored[0].rendererMemory)
+        && stored[0].rendererMemory.workingSetBytes === 1536 * 1048576 && stored[0].rendererMemory.sampledAt === 10_000);
+      assert(buildRendererCrashMarkdown(root).includes(
+        '- 1970-01-01T00:00:42.000Z · reason `crashed` · exit 5 · saved workspace unknown bytes · renderer memory 1536.0 MB (peak 2000.0 MB) 32s before the crash\n'));
+
+      // Old receipts without rendererMemory remain valid and say so.
+      fs.writeFileSync(path.join(root, 'renderer-crashes.json'), '[{"at":1000,"reason":"oom","exitCode":134,"savedWorkspaceBytes":12328445}]');
+      assert(readRendererCrashes(root).length === 1 && readRendererCrashes(root)[0].rendererMemory === null);
+      assert(buildRendererCrashMarkdown(root).includes(
+        '- 1970-01-01T00:00:01.000Z · reason `oom` · exit 134 · saved workspace 12328445 bytes · renderer memory not sampled\n'));
+
+      // Invalid memory is dropped to null rather than stored or printed.
+      const invalid = [
+        { sampledAt: 1, workingSetBytes: -1, peakWorkingSetBytes: 2 },
+        { sampledAt: 1, workingSetBytes: 1.5, peakWorkingSetBytes: 2 },
+        { sampledAt: 1, workingSetBytes: '5', peakWorkingSetBytes: 2 },
+        { sampledAt: 1, workingSetBytes: 5 },
+        { sampledAt: Infinity, workingSetBytes: 5, peakWorkingSetBytes: 5 },
+        { sampledAt: 'now', workingSetBytes: 5, peakWorkingSetBytes: 5 },
+        'big',
+      ];
+      for (const rendererMemory of invalid) {
+        fs.rmSync(path.join(root, 'renderer-crashes.json'), { force: true });
+        recordRendererCrash(root, { reason: 'crashed', exitCode: 5, rendererMemory }, null, () => 5000);
+        const file = JSON.parse(fs.readFileSync(path.join(root, 'renderer-crashes.json'), 'utf8'));
+        assert(file.length === 1 && file[0].rendererMemory === null, `invalid memory ${JSON.stringify(rendererMemory)} must be stored as null`);
+        const report = buildRendererCrashMarkdown(root);
+        assert(report.includes('· exit 5 · saved workspace unknown bytes · renderer memory not sampled\n') && !report.includes(' MB'));
+      }
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } },
   { name: 'undo memory: estimates full nested canvases and caps large snapshots while retaining one undo', run() {
     const nested = { nodes: [{ type: 'group', data: { canvasData: { nodes: [{ data: { payload: 'x'.repeat(1024 * 1024) } }] } } }] };
     assert(estimateUndoSnapshotBytes(nested) > 2 * 1024 * 1024);
