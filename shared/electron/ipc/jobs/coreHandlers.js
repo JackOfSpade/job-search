@@ -14,7 +14,7 @@ import { careerDataFromCareerSnapshot, careerSnapshotId, careerSnapshotInputFing
 import { careerTextDifference } from '../../../src/utils/careerTextDifference.js';
 import { claimJobAnalysisOperationAuthority, clearJobAnalysisOperationAuthority, currentJobAnalysisOperationAuthority, jobAnalysisOperationAuthorityReceipt, jobRunResumeOperationAuthority, revokeJobAnalysisOperationAuthority, withCurrentJobAnalysisOperationAuthority } from '../jobAnalysisOperationAuthorityStore.js';
 import { clearAllSessionStatusCache, getActiveLoginFlowInfo, invalidatePlatformSessionStatus } from '../accounts.js';
-import { clearBrowserSession, getBrowserSessionResetBlocker, resetPlatformSession } from '../stealthBrowser.js';
+import { clearBrowserSession, getBrowserSessionResetBlocker, getProfileReservationInfo, resetPlatformSession } from '../stealthBrowser.js';
 import { completeRunWithReceipt, isJobRunAutomaticRecoveryEligible, normalizeJobRunProfileFingerprint, pauseRunForManualResume, providerGatheredAtForManifest, readLastRunReceipt, readRunState, rebindRunOperationAuthority } from '../jobRunStaging.js';
 import { deriveLocationParam, normalizeLocationInput } from '../../../src/utils/jobLocation.js';
 import { durableRunHasAnyTask } from '../nonApiAi.js';
@@ -28,7 +28,7 @@ import { mapAutomaticHandoffs } from '../../../src/utils/handoffScheduler.js';
 import { readCareerIncrementalState, writeCareerIncrementalState } from '../careerIncrementalStore.js';
 import { resolveJobSearchLocation } from './searchLocation.js';
 import { withCanvasRecoveryOwner } from '../canvasRecoveryPaths.js';
-import { withSharedProfileLock } from '../sharedProfileLock.js';
+import { withProfileLock, withAllProfileLocks } from '../platformProfiles.js';
 import { wrapUntrustedText } from '../promptSafety.js';
 
 const { app, shell } = electronPkg;
@@ -1186,6 +1186,21 @@ Return a JSON object with four arrays of search query strings:
     return await getBrowserSessionResetBlocker();
   };
 
+  // The Indeed reset only touches Indeed's own folder, so it must not wait on
+  // (or be blocked by) a busy shared-folder slot: it checks the active login
+  // flow and the Indeed reservation slot only.
+  const indeedResetBlocker = async () => {
+    const login = getActiveLoginFlowInfo();
+    if (login) {
+      return `Finish the active login flow for ${login.platformIds.join(', ')} before resetting browser session data.`;
+    }
+    const reservation = getProfileReservationInfo('indeed');
+    if (reservation) {
+      return `Close the Indeed browser window (${reservation.reason}) before resetting browser session data.`;
+    }
+    return null;
+  };
+
   // Targeted recovery path. Keep the allowlist in the main process: the
   // renderer may request a platform id but can never select a domain or profile
   // path to clear.
@@ -1193,15 +1208,15 @@ Return a JSON object with four arrays of search query strings:
     if (platformId !== 'indeed') {
       return { success: false, code: 'unsupported-platform', reason: 'Only the Indeed session can be reset here.' };
     }
-    const initialBlocker = await resetBlocker();
+    const initialBlocker = await indeedResetBlocker();
     if (initialBlocker) return { success: false, code: 'browser-busy', reason: initialBlocker };
 
-    // Job browser work uses this lock for its complete Chrome lifetime. Taking
-    // it here prevents a direct Indeed/manual scrape from overlapping reset;
+    // Indeed browser work uses the Indeed lock for its complete Chrome
+    // lifetime. Taking it here prevents an Indeed scrape from overlapping reset;
     // browser reservations and launch/close transitions are rechecked once the
     // queued turn begins.
-    return await withSharedProfileLock(async () => {
-      const blocker = await resetBlocker();
+    return await withProfileLock('indeed', async () => {
+      const blocker = await indeedResetBlocker();
       if (blocker) return { success: false, code: 'browser-busy', reason: blocker };
       const result = await resetPlatformSession('indeed');
       if (result.success) {
@@ -1222,7 +1237,7 @@ Return a JSON object with four arrays of search query strings:
   handleSafe('clear-browser-session', async (_event, _args, signal) => {
     const initialBlocker = await resetBlocker();
     if (initialBlocker) return { success: false, code: 'browser-busy', reason: initialBlocker };
-    return await withSharedProfileLock(async () => {
+    return await withAllProfileLocks(async () => {
       const blocker = await resetBlocker();
       if (blocker) return { success: false, code: 'browser-busy', reason: blocker };
       try {

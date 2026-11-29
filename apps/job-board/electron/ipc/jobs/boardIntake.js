@@ -85,7 +85,7 @@ async function judgeInBatches({ entries, listingsPerBatch, batchesAtOnce, save, 
 }
 
 function emptyCounts() {
-  return { read: 0, unchanged: 0, scored: 0, filtered: 0, waiting: 0, unscored: 0, seen: 0, applied: 0, deleted: 0, language: 0, role: 0, settings: 0 };
+  return { read: 0, unchanged: 0, scored: 0, filtered: 0, waiting: 0, unscored: 0, seen: 0, applied: 0, deleted: 0, language: 0, role: 0, settings: 0, withdrawn: 0 };
 }
 
 // The connected-member set of a Coordinator stream is kept as a pseudo position
@@ -190,6 +190,14 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
         continue;
       }
       const key = typeof record.key === 'string' ? record.key : null;
+      if (record.type === 'withdraw') {
+        // A listing judged in this same step is settled first; the withdrawal is read next step.
+        if (key && taken.has(key)) { stoppedEarly = true; break; }
+        const updated = key ? applyWithdraw({ row: outcomeRows.get(key) || state.rows.get(key), streamId }) : null;
+        if (updated) { outcomeRows.set(key, updated.working); records.push(updated.record); counts.withdrawn += 1; }
+        position = record.next;
+        continue;
+      }
       if (record.type === 'member-outcomes') {
         if (key && taken.has(key)) { stoppedEarly = true; break; }
         const updated = key ? applyMemberOutcomes({ row: outcomeRows.get(key) || state.rows.get(key), outcomes: recordMemberOutcomes(record), connected, runId: record.runId }) : null;
@@ -745,6 +753,29 @@ export function boardWithoutScoreFields(job, scores) {
  * a later outcome of the search simply replaces the Board's own verdict for
  * that member. Returns { record, working } or null when nothing changed.
  */
+// Gone for good before anything was judged: a withdrawal changes none of these.
+const FINAL_DROP_REASONS = new Set(['seen', 'applied', 'deleted']);
+
+/**
+ * The row a withdraw record leaves: the listing is dropped as 'withdrawn' with
+ * no mark, so its card comes down and a later listing record of the same key
+ * is judged afresh. Only the stream that sent the row can withdraw it, and a
+ * listing already shown, applied to or deleted keeps that reason.
+ */
+export function applyWithdraw({ row, streamId }) {
+  if (!row || row.streamId !== streamId) return null;
+  if (row.state === 'dropped' && (row.reason === 'withdrawn' || FINAL_DROP_REASONS.has(row.reason))) return null;
+  const verdicts = row.verdicts && typeof row.verdicts === 'object'
+    ? Object.fromEntries(Object.entries(row.verdicts).map(([memberId, verdict]) => [memberId,
+      verdict?.state === 'dropped' && FINAL_DROP_REASONS.has(verdict.reason)
+        ? verdict
+        : { ...verdict, state: 'dropped', reason: 'withdrawn', mark: null }]))
+    : null;
+  const next = { ...row, state: 'dropped', reason: 'withdrawn', mark: null, job: null, ...(verdicts ? { verdicts } : {}) };
+  const record = boardRowRecord(next);
+  return { record, working: next };
+}
+
 function applyMemberOutcomes({ row, outcomes, connected, runId = null }) {
   if (!row || !row.verdicts || !outcomes) return null;
   const verdicts = { ...row.verdicts };

@@ -24,6 +24,7 @@ import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { useCoordinatorOperation } from './jobcoordinator/useCoordinatorOperation';
 import { COORDINATOR_SOLVE_UNAVAILABLE_MESSAGE, useCoordinatorRun } from './jobcoordinator/useCoordinatorRun';
 import { useCoordinatorSolveAll } from './jobcoordinator/useCoordinatorSolveAll';
+import { useCoordinatorAutoSolve } from './jobcoordinator/useCoordinatorAutoSolve';
 import { useCoordinatorSourceCards } from './jobcoordinator/useCoordinatorSourceCards';
 import { coordinatorRunIsFinished } from './jobcoordinator/finishedRunCards';
 import { useCoordinatorSourceEvents } from './jobcoordinator/useCoordinatorSourceEvents';
@@ -78,6 +79,12 @@ function ActiveCoordinator({ id, data }) {
     id, getNode, scrapeWarningsRef: refs.scrapeWarningsRef, sourceIds,
     ensureBlockedSourceCards: cards.ensureBlockedSourceCards, addToast, guard, updateGlobal,
     hubState, jobRunId: data.jobRunId, automaticSolveRunId: data.automaticSolveRunId, scrapeWarnings: data.scrapeWarnings,
+    autoSolveRunId: data.autoSolve?.runId || null,
+  });
+  const autoSolve = useCoordinatorAutoSolve({
+    id, getNode, updateGlobal, scrapeWarningsRef: refs.scrapeWarningsRef, sourceIds,
+    ensureBlockedSourceCards: cards.ensureBlockedSourceCards, guard,
+    hubState, jobRunId: data.jobRunId, record: data.autoSolve || null, manualSolveRunning: solveAll.running,
   });
   const { progress: sourceProgress, resume: resumeSourceProgress } = useSourceProgress(window.electronAPI?.onJobSourceProgress, id, { tokenAware: true });
 
@@ -211,6 +218,8 @@ function ActiveCoordinator({ id, data }) {
           jobsAvailable={Array.isArray(data.pendingJobs) ? data.pendingJobs.length : (data.jobCount || 0)}
           locked={!!data.locked}
           solveAll={solveAll}
+          autoSolve={autoSolve}
+          warnings={blockedWarnings}
           onSolveAll={solveAll.solveAll}
           onStopSolveAll={solveAll.stopSolveAll}
           onFinish={handleFinish}

@@ -1,4 +1,4 @@
-import { manualScraperTelemetry } from './scrapeState.js';
+import { manualScraperTelemetry, effectiveSourceId, sourceSlot } from './scrapeState.js';
 import { recordActivityBeat, isIgnorableManualBrowserTelemetry } from './scrapeTelemetry.js';
 import { buildOverlayScript, updateOverlay as paintOverlay, overlayControlPage, overlayTabLayout } from '../scraperOverlay.js';
 import { closeOwnedBrowserProcess, launchWithProfileLockRetry } from '../../stealthBrowser.js';
@@ -49,7 +49,12 @@ export async function injectOverlay(page) {
   // Re-assert Node-side pause state into the freshly (re)injected overlay. The
   // page-local window.__icPaused resets to false on every navigation; with no
   // __icGetPaused CDP bridge to pull it back, we push it from the Node side here.
-  if (manualScraperTelemetry.paused) {
+  // A concurrent run's page must re-assert ITS source's pause, not whichever
+  // source moved the shared flat flag last; the flat field is the fallback for a
+  // run that has no source slot.
+  const slot = sourceSlot(effectiveSourceId());
+  const paused = slot ? slot.paused === true : manualScraperTelemetry.paused === true;
+  if (paused) {
     await page.evaluate(() => {
       window.__icPaused = true;
       const b = document.getElementById('ic-pause');
@@ -71,7 +76,13 @@ export async function waitIfPaused(page, signal) {
     if (signal?.aborted) return 'abort';
     let paused = false;
     try { paused = await overlayControlPage(page).evaluate(() => !!window.__icPaused); } catch { /* page mid-navigation */ }
+    // The wait is the source's own: two platforms running at once must not both
+    // report paused because one of them is waiting on the user. The flat field
+    // keeps its single-run meaning (getManualScraperTelemetry reads it as true
+    // when ANY source is paused).
     manualScraperTelemetry.paused = paused;
+    const pauseSlot = sourceSlot(effectiveSourceId());
+    if (pauseSlot) pauseSlot.paused = paused;
     if (!paused) return 'ok';
     await new Promise(r => setTimeout(r, humanDelay(500)));
   }
@@ -149,6 +160,111 @@ export async function applyStealthMask(page) {
   });
 }
 
+// Caps for the browser diagnostics the bug report prints, per source and on the
+// shared flat rings (the values these rings have always used).
+const CONSOLE_LOG_CAP = 60;
+const NETWORK_ERROR_CAP = 30;
+
+function pushBrowserConsoleLog(sourceId, entry) {
+  const row = { ...entry, sourceId: sourceId || null };
+  manualScraperTelemetry.consoleLogs.push(row);
+  if (manualScraperTelemetry.consoleLogs.length > CONSOLE_LOG_CAP) manualScraperTelemetry.consoleLogs.shift();
+  const slot = sourceSlot(sourceId);
+  if (!slot) return;
+  slot.consoleLogs.push(row);
+  if (slot.consoleLogs.length > CONSOLE_LOG_CAP) slot.consoleLogs.shift();
+}
+
+function pushBrowserNetworkError(sourceId, entry) {
+  const row = { ...entry, sourceId: sourceId || null };
+  manualScraperTelemetry.networkErrors.push(row);
+  if (manualScraperTelemetry.networkErrors.length > NETWORK_ERROR_CAP) manualScraperTelemetry.networkErrors.shift();
+  const slot = sourceSlot(sourceId);
+  if (!slot) return;
+  slot.networkErrors.push(row);
+  if (slot.networkErrors.length > NETWORK_ERROR_CAP) slot.networkErrors.shift();
+}
+
+/**
+ * Attach this app's console/network diagnostics to a page.
+ *
+ * Every row is tagged with the source that attached these handlers, captured
+ * HERE rather than read from the scrape-call context when the event fires: a
+ * `console` event can arrive while an unrelated source is the current one, and
+ * the row still belongs to the page that produced it. Rows go to the shared flat
+ * rings and to the source's own slot, so two platforms scraping at once keep
+ * separate console/network sections in a bug report.
+ *
+ * `navStatusRef.last` is the status of the most recent main-frame document
+ * response, which lets the SITE_CHANGED branch tell "200 but selectors stale"
+ * from "403 block page".
+ */
+export function attachPageDiagnostics(page, { sourceId = null, navStatusRef = null } = {}) {
+  const handlers = pageDiagnosticsHandlers({ sourceId, page, navStatusRef });
+  page.on('console', handlers.console);
+  page.on('requestfailed', handlers.requestfailed);
+  page.on('response', handlers.response);
+  return handlers;
+}
+
+/**
+ * The handler set `attachPageDiagnostics` installs. Exported so a page that is
+ * registered by hand — the replacement tab the detached-frame recovery opens —
+ * runs the SAME capture code instead of a copy, while still binding the
+ * main-frame status feed to its own page object.
+ */
+export function pageDiagnosticsHandlers({ sourceId = null, page = null, navStatusRef = null } = {}) {
+  return {
+    // Capture browser-side console errors/warnings for the bug report. Fires for
+    // all frames (challenge-page + Turnstile frames included). error/warning only.
+    console: msg => {
+      const type = msg.type();
+      if (type !== 'error' && type !== 'warning') return;
+      const loc = msg.location();
+      if (isIgnorableManualBrowserTelemetry({ url: loc?.url || '', text: msg.text() })) return;
+      pushBrowserConsoleLog(sourceId, {
+        ts: Date.now(),
+        type,
+        text: msg.text().slice(0, 300),
+        url: (loc?.url || '').slice(0, 120),
+        line: loc?.lineNumber ?? null,
+      });
+    },
+
+    // Capture hard network failures (DNS, TCP, TLS, COEP, etc.)
+    requestfailed: req => {
+      const url = req.url();
+      if (isIgnorableManualBrowserTelemetry({ url })) return;
+      pushBrowserNetworkError(sourceId, {
+        ts: Date.now(),
+        method: req.method(),
+        url: url.slice(0, 200),
+        status: null,
+        errorText: req.failure()?.errorText || 'unknown',
+      });
+    },
+
+    response: res => {
+      const status = res.status();
+      try {
+        if (navStatusRef && page && res.request().resourceType() === 'document' && res.frame() === page.mainFrame()) {
+          navStatusRef.last = status;
+        }
+      } catch { /* frame may be detached on rapid navigations — skip */ }
+      if (status < 400) return;
+      const url = res.url();
+      if (isIgnorableManualBrowserTelemetry({ url })) return;
+      pushBrowserNetworkError(sourceId, {
+        ts: Date.now(),
+        method: res.request().method(),
+        url: url.slice(0, 200),
+        status,
+        errorText: null,
+      });
+    },
+  };
+}
+
 /**
  * Launch a fresh Chrome dedicated to ONE platform scrape: its own process, a
  * stealth-masked page, and all the console/network/overlay instrumentation the
@@ -161,9 +277,9 @@ export async function applyStealthMask(page) {
  * `onCrash` fires only if the browser disconnects UNEXPECTEDLY (a real crash) — our
  * own teardown() suppresses it so closing between platforms doesn't abort the run.
  *
- * @returns {{ browser:object, page:object, navStatusRef:{last:number|null}, isClosed:()=>boolean, teardown:()=>Promise<void> }}
+ * @returns {{ browser:object, page:object, navStatusRef:{last:number|null}, sourceId:string|null, isClosed:()=>boolean, teardown:()=>Promise<void> }}
  */
-export async function launchScrapePlatformBrowser({ userDataDir, executablePath, sandboxArgs, onCrash, fingerprint = { plain: false } }) {
+export async function launchScrapePlatformBrowser({ userDataDir, executablePath, sandboxArgs, onCrash, sourceId = null, fingerprint = { plain: false } }) {
   const plainFingerprint = fingerprint?.plain === true;
   const browser = await launchWithProfileLockRetry(prepareBackgroundScrapeLaunchOptions({
     plainAutomation: plainFingerprint,
@@ -199,58 +315,9 @@ export async function launchScrapePlatformBrowser({ userDataDir, executablePath,
     page = await createBackgroundScrapePage(browser, { width: 1280, height: 900 });
     if (!plainFingerprint) await applyStealthMask(page);
 
-    // Capture browser-side console errors/warnings for the bug report. Fires for all
-    // frames (challenge-page + Turnstile frames included). error/warning only.
-    page.on('console', msg => {
-      const type = msg.type();
-      if (type !== 'error' && type !== 'warning') return;
-      const loc = msg.location();
-      if (isIgnorableManualBrowserTelemetry({ url: loc?.url || '', text: msg.text() })) return;
-      manualScraperTelemetry.consoleLogs.push({
-        ts: Date.now(),
-        type,
-        text: msg.text().slice(0, 300),
-        url: (loc?.url || '').slice(0, 120),
-        line: loc?.lineNumber ?? null,
-      });
-      if (manualScraperTelemetry.consoleLogs.length > 60) manualScraperTelemetry.consoleLogs.shift();
-    });
-
-    // Capture hard network failures (DNS, TCP, TLS, COEP, etc.)
-    page.on('requestfailed', req => {
-      const url = req.url();
-      if (isIgnorableManualBrowserTelemetry({ url })) return;
-      manualScraperTelemetry.networkErrors.push({
-        ts: Date.now(),
-        method: req.method(),
-        url: url.slice(0, 200),
-        status: null,
-        errorText: req.failure()?.errorText || 'unknown',
-      });
-      if (manualScraperTelemetry.networkErrors.length > 30) manualScraperTelemetry.networkErrors.shift();
-    });
-
-    // Tracks the status code of the most recent main-frame document response — lets
-    // the SITE_CHANGED branch tell "200 but selectors stale" from "403 block page".
-    page.on('response', res => {
-      const status = res.status();
-      try {
-        if (res.request().resourceType() === 'document' && res.frame() === page.mainFrame()) {
-          navStatusRef.last = status;
-        }
-      } catch { /* frame may be detached on rapid navigations — skip */ }
-      if (status < 400) return;
-      const url = res.url();
-      if (isIgnorableManualBrowserTelemetry({ url })) return;
-      manualScraperTelemetry.networkErrors.push({
-        ts: Date.now(),
-        method: res.request().method(),
-        url: url.slice(0, 200),
-        status,
-        errorText: null,
-      });
-      if (manualScraperTelemetry.networkErrors.length > 30) manualScraperTelemetry.networkErrors.shift();
-    });
+    // Console/network capture (tagged with this platform's source) and the
+    // main-frame status tracker the SITE_CHANGED branch reads.
+    attachPageDiagnostics(page, { sourceId, navStatusRef });
 
     // Inject overlay on every new document so it survives navigations
     await page.evaluateOnNewDocument(OVERLAY_SCRIPT);
@@ -270,8 +337,13 @@ export async function launchScrapePlatformBrowser({ userDataDir, executablePath,
   // redacts the executable path, so without these a "checks every few pages"
   // report could not say whether the stealth layer or a stale build was in play.
   const browserVersion = await browser.version().catch(() => null);
-  manualScraperTelemetry.browser = {
+  // Recorded on the shared flat field AND on this platform's own slot: a report of
+  // two platforms running at once must be able to say which Chrome belongs to
+  // which one, and must not call a running platform's browser "closed" just
+  // because the other platform's launched later.
+  const browserRecord = {
     running: true,
+    sourceId: sourceId || null,
     launchedAt: Date.now(),
     executablePath: executablePath || null,
     buildKind: scrapeBrowserBuildKind(executablePath),
@@ -280,13 +352,24 @@ export async function launchScrapePlatformBrowser({ userDataDir, executablePath,
     profileDir: userDataDir || null,
     pid: browser.process()?.pid ?? null,
   };
+  manualScraperTelemetry.browser = browserRecord;
+  const browserSlot = sourceSlot(sourceId);
+  if (browserSlot) browserSlot.browser = browserRecord;
+  // Mark OUR record closed, wherever it is still the one on show. Touching a newer
+  // record would report a live browser as shut.
+  const markBrowserClosed = (extra) => {
+    const closedAt = Date.now();
+    const patch = (record) => (record && record.launchedAt === browserRecord.launchedAt && record.sourceId === browserRecord.sourceId
+      ? { ...record, running: false, closedAt, ...extra }
+      : record);
+    manualScraperTelemetry.browser = patch(manualScraperTelemetry.browser);
+    if (browserSlot) browserSlot.browser = patch(browserSlot.browser);
+  };
   browser.on('disconnected', () => {
     closed = true;
     // The keep-alive below is declared after this handler, and the handler only runs later.
     clearInterval(overlayKeepAlive);
-    if (manualScraperTelemetry.browser) {
-      manualScraperTelemetry.browser = { ...manualScraperTelemetry.browser, running: false, closedAt: Date.now() };
-    }
+    markBrowserClosed();
     if (!intentional) onCrash?.();
   });
 
@@ -305,6 +388,7 @@ export async function launchScrapePlatformBrowser({ userDataDir, executablePath,
     browser,
     page,
     navStatusRef,
+    sourceId: sourceId || null,
     fingerprint: { plain: plainFingerprint },
     isClosed: () => closed,
     teardown: async () => {
@@ -321,16 +405,11 @@ export async function launchScrapePlatformBrowser({ userDataDir, executablePath,
       // shared profile lock is HELD while this reads running, so it must not
       // depend on an event that a failed/forced close might not deliver —
       // over-reporting a live browser would send a reader after a phantom lock.
-      if (manualScraperTelemetry.browser) {
-        manualScraperTelemetry.browser = {
-          ...manualScraperTelemetry.browser,
-          running: false,
-          closedAt: Date.now(),
-          processExitObserved: closeResult.exited,
-          forcedTermination: closeResult.disposition === 'sigterm-exit' ? 'SIGTERM'
-            : closeResult.disposition === 'sigkill-fallback' ? 'SIGKILL' : null,
-        };
-      }
+      markBrowserClosed({
+        processExitObserved: closeResult.exited,
+        forcedTermination: closeResult.disposition === 'sigterm-exit' ? 'SIGTERM'
+          : closeResult.disposition === 'sigkill-fallback' ? 'SIGKILL' : null,
+      });
     },
   };
 }

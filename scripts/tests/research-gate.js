@@ -337,12 +337,13 @@ export default [
       const source = readJobsSource('recoveryHandlers');
       const handler = between(source, "handleSafe('resume-job-source',", "checkpointContinuationBeforeReply('resume-job-source')");
       assert.doesNotMatch(handler, RESEARCH_IDENTIFIERS, 'the whole resume handler names no research function');
-      // Only a Coordinator run is resumed: Indeed walks one run per location group under the shared profile lock.
-      assert.ok(handler.includes('const result = await withSharedProfileLock(async () => {\n        const groups = groupResumeByLocation('), 'the resume runs its Indeed scrapes under the shared profile lock');
+      // Only a Coordinator run is resumed: Indeed walks one run per location group under Indeed's own profile lock.
+      assert.ok(handler.includes("const result = await withProfileLock('indeed', async () => {\n        const groups = groupResumeByLocation("), 'the resume runs its Indeed scrapes under the Indeed profile lock');
       const slice = between(handler, 'const rowPairs = new Map();', 'const enrichment = {');
       const settleCalls = [];
       const { calls, context } = researchTrapContext({
         withSharedProfileLock: run => run(),
+        withProfileLock: (_profileId, run) => run(),
         fetchIndeedListingsBrowser: async () => ({ items: searchRows().filter(row => row.title !== 'Closed Blank Engineer').map(row => ({ ...row, source: 'indeed' })) }),
         syncIndeedSessionStatusFromScrape: async () => {},
         filterProvablyOutsideCountryScope: items => ({ jobs: items, dropped: 0 }),

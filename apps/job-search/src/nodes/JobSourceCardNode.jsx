@@ -212,6 +212,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
   // can report back under the id the driver is waiting on. Null for a manual
   // click, which reports nothing.
   const solveRequestIdRef = useRef(null);
+  const solveRequestAutoRef = useRef(false);
   const [resolving, setResolving] = useState(false);
   // External listing opens do not use the long-running Solve state, but still
   // need a synchronous latch so a double-click cannot launch two OS tabs.
@@ -522,6 +523,10 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
     // it so a later manual click cannot re-use it.
     const solveRequestId = solveRequestIdRef.current;
     solveRequestIdRef.current = null;
+    // Auto-Solve asked for this press: a check that needs a person parks the
+    // source instead of holding a window open for one.
+    const autoSolve = solveRequestId != null && solveRequestAutoRef.current === true;
+    solveRequestAutoRef.current = false;
     let solveDoneEmitted = false;
     let solveJobRunIdForEvent = null;
     // Exactly one terminal signal per request. Six of the guarded early returns
@@ -553,6 +558,10 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
     // treating it as a captcha solve used to close a perfectly good detail
     // page with a misleading zero-result/site-changed diagnostic.
     if (hubLocked || hubCleanupBlocked || isJobWorkflowDeletionPending(data.hubId)) { finishSolveRequest('hub-locked'); return; }
+    if (autoSolve && (warningAction === 'open-external' || warningAction === 'login-platform')) {
+      finishSolveRequest('needs-person');
+      return;
+    }
     if (warningAction === 'open-external') {
       if (resolving || externalOpenInFlightRef.current) { finishSolveRequest('busy'); return; }
       externalOpenInFlightRef.current = true;
@@ -753,7 +762,9 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         kind: 'job-source-resolve',
         // Resolve work can open the same manual-AI handoff as a full search.
         // It must wait behind every other job workflow, not just this hub.
-        lane: 'job-search',
+        // Indeed runs in its own browser folder, so its Solve has its own lane
+        // and can run while a shared-folder source is being solved.
+        lane: data.sourceId === 'indeed' ? 'job-search-indeed' : 'job-search',
         label: `Resolve ${data.name || data.sourceId}`,
         onQueued: ({ position }) => {
           setProgress(prev => prev ? { ...prev, status: 'searching', detail: `Waiting to resolve (${position})…` } : prev);
@@ -1016,6 +1027,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           resumeState,
           continuationIntentId: continuationIntent.intentId,
           continuationLeaseToken,
+          ...(autoSolve ? { autoSolve: true } : {}),
         });
       } else {
         result = await window.electronAPI.resolveJobSource({
@@ -1040,6 +1052,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           // Skip's own pre-step: no window opens, the unread listings are
           // looked up on the employers' sites instead.
           ...(employerPostingRead ? { employerPostingRead: true } : {}),
+          ...(autoSolve ? { autoSolve: true } : {}),
         });
       }
       // handleSafe resolves failures as { success:false, error }, so they do
@@ -1402,6 +1415,8 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         // A pass that did not resolve ends the walk: the remaining queries are
         // still queued in the backend and the card keeps a live Solve button.
         solveOutcome = 'failed';
+        // Auto-Solve closed the window on a check only a person can pass.
+        if (result?.needsPerson === true) solveOutcome = 'needs-person';
         break;
       }
       } // end blocked-query walk
@@ -1693,10 +1708,29 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         detail: { hubId: detail.hubId, sourceId: detail.sourceId, requestId: detail.requestId },
       }));
       solveRequestIdRef.current = detail.requestId;
+      solveRequestAutoRef.current = detail.auto === true;
       void handleSolveRef.current?.();
     };
     document.addEventListener('job-source-solve-request', onSolveRequest);
     return () => document.removeEventListener('job-source-solve-request', onSolveRequest);
+  }, [data.hubId, data.sourceId]);
+
+  // Auto-Solve presses this card's own Skip, through the button and every guard
+  // it has, so the employer-site read and the not-recorded-as-seen handling
+  // still happen. The ack says whether the button could be pressed at all.
+  useEffect(() => {
+    const onSkipRequest = (event) => {
+      const detail = event.detail || {};
+      if (detail.hubId !== data.hubId || detail.sourceId !== data.sourceId) return;
+      const button = skipButtonRef.current;
+      const pressable = !!button && !button.disabled && !resolveInFlightRef.current;
+      document.dispatchEvent(new CustomEvent('job-source-skip-ack', {
+        detail: { hubId: detail.hubId, sourceId: detail.sourceId, requestId: detail.requestId, pressed: pressable },
+      }));
+      if (pressable) button.click();
+    };
+    document.addEventListener('job-source-skip-request', onSkipRequest);
+    return () => document.removeEventListener('job-source-skip-request', onSkipRequest);
   }, [data.hubId, data.sourceId]);
 
   // Stop an in-flight blocked-query walk from the owning hub's "Stop solving"
@@ -1747,6 +1781,16 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
   // visible and informational.
   const hubLocked = useStore(
     useCallback((s) => !!s.nodeLookup.get(data.hubId)?.data?.locked, [data.hubId])
+  );
+  // Auto-Solve's verdict for this source on the hub's current run: shown so a
+  // source it left for the person reads "Needs you" rather than looking idle.
+  const autoSolveState = useStore(
+    useCallback((s) => {
+      const hub = s.nodeLookup.get(data.hubId)?.data;
+      const record = hub?.autoSolve;
+      if (!record || record.runId !== (hub?.jobRunId || null)) return null;
+      return record.sources?.[data.sourceId]?.state || null;
+    }, [data.hubId, data.sourceId])
   );
   // Automatic provider-only recovery deliberately pauses before the final
   // post-filter recovery checkpoint. Its manifest has no provider marker and
@@ -2008,6 +2052,11 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           </div>
         </div>
       </div>
+      {warning && (autoSolveState === 'needs-you' || autoSolveState === 'stalled' || autoSolveState === 'failed') && (
+        <div className="px-2.5 pb-1 text-[9px] font-semibold text-amber-300" role="status">
+          {autoSolveState === 'stalled' ? 'Needs you: stopped recovering' : 'Needs you'}
+        </div>
+      )}
       {(isError || isSkipped) && warningLabel && <div className="px-2.5 pb-1.5 text-[8px] leading-snug text-white/50 break-words">
         {warningLabel}
       </div>}

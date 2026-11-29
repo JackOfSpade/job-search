@@ -2,7 +2,13 @@
 // per-source scrape pace, the liveness beat and in-flight marker, the console/network
 // noise filter, run resets and the public snapshot getter.
 
-import { manualScraperTelemetry, activitySinkState } from './scrapeState.js';
+import {
+  manualScraperTelemetry,
+  activitySinkState,
+  currentScrapeCall,
+  effectiveSourceId,
+  sourceSlot,
+} from './scrapeState.js';
 import { logger } from '../../../logger.js';
 
 // Sizes of the recency windows kept in the telemetry below.
@@ -536,9 +542,11 @@ export function recordManualScraperTelemetry(event, { updateActive = true } = {}
     manualScraperTelemetry.events.push(entry);
     if (manualScraperTelemetry.events.length > EVENT_RING_MAX) manualScraperTelemetry.events.shift();
   }
-  // Sources run strictly sequentially, so the last phase to name a source names
-  // the source every subsequent overlay paint belongs to. This is what lets the
-  // beat below carry a sourceId without threading one through ~30 call sites.
+  // Outside a scrape call, the last phase to name a source names the source
+  // every subsequent write belongs to; this is the fallback that lets the beat
+  // below carry a sourceId without threading one through ~30 call sites. Inside
+  // a call, the call's own sourceId wins (see effectiveSourceId), so two
+  // platforms scraping at once cannot reassign each other's writes.
   if (entry.sourceId) manualScraperTelemetry.currentSourceId = entry.sourceId;
   if (ORIGIN_PHASES.has(entry.phase)) pushOriginRow(entry);
   // The 30-slot `events` ring is a recency window: after a source-wide detail
@@ -562,9 +570,20 @@ export function recordManualScraperTelemetry(event, { updateActive = true } = {}
   // expandDescriptions), so without a reset here `active` stays pinned to
   // whatever the main run last recorded — naming the WRONG source while a
   // different one silently recovers.
-  manualScraperTelemetry.active = ACTIVE_CONTEXT_RESET_PHASES.has(entry.phase)
+  const active = ACTIVE_CONTEXT_RESET_PHASES.has(entry.phase)
     ? entry
     : { ...(manualScraperTelemetry.active || {}), ...entry };
+  manualScraperTelemetry.active = active;
+  // The row's own source slot gets the same rule applied to ITS previous value,
+  // so a report of two platforms running at once can name each one's current
+  // phase without one platform's fields merged into the other's. The flat field
+  // keeps its meaning for a single sequential run.
+  const activeSlot = sourceSlot(entry.sourceId || effectiveSourceId());
+  if (activeSlot) {
+    activeSlot.active = ACTIVE_CONTEXT_RESET_PHASES.has(entry.phase)
+      ? entry
+      : { ...(activeSlot.active || {}), ...entry };
+  }
   return entry;
 }
 
@@ -606,10 +625,52 @@ export function recordIssuedManualQuery(executedQueries, entry, navigationIssued
 // inherited rather than live. `ts` already tells a reader this is over; keep
 // only phase + ts and drop every field that names a specific source's
 // in-progress state.
+// Active phases that mean "this source is not running any more". Used by the
+// scrape-call aware clear below to decide whether the shared flat phase may move.
+const TERMINAL_ACTIVE_PHASES = new Set(['idle', 'finished', 'aborted', 'disabled']);
+
 export function clearManualScraperTelemetry(status = 'idle') {
-  manualScraperTelemetry.active = manualScraperTelemetry.active
-    ? { phase: status, ts: Date.now() }
-    : null;
+  const call = currentScrapeCall();
+  const ended = { phase: status, ts: Date.now() };
+  const finishFlat = () => {
+    manualScraperTelemetry.active = manualScraperTelemetry.active ? { ...ended } : null;
+  };
+  if (!call) {
+    finishFlat();
+    return;
+  }
+  // Inside a call, finish the sources THIS call visited and leave a concurrent
+  // call's slots alone.
+  for (const id of call.visitedSourceIds) {
+    const slot = sourceSlot(id);
+    if (slot && slot.active) slot.active = { ...ended };
+  }
+  // A call that never named a source owns nothing a concurrent run could hold
+  // (an empty probe, or one that bailed before its first row), so it closes the
+  // flat phase exactly as an outside-call clear does.
+  if (!call.sourceId) {
+    finishFlat();
+    return;
+  }
+  // The flat phase is shared, so it may only move when no OTHER source still
+  // holds a live phase.
+  const otherSourceLive = Object.entries(manualScraperTelemetry.sources || {}).some(([id, slot]) => (
+    id !== call.sourceId && slot.active && !TERMINAL_ACTIVE_PHASES.has(slot.active.phase)
+  ));
+  if (!otherSourceLive) finishFlat();
+}
+
+// The browser of a slot that is still running, newest launch first — a report of
+// two platforms must name a Chrome that is actually up, not whichever launch
+// happened to write the shared flat field last.
+function runningSlotBrowser() {
+  let best = null;
+  for (const slot of Object.values(manualScraperTelemetry.sources || {})) {
+    const browser = slot.browser;
+    if (!browser || browser.running !== true) continue;
+    if (!best || (Number(browser.launchedAt) || 0) >= (Number(best.launchedAt) || 0)) best = browser;
+  }
+  return best;
 }
 
 export function getManualScraperTelemetry() {
@@ -626,10 +687,30 @@ export function getManualScraperTelemetry() {
     // `paused` was tracked on every ~500ms waitIfPaused poll but dropped here,
     // so a scrape a user had deliberately paused reported as a hang — with the
     // pause button, and the reason for the silence, invisible in a FULL report.
-    paused: manualScraperTelemetry.paused,
+    // True when ANY source is paused: with two platforms running, the report must
+    // not say "not paused" while the other one is waiting on the user.
+    paused: manualScraperTelemetry.paused === true
+      || Object.values(manualScraperTelemetry.sources || {}).some(slot => slot.paused === true),
     beat: manualScraperTelemetry.beat ? { ...manualScraperTelemetry.beat } : null,
     inFlight: manualScraperTelemetry.inFlight ? { ...manualScraperTelemetry.inFlight } : null,
-    browser: manualScraperTelemetry.browser ? { ...manualScraperTelemetry.browser } : null,
+    browser: (() => {
+      // Prefer a source's browser that is still running, so a report never names
+      // a closed Chrome while another platform's is up.
+      const running = runningSlotBrowser();
+      if (running) return { ...running };
+      return manualScraperTelemetry.browser ? { ...manualScraperTelemetry.browser } : null;
+    })(),
+    // Per-source view of the same fields. Defensive copies: a caller must not be
+    // able to mutate the live slots the scrape loop writes into.
+    bySource: Object.fromEntries(Object.entries(manualScraperTelemetry.sources || {}).map(([id, slot]) => [id, {
+      active: slot.active ? { ...slot.active } : null,
+      paused: slot.paused === true,
+      beat: slot.beat ? { ...slot.beat } : null,
+      inFlight: slot.inFlight ? { ...slot.inFlight } : null,
+      browser: slot.browser ? { ...slot.browser } : null,
+      consoleLogs: slot.consoleLogs.map(e => ({ ...e })),
+      networkErrors: slot.networkErrors.map(e => ({ ...e })),
+    }])),
     // Defensive copies here too: the report and any caller must not be able to
     // mutate the live rings the next pace hook writes into.
     // A pace record also holds nested counters (checkInput, panelInterrupts,
@@ -655,9 +736,11 @@ export function getManualScraperTelemetry() {
  * without a live page. Exported for tests only.
  */
 export function recordActivityBeat(state) {
+  const call = currentScrapeCall();
+  const sourceId = effectiveSourceId();
   const beat = {
     ts:         Date.now(),
-    sourceId:   manualScraperTelemetry.currentSourceId || null,
+    sourceId,
     srcName:    state?.srcName ?? null,
     status:     state?.status ?? null,
     // By default every different overlay message is a meaningful progress
@@ -671,21 +754,36 @@ export function recordActivityBeat(state) {
     tabLayout: state?.tabLayout === 'results-and-details' ? 'results-and-details' : 'single-page',
   };
   manualScraperTelemetry.beat = beat;
+  const slot = sourceSlot(sourceId);
+  if (slot) slot.beat = beat;
   // Throttled so a scroll loop cannot flood the renderer, but ordinary callers
   // still emit a changed status immediately because the fallback key is status.
   // Tight loops opt into a stable key when their changing count is not a new
   // semantic step.
-  if (!activitySinkState.sink) return beat;
-  const changed = beat.activityKey !== activitySinkState.lastEmitKey;
-  if (changed || Date.now() - activitySinkState.lastEmitAt >= ACTIVITY_SINK_MIN_INTERVAL_MS) {
-    activitySinkState.lastEmitAt = Date.now();
-    activitySinkState.lastEmitKey = beat.activityKey;
-    try { activitySinkState.sink(beat); } catch { /* a reporting sink must never break a scrape */ }
+  // The sink and its throttle state belong to ONE run: a scrape call carries its
+  // own in its call store, so a second run's beats can never be swallowed by the
+  // first, and one run finishing cannot clear the other's sink. Outside any call
+  // the global fallback sink (setActivitySink) is used, exactly as before.
+  const sink = call ? call.sink : activitySinkState.sink;
+  if (typeof sink !== 'function') return beat;
+  const lastEmitAt = call ? (Number(call.sinkLastEmitAt) || 0) : activitySinkState.lastEmitAt;
+  const lastEmitKey = call ? call.sinkLastEmitKey : activitySinkState.lastEmitKey;
+  const changed = beat.activityKey !== lastEmitKey;
+  if (changed || Date.now() - lastEmitAt >= ACTIVITY_SINK_MIN_INTERVAL_MS) {
+    const now = Date.now();
+    if (call) {
+      call.sinkLastEmitAt = now;
+      call.sinkLastEmitKey = beat.activityKey;
+    } else {
+      activitySinkState.lastEmitAt = now;
+      activitySinkState.lastEmitKey = beat.activityKey;
+    }
+    try { sink(beat); } catch { /* a reporting sink must never break a scrape */ }
   }
   return beat;
 }
 
-/** Install the renderer activity sink. Exported for tests; runs set it via scrapeManualSources. */
+/** Install the global activity sink. Exported for tests and direct callers. */
 export function setActivitySink(sink) {
   activitySinkState.sink = typeof sink === 'function' ? sink : null;
   activitySinkState.lastEmitAt = 0;
@@ -703,7 +801,13 @@ export function setActivitySink(sink) {
  */
 export async function withInFlight(label, detail, run) {
   const started = Date.now();
-  manualScraperTelemetry.inFlight = { label, detail: detail || null, since: started };
+  const sourceId = effectiveSourceId();
+  // The marker names its source so a finishing run can tell its own marker from
+  // a concurrently running platform's.
+  const marker = { label, detail: detail || null, since: started, sourceId: sourceId || null };
+  manualScraperTelemetry.inFlight = marker;
+  const slot = sourceSlot(sourceId);
+  if (slot) slot.inFlight = marker;
   const warn = setTimeout(() => {
     logger.warn(`[BrowserScraper] still awaiting ${label}${detail ? ` (${detail})` : ''} after ${Math.round(IN_FLIGHT_WARN_MS / 1000)}s — the page may be unresponsive; puppeteer gives up on a wedged evaluate at 180s and this step is then retried`);
   }, IN_FLIGHT_WARN_MS);
@@ -711,7 +815,11 @@ export async function withInFlight(label, detail, run) {
     return await run();
   } finally {
     clearTimeout(warn);
-    manualScraperTelemetry.inFlight = null;
+    // Clear only what THIS step set: with two platforms running, the flat marker
+    // may already belong to the other one, and clearing it blind would hide a
+    // step that is still awaited.
+    if (manualScraperTelemetry.inFlight === marker) manualScraperTelemetry.inFlight = null;
+    if (slot && slot.inFlight === marker) slot.inFlight = null;
   }
 }
 
@@ -722,6 +830,13 @@ export async function withInFlight(label, detail, run) {
 export function resetManualScraperDiagnostics() {
   manualScraperTelemetry.consoleLogs = [];
   manualScraperTelemetry.networkErrors = [];
+  // The per-source buffers hold the same entries, so a reset that emptied only
+  // the flat arrays would let a report print the previous run's console noise
+  // under a source heading.
+  for (const slot of Object.values(manualScraperTelemetry.sources || {})) {
+    slot.consoleLogs = [];
+    slot.networkErrors = [];
+  }
   manualScraperTelemetry.fieldAnomalies = [];
   manualScraperTelemetry.googleApplyCapture = null;
 }
@@ -746,6 +861,9 @@ export function resetManualScraperTelemetry() {
   manualScraperTelemetry.beat = null;
   manualScraperTelemetry.inFlight = null;
   manualScraperTelemetry.currentSourceId = null;
+  // Per-source slots are run-scoped too: a stale slot would keep a previous
+  // run's running browser and console buffers visible to every later report.
+  manualScraperTelemetry.sources = {};
   // Cleared at the RUN boundary, not at teardown: a report written after a run
   // finishes should still show which Chrome that run used and that it closed,
   // but a NEW run must not display the previous run's process as its own.

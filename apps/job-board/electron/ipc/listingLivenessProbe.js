@@ -221,18 +221,20 @@ export async function waitForIndeedVerification(page, firstResponse, {
 }
 
 async function defaultIndeedVisit(url, { signal, job, rules }) {
-  const { closeOwnedBrowserProcess, closeStealthBrowser,
-    findSharedProfileChromePath, getUserDataDir, launchWithProfileLockRetry,
-    reserveSharedProfile } = await import('../../../../shared/electron/ipc/stealthBrowser.js');
+  const { closeOwnedBrowserProcess,
+    findSharedProfileChromePath, launchWithProfileLockRetry,
+    reserveProfile } = await import('../../../../shared/electron/ipc/stealthBrowser.js');
+  const { ensurePlatformProfile } = await import('../../../../shared/electron/ipc/platformProfiles.js');
   const { getChallengeSignals: getIndeedChallengeSignals } = await import('../../../../shared/electron/extractors/indeedChallenge.js');
   const { scrapeFingerprintPolicy } = await import('../../../../shared/electron/ipc/browser/manualScraper/scrapeBrowser.js');
   let releaseReservation; let browser; let page;
   try {
-    await closeStealthBrowser(false);
+    // Indeed has its own folder and slot: the shared singleton (used by the
+    // other sources) is neither needed nor closed here.
     aborted(signal);
-    releaseReservation = reserveSharedProfile('listing-liveness-indeed');
+    releaseReservation = reserveProfile('indeed', 'listing-liveness-indeed');
     const executablePath = await abortable(findSharedProfileChromePath(), signal);
-    const userDataDir = await abortable(getUserDataDir(), signal);
+    const userDataDir = await abortable(ensurePlatformProfile('indeed'), signal);
     browser = await launchWithProfileLockRetry(prepareBackgroundScrapeLaunchOptions({
       headless: false, executablePath, userDataDir,
       ignoreDefaultArgs: ['--enable-automation'],
@@ -297,7 +299,13 @@ export function createListingLivenessProbe({
   job, visitLinkedIn = defaultLinkedInVisit, visitIndeed = defaultIndeedVisit,
   visitZipRecruiter = defaultZipRecruiterVisit, fetchDiceHtml = defaultHtmlFetch,
   fetchGenericHtml = defaultHtmlFetch,
-  withProfileLock = withSharedProfileLock, paceLinkedIn = pacedLinkedIn,
+  withProfileLock = withSharedProfileLock,
+  // Indeed runs on its own folder, so it queues on the Indeed lock, not the shared one.
+  withIndeedProfileLock = async (fn, lockSignal, label) => {
+    const { withProfileLock: lockProfile } = await import('../../../../shared/electron/ipc/platformProfiles.js');
+    return lockProfile('indeed', fn, lockSignal, label);
+  },
+  paceLinkedIn = pacedLinkedIn,
   rulesFor = key => LISTING_LIVENESS_RULES[key], now = Date.now,
   lockWaitMs = LISTING_PROBE_LOCK_WAIT_MS, visitMs = LISTING_PROBE_VISIT_MS,
 } = {}) {
@@ -306,15 +314,16 @@ export function createListingLivenessProbe({
     const kind = hostKind(url);
     if (!kind) return unknown('unobservable');
     aborted(signal);
-    const { getSharedProfileReservationInfo } = await import('../../../../shared/electron/ipc/stealthBrowser.js');
-    if (getSharedProfileReservationInfo()) return unknown('profile-reserved');
+    const { getSharedProfileReservationInfo, getProfileReservationInfo } = await import('../../../../shared/electron/ipc/stealthBrowser.js');
+    if ((kind === 'indeed' ? getProfileReservationInfo('indeed') : getSharedProfileReservationInfo())) return unknown('profile-reserved');
     let lock;
     try {
-      // Guest cadence may wait; the shared profile is held only for the visit.
+      // Guest cadence may wait; the profile lock (Indeed's own for Indeed, the
+      // shared one otherwise) is held only for the visit.
       if (kind === 'linkedin') await paceLinkedIn(signal, now);
       aborted(signal);
       lock = withDeadlineSignal(signal, Math.min(LISTING_PROBE_LOCK_WAIT_MS, lockWaitMs), 'listing-lock-timeout');
-      return await withProfileLock(async () => {
+      return await (kind === 'indeed' ? withIndeedProfileLock : withProfileLock)(async () => {
         aborted(lock.signal);
         // The wait deadline covers queueing only; the visit gets its own budget.
         lock.close();

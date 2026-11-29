@@ -8292,6 +8292,38 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
         lines.push('  - This process is separate from the stealthBrowser singleton and holds the SHARED profile directory, so the singleton-derived browser line elsewhere in this report can read "not running" while this one is live.');
       }
     }
+    // ── Per-platform rows ────────────────────────────────────────────────────
+    // The lines above describe the SHARED flat record, which can only name one
+    // platform at a time. When two platforms scrape at once, name each one: its
+    // own Chrome, its own beat and its own pause state, so a paused Indeed walk
+    // is not read as a hung ZipRecruiter (or vice versa).
+    {
+      const INACTIVE_PHASES = new Set(['idle', 'finished', 'aborted', 'disabled']);
+      const bySource = browserScrape?.bySource && typeof browserScrape.bySource === 'object' ? browserScrape.bySource : {};
+      const concurrent = Object.entries(bySource).filter(([, slot]) => (
+        slot?.browser?.running === true
+        || (slot?.active?.phase && !INACTIVE_PHASES.has(slot.active.phase))
+      ));
+      if (concurrent.length >= 2) {
+        for (const [sourceId, slot] of concurrent) {
+          const srcBrowser = slot.browser;
+          const label = slot.beat?.srcName || slot.active?.srcName || sourceId;
+          const browserBits = [
+            srcBrowser ? (srcBrowser.running ? 'running' : 'closed') : 'no Chrome recorded',
+            srcBrowser ? 'Chrome' : null,
+            srcBrowser?.pid ? `pid ${srcBrowser.pid}` : null,
+          ].filter(Boolean).join(' ');
+          const beatAge = slot.beat?.ts
+            ? `${Math.max(0, Math.round((Date.now() - slot.beat.ts) / 1000))}s ago`
+            : 'none recorded';
+          const bits = [browserBits, `beat ${beatAge}`, slot.paused === true ? 'paused' : 'not paused'];
+          if (slot.inFlight) {
+            bits.push(`awaiting an operation for ${compactElapsedDuration(Math.max(0, Date.now() - (slot.inFlight.since || Date.now())))}`);
+          }
+          lines.push(`- Platform ${label}: ${bits.join(' · ')}`);
+        }
+      }
+    }
     const allScrapeEvents = browserScrape.events || [];
     // Per-listing extraction misses and confirmed unavailable details are the
     // actionable recovery evidence, not ordinary progress. A multi-source run
@@ -8763,7 +8795,10 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
       for (const e of networkErrors.slice(-20)) {
         const ageS = Math.max(0, Math.round((Date.now() - e.ts) / 1000));
         const detail = e.status ? `HTTP ${e.status}` : closeReportDiagnostic(e.errorText, 'recorded');
-        lines.push(`- [-${ageS}s] ${e.method} ${reportUrl(e.url, '(unrecorded)')} → ${detail}`);
+        // With two platforms scraping at once these rings interleave, so each row
+        // names the source whose page produced it.
+        const sourceTag = e.sourceId ? `[${e.sourceId}] ` : '';
+        lines.push(`- [-${ageS}s] ${sourceTag}${e.method} ${reportUrl(e.url, '(unrecorded)')} → ${detail}`);
       }
     }
     if (consoleLogs.length > 0) {
@@ -8774,7 +8809,8 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
         // console provenance while avoiding opaque provider/challenge tokens.
         const tail = e.url ? reportUrl(e.url, '', 180).split('/').pop() : '';
         const src = e.url ? ` (${tail.slice(0, 60)}${tail.length > 60 ? '…' : ''}${e.line != null ? `:${e.line}` : ''})` : '';
-        lines.push(`- [-${ageS}s] [${e.type}] ${closeReportDiagnostic(e.text, 'recorded')}${src}`);
+        const sourceTag = e.sourceId ? `[${e.sourceId}] ` : '';
+        lines.push(`- [-${ageS}s] ${sourceTag}[${e.type}] ${closeReportDiagnostic(e.text, 'recorded')}${src}`);
       }
     }
   }

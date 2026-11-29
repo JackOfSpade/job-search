@@ -29,6 +29,11 @@
  *            Coordinator runs only. What the post-gather screen decided for
  *            each member brief about a listing already written (or dropped
  *            from the run). It has no `job`; a reader that expects one skips it.
+ *   withdraw { key, runId, sourceId, reason? }
+ *            The run takes back a listing it wrote: a later Solve replaced
+ *            the source's set, or found the listing closed. It has no `job`.
+ *            The reader takes that run's card down; a later listing record
+ *            of the same key brings it back.
  *   status   { code, runId?, sourceId?, ... }
  *            What the Search side is doing ("Glassdoor query 3 of 10", "Indeed
  *            stopped for a check"). Shown read-only by the reader; never a
@@ -74,7 +79,12 @@ import { listingContentText, listingHasText } from '../../src/utils/listingConte
 import { folderStateFileIn, jobStreamsStore } from '../bigquery/bigQueryFolderPaths.js';
 
 export const JOB_LISTING_STREAM_VERSION = 1;
-export const JOB_LISTING_STREAM_RECORD_TYPES = Object.freeze(['listing', 'update', 'status', 'member-outcomes']);
+export const JOB_LISTING_STREAM_RECORD_TYPES = Object.freeze(['listing', 'update', 'status', 'member-outcomes', 'withdraw']);
+/**
+ * The content mark the send index keeps for a withdrawn key, in place of its
+ * last listing's mark: a later send of the same listing is then new again.
+ */
+export const JOB_LISTING_WITHDRAWN_MARK = 'withdrawn';
 /** Day files older than this are removed (about 30 days). */
 export const JOB_LISTING_STREAM_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 /** Most records one read returns, so a long backlog is taken in steps. */
@@ -254,6 +264,16 @@ function normalizeRecord(record, at) {
     if (typeof record.code !== 'string' || !record.code) return null;
     const { v: _v, type: _type, at: _at, ...rest } = record;
     return { ...base, ...rest };
+  }
+  if (record.type === 'withdraw') {
+    if (typeof record.key !== 'string' || !record.key) return null;
+    return {
+      ...base,
+      key: record.key,
+      runId: typeof record.runId === 'string' ? record.runId : null,
+      sourceId: typeof record.sourceId === 'string' ? record.sourceId : null,
+      ...(typeof record.reason === 'string' && record.reason ? { reason: record.reason.slice(0, 60) } : {}),
+    };
   }
   if (record.type === 'member-outcomes') {
     const members = normalizeJobListingStreamMembers(record.members);
@@ -614,6 +634,11 @@ function indexDelta(scanned) {
       const known = runs[record.runId];
       runs[record.runId] = known ? [known[0] < day ? known[0] : day, known[1] > day ? known[1] : day] : [day, day];
       if (record.type === 'status' && record.code === 'run-started') (started[day] ||= new Set()).add(record.runId);
+    }
+    if (record.type === 'withdraw' && typeof record.key === 'string') {
+      // In read order, so a listing sent again after it was withdrawn reads as new.
+      (marks[day] ||= {})[record.key] = JOB_LISTING_WITHDRAWN_MARK;
+      continue;
     }
     if (record.job && typeof record.key === 'string') {
       if (listingHasText(record.job)) (text[day] ||= new Set()).add(record.key);

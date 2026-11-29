@@ -16,7 +16,7 @@ import {
 import { EventLogger } from '../../../../../shared/src/utils/EventLogger';
 
 /** One request, one terminal reply, correlated by request id. Unanswered means no card was listening. */
-function requestSolve(hubId, sourceId) {
+export function requestSolve(hubId, sourceId, { auto = false } = {}) {
   return new Promise((resolve) => {
     const requestId = globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     let acked = false;
@@ -39,14 +39,35 @@ function requestSolve(hubId, sourceId) {
     document.addEventListener('job-source-solve-ack', onAck);
     document.addEventListener('job-source-solve-done', onDone);
     // The card acks synchronously during this dispatch.
-    document.dispatchEvent(new CustomEvent('job-source-solve-request', { detail: { hubId, sourceId, requestId } }));
+    document.dispatchEvent(new CustomEvent('job-source-solve-request', { detail: { hubId, sourceId, requestId, ...(auto ? { auto: true } : {}) } }));
     if (!acked) settle('not-delivered');
   });
 }
 
+/**
+ * Press a source card's own Skip. Resolves 'pressed' once the card has pressed
+ * it, 'not-pressable' when the button was disabled, 'not-delivered' when no
+ * card answered. The card acks synchronously during the dispatch.
+ */
+export function requestSkip(hubId, sourceId) {
+  const requestId = globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  let answer = 'not-delivered';
+  const onAck = (event) => {
+    const d = event.detail || {};
+    if (d.hubId === hubId && d.requestId === requestId) answer = d.pressed ? 'pressed' : 'not-pressable';
+  };
+  document.addEventListener('job-source-skip-ack', onAck);
+  try {
+    document.dispatchEvent(new CustomEvent('job-source-skip-request', { detail: { hubId, sourceId, requestId } }));
+  } finally {
+    document.removeEventListener('job-source-skip-ack', onAck);
+  }
+  return answer;
+}
+
 export function useCoordinatorSolveAll({
   id, getNode, scrapeWarningsRef, sourceIds, ensureBlockedSourceCards, addToast, guard, updateGlobal,
-  hubState, jobRunId, automaticSolveRunId, scrapeWarnings,
+  hubState, jobRunId, automaticSolveRunId, scrapeWarnings, autoSolveRunId = null,
 }) {
   const abortRef = useRef(false);
   const runningRef = useRef(false);
@@ -151,7 +172,8 @@ export function useCoordinatorSolveAll({
   // Solve does. So Solve is pressed once per run without the person, after the same rest the
   // scan gives a refusal. A check that needs a person is never started this way.
   const automaticRunRef = useRef(null);
-  const automaticDue = automaticDescriptionSolveDue({
+  // Auto-Solve owns this run's unattended presses, including this rest-then-retry.
+  const automaticDue = autoSolveRunId !== jobRunId && automaticDescriptionSolveDue({
     hubState, jobRunId, attemptedRunId: automaticSolveRunId, warnings: scrapeWarnings,
   });
   useEffect(() => {

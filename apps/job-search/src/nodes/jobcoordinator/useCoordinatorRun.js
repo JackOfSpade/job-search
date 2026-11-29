@@ -24,6 +24,7 @@ import { createManualAiRunId, normalizeResumeProfileFingerprint, prepareMemberRu
 import { isNodeDeletedAbort } from '../../../../../shared/src/hooks/useEpochCancellation';
 import { applySourceSkipToPendingCoverage } from '../../../../../shared/src/utils/jobSearchSourceCoverage';
 import { createRunOwnershipGuard } from '../../utils/runOwnership';
+import { nextPendingWithdraws, withdrawsToSend } from '../../utils/jobSourceResolveMerge';
 import { admitCoordinatorMembers } from './admission';
 import { buildResumePayload, changedBriefMemberIds, COORDINATOR_BRIEF_CHANGED_NOTE, coordinatorQuitDisposition, frozenResumeMembers, isOwnIncompleteOffer } from './recovery';
 import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource, isScanDateStallUnexpected, stalledMemberSources } from './coverage';
@@ -72,26 +73,45 @@ export function useCoordinatorRun({
     }));
   }, [id]);
 
-  const sendListings = useCallback(async ({ jobs, jobRunId, finished = false }) => {
+  const sendListings = useCallback(async ({ jobs, jobRunId, finished = false, withdrawKeys = null, withdrawReason = null }) => {
     if (!canvasFilePath || !jobRunId || !window.electronAPI?.sendSearchListings) return null;
     const live = getNode(id)?.data || {};
     const members = Array.isArray(live.memberSnapshots) ? live.memberSnapshots : [];
-    const result = await window.electronAPI.sendSearchListings({
-      canvasFilePath, nodeId: id, runId: jobRunId, jobs, finished,
-      members,
-      run: {
-        careerSnapshotId: live.careerSnapshotId || null,
-        jobPreferences: '',
-        jobPreferencePlan: null,
-        canonicalLocation: '',
-        locationSnapshot: null,
-        members: memberRunInputs(members),
-      },
-    });
-    if (result?.success === false) throw new Error(result.error || 'The listings could not be sent to the Job Board.');
-    EventLogger.log(`[JobCoordinator][${id}] listings sent run=${jobRunId} new=${result?.listings ?? '?'} updated=${result?.updates ?? '?'} total=${result?.sent ?? '?'}`);
+    // Withdraws an earlier send could not deliver go out with this one.
+    const withdraws = withdrawsToSend(live.pendingWithdraws, jobRunId, withdrawKeys, withdrawReason);
+    const settleWithdraws = (patch) => {
+      if (withdraws.keys.length === 0) return;
+      updateGlobal(id, (node) => {
+        const saved = node?.data?.pendingWithdraws || null;
+        const next = nextPendingWithdraws(saved, jobRunId, patch);
+        if (!saved && !next) return null;
+        return { pendingWithdraws: next };
+      });
+    };
+    let result;
+    try {
+      result = await window.electronAPI.sendSearchListings({
+        canvasFilePath, nodeId: id, runId: jobRunId, jobs, finished,
+        ...(withdraws.keys.length > 0 ? { withdrawKeys: withdraws.keys, withdrawReason: withdraws.reason } : {}),
+        members,
+        run: {
+          careerSnapshotId: live.careerSnapshotId || null,
+          jobPreferences: '',
+          jobPreferencePlan: null,
+          canonicalLocation: '',
+          locationSnapshot: null,
+          members: memberRunInputs(members),
+        },
+      });
+      if (result?.success === false) throw new Error(result.error || 'The listings could not be sent to the Job Board.');
+    } catch (error) {
+      settleWithdraws({ failedReasons: withdraws.reasons });
+      throw error;
+    }
+    settleWithdraws({ sentKeys: withdraws.keys });
+    EventLogger.log(`[JobCoordinator][${id}] listings sent run=${jobRunId} new=${result?.listings ?? '?'} updated=${result?.updates ?? '?'}${result?.withdrawn ? ` withdrawn=${result.withdrawn}` : ''} total=${result?.sent ?? '?'}`);
     return result;
-  }, [canvasFilePath, getNode, id]);
+  }, [canvasFilePath, getNode, id, updateGlobal]);
 
   /**
    * The end of a run. Reads everything from the node and the refs, so the same

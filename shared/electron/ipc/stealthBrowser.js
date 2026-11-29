@@ -59,6 +59,20 @@ export async function getUserDataDir() {
   return _userDataDir;
 }
 
+/**
+ * Folder path for a platform profile, synchronously (no mkdir, no seeding).
+ *
+ * 'shared' is the one folder every platform except Indeed still uses; 'indeed'
+ * is its own folder, so Indeed's Chrome and the shared singleton can run at the
+ * same time. platformProfiles.js layers seeding and locking on top of this and
+ * is the module callers should normally go through.
+ */
+export function platformProfileDirPath(profileId) {
+  if (profileId === 'shared') return browserDataDirPath();
+  if (profileId === 'indeed') return path.join(path.dirname(browserDataDirPath()), 'browser-data-indeed');
+  throw new Error(`Unknown browser profile id: ${profileId}`);
+}
+
 // Launch switch that turns Chrome's own browser-level sign-in off. Every Chrome
 // the app starts on the shared profile must carry it.
 //
@@ -80,8 +94,18 @@ export function withBrowserSigninOffArgs(args) {
     : [...list, ...BROWSER_SIGNIN_OFF_ARGS];
 }
 
+// Which app-owned folder a launch targets. Both app folders are recognised so
+// tab-restore cleanup also runs for the Indeed folder; any other path stays
+// "not owned by this app" and is never modified.
+async function ownedProfileDirFor(launchUserDataDir) {
+  if (!launchUserDataDir) return getUserDataDir();
+  const resolved = path.resolve(launchUserDataDir);
+  if (resolved === path.resolve(platformProfileDirPath('indeed'))) return resolved;
+  return getUserDataDir();
+}
+
 export async function prepareSharedBrowserProfileForLaunch(userDataDir) {
-  const result = await clearOwnedBrowserTabRestoreState(userDataDir, await getUserDataDir());
+  const result = await clearOwnedBrowserTabRestoreState(userDataDir, await ownedProfileDirFor(userDataDir));
   if (result.outcome === 'failed' || result.outcome === 'unsafe-path') {
     throw new Error('Could not prepare the app browser tab state for a fresh window. Close its browser windows and retry.');
   }
@@ -197,7 +221,11 @@ let browserExecutablePath = null;
 // browserLaunchPromise already gives launches, now given to closes.
 let browserClosePromise = null;
 
-let sharedProfileReservation = null;
+// One reservation slot per profile folder (see reserveProfile below). The
+// 'shared' slot is the historical sharedProfileReservation, unchanged in
+// behaviour; 'indeed' is its own folder and its own slot.
+const _profileReservations = new Map();
+const PROFILE_RESERVATION_LABELS = Object.freeze({ shared: 'Shared', indeed: 'Indeed' });
 
 // ── Singleton activity snapshot ─────────────────────────────────────────────
 // What made the profile-lock incident hard to diagnose after the fact wasn't
@@ -269,8 +297,9 @@ async function refreshActivitySnapshot(browser) {
 // it may take ownership of it.
 export async function getBrowserSessionResetBlocker() {
   if (isShuttingDown) return 'The browser is shutting down.';
-  if (sharedProfileReservation) {
-    return `Close the ${sharedProfileReservation.reason} browser window before resetting a session.`;
+  const sharedReservation = _profileReservations.get('shared') || null;
+  if (sharedReservation) {
+    return `Close the ${sharedReservation.reason} browser window before resetting a session.`;
   }
   if (browserLaunchPromise) return 'The browser is starting. Wait for it to finish, then try again.';
   if (browserClosePromise) return 'The browser is closing. Wait for it to finish, then try again.';
@@ -289,48 +318,69 @@ export async function getBrowserSessionResetBlocker() {
 }
 
 export function reserveSharedProfile(reason = 'visible-window') {
-  // Only one visible window can hold the shared userDataDir at a time (OS-level
+  return reserveProfile('shared', reason);
+}
+
+/**
+ * Reserve one profile folder for a visible window. `profileId` is 'shared' or
+ * 'indeed'; each has its own slot, so a window on one folder never blocks the
+ * other. Returns the token-checked release closure.
+ */
+export function reserveProfile(profileId, reason = 'visible-window') {
+  const label = PROFILE_RESERVATION_LABELS[profileId];
+  if (!label) throw new Error(`Unknown browser profile id: ${profileId}`);
+  // Only one visible window can hold a profile's userDataDir at a time (OS-level
   // profile lock), so a second reservation while one is already held must not
   // silently overwrite it — the earlier holder (e.g. a job-side captcha-resolve
   // window) is still open, and when the SECOND caller later releases, its release
-  // closure would null out sharedProfileReservation out from under the first
+  // closure would clear the newer reservation out from under the first
   // window, letting assertSharedProfileAvailable wave through a headless launch
   // that races the still-open visible Chrome. Refuse up front instead, so the
   // caller gets this function's own orderly error rather than a launch that
   // collides on the OS lock and fails ~11s later with a cryptic one.
-  if (sharedProfileReservation) {
+  const held = _profileReservations.get(profileId) || null;
+  if (held) {
     throw new Error(
-      `Shared browser profile is already reserved for ${sharedProfileReservation.reason}; ` +
+      `${label} browser profile is already reserved for ${held.reason}; ` +
       `cannot also reserve it for ${reason} until that window closes.`
     );
   }
   const token = Symbol(reason);
-  sharedProfileReservation = {
+  const reservation = {
     token,
     reason,
     since: Date.now(),
   };
-  logger.info(`[StealthBrowser] Shared profile reserved for ${reason}`);
+  _profileReservations.set(profileId, reservation);
+  logger.info(`[StealthBrowser] ${label} profile reserved for ${reason}`);
   return () => {
-    if (sharedProfileReservation?.token !== token) return;
-    const heldMs = Date.now() - sharedProfileReservation.since;
-    logger.info(`[StealthBrowser] Shared profile reservation released for ${reason} (${heldMs}ms)`);
-    sharedProfileReservation = null;
+    const current = _profileReservations.get(profileId) || null;
+    if (current?.token !== token) return;
+    const heldMs = Date.now() - current.since;
+    logger.info(`[StealthBrowser] ${label} profile reservation released for ${reason} (${heldMs}ms)`);
+    _profileReservations.delete(profileId);
+  };
+}
+
+/** Reservation state for one profile folder, or null when it is free. */
+export function getProfileReservationInfo(profileId) {
+  const reservation = _profileReservations.get(profileId) || null;
+  if (!reservation) return null;
+  return {
+    reason: reservation.reason,
+    since: reservation.since,
   };
 }
 
 export function getSharedProfileReservationInfo() {
-  if (!sharedProfileReservation) return null;
-  return {
-    reason: sharedProfileReservation.reason,
-    since: sharedProfileReservation.since,
-  };
+  return getProfileReservationInfo('shared');
 }
 
 function assertSharedProfileAvailable(context) {
-  if (!sharedProfileReservation) return;
+  const held = _profileReservations.get('shared') || null;
+  if (!held) return;
   throw new Error(
-    `Shared browser profile is reserved for ${sharedProfileReservation.reason}; ` +
+    `Shared browser profile is reserved for ${held.reason}; ` +
     `${context} cannot start until that visible browser closes.`
   );
 }
@@ -687,7 +737,13 @@ export async function launchWithProfileLockRetry(launchOpts, context, url = null
       // we've genuinely collided, the alternative is failing this whole
       // source, so making the singleton yield is strictly better. Guard
       // against HEADLESS_SCRAPE_LAUNCH_CONTEXT — see its definition above.
-      if (!askedSingletonToYield && context !== HEADLESS_SCRAPE_LAUNCH_CONTEXT && getStealthBrowserInfo().connected) {
+      // A collision on the Indeed folder says nothing about the shared
+      // singleton: that Chrome owns browser-data-indeed, not browser-data, so
+      // closing the singleton here would only abort unrelated shared-profile
+      // work (and would not free the folder the failed launch needed).
+      const launchTargetsSharedFolder = !launchOpts?.userDataDir
+        || path.resolve(launchOpts.userDataDir) === path.resolve(browserDataDirPath());
+      if (launchTargetsSharedFolder && !askedSingletonToYield && context !== HEADLESS_SCRAPE_LAUNCH_CONTEXT && getStealthBrowserInfo().connected) {
         askedSingletonToYield = true;
         logger.info(`[StealthBrowser] ${context} launch collided with the shared profile — closing the retained idle singleton so it yields the profile`);
         // Never let a failed close replace the profile-lock error we are in the
@@ -1110,13 +1166,28 @@ export async function clearBrowserSession() {
     error.code = 'browser-busy';
     throw error;
   }
+  // A full clear wipes both folders, so both reservations are held for the
+  // duration — shared first, then indeed (the documented lock order).
   const releaseProfileReservation = reserveSharedProfile('clear-browser-session');
+  let releaseIndeedReservation = null;
   try {
+    try {
+      releaseIndeedReservation = reserveProfile('indeed', 'clear-browser-session');
+    } catch (error) {
+      const busy = new Error(error?.message || String(error));
+      busy.code = 'browser-busy';
+      throw busy;
+    }
     await closeStealthBrowser(false);
     const dir = await getUserDataDir();
     await fs.promises.rm(dir, { recursive: true, force: true });
     _userDataDir = null; // reset cache so next launch recreates the dir
+    // Indeed's login lives in its own folder now; a cleared browser session
+    // must not leave Indeed signed in. Its seed marker goes with it, so the
+    // next ensurePlatformProfile re-seeds from the fresh shared folder.
+    await fs.promises.rm(platformProfileDirPath('indeed'), { recursive: true, force: true });
   } finally {
+    if (releaseIndeedReservation) releaseIndeedReservation();
     releaseProfileReservation();
   }
 }
@@ -1158,24 +1229,34 @@ export async function resetPlatformSession(platformId) {
   if (platformId !== 'indeed') {
     return { success: false, code: 'unsupported-platform', reason: 'Only the Indeed session can be reset here.' };
   }
-  const blocker = await getBrowserSessionResetBlocker();
-  if (blocker) return { success: false, code: 'browser-busy', reason: blocker };
+  // Indeed owns its own folder and reservation now. The shared singleton does
+  // not hold that folder, so it is neither waited on nor closed here.
+  const indeedReservation = getProfileReservationInfo('indeed');
+  if (indeedReservation) {
+    return {
+      success: false,
+      code: 'browser-busy',
+      reason: `Close the ${indeedReservation.reason} browser window before resetting a session.`,
+    };
+  }
 
   let browser = null;
   let page = null;
   let cdp = null;
-  const releaseProfileReservation = reserveSharedProfile('platform-session-reset:indeed');
+  const releaseProfileReservation = reserveProfile('indeed', 'platform-session-reset:indeed');
   try {
-    // A retained singleton is normally idle between requests. Close it before
-    // this controlled maintenance launch so Chrome flushes the cookie database
-    // and no second process competes for the profile. The reservation prevents
-    // normal shared-profile callers from launching during this handoff.
-    await closeStealthBrowser(false);
+    // A dedicated Chrome is started on the Indeed folder for this maintenance
+    // run. The reservation keeps other Indeed launches out for the handoff; the
+    // shared profile's retained singleton is left running.
     const executablePath = await findSharedProfileChromePath();
+    // Dynamic import: stealthBrowser forward-exports authWindows, which imports
+    // platformProfiles, so a static import here would close an import cycle.
+    const { ensurePlatformProfile } = await import('./platformProfiles.js');
+    const indeedProfileDir = await ensurePlatformProfile('indeed');
     browser = await launchWithProfileLockRetry({
       headless: 'new',
       executablePath,
-      userDataDir: await getUserDataDir(),
+      userDataDir: indeedProfileDir,
       ignoreDefaultArgs: ['--enable-automation'],
       args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled'],
       ignoreHTTPSErrors: true,

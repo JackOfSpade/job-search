@@ -8,7 +8,7 @@
  */
 import { useEffect } from 'react';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity';
-import { mergeResolvedSourceItems } from '../../utils/jobSourceResolveMerge';
+import { mergeResolvedSourceItems, withdrawnSourceKeys } from '../../utils/jobSourceResolveMerge';
 import { isJobWorkflowDeletionPending } from '../../../../../shared/src/utils/nodeDeletionLifecycle';
 import { isDescriptionRecoveryWarningCode, isJobSourceWarningGating } from '../../../../../shared/src/utils/jobSourceWarningPolicy';
 import { applySourceSkipToPendingCoverage, applySourceSolveToPendingCoverage } from '../../../../../shared/src/utils/jobSearchSourceCoverage';
@@ -106,11 +106,16 @@ export function useCoordinatorSourceEvents({ id, getNode, updateGlobal, refs, se
       });
       pendingJobsRef.current = mergedPending;
       const runId = detail.jobRunId || jobRunIdRef.current || null;
-      if (items.length > 0) {
+      // Rows this Solve replaced or found closed come off the Board too.
+      const withdrawKeys = withdrawnSourceKeys(previous, mergedPending, items, sourceId);
+      if (items.length > 0 || withdrawKeys.length > 0) {
         // What Solve recovered goes to the Board now; the run may stay paused
         // for hours, and the end of the run sends anything this missed.
-        sendListings({ jobs: items.map(item => (item?.source ? item : { ...item, source: sourceId })), jobRunId: runId })
-          .catch(error => EventLogger.error(`[JobCoordinator][${id}] Recovered listings not sent yet; the end of the run sends them:`, error));
+        sendListings({
+          jobs: items.map(item => (item?.source ? item : { ...item, source: sourceId })), jobRunId: runId,
+          ...(withdrawKeys.length > 0 ? { withdrawKeys, withdrawReason: detail.replaceSourceItems ? 'replaced' : 'removed' } : {}),
+        })
+          .catch(error => EventLogger.error(`[JobCoordinator][${id}] Recovered listings not sent yet; the next send or the end of the run sends them:`, error));
       }
       const current = scrapeWarningsRef.current || [];
       const remaining = detail.warning

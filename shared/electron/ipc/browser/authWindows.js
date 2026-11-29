@@ -1,5 +1,6 @@
 import { logger } from '../../logger.js';
-import { closeOwnedBrowserProcess, isBrowserProcessExited, waitForBrowserProcessExit, getStealthBrowser, closeStealthBrowser, getUserDataDir, findSharedProfileChromePath, launchWithProfileLockRetry, reserveSharedProfile, prepareSharedBrowserProfileForLaunch, BROWSER_SIGNIN_OFF_ARGS } from '../stealthBrowser.js';
+import { closeOwnedBrowserProcess, isBrowserProcessExited, waitForBrowserProcessExit, getStealthBrowser, closeStealthBrowser, getUserDataDir, findSharedProfileChromePath, launchWithProfileLockRetry, reserveSharedProfile, reserveProfile, getProfileReservationInfo, prepareSharedBrowserProfileForLaunch, BROWSER_SIGNIN_OFF_ARGS, withBrowserSigninOffArgs } from '../stealthBrowser.js';
+import { profileIdForPlatform, ensurePlatformProfile } from '../platformProfiles.js';
 import { pauseBrowserPool } from '../browserPool.js';
 import { READINESS } from '../scrapeBudget.js';
 import { matchesNoResultsSentinel } from '../antiBotDetector.js';
@@ -1211,10 +1212,61 @@ export async function hasPlatformAuthCookie(platformId) {
  * good cookie already on disk. `known:false` marks exactly that case so the
  * caller can decline to draw a conclusion instead of drawing the wrong one.
  */
+// Indeed reads the cookies of its OWN browser folder, through a short-lived
+// Chrome, never through the shared singleton: the singleton holds `browser-data`
+// and says nothing about whether the Indeed profile is signed in. Tests inject a
+// fake launcher because a real Chrome cannot start in the unit-test runner.
+let _indeedCookieReadLauncher = null;
+export function __setIndeedCookieReadLauncherForTests(fn = null) {
+  _indeedCookieReadLauncher = typeof fn === 'function' ? fn : null;
+}
+
+/**
+ * `{ known, present }` for the Indeed profile's own browser folder.
+ *
+ * The read takes the Indeed slot for its lifetime only (the profile LOCK is the
+ * caller's business — some callers already hold it, and taking it here would
+ * deadlock them). While another Indeed window holds the folder, the cookie store
+ * belongs to that Chrome, so the answer is `known:false` rather than a guess.
+ */
+async function readIndeedProfileAuthCookieState(platformId, names, domains) {
+  if (getProfileReservationInfo('indeed')) return { known: false, present: false };
+  const releaseProfileReservation = reserveProfile('indeed', `auth-cookie-read:${platformId}`);
+  const launch = _indeedCookieReadLauncher
+    || (options => launchWithProfileLockRetry(options, 'indeed-auth-cookie-read'));
+  let browser = null;
+  let page;
+  try {
+    browser = await launch({
+      headless: 'new',
+      // Resolved only for a real launch: the injected test launcher ignores it,
+      // and the lookup is pointless (and can fail) with no Chrome on the box.
+      executablePath: _indeedCookieReadLauncher ? null : await findSharedProfileChromePath(),
+      userDataDir: await ensurePlatformProfile('indeed'),
+      ignoreDefaultArgs: ['--enable-automation'],
+      args: withBrowserSigninOffArgs(['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled']),
+    });
+    page = await browser.newPage();
+    const urls = domains.map(d => `https://${d.replace(/^\./, '')}`);
+    const cookies = await page.cookies(...urls);
+    return { known: true, present: cookieListHasAuth(cookies, names) };
+  } catch (error) {
+    logger.warn(`[StealthBrowser] Indeed auth-cookie read could not run: ${error?.message || error}`);
+    return { known: false, present: false };
+  } finally {
+    if (page) await page.close().catch(() => {});
+    if (browser) {
+      await closeOwnedBrowserProcess(browser, { label: 'Indeed auth-cookie read', gracefulMs: 3_500 }).catch(() => {});
+    }
+    releaseProfileReservation();
+  }
+}
+
 export async function readPlatformAuthCookieState(platformId) {
   const names = PLATFORM_AUTH_COOKIES[platformId];
   const domains = PLATFORM_COOKIE_DOMAINS[platformId];
   if (!names?.length || !domains?.length) return { known: false, present: false };
+  if (profileIdForPlatform(platformId) === 'indeed') return readIndeedProfileAuthCookieState(platformId, names, domains);
   let page;
   try {
     const browser = await getStealthBrowser();
@@ -1300,10 +1352,14 @@ export async function openLoginWindow(platformId, sender = null, signal = null) 
   let releaseProfileReservation = null;
   let loginBrowser = null;
 
+  // Indeed's login window opens on Indeed's OWN folder under Indeed's own
+  // reservation; every other platform keeps the shared folder and its
+  // reservation exactly as before.
+  const profileId = profileIdForPlatform(platformId);
   try {
     // Reservation itself can throw. Keep it inside this diagnostic/cleanup
     // boundary so a failed handoff never becomes an invisible leaked state.
-    releaseProfileReservation = reserveSharedProfile(`login-window:${platformId}`);
+    releaseProfileReservation = reserveProfile(profileId, `login-window:${platformId}`);
     const executablePath = await findSharedProfileChromePath();
     logger.info(`[StealthBrowser] Opening login window for ${platformId} (executable: ${executablePath})`);
 
@@ -1314,10 +1370,20 @@ export async function openLoginWindow(platformId, sender = null, signal = null) 
     // (launch login → then close singleton) produced a window that looked
     // logged-out even after a successful prior login, and post-login cookies
     // didn't always reach disk in time for verifyPlatformLogin.
-    await closeStealthBrowser();
+    // The Indeed folder is not the singleton's folder, so a login on it leaves
+    // the shared singleton running.
+    if (profileId !== 'indeed') await closeStealthBrowser();
+    // Seeded on demand so the very first Indeed login already sees the shared
+    // profile's cookies (that is what makes the copy worth doing).
+    const userDataDir = profileId === 'indeed'
+      ? await ensurePlatformProfile('indeed')
+      : await getUserDataDir();
     throwIfSignalAborted(signal, 'Login window cancelled before launch');
 
     if (NATIVE_LOGIN_PLATFORMS.has(platformId)) {
+      // The native window resolves the same profile folder it announces in its
+      // diagnostics (Indeed's own folder for Indeed, the shared folder
+      // otherwise); it never assumes the shared folder.
       return await openNativeLoginWindow({ platformId, url, executablePath, sender, signal });
     }
 
@@ -1331,7 +1397,7 @@ export async function openLoginWindow(platformId, sender = null, signal = null) 
   loginBrowser = await launchVisibleWindow(`Login window (${platformId})`, url, visibleAuthWindowLaunchOptions({
     signal,
     executablePath,
-    userDataDir: await getUserDataDir(),
+    userDataDir,
   }), 'login-window');
 
   // pages()/newPage() and everything through the navigate below can throw
@@ -1350,7 +1416,7 @@ export async function openLoginWindow(platformId, sender = null, signal = null) 
       loginUrl: url,
       currentUrl: page.url(),
       executable: executablePath,
-      userDataDir: await getUserDataDir(),
+      userDataDir,
     });
 
     // Clear stale service worker registrations AND cache storage for the login
@@ -1695,9 +1761,14 @@ export async function openLoginWindow(platformId, sender = null, signal = null) 
   }
 }
 
-async function openNativeLoginWindow({ platformId, url, executablePath, sender = null, signal = null }) {
+async function openNativeLoginWindow({ platformId, url, executablePath, sender = null, signal = null, userDataDir = null }) {
   throwIfSignalAborted(signal, 'Native login window cancelled');
-  const userDataDir = await getUserDataDir();
+  // Indeed's own folder, the shared folder for everyone else. The caller may
+  // pass the folder it reserved; when it does not, resolve the same way so this
+  // window never assumes the shared profile.
+  userDataDir = userDataDir || (profileIdForPlatform(platformId) === 'indeed'
+    ? await ensurePlatformProfile('indeed')
+    : await getUserDataDir());
   const appleScriptTarget = nativeLoginAppleScriptTarget(executablePath);
   logger.info(`[StealthBrowser] Opening native Chrome login window for ${platformId} (no CDP automation, executable: ${executablePath}, profile: ${userDataDir})`);
   updateAuthWindowDiagnostic(platformId, {
@@ -2130,12 +2201,12 @@ export async function openNativeIndeedChallengeWindow(url, sender = null, { chal
   if (!isStrictIndeedHttpsUrl(url)) {
     throw new Error('Native Indeed challenge handoff requires an https Indeed URL.');
   }
-  const releaseProfileReservation = reserveSharedProfile('indeed-native-challenge');
+  // The challenge handoff runs on Indeed's OWN folder under Indeed's own
+  // reservation. The shared singleton is not holding that folder, so it is left
+  // running (closing it would only abort unrelated shared-profile work).
+  const releaseProfileReservation = reserveProfile('indeed', 'indeed-native-challenge');
   try {
-    // An idle singleton may still own browser-data even when no scrape is
-    // active. Release it before the raw Chrome spawn, just as native login does.
-    await closeStealthBrowser(false);
-    const userDataDir = await getUserDataDir();
+    const userDataDir = await ensurePlatformProfile('indeed');
     const cookieStoreBaseline = readProfileCookieStoreStamp(userDataDir);
     const executablePath = await findSharedProfileChromePath();
     const appleScriptTarget = nativeLoginAppleScriptTarget(executablePath);
@@ -2560,7 +2631,26 @@ async function launchVisibleWindow(label, url, launchOpts, context = 'visible-wi
  * window manually. The caller is expected to retry the original scrape; this
  * function does not retry on its own.
  */
-export async function openCaptchaResolveWindow(url, sender = null, signal = null, inlineExtractorJS = null, secondTabUrl = null, inlineItemsPostprocessor = null) {
+// Auto-Solve (options.parkOnHumanCheck): how long a human check may stay on
+// screen before the window is closed and the source left for the person. Long
+// enough for an automatic check (Cloudflare's "Just a moment") to clear itself.
+export const AUTO_SOLVE_PARK_AFTER_MS = 15_000;
+// Auto-Solve: a window with no extractor that never showed a check has nothing
+// for the driver to wait for; close it rather than hold it for 5 minutes.
+export const AUTO_SOLVE_UNATTENDED_IDLE_MS = 60_000;
+
+/**
+ * Whether an Auto-Solve window should close now. Pure, for tests.
+ * Returns null (keep going) or { reason: 'needs-person' | 'unattended-idle' }.
+ */
+export function autoSolveWindowCloseDecision({ challengeVisibleSince = null, sawChallenge = false, hasExtractor = false, openedAt = 0, now = Date.now() } = {}) {
+  if (challengeVisibleSince != null && now - challengeVisibleSince >= AUTO_SOLVE_PARK_AFTER_MS) return { reason: 'needs-person' };
+  if (!hasExtractor && !sawChallenge && now - openedAt >= AUTO_SOLVE_UNATTENDED_IDLE_MS) return { reason: 'unattended-idle' };
+  return null;
+}
+
+export async function openCaptchaResolveWindow(url, sender = null, signal = null, inlineExtractorJS = null, secondTabUrl = null, inlineItemsPostprocessor = null, options = {}) {
+  const parkOnHumanCheck = options?.parkOnHumanCheck === true;
   if (isBackgroundE2E()) throw backgroundE2EDisabledError('Captcha resolve window');
   const validUrl = validateVisibleWindowUrl(url);
   if (!validUrl.ok) throw new Error(`openCaptchaResolveWindow requires an http(s) url: ${validUrl.error}`);
@@ -2757,6 +2847,11 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
     let substantialThrowSince = null; // when SITE_CHANGED throws began on a body over BODY_TEXT_GATE
     let siteChangedHandled = false; // de-dupe guard for the SITE_CHANGED branch — must NOT be `isTerminated`, see below
     let pollTimedOut = false;     // auto-detect poll gave up before any resolve
+    // Auto-Solve bookkeeping: when a human check first stayed visible, and why
+    // the window was closed without waiting for a person.
+    let challengeVisibleSince = null;
+    let autoSolveClose = null;
+    const autoSolveOpenedAt = Date.now();
 
     // Snappier cadence than the in-page loop for sub-second detection after a
     // user solve (page.evaluate is cheap but not free). Centralized so the two
@@ -2910,6 +3005,29 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
         }
 
         const noChallenge = probe.hits.length === 0;
+
+        if (parkOnHumanCheck && !resolved) {
+          const challengeNow = !noChallenge || isAuthChallengeUrl(currentUrl);
+          challengeVisibleSince = challengeNow ? (challengeVisibleSince ?? Date.now()) : null;
+          const decision = autoSolveWindowCloseDecision({
+            challengeVisibleSince,
+            sawChallenge: everSawChallenge || challengeNow,
+            hasExtractor: !!inlineExtractorJS,
+            openedAt: autoSolveOpenedAt,
+          });
+          if (decision) {
+            autoSolveClose = {
+              reason: decision.reason,
+              widgets: probe.hits.slice(0, 5),
+              challengeUrl: isAuthChallengeUrl(currentUrl),
+            };
+            logger.info(`[StealthBrowser] Auto-Solve closing the window on ${currentHost}: ${decision.reason}${probe.hits.length ? ` [${probe.hits.join(', ')}]` : ''}`);
+            if (autoClosePoll) { clearInterval(autoClosePoll); autoClosePoll = null; }
+            if (autoCloseTimeout) { clearTimeout(autoCloseTimeout); autoCloseTimeout = null; }
+            await requestCaptchaBrowserClose();
+            return;
+          }
+        }
 
         // Declare the challenge cleared, stash any extracted items, and close
         // (the window's `disconnected` → cleanup resolves with { resolved, items }).
@@ -3212,6 +3330,7 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
       // unexplained dead end.
       const closeReason = resolved ? (autoCloseReason || 'cleared')
         : siteChangedError ? 'site-changed-auto-close'
+        : autoSolveClose ? `auto-solve-${autoSolveClose.reason}`
         : signal?.aborted ? 'aborted'
         : sender?.isDestroyed?.() ? 'app-closed'
         : pollTimedOut ? 'user-closed-after-timeout'
@@ -3260,6 +3379,11 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
         warning: postprocessWarning,
         siteChangedError: siteChangedError || null,
         closedByApp: sender?.isDestroyed?.(),
+        // Auto-Solve left this source for the person (the window is closed and
+        // its folder's reservation released above).
+        ...(!resolved && autoSolveClose?.reason === 'needs-person'
+          ? { needsPerson: true, humanCheck: { widgets: autoSolveClose.widgets, challengeUrl: autoSolveClose.challengeUrl } }
+          : {}),
         diag,
       });
     };

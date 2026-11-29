@@ -30,6 +30,7 @@ import { reconcileGlassdoorSalaryFromDescription } from '../../../src/utils/jobS
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { loadCoordinatorHistory, loadSoloSeenHistory, partitionCoordinatorSeen } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
 import { withSharedProfileLock } from '../../../../../shared/electron/ipc/sharedProfileLock.js';
+import { withProfileLock } from '../../../../../shared/electron/ipc/platformProfiles.js';
 
 /** Seen-history dedup for a Coordinator run, in the `{ kept, removed, samples }` shape `dedupAgainstHistory` returns. */
 function coordinatorSeenPartition(rows, members, history) {
@@ -96,7 +97,7 @@ export function registerRecoveryHandlers(ctx) {
   // pendingJobs and drop the warning. items is [] when no extractor is
   // available for the source (API sources can't be inline-extracted; their
   // Solve button doesn't render).
-  handleSafe('resolve-job-source', async (event, { url, sourceId, nodeId, jobRunId = null, canvasFilePath, searchWindow, maxAgeDays, secondTabUrl, collectionLimits, enabledSourceIds, continuationIntentId = null, continuationLeaseToken = null, careerSnapshotId = null, operationAuthority = null, parentArtifactFingerprint = null, warningCode = null, employerPostingRead = false } = {}, signal) => {
+  handleSafe('resolve-job-source', async (event, { url, sourceId, nodeId, jobRunId = null, canvasFilePath, searchWindow, maxAgeDays, secondTabUrl, collectionLimits, enabledSourceIds, continuationIntentId = null, continuationLeaseToken = null, careerSnapshotId = null, operationAuthority = null, parentArtifactFingerprint = null, warningCode = null, autoSolve = false, employerPostingRead = false } = {}, signal) => {
     requireSavedJobRecoveryCanvas(canvasFilePath);
     const continuationAdmission = await admitContinuationProviderWork(event, {
       canvasFilePath, nodeId, jobRunId, continuationIntentId, continuationLeaseToken,
@@ -1053,6 +1054,9 @@ export function registerRecoveryHandlers(ctx) {
         inlineExtractorJS,
         secondTabUrl || null,
         inlineItemsPostprocessor,
+        // Auto-Solve: close the window on a check only a person can pass
+        // (which also releases the folder's reservation) instead of waiting.
+        autoSolve === true ? { parkOnHumanCheck: true } : {},
       ), signal, `job source resolve:${sourceId}`);
     } catch (error) {
       // `handleSafe` intentionally preserves this throw as the IPC failure.
@@ -1378,6 +1382,8 @@ export function registerRecoveryHandlers(ctx) {
       attemptedBlockedUrl: readsEmployerPostings ? null : url,
       // Why a visible window closed unresolved, for the card's diagnostics.
       ...(unresolvedPass && result?.siteChangedError ? { siteChangedError: String(result.siteChangedError).slice(0, 500) } : {}),
+      // Auto-Solve parked this source: its window showed a check only a person can pass.
+      ...(unresolvedPass && result?.needsPerson === true ? { needsPerson: true, humanCheck: result.humanCheck || null } : {}),
       ...(readsEmployerPostings ? { employerPostingRead: { ...(enrichmentMeta || {}) } } : {}),
       // Google recovery returns the complete score-safe source subset from its
       // checkpoint, not an incremental provider page. Replacement semantics
@@ -1404,7 +1410,7 @@ export function registerRecoveryHandlers(ctx) {
   // The user re-authenticates via Settings, then clicks Continue on the source
   // card. Runs only the remaining queries starting from the challenged page so
   // we don't repeat work already captured in pendingJobs.
-  handleSafe('resume-job-source', async (event, { sourceId, nodeId, jobRunId = null, canvasFilePath, searchWindow, maxAgeDays, preferredLocation, resumeState, collectionLimits, enabledSourceIds, continuationIntentId = null, continuationLeaseToken = null, careerSnapshotId = null, operationAuthority = null, parentArtifactFingerprint = null } = {}, signal) => {
+  handleSafe('resume-job-source', async (event, { sourceId, nodeId, jobRunId = null, canvasFilePath, searchWindow, maxAgeDays, preferredLocation, resumeState, collectionLimits, enabledSourceIds, continuationIntentId = null, continuationLeaseToken = null, careerSnapshotId = null, operationAuthority = null, parentArtifactFingerprint = null, autoSolve = false } = {}, signal) => {
     requireSavedJobRecoveryCanvas(canvasFilePath);
     const continuationAdmission = await admitContinuationProviderWork(event, {
       canvasFilePath, nodeId, jobRunId, continuationIntentId, continuationLeaseToken,
@@ -1464,7 +1470,7 @@ export function registerRecoveryHandlers(ctx) {
         return { resolved: false, items: [] };
       }
       logger.info(`[Jobs][${nodeId}] Retrying ${retryRows.length} exact Indeed description(s)`);
-      const retried = await withSharedProfileLock(() => retryIndeedDescriptions(retryRows, signal), signal, 'job Indeed description retry');
+      const retried = await withProfileLock('indeed', () => retryIndeedDescriptions(retryRows, signal), signal, 'job Indeed description retry');
       const retriedItems = Array.isArray(retried.jobs) ? retried.jobs : retryRows;
       repairJobsMojibake(retriedItems);
       normalizeJobsMarkup(retriedItems);
@@ -1583,6 +1589,13 @@ export function registerRecoveryHandlers(ctx) {
         effectiveResumeState = { ...effectiveResumeState, mode: null };
       }
     }
+    // Auto-Solve never opens a window that waits for a person: Indeed's sign-in
+    // and its verification check both need one, so the source is left for them.
+    if (autoSolve === true && (effectiveResumeState.mode === 'native-login' || effectiveResumeState.mode === 'native-challenge')) {
+      logger.info(`[Jobs][${nodeId}] Auto-Solve left Indeed for the person: ${effectiveResumeState.mode} needs someone at the window`);
+      recordResumeAttempt(sourceId, attemptMode, 'blocked', `auto-solve parked: ${effectiveResumeState.mode}`);
+      return { resolved: false, items: [], needsPerson: true, humanCheck: { kind: effectiveResumeState.mode } };
+    }
     if (effectiveResumeState.mode === 'native-login') {
       logger.info(`[Jobs][${nodeId}] Opening native Chrome login for Indeed (resuming a needs-login card)`);
       let loginResult;
@@ -1650,9 +1663,9 @@ export function registerRecoveryHandlers(ctx) {
       logger.info(`[Jobs][${nodeId}] Handing Indeed challenge to native Chrome: ${challengeUrl}`);
       let nativeResult;
       try {
-        // Keep the job-side browser queue exclusive while real Chrome owns the
-        // shared profile; the helper itself transfers/resolves the reservation.
-        nativeResult = await withSharedProfileLock(() => openNativeIndeedChallengeWindow(challengeUrl, event.sender, { challengeObserved: true, signal }), signal, 'job Indeed native challenge');
+        // Keep the Indeed browser queue exclusive while real Chrome owns
+        // Indeed's own profile folder; the helper itself transfers/resolves the reservation.
+        nativeResult = await withProfileLock('indeed', () => openNativeIndeedChallengeWindow(challengeUrl, event.sender, { challengeObserved: true, signal }), signal, 'job Indeed native challenge');
       } catch (error) {
         recordResumeAttempt(sourceId, attemptMode, 'error', error?.message || String(error), { nativeResult: 'launch-error' });
         return {
@@ -1770,9 +1783,10 @@ export function registerRecoveryHandlers(ctx) {
     logger.info(`[Jobs][${nodeId}] Resuming Indeed: ${remainingQueries.length} remaining queries from pages [${resumeStartPages.map(page => page + 1).join(', ')}] (location=${location || 'per pair'})`);
     // Pairs each row's group could have come from, for the member cap and stamps.
     const rowPairs = new Map();
-    // Same shared-profile lock — a "Continue" click could land while a full
-    // search is still scraping; serialize this Indeed browser against them.
-    const result = await withSharedProfileLock(async () => {
+    // Indeed's own profile lock — a "Continue" click could land while a full
+    // search is still scraping Indeed; serialize this Indeed browser against
+    // it. Indeed no longer queues behind the other sources' shared lock.
+    const result = await withProfileLock('indeed', async () => {
         const groups = groupResumeByLocation({
           queries: remainingQueries, startPages: resumeStartPages, pageBudgets: resumePageBudgets, queryIndexes: resumeQueryIndexes,
         }, coordinatorRun.queryLocations);

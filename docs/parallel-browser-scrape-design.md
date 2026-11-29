@@ -1,6 +1,6 @@
 # Parallel browser scrape — scope and design (DRAFT, 2026-11-22)
 
-Status: scoped, not built. Nothing in this doc has been implemented.
+Status: phases 1 and 2 built 2026-11-28 (per-source scraper state; Indeed in its own folder, running beside the Google/ZipRecruiter/Glassdoor sequence). Not yet run live. Phase 3 is not built.
 
 ## Goal
 
@@ -59,6 +59,8 @@ HTTP sources (LinkedIn guest, RemoteOK, WeWorkRemotely, USAJobs, Dice) already r
 
 ### Phase 1 — make scraper state per source (no behaviour change)
 
+Built 2026-11-28. A scrape call runs in an AsyncLocalStorage context (`runInScrapeCall` in `scrapeState.js`) that carries its own activity sink and current source, and pause, beat, in-flight marker, browser record, console/network rows and the active phase also land in `manualScraperTelemetry.sources[sourceId]`. The flat fields keep their single-run meaning, `getManualScraperTelemetry().bySource` exposes the slots, and the bug report prints a `- Platform` line per source when two or more are active. `currentSourceId` survives only as the fallback for writes outside a scrape call. Not done here: the run-level "browser phase" mutex (the existing `withSharedProfileLock` hold already serves) and the fingerprint snapshot (the launch already reads `scrapeFingerprintPolicy` once per source). Tests: `scripts/tests/scrape-per-source-state.js`.
+
 Make every field listed in (4) per source, keyed by sourceId and carried on the platform bundle that `launchScrapePlatformBrowser` returns:
 
 - `paused`
@@ -73,6 +75,17 @@ Keep **browser phases mutually exclusive between hubs**: one run-level "browser 
 The suite stays green with sequential dispatch. This phase is useful on its own, because the bug report gets per-platform telemetry.
 
 ### Phase 2 — Indeed on its own profile, in parallel with the trio
+
+Built 2026-11-28, not yet run live. What shipped, and where it differs from the plan below:
+
+- `shared/electron/ipc/platformProfiles.js`: `ensurePlatformProfile('indeed')` seeds `browser-data-indeed` once from `browser-data` (temp copy then rename, lock files and caches skipped, marker `.ic-profile-seed.json`). It takes only the shared lock, waiting at most 5 s, and never the Indeed lock, so an Indeed caller already holding the Indeed lock cannot deadlock. A busy shared folder gives `profile-seed-busy` and the next Indeed use retries. Startup seeds first, at the top of `verifyAllPlatforms`. `withProfileLock('shared'|'indeed')` and `withAllProfileLocks`; lock order is shared before indeed.
+- `stealthBrowser.js`: `reserveProfile(profileId)` / `getProfileReservationInfo(profileId)`, one slot per folder. A launch collision on the Indeed folder never closes the shared singleton.
+- Indeed on its own folder, slot and lock: scrape, description retry, resume, native challenge, login windows, Reset Indeed session, the job-board liveness probe. Clear browser session removes both folders.
+- Decision 4 (Reset/clear), settled here: Reset Indeed session clears Indeed's own folder; clear-browser-session deletes both.
+- Indeed's login check reads the `PPID` cookie from Indeed's folder through a short-lived headless Chrome; it fetches no page.
+- `runBrowserSourcesInOrder` runs `runIndeedBranch` (under the Indeed lock) and `runTrioBranch` concurrently, with sibling abort; `INFINITE_CANVAS_SEQUENTIAL_BROWSER_SOURCES=1` runs them one after another.
+- Not done: tiling the windows with `--window-position`, and the risks listed below (challenge rates with two sites at once, whether the copied session survives) still need a live run.
+- Tests: `scripts/tests/platform-profiles.js`, `scripts/tests/indeed-own-profile.js`.
 
 Indeed is the cheapest platform to split off:
 
@@ -112,7 +125,7 @@ Phase 3 also has to handle these:
    - Seeding copies that session in. If Google rejects a copied session, you sign in to Google once in that site's login window. That is a one-time cost per folder.
    - Indeed needs live Google cookies in its own folder, because its roughly 2 h step-up check sends you back through Google.
 3. **Several Solve windows at once. ANSWERED 2026-11-22: OK, with the windows placed side by side.**
-4. **Reset/clear. OPEN, under discussion.**
+4. **Reset/clear. DECIDED 2026-11-28: Reset Indeed session clears Indeed's own folder; clear-browser-session deletes both folders.**
    - Today, Settings only offers "Reset Indeed session" (`resetPlatformSession('indeed')`, which clears Indeed-host cookies).
    - The all-profile `clear-browser-session` IPC deletes the whole `browser-data` folder. That includes the marketplace sign-ins and LinkedIn. Nothing in `src/` calls it.
 

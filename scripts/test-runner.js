@@ -201,6 +201,8 @@ import manual_scraper_detached_frame from './tests/manual-scraper-detached-frame
 import bugreport_2026_11_22_fixes from './tests/bugreport-2026-11-22-fixes.js';
 import bugreport_2026_11_24_fixes from './tests/bugreport-2026-11-24-fixes.js';
 import browser_tab_restore from './tests/browser-tab-restore.js';
+import platform_profiles from './tests/platform-profiles.js';
+import indeed_own_profile from './tests/indeed-own-profile.js';
 import schema_validation from './tests/schema-validation.js';
 import validation_failure from './tests/validation-failure.js';
 import job_resume_ingestion from './tests/job-resume-ingestion.js';
@@ -327,6 +329,9 @@ import gapfix_v17_letter_dispositions from './tests/gapfix-v17-letter-dispositio
 import gapfix_v17_truth_recall from './tests/gapfix-v17-truth-recall.js';
 import expense_outcome_contractions from './tests/expense-outcome-contractions.js';
 import scrape_pace from './tests/scrape-pace.js';
+import scrape_per_source_state from './tests/scrape-per-source-state.js';
+import auto_solve from './tests/auto-solve.js';
+import listing_withdraw from './tests/listing-withdraw.js';
 import panel_walk_interrupt from './tests/panel-walk-interrupt.js';
 import job_source_hard_block_retry from './tests/job-source-hard-block-retry.js';
 import google_apply_link_retry from './tests/google-apply-link-retry.js';
@@ -361,6 +366,9 @@ const testGroups = [
   ['job-diagnostics.js', job_diagnostics],
   ['job-completion-backstop-pool.js', job_completion_backstop_pool],
   ['scrape-pace.js', scrape_pace],
+  ['scrape-per-source-state.js', scrape_per_source_state],
+  ['auto-solve.js', auto_solve],
+  ['listing-withdraw.js', listing_withdraw],
   ['panel-walk-interrupt.js', panel_walk_interrupt],
   ['job-source-hard-block-retry.js', job_source_hard_block_retry],
   ['google-apply-link-retry.js', google_apply_link_retry],
@@ -538,6 +546,8 @@ const testGroups = [
   ['bugreport-2026-11-22-fixes.js', bugreport_2026_11_22_fixes],
   ['bugreport-2026-11-24-fixes.js', bugreport_2026_11_24_fixes],
   ['browser-tab-restore.js', browser_tab_restore],
+  ['platform-profiles.js', platform_profiles],
+  ['indeed-own-profile.js', indeed_own_profile],
   ['schema-validation.js', schema_validation],
   ['validation-failure.js', validation_failure],
   ['job-resume-ingestion.js', job_resume_ingestion],

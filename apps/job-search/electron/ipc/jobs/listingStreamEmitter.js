@@ -18,7 +18,7 @@ import { filterProvablyOutsideCountryScope } from '../../../../../shared/src/uti
 import { filterJobsByPostedSince } from '../../../../../shared/electron/ipc/jobDateFilter.js';
 import { listingHasText } from '../../../../../shared/src/utils/listingContent.js';
 import { normalizeJobsMarkup, repairJobsMojibake } from '../../../../../shared/src/utils/textEncoding.js';
-import { appendJobListingStreamRecords, jobListingContentMark, jobListingStreamKeyFor, readJobListingStream, readJobListingStreamIndex } from '../../../../../shared/electron/ipc/jobListingStream.js';
+import { JOB_LISTING_WITHDRAWN_MARK, appendJobListingStreamRecords, jobListingContentMark, jobListingStreamKeyFor, readJobListingStream, readJobListingStreamIndex } from '../../../../../shared/electron/ipc/jobListingStream.js';
 import { normalizeJobCollectionLimits, resolveJobsPerPlatform } from '../../../../../shared/src/utils/jobCollectionLimits.js';
 import { anyMemberKeepsCountry, memberStatesForJob, withoutPairProvenance } from './coordinatorRun.js';
 
@@ -45,7 +45,7 @@ function contentMark(job) {
  * no record kept reads nothing); without a usable index the whole stream is
  * read. Both give the same records (`fullRead` forces the second; tests).
  */
-export async function sendListingsToStream({ root, streamId, runId, jobs = [], run = null, finished = false, members = null, now = () => Date.now(), fullRead = false }) {
+export async function sendListingsToStream({ root, streamId, runId, jobs = [], withdrawKeys = [], withdrawReason = null, run = null, finished = false, members = null, now = () => Date.now(), fullRead = false }) {
   const marks = new Map();
   const withText = new Set();
   const sentByRun = new Set();
@@ -73,6 +73,10 @@ export async function sendListingsToStream({ root, streamId, runId, jobs = [], r
         if (record.code === 'run-started' && record.runId === runId) runKnown = true;
         continue;
       }
+      if (record.type === 'withdraw') {
+        marks.set(record.key, JOB_LISTING_WITHDRAWN_MARK);
+        continue;
+      }
       // A member-outcomes record names a listing but carries none.
       if (!record.job) continue;
       marks.set(record.key, contentMark(record.job));
@@ -89,12 +93,25 @@ export async function sendListingsToStream({ root, streamId, runId, jobs = [], r
   const memberList = Array.isArray(members) && members.length > 0 ? members.map(member => ({ ...member, sourceSearchWindows: null })) : null;
   let listings = 0;
   let updates = 0;
+  let withdrawn = 0;
+  // Listings this run sent that a Solve has since taken back (its source's set
+  // was replaced, or the listing was found closed). Only this run's own, once,
+  // and never one this same call sends again.
+  const sending = new Set(cleaned(jobs).map(jobListingStreamKeyFor).filter(Boolean));
+  for (const key of new Set((Array.isArray(withdrawKeys) ? withdrawKeys : []).filter(value => typeof value === 'string' && value))) {
+    if (!sentByRun.has(key) || sending.has(key) || marks.get(key) === JOB_LISTING_WITHDRAWN_MARK) continue;
+    marks.set(key, JOB_LISTING_WITHDRAWN_MARK);
+    withdrawn += 1;
+    records.push({ type: 'withdraw', key, runId, ...(typeof withdrawReason === 'string' && withdrawReason ? { reason: withdrawReason } : {}) });
+  }
   for (const job of cleaned(jobs)) {
     const key = jobListingStreamKeyFor(job);
     if (!key) continue;
     const mark = contentMark(job);
-    if (sentByRun.has(key) && (marks.get(key) === mark || (withText.has(key) && !listingHasText(job)))) continue;
-    const type = sentByRun.has(key) ? 'update' : 'listing';
+    const wasWithdrawn = marks.get(key) === JOB_LISTING_WITHDRAWN_MARK;
+    if (sentByRun.has(key) && !wasWithdrawn && (marks.get(key) === mark || (withText.has(key) && !listingHasText(job)))) continue;
+    // A withdrawn listing sent again is new to the reader, whose card is gone.
+    const type = sentByRun.has(key) && !wasWithdrawn ? 'update' : 'listing';
     if (type === 'listing') listings += 1; else updates += 1;
     marks.set(key, mark);
     sentByRun.add(key);
@@ -106,7 +123,7 @@ export async function sendListingsToStream({ root, streamId, runId, jobs = [], r
   if (records.length > 0 && !runKnown && run && typeof run === 'object') records.unshift({ type: 'status', code: 'run-started', runId, run });
   if (finished) records.push({ type: 'status', code: 'run-finished', runId });
   await appendJobListingStreamRecords(root, streamId, records, { now: now() });
-  return { listings, updates, sent: sentByRun.size };
+  return { listings, updates, ...(withdrawn > 0 ? { withdrawn } : {}), sent: sentByRun.size };
 }
 
 // The same text cleanup every row gets at the end of a run, done before a

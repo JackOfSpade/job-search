@@ -42,7 +42,8 @@ import { normalizeJobListingStreamPosition } from '../../../../../shared/electro
 import { BOARD_CARD_MIN_SCORE, isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard } from '../../../../../shared/src/utils/jobCardFilters.js';
 
 export const BOARD_LISTING_STATES = Object.freeze(['scored', 'filtered', 'waiting', 'unscored', 'dropped']);
-export const BOARD_LISTING_DROP_REASONS = Object.freeze(['seen', 'applied', 'deleted', 'language', 'role', 'settings']);
+// 'withdrawn': the search that sent the listing took it back (a later Solve replaced it or found it closed).
+export const BOARD_LISTING_DROP_REASONS = Object.freeze(['seen', 'applied', 'deleted', 'language', 'role', 'settings', 'withdrawn']);
 /** States whose listing text is kept, because it may be judged again. */
 const STATES_WITH_JOB = new Set(['scored', 'filtered', 'waiting', 'unscored']);
 /** A row's state when its member verdicts disagree: the most useful one wins. */

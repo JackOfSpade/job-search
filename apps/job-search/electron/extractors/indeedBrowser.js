@@ -3,21 +3,21 @@
  * persistent auth'd profile so Indeed serves page 2+ without a login wall.
  *
  * Replaces fetchIndeedListings (Scrapfly, ~$21/run).
- * Profile lives in the shared browser-data userDataDir used by Settings login.
+ * Profile lives in Indeed's own browser-data-indeed folder (seeded from the shared
+ * browser-data folder on first use) — the same one Settings login uses for Indeed.
  * First-time setup: open Settings → Job Platform Logins → Indeed and log in.
  */
 
 import { applyPrefilledPostings, partitionAlreadyReadJobs } from '../../../../shared/electron/ipc/browser/manualScraper/walkRules.js';
 import puppeteer from 'puppeteer-extra';
 import { createStealthPlugins } from '../../../../shared/electron/ipc/browser/stealthPlugins.js';
-import path from 'path';
-import electronPkg from 'electron';
 import { logger } from '../../../../shared/electron/logger.js';
 import { partitionByPageTitleScreen } from '../../../../shared/electron/ipc/jobs/pageTitleScreen.js';
 import { notePaceListCheckStop, notePaceListPage, notePaceTitleScreen, recordManualScraperTelemetry, resetScrapePace } from '../../../../shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js';
 import { measurementPacingOff, measurementPacingScale } from '../../../../shared/electron/ipc/browser/scrapeMeasurement.js';
 import { scrapeFingerprintPolicy } from '../../../../shared/electron/ipc/browser/manualScraper/scrapeBrowser.js';
-import { findSharedProfileChromePath, getUserDataDir, getSharedProfileReservationInfo, launchWithProfileLockRetry, reserveSharedProfile } from '../../../../shared/electron/ipc/stealthBrowser.js';
+import { findSharedProfileChromePath, getProfileReservationInfo, launchWithProfileLockRetry, reserveProfile } from '../../../../shared/electron/ipc/stealthBrowser.js';
+import { ensurePlatformProfile } from '../../../../shared/electron/ipc/platformProfiles.js';
 import { extractIndeedJobsFromHtml, pushWalkGuard } from './apiExtractors.js';
 import { indeedPageUnreadable, mostFirstPagesUnreadable } from '../../../../shared/electron/ipc/jobSourcePageShape.js';
 import { normalizeJobCollectionLimits, resolveBrowserPageBudgets, resolveJobsPerPlatform, isUnlimitedPages, describeJobCollectionLimits } from '../../../../shared/src/utils/jobCollectionLimits.js';
@@ -73,18 +73,7 @@ export function indeedHostForLocation(location) {
 const OVERLAY_SCRIPT = buildOverlayScript({ withPause: false });
 const injectOverlay  = (page) => page.evaluate(OVERLAY_SCRIPT).catch(() => {});
 
-const { app } = electronPkg;
-
 for (const plugin of createStealthPlugins({ onUnexpectedError: (error) => logger.warn(`[IndeedBrowser] user-agent override failed: ${error?.message || error}`) })) puppeteer.use(plugin);
-
-function getProfileDir() {
-  try {
-    return path.join(app.getPath('userData'), 'browser-data');
-  } catch {
-    // Not in Electron context (test/probe) — caller must pass profileDir explicitly
-    return path.join(process.cwd(), 'scripts', 'probe-data');
-  }
-}
 
 const LAUNCH_ARGS = [
   '--no-sandbox',
@@ -770,13 +759,19 @@ export async function retryIndeedJobDescriptions(jobs, signal = null, profileDir
     return { jobs: rows, attempted: 0, recovered: 0, remaining: 0, unavailable: [], challengeReason: null };
   }
 
-  const existingReservation = (runtime?.getSharedProfileReservationInfo || getSharedProfileReservationInfo)();
+  const existingReservation = (runtime?.getSharedProfileReservationInfo || (() => getProfileReservationInfo('indeed')))();
   if (existingReservation) {
-    logger.warn(`[Indeed/Browser] Description retry deferred — shared profile is reserved for ${existingReservation.reason}`);
+    logger.warn(`[Indeed/Browser] Description retry deferred — Indeed profile is reserved for ${existingReservation.reason}`);
     return { jobs: rows, attempted: 0, recovered: 0, remaining: targets.length, unavailable: [], challengeReason: 'shared-profile-reserved' };
   }
 
-  const userDataDir = profileDir || await getUserDataDir().catch(() => getProfileDir());
+  let userDataDir;
+  try {
+    userDataDir = profileDir || await ensurePlatformProfile('indeed');
+  } catch (error) {
+    logger.warn(`[Indeed/Browser] Description retry could not prepare Indeed browser profile (${error?.code || 'unknown'}): ${error?.message || error}`);
+    return { jobs: rows, attempted: 0, recovered: 0, remaining: targets.length, unavailable: [], challengeReason: 'profile-unavailable' };
+  }
   const executablePath = await (runtime?.findSharedProfileChromePath || findSharedProfileChromePath)();
   const launchOpts = prepareBackgroundScrapeLaunchOptions({
     headless: false,
@@ -792,9 +787,9 @@ export async function retryIndeedJobDescriptions(jobs, signal = null, profileDir
 
   let releaseProfileReservation;
   try {
-    releaseProfileReservation = (runtime?.reserveSharedProfile || reserveSharedProfile)('indeed-description-retry');
+    releaseProfileReservation = (runtime?.reserveSharedProfile || (reason => reserveProfile('indeed', reason)))('indeed-description-retry');
   } catch (error) {
-    logger.warn(`[Indeed/Browser] Description retry could not reserve shared profile: ${error?.message || error}`);
+    logger.warn(`[Indeed/Browser] Description retry could not reserve Indeed profile: ${error?.message || error}`);
     return { jobs: rows, attempted: 0, recovered: 0, remaining: targets.length, unavailable: [], challengeReason: 'shared-profile-reserved' };
   }
 
@@ -1058,14 +1053,14 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
   const queryIndexes = Array.isArray(originalQueryIndexes) && originalQueryIndexes.length === queryList.length
     ? originalQueryIndexes
     : queryList.map((_query, index) => index);
-  const reservation = getSharedProfileReservationInfo();
+  const reservation = getProfileReservationInfo('indeed');
   if (reservation) {
     return {
       items: [],
       warning: {
         code: 'scrape-failed',
         severity: 'block',
-        evidence: `Indeed could not start because the shared browser profile is reserved for ${reservation.reason}.`,
+        evidence: `Indeed could not start because the Indeed browser profile is reserved for ${reservation.reason}.`,
         actionTitle: 'Retries the Indeed scrape — this failure was a busy browser profile, not your Indeed login',
         suggestion: 'Close the open login or verification window, then click Continue to resume Indeed.',
         resumeState: { remainingQueries: queryList, startPage: startPages[0] || 0, startPages, pageBudgets, queryIndexes },
@@ -1073,7 +1068,23 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
       gathered: 0,
     };
   }
-  const userDataDir  = profileDir || await getUserDataDir().catch(() => getProfileDir());
+  let userDataDir;
+  try {
+    userDataDir = profileDir || await ensurePlatformProfile('indeed');
+  } catch (error) {
+    return {
+      items: [],
+      warning: {
+        code: 'scrape-failed',
+        severity: 'block',
+        evidence: `Indeed's browser folder could not be prepared (${error?.code || 'unknown'}): ${error?.message || error}`,
+        actionTitle: "Retries the Indeed scrape — Indeed's browser folder could not be prepared, not your Indeed login",
+        suggestion: "Indeed's browser folder could not be prepared. Click Continue to retry Indeed.",
+        resumeState: { remainingQueries: queryList, startPage: startPages[0] || 0, startPages, pageBudgets, queryIndexes },
+      },
+      gathered: 0,
+    };
+  }
   const days         = maxAgeDays ? Math.max(1, Math.floor(maxAgeDays)) : 21;
   // Board-ready target location → Indeed's `&l=` filter. Empty → omitted
   // (nationwide). Without this a location-free query searched the whole US.
@@ -1121,13 +1132,13 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
 
   let releaseProfileReservation;
   try {
-    releaseProfileReservation = reserveSharedProfile('indeed-browser-scrape');
+    releaseProfileReservation = reserveProfile('indeed', 'indeed-browser-scrape');
   } catch (error) {
     return {
       items: [],
       warning: {
         code: 'scrape-failed', severity: 'block',
-        evidence: error?.message || 'Indeed could not reserve the shared browser profile.',
+        evidence: error?.message || 'Indeed could not reserve the Indeed browser profile.',
         actionTitle: 'Retries the Indeed scrape — this failure was a busy browser profile, not your Indeed login',
         suggestion: 'Close the open login or verification window, then click Continue to resume Indeed.',
         resumeState: { remainingQueries: queryList, startPage: startPages[0] || 0, startPages, pageBudgets, queryIndexes },

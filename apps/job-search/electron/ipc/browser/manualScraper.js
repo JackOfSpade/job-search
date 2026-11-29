@@ -16,7 +16,7 @@
  *   Array<{ id, sourceId, success, data, pagesWalked, stopReason, warning }>
  */
 
-import { manualScraperTelemetry, activitySinkState } from '../../../../../shared/electron/ipc/browser/manualScraper/scrapeState.js';
+import { manualScraperTelemetry, runInScrapeCall, setScrapeCallSource, sourceSlot, currentScrapeCall } from '../../../../../shared/electron/ipc/browser/manualScraper/scrapeState.js';
 import { measurementPacingOff } from '../../../../../shared/electron/ipc/browser/scrapeMeasurement.js';
 import {
   resetScrapePace,
@@ -26,10 +26,8 @@ import {
   recordManualScraperTelemetry,
   recordIssuedManualQuery,
   clearManualScraperTelemetry,
-  setActivitySink,
   withInFlight,
   resetManualScraperTelemetry,
-  isIgnorableManualBrowserTelemetry,
 } from '../../../../../shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js';
 export {
   resetScrapePace,
@@ -171,6 +169,7 @@ import {
   launchScrapePlatformBrowser,
   scrapeFingerprintPolicy,
   applyStealthMask,
+  pageDiagnosticsHandlers,
   OVERLAY_SCRIPT,
 } from '../../../../../shared/electron/ipc/browser/manualScraper/scrapeBrowser.js';
 import { createBackgroundScrapePage } from '../../../../../shared/electron/ipc/browser/backgroundScrapeBrowser.js';
@@ -401,60 +400,32 @@ export async function enrichResolvedJobDescriptions(page, jobs, sourceId, signal
  * Open a second scrape tab in the SAME platform browser, set up exactly as
  * launchScrapePlatformBrowser sets up its first page: same background-page
  * creation, the stealth mask unless this source runs plain, the console /
- * network-failure telemetry, the main-frame status feed into the shared
- * `navStatusRef`, and the overlay on every new document. Used only when the
- * walk's page object can no longer be read (Puppeteer "Attempted to use
- * detached Frame"). Keep in step with launchScrapePlatformBrowser.
+ * network-failure telemetry (attachPageDiagnostics, tagged with this platform's
+ * source), the main-frame status feed into the shared `navStatusRef`, and the
+ * overlay on every new document. Used only when the walk's page object can no
+ * longer be read (Puppeteer "Attempted to use detached Frame").
  */
 async function openReplacementScrapePage(platform) {
   const { browser, navStatusRef } = platform;
   const replacement = await createBackgroundScrapePage(browser, { width: 1280, height: 900 });
   try {
     if (platform.fingerprint?.plain !== true) await applyStealthMask(replacement);
-    replacement.on('console', (msg) => {
-      const type = msg.type();
-      if (type !== 'error' && type !== 'warning') return;
-      const loc = msg.location();
-      if (isIgnorableManualBrowserTelemetry({ url: loc?.url || '', text: msg.text() })) return;
-      manualScraperTelemetry.consoleLogs.push({
-        ts: Date.now(),
-        type,
-        text: msg.text().slice(0, 300),
-        url: (loc?.url || '').slice(0, 120),
-        line: loc?.lineNumber ?? null,
-      });
-      if (manualScraperTelemetry.consoleLogs.length > 60) manualScraperTelemetry.consoleLogs.shift();
-    });
-    replacement.on('requestfailed', (req) => {
-      const url = req.url();
-      if (isIgnorableManualBrowserTelemetry({ url })) return;
-      manualScraperTelemetry.networkErrors.push({
-        ts: Date.now(),
-        method: req.method(),
-        url: url.slice(0, 200),
-        status: null,
-        errorText: req.failure()?.errorText || 'unknown',
-      });
-      if (manualScraperTelemetry.networkErrors.length > 30) manualScraperTelemetry.networkErrors.shift();
-    });
+    // Wired exactly like the platform launch's first page: the shared console /
+    // network-failure capture from attachPageDiagnostics' handler set, tagged with
+    // this platform's source so a replacement page's rows stay in its own slot.
+    const diagnostics = pageDiagnosticsHandlers({ sourceId: platform.sourceId ?? null });
+    replacement.on('console', diagnostics.console);
+    replacement.on('requestfailed', diagnostics.requestfailed);
     replacement.on('response', (res) => {
+      diagnostics.response(res);
+      // The status feed the SITE_CHANGED branch reads compares against THIS page's
+      // main frame, so it is bound here rather than to the launch's page object.
       const status = res.status();
       try {
         if (res.request().resourceType() === 'document' && res.frame() === replacement.mainFrame()) {
           navStatusRef.last = status;
         }
       } catch { /* frame may be detached on rapid navigations — skip */ }
-      if (status < 400) return;
-      const url = res.url();
-      if (isIgnorableManualBrowserTelemetry({ url })) return;
-      manualScraperTelemetry.networkErrors.push({
-        ts: Date.now(),
-        method: res.request().method(),
-        url: url.slice(0, 200),
-        status,
-        errorText: null,
-      });
-      if (manualScraperTelemetry.networkErrors.length > 30) manualScraperTelemetry.networkErrors.shift();
     });
     await replacement.evaluateOnNewDocument(OVERLAY_SCRIPT);
   } catch (error) {
@@ -509,12 +480,21 @@ export function detachedListRecoveryUrl({
  * direct callers and tests need not supply one.
  */
 export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = null, opts = {}) {
+  // The whole run lives in its own scrape-call context. That context carries the
+  // activity sink and the source the current iteration is scraping, so two
+  // platforms running at once cannot overwrite each other's sink, pause flag,
+  // in-flight marker, browser record or console/network buffers — and one call
+  // finishing can never clear the other's sink (see scrapeState.js).
+  const onActivity = typeof opts?.onActivity === 'function' ? opts.onActivity : null;
+  return runInScrapeCall({ sink: onActivity }, () => scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs, opts));
+}
+
+async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = null, opts = {}) {
   if (isBackgroundE2E()) {
     clearManualScraperTelemetry('disabled');
     throw backgroundE2EDisabledError('Manual browser scraping');
   }
-  const { resetDiagnostics = true, sourceIndexBase = 0, sourceTotal = null, onActivity = null } = opts;
-  setActivitySink(onActivity);
+  const { resetDiagnostics = true, sourceIndexBase = 0, sourceTotal = null } = opts;
   // Direct callers start a complete browser-scrape run here. The jobs
   // orchestrator dispatches one source at a time and has already performed the
   // equivalent reset at its overall run boundary, so it passes false to retain
@@ -523,9 +503,9 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
 
   if (!Array.isArray(tasks) || tasks.length === 0) {
     clearManualScraperTelemetry('idle');
-    // This branch returns before the normal finally block. Do not let a
-    // callback supplied for an empty probe survive into a later run.
-    setActivitySink(null);
+    // This branch returns before the normal finally block. The activity sink
+    // lives in this call's own scrape-call context and dies with it, so there is
+    // nothing global to clear here.
     return [];
   }
 
@@ -573,6 +553,15 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
       if (earlyExit || signal?.aborted) break;
 
       const [sourceId, sourceTasks] = sourceList[si];
+      // Everything this iteration writes — beat, pause, in-flight marker,
+      // browser record, console/network rows — belongs to THIS source, and the
+      // activity sink in the call context belongs to this call.
+      setScrapeCallSource(sourceId);
+      // This source starts unpaused. The flat flag mirrors it so a single
+      // sequential run reads exactly as before.
+      manualScraperTelemetry.paused = false;
+      const startingSlot = sourceSlot(sourceId);
+      if (startingSlot) startingSlot.paused = false;
       const srcName  = SOURCE_LABELS[sourceId] || sourceId;
       const allJobs  = [];
       const seen     = new Set();
@@ -695,7 +684,7 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
       // entire Job Search pipeline with Puppeteer's raw Code: 0 text.
       try {
         platform = await launchScrapePlatformBrowser({
-          userDataDir, executablePath, sandboxArgs,
+          userDataDir, executablePath, sandboxArgs, sourceId,
           fingerprint: scrapeFingerprintPolicy(sourceId),
           onCrash: () => { earlyExit = true; browserClosedUnexpectedly = true; },
         });
@@ -2844,12 +2833,16 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
   } finally {
     await teardownCurrent();
     clearManualScraperTelemetry(signal?.aborted ? 'aborted' : 'finished');
-    // Drop the renderer sink with the run that installed it. A later direct
-    // caller (or a test) that passes no sink must not keep emitting into the
-    // previous run's node, and an in-flight marker must never outlive the
-    // await it described.
-    activitySinkState.sink = null;
-    manualScraperTelemetry.inFlight = null;
+    // The renderer sink lived in this call's scrape-call context and goes away
+    // with it, so a concurrent run's sink cannot be cleared by this one. An
+    // in-flight marker is dropped only when it is still this run's own: the flat
+    // field may already hold a concurrent run's marker.
+    const callSourceId = currentScrapeCall()?.sourceId ?? null;
+    const ownSlot = sourceSlot(callSourceId);
+    if (ownSlot) ownSlot.inFlight = null;
+    if (!callSourceId || manualScraperTelemetry.inFlight?.sourceId === callSourceId) {
+      manualScraperTelemetry.inFlight = null;
+    }
   }
 
   // Emit empty results for sources we never reached

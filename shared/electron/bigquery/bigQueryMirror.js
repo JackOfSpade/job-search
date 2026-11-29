@@ -100,15 +100,16 @@ const int = value => (Number.isFinite(Number(value)) && value !== null && value 
 
 // ---------------------------------------------------------------- job streams
 
-/** Rows for job-stream records (listing / update / status / member-outcomes). */
+/** Rows for job-stream records (listing / update / status / member-outcomes / withdraw). */
 export function listingStreamRows(streamId, records, { app } = {}) {
   const rows = [];
   for (const record of Array.isArray(records) ? records : []) {
     if (!record || typeof record !== 'object') continue;
     const { at, ...rest } = record;
     // A listing re-emitted with the same content in the same run is one row;
-    // a status line is its own event, so its time is part of it.
-    const identity = record.type === 'status' ? { streamId, ...record } : { streamId, ...rest };
+    // a status line is its own event, so its time is part of it. So is a
+    // withdraw: the same listing can be withdrawn, sent back and withdrawn again.
+    const identity = record.type === 'status' || record.type === 'withdraw' ? { streamId, ...record } : { streamId, ...rest };
     const job = record.job && typeof record.job === 'object' ? record.job : {};
     rows.push(buildBigQueryRow('listing_events', {
       identity,

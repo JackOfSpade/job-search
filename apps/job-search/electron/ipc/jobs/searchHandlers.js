@@ -13,6 +13,7 @@ import { normalizeJobsMarkup, repairJobsMojibake } from '../../../../../shared/s
 import { dicePostedBucket, enrichDiceDescriptions, jobRelevanceEvidence } from '../../extractors/apiExtractors.js';
 import { fetchIndeedListingsBrowser as fetchIndeedListingsBrowserForRun, indeedHostForLocation } from '../../extractors/indeedBrowser.js';
 import { logger } from '../../../../../shared/electron/logger.js';
+import { ensurePlatformProfile, withProfileLock } from '../../../../../shared/electron/ipc/platformProfiles.js';
 import { sealCoordinatorPausedRunParent } from './coordinatorPauseSeal.js';
 import { invalidatePlatformSessionStatus, readStatusCache, waitForPendingPlatformVerification } from '../../../../../shared/electron/ipc/accounts.js';
 import { resetManualScraperDiagnostics, scrapeManualSources } from '../browser/manualScraper.js';
@@ -1627,9 +1628,10 @@ export function registerSearchHandlers(ctx) {
     }
 
     // Indeed runs via its OWN driver (separate from the manual trio's
-    // scrapeManualSources), so the loop dispatches per source. Indeed launches +
-    // closes its own Chrome on the shared userDataDir, exactly like each trio
-    // source, so interleaving is safe (all sequential inside the one profile lock).
+    // scrapeManualSources) and in its OWN browser folder (browser-data-indeed,
+    // under the Indeed profile lock). It runs beside the Google/ZipRecruiter/
+    // Glassdoor sequence, which stays strictly one source at a time inside the
+    // shared profile lock.
     // Coordinator runs hand Indeed each query's own location (and so its Indeed
     // site) and the savings sightings in their own argument slots below.
     const fetchIndeedListingsBrowser = fetchIndeedListingsBrowserForRun;
@@ -1734,9 +1736,11 @@ export function registerSearchHandlers(ctx) {
     };
 
     // Record a browser source's terminal status the MOMENT it finishes, instead
-    // of waiting for the post-gather loop far below. Browser sources run
-    // strictly one at a time and a single one can hold the phase for a very long
-    // time (a challenge wait is unbounded by design), so a run that dies during
+    // of waiting for the post-gather loop far below. Indeed runs in its own
+    // browser folder beside the Google/ZipRecruiter/Glassdoor sequence, and each
+    // of those two lanes works one source at a time; a single source can hold
+    // its lane for a very long time (a challenge wait is unbounded by design),
+    // so a run that dies during
     // the gather used to leave every already-finished source at 'pending' — and
     // resume re-scrapes anything not marked 'done', discarding rows that are
     // already staged on disk. A clean completion is terminal even when it found
@@ -1790,11 +1794,22 @@ export function registerSearchHandlers(ctx) {
       let indeedResult = null;
       const manualResults = [];
       resetManualSolveTracking();          // fresh per-run manual-solve flags
-      resetManualScraperDiagnostics();     // clear console/network ONCE for the whole phase
-      for (let i = 0; i < browserOrder.length; i++) {
-        if (combinedSignal.aborted) break;
-        const sid = browserOrder[i];
-        if (sid === 'indeed') {
+      resetManualScraperDiagnostics();     // clear console/network ONCE for the whole gather
+      // The shared profile lock is already held here, so seeding must not
+      // re-acquire it. A failed seed is only a warning: the Indeed driver
+      // returns its own retryable warning when its folder is unusable.
+      if (browserOrder.includes('indeed')) {
+        try {
+          await ensurePlatformProfile('indeed', { sharedLockHeld: true });
+        } catch (error) {
+          logger.warn(`[Jobs] Could not prepare the Indeed browser profile: ${error?.message || error}`);
+        }
+      }
+      const trioOrder = browserOrder.filter(sid => sid !== 'indeed');
+      const runIndeedBranch = async () => {
+        const sid = 'indeed';
+        await withProfileLock('indeed', async () => {
+          if (combinedSignal.aborted) return;
           await assertSearchCurrent();
           await throwIfExactResumeSuperseded();
           // Keep the dispatch ledger truthful too: an all-terminal Indeed
@@ -1805,14 +1820,29 @@ export function registerSearchHandlers(ctx) {
           indeedResult = await runIndeed();
           await assertSearchCurrent();
           await markGatheredSourceTerminal('indeed', indeedResult ? [indeedResult] : []);
-        } else {
+        }, combinedSignal, 'job Indeed browser-source phase');
+        // A run stopped before Indeed started has no outcome to learn from.
+        if (!indeedResult) return;
+        // Record this source's outcome for the NEXT run's order: did it require
+        // user-operated verification? Indeed returns its native challenge for a
+        // later Continue click, so mark that required handoff here before the
+        // one per-run sample is persisted.
+        if (indeedWarningRequiresManualVerification(indeedResult?.warning)) {
+          markManualSolveRequired(sid);
+        }
+        recordVerificationOutcome(sid, wasManualSolveRequired(sid));
+      };
+      const runTrioBranch = async () => {
+        for (let i = 0; i < trioOrder.length; i++) {
+          if (combinedSignal.aborted) break;
+          const sid = trioOrder[i];
           const sourceTasks = tasks.filter(t => t.sourceId === sid);
           if (!sourceTasks.length) continue;
           await assertSearchCurrent();
           await throwIfExactResumeSuperseded();
           recordJobSourceDispatch(sid, activeRunId);
           const r = await scrapeManualSources(sourceTasks, onManualResult, combinedSignal, stageOnPage, {
-            resetDiagnostics: false, sourceIndexBase: i, sourceTotal: browserOrder.length,
+            resetDiagnostics: false, sourceIndexBase: i, sourceTotal: trioOrder.length,
             // The manual browser sources were the only ones with no mid-flight
             // progress channel: onManualResult fires once per finished task and
             // stageOnPage only writes the crash-recovery sidecar, so a
@@ -1849,15 +1879,35 @@ export function registerSearchHandlers(ctx) {
           await assertSearchCurrent();
           manualResults.push(...r);
           await markGatheredSourceTerminal(sid, r);
+          // Record this source's outcome for the NEXT run's order: did it
+          // require user-operated verification? Manual drivers mark while waiting.
+          recordVerificationOutcome(sid, wasManualSolveRequired(sid));
         }
-        // Record this source's outcome for the NEXT run's order: did it require
-        // user-operated verification? Manual drivers mark while waiting. Indeed
-        // returns its native challenge for a later Continue click, so mark that
-        // required handoff here before the one per-run sample is persisted.
-        if (sid === 'indeed' && indeedWarningRequiresManualVerification(indeedResult?.warning)) {
-          markManualSolveRequired(sid);
-        }
-        recordVerificationOutcome(sid, wasManualSolveRequired(sid));
+      };
+      // One branch failing must stop its sibling (same rule as the outer
+      // gather) so neither keeps a browser open for a dead run.
+      const guardBranch = (branch) => branch().catch((error) => {
+        if (!signal?.aborted && !pipelineAbort.signal.aborted) pipelineAbort.abort(error);
+        throw error;
+      });
+      const sequentialBrowserSources = process.env.INFINITE_CANVAS_SEQUENTIAL_BROWSER_SOURCES === '1';
+      const hasIndeed = browserOrder.includes('indeed');
+      if (sequentialBrowserSources) {
+        logger.info('[Jobs] Browser sources: sequential (INFINITE_CANVAS_SEQUENTIAL_BROWSER_SOURCES=1)');
+        const sequence = [];
+        if (hasIndeed && browserOrder[0] === 'indeed') sequence.push(runIndeedBranch);
+        if (trioOrder.length) sequence.push(runTrioBranch);
+        if (hasIndeed && browserOrder[0] !== 'indeed') sequence.push(runIndeedBranch);
+        for (const branch of sequence) await branch();
+      } else {
+        logger.info(`[Jobs] Browser sources: Indeed in parallel with ${trioOrder.join(' → ') || 'no other browser source'}`);
+        const branches = [
+          hasIndeed ? guardBranch(runIndeedBranch) : null,
+          trioOrder.length ? guardBranch(runTrioBranch) : null,
+        ].filter(Boolean);
+        const settled = await Promise.allSettled(branches);
+        const rejected = settled.find(outcome => outcome.status === 'rejected');
+        if (rejected) throw rejected.reason;
       }
       return { manualResults, indeedResult };
     };
@@ -4264,11 +4314,14 @@ export function registerSearchHandlers(ctx) {
 
   // Listings a Job Search card holds that did not come through a run's own
   // pages: recovered by Solve or Resume, or what a run ends with.
-  handleSafe('send-search-listings', async (_event, { canvasFilePath, nodeId, runId, jobs, run = null, finished = false, members = null } = {}) => {
+  handleSafe('send-search-listings', async (_event, { canvasFilePath, nodeId, runId, jobs, withdrawKeys = null, withdrawReason = null, run = null, finished = false, members = null } = {}) => {
     // The frozen member snapshots, so recovered listings carry the same per-member `members` field the run's own pages did.
     const memberSnapshots = members != null ? sanitizeCoordinatorMembers(members) : null;
     const root = canvasFilePath ? jobListingStreamRoot() : null;
     if (!root || typeof nodeId !== 'string' || !nodeId || typeof runId !== 'string' || !runId) return { success: true, sent: null };
-    return { success: true, ...await sendListingsToStream({ root, streamId: nodeId, runId, jobs, run, finished: finished === true, members: memberSnapshots }) };
+    // Keys a Solve took back from this run (only strings; the emitter withdraws only keys this run sent).
+    const withdraw = Array.isArray(withdrawKeys) ? withdrawKeys.filter(key => typeof key === 'string' && key && key.length <= 2048).slice(0, 5000) : [];
+    const reason = typeof withdrawReason === 'string' ? withdrawReason.slice(0, 60) : null;
+    return { success: true, ...await sendListingsToStream({ root, streamId: nodeId, runId, jobs, withdrawKeys: withdraw, withdrawReason: reason, run, finished: finished === true, members: memberSnapshots }) };
   });
 }

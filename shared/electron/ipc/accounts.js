@@ -21,6 +21,7 @@ import {
 import { detectAntiBotSignal } from './antiBotDetector.js';
 import { PLATFORM_AUTH_COOKIES, NATIVE_LOGIN_PLATFORMS, isLoginUrlPath, nativeLoginNeedsHttpReverify } from './browser/authWindows.js';
 import { tryGetStore } from './settings.js';
+import { withProfileLock, profileIdForPlatform, ensurePlatformProfile } from './platformProfiles.js';
 import { withSharedProfileLock } from './sharedProfileLock.js';
 import { htmlToText } from 'html-to-text';
 import { runRollingWorkers } from '../../src/utils/handoffScheduler.js';
@@ -192,6 +193,36 @@ export async function verifyPlatformLogin(platformId, { signal = null } = {}) {
       trace: { target: null, aborted: true },
     });
     if (signal?.aborted) return abortedVerdict();
+    // Indeed's login proof is the PPID cookie in Indeed's OWN browser folder —
+    // the same cookie the scraper's preflight uses — so decide on that alone.
+    // Fetching a page here would prove nothing (Indeed answers a headless fetch
+    // with its anti-bot wall either way) and would only risk a false verdict.
+    if (profileIdForPlatform(platformId) === 'indeed') {
+      const names = PLATFORM_AUTH_COOKIES[platformId] || [];
+      const cookieLabel = names.length ? names.join(',') : 'PPID';
+      const { known, present } = await readPlatformAuthCookieState('indeed');
+      if (!known) {
+        return {
+          connected: false,
+          inconclusive: true,
+          reason: `Could not read ${cookieLabel} from Indeed's browser folder (the folder may be in use by an open Indeed window) — keeping prior status.`,
+          trace: { target: 'indeed-profile-cookie', authCookiePresent: null },
+        };
+      }
+      if (present) {
+        logger.info(`[Accounts] indeed verified via ${cookieLabel} auth cookie in Indeed's browser folder (no page fetch)`);
+        return {
+          connected: true,
+          reason: `Auth cookie ${cookieLabel} present in Indeed's browser folder — logged in.`,
+          trace: { target: 'indeed-profile-cookie', status: 'auth-cookie', authCookiePresent: true },
+        };
+      }
+      return {
+        connected: false,
+        reason: `Auth cookie ${cookieLabel} is absent from Indeed's browser folder — not logged in.`,
+        trace: { target: 'indeed-profile-cookie', status: 'auth-cookie', authCookiePresent: false },
+      };
+    }
     const config = getJobLoginConfig(platformId);
     // Prefer verifyUrls / verifyUrl (universal logged-in pages like /my/account)
     // over sellerUrl. Some job boards split auth by host, so a profile URL can
@@ -575,7 +606,10 @@ async function completeLoginWindowVerification(platformId, result, { signal = nu
           // close, etc.); that keeps this a local-persistence-failure verdict
           // rather than the "connected: true" trap that produced the bug report
           // (Settings said Indeed connected while every scrape read logged out).
-          const reason = `Native Chrome reached ${result.currentUrl}, but the ${authCookieNames.join(',')} cookie is absent from the shared browser profile — the login did not persist locally.`;
+          const profileLabel = profileIdForPlatform(platformId) === 'indeed'
+            ? "Indeed's browser folder"
+            : 'the shared browser profile';
+          const reason = `Native Chrome reached ${result.currentUrl}, but the ${authCookieNames.join(',')} cookie is absent from ${profileLabel} — the login did not persist locally.`;
           const trace = { ...verdict.trace, authCookiePresent: false, authCookieNames };
           await writeStatusCache(platformId, false, { lastReason: reason, lastTrace: trace });
           logger.warn(`[Accounts] ${platformId} native login reported success but left no cookie on disk: ${reason}`);
@@ -790,6 +824,18 @@ export async function verifyAllPlatforms({ notify = () => {} } = {}) {
   // across restarts instead of an empty cache → false "needs login" every launch.
   loadPersistedStatusCache();
 
+  // Indeed has its own Chrome profile folder, seeded once by copying the shared
+  // one. Do that FIRST, before getStealthBrowserInfo() is sampled below: seeding
+  // closes the singleton (no Chrome may hold browser-data while it is copied),
+  // and a seed that runs after the sample would be misattributed to this verify
+  // forever. A seed failure is a warning, never a startup failure — every
+  // platform keeps working, Indeed simply starts with an empty folder.
+  try {
+    await ensurePlatformProfile('indeed');
+  } catch (error) {
+    logger.warn(`[Accounts] Could not seed the Indeed browser profile (${error?.code || 'error'}): ${error?.message || error}`);
+  }
+
   // Startup verification uses short-lived pages in the retained singleton. It
   // must not turn that implementation detail into a process-long ownership of
   // the shared Chrome profile: a later native login/captcha window needs that
@@ -850,7 +896,7 @@ export async function verifyAllPlatforms({ notify = () => {} } = {}) {
       const verifyAbort = new AbortController();
       const timeoutReason = `verify exceeded ${VERIFY_HARD_TIMEOUT_MS}ms hard timeout — a page navigation likely wedged (anti-bot reload loop)`;
       let hardTimer = null;
-      const verdict = await withSharedProfileLock(async () => {
+      const verdict = await withProfileLock(profileIdForPlatform(platformId), async () => {
         // A visible/native login or Solve closes the retained singleton to take
         // browser-data. Hold the profile turn for this reader's complete page
         // lifetime so that handoff cannot detach an in-flight verification tab.
@@ -937,7 +983,7 @@ export async function verifyAllPlatforms({ notify = () => {} } = {}) {
   // survival check above; without it a clean startup verify leaves Chrome
   // holding browser-data's OS lock for the rest of the app session.
   try {
-    await withSharedProfileLock(async () => {
+    await withProfileLock('shared', async () => {
       const stealthAfter = getStealthBrowserInfo();
       const weStartedIt = stealthAfter.connected
         && (!stealthBefore.connected || stealthAfter.generation !== stealthBefore.generation);
@@ -1049,7 +1095,12 @@ export async function runPlatformLoginFlow(platformId, sender, { signal = null }
   // pending flow instead of queueing a duplicate Chrome window. Callers must
   // not wrap this helper in the same lock: doing so hides an already-pending
   // flow until after its first window has completed.
-  const flow = withSharedProfileLock(runFlow, signal, `accounts login:${platformId}`);
+  // The lock boundary is per PROFILE FOLDER, so the shared slot is taken
+  // exactly as before for every platform while Indeed takes its own — an Indeed
+  // login never waits behind, or blocks, a shared-profile scrape.
+  const flow = profileIdForPlatform(platformId) === 'shared'
+    ? withSharedProfileLock(runFlow, signal, `accounts login:${platformId}`)
+    : withProfileLock(profileIdForPlatform(platformId), runFlow, signal, `accounts login:${platformId}`);
 
   activeLoginFlows.set(platformId, flow);
   try {
