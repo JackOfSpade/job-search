@@ -2,9 +2,80 @@ import { isTimedRetrySourceWarning } from '../../shared/src/utils/jobSourceWarni
 import { readJobsSource } from './jobsSourceFixture.mjs';
 import { assert, canAttemptJobSourceResolve, isDescriptionRecoveryWarningCode, isJobSourceWarningGating, isTerminalSourceStatus, reconcileTerminalJobSourceWarningProjection } from '../test-dependencies.js';
 import { isSolveIpcCancellation, isSolveIpcFailure, solveIpcFailureMessage } from '../../shared/src/utils/solveIpcFailure.js';
+import { findJobContinuationAppliedReceipt } from '../../shared/src/utils/jobContinuationReceipt.js';
 import fs from 'node:fs';
 
 export default [
+  {
+    // Report 2026-11-29: a "still blocked" LinkedIn Solve left its terminal
+    // result staged; every later press replayed it without `success: true` and
+    // failed with "Solve did not start", never contacting the site again.
+    name: 'a staged terminal Solve result replays with its success envelope and only until its receipt is applied',
+    run: () => {
+      const card = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
+      const start = card.indexOf('function replayableContinuationResult(');
+      const end = card.indexOf('// Backstop for the one-press', start);
+      assert(start >= 0 && end > start, 'the replay helpers are named functions ahead of the card');
+      const { replayable, shouldReplay } = new Function(
+        `${card.slice(start, end)}\nreturn { replayable: replayableContinuationResult, shouldReplay: shouldReplayTerminalResult };`,
+      )();
+
+      // 1. The envelope is restored, so the normal result handling accepts it.
+      const staged = { resolved: true, items: [{ id: 'a' }], warning: { code: 'linkedin-blocked' } };
+      assert(isSolveIpcFailure(staged) === true,
+        'precondition: the raw stored result lacks success and would be rejected');
+      const replayed = replayable(staged);
+      assert(!isSolveIpcFailure(replayed) && replayed.success === true
+        && replayed.resolved === true && replayed.items === staged.items
+        && replayed.warning === staged.warning && staged.success === undefined,
+      'the replayed result passes isSolveIpcFailure, keeps its payload, and the stored object is not mutated');
+      assert(card.includes('result = replayableContinuationResult(stagedContinuationResult);'),
+        'the loop takes the staged result through the envelope helper');
+
+      // 3. Replay only when no exact applied receipt exists.
+      const key = 'a'.repeat(64);
+      const intent = {
+        intentId: 'intent-1',
+        parentRunId: 'run-1',
+        operation: 'resolve-job-source',
+        terminalResultAvailable: true,
+        terminalResultKey: key,
+        processEpoch: 'epoch-1',
+      };
+      const receipt = {
+        intentId: 'intent-1', parentRunId: 'run-1', operation: 'resolve-job-source',
+        resultKey: key, appliedProcessEpoch: 'epoch-1', appliedAt: 1700000000000,
+      };
+      assert(shouldReplay({}, intent, findJobContinuationAppliedReceipt) === true,
+        'a terminal result with no receipt (crash before apply) is still replayed');
+      assert(shouldReplay({ jobContinuationAppliedReceipts: [receipt] }, intent, findJobContinuationAppliedReceipt) === false,
+        'a terminal result whose exact receipt is in hub data is not replayed');
+      assert(shouldReplay({ jobContinuationAppliedReceipts: [{ ...receipt, resultKey: 'b'.repeat(64) }] }, intent, findJobContinuationAppliedReceipt) === true,
+        'a receipt for a different result key does not suppress the replay');
+      assert(shouldReplay(undefined, intent, findJobContinuationAppliedReceipt) === true,
+        'a missing hub node does not suppress the replay');
+      assert(shouldReplay({ jobContinuationAppliedReceipts: [receipt] }, { ...intent, terminalResultAvailable: false }, findJobContinuationAppliedReceipt) === false,
+        'an intent with no terminal result never replays');
+
+      const decide = card.indexOf('const replayTerminalResult = shouldReplayTerminalResult(');
+      const read = card.indexOf('window.electronAPI.readJobContinuationResult?.(');
+      assert(decide > 0 && read > decide
+        && card.slice(decide, read).includes('getNode(data.hubId)?.data')
+        && card.slice(decide, read).includes('findJobContinuationAppliedReceipt,')
+        && card.slice(decide, read).includes('if (replayTerminalResult) {'),
+      'the receipt check precedes and gates readJobContinuationResult');
+
+      // 2. The receipt is recorded for both outcomes that applied the result.
+      const finallyAt = card.indexOf('const receipt = jobContinuationAppliedReceipt(');
+      const guard = card.slice(card.lastIndexOf('if (continuationIntent?.intentId', finallyAt), finallyAt);
+      assert(guard.includes("solveOutcome === 'resolved'")
+        && guard.includes("solveOutcome === 'still-blocked' && terminalContinuationCheckpoint"),
+      'the finally records the applied receipt for resolved and for still-blocked with a checkpoint');
+      assert(card.slice(finallyAt, finallyAt + 500).includes('JOB_CONTINUATION_RECEIPTS_FIELD]: upsertJobContinuationAppliedReceipt(hub, receipt)'),
+        'the receipt is upserted into the hub field');
+      return { envelopeRestored: true, appliedReceiptSkipsReplay: true };
+    },
+  },
   {
     // Report 2026-11-28: a paused Coordinator run had nothing sealed, and every
     // Solve said only "Solve did not start. Please try again."

@@ -25,6 +25,22 @@ import {
   upsertJobContinuationAppliedReceipt,
 } from '../../../../shared/src/utils/jobContinuationReceipt';
 
+// The main process stores a terminal result BEFORE handleSafe adds its
+// `success: true` envelope, so a staged replay must restore it or
+// isSolveIpcFailure rejects the replay as "Solve did not start".
+function replayableContinuationResult(staged) {
+  return { ...staged, success: true };
+}
+
+// A terminal result whose exact applied receipt is already in hub data was
+// applied before; replaying it again would never contact the site. Only a
+// terminal result without a receipt (crash before apply) is replayed.
+// `findReceipt` is passed in so this stays a dependency-free pure function.
+function shouldReplayTerminalResult(hubData, intent, findReceipt) {
+  if (!intent?.terminalResultAvailable) return false;
+  return !findReceipt(hubData, intent);
+}
+
 // Backstop for the one-press blocked-query walk. The real stop signal is the
 // backend's own recovery guidance (it reports `stalled` / recommendation
 // 'skip' once a source stops making progress); this only bounds a source that
@@ -945,7 +961,17 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       autoClaimedContinuationIdsRef.current.add(continuationIntent.intentId);
       activeContinuationRef.current = continuationIntent;
       let stagedContinuationResult = null;
-      if (continuationIntent.terminalResultAvailable) {
+      const replayTerminalResult = shouldReplayTerminalResult(
+        getNode(data.hubId)?.data,
+        continuationIntent,
+        findJobContinuationAppliedReceipt,
+      );
+      if (continuationIntent.terminalResultAvailable && !replayTerminalResult) {
+        EventLogger.log(
+          `[JobSource][${data.hubId}/${data.sourceId}] Saved source result ${continuationIntent.intentId} was already applied; running a fresh attempt`,
+        );
+      }
+      if (replayTerminalResult) {
         const replay = await window.electronAPI.readJobContinuationResult?.({
           canvasFilePath: continuationIdentity.canvasFilePath,
           nodeId: data.hubId,
@@ -999,7 +1025,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       let result;
       for (;;) {
       if (stagedContinuationResult) {
-        result = stagedContinuationResult;
+        result = replayableContinuationResult(stagedContinuationResult);
         stagedContinuationResult = null;
       } else if (resumeState) {
         result = await window.electronAPI.resumeJobSource?.({
@@ -1532,7 +1558,10 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           EventLogger.error(`[JobSource][${data.hubId}/${data.sourceId}] terminal progress was not committed before queue release`);
         }
       }
-      if (continuationIntent?.intentId && solveOutcome === 'resolved') {
+      if (continuationIntent?.intentId && (
+        solveOutcome === 'resolved'
+        || (solveOutcome === 'still-blocked' && terminalContinuationCheckpoint)
+      )) {
         const receipt = jobContinuationAppliedReceipt(
           continuationIntent,
           terminalContinuationCheckpoint,

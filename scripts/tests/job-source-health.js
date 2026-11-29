@@ -11,6 +11,9 @@ import { filterJobsByPostedSince } from '../../shared/electron/ipc/jobDateFilter
 import { appendWalkGuard, CHALLENGE_ESCALATE_MS, descriptionPanelPacing, DETAIL_BLOCK_MAX_TOTAL_REPROBES, detailBlockCooldownMs, panelWindowWaitMs, revealLowGrowthStop, selectManualSourcePageJobs, WALK_GUARD_MAX } from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
 import { partitionAlreadyReadJobs } from '../../shared/electron/ipc/browser/manualScraper/walkRules.js';
 import { linkedInEnrichedRow } from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import { linkedInClosedSetAsideCount, linkedInRateLimitSuggestion, linkedInRowsNeedingDescription, linkedInStillOwedCount } from '../../apps/job-search/electron/ipc/jobs/linkedInRefetchRows.js';
+import { withListingClosed } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
+import { filterJobsByDescriptionEvidence } from '../../shared/electron/ipc/jobs/sourceRules.js';
 import { indeedPanelDescription, indeedPanelShowsJob, selectIndeedPageRows } from '../../apps/job-search/electron/extractors/indeedBrowser.js';
 
 const TEXT = 'Build reliable services for regional teams. '.repeat(12);
@@ -725,6 +728,43 @@ export default [
       assert.deepEqual(browserQueryProgress({ queryIndex: 12 }, 8), { completed: 8, total: 8 }, 'never past the total');
       assert.deepEqual(browserQueryProgress({ status: 'Pausing 106s' }, 8), {}, 'a beat without a query keeps the last counters');
       assert.deepEqual(browserQueryProgress({ queryIndex: 3 }, 0), {});
+    },
+  },
+  {
+    name: 'LinkedIn re-fetch skips rows LinkedIn already reported closed and counts only open undescribed rows',
+    run() {
+      const closed = withListingClosed(row('linkedin', { url: 'https://linkedin.test/closed', snippet: '' }), { board: 'linkedin', reason: 'http-not-found' });
+      const open = row('linkedin', { url: 'https://linkedin.test/open', snippet: '' });
+      const described = row('linkedin', { url: 'https://linkedin.test/ok' });
+      const all = [closed, open, described];
+      assert.deepEqual(filterJobsByDescriptionEvidence(all).dropped, [closed, open], 'fixture: both undescribed rows are dropped by the evidence gate');
+      assert.deepEqual(linkedInRowsNeedingDescription(all, filterJobsByDescriptionEvidence), [open]);
+      assert.equal(linkedInStillOwedCount(all, filterJobsByDescriptionEvidence), 1);
+      assert.equal(linkedInClosedSetAsideCount(all, filterJobsByDescriptionEvidence), 1);
+      assert.equal(all.length, 3, 'closed rows stay in the caller-owned rows');
+    },
+  },
+  {
+    name: 'LinkedIn re-fetch has nothing owed when the only undescribed rows are closed',
+    run() {
+      const closedRows = [1, 2, 3].map(n => withListingClosed(row('linkedin', { url: `https://linkedin.test/c${n}`, snippet: '' }), { board: 'linkedin', reason: 'http-not-found' }));
+      const all = [...closedRows, row('linkedin', { url: 'https://linkedin.test/ok' })];
+      assert.deepEqual(linkedInRowsNeedingDescription(all, filterJobsByDescriptionEvidence), []);
+      assert.equal(linkedInStillOwedCount(all, filterJobsByDescriptionEvidence), 0);
+      assert.equal(linkedInClosedSetAsideCount(all, filterJobsByDescriptionEvidence), 3);
+    },
+  },
+  {
+    name: 'LinkedIn rate-limit suggestion recommends Skip and names the count only on a zero-progress pass',
+    run() {
+      const stalled = linkedInRateLimitSuggestion({ successCount: 0, stillEmpty: 4, attempted: 4 });
+      assert.match(stalled, /Skip is recommended/);
+      assert.match(stalled, /these 4 listing\(s\)/);
+      const progressed = linkedInRateLimitSuggestion({ successCount: 2, stillEmpty: 2, attempted: 4 });
+      assert.doesNotMatch(progressed, /Skip/);
+      assert.match(progressed, /Wait 1 minute/);
+      const noReduction = linkedInRateLimitSuggestion({ successCount: 0, stillEmpty: 3, attempted: 4 });
+      assert.doesNotMatch(noReduction, /Skip/, 'a pass that shrank the owed set is not a repeat');
     },
   },
 ];

@@ -19,6 +19,7 @@ import { filterJobsByPostedSince } from '../../../../../shared/electron/ipc/jobD
 import { filterNonEnglishJobs } from '../../../../../shared/src/utils/jobLanguage.js';
 import { getRunnableJobSourceIds } from '../../../../../shared/src/utils/jobPlatformSelection.js';
 import { listingStateRank } from '../../../../../shared/electron/ipc/officialPostingFields.js';
+import { linkedInClosedSetAsideCount, linkedInRateLimitSuggestion, linkedInRowsNeedingDescription, linkedInStillOwedCount } from './linkedInRefetchRows.js';
 import { loadAppliedListingKeys } from '../../../../../shared/electron/ipc/savedApplicationReceipts.js';
 import { logger } from '../../../../../shared/electron/logger.js';
 import { normalizeJobCollectionLimits } from '../../../../../shared/src/utils/jobCollectionLimits.js';
@@ -229,7 +230,8 @@ export function registerRecoveryHandlers(ctx) {
         const allLinkedIn = normalizedCollectionLimits.jobsPerPlatform == null
           ? allLinkedInRaw
           : allLinkedInRaw.slice(0, normalizedCollectionLimits.jobsPerPlatform);
-        const needEnrich = filterJobsByDescriptionEvidence(allLinkedIn).dropped;
+        const needEnrich = linkedInRowsNeedingDescription(allLinkedIn, filterJobsByDescriptionEvidence);
+        const closedSetAside = linkedInClosedSetAsideCount(allLinkedIn, filterJobsByDescriptionEvidence);
         const admitForScoring = async rows => {
           const officialResolution = await settleScrapedRowsForScoring(
             scoreSafeRowsWithBoardClosed(filterJobsByDescriptionEvidence(overlayResolvedRecoveryRows(rows, snapshotRecoveryJobs))), { signal },
@@ -370,7 +372,7 @@ export function registerRecoveryHandlers(ctx) {
 
           sendProgress({ nodeId, sourceId: 'linkedin', status: 'searching', count: needEnrich.length, detail: 're-fetching descriptions', warning: null,
             activity: 'description-enrichment', activityCompleted: 0, activityTotal: needEnrich.length });
-          const { jobs: enriched, structuralDroppedKeys = [], loginWall: walled, cancelled = false, successCount = 0, attempted = needEnrich.length, contextRotations = 0, browserGen = null, browserAgeMs = null, noDesc = 0, noDescSoftBlock = 0, noDescGenuine = 0, evalErrors = 0, navErrors = 0, noInternet = false, browserUnavailable = false, profileReserved = false, browserError = null, usedAuthenticated = false, authenticatedFallback = false, navErrorWall = false, navErrorClasses = {}, firstNavErrorNote = null } = await enrichLinkedInDescriptionsBrowser(needEnrich, signal, {
+          const { jobs: enriched, structuralDroppedKeys = [], loginWall: walled, cancelled = false, successCount = 0, attempted = needEnrich.length, contextRotations = 0, browserGen = null, browserAgeMs = null, noDesc = 0, noDescSoftBlock = 0, noDescGenuine = 0, evalErrors = 0, navErrors = 0, noInternet = false, browserUnavailable = false, profileReserved = false, browserError = null, usedAuthenticated = false, authenticatedFallback = false, navErrorWall = false, navErrorClasses = {}, firstNavErrorNote = null, closedRows = 0 } = await enrichLinkedInDescriptionsBrowser(needEnrich, signal, {
             preferAuthenticated,
             // Same silence, same fix, on the Solve recovery walk.
             onProgress: ({ completed, total }) => sendProgress({
@@ -388,7 +390,7 @@ export function registerRecoveryHandlers(ctx) {
           const structurallyDropped = new Set(structuralDroppedKeys);
           items = allLinkedIn.filter(j => !structurallyDropped.has(sourceJobKey(j)))
             .map(j => enrichedByUrl.get(j.url) || j);
-          const stillEmpty = filterJobsByDescriptionEvidence(items).dropped.length;
+          const stillEmpty = linkedInStillOwedCount(items, filterJobsByDescriptionEvidence);
           let scoringItems;
           recordResolve({ needEnrich: needEnrich.length, enrichSuccess: successCount, contextRotations, walled, stillEmpty });
           // Egress-IP trail entry for this Solve. `walled` distinguishes the
@@ -404,7 +406,9 @@ export function registerRecoveryHandlers(ctx) {
           // nothing new (observed: two retries both read 272 empty, both re-did the
           // first jobs). Re-saving shrinks needEnrich each pass so retries actually
           // walk DEEPER into the list as LinkedIn's guest quota cools.
-          if (successCount > 0) {
+          // Closed markers must reach the snapshot too, or the next Solve re-reads
+          // unmarked rows and re-fetches the same closed listings forever.
+          if (successCount > 0 || closedRows > 0) {
             try {
               scoringItems = await persistRecoveryPool(items);
             } catch (error) {
@@ -474,7 +478,7 @@ export function registerRecoveryHandlers(ctx) {
             const rateWarning = {
               code: 'linkedin-rate-limited', severity: 'throttle', shortLabel: 'Wait or switch VPN',
               evidence: `${reason} after +${successCount} this pass${ipNote} — ${stillEmpty} job(s) still without a description.`,
-              suggestion: 'Wait 1 minute, then click Solve to retry this IP; or switch VPN to a new working location and Solve now. A verified LinkedIn session is tried first when available.',
+              suggestion: linkedInRateLimitSuggestion({ successCount, stillEmpty, attempted: needEnrich.length }),
             };
             sendProgress({ nodeId, sourceId: 'linkedin', count: items.length, status: 'error', url: 'https://www.linkedin.com/jobs', warning: rateWarning });
             return { resolved: true, items: scoringItems, warning: rateWarning, replaceSourceItems: true, nextBlockedUrl: null };
@@ -490,7 +494,9 @@ export function registerRecoveryHandlers(ctx) {
         } else if (allLinkedIn.length > 0) {
           // Everything already has a description — return them so the hub merge
           // still replaces the pending set (clears the warning cleanly).
-          logger.info(`[Jobs][${nodeId}] LinkedIn re-fetch: all ${allLinkedIn.length} jobs already have descriptions`);
+          logger.info(closedSetAside > 0
+            ? `[Jobs][${nodeId}] LinkedIn re-fetch: no open jobs need descriptions (${closedSetAside}/${allLinkedIn.length} closed listing(s) set aside, not re-fetched)`
+            : `[Jobs][${nodeId}] LinkedIn re-fetch: all ${allLinkedIn.length} jobs already have descriptions`);
           items = await admitForScoring(allLinkedIn);
           if (canWriteTelemetry()) {
             clearLinkedInCeiling();
