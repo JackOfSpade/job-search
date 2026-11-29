@@ -8,7 +8,8 @@ import path from 'node:path';
 import { offloadTextCall } from './offloadTextCall.js';
 
 const ROUTES = Object.freeze({ flash: 'deepseek-flash', pro: 'deepseek-pro' });
-const LEVELS = Object.freeze(['off', 'low', 'medium', 'high', 'max']);
+// No `max`: the policy never uses max reasoning (docs/ai-model-selection.md).
+const LEVELS = Object.freeze(['off', 'low', 'medium', 'high']);
 const CONCURRENCY = 2;
 
 /** The valid `<flash|pro>:<level>` entries of INFINITE_CANVAS_SHADOW_OFFLOAD. */

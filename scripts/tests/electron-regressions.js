@@ -4,7 +4,7 @@ import { estimateUndoSnapshotBytes, undoHistoryLimit, UNDO_MEMORY_BUDGET_BYTES }
 import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { getRecentLogs } from '../../shared/electron/logger.js';
-import { createPendingGlobalQuitDeferral } from '../../shared/electron/utils/quitDeferral.js';
+import { createPendingGlobalQuitDeferral, quitsAfterWindowClose } from '../../shared/electron/utils/quitDeferral.js';
 import { beginSenderQuitPause, drainSenderNodeTasksForQuit, getCurrentIpcRequestContext, isAppQuitPauseReason, releaseSenderQuitPause } from '../../shared/electron/ipc/ipcUtils.js';
 import { registerNetworkHandlers } from '../../shared/electron/ipc/network.js';
 import { WORKSPACE_MAX_BYTES, workspaceSaveTooLargeError } from '../../shared/electron/ipc/filesystem.js';
@@ -688,6 +688,25 @@ export default [
         && !deferral.consumeAfterClose(true),
       'a successful window close must resume exactly one deferred global quit without a duplicate retrigger');
       return { failedCloseDoesNotQuit: true, successfulCloseResumesOnce: true };
+    },
+  },
+  {
+    // Reported 2026-11-28: closing the window with its X left the app in the Dock with no
+    // window (it looked hung) and never ran the BigQuery save that only a quit runs.
+    name: 'closing the last canvas window quits the app, so its BigQuery save runs; any other close leaves it open',
+    run: () => {
+      assert(quitsAfterWindowClose({ closeSucceeded: true, otherCanvasWindows: 0 }), 'the last window closed: quit');
+      assert(!quitsAfterWindowClose({ closeSucceeded: true, otherCanvasWindows: 1 }), 'another canvas window is still open');
+      assert(!quitsAfterWindowClose({ closeSucceeded: false, otherCanvasWindows: 0 }), 'Cancel or a failed save keeps the app open');
+      assert(!quitsAfterWindowClose({ closeSucceeded: true, otherCanvasWindows: 0, quitting: true }), 'a quit already owns the end');
+      assert(!quitsAfterWindowClose({ closeSucceeded: true, otherCanvasWindows: 0, backgroundE2E: true }), 'a background test run is left to its own owner');
+      const main = fs.readFileSync('shared/electron/main.js', 'utf8');
+      const close = main.slice(main.indexOf("win.on('close'"), main.indexOf("win.on('closed'"));
+      assert(close.includes('otherCanvasWindows: [...canvasWindows].filter(other => other !== win && !other.isDestroyed()).length')
+        && close.includes('if ((resumeDeferredQuit || lastWindowClosed) && !isQuitting) {')
+        && close.indexOf('const resumeDeferredQuit = pendingGlobalQuit.consumeAfterClose(closeSucceeded);') < close.indexOf('if ((resumeDeferredQuit'),
+      'the close handler consumes any deferred quit and quits through before-quit after the last window');
+      return { lastWindowQuits: true };
     },
   },
   {

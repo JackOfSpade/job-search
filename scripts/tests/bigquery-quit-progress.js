@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { bigQueryFlushCannotProceed, buildBigQueryRow, configureBigQueryOutbox, enqueueBigQueryRows, flushBigQueryOutbox, onBigQueryOutboxBatch } from '../../shared/electron/bigquery/bigQueryOutbox.js';
-import { bigQueryStoreLabel, createBigQueryReleaseProgress } from '../../shared/electron/bigquery/bigQueryReleaseProgress.js';
+import { bigQueryReleaseEntryId, bigQueryStoreLabel, createBigQueryReleaseProgress } from '../../shared/electron/bigquery/bigQueryReleaseProgress.js';
 import {
   QUIT_SAVING_TITLE, SAVING_PAGE_SCRIPT, createQuitSavingWindow, formatBytes, savingDetailText, savingPageHtml, savingStatusText, savingView,
 } from '../../shared/electron/quitSavingWindow.js';
@@ -91,6 +91,60 @@ export default [{
     progress.close();
     assert.equal(bigQueryStoreLabel('folder:infinite-canvas-shared/career-snapshot-store'), 'career-snapshot-store');
     assert.equal(bigQueryStoreLabel('board-listings'), 'board-listings');
+  },
+}, {
+  name: 'quit progress: two Boards of one store are two entries; the first stays done while the second sends, and done never goes down',
+  async run() {
+    const snapshots = [];
+    const progress = createBigQueryReleaseProgress({ onProgress: snapshot => snapshots.push(snapshot) });
+    const boardA = { store: 'board-listings', scope: `job-board.board-listings.${'a'.repeat(24)}.0123abcd${'0'.repeat(16)}.jsonl` };
+    const boardB = { store: 'board-listings', scope: `job-board.board-listings.${'a'.repeat(24)}.9876fedc${'0'.repeat(16)}.jsonl` };
+    progress.plan([boardA, boardB, { store: 'folder:infinite-canvas-shared/jobs-history', scope: null }]);
+    let last = snapshots.at(-1);
+    assert.deepEqual(last.stores.map(store => store.label), ['board-listings · Board 0123abcd', 'board-listings · Board 9876fedc', 'jobs-history']);
+    assert.deepEqual(last.stores.map(store => store.store), ['board-listings', 'board-listings', 'folder:infinite-canvas-shared/jobs-history'], 'the store name is unchanged');
+    assert.equal(last.stores[2].id, 'folder:infinite-canvas-shared/jobs-history', 'an unscoped id is the store name');
+    assert.equal(new Set(last.stores.map(store => store.id)).size, 3);
+    const a = progress.forStore(boardA);
+    a.phase('checking');
+    a.expect([row('k1', 50), row('k2', 50)]);
+    a.confirm(['k1', 'k2']);
+    progress.finish(boardA, { outcome: 'pushed' });
+    last = snapshots.at(-1);
+    assert.equal(last.overall.done, 1);
+    assert.ok(last.overall.fraction < 1, 'one Board of two (and a folder) finished is not the whole save');
+    const b = progress.forStore(boardB);
+    b.phase('checking');
+    last = snapshots.at(-1);
+    assert.deepEqual(last.stores.slice(0, 2).map(store => store.phase), ['done', 'checking'], 'the second Board does not move the first back');
+    b.expect([row('k1', 70), row('k3', 30)]);
+    last = snapshots.at(-1);
+    assert.deepEqual(last.stores.slice(0, 2).map(store => [store.phase, store.rows, store.bytes]), [['done', 2, 100], ['sending', 2, 100]], 'rows are not merged across Boards');
+    // A late report to a finished entry changes nothing.
+    a.phase('sending'); a.expect([row('late', 10)]);
+    progress.finish(boardA, null);
+    assert.deepEqual([progress.snapshot().stores[0].phase, progress.snapshot().stores[0].outcome, progress.snapshot().stores[0].rows], ['done', 'pushed', 2]);
+    progress.finish(bigQueryReleaseEntryId(boardB), null);
+    progress.finish('folder:infinite-canvas-shared/jobs-history', { outcome: 'unchanged' });
+    last = snapshots.at(-1);
+    assert.deepEqual(last.stores.map(store => store.phase), ['done', 'failed', 'done']);
+    assert.equal(last.overall.done, 3);
+    assert.equal(last.overall.fraction, 1);
+    for (let i = 1; i < snapshots.length; i += 1) assert.ok(snapshots[i].overall.done >= snapshots[i - 1].overall.done, 'overall.done never goes down');
+    progress.close();
+    // The window lists both Boards as their own rows.
+    const view = savingView(last);
+    assert.deepEqual(view.stores.map(store => store.label), ['board-listings · Board 0123abcd', 'board-listings · Board 9876fedc', 'jobs-history']);
+    const { byId, document } = fakeDocument();
+    const window = {};
+    new Function('window', 'document', SAVING_PAGE_SCRIPT)(window, document);
+    window.renderSaving(view);
+    assert.equal(byId.stores.children.length, 3);
+    // One Board alone, or a plain store name, keeps the old label.
+    const single = createBigQueryReleaseProgress();
+    single.plan([boardA, 'role-screen-verdicts']);
+    assert.deepEqual(single.snapshot().stores.map(store => [store.id, store.label]), [[bigQueryReleaseEntryId(boardA), 'board-listings'], ['role-screen-verdicts', 'role-screen-verdicts']]);
+    single.close();
   },
 }, {
   name: 'saving window: worded per store, rows and bytes of the total, confirmed, and an overall bar',

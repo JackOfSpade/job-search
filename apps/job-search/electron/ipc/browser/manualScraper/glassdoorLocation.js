@@ -189,6 +189,19 @@ export function glassdoorLocationProof(url, locId) {
   return isGlassdoorCanonicalResultsUrl(url) ? 'missing' : 'unavailable';
 }
 
+/**
+ * The main-frame HTTP status that shows a Glassdoor results navigation was
+ * refused, or null. A 401/403 document is a block page, not a results page
+ * that skipped the location slug, so it must never be read as an unprovable
+ * location. Only consulted when the location was NOT proven: a page that
+ * carries the applied marker is a real results page whatever an earlier
+ * challenge document answered.
+ */
+export function glassdoorBlockedNavigationStatus(navStatus, proof) {
+  if (proof === 'applied') return null;
+  return navStatus === 401 || navStatus === 403 ? navStatus : null;
+}
+
 export function glassdoorAutocompleteRows(data) {
   if (Array.isArray(data)) return data;
   for (const key of ['data', 'results', 'locations', 'suggestions']) {

@@ -1070,4 +1070,45 @@ export default [
       assert(saved.glassdoor.unreadListings.length === 1000, 'the hub keeps what the scraper reports');
     },
   },
+  {
+    // Reported 2026-11-28: "Catching up: ZipRecruiter, LinkedIn, Indeed, RemoteOK, WWRemotely,
+    // USAJobs from Oct 31" named the API platforms the last run had only skipped for their
+    // 24-hour cooldown, so they looked stuck although they were current.
+    name: 'catching up names only platforms that will re-read old days, not ones skipped for the cooldown',
+    run() {
+      const at = iso => Date.parse(iso);
+      const entry = (start, completed) => ({ coverageStartedAt: at(start), completedAt: at(completed), runId: null });
+      const data = {
+        sourceCoverage: {
+          google: entry('2026-11-28T02:04:42Z', '2026-11-28T10:41:46Z'),
+          dice: entry('2026-11-28T02:04:42Z', '2026-11-28T10:41:46Z'),
+          glassdoor: entry('2026-11-28T02:04:42Z', '2026-11-28T10:41:46Z'),
+          // Scraped in the run before and skipped by the cooldown in the last one.
+          remoteok: entry('2026-11-27T22:46:58Z', '2026-11-28T02:03:37Z'),
+          weworkremotely: entry('2026-11-27T22:46:58Z', '2026-11-28T02:03:37Z'),
+          usajobs: entry('2026-11-27T22:46:58Z', '2026-11-28T02:03:37Z'),
+          // Scraped in the last run, but it did not walk its window: the bookmark stayed behind.
+          indeed: entry('2026-11-24T15:07:06Z', '2026-11-28T10:41:46Z'),
+          // Blocked in every run since.
+          linkedin: entry('2026-11-22T07:27:58Z', '2026-11-22T16:27:00Z'),
+          ziprecruiter: entry('2026-11-01T00:19:45Z', '2026-11-04T02:07:52Z'),
+        },
+      };
+      const ids = Object.keys(data.sourceCoverage);
+      assert(JSON.stringify(sourcesBehindLatest(data, 'hub', ids).map(row => row.sourceId)) === JSON.stringify(['ziprecruiter', 'linkedin', 'indeed']), 'catching up names the right platforms');
+      // A next run on the far side of the cooldown boundary still does not name a platform
+      // whose last scrape finished within the interval and walked its window.
+      const lateNewest = { ...data, sourceCoverage: {
+        ...data.sourceCoverage,
+        google: entry('2026-11-28T23:00:00Z', '2026-11-29T01:00:00Z'),
+      } };
+      assert(!sourcesBehindLatest(lateNewest, 'hub', ['google', 'remoteok']).some(row => row.sourceId === 'remoteok'));
+      // Once the cooldown has long passed without a new scrape, it is behind again.
+      const weekLater = { sourceCoverage: {
+        google: entry('2026-12-05T02:00:00Z', '2026-12-05T04:00:00Z'),
+        remoteok: data.sourceCoverage.remoteok,
+      } };
+      assert(JSON.stringify(sourcesBehindLatest(weekLater, 'hub', ['google', 'remoteok']).map(row => row.sourceId)) === JSON.stringify(['remoteok']), 'catching up names the right platforms');
+    },
+  },
 ];

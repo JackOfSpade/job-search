@@ -126,6 +126,31 @@ export default [
     },
   },
   {
+    name: 'coordinator report: Job Source Warning Reconciliation lists a paused Coordinator, its cards, and what Solve all would drive',
+    async run() {
+      const retryAfterAt = Date.now() + 10 * 60 * 1000;
+      const nodes = [
+        { id: 'coord-paused', type: 'jobcoordinator', data: { hubState: 'sources-ready', scrapeWarnings: [
+          { sourceId: 'ziprecruiter', code: 'cloudflare-hard-block', severity: 'block', retryAfterAt },
+          { sourceId: 'linkedin', code: 'login-required', severity: 'block', action: 'login-platform' },
+          { sourceId: 'indeed', code: 'captcha', severity: 'block', action: 'solve' },
+        ] } },
+        { id: 'card-zr', type: 'jobsourcecard', data: { hubId: 'coord-paused', sourceId: 'ziprecruiter', persistedProgress: { status: 'blocked', warning: { code: 'cloudflare-hard-block', severity: 'error' } } } },
+        { id: 'card-li', type: 'jobsourcecard', data: { hubId: 'coord-paused', sourceId: 'linkedin', persistedProgress: { status: 'blocked', warning: { code: 'login-required', severity: 'error' } } } },
+      ];
+      const report = generateMarkdown({ description: 'reconciliation', filterCode: 'FULL', nodes, edges: [], drawings: [], frontEndState: {}, nodeInternals: [], nodeComponentStates: [], eventLogs: [] }).markdown;
+      const section = report.slice(report.indexOf('## Job Source Warning Reconciliation'));
+      assert.ok(report.includes('## Job Source Warning Reconciliation'), 'a Coordinator alone produces the section');
+      assert.match(section, /- Coordinator `#[0-9a-f]{10}` · hubState `sources-ready` · retained warnings 3 · gating 3 · \*\*distinct gating sources 3\*\*/);
+      assert.match(section, /card `ziprecruiter` · status blocked/);
+      assert.match(section, /card `linkedin` · status blocked/);
+      assert.match(section, /warning `ziprecruiter` · cloudflare-hard-block · block · gating yes · solvable yes · auto-solvable no · retry wait (59\d|600)s/);
+      assert.match(section, /warning `linkedin` · login-required · block · gating yes · solvable yes · auto-solvable no(?! · retry wait)/);
+      assert.match(section, /warning `indeed` · captcha · block · gating yes · solvable yes · auto-solvable yes/);
+      assert.ok(!section.includes('coord-paused'), 'the raw id stays out');
+    },
+  },
+  {
     name: 'coordinator report: FULL and COORDINATOR reports carry the section, an unrelated code does not, and the code is known',
     async run() {
       const { nodes, edges } = canvas();

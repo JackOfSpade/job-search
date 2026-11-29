@@ -1274,7 +1274,7 @@ const FOLDER_RELEASE_RANK = 2;
  * backstop). `onProgress(snapshot)` follows each store's push
  * (bigQueryReleaseProgress.js). Never throws.
  */
-// `onStoreDone({ store, result, ms, error })` hears each store as it finishes (the quit's durable log, bigQueryQuitLog.js).
+// `onStoreDone({ store, scope, result, ms, error })` hears each store as it finishes (the quit's durable log, bigQueryQuitLog.js).
 export async function releaseBigQueryFolders({ budgetMs = Infinity, onProgress = null, onStoreDone = null, ...options } = {}) {
   const deadline = Date.now() + budgetMs;
   const results = [];
@@ -1288,17 +1288,19 @@ export async function releaseBigQueryFolders({ budgetMs = Infinity, onProgress =
     ...[...opened.values()].map(spec => ({ spec, rank: Number.isFinite(spec.rank) ? spec.rank : FOLDER_RELEASE_RANK, records: false })),
   ].sort((a, b) => a.rank - b.rank);
   const progress = typeof onProgress === 'function' ? createBigQueryReleaseProgress({ onProgress }) : null;
-  progress?.plan(queue.map(({ spec }) => spec.store));
+  // A record set's scope tells apart sets sharing one store name (each Board's 'board-listings').
+  const targetOf = spec => ({ store: spec.store, scope: spec.scope || null });
+  progress?.plan(queue.map(({ spec }) => targetOf(spec)));
   for (const { spec, records } of queue) {
     let result = null;
     const startedAt = Date.now();
     let failure = null;
     try {
-      result = await (records ? releaseBigQueryRecordSet : releaseBigQueryFolder)(spec, { ...options, deadline, progress: progress?.forStore(spec.store) ?? null });
+      result = await (records ? releaseBigQueryRecordSet : releaseBigQueryFolder)(spec, { ...options, deadline, progress: progress?.forStore(targetOf(spec)) ?? null });
       results.push(result);
     } catch (error) { failure = error; options.log?.(`[bigquery] ${spec.store}: release failed: ${error?.message || error}`); }
-    try { onStoreDone?.({ store: spec.store, result, ms: Date.now() - startedAt, error: failure }); } catch { /* a listener cannot stop the release */ }
-    progress?.finish(spec.store, result);
+    try { onStoreDone?.({ store: spec.store, scope: spec.scope || null, result, ms: Date.now() - startedAt, error: failure }); } catch { /* a listener cannot stop the release */ }
+    progress?.finish(targetOf(spec), result);
     if (records) forgetBigQueryRecordSet(spec);
     else {
       opened.delete(spec.store);

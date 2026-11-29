@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { coordinatorRunIsFinished, staleFinishedRunCardIds } from '../../apps/job-search/src/nodes/jobcoordinator/finishedRunCards.js';
 import {
   careerDerivedStateMatches,
   createManualAiRunId,
@@ -660,6 +661,46 @@ export default [
         remoteResidences: normalizeRemoteResidences(data.remoteResidences),
       });
       assert.notDeepEqual(out.memberPatch.locationSnapshot.searchLocation, data.locationSnapshot.searchLocation);
+    },
+  },
+  {
+    // Reported 2026-11-28: after "Finish with listings gathered" the blocked LinkedIn and
+    // ZipRecruiter cards stayed on the canvas offering a Solve that had no run left.
+    name: 'coordinator: a recorded finish removes every card left with nothing to do, from saved state, whatever ended the run',
+    async run() {
+      const gate = { sourceId: 'linkedin', code: 'linkedin-rate-limited', severity: 'throttle', url: 'https://www.linkedin.com/' };
+      const card = (sourceId, persistedProgress, hubId = 'c') => ({ id: `card-${sourceId}-${hubId}`, type: 'jobsourcecard', data: { hubId, sourceId, persistedProgress } });
+      const nodes = [
+        card('linkedin', { status: 'error', warning: gate, jobRunId: 'r2' }),
+        card('ziprecruiter', { status: 'error', warning: { ...gate, sourceId: 'ziprecruiter', code: 'session-blocked', severity: 'block' }, jobRunId: 'r2' }),
+        card('indeed', { status: 'searching', jobRunId: 'r2' }),
+        card('dice', null),
+        card('google', { status: 'done', count: 4, jobRunId: 'r2' }),
+        card('glassdoor', { status: 'done', count: 9, jobRunId: 'r2', warning: { sourceId: 'glassdoor', code: 'description-panel-http-error', severity: 'warn' } }),
+        card('linkedin', { status: 'error', warning: gate }, 'other-hub'),
+        { id: 'c', type: 'jobcoordinator', data: {} },
+      ];
+      const finished = { hubState: 'done', jobRunId: 'r2', lastRunSummary: { runId: 'r2' }, errorMessage: null };
+      assert.deepEqual(staleFinishedRunCardIds({ hubId: 'c', hub: finished, nodes }).sort(),
+        ['card-dice-c', 'card-indeed-c', 'card-linkedin-c', 'card-ziprecruiter-c'],
+        'blocked, failed, in-flight and never-started cards go; a clean card and a non-blocking warning stay; another hub is untouched');
+      // Anything short of a recorded finish keeps every card: the run may still resume or be solved.
+      for (const hub of [
+        { ...finished, hubState: 'sources-ready' },
+        { ...finished, lastRunSummary: { runId: 'r1' } },
+        { ...finished, errorMessage: 'The run could not be finalized.' },
+        { ...finished, jobRunId: null },
+        { hubState: 'searching', jobRunId: 'r2' },
+      ]) {
+        assert.equal(coordinatorRunIsFinished(hub), false, JSON.stringify(hub));
+        assert.deepEqual(staleFinishedRunCardIds({ hubId: 'c', hub, nodes }), []);
+      }
+      // Wired from saved state, not from one exit path.
+      const node = fs.readFileSync('apps/job-search/src/nodes/JobCoordinatorNode.jsx', 'utf8');
+      assert.ok(node.includes('const finishedRunId = coordinatorRunIsFinished(data) ? data.jobRunId : null;'));
+      assert.ok(node.includes('removeFinishedRunCards(getNode(id)?.data);'));
+      const hook = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/useCoordinatorSourceCards.js', 'utf8');
+      assert.ok(hook.includes('staleFinishedRunCardIds({ hubId: id, hub, nodes: getNodes() })'));
     },
   },
 ];

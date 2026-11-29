@@ -26,13 +26,15 @@ import { applySourceSkipToPendingCoverage } from '../../../../../shared/src/util
 import { createRunOwnershipGuard } from '../../utils/runOwnership';
 import { admitCoordinatorMembers } from './admission';
 import { buildResumePayload, changedBriefMemberIds, COORDINATOR_BRIEF_CHANGED_NOTE, coordinatorQuitDisposition, frozenResumeMembers, isOwnIncompleteOffer } from './recovery';
-import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource, stalledMemberSources } from './coverage';
+import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource, isScanDateStallUnexpected, stalledMemberSources } from './coverage';
 import { planMemberCooldowns, describeCooldownPlan } from './cooldown';
 import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity, memberLabel, memberRunSettings, memberSearchWindows, unionSourceWindows } from './memberSnapshot';
 import { applyFrozenMemberWindows, buildPreSearchMarker, notePendingStep, preSearchProfileMismatch, readPreSearchMarker, resolvePreSearchRecovery, settlePendingStep } from './preSearchMarker';
 import { coordinatorStartupOfferFor } from './startupOffer';
 
 const outcome = (status, extra = {}) => ({ status, ...extra });
+// Shown when search-jobs paused the run but could not seal its listings for Solve.
+export const COORDINATOR_SOLVE_UNAVAILABLE_MESSAGE = 'This search paused, but its listings could not be saved for Solve, so Solve will not work on its blocked sources. Use "Finish with listings gathered", or Skip the blocked sources.';
 
 export function useCoordinatorRun({
   id, data, canvasFilePath, getNode, getNodes, getEdges, updateGlobal, moduleRunQueue, addToast, cards, operation, epoch, jobRunIdRef, startupRecoveryPlan = null,
@@ -139,13 +141,14 @@ export function useCoordinatorRun({
           pending: live.pendingSourceCoverage?.runId === runId ? live.pendingSourceCoverage : null,
           getMemberData: (memberId) => getNode(memberId)?.data || null,
         });
-        if (stalled.length > 0) {
+        const stalledDetail = () => stalled.map(entry => `${entry.sourceId} resumes ${entry.resumesFrom == null ? 'unset' : new Date(entry.resumesFrom).toISOString()}`
+          + ` (${entry.walkComplete ? 'fully walked' : 'not fully walked'}, ${entry.unreadListings} listing(s) unread)`).join(', ');
+        if (stalled.length > 0 && !isScanDateStallUnexpected(reason)) {
+          // The person pressed Finish: the platforms they did not wait for keep their dates, by design.
+          EventLogger.log(`[JobCoordinator][${id}] Scan date kept for unfinished platforms run=${runId} reason=${reason}: ${stalledDetail()}`);
+        } else if (stalled.length > 0) {
           const names = [...new Set(stalled.map(entry => JOB_SOURCE_BY_ID[entry.sourceId]?.name || entry.sourceId))];
-          EventLogger.error(
-            `[JobCoordinator][${id}] Scan date did not move run=${runId}: `
-            + stalled.map(entry => `${entry.sourceId} resumes ${entry.resumesFrom == null ? 'unset' : new Date(entry.resumesFrom).toISOString()}`
-              + ` (${entry.walkComplete ? 'fully walked' : 'not fully walked'}, ${entry.unreadListings} listing(s) unread)`).join(', '),
-          );
+          EventLogger.error(`[JobCoordinator][${id}] Scan date did not move run=${runId} reason=${reason}: ${stalledDetail()}`);
           addToast({
             title: `Scan date did not move: ${names.join(', ')}`,
             description: `${names.length === 1 ? 'This platform' : 'These platforms'} did not finish for ${stalled.length === 1 ? 'a Job Search' : 'some Job Searches'}, so the next scan reads the same days again. Send a bug report so the cause can be fixed.`,
@@ -236,7 +239,7 @@ export function useCoordinatorRun({
         api: window.electronAPI,
         isCancelled: cancelled,
         isCurrent: () => careerSnapshotBindingMatches({ careerSnapshotId: getNode(member.memberId)?.data?.careerSnapshotId }, member.careerSnapshotId),
-        log: EventLogger.log,
+        log: line => EventLogger.log(line),
       });
       // The member's step is answered (or it never needed one): its hand-off is no longer open, so a
       // run that ends before search-jobs commits must not leave it saved as paused. A cancelled
@@ -370,8 +373,15 @@ export function useCoordinatorRun({
       scrapeWarnings: warnings, collectionScopeCaveats: caveats, jobRunId: runId, jobCount: foundJobs.length, gatheredCount,
     };
     if (blocking.length > 0 && finishReason !== 'user-finished-partial') {
+      // Main seals the paused run's listings for Solve; when it could not,
+      // every Solve would be refused, so say so once here instead.
+      const solveUnavailable = result.parentSealed === false;
+      if (solveUnavailable) {
+        EventLogger.error(`[JobCoordinator][${id}] Paused run ${runId} has no sealed listings for Solve: ${result.parentSealReason || 'unknown'}`);
+      }
       write({
         ...stagedWrite, hubState: 'sources-ready', pendingJobs: foundJobs, pendingCareerSnapshotId: careerSnapshotId,
+        ...(solveUnavailable ? { errorMessage: COORDINATOR_SOLVE_UNAVAILABLE_MESSAGE } : {}),
       });
       cards.ensureBlockedSourceCards(blocking, enabledSourceIds);
       return outcome('paused', { runId, error: 'Resolve or skip the blocked job sources before this search can finish.' });
@@ -454,7 +464,7 @@ export function useCoordinatorRun({
             ? (args) => window.electronAPI.compareCareerSnapshots(args)
             : null,
           isCurrent: (memberId, memberData) => getNode(memberId)?.data?.careerSnapshotId === memberData.careerSnapshotId,
-          log: EventLogger.log,
+          log: line => EventLogger.log(line),
         });
       if (cancelled()) return outcome('cancelled');
       if (!recovered) {

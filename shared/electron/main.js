@@ -64,7 +64,7 @@ import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
 import { isBackgroundE2E as isBackgroundE2ERuntime, runBackgroundE2EShutdownCleanup } from './utils/backgroundE2e.js';
 import { acceptanceActivationPolicy, shouldSuppressNativeApplicationMenu } from './utils/acceptanceNoNativeMenu.js';
-import { createPendingGlobalQuitDeferral } from './utils/quitDeferral.js';
+import { createPendingGlobalQuitDeferral, quitsAfterWindowClose } from './utils/quitDeferral.js';
 import { createQuitAutosaveAttempt } from './utils/quitAutosave.js';
 
 const execFile = promisify(execFileCb);
@@ -853,7 +853,15 @@ function createWindow(initSpec = { mode: 'auto' }) {
       // it would register a competing renderer handshake. Consume that intent
       // on every terminal result: only a successful destruction resumes it,
       // while Cancel, a save failure, or a commit failure leaves the app open.
-      if (pendingGlobalQuit.consumeAfterClose(closeSucceeded) && !isQuitting) {
+      const resumeDeferredQuit = pendingGlobalQuit.consumeAfterClose(closeSucceeded);
+      // The last canvas window's close quits the app, so its BigQuery save runs and shows.
+      const lastWindowClosed = quitsAfterWindowClose({
+        closeSucceeded,
+        otherCanvasWindows: [...canvasWindows].filter(other => other !== win && !other.isDestroyed()).length,
+        quitting: isQuitting,
+        backgroundE2E: isBackgroundE2E,
+      });
+      if ((resumeDeferredQuit || lastWindowClosed) && !isQuitting) {
         setImmediate(() => {
           // The close event and its in-flight guard have fully unwound before
           // this retrigger, so before-quit starts one global handshake rather

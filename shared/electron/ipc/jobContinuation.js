@@ -447,6 +447,9 @@ async function validateStoredParentArtifact(canvasFilePath, record, intent) {
 async function deriveParentArtifactUnderAuthority(canvasFilePath, record, identity) {
   const candidates = Object.entries({ ...(record?.publications || {}), ...(record?.pendingPublications || {}) })
     .filter(([slot]) => slot === 'current' || /^checkpoint:[a-f0-9]{24}$/.test(slot));
+  // Nothing was ever sealed under this authority (a run paused without its
+  // parent artifact): that is not a supersession, and the card says so.
+  if (candidates.length === 0) return { ok: false, reason: 'parent-artifact-unsealed' };
   const reasons = new Set();
   for (const [slot, publication] of candidates) {
     const candidate = {

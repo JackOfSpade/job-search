@@ -369,7 +369,7 @@ export function registerRecoveryHandlers(ctx) {
 
           sendProgress({ nodeId, sourceId: 'linkedin', status: 'searching', count: needEnrich.length, detail: 're-fetching descriptions', warning: null,
             activity: 'description-enrichment', activityCompleted: 0, activityTotal: needEnrich.length });
-          const { jobs: enriched, structuralDroppedKeys = [], loginWall: walled, cancelled = false, successCount = 0, attempted = needEnrich.length, contextRotations = 0, browserGen = null, browserAgeMs = null, noDesc = 0, noDescSoftBlock = 0, noDescGenuine = 0, evalErrors = 0, navErrors = 0, noInternet = false, browserUnavailable = false, profileReserved = false, browserError = null, usedAuthenticated = false, authenticatedFallback = false } = await enrichLinkedInDescriptionsBrowser(needEnrich, signal, {
+          const { jobs: enriched, structuralDroppedKeys = [], loginWall: walled, cancelled = false, successCount = 0, attempted = needEnrich.length, contextRotations = 0, browserGen = null, browserAgeMs = null, noDesc = 0, noDescSoftBlock = 0, noDescGenuine = 0, evalErrors = 0, navErrors = 0, noInternet = false, browserUnavailable = false, profileReserved = false, browserError = null, usedAuthenticated = false, authenticatedFallback = false, navErrorWall = false, navErrorClasses = {}, firstNavErrorNote = null } = await enrichLinkedInDescriptionsBrowser(needEnrich, signal, {
             preferAuthenticated,
             // Same silence, same fix, on the Solve recovery walk.
             onProgress: ({ completed, total }) => sendProgress({
@@ -394,7 +394,7 @@ export function registerRecoveryHandlers(ctx) {
           // re-walled outcome from a clean finish; comparing `ip` to the prior
           // pass records whether the observed VPN egress changed, not why the
           // guest limit did or did not clear.
-          recordLinkedinEnrichPass({ kind: 'solve', nodeId, jobRunId, ip: currentIp, ipOk: !!currentIp, walled, noInternet, browserUnavailable, attempted, remainingBefore: needEnrich.length, enriched: successCount, stillEmpty, noDesc, noDescSoftBlock, noDescGenuine, evalErrors, navErrors, contextRotations, browserGen, browserAgeMs, usedAuthenticated, authenticatedFallback, startedAt: passStartedAt });
+          recordLinkedinEnrichPass({ kind: 'solve', nodeId, jobRunId, ip: currentIp, ipOk: !!currentIp, walled, noInternet, browserUnavailable, attempted, remainingBefore: needEnrich.length, enriched: successCount, stillEmpty, noDesc, noDescSoftBlock, noDescGenuine, evalErrors, navErrors, navErrorWall, navErrorClasses, firstNavErrorNote, contextRotations, browserGen, browserAgeMs, usedAuthenticated, authenticatedFallback, startedAt: passStartedAt });
           logger.info(`[Jobs][${nodeId}] LinkedIn re-fetch: +${successCount} description(s), ${stillEmpty} still empty (${contextRotations} ctx-rotation(s)${walled ? ', guest wall' : ''})`);
 
           // Persist this pass's descriptions back to the snapshot. Without this,
@@ -465,7 +465,9 @@ export function registerRecoveryHandlers(ctx) {
             // hides it for 'warn'/'info') and renders amber rather than block-red.
             if (canWriteTelemetry()) rememberLinkedInCeiling(currentIp || linkedinCeiling.ip);
             const ipNote = currentIp ? ` (IP ${currentIp})` : '';
-            const reason = walled
+            const reason = navErrorWall
+              ? `LinkedIn stopped answering description requests (navigations kept failing with internet up; ${navErrors} failed this pass)`
+              : walled
               ? "LinkedIn temporarily limited description enrichment"
               : `LinkedIn served ${noDescSoftBlock} gutted (soft-blocked) page(s)`;
             const rateWarning = {

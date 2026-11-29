@@ -320,9 +320,10 @@ export default [
   {
     name: 'offloadReasoning: maps levels and throws on an unknown one',
     async run() {
-      assert.deepEqual(OFFLOAD_REASONING_LEVELS, ['off', 'low', 'medium', 'high', 'max']);
+      assert.deepEqual(OFFLOAD_REASONING_LEVELS, ['off', 'low', 'medium', 'high']);
       assert.deepEqual(offloadReasoning('off'), { enabled: false });
-      for (const level of ['low', 'medium', 'high', 'max']) assert.deepEqual(offloadReasoning(level), { enabled: true, effort: level });
+      for (const level of ['low', 'medium', 'high']) assert.deepEqual(offloadReasoning(level), { enabled: true, effort: level });
+      assert.throws(() => offloadReasoning('max'), 'the policy never uses max reasoning');
       assert.throws(() => offloadReasoning('xhigh'));
       assert.throws(() => offloadReasoning(undefined));
     },
@@ -331,8 +332,8 @@ export default [
     name: 'aiCallProviders: every application entry names route, reasoning, Claude fallback, date and rationale',
     async run() {
       const keys = Object.keys(AI_CALL_PROVIDERS);
-      assert.deepEqual(keys, ['application:requirements-audit', 'task:job-gap-review', 'task:job-role-audit', 'task:job-location-consolidation-confirmation', 'task:job-taxonomy-classify-batch', 'task:job-listing-liveness', 'task:job-experience-band-assessment']);
-      const reasoning = { 'application:requirements-audit': 'off', 'task:job-gap-review': 'low', 'task:job-role-audit': 'low', 'task:job-location-consolidation-confirmation': 'low', 'task:job-taxonomy-classify-batch': 'off', 'task:job-listing-liveness': 'high', 'task:job-experience-band-assessment': 'off' };
+      assert.deepEqual(keys, ['application:requirements-audit', 'task:job-gap-review', 'task:job-role-audit', 'task:job-location-consolidation-confirmation', 'task:job-taxonomy-classify-batch', 'task:job-listing-liveness', 'task:job-experience-band-assessment', 'task:job-query-rewording']);
+      const reasoning = { 'application:requirements-audit': 'off', 'task:job-gap-review': 'low', 'task:job-role-audit': 'low', 'task:job-location-consolidation-confirmation': 'low', 'task:job-taxonomy-classify-batch': 'off', 'task:job-listing-liveness': 'high', 'task:job-experience-band-assessment': 'off', 'task:job-query-rewording': 'low' };
       for (const key of keys) {
         const entry = AI_CALL_PROVIDERS[key];
         assert.equal(entry.provider, 'offload', key);
@@ -373,9 +374,10 @@ export default [
       const plain = routedCall(key, { env: {} });
       assert.equal(plain.route, 'deepseek-flash');
       assert.equal(plain.reasoning, 'off');
-      const overridden = routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_ROUTE: 'deepseek-pro', INFINITE_CANVAS_OFFLOAD_REASONING: 'max' } });
+      const overridden = routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_ROUTE: 'deepseek-pro', INFINITE_CANVAS_OFFLOAD_REASONING: 'high' } });
       assert.equal(overridden.route, 'deepseek-pro');
-      assert.equal(overridden.reasoning, 'max');
+      assert.equal(overridden.reasoning, 'high');
+      assert.equal(routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_REASONING: 'max' } }).reasoning, 'off', 'an env override naming max is ignored');
       assert.equal(overridden.decided, AI_CALL_PROVIDERS[key].decided);
       const offReasoning = routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_REASONING: 'off' } });
       assert.equal(offReasoning.reasoning, 'off');

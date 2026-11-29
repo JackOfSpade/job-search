@@ -817,6 +817,21 @@ export function linkedInUndescribedRow(job, decision, evidence = null) {
   return rowWithListingDecision(job, decision, 'linkedin', evidence);
 }
 
+// A closed/detached page, target or browser connection: further gotos on it
+// fail instantly. Kept to closure phrasing ("Protocol error" alone also covers
+// protocol timeouts on a live page).
+const LINKEDIN_DEAD_TARGET_RE = /Target closed|Session closed|detached Frame|Connection closed|browser has disconnected/i;
+
+// Diagnostic class for a LinkedIn detail navigation error.
+export function linkedInNavErrorClass(err) {
+  if (err?.name === 'TimeoutError') return 'TimeoutError';
+  const msg = String(err?.message || err || '');
+  const netCode = msg.match(/net::ERR_[A-Z_]+/)?.[0];
+  if (netCode) return netCode;
+  if (LINKEDIN_DEAD_TARGET_RE.test(msg)) return 'target-closed';
+  return err?.name || 'Error';
+}
+
 /**
  * Browser-based second-pass enrichment for LinkedIn job descriptions.
  *
@@ -1078,6 +1093,26 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
   let stoppedNoInternetAt = null;
   let consecutiveNavErrors = 0;
   const NO_INTERNET_NAV_ERRORS = 2; // consecutive network failures → probe & confirm
+  // Navigation-error wall. The probe above only stops a DEAD uplink: a run of
+  // instant net::ERR_* / timeouts while the internet is up (LinkedIn refusing the
+  // requests) used to grind through every remaining row, ~24s of pacing each, for
+  // hours. Any-class streak, kept separate from consecutiveNavErrors so the probe
+  // semantics are unchanged; reset only by a completed navigation or a rotation.
+  const NAV_ERROR_WALL_THRESHOLD = 5;
+  let consecutiveAnyNavErrors = 0;
+  let navErrorStreakStart = null;
+  let navErrorWall = false;
+  // Per-class tally of nav errors (at most 8 named classes, overflow under
+  // 'other') and the first nav error's message. firstFailNote holds whichever
+  // failure came first, so without these a pass of 1429 nav errors reported none.
+  const NAV_ERROR_CLASS_KEYS = 8;
+  const navErrorClasses = {};
+  let firstNavErrorNote = null;
+  // A closed page/target cannot load anything. One replacement is allowed per
+  // completed navigation (re-armed by a successful goto), so a replacement that
+  // dies straight away stops the pass instead of looping on the same row.
+  let deadPageRecoveryArmed = true;
+  let stoppedDeadPageAt = null;
   let loginWallAt = null;
   // The exact URL LinkedIn redirected to when a wall was detected — returned
   // to the caller so it can surface a user-actionable error on the source card.
@@ -1181,6 +1216,9 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
         const finalUrl = page.url();
         const httpStatus = typeof response?.status === 'function' ? response.status() : null;
         consecutiveNavErrors = 0; // a navigation completed → the uplink is alive
+        consecutiveAnyNavErrors = 0;
+        navErrorStreakStart = null;
+        deadPageRecoveryArmed = true;
 
         // HTTP-redirect login wall: LinkedIn changed the URL to an auth page.
         if (LOGIN_WALL_RE.test(finalUrl)) {
@@ -1427,8 +1465,38 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
         if (signal?.aborted) break;
         navErrors++;
         consecutiveEvalErrors = 0; // nav errors are distinct from eval errors
-        if (firstFailNote === null) {
-          firstFailNote = `nav-error · ${String(err.message || err).slice(0, 100)} · ${job.url.slice(0, 80)}`;
+        const navErrorNote = `nav-error · ${String(err?.message || err).slice(0, 100)} · ${job.url.slice(0, 80)}`;
+        if (firstFailNote === null) firstFailNote = navErrorNote;
+        if (firstNavErrorNote === null) firstNavErrorNote = navErrorNote;
+        const navErrorClass = linkedInNavErrorClass(err);
+        const classKey = Object.hasOwn(navErrorClasses, navErrorClass)
+          || Object.keys(navErrorClasses).filter(k => k !== 'other').length < NAV_ERROR_CLASS_KEYS ? navErrorClass : 'other';
+        navErrorClasses[classKey] = (navErrorClasses[classKey] || 0) + 1;
+        // Dead page/target/browser: every further goto fails instantly, so do
+        // not walk the remaining rows. A closed authenticated page falls back to
+        // the guest context; a closed guest page gets one fresh context; a
+        // disconnected browser, or a replacement that dies too, stops the pass
+        // as browser-unavailable (retryable).
+        let pageClosed = false;
+        try { pageClosed = page?.isClosed?.() === true; } catch { pageClosed = true; }
+        const browserGone = browser?.connected === false;
+        if (navErrorClass === 'target-closed' || pageClosed || browserGone) {
+          if (!browserGone && deadPageRecoveryArmed) {
+            deadPageRecoveryArmed = false;
+            const replaced = mode === 'authenticated'
+              ? await applyGuestFallback('authenticated page closed', i)
+              : await rotateContext();
+            if (signal?.aborted) break;
+            if (replaced) {
+              logger.info(`[LinkedIn/Browser] page closed at job ${i + 1} (${navErrorClass}); retrying on a fresh page`);
+              consecutiveNavErrors = 0; consecutiveAnyNavErrors = 0; navErrorStreakStart = null;
+              i--; continue;
+            }
+          }
+          contextSetupError ||= err;
+          stoppedDeadPageAt = i;
+          logger.warn(`[LinkedIn/Browser] ${browserGone ? 'browser disconnected' : 'page closed'} at job ${i + 1} (${navErrorClass}) — stopping the pass as browser-unavailable.`);
+          break;
         }
         // Dead-egress detection: a navigation timeout / net::ERR_* is a
         // transport failure (the page never loaded), unlike an authwall (which
@@ -1456,6 +1524,27 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
           }
         } else {
           consecutiveNavErrors = 0;
+        }
+        // Internet is up (or the error was not network-level) and navigations
+        // keep failing: a run of them is a wall, not flaky pages. Authenticated
+        // mode demotes to guest; a guest pass rotates once via handleWall, and a
+        // fresh context that fails too stops as a wall (loginWallAt is set, so
+        // the caller gates with Solve).
+        if (consecutiveAnyNavErrors === 0) navErrorStreakStart = i;
+        consecutiveAnyNavErrors++;
+        if (consecutiveAnyNavErrors >= NAV_ERROR_WALL_THRESHOLD) {
+          const streak = consecutiveAnyNavErrors;
+          const streakStart = navErrorStreakStart ?? i;
+          consecutiveNavErrors = 0; consecutiveAnyNavErrors = 0; navErrorStreakStart = null;
+          if (await applyGuestFallback(`${streak} navigation errors in a row`, i)) {
+            i--; continue;
+          }
+          if (contextSetupError || signal?.aborted) break;
+          if (await handleWall(job.url, streakStart)) {
+            navErrorWall = loginWallAt !== null;
+            break;
+          }
+          i--; continue; // retry this job on the fresh context
         }
       }
 
@@ -1485,7 +1574,13 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
     ? ` — guest fallback: ${rowGuestFallbacks} row(s)${guestFallbackTrail.some(f => f.scope === 'pass') ? ', pass demoted' : ''} [${guestFallbackTrail.slice(0, 5).map(f => `${f.scope} job ${f.index} @${f.at.slice(11, 19)}: ${f.reason}`).join('; ')}]`
     : '';
   const firstFailSuffix = firstFailNote !== null ? ` — first fail: ${firstFailNote}` : '';
-  logger.info(`[LinkedIn/Browser] ${successCount}/${attempted} descriptions enriched${failSuffix}${rotateSuffix}${fallbackSuffix}${wallSuffix}${offlineSuffix}${firstFailSuffix}`);
+  const navClassList = Object.entries(navErrorClasses).map(([cls, n]) => `${cls}×${n}`).join(', ');
+  const navWallSuffix = navErrorWall
+    ? ` — STOPPED: ${NAV_ERROR_WALL_THRESHOLD} navigation errors in a row with internet up at job ${(loginWallAt ?? 0) + 1} [${navClassList}]`
+    : '';
+  const deadPageSuffix = stoppedDeadPageAt !== null ? ` — STOPPED: page/browser closed at job ${stoppedDeadPageAt + 1} [${navClassList}]` : '';
+  const firstNavErrorSuffix = navErrors > 0 && firstNavErrorNote !== null ? ` — first nav error: ${firstNavErrorNote}` : '';
+  logger.info(`[LinkedIn/Browser] ${successCount}/${attempted} descriptions enriched${failSuffix}${rotateSuffix}${fallbackSuffix}${wallSuffix}${navWallSuffix}${deadPageSuffix}${offlineSuffix}${firstFailSuffix}${firstNavErrorSuffix}`);
   return {
     jobs: enriched.filter(Boolean), structuralDroppedKeys: [...structuralDroppedKeys],
     loginWall: loginWallAt !== null, loginWallUrl, successCount, attempted, contextRotations, noInternet,
@@ -1510,6 +1605,10 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
     // are transient transport failures. Without this split a "still empty" count is
     // ambiguous between "nothing to fetch" and "we quit while soft-blocked".
     noDesc, noDescSoftBlock, noDescGenuine, evalErrors, navErrors, detailRequestsIssued,
+    // navErrorWall: the pass stopped on a run of nav errors with the internet
+    // up (loginWall is also true). navErrorClasses/firstNavErrorNote say which
+    // errors they were; the cause (throttle vs a broken page) is not inferred.
+    navErrorWall, navErrorClasses: { ...navErrorClasses }, firstNavErrorNote,
     browserGen: browserInfo.generation,
     browserAgeMs: browserInfo.launchedAt ? (Date.now() - browserInfo.launchedAt) : null,
   };

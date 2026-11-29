@@ -6,7 +6,8 @@ import {
 import { redactNodeForIssueReport } from '../../shared/src/utils/issueReportRedaction.js';
 import { cloneNode } from '../../shared/src/utils/nodeFactory.js';
 import { sanitizeNodesForSave } from '../../shared/src/utils/serializationUtils.js';
-import { buildMemberCoveragePatch, buildStagedCollectionPatch, stalledMemberSources } from '../../apps/job-search/src/nodes/jobcoordinator/coverage.js';
+import { readFileSync } from 'node:fs';
+import { buildMemberCoveragePatch, buildStagedCollectionPatch, isScanDateStallUnexpected, stalledMemberSources } from '../../apps/job-search/src/nodes/jobcoordinator/coverage.js';
 
 const SNAPSHOT = 'a'.repeat(64);
 const OLD = Date.UTC(2026, 9, 6, 5, 30);
@@ -69,6 +70,31 @@ export default [
       assert.deepEqual(stalledMemberSources({
         snapshots: [snapshot], locals: [], pending: blocked.pendingSourceCoverage, getMemberData: () => memberData({ careerSnapshotId: 'b'.repeat(64) }),
       }), []);
+    },
+  },
+  {
+    name: 'Job date diagnostics: a Finish the person chose keeps unfinished dates without the bug-report popup; other finishes still raise it',
+    async run() {
+      // Finish with saved listings: the platforms not waited for are still reported as stalled...
+      const finished = stage({ collectionDisposition: 'user-finished-partial', completedSourceIds: ['indeed'] });
+      const stalled = stalledMemberSources({
+        snapshots: [snapshot], locals: [], pending: finished.pendingSourceCoverage, getMemberData: () => memberData(),
+      });
+      assert.deepEqual(stalled.map(entry => entry.sourceId), ['linkedin']);
+      // ...but that is the person's choice, not a defect.
+      assert.equal(isScanDateStallUnexpected('user-finished-partial'), false);
+      assert.equal(isScanDateStallUnexpected('collected'), true);
+      assert.equal(isScanDateStallUnexpected('all-blocks-resolved'), true);
+      const run = readFileSync(new URL('../../apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js', import.meta.url), 'utf8');
+      const finish = run.slice(run.indexOf('const finishRun = useCallback'), run.indexOf('finishRunRef.current = finishRun'));
+      const keptAt = finish.indexOf('if (stalled.length > 0 && !isScanDateStallUnexpected(reason)) {');
+      const errorAt = finish.indexOf('EventLogger.error(`[JobCoordinator][${id}] Scan date did not move run=${runId} reason=${reason}');
+      const toastAt = finish.indexOf("dedupeKey: `job-scan-date-stalled:${id}:${runId}`");
+      assert.ok(keptAt >= 0 && errorAt > keptAt && toastAt > errorAt, 'a user Finish branches away before the ERROR log and the popup');
+      const keptBranch = finish.slice(keptAt, errorAt);
+      assert.ok(keptBranch.includes('EventLogger.log(`[JobCoordinator][${id}] Scan date kept for unfinished platforms run=${runId} reason=${reason}'));
+      assert.ok(!keptBranch.includes('addToast(') && !keptBranch.includes('EventLogger.error('), 'a user Finish raises no popup and no ERROR');
+      assert.ok(finish.indexOf('commitMemberCoverage({') > toastAt, 'the commit still runs after either branch');
     },
   },
   {

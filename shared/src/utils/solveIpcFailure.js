@@ -9,6 +9,10 @@ export function solveIpcFailureMessage(result) {
   if (raw === 'coordinator-run-mismatch') {
     return 'This saved run was started by a single Job Search and cannot be continued now that a Job Search Coordinator runs it. Use the saved listings or discard it.';
   }
+  if (raw === 'parent-artifact-unsealed') {
+    // The run paused without saving its listings for Solve; retrying cannot help.
+    return 'This search paused before its listings were saved for Solve, so this source cannot be solved. Use "Finish with listings gathered" on the Job Search Coordinator, or Skip this source.';
+  }
   if (/about:blank|blank (?:page|window)|navigation.*(?:stuck|fail)|did not reach/i.test(raw)) {
     return 'The verification window did not reach the site. Close it, then try Solve again.';
   }

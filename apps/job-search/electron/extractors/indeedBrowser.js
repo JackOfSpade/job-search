@@ -153,8 +153,8 @@ export function classifyIndeedSessionPreflight({ hasPPID = false, authenticatedU
  * loop printed all of them as "clean" — reporting queries that never ran as
  * successes. Pure + non-throwing so the summary can never fail a scrape.
  *
- * `stop` is null or { kind: 'login-wall' | 'challenge', qi, p, reason? } where
- * `p` is the 0-based page index (displayed as p + 1).
+ * `stop` is null or { kind: 'login-wall' | 'challenge' | 'read-error', qi, p, reason? }
+ * where `p` is the 0-based page index (displayed as p + 1).
  */
 export function describeIndeedQueryOutcomes({ queries = [], perQueryChallenges = {}, stop = null } = {}) {
   const list = Array.isArray(queries) ? queries : [];
@@ -163,7 +163,9 @@ export function describeIndeedQueryOutcomes({ queries = [], perQueryChallenges =
   const stopQi = Number.isInteger(stop?.qi) && stop.qi >= 0 ? stop.qi : null;
   const stopPage = Number.isInteger(stop?.p) && stop.p >= 0 ? stop.p : 0;
   const isLoginWall = stop?.kind === 'login-wall';
-  const reason = typeof stop?.reason === 'string' && stop.reason ? stop.reason : 'challenge';
+  const reason = typeof stop?.reason === 'string' && stop.reason
+    ? stop.reason
+    : stop?.kind === 'read-error' ? 'page read error' : 'challenge';
   const stopLabel = isLoginWall ? 'login wall' : reason;
 
   const lines = [];
@@ -189,6 +191,78 @@ export function describeIndeedQueryOutcomes({ queries = [], perQueryChallenges =
     : `; stopped at q${stopQi + 1} p${stopPage + 1} (${stopLabel}), ${Math.max(0, list.length - stopQi - 1)} queries not run`;
 
   return { lines, summarySuffix };
+}
+
+// Bounds a CDP call that can hang: a wedged renderer answers neither
+// page.content() nor its own protocol timeout promptly.
+function withIndeedReadTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms); }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Reads a results page's HTML, retrying once by reloading the same URL. A
+ * failed read used to end the whole run silently (`break outer` with nothing
+ * recorded), so every later query went unsearched while the source still
+ * finished as 'done'. Returns { html } or { error } — never throws — and makes
+ * no retry once the run is aborted.
+ */
+export async function readIndeedPageContent(page, url, {
+  signal = null, sleep = sleepMs, retryDelayMs = 3000, gotoTimeoutMs = 30000, contentTimeoutMs = 30000,
+} = {}) {
+  try {
+    return { html: await page.content() };
+  } catch (firstError) {
+    if (signal?.aborted) return { error: firstError, retried: false };
+    try {
+      await sleep(retryDelayMs);
+      if (signal?.aborted) return { error: firstError, retried: false };
+      await withIndeedReadTimeout(
+        page.goto(url, { waitUntil: 'domcontentloaded', timeout: gotoTimeoutMs }).catch(e => {
+          // A slow load can still be readable, as on the first navigation.
+          if (!/timeout/i.test(e?.message || '')) throw e;
+        }),
+        gotoTimeoutMs + 5000,
+        'page reload',
+      );
+      if (signal?.aborted) return { error: firstError, retried: false };
+      return { html: await withIndeedReadTimeout(page.content(), contentTimeoutMs, 'page.content()'), retried: true };
+    } catch (retryError) {
+      return { error: retryError || firstError, firstError, retried: true };
+    }
+  }
+}
+
+/**
+ * The warning for a run that stopped because Indeed's page could not be read
+ * (page.content() failed twice, or the frame detached). Same block/resume shape
+ * as a non-interactive challenge, so the card does not report a clean finish and
+ * Continue resumes at the stopped query and page — but with no Cloudflare or
+ * sign-in wording, because neither was observed.
+ */
+export function buildIndeedReadFailureWarning({ readFailure, queryList = [], startPages = [], pageBudgets = [], queryIndexes = [] } = {}) {
+  if (!readFailure || !Number.isInteger(readFailure.qi) || readFailure.qi < 0) return null;
+  const { qi } = readFailure;
+  const p = Number.isInteger(readFailure.p) && readFailure.p >= 0 ? readFailure.p : 0;
+  const notRun = Math.max(0, queryList.length - qi - 1);
+  const what = readFailure.reason === 'frame-detached' ? 'lost its browser page' : 'could not read the results page';
+  return {
+    code: 'scrape-failed',
+    severity: 'block',
+    evidence: `Indeed ${what} at "${queryList[qi] ?? readFailure.q ?? ''}" page ${p + 1}${readFailure.message ? ` (${String(readFailure.message).slice(0, 200)})` : ''}; that query was not finished${notRun ? ` and ${notRun} later ${notRun === 1 ? 'query was' : 'queries were'} not searched` : ''}.`,
+    suggestion: 'Click Continue to resume Indeed from this query and page.',
+    resumeState: {
+      mode: 'retry-later',
+      remainingQueries: queryList.slice(qi),
+      startPage: p,
+      startPages: [p, ...startPages.slice(qi + 1)],
+      pageBudgets: pageBudgets.slice(qi),
+      queryIndexes: queryIndexes.slice(qi),
+    },
+  };
 }
 
 function ownedProcessExited(proc) {
@@ -1249,6 +1323,9 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
     let challengedQi = -1;
     let challengedPage = 0;
     let manualChallenge = null; // actionable return state when the visible solve did not clear
+    // The page itself could not be read (content() failed twice, or the frame
+    // detached). Without this the run stopped silently and finished as 'done'.
+    let readFailure = null;
     // Per-query CF telemetry — logged as compact summaries at run end so the
     // full picture fits in the 60-line ring buffer regardless of run length.
     const perQueryChallenges = {}; // qi → challenge count
@@ -1340,6 +1417,8 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
         const alive = await page.evaluate(() => true).catch(() => false);
         if (!alive) {
           logger.warn('[Indeed/Browser] Page frame detached after challenge — skipping remaining queries');
+          // Recorded, not silent: the remaining queries were never searched.
+          readFailure = { q: entry.q, qi: entry.qi, p: entry.startPage, reason: 'frame-detached', message: 'page frame detached' };
           break;
         }
       }
@@ -1436,13 +1515,31 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
           break outer;
         }
 
-        let html;
-        try {
-          html = await page.content();
-        } catch (e) {
-          logger.warn(`[Indeed/Browser] page.content() error q="${q}" p=${p + 1}: ${e.message}`);
+        const read = await readIndeedPageContent(page, url, { signal });
+        if (read.error) {
+          if (signal?.aborted) break outer;
+          logger.warn(`[Indeed/Browser] page.content() error q="${q}" p=${p + 1}${read.retried ? ' (after one reload)' : ''}: ${read.error.message}`);
+          readFailure = { q, qi, p, reason: 'page-read-error', message: read.error.message };
           break outer;
         }
+        if (read.retried) {
+          logger.info(`[Indeed/Browser] page.content() recovered after one reload q="${q}" p=${p + 1}`);
+          // The reload is a fresh navigation that skipped the challenge check
+          // above; a challenge or sign-in page read here is not a results page.
+          const reloadSignals = await getChallengeSignals(page);
+          if (reloadSignals.isChallenge) {
+            logger.warn(`[Indeed/Browser] Challenge (${reloadSignals.reason}) after reload q="${q}" p=${p + 1}`);
+            if (reloadSignals.reason === 'indeed-login-wall') {
+              challengedQi = qi;
+              challengedPage = p;
+              loginWallHit = true;
+            } else {
+              stopForIndeedChallenge({ q, qi, p, reason: reloadSignals.reason, label: `Cloudflare challenge after reload q="${q}" p=${p + 1}` });
+            }
+            break outer;
+          }
+        }
+        const { html } = read;
         const htmlKB = Math.round(html.length / 1024);
         // Extract structured job data (salary, dates) from window.mosaic at runtime —
         // the HTML-based mosaic marker hits a CSS URL in browser-rendered pages, not data.
@@ -1770,7 +1867,9 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
       ? { kind: 'login-wall', qi: challengedQi, p: challengedPage }
       : manualChallenge
         ? { kind: 'challenge', qi: manualChallenge.qi, p: manualChallenge.p, reason: manualChallenge.reason }
-        : null;
+        : readFailure
+          ? { kind: 'read-error', qi: readFailure.qi, p: readFailure.p, reason: readFailure.reason }
+          : null;
     const queryOutcomes = describeIndeedQueryOutcomes({
       queries: queryList,
       perQueryChallenges,
@@ -1828,6 +1927,8 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
           queryIndexes: queryIndexes.slice(challengedQi),
         },
       };
+    } else if (readFailure) {
+      warning = buildIndeedReadFailureWarning({ readFailure, queryList, startPages, pageBudgets, queryIndexes });
     } else if (totalChallenges > 0 && inWindow.length === 0) {
       warning = {
         code: 'scrape-failed',
@@ -1844,7 +1945,7 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
       queryTotal: null,
       pageNum: null,
       count: inWindow.length,
-      stopReason: manualChallenge ? `challenge:${manualChallenge.reason}` : loginWallHit ? 'login-wall' : (warning?.code || 'finished'),
+      stopReason: manualChallenge ? `challenge:${manualChallenge.reason}` : loginWallHit ? 'login-wall' : readFailure ? `read-error:${readFailure.reason}` : (warning?.code || 'finished'),
     });
 
     return {

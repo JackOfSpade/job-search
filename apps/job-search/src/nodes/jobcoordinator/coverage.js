@@ -115,6 +115,16 @@ export function stalledMemberSources({ snapshots, locals, pending, getMemberData
 }
 
 /**
+ * Whether a stalled scan date is a defect worth a bug report. When the person pressed Finish
+ * ('user-finished-partial') the platforms they chose not to wait for keep their dates because
+ * those days were never read: expected, so it is logged as information only. Any other finish
+ * ('collected', 'all-blocks-resolved') leaving a platform unfinished is unexpected.
+ */
+export function isScanDateStallUnexpected(reason) {
+  return reason !== 'user-finished-partial';
+}
+
+/**
  * Commit every frozen member. `applyPatch(memberId, fn)` is updateGlobal-shaped:
  * fn receives the live member node, so the commit reads the member's CURRENT
  * data (it may have run solo or been edited since the snapshot) and is skipped

@@ -1079,8 +1079,11 @@ function attributableHubRecords(currentNodeIds, reportWindowId) {
 // pipeline run is this receipt's run) may explain it, and only when its
 // arithmetic balances exactly; otherwise the gap is stated without a cause.
 // Recovery is never named here: this branch only runs without a recorded merge.
-export function formatReceiptTerminalCountReconciliation({ terminalScoreReady, kept, recoveryNet = null, preferences = null } = {}) {
+// A collection-only run records score-ready 0 on purpose (scoring is left to the
+// Job Board) and its receipt line already says so, so that zero is no gap.
+export function formatReceiptTerminalCountReconciliation({ terminalScoreReady, kept, recoveryNet = null, preferences = null, outcome = null } = {}) {
   if (!Number.isFinite(terminalScoreReady) || !Number.isFinite(kept) || recoveryNet != null) return '';
+  if (outcome === 'collection-only') return '';
   const terminal = Math.max(0, Math.floor(terminalScoreReady));
   if (terminal === kept) return '';
   const filtered = nonnegativeCount(preferences?.filtered);
@@ -1194,6 +1197,7 @@ function formatLastRunReceipt(receiptState, currentNodeIds, livePipeline, label 
       // Job Preferences telemetry is run-scoped but carries no run id; it may
       // explain this receipt only when the live pipeline run IS this receipt.
       preferences: liveRunId && liveRunId === receipt.runId ? livePreferences : null,
+      outcome: receipt.terminal?.outcome ?? null,
     })}`);
     // These counters live per source (the run funnel does not carry them), so
     // total them across sources.
@@ -3152,7 +3156,10 @@ export function buildJobCompletionAssessment(
       canvasFilePath,
       hubIds,
       telemetry?.nodeId || boardResolvedOwner,
-      telemetry?.pipeline?.active === true,
+      // A run paused for Login/Solve/Skip is stamped active:false but is not
+      // terminal; it is still the live owner, so an older receipt from the same
+      // hub must not stand in for it.
+      telemetry?.pipeline?.active === true || telemetry?.pipeline?.phase === 'sources-blocked',
       telemetry?.pipeline?.runId || null,
     )
     : { exists: false };
@@ -8945,6 +8952,16 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
       const attemptedStr = e.attempted != null
         ? `, attempted ${e.attempted}${e.remainingBefore != null && e.remainingBefore !== e.attempted ? `/${e.remainingBefore} remaining` : ''}`
         : '';
+      // Failed navigations, with their classes when the pass recorded them
+      // (older trail entries carry only the count, or nothing).
+      const navCount = Number.isFinite(e.navErrors) ? e.navErrors : 0;
+      const navClasses = e.navErrorClasses && typeof e.navErrorClasses === 'object' && !Array.isArray(e.navErrorClasses)
+        ? Object.entries(e.navErrorClasses)
+          .filter(([, count]) => Number.isFinite(count) && count > 0)
+          .sort((a, b) => b[1] - a[1])
+          .map(([cls, count]) => `${redactReportOpaqueIds(String(cls)).slice(0, 40)} ${count}`)
+        : [];
+      const navStr = navCount > 0 ? `, ${navCount} nav error${navCount === 1 ? '' : 's'}${navClasses.length ? ` [${navClasses.join(', ')}]` : ''}` : '';
       let outcome;
       if (e.skippedSameIp) outcome = 'immediate retry deferred — observed IP unchanged';
       else if (e.browserUnavailable) outcome = `**browser/profile contention — retryable**${e.stillEmpty != null ? `, ${e.stillEmpty} still empty` : ''} · close the other captcha/login window, then Solve`;
@@ -8952,11 +8969,14 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
       // rate-limit wall: every fetch failed at the transport layer. The remedy is
       // a DIFFERENT (working) VPN server, not waiting out a cooldown.
       else if (e.noInternet) outcome = `🔌 **no internet on this IP** (egress offline) — +${e.enriched ?? 0}${e.stillEmpty != null ? `, ${e.stillEmpty} still empty` : ''}${ndStr} · switch to a WORKING VPN server, then Solve`;
-      else if (e.walled) outcome = `walled, +${e.enriched ?? 0}${attemptedStr}${e.stillEmpty != null ? `, ${e.stillEmpty} still empty` : ''}${ndStr}${e.contextRotations != null ? `, ${e.contextRotations} rot` : ''}`;
+      // The pass stopped because navigations kept failing while the internet was
+      // up: a throttle, not a soft-blocked or clean finish.
+      else if (e.navErrorWall === true) outcome = `**throttle wall (navigation errors)**, +${e.enriched ?? 0}${attemptedStr}${e.stillEmpty != null ? `, ${e.stillEmpty} still empty` : ''}${ndStr}${navStr}${e.contextRotations != null ? `, ${e.contextRotations} rot` : ''}`;
+      else if (e.walled) outcome = `walled, +${e.enriched ?? 0}${attemptedStr}${e.stillEmpty != null ? `, ${e.stillEmpty} still empty` : ''}${ndStr}${navStr}${e.contextRotations != null ? `, ${e.contextRotations} rot` : ''}`;
       // No URL wall, but soft-blocks (gutted pages) mean it was still rate-limited —
       // don't call that a "clean finish", it overstates what happened.
-      else if ((e.noDescSoftBlock || 0) > 0) outcome = `**soft-blocked finish** (no URL wall, but gutted pages), +${e.enriched ?? 0}${attemptedStr}${e.stillEmpty ? `, ${e.stillEmpty} still empty` : ''}${ndStr}${e.contextRotations != null ? `, ${e.contextRotations} rot` : ''}`;
-      else outcome = `**clean finish**, +${e.enriched ?? 0}${attemptedStr}${e.stillEmpty ? `, ${e.stillEmpty} still empty` : ''}${ndStr}`;
+      else if ((e.noDescSoftBlock || 0) > 0) outcome = `**soft-blocked finish** (no URL wall, but gutted pages), +${e.enriched ?? 0}${attemptedStr}${e.stillEmpty ? `, ${e.stillEmpty} still empty` : ''}${ndStr}${navStr}${e.contextRotations != null ? `, ${e.contextRotations} rot` : ''}`;
+      else outcome = `**clean finish**, +${e.enriched ?? 0}${attemptedStr}${e.stillEmpty ? `, ${e.stillEmpty} still empty` : ''}${ndStr}${navStr}`;
       // Browser identity and lifetime are descriptive context only. A rising
       // lifetime and falling yield are expected as earlier passes consume work.
       let browserStr = '';
@@ -8968,6 +8988,10 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
         ? (e.authenticatedFallback ? ' · profile session → guest fallback' : ' · profile session')
         : ' · guest context';
       lines.push(`- ${kind}${ago(e.ts)}${idleStr}: ${ipStr} → ${outcome}${modeStr}${browserStr}`);
+      if (navCount > 0 && typeof e.firstNavErrorNote === 'string' && e.firstNavErrorNote.trim()) {
+        const note = redactReportOpaqueIds(redactReportLocalPathsInText(redactReportUrlsInText(e.firstNavErrorNote.replace(/^nav-error · /u, '')))).replace(/[\r\n`]+/gu, ' ').slice(0, 200);
+        lines.push(`  - first nav error: ${note}`);
+      }
       if (e.ip) prevIp = e.ip;
       prevTs = e.ts;
     }

@@ -106,8 +106,8 @@ export default [
       assert.deepEqual(seen.map(s => s.task), ['job-role-screen-page'], 'no snippet call before descriptions exist');
       assert.match(seen[0].prompt, /Screen each job listing TITLE against the user's target job titles/u);
       assert.deepEqual([0, 1, 2].map(i => result.verdictsByIndex[i].outcome), ['match', 'mismatch', 'unclear']);
-      assert.deepEqual(CLAUDE_TASK_PROFILES['job-role-screen-page'], CLAUDE_TASK_PROFILES['job-role-screen-batch'],
-        'chosen by analogy with the proven batch screen (Haiku low) until a test is asked for');
+      assert.deepEqual(CLAUDE_TASK_PROFILES['job-role-screen-page'], { model: 'haiku', effort: 'medium', tools: '' },
+        'measured 2026-11-28: Haiku medium, the cheapest setting that removed no real jobs (docs/ai-model-selection.md)');
       assert(KNOWN_TASKS.has('job-role-screen-page') && KNOWN_TASKS.has('job-query-rewording'));
     },
   },

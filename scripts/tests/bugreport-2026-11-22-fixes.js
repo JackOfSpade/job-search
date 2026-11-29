@@ -63,10 +63,17 @@ export default [
       assert(noTelemetry.includes('cause not recorded') && !/recovery/i.test(noTelemetry), 'without preferences the gap is stated with no cause');
       assert(formatReceiptTerminalCountReconciliation({ terminalScoreReady: 149, kept: 149, recoveryNet: null }) === '', 'equal counts need no suffix');
       assert(formatReceiptTerminalCountReconciliation({ terminalScoreReady: 120, kept: 149, recoveryNet: 3 }) === '', 'a recorded merge keeps its own recovery detail');
+      assert(formatReceiptTerminalCountReconciliation({ terminalScoreReady: 0, kept: 4, recoveryNet: null, outcome: 'collection-only' }) === '',
+        'a collection-only run records score-ready 0 on purpose, so it is no unexplained gap');
+      assert(formatReceiptTerminalCountReconciliation({ terminalScoreReady: 0, kept: 4, recoveryNet: null, outcome: 'populated' }).includes('cause not recorded'),
+        'a populated receipt with the same counts still states the gap');
+      assert(formatReceiptTerminalCountReconciliation({ terminalScoreReady: 0, kept: 4, recoveryNet: null, outcome: 'preference-filtered', preferences: { filtered: 4 } })
+        === ' · − 4 removed by Job Preferences = 0 terminal score-ready', 'a balanced preference-filtered receipt still names Job Preferences');
       const source = repoFile('shared/electron/ipc/bugReport/jobsSnapshot.js');
       assert(!source.includes('later source recovery changed the terminal score-ready count'), 'the unconditional recovery suffix is gone');
       assert(source.includes('preferences: liveRunId && liveRunId === receipt.runId ? livePreferences : null'),
         'live preferences are used only when the live run is this receipt');
+      assert(source.includes('outcome: receipt.terminal?.outcome ?? null,'), 'the call site passes the receipt outcome');
       return { reconciled: true };
     },
   },

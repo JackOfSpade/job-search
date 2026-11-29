@@ -7,7 +7,9 @@
 import { APPLICATION_STAGE_PROFILES, CAREER_WRITING_DEFAULT_PROFILE } from './careerWritingCore.js';
 import { CLAUDE_TASK_PROFILES, claudeTaskProfile } from './claudeTaskProfiles.js';
 
-export const OFFLOAD_REASONING_LEVELS = Object.freeze(['off', 'low', 'medium', 'high', 'max']);
+// `max` is left out on purpose: the policy never uses max reasoning (docs/ai-model-selection.md, Policy),
+// so an env override or a stray table value naming it is ignored or refused rather than obeyed.
+export const OFFLOAD_REASONING_LEVELS = Object.freeze(['off', 'low', 'medium', 'high']);
 
 const OFFLOAD_ROUTE_NAMES = Object.freeze(['deepseek-flash', 'deepseek-pro']);
 
@@ -90,6 +92,11 @@ export const AI_CALL_PROVIDERS = Object.freeze({
   'task:job-experience-band-assessment': taskEntry('job-experience-band-assessment', 'deepseek-flash', 'off',
     'Role-family ladder prompt with the overlapping-range rule (2026-11-20): 2 real prompts x 2 runs, judge-endorsed bands on 6/6 identities with every answer valid first try (before the rule 0-1/6); Sonnet low and Opus low also 6/6, Haiku medium and high 5/6, Flash high and Pro low 4/6; $0.0004 vs $0.026 per call.',
     { decided: '2026-11-21' }),
+  // Measured 2026-11-28 (docs/ai-model-selection.md, thin base): first test of the 2026-11-22 placeholder on the only
+  // 2 real prompts. A failure or timeout only loses the suggestion, so no fallback costs nothing else.
+  'task:job-query-rewording': taskEntry('job-query-rewording', 'deepseek-flash', 'low',
+    'The 2 real prompts (Glassdoor and Indeed, one role family) x 2 runs, all 20 answers valid; blind Opus judge, mean of 5: Flash low 4.38, Sonnet low 3.75, Haiku medium 3.75 (the placeholder), Flash off 3.50, Haiku low 3.25; rep-to-rep noise 0.50; $0.00026 vs $0.00077 per call. Re-test at about 10 prompts from other role families.',
+    { decided: '2026-11-28' }),
 });
 
 /** True when INFINITE_CANVAS_OFFLOAD_STAGES=off turns every routed call back to Claude. */

@@ -46,7 +46,9 @@ import { claudeUsageLimit } from './claudePause.js';
 import { buildPointerProbeMarkdown } from './bugReport/pointerProbeMarkdown.js';
 import { writeSavedBugReport, buildClipboardPointer } from './bugReport/reportFile.js';
 import { resolveNodePresence } from '../../src/utils/nodePresence.js';
-import { canAttemptJobSourceResolve, isJobSourceWarningGating } from '../../src/utils/jobSourceWarningPolicy.js';
+import {
+  canAttemptJobSourceResolve, canAutomaticallyResolveJobSourceWarning, hardBlockRetryWaitMs, isJobSourceWarningGating,
+} from '../../src/utils/jobSourceWarningPolicy.js';
 import { resolveNextJobSearchRunWindow } from '../../src/utils/jobSearchSourceCoverage.js';
 import { pendingSavedJobsRescore } from '../../src/utils/jobSearchSplitClear.js';
 import { isGoogleJobsInternalUrl, normalizeJobListingExternalUrl } from '../../src/utils/jobListingUrl.js';
@@ -1512,10 +1514,13 @@ ${(cardOmitted > 0 || groupOmitted > 0) ? `\n_+ ${[cardOmitted > 0 ? `${cardOmit
  * was nowhere in the report and had to be inferred by differencing the event log
  * across hours. States observations only — it asserts no cause.
  */
-function buildJobSourceWarningReconciliationMarkdown(nodes, sourceCardsByHub) {
-  const hubs = (nodes || []).filter(n => n?.type === 'jobhub');
+function buildJobSourceWarningReconciliationMarkdown(nodes, sourceCardsByHub, now = Date.now()) {
+  // A Coordinator owns its run, its scrapeWarnings and its source cards (their
+  // data.hubId is the Coordinator), so it is reconciled exactly like a hub.
+  const hubs = (nodes || []).filter(n => n?.type === 'jobhub' || n?.type === 'jobcoordinator');
   if (hubs.length === 0) return '';
   const lines = hubs.map((hub) => {
+    const kind = hub.type === 'jobcoordinator' ? 'Coordinator' : 'Hub';
     const warnings = Array.isArray(hub.data?.scrapeWarnings) ? hub.data.scrapeWarnings : [];
     const gating = warnings.filter(isJobSourceWarningGating);
     const distinctGating = new Set(gating.map(w => w?.sourceId).filter(Boolean));
@@ -1530,10 +1535,13 @@ function buildJobSourceWarningReconciliationMarkdown(nodes, sourceCardsByHub) {
       `    - warning \`${w?.sourceId || '?'}\` · ${w?.code || '?'} · ${w?.severity || '?'}`
       + ` · gating ${isJobSourceWarningGating(w) ? 'yes' : 'no'}`
       + ` · solvable ${canAttemptJobSourceResolve(w) ? 'yes' : 'no'}`
+      // What "Solve all" drives: excludes login/open-external and a hard block still cooling down.
+      + ` · auto-solvable ${canAutomaticallyResolveJobSourceWarning(w, now) ? 'yes' : 'no'}`
+      + (hardBlockRetryWaitMs(w, now) > 0 ? ` · retry wait ${Math.ceil(hardBlockRetryWaitMs(w, now) / 1000)}s` : '')
     ));
     // The number the paused-state UI actually prints.
     return [
-      `- Hub \`${reportCorrelationDigest(hub.id)}\` · hubState \`${hub.data?.hubState || 'unknown'}\``
+      `- ${kind} \`${reportCorrelationDigest(hub.id)}\` · hubState \`${hub.data?.hubState || 'unknown'}\``
         + ` · retained warnings ${warnings.length} · gating ${gating.length}`
         + ` · **distinct gating sources ${distinctGating.size}** (this is the number the paused UI prints)`
         + ` · source cards on canvas ${cards.length}`,
@@ -1543,9 +1551,9 @@ function buildJobSourceWarningReconciliationMarkdown(nodes, sourceCardsByHub) {
   });
   return `
 ## Job Source Warning Reconciliation
-> Observation-only. The paused Job Search UI prints the count of DISTINCT gating
-> \`sourceId\`s in the hub's \`scrapeWarnings\`; each source card separately holds its
-> own copy of its warning. A report of "N sources blocked but every card looks
+> Observation-only. The paused Job Search / Coordinator UI prints the count of DISTINCT
+> gating \`sourceId\`s in the owner's \`scrapeWarnings\`; each source card separately holds its
+> own copy of its warning. "auto-solvable" is what the Coordinator's "Solve all" would drive. A report of "N sources blocked but every card looks
 > settled" is a divergence between these two lists, so both are printed here
 > verbatim. No cause is asserted.
 

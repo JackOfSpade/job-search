@@ -374,4 +374,52 @@ export default [{
       assert.ok(fs.existsSync(storePath));
     });
   },
+}, {
+  name: 'board record set: two Boards at quit are two progress entries and two scoped log lines; a failing second Board keeps the first done',
+  async run() {
+    await withBoard(async ({ canvasFilePath, storePath, client }) => {
+      const second = boardListingStorePath(canvasFilePath, 'board-2');
+      const tagOf = file => /\.([a-f0-9]{24})\.jsonl$/u.exec(file)[1].slice(0, 8);
+      for (const file of [storePath, second]) {
+        assert.equal((await ensureBoardListingStore(file, { client })).source, 'bigquery');
+        await writeTraffic(file);
+      }
+      const snapshots = [];
+      const done = [];
+      let fractionAfterFirst = null;
+      await releaseBigQueryFolders({
+        client,
+        onProgress: snapshot => snapshots.push(snapshot),
+        onStoreDone: (entry) => {
+          done.push(entry);
+          // The first Board finished: its entry is done, the save is not.
+          if (done.length === 1) {
+            // Kept and asserted after the release: an assert thrown here would be swallowed by the listener guard.
+            fractionAfterFirst = snapshots.at(-1).overall.fraction;
+            // The second Board's file cannot be read: its release throws.
+            const next = entry.scope === path.basename(storePath) ? second : storePath;
+            fs.rmSync(next, { force: true });
+            fs.mkdirSync(next);
+          }
+        },
+      });
+      assert.ok(Number.isFinite(fractionAfterFirst) && fractionAfterFirst < 1, 'one Board of two is not the whole save');
+      const boards = snapshots.at(-1).stores.filter(store => store.store === 'board-listings');
+      assert.equal(boards.length, 2, 'one entry per Board');
+      assert.deepEqual(boards.map(store => store.phase), ['done', 'failed']);
+      assert.deepEqual(boards.map(store => store.label).sort(), [storePath, second].map(file => `board-listings · Board ${tagOf(file)}`).sort());
+      assert.ok(boards[0].rows > 0 && boards[0].rows === boards[0].confirmedRows, 'the first keeps only its own rows');
+      // While the second Board checked, the first stayed done.
+      const duringSecond = snapshots.filter(snapshot => snapshot.stores.filter(store => store.store === 'board-listings')[1]?.phase === 'checking');
+      assert.ok(duringSecond.length > 0);
+      for (const snapshot of duringSecond) assert.equal(snapshot.stores.filter(store => store.store === 'board-listings')[0].phase, 'done');
+      for (let i = 1; i < snapshots.length; i += 1) assert.ok(snapshots[i].overall.done >= snapshots[i - 1].overall.done, 'overall.done never goes down');
+      assert.deepEqual(done.map(entry => entry.store), ['board-listings', 'board-listings'], 'the store name is unchanged');
+      assert.deepEqual(new Set(done.map(entry => entry.scope)), new Set([path.basename(storePath), path.basename(second)]));
+      assert.ok(done[0].result && !done[0].error);
+      assert.equal(done[1].result, null);
+      assert.ok(done[1].error, 'the second Board failed');
+      assert.ok(done[1].scope, 'the failed Board is logged with its scope');
+    });
+  },
 }];

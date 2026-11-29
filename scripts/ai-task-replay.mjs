@@ -58,8 +58,9 @@ export function baselineSearchOf(tools) {
 export const UNREPLAYABLE_TASKS = {
   'job-compensation-research-batch': 'dev/electron/ipc/jobs.js runFreshCompensationPipeline calls the module-level callLLMRaw (no caller seam) with cohorts built live from the profile and earlier grounded role-band/location lookups (researchParameters via compensationResearchParametersForGroup); board rows persist none of roleFamily, experienceBand or seniority.',
 };
-export const REASONING_LEVELS = ['off', 'low', 'medium', 'high', 'max'];
-// Claude at an explicit model/effort (cheapest-first ladders); `max` is a DeepSeek-only reasoning level.
+// No `max`: the policy never tests or uses max reasoning (docs/ai-model-selection.md, Policy).
+export const REASONING_LEVELS = ['off', 'low', 'medium', 'high'];
+// Claude at an explicit model/effort (cheapest-first ladders); max effort is excluded for Claude too.
 export const CLAUDE_SETTING_MODELS = ['haiku', 'sonnet', 'opus'];
 export const CLAUDE_SETTING_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 export const DEFAULT_CONFIGS = ['claude', ...['flash', 'pro'].flatMap(model => REASONING_LEVELS.map(level => `${model}:${level}`))].join(',');

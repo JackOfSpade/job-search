@@ -7,6 +7,7 @@ import { shouldAutoCloseCaptchaResolveWithoutExtractor } from '../test-dependenc
 // other areas, and this helper is only exercised here.
 import { classifyCaptchaResolveEmptyRead, normalizeNativeTabQueryError } from '../../shared/electron/ipc/browser/authWindows.js';
 import { getRecentLogs } from '../../shared/electron/logger.js';
+import { buildIndeedReadFailureWarning, readIndeedPageContent } from '../../apps/job-search/electron/extractors/indeedBrowser.js';
 
 export default [
 {
@@ -1106,6 +1107,110 @@ export default [
         `non-array queries must produce no lines (got ${JSON.stringify(nonArray.lines)})`);
       assert(nonArray.summarySuffix === '',
         `non-array queries must not produce a suffix (got ${JSON.stringify(nonArray.summarySuffix)})`);
+      return { ok: true };
+    },
+  },
+{
+    // The real run: page.content() timed out on query 1 of 9, page 14
+    // ("Runtime.callFunctionOn timed out"), the loop did a silent `break outer`,
+    // and Indeed finished as 'done' with queries 2-9 never searched. The read
+    // now retries once; a second failure becomes a block warning that resumes
+    // at that query and page, and the summary names the stop.
+    name: 'Indeed page read failure: one reload retry, then a resumable block warning, never a clean finish',
+    run: async () => {
+      const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const noSleep = async () => {};
+
+      // 1. A first failure that recovers on reload returns the HTML.
+      let gotos = 0;
+      let reads = 0;
+      const flaky = {
+        content: async () => { reads += 1; if (reads === 1) throw new Error('Runtime.callFunctionOn timed out'); return '<html>ok</html>'; },
+        goto: async () => { gotos += 1; },
+      };
+      const recovered = await readIndeedPageContent(flaky, 'https://www.indeed.com/jobs?q=x&start=130', { sleep: noSleep });
+      assert(recovered.html === '<html>ok</html>' && recovered.retried === true && gotos === 1,
+        `one reload must recover a transient read failure (got ${JSON.stringify(recovered)}, gotos=${gotos})`);
+
+      // 2. A page that stays dead returns an error, never throws.
+      const dead = {
+        content: async () => { throw new Error('Runtime.callFunctionOn timed out'); },
+        goto: async () => {},
+      };
+      const failed = await readIndeedPageContent(dead, 'https://www.indeed.com/jobs?q=x', { sleep: noSleep });
+      assert(failed.error instanceof Error && failed.retried === true && !('html' in failed),
+        `a dead page must return an error after its one retry (got ${JSON.stringify(failed)})`);
+
+      // 3. A hung renderer cannot stall the retry: content() is bounded.
+      const hung = { content: () => new Promise(() => {}), goto: async () => {} };
+      let first = true;
+      const hungPage = { content: () => { if (first) { first = false; return Promise.reject(new Error('timed out')); } return hung.content(); }, goto: hung.goto };
+      const bounded = await readIndeedPageContent(hungPage, 'u', { sleep: noSleep, contentTimeoutMs: 20 });
+      assert(bounded.error && /timed out after 20ms/.test(bounded.error.message),
+        `the retry read must be time-bounded (got ${bounded.error?.message})`);
+
+      // 4. An aborted run does not reload.
+      let abortedGotos = 0;
+      const aborted = await readIndeedPageContent(
+        { content: async () => { throw new Error('boom'); }, goto: async () => { abortedGotos += 1; } },
+        'u', { sleep: noSleep, signal: { aborted: true } });
+      assert(aborted.error && abortedGotos === 0, 'an aborted run must not retry the read');
+
+      // 5. The warning blocks and resumes at the stopped query/page, with no
+      // Cloudflare or sign-in wording.
+      const queryList = ['Product Engineer', 'b', 'c', 'd'];
+      const warning = buildIndeedReadFailureWarning({
+        readFailure: { q: 'Product Engineer', qi: 0, p: 13, reason: 'page-read-error', message: 'Runtime.callFunctionOn timed out' },
+        queryList,
+        startPages: [0, 2, 0, 0],
+        pageBudgets: [20, 20, 20, 20],
+        queryIndexes: [0, 1, 2, 3],
+      });
+      assert(warning?.severity === 'block' && warning.code === 'scrape-failed',
+        `a read failure must be a block warning (got ${JSON.stringify(warning)})`);
+      assert(eq(warning.resumeState, {
+        mode: 'retry-later',
+        remainingQueries: queryList,
+        startPage: 13,
+        startPages: [13, 2, 0, 0],
+        pageBudgets: [20, 20, 20, 20],
+        queryIndexes: [0, 1, 2, 3],
+      }), `the resume must start at the stopped query and page (got ${JSON.stringify(warning.resumeState)})`);
+      assert(/"Product Engineer" page 14/.test(warning.evidence) && /3 later queries were not searched/.test(warning.evidence),
+        `the evidence must name the stop and the unsearched queries (got ${warning.evidence})`);
+      assert(!/cloudflare|log ?in|sign[- ]?in/i.test(`${warning.evidence} ${warning.suggestion}`),
+        `a read failure must not claim a challenge or login (got ${warning.evidence} / ${warning.suggestion})`);
+      const later = buildIndeedReadFailureWarning({
+        readFailure: { q: 'c', qi: 2, p: 0, reason: 'frame-detached' },
+        queryList, startPages: [0, 0, 4, 1], pageBudgets: [5, 5, 5, 5], queryIndexes: [3, 5, 7, 9],
+      });
+      assert(eq(later.resumeState.queryIndexes, [7, 9]) && eq(later.resumeState.startPages, [0, 1])
+        && /lost its browser page/.test(later.evidence) && /1 later query was not searched/.test(later.evidence),
+      `a later stop keeps the original ledger indexes (got ${JSON.stringify(later)})`);
+      assert(buildIndeedReadFailureWarning({ readFailure: null, queryList }) === null, 'no failure → no warning');
+
+      // 6. The per-query summary names the read stop instead of "clean".
+      const outcomes = describeIndeedQueryOutcomes({
+        queries: ['a', 'b', 'c'],
+        stop: { kind: 'read-error', qi: 0, p: 13, reason: 'page-read-error' },
+      });
+      assert(eq(outcomes.lines, [
+        'q1 "a": stopped at page-read-error on page 14',
+        'q2 "b": not run (stopped at q1)',
+        'q3 "c": not run (stopped at q1)',
+      ]) && outcomes.summarySuffix === '; stopped at q1 p14 (page-read-error), 2 queries not run',
+      `a read stop must mark the unrun queries (got ${JSON.stringify(outcomes)})`);
+      const bare = describeIndeedQueryOutcomes({ queries: ['a'], stop: { kind: 'read-error', qi: 0, p: 0 } });
+      assert(eq(bare.lines, ['q1 "a": stopped at page read error on page 1']),
+        `a reason-less read stop says "page read error" (got ${JSON.stringify(bare.lines)})`);
+
+      // 7. Wiring: the loop no longer drops the run silently.
+      const src = fs.readFileSync(path.resolve('apps/job-search/electron/extractors/indeedBrowser.js'), 'utf8');
+      assert(/readFailure = \{ q, qi, p, reason: 'page-read-error'/.test(src)
+        && /reason: 'frame-detached'/.test(src)
+        && /if \(read\.retried\) \{[\s\S]{0,400}?getChallengeSignals\(page\)/.test(src)
+        && /else if \(readFailure\) \{\s*warning = buildIndeedReadFailureWarning\(/.test(src),
+      'the read failure and frame-detached stops must record readFailure and return its warning');
       return { ok: true };
     },
   },

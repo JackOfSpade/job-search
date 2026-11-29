@@ -25,6 +25,8 @@ import { classifyJobBoardSourceAdmission } from '../../shared/src/utils/jobBoard
 import { approveCareerImportCompilation, approvedCareerImportCompilation, beginCareerImportCompilation, careerImportCompilationAdmission, careerImportCompilationMatches, compileBeforeCareerProvider, currentApprovedCareerImportSnapshot, failCareerImportCompilation, resumableCareerImportCompilation } from '../../shared/src/utils/jobCareerCompilationReceipt.js';
 import { buildJobCareerQueryCacheKey, careerSnapshotBindingMatches } from '../../shared/src/utils/jobCareerSnapshotBinding.js';
 import { jobSearchDateDiagnosticPatch, jobSearchDateRetentionReason } from '../../shared/src/utils/jobSearchDateDiagnostics.js';
+import { glassdoorBlockedNavigationStatus, loadMoreBlockedStatus, LIST_REQUEST_BLOCK_STATUSES } from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
+import { watchListRequestResponses } from '../../apps/job-search/electron/ipc/browser/manualScraper/listWalk.js';
 import { clickNextPage, clickLoadMore, zipRecruiterDetailGapMs, providerTotalShortfallRecoveryReceipt, resolveManualSourceStopReason, zipRecruiterProviderShortfallRecoveryOutcome, zipRecruiterProviderTotalShortfallWarning } from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
 
 import careerCompilationQueueTests from './careerCompilationQueueFixture.mjs';
@@ -2660,6 +2662,66 @@ export default [
         && jobsIpc.includes('bySource[sid].directContinuation = data.directContinuation;'),
       'the safe retry receipt travels through the existing jobs aggregation and terminal-source projection instead of being dropped as an unrecognized scraper field');
       return { oneRetryAllowed: true, rowsRecovered: true, staleDocumentRejected: true, blockedRetrySurfaced: true, persistentBlankRetained: true, persistentWarningVisible: true, pageIdentityRequired: true, duplicateReloadRetained: true, durableUrlRedacted: true };
+    },
+  },
+  {
+    name: 'Glassdoor 403 on the show-more list request or a query navigation stops the source as blocked, never as end of results',
+    async run() {
+      const listUrl = 'https://www.glassdoor.ca/Job/jobs.htm?sc.keyword=Engineer';
+      const listPost = { url: 'https://www.glassdoor.ca/job-search-next/bff/jobSearchResultsQuery', status: 403, resourceType: 'fetch' };
+      assert(loadMoreBlockedStatus([listPost], listUrl) === 403, 'a same-host 403 on the background list request is a block');
+      assert(loadMoreBlockedStatus([{ ...listPost, status: 401, resourceType: 'xhr' }], listUrl) === 401, 'a 401 xhr is a block too');
+      assert(loadMoreBlockedStatus([], listUrl) === null, 'no failed request keeps a no-growth click a natural end');
+      assert(loadMoreBlockedStatus([{ ...listPost, status: 429 }], listUrl) === null, 'a rate limit is not decided as a block here');
+      assert(loadMoreBlockedStatus([{ ...listPost, status: 502 }], listUrl) === null, 'a server fault is not a block');
+      assert(loadMoreBlockedStatus([{ ...listPost, url: 'https://tracker.example.test/pixel' }], listUrl) === null, "another host's failure says nothing about the board");
+      assert(loadMoreBlockedStatus([{ ...listPost, resourceType: 'image' }], listUrl) === null, 'only background data requests count');
+      assert(loadMoreBlockedStatus(undefined, listUrl) === null && loadMoreBlockedStatus([listPost], 'not a url') === null, 'malformed input never throws');
+      assert(LIST_REQUEST_BLOCK_STATUSES.includes(403), 'the block set carries 403');
+      // The reported run: a www.glassdoor.com task redirected to www.glassdoor.ca,
+      // which served (and refused) the rows. The page's own host must count.
+      const taskUrl = 'https://www.glassdoor.com/Job/jobs.htm?sc.keyword=Engineer';
+      assert(loadMoreBlockedStatus([listPost], taskUrl) === null, 'the task host alone misses a redirected list request');
+      assert(loadMoreBlockedStatus([listPost], [listUrl, taskUrl]) === 403, 'the landed page host catches the redirected list request');
+      assert(loadMoreBlockedStatus([listPost], [null, listUrl]) === 403, 'an unreadable page URL falls back to the other host');
+
+      // The watcher records only failed responses while attached, and detaches.
+      const handlers = new Set();
+      const page = { on: (ev, fn) => { if (ev === 'response') handlers.add(fn); }, off: (ev, fn) => { if (ev === 'response') handlers.delete(fn); } };
+      const emit = (url, status, type) => { for (const fn of [...handlers]) fn({ url: () => url, status: () => status, request: () => ({ resourceType: () => type }) }); };
+      const watch = watchListRequestResponses(page);
+      emit('https://www.glassdoor.ca/ok', 200, 'fetch');
+      emit(listPost.url, 403, 'fetch');
+      watch.stop();
+      emit(listPost.url, 403, 'xhr');
+      assert(watch.responses.length === 1 && loadMoreBlockedStatus(watch.responses, listUrl) === 403, 'only the failed response during the click is recorded');
+      assert(handlers.size === 0, 'the listener is removed on stop');
+      const bare = watchListRequestResponses({});
+      bare.stop();
+      assert(bare.responses.length === 0, 'a page without event methods records nothing and does not throw');
+
+      // A refused query document is a block, not an unprovable location.
+      assert(glassdoorBlockedNavigationStatus(403, 'unavailable') === 403, 'a 403 /Job/jobs.htm landing is a block');
+      assert(glassdoorBlockedNavigationStatus(403, 'missing') === 403, 'a 403 canonical landing is a block');
+      assert(glassdoorBlockedNavigationStatus(403, 'applied') === null, 'a proven results page is never a block');
+      assert(glassdoorBlockedNavigationStatus(200, 'unavailable') === null, 'a served /Job/jobs.htm page stays a per-query skip');
+      assert(glassdoorBlockedNavigationStatus(null, 'unavailable') === null, 'an unknown status stays a per-query skip');
+
+      // A blocked source never reads as an exhausted one.
+      assert(resolveManualSourceStopReason({ sourceSkipped: true, hitEmptyPage: false }) === 'blocked', 'a skipped source stops as blocked');
+
+      // Walk wiring: both checks run before the branches that used to absorb them.
+      const scraper = readFileSync(new URL('../../apps/job-search/electron/ipc/browser/manualScraper.js', import.meta.url), 'utf8');
+      const navCheck = scraper.indexOf('glassdoorBlockedNavigationStatus(navStatusRef.last, proof)');
+      const unavailable = scraper.indexOf("if (proof === 'unavailable') {");
+      assert(navCheck > 0 && navCheck < unavailable, 'the navigation status is checked before the location-proof skip');
+      const listCheck = scraper.indexOf('if (grown <= loadMorePrevCount && listBlockedStatus) {');
+      const naturalEnd = scraper.indexOf('"show more" added no further jobs');
+      assert(listCheck > 0 && listCheck < naturalEnd
+        && scraper.slice(listCheck, naturalEnd).includes('sourceSkipped = true;')
+        && !scraper.slice(listCheck, naturalEnd).includes('terminal: true'),
+      'a refused show-more request stops the source without writing a terminal checkpoint');
+      return { listBlock: true, navBlock: true };
     },
   },
 ];

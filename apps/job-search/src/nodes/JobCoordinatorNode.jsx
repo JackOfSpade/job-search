@@ -22,9 +22,10 @@ import { useJobSearchCoordinator } from '../../../../shared/src/contexts/useJobS
 import { useUnmountEffect } from '../../../../shared/src/hooks/useUnmountEffect';
 import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { useCoordinatorOperation } from './jobcoordinator/useCoordinatorOperation';
-import { useCoordinatorRun } from './jobcoordinator/useCoordinatorRun';
+import { COORDINATOR_SOLVE_UNAVAILABLE_MESSAGE, useCoordinatorRun } from './jobcoordinator/useCoordinatorRun';
 import { useCoordinatorSolveAll } from './jobcoordinator/useCoordinatorSolveAll';
 import { useCoordinatorSourceCards } from './jobcoordinator/useCoordinatorSourceCards';
+import { coordinatorRunIsFinished } from './jobcoordinator/finishedRunCards';
 import { useCoordinatorSourceEvents } from './jobcoordinator/useCoordinatorSourceEvents';
 import { useCoordinatorMembers, useCoordinatorMembershipPublisher } from './jobcoordinator/useCoordinatorMembership';
 import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
@@ -79,6 +80,15 @@ function ActiveCoordinator({ id, data }) {
     hubState, jobRunId: data.jobRunId, automaticSolveRunId: data.automaticSolveRunId, scrapeWarnings: data.scrapeWarnings,
   });
   const { progress: sourceProgress, resume: resumeSourceProgress } = useSourceProgress(window.electronAPI?.onJobSourceProgress, id, { tokenAware: true });
+
+  // A recorded finish leaves no run for a blocked, failed or in-flight card to act on. Reconcile
+  // from the saved state, whatever ended the run, and again after a reload of a finished canvas.
+  const { removeFinishedRunCards } = cards;
+  const finishedRunId = coordinatorRunIsFinished(data) ? data.jobRunId : null;
+  useEffect(() => {
+    if (!finishedRunId) return;
+    removeFinishedRunCards(getNode(id)?.data);
+  }, [finishedRunId, getNode, id, removeFinishedRunCards]);
 
   // Quitting the app pauses a run this card owns, through the same registry a Job Search card uses.
   const jobSearchCoordinator = useJobSearchCoordinator();
@@ -183,7 +193,9 @@ function ActiveCoordinator({ id, data }) {
         <span className="truncate">{coordinatorLabel(data)}</span>
       </div>
       {data.errorMessage && (
-        <HubErrorBanner errorMessage={data.errorMessage} locked={!!data.locked} onRetry={runBlockedReason || (hubState !== 'sources-ready' && resumeOffer) ? null : handleRetry} onDismiss={dismissError} />
+        <HubErrorBanner errorMessage={data.errorMessage} locked={!!data.locked} onRetry={runBlockedReason || (hubState !== 'sources-ready' && resumeOffer)
+          // In sources-ready "Try again" finishes the run; never offer that for the Solve-unavailable note.
+          || data.errorMessage === COORDINATOR_SOLVE_UNAVAILABLE_MESSAGE ? null : handleRetry} onDismiss={dismissError} />
       )}
       {data.briefsFrozenNote && (
         <p className="px-3 text-center text-[10px] leading-snug text-amber-200/70" role="status">{data.briefsFrozenNote}</p>
@@ -195,7 +207,7 @@ function ActiveCoordinator({ id, data }) {
       {hubState === 'sources-ready' && (
         <SourcesReadyPanel
           blockedCount={new Set(blockedWarnings.map(warning => warning.sourceId)).size}
-          solvableCount={new Set(blockedWarnings.filter(canAutomaticallyResolveJobSourceWarning).map(warning => warning.sourceId)).size}
+          solvableCount={new Set(blockedWarnings.filter(warning => canAutomaticallyResolveJobSourceWarning(warning)).map(warning => warning.sourceId)).size}
           jobsAvailable={Array.isArray(data.pendingJobs) ? data.pendingJobs.length : (data.jobCount || 0)}
           locked={!!data.locked}
           solveAll={solveAll}

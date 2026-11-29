@@ -240,6 +240,67 @@ export async function waitForListGrowth(page, extractorJS, previousCount, signal
   return previousCount;
 }
 
+// Statuses that mean the board refused this session, not that it ran out of
+// rows. A 429 is a rate limit and 5xx a server fault; neither is decided here.
+export const LIST_REQUEST_BLOCK_STATUSES = Object.freeze([401, 403]);
+
+function hostOf(url) {
+  try { return new URL(url).hostname.toLowerCase(); } catch { return ''; }
+}
+
+/**
+ * Record the failed (>= 400) XHR/fetch responses a page receives until stop()
+ * is called. A load-more click fetches its rows in the background, so the list
+ * not growing cannot by itself tell "no more rows" from "the request was
+ * refused"; these responses can. Never throws; a page without event methods
+ * records nothing.
+ */
+export function watchListRequestResponses(page) {
+  const responses = [];
+  const onResponse = (res) => {
+    try {
+      const status = res.status();
+      if (status < 400) return;
+      responses.push({ url: res.url(), status, resourceType: res.request().resourceType() });
+    } catch { /* detached frame or closed page — nothing to record */ }
+  };
+  let attached = false;
+  try {
+    if (typeof page?.on === 'function') { page.on('response', onResponse); attached = true; }
+  } catch { attached = false; }
+  return {
+    responses,
+    stop() {
+      if (!attached) return;
+      attached = false;
+      try {
+        if (typeof page.off === 'function') page.off('response', onResponse);
+        else if (typeof page.removeListener === 'function') page.removeListener('response', onResponse);
+      } catch { /* page already closed */ }
+    },
+  };
+}
+
+/**
+ * The HTTP status that shows a load-more list request was refused, or null.
+ * Only background requests (xhr/fetch) to the search page's own host count:
+ * another site's tracker failing says nothing about this board's rows.
+ * `sourceUrls` is one URL or several: pass the page's current URL as well as
+ * the task URL, because a board can redirect the search to another host (a
+ * www.glassdoor.com task lands on www.glassdoor.ca, which then serves the rows).
+ */
+export function loadMoreBlockedStatus(responses, sourceUrls) {
+  const sourceHosts = new Set((Array.isArray(sourceUrls) ? sourceUrls : [sourceUrls]).map(hostOf).filter(Boolean));
+  if (!sourceHosts.size || !Array.isArray(responses)) return null;
+  for (const r of responses) {
+    if (!LIST_REQUEST_BLOCK_STATUSES.includes(r?.status)) continue;
+    if (r.resourceType !== 'xhr' && r.resourceType !== 'fetch') continue;
+    if (!sourceHosts.has(hostOf(r.url))) continue;
+    return r.status;
+  }
+  return null;
+}
+
 /** Visible text of any open dialog on the page; '' when there is none. Never throws. */
 export async function readDialogText(page) {
   return page.evaluate(() => Array.from(document.querySelectorAll('dialog, [role="dialog"]'))

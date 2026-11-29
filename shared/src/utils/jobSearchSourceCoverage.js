@@ -1001,7 +1001,26 @@ export function latestSourceCompletedAt(data, sourceIds = null) {
   return timestamps.length === 0 ? null : Math.max(...timestamps);
 }
 
-/** Platforms whose bookmark is older than the newest one, oldest first. */
+/**
+ * Whether a platform whose bookmark is older than the newest one is really
+ * catching up. A platform the last run skipped because it was scraped within
+ * the rescrape interval (the 24-hour cooldown) is current, not behind: its
+ * bookmark trails the newest only by the gap between runs. It counts as
+ * catching up when its bookmark is more than an interval behind and either its
+ * last completion is older than an interval before the newest (it was blocked
+ * or failed since), or that completion left its bookmark more than an interval
+ * behind itself (the scrape did not walk its window, so the next run re-reads
+ * those days).
+ */
+function sourceIsCatchingUp({ bookmark, completedAt, newest }) {
+  if (newest - bookmark <= JOB_SOURCE_RESCRAPE_INTERVAL_MS) return false;
+  const completed = Number.isFinite(completedAt) ? completedAt : null;
+  const freshAtNewest = completed != null && completed + JOB_SOURCE_RESCRAPE_INTERVAL_MS > newest;
+  const walkedItsWindow = completed != null && completed - bookmark <= JOB_SOURCE_RESCRAPE_INTERVAL_MS;
+  return !(freshAtNewest && walkedItsWindow);
+}
+
+/** Platforms really catching up (see sourceIsCatchingUp), oldest bookmark first. */
 export function sourcesBehindLatest(data, nodeId, sourceIds) {
   const normalizedCoverage = normalizeSourceCoverage(data?.sourceCoverage);
   const anchors = uniqueSourceIds(sourceIds)
@@ -1011,7 +1030,11 @@ export function sourcesBehindLatest(data, nodeId, sourceIds) {
   if (timestamps.length === 0) return [];
   const newest = Math.max(...timestamps);
   return anchors
-    .filter(anchor => anchor.timestamp != null && anchor.timestamp < newest)
+    .filter(anchor => anchor.timestamp != null && anchor.timestamp < newest && sourceIsCatchingUp({
+      bookmark: anchor.timestamp,
+      completedAt: normalizedCoverage[anchor.sourceId]?.completedAt,
+      newest,
+    }))
     .sort((left, right) => left.timestamp - right.timestamp)
     .map(anchor => ({ sourceId: anchor.sourceId, coverageStartedAt: anchor.timestamp }));
 }

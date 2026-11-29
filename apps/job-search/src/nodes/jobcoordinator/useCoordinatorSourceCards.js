@@ -10,6 +10,7 @@ import { JOB_SOURCE_BY_ID } from '../../../../../shared/src/utils/constants';
 import { fitViewDuration } from '../../../../../shared/src/utils/layoutGeometry';
 import { isJobSourceWarningGating } from '../../../../../shared/src/utils/jobSourceWarningPolicy';
 import { buildSourceCardElements, COORDINATOR_CARD_SIZE } from './spawnCards';
+import { staleFinishedRunCardIds } from './finishedRunCards';
 
 const EDGE_COLOR = 'rgba(96,165,250,0.5)';
 
@@ -82,5 +83,12 @@ export function useCoordinatorSourceCards({ id, addElementsGlobally, jobRunIdRef
     })));
   }, [cardsOfThisCoordinator, id, jobRunIdRef, spawn]);
 
-  return { ensureSourceCards, ensureBlockedSourceCards };
+  /** Remove every card a recorded finish left with nothing to do (see finishedRunCards.js). */
+  const removeFinishedRunCards = useCallback((hub) => {
+    const stale = staleFinishedRunCardIds({ hubId: id, hub, nodes: getNodes() });
+    if (stale.length > 0) deleteElements({ nodes: stale.map(nodeId => ({ id: nodeId })) });
+    return stale.length;
+  }, [deleteElements, getNodes, id]);
+
+  return { ensureSourceCards, ensureBlockedSourceCards, removeFinishedRunCards };
 }

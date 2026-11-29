@@ -6,6 +6,20 @@ import fs from 'node:fs';
 
 export default [
   {
+    // Report 2026-11-28: a paused Coordinator run had nothing sealed, and every
+    // Solve said only "Solve did not start. Please try again."
+    name: 'an unsealed paused run tells the person to finish with the listings gathered, not to retry',
+    run: () => {
+      const message = solveIpcFailureMessage({ success: false, error: 'parent-artifact-unsealed' });
+      assert(/Finish with listings gathered/.test(message) && /Skip/.test(message) && !/try again/i.test(message),
+        'the unsealed refusal names the Coordinator action that works');
+      const card = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
+      const refusal = card.indexOf("if (refusal === 'parent-artifact-unsealed') {");
+      assert(refusal > 0 && card.slice(refusal, refusal + 700).includes('solveIpcFailureMessage(solveIpcResult)'),
+        'the card shows that message for the begin refusal');
+    },
+  },
+  {
     name: 'job source progress measures the current activity without invented completion',
     run: () => {
       const sourceCard = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');

@@ -6536,3 +6536,612 @@ Recorded cost so far: $0.577.
 
 Recorded cost so far: $0.573.
 <!-- /ai-test-run:2026-11-26T06-33-58-005Z-claude-effort-ladderrun-f7193b -->
+
+<!-- ai-test-run:2026-11-28T16-31-53-126Z-claude-effort-ladderrun-e55075 -->
+### 2026-11-28 16:31 UTC · claude-effort-ladder run · job-query-rewording · flash:off, flash:low, haiku:low, haiku:medium, sonnet:low
+
+- Status: **finished** (updated 2026-11-28 16:32:10 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-query-rewording-first-test-2026-11-28/ladder`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/job-query-rewording-first-test-2026-11-28/records.jsonl --configs flash:off,flash:low,haiku:low,haiku:medium,sonnet:low --reps 2 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/job-query-rewording-first-test-2026-11-28/ladder --concurrency 4`
+- Records: 2 from ~/Library/Application Support/infinite-canvas/ai-test-runs/job-query-rewording-first-test-2026-11-28/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-query-rewording flash:low | 4 | 4 | 0 | $0.001 |  |
+| job-query-rewording flash:off | 4 | 4 | 0 | $0.001 |  |
+| job-query-rewording haiku:low | 4 | 4 | 0 | $0.003 |  |
+| job-query-rewording haiku:medium | 4 | 4 | 0 | $0.003 |  |
+| job-query-rewording sonnet:low | 4 | 4 | 0 | $0.034 |  |
+
+Recorded cost so far: $0.041.
+<!-- /ai-test-run:2026-11-28T16-31-53-126Z-claude-effort-ladderrun-e55075 -->
+
+<!-- ai-test-run:2026-11-28T16-32-04-090Z-claude-effort-ladderrun-ea5d8d -->
+### 2026-11-28 16:32 UTC · claude-effort-ladder run · pick · opus:high
+
+- Status: **finished** (updated 2026-11-28 16:36:09 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/pick-level2-2026-11-28/run-opus-high`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/pick-level2-2026-11-28/records-new-rubric.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/pick-level2-2026-11-28/run-opus-high --concurrency 4`
+- Records: 31 from ~/Library/Application Support/infinite-canvas/ai-test-runs/pick-level2-2026-11-28/records-new-rubric.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| pick opus:high | 31 | 31 | 0 | $9.861 | top-1 agreement with baseline 18/31 (58.1%) |
+
+Recorded cost so far: $9.861.
+<!-- /ai-test-run:2026-11-28T16-32-04-090Z-claude-effort-ladderrun-ea5d8d -->
+
+<!-- ai-test-run:2026-11-28T16-32-38-823Z-claude-effort-ladderrun-97f7b5 -->
+### 2026-11-28 16:32 UTC · claude-effort-ladder run · job-role-screen-page · flash:off, haiku:low, haiku:medium, haiku:high, sonnet:low
+
+- Status: **finished** (updated 2026-11-28 16:42:57 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/ladder`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/inputs/records.jsonl --configs flash:off,haiku:low,haiku:medium,haiku:high,sonnet:low --reps 2 --concurrency 6 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/ladder`
+- Records: 61 from ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-role-screen-page flash:off | 122 | 122 | 0 | $0.022 |  |
+| job-role-screen-page haiku:high | 122 | 122 | 0 | $0.175 |  |
+| job-role-screen-page haiku:low | 122 | 122 | 0 | $0.145 |  |
+| job-role-screen-page haiku:medium | 122 | 122 | 0 | $0.158 |  |
+| job-role-screen-page sonnet:low | 122 | 122 | 0 | $1.276 |  |
+
+Recorded cost so far: $1.776.
+<!-- /ai-test-run:2026-11-28T16-32-38-823Z-claude-effort-ladderrun-97f7b5 -->
+
+<!-- ai-test-run:2026-11-28T16-32-42-307Z-claude-effort-ladderrun-ec1bd2 -->
+### 2026-11-28 16:32 UTC · claude-effort-ladder run · job-taxonomy-classify-batch · flash:off
+
+- Status: **finished** (updated 2026-11-28 16:33:05 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/runs/flash-off`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/inputs/records.jsonl --configs flash:off --reps 2 --concurrency 4 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/runs/flash-off`
+- Records: 27 from ~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-taxonomy-classify-batch flash:off | 54 | 54 | 0 | $0.002 |  |
+
+Recorded cost so far: $0.002.
+<!-- /ai-test-run:2026-11-28T16-32-42-307Z-claude-effort-ladderrun-ec1bd2 -->
+
+<!-- ai-test-run:2026-11-28T16-32-44-622Z-claude-effort-ladderrun-831e36 -->
+### 2026-11-28 16:32 UTC · claude-effort-ladder run · job-location-consolidation-confirmation · flash:off, flash:low
+
+- Status: **finished** (updated 2026-11-28 16:35:17 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-28-location-consolidation-confirmation/run-flash`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-28-location-consolidation-confirmation/records.jsonl --out ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-28-location-consolidation-confirmation/run-flash --configs flash:off,flash:low --reps 2 --concurrency 4`
+- Records: 52 from ~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-28-location-consolidation-confirmation/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-location-consolidation-confirmation flash:low | 104 | 104 | 0 | $0.029 |  |
+| job-location-consolidation-confirmation flash:off | 104 | 104 | 0 | $0.083 |  |
+
+Recorded cost so far: $0.112.
+<!-- /ai-test-run:2026-11-28T16-32-44-622Z-claude-effort-ladderrun-831e36 -->
+
+<!-- ai-test-run:2026-11-28T16-32-50-022Z-claude-effort-ladderrun-d04580 -->
+### 2026-11-28 16:32 UTC · claude-effort-ladder run · job-query-rewording-judge · opus:medium
+
+- Status: **finished** (updated 2026-11-28 16:32:59 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-query-rewording-first-test-2026-11-28/judge/run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/job-query-rewording-first-test-2026-11-28/judge/judge-records.jsonl --configs opus:medium --reps 1 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/job-query-rewording-first-test-2026-11-28/judge/run --concurrency 4`
+- Records: 4 from ~/Library/Application Support/infinite-canvas/ai-test-runs/job-query-rewording-first-test-2026-11-28/judge/judge-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-query-rewording-judge opus:medium | 4 | 4 | 0 | $0.106 |  |
+
+Recorded cost so far: $0.106.
+<!-- /ai-test-run:2026-11-28T16-32-50-022Z-claude-effort-ladderrun-d04580 -->
+
+<!-- ai-test-run:2026-11-28T16-33-11-210Z-claude-effort-ladderrun-e38c27 -->
+### 2026-11-28 16:33 UTC · claude-effort-ladder run · job-taxonomy-classify-batch · sonnet:medium
+
+- Status: **finished** (updated 2026-11-28 16:33:43 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/runs/sonnet-medium-reference`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/inputs/records.jsonl --configs sonnet:medium --reps 1 --concurrency 4 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/runs/sonnet-medium-reference`
+- Records: 27 from ~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/inputs/records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-taxonomy-classify-batch sonnet:medium | 27 | 27 | 0 | $0.193 |  |
+
+Recorded cost so far: $0.193.
+<!-- /ai-test-run:2026-11-28T16-33-11-210Z-claude-effort-ladderrun-e38c27 -->
+
+<!-- ai-test-run:2026-11-28T16-33-53-280Z-blindjudgehand-scored-3c1f70 -->
+### 2026-11-28 16:33 UTC · blind judge (hand-scored) · job-query-rewording
+
+- Status: **finished** (updated 2026-11-28 16:33:53 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-query-rewording-first-test-2026-11-28/judge`
+- Judge: opus:medium, 2 candidate orders per prompt, 11 anonymous candidates each, judge cost 0.1065 USD
+- Inputs: the only 2 real prompts in BigQuery (2026-11-26 Glassdoor, 2026-11-28 Indeed): thin base
+- Noise: largest rep1-vs-rep2 gap of an arm mean 0.50 (haiku:medium, haiku:low); judge order flips up to 1 point on a candidate
+- Ladder run section: 2026-11-28 16:31 UTC claude-effort-ladder run job-query-rewording
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| flash:low | 8 | 4 | 0 | $0.000 | per-call cost; judge overall 4.38/5 over 8 grades, steers=2 7/8 |
+| sonnet:low (reference) | 8 | 4 | 0 | $0.008 | 3.75, steers=2 8/8, keepsRole=2 0/8 (adds full stack) |
+| haiku:medium (current) | 8 | 4 | 0 | $0.001 | 3.75; one rep keyword-overloaded |
+| flash:off | 8 | 4 | 0 | $0.000 | 3.50; one answer 'software engineer' too broad |
+| production-stored (haiku medium) | 4 | 2 | 0 | $0.000 | 3.25 (stored answers, no new cost) |
+| haiku:low | 8 | 4 | 0 | $0.001 | 3.25; adds frontend, overloaded |
+
+Recorded cost so far: $0.010.
+- Note: Choice: flash:low (cheapest within noise of the best; it is the best). flash:off is 0.88 below, beyond the 0.50 noise. Caveat: flash:low rep2 and haiku:medium rep1 on the Indeed prompt suggested 'product software engineer', which the Glassdoor prompt shows was itself 55% off-target there; the blind judge did not know this and gave 5. Discounting those two would put flash:low at about 3.9 and leave flash:off within noise; not applied (post-hoc, not blind).
+<!-- /ai-test-run:2026-11-28T16-33-53-280Z-blindjudgehand-scored-3c1f70 -->
+
+<!-- ai-test-run:2026-11-28T16-34-34-895Z-claude-effort-ladderrun-4bb93a -->
+### 2026-11-28 16:34 UTC · claude-effort-ladder run · job-taxonomy-classify-batch · flash:low, haiku:high
+
+- Status: **finished** (updated 2026-11-28 16:36:06 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/runs/ladder-up`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/inputs/records.jsonl --configs flash:low,haiku:high --reps 2 --concurrency 4 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/runs/ladder-up`
+- Records: 27 from ~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-taxonomy-classify-batch flash:low | 54 | 54 | 0 | $0.008 |  |
+| job-taxonomy-classify-batch haiku:high | 54 | 54 | 0 | $0.034 |  |
+
+Recorded cost so far: $0.042.
+<!-- /ai-test-run:2026-11-28T16-34-34-895Z-claude-effort-ladderrun-4bb93a -->
+
+<!-- ai-test-run:2026-11-28T16-36-06-846Z-claude-effort-ladderrun-84185f -->
+### 2026-11-28 16:36 UTC · claude-effort-ladder run · job-taxonomy-classify-batch · sonnet:medium
+
+- Status: **finished** (updated 2026-11-28 16:36:37 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/runs/sonnet-medium-reference`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/inputs/records.jsonl --configs sonnet:medium --reps 2 --concurrency 4 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/runs/sonnet-medium-reference`
+- Records: 27 from ~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-taxonomy-classify-batch sonnet:medium | 54 | 54 | 0 | $0.383 |  |
+
+Recorded cost so far: $0.383.
+<!-- /ai-test-run:2026-11-28T16-36-06-846Z-claude-effort-ladderrun-84185f -->
+
+<!-- ai-test-run:2026-11-28T16-36-29-035Z-claude-effort-laddercapture-career-444dcb -->
+### 2026-11-28 16:36 UTC · claude-effort-ladder capture-career · haiku:medium
+
+- Status: **finished** (updated 2026-11-28 16:36:33 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/replay-check`
+- Command: `node scripts/claude-effort-ladder.mjs capture-career --source ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/src/career data.md --out ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/replay-check --ladder-tasks --configs haiku:medium --reps 1 --concurrency 3 --max-calls 0 --baseline-from ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/production-baseline`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 100 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 0 | 0 | 0 | $0.000 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.000.
+<!-- /ai-test-run:2026-11-28T16-36-29-035Z-claude-effort-laddercapture-career-444dcb -->
+
+<!-- ai-test-run:2026-11-28T16-36-41-142Z-claude-effort-ladderrun-d188d8 -->
+### 2026-11-28 16:36 UTC · claude-effort-ladder run · pick · opus:high
+
+- Status: **finished** (updated 2026-11-28 16:40:57 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/pick-level2-2026-11-28/run-opus-high-rep2`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/pick-level2-2026-11-28/records-new-rubric.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/pick-level2-2026-11-28/run-opus-high-rep2 --concurrency 4`
+- Records: 31 from ~/Library/Application Support/infinite-canvas/ai-test-runs/pick-level2-2026-11-28/records-new-rubric.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| pick opus:high | 31 | 31 | 0 | $9.885 | top-1 agreement with baseline 18/31 (58.1%) |
+
+Recorded cost so far: $9.885.
+<!-- /ai-test-run:2026-11-28T16-36-41-142Z-claude-effort-ladderrun-d188d8 -->
+
+<!-- ai-test-run:2026-11-28T16-37-14-124Z-location-consolidation-score-e78893 -->
+### 2026-11-28 16:37 UTC · location-consolidation-score · job-location-consolidation-confirmation
+
+- Status: **finished** (updated 2026-11-28 16:37:14 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/2026-11-28-location-consolidation-confirmation`
+- Inputs: 52 BigQuery ai-replay-samples (49 deepseek-flash low, 3 Claude), 163 pair slots, 81 distinct pairs
+- Production: 52/52 accepted first try; 148/163 sameJob=true; the one split pair (Cisco NY vs Boulder) was split 15/16 by production and 64/64 by both arms
+- Noise floor: flash:low rerun 1/163 flips
+- Decision: flash:off exceeds the noise floor (5 vs 1 deviations, 5 vs 1 rerun flips), same over-splitting direction as the 2026-11-15 planted run; keep flash:low
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| flash:low x2 vs stored production answers (326 pair decisions) | 104 | 104 | 0 | $0.029 | cache-warm recorded cost; about $0.0012/call cold. 323/326 agree with production; 1/326 differs from the per-pair production majority; rep1 vs rep2 162/163 |
+| flash:off x2 vs stored production answers (326 pair decisions) | 104 | 104 | 0 | $0.083 | ran first, cache-cold; about $0.00105/call cold. 319/326 agree with production; 5/326 differ from the per-pair production majority, all splits of two Karat remote-vs-city pairs production merged 31/31; rep1 vs rep2 158/163 |
+
+Recorded cost so far: $0.112.
+- Note: Scorer: score.mjs (app validateConfirmation + validateNonApiAiSubmission); results score.json. Recorded costs are confounded by prompt-cache order; cold costs derived from fitted prices $0.15/M miss, $0.003/M hit, $0.60/M output (exact fit).
+<!-- /ai-test-run:2026-11-28T16-37-14-124Z-location-consolidation-score-e78893 -->
+
+<!-- ai-test-run:2026-11-28T16-37-28-806Z-score-armsmjsappchunkvalidatorfamily-fitrule-267586 -->
+### 2026-11-28 16:37 UTC · score-arms.mjs (app chunk validator + family-fit rule) · job-taxonomy-classify-batch
+
+- Status: **finished** (updated 2026-11-28 16:37:28 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/taxonomy-classify-real-chunks-2026-11-28`
+- Inputs: 27 real chunks from BigQuery ai-replay-samples (11-15..11-26), 32 placements, only 4 distinct jobs
+- Fisher one-sided: flash:off 6/64 vs Sonnet 1/64 p=0.057; flash:low vs Sonnet p=0.18; flash:off vs flash:low p=0.37
+- Verdict: Level 2 pass: validator 54/54 (production 27/27 first try); agreement with production within flash run-to-run noise. Keep flash:off
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production stored (flash:off, 1 Sonnet 11-15) | 27 | 27 | 0 | $0.011 | family-fit 30/32 (flash answers 29/31): AI job -> Data, Full-Stack |
+| flash:off (current), 2 runs | 54 | 54 | 0 | $0.002 | family-fit 58/64 (28+30); self-agreement 24/32; vs production 22/32 and 26/32; slips to Mobile, Frontend, Data, Infra |
+| flash:low, 2 runs | 54 | 54 | 0 | $0.008 | family-fit 60/64; self-agreement 27/32; only miss AI job -> Software Engineering |
+| haiku:high, 2 runs | 54 | 54 | 0 | $0.033 | family-fit 32/64; AI job to generic families, jobs in Other |
+| sonnet:medium reference, 2 runs | 54 | 54 | 0 | $0.383 | family-fit 63/64; self-agreement 30/32 |
+
+Recorded cost so far: $0.437.
+- Note: Family-fit rule written after the flash:off and Sonnet runs, before scoring flash:low and haiku:high. Baseline code unchanged since f7c978ec (jobTaxonomy.js identical, path moved to shared/).
+<!-- /ai-test-run:2026-11-28T16-37-28-806Z-score-armsmjsappchunkvalidatorfamily-fitrule-267586 -->
+
+<!-- ai-test-run:2026-11-28T16-37-31-682Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-784f92 -->
+### 2026-11-28 16:37 UTC · recheck-production (capture-career replay + stored-answer HEAD validator re-check) · haiku:medium
+
+- Status: **finished** (updated 2026-11-28 16:37:32 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/recheck`
+- Command: `node --import ./scripts/test-stubs/register.mjs ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/recheck-production.mjs ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 100 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 0 | 0 | 0 | $0.000 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.000.
+<!-- /ai-test-run:2026-11-28T16-37-31-682Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-784f92 -->
+
+<!-- ai-test-run:2026-11-28T16-37-40-242Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-aef272 -->
+### 2026-11-28 16:37 UTC · recheck-production (capture-career replay + stored-answer HEAD validator re-check) · haiku:medium
+
+- Status: **finished** (updated 2026-11-28 16:37:40 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-26/recheck`
+- Command: `node --import ./scripts/test-stubs/register.mjs ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/recheck-production.mjs ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-26`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 96 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 0 | 0 | 0 | $0.000 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.000.
+<!-- /ai-test-run:2026-11-28T16-37-40-242Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-aef272 -->
+
+<!-- ai-test-run:2026-11-28T16-38-02-301Z-stored-answerHEADvalidatorre-checkrecheck-productionmjs-c9a8e3 -->
+### 2026-11-28 16:38 UTC · stored-answer HEAD validator re-check (recheck-production.mjs) · career-profile-audit-* x6, career-profile-repair (level 2 regression, baseline 096459cd)
+
+- Status: **finished** (updated 2026-11-28 16:38:02 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28`
+- Method: capture-career replay of the production compile at HEAD 91e853be (sources rebuilt from the page-compile prompts, sha256 match), each stored attempt-0 answer validated by the call's own responseValidator with pageCheck
+- Inputs: BigQuery job_search.records store=ai-replay-samples, 2026-11-26 04:21-04:43 and 2026-11-27 22:22-22:43 UTC compiles (both after af35e8fb and f2d0ae6e); 100/100 replayed keys hit, both replays approved
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production audits 2026-11-26+27 (haiku:medium a0) | 90 | 82 | 8 | $0.000 | HEAD verdict = production verdict 90/90; rejections AUDIT_EDIT_PAGE_INVALID 7 (5 on 11-26, 2 on 11-27), EDIT_ENTITY_INVALID+EDIT_FIELD_NOT_EDITABLE 1 (skills); AUDIT_ROLE_LINK_DROPPED 0; all 8 accepted on attempt 1 |
+| production repairs 2026-11-26+27 (sonnet:low a0) | 10 | 5 | 5 | $0.000 | HEAD verdict = production 10/10; rejections EDIT_FIELD_NOT_EDITABLE 3 (segmentCoverage entityIds), EDIT_VALUE_INVALID 1, technologyReferences relationship-group page rule 1; dropped-role-link/unlinked-achievement 0; all 5 accepted on attempt 1 |
+
+Recorded cost so far: $0.000.
+- Note: Pre-change production (2026-11-22 samples, before af35e8fb) for comparison: audits a0 68/72 accepted, repairs a0 5/6.
+<!-- /ai-test-run:2026-11-28T16-38-02-301Z-stored-answerHEADvalidatorre-checkrecheck-productionmjs-c9a8e3 -->
+
+<!-- ai-test-run:2026-11-28T16-38-09-410Z-claude-effort-laddercapture-career-4fc259 -->
+### 2026-11-28 16:38 UTC · claude-effort-ladder capture-career · career-profile-audit-skills,career-profile-audit-completeness,career-profile-audit-grounding,career-profile-audit-attribution,career-profile-audit-metrics,career-profile-audit-conflicts · haiku:medium
+
+- Status: **finished** (updated 2026-11-28 16:47:53 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/audits-haiku-medium`
+- Command: `node scripts/claude-effort-ladder.mjs capture-career --source ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/src/career data.md --out ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/audits-haiku-medium --ladder-tasks career-profile-audit-skills,career-profile-audit-completeness,career-profile-audit-grounding,career-profile-audit-attribution,career-profile-audit-metrics,career-profile-audit-conflicts --configs haiku:medium --reps 1 --concurrency 4 --max-calls 0 --baseline-from ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/production-baseline`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 100 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 90 | 82 | 0 | $0.439 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.439.
+<!-- /ai-test-run:2026-11-28T16-38-09-410Z-claude-effort-laddercapture-career-4fc259 -->
+
+<!-- ai-test-run:2026-11-28T16-38-16-792Z-claude-effort-laddercapture-career-fcd20e -->
+### 2026-11-28 16:38 UTC · claude-effort-ladder capture-career · career-profile-repair · sonnet:low
+
+- Status: **finished** (updated 2026-11-28 16:39:24 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/repair-sonnet-low`
+- Command: `node scripts/claude-effort-ladder.mjs capture-career --source ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/src/career data.md --out ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/repair-sonnet-low --ladder-tasks career-profile-repair --configs sonnet:low --reps 1 --concurrency 3 --max-calls 0 --baseline-from ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/production-baseline`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 100 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 7 | 5 | 0 | $0.277 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.277.
+<!-- /ai-test-run:2026-11-28T16-38-16-792Z-claude-effort-laddercapture-career-fcd20e -->
+
+<!-- ai-test-run:2026-11-28T16-38-23-853Z-claude-effort-laddercapture-career-f5ec2a -->
+### 2026-11-28 16:38 UTC · claude-effort-ladder capture-career · haiku:medium
+
+- Status: **finished** (updated 2026-11-28 16:52:12 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/converge-current-1`
+- Command: `node scripts/claude-effort-ladder.mjs capture-career --source ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/src/career data.md --out ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/converge-current-1 --ladder-tasks --configs haiku:medium --reps 1 --concurrency 3 --max-calls 0 --baseline-from ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/production-baseline --live-on-miss --profile-override career-profile-audit-skills=haiku:medium --profile-override career-profile-audit-completeness=haiku:medium --profile-override career-profile-audit-grounding=haiku:medium --profile-override career-profile-audit-attribution=haiku:medium --profile-override career-profile-audit-metrics=haiku:medium --profile-override career-profile-audit-conflicts=haiku:medium --profile-override career-profile-repair=sonnet:low`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 115 | 112 |  | $0.696 | 6 repairs |
+| ladder cells | 0 | 0 | 0 | $0.000 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.696.
+<!-- /ai-test-run:2026-11-28T16-38-23-853Z-claude-effort-laddercapture-career-f5ec2a -->
+
+<!-- ai-test-run:2026-11-28T16-39-24-381Z-claude-effort-laddercapture-career-cbb93b -->
+### 2026-11-28 16:39 UTC · claude-effort-ladder capture-career · career-profile-repair · sonnet:low
+
+- Status: **finished** (updated 2026-11-28 16:39:58 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-26/repair-sonnet-low`
+- Command: `node scripts/claude-effort-ladder.mjs capture-career --source ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-26/src/career data.md --out ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-26/repair-sonnet-low --ladder-tasks career-profile-repair --configs sonnet:low --reps 1 --concurrency 3 --max-calls 0 --baseline-from ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-26/production-baseline`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 96 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 3 | 0 | 0 | $0.105 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.105.
+<!-- /ai-test-run:2026-11-28T16-39-24-381Z-claude-effort-laddercapture-career-cbb93b -->
+
+<!-- ai-test-run:2026-11-28T16-41-57-686Z-handcomparison-4467c6 -->
+### 2026-11-28 16:41 UTC · hand comparison · pick
+
+- Status: **finished** (updated 2026-11-28 16:41:57 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/pick-level2-2026-11-28`
+- Records: 31 archived pick prompts carrying the 2026-11-16 rubric, prompt sha256 equal to production
+- Harness note: replay sends the career catalog in the prompt text; production splits it into the system append; same as the 2026-11-10 baseline
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| opus:high rerun 1 vs production (5-candidate) | 26 | 26 | 0 |  | top-1 agreement 15/26 (58%); production top-1 in rerun top-2 21/26; all 31: 18/31 |
+| opus:high rerun 2 vs production (5-candidate) | 26 | 26 | 0 |  | top-1 agreement 14/26 (54%); production top-1 in rerun top-2 21/26; all 31: 18/31 |
+| opus:high rerun 1 vs rerun 2 (noise floor) | 31 | 31 | 0 |  | top-1 agreement 25/31 (81%); 5-candidate 21/26 (81%); all three agree 15/31 |
+| production pick before rubric change (run logs) | 57 | 54 | 0 |  | 3 rejected first answers (2 schema-invalid, 1 base-hash echo); mean cost 0.300 USD; 2026-10-22 to 2026-11-16 10:44 |
+| production pick after rubric change (run logs) | 31 | 31 | 0 |  | 31/31 accepted first try, no retries or refusals; mean cost 0.241 USD; 2026-11-16 15:29 to 2026-11-28 |
+
+Recorded cost so far: $0.000.
+- Note: LEVEL 2 regression check for pick after fe25dd34/701b5566 writing penalties. capture-stage --stage pick drops page images, so capture-archive was used. Rerun costs: 9.861 and 9.885 USD (0.318 a call).
+<!-- /ai-test-run:2026-11-28T16-41-57-686Z-handcomparison-4467c6 -->
+
+<!-- ai-test-run:2026-11-28T16-43-42-705Z-claude-effort-ladderrun-200e83 -->
+### 2026-11-28 16:43 UTC · claude-effort-ladder run · role-screen-page-judge · opus:high
+
+- Status: **finished** (updated 2026-11-28 16:44:42 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/judge`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/inputs/judge-records.jsonl --configs opus:high --reps 2 --concurrency 5 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/judge`
+- Records: 10 from ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/inputs/judge-records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| role-screen-page-judge opus:high | 20 | 20 | 0 | $0.889 |  |
+
+Recorded cost so far: $0.889.
+<!-- /ai-test-run:2026-11-28T16-43-42-705Z-claude-effort-ladderrun-200e83 -->
+
+<!-- ai-test-run:2026-11-28T16-45-54-868Z-role-screen-pageagreementblindOpus-highjudgescriptsscorepyscore-judgepy-47702a -->
+### 2026-11-28 16:45 UTC · role-screen-page agreement + blind Opus-high judge (scripts/score.py, score-judge.py) · job-role-screen-page
+
+- Status: **finished** (updated 2026-11-28 16:45:54 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28`
+- Inputs: 61 BigQuery ai-replay-samples prompts 2026-11-23..28 (5-25 titles each, 792 rows), all accepted first try in production
+- Judge: Opus high x2, blind, on 381 unique disputed rows (any judgment removed, not all); reps agreed 366/381; labels same 4, unsure 39, different 333, split 16; 97 consensus removals not judged
+- Cost: ladder $1.7758 + judge $0.8894 = $2.665
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| flash:off | 122 | 122 | 0 | $0.022 | $0.00018/call; agree prod 33.9%, self 76.8%; removed 811 rows/2 reps; disputed removals judged same 5, unsure 45, split 20, different 547 |
+| haiku:low (current; noise floor) | 122 | 122 | 0 | $0.145 | $0.00119/call; agree prod 77.1%, self 75.4%; removed 369; judged same 1, unsure 14, split 3, different 157 |
+| haiku:medium | 122 | 122 | 0 | $0.158 | $0.00129/call; agree prod 85.4%, self 87.6%; removed 251; judged same 0, unsure 0, split 0, different 57 |
+| haiku:high | 122 | 122 | 0 | $0.175 | $0.00143/call; agree prod 86.3%, self 91.8%; removed 238; judged same 0, unsure 0, split 0, different 44 |
+| sonnet:low (reference) | 122 | 122 | 0 | $1.276 | $0.01046/call; agree prod 60.5%, self 88.0%; removed 610; judged same 0, unsure 0, split 0, different 416 |
+| production haiku:low | 61 | 61 | 0 | $0.075 | stored answers, 792 rows, 146 removed; judged same 1, split 1, different 47 |
+
+Recorded cost so far: $1.851.
+- Note: Wrongly removed = removed a row the judge called same/unsure/split. Haiku low 18 such removals in 122 calls (e.g. ML/AI engineer titles against AI Product Engineer targets); Haiku medium, Haiku high and Sonnet low 0; Flash 70. Choice: Haiku medium (cheapest arm with no wrong removals; +$0.0001/call).
+<!-- /ai-test-run:2026-11-28T16-45-54-868Z-role-screen-pageagreementblindOpus-highjudgescriptsscorepyscore-judgepy-47702a -->
+
+<!-- ai-test-run:2026-11-28T16-47-53-615Z-claude-effort-laddercapture-career-70d8e1 -->
+### 2026-11-28 16:47 UTC · claude-effort-ladder capture-career · career-profile-audit-skills,career-profile-audit-completeness,career-profile-audit-grounding,career-profile-audit-attribution,career-profile-audit-metrics,career-profile-audit-conflicts · haiku:medium
+
+- Status: **finished** (updated 2026-11-28 16:55:49 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-26/audits-haiku-medium`
+- Command: `node scripts/claude-effort-ladder.mjs capture-career --source ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-26/src/career data.md --out ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-26/audits-haiku-medium --ladder-tasks career-profile-audit-skills,career-profile-audit-completeness,career-profile-audit-grounding,career-profile-audit-attribution,career-profile-audit-metrics,career-profile-audit-conflicts --configs haiku:medium --reps 1 --concurrency 4 --max-calls 0 --baseline-from ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-26/production-baseline`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 96 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 90 | 88 | 0 | $0.395 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.395.
+<!-- /ai-test-run:2026-11-28T16-47-53-615Z-claude-effort-laddercapture-career-70d8e1 -->
+
+<!-- ai-test-run:2026-11-28T16-52-12-084Z-claude-effort-laddercapture-career-200df5 -->
+### 2026-11-28 16:52 UTC · claude-effort-ladder capture-career · haiku:medium
+
+- Status: **finished** (updated 2026-11-28 16:58:40 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/converge-current-2`
+- Command: `node scripts/claude-effort-ladder.mjs capture-career --source ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/src/career data.md --out ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/converge-current-2 --ladder-tasks --configs haiku:medium --reps 1 --concurrency 3 --max-calls 0 --baseline-from ~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28/runs/2026-11-27/production-baseline --live-on-miss --profile-override career-profile-audit-skills=haiku:medium --profile-override career-profile-audit-completeness=haiku:medium --profile-override career-profile-audit-grounding=haiku:medium --profile-override career-profile-audit-attribution=haiku:medium --profile-override career-profile-audit-metrics=haiku:medium --profile-override career-profile-audit-conflicts=haiku:medium --profile-override career-profile-repair=sonnet:low`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 61 | 58 |  | $0.447 | 4 repairs |
+| ladder cells | 0 | 0 | 0 | $0.000 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.447.
+<!-- /ai-test-run:2026-11-28T16-52-12-084Z-claude-effort-laddercapture-career-200df5 -->
+
+<!-- ai-test-run:2026-11-28T16-59-06-857Z-score-cellscjslevel2regressionverdict-ce11a5 -->
+### 2026-11-28 16:59 UTC · score-cells.cjs (level 2 regression verdict) · career-profile-audit-* x6 (haiku:medium), career-profile-repair (sonnet:low)
+
+- Status: **finished** (updated 2026-11-28 16:59:06 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/career-audit-repair-regression-2026-11-28`
+- Verdict: PASS: both settings stay; baseline moves to HEAD 91e853be
+- Spend: $2.36 total live (production re-check and replay checks $0)
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| audits haiku:medium on reproduced stored prompts (11-26 + 11-27) | 180 | 170 | 0 | $0.834 | app full validator incl. pageCheck; first try 94.4% vs production post-change first try 82/90 (91.1%); AUDIT_EDIT_PAGE_INVALID 7/180 (3.9%; prod 7/90), AUDIT_ROLE_LINK_DROPPED 0; other rejections skills field/value/settled 4 (11-27); verdict agreement with production 5 audits 148/150, skills 19/30 (skills rep-vs-rep 1/4, so within its noise) |
+| repair sonnet:low on reproduced stored prompts (11-26 + 11-27) | 10 | 5 | 0 | $0.382 | first try 5/10 = production 5/10, the same 5 prompts rejected for the same causes (EDIT_FIELD_NOT_EDITABLE 3, EDIT_VALUE_INVALID 1, technologyReferences relationship group 1); droppedRoleLink/unlinkedAchievement 0; edit/decline/ruling agreement 10/10 |
+| compile to convergence, audits haiku:medium + repair sonnet:low live, 11-27 source, run 1 | 112 | 107 | 0 | $0.696 | approved; audits first try 104/108, all valid after corrections; repair 3/4 first try, 4/4 after |
+| compile to convergence, run 2 | 58 | 54 | 0 | $0.447 | approved; audits 51/54 first try, 54/54 after; repair 3/4, 4/4 |
+
+Recorded cost so far: $2.359.
+<!-- /ai-test-run:2026-11-28T16-59-06-857Z-score-cellscjslevel2regressionverdict-ce11a5 -->
+
+<!-- ai-test-run:2026-11-28T17-04-10-506Z-claude-effort-ladderrun-d1a9e6 -->
+### 2026-11-28 17:04 UTC · claude-effort-ladder run · job-role-screen-page · flash:low
+
+- Status: **finished** (updated 2026-11-28 17:06:15 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/ladder`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/inputs/records.jsonl --configs flash:low --reps 2 --concurrency 6 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/ladder`
+- Records: 61 from ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-role-screen-page flash:low | 122 | 122 | 0 | $0.087 |  |
+
+Recorded cost so far: $0.087.
+<!-- /ai-test-run:2026-11-28T17-04-10-506Z-claude-effort-ladderrun-d1a9e6 -->
+
+<!-- ai-test-run:2026-11-28T17-06-52-914Z-claude-effort-ladderrun-3dee74 -->
+### 2026-11-28 17:06 UTC · claude-effort-ladder run · job-role-screen-page · flash:medium
+
+- Status: **finished** (updated 2026-11-28 17:11:16 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/ladder`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/inputs/records.jsonl --configs flash:medium --reps 2 --concurrency 6 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/ladder`
+- Records: 61 from ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-role-screen-page flash:low | 122 | 122 | 0 | $0.087 |  |
+| job-role-screen-page flash:medium | 122 | 122 | 0 | $0.147 |  |
+
+Recorded cost so far: $0.234.
+<!-- /ai-test-run:2026-11-28T17-06-52-914Z-claude-effort-ladderrun-3dee74 -->
+
+<!-- ai-test-run:2026-11-28T17-11-36-001Z-claude-effort-ladderrun-2ad19b -->
+### 2026-11-28 17:11 UTC · claude-effort-ladder run · job-role-screen-page · flash:high, pro:off
+
+- Status: **finished** (updated 2026-11-28 17:12:29 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/ladder`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/inputs/probe-records.jsonl --configs flash:high,pro:off --reps 1 --concurrency 6 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/ladder`
+- Records: 10 from ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/inputs/probe-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-role-screen-page flash:high | 10 | 10 | 0 | $0.012 |  |
+| job-role-screen-page flash:low | 122 | 122 | 0 | $0.087 |  |
+| job-role-screen-page flash:medium | 122 | 122 | 0 | $0.147 |  |
+| job-role-screen-page pro:off | 10 | 10 | 0 | $0.008 |  |
+
+Recorded cost so far: $0.254.
+<!-- /ai-test-run:2026-11-28T17-11-36-001Z-claude-effort-ladderrun-2ad19b -->
+
+<!-- ai-test-run:2026-11-28T17-12-37-389Z-claude-effort-ladderrun-5f3a4a -->
+### 2026-11-28 17:12 UTC · claude-effort-ladder run · job-role-screen-page · pro:off
+
+- Status: **finished** (updated 2026-11-28 17:13:25 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/ladder`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/inputs/records.jsonl --configs pro:off --reps 2 --concurrency 6 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/ladder`
+- Records: 61 from ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-role-screen-page flash:high | 10 | 10 | 0 | $0.012 |  |
+| job-role-screen-page flash:low | 122 | 122 | 0 | $0.087 |  |
+| job-role-screen-page flash:medium | 122 | 122 | 0 | $0.147 |  |
+| job-role-screen-page pro:off | 122 | 122 | 0 | $0.094 |  |
+
+Recorded cost so far: $0.340.
+<!-- /ai-test-run:2026-11-28T17-12-37-389Z-claude-effort-ladderrun-5f3a4a -->
+
+<!-- ai-test-run:2026-11-28T17-13-33-139Z-claude-effort-ladderrun-74b013 -->
+### 2026-11-28 17:13 UTC · claude-effort-ladder run · job-role-screen-page · pro:low
+
+- Status: **finished** (updated 2026-11-28 17:14:44 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/ladder`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/inputs/probe-records.jsonl --configs pro:low --reps 1 --concurrency 6 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/ladder`
+- Records: 10 from ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/inputs/probe-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-role-screen-page flash:high | 10 | 10 | 0 | $0.012 |  |
+| job-role-screen-page flash:low | 122 | 122 | 0 | $0.087 |  |
+| job-role-screen-page flash:medium | 122 | 122 | 0 | $0.147 |  |
+| job-role-screen-page pro:low | 10 | 10 | 0 | $0.046 |  |
+| job-role-screen-page pro:off | 122 | 122 | 0 | $0.094 |  |
+
+Recorded cost so far: $0.387.
+<!-- /ai-test-run:2026-11-28T17-13-33-139Z-claude-effort-ladderrun-74b013 -->
+
+<!-- ai-test-run:2026-11-28T17-14-44-372Z-claude-effort-ladderrun-7967a8 -->
+### 2026-11-28 17:14 UTC · claude-effort-ladder run · job-role-screen-page · flash:high
+
+- Status: **finished** (updated 2026-11-28 17:17:38 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/ladder`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/inputs/records.jsonl --configs flash:high --reps 2 --concurrency 6 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/ladder`
+- Records: 61 from ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-role-screen-page flash:high | 122 | 122 | 0 | $0.132 |  |
+| job-role-screen-page flash:low | 122 | 122 | 0 | $0.087 |  |
+| job-role-screen-page flash:medium | 122 | 122 | 0 | $0.147 |  |
+| job-role-screen-page pro:low | 10 | 10 | 0 | $0.046 |  |
+| job-role-screen-page pro:off | 122 | 122 | 0 | $0.094 |  |
+
+Recorded cost so far: $0.507.
+<!-- /ai-test-run:2026-11-28T17-14-44-372Z-claude-effort-ladderrun-7967a8 -->
+
+<!-- ai-test-run:2026-11-28T17-17-56-637Z-claude-effort-ladderrun-e58a76 -->
+### 2026-11-28 17:17 UTC · claude-effort-ladder run · role-screen-page-judge · opus:high
+
+- Status: **finished** (updated 2026-11-28 17:18:21 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/judge`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/inputs/judge-records.jsonl --configs opus:high --reps 2 --concurrency 5 --out ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/judge`
+- Records: 5 from ~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms/inputs/judge-records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| role-screen-page-judge opus:high | 10 | 10 | 0 | $0.350 |  |
+
+Recorded cost so far: $0.350.
+<!-- /ai-test-run:2026-11-28T17-17-56-637Z-claude-effort-ladderrun-e58a76 -->
+
+<!-- ai-test-run:2026-11-28T17-18-50-540Z-role-screen-pageDeepSeekarmsblindOpus-highjudgedeepseek-armsscriptswrong-removalspy-b2955b -->
+### 2026-11-28 17:18 UTC · role-screen-page DeepSeek arms + blind Opus-high judge (deepseek-arms/scripts/wrong-removals.py) · job-role-screen-page
+
+- Status: **finished** (updated 2026-11-28 17:18:50 UTC)
+- Out dir: `~/Library/Application Support/infinite-canvas/ai-test-runs/job-role-screen-page-2026-11-28/deepseek-arms`
+- Inputs: same 61 records as job-role-screen-page-2026-11-28, 2 reps
+- Judge: Opus high x2, blind, 151 new disputed rows; reps agreed 144/151; same 6, unsure 27, split 7, different 111; none of the 40 non-different rows was removed by Haiku medium (its 0 stands)
+- Cost: ladder $0.5072 (incl. probes) + judge $0.3498 = $0.857
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| flash:low | 122 | 122 | 0 | $0.087 | $0.00071/call; agree prod 67.9%, self 83.3%; removed 613; wrong removals 18 (unsure 14, split 4); fail |
+| pro:off | 122 | 122 | 0 | $0.094 | $0.00077/call (deepseek-v4-pro); agree prod 39.9%, self 75.6%; removed 806; wrong 100 (same 12, unsure 66, split 22); fail |
+| flash:high | 122 | 122 | 0 | $0.132 | $0.00109/call; agree prod 69.8%, self 88.1%; removed 615; wrong 8 (unsure 8); fail |
+| flash:medium | 122 | 122 | 0 | $0.147 | $0.00121/call; agree prod 70.1%, self 86.9%; removed 609; wrong 9 (unsure 9); fail |
+| pro:low (10-record cost probe) | 10 | 10 | 0 | $0.046 | $0.00463/call > Haiku medium $0.00129; pro:low, pro:medium, pro:high skipped |
+
+Recorded cost so far: $0.507.
+- Note: No DeepSeek arm passes (all have wrong removals; the 0-wrong Haiku medium bar is not met). Haiku medium stays.
+<!-- /ai-test-run:2026-11-28T17-18-50-540Z-role-screen-pageDeepSeekarmsblindOpus-highjudgedeepseek-armsscriptswrong-removalspy-b2955b -->

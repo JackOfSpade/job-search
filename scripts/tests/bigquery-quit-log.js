@@ -44,6 +44,29 @@ export default [{
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   },
 }, {
+  name: 'quit log: two Boards of one store are told apart by their scope, also when one failed',
+  async run() {
+    const { dir, file } = tempFile();
+    try {
+      let clock = 5_000;
+      const log = startBigQueryQuitLog({ file, app: 'job-board', now: () => (clock += 1) });
+      const first = `job-board.board-listings.${'a'.repeat(24)}.${'0123abcd'}${'e'.repeat(16)}.jsonl`;
+      const second = `job-board.board-listings.${'a'.repeat(24)}.${'9876fedc'}${'e'.repeat(16)}.jsonl`;
+      log.store({ store: 'board-listings', scope: first, result: { outcome: 'pushed', pushed: 4 }, ms: 10 });
+      log.store({ store: 'board-listings', scope: second, error: new Error('query failed'), ms: 20 });
+      log.store({ store: 'folder:infinite-canvas-shared/jobs-history', scope: null, result: { outcome: 'unchanged' }, ms: 3 });
+      log.store({ store: 'board-listings', scope: 'x'.repeat(400), result: { outcome: 'unchanged' }, ms: 1 });
+      log.end({ ms: 40 });
+      const stores = readBigQueryQuitLog(file).filter(entry => entry.kind === 'store');
+      assert.deepEqual(stores.map(entry => [entry.store, entry.scope]), [['board-listings', first], ['board-listings', second], ['folder:infinite-canvas-shared/jobs-history', undefined], ['board-listings', 'x'.repeat(120)]],
+        'the store name is unchanged; the scope is its own bounded field, written only when present (and for a failed release)');
+      const report = bigQueryQuitLogMarkdown(file);
+      assert.match(report, /`board-listings` · Board 0123abcd · pushed · pushed 4/);
+      assert.match(report, /`board-listings` · Board 9876fedc · failed: query failed/);
+      assert.match(report, /`folder:infinite-canvas-shared\/jobs-history` · unchanged/);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  },
+}, {
   name: 'quit log: a quit cut off before its end says it did not finish, and a torn last line is skipped',
   async run() {
     const { dir, file } = tempFile();
@@ -107,7 +130,7 @@ export default [{
     assert.match(main, /quitLog\.end\(\{ ms: Date\.now\(\) - startedAt \}\);/);
     assert.match(main, /quitLog\.end\(\{ ms: Date\.now\(\) - startedAt, ok: false, error \}\);/);
     const store = fs.readFileSync(path.resolve('shared/electron/bigquery/bigQueryFolderStore.js'), 'utf8');
-    assert.match(store, /onStoreDone\?\.\(\{ store: spec\.store, result, ms: Date\.now\(\) - startedAt, error: failure \}\)/);
+    assert.match(store, /onStoreDone\?\.\(\{ store: spec\.store, scope: spec\.scope \|\| null, result, ms: Date\.now\(\) - startedAt, error: failure \}\)/);
     const report = fs.readFileSync(path.resolve('shared/electron/ipc/bugReport.js'), 'utf8');
     assert.ok(report.includes("${bigQueryTimingsMarkdown()}${bigQueryQuitLogMarkdown(bigQueryQuitLogPath(app.getPath('userData')))}"));
   },

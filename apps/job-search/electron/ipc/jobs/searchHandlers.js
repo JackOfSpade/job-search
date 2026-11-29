@@ -13,6 +13,7 @@ import { normalizeJobsMarkup, repairJobsMojibake } from '../../../../../shared/s
 import { dicePostedBucket, enrichDiceDescriptions, jobRelevanceEvidence } from '../../extractors/apiExtractors.js';
 import { fetchIndeedListingsBrowser as fetchIndeedListingsBrowserForRun, indeedHostForLocation } from '../../extractors/indeedBrowser.js';
 import { logger } from '../../../../../shared/electron/logger.js';
+import { sealCoordinatorPausedRunParent } from './coordinatorPauseSeal.js';
 import { invalidatePlatformSessionStatus, readStatusCache, waitForPendingPlatformVerification } from '../../../../../shared/electron/ipc/accounts.js';
 import { resetManualScraperDiagnostics, scrapeManualSources } from '../browser/manualScraper.js';
 import { acquireCanvasRecoveryRead } from '../../../../../shared/electron/ipc/canvasRecoveryPaths.js';
@@ -3016,7 +3017,7 @@ export function registerSearchHandlers(ctx) {
 
           const passStartedAt = Date.now();
           await assertSearchCurrent();
-          const { jobs: enriched, structuralDroppedKeys = [], loginWall, cancelled: lkCancelled = false, successCount = 0, attempted = remaining.length, contextRotations = 0, browserGen = null, browserAgeMs = null, noDesc = 0, noDescSoftBlock = 0, noDescGenuine = 0, evalErrors = 0, navErrors = 0, browserUnavailable = false, profileReserved = false, browserError = null, usedAuthenticated = false, authenticatedFallback = false } =
+          const { jobs: enriched, structuralDroppedKeys = [], loginWall, cancelled: lkCancelled = false, successCount = 0, attempted = remaining.length, contextRotations = 0, browserGen = null, browserAgeMs = null, noDesc = 0, noDescSoftBlock = 0, noDescGenuine = 0, evalErrors = 0, navErrors = 0, navErrorWall = false, navErrorClasses = {}, firstNavErrorNote = null, browserUnavailable = false, profileReserved = false, browserError = null, usedAuthenticated = false, authenticatedFallback = false } =
             await enrichLinkedInDescriptionsLocked(remaining, combinedSignal, { preferAuthenticated: preferLinkedInAuthenticated });
           await assertSearchCurrent();
           if (lkCancelled || combinedSignal.aborted) await throwIfSearchAborted();
@@ -3037,7 +3038,7 @@ export function registerSearchHandlers(ctx) {
           recordLinkedinEnrichPass({
             kind: 'search', ip, ipOk: rateLimited ? !!ip : null,
             walled: loginWall, browserUnavailable, attempted, remainingBefore: remaining.length, enriched: successCount, stillEmpty,
-            noDesc, noDescSoftBlock, noDescGenuine, evalErrors, navErrors,
+            noDesc, noDescSoftBlock, noDescGenuine, evalErrors, navErrors, navErrorWall, navErrorClasses, firstNavErrorNote,
             contextRotations, browserGen, browserAgeMs, usedAuthenticated, authenticatedFallback, startedAt: passStartedAt,
           });
 
@@ -3132,7 +3133,7 @@ export function registerSearchHandlers(ctx) {
             activityTotal: total,
           }),
         });
-        const { jobs: enriched, structuralDroppedKeys = [], loginWall, cancelled: lkCancelled = false, successCount: lkSuccess = 0, attempted: lkAttempted = linkedinToRead.length, contextRotations: lkRotations = 0, browserGen: lkBrowserGen = null, browserAgeMs: lkBrowserAgeMs = null, noDesc: lkNoDesc = 0, noDescSoftBlock: lkNoDescSoft = 0, noDescGenuine: lkNoDescGenuine = 0, evalErrors: lkEvalErrors = 0, navErrors: lkNavErrors = 0, noInternet: lkNoInternet = false, browserUnavailable: lkBrowserUnavailable = false, profileReserved: lkProfileReserved = false, browserError: lkBrowserError = null, usedAuthenticated: lkUsedAuthenticated = false, authenticatedFallback: lkAuthenticatedFallback = false } = lkResult;
+        const { jobs: enriched, structuralDroppedKeys = [], loginWall, cancelled: lkCancelled = false, successCount: lkSuccess = 0, attempted: lkAttempted = linkedinToRead.length, contextRotations: lkRotations = 0, browserGen: lkBrowserGen = null, browserAgeMs: lkBrowserAgeMs = null, noDesc: lkNoDesc = 0, noDescSoftBlock: lkNoDescSoft = 0, noDescGenuine: lkNoDescGenuine = 0, evalErrors: lkEvalErrors = 0, navErrors: lkNavErrors = 0, noInternet: lkNoInternet = false, browserUnavailable: lkBrowserUnavailable = false, profileReserved: lkProfileReserved = false, browserError: lkBrowserError = null, usedAuthenticated: lkUsedAuthenticated = false, authenticatedFallback: lkAuthenticatedFallback = false, navErrorWall: lkNavErrorWall = false, navErrorClasses: lkNavErrorClasses = {}, firstNavErrorNote: lkFirstNavErrorNote = null } = lkResult;
         await assertSearchCurrent();
         // A Stop leaves the rows read since the last checkpoint: stage them (G5).
         if ((lkCancelled || combinedSignal.aborted) && Array.isArray(lkResult.uncheckpointedJobs) && lkResult.uncheckpointedJobs.length > 0) {
@@ -3161,7 +3162,7 @@ export function registerSearchHandlers(ctx) {
           recordLinkedinEnrichPass({
             kind: 'search', ip: null, ipOk: null, walled: false, browserUnavailable: true,
             attempted: lkAttempted, remainingBefore: linkedinToRead.length, enriched: lkSuccess, stillEmpty: lkStillEmpty, contextRotations: lkRotations,
-            noDesc: lkNoDesc, noDescSoftBlock: lkNoDescSoft, noDescGenuine: lkNoDescGenuine, evalErrors: lkEvalErrors, navErrors: lkNavErrors,
+            noDesc: lkNoDesc, noDescSoftBlock: lkNoDescSoft, noDescGenuine: lkNoDescGenuine, evalErrors: lkEvalErrors, navErrors: lkNavErrors, navErrorWall: lkNavErrorWall, navErrorClasses: lkNavErrorClasses, firstNavErrorNote: lkFirstNavErrorNote,
             browserGen: lkBrowserGen, browserAgeMs: lkBrowserAgeMs, usedAuthenticated: lkUsedAuthenticated, authenticatedFallback: lkAuthenticatedFallback, startedAt: lkPassStartedAt,
           });
           emitProgress({ nodeId, sourceId: 'linkedin', count: linkedinKept.length, status: 'error', url: 'https://www.linkedin.com/jobs', warning: browserWarning, completed: 1, total: 1 });
@@ -3178,7 +3179,7 @@ export function registerSearchHandlers(ctx) {
           recordLinkedinEnrichPass({
             kind: 'search', ip: offlineIp, ipOk: !!offlineIp, walled: false, noInternet: true,
             attempted: lkAttempted, remainingBefore: linkedinToRead.length, enriched: lkSuccess, stillEmpty: lkStillEmpty, contextRotations: lkRotations,
-            noDesc: lkNoDesc, noDescSoftBlock: lkNoDescSoft, noDescGenuine: lkNoDescGenuine, evalErrors: lkEvalErrors, navErrors: lkNavErrors,
+            noDesc: lkNoDesc, noDescSoftBlock: lkNoDescSoft, noDescGenuine: lkNoDescGenuine, evalErrors: lkEvalErrors, navErrors: lkNavErrors, navErrorWall: lkNavErrorWall, navErrorClasses: lkNavErrorClasses, firstNavErrorNote: lkFirstNavErrorNote,
             browserGen: lkBrowserGen, browserAgeMs: lkBrowserAgeMs, usedAuthenticated: lkUsedAuthenticated, authenticatedFallback: lkAuthenticatedFallback, startedAt: lkPassStartedAt,
           });
           const offlineWarning = {
@@ -3194,7 +3195,7 @@ export function registerSearchHandlers(ctx) {
           recordLinkedinEnrichPass({
             kind: 'search', ip: linkedinCeiling.ip, ipOk: !!linkedinCeiling.ip,
             walled: loginWall, attempted: lkAttempted, remainingBefore: linkedinToRead.length, enriched: lkSuccess, stillEmpty: lkStillEmpty, contextRotations: lkRotations,
-            noDesc: lkNoDesc, noDescSoftBlock: lkNoDescSoft, noDescGenuine: lkNoDescGenuine, evalErrors: lkEvalErrors, navErrors: lkNavErrors,
+            noDesc: lkNoDesc, noDescSoftBlock: lkNoDescSoft, noDescGenuine: lkNoDescGenuine, evalErrors: lkEvalErrors, navErrors: lkNavErrors, navErrorWall: lkNavErrorWall, navErrorClasses: lkNavErrorClasses, firstNavErrorNote: lkFirstNavErrorNote,
             browserGen: lkBrowserGen, browserAgeMs: lkBrowserAgeMs, usedAuthenticated: lkUsedAuthenticated, authenticatedFallback: lkAuthenticatedFallback, startedAt: lkPassStartedAt,
           });
 
@@ -3238,7 +3239,9 @@ export function registerSearchHandlers(ctx) {
             }
           } else {
             // Normal: emit a wait-or-switch warning and leave Solve available.
-            const reason = loginWall
+            const reason = lkNavErrorWall
+              ? `LinkedIn stopped answering description requests (navigations kept failing with internet up; ${lkNavErrors} failed this pass)`
+              : loginWall
               ? "LinkedIn temporarily limited description enrichment"
               : `LinkedIn served ${lkNoDescSoft} gutted (soft-blocked) page(s)`;
             const rateWarning = {
@@ -3272,7 +3275,7 @@ export function registerSearchHandlers(ctx) {
           const shortWarning = linkedInShortDescriptionWarning(finalLinkedIn);
           emitProgress({ nodeId, sourceId: 'linkedin', count: linkedinKept.length, status: 'done', warning: shortWarning, completed: 1, total: 1 });
           if (shortWarning) scrapeWarnings.push({ sourceId: 'linkedin', url: null, ...shortWarning });
-          recordLinkedinEnrichPass({ kind: 'search', ip: null, ipOk: null, walled: false, attempted: lkAttempted, remainingBefore: linkedinToRead.length, enriched: lkSuccess, stillEmpty: lkStillEmpty, contextRotations: lkRotations, noDesc: lkNoDesc, noDescSoftBlock: lkNoDescSoft, noDescGenuine: lkNoDescGenuine, evalErrors: lkEvalErrors, navErrors: lkNavErrors, browserGen: lkBrowserGen, browserAgeMs: lkBrowserAgeMs, usedAuthenticated: lkUsedAuthenticated, authenticatedFallback: lkAuthenticatedFallback, startedAt: lkPassStartedAt });
+          recordLinkedinEnrichPass({ kind: 'search', ip: null, ipOk: null, walled: false, attempted: lkAttempted, remainingBefore: linkedinToRead.length, enriched: lkSuccess, stillEmpty: lkStillEmpty, contextRotations: lkRotations, noDesc: lkNoDesc, noDescSoftBlock: lkNoDescSoft, noDescGenuine: lkNoDescGenuine, evalErrors: lkEvalErrors, navErrors: lkNavErrors, navErrorWall: lkNavErrorWall, navErrorClasses: lkNavErrorClasses, firstNavErrorNote: lkFirstNavErrorNote, browserGen: lkBrowserGen, browserAgeMs: lkBrowserAgeMs, usedAuthenticated: lkUsedAuthenticated, authenticatedFallback: lkAuthenticatedFallback, startedAt: lkPassStartedAt });
         }
       }
 
@@ -4156,6 +4159,19 @@ export function registerSearchHandlers(ctx) {
       searchSuperseded = true;
       return searchSupersededResult();
     }
+    // A run that pauses for a source decision must leave a sealed parent
+    // artifact, or every Solve on its source cards is refused at begin.
+    const pausesForSources = collectionDisposition !== 'user-finished-partial'
+      // Same predicate as finalGatingSourceIds, over every warning the
+      // renderer will gate on (it does not filter by active source).
+      && (pausedSourceIds.length > 0 || scrapeWarnings.some(warning => warning?.severity === 'block'
+        || warning?.severity === 'paste' || warning?.code === 'linkedin-rate-limited'));
+    const parentSeal = pausesForSources
+      ? await sealCoordinatorPausedRunParent({
+        canvasFilePath, nodeId, runId: activeRunId, careerSnapshotId, operationAuthority: authorityReceipt,
+        jobs: kept, descriptionRecoveryJobs, descriptionRecoveryState, sourceGatheredCount: allJobs.length,
+      })
+      : null;
     await listingStreamStatus(finalGatingSourceIds.size > 0 ? 'run-paused' : 'run-finished', {
       sent: listingStream.counts(),
       unfinishedSourceIds: [...finalGatingSourceIds],
@@ -4163,6 +4179,9 @@ export function registerSearchHandlers(ctx) {
     return { jobs: kept,
       descriptionRecoveryJobs,
       descriptionRecoveryState,
+      // null when the run did not pause; false names why Solve cannot start.
+      parentSealed: parentSeal ? parentSeal.sealed === true : null,
+      parentSealReason: parentSeal?.reason || null,
       rawCount: relevanceFunnel.raw,
       gatheredCount: allJobs.length,
       sourceResults,

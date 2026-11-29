@@ -61,6 +61,23 @@ function ctxOf(members = [member('m1'), member('m2', { canonicalLocation: 'Canad
 
 export default [
   {
+    // Report 2026-11-28: the solo pipeline's pre-pause seal was never ported, so
+    // every Solve on a paused Coordinator run was refused at begin. The seal
+    // itself is exercised end to end in job-continuation-authority-contract.js.
+    name: 'search-jobs seals a paused run for Solve before it replies, and the Coordinator says when it could not',
+    async run() {
+      const handlers = fs.readFileSync(path.resolve('apps/job-search/electron/ipc/jobs/searchHandlers.js'), 'utf8');
+      const seal = handlers.indexOf('const parentSeal = pausesForSources');
+      const reply = handlers.indexOf('return { jobs: kept', seal);
+      assert.ok(seal > 0 && reply > seal, 'the seal runs before the paused result is returned');
+      assert.ok(handlers.slice(seal, seal + 400).includes('careerSnapshotId, operationAuthority: authorityReceipt'), 'sealed under the run authority and its set id');
+      assert.ok(handlers.slice(reply, reply + 400).includes('parentSealed: parentSeal ? parentSeal.sealed === true : null'));
+      const run = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js'), 'utf8');
+      const pause = run.slice(run.indexOf('const solveUnavailable = result.parentSealed === false;'), run.indexOf('cards.ensureBlockedSourceCards(blocking'));
+      assert.ok(pause.includes('errorMessage: COORDINATOR_SOLVE_UNAVAILABLE_MESSAGE'), 'an unsealed pause is shown on the Coordinator');
+    },
+  },
+  {
     name: 'search-jobs refuses a request without members, and an invalid Coordinator request, before any I/O',
     async run() {
       __registerJobsHandlersForTests({});

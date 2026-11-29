@@ -216,6 +216,7 @@ import {
   describeGlassdoorLocationFailure,
   glassdoorDateFilterReapplyUrl,
   glassdoorLocationProof,
+  glassdoorBlockedNavigationStatus,
   isGlassdoorCanonicalResultsUrl,
 } from './manualScraper/glassdoorLocation.js';
 export {
@@ -225,6 +226,7 @@ export {
   isGlassdoorCanonicalResultsUrl,
   glassdoorDateFilterReapplyUrl,
   glassdoorLocationProof,
+  glassdoorBlockedNavigationStatus,
   glassdoorLookupAttemptIsTransient,
   summarizeGlassdoorLookupAttempts,
   glassdoorCachedLocationUsable,
@@ -238,6 +240,8 @@ import {
   clickLoadMore,
   waitForUrlChange,
   waitForListGrowth,
+  watchListRequestResponses,
+  loadMoreBlockedStatus,
   readClaimedResultTotal, waitForDialogText,
   preloadContent,
 } from './manualScraper/listWalk.js';
@@ -248,6 +252,8 @@ export {
   clickLoadMore,
   ADVANCE_CONTROL_LABEL_PATTERNS,
   preloadResolvedJobList,
+  loadMoreBlockedStatus,
+  LIST_REQUEST_BLOCK_STATUSES,
 } from './manualScraper/listWalk.js';
 import { expandDescriptionsByNavigation } from './manualScraper/expandByNavigation.js';
 import { expandDescriptionsByPanel } from './manualScraper/expandByPanel.js';
@@ -1102,6 +1108,25 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
         // exact final-URL marker.
         if (sourceId === 'glassdoor' && task._glassdoorLocId) {
           const proof = glassdoorLocationProof(page.url(), task._glassdoorLocId);
+          // A refused document is a block, not a query Glassdoor declined to
+          // slugify: reading it as 'unavailable' skipped every later query one
+          // at a time against the same blocked session and finished 'done'.
+          const blockedNavStatus = glassdoorBlockedNavigationStatus(navStatusRef.last, proof);
+          if (blockedNavStatus) {
+            const evidence = `${srcName} answered the q${qi + 1} results navigation with HTTP ${blockedNavStatus}; no listings were served, so this and later queries were not read.`;
+            logger.warn(`[BrowserScraper] ${evidence}`);
+            if (!sourceSiteChangedWarning || sourceSiteChangedWarning.severity !== 'block') {
+              sourceSiteChangedWarning = {
+                code:       'anti-bot-block',
+                severity:   'block',
+                url:        task.url,
+                evidence,
+                suggestion: `Open ${srcName} in a normal Chrome tab and confirm it loads, then retry after a wait. The unread queries stay due.`,
+              };
+            }
+            sourceSkipped = true;
+            break;
+          }
           if (proof === 'missing') {
             sourceSiteChangedWarning = {
               code: 'location-not-applied',
@@ -1139,6 +1164,7 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
               queryTotal: sourceTasks.length,
               url: page.url(),
               expectedLocId: task._glassdoorLocId,
+              navStatus: navStatusRef.last,
             }, { updateActive: false });
             logger.warn(`[BrowserScraper] ${srcName} q${qi + 1}: results stayed on the non-canonical /Job/jobs.htm route, where the _I*${task._glassdoorLocId} location marker cannot appear — skipping this query only, without asserting the location was ignored.`);
             locationProofUnavailableQueries++;
@@ -1252,6 +1278,7 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
         // Set in jobs.js for sources whose page number is part of the URL.
         const urlPaginated       = !!task.options?.urlPaginated;
         let loadMorePrevCount    = 0; // rows already evaluated on a load-more list
+        let listRequestWatch     = null; // failed background responses during one load-more click
         let siteChangedStreak    = 0;
         let siteChangedWarning   = null;
         // Pages in THIS query's walk that extracted jobs cleanly. Proof that the
@@ -2281,6 +2308,10 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
           // Captured BEFORE the click so a URL-paginated source can prove the
           // page actually turned (see the wait after the settle below).
           const beforeUrl = urlPaginated ? safePageUrl(page) : null;
+          if (loadMoreSelector) {
+            listRequestWatch?.stop();
+            listRequestWatch = watchListRequestResponses(page);
+          }
           let nextPage = loadMoreSelector
             ? await clickLoadMore(page, loadMoreSelector)
             : await clickNextPage(page, sourceId);
@@ -2371,7 +2402,28 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
           // means the board is out of results.
           if (loadMoreSelector) {
             const grown = await waitForListGrowth(page, task.extractorJS, loadMorePrevCount, signal);
+            listRequestWatch?.stop();
+            const listBlockedStatus = loadMoreBlockedStatus(listRequestWatch?.responses, [safePageUrl(page), task.url]);
+            listRequestWatch = null;
             if (signal?.aborted) { earlyExit = true; break; }
+            if (grown <= loadMorePrevCount && listBlockedStatus) {
+              // The rows behind "show more" were refused, not exhausted. No
+              // terminal checkpoint: the query is unfinished and stays due.
+              const evidence = `${srcName} answered the "show more" list request with HTTP ${listBlockedStatus} after ${loadMorePrevCount} rows on q${qi + 1}; later results and queries were not read.`;
+              logger.warn(`[BrowserScraper] ${evidence}`);
+              queryEndReason = `list-request-http-${listBlockedStatus}`;
+              if (!sourceSiteChangedWarning || sourceSiteChangedWarning.severity !== 'block') {
+                sourceSiteChangedWarning = {
+                  code:       'anti-bot-block',
+                  severity:   'block',
+                  url:        task.url,
+                  evidence,
+                  suggestion: `Open ${srcName} in a normal Chrome tab and confirm it loads, then retry after a wait. The unread queries stay due.`,
+                };
+              }
+              sourceSkipped = true;
+              break;
+            }
             if (grown <= loadMorePrevCount) {
               logger.info(`[BrowserScraper] ${srcName} q${qi + 1}: "show more" added no further jobs after ${loadMorePrevCount} — end of results`);
               hitEmptyPage = true;
@@ -2532,6 +2584,7 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
           }
         }
 
+        listRequestWatch?.stop();
         if (siteChangedWarning && !sourceSiteChangedWarning) {
           sourceSiteChangedWarning = siteChangedWarning;
         }

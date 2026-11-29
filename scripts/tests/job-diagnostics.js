@@ -1379,6 +1379,24 @@ export default [
           __resetJobsTelemetryForTests();
         }
 
+        // A run paused at sources-ready for Login/Solve/Skip is stamped
+        // active:false but is not terminal. The same hub's previous receipt must
+        // not be presented as this run's, nor reported as run-token drift.
+        Object.assign(getJobsTelemetry(), {
+          nodeId: hubA, search: null, resolves: {}, scoring: null, bucketing: null, history: null,
+          pipeline: { runId: 'shared-prefix-run-paused', phase: 'sources-blocked', active: false },
+        });
+        try {
+          const paused = buildJobCompletionAssessment(canvas, new Set([hubA, hubB]), [], 0, new Set([hubA, hubB]));
+          assert(paused.includes('Terminal receipt: not recorded for the selected live run')
+            && paused.includes('the selected live run has not recorded a terminal receipt')
+            && !paused.includes('run tokens disagree')
+            && !paused.includes('terminal score-ready 3'),
+          `a paused sources-blocked run must not borrow the same hub's older receipt, got:\n${paused}`);
+        } finally {
+          __resetJobsTelemetryForTests();
+        }
+
         // Legacy receipts are unscoped filenames. A different recorded owner
         // in that old format is still not evidence for the current live hub.
         const legacyCanvas = path.join(dir, 'legacy-owner-mismatch.canvas');
@@ -7899,6 +7917,39 @@ export default [
         Object.assign(telemetry, saved);
       }
       return { changedIpInconclusive: true, stableIdentityBounded: true };
+    },
+  },
+{
+    name: 'job pipeline report: LinkedIn enrich trail names a nav-error throttle wall with its classes, and old entries still render',
+    run: () => {
+      const telemetry = getJobsTelemetry();
+      const saved = { nodeId: telemetry.nodeId, windowId: telemetry.windowId, linkedinEnrich: telemetry.linkedinEnrich, linkedinCooldown: telemetry.linkedinCooldown };
+      const now = Date.now();
+      try {
+        Object.assign(telemetry, {
+          nodeId: 'linkedin-nav-error-wall', windowId: null, linkedinCooldown: null,
+          linkedinEnrich: [
+            // An old entry: a count only, no wall flag, classes or note.
+            { ts: now - 60_000, startedAt: now - 65_000, kind: 'search', walled: false, attempted: 20, remainingBefore: 20, enriched: 18, stillEmpty: 2, noDesc: 2, noDescSoftBlock: 0, navErrors: 2, browserGen: 1 },
+            { ts: now - 1_000, startedAt: now - 9_000, kind: 'search', walled: false, attempted: 1794, remainingBefore: 1794, enriched: 300, stillEmpty: 1494, noDesc: 10, noDescSoftBlock: 10, navErrors: 1429,
+              navErrorWall: true, navErrorClasses: { 'net-timeout': 1400, 'target-closed': 29 },
+              firstNavErrorNote: 'nav-error · Navigation timeout of 30000 ms exceeded · https://www.linkedin.com/jobs/view/4012345678', browserGen: 2 },
+          ],
+        });
+        const report = buildJobsPipelineSnapshot(new Set(['linkedin-nav-error-wall']), null, null);
+        assert(report.includes('**throttle wall (navigation errors)**')
+          && report.includes('1429 nav errors [net-timeout 1400, target-closed 29]')
+          && !/soft-blocked finish[^\n]*1429 nav errors/u.test(report),
+        `a nav-error wall pass is named a throttle wall with its classes, got:\n${report}`);
+        assert(report.includes('first nav error: Navigation timeout of 30000 ms exceeded')
+          && !report.includes('linkedin.com/jobs/view/4012345678'),
+        'the first nav error prints without its URL');
+        assert(report.includes('**clean finish**, +18, attempted 20, 2 still empty, 2 no-desc [0 soft-block], 2 nav errors'),
+          `an old entry renders its count with no classes, got:\n${report}`);
+      } finally {
+        Object.assign(telemetry, saved);
+      }
+      return { navErrorWall: true };
     },
   },
 {

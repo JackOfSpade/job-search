@@ -26,6 +26,15 @@ const QUIT_LOG_MAX_READ_BYTES = 4 * 1024 * 1024;
 const num = value => (Number.isFinite(Number(value)) ? Math.max(0, Math.round(Number(value))) : null);
 const text = (value, max = QUIT_LOG_MAX_LINE_CHARS) => (typeof value === 'string' && value ? value.slice(0, max) : null);
 
+/** 'job-board.board-listings.<canvas>.<board>.jsonl' -> the first 8 hex of the Board hash; null when it names none. */
+export function bigQueryScopeTag(scope) {
+  const name = typeof scope === 'string' ? scope : '';
+  const match = /([a-f0-9]{8,})\.jsonl$/iu.exec(name);
+  if (match) return match[1].slice(0, 8).toLowerCase();
+  const trimmed = name.replace(/\.jsonl$/u, '').split(/[./]/u).filter(Boolean).pop() || '';
+  return trimmed ? trimmed.slice(0, 8) : null;
+}
+
 export function bigQueryQuitLogPath(userData) {
   return typeof userData === 'string' && userData ? path.join(userData, QUIT_LOG_FILE) : null;
 }
@@ -108,10 +117,11 @@ export function startBigQueryQuitLog({ file, app = null, budgetMs = null, now = 
   return {
     /** A line the release logged. */
     line: message => write({ kind: 'log', message: text(String(message ?? '')) }),
-    /** One store finished: its outcome and counts, or the error that stopped it. */
-    store: ({ store, result = null, ms = null, error = null } = {}) => write({
+    /** One store finished: its outcome and counts, or the error that stopped it. `scope` tells apart sets of one store (each Board). */
+    store: ({ store, scope = null, result = null, ms = null, error = null } = {}) => write({
       kind: 'store',
       store: text(store, 120),
+      ...(text(scope, 120) ? { scope: text(scope, 120) } : {}),
       outcome: text(result?.outcome, 40),
       pushed: num(result?.pushed),
       deleted: num(result?.deleted),
@@ -154,7 +164,8 @@ export function bigQueryQuitLogMarkdown(file, { quits: maxQuits = 5, linesPerQui
         const detail = entry.error
           ? `failed: ${entry.error}`
           : `${entry.outcome || 'unknown'} · pushed ${entry.pushed ?? 0} · deleted ${entry.deleted ?? 0} · kept ${entry.kept ?? 0}`;
-        lines.push(`    - \`${entry.store || '?'}\` · ${detail} · ${entry.ms ?? '?'} ms`);
+        const tag = entry.scope ? bigQueryScopeTag(entry.scope) : null;
+        lines.push(`    - \`${entry.store || '?'}\`${tag ? ` · Board ${tag}` : ''} · ${detail} · ${entry.ms ?? '?'} ms`);
       }
       for (const entry of logged.slice(-linesPerQuit)) lines.push(`    - log ${iso(entry.at)}: ${entry.message}`);
       if (logged.length > linesPerQuit) lines.push(`    - (${logged.length - linesPerQuit} earlier log line(s) of this quit not shown)`);

@@ -1447,6 +1447,19 @@ let lkEnrichGen = null;
 
 let lkEnrichedThisGen = 0;
 
+// A nav-error class→count map re-capped to 8 named classes plus 'other'.
+function linkedinNavErrorClassesForTrail(classes) {
+  const out = {};
+  if (!classes || typeof classes !== 'object') return out;
+  for (const [cls, raw] of Object.entries(classes)) {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) continue;
+    const key = cls !== 'other' && (Object.hasOwn(out, cls) || Object.keys(out).filter(k => k !== 'other').length < 8) ? cls : 'other';
+    out[key] = (out[key] || 0) + n;
+  }
+  return out;
+}
+
 // Append one LinkedIn enrichment-pass record to the capped trail (see
 // jobsTelemetry.linkedinEnrich). ipOk distinguishes "ran on IP x" from "egress
 // lookup returned null" — the latter means the same-IP VPN guard can't function.
@@ -1463,6 +1476,11 @@ export function recordLinkedinEnrichPass(entry) {
   }
   jobsTelemetry.linkedinEnrich.push({
     ts: Date.now(), ...entry,
+    // Nav-error detail (contract for the enrichment trail): a wall flag, a
+    // class→count map of at most 8 classes plus 'other', and the first message.
+    navErrorWall: !!entry.navErrorWall,
+    navErrorClasses: linkedinNavErrorClassesForTrail(entry.navErrorClasses),
+    firstNavErrorNote: typeof entry.firstNavErrorNote === 'string' ? entry.firstNavErrorNote.slice(0, 200) : null,
     browserLifetimeBefore: before, browserLifetimeAfter: lkEnrichedThisGen,
   });
   // Keep the last dozen — enough to see the cross-Solve IP/browser trend across a

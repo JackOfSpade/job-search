@@ -101,4 +101,20 @@ export default [
       return metadata;
     },
   },
+  {
+    // Reported 2026-11-28: a Coordinator run failed with "Cannot set properties of undefined
+    // (setting '_resizeRun')" because it passed `log: EventLogger.log` to a helper.
+    name: 'logger methods work when passed around detached, as callbacks are',
+    run: () => {
+      const logger = new EventLoggerSingleton();
+      const { log, logCumulative, error } = logger;
+      log('detached line');
+      logCumulative('detached-key', 'detached-label');
+      error('detached error');
+      const text = logger.logs.join('\n');
+      assert(text.includes('detached line') && text.includes('detached error'), 'detached calls reach this logger');
+      const run = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js'), 'utf8');
+      assert(!run.includes('log: EventLogger.log,'), 'the Coordinator passes a wrapped logger');
+    },
+  },
 ];

@@ -84,9 +84,11 @@ export default [
     name: 'ai task replay: arguments default to the full config matrix and reject unknown input',
     async run() {
       const opts = parseArgs(['--task', 'job-preference-evaluation', '--canvas', 'c', '--out', 'o']);
-      assert.equal(opts.configs.length, 11);
+      assert.equal(opts.configs.length, 9);
       assert.deepEqual(opts.configs[0], { id: 'claude', kind: 'claude' });
-      assert.deepEqual(opts.configs.find(c => c.id === 'pro:max'), { id: 'pro:max', kind: 'offload', route: 'deepseek-pro', reasoning: 'max' });
+      assert.deepEqual(opts.configs.find(c => c.id === 'pro:high'), { id: 'pro:high', kind: 'offload', route: 'deepseek-pro', reasoning: 'high' });
+      assert.equal(opts.configs.some(c => c.reasoning === 'max'), false, 'the policy never tests max reasoning');
+      assert.throws(() => parseArgs(['--task', 'job-preference-evaluation', '--canvas', 'c', '--out', 'o', '--configs', 'pro:max']), /Unknown config/);
       assert.equal(opts.batches, 6);
       assert.equal(parseArgs(['--task', 'job-preference-evaluation', '--canvas', 'c', '--out', 'o', '--configs', 'flash:off']).configs[0].id, 'claude');
       assert.throws(() => parseArgs(['--task', 'job-scoring', '--canvas', 'c', '--out', 'o']), /user-data/);

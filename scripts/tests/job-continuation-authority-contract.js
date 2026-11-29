@@ -31,6 +31,14 @@ import {
   __loadDescriptionRecoveryCheckpointForTests,
 } from '../../dev/electron/ipc/jobs.js';
 
+import {
+  assessDescriptionRecoveryCheckpoint,
+  loadDescriptionRecoveryCheckpoint,
+  saveDescriptionRecoverySnapshotIfCurrent,
+} from '../../shared/electron/ipc/jobs/analysisStore.js';
+import { sealCoordinatorPausedRunParent } from '../../apps/job-search/electron/ipc/jobs/coordinatorPauseSeal.js';
+import { startRun } from '../test-dependencies.js';
+
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 
 export async function runJobContinuationAuthorityContract() {
@@ -394,6 +402,105 @@ export async function runLargeParentArtifactContract() {
   }
 }
 
+/**
+ * Report 2026-11-28: every Solve on a paused Coordinator run was refused at
+ * begin with "parent-artifact-superseded" because nothing had been sealed
+ * (the solo pipeline's pre-pause seal was never ported). search-jobs now
+ * seals the paused run's listings; an unsealed run is refused honestly.
+ */
+export async function runCoordinatorPauseSealContract() {
+  const sender = { once() {} };
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-coordinator-pause-seal-'));
+  const canvasFilePath = path.join(dir, 'canvas.json');
+  const nodeId = 'coordinator-1';
+  const runId = 'coordinator-run';
+  // The Coordinator's snapshot-SET id: never a resolvable member snapshot.
+  const careerSnapshotId = 'e'.repeat(64);
+  let execution = null;
+  try {
+    await fs.writeFile(canvasFilePath, '{}');
+    const operationAuthority = (await claimJobAnalysisOperationAuthority({
+      canvasFilePath, hubId: nodeId, operationId: 'coordinator-pause-seal',
+      semanticBase: { kind: 'search', careerSnapshotId },
+    })).receipt;
+    await startRun(canvasFilePath, {
+      runId, startedAt: Date.now(), nodeId, careerSnapshotId, profileFingerprint: 'c'.repeat(64),
+      sourceIds: ['linkedin', 'indeed'], operationAuthority,
+    });
+    const identity = {
+      nodeId, parentRunId: runId, profileFingerprint: 'c'.repeat(64),
+      kind: 'source-recovery', operation: 'resolve-job-source', sourceId: 'linkedin',
+      careerSnapshotId, operationAuthority, recoveryMode: 'manual', allowManualResume: true,
+    };
+    const unsealed = await beginJobContinuation(canvasFilePath, { ...identity, now: Date.now() });
+    assert.equal(unsealed.ok, false);
+    assert.equal(unsealed.reason, 'parent-artifact-unsealed', 'nothing sealed is not reported as superseded');
+
+    const described = { source: 'indeed', title: 'Analyst', company: 'Example', url: 'https://example.invalid/a', snippet: 'Job description. '.repeat(50) };
+    const walled = { source: 'linkedin', title: 'Engineer', company: 'Example', url: 'https://www.linkedin.com/jobs/view/1', snippet: '' };
+    const sealed = await sealCoordinatorPausedRunParent({
+      canvasFilePath, nodeId, runId, careerSnapshotId, operationAuthority,
+      jobs: [described], descriptionRecoveryJobs: [described, walled],
+      descriptionRecoveryState: {}, sourceGatheredCount: 2,
+    });
+    assert.deepEqual(sealed, { sealed: true, reason: null }, 'a paused Coordinator run seals its listings');
+
+    const begun = await beginJobContinuation(canvasFilePath, { ...identity, now: Date.now() + 1 });
+    assert.equal(begun.ok, true, `Solve begins on the sealed paused run: ${JSON.stringify(begun)}`);
+    execution = await claimJobContinuation(canvasFilePath, { ...begun.intent, allowManualResume: true }, { sender });
+    assert.equal(execution.ok, true, `Solve claims its lease: ${JSON.stringify(execution)}`);
+
+    // resolve-job-source (LinkedIn) reads the run-keyed checkpoint and binds it
+    // to the manifest's pin and receipt: a profile-less snapshot is accepted.
+    const { snapshot, origin } = await loadDescriptionRecoveryCheckpoint(canvasFilePath, nodeId, runId);
+    const ownership = await assessDescriptionRecoveryCheckpoint({ snapshot, origin, nodeId, jobRunId: runId, canvasFilePath });
+    assert.equal(ownership.ok, true, `the checkpoint is owned by the paused run: ${JSON.stringify(ownership)}`);
+    assert.equal(snapshot.profile ?? null, null, 'no member profile is sealed into a Coordinator snapshot');
+    assert.equal(snapshot.descriptionRecoveryJobs.filter(job => job.source === 'linkedin').length, 1, 'the recovery pool keeps the walled rows');
+
+    // The Solve's parent update, rebuilt exactly as persistRecoveryPool does.
+    const recovered = { ...walled, snippet: 'Recovered description. '.repeat(40) };
+    const next = buildJobAnalysisSnapshot({
+      jobs: [described, recovered], descriptionRecoveryJobs: [described, recovered],
+      descriptionRecoveryState: snapshot.descriptionRecoveryState,
+      profile: snapshot.profile, careerData: snapshot.careerData, careerSnapshotId: snapshot.careerSnapshotId,
+      operationAuthority, nodeId: snapshot.nodeId,
+      jobPreferences: snapshot.jobPreferences || '', jobPreferencePlan: snapshot.jobPreferencePlan || null,
+      snapshotContext: {
+        sourceHubId: snapshot.sourceHubId, runId: snapshot.runId, canvasFilePath,
+        resumeSummary: snapshot.resumeSummary || '', locationSnapshot: snapshot.locationSnapshot || null,
+        sourceGatheredCount: snapshot.sourceGatheredCount,
+      },
+    }).snapshot;
+    const continuation = {
+      intentId: execution.intent.intentId, leaseToken: execution.leaseToken,
+      operation: 'resolve-job-source', parentArtifactFingerprint: execution.intent.parentArtifactFingerprint,
+    };
+    const published = await saveDescriptionRecoverySnapshotIfCurrent(next, { nodeId, jobRunId: runId, sender, continuation });
+    assert.equal(published.saved, true, `the Solve publishes its parent update: ${JSON.stringify(published)}`);
+    assert.equal(published.globalSaved, true, 'the sealed current snapshot is rewritten too');
+    const tuple = {
+      nodeId, parentRunId: runId, intentId: execution.intent.intentId, leaseToken: execution.leaseToken,
+      operation: 'resolve-job-source', careerSnapshotId, operationAuthority,
+      parentArtifactFingerprint: execution.intent.parentArtifactFingerprint,
+    };
+    assert.equal((await validateJobContinuationAuthority(canvasFilePath, tuple, { sender })).ok, true);
+    const receipt = await checkpointJobContinuationResult(canvasFilePath, {
+      ...tuple, result: { resolved: true, items: [recovered], replaceSourceItems: true },
+    }, { sender });
+    assert.equal(receipt.saved, true, 'the Solve result is saved for exact replay');
+    releaseJobContinuationExecution(execution.intent.intentId, execution.leaseToken, sender);
+    execution = null;
+
+    // A second Solve on the same run begins against the updated parent.
+    const again = await beginJobContinuation(canvasFilePath, { ...identity, sourceId: 'indeed', now: Date.now() + 2 });
+    assert.equal(again.ok, true, `a later Solve on the same paused run begins: ${JSON.stringify(again)}`);
+  } finally {
+    if (execution?.leaseToken) releaseJobContinuationExecution(execution.intent.intentId, execution.leaseToken, sender);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
 export default [{
   name: 'job continuation authority contract: renderer claim scope, sealed parent, exact S1→S2→S3, and late checkpoint fence',
   run: runJobContinuationAuthorityContract,
@@ -406,6 +513,9 @@ export default [{
 }, {
   name: 'Solve admits a published parent snapshot larger than 64 MiB (writer bound is 128 MiB)',
   run: runLargeParentArtifactContract,
+}, {
+  name: 'a paused Coordinator run seals its listings so Solve begins and publishes; an unsealed run is refused as unsealed',
+  run: runCoordinatorPauseSealContract,
 }];
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -413,5 +523,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   await runSourceRecoveryPublicationContract();
   await runRepeatedSolveRetirementContract();
   await runLargeParentArtifactContract();
+  await runCoordinatorPauseSealContract();
   console.log('job continuation authority contract passed, including all 4 renderer claim paths');
 }

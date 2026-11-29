@@ -85,6 +85,13 @@ function safeStringify(obj) {
 
 export class EventLoggerSingleton {
   constructor() {
+    // Callers pass these methods around as plain callbacks (`log: EventLogger.log`).
+    // Bind every method once so a detached call still has its logger: an unbound
+    // call threw on `this` and failed a Coordinator run (2026-11-28).
+    for (const name of Object.getOwnPropertyNames(EventLoggerSingleton.prototype)) {
+      const descriptor = Object.getOwnPropertyDescriptor(EventLoggerSingleton.prototype, name);
+      if (name !== 'constructor' && typeof descriptor?.value === 'function') this[name] = descriptor.value.bind(this);
+    }
     this.logs = [];
     this.currentBytes = 0;
     this.evictedCount = 0;

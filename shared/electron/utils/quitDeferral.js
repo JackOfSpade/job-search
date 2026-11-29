@@ -21,3 +21,15 @@ export function createPendingGlobalQuitDeferral() {
     },
   };
 }
+
+/**
+ * Closing the last canvas window ends the app, on macOS too. The app's saved
+ * state reaches BigQuery only at quit (and its "Saving to BigQuery" window
+ * only shows then), so a window-less app left in the Dock looked hung and kept
+ * its stores unsaved until a later Quit. Only a close that actually destroyed
+ * the window counts: Cancel or a failed save leaves the app open, and an app
+ * that is already quitting or a background test run is left to its own owner.
+ */
+export function quitsAfterWindowClose({ closeSucceeded, otherCanvasWindows, quitting = false, backgroundE2E = false }) {
+  return Boolean(closeSucceeded) && Number(otherCanvasWindows) === 0 && !quitting && !backgroundE2E;
+}

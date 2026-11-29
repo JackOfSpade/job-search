@@ -895,6 +895,14 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           const refusal = typeof begun?.reason === 'string' && /^[a-z0-9-]{1,64}$/.test(begun.reason)
             ? begun.reason
             : (typeof begun?.error === 'string' ? 'ipc-error' : 'unknown');
+          if (refusal === 'parent-artifact-unsealed') {
+            // The run paused without sealing its listings (begin found nothing
+            // sealed). Retrying cannot help: the toast and the card say what to
+            // do instead of "try again".
+            EventLogger.error(`[JobSource][${data.hubId}/${data.sourceId}] Solve refused: parent-artifact-unsealed`);
+            const solveIpcResult = { success: false, error: refusal };
+            throw Object.assign(new Error(solveIpcFailureMessage(solveIpcResult)), { solveIpcResult });
+          }
           throw new Error(`This source recovery restart checkpoint could not be committed (${refusal}).`);
         }
         continuationIntent = begun.intent;
