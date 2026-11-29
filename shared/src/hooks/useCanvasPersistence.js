@@ -537,7 +537,7 @@ export function useCanvasPersistence({
         // Sanitize transient hub state on load, not just on save. A workspace
         // saved before the save-time strip existed (or by any path that
         // bypassed it) can carry a stale data.errorMessage / pending-pipeline
-        // buffer / mid-run hubState on a jobsearch/sellhub. Without stripping here
+        // buffer / mid-run hubState on a jobsearch. Without stripping here
         // the "report an issue" banner from a forgotten failed run reappears on
         // every auto-load and never clears — a freshly-loaded canvas is marked
         // clean (hasUnsavedChanges=false below), so no auto-save ever fires to

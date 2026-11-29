@@ -266,7 +266,7 @@ const MATRIX_KINDS = Object.freeze([
   // asked for web research reaches the shared accept body exactly like K1,
   // proving `grounded` carries no structural weight any more.
   { id: 'K6', task: TASK, grounding: true, expectedExclusion: null },
-  { id: 'K7', task: 'price-synthesis-batch', expectedExclusion: 'task_not_allowed' },
+  { id: 'K7', task: 'job-listing-liveness', expectedExclusion: 'task_not_allowed' },
 ]);
 
 const MATRIX_RESPONSES = Object.freeze([
@@ -1296,9 +1296,9 @@ export default [
       handleSafe('bridge-seam-eligibility-workflow', async (_event, _args, signal) => ({
         values: await Promise.all([
           requestNonApiAi({ prompt: 'OK', task: TASK, responseSchema: SCHEMA, batch: 1, batchTotal: 7, signal }),
-          requestNonApiAi({ prompt: 'WITH FILE', task: 'vision-product-analysis', responseSchema: SCHEMA, attachmentPaths: ['/Users/private/photo.png'], signal }),
+          requestNonApiAi({ prompt: 'WITH FILE', task: 'job-gap-review', responseSchema: SCHEMA, attachmentPaths: ['/Users/private/photo.png'], signal }),
           requestNonApiAi({ prompt: 'WEB', task: 'job-compensation-research-batch', responseSchema: SCHEMA, grounding: true, signal }),
-          requestNonApiAi({ prompt: 'OTHER TASK', task: 'price-synthesis-batch', responseSchema: SCHEMA, signal }),
+          requestNonApiAi({ prompt: 'OTHER TASK', task: 'application-edit-recurrence', responseSchema: SCHEMA, signal }),
           requestNonApiAi({ prompt: 'DRAFTED', task: TASK, responseSchema: SCHEMA, initialResponse: 'PRIVATE_DRAFT_TEXT typed by the person', batch: 5, batchTotal: 7, signal }),
           requestNonApiAi({ prompt: 'SCHEMALESS', task: TASK, requestKind: 'raw-text', signal }),
           requestNonApiAi({
@@ -1310,14 +1310,14 @@ export default [
       const run = handler('bridge-seam-eligibility-workflow')({ sender }, { nodeId });
       const requests = await waitFor(7);
       const by = (text) => requests.find(request => request.prompt.includes(text));
-      const everything = { allowTasks: new Set([TASK, 'vision-product-analysis', 'job-compensation-research-batch', 'job-preference-research-batch', 'price-synthesis-batch']), allowNodeIds: new Set([nodeId]) };
+      const everything = { allowTasks: new Set([TASK, 'job-gap-review', 'job-compensation-research-batch', 'job-preference-research-batch', 'application-edit-recurrence']), allowNodeIds: new Set([nodeId]) };
       const listed = listWorkerHandoffs(everything);
       const rawEntry = listed.handoffs.find(item => item.task === 'job-preference-research-batch');
       assert(by('OK').workerOwned === true && by('WEB').workerOwned === true && by('OTHER TASK').workerOwned === true
         && by('VALIDATED RAW').workerOwned === true && by('WITH FILE').workerOwned === false
         && by('SCHEMALESS').workerOwned === false && by('DRAFTED').workerOwned === false,
       'public requests carry a fixed main-owned MCP route for reviewed structured/raw text and an explicit manual route for attachments, unsafe raw text, and legacy drafts');
-      assert(listed.handoffs.length === 4 && listed.handoffs.some(item => item.task === 'price-synthesis-batch') && listed.handoffs.some(item => item.task === 'job-compensation-research-batch') && listed.handoffs.some(item => item.batch === 1) && rawEntry?.responseFormat === 'text', 'structured handoffs and the exact reviewed validated raw-research contract are bridgeable');
+      assert(listed.handoffs.length === 4 && listed.handoffs.some(item => item.task === 'application-edit-recurrence') && listed.handoffs.some(item => item.task === 'job-compensation-research-batch') && listed.handoffs.some(item => item.batch === 1) && rawEntry?.responseFormat === 'text', 'structured handoffs and the exact reviewed validated raw-research contract are bridgeable');
       assert(listed.handoffs.filter(item => item.task !== 'job-preference-research-batch').every(item => item.responseFormat === 'json'), 'structured seam entries use only the closed json response format');
       assert(listed.excluded.attachment === 1 && listed.excluded.free_text === 1 && listed.excluded.person_editing === 1 && !('grounded' in listed.excluded), 'each exclusion counted once under its own reason, and grounding is no longer one of them');
       assert(listWorkerHandoffs().handoffs.length === 0 && listWorkerHandoffs().excluded.task_not_allowed === 4, 'no allowlist offers nothing');

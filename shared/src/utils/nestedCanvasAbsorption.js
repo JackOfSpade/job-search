@@ -1,10 +1,10 @@
-// Pure helpers for dragging jobhub/jobboard/sellhub module nodes into a
+// Pure helpers for dragging jobhub/jobboard module nodes into a
 // sub-canvas (React Flow type `group`, rendered by CanvasNode.jsx).
 //
 // Nested canvasData is never mounted (a group renders an SVG thumbnail), so
 // absorbing a module unmounts it — and each module's unmount handler treats
 // unmount as "this hub is gone" (Job Search deletes its source cards, Job
-// Board aborts the backend run, SellHub deletes its comp/marketplace cards).
+// Board aborts the backend run).
 // The safety net is therefore three-fold and lives across three files: a
 // relocation fence (nodeDeletionLifecycle.js) so cleanups know this is a
 // move, a run guard (undoNonRestorableState.js's hasActiveExternalRunState,
@@ -18,7 +18,7 @@ import { isJobSearchRunOwnerType } from './jobRunOwner.js';
 
 // Only a nested canvas cannot be absorbed into another nested canvas — that is the
 // recursion limit the original exclusion comment actually justified. Module nodes
-// (jobhub/jobboard/sellhub) are eligible; their safety comes from the run guard and
+// (jobhub/jobboard) are eligible; their safety comes from the run guard and
 // the relocation fence, not from a type blacklist.
 export const ABSORB_EXCLUDED_TYPES = new Set(['group']);
 

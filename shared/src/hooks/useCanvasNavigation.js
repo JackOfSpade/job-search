@@ -380,7 +380,7 @@ export function useCanvasNavigation({
     }
 
     // Mark synchronously and BEFORE the setNodes below unmounts these
-    // components, so Job Search/Job Board/SellHub's unmount handlers can
+    // components, so Job Search/Job Board's unmount handlers can
     // tell this apart from a real delete (see nodeDeletionLifecycle.js's
     // relocation-fence comment).
     const relocationIds = markJobWorkflowRelocationPending(nodesToExtract);
@@ -578,7 +578,7 @@ export function useCanvasNavigation({
   // change when navigation actually happens) — without this, Canvas.jsx's own
   // useMemo around CanvasNavigationContext's value is defeated by a brand-new
   // object literal on every call, which re-renders every context consumer
-  // (JobCardNode, MarketplaceCardNode, BreadcrumbBar, ...) in lockstep with
+  // (JobCardNode, BreadcrumbBar, ...) in lockstep with
   // Canvas.jsx's continuous re-renders during any drag/pan — the render-storm
   // useRenderStorm.js was added to diagnose, not fix.
   return useMemo(() => ({

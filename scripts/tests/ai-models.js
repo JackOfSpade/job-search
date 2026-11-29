@@ -21,7 +21,7 @@ import { BATCH_OUTPUT_TOKEN_BUDGET, JOB_PREFERENCE_RESEARCH_ASSESSMENT_MAX_ITEMS
 // taskModelRoutingSnapshot()'s own single-transport contract is covered in
 // platform-utils.js ('llm: taskModelRoutingSnapshot reports the single
 // manual transport for every known task') — not duplicated here.
-import { APPLICATION_COVER_LETTER_SCHEMA, APPLICATION_DIRECT_COVER_LETTER_SCHEMA, JOB_TAXONOMY_CHUNK_SIZE, JOB_TAXONOMY_CLASSIFY_SCHEMA, JOB_TAXONOMY_PLAN_SCHEMA, LETTER_GROUNDING_AUDIT_SCHEMA, LETTER_NEEDS_SCHEMA, LETTER_PLAN_SCHEMA, POSTED_DATE_PATTERN, assert, buildCoverLetterDocument, buildJobTaxonomyPlanSummary, buildResumeDocument, cancellationError, checkPromptFits, decodeTextEscapes, dicePostedBucket, extractDiceSalaryBadge, extractJobPostingBaseSalary, extractJobPostingDescription, fetchDiceListings, filterJobsByAge, formatDiceBaseSalary, getKnownTaskIds, inspectJobTaxonomyRoleIndexes, jobPreferenceResearchAssessmentMaxTokens, jobPreferenceResearchMaxTokens, jobScoringBatchFits, jobScoringBatchSize, jobScoringEstimatedTokens, jobScoringMaxTokens, listingEvaluationBatchSize, listingEvaluationMaxTokens, marketplaceHubScanBatchEstimatedTokens, marketplaceHubScanBatchFits, marketplaceHubScanMaxPagesForPlatform, nodeCancellationError, normalizeJobTaxonomyPlan, parsePostedDate, parseSalaryToNumeric, priceSynthesisBatchEstimatedTokens, priceSynthesisBatchFits, priceSynthesisBatchMaxComps, priceSynthesisBatchMaxTokens, runBoundedJobTaxonomy, safeApiFetch, taskMaxTokensFor, validateJobTaxonomyPlan } from '../test-dependencies.js';
+import { APPLICATION_COVER_LETTER_SCHEMA, APPLICATION_DIRECT_COVER_LETTER_SCHEMA, JOB_TAXONOMY_CHUNK_SIZE, JOB_TAXONOMY_CLASSIFY_SCHEMA, JOB_TAXONOMY_PLAN_SCHEMA, LETTER_GROUNDING_AUDIT_SCHEMA, LETTER_NEEDS_SCHEMA, LETTER_PLAN_SCHEMA, POSTED_DATE_PATTERN, assert, buildCoverLetterDocument, buildJobTaxonomyPlanSummary, buildResumeDocument, cancellationError, checkPromptFits, decodeTextEscapes, dicePostedBucket, extractDiceSalaryBadge, extractJobPostingBaseSalary, extractJobPostingDescription, fetchDiceListings, filterJobsByAge, formatDiceBaseSalary, getKnownTaskIds, inspectJobTaxonomyRoleIndexes, jobPreferenceResearchAssessmentMaxTokens, jobPreferenceResearchMaxTokens, jobScoringBatchFits, jobScoringBatchSize, jobScoringEstimatedTokens, jobScoringMaxTokens, listingEvaluationBatchSize, listingEvaluationMaxTokens, nodeCancellationError, normalizeJobTaxonomyPlan, parsePostedDate, parseSalaryToNumeric, runBoundedJobTaxonomy, safeApiFetch, taskMaxTokensFor, validateJobTaxonomyPlan } from '../test-dependencies.js';
 
 export default [
   {
@@ -438,9 +438,7 @@ export default [
         && known.has('job-role-screen-batch')
         && known.has('job-taxonomy-classify-batch')
         && known.has('job-compensation-research-batch')
-        && known.has('job-compensation-assessment-batch')
-        && known.has('marketplace-hub-scan-batch')
-        && known.has('price-synthesis-batch'),
+        && known.has('job-compensation-assessment-batch'),
       'every versioned packed-work task id is registered instead of falling through to the default cap');
       for (const itemCount of itemCounts) {
         assert(taskMaxTokensFor('job-preference-research-batch', { itemCount })
@@ -461,51 +459,20 @@ export default [
         && jobPreferenceResearchAssessmentMaxTokens(JOB_PREFERENCE_RESEARCH_ASSESSMENT_MAX_ITEMS + 1) === BATCH_OUTPUT_TOKEN_BUDGET,
       'batched research keeps the legacy singleton floors and per-employer growth, and clamps at the usable output budget past the exported maximum item counts');
       const packedCaps = [
-        taskMaxTokensFor('price-synthesis-batch', { itemCount: 4, totalCompCount: 53 }),
-        taskMaxTokensFor('marketplace-hub-scan-batch', { platformCount: 4, urlCount: 8 }),
         taskMaxTokensFor('job-role-screen-batch', { itemCount: 298 }),
         taskMaxTokensFor('job-taxonomy-classify-batch', { itemCount: JOB_TAXONOMY_CHUNK_SIZE }),
         taskMaxTokensFor('job-compensation-research-batch', { roleFamilyCount: 7, itemCount: 7 }),
         taskMaxTokensFor('job-compensation-research-batch', { cohortCount: 4, itemCount: 4 }),
         taskMaxTokensFor('job-compensation-assessment-batch', { cohortCount: 4, itemCount: 12 }),
       ];
-      assert(packedCaps.every(cap => Number.isFinite(cap) && cap > 0 && cap <= BATCH_OUTPUT_TOKEN_BUDGET)
-        && packedCaps[0] === 15224
-        && packedCaps[1] === 15360,
+      assert(packedCaps.every(cap => Number.isFinite(cap) && cap > 0 && cap <= BATCH_OUTPUT_TOKEN_BUDGET),
       `packed manual handoffs must stay at or below the ${BATCH_OUTPUT_TOKEN_BUDGET}-token usable budget, got ${packedCaps.join(', ')}`);
-      const maxComps = priceSynthesisBatchMaxComps(1);
-      const maxPages = marketplaceHubScanMaxPagesForPlatform();
-      // Derived from the price envelope (1,024 base + 900 per item + 200 per comp).
-      assert(maxComps === Math.floor((BATCH_OUTPUT_TOKEN_BUDGET - 1024 - 900) / 200)
-        && priceSynthesisBatchEstimatedTokens(1, maxComps) <= BATCH_OUTPUT_TOKEN_BUDGET
-        && priceSynthesisBatchFits(1, maxComps)
-        && !priceSynthesisBatchFits(1, maxComps + 1)
-        && priceSynthesisBatchEstimatedTokens(1, maxComps + 1) > BATCH_OUTPUT_TOKEN_BUDGET
-        && priceSynthesisBatchMaxTokens(1, maxComps + 1) === BATCH_OUTPUT_TOKEN_BUDGET
-        && marketplaceHubScanBatchEstimatedTokens(1, maxPages) <= BATCH_OUTPUT_TOKEN_BUDGET
-        && marketplaceHubScanBatchFits(1, maxPages)
-        && !marketplaceHubScanBatchFits(1, maxPages + 1),
-      'packers compare unclamped estimates at the exact price-comp and hub-page boundaries while prompt caps clamp to the usable output budget');
       return { itemCounts };
     },
   },
 {
-    name: 'llm: taskMaxTokensFor hint functions scale photoCount/itemCount and an unmapped task falls back to the default cap',
+    name: 'llm: an unmapped task id falls back to the default cap',
     run: () => {
-      // vision-product-analysis: 1024 + 200/photo above the first, capped at 4096.
-      assert(taskMaxTokensFor('vision-product-analysis', { photoCount: 1 }) === 1024,
-        'a single photo gets the 1024 floor');
-      assert(taskMaxTokensFor('vision-product-analysis', { photoCount: 7 }) === 2224,
-        'multi-photo uploads scale above the floor (1024 + 6*200)');
-      assert(taskMaxTokensFor('vision-product-analysis', { photoCount: 30 }) === 4096,
-        'a large photo dump clamps at the 4096 hard cap instead of requesting a runaway budget');
-      assert(taskMaxTokensFor('vision-product-analysis') === 1024,
-        'an absent photoCount hint defaults to a single photo');
-      // bundle-price-synthesis: 2048 + 350/item beyond the two-item baseline, capped at 8192.
-      assert(taskMaxTokensFor('bundle-price-synthesis', { itemCount: 2 }) === 2048,
-        'the two-item baseline gets the 2048 floor');
-      assert(taskMaxTokensFor('bundle-price-synthesis', { itemCount: 20 }) === 8192,
-        'a large bundle clamps at the 8192 hard cap');
       // An unmapped/unknown task id falls back to the same cap as 'default',
       // and any hints it was passed are ignored (the default entry is a flat number).
       assert(taskMaxTokensFor('not-a-real-task') === taskMaxTokensFor('default')

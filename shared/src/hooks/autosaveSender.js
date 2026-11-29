@@ -10,8 +10,8 @@ const AUTOSAVE_STAGE_BATCH = 16;
 // Node types a PERF receipt may name. Anything else prints "other", so a type
 // word can never carry content. Kept in step with the list in
 // shared/electron/ipc/perfDiagnostics.js, which checks it again.
-const NAMEABLE_NODE_TYPES = new Set(['document', 'text', 'group', 'link', 'jobcard', 'jobhub', 'jobboard', 'sellhub',
-  'marketplacecard', 'marketplacestatus', 'compsourcecard', 'jobsourcecard', 'jobgroup']);
+const NAMEABLE_NODE_TYPES = new Set(['document', 'text', 'group', 'link', 'jobcard', 'jobhub', 'jobboard',
+  'jobsourcecard', 'jobgroup']);
 
 // Counts and one type word, read from what is being sent: nothing is measured
 // or walked. The largest record is the node holding the most big values cut

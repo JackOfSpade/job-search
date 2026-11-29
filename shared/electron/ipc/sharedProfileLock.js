@@ -21,8 +21,6 @@
 // Kept dependency-free (no electron / puppeteer imports) so it is unit-testable
 // in the plain-node test runner.
 //
-// Marketplace work uses THIS same mutex too: it drives the same profile even
-// though it normally uses the retained browser rather than a fresh process.
 // See asyncMutex.js for the FIFO + reentrancy-guard mechanics.
 import { createFifoLock } from './asyncMutex.js';
 

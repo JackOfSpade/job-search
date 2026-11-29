@@ -8,15 +8,13 @@ import path from 'path';
 import os from 'os';
 
 import { handleSafe, snapshotActiveNodeTasks } from './ipcUtils.js';
-import { getSellMonitorPlatforms, getJobLoginPlatforms, getSharedProfileReservationInfo, getStealthBrowserInfo, getBrowserProfileDiagnostics } from './stealthBrowser.js';
+import { getJobLoginPlatforms, getSharedProfileReservationInfo, getStealthBrowserInfo, getBrowserProfileDiagnostics } from './stealthBrowser.js';
 import { getManualScraperTelemetry } from './browser/manualScraper/scrapeTelemetry.js';
 import { getLaunchCollisions } from './browserLaunchTelemetry.js';
 import { browserTabRestoreDiagnosticsMarkdown } from './browser/tabRestoreState.js';
 import { getStatusCacheSync, getVerifyTimingSummary } from './accounts.js';
 import { getRecentLogs } from '../logger.js';
 import { getJobsTelemetry, getJobsTelemetryForReport } from './jobs/telemetry.js';
-import { getMarketplaceTelemetry } from './marketplace.js';
-import { getStatusCheckQueueDepth } from './statusCheckLock.js';
 import { getSharedProfileLockSnapshot } from './sharedProfileLock.js';
 import { getBudgetSnapshot } from './scrapeBudget.js';
 import { getRateLimiterSnapshot } from './rateLimiter.js';
@@ -64,13 +62,8 @@ import {
   buildNonApiAiHandoffLifecycleMarkdown,
   jobSourceHealthAlarmItems,
 } from './bugReport/jobsSnapshot.js';
-import { buildMarketplacePipelineSnapshot } from './bugReport/marketplaceSnapshot.js';
-import { buildMarketplaceModuleRollup } from './bugReport/marketplaceModuleRollup.js';
-import { buildSellHubPriceDropRollup } from './bugReport/sellHubPriceDropRollup.js';
-import { buildSellHubResolveRollup } from '../../src/utils/sellHubResolveSnapshot.js';
 import { getMissingPreviewRelinkDiagnostics } from './missingPreviewRelink.js';
 import { getAuthWindowDiagnostics, NATIVE_LOGIN_PLATFORMS, PLATFORM_AUTH_COOKIES } from './browser/authWindows.js';
-import { NATIVE_READ_PLATFORMS } from './browser/nativeChromeReader.js';
 import {
   getJobSearchTransientKeysForSave,
   TRANSIENT_PROCESSING_HUB_STATES,
@@ -729,7 +722,7 @@ function buildScraperAdaptationSnapshot() {
 
   const budgetLines = [];
   // These stats have EXACTLY ONE writer: browserPool.js's scrapeMultiple
-  // (recordSample), whose only caller is marketplace.js. The job
+  // (recordSample). The job
   // browser scraper (manualScraper.js) imports neither browserPool nor
   // scrapeBudget, so any job-source key here is a fossil left by the retired
   // scrapeMultiple job path and describes NOTHING about how a job scrape ran
@@ -764,7 +757,7 @@ function buildScraperAdaptationSnapshot() {
     }
   }
   if (staleJobKeys > 0) {
-    budgetLines.push(`- ⚠️ ${staleJobKeys} key(s) above name a JOB source but this store is written only by \`browserPool.scrapeMultiple\` (marketplace comp scrapes). \`manualScraper.js\` imports neither \`browserPool\` nor \`scrapeBudget\`, so these are fossils of a retired job path — do NOT read them as this run's per-page cost or use them to judge whether a job scrape is overdue.`);
+    budgetLines.push(`- ⚠️ ${staleJobKeys} key(s) above name a JOB source but this store is written only by \`browserPool.scrapeMultiple\`. \`manualScraper.js\` imports neither \`browserPool\` nor \`scrapeBudget\`, so these are fossils of a retired job path — do NOT read them as this run's per-page cost or use them to judge whether a job scrape is overdue.`);
   }
 
   if (rlLines.length === 0 && budgetLines.length === 0) return '';
@@ -778,8 +771,8 @@ function buildScraperAdaptationSnapshot() {
 > budget far below a source's seed means it normally settles fast. The body
 > baseline is the source's typical good-response size — soft blocks are flagged
 > when a response is anomalously small relative to it.
-> **Scope:** learned budgets are written ONLY by the marketplace comp-scrape
-> driver (browserPool.scrapeMultiple). The job browser scraper does not feed
+> **Scope:** learned budgets are written ONLY by
+> browserPool.scrapeMultiple. The job browser scraper does not feed
 > or read them, so a job-source key here is stale by construction and each row
 > now carries its write age.
 
@@ -852,7 +845,7 @@ function buildPersistedWorkspaceSnapshot(frontEndState) {
   const walk = (nodes) => {
     if (!Array.isArray(nodes)) return;
     for (const n of nodes) {
-      if (n?.type === 'jobhub' || n?.type === 'sellhub') {
+      if (n?.type === 'jobhub') {
         hubCount++;
         const d = n.data || {};
         const hits = [];
@@ -878,7 +871,6 @@ function buildPersistedWorkspaceSnapshot(frontEndState) {
             else if (v) hits.push(`${key}=set`);
           }
         }
-        if (n.type === 'sellhub' && d.platformFitPending) hits.push('platformFitPending=true');
         if (hits.length) offenders.push(`  - \`${reportCorrelationDigest(n.id)}\` (${n.type}): ${hits.join(', ')}`);
       }
       if (n?.type === 'jobboard') {
@@ -1249,15 +1241,7 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
         const mix = Object.entries(severityCounts).map(([sev, n]) => `${n} ${sev}`).join(' / ');
         previewParts.push(`warnings: ${d.scrapeWarnings.length} (${mix}; ${srcIds.length} gating src${breakdown ? `: ${breakdown}` : ''})`);
       }
-      // sellhub explicitly nulls imagePaths (vs. never setting it) when a
-      // cancel/dismiss clears dropped photos — same ambiguity as jobhub's
-      // scoredJobs above. Without this, `null` and "field never touched"
-      // both render as an absent line, so a wiped item hub is
-      // indistinguishable from one that never had photos.
-      if (n.type === 'sellhub') {
-        if (Array.isArray(d.imagePaths)) previewParts.push(`imagePaths: ${d.imagePaths.length}`);
-        else if (d.imagePaths === null) previewParts.push(`imagePaths: ∅ cleared`);
-      } else if (Array.isArray(d.imagePaths)) {
+      if (Array.isArray(d.imagePaths)) {
         previewParts.push(`imagePaths: ${d.imagePaths.length}`);
       }
       if (Array.isArray(d.images)) previewParts.push(`images: ${d.images.length}`);
@@ -1286,32 +1270,6 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
       // Link state above is enough to diagnose whether a card can be opened.
       // Even query-free URL paths can embed employer names, role titles, or
       // opaque listing identifiers, so no public URL is exported here.
-      if (d.product?.brand) previewParts.push(`brand: ${d.product.brand}`);
-      // ── Price-drop reminder plan (sellhub) ──────────────────────────────
-      // The plan is configured on the hub and broadcast to its marketplace
-      // cards, yet none of it was visible in a FULL report before. Surfacing it
-      // makes "Apply to all didn't propagate to item X", "this item was excluded
-      // but still got overwritten", and "the suggested drop / cadence is wrong"
-      // diagnosable from Node Diagnostics alone — the plan math is renderer-side
-      // and otherwise leaves no trace in the logs or event timeline.
-      if (n.type === 'sellhub') {
-        const weeks = Number(d.priceDropReminderWeeks) || 0;
-        const planBits = [];
-        if (weeks > 0) planBits.push(`every ${weeks}wk`);
-        if (d.priceDropMustSellDate) planBits.push(`sell-by ${d.priceDropMustSellDate}`);
-        if (d.priceDropTargetPrice != null) planBits.push(`target $${d.priceDropTargetPrice}`);
-        if (d.priceDropStartingTier) planBits.push(`tier ${d.priceDropStartingTier}`);
-        if (d.priceDropPlanStartingPrice != null) planBits.push(`start $${d.priceDropPlanStartingPrice}`);
-        if (planBits.length > 0) previewParts.push(`priceDrop: ${planBits.join(', ')}`);
-        // The per-card opt-out from another item's "Apply to all". A card the
-        // user swears they updated that stayed stale is almost always this flag.
-        if (d.priceDropApplyAllExcluded) previewParts.push('applyAll: EXCLUDED');
-      }
-      // Marketplace-card surface: status + statusMessage are the most common
-      // signal for "why does this card say X?" reports. statusMessage is
-      // truncated since the raw text (e.g. an AI error or a multi-URL
-      // aggregated reason) can be long. lastChecked is normalized to "Ns ago"
-      // so a stale status is obvious without timezone math.
       // jobgroup — the results-tree levels (likelihood band → salary range →
       // role; legacy: category / bucket / branch). Keep the tree's kind, count,
       // and expanded state, but never its role/salary/category label: those values
@@ -1326,7 +1284,7 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
         previewParts.push(`expanded: ${d.expanded ? 'true' : 'false'}`);
         if (Array.isArray(d.childIds)) previewParts.push(`children: ${d.childIds.length}`);
       }
-      // Transient source-progress cards (job + marketplace). Surface the source
+      // Transient source-progress cards (job sources). Surface the source
       // and its persisted progress status. Only flag a card as lingering once
       // every sibling source card for the same hub is already in a clean
       // terminal state; until then, Job Search Module intentionally keeps clean cards
@@ -1354,83 +1312,14 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
           (lingering ? ' ⚠️ should have auto-dismissed (lingering card)' : ''),
         );
       }
-      if (d.platformId) previewParts.push(`platform: ${d.platformId}`);
-      if (d.status) previewParts.push(`status: ${d.status}`);
-      if (d.statusMessage) previewParts.push(`statusMsg: ${projectReportDiagnostic(d.statusMessage, 'recorded', 100)}`);
-      if (d.listingUrl) {
-        try {
-          const u = new URL(d.listingUrl);
-          // host + path so the listing's SHAPE is visible: a /share/<hash> URL
-          // yields an identity anchor that never appears on the seller dashboard
-          // (the reason a share-linked card can read "unknown"), vs a
-          // /marketplace/item/<id> URL whose id the dashboard can locate.
-          previewParts.push(`listing: ${(u.host + u.pathname).slice(0, 64)}`);
-        } catch { previewParts.push(`listingUrl: ${String(d.listingUrl).slice(0, 50)}`); }
-      }
-      if (d.lastChecked) {
-        const ageS = secondsAgo(d.lastChecked);
-        if (ageS !== null) previewParts.push(`checked: ${ageS}s ago`);
-      }
-      if (Array.isArray(d.attention) && d.attention.length > 0) {
-        const high = d.attention.filter(a => a?.urgency === 'high').length;
-        previewParts.push(`attention: ${d.attention.length} (${high} high)`);
-      }
-      // Per-URL status-check trace — LEGACY data from the per-card check the
-      // Marketplace Status Module replaced (no longer written, but old saved
-      // canvases can still carry it). Each URL's verdict + whether the identity
-      // anchor matched there: a deleted listing reads `listing=ended` (its page
-      // 4xx'd); a share-linked card reads `platform watch=unknown·no-match`.
-      if (d.lastCheckTrace && Array.isArray(d.lastCheckTrace.sources) && d.lastCheckTrace.sources.length > 0) {
-        const t = d.lastCheckTrace;
-        const formatted = t.sources.map(s => {
-          const m = s.matched === true ? '·matched' : s.matched === false ? '·no-match' : '';
-          // `reason` was captured for error verdicts only — the WHY behind a bare
-          // `listing=error` (fetch timeout vs anti-bot drop vs AI failure), so a
-          // systematic source failure stays diagnosable on those legacy traces.
-          const why = s.reason ? ` (${s.reason})` : '';
-          return `${s.label || '?'}=${s.status || '?'}${m}${why}`;
-        });
-        // Collapse consecutive identical entries (e.g. a card with 5 platform-
-        // watch URLs that all no-match) → `platform watch=unknown·no-match ×5`.
-        const collapsed = [];
-        for (const f of formatted) {
-          const last = collapsed[collapsed.length - 1];
-          if (last && last.text === f) last.count++;
-          else collapsed.push({ text: f, count: 1 });
-        }
-        const srcStr = collapsed.map(c => c.count > 1 ? `${c.text} ×${c.count}` : c.text).join(', ');
-        previewParts.push(`checkTrace[id=${t.identifier || '—'}]: ${srcStr}`);
-      }
-      if (Array.isArray(d.watchUrls) && d.watchUrls.length > 0) {
-        previewParts.push(`watchUrls: ${d.watchUrls.length}`);
-      }
-      // ── Price-drop reminder state (marketplacecard) ─────────────────────
-      // Only emitted once a reminder is actually live (due) or acknowledged, so
-      // the already-heavy marketplacecard rows stay lean on canvases with no
-      // active plan. createdAt is the shared cadence anchor (the oldest card
-      // starts the schedule), so it's included here for context when relevant —
-      // it explains "the reminder fired on the wrong day".
-      if (n.type === 'marketplacecard' && (d.priceDropReminderDue || d.lastPriceDropAt)) {
-        const dropBits = [];
-        if (d.priceDropReminderDue) dropBits.push('DUE');
-        if (d.createdAt) {
-          const ageDays = Math.round((Date.now() - new Date(d.createdAt).getTime()) / 86_400_000);
-          if (Number.isFinite(ageDays)) dropBits.push(`created ${ageDays}d ago`);
-        }
-        if (d.lastPriceDropAt) {
-          const ackDays = Math.round((Date.now() - new Date(d.lastPriceDropAt).getTime()) / 86_400_000);
-          if (Number.isFinite(ackDays)) dropBits.push(`ack ${ackDays}d ago`);
-        }
-        if (dropBits.length > 0) previewParts.push(`priceDrop: ${dropBits.join(', ')}`);
-      }
       // Per-source ring progress lives in component state, not node data.
-      // Compact it as `comp: ebay-sold=done/12,poshmark=searching/0,...` so a
+      // Compact it as `src: linkedin=done/12,indeed=searching/0,...` so a
       // "stale ring after re-research" report is diagnosable at a glance.
-      const ringProgress = cs.compProgress || cs.sourceProgress;
+      const ringProgress = cs.sourceProgress;
       if (ringProgress && typeof ringProgress === 'object') {
         const entries = Object.entries(ringProgress);
         if (entries.length > 0) {
-          const tag = cs.compProgress ? 'comp' : 'src';
+          const tag = 'src';
           // Append `[warning-code]` when a source carries a warning so the
           // bug report shows WHY a source ended up skipped/error/empty
           // without requiring the full scrapeWarnings array to be cross-
@@ -1447,12 +1336,6 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
             return `${base}[${v.warning.code}${urlTag}]`;
           }).join(','));
         }
-      }
-      // SellHub may have captcha-resolves queued or actively being applied.
-      // Surfacing the count and phase turns "I solved all the cards but it
-      // still says N left" reports into a one-glance diagnosis.
-      if (cs.queuedResolvesCount > 0) {
-        previewParts.push(`resolve work: ${cs.queuedResolvesCount}${cs.isApplyingResolves ? ' (applying)' : ' (queued)'}`);
       }
       const dataPreview = previewParts.join(', ');
 
@@ -1721,14 +1604,6 @@ function buildActiveTasksMarkdown(reportWindowId) {
     let handoffLifecycles = [];
     try { handoffLifecycles = getNonApiAiHandoffLifecycle({ windowId: reportWindowId }); } catch { /* optional diagnostic */ }
     const manualHandoffsByNode = pendingManualHandoffsForActiveTasks(localTasks, handoffLifecycles);
-    // Listing status checks serialize through a global FIFO lock (statusCheckLock)
-    // — they do NOT register an AbortController task, so they're invisible above.
-    // Surface the queue depth so "two Check-Alls feel stuck behind each other"
-    // is diagnosable: depth N = 1 running + (N-1) waiting their turn.
-    const statusQueueDepth = getStatusCheckQueueDepth();
-    const statusQueueLine = statusQueueDepth > 0
-      ? `\n- 🔄 **Listing status checks in flight: ${statusQueueDepth}** — 1 running, ${statusQueueDepth - 1} queued behind the FIFO lock (per-card "Check" + "Check All" serialize globally to avoid doubling the single-IP burst; see statusCheckLock.js). A nonzero depth while the UI looks frozen = checks awaiting their turn, NOT hung.`
-      : '\n- Listing status-check queue: idle (no Check / Check All running).';
     if (localTasks.length > 0) {
       // Staleness = time since this node last showed ANY sign of life. Log lines
       // alone are not that signal: most scraper logs never interpolate a nodeId,
@@ -1740,7 +1615,6 @@ function buildActiveTasksMarkdown(reportWindowId) {
       const HUNG_HINT_MS = 180_000; // 3 min with no signal of any kind = suspect
       const fmtAge = (ms) => (ms == null ? '—' : `${Math.round(ms / 1000)}s`);
       const jobsTel = getJobsTelemetry();
-      const mktTel = getMarketplaceTelemetry();
       const lastActivityForNode = (nodeId) => {
         const signals = [];
         let latestLog = 0;
@@ -1768,13 +1642,6 @@ function buildActiveTasksMarkdown(reportWindowId) {
         }
         if (jobsTel?.nodeId === nodeId && jobsTel?.scoringHeartbeat?.active && jobsTel.scoringHeartbeat?.ts) {
           signals.push({ ts: jobsTel.scoringHeartbeat.ts, label: 'scoring stream heartbeat' });
-        }
-        // Marketplace telemetry stamps `ts` per STAGE, not on the root — take
-        // the newest stage that actually ran.
-        if (mktTel?.nodeId === nodeId) {
-          const stageTs = [mktTel.analyze?.ts, mktTel.scrape?.ts, mktTel.synthesis?.ts,
-            ...Object.values(mktTel.resolves || {}).map(r => r?.ts)].filter(Number.isFinite);
-          if (stageTs.length > 0) signals.push({ ts: Math.max(...stageTs), label: 'marketplace stage telemetry' });
         }
         if (signals.length === 0) return null;
         const newest = signals.reduce((a, b) => (b.ts > a.ts ? b : a));
@@ -1828,12 +1695,12 @@ function buildActiveTasksMarkdown(reportWindowId) {
 | Node ID | Tasks | Oldest task age | Last node activity | Channel(s) |
 |---|---|---|---|---|
 ${rows}
-${lookupRows ? `\n- Official posting lookup rows in progress: ${lookupRows} (part of the Board's refresh-official-postings task above).\n` : ''}${statusQueueLine}
+${lookupRows ? `\n- Official posting lookup rows in progress: ${lookupRows} (part of the Board's refresh-official-postings task above).\n` : ''}
 `;
     } else {
       activeTasksMarkdown = `
 ## Active IPC Tasks
-- ✅ None registered${foreignCount > 0 ? ` (${foreignCount} task(s) running in other canvas windows — expected, not shown here)` : ''}.${statusQueueLine}
+- ✅ None registered${foreignCount > 0 ? ` (${foreignCount} task(s) running in other canvas windows — expected, not shown here)` : ''}.
 `;
     }
   return activeTasksMarkdown;
@@ -1913,35 +1780,6 @@ ${buildNativeChallengeSessionMarkdown(authDiag.history)}`;
   return sessionPersistenceMarkdown;
 }
 
-function buildMarketplaceSessionsMarkdown(sectionOmitted) {
-  let marketplaceSessionsMarkdown = '';
-    const platforms = getSellMonitorPlatforms() || [];
-    const cache = getStatusCacheSync();
-
-    // Per-platform verify trace surfaces target URL, final URL, HTTP status, and
-    // the first chars of the response body so a "I just logged in but it says
-    // false" report shows whether the platform served a soft login wall, a 4xx,
-    // or genuinely no auth-redirect. Shared with the job-platform section below.
-    const rows = renderSessionRows(platforms, cache);
-    const traceBlocks = renderSessionTraceBlocks(platforms, cache);
-
-    marketplaceSessionsMarkdown = `
-## Marketplace Sessions
-> In-memory session cache — verified fresh on every startup. An entry only
-> exists after \`verifyAllPlatforms\` has reached that platform (or after a
-> manual \`openLoginWindow\` flow). "No entry" means startup verify hasn't
-> finished yet or the platform was skipped. \`false\` with the user reporting
-> "I just logged in" points at \`verifySellMonitorLogin\` failing. The trace
-> below retains route/status and closed detection facts, but never page text.
-
-| Platform ID | Name | Cached connected | Last confirmed | Last reason |
-|---|---|---|---|---|
-${rows}
-
-${sectionOmitted('sessionTraces') ? '_(per-platform verify traces omitted by filter code — XSESS)_\n' : (traceBlocks ? '### Last verify trace per platform\n\n' + traceBlocks + '\n' : '')}`;
-  return marketplaceSessionsMarkdown;
-}
-
 function buildJobSessionsMarkdown(sectionOmitted) {
   let jobSessionsMarkdown = '';
     const platforms = getJobLoginPlatforms() || [];
@@ -1952,8 +1790,8 @@ function buildJobSessionsMarkdown(sectionOmitted) {
 
     jobSessionsMarkdown = `
 ## Job Platform Sessions
-> In-memory session cache for job-board logins — same startup verify as
-> marketplace sessions. A verify URL returning 404 means the platform
+> In-memory session cache for job-board logins — verified fresh on every
+> startup. A verify URL returning 404 means the platform
 > changed its URL structure; update \`verifyUrl\` in \`JOB_LOGIN_PLATFORMS\`
 > in stealthBrowser.js. "No entry" = startup verify hasn't reached this platform yet.
 
@@ -2024,8 +1862,7 @@ function buildAuthWindowMarkdown() {
           if (typeof d.textLen === 'number') bits.push(`textLen=${d.textLen}`);
           if (d.hostMismatch) bits.push(`probe skipped=${closeReportDiagnostic(d.probeSkippedReason, 'recorded')}`);
           bits.push(`saw captcha=${d.sawChallenge ? 'yes' : 'no'} / consent=${d.sawConsent ? 'yes' : 'no'}`);
-          // 1400, not 400: matches the cap in marketplace.js's classifyCompScrapeFailure —
-          // 400 was clipping the diag's card0=[…] class skeleton (the new markup's
+          // 1400, not 400: 400 was clipping the diag's card0=[…] class skeleton (the new markup's
           // title/price sub-selector names) before a bug report ever showed it, even
           // under FULL. This is a bounded, per-window field (not a log ring buffer),
           // so the wider cap can't blow the report's size budget.
@@ -2146,13 +1983,8 @@ function buildAuthWindowMarkdown() {
       // Turnstile) loops forever under CDP: Google bounces the OAuth flow back to
       // the platform's own login page. So a `puppeteer-visible` Mode row for a
       // platform that should be native (below) is itself the bug, not a symptom.
-      // Native READ platforms ALSO require the Chrome "Allow JavaScript from Apple
-      // Events" toggle (View → Developer) — when OFF, their hub reads fail with a
-      // precise instruction (see Marketplace Status), though login is unaffected
-      // (it reads tab URLs, not page JS).
       const nativeLoginList = Array.from(NATIVE_LOGIN_PLATFORMS).join(', ') || '(none)';
-      const nativeReadList = Array.from(NATIVE_READ_PLATFORMS).join(', ') || '(none)';
-      const nativePathLine = `\n- Native (non-CDP) **login** platforms (Google-SSO / Turnstile — must NOT be \`puppeteer-visible\`): \`${nativeLoginList}\`\n- Native (non-CDP) **hub-read** platforms (need the Chrome "Allow JavaScript from Apple Events" toggle ON): \`${nativeReadList}\`\n`;
+      const nativePathLine = `\n- Native (non-CDP) **login** platforms (Google-SSO / Turnstile — must NOT be \`puppeteer-visible\`): \`${nativeLoginList}\`\n`;
       authWindowMarkdown = `
 ## Auth Window Diagnostics
 > Snapshot of visible login/captcha windows. \`mode=native-chrome\` means the
@@ -2224,7 +2056,7 @@ function buildAIConfigurationMarkdown() {
 }
 
 export function generateMarkdown(payload, reportWindowId = null, options = {}) {
-  const { description, nodes, edges, drawings, frontEndState, nodeInternals, nodeComponentStates, mediaState, imageState, lastSaveError, activeEditableText, sellHubResolveStates } = payload;
+  const { description, nodes, edges, drawings, frontEndState, nodeInternals, nodeComponentStates, mediaState, imageState, lastSaveError, activeEditableText } = payload;
 
   // A filter code (e.g. LEAN) may have dropped whole sections before the payload
   // reached us. Track that so the summary can say "omitted by filter" rather than
@@ -2233,12 +2065,8 @@ export function generateMarkdown(payload, reportWindowId = null, options = {}) {
     Array.isArray(payload.filterStats?.omittedSections) &&
     payload.filterStats.omittedSections.includes(name);
 
-  // Canvas-content guards — gate module-specific sections on whether this canvas
-  // actually has nodes of that type, so sell-side sections don't bleed into a
-  // job-only canvas and vice versa. Prefer the flags the renderer stamped into
-  // filterStats (computed before a filter code could drop the `nodes` section);
   // fall back to scanning nodes when present (no-filter reports).
-  const { hasJobNodes, hasSellNodes } = resolveNodePresence(payload);
+  const { hasJobNodes } = resolveNodePresence(payload);
   // FULL (or no code) must mean EVERYTHING — otherwise description-keyword-gated
   // sections silently vanish on a FULL report. "window not opening" (a captcha/
   // login window) doesn't match the auth keywords above, so without this the
@@ -2329,13 +2157,6 @@ export function generateMarkdown(payload, reportWindowId = null, options = {}) {
   let activeTasksMarkdown = '';
   try { activeTasksMarkdown = buildActiveTasksMarkdown(reportWindowId); }
   catch { /* never break the report on diagnostic failure */ }
-
-  // Same guard as every other section builder: a malformed row in the renderer
-  // payload should cost this one section, not the whole report.
-  let sellHubResolveMarkdown = '';
-  try {
-    sellHubResolveMarkdown = buildSellHubResolveRollup(sellHubResolveStates || []);
-  } catch (err) { sellHubResolveMarkdown = diagnosticRenderFailureMarkdown('SellHub Source Resolve Queue', err); }
 
   // ── Build freshness ───────────────────────────────────────────────────────
   // Catches the "I edited a file but the running app still does the old thing"
@@ -2444,21 +2265,12 @@ export function generateMarkdown(payload, reportWindowId = null, options = {}) {
     sessionPersistenceMarkdown = diagnosticRenderFailureMarkdown('Session Persistence Diagnostics', error);
   }
 
-  // ── Marketplace session snapshot ──────────────────────────────────────────
-  // In-memory session cache (populated by verifyAllPlatforms on startup and
-  // by writeStatusCache after each login flow). Truth source for the "Log in"
-  // vs "Logged in · refresh" pill in Settings → Marketplace Monitors.
-  let marketplaceSessionsMarkdown = '';
-  if (hasSellNodes) try { marketplaceSessionsMarkdown = buildMarketplaceSessionsMarkdown(sectionOmitted); }
-  catch { /* never break the report on diagnostic failure */ }
-
   // ── Job platform session snapshot ─────────────────────────────────────────
-  // Same cache as sell-monitor; shown separately because job platforms have
-  // different UI context (Settings → Job Boards). A verify URL returning 404
-  // means the platform changed its URL structure — that's only visible here,
-  // not in the sell-monitor section above.
-  // Only include when this canvas actually has job nodes — don't bleed job
-  // login state into a marketplace-only report.
+  // In-memory session cache (populated by verifyAllPlatforms on startup and
+  // by writeStatusCache after each login flow), shown in Settings → Job Boards.
+  // A verify URL returning 404 means the platform changed its URL structure —
+  // that's only visible here.
+  // Only include when this canvas actually has job nodes.
   let jobSessionsMarkdown = '';
   if (appHas('jobSearch') && (hasJobNodes || wantsAuthDiagnostics || isFullReport)) try { jobSessionsMarkdown = buildJobSessionsMarkdown(sectionOmitted); }
   catch { /* never break the report on diagnostic failure */ }
@@ -2471,7 +2283,7 @@ export function generateMarkdown(payload, reportWindowId = null, options = {}) {
   // verify pool now interleaves those lines, so that method no longer works. This
   // is the first-class replacement: included under FULL or any auth/automation report.
   let verifyTimingMarkdown = '';
-  if (isFullReport || wantsAuthDiagnostics || hasSellNodes || hasJobNodes) try {
+  if (isFullReport || wantsAuthDiagnostics || hasJobNodes) try {
     verifyTimingMarkdown = buildLoginVerificationTimingMarkdown(getVerifyTimingSummary?.());
   } catch { /* never break the report on diagnostic failure */ }
 
@@ -2480,10 +2292,10 @@ export function generateMarkdown(payload, reportWindowId = null, options = {}) {
   // auth browser mode and current URL/title when the report is taken, which is
   // the decisive signal for Google's "browser or app may not be secure" block.
   let authWindowMarkdown = '';
-  // Captcha-resolve windows are a marketplace concern AND a job concern, and a
+  // Captcha-resolve windows are a job concern, and a
   // user may describe the failure without auth vocabulary ("window not opening").
   // Include whenever there are automation nodes, or always under FULL.
-  if (wantsAuthDiagnostics || isFullReport || hasSellNodes || hasJobNodes) try { authWindowMarkdown = buildAuthWindowMarkdown(); }
+  if (wantsAuthDiagnostics || isFullReport || hasJobNodes) try { authWindowMarkdown = buildAuthWindowMarkdown(); }
   catch (err) { authWindowMarkdown = diagnosticRenderFailureMarkdown('Auth Window Diagnostics', err); }
 
   // ── Recent main-process logs ──────────────────────────────────────────────
@@ -2853,29 +2665,8 @@ Not applicable: this app runs no searches. Its Boards read saved listing streams
     catch { jobBoardDiagnosticsMarkdown = diagnosticRenderFailureMarkdown('Job Board Transaction & Display Diagnostics', new Error('could not inspect board transaction state')); }
   }
 
-  let marketplacePipelineMarkdown = '';
-  try { marketplacePipelineMarkdown = buildMarketplacePipelineSnapshot(currentNodeIds, reportWindowId); }
-  catch { /* never break the report on diagnostic failure */ }
-
-  // The Marketplace Status MODULE's own hub-scan results (data.platformStatus).
-  // Self-gates to '' when no marketplacestatus node has results, so call it
-  // unconditionally (a module can exist on a canvas with no sell-hub nodes).
-  let marketplaceModuleRollupMarkdown = '';
-  try { marketplaceModuleRollupMarkdown = buildMarketplaceModuleRollup(nodes); }
-  catch { /* never break the report on diagnostic failure */ }
-
-  // This canvas is known to have sell-hub nodes (filterStats flag), but the codes
-  // that drop the `nodes` section take the plan state with it. Say so — an empty
-  // section here would otherwise read as "no price-drop plans exist".
-  let sellHubPriceDropRollupMarkdown = '';
-  if (hasSellNodes) {
-    if (sectionOmitted('nodes')) sellHubPriceDropRollupMarkdown = '\n## SellHub Price-Drop Plans\n*(omitted by filter code — needs the node payload)*\n';
-    else try { sellHubPriceDropRollupMarkdown = buildSellHubPriceDropRollup(nodes); }
-      catch { /* never break the report on diagnostic failure */ }
-  }
-
   let scraperAdaptationMarkdown = '';
-  if (hasJobNodes || hasSellNodes) try { scraperAdaptationMarkdown = buildScraperAdaptationSnapshot(); }
+  if (hasJobNodes) try { scraperAdaptationMarkdown = buildScraperAdaptationSnapshot(); }
     catch { /* never break the report on diagnostic failure */ }
 
   let issueReporterDraftMarkdown = '';
@@ -2941,7 +2732,7 @@ ${viewportBlock}
 - Runtime: Electron ${systemInfo.electronVersion || '?'} · Chromium ${systemInfo.chromiumVersion || '?'} · Node ${systemInfo.nodeVersion || '?'}
 - OS release: ${systemInfo.osRelease}
 - Report generated: ${systemInfo.generatedAt} · timezone ${systemInfo.timezone} · UTC offset ${systemInfo.utcOffsetMinutes >= 0 ? '+' : ''}${systemInfo.utcOffsetMinutes} min
-${buildRendererCrashMarkdown(app.getPath('userData'))}${(isFullReport || reportCodes.has('WSIO') || reportCodes.has('SAVE')) ? workspaceIoDiagnosticsMarkdown() : ''}${(isFullReport || reportCodes.has('PERF')) ? performanceDiagnosticsMarkdown(payload.perf) : ''}${buildFreshnessMarkdown}${pointerProbeMarkdown}${persistedWorkspaceMarkdown}${missingPreviewRelinkMarkdown}${activeTasksMarkdown}${sellHubResolveMarkdown}${aiConfigMarkdown}${jobsConfigMarkdown}${jobCompletionAssessmentMarkdown}${jobBoardDiagnosticsMarkdown}${jobCompensationMarkdown}${officialPostingMarkdown}${officialPostingDiscoveryMarkdown}${nonApiHandoffMarkdown}${(isFullReport || reportCodes.has('CLAUDEPAUSE')) ? claudePauseDiagnosticsMarkdown({ current: claudeUsageLimit() }) : ''}${pasteHandoffMarkdown}${applicationCitationsMarkdown}${applicationCorrectionsMarkdown}${applicationRejectionTextMarkdown}${pasteRejectionTraceMarkdown}${applicationOutputMarkdown}${(isFullReport || reportCodes.has('APPLINK')) ? callReportSource('application', 'savedApplicationLinkDiagnosticsMarkdown') || '' : ''}${jobLinkMarkdown}${jobSearchDateHistoryMarkdown}${jobCoordinatorMarkdown}${jobRecoveryOfferMarkdown}${jobRecoveryMarkdown}${issueReporterDraftMarkdown}${jobsPipelineMarkdown}${marketplacePipelineMarkdown}${marketplaceModuleRollupMarkdown}${sellHubPriceDropRollupMarkdown}${sessionPersistenceMarkdown}${marketplaceSessionsMarkdown}${jobSessionsMarkdown}${verifyTimingMarkdown}${authWindowMarkdown}${(isFullReport || reportCodes.has('BTABS')) ? browserTabRestoreDiagnosticsMarkdown() : ''}${scraperAdaptationMarkdown}${activeEditableMarkdown}${lastSaveErrorMarkdown}${nodeDiagMarkdown}${mediaMarkdown}${imageMarkdown}
+${buildRendererCrashMarkdown(app.getPath('userData'))}${(isFullReport || reportCodes.has('WSIO') || reportCodes.has('SAVE')) ? workspaceIoDiagnosticsMarkdown() : ''}${(isFullReport || reportCodes.has('PERF')) ? performanceDiagnosticsMarkdown(payload.perf) : ''}${buildFreshnessMarkdown}${pointerProbeMarkdown}${persistedWorkspaceMarkdown}${missingPreviewRelinkMarkdown}${activeTasksMarkdown}${aiConfigMarkdown}${jobsConfigMarkdown}${jobCompletionAssessmentMarkdown}${jobBoardDiagnosticsMarkdown}${jobCompensationMarkdown}${officialPostingMarkdown}${officialPostingDiscoveryMarkdown}${nonApiHandoffMarkdown}${(isFullReport || reportCodes.has('CLAUDEPAUSE')) ? claudePauseDiagnosticsMarkdown({ current: claudeUsageLimit() }) : ''}${pasteHandoffMarkdown}${applicationCitationsMarkdown}${applicationCorrectionsMarkdown}${applicationRejectionTextMarkdown}${pasteRejectionTraceMarkdown}${applicationOutputMarkdown}${(isFullReport || reportCodes.has('APPLINK')) ? callReportSource('application', 'savedApplicationLinkDiagnosticsMarkdown') || '' : ''}${jobLinkMarkdown}${jobSearchDateHistoryMarkdown}${jobCoordinatorMarkdown}${jobRecoveryOfferMarkdown}${jobRecoveryMarkdown}${issueReporterDraftMarkdown}${jobsPipelineMarkdown}${sessionPersistenceMarkdown}${jobSessionsMarkdown}${verifyTimingMarkdown}${authWindowMarkdown}${(isFullReport || reportCodes.has('BTABS')) ? browserTabRestoreDiagnosticsMarkdown() : ''}${scraperAdaptationMarkdown}${activeEditableMarkdown}${lastSaveErrorMarkdown}${nodeDiagMarkdown}${mediaMarkdown}${imageMarkdown}
 `;
 
   const events = payload.eventLogs || [];

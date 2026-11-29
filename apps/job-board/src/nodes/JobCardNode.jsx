@@ -541,7 +541,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
   const queuedApplicationRun = moduleRunSnapshot.queued.find((entry) => entry.nodeId === id && entry.kind === 'application');
   // Application handoffs queue in their own 'application' lane (see
   // generateApplication) so a full-capacity set of Generate clicks never waits behind an
-  // unrelated marketplace run. moduleRunSnapshot.active prefers the shared
+  // unrelated run. moduleRunSnapshot.active prefers the shared
   // 'global' lane whenever it is occupied, so it is not reliably this card's
   // active entry; activeRuns carries one active entry per lane instead.
   const activeApplicationRun = moduleRunSnapshot.activeRuns?.some((entry) => entry.nodeId === id && entry.kind === 'application');
@@ -1567,8 +1567,8 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
         kind: 'application',
         // A dedicated lane keeps Generate clicks queuing only behind other
         // application creations (and the slot check below), instead of
-        // behind the default 'global' lane shared with SellHub marketplace
-        // runs (see moduleRunQueue.js — lanes are independently FIFO with
+        // behind the default 'global' lane (see moduleRunQueue.js — lanes are
+        // independently FIFO with
         // capacity 1).
         lane: 'application',
         label: `${documentScope === 'cover' ? 'Cover letter' : documentScope ? 'Résumé' : 'Résumé and cover letter'}: ${applicationLabel}`,

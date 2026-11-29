@@ -1,4 +1,4 @@
-import { LOCATION_TREATMENT, PLATFORM_AUTH_COOKIES, assert, buildJobsPipelineSnapshot, classifyGlassdoorLookupFailure, decodeHtmlEntities, deriveLocationParam, describeGlassdoorLocationFailure, describeLocationTreatment, detectLanguage, englishShare, explicitSalaryCurrency, filterNonEnglishJobs, filterProvablyOutsideCountryScope, foldVerificationSample, formatSalaryCurrencyLabel, getJobsTelemetry, getSellMonitorConfig, glassdoorCachedLocationUsable, glassdoorDateFilterReapplyUrl, glassdoorLookupAttemptIsTransient, glassdoorRequestedCountry, glassdoorUrlHasLocationId, glassdoorLocationProof, isGlassdoorCanonicalResultsUrl, parseClaimedResultTotal, zipRecruiterSearchPageNumber, shouldTryZipRecruiterDirectContinuation, REVEAL_STABLE_PASSES, hasMojibake, indeedHostForLocation, inferSalaryCurrency, normalizeJobMarkup, normalizeJobsMarkup, orderByVerification, pickGlassdoorLocation, recordJobsSourceScope, repairJobsMojibake, repairMojibake, stripHtmlToText, summarizeGlassdoorLookupAttempts, summarizeJobLanguages, summarizeLocationAdherence, upgradeGlassdoorCountryRootCache, validateGlassdoorLocationPick, verificationScore } from '../test-dependencies.js';
+import { LOCATION_TREATMENT, PLATFORM_AUTH_COOKIES, assert, buildJobsPipelineSnapshot, classifyGlassdoorLookupFailure, decodeHtmlEntities, deriveLocationParam, describeGlassdoorLocationFailure, describeLocationTreatment, detectLanguage, englishShare, explicitSalaryCurrency, filterNonEnglishJobs, filterProvablyOutsideCountryScope, foldVerificationSample, formatSalaryCurrencyLabel, getJobsTelemetry, glassdoorCachedLocationUsable, glassdoorDateFilterReapplyUrl, glassdoorLookupAttemptIsTransient, glassdoorRequestedCountry, glassdoorUrlHasLocationId, glassdoorLocationProof, isGlassdoorCanonicalResultsUrl, parseClaimedResultTotal, zipRecruiterSearchPageNumber, shouldTryZipRecruiterDirectContinuation, REVEAL_STABLE_PASSES, hasMojibake, indeedHostForLocation, inferSalaryCurrency, normalizeJobMarkup, normalizeJobsMarkup, orderByVerification, pickGlassdoorLocation, recordJobsSourceScope, repairJobsMojibake, repairMojibake, stripHtmlToText, summarizeGlassdoorLookupAttempts, summarizeJobLanguages, summarizeLocationAdherence, upgradeGlassdoorCountryRootCache, validateGlassdoorLocationPick, verificationScore } from '../test-dependencies.js';
 import { normalizeCountry, normalizeLocationInput } from '../../shared/src/utils/jobLocation.js';
 
 // Synthetic sections long enough to stand alone as a language-detection chunk.
@@ -18,17 +18,6 @@ export default [
       assert(inferredUS?.currency === 'USD' && inferredUS.inferred, 'a currency-less listing uses the US job location');
       assert(formatSalaryCurrencyLabel('$90,000/yr', 'Remote') === 'Currency not specified', 'unresolved remote locations are not guessed');
       return { explicit: 3, inferred: 2 };
-    },
-  },
-{
-    name: 'auth-cookie contract: Reverb uses active credentials cookie, not historical marker',
-    run: () => {
-      const reverb = PLATFORM_AUTH_COOKIES.reverb || [];
-      assert(reverb.includes('user_credentials'), 'Reverb should auto-detect its signed credentials cookie');
-      assert(!reverb.includes('has_logged_in'), 'Reverb historical login marker must not count as an active session');
-      const config = getSellMonitorConfig('reverb');
-      assert(config?.verifyUrl === 'https://reverb.com/my/selling/listings', 'Reverb should participate in verified selling-session checks');
-      return { ok: true, reverb, verifyUrl: config.verifyUrl };
     },
   },
   {

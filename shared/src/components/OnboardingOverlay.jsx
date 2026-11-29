@@ -68,7 +68,7 @@ const ALL_STEPS = [
           {[
             { icon: '🔍', label: 'Multi-source search', desc: `${ACTIVE_JOB_SOURCES.length} job boards at once` },
             { icon: '🎯', label: 'Smart scoring', desc: 'AI ranks every match' },
-            { icon: '💰', label: 'Price research', desc: 'eBay, Amazon, Mercari' },
+            { icon: '📋', label: 'Application tracking', desc: 'Every application in one place' },
             { icon: '✉️', label: 'Cover letters', desc: 'One-click generation' },
           ].map(item => (
             <div key={item.label} className="onboarding-card rounded-lg p-3 text-center">

@@ -1,4 +1,4 @@
-// Which drag cue a hub (jobhub / sellhub) paints while something hovers it.
+// Which drag cue a hub (jobhub) paints while something hovers it.
 //
 // Pure so the accept/refuse policy is unit-testable without a renderer —
 // HubContainer.jsx owns only the styling of whatever this returns, and the

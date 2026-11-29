@@ -21,8 +21,8 @@ const MAIN_KIND_REASONS = Object.freeze({
   'save-compress-failed': Object.freeze(['timeout', 'exit', 'no-result', 'other']),
 });
 // Node type words a receipt may name; the window sends the same list.
-const SENT_LARGEST = new Set(['document', 'text', 'group', 'link', 'jobcard', 'jobhub', 'jobboard', 'sellhub',
-  'marketplacecard', 'marketplacestatus', 'compsourcecard', 'jobsourcecard', 'jobgroup', 'part', 'other']);
+const SENT_LARGEST = new Set(['document', 'text', 'group', 'link', 'jobcard', 'jobhub', 'jobboard',
+  'jobsourcecard', 'jobgroup', 'part', 'other']);
 // Kinds stamped when the stall was reported, which is just after it ended.
 const ENDED_KINDS = new Set(['main-stall', 'stall']);
 const KEEP_PER_KIND = 30;

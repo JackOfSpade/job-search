@@ -6,8 +6,7 @@ import { createSourceProgressRunGuard, mergeSourceProgress } from '../utils/sour
  * backend and shape them into a `{ [sourceId]: { status, count, warning } }`
  * map that hub UIs render against.
  *
- * Both Job Search Module (job boards) and SellHub (comp sources) emit the same
- * payload shape: `{ nodeId, sourceId, status, count, warning }`. The
+ * The Job Search Module (job boards) emits this payload shape: `{ nodeId, sourceId, status, count, warning }`. The
  * `warning` field is sticky — completion events sometimes omit it even when
  * an earlier scrape-progress event carried one, so we preserve the last
  * known warning per source until explicitly overwritten.

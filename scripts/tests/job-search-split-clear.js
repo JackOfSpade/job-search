@@ -430,7 +430,7 @@ export default [
       assert.strictEqual(getHubDropLockReason({ ...cleared, data: { hubState: 'done' } }), 'started');
       assert.strictEqual(getHubDropLockReason({ ...cleared, data: { hubState: 'error', scoredJobs: JOBS } }), 'started');
       assert.strictEqual(getHubDropLockReason({ ...cleared, data: { hubState: 'scoring', scoredJobs: JOBS } }), 'busy');
-      assert.strictEqual(getHubDropLockReason({ type: 'sellhub', data: { hubState: 'done', scoredJobs: JOBS, savedJobsCareerClearedAt: 1 } }), 'started');
+      assert.strictEqual(getHubDropLockReason({ type: 'document', data: {} }), 'unsupported');
       assert.strictEqual(getHubDropLockReason({ type: 'jobhub', data: {} }), null);
     },
   },

@@ -7,8 +7,6 @@ import { handleSafe } from './ipcUtils.js';
 import { logger } from '../logger.js';
 import {
   openLoginWindow,
-  getSellMonitorPlatforms,
-  getSellMonitorConfig,
   getJobLoginPlatforms,
   getJobLoginConfig,
   fetchHtmlClean,
@@ -21,8 +19,7 @@ import {
   getBrowserSessionResetBlocker,
 } from './stealthBrowser.js';
 import { detectAntiBotSignal } from './antiBotDetector.js';
-import { PLATFORM_AUTH_COOKIES, isInlineLoginPlatform, NATIVE_LOGIN_PLATFORMS, isLoginUrlPath, nativeLoginNeedsHttpReverify } from './browser/authWindows.js';
-import { shouldUseNativeRead } from './browser/nativeChromeReader.js';
+import { PLATFORM_AUTH_COOKIES, NATIVE_LOGIN_PLATFORMS, isLoginUrlPath, nativeLoginNeedsHttpReverify } from './browser/authWindows.js';
 import { tryGetStore } from './settings.js';
 import { withSharedProfileLock } from './sharedProfileLock.js';
 import { htmlToText } from 'html-to-text';
@@ -32,14 +29,13 @@ import { runRollingWorkers } from '../../src/utils/handoffScheduler.js';
 // it's an auth-check network bound (fixed).
 const SESSION_VERIFY_TIMEOUT_MS = 25000;
 
-// Visible-text tokens that appear only once a seller is logged in. Used PURELY to
+// Visible-text tokens that appear only once a user is logged in. Used PURELY to
 // FLAG (never gate) a connected verdict that may actually be a client-rendered SSR
 // shell — see the ambiguousShell diagnostic at the connected return below.
-const LOGGED_IN_BODY_TOKENS = ['sign out', 'log out', 'my listings', 'your listings', 'selling dashboard', 'seller hub', 'account settings'];
+const LOGGED_IN_BODY_TOKENS = ['sign out', 'log out', 'account settings'];
 const AMBIGUOUS_SHELL_MAX_BYTES = 30000;
 const DEFAULT_SOFT_WALL_SIGNALS = [
   'sign in to your account',
-  'sign in to ebay',
   'sign in to continue',
   'please sign in',
   'log in to your account',
@@ -55,7 +51,7 @@ const DEFAULT_SOFT_WALL_SIGNALS = [
 // the startup verify already KEEPS PRIOR status on an inconclusive (anti-bot)
 // verdict (verifyAllPlatforms `keepPrior`), but with a purely in-memory cache the
 // "prior" was empty every launch, so any platform whose verify got intermittently
-// anti-bot-walled (eBay captcha, Mercari reload-loop, Swappa CF) showed up as
+// anti-bot-walled (e.g. Indeed captcha, LinkedIn reload-loop, Glassdoor CF) showed up as
 // "needs login" on EVERY restart even though the session was alive — forcing
 // constant re-logins (the reported pain). Restoring the prior connected status
 // lets the existing inconclusive-preserve logic survive restarts. A DEFINITIVE
@@ -64,7 +60,7 @@ const DEFAULT_SOFT_WALL_SIGNALS = [
 // STATUS_CACHE_MAX_AGE_MS so a long-dead session can't linger forever.
 const _statusCache = {};
 
-const STATUS_CACHE_STORE_KEY = 'marketplaceSessionCache';
+const STATUS_CACHE_STORE_KEY = 'jobPlatformSessionCache';
 const STATUS_CACHE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 let _statusCacheLoaded = false;
 
@@ -175,13 +171,13 @@ export function isConfirmedDisconnectedVerdict(verdict) {
  * callers should use isConfirmedDisconnectedVerdict before gating work.
  */
 // Anti-bot codes raised from page text alone that a real sign-in page also
-// matches. See the use in verifySellMonitorLogin.
+// matches. See the use in verifyPlatformLogin.
 const LOGIN_PAGE_COPY_ANTIBOT_CODES = new Set(['rate-limited', 'sign-in-wall']);
 export function isLoginPageCopyAntiBot(antiBotCode, finalUrl) {
   return LOGIN_PAGE_COPY_ANTIBOT_CODES.has(String(antiBotCode || '')) && isLoginUrlPath(String(finalUrl || '').toLowerCase());
 }
 
-export async function verifySellMonitorLogin(platformId, { signal = null } = {}) {
+export async function verifyPlatformLogin(platformId, { signal = null } = {}) {
   // Outer try/catch so any unforeseen exception (Chrome failed to launch,
   // module import error, network stack panic) becomes a verdict instead
   // of bubbling up. Without this, the open-login-window handler's catch
@@ -196,7 +192,7 @@ export async function verifySellMonitorLogin(platformId, { signal = null } = {})
       trace: { target: null, aborted: true },
     });
     if (signal?.aborted) return abortedVerdict();
-    const config = getSellMonitorConfig(platformId) || getJobLoginConfig(platformId);
+    const config = getJobLoginConfig(platformId);
     // Prefer verifyUrls / verifyUrl (universal logged-in pages like /my/account)
     // over sellerUrl. Some job boards split auth by host, so a profile URL can
     // look connected while the job-search host is logged out.
@@ -208,7 +204,7 @@ export async function verifySellMonitorLogin(platformId, { signal = null } = {})
     }
 
     // Cookie-first verification (opt-in via config.verifyViaCookie). For SPA
-    // platforms whose logged-in content is CLIENT-rendered (AptDeco: /sell/new's
+    // platforms whose logged-in content is CLIENT-rendered (a SPA whose
     // SSR shell shows "Already have an account? Sign in" and only swaps in the
     // account UI after an async client auth check), the body-text sniff below
     // races that swap and false-reads a logged-in user as logged out. A non-empty
@@ -257,10 +253,10 @@ export async function verifySellMonitorLogin(platformId, { signal = null } = {})
       let r;
       try {
         // fetchHtmlClean (not fetchHtmlAuthed) — the latter installs request
-        // interception that aborts every image, which marketplaces' anti-bot
+        // interception that aborts every image, which job sites' anti-bot
         // systems flag and respond to with a login wall even for fully-
         // authenticated sessions. The clean path uses the same persistent
-        // cookies but loads images normally so eBay/etc don't fingerprint us
+        // cookies but loads images normally so sites don't fingerprint us
         // as a bot.
         r = await fetchHtmlClean(target, {
           timeoutMs: config?.verifyTimeoutMs || SESSION_VERIFY_TIMEOUT_MS,
@@ -287,7 +283,7 @@ export async function verifySellMonitorLogin(platformId, { signal = null } = {})
 
       const visibleText = stripTags(r.html || '');
       lastVisibleText = visibleText;
-      // Capture the raw <title> (the smoking gun for SPA shells: a logged-out Mercari
+      // Capture the raw <title> (the smoking gun for SPA shells: a logged-out SPA
       // /mypage serves the generic SEO title). Extracted before stripTags, bounded.
       const pageTitle = (String(r.html || '').match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '')
         .replace(/\s+/g, ' ').trim().slice(0, 160);
@@ -312,8 +308,8 @@ export async function verifySellMonitorLogin(platformId, { signal = null } = {})
       // An ANTI-BOT challenge (Cloudflare/Turnstile/captcha/etc.) on the verify URL
       // is NOT proof of logout — it means the bot wall blocked our HEADLESS request,
       // which it does intermittently even for a genuinely live session (confirmed on
-      // Swappa: the same session that 403s here scrapes its hub fine minutes later).
-      // Checked at ANY status, not just 401/403: eBay 200-REDIRECTS the verify to
+      // one site: the same session that 403s here scrapes its hub fine minutes later).
+      // Checked at ANY status, not just 401/403: a site 200-REDIRECTS the verify to
       // /splashui/captcha ("Security Measure — please verify yourself"), which the old
       // 401/403-only guard missed → it fell through to the "expected URL" check and
       // HARD-flipped a logged-in user to needs-login, trapping them in a re-login loop
@@ -342,10 +338,10 @@ export async function verifySellMonitorLogin(platformId, { signal = null } = {})
       // (both logged-in and anonymous). Accepting it as "connected" would mask
       // expired cookies permanently. Treat as unverifiable rather than connected.
       if (r.status === 404) {
-        return { connected: false, reason: `Verify URL returned 404 at ${target} — the URL may have changed on the platform's side. Update verifyUrl in JOB_LOGIN_PLATFORMS / SELL_MONITOR_PLATFORMS.`, trace: { target, checks: traces } };
+        return { connected: false, reason: `Verify URL returned 404 at ${target} — the URL may have changed on the platform's side. Update verifyUrl in JOB_LOGIN_PLATFORMS.`, trace: { target, checks: traces } };
       }
       // Any OTHER ≥400 (401/403/404 handled above) is NOT a confirmable logged-in
-      // response — e.g. AptDeco serves its "Human Verification" anti-bot wall as HTTP
+      // response — e.g. one site serves its "Human Verification" anti-bot wall as HTTP
       // 405. Without this, a 405 falls through to the connected:true DEFAULT below
       // (the reported false positive). Treat as INCONCLUSIVE (keep prior) so a
       // transient wall / error response can't flip a live session, and never assert
@@ -404,7 +400,7 @@ export async function verifySellMonitorLogin(platformId, { signal = null } = {})
     }
     // Diagnostic-only (NEVER gates the verdict): connected here is a DEFAULT reached
     // because no negative check matched. For an SPA that client-renders its login form
-    // over a generic SSR shell (Mercari at /mypage), the login bodySignal can race the
+    // over a generic SSR shell (at /mypage), the login bodySignal can race the
     // render and miss while the URL stays on-host — so we default to connected with NO
     // positive logged-in evidence. Flag when the body shows no logged-in marker and the
     // HTML is shell-sized, so the bug report surfaces a possible false-positive
@@ -423,7 +419,7 @@ export async function verifySellMonitorLogin(platformId, { signal = null } = {})
       },
     };
   } catch (e) {
-    logger.error(`[Accounts] verifySellMonitorLogin unexpected error for ${platformId}:`, e);
+    logger.error(`[Accounts] verifyPlatformLogin unexpected error for ${platformId}:`, e);
     return {
       connected: false,
       inconclusive: true, // an unforeseen throw is not evidence of logout — keep prior status
@@ -510,32 +506,15 @@ export function isTrustedNativeLoginResult(platformId, result) {
   // Google: the landed URL alone is not cached as connected; the HTTP verify
   // proves the scraping browser can read the session the native window wrote.
   if (nativeLoginNeedsHttpReverify(platformId)) return false;
-  // Inline-login platforms (mercari) serve the login FORM at the same URL as the
-  // success marker, so historically a native auto-detect couldn't be trusted (a
-  // title-render race could fire 'auto-detected' on the logged-out inline form) and we
-  // routed to the HTTP verify. That no longer holds for a CDP-WALLED platform:
-  //   (a) the login window now opens at the DEDICATED /login/ page (not the auth-gated
-  //       hub), so auto-detect fires only AFTER a real post-login redirect to /mypage
-  //       with a SETTLED, non-logged-out title — which isNativeLoginSuccess re-confirms
-  //       below (it rejects an empty/loading title and any logged-out title), and
-  //   (b) the HTTP verify WEDGES in mercari's anti-bot reload loop (page.content() times
-  //       out) → inconclusive → "keep prior (not connected)", so a user who JUST
-  //       completed Google-SSO + 2FA and landed on /mypage is told they're still logged
-  //       out (the reported "mercari shows not logged in even after logging in").
-  // So trust the title-validated native result when the HTTP verify can't help
-  // (shouldUseNativeRead = CDP-walled); a hypothetical inline-login platform whose CDP
-  // verify actually works still routes to it. The native READ during Check All is the
-  // backstop that catches any rare false-positive (it waits at a login screen).
-  if (isInlineLoginPlatform(platformId) && !shouldUseNativeRead(platformId)) return false;
   // Re-validate the landed URL against the platform's success markers (generic —
   // was hardcoded to indeed). `auto-detected` is only emitted after the native
   // poll already matched isNativeLoginSuccess, so this is a belt-and-suspenders
-  // confirmation that also covers any new native platform (swappa → /my/swappa).
+  // confirmation that also covers any new native platform.
   return isNativeLoginSuccess(platformId, result.currentUrl, result.title);
 }
 
 export function buildTrustedNativeLoginVerdict(platformId, result) {
-  const pageKind = getSellMonitorConfig(platformId) ? 'marketplace account page' : 'job-platform account page';
+  const pageKind = 'job-platform account page';
   return {
     connected: true,
     reason: `Native Chrome reached logged-in ${platformId} ${pageKind} at ${result.currentUrl}.`,
@@ -556,32 +535,6 @@ export function buildTrustedNativeLoginVerdict(platformId, result) {
       }],
     },
   };
-}
-
-async function verifySellMonitorLoginWithPostLoginRetry(platformId, { nativeResult = null, signal = null } = {}) {
-  let verdict = await verifySellMonitorLogin(platformId, { signal });
-  const shouldRetry = isInlineLoginPlatform(platformId)
-    && nativeResult?.nativeChrome
-    && nativeResult?.result === 'auto-detected'
-    && !verdict.connected
-    && verdict.inconclusive
-    && !signal?.aborted;
-  if (!shouldRetry) return verdict;
-
-  logger.warn(`[Accounts] ${platformId} post-login verify inconclusive after native auto-detect (${verdict.reason}) — retrying once after cookies/render settle`);
-  await new Promise(resolve => setTimeout(resolve, 1500));
-  const retry = await verifySellMonitorLogin(platformId, { signal });
-  retry.trace = {
-    ...(retry.trace || {}),
-    postLoginRetry: true,
-    firstAttempt: {
-      connected: verdict.connected,
-      inconclusive: verdict.inconclusive,
-      reason: verdict.reason,
-      trace: verdict.trace,
-    },
-  };
-  return retry;
 }
 
 async function completeLoginWindowVerification(platformId, result, { signal = null } = {}) {
@@ -679,7 +632,7 @@ async function completeLoginWindowVerification(platformId, result, { signal = nu
     return { ...(result || {}), connected: true, reason: verdict.reason };
   }
 
-  const verdict = await verifySellMonitorLoginWithPostLoginRetry(platformId, { nativeResult: result, signal });
+  const verdict = await verifyPlatformLogin(platformId, { signal });
   // An inconclusive verify (timed out / errored before reading the page)
   // right after the window closed is NOT proof the login failed — caching
   // not-connected here would bounce a just-logged-in user straight back to
@@ -745,7 +698,7 @@ function buildTrustedPuppeteerLoginVerdict(platformId, result) {
 // the renderer via the notify callback so hub nodes can block drops until their
 // relevant platforms are confirmed.
 //
-// Runs with a bounded-concurrency pool. verifySellMonitorLogin opens tabs in the
+// Runs with a bounded-concurrency pool. verifyPlatformLogin opens tabs in the
 // one shared stealth browser, so verifier workers can run concurrently with each
 // other. A visible login flow is different: it must close the headless browser and
 // take exclusive ownership of the shared userDataDir, so queued verifier workers
@@ -794,20 +747,18 @@ function finishPlatformVerification(platformId, notify) {
   }
 }
 
-// Each app checks only the logins it uses: marketplaces in Infinite Canvas,
-// job sites in Job Search (shared/src/utils/appRoleRules.js). With no role named
-// (tests, an unpackaged run) both are checked, as before the apps were split.
+// Each app checks only the logins it uses: job sites in Job Search
+// (shared/src/utils/appRoleRules.js). With no role named (tests, an unpackaged
+// run) they are always checked, as before the apps were split.
 function startupVerifyPlatformIds() {
   return {
-    sellIds: appHas('marketplace') ? getSellMonitorPlatforms().map(platform => platform.id) : [],
     jobIds: appHas('jobSearch') ? getJobLoginPlatforms().map(platform => platform.id) : [],
   };
 }
 
 export function schedulePlatformVerification() {
-  const { sellIds: scheduledSellIds, jobIds: scheduledJobIds } = startupVerifyPlatformIds();
+  const { jobIds: scheduledJobIds } = startupVerifyPlatformIds();
   const platformIds = [
-    ...scheduledSellIds,
     ...scheduledJobIds,
   ];
   beginPlatformVerification(platformIds);
@@ -847,8 +798,8 @@ export async function verifyAllPlatforms({ notify = () => {} } = {}) {
   // it created the current generation.
   const stealthBefore = getStealthBrowserInfo();
 
-  const { sellIds, jobIds } = startupVerifyPlatformIds();
-  const allIds  = [...sellIds, ...jobIds];
+  const { jobIds } = startupVerifyPlatformIds();
+  const allIds  = [...jobIds];
 
   // Reuse deferreds created by schedulePlatformVerification() during the 2.5s
   // renderer-mount grace period. Direct/test callers that did not pre-schedule
@@ -873,28 +824,6 @@ export async function verifyAllPlatforms({ notify = () => {} } = {}) {
       });
       return;
     }
-    // CDP-walled on BOTH axes (native LOGIN + native READ) = swappa, mercari: their
-    // login delegates to Google SSO / CF Turnstile (loops under CDP) AND their hub
-    // reads 403/wedge under CDP. A CDP startup verify can therefore only WEDGE (the
-    // reported mercari 35s anti-bot reload-loop that made startup verify the long pole
-    // and stalled the first Check All) or return an unreliable verdict — it tells us
-    // nothing the native read won't establish authoritatively during Check All. Skip it
-    // and keep the prior disk-cached status (loadPersistedStatusCache already restored
-    // last session's connected state). Gated on shouldUseNativeRead (darwin) so a
-    // non-macOS host — where there is no native read to own login state — still verifies.
-    // eBay is deliberately NOT skipped: it is native-READ but its login verify works
-    // (auto-detects via DOM signal, doesn't wedge), so its startup verify stays useful.
-    if (NATIVE_LOGIN_PLATFORMS.has(platformId) && shouldUseNativeRead(platformId)) {
-      const connected = _statusCache[platformId]?.connected ?? false;
-      logger.info(`[Accounts] Startup verify skipping ${platformId} — CDP-walled native-login+native-read platform; native read owns login state during Check All (kept prior: ${connected ? 'connected' : 'not connected'})`);
-      finishPlatformVerification(platformId, notify);
-      durations.push({
-        platformId, ms: 0, connected, skipped: true,
-        outcome: 'skipped-native',
-        reason: 'native read owns login state',
-      });
-      return;
-    }
     // A platform whose site refuses this check's own browser (headless, stealth
     // plugin, canned user agent) with an anti-bot wall on every start. The
     // check then gives no answer, and it presents a second, refused fingerprint
@@ -902,7 +831,7 @@ export async function verifyAllPlatforms({ notify = () => {} } = {}) {
     // only a login-window result updates for such a platform. Its saved time
     // is not refreshed here (nothing was confirmed), so it still lapses after
     // STATUS_CACHE_MAX_AGE_MS, exactly as it did while every check was walled.
-    if ((getSellMonitorConfig(platformId) || getJobLoginConfig(platformId))?.startupVerify === 'skip-walled') {
+    if (getJobLoginConfig(platformId)?.startupVerify === 'skip-walled') {
       const connected = _statusCache[platformId]?.connected ?? false;
       logger.info(`[Accounts] Startup verify skipping ${platformId} — the site refuses this check's browser, so it gives no answer (kept prior: ${connected ? 'connected' : 'not connected'})`);
       finishPlatformVerification(platformId, notify);
@@ -927,7 +856,7 @@ export async function verifyAllPlatforms({ notify = () => {} } = {}) {
         // lifetime so that handoff cannot detach an in-flight verification tab.
         try {
           hardTimer = setTimeout(() => verifyAbort.abort(new Error(timeoutReason)), VERIFY_HARD_TIMEOUT_MS);
-          return await verifySellMonitorLogin(platformId, { signal: verifyAbort.signal });
+          return await verifyPlatformLogin(platformId, { signal: verifyAbort.signal });
         } finally {
           if (hardTimer) clearTimeout(hardTimer);
         }
@@ -935,7 +864,7 @@ export async function verifyAllPlatforms({ notify = () => {} } = {}) {
       const ms = Date.now() - startedAt;
       // Don't cache a not-connected verdict that's really a browser TEARDOWN: if the
       // user opens a login/captcha window mid-verify, closeStealthBrowser() kills
-      // this verify tab and verifySellMonitorLogin returns connected:false with a
+      // this verify tab and verifyPlatformLogin returns connected:false with a
       // "target/session closed" reason. Caching that flashes a false "not connected";
       // skip the write so the prior status stands and the next verify re-checks.
       const closedRe = /target closed|session closed|connection closed|browser (?:has )?disconnected|protocol error/i;
@@ -1071,7 +1000,7 @@ export function getActiveLoginFlowInfo() {
 export async function runPlatformLoginFlow(platformId, sender, { signal = null } = {}) {
   // Always open the login window — even when the cache says connected.
   // The cache-shortcut (re-verify silently, skip window) was removed because
-  // stale cookies can make verifySellMonitorLogin return a false positive,
+  // stale cookies can make verifyPlatformLogin return a false positive,
   // leaving the user with no way to force a fresh browser login from the UI.
 
   // Single-flight: if a login flow for this platform is already in flight
@@ -1100,8 +1029,8 @@ export async function runPlatformLoginFlow(platformId, sender, { signal = null }
       // how a user forces a fresh login), so unconditionally caching
       // connected:false here used to flip an already-logged-in platform to
       // "needs login" purely because Chrome hiccuped on THIS attempt — which
-      // then trips the hard login preflight and blocks price checks on every
-      // in-scope marketplace, not just this one. Mirror the file's own
+      // then trips the hard login preflight and blocks the action on every
+      // in-scope platform, not just this one. Mirror the file's own
       // inconclusive-preserve rule (see verifyAllPlatforms' browser-teardown
       // handling): keep the prior cached connected value, only refreshing the
       // diagnostic trace, and report the verdict as inconclusive so the
@@ -1174,9 +1103,9 @@ export function registerAccountsHandlers() {
   // Check-and-login flow: check session → if not logged in, open login → verify
   // Returns { connected: boolean, platform: string, loginOpened: boolean }
   //
-  // Both pre- and post-login checks use the disk cache + verifySellMonitorLogin
+  // Both pre- and post-login checks use the disk cache + verifyPlatformLogin
   // path — never a cookie-name heuristic, which false-
-  // positives on anonymous tracking cookies (see note on `check-sell-monitor-auth`).
+  // positives on anonymous tracking cookies (see note on `check-job-platform-auth`).
   handleSafe('check-and-login', async (event, { platformId }, signal) => {
     // Step 1: Quick cache lookup. If we already have a positive verdict
     // from a prior verified login, trust it and skip Chrome entirely.
@@ -1198,24 +1127,15 @@ export function registerAccountsHandlers() {
     return { platform: platformId, connected: !!verified.connected, loginOpened: true, reason: verified.reason, ...(verified.inconclusive ? { inconclusive: true } : {}) };
   });
 
-  // ── Sell Monitor Auth (moved from marketplace.js — these are auth concerns) ──
+  // ── Job Platform Auth ──────────────────────────────────────────────────────
 
-  // Before sell monitoring: check if the user is logged into the platform.
-  // Returns { platform, connected, name, sellerUrl }
-  //
+  // Check whether the user is logged into a job platform.
   // Truth source is the disk cache, populated only by a successful
-  // openLoginWindow flow. The previous implementation called
-  // getSessionStatus(), which matched any cookie whose name contains
-  // 'session' / 'token' / 'auth' — that returned true on first visit for
-  // most marketplaces because Mercari / eBay / etc. drop anonymous
-  // tracking cookies with exactly those names. Users who'd never logged
-  // in were shown as "Logged in." Now we only trust events the app
-  // actually witnessed.
-  handleSafe('check-sell-monitor-auth', async (_event, { platformId }) => {
-    const config = getSellMonitorConfig(platformId);
-    if (!config) {
-      return { platform: platformId, connected: false, error: 'Unknown platform' };
-    }
+  // openLoginWindow flow. A cookie-name heuristic would false-positive on
+  // anonymous tracking cookies; this only trusts events the app witnessed.
+  handleSafe('check-job-platform-auth', async (_event, { platformId }) => {
+    const config = getJobLoginConfig(platformId);
+    if (!config) return { platform: platformId, connected: false, error: 'Unknown platform' };
     await waitForPendingPlatformVerification([platformId]);
     const cache = await readStatusCache();
     const cached = cache[platformId];
@@ -1228,28 +1148,6 @@ export function registerAccountsHandlers() {
       // through any later connected:true write (see writeStatusCache) — lets a
       // "why did this ever say not connected" question be answered even when
       // the platform currently reads connected.
-      lastNegative: cached?.lastNegative || null,
-      name: config.name,
-      sellerUrl: config.sellerUrl,
-    };
-  });
-
-  // ── Job Platform Auth ──────────────────────────────────────────────────────
-
-  // Check whether the user is logged into a job platform.
-  // Truth source is the disk cache (same as sell monitor auth).
-  handleSafe('check-job-platform-auth', async (_event, { platformId }) => {
-    const config = getJobLoginConfig(platformId);
-    if (!config) return { platform: platformId, connected: false, error: 'Unknown platform' };
-    await waitForPendingPlatformVerification([platformId]);
-    const cache = await readStatusCache();
-    const cached = cache[platformId];
-    return {
-      platform: platformId,
-      connected: !!cached?.connected,
-      lastConfirmedAt: cached?.ts || null,
-      lastReason: cached?.lastReason || null,
-      // See check-sell-monitor-auth above — same preserved-negative-verdict field.
       lastNegative: cached?.lastNegative || null,
       name: config.name,
     };

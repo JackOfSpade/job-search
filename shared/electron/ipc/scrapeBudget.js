@@ -99,7 +99,7 @@ export function deriveTimeoutBudget(stats, seed) {
 /**
  * Resolve the working hard-timeout for a source from its learned history.
  *
- * @param {string} key            stable source id (e.g. 'ebay-sold', 'indeed', 'linkedin-api')
+ * @param {string} key            stable source id (e.g. 'indeed', 'linkedin-api')
  * @param {number} seedTimeoutMs  the configured timeout — treated as the ABSOLUTE ceiling
  * @returns {{ timeoutMs:number, firstBeatMs:number, learned:boolean }}
  */

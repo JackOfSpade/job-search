@@ -1160,7 +1160,7 @@ export function registerSearchHandlers(ctx) {
     const sourceTaskIds = {};
     // First scrape URL per source — sent on completion events so the source
     // card's Solve button has a target to open in the cookie-sharing browser
-    // (mirrors marketplace's CompSourceCardNode `progress.url` flow).
+    // (it carries the source's `progress.url`).
     const sourceFirstUrl = {};
     const sourceBlockedUrls = {}; // sourceId → [url, ...] in task order
     const taskUrlById = {};       // task id → its scrape URL (for sequential solve)
@@ -3519,8 +3519,7 @@ export function registerSearchHandlers(ctx) {
       `[Jobs] ${kept.length} new jobs (raw=${relevanceFunnel.raw}, relevanceDropped=${relevanceFunnel.relevanceDropped}, windowEligible=${windowEligible.length}, ageDropped=${ageDropped}, afterDedup=${deduped.length}, dedupDropped=${Math.max(0, windowEligible.length - deduped.length)}, roleDropped=${roleDropped}, historyDropped=${historyDropped}, finalDedupDropped=${finalDedupDropped}, languageDropped=${languageFilter.dropped.length})`
     );
     // Per-source raw gathered counts (+ strongest warning), for active sources so a
-    // 0 is visible — answers "was this source silently not gathered?" the way the
-    // marketplace funnel does. A 0 WITH a warning is a real miss to investigate; a
+    // 0 is visible — answers "was this source silently not gathered?". A 0 WITH a warning is a real miss to investigate; a
     // clean 0 is genuinely-empty / off-category (e.g. a cinematographer on USAJobs).
     const bySource = {};
     for (const sid of activeSourceIds) {

@@ -81,23 +81,6 @@ function createJobSearchNode(position, extra = {}) {
   };
 }
 
-function createSellHubNode(position, extra = {}) {
-  return {
-    id: generateId(), type: 'sellhub', position,
-    data: { hubState: 'empty', ...extra },
-  };
-}
-
-// Marketplace Status Module — monitors all listings on the canvas via each
-// platform's notification hub. No file drop, no hubState; it derives everything
-// from the marketplace cards already on the canvas + the watch URLs in Settings.
-function createMarketplaceStatusNode(position, extra = {}) {
-  return {
-    id: generateId(), type: 'marketplacestatus', position,
-    data: { ...extra },
-  };
-}
-
 // Job Board: aggregates results from connected Job Search Modules. No file drop
 // and no résumé — its inputs arrive purely through edge connections.
 function createJobBoardNode(position, extra = {}) {
@@ -128,8 +111,6 @@ export const NODE_FACTORIES = {
   jobhub: createJobSearchNode,
   jobboard: createJobBoardNode,
   jobcoordinator: createJobCoordinatorNode,
-  sellhub: createSellHubNode,
-  marketplacestatus: createMarketplaceStatusNode,
 };
 
 // A duplicate never owns the original hub's IPC controller, manual-AI run, or
@@ -290,7 +271,7 @@ export function cloneNode(original, dx = 40, dy = 40) {
 
   // Sanitize transient AI hub states so the clone is not stuck waiting for an
   // IPC response it didn't initiate. Job Search needs its richer run-state
-  // cleanup above; Sell Hub retains its existing draft recovery behavior.
+  // cleanup above.
   if (clone.type === 'jobhub') {
     sanitizeJobHubClone(clone.data);
   } else if (clone.type === 'jobcoordinator') {

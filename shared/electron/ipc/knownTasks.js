@@ -11,11 +11,6 @@
  * single source of truth getKnownTaskIds exposes.
  */
 export const KNOWN_TASKS = new Set([
-  'vision-product-analysis',
-  'price-synthesis-batch',
-  'bundle-price-synthesis',
-  'platform-fit-assessment',
-  'marketplace-hub-scan-batch',
   'career-profile-compile',
   'career-profile-compile-edit',
   'career-profile-clean',

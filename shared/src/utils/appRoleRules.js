@@ -5,8 +5,8 @@
 //
 // 'all' is for tests and an unpackaged run with no role named: every module is
 // available in one window. 'canvas' is the Infinite Canvas app this code was
-// split from (productivity and marketplace only, its own repository); the role
-// is kept so shared rules read the same in both codebases.
+// split from (productivity only, its own repository); the role is kept so shared
+// rules read the same in both codebases, and it now has productivity only.
 //
 // Pure rules only (no Electron, no window), shared by the app process and the
 // window so both agree on what each app may do.
@@ -22,7 +22,7 @@ export const APP_ROLE_NAMES = Object.freeze({
 
 /** One sentence saying what an app is for, shown when it is first opened. */
 export const APP_ROLE_PURPOSE = Object.freeze({
-  canvas: 'Your workspace for notes, documents and selling',
+  canvas: 'Your workspace for notes, documents and files',
   'job-search': 'Search job sites and save every listing as it is read',
   'job-board': 'Score listings as they arrive, review them, and build applications',
   all: 'Search job sites, score what they find, and build applications',
@@ -46,8 +46,6 @@ const FEATURES = Object.freeze({
   jobSearch: ['job-search', 'all'],
   // Job Board modules, job cards, scoring, application bundles.
   jobBoard: ['job-board', 'all'],
-  // Selling modules and marketplace logins.
-  marketplace: ['canvas', 'all'],
   // Documents, notes, links, nested canvases: every app is a canvas.
   productivity: ['canvas', 'job-search', 'job-board', 'all'],
 });
@@ -67,10 +65,6 @@ const MODULE_FEATURE = Object.freeze({
   // Boxes for the other app's modules: a Job Search box lives in the Job Board app, and the reverse.
   jobhublink: 'jobBoard',
   jobboardlink: 'jobSearch',
-  sellhub: 'marketplace',
-  marketplacecard: 'marketplace',
-  marketplacestatus: 'marketplace',
-  compsourcecard: 'marketplace',
 });
 
 export function appRoleAllowsModule(role, nodeType) {
@@ -81,13 +75,11 @@ export function appRoleAllowsModule(role, nodeType) {
 /** Sidebar tabs an app shows, by role. */
 export function appRoleSidebarTabs(role) {
   return [
-    ...(appRoleHas(role, 'marketplace') ? ['sell'] : []),
     ...(appRoleHas(role, 'jobSearch') || appRoleHas(role, 'jobBoard') ? ['jobs'] : []),
-    ...(appRoleHas(role, 'marketplace') ? ['dashboard'] : []),
   ];
 }
 
-/** Job-site and marketplace logins an app verifies at startup: only its own. */
+/** Job-site logins an app verifies at startup: only its own. */
 export function appRoleVerifiesPlatform(role, { isJobPlatform = false } = {}) {
-  return isJobPlatform ? appRoleHas(role, 'jobSearch') : appRoleHas(role, 'marketplace');
+  return isJobPlatform ? appRoleHas(role, 'jobSearch') : false;
 }

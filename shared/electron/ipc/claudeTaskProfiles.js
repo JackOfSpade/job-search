@@ -40,8 +40,6 @@ export const CLAUDE_TASK_PROFILES = Object.freeze({
   // 2026-11-12: Same cost as Haiku low; matched production on every real page and caught every planted closed, open and login-wall page Sonnet medium caught (docs/ai-model-selection.md).
   // Routed to DeepSeek Flash, reasoning high since 2026-11-20 (aiCallProviders.js); this profile is what a re-test compares with.
   'job-listing-liveness': profile('haiku', 'medium'),
-  'platform-fit-assessment': profile('haiku', 'low'),
-  'marketplace-hub-scan-batch': profile('haiku', 'low'),
   'career-profile-clean': profile('haiku', 'low'),
   'job-preference-interpretation': profile('haiku', 'medium'),
   // 2026-11-20: measured on the one real gate check plus 3 planted ones, confirmed by a second run: Haiku medium 16/16
@@ -53,7 +51,6 @@ export const CLAUDE_TASK_PROFILES = Object.freeze({
   'career-profile-audit-attribution': profile('haiku', 'medium'),
   'career-profile-audit-metrics': profile('haiku', 'medium'),
   'career-profile-audit-conflicts': profile('haiku', 'medium'),
-  'price-synthesis-batch': profile('sonnet', 'low'),
   'career-profile-repair': profile('sonnet', 'low'),
   // 2026-11-10: On 4 real audits x 2 runs Haiku high matched a Sonnet medium rerun on final titles, removals
   // and additions at about 1/10 the cost; Haiku low and Sonnet low removed brief-allowed Senior titles, which a
@@ -86,7 +83,6 @@ export const CLAUDE_TASK_PROFILES = Object.freeze({
   // two seeds vs 28 and 27) and named more confirmed postings in real 12-job batches (59 vs 48 over 12 replies), at about
   // a third of the batch cost; Haiku medium and low found 26 on the first seed (docs/ai-model-selection.md).
   'job-official-posting-research': profile('haiku', 'high', WEB),
-  'bundle-price-synthesis': profile('opus', 'medium'),
   // 2026-11-09: Sonnet medium kept two-source salary coverage (10-11 of 12 cohorts vs 9-10 on Opus medium)
   // with about 20% fewer verified sources, at about 75% less cost; Sonnet high and Opus medium buy a few
   // sources at 3-4x the price (docs/ai-model-selection.md).
@@ -124,8 +120,6 @@ export const CLAUDE_TASK_PROFILES = Object.freeze({
   // cheapest Claude setting; DeepSeek is not chosen untested because a wrong country silently narrows every board
   // search and a routed call has no fallback (docs/ai-model-selection.md).
   'job-search-location': profile('haiku', 'low'),
-  // Not tested: no product photos were available; marketplace calls are skipped by the owner's decision.
-  'vision-product-analysis': profile('sonnet', 'medium'),
   // Judges the page text the app downloads for each lead; tools only for a lead with no usable page. Tested
   // 2026-11-02 on 8 real postings, A and B per setting: every setting chose the right lead and none a wrong one, so
   // the host validator decided it. Sonnet medium passed 16 of 16 at the lowest cost of the settings that matched

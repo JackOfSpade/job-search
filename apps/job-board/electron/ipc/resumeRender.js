@@ -17,7 +17,7 @@
  * own Chromium, so a hidden BrowserWindow gets print-to-PDF for free without
  * managing a separate Chromium — puppeteer-core/playwright would mean
  * downloading/managing a SEPARATE Chromium (or pointing at system Chrome —
- * exactly the CDP-fingerprint problem the marketplace scrapers fight
+ * exactly the CDP-fingerprint problem the job scrapers fight
  * elsewhere in this app) for a trusted, app-authored HTML document. Not worth
  * it here.
  */

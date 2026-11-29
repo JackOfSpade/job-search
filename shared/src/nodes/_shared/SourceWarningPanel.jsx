@@ -2,7 +2,7 @@ import React from 'react';
 
 /**
  * Selectable warning evidence/suggestion panel shown on source cards
- * (JobSourceCardNode + CompSourceCardNode). The text is copy/paste-friendly so
+ * (JobSourceCardNode). The text is copy/paste-friendly so
  * the user can drop the full evidence + suggestion straight into a bug report.
  *
  * onPointerDown is always swallowed so dragging across the text doesn't start a

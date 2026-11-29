@@ -13,7 +13,7 @@ import React, { useState } from 'react';
  * set the `domain` field on the source config in constants.js — the badge
  * picks it up automatically via Vite's glob import below.
  *
- * Used by CompSourceCardNode, JobSourceCardNode, MarketplaceCardNode.
+ * Used by JobSourceCardNode.
  */
 
 // Vite resolves these to hashed asset URLs at build time, eager so the lookup

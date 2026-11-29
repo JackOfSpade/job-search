@@ -12,9 +12,7 @@
  * shipping behaviour —
  *   - dev/electron/ipc/jobs.js (mid-run LinkedIn description enrichment, whose own
  *     comment says the re-entry is what cancels the card's dismiss timer),
- *   - dev/electron/ipc/jobs.js (the LinkedIn Solve re-fetch),
- *   - shared/electron/ipc/marketplace.js (scrapeOneSource, the post-Solve comp rescrape),
- *   - shared/electron/ipc/compProgressAggregator.js (cumulative mid-bundle beat).
+ *   - dev/electron/ipc/jobs.js (the LinkedIn Solve re-fetch).
  * Adding a regression guard here would re-introduce the disappearing-card bug
  * those re-entries exist to prevent. The one case where a genuinely STALE beat
  * could arrive after a result is already fenced at its source, by

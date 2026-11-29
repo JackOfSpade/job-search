@@ -85,7 +85,7 @@ export function registerRecoveryHandlers(ctx) {
   const { handleSafe, ipcMain, retryIndeedDescriptions, retryGoogleApplyLinks, settleScrapedRowsForScoring } = ctx;
   // ── Resolve a job-source block — opens the failed scrape URL in a visible,
   // cookie-sharing browser so the user can solve a captcha or log in. Same
-  // underlying primitive marketplace uses for `resolve-captcha`. When the
+  // underlying primitive the visible-captcha recovery path uses. When the
   // user's session cleared the bot challenge, we run the source's extractor
   // in THAT same visible window so the items the user just unlocked land
   // straight in pendingJobs — without this, "solve captcha" produced 0 jobs

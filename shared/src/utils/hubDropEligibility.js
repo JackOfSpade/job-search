@@ -33,10 +33,6 @@ export function hubHasAcceptedInitialDrop(hub) {
     return JOBHUB_CAREER_IDENTITY_FIELDS.some(field => hasIdentityValue(data[field]));
   }
 
-  if (hub?.type === 'sellhub') {
-    return !!(data.product || hasItems(data.imagePaths));
-  }
-
   return false;
 }
 
@@ -119,20 +115,9 @@ export function buildJobHubCareerClearPatch({ jobAnalysisClearedAt = null, jobAn
   };
 }
 
-export function canSellHubReplaceFailedInitialPhotos(hub) {
-  if (!hub || hub.type !== 'sellhub') return false;
-  const data = hub.data || {};
-  return !!(
-    !data.locked &&
-    (data.hubState || 'empty') === 'empty' &&
-    data.errorMessage &&
-    !data.product
-  );
-}
-
 export function getHubDropLockReason(hub) {
   if (!hub) return 'missing';
-  if (hub.type !== 'jobhub' && hub.type !== 'sellhub') return 'unsupported';
+  if (hub.type !== 'jobhub') return 'unsupported';
 
   const data = hub.data || {};
   if (data.locked) return 'locked';
@@ -144,7 +129,6 @@ export function getHubDropLockReason(hub) {
 
   const hubState = data.hubState || 'empty';
   if (ACTIVE_INPUT_STATES.has(hubState)) return 'busy';
-  if (canSellHubReplaceFailedInitialPhotos(hub)) return null;
   if (hubHasAcceptedInitialDrop(hub)) return 'started';
   // A done Search whose career data was cleared but whose saved jobs were kept
   // accepts new career files, so those jobs can be re-scored against them.
@@ -158,15 +142,7 @@ export function canHubAcceptInitialDrop(hub) {
   return getHubDropLockReason(hub) === null;
 }
 
-export function canSellHubAcceptDisplayPhotoDrop(hub) {
-  if (!hub || hub.type !== 'sellhub') return false;
-  const data = hub.data || {};
-  if (data.locked) return false;
-  return (data.hubState || 'empty') === 'priced';
-}
-
 export function getHubFileDropMode(hub) {
-  if (canSellHubAcceptDisplayPhotoDrop(hub)) return 'display-photos';
   if (canHubAcceptInitialDrop(hub)) return 'initial-input';
   return null;
 }

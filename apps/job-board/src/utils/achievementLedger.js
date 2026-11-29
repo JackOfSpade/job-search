@@ -6,8 +6,7 @@
 // check demotes confidence and appends a machine-readable flag, that's all.
 //
 // Kept dependency-free (no electron/fs/network) so scripts/test-runner.js can
-// exercise it directly, matching shared/src/utils/bundlePricing.js and
-// shared/src/utils/jobIdentity.js.
+// exercise it directly, matching shared/src/utils/jobIdentity.js.
 
 export const LEDGER_VERSION = 1;
 // Post-refute cap (§3.5) — applied in applyRefuteVerdicts, AFTER verdicts are
@@ -182,8 +181,7 @@ function checkDateSanity(metric, corpusSpan) {
 }
 
 // ---------------------------------------------------------------------------
-// Arithmetic (§3.4 item 1) — mirrors the bundle-pricing discipline in
-// bundlePricing.js: the model returns attributable factors (here,
+// Arithmetic (§3.4 item 1) — the model returns attributable factors (here,
 // raw metric endpoints), code derives every number and the final
 // human-readable string. The model NEVER supplies delta/pct/display.
 // ---------------------------------------------------------------------------

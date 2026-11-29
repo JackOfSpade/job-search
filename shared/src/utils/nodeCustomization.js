@@ -3,7 +3,6 @@ const CUSTOMIZATION_FIELDS_BY_NODE_TYPE = Object.freeze({
   link: new Set(['fontSize', 'fontFamily', 'textColor', 'backgroundColor']),
   group: new Set(['fontSize', 'fontFamily', 'textColor', 'titleSpacing', 'backgroundColor']),
   document: new Set(['backgroundColor']),
-  marketplacecard: new Set(['staticGlowColor']),
 });
 
 function supportedFieldsFor(type) {
@@ -32,7 +31,6 @@ export function buildCustomizationDialogData(nodes) {
   let fontNode = null;
   let spacingNode = null;
   let backgroundNode = null;
-  let staticGlowNode = null;
 
   for (const node of nodes) {
     const supported = supportedFieldsFor(node.type);
@@ -40,11 +38,10 @@ export function buildCustomizationDialogData(nodes) {
     if (!fontNode && supported.has('fontSize')) fontNode = node;
     if (!spacingNode && supported.has('titleSpacing')) spacingNode = node;
     if (!backgroundNode && supported.has('backgroundColor')) backgroundNode = node;
-    if (!staticGlowNode && supported.has('staticGlowColor')) staticGlowNode = node;
-    if (fontNode && spacingNode && backgroundNode && staticGlowNode) break;
+    if (fontNode && spacingNode && backgroundNode) break;
   }
 
-  if (!fontNode && !spacingNode && !backgroundNode && !staticGlowNode) return null;
+  if (!fontNode && !spacingNode && !backgroundNode) return null;
 
   return {
     fontSize: fontNode?.data?.fontSize,
@@ -52,10 +49,8 @@ export function buildCustomizationDialogData(nodes) {
     textColor: fontNode?.data?.textColor,
     titleSpacing: spacingNode?.data?.titleSpacing,
     backgroundColor: backgroundNode?.data?.backgroundColor,
-    staticGlowColor: staticGlowNode?.data?.staticGlowColor,
     showFont: !!fontNode,
     showSpacing: !!spacingNode,
     showBackground: !!backgroundNode,
-    showStaticGlow: !!staticGlowNode,
   };
 }

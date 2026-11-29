@@ -1,9 +1,5 @@
-import { isProductImageFile } from './fileDropUtils.js';
 import { isCareerTextFileName } from './careerTextFiles.js';
-import {
-  canSellHubAcceptDisplayPhotoDrop,
-  getHubDropRejectLabel,
-} from './hubDropEligibility.js';
+import { getHubDropRejectLabel } from './hubDropEligibility.js';
 import { jobBoardCareerDropVerdict } from './jobBoardCareerOverride.js';
 
 export function filePayloadFromDraggedNodes(nodes) {
@@ -36,7 +32,6 @@ export function fileSupportedByHub(hubType, file) {
   if (hubType === 'jobhub' || hubType === 'jobboard' || hubType === 'interviewhelper') {
     return !names.some(isAppBundlePathOrName) && isCareerTextFileName(file?.filePath);
   }
-  if (hubType === 'sellhub') return isProductImageFile(file);
   return false;
 }
 
@@ -83,12 +78,8 @@ export function buildHubHoverState(targetHub, dragSet) {
   if (acceptedFiles.length === 0) {
     return {
       kind: 'reject',
-      label: targetHub.type === 'jobhub' ? 'Unsupported resume file' : 'Images only',
+      label: 'Unsupported resume file',
     };
-  }
-
-  if (canSellHubAcceptDisplayPhotoDrop(targetHub)) {
-    return { kind: 'accept', label: 'Add display photos' };
   }
 
   const lockLabel = getHubDropRejectLabel(targetHub);
@@ -98,6 +89,6 @@ export function buildHubHoverState(targetHub, dragSet) {
 
   return {
     kind: 'accept',
-    label: targetHub.type === 'jobhub' ? 'Use as resume' : 'Use as photos',
+    label: 'Use as resume',
   };
 }

@@ -222,7 +222,7 @@ export function _resetOfficialPostingRenderForTests() { busyUntil = 0; renderQue
 
 /**
  * One lead, opened in a browser. Never throws: a failure means only that this attempt saw nothing.
- * Browser work is shared with Job Search and marketplace scraping, so it queues; when that work holds the browser for a
+ * Browser work is shared with the Board's and Search's other browser work, so it queues; when that work holds the browser for a
  * long time the lookup carries on with the plain downloads rather than waiting behind every lead.
  */
 export async function renderOfficialPostingPage(value, options = {}) {

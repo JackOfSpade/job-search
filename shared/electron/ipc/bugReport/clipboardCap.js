@@ -86,7 +86,7 @@ export function buildMainProcessLogsMarkdown(lines) {
   return `
 ## Recent Main-Process Logs
 > Up to 500 entries from the main process's logger: the latest 200 ordinary entries plus up to 300 warnings/errors. Use this to
-> see what \`[Accounts]\` / \`[StealthBrowser]\` / \`[Marketplace]\` actually
+> see what \`[Accounts]\` / \`[StealthBrowser]\` actually
 > did and any errors that were swallowed by an IPC handler before the
 > renderer got a useful response.
 > **Order within this section:** newest first; last row is the oldest retained main-process entry. **Timestamps:** full ISO UTC. Legacy time-only rows retain their capture time but omit date and offset.

@@ -1,16 +1,14 @@
-import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X, Settings, Zap, Scale, Sparkles,
   Grid3x3, Map, Keyboard, RotateCcw, Check,
-  ShoppingBag, LogIn, Eye, Loader2, Briefcase,
+  LogIn, Loader2, Briefcase,
 } from 'lucide-react';
 import { ANIMATION_DURATIONS, DEFAULT_SHORTCUTS } from '../hooks/useSettings';
-import { useSyncWhileFocused } from '../hooks/useSyncWhileFocused';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { useToast } from './ToastProvider';
-import { SELL_PLATFORMS, SELL_PLATFORM_BY_ID, JOB_SOURCES, JOB_SOURCE_BY_ID } from '../utils/constants';
-import { normalizeMarketplaceWatchUrls } from '../utils/marketplaceWatchUrls';
+import { JOB_SOURCES, JOB_SOURCE_BY_ID } from '../utils/constants';
 import { PlatformBadge } from './PlatformBadge';
 import { ClaudeAccountsPanel } from './ClaudeAccountsPanel';
 import { updateModalCount, useModalStackCount } from './modalStack';
@@ -101,9 +99,9 @@ function ShortcutRow({ id, binding, onSave, isCapturing, onStartCapture, onCance
 }
 
 /**
- * Three-state session pill shared by the marketplace-monitor and job-board
- * login rows: in-flight verification → connected (re-login) → logged out.
- * One home so the two sections render login state identically and can't drift.
+ * Three-state session pill shared by the job-board login rows: in-flight
+ * verification → connected (re-login) → logged out.
+ * One home so the sections render login state identically and can't drift.
  */
 function LoginStatusPill({ pending, connected, sessionNoun, onClick }) {
   if (pending) {
@@ -165,74 +163,12 @@ async function runLoginWindowFlow({ platformId, niceName, setAuthByPlatform, set
   }
 }
 
-/**
- * One platform's row. Owns its own textarea state via useSyncWhileFocused so:
- *   - Async settings load AFTER panel open populates the textarea (the old
- *     useState-initializer approach captured the empty initial map forever,
- *     then onBlur clobbered the real saved URLs with an empty list).
- *   - In-flight typing isn't wiped by an unrelated settings update.
- */
-function PlatformWatchUrlsRow({ platform, urls, connected, pending, onLogin, onChangeUrls }) {
-  const joined = (urls || []).join('\n');
-  const { value, setValue, focusProps } = useSyncWhileFocused(joined);
-
-  const handleBlur = () => {
-    focusProps.onBlur();
-    const lines = normalizeMarketplaceWatchUrls((value || '').split(/\r?\n/));
-    onChangeUrls(platform.id, lines);
-    setValue(lines.join('\n'));
-  };
-
-  // Live count from the editor reflects unsaved edits — friendlier than
-  // showing the persisted count while the user is mid-typing.
-  const liveCount = normalizeMarketplaceWatchUrls((value || '').split(/\r?\n/)).length;
-
-  return (
-    <div className="bg-white/[0.02] border border-white/5 rounded-lg p-3 space-y-2">
-      <div className="flex items-center gap-2">
-        <PlatformBadge name={platform.name} letter={platform.letter} color={platform.color} domain={platform.domain} size={20} />
-        <div className="flex-1 text-white/80 text-xs font-semibold">{platform.name}</div>
-        <LoginStatusPill
-          pending={pending}
-          connected={connected}
-          sessionNoun="marketplace"
-          onClick={() => onLogin(platform.id)}
-        />
-      </div>
-      <div>
-        <div className="flex items-center gap-1.5 mb-1">
-          <Eye size={10} className="text-white/30" />
-          <span className="text-white/40 text-[10px] font-semibold uppercase tracking-wider">
-            Watch URLs ({liveCount})
-          </span>
-        </div>
-        <textarea
-          rows={3}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onFocus={focusProps.onFocus}
-          onBlur={handleBlur}
-          placeholder={`e.g.\nhttps://www.${platform.domain}/seller/dashboard\nhttps://www.${platform.domain}/notifications`}
-          className="w-full bg-black/40 border border-white/10 rounded px-2 py-1.5 text-white/80 text-[10px] outline-none focus:border-blue-400/50 font-mono leading-relaxed resize-none"
-        />
-        <div className="text-white/30 text-[9px] mt-1 leading-snug">
-          One URL per line. Marketplace Status scans these logged-in dashboard, notification, and message pages once per platform.
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // IDs of the browser-scraped platforms that require login.
 // LinkedIn remains available here as an optional session utility, but job search
 // no longer requires it: listings and description enrichment use public guest
 // endpoints and handle guest rate limits on the source card.
 const JOB_LOGIN_IDS = ['linkedin', 'google', 'indeed', 'glassdoor', 'ziprecruiter'];
 const JOB_LOGIN_PLATFORMS = JOB_SOURCES.filter(s => JOB_LOGIN_IDS.includes(s.id));
-const NATIVE_READ_MARKETPLACE_NAMES = SELL_PLATFORMS
-  .filter(p => ['mercari', 'swappa'].includes(p.id))
-  .map(p => p.name)
-  .join(' and ');
 
 function JobPlatformLoginsSection() {
   const [authByPlatform, setAuthByPlatform] = useState({});
@@ -316,7 +252,7 @@ function JobPlatformLoginsSection() {
       {resetTarget && (
         <ConfirmDialog
           title="Reset Indeed session?"
-          message="This signs you out of Indeed and clears cookies and saved site data for indeed.com only. Google, LinkedIn, and marketplace sessions are unchanged. Close any open Indeed login or verification window first."
+          message="This signs you out of Indeed and clears cookies and saved site data for indeed.com only. Google and LinkedIn sessions are unchanged. Close any open Indeed login or verification window first."
           confirmLabel="Reset Indeed"
           cancelLabel="Keep session"
           variant="warning"
@@ -328,60 +264,9 @@ function JobPlatformLoginsSection() {
   );
 }
 
-function MarketplaceMonitorSection({ watchUrlsByPlatform, onChangeWatchUrls }) {
-  const [authByPlatform, setAuthByPlatform] = useState({});
-  // Per-platform in-flight flag — drives the "Verifying…" pill so the user
-  // sees that the click registered even during the post-window verify gap
-  // (window auto-closes, then verifySellMonitorLogin runs ~2s before the
-  // cache updates and the button can flip to "Logged in").
-  const [pendingByPlatform, setPendingByPlatform] = useState({});
-  const { addToast } = useToast();
-
-  // Refresh auth status for every platform on mount. The cached IPC is cheap
-  // (reads a JSON file); the full Chrome-backed check fires when the user
-  // clicks "Log in" so we don't launch Chrome just to render this panel.
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all(SELL_PLATFORMS.map(async (p) => {
-      try {
-        const res = await window.electronAPI?.checkSellMonitorAuth?.({ platformId: p.id });
-        return [p.id, !!res?.connected];
-      } catch { return [p.id, false]; }
-    })).then(entries => {
-      if (cancelled) return;
-      setAuthByPlatform(Object.fromEntries(entries));
-    });
-    return () => { cancelled = true; };
-  }, []);
-
-  const handleLogin = useCallback((platformId) => runLoginWindowFlow({
-    platformId,
-    niceName: SELL_PLATFORM_BY_ID[platformId]?.name || platformId,
-    setAuthByPlatform,
-    setPendingByPlatform,
-    addToast,
-  }), [addToast]);
-
-  return (
-    <div className="space-y-3">
-      {SELL_PLATFORMS.map(p => (
-        <PlatformWatchUrlsRow
-          key={p.id}
-          platform={p}
-          urls={watchUrlsByPlatform?.[p.id] || []}
-          connected={authByPlatform[p.id]}
-          pending={!!pendingByPlatform[p.id]}
-          onLogin={handleLogin}
-          onChangeUrls={onChangeWatchUrls}
-        />
-      ))}
-    </div>
-  );
-}
-
 /**
  * Application settings panel.
- * Sections: Job Sources, Job Platform Logins, Marketplace Monitors, Animation
+ * Sections: Job Sources, Job Platform Logins, Animation
  * Speed, View, Keyboard Shortcuts. AI provider/model/credential settings were
  * removed entirely — every AI call now goes through the non-API human
  * copy/paste handoff (see shared/electron/ipc/nonApiAi.js), which needs no key,
@@ -391,11 +276,6 @@ export function SettingsPanel({ isOpen, onClose, settings, updateSetting, update
   const { addToast } = useToast();
   const [capturingId, setCapturingId] = useState(null);
   const [jobsSettings, setJobsSettings] = useState(null);
-  const [watchUrlsByPlatform, setWatchUrlsByPlatform] = useState({});
-  const watchUrlsByPlatformRef = useRef(watchUrlsByPlatform);
-  useLayoutEffect(() => {
-    watchUrlsByPlatformRef.current = watchUrlsByPlatform;
-  }, [watchUrlsByPlatform]);
 
   const modalCount = useModalStackCount();
 
@@ -418,10 +298,6 @@ export function SettingsPanel({ isOpen, onClose, settings, updateSetting, update
       .then((storeData) => {
         if (cancelled) return;
         if (storeData && storeData.jobs) setJobsSettings(storeData.jobs);
-        if (storeData && storeData.marketplaceWatchUrls) {
-          watchUrlsByPlatformRef.current = storeData.marketplaceWatchUrls;
-          setWatchUrlsByPlatform(storeData.marketplaceWatchUrls);
-        }
       })
       .catch(() => { /* IPC unavailable — leave loading state until next open */ });
     return () => { cancelled = true; };
@@ -451,16 +327,6 @@ export function SettingsPanel({ isOpen, onClose, settings, updateSetting, update
     // IDs). Posting the full snapshot would revert that state.
     persistSettings({ jobs: { [key]: value } });
   }, [jobsSettings, persistSettings]);
-
-  const updateMarketplaceWatchUrls = useCallback((platformId, urls) => {
-    if (!window.electronAPI?.updateSettings) return;
-    const next = { ...watchUrlsByPlatformRef.current, [platformId]: urls };
-    watchUrlsByPlatformRef.current = next;
-    setWatchUrlsByPlatform(next);
-    // IPC must stay outside the React updater: Strict/concurrent rendering may
-    // replay updater functions, which previously issued duplicate writes.
-    persistSettings({ marketplaceWatchUrls: next });
-  }, [persistSettings]);
 
   // Close on Escape (also cancels capturing). Gated on being the TOP modal:
   // this panel contributes 1 to the stack itself, so a nested ConfirmDialog
@@ -591,28 +457,6 @@ export function SettingsPanel({ isOpen, onClose, settings, updateSetting, update
               Log in to enable full results. Most sources require login to page past the first page; Google for Jobs works without login but a session reduces bot-detection risk.
             </div>
             <JobPlatformLoginsSection />
-          </div>
-
-          <div className="w-full h-px bg-white/[0.06]" />
-
-          {/* ── Marketplace Monitors ─────────────────────────────────── */}
-          <div>
-            <div className="flex items-center gap-2 mb-3">
-              <ShoppingBag size={13} className="text-white/30" />
-              <span className="text-white/30 text-[10px] font-semibold uppercase tracking-wider">
-                Marketplace Monitors
-              </span>
-            </div>
-            <div className="text-white/40 text-[11px] mb-3 leading-relaxed">
-              Log in once per marketplace, then add the dashboard, notification, message, or activity pages Marketplace Status should scan for account-wide updates.
-            </div>
-            <div className="mb-3 rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[10px] leading-relaxed text-amber-100/75">
-              {NATIVE_READ_MARKETPLACE_NAMES || 'Mercari and Swappa'} hub reads use your normal Google Chrome window. In Chrome, turn on View → Developer → Allow JavaScript from Apple Events before running Marketplace Status.
-            </div>
-            <MarketplaceMonitorSection
-              watchUrlsByPlatform={watchUrlsByPlatform}
-              onChangeWatchUrls={updateMarketplaceWatchUrls}
-            />
           </div>
 
           <div className="w-full h-px bg-white/[0.06]" />

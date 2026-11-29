@@ -1,17 +1,14 @@
 import { appSidebarTabs } from '../utils/appRole.js';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import { Store, BarChart3, Briefcase, Bug } from 'lucide-react';
+import { Briefcase, Bug } from 'lucide-react';
 
 import { JobsTab } from './sidebar/JobsTab';
-import { SellTab } from './sidebar/SellTab';
-import { DashboardTab } from './sidebar/DashboardTab';
 
 /**
- * Sidebar — three-tab sliding panel.
- * Jobs + Sell tabs show draggable module items (drag to canvas to create hub nodes).
- * Dashboard tab shows aggregate stats (passed in as primitives — see getStats).
+ * Sidebar — sliding panel with the app's module tabs.
+ * Jobs tab shows draggable module items (drag to canvas to create hub nodes).
  */
-export const Sidebar = React.memo(function Sidebar({ jobCardsCount = 0, sellHubsCount = 0, totalValue = 0, onReportBugClick }) {
+export const Sidebar = React.memo(function Sidebar({ onReportBugClick }) {
   const [collapsed, setCollapsed] = useState(true);
   const [activeTab, setActiveTab] = useState(() => (appSidebarTabs().includes('jobs') ? 'jobs' : appSidebarTabs()[0] || 'jobs'));
   const sidebarRef = useRef(null);
@@ -50,9 +47,7 @@ export const Sidebar = React.memo(function Sidebar({ jobCardsCount = 0, sellHubs
   // Each app shows only the modules it has (shared/src/utils/appRoleRules.js).
   const allowedTabs = appSidebarTabs();
   const tabs = [
-    { id: 'sell', icon: Store, label: 'Sell' },
     { id: 'jobs', icon: Briefcase, label: 'Jobs' },
-    { id: 'dashboard', icon: BarChart3, label: 'Stats' },
   ].filter(tab => allowedTabs.includes(tab.id));
 
   return (
@@ -99,14 +94,6 @@ export const Sidebar = React.memo(function Sidebar({ jobCardsCount = 0, sellHubs
 
           {/* ── Tabs ─────────────────────────────────────────────────── */}
           {activeTab === 'jobs' && <JobsTab handleModuleDragStart={handleModuleDragStart} />}
-          {activeTab === 'sell' && <SellTab handleModuleDragStart={handleModuleDragStart} />}
-          {activeTab === 'dashboard' && (
-            <DashboardTab
-              jobCardsCount={jobCardsCount}
-              sellHubsCount={sellHubsCount}
-              totalValue={totalValue}
-            />
-          )}
 
         </div>
       </div>

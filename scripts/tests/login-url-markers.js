@@ -1,4 +1,4 @@
-import { PLATFORM_AUTH_GATED_URLS, assert, getJobLoginPlatforms, getSellMonitorConfig } from '../test-dependencies.js';
+import { PLATFORM_AUTH_GATED_URLS, assert, getJobLoginPlatforms } from '../test-dependencies.js';
 
 // Normalize a URL marker to a comparable fragment: markers are written either as
 // a path ('/jobseeker/') or as a host+path ('ziprecruiter.com/jobseeker'), and the
@@ -32,7 +32,7 @@ export default [
       const verifyConfigById = new Map(getJobLoginPlatforms().map(p => [p.id, p]));
       const pairs = [];
       for (const [platformId, gatedMarker] of Object.entries(PLATFORM_AUTH_GATED_URLS)) {
-        const config = verifyConfigById.get(platformId) || getSellMonitorConfig(platformId);
+        const config = verifyConfigById.get(platformId);
         const verifyMarker = config?.connectedFinalUrlMustContain;
         // No verify-side marker ⇒ nothing to contradict (the verify falls back to
         // body signals, which the auto-close path does not assert against).

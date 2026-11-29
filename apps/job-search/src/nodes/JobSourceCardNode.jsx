@@ -1972,7 +1972,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
 
   return (
     // Outer wrapper is draggable: no `nodrag`, no pointer-down stopPropagation.
-    // Matches MarketplaceCardNode / CompSourceCardNode.
+    // (No `nodrag`, no pointer-down stopPropagation.)
     <div
       className="w-[140px] rounded-xl bg-neutral-900/95 border-2 shadow-lg overflow-hidden transition-all"
       style={{

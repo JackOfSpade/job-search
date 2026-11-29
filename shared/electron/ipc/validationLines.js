@@ -129,22 +129,6 @@ export const VALIDATION_TEMPLATES = Object.freeze({
   "liveness.quote-in-description": "quotes for rows {ids} occur in description text; use page status evidence outside the description",
   "liveness.open-mismatch": "open rows {ids} refer to a redirected or title-mismatched page; use unclear unless a gone-job quote proves closed",
   "liveness.unclear-quote": "unclear rows {ids} must have an empty quote",
-  "price.rows": "items has {raw} rows for {total} requested itemIds; return exactly one row per itemId",
-  "price.item-unknown": "itemIds {ids} are not requested ids; first returned {value}",
-  "price.item-duplicate": "itemIds {ids} appear more than once",
-  "price.item-missing": "requested itemIds {ids} have no row",
-  "price.item-malformed": "rows {ids} lack a pricing object, a compSourceUrls array or a compSources array",
-  "price.url-foreign": "compSourceUrls entries at {ids} are not listing URLs from the section of their own item, or repeat an entry; first offending value {value}",
-  "price.source-foreign": "compSources entries at {ids} are not source ids from the section of their own item, or repeat an entry; first offending value {value}",
-  "price.sold-count": "market_summary.sold_count at {ids} exceeds the {raw} sold listings supplied for that item",
-  "price.active-count": "market_summary.active_count at {ids} exceeds the {raw} currently-active listings supplied for that item",
-  "price.breakdown-sum": "comp_breakdown anchor_count + adjusted_count + bound_count at {ids} exceeds the {raw} listings supplied for that item",
-  "hub.rows": "platforms has {raw} rows for {total} requested scanIds; return exactly one row per scanId",
-  "hub.scan-unknown": "scanIds {ids} are not requested ids; first returned {value}",
-  "hub.scan-duplicate": "scanIds {ids} appear more than once",
-  "hub.scan-missing": "requested scanIds {ids} have no row",
-  "hub.attention-malformed": "attention is not an array for scanIds {ids}",
-  "hub.url-foreign-section": "sourceUrl at {ids} is a page of a different scanId; use a HUB PAGE url from the section of the same scanId, or omit sourceUrl",
 });
 
 export function templatesFor(...prefixes) {

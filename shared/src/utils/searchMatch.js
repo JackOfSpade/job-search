@@ -30,21 +30,6 @@ export function matchesQuery(node, q) {
       return has(d.product?.generated_title, q) || has(d.product?.brand, q) || has(d.product?.model, q);
     case 'jobhub':
       return has(d.resumeSummary, q);
-    case 'sellhub':
-      // The item hub: generated title, brand/model (parity with `listing`),
-      // and — for multi-item bundles — every per-item name, so searching a
-      // SECONDARY bundle item (e.g. the paddle in kayak+paddle) still lands
-      // on the hub that prices it.
-      return has(d.product?.generated_title, q)
-        || has(d.product?.brand, q)
-        || has(d.product?.model, q)
-        || (Array.isArray(d.itemPricings)
-          && d.itemPricings.some(it => has(it?.label, q) || has(it?.query, q)));
-    case 'marketplacecard':
-      // Per-platform listing card: the item name it displays (productSnapshot
-      // is copied from the hub at spawn), the user's own notes, and the pasted
-      // listing URL (mirrors how link nodes match on url).
-      return has(d.productSnapshot?.title, q) || has(d.notes, q) || has(d.listingUrl, q);
     default:
       return false;
   }

@@ -49,8 +49,8 @@ const QUIT_PAUSE_WORK_CHANNELS = new Set([
   'evaluate-job-preferences', 'generate-job-queries', 'search-jobs', 'score-jobs',
   'research-job-compensation', 'score-board-preference-jobs', 'board-intake-step', 'settle-board-research', 'confirm-job-location-consolidations', 'bucket-jobs', 'resolve-job-source', 'resume-job-source',
   'queue-local-application', 'prepare-official-posting-for-generation', 'refresh-official-postings', 'check-application-generation-gate', 'import-local-application', 'save-application',
-  'analyze-photos', 'scrape-price-comps', 'synthesize-prices-batch', 'synthesize-bundle-price',
-  'rescrape-source', 'resolve-captcha', 'assess-platform-fit',
+  'analyze-photos',
+  'rescrape-source', 'resolve-captcha',
 ]);
 // An admitted import may already be promoting output or issuing its export
 // capability. Let already-admitted import/export transactions finish; new ones

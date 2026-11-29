@@ -42,7 +42,6 @@ import { rebindJobRunRecoveryOwners } from './jobRunStaging.js';
 import { rebindJobContinuationOwners } from './jobContinuation.js';
 import { rebindJobAnalysisRecoveryOwners } from './jobAnalysisPaths.js';
 import { withCanvasRecoveryRebind } from './canvasRecoveryPaths.js';
-import { prepareCanvasRecoveryRebind } from './marketplaceRecoveryStore.js';
 
 // Extensions the 'open-file' handler will hand to the OS shell. Covers the
 // image/document/media/archive types this app's own drop/preview handling
@@ -2898,36 +2897,23 @@ async function rebindJobRecoveryOwnersForCanvasPath(oldPath, newPath) {
   const canonicalOldPath = normalizeRecoveryRebindPath(oldPath);
   const canonicalNewPath = normalizeRecoveryRebindPath(newPath);
   return withCanvasRecoveryRebind(canonicalOldPath, canonicalNewPath, async ({ oldPath: oldOwner, newPath: newOwner, installAlias }) => {
-    const marketplace = await prepareCanvasRecoveryRebind(oldOwner, newOwner);
-    if (!marketplace?.success) return { success: false, reason: marketplace?.reason || 'marketplace-migration-prepare-failed' };
     const analysis = await rebindJobAnalysisRecoveryOwners(oldOwner, newOwner, { alreadyExclusive: true });
     if (!analysis?.success) {
-      await marketplace.rollback?.();
       return { success: false, reason: analysis?.reason || 'analysis-migration-failed' };
     }
     const continuation = await rebindJobContinuationOwners(oldOwner, newOwner);
     if (!continuation?.success) {
       await rebindJobAnalysisRecoveryOwners(newOwner, oldOwner, { alreadyExclusive: true });
-      await marketplace.rollback?.();
       return { success: false, reason: continuation?.reason || 'continuation-migration-failed' };
     }
     const staging = await rebindJobRunRecoveryOwners(oldOwner, newOwner);
     if (!staging?.success) {
       await rebindJobContinuationOwners(newOwner, oldOwner);
       await rebindJobAnalysisRecoveryOwners(newOwner, oldOwner, { alreadyExclusive: true });
-      await marketplace.rollback?.();
       return { success: false, reason: staging?.reason || 'staging-migration-failed' };
     }
-    const marketplaceCommit = await marketplace.commit?.();
-    if (!marketplaceCommit?.success) {
-      await rebindJobRunRecoveryOwners(newOwner, oldOwner);
-      await rebindJobContinuationOwners(newOwner, oldOwner);
-      await rebindJobAnalysisRecoveryOwners(newOwner, oldOwner, { alreadyExclusive: true });
-      await marketplace.rollback?.();
-      return { success: false, reason: marketplaceCommit?.reason || 'marketplace-migration-commit-failed' };
-    }
     installAlias();
-    return { success: true, migratedCount: (analysis.migratedCount || 0) + (continuation.migratedCount || 0) + (staging.migratedCount || 0) + (marketplaceCommit.migratedCount || marketplace.migratedCount || 0) };
+    return { success: true, migratedCount: (analysis.migratedCount || 0) + (continuation.migratedCount || 0) + (staging.migratedCount || 0) };
   });
 }
 

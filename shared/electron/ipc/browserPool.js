@@ -223,10 +223,10 @@ export async function readPageContentBounded(page, maxMs) {
  * ~60-line main-process log ring buffer where it used to live. That buffer
  * rotates within minutes, so a report generated even an hour after the scrape
  * had already lost this, leaving a genuine page-never-loaded failure
- * indistinguishable from an anti-bot tarpit (exactly what masked the
- * poshmark/swappa timeout root-cause). Mirrors the eBay SITE_CHANGED
- * extractor's inline `[diag …]` self-diagnosis convention; the `[timeout-state`
- * marker is recognized by the marketplace/job warning classifiers (which widen
+ * indistinguishable from an anti-bot tarpit (exactly what masked a
+ * job-source timeout root-cause). Mirrors the extractors' inline
+ * `[diag …]` self-diagnosis convention; the `[timeout-state`
+ * marker is recognized by the job warning classifiers (which widen
  * their evidence slice for it) and the Recent-Logs cap in bugReport.js.
  *
  * Best-effort and BOUNDED: the diag read is itself raced against a short timer
@@ -342,7 +342,7 @@ async function executeScrape(url, extractorJS, options = {}) {
   } = options;
 
   const domain = extractDomain(url);
-  // Budget key: prefer the explicit source id (e.g. 'ebay-sold'); fall back to
+  // Budget key: prefer the explicit source id (e.g. 'indeed'); fall back to
   // domain for ad-hoc single scrapes. `timeoutMs` is the seed/ceiling.
   const sourceKey = options.sourceLabel || domain;
   const { timeoutMs: budgetMs, firstBeatMs, learned } = resolveBudget(sourceKey, timeoutMs);
@@ -400,7 +400,7 @@ async function executeScrape(url, extractorJS, options = {}) {
         }
 
         // Navigate. Default to 'domcontentloaded' rather than 'networkidle2':
-        // ad/tracking-heavy result pages (e.g. eBay sold listings) never reach
+        // ad/tracking-heavy result pages (e.g. ad-heavy listing pages) never reach
         // network-idle, so networkidle2 burned the entire timeout budget and
         // tripped the outer hard timeout. We instead get the DOM fast and let
         // the extractor-stabilization loop below decide when results are ready
@@ -521,7 +521,7 @@ async function executeScrape(url, extractorJS, options = {}) {
             } else {
               // count === 0. A page that HAS candidate rows but extracted nothing
               // (yieldStats.seen > 0) is still rendering its per-card fields — e.g.
-              // PriceCharting injects the price text into <span class="js-price">
+              // A source injects a card field into <span class="js-price">
               // AFTER the row skeleton exists, so an early read is seen>0/items=0.
               // Keep polling to the budget deadline so those fields can populate;
               // only a genuinely empty page (no rows seen) takes the fast zero-streak
@@ -603,7 +603,7 @@ async function executeScrape(url, extractorJS, options = {}) {
         // the BLOCK — it carries a Solve affordance and the correct 'block'
         // rate-limiter outcome — instead of letting the throw mislabel it as
         // stale-selectors downstream. A genuinely-served page with 0 cards (real
-        // design-system drift, e.g. eBay changing su-styled-text) re-throws and
+        // design-system drift, e.g. a site restyling its text classes) re-throws and
         // stays stale-selectors. Conservative on purpose: reroute ONLY on a
         // high-confidence `block`, never a throttle/empty, so real drift is never
         // downgraded into an unclearable Solve loop.

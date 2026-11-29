@@ -6,17 +6,7 @@ import { INTERVIEW_RUN_ID_RE } from './interviewRunIdGrammar.js';
 // External-lifecycle data must not participate in undo. It is stripped from
 // fingerprints and merged from the live nodes on restore so Undo cannot revive
 // a retired provider request, queue lease, Board transaction, rollback fence,
-// reminder clock, or marketplace status check.
-const MARKETPLACE_STATUS_FIELDS = [
-  'status',
-  'statusMessage',
-  'lastChecked',
-  'attention',
-  'lastCheckTrace',
-  'lastPriceDropAt',
-  'priceDropReminderDue',
-];
-
+// reminder clock.
 const JOB_BOARD_RUN_FIELDS = [
   'boardScanResume',
   'boardCancellation',
@@ -157,27 +147,6 @@ function hasExternallyOwnedJobSearchState(data) {
     || data.pendingJobPreferencesInterpretation;
 }
 
-// A SellHub mid photo-analysis/comp-research is externally owned the same way
-// a Job Search run is: `hubState` is one of the shared transient-processing
-// states while a worker is between phases, and `queuedModuleRun`/
-// `platformFitPending` mark a request already handed to (or awaiting) a
-// backend call. Without this, ordinary navigation could unmount a SellHub
-// mid-run and silently discard its result — a standing bug independent of
-// absorption, not only a nested-canvas concern.
-//
-// `platformFitPending` is load-bearing rather than redundant: the second,
-// post-pricing fit assessment runs while hubState is already the TERMINAL
-// 'priced', so it is the only marker covering that window. Its failure mode is
-// bounded — every success/failure/reset path clears it, and it is a
-// SELLHUB_TRANSIENT_KEY, so a reload strips it even if a pathological unmount
-// left it set. It can therefore never durably wedge navigation or Undo.
-function hasExternallyOwnedSellHubState(data) {
-  if (!data || typeof data !== 'object') return false;
-  return TRANSIENT_PROCESSING_HUB_STATES.includes(data.hubState)
-    || !!data.queuedModuleRun
-    || !!data.platformFitPending;
-}
-
 function hasInterviewHelperRunId(value) {
   return typeof value === 'string' && INTERVIEW_HELPER_RUN_ID_RE.test(value);
 }
@@ -282,12 +251,7 @@ export function hasActiveExternalRunState(nodes, { recursive = true } = {}) {
       || hasActiveJobBoardCareerOverrideRun(data)
     )) return true;
     if (isJobSearchRunOwnerType(node?.type) && hasExternallyOwnedJobSearchState(data)) return true;
-    if (node?.type === 'sellhub' && hasExternallyOwnedSellHubState(data)) return true;
     if (node?.type === 'interviewhelper' && hasExternallyOwnedInterviewHelperState(data)) return true;
-    // marketplacestatus is deliberately NOT guarded here: it has no unmount
-    // cleanup and keeps its in-flight scan in a module-level store (not node
-    // data), precisely so an unmount/remount (navigation, or absorption) is
-    // safe without a run guard.
     return false;
   };
   if (!recursive) return nodes.some(hasActive);
@@ -297,7 +261,6 @@ export function hasActiveExternalRunState(nodes, { recursive = true } = {}) {
 }
 
 function nonRestorableFields(node) {
-  if (node?.type === 'marketplacecard') return MARKETPLACE_STATUS_FIELDS;
   if (node?.type === 'jobboard') return JOB_BOARD_RUN_FIELDS;
   if (node?.type === 'jobcoordinator') return JOB_COORDINATOR_RUN_FIELDS;
   if (node?.type === 'jobhub') return JOB_SEARCH_RUN_FIELDS;

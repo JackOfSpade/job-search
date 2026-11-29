@@ -1,4 +1,4 @@
-import { CANVAS_ZOOM_LIMITS, CURRENT_SCHEMA_VERSION, migrateRetiredBatchScoringState, EBAY_ACTIVE_EXTRACTOR, EBAY_SOLD_EXTRACTOR, FILE_CATEGORIES, GLASSDOOR_EXTRACTOR, GOOGLE_JOBS_EXTRACTOR, JOB_AUTH_PREFLIGHT_SOURCE_IDS, JOB_COLLECTION_LIMITS_DEFAULT, JOB_COLLECTION_PAGE_CEILING, JOBBOARD_TRANSIENT_KEYS, JSDOM, MERCARI_SOLD_EXTRACTOR, MS_PER_WEEK, POSHMARK_SOLD_EXTRACTOR, SELLHUB_TRANSIENT_KEYS, TRANSIENT_PROCESSING_HUB_STATES, appendPhotoFiles, appendPhotoPaths, applyBugReportCode, applyFinalJobTitleRelevanceGate, assert, buildCustomizationDialogData, buildFilterSummaryMarkdown, buildGeoTermSet, buildJobTasks, calculatePriceDropSuggestion, canHubAcceptInitialDrop, canSellHubAcceptDisplayPhotoDrop, canSellHubReplaceFailedInitialPhotos, clearMissingPreviewRelinkCache, clearMissingPreviewRelinkDiagnostics, clearMissingPreviewSearchRoots, cloneNode, codeIncludesFull, computeTidiedNodes, createJobSearchTestMode, createMarketplaceTestMode, createModuleRunQueue, createdAtMsFromCardId, decodeLocalFileRequestPath, deleteChildrenByHubId, describeJobCollectionLimits, distToSegment, edgeZoneForRadius, enqueueUniqueSourceResolve, extractIndeedJobsFromHtml, filesToDropPayloads, filesToProductImagePaths, filterJobsByAge, filterNodeCustomizationUpdates, filterWholeFeedJobsByTitleRelevance, findExactFilenameBelow, findNonOverlappingPlacement, fingerprint, fitViewDuration, fs, getConnectedHubCards, getFileCategoryInfo, getHubDropRejectLabel, getHubFileDropMode, getJobAuthPreflightSourceIds, getJobSearchTransientKeysForSave, getLocalFilePath, getMissingPreviewRelinkDiagnostics, getScopedCompSourceIds, glassdoorPostedBucket, gridSpacing, hasActiveExternalRunState, isCompSourceEnabledInScope, isPlaceholderIndeedJobKey, isPriceDropReminderDue, isProductImageExtension, isUnlimitedPages, jobRelevanceEvidence, jobRelevanceMatch, jobRelevanceRejection, jobScoringBatchSize, matchesQuery, matchesRedoShortcut, mergeNonRestorableEdgesFromLive, mergeNonRestorableNodeDataFromLive, migrateGroupNodes, migrateInterruptedJobHubResults, migrateJobHubPageCeiling, migrateJobHubTitleSourceSingleMode, migrateLegacyJobHubResults, migrateMergedTargetRoleIntoBrief, migrateStaleJobHubInputLock, migrateMarketplaceCardCreatedAt, nextSearchMatchIndex, nodeSupportsCustomization, normalizeJobCollectionLimits, normalizePhotoPathList, normalizePriceDropMustSellDate, normalizePriceDropReminderWeeks, normalizePriceDropStartingPrice, normalizePriceDropStartingTier, normalizePriceDropTargetPrice, oldestPriceDropCardCreatedAtIso, os, panDuration, parseJobSearchEnvBoolean, parseMarketplaceEnvBoolean, parsePostedDate, path, persistenceContentFingerprint, pixelEraseStroke, previewBugReportCode, priceDropDeadlineReminderDelayMs, priceDropMustSellDateMs, priceDropMustSellDayEndMs, priceDropReminderCountThroughMustSell, priceDropReminderDelayMs, priceDropStartingPrice, radialRadius, reassignCanvasDataIDs, refreshManualSourceUrlIndex, rememberMissingPreviewSearchRoot, removePhotoPathAt, resolveManualSourceStopReason, browserClosedWarning, resolveMissingPreviewPath, resolvePageCeiling, resolvePendingApplicationWorkspaceForOwner, resolvePortableFilePaths, resolvePortableImagePath, resolvePriceDropStartingTier, runExtractorFixtureTest, runNodeMigrations, runZeroResultFixtureTest, sanitizeEdgesForSave, sanitizeNodesForSave, segmentCircleIntersections, shouldUseNativeTextUndo, spiralStep, summarizeFileExtensions, syncUncontrolledTextValue, toLocalFileUrl, viewportForZoomAtScreenPoint, sourceJobKey } from '../test-dependencies.js';
+import { CANVAS_ZOOM_LIMITS, CURRENT_SCHEMA_VERSION, migrateRetiredBatchScoringState, FILE_CATEGORIES, GLASSDOOR_EXTRACTOR, GOOGLE_JOBS_EXTRACTOR, JOB_AUTH_PREFLIGHT_SOURCE_IDS, JOB_COLLECTION_LIMITS_DEFAULT, JOB_COLLECTION_PAGE_CEILING, JOBBOARD_TRANSIENT_KEYS, JSDOM, TRANSIENT_PROCESSING_HUB_STATES, applyBugReportCode, applyFinalJobTitleRelevanceGate, assert, buildCustomizationDialogData, buildFilterSummaryMarkdown, buildGeoTermSet, buildJobTasks, canHubAcceptInitialDrop, clearMissingPreviewRelinkCache, clearMissingPreviewRelinkDiagnostics, clearMissingPreviewSearchRoots, cloneNode, codeIncludesFull, computeTidiedNodes, createJobSearchTestMode, createModuleRunQueue, decodeLocalFileRequestPath, describeJobCollectionLimits, distToSegment, edgeZoneForRadius, enqueueUniqueSourceResolve, extractIndeedJobsFromHtml, filesToDropPayloads, filterJobsByAge, filterNodeCustomizationUpdates, filterWholeFeedJobsByTitleRelevance, findExactFilenameBelow, findNonOverlappingPlacement, fingerprint, fitViewDuration, fs, getFileCategoryInfo, getHubDropRejectLabel, getHubFileDropMode, getJobAuthPreflightSourceIds, getJobSearchTransientKeysForSave, getLocalFilePath, getMissingPreviewRelinkDiagnostics, glassdoorPostedBucket, gridSpacing, hasActiveExternalRunState, isPlaceholderIndeedJobKey, isProductImageExtension, isUnlimitedPages, jobRelevanceEvidence, jobRelevanceMatch, jobRelevanceRejection, jobScoringBatchSize, matchesQuery, matchesRedoShortcut, mergeNonRestorableEdgesFromLive, mergeNonRestorableNodeDataFromLive, migrateGroupNodes, migrateInterruptedJobHubResults, migrateJobHubPageCeiling, migrateJobHubTitleSourceSingleMode, migrateLegacyJobHubResults, migrateMergedTargetRoleIntoBrief, REMOVED_MARKETPLACE_NODE_TYPES, migrateStaleJobHubInputLock, nextSearchMatchIndex, nodeSupportsCustomization, normalizeJobCollectionLimits, os, panDuration, parseJobSearchEnvBoolean, parsePostedDate, path, persistenceContentFingerprint, pixelEraseStroke, previewBugReportCode, radialRadius, reassignCanvasDataIDs, refreshManualSourceUrlIndex, rememberMissingPreviewSearchRoot, resolveManualSourceStopReason, browserClosedWarning, resolveMissingPreviewPath, resolvePageCeiling, resolvePendingApplicationWorkspaceForOwner, resolvePortableFilePaths, resolvePortableImagePath, runNodeMigrations, runZeroResultFixtureTest, sanitizeEdgesForSave, sanitizeNodesForSave, segmentCircleIntersections, shouldUseNativeTextUndo, spiralStep, summarizeFileExtensions, syncUncontrolledTextValue, toLocalFileUrl, viewportForZoomAtScreenPoint, sourceJobKey } from '../test-dependencies.js';
 import { readJobsSource, readJobsSources } from './jobsSourceFixture.mjs';
 import { readManualScraperSources } from './manualScraperSourceFixture.mjs';
 import { getRecentLogs } from '../../shared/electron/logger.js';
@@ -115,123 +115,6 @@ export default [
         && handler.includes('true, group.queryIndexes,'),
       'Indeed challenge/login continuation must retain validated original query indexes when it resumes filtered work');
     },
-  },
-{
-    name: 'eBay sold fixture',
-    run: () => runExtractorFixtureTest({
-      name: 'eBay sold fixture',
-      file: 'scripts/fixtures/ebay-body.html',
-      extractor: EBAY_SOLD_EXTRACTOR,
-      minCount: 10,
-      sampleAssert: (sample) => {
-        assert(sample.source === 'ebay-sold', 'eBay sold fixture: wrong source id');
-        assert(sample.title && sample.price > 0 && sample.soldDate, 'eBay sold fixture: incomplete sample payload');
-      },
-    }),
-  },
-{
-    // The eBay count-heading parse (yieldStats.claimedTotal) against REAL markup:
-    // the fixture reads "4,100+ results", so the parser must strip the comma and
-    // the "+" → 4100. This is the signal the detector uses to tell a genuine
-    // 1-result page from selector drift; a markup change that breaks it would
-    // silently re-enable the false zero-extracted Solve loop, so lock it down.
-    name: 'eBay extractor: claimedTotal parses the site result-count header',
-    run: () => {
-      const html = fs.readFileSync(path.resolve('scripts/fixtures/ebay-body.html'), 'utf8');
-      const dom = new JSDOM(html, { url: 'https://example.com', runScripts: 'outside-only' });
-      const raw = dom.window.eval(EBAY_SOLD_EXTRACTOR);
-      assert(raw && raw.yieldStats, 'eBay extractor must return a yieldStats envelope');
-      assert(raw.yieldStats.claimedTotal === 4100, `claimedTotal should parse "4,100+ results" → 4100 (got ${raw.yieldStats.claimedTotal})`);
-      assert(Number.isInteger(raw.yieldStats.seen) && raw.yieldStats.seen >= 10, 'seen denominator present');
-      return { ok: true, claimedTotal: raw.yieldStats.claimedTotal };
-    },
-  },
-{
-    name: 'eBay active fixture',
-    run: () => runExtractorFixtureTest({
-      name: 'eBay active fixture',
-      file: 'scripts/fixtures/ebay-body.html',
-      extractor: EBAY_ACTIVE_EXTRACTOR,
-      minCount: 10,
-      sampleAssert: (sample) => {
-        assert(sample.source === 'ebay-active', 'eBay active fixture: wrong source id');
-        assert(sample.title && sample.price > 0, 'eBay active fixture: incomplete sample payload');
-      },
-    }),
-  },
-{
-    // A live bug report (2026-07-09) caught eBay serving the OLDER li.s-card/
-    // su-styled-text generation two days after the extractor was switched to
-    // ONLY read the newer div.su-item-card generation (commit 1834233) — every
-    // scrape returned suItemCard=0 while liSCard/sCardTitle/priceSel were all
-    // healthy. eBay is evidently flip-flopping generations (A/B test / gradual
-    // rollout), so the extractor must recognize both by name. This fixture has
-    // NO su-item-card markup at all — it locks in that the "legacy" branch
-    // (EBAY_CARD_GEN_FN) still extracts real comps instead of throwing
-    // SITE_CHANGED just because the newer generation isn't present.
-    name: 'eBay extractor: legacy (pre-2026-07) li.s-card generation still extracts',
-    run: () => {
-      const legacyHtml = '<html><head><title>shark slider nano for sale</title></head><body>' +
-        '<div class="srp-controls__count-heading">2 results for shark slider nano</div>' +
-        '<ul class="srp-results">' +
-        '<li class="s-card"><a class="s-card__link" href="https://www.ebay.com/itm/2000000001">' +
-        '<span class="su-styled-text primary default">IFOOTAGE Shark Slider Nano II 660</span></a>' +
-        '<span class="s-card__price">$120.00</span>' +
-        '<span class="su-styled-text positive default">Sold Jul 5, 2026</span>' +
-        '<span class="su-styled-text secondary default">Pre-Owned ·</span></li>' +
-        '<li class="s-card"><a class="s-card__link" href="https://www.ebay.com/itm/2000000002">' +
-        '<span class="su-styled-text primary default">IFOOTAGE Shark Slider Nano II 660 v2</span></a>' +
-        '<span class="s-card__price">$135.50</span>' +
-        '<span class="su-styled-text positive default">Sold Jul 6, 2026</span>' +
-        '<span class="su-styled-text secondary default">Used ·</span></li>' +
-        '</ul></body></html>';
-
-      const soldDom = new JSDOM(legacyHtml, { url: 'https://www.ebay.com/sch/i.html?_nkw=shark+slider&LH_Sold=1', runScripts: 'outside-only' });
-      const soldRaw = soldDom.window.eval(EBAY_SOLD_EXTRACTOR);
-      assert(soldRaw && Array.isArray(soldRaw.items), 'legacy eBay sold: extractor did not return { items }');
-      assert(soldRaw.items.length === 2, `legacy eBay sold: expected 2 items, got ${soldRaw.items.length}`);
-      const soldSample = soldRaw.items[0];
-      assert(soldSample.source === 'ebay-sold', 'legacy eBay sold: wrong source id');
-      assert(soldSample.title === 'IFOOTAGE Shark Slider Nano II 660', `legacy eBay sold: wrong title → ${soldSample.title}`);
-      assert(soldSample.price === 120, `legacy eBay sold: wrong price → ${soldSample.price}`);
-      assert(soldSample.url === 'https://www.ebay.com/itm/2000000001', `legacy eBay sold: wrong url → ${soldSample.url}`);
-      assert(soldSample.soldDate === 'Sold Jul 5, 2026', `legacy eBay sold: wrong soldDate → ${soldSample.soldDate}`);
-      assert(soldSample.condition === 'Pre-Owned', `legacy eBay sold: wrong condition → ${soldSample.condition}`);
-
-      const activeDom = new JSDOM(legacyHtml, { url: 'https://www.ebay.com/sch/i.html?_nkw=shark+slider', runScripts: 'outside-only' });
-      const activeRaw = activeDom.window.eval(EBAY_ACTIVE_EXTRACTOR);
-      assert(activeRaw && Array.isArray(activeRaw.items), 'legacy eBay active: extractor did not return { items }');
-      assert(activeRaw.items.length === 2, `legacy eBay active: expected 2 items, got ${activeRaw.items.length}`);
-      assert(activeRaw.items[0].source === 'ebay-active', 'legacy eBay active: wrong source id');
-      assert(activeRaw.items[0].url === 'https://www.ebay.com/itm/2000000001', `legacy eBay active: wrong url → ${activeRaw.items[0].url}`);
-      return { ok: true, soldCount: soldRaw.items.length, activeCount: activeRaw.items.length };
-    },
-  },
-{
-    name: 'Mercari sold fixture',
-    run: () => runExtractorFixtureTest({
-      name: 'Mercari sold fixture',
-      file: 'scripts/fixtures/mercari-body.html',
-      extractor: MERCARI_SOLD_EXTRACTOR,
-      minCount: 10,
-      sampleAssert: (sample) => {
-        assert(sample.source === 'mercari', 'Mercari sold fixture: wrong source id');
-        assert(sample.title && sample.price > 0, 'Mercari sold fixture: incomplete sample payload');
-      },
-    }),
-  },
-{
-    name: 'Poshmark sold fixture',
-    run: () => runExtractorFixtureTest({
-      name: 'Poshmark sold fixture',
-      file: 'scripts/fixtures/poshmark-body.html',
-      extractor: POSHMARK_SOLD_EXTRACTOR,
-      minCount: 10,
-      sampleAssert: (sample) => {
-        assert(sample.source === 'poshmark', 'Poshmark sold fixture: wrong source id');
-        assert(sample.title && sample.price > 0, 'Poshmark sold fixture: incomplete sample payload');
-      },
-    }),
   },
 {
     name: 'Google captcha fixture',
@@ -1317,12 +1200,9 @@ export default [
       assert(TRANSIENT_PROCESSING_HUB_STATES.includes('interpreting-preferences'), 'Transient state constants: missing Job Preferences interpretation');
       assert(TRANSIENT_PROCESSING_HUB_STATES.includes('evaluating-preferences'), 'Transient state constants: missing Job Preferences evaluation');
       assert(TRANSIENT_PROCESSING_HUB_STATES.includes('researching'), 'Transient state constants: missing researching');
-      assert(SELLHUB_TRANSIENT_KEYS.includes('platformFitPending'), 'Transient state constants: missing platformFitPending');
-      assert(SELLHUB_TRANSIENT_KEYS.includes('queuedModuleRun'), 'Transient state constants: missing queuedModuleRun');
       assert(JOBBOARD_TRANSIENT_KEYS.includes('queuedModuleRun'), 'Transient state constants: Job Board queuedModuleRun must never be durable');
       return {
         transientStates: TRANSIENT_PROCESSING_HUB_STATES.length,
-        sellhubKeys: SELLHUB_TRANSIENT_KEYS.length,
         jobboardKeys: JOBBOARD_TRANSIENT_KEYS.length,
       };
     },
@@ -1370,7 +1250,6 @@ export default [
         { id: 'paused-clean-source', type: 'jobsourcecard', position: { x: 10, y: 10 }, data: { hubId: 'paused-hub', persistedProgress: { status: 'done' } } },
         { id: 'midrun-blocked-source', type: 'jobsourcecard', position: { x: 6, y: 6 }, data: { hubId: 'hub', persistedProgress: { status: 'error', warning: { code: 'captcha' } } } },
         { id: 'orphan-blocked-source', type: 'jobsourcecard', position: { x: 7, y: 7 }, data: { hubId: 'deleted-hub', persistedProgress: { status: 'error', warning: { code: 'captcha' } } } },
-        { id: 'marketplace-note', type: 'marketplacecard', position: { x: 8, y: 8 }, data: { platformId: 'ebay', notes: 'Lower price on Monday' } },
         { id: 'group', type: 'group', position: { x: 4, y: 4 }, data: { isDropTarget: true, _boardRollbackProgressRestore: { nonce: 'nested-renderer-only' }, canvasData: { nodes: [
           { id: 'inner-job', type: 'jobcard', position: { x: 0, y: 0 }, style: { opacity: 0.1 }, data: { title: 'Inner' } },
           { id: 'inner-reanalyzing-hub', type: 'jobhub', position: { x: 0, y: 2 }, data: { hubState: 'scoring', pendingJobs: [1], scoredJobs: [{ title: 'Nested saved result' }] } },
@@ -1426,7 +1305,6 @@ export default [
       assert(!sanitized.some(n => n.id === 'orphan-blocked-source'), 'Serialization: warned card whose hub is gone is dropped');
       const pausedHub = sanitized.find(n => n.id === 'paused-hub');
       assert(pausedHub.data.hubState === 'sources-ready' && Array.isArray(pausedHub.data.pendingJobs), 'Serialization: sources-ready hub keeps its paused run context');
-      assert(sanitized.find(n => n.id === 'marketplace-note').data.notes === 'Lower price on Monday', 'Serialization: marketplace listing notes should persist');
       const sanitizedGroup = sanitized.find(n => n.id === 'group');
       assert(sanitizedGroup.data.canvasData.nodes[0].style === undefined
         && !('_boardRollbackProgressRestore' in sanitizedGroup.data),
@@ -1545,7 +1423,7 @@ export default [
     },
   },
 {
-    name: 'Module run queue serializes Marketplace and Job Search modules FIFO',
+    name: 'Module run queue serializes module runs FIFO',
     run: async () => {
       const starts = [];
       const positionEvents = [];
@@ -1553,7 +1431,7 @@ export default [
 
       const a = await queue.acquireModuleRun({
         nodeId: 'market-1',
-        kind: 'marketplace',
+        kind: 'jobsearch',
         label: 'A',
         onStart: () => starts.push('A'),
       });
@@ -1567,7 +1445,7 @@ export default [
       });
       const cPromise = queue.acquireModuleRun({
         nodeId: 'market-2',
-        kind: 'marketplace',
+        kind: 'jobsearch',
         label: 'C',
         onQueued: ({ position }) => positionEvents.push(`Cq${position}`),
         onStart: () => starts.push('C'),
@@ -1858,115 +1736,6 @@ export default [
         && !applicationIpcSource.includes("handleSafe('generate-application'"),
       'remote application generation must not be exposed through preload or registered in the main process');
       return { lifecycleOrdered: true, snapshotPinned: true, remountSafe: true, currentCanvasAtLease: true, hiddenCardContinues: true, localOnly: true };
-    },
-  },
-{
-    name: 'SellHub price refresh cleanup preserves attached marketplace listing cards',
-    run: () => {
-      const nodes = [
-        { id: 'sellhub-1', type: 'sellhub', data: {} },
-        { id: 'comp-1', type: 'compsourcecard', data: { hubId: 'sellhub-1' } },
-        { id: 'ebay-1', type: 'marketplacecard', data: { hubId: 'sellhub-1', platformId: 'ebay' } },
-        { id: 'facebook-1', type: 'marketplacecard', data: { hubId: 'sellhub-1', platformId: 'facebook' } },
-        { id: 'other-card', type: 'marketplacecard', data: { hubId: 'sellhub-2', platformId: 'ebay' } },
-      ];
-      const edges = [
-        { id: 'edge-comp', source: 'sellhub-1', target: 'comp-1' },
-        { id: 'edge-ebay', source: 'sellhub-1', target: 'ebay-1' },
-        { id: 'edge-facebook', source: 'sellhub-1', target: 'facebook-1' },
-        { id: 'edge-other', source: 'sellhub-2', target: 'other-card' },
-        { id: 'edge-cross-hub', source: 'sellhub-1', target: 'other-card' },
-      ];
-      let deletion = null;
-
-      deleteChildrenByHubId({
-        getNodes: () => nodes,
-        getEdges: () => edges,
-        deleteElements: (payload) => { deletion = payload; },
-        hubId: 'sellhub-1',
-        childTypes: ['compsourcecard'],
-      });
-
-      assert(deletion?.nodes?.map(n => n.id).join(',') === 'comp-1', 'refresh cleanup should delete only the ephemeral comp-source card');
-      assert(deletion?.edges?.map(e => e.id).join(',') === 'edge-comp', 'refresh cleanup should delete only the comp-source edge');
-      assert(!deletion.nodes.some(n => n.id === 'ebay-1' || n.id === 'facebook-1'), 'attached marketplace listing cards must survive refresh');
-      assert(!deletion.edges.some(e => e.id === 'edge-ebay' || e.id === 'edge-facebook'), 'marketplace listing-card edges must remain attached');
-
-      const deletedNodeIds = new Set(deletion.nodes.map(node => node.id));
-      const deletedEdgeIds = new Set(deletion.edges.map(edge => edge.id));
-      const remainingNodes = nodes.filter(node => !deletedNodeIds.has(node.id));
-      const remainingEdges = edges.filter(edge => !deletedEdgeIds.has(edge.id));
-      const checkAllCardIds = getConnectedHubCards({
-        nodes: remainingNodes,
-        edges: remainingEdges,
-        hubId: 'sellhub-1',
-        cardType: 'marketplacecard',
-      }).map(card => card.id);
-
-      assert(checkAllCardIds.join(',') === 'ebay-1,facebook-1',
-        `Check All after refresh must target the same attached marketplace cards only — got ${checkAllCardIds.join(',')}`);
-      return { preservedCards: checkAllCardIds };
-    },
-  },
-{
-    name: 'Undo fingerprints ignore marketplace status checks',
-    run: () => {
-      const base = {
-        id: 'm1',
-        type: 'marketplacecard',
-        position: { x: 0, y: 0 },
-        data: {
-          listingUrl: 'https://market.test/listing/1',
-          notes: 'Lower price on Monday',
-          status: 'unknown',
-          statusMessage: '',
-          lastChecked: '2026-01-01T00:00:00.000Z',
-          attention: [],
-          lastCheckTrace: { checked: 1 },
-        },
-      };
-      const checked = {
-        ...base,
-        data: {
-          ...base.data,
-          status: 'live',
-          statusMessage: 'Still live',
-          lastChecked: '2026-01-02T00:00:00.000Z',
-          attention: [{ urgency: 'low', category: 'watcher', headline: 'Watcher', evidence: '1 watcher' }],
-          lastCheckTrace: { checked: 2 },
-        },
-      };
-      assert(
-        fingerprint({ nodes: [base], edges: [], drawings: [] }) === fingerprint({ nodes: [checked], edges: [], drawings: [] }),
-        'Undo fingerprints ignore marketplace status checks: status-only changes should not dirty undo history'
-      );
-
-      const edited = { ...checked, data: { ...checked.data, listingUrl: 'https://market.test/listing/2' } };
-      assert(
-        fingerprint({ nodes: [base], edges: [], drawings: [] }) !== fingerprint({ nodes: [edited], edges: [], drawings: [] }),
-        'Undo fingerprints ignore marketplace status checks: listing URL edits should remain undoable'
-      );
-
-      const notesEdited = { ...checked, data: { ...checked.data, notes: 'Buyer asked about accessories' } };
-      assert(
-        fingerprint({ nodes: [base], edges: [], drawings: [] }) !== fingerprint({ nodes: [notesEdited], edges: [], drawings: [] }),
-        'Undo fingerprints ignore marketplace status checks: user note edits should remain undoable'
-      );
-
-      const liveEdited = {
-        ...checked,
-        data: {
-          ...checked.data,
-          listingUrl: edited.data.listingUrl,
-          notes: notesEdited.data.notes,
-        },
-      };
-      const restored = mergeNonRestorableNodeDataFromLive([base], [liveEdited]);
-      assert(restored[0].data.listingUrl === base.data.listingUrl, 'Undo restore should still restore undoable listing URL data');
-      assert(restored[0].data.notes === base.data.notes, 'Undo restore should still restore user-authored listing notes');
-      assert(restored[0].data.status === 'live' && restored[0].data.lastChecked === checked.data.lastChecked, 'Undo restore should preserve live status fields');
-      assert(restored[0].data.lastCheckTrace.checked === 2, 'Undo restore should preserve live status trace');
-      return { ok: true };
     },
   },
 {
@@ -2430,8 +2199,7 @@ export default [
       const parsed = { id: 'h2', type: 'jobhub', position: { x: 0, y: 0 }, data: { hubState: 'done', inputLocked: true, resumeProfile: { skills: [] } } };
       const withPaths = { id: 'h3', type: 'jobhub', position: { x: 0, y: 0 }, data: { hubState: 'empty', inputLocked: true, careerFilePaths: ['/tmp/cv.pdf'] } };
       const unlocked = { id: 'h4', type: 'jobhub', position: { x: 0, y: 0 }, data: { hubState: 'empty' } };
-      const nonJobhub = { id: 'sell', type: 'sellhub', position: { x: 0, y: 0 }, data: { hubState: 'empty', inputLocked: true } };
-      const nodes = [stranded, parsed, withPaths, unlocked, nonJobhub];
+      const nodes = [stranded, parsed, withPaths, unlocked];
 
       const out = migrateStaleJobHubInputLock(nodes);
       assert(out !== nodes, 'migration: a stranded lock was present → new array ref');
@@ -2444,8 +2212,6 @@ export default [
       assert(out.find(n => n.id === 'h3') === withPaths,
         'migration: retained career file paths are career input, so that lock is genuine (same ref)');
       assert(out.find(n => n.id === 'h4') === unlocked, 'migration: an unlocked hub has nothing to migrate (same ref)');
-      assert(out.find(n => n.id === 'sell') === nonJobhub,
-        'migration: a sellhub carrying the same-shaped flag is never touched — the gate is type==="jobhub"');
 
       const out2 = migrateStaleJobHubInputLock(out);
       assert(out2 === out, 'migration: idempotent — a second run over already-migrated nodes is a same-ref no-op');
@@ -2843,340 +2609,6 @@ export default [
       assert(nestedHub.data.collectionLimits.pagesPerPlatform === null,
         'migration: runs via runNodeMigrations from v3 and reaches a hub nested in a group sub-canvas');
       return { migrated: out.filter((n, i) => n !== nodes[i]).length };
-    },
-  },
-{
-    name: 'Price-drop reminder: createdAt migration + due math + undo isolation',
-    run: () => {
-      // ── createdAtMsFromCardId: real spawn ids carry a Date.now() suffix.
-      const spawnMs = Date.UTC(2025, 4, 1, 12, 0, 0);
-      assert(createdAtMsFromCardId(`mkt-hub-1-ebay-${spawnMs}`) === spawnMs, 'reminder: id timestamp recovered');
-      assert(createdAtMsFromCardId('mkt-hub-1-ebay') === null, 'reminder: no suffix → null');
-      assert(createdAtMsFromCardId('mkt-hub-1-ebay-123') === null, 'reminder: implausibly small suffix rejected');
-      assert(createdAtMsFromCardId(`mkt-h-ebay-${Date.now() + 86400000 * 30}`) === null, 'reminder: future suffix rejected');
-
-      // ── Migration v3: stamps createdAt from the id when absent, else "now".
-      const cards = [
-        { id: `mkt-hub-1-ebay-${spawnMs}`, type: 'marketplacecard', position: { x: 0, y: 0 }, data: { platformId: 'ebay' } },
-        { id: 'mkt-legacy-nostamp', type: 'marketplacecard', position: { x: 0, y: 0 }, data: { platformId: 'mercari' } },
-        { id: 'mkt-already', type: 'marketplacecard', position: { x: 0, y: 0 }, data: { platformId: 'poshmark', createdAt: '2024-02-01T00:00:00.000Z' } },
-        { id: 'txt', type: 'text', position: { x: 0, y: 0 }, data: { text: 'hi' } },
-      ];
-      const before = Date.now();
-      const migrated = migrateMarketplaceCardCreatedAt(cards);
-      assert(migrated !== cards, 'reminder migration: changed → new ref');
-      assert(Date.parse(migrated[0].data.createdAt) === spawnMs, 'reminder migration: createdAt recovered from id suffix');
-      const fallbackMs = Date.parse(migrated[1].data.createdAt);
-      assert(fallbackMs >= before && fallbackMs <= Date.now(), 'reminder migration: missing data → current date fallback');
-      assert(migrated[2] === cards[2], 'reminder migration: already-stamped card untouched (same ref)');
-      assert(migrated[3] === cards[3], 'reminder migration: non-marketplace node untouched');
-      assert(migrateMarketplaceCardCreatedAt(migrated) === migrated, 'reminder migration: idempotent — second run is a same-ref no-op');
-
-      // Registered in the versioned runner: a v2 file heals, a current file is free.
-      const viaRunner = runNodeMigrations(cards.map(c => ({ ...c, data: { ...c.data } })), 2);
-      assert(Date.parse(viaRunner.find(n => n.id === cards[0].id).data.createdAt) === spawnMs, 'reminder migration: runs via runNodeMigrations from v2');
-      assert(CURRENT_SCHEMA_VERSION >= 3, 'reminder migration: schema version advanced');
-
-      // v3 must reach cards nested inside a 'group' sub-canvas (the runner recurses
-      // on type==='group' via applyStepRecursive); otherwise a nested card never
-      // gets its createdAt anchor and its price-drop reminder silently never fires.
-      const nestedSpawnMs = Date.UTC(2025, 2, 15, 9, 0, 0);
-      const nestedTree = [{
-        id: 'grp-1', type: 'group', position: { x: 0, y: 0 },
-        data: { canvasData: { nodes: [
-          { id: `mkt-nested-ebay-${nestedSpawnMs}`, type: 'marketplacecard', position: { x: 0, y: 0 }, data: { platformId: 'ebay' } },
-        ], edges: [], drawings: [] } },
-      }];
-      const nestedCard = runNodeMigrations(nestedTree, 2)[0].data.canvasData.nodes[0];
-      assert(Date.parse(nestedCard.data.createdAt) === nestedSpawnMs, 'reminder migration: stamps a card nested in a group sub-canvas, recovered from its id suffix');
-
-      // ── Due math: every connected card shares a fixed cadence from the
-      // oldest card's creation date; acknowledgments do not shift that cadence.
-      const now = Date.now();
-      const anchor = new Date(now - 2 * MS_PER_WEEK).toISOString();
-      const laterCardCreatedAt = new Date(now - MS_PER_WEEK).toISOString();
-      const connectedReminderCards = getConnectedHubCards({
-        nodes: [
-          { id: 'hub-reminder', type: 'sellhub', data: {} },
-          { id: 'old-card', type: 'marketplacecard', data: { hubId: 'hub-reminder', createdAt: anchor } },
-          { id: 'new-card', type: 'marketplacecard', data: { hubId: 'hub-reminder', createdAt: laterCardCreatedAt } },
-          { id: 'other-card', type: 'marketplacecard', data: { hubId: 'other-hub', createdAt: '2020-01-01T00:00:00.000Z' } },
-        ],
-        edges: [],
-        hubId: 'hub-reminder',
-        cardType: 'marketplacecard',
-      });
-      assert(oldestPriceDropCardCreatedAtIso(connectedReminderCards) === anchor,
-        'reminder scheduling: oldest connected listing card starts the shared cadence');
-      assert(oldestPriceDropCardCreatedAtIso([
-        { id: `mkt-legacy-ebay-${spawnMs}`, type: 'marketplacecard', data: {} },
-      ]) === new Date(spawnMs).toISOString(),
-      'reminder scheduling: oldest-card lookup falls back to the spawn timestamp in a legacy id');
-      assert(oldestPriceDropCardCreatedAtIso([
-        { id: 'future-card-without-valid-id', type: 'marketplacecard', data: { createdAt: new Date(now + MS_PER_WEEK).toISOString() } },
-      ], now) === null, 'reminder scheduling: impossible future card creation timestamps are not schedule origins');
-      assert(isPriceDropReminderDue({ scheduleStartedAtIso: anchor, weeks: 2, nowMs: now }) === true,
-        'reminder due: shared start + interval == now fires (inclusive)');
-      assert(isPriceDropReminderDue({ scheduleStartedAtIso: laterCardCreatedAt, weeks: 2, nowMs: now }) === false,
-        'reminder due: a newer card would not be due on its own, proving the oldest-card origin changes its timing');
-      assert(isPriceDropReminderDue({ scheduleStartedAtIso: anchor, weeks: 2.5, nowMs: now }) === false,
-        'reminder due: decimal interval not yet elapsed');
-      assert(isPriceDropReminderDue({ scheduleStartedAtIso: anchor, weeks: 1.5, nowMs: now }) === true,
-        'reminder due: elapsed shared cadence step fires');
-      assert(isPriceDropReminderDue({ scheduleStartedAtIso: anchor, weeks: 0, nowMs: now }) === false,
-        'reminder due: weeks=0 → reminders off');
-      assert(isPriceDropReminderDue({ scheduleStartedAtIso: null, weeks: 2, nowMs: now }) === false,
-        'reminder due: missing shared start → never fires');
-      assert(normalizePriceDropReminderWeeks('1.5') === 1.5, 'reminder input: numeric decimal string accepted');
-      assert(normalizePriceDropReminderWeeks('1.5 weeks') === 0, 'reminder input: partial numeric garbage rejected instead of parseFloat acceptance');
-      assert(normalizePriceDropReminderWeeks('0x10') === 0 && normalizePriceDropReminderWeeks(true) === 0, 'reminder input: non-decimal/non-numeric types rejected');
-      assert(normalizePriceDropReminderWeeks(-2) === 0 && normalizePriceDropReminderWeeks(Infinity) === 0, 'reminder input: non-positive/non-finite values disable');
-      assert(priceDropReminderDelayMs({ scheduleStartedAtIso: anchor, weeks: 2.5, nowMs: now }) === 0.5 * MS_PER_WEEK,
-        'reminder scheduling: next shared cadence returns exact remaining delay');
-      assert(priceDropReminderDelayMs({ scheduleStartedAtIso: anchor, weeks: 2, nowMs: now }) === 0,
-        'reminder scheduling: elapsed shared cadence returns zero');
-      assert(priceDropReminderDelayMs({
-        scheduleStartedAtIso: anchor,
-        lastAcknowledgedAtIso: new Date(now + 60 * 60 * 1000).toISOString(),
-        weeks: 1,
-        nowMs: now + 60 * 60 * 1000,
-      }) === MS_PER_WEEK - 60 * 60 * 1000,
-      'reminder scheduling: a late acknowledgment does not drift interval-only reminders');
-      assert(priceDropReminderDelayMs({ scheduleStartedAtIso: 'bad', weeks: 2, nowMs: now }) === null,
-        'reminder scheduling: invalid shared start is unschedulable');
-      assert(priceDropReminderDelayMs({
-        scheduleStartedAtIso: new Date(now).toISOString(),
-        cardCreatedAtIso: new Date(now).toISOString(),
-        weeks: 0.5,
-        nowMs: now,
-      }) === 0.5 * MS_PER_WEEK,
-      'reminder scheduling: a newly created oldest listing starts at its selected price and waits a full interval');
-      // A card spawned mid-schedule (no ack) must NOT fire for grid points that
-      // elapsed before it existed — it joins at the next shared grid point.
-      assert(priceDropReminderDelayMs({
-        scheduleStartedAtIso: anchor,                     // oldest card: 2 weeks ago
-        cardCreatedAtIso: new Date(now).toISOString(),    // this card: just spawned
-        weeks: 2,
-        nowMs: now,
-      }) === 2 * MS_PER_WEEK,
-      'reminder scheduling: a card spawned mid-schedule joins the next shared grid point, not the elapsed one');
-      assert(priceDropReminderDelayMs({ scheduleStartedAtIso: anchor, weeks: 2, nowMs: now }) === 0
-        && priceDropReminderDelayMs({
-          scheduleStartedAtIso: anchor,
-          cardCreatedAtIso: anchor,                        // oldest card itself
-          weeks: 2,
-          nowMs: now,
-        }) === 0,
-      'reminder scheduling: the oldest card (created at the shared start) still fires on its own cadence');
-      assert(priceDropReminderDelayMs({
-        scheduleStartedAtIso: anchor,
-        cardCreatedAtIso: new Date(now + MS_PER_WEEK).toISOString(), // corrupt/skewed future
-        weeks: 2,
-        nowMs: now,
-      }) === 0,
-      'reminder scheduling: a future card creation time is ignored, not used to defer reminders');
-
-      // ── Must-sell plan: strict editor normalization + a linear schedule whose
-      // final reminder ON OR BEFORE the date reaches the exact target price.
-      assert(normalizePriceDropMustSellDate('2028-02-29') === '2028-02-29', 'reminder plan: valid leap date accepted');
-      assert(normalizePriceDropMustSellDate('2027-02-29') === '', 'reminder plan: impossible calendar date rejected');
-      assert(normalizePriceDropMustSellDate('06/15/2026') === '', 'reminder plan: non-date-input format rejected');
-      assert(Number.isFinite(priceDropMustSellDateMs('2028-02-29')), 'reminder plan: valid date resolves to local midnight');
-      assert(priceDropMustSellDayEndMs('2026-01-29') === new Date(2026, 0, 30).getTime(),
-        'reminder plan: day-end cutoff is the start of the day after the must-sell date');
-      assert(normalizePriceDropTargetPrice('42.50') === 42.5 && normalizePriceDropTargetPrice('19.99') === 19.99,
-        'reminder plan: target price accepts positive currency');
-      assert(normalizePriceDropTargetPrice('0') === 0 && normalizePriceDropTargetPrice(0) === 0,
-        'reminder plan: target price accepts zero as a free-listing target');
-      assert(normalizePriceDropTargetPrice(-5) === null && normalizePriceDropTargetPrice('abc') === null,
-        'reminder plan: negative or malformed target price is rejected');
-      assert(normalizePriceDropStartingTier('quick') === 'quick' && normalizePriceDropStartingTier('other') === 'best',
-        'reminder plan: starting tier is constrained with Best as default');
-      assert(normalizePriceDropStartingPrice('42.50') === 42.5 && normalizePriceDropStartingPrice(0) === null,
-        'reminder plan: snapshotted starting price must remain positive currency');
-      const tierPrices = { quick: 35, best: 42, max: 55 };
-      assert(resolvePriceDropStartingTier(tierPrices, 'max') === 'max' && priceDropStartingPrice(tierPrices, 'max') === 55,
-        'reminder plan: selected tier supplies the starting price');
-      assert(resolvePriceDropStartingTier({ quick: 35, best: null, max: null }, 'best') === 'quick',
-        'reminder plan: missing selected tier falls back to an available price');
-
-      const scheduleStartMs = new Date(2026, 0, 1).getTime();
-      const scheduleStartIso = new Date(scheduleStartMs).toISOString();
-      const scheduleArgs = {
-        startingPrice: 100,
-        targetPrice: 10,
-        scheduleStartedAtIso: scheduleStartIso,
-        mustSellDate: '2026-01-29',
-        weeks: 1,
-      };
-      assert(priceDropReminderCountThroughMustSell(scheduleArgs) === 4,
-        'reminder plan: a cadence reminder landing on the must-sell day counts as the final reminder');
-      assert(priceDropDeadlineReminderDelayMs({
-        ...scheduleArgs,
-        nowMs: scheduleStartMs,
-      }) === MS_PER_WEEK, 'reminder plan: first trigger follows the fixed oldest-card cadence');
-      assert(priceDropDeadlineReminderDelayMs({
-        ...scheduleArgs,
-        lastAcknowledgedAtIso: new Date(scheduleStartMs + MS_PER_WEEK + 60 * 60 * 1000).toISOString(),
-        nowMs: scheduleStartMs + MS_PER_WEEK + 60 * 60 * 1000,
-      }) === MS_PER_WEEK - 60 * 60 * 1000,
-      'reminder plan: a late acknowledgment does not drift the next fixed trigger');
-      assert(priceDropDeadlineReminderDelayMs({
-        ...scheduleArgs,
-        nowMs: scheduleStartMs + 4 * MS_PER_WEEK,
-      }) === 0, 'reminder plan: an unacked reminder landing on the must-sell day still fires (on-the-day reduction)');
-      assert(priceDropDeadlineReminderDelayMs({
-        ...scheduleArgs,
-        lastAcknowledgedAtIso: new Date(scheduleStartMs + 4 * MS_PER_WEEK).toISOString(),
-        nowMs: scheduleStartMs + 4 * MS_PER_WEEK,
-      }) === null, 'reminder plan: after acknowledging the final on-day reminder, none is scheduled');
-      assert(priceDropDeadlineReminderDelayMs({
-        ...scheduleArgs,
-        nowMs: scheduleStartMs + 5 * MS_PER_WEEK,
-      }) === null, 'reminder plan: reopening after the must-sell day does not trigger an overdue reminder');
-      assert(calculatePriceDropSuggestion({ ...scheduleArgs, nowMs: scheduleStartMs + MS_PER_WEEK }) === 77.5,
-        'reminder plan: first of four reminders takes one linear step');
-      assert(calculatePriceDropSuggestion({ ...scheduleArgs, nowMs: scheduleStartMs + 2 * MS_PER_WEEK }) === 55,
-        'reminder plan: second reminder takes the next linear step');
-      assert(calculatePriceDropSuggestion({ ...scheduleArgs, nowMs: scheduleStartMs + 3 * MS_PER_WEEK }) === 32.5,
-        'reminder plan: third reminder takes the next linear step');
-      assert(calculatePriceDropSuggestion({ ...scheduleArgs, nowMs: scheduleStartMs + 4 * MS_PER_WEEK }) === 10,
-        'reminder plan: the final on-day reminder reaches the exact target');
-      assert(calculatePriceDropSuggestion({ ...scheduleArgs, nowMs: scheduleStartMs + 10 * MS_PER_WEEK }) === 10,
-        'reminder plan: overdue reminder catches up without dropping below target');
-      assert(calculatePriceDropSuggestion({ ...scheduleArgs, targetPrice: 0, nowMs: scheduleStartMs + 4 * MS_PER_WEEK }) === 0,
-        'reminder plan: the final reminder can reach a free target');
-      assert(calculatePriceDropSuggestion({ ...scheduleArgs, targetPrice: 0, nowMs: scheduleStartMs + 10 * MS_PER_WEEK }) === 0,
-        'reminder plan: overdue reminder stays at a free target');
-      assert(priceDropReminderCountThroughMustSell({ ...scheduleArgs, mustSellDate: '2026-01-22' }) === 3,
-        'reminder plan: an earlier must-sell day includes its own on-day reminder');
-      assert(priceDropReminderCountThroughMustSell({ ...scheduleArgs, mustSellDate: '2026-01-08' }) === 1,
-        'reminder plan: a deadline on the first cadence keeps that single on-day reminder');
-      assert(priceDropReminderCountThroughMustSell({ ...scheduleArgs, mustSellDate: '2026-01-06' }) === 0,
-        'reminder plan: a deadline before the first cadence reminder fits none');
-      assert(calculatePriceDropSuggestion({
-        ...scheduleArgs,
-        mustSellDate: '2026-01-08',
-        nowMs: scheduleStartMs + MS_PER_WEEK,
-      }) === 10, 'reminder plan: a single on-day reminder reaches the target in one step');
-      assert(calculatePriceDropSuggestion({
-        ...scheduleArgs,
-        mustSellDate: '2026-01-06',
-        nowMs: scheduleStartMs + MS_PER_WEEK,
-      }) === null, 'reminder plan: infeasible deadline does not falsely claim the target can be reached');
-      assert(calculatePriceDropSuggestion({ ...scheduleArgs, mustSellDate: '', nowMs: now }) === null,
-        'reminder plan: optional missing must-sell date disables suggestions');
-      assert(calculatePriceDropSuggestion({ ...scheduleArgs, targetPrice: undefined, nowMs: scheduleStartMs + 3 * MS_PER_WEEK }) === null,
-        'reminder plan: no target price → no suggested price (generic reminders only)');
-      assert(calculatePriceDropSuggestion({ ...scheduleArgs, targetPrice: 100, nowMs: scheduleStartMs + 3 * MS_PER_WEEK }) === null
-        && calculatePriceDropSuggestion({ ...scheduleArgs, targetPrice: 150, nowMs: scheduleStartMs + 3 * MS_PER_WEEK }) === null,
-        'reminder plan: a target at or above the starting price is not a valid drop');
-      for (const startingPrice of [19.99, 55, 181, 9999.99]) {
-        for (const fraction of [0.01, 0.25, 0.5, 0.9]) {
-          const targetPrice = Math.floor(startingPrice * fraction * 100) / 100;
-          if (!(targetPrice > 0 && targetPrice < startingPrice)) continue;
-          const finalSuggestion = calculatePriceDropSuggestion({
-            ...scheduleArgs,
-            startingPrice,
-            targetPrice,
-            nowMs: scheduleStartMs + 4 * MS_PER_WEEK,
-          });
-          assert(finalSuggestion === targetPrice,
-            `reminder plan: final reminder reaches the exact target (${startingPrice} → ${targetPrice})`);
-        }
-      }
-
-      // ── Undo isolation: clock-driven reminder fields neither dirty the undo
-      // fingerprint nor get rolled back by a restore; createdAt stays undoable.
-      const base = { id: 'mc', type: 'marketplacecard', position: { x: 0, y: 0 }, data: { platformId: 'ebay', listingUrl: 'u', createdAt: '2026-01-01T00:00:00.000Z' } };
-      const liveReminderState = { ...base, data: { ...base.data, priceDropReminderDue: true, lastPriceDropAt: new Date(now).toISOString() } };
-      assert(
-        fingerprint({ nodes: [base], edges: [], drawings: [] }) === fingerprint({ nodes: [liveReminderState], edges: [], drawings: [] }),
-        'reminder undo: live reminder fields do not dirty the undo fingerprint'
-      );
-      const restored = mergeNonRestorableNodeDataFromLive([base], [liveReminderState]);
-      assert(restored[0].data.priceDropReminderDue === true && restored[0].data.lastPriceDropAt === liveReminderState.data.lastPriceDropAt, 'reminder undo: restore keeps LIVE reminder state');
-      return { schema: CURRENT_SCHEMA_VERSION };
-    },
-  },
-{
-    name: 'Node customization: compatibility filtering and dialog sources stay aligned',
-    run: () => {
-      assert(nodeSupportsCustomization('marketplacecard'), 'customization: listing cards support static glow');
-      assert(!nodeSupportsCustomization('sellhub'), 'customization: unsupported nodes stay excluded');
-      assert(!nodeSupportsCustomization('toString'), 'customization: object-prototype names stay excluded');
-
-      const mixedUpdates = {
-        fontSize: 18,
-        backgroundColor: '#111111',
-        staticGlowColor: '#00ff00',
-        unknownField: 'drop-me',
-      };
-      assert(
-        JSON.stringify(filterNodeCustomizationUpdates({ type: 'text', data: {} }, mixedUpdates))
-          === JSON.stringify({ fontSize: 18, backgroundColor: '#111111' }),
-        'customization: text receives only supported fields',
-      );
-      assert(
-        JSON.stringify(filterNodeCustomizationUpdates({ type: 'marketplacecard', data: {} }, mixedUpdates))
-          === JSON.stringify({ staticGlowColor: '#00ff00' }),
-        'customization: listing cards receive only static glow',
-      );
-      assert(
-        Object.keys(filterNodeCustomizationUpdates({ type: 'sellhub', data: {} }, mixedUpdates)).length === 0,
-        'customization: unsupported nodes produce a no-op update',
-      );
-      assert(
-        Object.keys(filterNodeCustomizationUpdates({ type: 'marketplacecard', data: { staticGlowColor: '#00ff00' } }, mixedUpdates)).length === 0,
-        'customization: unchanged compatible values produce a no-op update',
-      );
-
-      const dialog = buildCustomizationDialogData([
-        { id: 'listing', type: 'marketplacecard', data: { staticGlowColor: '#00ff00' } },
-        { id: 'text', type: 'text', data: { fontSize: 22, fontFamily: 'serif', textColor: '#ffffff', backgroundColor: '#222222' } },
-        { id: 'group', type: 'group', data: { titleSpacing: 8 } },
-      ]);
-      assert(dialog.showFont && dialog.showSpacing && dialog.showBackground && dialog.showStaticGlow,
-        'customization: mixed compatible selection exposes every supported section');
-      assert(dialog.fontSize === 22 && dialog.titleSpacing === 8 && dialog.backgroundColor === '#222222',
-        'customization: each section uses the first compatible baseline');
-      assert(dialog.staticGlowColor === '#00ff00', 'customization: static glow baseline comes from the listing card');
-      assert(buildCustomizationDialogData([{ id: 'hub', type: 'sellhub', data: {} }]) === null,
-        'customization: unsupported-only selections do not open an empty dialog');
-      return { ok: true };
-    },
-  },
-{
-    name: 'Search matching: item name finds hub AND its marketplace cards',
-    run: () => {
-      const q = (s) => s.toLowerCase();
-      const hub = { id: 'h', type: 'sellhub', data: { product: { generated_title: 'WiFi Router Storage Box', brand: 'Calibrite', model: 'CCPV2' } } };
-      const card = { id: 'c', type: 'marketplacecard', data: { platformId: 'ebay', productSnapshot: { title: 'WiFi Router Storage Box' }, notes: 'Lower price on Monday', listingUrl: 'https://www.ebay.com/itm/123' } };
-
-      // Item name (case-insensitive, substring) → hub and card both match.
-      assert(matchesQuery(hub, q('wifi router')), 'search: sellhub matches by generated_title');
-      assert(matchesQuery(card, q('wifi router')), 'search: marketplacecard matches by productSnapshot.title');
-      assert(matchesQuery(hub, q('CALIBRITE')) && matchesQuery(hub, q('ccpv2')), 'search: sellhub matches by brand/model (parity with listing)');
-
-      // Card-specific content: user notes and pasted listing URL.
-      assert(matchesQuery(card, q('monday')), 'search: marketplacecard matches by notes');
-      assert(matchesQuery(card, q('ebay.com/itm')), 'search: marketplacecard matches by listing URL');
-      assert(!matchesQuery(card, q('poshmark')), 'search: marketplacecard non-match stays false');
-
-      // Bundle: a SECONDARY item's name still finds the hub pricing it.
-      const bundleHub = { id: 'b', type: 'sellhub', data: { product: { generated_title: 'Pelican Kayak' }, itemPricings: [
-        { label: 'Pelican Kayak' }, { label: 'Carlisle Paddle', query: 'carlisle magic plus paddle' }, { notes: 'no label' },
-      ] } };
-      assert(matchesQuery(bundleHub, q('carlisle paddle')), 'search: bundle hub matches by secondary item label');
-      assert(matchesQuery(bundleHub, q('magic plus')), 'search: bundle hub matches by secondary item query');
-      assert(!matchesQuery(bundleHub, q('snowboard')), 'search: bundle hub non-match stays false');
-
-      // Pre-existing type behaviors preserved; malformed nodes are safe.
-      assert(matchesQuery({ type: 'text', data: { text: 'Call the buyer' } }, q('buyer')), 'search: text node still matches');
-      assert(matchesQuery({ type: 'jobcard', data: { title: 'Engineer', company: 'Acme' } }, q('acme')), 'search: jobcard still matches');
-      assert(!matchesQuery({ type: 'sellhub', data: {} }, q('x')), 'search: hub without product is a safe non-match');
-      assert(!matchesQuery({ type: 'marketplacecard' }, q('x')) && !matchesQuery(null, q('x')), 'search: missing data / null node are safe non-matches');
-      return { ok: true };
     },
   },
 {
@@ -5393,20 +4825,6 @@ export default [
 {
     name: 'Hub drop eligibility locks after initial input',
     run: () => {
-      assert(canHubAcceptInitialDrop({ type: 'sellhub', data: { hubState: 'empty' } }), 'Hub drop eligibility: empty sellhub accepts initial photos');
-      assert(!canHubAcceptInitialDrop({ type: 'sellhub', data: { hubState: 'empty', imagePaths: ['/tmp/a.jpg'] } }), 'Hub drop eligibility: sellhub with photos rejects later drops');
-      const failedInitialPhotos = { type: 'sellhub', data: { hubState: 'empty', imagePaths: ['/tmp/too-large.jpg'], inputLocked: true, errorMessage: 'Image file too large after resizing' } };
-      assert(canSellHubReplaceFailedInitialPhotos(failedInitialPhotos), 'Hub drop eligibility: failed initial sellhub photo analysis can be replaced');
-      assert(canHubAcceptInitialDrop(failedInitialPhotos), 'Hub drop eligibility: failed initial sellhub photo analysis accepts replacement drop');
-      assert(getHubFileDropMode(failedInitialPhotos) === 'initial-input', 'Hub drop eligibility: failed initial sellhub photo analysis routes replacement as initial input');
-      assert(!canHubAcceptInitialDrop({ type: 'sellhub', data: { hubState: 'priced', product: { title: 'x' } } }), 'Hub drop eligibility: priced sellhub rejects later drops');
-      assert(canSellHubAcceptDisplayPhotoDrop({ type: 'sellhub', data: { hubState: 'priced', product: { title: 'x' } } }), 'Hub drop eligibility: priced sellhub accepts display-photo drops');
-      assert(!canSellHubAcceptDisplayPhotoDrop({ type: 'sellhub', data: { hubState: 'priced', locked: true } }), 'Hub drop eligibility: locked priced sellhub rejects display-photo drops');
-      assert(getHubFileDropMode({ type: 'sellhub', data: { hubState: 'empty' } }) === 'initial-input', 'Hub drop eligibility: empty sellhub routes file drops as initial input');
-      assert(getHubFileDropMode({ type: 'sellhub', data: { hubState: 'priced', product: { title: 'x' } } }) === 'display-photos', 'Hub drop eligibility: priced sellhub routes file drops as display photos');
-      assert(getHubFileDropMode({ type: 'sellhub', data: { hubState: 'priced', locked: true } }) === null, 'Hub drop eligibility: locked priced sellhub does not route file drops');
-      assert(getHubDropRejectLabel({ type: 'sellhub', data: { hubState: 'analyzing' } }) === 'Busy', 'Hub drop eligibility: active sellhub reports busy');
-
       assert(canHubAcceptInitialDrop({ type: 'jobhub', data: { hubState: 'empty' } }), 'Hub drop eligibility: empty jobhub accepts initial career files');
       assert(!canHubAcceptInitialDrop({ type: 'jobhub', data: { hubState: 'empty', inputLocked: true } }), 'Hub drop eligibility: jobhub preflight lock rejects a second drop');
       assert(!canHubAcceptInitialDrop({ type: 'jobhub', data: { hubState: 'done', resumeProfile: { skills: [] } } }), 'Hub drop eligibility: completed jobhub rejects later drops');
@@ -6027,18 +5445,18 @@ export default [
 {
     name: 'Source resolve queue: duplicate pending/active sources coalesce',
     run: () => {
-      const ebay1 = { sourceId: 'ebay-sold', items: [1] };
-      const ebay2 = { sourceId: 'ebay-sold', items: [2] };
-      const swappa = { sourceId: 'swappa', items: [] };
+      const indeed1 = { sourceId: 'indeed', items: [1] };
+      const indeed2 = { sourceId: 'indeed', items: [2] };
+      const glassdoor = { sourceId: 'glassdoor', items: [] };
 
-      const first = enqueueUniqueSourceResolve([], ebay1);
+      const first = enqueueUniqueSourceResolve([], indeed1);
       assert(first.status === 'added' && first.queue.length === 1, 'first source resolve should enqueue');
-      const replaced = enqueueUniqueSourceResolve(first.queue, ebay2);
-      assert(replaced.status === 'replaced' && replaced.queue.length === 1 && replaced.queue[0] === ebay2,
+      const replaced = enqueueUniqueSourceResolve(first.queue, indeed2);
+      assert(replaced.status === 'replaced' && replaced.queue.length === 1 && replaced.queue[0] === indeed2,
         'duplicate pending source should replace in place, not add a second rescrape');
-      const second = enqueueUniqueSourceResolve(replaced.queue, swappa);
+      const second = enqueueUniqueSourceResolve(replaced.queue, glassdoor);
       assert(second.status === 'added' && second.queue.length === 2, 'different source should enqueue independently');
-      const active = enqueueUniqueSourceResolve(second.queue, ebay1, new Set(['ebay-sold']));
+      const active = enqueueUniqueSourceResolve(second.queue, indeed1, new Set(['indeed']));
       assert(active.status === 'active' && active.queue === second.queue, 'already-active source should not queue another retry');
       return { ok: true };
     },
@@ -6196,7 +5614,7 @@ export default [
         };
         await resolvePortableFilePaths(documentData, path.join(workspace, 'canvas.json'));
         assert(documentData.nodes[0].data.filePath === documentMoved,
-          'document image previews should use the same descendant-only relinking as SellHub photos');
+          'document image previews should use the same descendant-only relinking as hub photo edits');
 
         const wrongCase = await findExactFilenameBelow(workspace, 'Photo.jpg');
         assert(wrongCase.status === 'not-found', 'missing preview relink should require an exact case-sensitive filename');
@@ -6228,20 +5646,6 @@ export default [
     },
   },
 {
-    name: 'SellHub display photo path edits',
-    run: () => {
-      const original = ['/tmp/a.jpg', '  /tmp/b.jpg  ', '/tmp/a.jpg', '', null];
-      assert(JSON.stringify(normalizePhotoPathList(original)) === JSON.stringify(['/tmp/a.jpg', '/tmp/b.jpg']), 'photo paths should normalize, trim, and dedupe');
-      assert(JSON.stringify(removePhotoPathAt(original, 0)) === JSON.stringify(['/tmp/b.jpg']), 'remove should use visible normalized index');
-      assert(JSON.stringify(removePhotoPathAt(original, 99)) === JSON.stringify(['/tmp/a.jpg', '/tmp/b.jpg']), 'out-of-range remove should be a no-op');
-      assert(JSON.stringify(appendPhotoPaths(original, ['/tmp/c.jpg', '/tmp/b.jpg'])) === JSON.stringify(['/tmp/a.jpg', '/tmp/b.jpg', '/tmp/c.jpg']), 'append should add replacements without duplicates');
-      const displayDrop = appendPhotoFiles(['/tmp/a.jpg'], [{ filePath: '/tmp/a.jpg' }, { filePath: '/tmp/c.jpg' }, { path: '/tmp/d.jpg' }]);
-      assert(JSON.stringify(displayDrop.imagePaths) === JSON.stringify(['/tmp/a.jpg', '/tmp/c.jpg', '/tmp/d.jpg']), 'display photo file append should accept canvas-node filePath and file path payloads');
-      assert(displayDrop.accepted === 3 && displayDrop.added === 2, `display photo file append should report accepted/added counts -> ${JSON.stringify(displayDrop)}`);
-      return { ok: true };
-    },
-  },
-{
     name: 'File drop helpers preserve payload pairing and centralize image filtering',
     run: () => {
       const resolver = (file) => file.systemPath || '';
@@ -6261,7 +5665,6 @@ export default [
         ['nested.JPG', '/tmp/nested.JPG'],
       ]), 'drop payloads should keep names paired with filtered valid paths');
       assert(JSON.stringify(summarizeFileExtensions(files)) === JSON.stringify(['.pdf', '.heic', '.txt', '.jpg', '.jpg']), 'extension summaries should support name/filename payloads');
-      assert(JSON.stringify(filesToProductImagePaths(files, resolver)) === JSON.stringify(['/tmp/front.HEIC', '/tmp/nested.JPG']), 'product-image paths should filter and normalize accepted image drops');
       return { ok: true };
     },
   },
@@ -6743,25 +6146,6 @@ export default [
     },
   },
 {
-    name: 'Marketplace source test-mode env parsing',
-    run: () => {
-      const off = createMarketplaceTestMode({});
-      assert(off.enabled === false && off.sourceId === null, 'Marketplace test-mode: default should be production/all-source mode');
-      const disabledWithSource = createMarketplaceTestMode({ MARKETPLACE_TEST_SOURCE: 'ebay-sold' });
-      assert(disabledWithSource.sourceId === null, 'Marketplace test-mode: source should be ignored unless enabled');
-      const on = createMarketplaceTestMode({ MARKETPLACE_TEST_ENABLED: 'true', MARKETPLACE_TEST_SOURCE: 'ebay-sold' });
-      assert(on.enabled && on.sourceId === 'ebay-sold', 'Marketplace test-mode: plain env values not parsed');
-      const vite = createMarketplaceTestMode({ VITE_MARKETPLACE_TEST_ENABLED: '1', VITE_MARKETPLACE_TEST_SOURCE: 'reverb' });
-      assert(vite.enabled && vite.sourceId === 'reverb', 'Marketplace test-mode: VITE env values not parsed');
-      assert(parseMarketplaceEnvBoolean('not-a-bool', true) === true, 'Marketplace test-mode: invalid bool should use fallback');
-      // The module singleton sees no env vars in the test process, so scope is a
-      // passthrough — every source stays enabled (production behavior).
-      assert(getScopedCompSourceIds(['ebay-sold', 'reverb']).length === 2, 'Marketplace test-mode: disabled scope returns all sources');
-      assert(isCompSourceEnabledInScope('ebay-sold') === true, 'Marketplace test-mode: disabled scope enables every source');
-      return { defaultEnabled: off.enabled, targetSource: on.sourceId, viteSource: vite.sourceId };
-    },
-  },
-{
     name: 'Job auth preflight sources',
     run: () => {
       const required = getJobAuthPreflightSourceIds(ids => ids);
@@ -6994,7 +6378,7 @@ export default [
       assert(bugReportSource.includes("reportCodes.has('AIHANDOFF')")
         && bugReportSource.includes("isFullReport || reportCodes.has('AIHANDOFF')"),
       'Bug report code filtering: AIHANDOFF includes the manual-handoff lifecycle and focused main-process log receipt');
-      const render = applyBugReportCode([...logs, '[RenderStorm] sellhub 8e27f3ce: 24 renders in 1000ms'], {}, 'RENDER');
+      const render = applyBugReportCode([...logs, '[RenderStorm] jobhub 8e27f3ce: 24 renders in 1000ms'], {}, 'RENDER');
       assert(render.filteredLogs.some(line => line.includes('[RenderStorm]')) && render.matchedCodes.includes('RENDER'),
         'Bug report code filtering: RENDER should retain render-storm diagnostics');
       const taxonomy = applyBugReportCode([...logs, '[Jobs][hub] Taxonomy repairs: canonicalized salary range', '[JobTree] expanded salary "$80k–$120k/yr"'], {}, 'TAXONOMY');
@@ -7033,16 +6417,6 @@ export default [
         && !jobLink.sectionExclusions.has('nodes')
         && jobLink.sectionExclusions.has('nodeInternals'),
       'Bug report code filtering: JOBLINK retains dispatch outcomes and lightweight card data while omitting heavy diagnostics');
-      const sell = applyBugReportCode([...logs, '[SellHub][8e27f3ce] Price-drop plan updated: target=$0'], {}, 'SELL');
-      assert(sell.filteredLogs.some(line => line.includes('target=$0')) && sell.matchedCodes.includes('SELL'),
-        'Bug report code filtering: SELL should retain SellHub price-drop commits');
-      assert(!sell.sectionExclusions.has('nodes') && sell.sectionExclusions.has('nodeInternals'),
-        'Bug report code filtering: SELL should keep lightweight nodes for the SellHub rollup but drop node internals');
-      const resolve = applyBugReportCode([...logs, '[SellHub][8e27f3ce] queued swappa-sold resolve for active resolve drain'], {}, 'RESOLVE');
-      assert(resolve.filteredLogs.some(line => line.includes('active resolve drain')) && resolve.matchedCodes.includes('RESOLVE'),
-        'Bug report code filtering: RESOLVE should retain source-resolve queue diagnostics');
-      assert(resolve.sectionExclusions.has('nodes') && resolve.sectionExclusions.has('nodeComponentStates'),
-        'Bug report code filtering: RESOLVE should rely on compact resolve state and drop heavy node payloads/diagnostics');
       const persist = applyBugReportCode([
         ...logs,
         '[StealthBrowser] linkedin login confirmed — waiting 2500ms for the auth cookie/profile checkpoint before closing',
@@ -7066,11 +6440,6 @@ export default [
       'Bug report code filtering: RECOVERY retains interrupted-job handoff/recovery evidence while omitting heavy canvas payloads');
       const jobResolve = applyBugReportCode([
         ...logs,
-        '[SellHub][sell-hub] queued swappa-sold resolve for active resolve drain',
-        'unrelated renderer event 1',
-        'unrelated renderer event 2',
-        'unrelated renderer event 3',
-        'unrelated renderer event 4',
         '[Jobs][job-hub] User requested source resolve for google',
         '[Jobs][job-hub] Opening resolve window for google: https://www.google.com/search',
         '[IPC] Registered task for sender 7 node job-hub',
@@ -7092,9 +6461,8 @@ export default [
         && jobResolve.filteredLogs.some(line => line.includes('Saved AI prompt snapshot'))
         && jobResolve.filteredLogs.some(line => line.includes('Resolved google'))
         && jobResolve.filteredLogs.some(line => line.includes('job-source-retry-start'))
-        && jobResolve.filteredLogs.some(line => line.includes('resume-job-source cancelled'))
-        && !jobResolve.filteredLogs.some(line => line.includes('queued swappa-sold resolve')),
-      'Bug report code filtering: JOBRESOLVE retains Job Search Solve/Continue lifecycle and excludes SellHub resolve noise');
+        && jobResolve.filteredLogs.some(line => line.includes('resume-job-source cancelled')),
+      'Bug report code filtering: JOBRESOLVE retains Job Search Solve/Continue lifecycle');
       assert(jobResolve.sectionExclusions.has('nodes')
         && jobResolve.sectionExclusions.has('mediaState')
         && jobResolve.sectionExclusions.has('sessionTraces')
@@ -7294,6 +6662,87 @@ export default [
       assert(pixelEraseStroke(grazed, { x: 0, y: 0 }, 5)[0] === grazed, 'a grazed stroke must be returned as the same object');
       const legacy = pixelEraseStroke([{ x: -10, y: 0 }, { x: 10, y: 0 }], { x: 0, y: 0 }, 5);
       assert(legacy.length === 2 && legacy.every(piece => !Array.isArray(piece) && !('0' in piece) && Array.isArray(piece.points)), `a legacy stroke must split into plain stroke objects, got ${JSON.stringify(legacy)}`);
+    },
+  },
+{
+    // v13: the sell-side marketplace module now lives in its own repository. A
+    // canvas saved by the old combined build can still carry sellhub /
+    // marketplacestatus nodes and the edges between them, so loading it must
+    // drop those nodes and every edge that referenced them while keeping the
+    // document the person was working on.
+    name: 'migrateRemoveMarketplaceNodes (v13): a saved marketplace canvas drops its sell nodes and their edges and keeps the document',
+    run: () => {
+      const nodes = [
+        { id: 'sell-hub', type: 'sellhub', position: { x: 0, y: 0 }, data: { hubState: 'empty' } },
+        { id: 'sell-status', type: 'marketplacestatus', position: { x: 6, y: 0 }, data: {} },
+        { id: 'cover-letter', type: 'document', position: { x: 12, y: 0 }, data: { text: 'Dear hiring manager' } },
+      ];
+      const edges = [
+        { id: 'hub-status', source: 'sell-hub', target: 'sell-status' },
+        { id: 'hub-doc', source: 'sell-hub', target: 'cover-letter' },
+        { id: 'status-doc', source: 'sell-status', target: 'cover-letter' },
+      ];
+
+      const migrated = runNodeMigrations(nodes);
+      assert(REMOVED_MARKETPLACE_NODE_TYPES.includes('sellhub') && REMOVED_MARKETPLACE_NODE_TYPES.includes('marketplacestatus'),
+        'v13: the migration covers both retired marketplace node types');
+      assert(migrated.length === 1 && migrated[0].id === 'cover-letter',
+        `v13: only the document survives the marketplace removal (${migrated.map(n => n.id).join(',')})`);
+      assert(sanitizeEdgesForSave(edges, migrated).length === 0,
+        'v13: every edge that pointed at a removed marketplace node is pruned');
+      return { migratedNodes: migrated.length };
+    },
+  },
+  {
+    name: 'Node customization: compatibility filtering and dialog sources stay aligned',
+    run: () => {
+      assert(nodeSupportsCustomization('text') && nodeSupportsCustomization('group'), 'customization: text and group nodes are customizable');
+      assert(!nodeSupportsCustomization('jobcard'), 'customization: unsupported nodes stay excluded');
+      assert(!nodeSupportsCustomization('toString'), 'customization: object-prototype names stay excluded');
+
+      const mixedUpdates = { fontSize: 18, backgroundColor: '#111111', titleSpacing: 6, unknownField: 'drop-me' };
+      assert(
+        JSON.stringify(filterNodeCustomizationUpdates({ type: 'text', data: {} }, mixedUpdates))
+          === JSON.stringify({ fontSize: 18, backgroundColor: '#111111' }),
+        'customization: text receives only supported fields',
+      );
+      assert(
+        JSON.stringify(filterNodeCustomizationUpdates({ type: 'document', data: {} }, mixedUpdates))
+          === JSON.stringify({ backgroundColor: '#111111' }),
+        'customization: documents receive only a background',
+      );
+      assert(
+        Object.keys(filterNodeCustomizationUpdates({ type: 'jobcard', data: {} }, mixedUpdates)).length === 0,
+        'customization: unsupported nodes produce a no-op update',
+      );
+      assert(
+        Object.keys(filterNodeCustomizationUpdates({ type: 'document', data: { backgroundColor: '#111111' } }, mixedUpdates)).length === 0,
+        'customization: unchanged compatible values produce a no-op update',
+      );
+
+      const dialog = buildCustomizationDialogData([
+        { id: 'card', type: 'jobcard', data: {} },
+        { id: 'text', type: 'text', data: { fontSize: 22, fontFamily: 'serif', textColor: '#ffffff', backgroundColor: '#222222' } },
+        { id: 'group', type: 'group', data: { titleSpacing: 8 } },
+      ]);
+      assert(dialog.showFont && dialog.showSpacing && dialog.showBackground,
+        'customization: mixed compatible selection exposes every supported section');
+      assert(dialog.fontSize === 22 && dialog.titleSpacing === 8 && dialog.backgroundColor === '#222222',
+        'customization: each section uses the first compatible baseline');
+      assert(buildCustomizationDialogData([{ id: 'card', type: 'jobcard', data: {} }]) === null,
+        'customization: unsupported-only selections do not open an empty dialog');
+      return { ok: true };
+    },
+  },
+  {
+    name: 'Search matching: text and job cards match, malformed nodes are safe',
+    run: () => {
+      const q = (s) => s.toLowerCase();
+      assert(matchesQuery({ type: 'text', data: { text: 'Call the recruiter' } }, q('recruiter')), 'search: text node matches');
+      assert(matchesQuery({ type: 'jobcard', data: { title: 'Engineer', company: 'Acme' } }, q('acme')), 'search: jobcard matches');
+      assert(!matchesQuery({ type: 'jobcard', data: { title: 'Engineer', company: 'Acme' } }, q('snowboard')), 'search: jobcard non-match stays false');
+      assert(!matchesQuery({ type: 'text' }, q('x')) && !matchesQuery(null, q('x')), 'search: missing data / null node are safe non-matches');
+      return { ok: true };
     },
   },
 ];

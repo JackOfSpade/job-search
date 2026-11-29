@@ -4,8 +4,8 @@ import { __allowDurableTaskIdsForTests } from '../../shared/electron/ipc/nonApiA
 import { EventEmitter } from 'node:events';
 import nodeAssert, { rejects } from 'node:assert/strict';
 import { dropRetiredDurableSteps, flushNonApiAiPersistence, isNonApiAiStepBackError } from '../../shared/electron/ipc/nonApiAi.js';
-import { _resetNonApiAiHandoffLifecycle, abortNodeTasksAndWait, applyBugReportCode, assert, buildNonApiAiHandoffLifecycleMarkdown, callLLMRaw, callLLMText, callLLMVision, createHostStagedVisionCaller, checkPromptFits, __durableStepKeysForTests, __reloadDurableStateForTests, __nonApiAiProgressScopeSnapshotForTests, __pruneInactiveEphemeralProgressScopesForTests, __selectDurableStepForTests, canonicalizeGeneratedUntrustedBoundaryNonces, deriveHandoffCode, durableRunHasAnyTask, durableRunSettlementSummary, electronPkg, fs, generateMarkdown, getKnownTaskIds, getNonApiAiHandoffLifecycle, handleSafe, HANDOFF_CODE_ALPHABET, hardenStructuredTaskPrompt, ipcMain, listingIdsForRootBatch, materializeNonApiPrompt, NON_API_AI_TRANSPORT, NonApiAiCodeMismatchError, registerNonApiAiHandlers, requestNonApiAi, runBoundedJobTaxonomy, SAFE_NON_API_AI_LOG_ERROR_CODES, SAFE_VALIDATION_DIAGNOSTIC_REASONS, taskMaxTokensFor, taskModelRoutingSnapshot, validateCompensationEvidenceSubmission, validateJobPreferenceListingSubmission, validateNonApiAiSubmission, validateRoleFamilyExperienceBandsSubmission, wrapUntrustedText } from '../test-dependencies.js';
-import { WORKER_ATTACHMENT_TRANSPORT_ENABLED, readWorkerHandoffAttachments, readWorkerHandoff, markWorkerHandoffAssigned, listWorkerHandoffs, returnHandoffToPerson } from '../../shared/electron/ipc/nonApiAi.js';
+import { _resetNonApiAiHandoffLifecycle, abortNodeTasksAndWait, applyBugReportCode, assert, buildNonApiAiHandoffLifecycleMarkdown, callLLMRaw, callLLMText, callLLMVision, checkPromptFits, __durableStepKeysForTests, __reloadDurableStateForTests, __nonApiAiProgressScopeSnapshotForTests, __pruneInactiveEphemeralProgressScopesForTests, __selectDurableStepForTests, canonicalizeGeneratedUntrustedBoundaryNonces, deriveHandoffCode, durableRunHasAnyTask, durableRunSettlementSummary, electronPkg, fs, generateMarkdown, getKnownTaskIds, getNonApiAiHandoffLifecycle, handleSafe, HANDOFF_CODE_ALPHABET, hardenStructuredTaskPrompt, ipcMain, listingIdsForRootBatch, materializeNonApiPrompt, NON_API_AI_TRANSPORT, NonApiAiCodeMismatchError, registerNonApiAiHandlers, requestNonApiAi, runBoundedJobTaxonomy, SAFE_NON_API_AI_LOG_ERROR_CODES, SAFE_VALIDATION_DIAGNOSTIC_REASONS, taskMaxTokensFor, taskModelRoutingSnapshot, validateCompensationEvidenceSubmission, validateJobPreferenceListingSubmission, validateNonApiAiSubmission, validateRoleFamilyExperienceBandsSubmission, wrapUntrustedText } from '../test-dependencies.js';
+import { WORKER_ATTACHMENT_TRANSPORT_ENABLED, readWorkerHandoff, markWorkerHandoffAssigned, listWorkerHandoffs, returnHandoffToPerson } from '../../shared/electron/ipc/nonApiAi.js';
 import { pendingManualHandoffsForActiveTasks } from '../../shared/electron/ipc/bugReport.js';
 import { __claimAcceptedResponseFingerprintForTests, __defaultSafeValidationDiagnosticForTests, __nonApiAiHandoffLifecycleAggregateCountForTests, __nonApiAiLogErrorCodeForTests, __promptForRetryForTests, DUPLICATE_RESPONSE_MIN_LENGTH, getNonApiAiHandoffLifecycleSnapshot, NonApiAiCodeMissingError, NonApiAiDuplicateResponseError, submitWorkerResponse } from '../../shared/electron/ipc/nonApiAi.js';
 import { getRecentLogs, logger } from '../../shared/electron/logger.js';
@@ -30,20 +30,17 @@ async function rewindableGroundedHandoff({ research, extract }) {
   }
 }
 
-// A handful of representative marketplace tasks used below to prove routing
-// and dispatch are task-agnostic now that every task shares the one manual
-// transport. (The workspace 'text-polish' task that used to sit alongside
-// these was removed outright along with its sole call site, the AI Polish
-// Text context-menu action — there is no remaining non-job task that uses
-// the raw-text request kind, so this list, and the test below, only exercise
+// A handful of representative job tasks used below to prove routing and
+// dispatch are task-agnostic now that every task shares the one manual
+// transport. (There is no remaining non-job task that uses the raw-text
+// request kind, so this list, and the test below, only exercise
 // structured-text dispatch; callLLMRaw's own dispatch path is covered by the
 // 'callLLMRaw is the deliberate exception' test above.)
-const MARKETPLACE_AND_WORKSPACE_TASKS = [
-  'vision-product-analysis',
-  'price-synthesis-batch',
-  'bundle-price-synthesis',
-  'platform-fit-assessment',
-  'marketplace-hub-scan-batch',
+const MANUAL_HANDOFF_TASKS = [
+  'job-scoring',
+  'job-query-generation',
+  'job-preference-evaluation',
+  'job-compensation-research-batch',
 ];
 
 const COMPARATIVE_TASK = 'job-official-posting-match';
@@ -194,7 +191,7 @@ export default [
         handleSafe('non-api-manual-assignment-test', async (_event, _args, signal) => {
           try {
             return await callLLMText('Synthetic manual assignment test', {
-              signal, task: mode === 'ineligible-task' ? 'vision-product-analysis' : 'job-scoring',
+              signal, task: mode === 'ineligible-task' ? 'default' : 'job-scoring',
               responseSchema: { type: 'object', properties: { answer: { type: 'string' } } },
               manualHandoff: {
                 initialResponse: mode === 'initial-draft' || mode === 'failed-delivery' ? 'Synthetic draft' : '',
@@ -484,7 +481,6 @@ export default [
         preferences: readFileSync(new URL('../../shared/electron/ipc/jobPreferences.js', import.meta.url), 'utf8'),
         jobs: readAllJobsSources(),
         taxonomy: readFileSync(new URL('../../shared/electron/ipc/jobTaxonomy.js', import.meta.url), 'utf8'),
-        marketplace: readFileSync(new URL('../../shared/electron/ipc/marketplace.js', import.meta.url), 'utf8'),
       };
       assert(scheduler.includes('export const DEFAULT_HANDOFF_CONCURRENCY = 10;')
         && scheduler.includes('export function resolveHandoffConcurrency(')
@@ -508,15 +504,13 @@ export default [
         && sources.jobs.includes('mapAutomaticHandoffs(assessmentBatchPlans, HANDOFF_CONCURRENCY')
         && sources.jobs.includes('mapAutomaticHandoffs(scoringBatches, HANDOFF_CONCURRENCY'),
       'role-family research, compensation, and scoring must refill the central automatic roster');
-      assert(sources.taxonomy.includes('mapAutomaticHandoffs(\n      chunks,\n      HANDOFF_CONCURRENCY,')
-        && sources.marketplace.includes('resolved = await mapAutomaticHandoffs(')
-        && sources.marketplace.includes('await mapStableHandoffQueue('),
-      'taxonomy, price synthesis, and prepared marketplace scans must refill the central roster');
+      assert(sources.taxonomy.includes('mapAutomaticHandoffs(\n      chunks,\n      HANDOFF_CONCURRENCY,'),
+      'taxonomy refills the central automatic roster');
       assert(!sources.jobs.includes('mapManualHandoffWaves')
         && !sources.jobs.includes('callLLMDocument')
         && !sources.jobs.includes('wavePromises = wave.map'),
       'career files are plain text read locally: career extraction makes no AI handoff at all');
-      return { automaticOwners: 4, manualOwners: 2 };
+      return { automaticOwners: 3, manualOwners: 1 };
     },
   },
   {
@@ -1220,29 +1214,21 @@ export default [
   {
     name: 'non-API AI: displayed task prompts replace legacy pseudo-JSON without changing durable source bytes',
     run: () => {
-      const visionSource = `Inspect the images.\n\nReturn a JSON object:\n{\n  "condition": "New | Used"\n}\n\nBe specific about what you can clearly see.`;
       const scoringSource = `Score these jobs.\n\nReturn JSON of the form { "scores": [ ... one object per job in the array I send next ... ] }:\n{\n  "priority": "required|important|preferred|contextual"\n}\n\nIMPORTANT SCORING RULES:\nUse evidence.`;
       const querySource = `Build searches.\n\nReturn a JSON object with four arrays of search query strings:\n\n{\n  "canonicalLocation": {} // STRUCTURED, per the rules above\n}\n\nBe creative with suggestedRoleQueries while remaining relevant.`;
-      const fitSource = `Assess platforms.\n\nReturn a JSON object with one entry per platform id. The "reason" field is REQUIRED for unfit verdicts.\n{\n  "fit": "good" | "unfit"\n}\n\nNotes:\nUse exact ids.`;
 
       const hardened = [
-        hardenStructuredTaskPrompt('vision-product-analysis', visionSource),
         hardenStructuredTaskPrompt('job-scoring', scoringSource),
         hardenStructuredTaskPrompt('job-query-generation', querySource),
-        hardenStructuredTaskPrompt('platform-fit-assessment', fitSource),
       ];
       for (const value of hardened) {
-        assert(!value.includes('New | Used')
-          && !value.includes(' ... ')
+        assert(!value.includes(' ... ')
           && !value.includes('required|important')
-          && !value.includes('// STRUCTURED')
-          && !value.includes('"good" | "unfit"'),
+          && !value.includes('// STRUCTURED'),
         'the displayed form removes ellipses, pipe unions, and comments that are invalid as JSON');
       }
-      assert(hardened[0].includes('Be specific about what you can clearly see.')
-        && hardened[1].includes('IMPORTANT SCORING RULES:')
-        && hardened[2].includes('Be creative with suggestedRoleQueries')
-        && hardened[3].includes('Notes:'),
+      assert(hardened[0].includes('IMPORTANT SCORING RULES:')
+        && hardened[1].includes('Be creative with suggestedRoleQueries'),
       'task guidance surrounding each replaced legacy example is retained');
 
       const scoringMarker = 'Return JSON of the form { "scores": [ ... one object per job in the array I send next ... ] }:';
@@ -1256,21 +1242,21 @@ export default [
         && markerCollision.lastIndexOf(scoringMarker) === markerCollision.indexOf(scoringMarker),
       'a matching heading inside earlier untrusted data is preserved while only the final application template is hardened');
 
-      const schema = { type: 'object', required: ['fit'], properties: { fit: { type: 'string', enum: ['good', 'unfit'] } } };
+      const schema = { type: 'object', required: ['priority'], properties: { priority: { type: 'string' } } };
       const displayed = materializeNonApiPrompt({
-        prompt: fitSource,
-        task: 'platform-fit-assessment',
+        prompt: scoringSource,
+        task: 'job-scoring',
         responseSchema: schema,
       });
       const identitySource = materializeNonApiPrompt({
-        prompt: fitSource,
-        task: 'platform-fit-assessment',
+        prompt: scoringSource,
+        task: 'job-scoring',
         responseSchema: schema,
         hardenTaskPrompt: false,
       });
-      assert(!displayed.includes('"good" | "unfit"') && displayed.includes('Return JSON only'),
+      assert(!displayed.includes('required|important') && displayed.includes('Return JSON only'),
       'the prompt given to Claude is hardened and carries the JSON-only rule');
-      assert(identitySource.includes('"good" | "unfit"'),
+      assert(identitySource.includes('required|important'),
       'the opt-out preserves historical prompt bytes for durable handoff identity');
       const rawBase = materializeNonApiPrompt({
         prompt: 'RESEARCH REQUESTS: research-aaaaaaaaaaaaaaaaaaaa',
@@ -1416,7 +1402,7 @@ export default [
       handleSafe('non-api-attachment-test', async (_event, _args, signal) => ({
         result: await requestNonApiAi({
           prompt: 'Extract career evidence.',
-          task: 'vision-product-analysis',
+          task: 'job-gap-review',
           responseSchema: {
             type: 'object', required: ['text'], properties: { text: { type: 'string' } },
           },
@@ -1534,7 +1520,7 @@ export default [
       const imagePaths = ['/tmp/non-api-vision-front.jpg', '/tmp/non-api-vision-back.jpg'];
       handleSafe('non-api-vision-test', async (_event, _args, signal) => ({
         result: await callLLMVision(imagePaths, 'Describe these product photos.', {
-          signal, task: 'vision-product-analysis',
+          signal, task: 'job-gap-review',
           responseSchema: { type: 'object', required: ['title'], properties: { title: { type: 'string' } } },
         }),
       }));
@@ -1543,53 +1529,13 @@ export default [
       const request = sent.find(item => item.channel === 'non-api-ai-request')?.payload;
       assert(request
         && JSON.stringify(request.attachments) === JSON.stringify(imagePaths)
-        && request.task === 'vision-product-analysis'
+        && request.task === 'job-gap-review'
         && request.prompt.includes('Return JSON only')
         && !request.prompt.includes('non-api-vision-front.jpg'),
       'callLLMVision hands its image paths through requestNonApiAi as attachments beside a structured handoff, not inlined in the prompt text');
       await ipcMain.__getInvokeHandler('cancel-non-api-ai-request')({ sender }, { requestId: request.requestId });
       await run;
       return { attachments: request.attachments.length };
-    },
-  },
-  {
-    name: 'non-API AI: owned staged vision uses the private reader while still checking original photo paths',
-    run: async () => {
-      ipcMain.__clearInvokeHandlers();
-      registerNonApiAiHandlers();
-      const sent = [];
-      const sender = {
-        id: 733, isDestroyed: () => false, once: () => {}, removeListener: () => {},
-        send: (channel, payload) => sent.push({ channel, payload }),
-      };
-      const stagedPath = '/tmp/.ssh/owned-marketplace-photo.png';
-      let validated = 0;
-      let reads = 0;
-      const callOwnedVision = createHostStagedVisionCaller(
-        paths => { assert(JSON.stringify(paths) === JSON.stringify([stagedPath])); validated += 1; },
-        async filePath => { assert(filePath === stagedPath); reads += 1; return Buffer.from([1, 2, 3]); },
-      );
-      handleSafe('non-api-owned-vision-test', async (_event, _args, signal) => ({
-        result: await callOwnedVision([stagedPath], 'Describe this photo.', {
-          signal, task: 'vision-product-analysis', attachmentSourcePaths: ['/tmp/ordinary-photo.png'],
-          responseSchema: { type: 'object', required: ['title'], properties: { title: { type: 'string' } } },
-        }),
-      }));
-      const run = ipcMain.__getInvokeHandler('non-api-owned-vision-test')({ sender }, { nodeId: 'node-owned-vision-test' });
-      await new Promise(resolve => setImmediate(resolve));
-      const request = sent.find(item => item.channel === 'non-api-ai-request')?.payload;
-      assert(request?.workerOwned === WORKER_ATTACHMENT_TRANSPORT_ENABLED && validated === 1 && reads === 0,
-        'the host validates stage ownership before issuing a vision handoff under the current policy');
-      if (WORKER_ATTACHMENT_TRANSPORT_ENABLED) {
-        const prepared = await readWorkerHandoffAttachments({
-          requestId: request.requestId, handoffCode: request.handoffCode,
-          allowTasks: new Set(['vision-product-analysis']),
-        });
-        assert(prepared?.attachments?.length === 1 && prepared.attachments[0].bytes.length === 3 && reads === 1,
-          'the bridge reads owned stage bytes through the private reader');
-      }
-      await ipcMain.__getInvokeHandler('cancel-non-api-ai-request')({ sender }, { requestId: request.requestId });
-      await run;
     },
   },
   {
@@ -1620,7 +1566,7 @@ export default [
         result: await callLLMVision(
           ['/Users/x/Pictures/product.jpg', '/Users/x/.ssh/id_rsa'],
           'Describe these product photos.',
-          { signal, task: 'vision-product-analysis', responseSchema: visionSchema },
+          { signal, task: 'job-gap-review', responseSchema: visionSchema },
         ),
       }));
       // handleSafe never rethrows — a handler's throw comes back as a resolved
@@ -1639,7 +1585,7 @@ export default [
       // (cancel) rather than leaving a dangling pending request.
       handleSafe('non-api-vision-null-paths-test', async (_event, _args, signal) => ({
         result: await callLLMVision(null, 'Describe this.', {
-          signal, task: 'vision-product-analysis', responseSchema: visionSchema,
+          signal, task: 'job-gap-review', responseSchema: visionSchema,
         }),
       }));
       const nullRun = ipcMain.__getInvokeHandler('non-api-vision-null-paths-test')({ sender }, {});
@@ -1747,7 +1693,7 @@ export default [
     },
   },
   {
-    name: 'non-API AI: every marketplace and workspace task reaches the manual handoff through callLLMText/callLLMRaw',
+    name: 'non-API AI: every job task reaches the manual handoff through callLLMText/callLLMRaw',
     run: async () => {
       ipcMain.__clearInvokeHandlers();
       registerNonApiAiHandlers();
@@ -1757,8 +1703,8 @@ export default [
         send: (channel, payload) => sent.push({ channel, payload }),
       };
       let counter = 0;
-      for (const task of MARKETPLACE_AND_WORKSPACE_TASKS) {
-        const channel = `non-api-marketplace-test-${counter}`;
+      for (const task of MANUAL_HANDOFF_TASKS) {
+        const channel = `non-api-task-dispatch-test-${counter}`;
         handleSafe(channel, async (_event, _args, signal) => ({
           result: await callLLMText('Return the requested JSON.', {
             signal, task,
@@ -1777,7 +1723,7 @@ export default [
         await ipcMain.__getInvokeHandler('cancel-non-api-ai-request')({ sender }, { requestId: request.requestId });
         await run;
       }
-      return { tasks: MARKETPLACE_AND_WORKSPACE_TASKS.length };
+      return { tasks: MANUAL_HANDOFF_TASKS.length };
     },
   },
   {
@@ -2772,11 +2718,11 @@ export default [
       };
       handleSafe('non-api-durable-attachment-test', async (_event, _args, signal) => {
         const first = await requestNonApiAi({
-          prompt: 'IDENTICAL DOCUMENT EXTRACTION PROMPT', task: 'vision-product-analysis',
+          prompt: 'IDENTICAL DOCUMENT EXTRACTION PROMPT', task: 'career-profile-compile',
           responseSchema: schema, attachmentPaths: ['/tmp/career-file-one.pdf'], signal,
         });
         const second = await requestNonApiAi({
-          prompt: 'IDENTICAL DOCUMENT EXTRACTION PROMPT', task: 'vision-product-analysis',
+          prompt: 'IDENTICAL DOCUMENT EXTRACTION PROMPT', task: 'career-profile-compile',
           responseSchema: schema, attachmentPaths: ['/tmp/career-file-two.pdf'], signal,
         });
         return { first: first.answer, second: second.answer };

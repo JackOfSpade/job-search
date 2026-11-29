@@ -1,14 +1,11 @@
 import { stringifyWorkspaceSharingValues } from './sharedValueJson.js';
 import { getNodeDims } from './constants.js';
-import { createdAtMsFromCardId } from './priceDropReminder.js';
 import {
   getJobSearchTransientKeysForSave,
   JOBBOARD_TRANSIENT_KEYS,
-  SELLHUB_TRANSIENT_KEYS,
   TRANSIENT_PROCESSING_HUB_STATES,
 } from './persistenceTransientState.js';
 import { stripNonRestorableNodeDataForUndo } from './undoNonRestorableState.js';
-import { isRestorableMarketplaceRecovery } from './marketplaceRunRecovery.js';
 import { consolidateBoardCascadeNodes } from './jobLocationConsolidation.js';
 import { isLegacyUnscoredPlaceholder, UNSCORED_SCORE_STATUS } from './jobCardFilters.js';
 import { cyrb53 } from './cyrb53.js';
@@ -214,25 +211,6 @@ export function migrateLegacyJobHubResults(nodes) {
     out.push(n);
   }
   return out;
-}
-
-/**
- * Stamp `createdAt` on marketplace listing cards saved before the card carried
- * a creation timestamp (the price-drop reminder anchors on it). The card's id
- * embeds its real Date.now() spawn suffix, so existing cards usually recover
- * their TRUE creation date; ids without a plausible timestamp fall back to
- * "now". Shape-gated on the field being absent, so it runs once per card.
- */
-export function migrateMarketplaceCardCreatedAt(nodes) {
-  if (!Array.isArray(nodes)) return nodes;
-  let changed = false;
-  const out = nodes.map(n => {
-    if (n.type !== 'marketplacecard' || n.data?.createdAt) return n;
-    changed = true;
-    const fromId = createdAtMsFromCardId(n.id);
-    return { ...n, data: { ...n.data, createdAt: new Date(fromId ?? Date.now()).toISOString() } };
-  });
-  return changed ? out : nodes;
 }
 
 /**
@@ -614,6 +592,32 @@ export function migrateRemoveInterviewHelperNodes(nodes) {
   return nodes.filter(node => node?.type !== 'interviewhelper');
 }
 
+/**
+ * Drop the marketplace (sell-side) module nodes (v13).
+ *
+ * The marketplace subsystem was part of the old combined Infinite Canvas app
+ * and now lives in its own repository. A canvas saved by that build can still
+ * carry a sell hub, listing card, marketplace status monitor or comp source
+ * card. This window has no component for them any more, so they are removed on
+ * load (the established unknown-type path: a node with no entry in
+ * Canvas.jsx's nodeTypes map has no component to render) and the next save
+ * persists that. Edges to them are pruned by the existing
+ * sanitizeEdgesForSave/filterEdgesToLiveIds pass that runs right after the
+ * migrations in useCanvasPersistence, and the per-node transient state goes
+ * with the node.
+ */
+export const REMOVED_MARKETPLACE_NODE_TYPES = Object.freeze([
+  'sellhub',
+  'marketplacecard',
+  'marketplacestatus',
+  'compsourcecard',
+]);
+
+export function migrateRemoveMarketplaceNodes(nodes) {
+  if (!Array.isArray(nodes) || !nodes.some(node => REMOVED_MARKETPLACE_NODE_TYPES.includes(node?.type))) return nodes;
+  return nodes.filter(node => !REMOVED_MARKETPLACE_NODE_TYPES.includes(node?.type));
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Versioned node-migration framework
 //
@@ -639,7 +643,6 @@ export function migrateRemoveInterviewHelperNodes(nodes) {
 const MIGRATIONS = [
   { version: 1, name: 'group→canvasData',        migrate: migrateGroupNodes,          selfRecursive: true  },
   { version: 2, name: 'legacy-jobhub→scoredJobs', migrate: migrateLegacyJobHubResults, selfRecursive: false },
-  { version: 3, name: 'marketplacecard+createdAt', migrate: migrateMarketplaceCardCreatedAt, selfRecursive: false },
   { version: 4, name: 'jobhub-page-ceiling→all',  migrate: migrateJobHubPageCeiling,   selfRecursive: false },
   { version: 5, name: 'jobhub-stranded-input-lock', migrate: migrateStaleJobHubInputLock, selfRecursive: false },
   { version: 6, name: 'jobhub-interrupted-results→done', migrate: migrateInterruptedJobHubResults, selfRecursive: false },
@@ -649,6 +652,7 @@ const MIGRATIONS = [
   { version: 10, name: 'jobboard-location-consolidation', migrate: migrateConsolidateBoardLocations, selfRecursive: false },
   { version: 11, name: 'jobcard-unscored-placeholder-status', migrate: migrateUnscoredPlaceholderStatus, selfRecursive: false },
   { version: 12, name: 'interviewhelper-moved-to-own-app', migrate: migrateRemoveInterviewHelperNodes, selfRecursive: false },
+  { version: 13, name: 'marketplace-moved-to-own-app', migrate: migrateRemoveMarketplaceNodes, selfRecursive: false },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.length ? MIGRATIONS[MIGRATIONS.length - 1].version : 0;
@@ -800,17 +804,17 @@ export function sanitizeNodesForSave(nodes) {
   // Solve buttons alive but flattened the paused spider web into a handful of
   // red cards, so a restart no longer showed the sources the person had
   // already finished. This applies only to jobsourcecard cards owned by such a
-  // hub; comp-source cards, hub-less cards and cards whose hub went away or is
+  // hub; hub-less cards and cards whose hub went away or is
   // being saved mid-run keep the older warned-only behavior.
   const hubStateById = new Map();
   for (const n of nodes) {
-    if (isJobSearchRunOwnerType(n.type) || n.type === 'sellhub') hubStateById.set(n.id, n.data?.hubState || 'empty');
+    if (isJobSearchRunOwnerType(n.type)) hubStateById.set(n.id, n.data?.hubState || 'empty');
   }
   let changed = false;
   const out = [];
 
   for (const n of nodes) {
-    const isEphemeral = n.type === 'compsourcecard' || n.type === 'jobsourcecard' || n.data?.ephemeral;
+    const isEphemeral = n.type === 'jobsourcecard' || n.data?.ephemeral;
     if (isEphemeral) {
       const p = n.data?.persistedProgress;
       const keepWarned = p?.warning || p?.status === 'error';
@@ -906,14 +910,13 @@ export function sanitizeNodesForSave(nodes) {
     // Reset stuck *processing* states so hubs auto-restart gracefully on reload.
     // 'sources-ready' is intentionally NOT in this list: it's the paused Job Search Module
     // state (search ran, user hasn't resolved/skipped blocked sources yet) and
-    // is preserved across reload — like SellHub's 'comps-ready' — so the user
+    // is preserved across reload — so the user
     // can resume. Its recovery buffers (pendingJobs / scrapeWarnings) are kept
     // by the conditional key list below; only the error banner is stripped.
     // A Coordinator owns a run and its source cards like a Job Search, so its stuck states reset the same way.
     const isJobSearch = isJobSearchRunOwnerType(n.type);
     const isJobBoard = n.type === 'jobboard';
-    const isSellHub = n.type === 'sellhub';
-    const isHub = isJobSearch || isSellHub;
+    const isHub = isJobSearch;
     const hasTransientHubState = isHub && n.data && TRANSIENT_PROCESSING_HUB_STATES.includes(n.data.hubState);
     // A scoring/queued hub can be a re-analysis of results that are already
     // durable on the hub. The in-process restore callback is renderer-only, so
@@ -925,17 +928,6 @@ export function sanitizeNodesForSave(nodes) {
         // A Coordinator keeps no scoredJobs; its finished run is lastRunSummary,
         // which the quit-pause and re-run resets already treat as results.
         || (n.type === 'jobcoordinator' && !!n.data?.lastRunSummary));
-    // Same idea for SellHub: 'researching' (price research in flight) still
-    // has an already-confirmed data.product draft sitting on the node. Mirror
-    // resetHandler's own manual-cancel branch (SellHubNode.jsx) so an
-    // interrupted save reverts to 'draft', not 'empty' — losing that path
-    // would silently re-run the paid AI photo analysis on reload and discard
-    // the user's edited draft. 'analyzing'/'queued' never carry a product
-    // (that step runs before one exists), so this check alone distinguishes
-    // them without needing to inspect hubState directly.
-    const hasPersistedSellDraft = isSellHub && !!n.data?.product;
-    const hasRestorableSellRun = isSellHub && isRestorableMarketplaceRecovery(n.data?.marketplaceRunResume);
-
     // Hub-specific transient data fields. These are diagnostic / pending-flow
     // state generated within a single session — once the app restarts the
     // user has no context for them, and persisting them surfaces stale
@@ -945,16 +937,9 @@ export function sanitizeNodesForSave(nodes) {
     const jobSearchTransientKeys = isJobSearch ? getJobSearchTransientKeysForSave(n.data?.hubState) : [];
     const hasJobSearchTransient = isJobSearch && n.data && jobSearchTransientKeys.some(k => k in n.data);
 
-    // SellHub: platformFitPending gates the marketplace list on the in-flight
-    // fit-assessment AI call. It's a within-session UI flag — persisting it true
-    // (saved mid-assessment) would reload a priced hub stuck on the "selecting…"
-    // spinner with no call running. The fit RESULT (platformFit) is kept; only
-    // the pending flag is stripped, so a reloaded priced hub renders its verdicts
-    // immediately (or, if none were saved, the unfiltered list).
-    const hasSellHubTransient = isSellHub && n.data && SELLHUB_TRANSIENT_KEYS.some(k => k in n.data);
     const hasJobBoardTransient = isJobBoard && n.data && JOBBOARD_TRANSIENT_KEYS.some(k => k in n.data);
 
-    if (!hasTransientData && !hasTransientOpacity && !hasTransientHubState && !hasJobSearchTransient && !hasSellHubTransient && !hasJobBoardTransient) {
+    if (!hasTransientData && !hasTransientOpacity && !hasTransientHubState && !hasJobSearchTransient && !hasJobBoardTransient) {
       out.push(n);
       continue;
     }
@@ -966,16 +951,13 @@ export function sanitizeNodesForSave(nodes) {
       continue;
     }
     let result = n;
-    if (hasTransientData || hasTransientHubState || hasJobSearchTransient || hasSellHubTransient || hasJobBoardTransient) {
+    if (hasTransientData || hasTransientHubState || hasJobSearchTransient || hasJobBoardTransient) {
       const cleanData = omitSaveTransientKeys(result.data);
-      if (hasTransientHubState && !hasRestorableSellRun) {
-        cleanData.hubState = hasPersistedJobResults ? 'done' : hasPersistedSellDraft ? 'draft' : 'empty';
+      if (hasTransientHubState) {
+        cleanData.hubState = hasPersistedJobResults ? 'done' : 'empty';
       }
       if (hasJobSearchTransient) {
         for (const k of jobSearchTransientKeys) delete cleanData[k];
-      }
-      if (hasSellHubTransient) {
-        for (const k of SELLHUB_TRANSIENT_KEYS) delete cleanData[k];
       }
       if (hasJobBoardTransient) {
         for (const k of JOBBOARD_TRANSIENT_KEYS) delete cleanData[k];

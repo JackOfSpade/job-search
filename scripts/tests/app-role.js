@@ -12,23 +12,23 @@ export default [
     run() {
       assert.deepEqual(['job-search', 'job-board', 'canvas', 'all', 'nonsense', null].map(normalizeAppRole),
         ['job-search', 'job-board', 'canvas', 'all', 'all', 'all']);
-      // Job Search searches; it has no Board, cards or selling.
-      assert.deepEqual(['jobhub', 'jobsourcecard', 'jobboard', 'jobcard', 'jobgroup', 'sellhub', 'document', 'text', 'group'].map(type => appRoleAllowsModule('job-search', type)),
-        [true, true, false, false, false, false, true, true, true]);
+      // Job Search searches; it has no Board or cards.
+      assert.deepEqual(['jobhub', 'jobsourcecard', 'jobboard', 'jobcard', 'jobgroup', 'document', 'text', 'group'].map(type => appRoleAllowsModule('job-search', type)),
+        [true, true, false, false, false, true, true, true]);
       // Job Board scores and shows; it cannot hold a Job Search.
-      assert.deepEqual(['jobhub', 'jobsourcecard', 'jobboard', 'jobcard', 'jobgroup', 'sellhub', 'document'].map(type => appRoleAllowsModule('job-board', type)),
-        [false, false, true, true, true, false, true]);
-      // Infinite Canvas keeps productivity and selling, no job modules.
-      assert.deepEqual(['jobhub', 'jobboard', 'jobcard', 'sellhub', 'marketplacecard', 'document'].map(type => appRoleAllowsModule('canvas', type)),
-        [false, false, false, true, true, true]);
-      assert.ok(['jobhub', 'jobboard', 'sellhub'].every(type => appRoleAllowsModule('all', type)), 'tests and an unnamed run keep every module');
+      assert.deepEqual(['jobhub', 'jobsourcecard', 'jobboard', 'jobcard', 'jobgroup', 'document'].map(type => appRoleAllowsModule('job-board', type)),
+        [false, false, true, true, true, true]);
+      // Every app is a canvas; the Infinite Canvas role has productivity only, no job modules.
+      assert.deepEqual(['jobhub', 'jobboard', 'jobcard', 'document'].map(type => appRoleAllowsModule('canvas', type)),
+        [false, false, false, true]);
+      assert.ok(['jobhub', 'jobboard'].every(type => appRoleAllowsModule('all', type)), 'tests and an unnamed run keep every module');
       assert.deepEqual(appRoleSidebarTabs('job-search'), ['jobs']);
       assert.deepEqual(appRoleSidebarTabs('job-board'), ['jobs']);
-      assert.deepEqual(appRoleSidebarTabs('canvas'), ['sell', 'dashboard']);
-      assert.deepEqual(appRoleSidebarTabs('all'), ['sell', 'jobs', 'dashboard']);
+      assert.deepEqual(appRoleSidebarTabs('canvas'), []);
+      assert.deepEqual(appRoleSidebarTabs('all'), ['jobs']);
       // Only the app that uses a login checks it at startup; the Job Board signs in nowhere.
       assert.deepEqual(['job-search', 'job-board', 'canvas'].map(role => appRoleVerifiesPlatform(role, { isJobPlatform: true })), [true, false, false]);
-      assert.deepEqual(['job-search', 'job-board', 'canvas'].map(role => appRoleVerifiesPlatform(role, { isJobPlatform: false })), [false, false, true]);
+      assert.deepEqual(['job-search', 'job-board', 'canvas'].map(role => appRoleVerifiesPlatform(role, { isJobPlatform: false })), [false, false, false]);
       assert.deepEqual([appRoleHas('job-board', 'jobBoard'), appRoleHas('job-search', 'jobBoard'), appRoleHas('job-board', 'unknown')], [true, false, false]);
       assert.equal(APP_ROLE_NAMES['job-board'], 'Job Board');
     },
@@ -71,7 +71,7 @@ export default [
       const board = read('../../apps/job-board/electron/boardApp.js');
       assert.ok(board.includes("if (appHas('jobBoard')) startApplicationSyncServer()") && /if \(!appHas\('jobBoard'\)\) return;\s*try \{/u.test(board),
         'application bundle services start only in the Job Board app');
-      assert.ok(main.includes("(appHas('jobSearch') || appHas('marketplace'))"), 'startup login checks run only in an app that signs in');
+      assert.ok(main.includes("appHas('jobSearch')"), 'startup login checks run only in an app that signs in');
       const launcher = read('../launch-app.command');
       assert.ok(launcher.includes('BUILD_SCRIPT="build:job-search"') && launcher.includes('BUILD_SCRIPT="build:job-board"')
         && launcher.includes('APP_PROC_PATTERN="$APP_BUNDLE_NAME.app/Contents/MacOS/$APP_BUNDLE_NAME"'),

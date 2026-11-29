@@ -1,6 +1,3 @@
-import { PRODUCT_IMAGE_EXT_RE } from './fileExtensions.js';
-import { normalizePhotoPathList } from './photoPathList.js';
-
 function toFileArray(files) {
   if (!files) return [];
   return Array.isArray(files) ? files : Array.from(files);
@@ -49,30 +46,4 @@ export function filesToDropPayloads(files, pathResolver = defaultPathResolver) {
       };
     })
     .filter(file => file.path);
-}
-
-function hasProductImageExtension(file, path) {
-  const candidates = [
-    file?.name,
-    file?.filename,
-    file?.filePath,
-    file?.path,
-    path,
-  ];
-  return candidates.some(value => (
-    typeof value === 'string' && PRODUCT_IMAGE_EXT_RE.test(value)
-  ));
-}
-
-export function isProductImageFile(file, pathResolver = defaultPathResolver) {
-  return hasProductImageExtension(file, getLocalFilePath(file, pathResolver));
-}
-
-export function filesToProductImagePaths(files, pathResolver = defaultPathResolver) {
-  return normalizePhotoPathList(
-    toFileArray(files)
-      .map(file => ({ file, path: getLocalFilePath(file, pathResolver) }))
-      .filter(({ file, path }) => path && hasProductImageExtension(file, path))
-      .map(({ path }) => path)
-  );
 }

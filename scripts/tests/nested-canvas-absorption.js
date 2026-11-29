@@ -9,7 +9,6 @@ import {
   fs,
   getAbsorptionRejection,
   getNodeDims,
-  hasActiveExternalRunState,
   isNestedStartupRecoveryCandidate,
   isJobWorkflowDeletionPending,
   isJobWorkflowRelocationPending,
@@ -22,7 +21,6 @@ import {
   sanitizeNodesForSave,
   settleJobWorkflowDeletion,
   settleJobWorkflowRelocation,
-  terminalMarketplaceReplayDisposition,
 } from '../test-dependencies.js';
 
 export default [
@@ -32,38 +30,31 @@ export default [
       const rootSearch = { id: 'root-search', type: 'jobhub', data: { resumeProfile: { name: 'Root' } } };
       const nestedSearch = { id: 'nested-search', type: 'jobhub', data: { resumeProfile: { name: 'Nested' } } };
       const nestedBoard = { id: 'nested-board', type: 'jobboard', data: { boardScanResume: { boardRunId: 'board-1' } } };
-      const nestedSell = { id: 'nested-sell', type: 'sellhub', data: {
-        marketplaceRunResume: { version: 1, runId: 'sell-1', phase: 'synthesis', pendingItems: [{ key: 'lamp' }], inputKey: '' },
-      } };
       const group = {
         id: 'group-a', type: 'group', data: { canvasData: {
-          nodes: [nestedSearch, nestedBoard, nestedSell],
+          nodes: [nestedSearch, nestedBoard],
           edges: [{ id: 'edge-1', source: 'nested-board', target: 'nested-search' }],
         } },
       };
       const graph = collectNestedStartupRecoveryGraph([rootSearch, group]);
       assert(!graph.nodes.some(node => node.id === 'root-search'),
         'the visible root Search must not be duplicated into the nested recovery graph');
-      assert(graph.nodes.map(node => node.id).join(',') === 'nested-search,nested-board,nested-sell',
+      assert(graph.nodes.map(node => node.id).join(',') === 'nested-search,nested-board',
         'the graph must retain every nested node in its original canvas order for Board graph hydration');
       assert(graph.edges.length === 1 && graph.edges[0].source === 'nested-board' && graph.edges[0].target === 'nested-search',
         'the graph must retain intra-canvas Board ownership edges');
       assert(collectNestedStartupRecoveryGraph([rootSearch, group]).nodes.some(isNestedStartupRecoveryCandidate),
-        'a nested durable Board/Sell/Search recovery must be discovered by the workspace coordinator');
+        'a nested durable Board/Search recovery must be discovered by the workspace coordinator');
       const coordinator = createWorkspaceStartupRecoveryCoordinator({
         peekJobRun: async ({ nodeId }) => nodeId === 'nested-search'
           ? { found: true, incomplete: true, nodeId, runId: 'search-1', autoResumeEligible: true }
-          : { found: false },
-        peekMarketplaceRecovery: async ({ nodeId }) => nodeId === 'nested-sell'
-          ? { found: true, recovery: nestedSell.data.marketplaceRunResume }
           : { found: false },
       });
       const plan = await coordinator.discover({ canvasFilePath: '/work/recovery.canvas', rootNodes: [rootSearch, group] });
       assert(plan.find(entry => entry.nodeId === 'nested-search')?.state !== 'board-owned',
         'a Search connected to a Job Board recovers its own run: a Board never owns it');
-      assert(!plan.some(entry => entry.nodeId === 'nested-board')
-        && plan.some(entry => entry.nodeId === 'nested-sell' && entry.state === 'manual-ai-paused'),
-      'a Board has no search of its own to recover, and a SellHub synthesis receipt remains a deliberate manual-AI pause');
+      assert(!plan.some(entry => entry.nodeId === 'nested-board'),
+        'a Board has no search of its own to recover');
     },
   },
 {
@@ -91,148 +82,20 @@ export default [
   },
 },
 {
-    name: 'nested startup recovery coordinator: marketplace sidecars recover terminal/status fetch work without reviving interactive SellHub phases',
-    run: async () => {
-      const statusInput = { platformIds: ['ebay', 'mercari'], watchUrlsByPlatform: { ebay: ['https://example.test/ebay'], mercari: ['https://example.test/mercari'] } };
-      const statusRecovery = {
-        version: 1, runId: 'status-run', input: statusInput, inputKey: JSON.stringify(statusInput),
-        remainingPlatformIds: ['ebay', 'mercari'], preparedByPlatform: {}, completedResults: {},
-      };
-      const sellTerminal = {
-        version: 1, runId: 'sell-terminal', phase: 'analysis-result', input: { imagePaths: ['/tmp/lamp.jpg'] }, inputKey: '["/tmp/lamp.jpg"]',
-        result: { product: { title: 'Lamp' } },
-      };
-      const root = {
-        id: 'group-marketplace', type: 'group', data: { canvasData: { nodes: [
-          // The terminal receipt deliberately has no renderer marker: this
-          // proves the coordinator can close the sidecar-before-autosave gap.
-          { id: 'sell-terminal', type: 'sellhub', data: {} },
-          { id: 'sell-scrape', type: 'sellhub', data: { marketplaceRunResume: {
-            version: 1, runId: 'sell-scrape-run', phase: 'scrape', input: { items: [{ key: 'lamp' }] }, inputKey: 'scrape', completedSources: {},
-          } } },
-          { id: 'status', type: 'marketplacestatus', data: {} },
-          { id: 'locked-status', type: 'marketplacestatus', data: { locked: true } },
-          { id: 'stopped-sell', type: 'sellhub', data: { marketplaceRunResume: { ...sellTerminal, runId: 'stopped-run', autoResumeEligible: false } } },
-        ], edges: [] } },
-      };
-      const peeks = [];
-      const coordinator = createWorkspaceStartupRecoveryCoordinator({
-        peekMarketplaceRecovery: async (args) => {
-          peeks.push(args.nodeId);
-          if (args.nodeId === 'sell-terminal') return { found: true, recovery: sellTerminal };
-          if (args.nodeId === 'sell-scrape') return { found: true, recovery: root.data.canvasData.nodes[1].data.marketplaceRunResume };
-          if (args.nodeId === 'status') return { found: true, recovery: statusRecovery };
-          return { found: false };
-        },
-      });
-      const plan = await coordinator.discover({ canvasFilePath: '/work/marketplace.canvas', rootNodes: [root] });
-      assert(plan.find(entry => entry.nodeId === 'sell-terminal')?.state === 'terminal-replay-ready',
-        'a durable SellHub terminal receipt must be replayable even when its canvas mirror missed autosave');
-      assert(plan.find(entry => entry.nodeId === 'sell-scrape')?.state === 'ready',
-        'SellHub comp scraping is a bounded unattended phase and may resume from its exact sidecar checkpoint');
-      assert(plan.find(entry => entry.nodeId === 'status')?.state === 'ready'
-        && plan.find(entry => entry.nodeId === 'status')?.recovery?.runId === 'status-run',
-      'Marketplace Status must carry its exact durable run/input identity to the hidden provider executor');
-      assert(!peeks.includes('locked-status') && !peeks.includes('stopped-sell'),
-        'locked and explicitly stopped marketplace nodes must not even claim a sidecar probe for recovery');
-      const duplicate = await coordinator.discover({ canvasFilePath: '/work/marketplace.canvas', rootNodes: [root] });
-      assert(duplicate.length === 0, 'a nested marketplace sidecar run must be claimed only once per workspace coordinator');
-  },
-},
-{
-    name: 'nested startup recovery terminal receipts: first replay waits for autosave and later persisted observation is acknowledged',
-    run: async () => {
-      const sellRecovery = {
-        version: 1, runId: 'sell-replay', phase: 'analysis-result', input: { imagePaths: ['/tmp/item.jpg'] }, inputKey: '["/tmp/item.jpg"]',
-        result: { product: { generated_title: 'Item' } }, updatedAt: 101,
-      };
-      const statusInput = { platformIds: ['ebay'], watchUrlsByPlatform: { ebay: ['https://example.test/ebay'] } };
-      const statusRecovery = {
-        version: 1, runId: 'status-replay', phase: 'status-result', input: statusInput, inputKey: JSON.stringify(statusInput),
-        remainingPlatformIds: [], completedResults: { ebay: { status: 'ok' } }, updatedAt: 102,
-      };
-      const firstRoot = { id: 'first-group', type: 'group', data: { canvasData: { nodes: [
-        { id: 'sell', type: 'sellhub', data: {} },
-        { id: 'status', type: 'marketplacestatus', data: {} },
-      ], edges: [] } } };
-      const firstPlan = await createWorkspaceStartupRecoveryCoordinator({
-        peekMarketplaceRecovery: async ({ nodeId }) => ({ found: true, recovery: nodeId === 'sell' ? sellRecovery : statusRecovery }),
-      }).discover({ canvasFilePath: '/work/replay.canvas', rootNodes: [firstRoot] });
-      assert(firstPlan.every(entry => terminalMarketplaceReplayDisposition(entry) === 'apply'),
-        'the first terminal observation must patch the nested canvas but retain its receipt until autosave can persist it');
-
-      const laterRoot = { id: 'later-group', type: 'group', data: { canvasData: { nodes: [
-        { id: 'sell', type: 'sellhub', data: { hubState: 'draft', product: { generated_title: 'Item' }, marketplaceRunResume: sellRecovery } },
-        { id: 'status', type: 'marketplacestatus', data: { marketplaceStatusRunResume: statusRecovery, platformStatus: { ebay: { status: 'ok' } } } },
-      ], edges: [] } } };
-      const laterPlan = await createWorkspaceStartupRecoveryCoordinator({
-        peekMarketplaceRecovery: async ({ nodeId }) => ({ found: true, recovery: nodeId === 'sell' ? sellRecovery : statusRecovery }),
-      }).discover({ canvasFilePath: '/work/replay.canvas', rootNodes: [laterRoot] });
-      assert(laterPlan.every(entry => terminalMarketplaceReplayDisposition(entry) === 'acknowledge'),
-        'a later launch that observes the persisted terminal node state must consume the exact sidecar receipt before clearing its marker');
-
-      const newerSell = {
-        ...sellRecovery,
-        runId: 'sell-newer',
-        result: { product: { generated_title: 'New Item' } },
-        updatedAt: 201,
-      };
-      const newerPriced = {
-        version: 1, runId: 'priced-newer', phase: 'priced-result', inputKey: 'priced-input',
-        result: { hubState: 'priced', pricing: { recommended_price: 99 }, errorMessage: null }, updatedAt: 202,
-      };
-      const newerStatus = {
-        ...statusRecovery,
-        runId: 'status-newer',
-        completedResults: { ebay: { status: 'ok', summary: 'new result' } },
-        updatedAt: 203,
-      };
-      const staleRoot = { id: 'stale-group', type: 'group', data: { canvasData: { nodes: [
-        { id: 'draft', type: 'sellhub', data: {
-          hubState: 'draft', product: { generated_title: 'Old Item' }, marketplaceRunResume: sellRecovery,
-        } },
-        { id: 'priced', type: 'sellhub', data: {
-          hubState: 'priced', pricing: { recommended_price: 10 }, marketplaceRunResume: {
-            ...newerPriced, runId: 'priced-old', result: { hubState: 'priced', pricing: { recommended_price: 10 }, errorMessage: null }, updatedAt: 200,
-          },
-        } },
-        { id: 'status', type: 'marketplacestatus', data: {
-          marketplaceStatusRunResume: statusRecovery, platformStatus: { ebay: { status: 'ok' } },
-        } },
-      ], edges: [] } } };
-      const stalePlan = await createWorkspaceStartupRecoveryCoordinator({
-        peekMarketplaceRecovery: async ({ nodeId }) => ({
-          found: true,
-          recovery: nodeId === 'draft' ? newerSell : nodeId === 'priced' ? newerPriced : newerStatus,
-        }),
-      }).discover({ canvasFilePath: '/work/replay.canvas', rootNodes: [staleRoot] });
-      assert(stalePlan.every(entry => terminalMarketplaceReplayDisposition(entry) === 'apply'),
-        'a stale draft/priced/status canvas result, even in the same terminal state, must not acknowledge or clear a newer sidecar receipt');
-    },
-  },
-{
     name: 'nested startup recovery candidate: explicit pause, reset, clear, and locks cannot be auto-claimed',
     run: () => {
       const pausedSearch = { id: 'paused', type: 'jobhub', data: {
         resumeProfile: { name: 'Paused' },
         manualAiResume: { runId: 'manual-1', autoResumeEligible: false },
       } };
-      const clearedSell = { id: 'cleared', type: 'sellhub', data: { marketplaceRunResume: null } };
       const lockedBoard = { id: 'locked', type: 'jobboard', data: {
         locked: true,
         boardScanResume: { boardRunId: 'board-locked' },
       } };
-      const staleStatus = { id: 'status', type: 'marketplacestatus', data: {
-        marketplaceStatusRunResume: { version: 1, runId: 'status-1', input: { platformIds: [] }, remainingPlatformIds: [] },
-      } };
       assert(!isNestedStartupRecoveryCandidate(pausedSearch),
         'an explicit manual Job Search pause must not become eligible just because its profile remains saved');
-      assert(!isNestedStartupRecoveryCandidate(clearedSell),
-        'a reset/clear SellHub marker must not be reconstructed into a run');
       assert(!isNestedStartupRecoveryCandidate(lockedBoard),
         'locked Board recovery must remain paused even with a durable plan');
-      assert(!isNestedStartupRecoveryCandidate(staleStatus),
-        'a status checkpoint with no remaining exact platform work is terminal, not restartable');
     },
   },
 {
@@ -627,20 +490,19 @@ export default [
     },
   },
 {
-    name: 'Relocation fence: marks jobhub, jobboard, and sellhub, but not an unrelated node type',
+    name: 'Relocation fence: marks jobhub and jobboard, but not an unrelated node type',
     run: () => {
       const nodes = [
         { id: 'rh', type: 'jobhub', data: {} },
         { id: 'rb', type: 'jobboard', data: {} },
-        { id: 'rs', type: 'sellhub', data: {} },
         { id: 'rc', type: 'jobcard', data: {} },
       ];
       const ids = markJobWorkflowRelocationPending(nodes);
       try {
-        assert(ids.slice().sort().join(',') === 'rb,rh,rs',
-          'Relocation fence: markJobWorkflowRelocationPending must mark jobhub, jobboard, and sellhub only');
-        assert(isJobWorkflowRelocationPending('rh') && isJobWorkflowRelocationPending('rb') && isJobWorkflowRelocationPending('rs'),
-          'Relocation fence: all three module types must read as pending after marking');
+        assert(ids.slice().sort().join(',') === 'rb,rh',
+          'Relocation fence: markJobWorkflowRelocationPending must mark jobhub and jobboard only');
+        assert(isJobWorkflowRelocationPending('rh') && isJobWorkflowRelocationPending('rb'),
+          'Relocation fence: both module types must read as pending after marking');
         assert(!isJobWorkflowRelocationPending('rc'), 'Relocation fence: a non-module node must never be marked pending');
       } finally {
         settleJobWorkflowRelocation(ids);
@@ -708,34 +570,6 @@ export default [
     },
   },
 {
-    name: 'hasActiveExternalRunState: a SellHub mid photo-analysis or comp-research reads as an active external run',
-    run: () => {
-      assert(hasActiveExternalRunState([{ id: 's1', type: 'sellhub', data: { hubState: 'analyzing' } }]) === true,
-        'hasActiveExternalRunState: SellHub hubState "analyzing" must count as an active run');
-      assert(hasActiveExternalRunState([{ id: 's2', type: 'sellhub', data: { hubState: 'researching' } }]) === true,
-        'hasActiveExternalRunState: SellHub hubState "researching" must count as an active run');
-      assert(hasActiveExternalRunState([{ id: 's3', type: 'sellhub', data: { hubState: 'draft', queuedModuleRun: { label: 'x' } } }]) === true,
-        'hasActiveExternalRunState: a SellHub with a queuedModuleRun marker must count as active even in a terminal hubState');
-      assert(hasActiveExternalRunState([{ id: 's4', type: 'sellhub', data: { hubState: 'priced', platformFitPending: true } }]) === true,
-        'hasActiveExternalRunState: a SellHub mid post-pricing fit assessment (platformFitPending) must count as active even though hubState is already terminal');
-    },
-  },
-{
-    name: 'hasActiveExternalRunState: a SellHub in a terminal state with no pending markers is not active, and marketplacestatus is deliberately never guarded',
-    run: () => {
-      for (const hubState of ['empty', 'draft', 'priced', 'comps-ready']) {
-        assert(hasActiveExternalRunState([{ id: `sh-${hubState}`, type: 'sellhub', data: { hubState } }]) === false,
-          `hasActiveExternalRunState: SellHub terminal state "${hubState}" with no pending markers must not count as active`);
-      }
-      // marketplacestatus keeps its scan in a module-level store, not node data,
-      // so it must never be treated as an active run guard even if it happened
-      // to carry SellHub-shaped fields.
-      const lookalike = { id: 'ms1', type: 'marketplacestatus', data: { hubState: 'analyzing', queuedModuleRun: { x: 1 }, platformFitPending: true } };
-      assert(hasActiveExternalRunState([lookalike]) === false,
-        'hasActiveExternalRunState: marketplacestatus must never be treated as an active external run, by design');
-    },
-  },
-{
     name: 'sanitizeNodesForSave strips dragHover from a top-level node, a group node, and a node nested inside a group’s canvasData',
     run: () => {
       const nodes = [
@@ -763,22 +597,19 @@ export default [
     },
   },
 {
-    name: 'getNodeDims returns jobboard/marketplacestatus’s real fallback dimensions, not the generic 120x40 placeholder, when unmeasured',
+    name: 'getNodeDims returns jobboard’s real fallback dimensions, not the generic 120x40 placeholder, when unmeasured',
     run: () => {
       const jobboardDims = getNodeDims({ type: 'jobboard' });
-      const marketplaceStatusDims = getNodeDims({ type: 'marketplacestatus' });
       assert(jobboardDims.w === 260 && jobboardDims.h === 320,
         `getNodeDims: an unmeasured jobboard node must use its real NODE_DIMS fallback (260x320), got ${jobboardDims.w}x${jobboardDims.h}`);
-      assert(marketplaceStatusDims.w === 296 && marketplaceStatusDims.h === 214,
-        `getNodeDims: an unmeasured marketplacestatus node must use its real NODE_DIMS fallback (296x214), got ${marketplaceStatusDims.w}x${marketplaceStatusDims.h}`);
-      assert(jobboardDims.w !== 120 && jobboardDims.h !== 40 && marketplaceStatusDims.w !== 120 && marketplaceStatusDims.h !== 40,
-        'getNodeDims: neither node type may fall through to the generic 120x40 placeholder, or a reloaded nested Job Board/Marketplace Status draws as a grey box in the thumbnail/minimap');
+      assert(jobboardDims.w !== 120 && jobboardDims.h !== 40,
+        'getNodeDims: a node may not fall through to the generic 120x40 placeholder, or a reloaded nested Job Board draws as a grey box in the thumbnail/minimap');
     },
   },
 {
-    name: 'MINIMAP_NODE_COLORS has a distinct color entry for every node type introduced by absorption (jobboard, jobgroup, jobsourcecard, marketplacestatus, compsourcecard)',
+    name: 'MINIMAP_NODE_COLORS has a distinct color entry for every node type introduced by absorption (jobboard, jobgroup, jobsourcecard)',
     run: () => {
-      const requiredTypes = ['jobboard', 'jobgroup', 'jobsourcecard', 'marketplacestatus', 'compsourcecard'];
+      const requiredTypes = ['jobboard', 'jobgroup', 'jobsourcecard'];
       const hexColor = /^#[0-9a-f]{6}$/i;
       for (const type of requiredTypes) {
         assert(typeof MINIMAP_NODE_COLORS[type] === 'string' && hexColor.test(MINIMAP_NODE_COLORS[type]),
