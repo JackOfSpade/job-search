@@ -238,7 +238,7 @@ Still waiting on inputs that only specific situations produce:
 
 ### 2026-11-28: file scoped to this repo
 
-This file was copied from the combined app (infinite-canvas) and still tracked calls this repo does not have. Removed: the five marketplace rows (`platform-fit-assessment`, `marketplace-hub-scan-batch`, `price-synthesis-batch`, `bundle-price-synthesis`, `vision-product-analysis`), whose code here is unreachable (no marketplace node can be created in either app) and will be deleted separately; the Interview Helper and live-call sections, the live-call rule and its playbook step, the interview benchmark and harness bullets (those scripts are not in this repo), and the `qa-*`, Listen-matcher and marketplace rows of the DeepSeek and web-search tables. Interview Helper calls are recorded in the interview-helper repository's own ai-model-selection.md. The dated entries below are unchanged history.
+This file was copied from the combined app (infinite-canvas) and still tracked calls this repo does not have. Removed: the five marketplace rows (`platform-fit-assessment`, `marketplace-hub-scan-batch`, `price-synthesis-batch`, `bundle-price-synthesis`, `vision-product-analysis`), whose code was unreachable here and was deleted the same day (marketplace removal commit 95f12b23); the Interview Helper and live-call sections, the live-call rule and its playbook step, the interview benchmark and harness bullets (those scripts are not in this repo), and the `qa-*`, Listen-matcher and marketplace rows of the DeepSeek and web-search tables. Interview Helper calls are recorded in the interview-helper repository's own ai-model-selection.md. The dated entries below are unchanged history.
 
 ### 2026-11-28: audit against the policy, and the tests it called for
 
