@@ -7145,3 +7145,51 @@ Recorded cost so far: $0.350.
 Recorded cost so far: $0.507.
 - Note: No DeepSeek arm passes (all have wrong removals; the 0-wrong Haiku medium bar is not met). Haiku medium stays.
 <!-- /ai-test-run:2026-11-28T17-18-50-540Z-role-screen-pageDeepSeekarmsblindOpus-highjudgedeepseek-armsscriptswrong-removalspy-b2955b -->
+
+<!-- ai-test-run:2026-11-29T12-22-58-544Z-claude-effort-ladderrun-771a7b -->
+### 2026-11-29 12:22 UTC · claude-effort-ladder run · editorial-plan · opus:xhigh
+
+- Status: **finished** (updated 2026-11-29 12:30:11 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/2026-11-29-improvement-session/exp-planner`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/2026-11-29-improvement-session/exp-planner-records.jsonl --configs opus:xhigh --reps 3 --out ~/Library/Application Support/Job Board/ai-test-runs/2026-11-29-improvement-session/exp-planner --concurrency 6`
+- Records: 12 from ~/Library/Application Support/Job Board/ai-test-runs/2026-11-29-improvement-session/exp-planner-records.jsonl
+- Reps: 3
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| editorial-plan opus:xhigh | 36 | 34 | 0 | $13.95 |  |
+
+Recorded cost so far: $13.95.
+<!-- /ai-test-run:2026-11-29T12-22-58-544Z-claude-effort-ladderrun-771a7b -->
+
+<!-- ai-test-run:2026-11-29T12-30-36-728Z-claude-effort-ladderrun-40a83d -->
+### 2026-11-29 12:30 UTC · claude-effort-ladder run · write · opus:low
+
+- Status: **finished** (updated 2026-11-29 12:34:44 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/2026-11-29-improvement-session/exp-writer`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/2026-11-29-improvement-session/exp-writer-records.jsonl --configs opus:low --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/2026-11-29-improvement-session/exp-writer --concurrency 6`
+- Records: 34 from ~/Library/Application Support/Job Board/ai-test-runs/2026-11-29-improvement-session/exp-writer-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| write opus:low | 34 | 34 | 0 | $11.56 |  |
+
+Recorded cost so far: $11.56.
+<!-- /ai-test-run:2026-11-29T12-30-36-728Z-claude-effort-ladderrun-40a83d -->
+
+<!-- ai-test-run:2026-11-29T12-35-03-608Z-claude-effort-ladderrun-46571d -->
+### 2026-11-29 12:35 UTC · claude-effort-ladder run · improvement-panel · sonnet:high
+
+- Status: **finished** (updated 2026-11-29 12:35:47 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/2026-11-29-improvement-session/exp-panel`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/2026-11-29-improvement-session/exp-panel-records.jsonl --configs sonnet:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/2026-11-29-improvement-session/exp-panel --concurrency 8`
+- Records: 32 from ~/Library/Application Support/Job Board/ai-test-runs/2026-11-29-improvement-session/exp-panel-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel sonnet:high | 32 | 32 | 0 | $0.655 |  |
+
+Recorded cost so far: $0.655.
+<!-- /ai-test-run:2026-11-29T12-35-03-608Z-claude-effort-ladderrun-46571d -->
