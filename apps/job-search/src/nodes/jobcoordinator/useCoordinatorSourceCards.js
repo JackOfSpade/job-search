@@ -90,5 +90,15 @@ export function useCoordinatorSourceCards({ id, addElementsGlobally, jobRunIdRef
     return stale.length;
   }, [deleteElements, getNodes, id]);
 
-  return { ensureSourceCards, ensureBlockedSourceCards, removeFinishedRunCards };
+  /**
+   * Clean terminal cards dismiss themselves on this event (JobSourceCardNode's listener keeps
+   * any card still holding a warning), so a finished run's clean cards go once it is dispatched.
+   */
+  const dismissCleanFinishedRunCards = useCallback(() => {
+    document.dispatchEvent(new CustomEvent('job-source-dismiss-clean', {
+      detail: { hubId: id, reason: 'coordinator-run-finished' },
+    }));
+  }, [id]);
+
+  return { ensureSourceCards, ensureBlockedSourceCards, removeFinishedRunCards, dismissCleanFinishedRunCards };
 }

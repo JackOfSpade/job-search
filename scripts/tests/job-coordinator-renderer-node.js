@@ -701,6 +701,23 @@ export default [
       assert.ok(node.includes('removeFinishedRunCards(getNode(id)?.data);'));
       const hook = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/useCoordinatorSourceCards.js', 'utf8');
       assert.ok(hook.includes('staleFinishedRunCardIds({ hubId: id, hub, nodes: getNodes() })'));
+      // Clean cards only dismiss on 'job-source-dismiss-clean', which the Coordinator must dispatch.
+      assert.match(hook, /new CustomEvent\('job-source-dismiss-clean', \{\s*detail: \{ hubId: id, reason: 'coordinator-run-finished' \},?\s*\}\)/);
+      assert.match(hook, /return \{[^}]*dismissCleanFinishedRunCards[^}]*\};/);
+      assert.match(node, /const COORDINATOR_CLEAN_CARD_DISMISS_GRACE_MS = 10_000;/);
+      const effectStart = node.indexOf('const finishedRunId = coordinatorRunIsFinished(data)');
+      const effectEnd = node.indexOf('}, [finishedRunId,', effectStart);
+      assert.ok(effectStart >= 0 && effectEnd > effectStart, 'finishedRunId effect found');
+      const effect = node.slice(effectStart, effectEnd);
+      const removeAt = effect.indexOf('removeFinishedRunCards(getNode(id)?.data);');
+      const timerAt = effect.indexOf('setTimeout(');
+      assert.ok(removeAt >= 0 && timerAt > removeAt, 'cards are removed immediately, then the dismissal is scheduled');
+      assert.ok(effect.includes('}, COORDINATOR_CLEAN_CARD_DISMISS_GRACE_MS);'));
+      assert.ok(effect.includes('return () => clearTimeout(timer);'));
+      const timerBody = effect.slice(timerAt, effect.indexOf('}, COORDINATOR_CLEAN_CARD_DISMISS_GRACE_MS);'));
+      const recheckAt = timerBody.indexOf('coordinatorRunIsFinished(hub) && hub?.jobRunId === finishedRunId');
+      const dispatchAt = timerBody.indexOf('dismissCleanFinishedRunCards()');
+      assert.ok(recheckAt >= 0 && dispatchAt > recheckAt, 'the dismissal re-checks the same finished run first');
     },
   },
 ];

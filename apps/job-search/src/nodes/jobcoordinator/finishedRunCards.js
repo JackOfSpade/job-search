@@ -9,8 +9,10 @@
  * each exit path, so a new exit path cannot leave dead cards behind.
  *
  * Removed: a blocked or failed card, an in-flight one and one that never got
- * progress. Kept: a clean card (it dismisses itself) and a finished card with a
- * non-blocking warning (it is there to be read and dismissed by the person).
+ * progress. Kept here: a clean card (the Coordinator dispatches the clean-card
+ * dismissal, 'job-source-dismiss-clean', after its grace period, so the counts
+ * stay visible briefly) and a finished card with a non-blocking warning (it is
+ * there to be read and dismissed by the person).
  */
 import { isJobSourceWarningGating } from '../../../../../shared/src/utils/jobSourceWarningPolicy.js';
 import { isTerminalSourceStatus } from '../../../../../shared/src/utils/sourceProgress.js';

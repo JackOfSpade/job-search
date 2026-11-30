@@ -41,6 +41,8 @@ const STATE_LABELS = {
   searching: 'Searching for jobs...',
 };
 const PROCESSING_STATES = Object.keys(STATE_LABELS);
+// Mirrors the Job Search card's SOURCE_CARD_DISMISS_GRACE_MS: clean cards keep their counts visible briefly.
+const COORDINATOR_CLEAN_CARD_DISMISS_GRACE_MS = 10_000;
 
 export const JobCoordinatorNode = React.memo(function JobCoordinatorNode({ id, data }) {
   return <ActiveCoordinator id={id} data={data} />;
@@ -90,12 +92,19 @@ function ActiveCoordinator({ id, data }) {
 
   // A recorded finish leaves no run for a blocked, failed or in-flight card to act on. Reconcile
   // from the saved state, whatever ended the run, and again after a reload of a finished canvas.
-  const { removeFinishedRunCards } = cards;
+  const { removeFinishedRunCards, dismissCleanFinishedRunCards } = cards;
   const finishedRunId = coordinatorRunIsFinished(data) ? data.jobRunId : null;
   useEffect(() => {
-    if (!finishedRunId) return;
+    if (!finishedRunId) return undefined;
     removeFinishedRunCards(getNode(id)?.data);
-  }, [finishedRunId, getNode, id, removeFinishedRunCards]);
+    // Clean cards dismiss themselves on an event; show their counts briefly first. A run started
+    // during the grace changes finishedRunId (cleanup) or the saved run, so it never loses cards.
+    const timer = setTimeout(() => {
+      const hub = getNode(id)?.data;
+      if (coordinatorRunIsFinished(hub) && hub?.jobRunId === finishedRunId) dismissCleanFinishedRunCards();
+    }, COORDINATOR_CLEAN_CARD_DISMISS_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [finishedRunId, getNode, id, removeFinishedRunCards, dismissCleanFinishedRunCards]);
 
   // Quitting the app pauses a run this card owns, through the same registry a Job Search card uses.
   const jobSearchCoordinator = useJobSearchCoordinator();

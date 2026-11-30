@@ -15,6 +15,7 @@ import { linkedInClosedSetAsideCount, linkedInRateLimitSuggestion, linkedInRowsN
 import { withListingClosed } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
 import { filterJobsByDescriptionEvidence } from '../../shared/electron/ipc/jobs/sourceRules.js';
 import { indeedPanelDescription, indeedPanelShowsJob, selectIndeedPageRows } from '../../apps/job-search/electron/extractors/indeedBrowser.js';
+import { appendNewSourceRows, linkedInWalkResumePlan, runLinkedInWalkResume } from '../../apps/job-search/electron/ipc/jobs/linkedInWalkResume.js';
 
 const TEXT = 'Build reliable services for regional teams. '.repeat(12);
 const row = (source, over = {}) => ({ source, title: 'Engineer', company: 'Acme', location: 'Toronto', posted: '1 day ago', salary: '$1', url: `https://${source}.test/1`, snippet: TEXT, ...over });
@@ -765,6 +766,95 @@ export default [
       assert.match(progressed, /Wait 1 minute/);
       const noReduction = linkedInRateLimitSuggestion({ successCount: 0, stillEmpty: 3, attempted: 4 });
       assert.doesNotMatch(noReduction, /Skip/, 'a pass that shrank the owed set is not a repeat');
+    },
+  },
+  {
+    name: 'LinkedIn walk plan lists only this run\'s queries the ledger has not finished',
+    run() {
+      const manifest = {
+        runId: 'run-1',
+        inputs: { queries: ['a', 'b', 'c', 'd'], queryLocations: ['Toronto', ' Ottawa ', 'Toronto', ''] },
+        sources: { linkedin: { queries: { '#0': { lastPage: 2, terminal: true }, '#1': { lastPage: 1, terminal: false }, '#2': { lastPage: 3, terminal: true } } } },
+      };
+      assert.deepEqual(linkedInWalkResumePlan({ manifest, jobRunId: 'run-1' }), {
+        remaining: [{ query: 'b', index: 1, location: 'Ottawa' }, { query: 'd', index: 3, location: '' }],
+        total: 4,
+      });
+      assert.equal(linkedInWalkResumePlan({ manifest, jobRunId: 'run-2' }), null, 'another run\'s ledger is not this run\'s');
+      assert.equal(linkedInWalkResumePlan({ manifest: null, jobRunId: 'run-1' }), null);
+      assert.equal(linkedInWalkResumePlan({ manifest: { runId: 'run-1', inputs: { queries: [] } }, jobRunId: 'run-1' }), null);
+      const noLocations = { runId: 'run-1', inputs: { queries: ['a', 'b'] }, sources: { linkedin: { queries: { '#0': { lastPage: 1, terminal: true } } } } };
+      assert.deepEqual(linkedInWalkResumePlan({ manifest: noLocations, jobRunId: 'run-1' }), {
+        remaining: [{ query: 'b', index: 1, location: '' }],
+        total: 2,
+      });
+      const allDone = { runId: 'run-1', inputs: { queries: ['a'] }, sources: { linkedin: { queries: { '#0': { lastPage: 1, terminal: true } } } } };
+      assert.deepEqual(linkedInWalkResumePlan({ manifest: allDone, jobRunId: 'run-1' }), { remaining: [], total: 1 });
+    },
+  },
+  {
+    name: 'LinkedIn walk resume reports run indexes, stamps rows by query, and is complete only when every query finished',
+    async run() {
+      const plan = { remaining: [{ query: 'b', index: 1, location: 'Ottawa' }, { query: 'c', index: 2, location: '' }], total: 3 };
+      let calls = 0;
+      const empty = await runLinkedInWalkResume({ plan: { remaining: [], total: 3 }, fetchLinkedInJobs: async () => { calls += 1; return {}; } });
+      assert.deepEqual(empty, { items: [], warning: null, finishedIndexes: [], walkComplete: true });
+      assert.equal(calls, 0, 'nothing to walk must not call the fetcher');
+
+      const rowB = row('linkedin', { url: 'https://linkedin.test/b' });
+      const rowC = row('linkedin', { url: 'https://linkedin.test/c' });
+      const seen = [];
+      const fetched = [];
+      const clean = await runLinkedInWalkResume({
+        plan,
+        maxAgeDays: 7,
+        onQueryFinished: async event => { seen.push(event); },
+        fetchLinkedInJobs: async (queries, _signal, maxAgeDays, _location, _progress, options) => {
+          fetched.push({ queries, maxAgeDays, locations: options.locations });
+          await options.onQueryFinished({ queryIndex: 0, query: 'b', jobs: [rowB], pages: 2 });
+          await options.onQueryFinished({ queryIndex: 1, query: 'c', jobs: [rowC], pages: 1 });
+          return { items: [rowB, rowC], warning: null, cancelled: false };
+        },
+      });
+      assert.deepEqual(fetched, [{ queries: ['b', 'c'], maxAgeDays: 7, locations: ['Ottawa', ''] }]);
+      assert.deepEqual(seen, [
+        { query: 'b', index: 1, jobs: [rowB], pages: 2 },
+        { query: 'c', index: 2, jobs: [rowC], pages: 1 },
+      ]);
+      assert.deepEqual(clean, {
+        items: [{ ...rowB, pairIndexes: [1] }, { ...rowC, pairIndexes: [2] }],
+        warning: null,
+        finishedIndexes: [1, 2],
+        walkComplete: true,
+      });
+
+      const warning = { code: 'linkedin-rate-limited', severity: 'throttle' };
+      const partialRow = row('linkedin', { url: 'https://linkedin.test/partial' });
+      const blocked = await runLinkedInWalkResume({
+        plan,
+        fetchLinkedInJobs: async (_queries, _signal, _age, _location, _progress, options) => {
+          await options.onQueryFinished({ queryIndex: 0, query: 'b', jobs: [rowB], pages: 1 });
+          return { items: [rowB, partialRow], warning, cancelled: false };
+        },
+      });
+      assert.deepEqual(blocked, {
+        items: [{ ...rowB, pairIndexes: [1] }, { ...partialRow, pairIndexes: [2] }],
+        warning,
+        finishedIndexes: [1],
+        walkComplete: false,
+      });
+    },
+  },
+  {
+    name: 'Appending walked LinkedIn rows drops listings the pool already holds and repeats among the new rows',
+    run() {
+      const known = row('linkedin', { url: 'https://linkedin.test/known' });
+      const fresh = row('linkedin', { url: 'https://linkedin.test/fresh' });
+      const repeat = { ...fresh, title: 'Repeat of fresh' };
+      const other = row('linkedin', { url: 'https://linkedin.test/other' });
+      assert.deepEqual(appendNewSourceRows([known], [known, fresh, repeat, other], 'linkedin'), [fresh, other]);
+      assert.deepEqual(appendNewSourceRows([], [], 'linkedin'), []);
+      assert.deepEqual(appendNewSourceRows([], [{ ...fresh, source: undefined }], 'linkedin'), [fresh]);
     },
   },
 ];

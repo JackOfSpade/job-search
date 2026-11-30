@@ -12,7 +12,9 @@ import { canPerformJobSourceAction, canWriteJobResolveTelemetry, jobSourceAction
 import { createOfficialPostingRecoveryPassResolver } from '../../../../../shared/electron/ipc/officialPostingService.js';
 import { dedupAgainstHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
 import { effectiveJobSearchWindow, getEgressIp, runCooldownProbe } from './collection.js';
-import { enrichLinkedInDescriptionsBrowser } from '../../extractors/apiExtractors.js';
+import { enrichLinkedInDescriptionsBrowser, fetchLinkedInJobs } from '../../extractors/apiExtractors.js';
+import { appendNewSourceRows, linkedInWalkResumePlan, runLinkedInWalkResume } from './linkedInWalkResume.js';
+import { stampPairProvenance } from './coordinatorRun.js';
 import { fetchIndeedListingsBrowser } from '../../extractors/indeedBrowser.js';
 import { filterAppliedListings } from '../../../../../shared/src/utils/applicationBundleIdentity.js';
 import { filterJobsByPostedSince } from '../../../../../shared/electron/ipc/jobDateFilter.js';
@@ -26,7 +28,7 @@ import { normalizeJobCollectionLimits } from '../../../../../shared/src/utils/jo
 import { normalizeJobsMarkup, repairJobsMojibake } from '../../../../../shared/src/utils/textEncoding.js';
 import { openCaptchaResolveWindow, openNativeIndeedChallengeWindow } from '../../../../../shared/electron/ipc/browser/authWindows.js';
 import { readStatusCache, runPlatformLoginFlow } from '../../../../../shared/electron/ipc/accounts.js';
-import { readRunState } from '../../../../../shared/electron/ipc/jobRunStaging.js';
+import { readRunState, recordSourcePage } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { reconcileGlassdoorSalaryFromDescription } from '../../../src/utils/jobSalaryReconciliation.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { loadCoordinatorHistory, loadSoloSeenHistory, partitionCoordinatorSeen } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
@@ -214,7 +216,7 @@ export function registerRecoveryHandlers(ctx) {
           };
         }
         let snapshotRecoveryJobs = snapshotDescriptionRecoveryJobs(snapshot);
-        const allLinkedInRaw = snapshotRecoveryJobs.filter(j => j.source === 'linkedin');
+        let allLinkedInRaw = snapshotRecoveryJobs.filter(j => j.source === 'linkedin');
         if (allLinkedInRaw.length === 0) {
           return {
             resolved: false,
@@ -227,11 +229,13 @@ export function registerRecoveryHandlers(ctx) {
             nextBlockedUrl: null,
           };
         }
-        const allLinkedIn = normalizedCollectionLimits.jobsPerPlatform == null
+        // `let`: the query walk below can append rows to the snapshot, after
+        // which these are recomputed from the saved pool.
+        let allLinkedIn = normalizedCollectionLimits.jobsPerPlatform == null
           ? allLinkedInRaw
           : allLinkedInRaw.slice(0, normalizedCollectionLimits.jobsPerPlatform);
-        const needEnrich = linkedInRowsNeedingDescription(allLinkedIn, filterJobsByDescriptionEvidence);
-        const closedSetAside = linkedInClosedSetAsideCount(allLinkedIn, filterJobsByDescriptionEvidence);
+        let needEnrich = linkedInRowsNeedingDescription(allLinkedIn, filterJobsByDescriptionEvidence);
+        let closedSetAside = linkedInClosedSetAsideCount(allLinkedIn, filterJobsByDescriptionEvidence);
         const admitForScoring = async rows => {
           const officialResolution = await settleScrapedRowsForScoring(
             scoreSafeRowsWithBoardClosed(filterJobsByDescriptionEvidence(overlayResolvedRecoveryRows(rows, snapshotRecoveryJobs))), { signal },
@@ -243,12 +247,17 @@ export function registerRecoveryHandlers(ctx) {
           }
           return languageFilter.jobs;
         };
-        const persistRecoveryPool = async (updatedLinkedIn) => {
-          const descriptionRecoveryJobs = mergeDescriptionRecoverySourceJobs(
+        // `appendRows` are walked rows the snapshot does not hold yet; the merge
+        // below only replaces rows it already has, so they are added after it.
+        const persistRecoveryPool = async (updatedLinkedIn, { appendRows = [] } = {}) => {
+          const mergedRecoveryJobs = mergeDescriptionRecoverySourceJobs(
             snapshotRecoveryJobs,
             'linkedin',
             updatedLinkedIn,
           );
+          const descriptionRecoveryJobs = appendRows.length > 0
+            ? [...mergedRecoveryJobs, ...appendRows]
+            : mergedRecoveryJobs;
           const scoringJobs = await admitForScoring(descriptionRecoveryJobs);
           const { snapshot: nextSnapshot } = buildJobAnalysisSnapshot({
             jobs: scoringJobs,
@@ -293,6 +302,115 @@ export function registerRecoveryHandlers(ctx) {
           return scoringJobs.filter(job => job?.source === 'linkedin');
         };
 
+        // ── Finish the queries the run never walked ─────────────────────────
+        // A blocked search stops at its first blocked query, so the later ones
+        // were never walked. Clearing the block without walking them would move
+        // LinkedIn's scan date past listings nobody read. Walk them first (each
+        // finished query is checkpointed as terminal in the run ledger), then
+        // let the description re-fetch below enrich the new rows too.
+        // `walkComplete` stays false when the ledger cannot be read.
+        let walkComplete = false;
+        let walkPlan = null;
+        if (canvasFilePath) {
+          try {
+            const walkRunState = await readRunState(canvasFilePath, Date.now(), { nodeId });
+            walkPlan = linkedInWalkResumePlan({ manifest: walkRunState?.manifest, jobRunId });
+          } catch (error) {
+            logger.warn(`[Jobs][${nodeId}] LinkedIn Solve could not read its run ledger; walk treated as incomplete: ${error?.message || error}`);
+          }
+        }
+        if (walkPlan && walkPlan.remaining.length === 0) walkComplete = true;
+        if (walkPlan && walkPlan.remaining.length > 0) {
+          logger.info(`[Jobs][${nodeId}] LinkedIn Solve: walking ${walkPlan.remaining.length} unfinished of ${walkPlan.total} queries before re-fetching descriptions`);
+          sendProgress({ nodeId, sourceId: 'linkedin', status: 'searching', count: allLinkedIn.length, detail: `walking ${walkPlan.remaining.length} unfinished queries`, warning: null });
+          let walk = null;
+          try {
+            walk = await runLinkedInWalkResume({
+              plan: walkPlan,
+              signal,
+              maxAgeDays: activeSearchWindow.providerLookbackDays,
+              fetchLinkedInJobs,
+              onQueryFinished: async ({ query, index, jobs, pages }) => {
+                // A query that could not be checkpointed is still finished for
+                // this pass; a later Solve may simply walk it again.
+                try {
+                  const written = await recordSourcePage(canvasFilePath, {
+                    sourceId: 'linkedin', query, queryIndex: index, page: pages,
+                    jobs: stampPairProvenance(jobs, index), terminal: true, now: Date.now(),
+                    expectedRunId: jobRunId, nodeId, expectedOperationAuthority: operationAuthority,
+                  });
+                  if (written !== true) logger.warn(`[Jobs][${nodeId}] LinkedIn Solve: query #${index} was not recorded as finished in the run ledger`);
+                } catch (error) {
+                  logger.warn(`[Jobs][${nodeId}] LinkedIn Solve: query #${index} could not be recorded as finished — ${error?.message || error}`);
+                }
+              },
+            });
+          } catch (error) {
+            if (signal?.aborted) return { resolved: false, cancelled: true, items: [], nextBlockedUrl: null };
+            logger.warn(`[Jobs][${nodeId}] LinkedIn Solve: query walk failed — ${error?.message || error}`);
+          }
+          if (signal?.aborted) return { resolved: false, cancelled: true, items: [], nextBlockedUrl: null };
+          if (walk) {
+            walkComplete = walk.walkComplete;
+            // Same filters the Indeed resume applies to rows it gathers late.
+            let walked = filterJobsByPostedSince(walk.items, activeSearchWindow.startTimestamp);
+            if (canvasFilePath) {
+              walked = coordinatorSeenPartition(walked, coordinatorRun.members, await loadCoordinatorHistory(canvasFilePath)).kept;
+              try {
+                walked = filterAppliedListings(walked, await loadAppliedListingKeys(canvasFilePath)).kept;
+              } catch (error) {
+                logger.warn(`[Jobs][${nodeId}] Applied-listing filter unavailable: ${error?.message || error}`);
+              }
+            }
+            walked = applyMemberVerdicts(walked, coordinatorRun.members, {
+              queryMembers: coordinatorRun.queryMembers,
+              sourceId: 'linkedin',
+              pairIndexesOf: row => (Array.isArray(row.pairIndexes) ? row.pairIndexes : null),
+            }).jobs;
+            repairJobsMojibake(walked);
+            normalizeJobsMarkup(walked);
+            const newRows = appendNewSourceRows(allLinkedInRaw, walked, 'linkedin');
+            logger.info(`[Jobs][${nodeId}] LinkedIn Solve walk: ${walk.finishedIndexes.length}/${walkPlan.remaining.length} queries finished, ${walk.items.length} row(s) read, ${newRows.length} new after filters; walkComplete=${walkComplete}`);
+            if (newRows.length > 0) {
+              try {
+                await persistRecoveryPool(allLinkedInRaw, { appendRows: newRows });
+              } catch (error) {
+                logger.warn(`[Jobs][${nodeId}] LinkedIn Solve: could not persist walked rows to snapshot — ${error.message}`);
+                const persistenceWarning = descriptionRecoveryPersistenceWarning(
+                  'LinkedIn',
+                  error,
+                  'Rows from the LinkedIn queries walked this pass could not be checkpointed, so this source was not marked complete.',
+                );
+                sendProgress({ nodeId, sourceId: 'linkedin', count: allLinkedIn.length, status: 'error', url: 'https://www.linkedin.com/jobs', warning: persistenceWarning });
+                return {
+                  resolved: false,
+                  staleRun: error?.code === 'DESCRIPTION_RECOVERY_SUPERSEDED',
+                  items: [],
+                  warning: persistenceWarning,
+                  replaceSourceItems: false,
+                  nextBlockedUrl: null,
+                };
+              }
+              // The saved pool now holds the new rows, so the re-fetch below sees them.
+              allLinkedInRaw = snapshotRecoveryJobs.filter(j => j.source === 'linkedin');
+              allLinkedIn = normalizedCollectionLimits.jobsPerPlatform == null
+                ? allLinkedInRaw
+                : allLinkedInRaw.slice(0, normalizedCollectionLimits.jobsPerPlatform);
+              needEnrich = linkedInRowsNeedingDescription(allLinkedIn, filterJobsByDescriptionEvidence);
+              closedSetAside = linkedInClosedSetAsideCount(allLinkedIn, filterJobsByDescriptionEvidence);
+            }
+            if (walk.warning) {
+              // Blocked or throttled mid-walk: keep Solve on the card so the next
+              // press resumes the queries still unfinished, and skip the
+              // description re-fetch (it would hit the same wall).
+              sendProgress({ nodeId, sourceId: 'linkedin', count: allLinkedIn.length, status: 'error', url: 'https://www.linkedin.com/jobs', warning: walk.warning });
+              return { resolved: true, items: await admitForScoring(allLinkedIn), warning: walk.warning, replaceSourceItems: true, nextBlockedUrl: null, walkComplete: false };
+            }
+          }
+        }
+        // Rows still without a description stay owed after the date moves.
+        const unreadListingsOf = rows => listingReadProgress(rows.filter(job => !hasResolvedJobDescription(job))).unreadListings;
+
         if (needEnrich.length > 0) {
           logger.info(`[Jobs][${nodeId}] LinkedIn re-fetch: ${needEnrich.length}/${allLinkedIn.length} job(s) still without descriptions`);
 
@@ -314,20 +432,20 @@ export function registerRecoveryHandlers(ctx) {
                 canWriteTelemetry,
               });
             const scoringMerged = probeTotalEnriched > 0 ? await persistRecoveryPool(merged) : await admitForScoring(merged);
-            if (aborted) return { resolved: true, items: scoringMerged, replaceSourceItems: true, nextBlockedUrl: null };
+            if (aborted) return { resolved: true, items: scoringMerged, replaceSourceItems: true, nextBlockedUrl: null, walkComplete };
             const stillEmpty = filterJobsByDescriptionEvidence(merged).dropped.length;
             if (browserUnavailable) {
               const browserWarning = linkedInBrowserUnavailableWarning({ profileReserved, browserError });
               recordResolve({ needEnrich: needEnrich.length, enrichSuccess: probeTotalEnriched, walled: false, stillEmpty, cooldownProbe: true, browserUnavailable: true });
               sendProgress({ nodeId, sourceId: 'linkedin', count: merged.length, status: 'error', url: 'https://www.linkedin.com/jobs', warning: browserWarning });
-              return { resolved: true, items: scoringMerged, warning: browserWarning, replaceSourceItems: true, nextBlockedUrl: null };
+              return { resolved: true, items: scoringMerged, warning: browserWarning, replaceSourceItems: true, nextBlockedUrl: null, walkComplete };
             }
             recordResolve({ needEnrich: needEnrich.length, enrichSuccess: probeTotalEnriched, walled: foundMs == null, stillEmpty, cooldownProbe: true, cooldownFoundMs: foundMs });
             if (foundMs != null) {
               if (canWriteTelemetry()) clearLinkedInCeiling();
               logger.info(`[Jobs][${nodeId}] Cooldown probe FOUND: guest wall clears after ~${Math.round(foundMs / 60000)}m idle on the same IP/browser.`);
               sendProgress({ nodeId, sourceId: 'linkedin', count: merged.length, status: 'done' });
-              return { resolved: true, items: scoringMerged, replaceSourceItems: true, nextBlockedUrl: null };
+              return { resolved: true, items: scoringMerged, replaceSourceItems: true, nextBlockedUrl: null, walkComplete };
             }
             const maxMin = Math.round(Math.max(...waitsMs) / 60000);
             const exhaustedWarning = {
@@ -336,7 +454,7 @@ export function registerRecoveryHandlers(ctx) {
               suggestion: `The cooldown is longer than ${maxMin}m, or idle alone won't clear it. Extend JOB_SEARCH_PROBE_WAITS_MIN, Reset browser session, or try a residential IP.`,
             };
             sendProgress({ nodeId, sourceId: 'linkedin', count: merged.length, status: 'error', url: 'https://www.linkedin.com/jobs', warning: exhaustedWarning });
-            return { resolved: true, items: scoringMerged, warning: exhaustedWarning, replaceSourceItems: true, nextBlockedUrl: null };
+            return { resolved: true, items: scoringMerged, warning: exhaustedWarning, replaceSourceItems: true, nextBlockedUrl: null, walkComplete };
           }
 
           // Skip only an IMMEDIATE same-IP retry. A guest ceiling can cool while
@@ -367,7 +485,7 @@ export function registerRecoveryHandlers(ctx) {
             recordLinkedinEnrichPass({ kind: 'solve', nodeId, jobRunId, ip: currentIp, ipOk: !!currentIp, walled: true, skippedSameIp: true, attempted: 0, remainingBefore: needEnrich.length, enriched: 0, startedAt: passStartedAt });
             logger.info(`[Jobs][${nodeId}] LinkedIn re-fetch skipped — egress IP unchanged (${currentIp}); ${waitSeconds}s cooldown remains before same-IP retry`);
             sendProgress({ nodeId, sourceId: 'linkedin', count: allLinkedIn.length, status: 'error', url: 'https://www.linkedin.com/jobs', warning: switchWarning });
-            return { resolved: true, items: await admitForScoring(allLinkedIn), warning: switchWarning, replaceSourceItems: true, nextBlockedUrl: null };
+            return { resolved: true, items: await admitForScoring(allLinkedIn), warning: switchWarning, replaceSourceItems: true, nextBlockedUrl: null, walkComplete };
           }
 
           sendProgress({ nodeId, sourceId: 'linkedin', status: 'searching', count: needEnrich.length, detail: 're-fetching descriptions', warning: null,
@@ -436,7 +554,7 @@ export function registerRecoveryHandlers(ctx) {
             const browserWarning = linkedInBrowserUnavailableWarning({ profileReserved, browserError });
             recordResolve({ needEnrich: needEnrich.length, enrichSuccess: successCount, contextRotations, walled: false, stillEmpty, browserUnavailable: true });
             sendProgress({ nodeId, sourceId: 'linkedin', count: items.length, status: 'error', url: 'https://www.linkedin.com/jobs', warning: browserWarning });
-            return { resolved: true, items: scoringItems, warning: browserWarning, replaceSourceItems: true, nextBlockedUrl: null };
+            return { resolved: true, items: scoringItems, warning: browserWarning, replaceSourceItems: true, nextBlockedUrl: null, walkComplete };
           }
           if (noInternet) {
             // The VPN IP went offline mid-pass — every fetch failed at the network
@@ -453,7 +571,7 @@ export function registerRecoveryHandlers(ctx) {
               suggestion: 'The VPN server you switched to has no connection. Switch to a DIFFERENT VPN location (confirm a web page loads), then click Solve to continue.',
             };
             sendProgress({ nodeId, sourceId: 'linkedin', count: items.length, status: 'error', url: 'https://www.linkedin.com/jobs', warning: offlineWarning });
-            return { resolved: true, items: scoringItems, warning: offlineWarning, replaceSourceItems: true, nextBlockedUrl: null };
+            return { resolved: true, items: scoringItems, warning: offlineWarning, replaceSourceItems: true, nextBlockedUrl: null, walkComplete };
           }
           if ((walled || noDescSoftBlock > 0) && stillEmpty > 0) {
             // Got a batch but hit LinkedIn's guest ceiling again — either a hard
@@ -481,7 +599,7 @@ export function registerRecoveryHandlers(ctx) {
               suggestion: linkedInRateLimitSuggestion({ successCount, stillEmpty, attempted: needEnrich.length }),
             };
             sendProgress({ nodeId, sourceId: 'linkedin', count: items.length, status: 'error', url: 'https://www.linkedin.com/jobs', warning: rateWarning });
-            return { resolved: true, items: scoringItems, warning: rateWarning, replaceSourceItems: true, nextBlockedUrl: null };
+            return { resolved: true, items: scoringItems, warning: rateWarning, replaceSourceItems: true, nextBlockedUrl: null, walkComplete };
           }
           if (canWriteTelemetry()) {
             clearLinkedInCeiling(); // finished without hitting the ceiling — reset
@@ -490,7 +608,7 @@ export function registerRecoveryHandlers(ctx) {
             recordSourceResolvedAfterGather('linkedin');
           }
           sendProgress({ nodeId, sourceId: 'linkedin', count: items.length, status: 'done' });
-          return { resolved: true, items: scoringItems, replaceSourceItems: true, nextBlockedUrl: null };
+          return { resolved: true, items: scoringItems, replaceSourceItems: true, nextBlockedUrl: null, walkComplete, unreadListings: unreadListingsOf(items) };
         } else if (allLinkedIn.length > 0) {
           // Everything already has a description — return them so the hub merge
           // still replaces the pending set (clears the warning cleanly).
@@ -503,7 +621,7 @@ export function registerRecoveryHandlers(ctx) {
             recordSourceResolvedAfterGather('linkedin');
           }
           sendProgress({ nodeId, sourceId: 'linkedin', count: allLinkedIn.length, status: 'done' });
-          return { resolved: true, items, replaceSourceItems: true, nextBlockedUrl: null };
+          return { resolved: true, items, replaceSourceItems: true, nextBlockedUrl: null, walkComplete, unreadListings: unreadListingsOf(allLinkedIn) };
         } else {
           logger.warn(`[Jobs][${nodeId}] LinkedIn re-fetch: snapshot has no LinkedIn jobs for this hub (sourceHubId=${snapshot.sourceHubId}) — returning empty items`);
         }
