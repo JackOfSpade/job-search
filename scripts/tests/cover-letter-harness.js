@@ -1868,6 +1868,21 @@ export default [
         'target-facing prose checks cover I bring, I would contribute, and an applying-my-work closing with a hyphenated source-domain mechanic');
       assert(!evaluated.find(check => check.id === 'target-claim-scope').passed,
         'the prose revision loop receives a target-claim-scope failure for the leaked target thesis');
+      // A posting that writes a compound as one word (“Fullstack”) names the
+      // same term a letter writes as “full stack” or “full-stack”, and the
+      // reverse; an unrelated two-word mechanic is still caught beside it.
+      const stackPosting = `${posting} The role is titled Software Engineer II, Fullstack, on the ads team.`;
+      const stackEvidence = { bulletTexts: [...priorWorkEvidence.bulletTexts, 'Built a full stack web app as a hub for internal tools.'] };
+      for (const spelling of ['full stack', 'full-stack']) {
+        const compound = checkTargetClaimScope({ roleThesis: `For this role's attendance reporting, I would bring ${spelling} experience.` }, [], stackEvidence, stackPosting);
+        assert(compound.passed, `“${spelling}” is the posting's own “Fullstack”: ${compound.detail}`);
+      }
+      const splitPosting = `${posting} You will work across the full stack of the product.`;
+      const joined = checkTargetClaimScope({ roleThesis: 'For this role\'s attendance reporting, I would bring fullstack experience.' }, [],
+        { bulletTexts: [...priorWorkEvidence.bulletTexts, 'Built a fullstack web app.'] }, splitPosting);
+      assert(joined.passed, `“fullstack” is the posting's own “full stack”: ${joined.detail}`);
+      const stillLeaked = checkTargetClaimScope({ roleThesis: leakedThesis }, [], stackEvidence, stackPosting);
+      assert(!stillLeaked.passed && stillLeaked.detail.includes('temperature alert'), `the compound rule does not hide a real leak: ${stillLeaked.detail}`);
       // A source word ending in a double “s” (process, business, access) must
       // still be recognised as source-only, not stripped twice into “proce”.
       const doubleS = checkTargetClaimScope({}, [

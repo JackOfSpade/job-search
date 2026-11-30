@@ -3137,7 +3137,11 @@ export function checkTargetClaimScope(plan = {}, paragraphs = [], evidence = {},
   if (wordCount(jobText) < MIN_ANCHOR_RELEVANCE_CORPUS_WORDS) {
     return result('target-claim-scope', true, 'skipped: posting text is too short to distinguish target needs from prior-work mechanics');
   }
-  const jobTerms = new Set(scopeTerms(jobText));
+  const jobWords = scopeTerms(jobText);
+  // A compound the posting writes as one word (“Fullstack”) is the same term a
+  // letter writes as two (“full stack”, “full-stack”), and the reverse: both
+  // spellings of a posting's own words are posting terms.
+  const jobTerms = new Set([...jobWords, ...jobWords.slice(1).map((word, index) => `${jobWords[index]}${word}`)]);
   const evidenceTerms = new Set(bulletTexts(evidence)
     .flatMap(scopeTerms));
   if (!evidenceTerms.size) return result('target-claim-scope', true, 'skipped: no candidate evidence supplied');
@@ -3167,6 +3171,8 @@ export function checkTargetClaimScope(plan = {}, paragraphs = [], evidence = {},
     for (let index = 0; index < claimWords.length - 1; index++) {
       const pair = claimWords.slice(index, index + 2);
       if (!pair.every(word => sourceOnlyTerm(word, jobTerms, evidenceTerms))) continue;
+      // Two words the posting writes as one compound name a posting term.
+      if (jobTerms.has(pair.join(''))) continue;
       observations.push(`${claim.label} presents the prior-work mechanics “${pair.join(' ')}” as target work even though the posting never names them; state the broader capability the posting supports, then use the specific prior workflow only as evidence`);
       break;
     }
