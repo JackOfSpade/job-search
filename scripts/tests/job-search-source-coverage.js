@@ -24,6 +24,7 @@ import {
   buildCollectionEvidenceCommitPatch,
   buildSourceCoverageCommitPatch,
   coverageSourceIdsForLocation,
+  formatCatchUpText,
   JOB_SOURCE_RESCRAPE_INTERVAL_MS,
   jobSearchSourceAnchor,
   latestSourceCompletedAt,
@@ -1109,6 +1110,52 @@ export default [
         remoteok: data.sourceCoverage.remoteok,
       } };
       assert(JSON.stringify(sourcesBehindLatest(weekLater, 'hub', ['google', 'remoteok']).map(row => row.sourceId)) === JSON.stringify(['remoteok']), 'catching up names the right platforms');
+    },
+  },
+  {
+    name: 'The catching-up line says when lagging platforms are only waiting on the 24-hour cooldown',
+    run() {
+      const at = iso => new Date(iso).getTime();
+      const formatters = {
+        sourceName: id => ({ linkedin: 'LinkedIn', ziprecruiter: 'ZipRecruiter', indeed: 'Indeed' })[id] || id,
+        formatDate: value => new Date(value).toISOString().slice(0, 10),
+        formatDateTime: value => new Date(value).toISOString().slice(0, 16).replace('T', ' '),
+      };
+      const behind = [
+        { sourceId: 'linkedin', coverageStartedAt: at('2026-11-24T00:00:00Z') },
+        { sourceId: 'ziprecruiter', coverageStartedAt: at('2026-11-25T00:00:00Z') },
+        { sourceId: 'indeed', coverageStartedAt: at('2026-11-26T00:00:00Z') },
+      ];
+      const fresh = (sourceId, nextEligibleAt) => ({ sourceId, completedAt: nextEligibleAt - JOB_SOURCE_RESCRAPE_INTERVAL_MS, nextEligibleAt });
+
+      assert(formatCatchUpText([], [], formatters) === null, 'nothing behind gives no line');
+      assert(formatCatchUpText(behind, [], formatters) === 'LinkedIn, ZipRecruiter, Indeed from 2026-11-24',
+        'no platform cooling leaves the line unchanged');
+      assert(formatCatchUpText(behind.slice(0, 2), [
+        fresh('ziprecruiter', at('2026-11-30T12:00:00Z')),
+        fresh('linkedin', at('2026-11-30T11:13:00Z')),
+      ], formatters) === 'LinkedIn, ZipRecruiter from 2026-11-24 · next run after 2026-11-30 11:13 (searched in the last 24 hours)',
+      'all cooling names the earliest time the next run can start');
+      assert(formatCatchUpText(behind, [
+        fresh('ziprecruiter', at('2026-11-30T12:00:00Z')),
+        fresh('linkedin', at('2026-11-30T11:13:00Z')),
+      ], formatters) === 'LinkedIn, ZipRecruiter, Indeed from 2026-11-24 · LinkedIn, ZipRecruiter after 2026-11-30 11:13 (searched in the last 24 hours)',
+      'some cooling names only those platforms');
+
+      // The real cooldown decision for the reported case.
+      const data = {
+        sourceCoverage: {
+          linkedin: { coverageStartedAt: at('2026-11-24T00:00:00Z'), completedAt: at('2026-11-29T11:13:00Z'), runId: null },
+          ziprecruiter: { coverageStartedAt: at('2026-11-24T00:00:00Z'), completedAt: at('2026-11-29T11:13:00Z'), runId: null },
+        },
+      };
+      const partition = partitionSourcesByRescrapeAge(data, ['linkedin', 'ziprecruiter'], at('2026-11-30T04:00:00Z'));
+      assert(JSON.stringify(partition.fresh.map(row => [row.sourceId, new Date(row.nextEligibleAt).toISOString()]))
+        === JSON.stringify([['linkedin', '2026-11-30T11:13:00.000Z'], ['ziprecruiter', '2026-11-30T11:13:00.000Z']]),
+      'both platforms are inside the cooldown until 11:13');
+      assert(formatCatchUpText(behind.slice(0, 2), partition.fresh, formatters)
+        === 'LinkedIn, ZipRecruiter from 2026-11-24 · next run after 2026-11-30 11:13 (searched in the last 24 hours)',
+      'the real cooldown partition produces the next-run line');
     },
   },
 ];

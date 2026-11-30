@@ -1038,3 +1038,26 @@ export function sourcesBehindLatest(data, nodeId, sourceIds) {
     .sort((left, right) => left.timestamp - right.timestamp)
     .map(anchor => ({ sourceId: anchor.sourceId, coverageStartedAt: anchor.timestamp }));
 }
+
+/**
+ * The card's "Catching up" line. `behindSources` is sourcesBehindLatest's
+ * output; `freshEntries` is partitionSourcesByRescrapeAge(...).fresh for those
+ * same platforms. A lagging platform that is still inside the 24-hour cooldown
+ * cannot start yet, so the line says when it can instead of reading like a bug.
+ */
+export function formatCatchUpText(behindSources, freshEntries, { sourceName, formatDate, formatDateTime }) {
+  if (!Array.isArray(behindSources) || behindSources.length === 0) return null;
+  const nameOf = entry => sourceName(entry.sourceId);
+  const oldestStart = Math.min(...behindSources.map(entry => entry.coverageStartedAt));
+  const base = `${behindSources.map(nameOf).join(', ')} from ${formatDate(oldestStart)}`;
+  const freshBySource = new Map();
+  for (const entry of Array.isArray(freshEntries) ? freshEntries : []) {
+    if (entry && Number.isFinite(entry.nextEligibleAt)) freshBySource.set(entry.sourceId, entry.nextEligibleAt);
+  }
+  const freshBehind = behindSources.filter(entry => freshBySource.has(entry.sourceId));
+  if (freshBehind.length === 0) return base;
+  const earliest = Math.min(...freshBehind.map(entry => freshBySource.get(entry.sourceId)));
+  const when = `${formatDateTime(earliest)} (searched in the last 24 hours)`;
+  if (freshBehind.length === behindSources.length) return `${base} · next run after ${when}`;
+  return `${base} · ${freshBehind.map(nameOf).join(', ')} after ${when}`;
+}

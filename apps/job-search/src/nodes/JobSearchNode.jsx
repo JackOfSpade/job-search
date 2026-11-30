@@ -108,6 +108,8 @@ import {
   resolveJobSearchSourceWindows,
   
   sourcesBehindLatest,
+  formatCatchUpText,
+  partitionSourcesByRescrapeAge,
   coverageSourceIdsForLocation,
   
   applySourceSolveToPendingCoverage,
@@ -1342,14 +1344,16 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   );
   const lastCompletedRunAtText = formatCompletionTimestamp(latestSourceCompletedAt(data, coverageSourceIds));
   const behindSources = sourcesBehindLatest(data, id, coverageSourceIds);
-  const catchUpText = (() => {
-    if (behindSources.length === 0) return null;
-    const names = behindSources.map(entry => JOB_SOURCE_BY_ID[entry.sourceId]?.name || entry.sourceId);
-    const oldestStart = Math.min(...behindSources.map(entry => entry.coverageStartedAt));
-    const oldestText = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
-      .format(new Date(oldestStart));
-    return `${names.join(', ')} from ${oldestText}`;
-  })();
+  // A lagging platform still inside the 24-hour cooldown cannot start yet;
+  // the line says when it can instead of reading like a bug.
+  const catchUpFreshEntries = behindSources.length === 0
+    ? []
+    : partitionSourcesByRescrapeAge(data, behindSources.map(entry => entry.sourceId), Date.now()).fresh;
+  const catchUpText = formatCatchUpText(behindSources, catchUpFreshEntries, {
+    sourceName: sourceId => JOB_SOURCE_BY_ID[sourceId]?.name || sourceId,
+    formatDate: timestamp => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(timestamp)),
+    formatDateTime: timestamp => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(timestamp)),
+  });
   // Use the same compatibility resolver as the run itself so an older canvas
   // whose only surviving anchor is its saved window continues automatically
   // from that boundary after upgrading.
