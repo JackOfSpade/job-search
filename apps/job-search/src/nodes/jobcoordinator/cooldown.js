@@ -21,6 +21,7 @@ export async function planMemberCooldowns(members, { now = () => new Date(), com
   const dueByMember = {};
   const freshByMember = {};
   const careerChangedByMember = {};
+  const catchingUpByMember = {};
   const keptDifferences = [];
   for (const member of members) {
     const data = member.data;
@@ -34,6 +35,7 @@ export async function planMemberCooldowns(members, { now = () => new Date(), com
     dueByMember[member.memberId] = partition.due;
     freshByMember[member.memberId] = partition.fresh;
     careerChangedByMember[member.memberId] = partition.careerChanged;
+    catchingUpByMember[member.memberId] = partition.catchingUp || [];
     keptDifferences.push(...Object.values({ ...savedCareerDifferences(data), ...(partition.careerDifferences || {}) }).filter(Number.isFinite));
   }
   const unionDue = [...new Set(Object.values(dueByMember).flat())];
@@ -45,6 +47,7 @@ export async function planMemberCooldowns(members, { now = () => new Date(), com
     dueByMember,
     freshByMember,
     careerChangedByMember,
+    catchingUpByMember,
     careerChangeNote,
     unionDue,
     earliestNextEligibleAt: allFresh.length > 0 ? Math.min(...allFresh.map(entry => entry.nextEligibleAt)) : null,
@@ -59,6 +62,11 @@ export function describeCooldownPlan(plan, memberIds) {
     if (changed.length > 0) {
       lines.push(`Career data changed since the last search, so the 24-hour cooldown is lifted for ${memberId}: `
         + changed.map(entry => `${sourceName(entry.sourceId)} (${Math.round(entry.difference * 100)}% different)`).join(', '));
+    }
+    const catchingUp = plan.catchingUpByMember?.[memberId] || [];
+    if (catchingUp.length > 0) {
+      lines.push(`Still catching up, so the 24-hour cooldown does not apply for ${memberId}: `
+        + catchingUp.map(entry => `${sourceName(entry.sourceId)} (from ${new Date(entry.coverageStartedAt).toISOString()})`).join(', '));
     }
     const fresh = plan.freshByMember[memberId] || [];
     if (fresh.length > 0) {

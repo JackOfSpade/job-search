@@ -114,6 +114,12 @@ function rescrapeNowMs(now) {
  * `lastCompletedRunAt` says nothing about a platform that never finished, so
  * it must never make a platform fresh. A future `completedAt` (clock skew) is
  * due as well, otherwise a skewed timestamp would block that platform forever.
+ *
+ * The cooldown is for a platform that is caught up. A platform whose last
+ * finished search started more than one interval before it finished (it was
+ * resumed across days, or blocked and finished later) is still catching up:
+ * its next search starts from that older date, so it is due now and listed in
+ * `catchingUp` instead of cooling.
  */
 export function partitionSourcesByRescrapeAge(data, sourceIds, now = Date.now(), { careerDifferences = null } = {}) {
   const nowMs = rescrapeNowMs(now);
@@ -124,6 +130,7 @@ export function partitionSourcesByRescrapeAge(data, sourceIds, now = Date.now(),
   const due = [];
   const fresh = [];
   const careerChanged = [];
+  const catchingUp = [];
   for (const sourceId of uniqueSourceIds(sourceIds)) {
     const entry = hasOwn(sourceCoverage, sourceId) ? sourceCoverage[sourceId] : null;
     const completedAt = entry ? entry.completedAt : null;
@@ -132,6 +139,11 @@ export function partitionSourcesByRescrapeAge(data, sourceIds, now = Date.now(),
       && completedAt <= nowMs
       && nowMs - completedAt < JOB_SOURCE_RESCRAPE_INTERVAL_MS
     ) {
+      if (completedAt - entry.coverageStartedAt > JOB_SOURCE_RESCRAPE_INTERVAL_MS) {
+        catchingUp.push({ sourceId, coverageStartedAt: entry.coverageStartedAt, completedAt });
+        due.push(sourceId);
+        continue;
+      }
       // Career data more than half different from what this platform was
       // searched with means different searches: the cooldown does not apply.
       const searchedWith = entry.careerSnapshotId || null;
@@ -153,7 +165,7 @@ export function partitionSourcesByRescrapeAge(data, sourceIds, now = Date.now(),
     }
     due.push(sourceId);
   }
-  return { due, fresh, careerChanged };
+  return { due, fresh, careerChanged, catchingUp };
 }
 
 /**

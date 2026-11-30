@@ -467,7 +467,7 @@ export default [
         ['alpha', 'beta'],
         nowDate,
       );
-      assert(JSON.stringify(hubOnly) === JSON.stringify({ due: ['alpha', 'beta'], fresh: [], careerChanged: [] }),
+      assert(JSON.stringify(hubOnly) === JSON.stringify({ due: ['alpha', 'beta'], fresh: [], careerChanged: [], catchingUp: [] }),
         'a fresh hub lastCompletedRunAt alone never makes a platform fresh');
 
       assert(JSON.stringify(partitionSourcesByRescrapeAge(data, ids, nowMs)) === JSON.stringify(partition),
@@ -480,10 +480,10 @@ export default [
         ['freshPlatform'],
         freshCompletedAt + JOB_SOURCE_RESCRAPE_INTERVAL_MS,
       );
-      assert(JSON.stringify(atEligibility) === JSON.stringify({ due: ['freshPlatform'], fresh: [], careerChanged: [] }),
+      assert(JSON.stringify(atEligibility) === JSON.stringify({ due: ['freshPlatform'], fresh: [], careerChanged: [], catchingUp: [] }),
         'the platform is due again at its next eligible time');
-      assert(JSON.stringify(partitionSourcesByRescrapeAge(null, ['alpha'], nowDate)) === JSON.stringify({ due: ['alpha'], fresh: [], careerChanged: [] })
-        && JSON.stringify(partitionSourcesByRescrapeAge({}, [], nowDate)) === JSON.stringify({ due: [], fresh: [], careerChanged: [] }),
+      assert(JSON.stringify(partitionSourcesByRescrapeAge(null, ['alpha'], nowDate)) === JSON.stringify({ due: ['alpha'], fresh: [], careerChanged: [], catchingUp: [] })
+        && JSON.stringify(partitionSourcesByRescrapeAge({}, [], nowDate)) === JSON.stringify({ due: [], fresh: [], careerChanged: [], catchingUp: [] }),
       'missing data or an empty selection partitions without throwing');
       return { freshCounted: partition.fresh.length, dueCounted: partition.due.length };
     },
@@ -1142,20 +1142,35 @@ export default [
       ], formatters) === 'LinkedIn, ZipRecruiter, Indeed from 2026-11-24 · LinkedIn, ZipRecruiter after 2026-11-30 11:13 (searched in the last 24 hours)',
       'some cooling names only those platforms');
 
-      // The real cooldown decision for the reported case.
+      // The reported case: LinkedIn and ZipRecruiter finished 2026-11-29 11:13
+      // a search that started 2026-11-24, so they are still catching up and the
+      // 24-hour cooldown does not hold them back. A platform whose last search
+      // covered under a day (16:11 to 02:35) is caught up and still cools.
       const data = {
         sourceCoverage: {
-          linkedin: { coverageStartedAt: at('2026-11-24T00:00:00Z'), completedAt: at('2026-11-29T11:13:00Z'), runId: null },
-          ziprecruiter: { coverageStartedAt: at('2026-11-24T00:00:00Z'), completedAt: at('2026-11-29T11:13:00Z'), runId: null },
+          linkedin: { coverageStartedAt: at('2026-11-24T15:07:00Z'), completedAt: at('2026-11-29T11:13:00Z'), runId: null },
+          ziprecruiter: { coverageStartedAt: at('2026-11-24T15:07:00Z'), completedAt: at('2026-11-29T11:13:00Z'), runId: null },
+          indeed: { coverageStartedAt: at('2026-11-29T16:11:00Z'), completedAt: at('2026-11-30T02:35:00Z'), runId: null },
         },
       };
-      const partition = partitionSourcesByRescrapeAge(data, ['linkedin', 'ziprecruiter'], at('2026-11-30T04:00:00Z'));
+      const partition = partitionSourcesByRescrapeAge(data, ['linkedin', 'ziprecruiter', 'indeed'], at('2026-11-30T04:00:00Z'));
+      assert(JSON.stringify(partition.due) === JSON.stringify(['linkedin', 'ziprecruiter']),
+        `platforms still catching up are due despite finishing within 24 hours (got ${JSON.stringify(partition.due)})`);
+      assert(JSON.stringify(partition.catchingUp.map(row => [row.sourceId, new Date(row.coverageStartedAt).toISOString()]))
+        === JSON.stringify([['linkedin', '2026-11-24T15:07:00.000Z'], ['ziprecruiter', '2026-11-24T15:07:00.000Z']]),
+      'the catching-up platforms are named with the date their next search starts from');
       assert(JSON.stringify(partition.fresh.map(row => [row.sourceId, new Date(row.nextEligibleAt).toISOString()]))
-        === JSON.stringify([['linkedin', '2026-11-30T11:13:00.000Z'], ['ziprecruiter', '2026-11-30T11:13:00.000Z']]),
-      'both platforms are inside the cooldown until 11:13');
+        === JSON.stringify([['indeed', '2026-12-01T02:35:00.000Z']]),
+      'a caught-up platform keeps its 24-hour cooldown');
+      // A search that took exactly one interval is still caught up.
+      const edge = partitionSourcesByRescrapeAge({ sourceCoverage: {
+        dice: { coverageStartedAt: at('2026-11-29T02:00:00Z'), completedAt: at('2026-11-30T02:00:00Z'), runId: null },
+      } }, ['dice'], at('2026-11-30T04:00:00Z'));
+      assert(edge.due.length === 0 && edge.fresh.length === 1 && edge.catchingUp.length === 0,
+        'a search covering exactly 24 hours still cools');
       assert(formatCatchUpText(behind.slice(0, 2), partition.fresh, formatters)
-        === 'LinkedIn, ZipRecruiter from 2026-11-24 · next run after 2026-11-30 11:13 (searched in the last 24 hours)',
-      'the real cooldown partition produces the next-run line');
+        === 'LinkedIn, ZipRecruiter from 2026-11-24',
+      'catching-up platforms that are due get the plain line, with no next-run time');
     },
   },
 ];
