@@ -6,9 +6,21 @@ const LIMIT = 10;
 const DEFAULT_SAMPLE_INTERVAL_MS = 30_000;
 const MAX_TIMESTAMP = 8_640_000_000_000_000;
 const BYTES_PER_MB = 1_048_576;
+const BYTES_PER_GB = 1_073_741_824;
+const MAX_FILE_BYTES = 131_072;
+const RING_LIMIT = 240;
+const TREND_LIMIT = 25;
+const TREND_NEWEST = 3;
+const TREND_STEP_MS = 5 * 60_000;
+const HEAP_TIMEOUT_MS = 2000;
+const HEAP_SCRIPT = '(() => { const m = globalThis.performance && performance.memory; return m ? { used: m.usedJSHeapSize, limit: m.jsHeapSizeLimit } : null; })()';
 
 function byteCount(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function validTimestamp(value) {
+  return Number.isFinite(value) && value >= 0 && value <= MAX_TIMESTAMP;
 }
 
 function safeRendererMemory(value) {
@@ -16,17 +28,67 @@ function safeRendererMemory(value) {
   const workingSetBytes = byteCount(value.workingSetBytes);
   const peakWorkingSetBytes = byteCount(value.peakWorkingSetBytes);
   if (workingSetBytes === null || peakWorkingSetBytes === null) return null;
-  if (!Number.isFinite(value.sampledAt) || value.sampledAt < 0 || value.sampledAt > MAX_TIMESTAMP) return null;
-  return { sampledAt: value.sampledAt, workingSetBytes, peakWorkingSetBytes };
+  if (!validTimestamp(value.sampledAt)) return null;
+  return {
+    sampledAt: value.sampledAt, workingSetBytes, peakWorkingSetBytes,
+    jsHeapUsedBytes: byteCount(value.jsHeapUsedBytes),
+    jsHeapLimitBytes: byteCount(value.jsHeapLimitBytes),
+  };
+}
+
+function safeTrendPoint(value) {
+  if (!value || typeof value !== 'object') return null;
+  const workingSetBytes = byteCount(value.workingSetBytes);
+  if (workingSetBytes === null || !validTimestamp(value.sampledAt)) return null;
+  return { sampledAt: value.sampledAt, workingSetBytes, jsHeapUsedBytes: byteCount(value.jsHeapUsedBytes) };
+}
+
+function safeTrend(value) {
+  if (!Array.isArray(value)) return null;
+  const points = value.map(safeTrendPoint).filter(Boolean).slice(-TREND_LIMIT);
+  return points.length ? points : null;
+}
+
+// Newest samples are always kept; older ones are thinned to one per five minutes. When the
+// result exceeds the cap the oldest thinned points are dropped first. Oldest first, no duplicates.
+function selectTrend(ring) {
+  if (!ring.length) return null;
+  const newest = ring.slice(-TREND_NEWEST);
+  const older = ring.slice(0, ring.length - newest.length);
+  const thinned = [];
+  let lastKept = -Infinity;
+  for (const sample of older) {
+    if (sample.sampledAt - lastKept >= TREND_STEP_MS) { thinned.push(sample); lastKept = sample.sampledAt; }
+  }
+  return safeTrend([...thinned, ...newest].slice(-TREND_LIMIT));
 }
 
 function megabytes(bytes) {
   return (bytes / BYTES_PER_MB).toFixed(1);
 }
 
+function gigabytes(bytes) {
+  return (bytes / BYTES_PER_GB).toFixed(1);
+}
+
+// Best-effort V8 heap reading through the renderer. Never throws and never waits past the timeout.
+async function readJsHeap(contents) {
+  const empty = { jsHeapUsedBytes: null, jsHeapLimitBytes: null };
+  let timer = null;
+  try {
+    if (typeof contents?.executeJavaScript !== 'function') return empty;
+    const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(null), HEAP_TIMEOUT_MS); });
+    const pending = Promise.resolve(contents.executeJavaScript(HEAP_SCRIPT, false)).catch(() => null);
+    const heap = await Promise.race([pending, timeout]);
+    if (!heap || typeof heap !== 'object') return empty;
+    return { jsHeapUsedBytes: byteCount(heap.used), jsHeapLimitBytes: byteCount(heap.limit) };
+  } catch { return empty; }
+  finally { if (timer !== null) clearTimeout(timer); }
+}
+
 // Default sampler: Electron's per-process metrics (sizes are in kilobytes) for this window's
-// renderer. Returns null whenever Electron or the renderer pid is unavailable.
-function defaultSampleMemory(win) {
+// renderer plus the JS heap. Returns null whenever Electron or the renderer pid is unavailable.
+async function defaultSampleMemory(win) {
   const pid = win?.webContents?.getOSProcessId?.();
   const metrics = electronPkg?.app?.getAppMetrics?.();
   if (!pid || !Array.isArray(metrics)) return null;
@@ -34,7 +96,8 @@ function defaultSampleMemory(win) {
   const working = entry?.memory?.workingSetSize;
   const peak = entry?.memory?.peakWorkingSetSize;
   if (!Number.isFinite(working) || !Number.isFinite(peak)) return null;
-  return { workingSetBytes: Math.round(working * 1024), peakWorkingSetBytes: Math.round(peak * 1024) };
+  const heap = await readJsHeap(win.webContents);
+  return { workingSetBytes: Math.round(working * 1024), peakWorkingSetBytes: Math.round(peak * 1024), ...heap };
 }
 
 const REASONS = new Set(['abnormal-exit', 'killed', 'crashed', 'oom', 'launch-failed', 'integrity-failure']);
@@ -49,13 +112,14 @@ function safeReceipt(value) {
     savedWorkspaceBytes: Number.isSafeInteger(value.savedWorkspaceBytes) && value.savedWorkspaceBytes >= 0
       ? value.savedWorkspaceBytes : null,
     rendererMemory: safeRendererMemory(value.rendererMemory),
+    rendererMemoryTrend: safeTrend(value.rendererMemoryTrend),
   };
 }
 
 export function readRendererCrashes(userData) {
   try {
     const file = path.join(userData, FILE);
-    if (fs.statSync(file).size > 16_384) return [];
+    if (fs.statSync(file).size > MAX_FILE_BYTES) return [];
     const rows = JSON.parse(fs.readFileSync(file, 'utf8'));
     return Array.isArray(rows) ? rows.map(safeReceipt).filter(Boolean).slice(-LIMIT) : [];
   } catch { return []; }
@@ -76,13 +140,33 @@ function rendererMemoryPhrase(row) {
   const memory = row.rendererMemory;
   if (!memory) return ' · renderer memory not sampled';
   const seconds = Math.round((row.at - memory.sampledAt) / 1000);
-  return ` · renderer memory ${megabytes(memory.workingSetBytes)} MB (peak ${megabytes(memory.peakWorkingSetBytes)} MB) ${seconds}s before the crash`;
+  const heap = memory.jsHeapUsedBytes === null || memory.jsHeapUsedBytes === undefined ? ''
+    : ` · JS heap ${megabytes(memory.jsHeapUsedBytes)} MB${memory.jsHeapLimitBytes ? ` of ${megabytes(memory.jsHeapLimitBytes)} MB` : ''}`;
+  return ` · renderer memory ${megabytes(memory.workingSetBytes)} MB (peak ${megabytes(memory.peakWorkingSetBytes)} MB) ${seconds}s before the crash${heap}`;
+}
+
+function trendOffset(crashAt, sampledAt) {
+  const seconds = Math.max(0, Math.round((crashAt - sampledAt) / 1000));
+  if (seconds >= 3600) {
+    const minutes = Math.floor((seconds % 3600) / 60);
+    return `-${Math.floor(seconds / 3600)}h${minutes ? `${minutes}m` : ''}`;
+  }
+  if (seconds >= 60) return `-${Math.floor(seconds / 60)}m`;
+  return `-${seconds}s`;
+}
+
+function rendererTrendLine(row) {
+  const trend = row.rendererMemoryTrend;
+  if (!trend?.length) return '';
+  const points = trend.map(point => `${trendOffset(row.at, point.sampledAt)} ${gigabytes(point.workingSetBytes)} GB${
+    point.jsHeapUsedBytes === null ? '' : ` (heap ${gigabytes(point.jsHeapUsedBytes)} GB)`}`);
+  return `\n  - memory trend: ${points.join(' → ')}`;
 }
 
 export function buildRendererCrashMarkdown(userData) {
   const rows = readRendererCrashes(userData);
   return `## Renderer Crash Recovery\n> Bounded receipts survive app restarts. No canvas contents, filenames, URLs or crash-stack text are retained.\n\n${rows.length
-    ? rows.map(row => `- ${new Date(row.at).toISOString()} · reason \`${row.reason}\` · exit ${row.exitCode ?? 'unknown'} · saved workspace ${row.savedWorkspaceBytes ?? 'unknown'} bytes${rendererMemoryPhrase(row)}`).join('\n')
+    ? rows.map(row => `- ${new Date(row.at).toISOString()} · reason \`${row.reason}\` · exit ${row.exitCode ?? 'unknown'} · saved workspace ${row.savedWorkspaceBytes ?? 'unknown'} bytes${rendererMemoryPhrase(row)}${rendererTrendLine(row)}`).join('\n')
     : '- No renderer crash receipt retained (older builds did not record these events).'}\n`;
 }
 
@@ -100,7 +184,8 @@ export function attachRendererRecovery(win, {
   let showing = false;
   let detached = false;
   let sampling = false;
-  let lastSample = null;
+  let ring = [];
+  let epoch = 0;
   let timer = null;
   const stopSampling = () => {
     detached = true;
@@ -110,10 +195,14 @@ export function attachRendererRecovery(win, {
   const takeSample = async () => {
     if (detached || sampling) return;
     sampling = true;
+    const startedEpoch = epoch;
     try {
       const sampled = await sampleMemory();
       const memory = safeRendererMemory(sampled && { ...sampled, sampledAt: now() });
-      if (memory && !detached) lastSample = memory;
+      if (memory && !detached && startedEpoch === epoch) {
+        ring.push(memory);
+        if (ring.length > RING_LIMIT) ring.splice(0, ring.length - RING_LIMIT);
+      }
     } catch { /* sampling is best-effort diagnostics */ }
     finally { sampling = false; }
   };
@@ -127,9 +216,11 @@ export function attachRendererRecovery(win, {
   const onGone = async (_event, details) => {
     if (win.isDestroyed() || details?.reason === 'clean-exit') return;
     win.__rendererStopped = true;
-    const rendererMemory = lastSample;
-    lastSample = null; // never attribute this sample to a later crash
-    try { record({ ...details, rendererMemory }); } catch { log('Could not persist renderer crash receipt'); }
+    const rendererMemory = ring.length ? ring[ring.length - 1] : null;
+    const rendererMemoryTrend = selectTrend(ring);
+    ring = []; // never attribute these samples to a later crash
+    epoch++;
+    try { record({ ...details, rendererMemory, rendererMemoryTrend }); } catch { log('Could not persist renderer crash receipt'); }
     if (showing || isQuitting()) return;
     showing = true;
     try {
