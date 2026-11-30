@@ -23,6 +23,7 @@ import { parsePostedDate } from '../../../../../shared/electron/ipc/jobDateFilte
 import { normalizeJobPreferencePlan, screenJobRolesByTitle } from '../../../../../shared/electron/ipc/jobPreferences.js';
 import { createListingStreamEmitter, sendListingsToStream } from './listingStreamEmitter.js';
 import { createCoordinatorSavingsRecorder } from './coordinatorSavings.js';
+import { compactSearchResult } from './searchResultPayload.js';
 import { archiveDetailReusePlatforms, createListingArchiveRun } from './listingArchive.js';
 import { archiveCoveragePlatforms, createCoverageRun } from './listingCoverage.js';
 import { admitCoordinatorRequest, admitCoordinatorSnapshots, buildCoordinatorContext, rowKeyOf, applyMemberSettingsDrops, coordinatorHistoryHook, coordinatorManifestArgs, anyMemberKeepsCountry, coordinatorSeenListingMatcher, coordinatorShownElsewhereMatcher, anyMemberHasExplicitCap, memberStatesForJob, recordCoordinatorRunVerdicts, coordinatorRefusal, foldDuplicateOutcomes, memberOutcomeFor, pairSourceEligibility, restrictPlanToEligible, createPairProvenanceIndex, screenRowsByTitleGroup, stampPairProvenance, suggestMemberQueryRewordings } from './coordinatorRun.js';
@@ -119,7 +120,7 @@ export function finishedWithSavedSourceWarning(priorStatus) {
 export function registerSearchHandlers(ctx) {
   const { handleSafe, resolveRequiredPinnedCareerInputForHandler, runHttpSources, beforeSearchStageWrite, afterSearchProviderResult, settleScrapedRowsForScoring } = ctx;
   // ── Search Jobs (Multi-Source Phase 2) ────────────────────────────────────
-  handleSafe('search-jobs', async (event, { queries: rawQueries, nodeId, careerSnapshotId, operationAuthority = null, lastCompletedRunAt = null, initialLookbackDays = null, searchWindow: requestedSearchWindow = null, sourceSearchWindows = null, canvasFilePath, preferredLocation, rawLocation, collectionLimits, enabledSourceIds, jobPreferences = '', jobPreferencePlan = null, jobPreferencesInterpretation = null, countryScope = '', resume = false, resumeRunId = null, finishWithStaged = false, providerPhaseOnly: requestedProviderPhaseOnly = false, profileFingerprint = null, manualAiPreSearchRecovery = null, sourceFinishedQueries = null, sourceReadKeys = null, sourceOwedKeys = null, memberReadKeys = null, runOrigin, profileInputMode, members = null, queryLocations = null, queryCountries = null, queryMembers = null }, signal) => {
+  handleSafe('search-jobs', async (event, { queries: rawQueries, nodeId, careerSnapshotId, operationAuthority = null, lastCompletedRunAt = null, initialLookbackDays = null, searchWindow: requestedSearchWindow = null, sourceSearchWindows = null, canvasFilePath, preferredLocation, rawLocation, collectionLimits, enabledSourceIds, jobPreferences = '', jobPreferencePlan = null, jobPreferencesInterpretation = null, countryScope = '', resume = false, resumeRunId = null, finishWithStaged = false, providerPhaseOnly: requestedProviderPhaseOnly = false, profileFingerprint = null, manualAiPreSearchRecovery = null, sourceFinishedQueries = null, sourceReadKeys = null, sourceOwedKeys = null, memberReadKeys = null, runOrigin, profileInputMode, members = null, queryLocations = null, queryCountries = null, queryMembers = null, compactResult = false }, signal) => {
     // Every scrape is a Coordinator run (coordinatorRun.js): a request without `members` is refused.
     const coordinator = admitCoordinatorRequest({ members, queries: rawQueries, queryLocations, queryCountries, queryMembers });
     if (coordinator.refusal) {
@@ -4225,7 +4226,7 @@ export function registerSearchHandlers(ctx) {
       sent: listingStream.counts(),
       unfinishedSourceIds: [...finalGatingSourceIds],
     });
-    return { jobs: kept,
+    return compactSearchResult({ jobs: kept,
       descriptionRecoveryJobs,
       descriptionRecoveryState,
       // null when the run did not pause; false names why Solve cannot start.
@@ -4261,7 +4262,7 @@ export function registerSearchHandlers(ctx) {
       sourceQueryProgress,
       sourceReadKeysReported,
       sourceWalkCompleteIds,
-    };
+    }, { compact: compactResult === true, log: message => logger.info(`[Jobs][${nodeId}] ${message}`) });
     } catch (error) {
       if (isJobOperationSupersededError(error)) return searchSupersededResult();
       pipelineFailure = error;

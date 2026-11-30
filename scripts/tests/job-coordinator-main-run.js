@@ -68,7 +68,7 @@ export default [
     async run() {
       const handlers = fs.readFileSync(path.resolve('apps/job-search/electron/ipc/jobs/searchHandlers.js'), 'utf8');
       const seal = handlers.indexOf('const parentSeal = pausesForSources');
-      const reply = handlers.indexOf('return { jobs: kept', seal);
+      const reply = handlers.indexOf('return compactSearchResult({ jobs: kept', seal);
       assert.ok(seal > 0 && reply > seal, 'the seal runs before the paused result is returned');
       assert.ok(handlers.slice(seal, seal + 400).includes('careerSnapshotId, operationAuthority: authorityReceipt'), 'sealed under the run authority and its set id');
       assert.ok(handlers.slice(reply, reply + 400).includes('parentSealed: parentSeal ? parentSeal.sealed === true : null'));

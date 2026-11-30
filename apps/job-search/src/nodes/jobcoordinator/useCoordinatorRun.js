@@ -639,7 +639,7 @@ export function useCoordinatorRun({
       })) return outcome('superseded');
 
       cards.ensureSourceCards({ sourceIds: payload.enabledSourceIds, frameSourceCards: true });
-      const result = await window.electronAPI.searchJobs(payload);
+      const result = await window.electronAPI.searchJobs({ ...payload, compactResult: true });
       if (cancelled()) return outcome('cancelled', { runId: jobRunIdRef.current });
       if (result?.operationSuperseded === true) return outcome('superseded', { runId: jobRunIdRef.current });
       if (!result?.success) {
@@ -771,7 +771,7 @@ export function useCoordinatorRun({
         waitForFrame: waitForRendererCommitFrame,
       })) return outcome('superseded', { runId: offer.runId });
       if (finishReason !== 'user-finished-partial') cards.ensureSourceCards({ sourceIds: payload.enabledSourceIds, frameSourceCards: false });
-      const result = await window.electronAPI.searchJobs(payload);
+      const result = await window.electronAPI.searchJobs({ ...payload, compactResult: true });
       if (cancelled()) return outcome('cancelled', { runId: offer.runId });
       if (result?.operationSuperseded === true) return outcome('superseded', { runId: offer.runId });
       if (!result?.success) {
