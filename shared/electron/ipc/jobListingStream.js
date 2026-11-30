@@ -326,10 +326,18 @@ export async function appendJobListingStreamRecords(root, streamId, records, { n
   if (refuseWrite(root)) throw new Error('The listing streams live in BigQuery and this process did not open them; not written.');
   return serialized(dir, async () => {
     const hooks = hooksFor(dir);
+    // Readers and the send index take the day files oldest first, so a record
+    // must never land in a day older than the newest one: a clock that stepped
+    // back (or a caller's older timestamp) would otherwise order a later
+    // record (a listing sent again after its withdraw) BEFORE the earlier one.
+    // Such a record joins the newest day, after everything already written.
+    const newestDay = (await streamDays(dir)).days.at(-1) || null;
+    const ownDay = jobListingStreamDay(at);
+    const writeDay = newestDay && newestDay > ownDay ? newestDay : ownDay;
     // An append never starts a new file over one that is only in BigQuery.
-    if (hooks) for (const name of [META_FILE, dayName(jobListingStreamDay(at)), JOB_LISTING_STREAM_INDEX_FILE]) await hooks.ensure(dir, name);
+    if (hooks) for (const name of [META_FILE, dayName(writeDay), JOB_LISTING_STREAM_INDEX_FILE]) await hooks.ensure(dir, name);
     await ensureStreamMeta(dir, streamId, label, at);
-    const filePath = path.join(dir, `${jobListingStreamDay(at)}.jsonl`);
+    const filePath = path.join(dir, `${writeDay}.jsonl`);
     const handle = await fs.promises.open(filePath, 'a+', 0o600);
     try {
       // A crash can leave an unterminated last line. Start on a fresh line so
