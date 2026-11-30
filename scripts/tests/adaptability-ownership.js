@@ -1247,6 +1247,25 @@ export default [
     },
   },
   {
+    // EMPLOYMENT_FRAME_RES frames 2 and 3: filler words between "as a" and at/for/with must not hold a preposition, or a non-role noun phrase reads as a title.
+    name: "adaptability ownership [fixed defect]: 'as a hub for internal tools with React,' is not read as naming React as the candidate's employer",
+    run() {
+      const namesAsEmployer = (errors, org) => errors.some(error => error.includes(`names ${JSON.stringify(org)} as the candidate's employer`));
+      assertNoViolations(violationsAcrossProfiles(person => {
+        const A = build(baseSpec(person));
+        const text = 'I built a web app as a hub for internal tools with React, Django and Nginx.';
+        const errors = attributionErrors(A, { text, evidenceIds: evidenceIdsOf(A, person.currentBullets[0].key) });
+        const controlText = `As a ${person.current.title} with ${person.outsider}, I built a web app.`;
+        const control = attributionErrors(A, { text: controlText, evidenceIds: evidenceIdsOf(A, 'outsider') });
+        assert(namesAsEmployer(control, person.outsider), `control failed: "${controlText}" must still name "${person.outsider}" as the candidate's employer for ${person.id} (got ${JSON.stringify(control)})`);
+        const titledText = `As the Head of Engineering at ${person.outsider}, I built a web app.`;
+        const titled = attributionErrors(A, { text: titledText, evidenceIds: evidenceIdsOf(A, 'outsider') });
+        assert(namesAsEmployer(titled, person.outsider), `control failed: "${titledText}" (a title with "of") must still name "${person.outsider}" as the candidate's employer for ${person.id} (got ${JSON.stringify(titled)})`);
+        return namesAsEmployer(errors, 'React') ? `"${text}" was flagged as naming "React" as the candidate's employer: ${JSON.stringify(errors)}` : '';
+      }), 'a noun phrase with a preposition before "with React," is not a role and must not raise an employer error');
+    },
+  },
+  {
     // validateCareerProfile checks roleId/achievementIds links for consistency, never that the cited line sits inside the role's own source block.
     name: 'adaptability ownership [fixed defect]: the compile gate accepts an achievement attached to a role whose source block does not contain the cited line',
     run() {

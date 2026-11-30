@@ -5898,13 +5898,18 @@ function trustedYearsForRoles(roles) {
 }
 
 const ORG_CAPTURE = String.raw`(?<org>\p{Lu}[\p{L}\p{N}&'’.-]*(?:\s+(?:(?:of|and|for|the|de|la)\s+)?\p{Lu}[\p{L}\p{N}&'’.-]*){0,5})`;
+// Words between "as a/an/the" and the final at/for/with of an employment frame.
+// A role phrase ("senior engineer", "Head of Engineering", "Sales and Marketing
+// Manager") holds no other preposition; one that does ("a hub for internal tools
+// with React") is not a role. "of" and "and" stay allowed: titles use them.
+const ROLE_FILLER_WORDS = String.raw`(?:(?!(?:for|with|at|in|on|to|by|from|into|or|that|which)(?![\p{L}'’&/-]))[\p{L}'’&/-]+\s+){0,4}?`;
 // The ways prose says an organization EMPLOYED the candidate. A client, a
 // vendor, a published example or a mentor's old workplace is mentioned in
 // evidence without ever being named in one of these frames by the source.
 const EMPLOYMENT_FRAME_RES = Object.freeze([
   new RegExp(String.raw`(?:^|[.!?]\s+)At\s+${ORG_CAPTURE}(?=\s*,|\s+(?:I|we)\b)`, 'gu'),
-  new RegExp(String.raw`\b[Aa]s\s+(?:an?|the)\s+(?:[\p{L}'’&/-]+\s+){0,4}?at\s+${ORG_CAPTURE}`, 'gu'),
-  new RegExp(String.raw`\b[Aa]s\s+(?:an?|the)\s+(?:[\p{L}'’&/-]+\s+){0,4}?(?:for|with)\s+${ORG_CAPTURE}(?=\s*,)`, 'gu'),
+  new RegExp(String.raw`\b[Aa]s\s+(?:an?|the)\s+${ROLE_FILLER_WORDS}at\s+${ORG_CAPTURE}`, 'gu'),
+  new RegExp(String.raw`\b[Aa]s\s+(?:an?|the)\s+${ROLE_FILLER_WORDS}(?:for|with)\s+${ORG_CAPTURE}(?=\s*,)`, 'gu'),
   new RegExp(String.raw`\b[Ww]h(?:ile|en)\s+(?:working\s+|employed\s+|serving\s+)?(?:at|for|with)\s+${ORG_CAPTURE}`, 'gu'),
   new RegExp(String.raw`\b(?:[Dd]uring|[Tt]hroughout)\s+(?:my|our)\s+(?:time|tenure|years?|career|role|work)\s+(?:at|with|for)\s+${ORG_CAPTURE}`, 'gu'),
   new RegExp(String.raw`\b(?:[Mm]y|[Oo]ur)\s+(?:role|position|work|time|tenure|job|employment|career)\s+(?:at|with|for)\s+${ORG_CAPTURE}`, 'gu'),
