@@ -1,5 +1,6 @@
 import { getClaudeApplicationRun } from '../utils/claudeApplicationRuns.js';
 import { useCallback } from 'react';
+import { copyText } from '../utils/copyText.js';
 import { useReactFlow } from '@xyflow/react';
 import { EventLogger } from '../utils/EventLogger';
 import { perfDiagnosticsSnapshot } from '../utils/perfDiagnostics';
@@ -398,7 +399,7 @@ export function useIssueReporter({
           // so clipboardText is the old size-capped report text instead.
           const isFilePointer = res.delivery === 'file-pointer';
           try {
-            await navigator.clipboard.writeText(res.clipboardText);
+            await copyText(res.clipboardText);
             if (isFilePointer) {
               addToast({
                 title: 'Bug Report Saved',

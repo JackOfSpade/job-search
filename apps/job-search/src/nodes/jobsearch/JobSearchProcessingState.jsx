@@ -1,5 +1,6 @@
 import React from 'react';
 import { Loader2, Terminal } from 'lucide-react';
+import { copyText } from '../../../../../shared/src/utils/copyText.js';
 import { JOB_SOURCE_BY_ID } from '../../../../../shared/src/utils/constants';
 import { useCareerCompilationProgress } from '../../../../../shared/src/hooks/useCareerCompilationProgress';
 import { usePublishJobRunStatus } from '../../../../../shared/src/hooks/usePublishJobRunStatus';
@@ -104,7 +105,7 @@ export function JobSearchProcessingState({
 
   const handleCopy = () => {
     if (chromeLaunchInfo?.terminalCommand) {
-      navigator.clipboard.writeText(chromeLaunchInfo.terminalCommand).catch(() => {
+      copyText(chromeLaunchInfo.terminalCommand).catch(() => {
         // Clipboard permissions vary by shell/webview; the command remains visible.
       });
     }

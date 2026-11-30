@@ -299,6 +299,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   exportBugReport:             (payload) => ipcRenderer.invoke('export-bug-report', payload),
   generateBugReportMarkdown:   (payload) => ipcRenderer.invoke('generate-bug-report-markdown', payload),
+  writeClipboardText:          (text) => ipcRenderer.invoke('write-clipboard-text', { text }),
 
   // ── Settings ────────────────────────────────────────────────────────────
   getSettings: () => ipcRenderer.invoke('get-settings'),

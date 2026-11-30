@@ -5,6 +5,7 @@ import { EventLogger } from '../utils/EventLogger';
 import { previewBugReportCode, buildAiPrompt } from '../utils/bugReportCodes';
 import { useIsMountedRef } from '../hooks/useIsMountedRef';
 import { validateIssueReportDescription } from '../utils/issueReportDescription';
+import { copyText } from '../utils/copyText.js';
 
 // Persist the in-progress description across dialog open/close cycles but NOT
 // across app restarts/exit.
@@ -60,7 +61,7 @@ export function IssueReporterDialog({ isOpen, onClose, onSubmit }) {
   const copyAIPrompt = useCallback(async () => {
     try {
       const descriptionValidation = validateIssueReportDescription(description);
-      await navigator.clipboard.writeText(buildAiPrompt(descriptionValidation.ok ? descriptionValidation.value : ''));
+      await copyText(buildAiPrompt(descriptionValidation.ok ? descriptionValidation.value : ''));
       setPromptCopied(true);
       if (promptCopiedTimerRef.current) clearTimeout(promptCopiedTimerRef.current);
       promptCopiedTimerRef.current = setTimeout(() => {

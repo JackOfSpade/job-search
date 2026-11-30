@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { copyText } from '../../../../../shared/src/utils/copyText.js';
 
 export function CopyBriefButton({ brief }) {
   const [state, setState] = useState('idle');
@@ -10,7 +11,7 @@ export function CopyBriefButton({ brief }) {
     event.preventDefault();
     event.stopPropagation();
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       setState('copied');
     } catch {
       setState('failed');

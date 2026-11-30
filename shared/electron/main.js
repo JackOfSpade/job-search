@@ -55,6 +55,7 @@ import { pruneSavedBugReports } from './ipc/bugReport/reportFile.js';
 import { registerNetworkHandlers } from './ipc/network.js';
 import { registerSettingsHandlers } from './ipc/settings.js';
 import { flushNonApiAiPersistence, hasPendingNonApiAiRequestsForSender, registerNonApiAiHandlers } from './ipc/nonApiAi.js';
+import { registerClipboardHandlers } from './ipc/clipboardText.js';
 import { registerClaudePauseHandlers, registerClaudeTaskActivityHandler, registerClaudeTaskStatusHandler, startClaudeTaskWorker, wakeClaudeTaskWorker } from './ipc/claudeTaskWorker.js';
 import { beginSenderQuitPause, releaseSenderQuitPause, drainSenderNodeTasksForQuit, handleSafe } from './ipc/ipcUtils.js';
 import fs from 'fs';
@@ -1235,6 +1236,7 @@ if (!gotTheLock) {
     registerNetworkHandlers();
     registerSettingsHandlers();
     registerNonApiAiHandlers();
+    registerClipboardHandlers();
     // Every Claude call is recorded for offline re-measurement on a future model.
     configureAiRecording({ userData: app.getPath('userData') });
     // An answer from any other model id means the choices above need re-measuring.

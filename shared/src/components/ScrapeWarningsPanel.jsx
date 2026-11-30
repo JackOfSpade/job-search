@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ShieldAlert, ChevronDown, ChevronUp, Copy } from 'lucide-react';
+import { copyText } from '../utils/copyText.js';
 
 /**
  * Collapsible panel for per-source anti-bot / throttle warnings produced
@@ -38,7 +39,7 @@ export function ScrapeWarningsPanel({
       `[${w.sourceId}] ${w.severity?.toUpperCase() || 'WARN'} ${w.code}\n  evidence: ${w.evidence}\n  suggestion: ${w.suggestion}`
     )).join('\n\n');
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       addToast?.({ title: 'Warnings copied', description: `${list.length} entry(ies) on clipboard.`, type: 'success' });
     } catch {
       addToast?.({ title: 'Copy failed', description: 'Clipboard unavailable', type: 'error' });

@@ -55,6 +55,7 @@ import cover_letter_harness from './tests/cover-letter-harness.js';
 import job_collection_limits from './tests/job-collection-limits.js';
 import job_search_queries from './tests/job-search-queries.js';
 import electron_regressions from './tests/electron-regressions.js';
+import clipboard_text from './tests/clipboard-text.js';
 import renderer_crash_trend from './tests/renderer-crash-trend.js';
 import search_result_payload from './tests/search-result-payload.js';
 import renderer_content_security from './tests/renderer-content-security.js';
@@ -399,6 +400,7 @@ const testGroups = [
   ['job-collection-limits.js', job_collection_limits],
   ['job-search-queries.js', job_search_queries],
   ['electron-regressions.js', electron_regressions],
+  ['clipboard-text.js', clipboard_text],
   ['renderer-crash-trend.js', renderer_crash_trend],
   ['search-result-payload.js', search_result_payload],
   ['renderer-content-security.js', renderer_content_security],

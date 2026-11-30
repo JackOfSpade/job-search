@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { recalibrationBannerText, recalibrationPrompt } from '../utils/modelRecalibration';
+import { copyText } from '../utils/copyText.js';
 
 // A Claude answer from a model id we never calibrated means every model/effort
 // choice needs re-measuring. The bar covers the top of the window and cannot be
@@ -40,7 +41,7 @@ export function ModelRecalibrationBanner() {
     try {
       const prompt = recalibrationPrompt(status);
       if (!prompt) return;
-      await navigator.clipboard.writeText(prompt);
+      await copyText(prompt);
       setCopyState('copied');
     } catch {
       setCopyState('failed');

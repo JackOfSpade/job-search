@@ -3,6 +3,7 @@ import { useReactFlow, useStore } from '@xyflow/react';
 import { CanvasNavigationContext } from '../../../../shared/src/contexts/CanvasNavigationContext';
 import { ExternalLink, X, Sparkles, ChevronDown, Check } from 'lucide-react';
 import { useToast } from '../../../../shared/src/components/ToastProvider';
+import { copyText } from '../../../../shared/src/utils/copyText.js';
 import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { generateId } from '../../../../shared/src/utils/idGenerator';
 import { formatPostedForDisplay } from '../utils/jobPostedDate';
@@ -646,7 +647,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
       : plainNumber(personalRecommendation.desiredSalary);
     const label = kind === 'range' ? 'salary range' : 'desired salary';
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       addToast(personalRecommendationOutdated
         ? { title: `Previous ${label} copied`, description: personalRecommendation.superseded ? 'This recommendation is outdated: it ignored the employer’s posted pay range.' : 'This recommendation is outdated because your career data changed.', type: 'success' }
         : { title: `${label.charAt(0).toUpperCase()}${label.slice(1)} copied`, description: kind === 'range' ? 'The range is ready to paste into an application.' : 'The number is ready to paste into an application.', type: 'success' });

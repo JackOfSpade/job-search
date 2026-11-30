@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import { copyText } from '../utils/copyText.js';
 import { AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronUp, ClipboardCopy, FolderOpen, LoaderCircle, Paperclip, Send, XCircle } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useModalStackCount } from './modalStack';
@@ -1231,7 +1232,7 @@ export function NonApiAiDialog() {
         if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable.');
         // Whatever is on screen is what gets copied — for an application item
         // showing corrections, that is the correction prompt, not the original.
-        await navigator.clipboard.writeText(textToCopy);
+        await copyText(textToCopy);
       }
       setCopiedRequestId(requestId);
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
