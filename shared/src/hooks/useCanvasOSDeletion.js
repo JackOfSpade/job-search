@@ -1,4 +1,4 @@
-import { isJobCardDisplayRemoval } from '../utils/jobCardRemovalIntent.js';
+import { isJobCardDisplayRemoval, isJobTreeDisplayRemoval } from '../utils/jobCardRemovalIntent.js';
 import { useCallback, useRef } from 'react';
 import { EventLogger } from '../utils/EventLogger';
 import {
@@ -60,7 +60,11 @@ export function useCanvasOSDeletion({
     // Deleting a job-tree parent cascades to its whole subtree, so every later
     // step (lock filter, workflow lifecycle, card cleanup, edges) sees it.
     const originalRequestedNodes = requestedNodesInput || [];
-    const requestedNodes = expandJobTreeDeletion(originalRequestedNodes, getNodes?.() ?? []);
+    // A Board's own display replacement deletes only the groups it owns; the
+    // preserved cards below them must not be cascaded into that deletion.
+    const requestedNodes = expandJobTreeDeletion(originalRequestedNodes, getNodes?.() ?? [], {
+      skipCascadeFrom: (node) => isJobTreeDisplayRemoval(node?.id),
+    });
     const cascadedCount = requestedNodes.length - originalRequestedNodes.length;
     if (cascadedCount > 0) {
       EventLogger.log(`[JobTree] delete cascaded to ${cascadedCount} descendant node(s)`);

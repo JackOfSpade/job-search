@@ -168,8 +168,13 @@ function jobTreeChildIds(node) {
  * Locked descendants are kept, and the walk does not continue below a locked
  * group; a locked requested group is itself retained, so it cascades nothing.
  * Cycles, repeated ids and ids naming missing nodes are tolerated.
+ *
+ * `options.skipCascadeFrom(node)` may return true for a requested group that
+ * must be deleted without taking its descendants (e.g. a Board's display
+ * replacement that preserves the cards below it).
  */
-export function expandJobTreeDeletion(requestedNodes, liveNodes) {
+export function expandJobTreeDeletion(requestedNodes, liveNodes, options = {}) {
+  const skipCascadeFrom = typeof options?.skipCascadeFrom === 'function' ? options.skipCascadeFrom : null;
   const requested = Array.isArray(requestedNodes) ? requestedNodes : [];
   const live = new Map();
   for (const node of Array.isArray(liveNodes) ? liveNodes : []) {
@@ -178,7 +183,9 @@ export function expandJobTreeDeletion(requestedNodes, liveNodes) {
   const seen = new Set(requested.map((node) => node?.id));
   const walked = new Set();
   const added = [];
-  const queue = requested.filter((node) => node?.type === 'jobgroup' && !node.data?.locked);
+  const queue = requested.filter((node) => (
+    node?.type === 'jobgroup' && !node.data?.locked && !(skipCascadeFrom && skipCascadeFrom(node))
+  ));
   for (let i = 0; i < queue.length; i += 1) {
     const parent = queue[i];
     if (walked.has(parent.id)) continue;

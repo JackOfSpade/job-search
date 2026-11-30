@@ -2,6 +2,11 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 
 import { expandJobTreeDeletion } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import {
+  beginJobCardDisplayRemoval,
+  isJobCardDisplayRemoval,
+  isJobTreeDisplayRemoval,
+} from '../../shared/src/utils/jobCardRemovalIntent.js';
 
 const readSource = (relative) => fs.readFileSync(new URL(relative, import.meta.url), 'utf8');
 
@@ -144,6 +149,65 @@ export default [
       assert(callIndex > start, 'expandJobTreeDeletion is called inside onBeforeDelete');
       assert(lockedIndex > start, 'the locked filter is inside onBeforeDelete');
       assert(callIndex < lockedIndex, 'the cascade runs before the locked filter');
+    },
+  },
+  {
+    name: 'expandJobTreeDeletion keeps a requested group but cascades nothing when skipCascadeFrom is true',
+    run: async () => {
+      const live = tree();
+      const requested = [byId(live, 'B')];
+      const out = expandJobTreeDeletion(requested, live, { skipCascadeFrom: (node) => node.id === 'B' });
+      assert.deepStrictEqual(ids(out), ['B']);
+      assert(out[0] === requested[0], 'the requested group keeps its identity');
+    },
+  },
+  {
+    name: 'expandJobTreeDeletion still cascades when skipCascadeFrom is false or omitted',
+    run: async () => {
+      const live = tree();
+      const expected = ['S1', 'R1', 'R2', 'c1', 'c2', 'c3'];
+      const withFalse = expandJobTreeDeletion([byId(live, 'S1')], live, { skipCascadeFrom: () => false });
+      assert.deepStrictEqual(ids(withFalse), expected);
+      const withEmpty = expandJobTreeDeletion([byId(live, 'S1')], live, {});
+      assert.deepStrictEqual(ids(withEmpty), expected);
+      const omitted = expandJobTreeDeletion([byId(live, 'S1')], live);
+      assert.deepStrictEqual(ids(omitted), expected);
+      const other = expandJobTreeDeletion([byId(live, 'S1')], live, { skipCascadeFrom: (node) => node.id === 'B' });
+      assert.deepStrictEqual(ids(other), expected);
+    },
+  },
+  {
+    name: 'beginJobCardDisplayRemoval tracks groups in a separate registry released by the returned function',
+    run: async () => {
+      const g = group('reg-g', 'role', ['reg-c']);
+      const c = card('reg-c');
+      const release = beginJobCardDisplayRemoval([g, c]);
+      assert.strictEqual(isJobTreeDisplayRemoval(g.id), true);
+      assert.strictEqual(isJobCardDisplayRemoval(g.id), false);
+      assert.strictEqual(isJobCardDisplayRemoval(c.id), true);
+      assert.strictEqual(isJobTreeDisplayRemoval(c.id), false);
+      release();
+      assert.strictEqual(isJobTreeDisplayRemoval(g.id), false);
+      assert.strictEqual(isJobCardDisplayRemoval(c.id), false);
+    },
+  },
+  {
+    name: 'a display replacement of groups does not cascade into the preserved cards',
+    run: async () => {
+      const live = tree();
+      const groups = live.filter((n) => n.type === 'jobgroup');
+      const release = beginJobCardDisplayRemoval(groups);
+      const skipCascadeFrom = (node) => isJobTreeDisplayRemoval(node?.id);
+      try {
+        const out = expandJobTreeDeletion(groups, live, { skipCascadeFrom });
+        assert.deepStrictEqual(ids(out), ['B', 'S1', 'S2', 'R1', 'R2', 'R3']);
+        assert.deepStrictEqual(out.filter((n) => n.type === 'jobcard').map((n) => n.id), []);
+      } finally {
+        release();
+      }
+      // Once released, a user deleting the same group cascades again.
+      const userOut = expandJobTreeDeletion([byId(live, 'R1')], live, { skipCascadeFrom });
+      assert.deepStrictEqual(ids(userOut), ['R1', 'c1', 'c2']);
     },
   },
 ];
