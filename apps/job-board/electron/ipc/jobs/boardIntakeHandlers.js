@@ -26,7 +26,7 @@ import { coordinatorIdsForStreams, readJobCoordinatorRegistry } from '../../../.
 import { BOARD_INTAKE_LISTINGS_PER_BATCH, BOARD_INTAKE_BATCHES_AT_ONCE, boardMemberRun, boardRowBestScore, boardRowJudgedByOtherPlan, boardRowMatchedMembers, boardRowShown, runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
 import {
   appendBoardListingRecords, appendBoardListingRecordsWith, boardJobBodyTrimmed, boardListingStorePath, boardRowRecord, compactBoardListingStore,
-  loadBoardListingState, removeBoardListingStore, summarizeBoardListingState,
+  loadBoardListingState, removeBoardListingStore, summarizeBoardListingState, summarizeBoardLiveBytes,
 } from './boardListingStore.js';
 import { BOARD_BODY_TRIM_EVERY_MS, boardLocationSiblingKeys, runBoardBodyTrimPass } from './boardBodyTrim.js';
 import { createBoardBodySources } from './boardBodyRestore.js';
@@ -55,6 +55,8 @@ const rejudgeNotBefore = new Map();
 // Body trimming (boardBodyTrim.js): at most one pass per Board an hour, never two at once.
 const trimNotBefore = new Map();
 const trimRunning = new Map();
+// What each Board's last trim pass in this process did (counts only; for the bug report).
+const lastTrimByStore = new Map();
 // Whether each Board's last step had Board preferences on: once they are cleared, the pool kept whole for them
 // is trimmed at the next pass without waiting out the hour.
 const overrideWasOn = new Map();
@@ -143,7 +145,7 @@ async function forgetBoardStreamHolds({ storePath, nodeId, streamId = null, root
  * and marker) is written, whole when its text came back (`restored`: key →
  * job), marked unavailable when it did not. Returns the rows written.
  */
-async function writeBackRestoredRows(storePath, rows, restored) {
+async function writeBackRestoredRows(storePath, rows, restored, details = new Map()) {
   const snapshot = new Map(rows.map(row => [row.key, row]));
   const at = Date.now();
   const { appended } = await appendBoardListingRecordsWith(storePath, (current) => {
@@ -153,7 +155,10 @@ async function writeBackRestoredRows(storePath, rows, restored) {
       if (!row || row.mark !== was.mark || row.at !== was.at || JSON.stringify(row.job?.bodyTrim) !== JSON.stringify(was.job.bodyTrim)) continue;
       // The row is the one fetched for, so its restored job is its whole job.
       const job = restored.get(key);
-      records.push(boardRowRecord({ ...row, job: job || { ...row.job, bodyTrim: { ...row.job.bodyTrim, unavailable: { at } } } }));
+      // A stub slimmed to its whole job gets its full verdicts and scores back with its text (when they are still the ones rebuilt from).
+      const detail = job ? details.get(key) : null;
+      if (detail && (JSON.stringify(row.verdicts) !== JSON.stringify(was.verdicts) || JSON.stringify(row.scores) !== JSON.stringify(was.scores))) continue;
+      records.push(boardRowRecord({ ...row, ...(detail ? { verdicts: detail.verdicts, scores: detail.scores } : {}), job: job || { ...row.job, bodyTrim: { ...row.job.bodyTrim, unavailable: { at } } } }));
     }
     return records;
   }, { now: at });
@@ -339,6 +344,8 @@ export function registerBoardIntakeHandlers(ctx) {
     trimNotBefore.set(storePath, Date.now() + BOARD_BODY_TRIM_EVERY_MS);
     const pass = () => runBoardBodyTrimPass({
       storePath, sources, protectedKeys: trim.protectedKeys.filter(key => typeof key === 'string').slice(0, 100000), overrideActive: trim.overrideActive === true,
+      // Stubs made before their verdicts and scores were slimmed shrink once the whole job is read back.
+      ...(typeof sources.board?.wholeJobs === 'function' ? { fetchWholeJobs: sources.board.wholeJobs } : {}),
       log: line => logger.warn(`[BoardIntake][${nodeId}] text trim: ${line}`),
     });
     const run = (async () => {
@@ -351,15 +358,17 @@ export function registerBoardIntakeHandlers(ctx) {
         });
         if (pushed?.outcome === 'checkpointed' || pushed?.outcome === 'unchanged') {
           const again = await pass();
-          result = { ...again, trimmed: result.trimmed + again.trimmed, stubbed: (result.stubbed || 0) + (again.stubbed || 0), checkpoint: pushed };
+          result = { ...again, trimmed: result.trimmed + again.trimmed, stubbed: (result.stubbed || 0) + (again.stubbed || 0), slimmed: (result.slimmed || 0) + (again.slimmed || 0), checkpoint: pushed };
         }
       }
       return result;
     })().then((result) => {
+      lastTrimByStore.set(storePath, { ts: Date.now(), ok: true, trimmed: result.trimmed, stubbed: result.stubbed || 0, candidates: result.candidates, confirmed: result.confirmed, checkpointOutcome: result.checkpoint?.outcome || null });
       if (result.stubbed > 0) stubsMade.add(storePath);
       if (result.trimmed > 0) logger.info(`[BoardIntake][${nodeId}] kept ${result.trimmed} hidden listing(s) only in BigQuery (${result.stubbed || 0} as stubs; ${result.candidates} checked, ${result.confirmed} confirmed)`);
       return result;
     }, (error) => {
+      lastTrimByStore.set(storePath, { ts: Date.now(), ok: false, trimmed: null, stubbed: null, candidates: null, confirmed: null, checkpointOutcome: null });
       logger.warn(`[BoardIntake][${nodeId}] text trim failed and will be tried next hour: ${error?.message || error}`);
       return null;
     }).finally(() => { if (trimRunning.get(storePath) === run) trimRunning.delete(storePath); });
@@ -385,16 +394,18 @@ export function registerBoardIntakeHandlers(ctx) {
       throw Object.assign(new Error('Listing text could not be fetched from BigQuery a moment ago; it is tried again in a few minutes.'), { code: 'BODY_RESTORE_WAIT' });
     }
     const restored = new Map();
+    const details = new Map();
     try {
       for (let start = 0; start < rows.length; start += BOARD_OVERRIDE_RESTORE_CHUNK) {
         const fetched = await restoreBodies(rows.slice(start, start + BOARD_OVERRIDE_RESTORE_CHUNK), { timeoutMs: BOARD_OVERRIDE_RESTORE_TIMEOUT_MS });
         for (const [key, job] of fetched.restored) restored.set(key, job);
+        for (const [key, detail] of fetched.details || []) details.set(key, detail);
       }
     } catch (error) {
       overrideRestoreNotBefore.set(storePath, Date.now() + BOARD_OVERRIDE_RESTORE_RETRY_MS);
       throw error;
     }
-    const appended = await writeBackRestoredRows(storePath, rows, restored);
+    const appended = await writeBackRestoredRows(storePath, rows, restored, details);
     const gone = rows.length - restored.size;
     logger.info(`[BoardIntake][${nodeId}] Board preferences read every saved listing: the text of ${restored.size} listing(s) came back from BigQuery and is kept on this computer until they are cleared`);
     if (gone > 0) logger.warn(`[BoardIntake][${nodeId}] the text of ${gone} listing(s) is no longer in BigQuery; they are left out of the preference check`);
@@ -414,7 +425,7 @@ export function registerBoardIntakeHandlers(ctx) {
     if (rows.length === 0) return null;
     const run = (async () => {
       const fetched = await restoreBodies(rows);
-      const appended = await writeBackRestoredRows(storePath, rows, fetched.restored);
+      const appended = await writeBackRestoredRows(storePath, rows, fetched.restored, fetched.details);
       if (appended > 0) logger.info(`[BoardIntake][${nodeId}] brought back the text of ${fetched.restored.size} hidden listing(s) that now list a location of a shown card`);
       return appended;
     })().catch((error) => {
@@ -595,6 +606,13 @@ export function registerBoardIntakeHandlers(ctx) {
       // Written into the record itself: a build that started meanwhile already holds it.
       Object.assign(record, previous, held(summary), { caughtUp: result.done === true, newestStatusAt: record.newestStatusAt ?? previous.newestStatusAt ?? null });
     }
+    // Capacity is this step's own, also on an idle step (the copy of `previous` above must not replace it).
+    const episodes = boardCapacityForWindow(capacity, capacityAt);
+    record.capacity = {
+      liveBytes: capacity.liveBytes, cap: capacity.cap, stopAt: capacity.stopAt, stopAtCap: capacity.stopAtCap,
+      full: capacity.full, fullSince: episodes.fullSince, stopped: capacity.stopped, stoppedSince: episodes.stoppedSince,
+      bytes: summarizeBoardLiveBytes(stateAfter), lastTrim: lastTrimByStore.get(storePath) || null,
+    };
     if (worked) {
       logger.info(`[BoardIntake][${nodeId}] step judged ${counts.read - counts.unchanged} listing(s) in ${record.durationMs}ms: ${counts.scored} scored, ${counts.filtered} filtered, ${counts.role} wrong role, ${counts.waiting} waiting, ${counts.unscored} unscored, ${counts.seen} already seen, ${counts.applied} applied, ${counts.deleted} deleted, ${counts.language} other language, ${counts.settings || 0} dropped by search settings; ${result.done ? 'caught up' : 'more to read'}`);
     }

@@ -1,0 +1,36 @@
+/**
+ * The bug report's line on how full a Job Board is (numbers only, no listing content).
+ * Pure: the caller passes the capacity a Board intake step recorded.
+ */
+
+const MB = 1048576;
+
+const finite = value => typeof value === 'number' && Number.isFinite(value);
+const mb = value => (finite(value) ? `${(value / MB).toFixed(1)} MB` : '? MB');
+const iso = (value) => {
+  if (!finite(value) || value <= 0) return 'an unknown time';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'an unknown time' : date.toISOString();
+};
+
+function trimTerm(lastTrim, now) {
+  if (!lastTrim || typeof lastTrim !== 'object') return 'no text trim in this process';
+  const ago = finite(lastTrim.ts) ? `${Math.max(0, Math.round((now - lastTrim.ts) / 1000))}s ago` : 'at an unknown time';
+  if (lastTrim.ok !== true) return `last text trim ${ago}: failed`;
+  const count = value => (finite(value) ? value : '?');
+  return `last text trim ${ago}: freed text of ${count(lastTrim.trimmed)} listing(s) (${count(lastTrim.stubbed)} as stubs; ${count(lastTrim.candidates)} checked, ${count(lastTrim.confirmed)} confirmed in BigQuery)`;
+}
+
+/** `  - Capacity: ...` for one Board's recorded capacity, or null when it is missing or invalid. */
+export function boardCapacityReportLine(capacity, { now = Date.now() } = {}) {
+  if (!capacity || typeof capacity !== 'object' || !finite(capacity.liveBytes) || !finite(capacity.cap) || !finite(capacity.stopAt)) return null;
+  const bytes = capacity.bytes && typeof capacity.bytes === 'object' ? capacity.bytes : {};
+  const parts = [
+    `holds ${mb(capacity.liveBytes)} of the ${mb(capacity.cap)} cap (stops reading new listings at ${mb(capacity.stopAt)})`,
+    capacity.full ? `full since ${iso(capacity.fullSince)}` : 'not full',
+    capacity.stopped ? `⚠️ new listings waiting in the job stream since ${iso(capacity.stoppedSince)}` : 'reading new listings',
+    `held by: shown cards ${mb(bytes.shownCards)}, hidden scored ${mb(bytes.hiddenScored)}, filtered ${mb(bytes.filtered)}, waiting for a description ${mb(bytes.waiting)}, unscored ${mb(bytes.unscored)}, deleted/dropped ${mb(bytes.dropped)}, stubs ${mb(bytes.stubbedRows)}, other ${mb(bytes.otherRows)}`,
+    trimTerm(capacity.lastTrim, now),
+  ];
+  return `  - Capacity: ${parts.join(' · ')}`;
+}

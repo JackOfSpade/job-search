@@ -248,6 +248,97 @@ export function boardStubJob(job, bodyTrim) {
   return { ...stub, bodyTrim };
 }
 
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const isPlainObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
+/** The slim form of a preference assessment a stub row keeps: its status and the criterion names only. */
+export function slimStubAssessment(assessment) {
+  // Short scalar fields (status, by, ...) stay: they are tiny, and a stub that is judged again without a fetch needs them.
+  const out = { status: assessment?.status };
+  for (const [field, value] of Object.entries(isPlainObject(assessment) ? assessment : {})) {
+    if (field === 'matches' || field === 'status') continue;
+    if (typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && value.length <= 300)) out[field] = value;
+  }
+  if (Array.isArray(assessment?.matches)) {
+    out.matches = assessment.matches.slice(0, 200).map(match => ({ criterion: typeof match?.criterion === 'string' ? match.criterion.slice(0, 300) : null }));
+  }
+  return out;
+}
+const SLIM_SCORE_FIELDS = Object.freeze(['matchScore', 'careerSnapshotId']);
+// A stub is always fetched back before it is judged again, so only a field too small to be worth naming stays whole.
+const SLIM_FIELD_CHARS = 512;
+
+/**
+ * What a stub row's verdicts and scores shrink to when they are reproducible from the whole job
+ * (`wholeJob`, as BigQuery holds it): a member verdict whose preferenceAssessment is the whole job's
+ * keeps only a slim one, and a score whose every field is the whole job's keeps only its matchScore and
+ * careerSnapshotId. `rowDetail` (kept in `bodyTrim.rowDetail`) names what was slimmed, so
+ * boardRestoredStubRowDetail can put it back. Returns { verdicts, scores, rowDetail }, or null when
+ * nothing can be slimmed.
+ */
+export function boardSlimStubRowDetail(row, wholeJob) {
+  if (!isPlainObject(wholeJob)) return null;
+  const verdicts = isPlainObject(row?.verdicts) ? { ...row.verdicts } : row?.verdicts;
+  const scores = isPlainObject(row?.scores) ? { ...row.scores } : row?.scores;
+  const rowDetail = { v: 1, assessments: [], scores: {} };
+  if (isPlainObject(verdicts) && isPlainObject(wholeJob.preferenceAssessment)) {
+    for (const [memberId, verdict] of Object.entries(verdicts)) {
+      if (!isPlainObject(verdict) || !isPlainObject(verdict.preferenceAssessment) || !sameJson(verdict.preferenceAssessment, wholeJob.preferenceAssessment)) continue;
+      // A tiny assessment is not worth listing in rowDetail.
+      if (JSON.stringify(verdict.preferenceAssessment).length <= SLIM_FIELD_CHARS) continue;
+      verdicts[memberId] = { ...verdict, preferenceAssessment: slimStubAssessment(verdict.preferenceAssessment) };
+      rowDetail.assessments.push(memberId);
+    }
+  }
+  if (isPlainObject(scores)) {
+    for (const [career, score] of Object.entries(scores)) {
+      const fields = isPlainObject(score) ? Object.keys(score) : [];
+      if (fields.length === 0 || !fields.every(field => wholeJob[field] !== undefined && sameJson(score[field], wholeJob[field]))) continue;
+      // A tiny score is not worth listing in rowDetail.
+      if (JSON.stringify(score).length <= SLIM_FIELD_CHARS) continue;
+      scores[career] = Object.fromEntries(SLIM_SCORE_FIELDS.filter(field => score[field] !== undefined).map(field => [field, score[field]]));
+      rowDetail.scores[career] = fields;
+    }
+  }
+  if (rowDetail.assessments.length === 0 && Object.keys(rowDetail.scores).length === 0) return null;
+  return { verdicts, scores, rowDetail };
+}
+
+/**
+ * A stub row's verdicts and scores as they were before boardSlimStubRowDetail, rebuilt from
+ * `bodyTrim.rowDetail` and `wholeJob` (the job as it was pushed, not with a member overlay).
+ * Without a rowDetail they are the row's own. Returns null when a listed field is not in the whole job.
+ */
+export function boardRestoredStubRowDetail(row, wholeJob) {
+  const detail = row?.job?.bodyTrim?.rowDetail;
+  if (detail === undefined || detail === null) return { verdicts: row?.verdicts, scores: row?.scores };
+  if (!isPlainObject(detail) || !isPlainObject(wholeJob) || !Array.isArray(detail.assessments) || !isPlainObject(detail.scores)) return null;
+  const verdicts = isPlainObject(row.verdicts) ? { ...row.verdicts } : row.verdicts;
+  const scores = isPlainObject(row.scores) ? { ...row.scores } : row.scores;
+  if (isPlainObject(verdicts) && isPlainObject(wholeJob.preferenceAssessment)) {
+    const slim = slimStubAssessment(wholeJob.preferenceAssessment);
+    for (const memberId of detail.assessments) {
+      const verdict = verdicts[memberId];
+      if (isPlainObject(verdict) && verdict.preferenceAssessment !== undefined && sameJson(verdict.preferenceAssessment, slim)) {
+        verdicts[memberId] = { ...verdict, preferenceAssessment: wholeJob.preferenceAssessment };
+      }
+    }
+  } else if (detail.assessments.length > 0 && isPlainObject(verdicts) && detail.assessments.some(memberId => verdicts[memberId]?.preferenceAssessment !== undefined)) {
+    return null;
+  }
+  for (const [career, fields] of Object.entries(detail.scores)) {
+    if (!Array.isArray(fields) || !isPlainObject(scores?.[career])) continue;
+    const rebuilt = {};
+    for (const field of fields) {
+      if (wholeJob[field] !== undefined) rebuilt[field] = wholeJob[field];
+      else if (SLIM_SCORE_FIELDS.includes(field) && scores[career][field] !== undefined) rebuilt[field] = scores[career][field];
+      else return null;
+    }
+    // `fields` is the score's own key list in its own order, so the rebuilt score is the original exactly.
+    scores[career] = rebuilt;
+  }
+  return { verdicts, scores };
+}
+
 /** What a listing says, for telling an unchanged re-read from a real change. */
 export function boardListingMark(job) {
   return crypto.createHash('sha1').update(listingContentText(job)).digest('hex');
@@ -543,6 +634,24 @@ export async function removeBoardListingStore(storePath) {
     await fs.promises.rm(storePath, { force: true });
     return true;
   });
+}
+
+/**
+ * What holds the Board's live bytes, by row category (bytes; pure, for the bug report).
+ * Ids in `lineBytes` are type-prefixed: `r<rowKey>` is a listing row, anything else is not a row.
+ * A stubbed row counts as a stub, whatever its state.
+ */
+export function summarizeBoardLiveBytes(state) {
+  const bytes = { total: Number(state?.liveBytes) || 0, shownCards: 0, hiddenScored: 0, filtered: 0, waiting: 0, unscored: 0, dropped: 0, stubbedRows: 0, otherRows: 0, nonRow: 0 };
+  for (const [id, size] of state?.lineBytes?.entries?.() || []) {
+    if (!id.startsWith('r')) { bytes.nonRow += size; continue; }
+    const row = state.rows?.get?.(id.slice(1));
+    if (row && boardJobStubbed(row.job)) bytes.stubbedRows += size;
+    else if (row?.state === 'scored') bytes[boardRowShown(row) ? 'shownCards' : 'hiddenScored'] += size;
+    else if (row?.state === 'filtered' || row?.state === 'waiting' || row?.state === 'unscored' || row?.state === 'dropped') bytes[row.state] += size;
+    else bytes.otherRows += size;
+  }
+  return bytes;
 }
 
 /** Counts by state, and by drop reason, for the Board's own display and the bug report. */

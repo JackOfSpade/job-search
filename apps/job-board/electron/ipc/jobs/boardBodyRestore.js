@@ -16,7 +16,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { boardJobBodyOf, boardJobBodyTrimmed, boardListingMark, boardRestoredJob, boardSameBody } from './boardListingStore.js';
+import { boardJobBodyOf, boardJobBodyTrimmed, boardListingMark, boardRestoredJob, boardRestoredStubRowDetail, boardSameBody } from './boardListingStore.js';
 import { BOARD_ARCHIVE_TEXT_KINDS, BOARD_BODY_TRIM_TIMEOUT_MS, boardArchiveBody, boardArchiveContentHash, withBoardTimeout } from './boardBodyTrim.js';
 import { FOLDER_FILES_TABLE } from '../../../../../shared/electron/bigquery/bigQueryTables.js';
 import { HOT_BOARD_RECORDS_TABLE } from '../../../../../shared/electron/bigquery/bigQueryRecordSet.js';
@@ -332,6 +332,8 @@ export function createBoardBodySources({ client, streamRoot = null, streamSpec =
     store: BIGQUERY_STORES.boardListings,
     scopeOf: storePath => path.basename(storePath),
     confirmed: storePath => boardListingConfirmedJobs(storePath),
+    /** stub rows → Map key → the whole job as pushed (sha verified), for slimming a fat stub (boardBodyTrim.js). */
+    wholeJobs: (rows, { timeoutMs } = {}) => fetchBoardStubWholeJobs(rows, { client, ...(Number.isFinite(timeoutMs) ? { timeoutMs } : {}) }),
   };
 
   return {
@@ -419,9 +421,11 @@ async function streamVersions(client, store, versions, { timeoutMs }) {
  */
 export async function restoreBoardRowBodies(rows, { client, streamSpec = null, timeoutMs = BOARD_BODY_TRIM_TIMEOUT_MS } = {}) {
   const restored = new Map();
+  // key → { verdicts, scores }: a stub's verdicts and scores as they were before they were slimmed.
+  const details = new Map();
   const unavailable = new Set();
   const list = (Array.isArray(rows) ? rows : []).filter(row => boardJobBodyTrimmed(row?.job));
-  if (list.length === 0) return { restored, unavailable };
+  if (list.length === 0) return { restored, unavailable, details };
   const settle = (row, body) => {
     const job = body ? boardRestoredJob(row.job, body) : null;
     if (job && boardListingMark(job) === row.mark && (!row.job.bodyTrim.contentHash || boardArchiveContentHash(job) === row.job.bodyTrim.contentHash)) restored.set(row.key, job);
@@ -446,9 +450,14 @@ export async function restoreBoardRowBodies(rows, { client, streamSpec = null, t
           try { job = texts.has(row.job.bodyTrim.from.jobSha) ? JSON.parse(texts.get(row.job.bodyTrim.from.jobSha)) : null; } catch { job = null; }
           // The whole job as it was pushed: its sha is its id, and it still gives the row's mark. A member
           // outcome applied to the stub since then (bodyTrim.overlay) goes over it, as it would have on the whole row.
-          const whole = job && typeof job === 'object' && !boardJobBodyTrimmed(job) && boardListingMark(job) === row.mark ? boardMemberStubRestoredJob(row, job) : null;
-          if (whole && boardListingMark(whole) === row.mark) restored.set(row.key, whole);
-          else unavailable.add(row.key);
+          // Verdicts and scores slimmed to the whole job (bodyTrim.rowDetail) are rebuilt from the pushed job first.
+          const whole0 = job && typeof job === 'object' && !boardJobBodyTrimmed(job) && boardListingMark(job) === row.mark ? job : null;
+          const rebuilt = whole0 ? boardRestoredStubRowDetail(row, whole0) : null;
+          const whole = rebuilt ? boardMemberStubRestoredJob({ ...row, scores: rebuilt.scores, verdicts: rebuilt.verdicts }, whole0) : null;
+          if (whole && boardListingMark(whole) === row.mark) {
+            restored.set(row.key, whole);
+            details.set(row.key, { verdicts: rebuilt.verdicts, scores: rebuilt.scores });
+          } else unavailable.add(row.key);
         }
       }));
     }
@@ -496,5 +505,37 @@ export async function restoreBoardRowBodies(rows, { client, streamSpec = null, t
     }
   };
   await withBoardTimeout(work(), timeoutMs, 'Fetching listing text back from BigQuery');
-  return { restored, unavailable };
+  return { restored, unavailable, details };
+}
+
+/**
+ * The whole jobs of stub rows, as the Board pushed them: Map key → job. A job counts only when its text's sha256 is
+ * the id the stub pins (boardJobTexts checks it), it parses and is itself not trimmed. A row whose job is not held is
+ * left out. Throws when a query fails or the fetch passes `timeoutMs`.
+ */
+export async function fetchBoardStubWholeJobs(rows, { client, timeoutMs = BOARD_BODY_TRIM_TIMEOUT_MS } = {}) {
+  const out = new Map();
+  const list = (Array.isArray(rows) ? rows : []).filter(row => row?.job?.bodyTrim?.stub === true && row.job.bodyTrim.from?.kind === 'board'
+    && typeof row.job.bodyTrim.from.jobSha === 'string' && row.job.bodyTrim.from.store && row.job.bodyTrim.from.scope
+    && Number.isFinite(row.job.bodyTrim.from.pushedAt));
+  if (list.length === 0) return out;
+  const work = async () => {
+    const byScope = new Map();
+    for (const row of list) {
+      const { store, scope } = row.job.bodyTrim.from;
+      const id = `${store}\n${scope}`;
+      if (!byScope.has(id)) byScope.set(id, { store, scope, rows: [] });
+      byScope.get(id).rows.push(row);
+    }
+    await Promise.all([...byScope.values()].map(async (group) => {
+      const texts = await boardJobTexts(client, group, group.rows.map(row => ({ jobSha: row.job.bodyTrim.from.jobSha, day: isoDay(row.job.bodyTrim.from.pushedAt) })), { timeoutMs });
+      for (const row of group.rows) {
+        let job = null;
+        try { job = texts.has(row.job.bodyTrim.from.jobSha) ? JSON.parse(texts.get(row.job.bodyTrim.from.jobSha)) : null; } catch { job = null; }
+        if (job && typeof job === 'object' && !Array.isArray(job) && !boardJobBodyTrimmed(job)) out.set(row.key, job);
+      }
+    }));
+  };
+  await withBoardTimeout(work(), timeoutMs, 'Fetching whole jobs back from BigQuery');
+  return out;
 }

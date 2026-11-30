@@ -12,8 +12,10 @@ import {
   loadBoardListingState,
   removeBoardListingStore,
   summarizeBoardListingState,
+  summarizeBoardLiveBytes,
   continuedBoardRun,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
+import { boardCapacityReportLine } from '../../shared/electron/ipc/bugReport/boardCapacityLines.js';
 import { boardRowJudgedByOtherPlan, boardRowMatchedMembers, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
 import { addBoardDeletedJobKeys, jobAndVariantKeys } from '../../shared/src/utils/jobListingIdentity.js';
 
@@ -673,6 +675,59 @@ export default [
         assert.equal(row.verdicts.A.state, 'scored');
         assert.equal(row.verdicts.B.state, 'scored');
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board capacity: live bytes are split by what holds them',
+    async run() {
+      const sizes = { rshown: 1000, rhidden: 2000, rfilt: 300, rwait: 5, runs: 3, rdrop: 2, rstub: 400, rghost: 7, 'psearch-1': 25, 'uA\nB': 11 };
+      const state = {
+        liveBytes: 3753,
+        lineBytes: new Map(Object.entries(sizes)),
+        rows: new Map([
+          ['shown', { key: 'shown', state: 'scored', job: { matchScore: 80 } }],
+          ['hidden', { key: 'hidden', state: 'scored', job: { matchScore: 50 } }],
+          ['filt', { key: 'filt', state: 'filtered', job: { title: 'x' } }],
+          ['wait', { key: 'wait', state: 'waiting', job: { title: 'x' } }],
+          ['uns', { key: 'uns', state: 'unscored', job: { title: 'x' } }],
+          ['drop', { key: 'drop', state: 'dropped', job: null }],
+          ['stub', { key: 'stub', state: 'scored', job: { matchScore: 50, bodyTrim: { stub: true, from: { kind: 'board', jobSha: 'a' } } } }],
+        ]),
+      };
+      assert.deepEqual(summarizeBoardLiveBytes(state), {
+        total: 3753, shownCards: 1000, hiddenScored: 2000, filtered: 300, waiting: 5, unscored: 3, dropped: 2, stubbedRows: 400, otherRows: 7, nonRow: 36,
+      });
+    },
+  },
+  {
+    name: 'board capacity: the bug report line names the size, the holders and the last trim',
+    async run() {
+      const MB = 1048576;
+      const now = T0 + 60000;
+      const stopped = {
+        liveBytes: 7.5 * MB, cap: 8 * MB, stopAt: 6 * MB, stopAtCap: false, full: false, fullSince: null, stopped: true, stoppedSince: T0,
+        bytes: { total: 7.5 * MB, shownCards: 3 * MB, hiddenScored: 2 * MB, filtered: 1.5 * MB, waiting: 0, unscored: 0.5 * MB, dropped: 0, stubbedRows: 0.5 * MB, nonRow: 0 },
+        lastTrim: { ts: now - 42000, ok: true, trimmed: 12, stubbed: 10, candidates: 15, confirmed: 12, checkpointOutcome: 'checkpointed' },
+      };
+      assert.equal(boardCapacityReportLine(stopped, { now }),
+        '  - Capacity: holds 7.5 MB of the 8.0 MB cap (stops reading new listings at 6.0 MB) · not full · ⚠️ new listings waiting in the job stream since 2026-11-23T12:00:00.000Z'
+        + ' · held by: shown cards 3.0 MB, hidden scored 2.0 MB, filtered 1.5 MB, waiting for a description 0.0 MB, unscored 0.5 MB, deleted/dropped 0.0 MB, stubs 0.5 MB, other ? MB'
+        + ' · last text trim 42s ago: freed text of 12 listing(s) (10 as stubs; 15 checked, 12 confirmed in BigQuery)');
+      const roomy = {
+        liveBytes: 1 * MB, cap: 8 * MB, stopAt: 6 * MB, stopAtCap: false, full: false, fullSince: null, stopped: false, stoppedSince: null,
+        bytes: { total: 1 * MB, shownCards: 0.5 * MB, hiddenScored: 0.5 * MB, filtered: 0, waiting: 0, unscored: 0, dropped: 0, stubbedRows: 0, otherRows: 0, nonRow: 0 },
+        lastTrim: null,
+      };
+      assert.equal(boardCapacityReportLine(roomy, { now }),
+        '  - Capacity: holds 1.0 MB of the 8.0 MB cap (stops reading new listings at 6.0 MB) · not full · reading new listings'
+        + ' · held by: shown cards 0.5 MB, hidden scored 0.5 MB, filtered 0.0 MB, waiting for a description 0.0 MB, unscored 0.0 MB, deleted/dropped 0.0 MB, stubs 0.0 MB, other 0.0 MB'
+        + ' · no text trim in this process');
+      assert.equal(boardCapacityReportLine({ ...roomy, full: true, fullSince: T0, lastTrim: { ts: now - 5000, ok: false, trimmed: null } }, { now }),
+        '  - Capacity: holds 1.0 MB of the 8.0 MB cap (stops reading new listings at 6.0 MB) · full since 2026-11-23T12:00:00.000Z · reading new listings'
+        + ' · held by: shown cards 0.5 MB, hidden scored 0.5 MB, filtered 0.0 MB, waiting for a description 0.0 MB, unscored 0.0 MB, deleted/dropped 0.0 MB, stubs 0.0 MB, other 0.0 MB'
+        + ' · last text trim 5s ago: failed');
+      assert.equal(boardCapacityReportLine(null, { now }), null);
+      assert.equal(boardCapacityReportLine({ cap: 1 }, { now }), null);
     },
   },
 ];

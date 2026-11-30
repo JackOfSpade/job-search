@@ -29,7 +29,7 @@ import crypto from 'node:crypto';
 import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobListingIdentity.js';
 import { listingHasText } from '../../../../../shared/src/utils/listingContent.js';
 import {
-  boardJobBodyOf, boardJobBodyTrimmed, boardJobStubbed, boardListingMark, boardRowRecord, boardRowShown as boardRowIsShown, boardSameBody, boardStubJob, boardTrimmedJob,
+  boardJobBodyOf, boardJobBodyTrimmed, boardJobStubbed, boardListingMark, boardRowRecord, boardRowShown as boardRowIsShown, boardSameBody, boardStubJob, boardTrimmedJob, slimStubAssessment,
   continuedBoardRun, derivedBoardRowState, rowVerdicts,
 } from './boardListingStore.js';
 
@@ -276,6 +276,33 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
     }
     for (const [runId, run] of runs) newRuns.set(runKey(streamId, runId), run);
     reads.push({ streamId, startPosition, membersKey, membersMark, membersChanged, position, records, latestStatus, hasCandidates: candidates.size > 0, atEnd: !stoppedEarly && read.atEnd === true });
+  }
+
+  // A held stub whose verdicts and scores were slimmed (bodyTrim.rowDetail) gets
+  // them back in full, in one batched fetch, before anything is judged: a kept
+  // score must reach the card whole. When the fetch fails or comes back
+  // incomplete the step stops here, with nothing judged and no position saved,
+  // so the next step reads the same records again.
+  const slimEntries = [...taken.values()].filter(entry => Array.isArray(entry.members) && state.rows.get(entry.key)?.job?.bodyTrim?.rowDetail);
+  if (slimEntries.length > 0) {
+    let fetched = null;
+    let failure = null;
+    try {
+      if (typeof deps.restoreBodies !== 'function') throw new Error('restoreBodies is not available');
+      fetched = await deps.restoreBodies(slimEntries.map(entry => state.rows.get(entry.key)));
+    } catch (error) {
+      failure = error;
+    }
+    const detailOf = key => (fetched?.details instanceof Map ? fetched.details.get(key) : null);
+    const missing = failure ? slimEntries : slimEntries.filter(entry => !detailOf(entry.key));
+    if (missing.length > 0) {
+      throw Object.assign(new Error(`Listing ${missing[0].key} keeps slimmed verdicts and scores that were not fetched back from BigQuery${failure?.message ? `: ${failure.message}` : ''}.`), { code: 'BODY_RESTORE_PENDING' });
+    }
+    for (const entry of slimEntries) {
+      const detail = detailOf(entry.key);
+      entry.priorVerdicts = detail.verdicts || null;
+      entry.priorScores = detail.scores || null;
+    }
   }
 
   await judgeInBatches({
@@ -831,7 +858,21 @@ function restubbedMemberJob(stub, built, base) {
 export function boardMemberStubRestoredJob(row, whole) {
   const overlay = row?.job?.bodyTrim?.overlay;
   if (!overlay || typeof overlay !== 'object' || Array.isArray(overlay)) return whole;
-  return { ...boardWithoutScoreFields(whole, row.scores), ...overlay };
+  const restored = boardWithoutScoreFields(whole, row.scores);
+  // A row slimmed to its whole job (bodyTrim.rowDetail): `row` carries the rebuilt full verdicts and scores, and the
+  // overlay holds only their slim forms, so the origin's full score and assessment go back as the build gives them.
+  if (row.job.bodyTrim.rowDetail) {
+    const origin = row.verdicts?.[row.originMemberId];
+    const originScore = origin?.careerSnapshotId ? row.scores?.[origin.careerSnapshotId] : null;
+    if (row.state === 'scored' && originScore) Object.assign(restored, originScore);
+    const merged = { ...restored, ...overlay };
+    if (origin?.preferenceAssessment && overlay.preferenceAssessment !== undefined
+      && JSON.stringify(overlay.preferenceAssessment) === JSON.stringify(slimStubAssessment(origin.preferenceAssessment))) {
+      merged.preferenceAssessment = origin.preferenceAssessment;
+    }
+    return merged;
+  }
+  return { ...restored, ...overlay };
 }
 
 /** Members whose verdict on a row is a match (shown as a card). */
@@ -901,6 +942,7 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
   // trimmed ones unchanged for a later step; with none of those it throws
   // before any row changes. A row whose text is gone is marked and left as it is.
   const restored = new Map();
+  const details = new Map();
   let save = deps.save;
   let trimmedRows = batch.map(({ row }) => row).filter(row => boardJobBodyTrimmed(row.job));
   let fetched = null;
@@ -922,7 +964,12 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
   if (trimmedRows.length > 0) {
     for (const row of trimmedRows) {
       const job = fetched?.restored?.get(row.key);
-      if (job && !boardJobBodyTrimmed(job) && boardListingMark(job) === row.mark) restored.set(row.key, job);
+      if (job && !boardJobBodyTrimmed(job) && boardListingMark(job) === row.mark) {
+        restored.set(row.key, job);
+        // A stub slimmed to its whole job gets its full verdicts and scores back with the text.
+        const detail = fetched?.details?.get?.(row.key);
+        if (detail) details.set(row.key, detail);
+      }
     }
     const unavailable = trimmedRows.filter(row => !restored.has(row.key));
     if (unavailable.length > 0) {
@@ -937,7 +984,11 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
   const jobOf = row => restored.get(row.key) || row.job;
   let seen = null;
   await judgeInBatches({
-    entries: batch.map(({ row, members }) => (members ? {
+    entries: batch.map(({ row: held, members }) => {
+      // A restored stub's verdicts and scores come back in full with its text.
+      const detail = details.get(held.key);
+      const row = detail ? { ...held, verdicts: detail.verdicts, scores: detail.scores } : held;
+      return members ? {
       key: row.key, job: jobOf(row), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored',
       // Held by the Board already: its own earlier history is not a reason to drop it.
       held: true,
@@ -951,7 +1002,8 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
       keepScores: keepScores ? Object.fromEntries(members.filter(memberId => row.verdicts[memberId]?.state === 'scored').map(memberId => [memberId, true])) : null,
     } : {
       key: row.key, job: stripJudgement(jobOf(row)), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored',
-      ...(keepScores && row.state === 'scored' ? { keepScore: jobOf(row) } : {}) })),
+      ...(keepScores && row.state === 'scored' ? { keepScore: jobOf(row) } : {}) };
+    }),
     listingsPerBatch, batchesAtOnce, save, counts, isDeleted: createBoardDeletedMatcher(deletedKeys), careerSnapshotId, deps,
     runFor: (runId, streamId) => state.runs.get(runKey(streamId, runId)) || {},
     seenLoader: () => (seen ||= deps.loadSeen()),

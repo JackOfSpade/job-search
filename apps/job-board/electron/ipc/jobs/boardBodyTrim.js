@@ -48,7 +48,7 @@ import { jobTitleCompanyLocationKey, sourceJobKey } from '../../../../../shared/
 import { normalizeText } from '../../../../../shared/src/utils/jobLocationConsolidation.js';
 import {
   BOARD_BODY_FIELDS, appendBoardListingRecordsWith, boardJobBodyOf, boardJobBodyTrimmed, boardListingMark, boardRestoredJob,
-  boardRowRecord, boardRowShown, boardSameBody, boardStubJob, boardTrimmedJob, loadBoardListingState,
+  boardJobStubbed, boardRowRecord, boardRowShown, boardSameBody, boardSlimStubRowDetail, boardStubJob, boardTrimmedJob, loadBoardListingState,
 } from './boardListingStore.js';
 import { boardMemberRun, boardRowJudgedByOtherPlan, memberVerdictRow } from './boardIntake.js';
 
@@ -181,12 +181,86 @@ const rowSignature = row => JSON.stringify([row.state, row.reason, row.mark, row
  * A source that fails or runs out of time confirms nothing this pass.
  * Returns { candidates, confirmed, trimmed, stubbed, unconfirmedChars, failures }.
  */
-export async function runBoardBodyTrimPass({
+export async function runBoardBodyTrimPass(options) {
+  const result = await trimBoardBodies(options);
+  await slimFatStubs(options, result);
+  return result;
+}
+
+// Stubs this process already compared with their whole job and found nothing to slim: storePath → Set of `key\njobSha`.
+const slimChecked = new Map();
+
+/**
+ * Stubs made before their verdicts and scores were slimmed (no `bodyTrim.rowDetail`) fat: fetch the whole job
+ * of up to `maxKeys` of them (`fetchWholeJobs(rows, { timeoutMs })` → Map key → the pushed whole job, sha verified)
+ * and slim what boardSlimStubRowDetail can, under compare and set. Counts them in `result.slimmed`; a failed
+ * fetch goes to `result.failures` and slims nothing.
+ */
+async function slimFatStubs({
+  storePath, sources, protectedKeys = [], overrideActive = false, now = Date.now, fetchWholeJobs = null,
+  maxKeys = BOARD_BODY_TRIM_MAX_KEYS, timeoutMs = BOARD_BODY_TRIM_TIMEOUT_MS, log = () => {},
+}, result) {
+  if (typeof fetchWholeJobs !== 'function' || overrideActive || !sources || !Array.isArray(protectedKeys)) return;
+  if (sources.ready && !(await Promise.resolve().then(() => sources.ready()).catch(() => false))) return;
+  const state = await loadBoardListingState(storePath);
+  const kept = new Set(protectedKeys);
+  const siblings = boardLocationSiblingKeys(state);
+  const checked = slimChecked.get(storePath) || new Set();
+  slimChecked.set(storePath, checked);
+  const hasEntries = value => !!value && typeof value === 'object' && Object.keys(value).length > 0;
+  const idOf = row => `${row.key}\n${row.job.bodyTrim.from.jobSha}`;
+  const eligible = (row, from) => boardJobStubbed(row.job) && !row.job.bodyTrim.rowDetail && !row.job.bodyTrim.unavailable
+    && (hasEntries(row.verdicts) || hasEntries(row.scores))
+    && (row.state === 'filtered' || (row.state === 'scored' && !boardRowShown(row)))
+    && !kept.has(row.key) && !siblings.has(row.key) && !boardRowPickedByOtherPlan(row, from);
+  const rows = [...state.rows.values()]
+    .filter(row => row.job && eligible(row, state) && typeof row.job.bodyTrim.from.jobSha === 'string' && !checked.has(idOf(row)))
+    .sort((a, b) => a.at - b.at)
+    .slice(0, Math.max(0, Math.floor(maxKeys)));
+  if (rows.length === 0) return;
+  let wholes = null;
+  try {
+    wholes = await withBoardTimeout(fetchWholeJobs(rows, { timeoutMs }), timeoutMs, 'The whole-job fetch');
+  } catch (error) {
+    result.failures.push(`slim: ${error?.message || error}`);
+    log(result.failures[result.failures.length - 1]);
+    return;
+  }
+  const snapshot = new Map();
+  for (const row of rows) {
+    const whole = wholes?.get?.(row.key);
+    if (!whole || typeof whole !== 'object' || boardJobBodyTrimmed(whole) || boardListingMark(whole) !== row.mark) continue;
+    const slim = boardSlimStubRowDetail(row, whole);
+    if (!slim) { checked.add(idOf(row)); continue; }
+    snapshot.set(row.key, {
+      signature: rowSignature(row), job: JSON.stringify(row.job), verdicts: JSON.stringify(row.verdicts), scores: JSON.stringify(row.scores), slim,
+    });
+  }
+  if (snapshot.size === 0) return;
+  const at = Number(now());
+  const { appended } = await appendBoardListingRecordsWith(storePath, (current) => {
+    const currentSiblings = boardLocationSiblingKeys(current);
+    const currentKept = new Set(protectedKeys);
+    const records = [];
+    for (const [key, was] of snapshot) {
+      const row = current.rows.get(key);
+      if (!row || !row.job || rowSignature(row) !== was.signature || JSON.stringify(row.job) !== was.job
+        || JSON.stringify(row.verdicts) !== was.verdicts || JSON.stringify(row.scores) !== was.scores) continue;
+      if (!eligible(row, current) || currentKept.has(key) || currentSiblings.has(key)) continue;
+      const { verdicts, scores, rowDetail } = was.slim;
+      records.push(boardRowRecord({ ...row, verdicts, scores, job: boardStubJob(row.job, { ...row.job.bodyTrim, rowDetail }) }));
+    }
+    return records;
+  }, { now: at });
+  result.slimmed = appended;
+}
+
+async function trimBoardBodies({
   storePath, sources, protectedKeys = [], overrideActive = false, now = Date.now,
   maxKeys = BOARD_BODY_TRIM_MAX_KEYS, timeoutMs = BOARD_BODY_TRIM_TIMEOUT_MS, log = () => {},
 }) {
   // unconfirmedChars: the whole jobs (as JSON) of candidates no push has confirmed yet; above a limit the caller pushes first.
-  const result = { candidates: 0, confirmed: 0, trimmed: 0, stubbed: 0, unconfirmedChars: 0, failures: [] };
+  const result = { candidates: 0, confirmed: 0, trimmed: 0, stubbed: 0, slimmed: 0, unconfirmedChars: 0, failures: [] };
   if (!sources || !Array.isArray(protectedKeys)) return result;
   if (sources.ready && !(await Promise.resolve().then(() => sources.ready()).catch(() => false))) return result;
   const state = await loadBoardListingState(storePath);
@@ -279,7 +353,12 @@ export async function runBoardBodyTrimPass({
       if (bodyTrim.stub) {
         // The whole job must still be the one BigQuery holds.
         if (jobSha(row.job) !== stubShas.get(key)) continue;
-        records.push(boardRowRecord({ ...row, job: boardStubJob(row.job, bodyTrim) }));
+        // Its verdicts and scores that the whole job reproduces shrink with it (bodyTrim.rowDetail says which).
+        const slim = boardSlimStubRowDetail(row, row.job);
+        records.push(boardRowRecord({
+          ...row, ...(slim ? { verdicts: slim.verdicts, scores: slim.scores } : {}),
+          job: boardStubJob(row.job, slim ? { ...bodyTrim, rowDetail: slim.rowDetail } : bodyTrim),
+        }));
       } else records.push(boardRowRecord({ ...row, job: boardTrimmedJob(row.job, bodyTrim) }));
     }
     return records;

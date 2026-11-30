@@ -20,6 +20,7 @@ import { appendJobListingStreamRecords, readJobListingStream } from '../../share
 import {
   appendBoardListingRecords, appendBoardListingRecordsWith, boardJobBodyTrimmed, boardJobStubbed, boardListingMark, boardListingStorePath, boardRowShown,
   compactBoardListingStore, foldBoardListingText, loadBoardListingState, summarizeBoardListingState,
+  boardRestoredStubRowDetail, boardRowRecord, boardSlimStubRowDetail, boardStubJob,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
 import {
   __resetBoardListingRecordSetsForTests, boardJobSha, boardListingConfirmedJobs, boardListingRecordSetSpec, checkpointBoardListingStore, ensureBoardListingStore,
@@ -172,7 +173,206 @@ function coordinatorBoard({ streamRoot, storePath, filterFor = {}, restoreBodies
 const stripAt = row => JSON.stringify({ ...row, at: undefined });
 const lineBytes = row => Buffer.byteLength(JSON.stringify(row)) + 1;
 
+// A Coordinator row whose origin member's verdict and score are the whole job's (what memberRowRecord builds).
+const FAT_ASSESSMENT = { status: 'filtered', matches: Array.from({ length: 6 }, (_, i) => ({ criterion: `criterion ${i}`, met: i % 2 === 0, evidence: 'e'.repeat(700), evidenceQuote: 'q'.repeat(200), sourceUrls: ['https://example.com/' + 'u'.repeat(60)] })) };
+const FAT_SCORE = { matchScore: 60, careerSnapshotId: CAREER_A, reasoning: 'r'.repeat(3000), strengths: ['s'.repeat(1500)], materialGaps: ['g'.repeat(1500)], fitAssessment: { summary: 'x'.repeat(2000) } };
+const OTHER_ASSESSMENT = { status: 'accepted', matches: [{ criterion: 'remote', met: true, evidence: 'o'.repeat(500) }] };
+const wholeCoordinatorJob = n => ({ ...job(n), ...FAT_SCORE, preferenceAssessment: FAT_ASSESSMENT });
+const coordinatorRow = (n, whole, extra = {}) => ({
+  t: 'row', key: `k${n}`, streamId: 'search-1', runId: 'r1', state: 'scored', mark: boardListingMark(whole), planKey: 'p1', originMemberId: 'm1',
+  verdicts: { m1: { state: 'scored', careerSnapshotId: CAREER_A, preferenceAssessment: FAT_ASSESSMENT }, m2: { state: 'filtered', preferenceAssessment: OTHER_ASSESSMENT } },
+  scores: { [CAREER_A]: { ...FAT_SCORE }, [CAREER_B]: { ...FAT_SCORE, matchScore: 55, careerSnapshotId: CAREER_B } },
+  job: whole, ...extra,
+});
+const stubBodyTrim = (whole, extra = {}) => ({ mark: boardListingMark(whole), stub: true, from: { kind: 'board', store: 'x', scope: 'board.jsonl', jobSha: sha256(JSON.stringify(whole)), pushedAt: T0 }, ...extra });
+const slimTests = [
+  {
+    name: 'board row stub: a Coordinator row slims its origin verdict and score to the whole job; others stay whole; restore rebuilds them',
+    async run() {
+      const whole = wholeCoordinatorJob(1);
+      const row = coordinatorRow(1, whole);
+      const slim = boardSlimStubRowDetail(row, whole);
+      assert.deepEqual(slim.rowDetail, { v: 1, assessments: ['m1'], scores: { [CAREER_A]: Object.keys(FAT_SCORE) } });
+      assert.deepEqual(slim.verdicts.m1.preferenceAssessment, { status: 'filtered', matches: FAT_ASSESSMENT.matches.map(match => ({ criterion: match.criterion })) });
+      assert.deepEqual(slim.scores[CAREER_A], { matchScore: 60, careerSnapshotId: CAREER_A });
+      // Not reproducible from the whole job: byte-identical.
+      assert.equal(JSON.stringify(slim.verdicts.m2), JSON.stringify(row.verdicts.m2));
+      assert.equal(JSON.stringify(slim.scores[CAREER_B]), JSON.stringify(row.scores[CAREER_B]));
+      const stubbed = boardRowRecord({ ...row, verdicts: slim.verdicts, scores: { ...slim.scores, [CAREER_B]: { matchScore: 55, careerSnapshotId: CAREER_B } }, job: boardStubJob(whole, { ...stubBodyTrim(whole), rowDetail: slim.rowDetail }) });
+      // Member m2's verdict is not reproducible from the whole job and stays whole (~0.6 KB), so the bound covers it.
+      const fatLength = JSON.stringify(boardRowRecord(row)).length;
+      assert.ok(JSON.stringify(stubbed).length < 3072 && JSON.stringify(stubbed).length * 5 < fatLength, `saved line is ${JSON.stringify(stubbed).length} bytes (whole row ${fatLength})`);
+      // Restore: a fake client returns the pushed job text.
+      const text = JSON.stringify(whole);
+      const client = { tableRef: table => table, ensureTables: async () => {}, query: async () => ({ rows: [{ record_id: sha256(text), text }] }) };
+      const fullStub = boardRowRecord({ ...row, verdicts: slim.verdicts, scores: slim.scores, job: boardStubJob(whole, { ...stubBodyTrim(whole), rowDetail: slim.rowDetail }) });
+      const before = await restoreBoardRowBodies([{ ...row, job: boardStubJob(whole, stubBodyTrim(whole)) }], { client });
+      const after = await restoreBoardRowBodies([fullStub], { client });
+      assert.deepEqual(after.restored.get('k1'), before.restored.get('k1'));
+      assert.deepEqual(after.restored.get('k1'), whole);
+      // The restore gives back exactly the pre-stub verdicts and scores (m2 and career B were never slimmed).
+      assert.deepEqual(after.details.get('k1'), { verdicts: row.verdicts, scores: row.scores });
+    },
+  },
+  {
+    name: 'board row stub: the trim pass slims an existing fat stub through fetchWholeJobs and leaves a row changed since the snapshot alone',
+    async run() {
+      const dir = tempDir();
+      const storePath = path.join(dir, 'board.jsonl');
+      const wholes = new Map([1, 2].map(n => [`k${n}`, wholeCoordinatorJob(n)]));
+      const records = [1, 2].map(n => coordinatorRow(n, wholes.get(`k${n}`), { job: boardStubJob(wholes.get(`k${n}`), stubBodyTrim(wholes.get(`k${n}`))) }));
+      await appendBoardListingRecords(storePath, records, { now: T0 });
+      const sources = { ready: async () => true, board: { store: 'x', scopeOf: () => 'board.jsonl', confirmed: async () => new Map() } };
+      // A real change since the snapshot (a stored field: unknown verdict fields are not kept by the store).
+      const changed = { m1: { state: 'filtered', careerSnapshotId: CAREER_A, preferenceAssessment: FAT_ASSESSMENT } };
+      const result = await runBoardBodyTrimPass({
+        storePath, sources, now: () => T0 + 1000,
+        fetchWholeJobs: async (rows) => {
+          assert.deepEqual(rows.map(row => row.key).sort(), ['k1', 'k2']);
+          const current = (await loadBoardListingState(storePath)).rows.get('k2');
+          await appendBoardListingRecords(storePath, [boardRowRecord({ ...current, at: T0 + 500, verdicts: { ...current.verdicts, ...changed } })], { now: T0 + 500 });
+          return wholes;
+        },
+      });
+      assert.equal(result.slimmed, 1);
+      assert.deepEqual(result.failures, []);
+      const state = await loadBoardListingState(storePath);
+      assert.deepEqual(state.rows.get('k1').job.bodyTrim.rowDetail, { v: 1, assessments: ['m1'], scores: { [CAREER_A]: Object.keys(FAT_SCORE) } });
+      assert.deepEqual(state.rows.get('k1').scores[CAREER_A], { matchScore: 60, careerSnapshotId: CAREER_A });
+      assert.equal(state.rows.get('k2').job.bodyTrim.rowDetail, undefined);
+      assert.deepEqual(state.rows.get('k2').verdicts.m1, changed.m1);
+      assert.deepEqual(state.rows.get('k2').scores[CAREER_A], FAT_SCORE);
+      // A failed fetch slims nothing and is reported.
+      const failed = await runBoardBodyTrimPass({ storePath, sources, now: () => T0 + 2000, fetchWholeJobs: async () => { throw new Error('offline'); } });
+      assert.equal(failed.slimmed, 0);
+      assert.deepEqual(failed.failures, ['slim: offline']);
+    },
+  },
+  {
+    name: 'board row stub: the rebuilt detail is what boardRestoredStubRowDetail returns, and null when a listed field is gone from the whole job',
+    async run() {
+      const whole = wholeCoordinatorJob(3);
+      const row = coordinatorRow(3, whole);
+      const slim = boardSlimStubRowDetail(row, whole);
+      const stub = { ...row, verdicts: slim.verdicts, scores: slim.scores, job: boardStubJob(whole, { ...stubBodyTrim(whole), rowDetail: slim.rowDetail }) };
+      assert.deepEqual(boardRestoredStubRowDetail(stub, whole), { verdicts: row.verdicts, scores: { [CAREER_A]: row.scores[CAREER_A], [CAREER_B]: row.scores[CAREER_B] } });
+      const { reasoning: _reasoning, ...missing } = whole;
+      assert.equal(boardRestoredStubRowDetail(stub, missing), null);
+      assert.deepEqual(boardRestoredStubRowDetail({ ...row, job: boardStubJob(whole, stubBodyTrim(whole)) }, whole), { verdicts: row.verdicts, scores: row.scores });
+    },
+  },
+];
+
+/**
+ * The owner scenario up to the point where B connects: a Coordinator listing pair hidden for A, then stubbed.
+ * `restore(rows, memory)` answers deps.restoreBodies (every call is recorded in `restoreCalls`).
+ */
+async function stubbedCoordinatorBoard(dir, { filterFor = {}, restore }) {
+  const storePath = boardListingStorePath(path.join(dir, 'canvas.json'), 'board-1');
+  const memory = memoryBoardStore();
+  const restoreCalls = [];
+  const b = coordinatorBoard({
+    streamRoot: path.join(dir, 'streams'), storePath, filterFor,
+    restoreBodies: async (rows) => { restoreCalls.push(rows.map(row => row.key)); return restore(rows, memory); },
+  });
+  await b.append([
+    { type: 'status', code: 'run-started', runId: 'run-c', run: b.run },
+    { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(1), members: { A: {}, B: {} } },
+    { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(2), members: { A: {}, B: {} } },
+  ]);
+  await b.untilDone(['A']);
+  memory.push(await b.load(), T0 + 40);
+  assert.equal((await runBoardBodyTrimPass({ storePath, sources: memory.sources, protectedKeys: [], now: () => T0 + 50 })).stubbed, 2);
+  assert.deepEqual(restoreCalls, [], 'nothing is fetched while only A is connected');
+  const saved = [];
+  const save = b.deps.save;
+  b.deps.save = async (records) => { saved.push(...records); return save(records); };
+  return { b, memory, restoreCalls, saved, storePath };
+}
+const positionsOf = state => JSON.stringify([...state.positions.entries()]);
+
+slimTests.push(
+  {
+    name: 'board row stub (intake): a held stub with rowDetail is restored in one batched call, and its kept score reaches the card whole',
+    async run() {
+      const dir = tempDir();
+      try {
+        const { b, restoreCalls, storePath } = await stubbedCoordinatorBoard(dir, { restore: (rows, memory) => restoreBoardRowBodies(rows, { client: memory.client }) });
+        const held = await b.load();
+        const slimKeys = [...held.rows.values()].filter(row => row.job?.bodyTrim?.rowDetail).map(row => row.key);
+        assert.equal(slimKeys.length, 2, 'both hidden listings carry slimmed detail');
+        for (const key of slimKeys) assert.equal(held.rows.get(key).scores[CAREER_A].fitAssessment, undefined, 'the stored score is the slim form');
+        await b.untilDone(['A', 'B']);
+        assert.deepEqual(restoreCalls.map(keys => [...keys].sort()), [[...slimKeys].sort()], 'one batched call, for exactly the rows with rowDetail');
+        const after = await loadBoardListingState(storePath);
+        for (const key of slimKeys) {
+          const row = after.rows.get(key);
+          assert.deepEqual(row.scores[CAREER_A], { matchScore: 60, careerSnapshotId: CAREER_A, ...judgement }, 'A\'s kept score is whole');
+          assert.equal(row.scores[CAREER_B].matchScore, 82);
+          assert.deepEqual(row.job.fitAssessment, judgement.fitAssessment);
+          assert.deepEqual(row.job.requirementAssessments, judgement.requirementAssessments);
+          assert.equal(row.job.snippet, LONG);
+        }
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board row stub (intake): when the batched restore fails, the step rejects with BODY_RESTORE_PENDING before judging, saving a row or moving a position; the next step goes through',
+    async run() {
+      const dir = tempDir();
+      try {
+        let mode = 'offline';
+        const { b, restoreCalls, saved, storePath } = await stubbedCoordinatorBoard(dir, {
+          restore: (rows, memory) => {
+            if (mode === 'offline') throw new Error('offline');
+            if (mode === 'incomplete') return { restored: new Map(), unavailable: rows.map(row => row.key), details: new Map() };
+            return restoreBoardRowBodies(rows, { client: memory.client });
+          },
+        });
+        const before = await loadBoardListingState(storePath);
+        const worked = { ...b.calls };
+        for (const reason of ['offline', 'incomplete']) {
+          mode = reason;
+          await assert.rejects(b.untilDone(['A', 'B']), error => error.code === 'BODY_RESTORE_PENDING', reason);
+          assert.deepEqual(saved.filter(record => record.t === 'row' || record.t === 'pos'), [], `${reason}: no row and no position is saved`);
+          assert.deepEqual(b.calls, worked, `${reason}: nothing is judged`);
+          const after = await loadBoardListingState(storePath);
+          assert.equal(positionsOf(after), positionsOf(before), `${reason}: no stream position moved`);
+          assert.equal(JSON.stringify([...after.rows.entries()]), JSON.stringify([...before.rows.entries()]), `${reason}: rows are unchanged`);
+          assert.equal([...after.rows.values()].some(row => row.job?.bodyTrim?.unavailable), false, 'rows are not marked unavailable');
+        }
+        assert.equal(restoreCalls.length, 2);
+        mode = 'online';
+        await b.untilDone(['A', 'B']);
+        assert.equal(restoreCalls.length, 3);
+        const done = await loadBoardListingState(storePath);
+        assert.equal([...done.rows.values()].every(row => row.verdicts.B?.state === 'scored'), true, 'B is judged once the fetch works');
+        assert.ok(b.calls.score > worked.score);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board row stub (intake): stubs without rowDetail never call restoreBodies',
+    async run() {
+      const dir = tempDir();
+      try {
+        const { b, restoreCalls } = await stubbedCoordinatorBoard(dir, { filterFor: { a: ['Engineer 1', 'Engineer 2'] }, restore: () => { throw new Error('must not be called'); } });
+        const held = [...(await b.load()).rows.values()];
+        assert.equal(held.length, 2);
+        for (const row of held) {
+          assert.equal(boardJobStubbed(row.job), true);
+          assert.equal(row.job.bodyTrim.rowDetail, undefined);
+        }
+        await b.untilDone(['A', 'B']);
+        assert.deepEqual(restoreCalls, []);
+        assert.equal([...(await b.load()).rows.values()].every(row => row.verdicts.B?.state === 'scored'), true, 'B is judged as before');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+);
+
 export default [
+  ...slimTests,
   {
     name: 'board row stub: the record set keeps each confirmed row\'s push time, a checkpoint pushes during the session, and only rows a query confirmed count',
     async run() {
@@ -366,11 +566,13 @@ export default [
             const storePath = boardListingStorePath(path.join(root, 'canvas.json'), 'board-1');
             fs.mkdirSync(root, { recursive: true });
             let restoreCalls = 0;
+            const memory = memoryBoardStore();
             const b = coordinatorBoard({
               streamRoot: path.join(root, 'streams'), storePath,
               filterFor: variant === 'ruled out' ? { a: ['Engineer 1'] } : {},
-              restoreBodies: () => { restoreCalls += 1; return new Promise(() => {}); },
+              restoreBodies: (rows) => { restoreCalls += 1; return restoreBoardRowBodies(rows, { client: memory.client }); },
             });
+            let slimmedRows = 0;
             await b.append([
               { type: 'status', code: 'run-started', runId: 'run-c', run: b.run },
               { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(1), members: { A: {}, B: {} } },
@@ -379,20 +581,22 @@ export default [
             await b.untilDone(['A']);
             for (const row of (await b.load()).rows.values()) assert.equal(boardRowShown(row), false);
             if (stub) {
-              const memory = memoryBoardStore();
               memory.push(await b.load(), T0 + 40);
               assert.equal((await runBoardBodyTrimPass({ storePath, sources: memory.sources, protectedKeys: [], now: () => T0 + 50 })).stubbed, 2);
+              slimmedRows = [...(await b.load()).rows.values()].filter(row => row.job?.bodyTrim?.rowDetail).length;
               const stubbed = [...(await b.load()).rows.values()][0];
               assert.equal(boardJobStubbed(stubbed.job), true);
               assert.equal(stubbed.verdicts.A.state, variant === 'ruled out' ? 'filtered' : 'scored', 'A\'s verdict is kept on the stub');
             }
             const steps = await b.untilDone(['A', 'B']);
             const state = await b.load();
-            return { steps, state, row: [...state.rows.values()][0], restoreCalls, calls: b.calls };
+            return { steps, state, row: [...state.rows.values()][0], restoreCalls, slimmedRows, calls: b.calls };
           };
           const plain = await outcome(false);
           const stubbed = await outcome(true);
-          assert.equal(stubbed.restoreCalls, 0, 'no fetch from BigQuery');
+          assert.equal(plain.restoreCalls, 0, 'no stubs, no fetch');
+          if (variant === 'below 70') assert.ok(stubbed.slimmedRows > 0, 'a stub with kept scores carries bodyTrim.rowDetail');
+          assert.equal(stubbed.restoreCalls, stubbed.slimmedRows > 0 ? 1 : 0, 'one batched fetch when a held stub carries rowDetail, none otherwise');
           assert.equal(stubbed.steps, plain.steps, 'the same number of steps');
           assert.deepEqual(stubbed.calls, plain.calls, 'the same judging work');
           assert.equal(stubbed.row.verdicts.B.state, 'scored');

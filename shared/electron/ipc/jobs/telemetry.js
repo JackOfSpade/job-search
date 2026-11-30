@@ -208,6 +208,18 @@ export const BOARD_TAXONOMY_STAGES = new Set(['planning', 'planned', 'classifyin
 export const BOARD_ERROR_CODES = new Set(['JOB_BOARD_TAXONOMY_INVALID', 'STRUCTURED_OUTPUT_SCHEMA_INVALID',
   'NON_API_AI_CAPABILITY_UNAVAILABLE', 'ABORT_ERR', 'APP_QUIT_PAUSED']);
 
+/** A Board's recorded live-state capacity, counts and flags only (bug report "Capacity" line). */
+export function boardIntakeCapacity(capacity) {
+  if (!capacity || typeof capacity !== 'object' || Array.isArray(capacity)) return null;
+  const trim = capacity.lastTrim && typeof capacity.lastTrim === 'object' ? capacity.lastTrim : null;
+  return {
+    ...boardTelemetryCounts(capacity, ['liveBytes', 'cap', 'stopAt', 'fullSince', 'stoppedSince']),
+    stopAtCap: capacity.stopAtCap === true, full: capacity.full === true, stopped: capacity.stopped === true,
+    bytes: boardTelemetryCounts(capacity.bytes, ['total', 'shownCards', 'hiddenScored', 'filtered', 'waiting', 'unscored', 'dropped', 'stubbedRows', 'otherRows', 'nonRow']),
+    lastTrim: trim ? { ...boardTelemetryCounts(trim, ['ts', 'trimmed', 'stubbed', 'candidates', 'confirmed']), ok: trim.ok === true } : null,
+  };
+}
+
 export function boardTelemetryCounts(value, keys) {
   const out = {};
   for (const key of keys) {
@@ -271,7 +283,8 @@ export function getJobsBoardTelemetryForReport(boardIds, reportWindowId = null, 
         research: boardTelemetryStage(telemetry.boardResearch, BOARD_RESEARCH_COUNTS),
         intake: telemetry.boardIntake ? { ...boardTelemetryStage(telemetry.boardIntake, BOARD_INTAKE_COUNTS),
           running: telemetry.boardIntake.running === true, reevaluation: telemetry.boardIntake.reevaluation === true,
-          caughtUp: typeof telemetry.boardIntake.caughtUp === 'boolean' ? telemetry.boardIntake.caughtUp : null } : null,
+          caughtUp: typeof telemetry.boardIntake.caughtUp === 'boolean' ? telemetry.boardIntake.caughtUp : null,
+          capacity: boardIntakeCapacity(telemetry.boardIntake.capacity) } : null,
         history: boardDisplay ? { boardDisplay } : null };
     });
 }

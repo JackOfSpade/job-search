@@ -22,6 +22,7 @@ import { JOB_SEARCH_TEST_MODE } from '../../../src/utils/jobSourceScope.js';
 import { isGoogleJobsInternalUrl } from '../../../src/utils/jobListingUrl.js';
 import { ago, closeReportDiagnostic, modelTag, pipelineScope, formatAge, projectReportDiagnostic, reportCorrelationDigest, redactReportLocalPathsInText, redactReportOpaqueIds, redactReportPath, reportBrowserBuildLabel, redactReportUrl, redactReportUrlsInText } from './helpers.js';
 import { buildApplicationOutputMarkdown } from './applicationOutput.js';
+import { boardCapacityReportLine } from './boardCapacityLines.js';
 import { classifyUnparseableSalary, hasMojibake, mojibakeExcerpt } from './jobQualityChecks.js';
 // The real annualizer the app buckets jobs with (JobSearchNode's Job Tree +
 // dev/electron/ipc/jobs.js both use it) — imported directly rather than
@@ -6394,6 +6395,9 @@ function boardWorkTelemetryLines(records, ownership = {}) {
       lines.push(intake.running
         ? `  - Listing intake: a step has been running since ${at(intake.startedAt)}${intake.reevaluation ? ' (judging held listings again)' : ''}. ${held}.`
         : `  - Listing intake${ago(intake.ts)}${intake.reevaluation ? ' (judging held listings again)' : ''}: ${intake.error ? `failed (${intake.errorCode || 'OTHER'})` : `${results} · took ${count(intake.durationMs)} ms`} · ${intake.caughtUp == null ? 'backlog not recorded' : intake.caughtUp ? 'caught up with the saved listings' : '⚠️ more saved listings still to read'} · newest search status ${at(intake.newestStatusAt)}. ${held}.`);
+      // Older records have no capacity: nothing is printed for them.
+      const capacityLine = boardCapacityReportLine(intake.capacity);
+      if (capacityLine) lines.push(capacityLine);
     }
     const taxonomy = record.bucketing;
     if (taxonomy) lines.push(`  - Taxonomy${ago(taxonomy.ts)}: input ${count(taxonomy.input)} · placed ${count(taxonomy.placed)} · missing ${count(taxonomy.missing)} · duplicated ${count(taxonomy.duplicated)} · ${taxonomy.error || taxonomy.blocked ? 'failed or blocked' : 'stage recorded'}.`);
