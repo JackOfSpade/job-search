@@ -3,6 +3,21 @@ import { JOB_SOURCE_BY_ID } from '../../../../../shared/src/utils/constants';
 import { SlidersHorizontal, X, RefreshCw, Trash2, Layers, AlertTriangle } from 'lucide-react';
 import { BOARD_STAGES } from './boardStageRerun';
 
+// While Re-combine cannot run, the button stays in place and its text says why.
+const RECOMBINE_BLOCKED = {
+  combining: { label: 'Already combining…', title: 'A rebuild is running now and already uses your latest listings and deletions.' },
+  recovery: { label: 'Finishing stopped build…', title: 'The Board is finishing a build that was stopped. Re-combine is available when it ends.' },
+  stopping: { label: 'Stopping build…', title: 'The Board is stopping its build. Re-combine is available when it ends.' },
+  officialPostings: { label: 'Checking postings…', title: 'Official postings are being rechecked. Re-combine is available when that ends.' },
+  stageRerun: { label: 'Rerunning a stage…', title: 'A Board stage is rerunning. Re-combine is available when it ends.' },
+};
+
+export function recombineBlockedState({ blockedReason = null, combining = false, officialPostingRefreshing = false, stageRerunning = false } = {}) {
+  const reason = blockedReason
+    || (combining ? 'combining' : officialPostingRefreshing ? 'officialPostings' : stageRerunning ? 'stageRerun' : null);
+  return reason ? (RECOMBINE_BLOCKED[reason] || RECOMBINE_BLOCKED.combining) : null;
+}
+
 function summaryCount(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
@@ -41,6 +56,8 @@ export function JobBoardDoneState({
   setShowReviewCards,
   // Actions
   onRecombine,
+  // Why Re-combine cannot run right now (combining, recovery, stopping), or null.
+  recombineBlockedReason = null,
   onClear,
   combining = false,
   onRefreshOfficialPostings,
@@ -61,6 +78,7 @@ export function JobBoardDoneState({
 }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const actionsBusy = combining || officialPostingRefreshing || stageRerunning;
+  const recombineBlocked = recombineBlockedState({ blockedReason: recombineBlockedReason, combining, officialPostingRefreshing, stageRerunning });
 
   // The merge counts preference exclusions separately, before totalIncoming.
   const mergeInputPostings = summaryCount(totalIncoming);
@@ -269,18 +287,18 @@ export function JobBoardDoneState({
             <button
               onClick={onRecombine}
               onPointerDown={(e) => e.stopPropagation()}
-              disabled={actionsBusy}
+              disabled={!!recombineBlocked}
               className={`nodrag flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-full disabled:opacity-50 text-[10px] transition-colors border ${
                 stale
                   ? 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 border-amber-500/30'
                   : 'bg-indigo-500/15 text-indigo-300/90 hover:bg-indigo-500/25 border-indigo-500/15'
               }`}
-              title={canReplaceWithEmpty
+              title={recombineBlocked ? recombineBlocked.title : (canReplaceWithEmpty
                 ? 'Replace the hidden previous results with the completed searches’ empty result'
-                : 'Reuse saved scored searches, recheck outdated official postings, refresh salary research, and rebuild the board without another job-board search or scoring pass'}
+                : 'Reuse saved scored searches, recheck outdated official postings, refresh salary research, and rebuild the board without another job-board search or scoring pass')}
             >
               <RefreshCw size={9} className={combining ? 'animate-spin' : ''} />
-              {combining ? 'Combining…' : (canReplaceWithEmpty ? 'Clear stale results' : 'Re-combine')}
+              {recombineBlocked ? recombineBlocked.label : (canReplaceWithEmpty ? 'Clear stale results' : 'Re-combine')}
             </button>
           )}
           <button

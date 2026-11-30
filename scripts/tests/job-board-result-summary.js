@@ -63,7 +63,8 @@ export default [
     async run() {
       for (const mode of ['lookup', 'combine', 'idle']) {
         let recombines = 0;
-        const label = mode === 'combine' ? 'Combining…' : 'Re-combine';
+        // A disabled Re-combine names what it is waiting for.
+        const label = { combine: 'Already combining…', lookup: 'Checking postings…', idle: 'Re-combine' }[mode];
         await inspectSummary({ onRecombine() { recombines++; }, onClear() {}, onRefreshOfficialPostings() {},
           combining: mode === 'combine', officialPostingRefreshing: mode === 'lookup',
           officialPostingProgress: { completed: 1, total: 2 } }, document => {
@@ -76,9 +77,34 @@ export default [
           assert.equal(recombines, mode === 'idle' ? 1 : 0);
           if (mode === 'lookup') {
             assert(document.body.textContent.includes('Checking postings 1/2'));
-            assert(!document.body.textContent.includes('Combining…'));
+            assert(!document.body.textContent.includes('combining…'));
             assert.equal(action.querySelector('.animate-spin'), null);
           }
+        });
+      }
+    },
+  },
+  {
+    name: 'Re-combine stays visible while the Board finishes or stops a build, and its text says why it is disabled',
+    async run() {
+      const cases = [
+        ['recovery', 'Finishing stopped build…', /finishing a build that was stopped/u],
+        ['stopping', 'Stopping build…', /stopping its build/u],
+        [null, 'Re-combine', /rebuild the board/u],
+      ];
+      for (const [reason, label, title] of cases) {
+        let recombines = 0;
+        await inspectSummary({ onRecombine() { recombines++; }, onClear() {}, recombineBlockedReason: reason }, document => {
+          const buttons = [...document.querySelectorAll('button')];
+          const action = buttons.find(button => button.textContent === label);
+          assert(action, `button labelled ${label}`);
+          assert.equal(action.disabled, reason !== null);
+          assert.match(action.title, title);
+          for (const other of ['Already combining…', 'Finishing stopped build…', 'Stopping build…', 'Re-combine']) {
+            if (other !== label) assert(!buttons.some(button => button.textContent === other), `${other} must not also show`);
+          }
+          action.click();
+          assert.equal(recombines, reason === null ? 1 : 0);
         });
       }
     },

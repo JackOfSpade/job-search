@@ -3703,7 +3703,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           sourceCounts={openSourceCounts}
           showReviewCards={data.showReviewCards !== false}
           setShowReviewCards={setShowReviewCards}
-          onRecombine={boardRunVisible ? null : () => handleCombine()}
+          onRecombine={() => handleCombine()}
+          recombineBlockedReason={combining ? 'combining' : durableRecoveryActive ? 'recovery' : cancellationCleanupActive ? 'stopping' : null}
           onClear={handleClear}
           combining={combining}
           officialPostingRefreshing={officialPostingRefreshing}
