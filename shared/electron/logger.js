@@ -33,16 +33,28 @@ function formatArg(a) {
   catch { return String(a); }
 }
 
+let logSink = null;
+
+/** Install (or clear with null) a callback that receives every logged entry. */
+export function setLogSink(sinkOrNull) {
+  logSink = typeof sinkOrNull === 'function' ? sinkOrNull : null;
+}
+
 function pushRing(level, args) {
   const target = level === 'warn' || level === 'error' ? highSignalRingBuffer : normalRingBuffer;
   const ceiling = target === highSignalRingBuffer ? HIGH_SIGNAL_RING_BUFFER_SIZE : NORMAL_RING_BUFFER_SIZE;
-  target.push({
+  const entry = {
     ts: Date.now(),
     sequence: ++logSequence,
     level,
     message: args.map(formatArg).join(' '),
-  });
+  };
+  target.push(entry);
   if (target.length > ceiling) target.shift();
+  if (logSink) {
+    try { logSink({ ts: entry.ts, level: entry.level, message: entry.message }); }
+    catch { /* a broken sink must never break logging */ }
+  }
 }
 
 export function getRecentLogs(limit = RING_BUFFER_SIZE) {

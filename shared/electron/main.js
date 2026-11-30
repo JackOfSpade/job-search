@@ -42,7 +42,8 @@ import {
   secondInstanceCanvasWindowSpec,
 } from './canvasCommandLine.js';
 import { isTrustedCanvasNavigation } from './canvasNavigation.js';
-import { logger } from './logger.js';
+import { logger, setLogSink } from './logger.js';
+import { installSessionLog } from './sessionLog.js';
 import { attachRendererRecovery, hasStoppedRenderer, recordRendererCrash } from './rendererRecovery.js';
 import { configureAiRecording } from './ipc/aiReplaySamples.js';
 import { configureModelCalibration, registerModelCalibrationHandler } from './ipc/aiModelCalibration.js';
@@ -74,6 +75,9 @@ const execFile = promisify(execFileCb);
 // automation can still opt into normal windows, whereas the Playwright smoke
 // explicitly requests a background-only renderer.
 const isBackgroundE2E = isBackgroundE2ERuntime();
+// Persistent session log handle (installed in whenReady; see installSessionLog).
+let sessionLog = null;
+let sessionLogExitHookInstalled = false;
 // Resolves true once the folders kept only in BigQuery are on disk (bigquery/bigQueryFolderStore.js).
 let bigQueryFoldersReady = Promise.resolve(true);
 // At quit, the BigQuery stores are released only after running work stopped (bounded; quitWorkGate.js).
@@ -968,6 +972,26 @@ if (!gotTheLock) {
       })
       .catch((err) => logger.warn(`[BugReport] could not prune saved reports: ${err?.message || err}`));
 
+    // Persistent session log: `<userData>/logs/session-*.log` (rolls over to
+    // `-partN.log` files at 25 MB; the newest 24 files / 150 MB are kept).
+    // Must never throw out of this callback; skipped for the background E2E smoke.
+    if (!isBackgroundE2E) {
+      try {
+        sessionLog = installSessionLog({
+          userDataDir: app.getPath('userData'),
+          ipcMain: electronPkg.ipcMain,
+          appInfo: { name: app.getName(), version: app.getVersion(), pid: process.pid, platform: process.platform },
+          logger: { setLogSink, warn: logger.warn },
+        });
+        if (!sessionLogExitHookInstalled) {
+          sessionLogExitHookInstalled = true;
+          process.on('exit', () => sessionLog?.flushSync());
+        }
+      } catch (err) {
+        logger.warn(`[SessionLog] could not install session log: ${err?.message || err}`);
+      }
+    }
+
     protocol.handle('local-file', async (request) => {
       let pinnedFile = null;
       try {
@@ -1397,9 +1421,20 @@ app.on('before-quit', async (event) => {
     releaseRenderer: win => releaseQuitCommit([win]),
     windowsAreCurrent: () => commitWindows.length === [...canvasWindows].filter(win => !win.isDestroyed()).length
       && commitWindows.every(win => canvasWindows.has(win) && !win.isDestroyed()),
+    // A crashed renderer has no editor state to pause or save; its last
+    // saved canvas is on disk. It is confirmed with the user below.
+    isStopped: hasStoppedRenderer,
   });
 
   try {
+    if (!isBackgroundE2E) {
+      let cancelled = false;
+      for (const win of commitWindows) {
+        if (hasStoppedRenderer(win) && showUnverifiedSaveStateDialog(win, 'quit') === 'cancel') cancelled = true;
+        if (cancelled) break;
+      }
+      if (cancelled) return;
+    }
     if (!await quitAttempt.run()) return;
 
     isQuitting = true;
@@ -1453,6 +1488,7 @@ app.on('before-quit', async (event) => {
     } catch (err) {
       logger.error('[Main] Error during cleanup:', err);
     } finally {
+      sessionLog?.flushSync();
       app.exit(0);
     }
   } catch (error) {

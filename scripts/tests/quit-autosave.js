@@ -151,4 +151,70 @@ export default [
       }
     },
   },
+  {
+    name: 'Quit autosave skips a stopped window but still gates and releases it, and runs every step for the live one',
+    async run() {
+      const { events, attempt } = fixture({ isStopped: win => win === 'first' });
+      assert.equal(await attempt.run(), true);
+      await attempt.release();
+      assert.deepEqual(events, ['gate:first', 'gate:second', 'pause:second', 'drain:second', 'flush',
+        'freeze:second', 'save:second:false', 'ungate:first', 'ungate:second', 'release:second']);
+    },
+  },
+  {
+    name: 'Quit autosave with every window stopped still flushes persistence and succeeds',
+    async run() {
+      const { events, attempt } = fixture({ isStopped: () => true });
+      assert.equal(await attempt.run(), true);
+      await attempt.release();
+      assert.deepEqual(events, ['gate:first', 'gate:second', 'flush', 'ungate:first', 'ungate:second']);
+    },
+  },
+  {
+    name: 'Quit autosave skips a window that stops after its pause instead of throwing',
+    async run() {
+      const stopped = new Set();
+      const { events, attempt } = fixture({
+        isStopped: win => stopped.has(win),
+        pauseRenderer: async win => {
+          events.push(`pause:${win}`);
+          if (win === 'first') stopped.add('first');
+          return { success: true, requiresCanvasSave: false };
+        },
+        // The renderer died while the freeze request was outstanding.
+        freezeRenderer: async win => { events.push(`freeze:${win}`); return true; },
+      });
+      assert.equal(await attempt.run(), true);
+      assert.ok(events.includes('pause:first'), 'the window was paused before it stopped');
+      assert.ok(!events.some(event => event.endsWith(':first') && /^(freeze|save)/.test(event)),
+        'a window stopped after its pause is not frozen or saved');
+      assert.ok(events.includes('freeze:second') && events.includes('save:second:false'));
+    },
+  },
+  {
+    name: 'Quit autosave tolerates a failed step reply from a window that stopped during that step',
+    async run() {
+      const stopped = new Set();
+      const { events, attempt } = fixture({
+        isStopped: win => stopped.has(win),
+        freezeRenderer: async win => {
+          events.push(`freeze:${win}`);
+          if (win === 'first') { stopped.add('first'); return false; }
+          return true;
+        },
+      });
+      assert.equal(await attempt.run(), true);
+      assert.ok(!events.some(event => event.startsWith('save:first')));
+      assert.ok(events.includes('save:second:false'));
+    },
+  },
+  {
+    name: 'Quit autosave without isStopped still rejects a failed pause result',
+    async run() {
+      const { events, attempt } = fixture({ pauseRenderer: async () => ({ success: false }) });
+      await assert.rejects(attempt.run(), { message: 'Could not pause and checkpoint an active canvas.' });
+      await attempt.release();
+      assert.ok(events.includes('release:first'), 'the failed window is still released');
+    },
+  },
 ];

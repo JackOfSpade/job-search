@@ -1,8 +1,17 @@
-/** Order the reversible part of Quit before any window is destroyed. */
+/**
+ * Order the reversible part of Quit before any window is destroyed.
+ *
+ * `isStopped(win)` marks a window whose renderer has crashed or been killed.
+ * It has no editor state to pause, drain, freeze or save (its unsaved changes
+ * are already lost), so it only gets its sender gated and released. The
+ * predicate is re-checked right before every per-window step because a
+ * renderer can stop during the attempt; such a window is skipped from then on.
+ */
 export function createQuitAutosaveAttempt({
   windows, beginPause, releasePause,
   pauseRenderer, drainSender, flushPersistence, freezeRenderer,
   saveRenderer, releaseRenderer, windowsAreCurrent,
+  isStopped = () => false,
 }) {
   const gated = new Set();
   const attempted = new Set();
@@ -16,24 +25,34 @@ export function createQuitAutosaveAttempt({
       }
       const paused = new Map();
       for (const win of windows) {
+        if (isStopped(win)) continue;
         attempted.add(win);
         const result = await pauseRenderer(win);
-        if (result?.success !== true) throw new Error('Could not pause and checkpoint an active canvas.');
+        if (result?.success !== true) {
+          if (isStopped(win)) continue;
+          throw new Error('Could not pause and checkpoint an active canvas.');
+        }
         paused.set(win, result);
       }
       for (const win of windows) {
+        if (isStopped(win)) continue;
         const result = await drainSender(win);
-        if (result?.settled !== true) throw new Error('Active work has not finished pausing.');
+        if (result?.settled !== true && !isStopped(win)) throw new Error('Active work has not finished pausing.');
       }
       await flushPersistence();
       if (!windowsAreCurrent()) throw new Error('The open canvas windows changed during quit.');
       // Paused recovery and terminal publications must commit before mutation
       // gates close. The final save then reads one stable snapshot per window.
       for (const win of windows) {
-        if (!await freezeRenderer(win)) throw new Error('Could not freeze a canvas for saving.');
+        if (isStopped(win)) continue;
+        if (!await freezeRenderer(win) && !isStopped(win)) throw new Error('Could not freeze a canvas for saving.');
       }
       for (const win of windows) {
-        if (!await saveRenderer(win, paused.get(win))) return false;
+        if (isStopped(win)) continue;
+        if (!await saveRenderer(win, paused.get(win))) {
+          if (isStopped(win)) continue;
+          return false;
+        }
         if (!windowsAreCurrent()) throw new Error('The open canvas windows changed while saving.');
       }
       return true;
@@ -51,6 +70,7 @@ export function createQuitAutosaveAttempt({
         try { releasePause(win); } catch (error) { failures.push(error); }
       }
       for (const win of attempted) {
+        if (isStopped(win)) continue;
         try { releaseRenderer(win); } catch (error) { failures.push(error); }
       }
       if (failures.length) throw new Error('Could not fully release the quit pause.', { cause: failures[0] });

@@ -12,6 +12,11 @@
  */
 import { TIMINGS } from './timings.js';
 
+// Forwarding to the main-process session log file.
+const FORWARD_FLUSH_MS = 1000;
+const FORWARD_BATCH_LINES = 200;
+const FORWARD_QUEUE_MAX = 2000;
+
 const MAX_BYTES = 500 * 1024; // 500 KB — covers ~6,000 lines at avg 85 bytes/line.
 // The entire useful event history for an immediate-report workflow is 20–50 lines;
 // even a 1-hour heavy session generates <3,000 lines. 15 MB was 200× too large.
@@ -108,6 +113,11 @@ export class EventLoggerSingleton {
     this._nodeStates = new Map();
     this._lastSaveError = null;
     this._cumulativeEvents = new Map();
+    // Forwarding to the main-process session log (see _forwardLine).
+    this._fwdQueue = [];
+    this._fwdTimer = null;
+    this._fwdRun = null; // active (×N) dedupe run: { entry, count, reported }
+    this._lastForwardedEntry = null;
     this._installErrorCapture();
     this.log('Application started');
   }
@@ -155,6 +165,12 @@ export class EventLoggerSingleton {
     // Instead of 40 identical lines, emit one line + a "(×N)" suffix when it stops.
     if (this._lastMsg === message) {
       this._lastCount++;
+      // Nothing more is forwarded while the run is active; the total goes out
+      // as one `(×N)` line when the run ends or at the next flush.
+      if (this._lastForwardedEntry !== null) {
+        if (!this._fwdRun) this._fwdRun = { entry: this._lastForwardedEntry, count: 1, reported: 1 };
+        this._fwdRun.count = this._lastCount;
+      }
       // Replace the last entry in the ring with the updated count.
       if (this.logs.length > 0) {
         const prev = this.logs[this.logs.length - 1];
@@ -162,6 +178,7 @@ export class EventLoggerSingleton {
       }
       return;
     }
+    this._endDedupeRun();
     this._lastMsg   = message;
     this._lastCount = 1;
 
@@ -169,9 +186,65 @@ export class EventLoggerSingleton {
 
     this.logs.push(entry);
     this.currentBytes += utf8ByteLength(entry);
+    this._lastForwardedEntry = entry;
+    this._forwardLine(entry);
 
     // Trim oldest entries if we exceed the memory ceiling
     this._trimToCeiling();
+  }
+
+  _sessionLogApi() {
+    try {
+      const api = typeof window === 'undefined' ? undefined : window.electronAPI;
+      return typeof api?.appendSessionLog === 'function' ? api : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Queue one line for the main-process session log. Never logs, never throws. */
+  _forwardLine(line) {
+    try {
+      if (!this._sessionLogApi()) return;
+      this._fwdQueue.push(line);
+      if (this._fwdQueue.length > FORWARD_QUEUE_MAX) {
+        this._fwdQueue.splice(0, this._fwdQueue.length - FORWARD_QUEUE_MAX);
+      }
+      if (this._fwdQueue.length >= FORWARD_BATCH_LINES) {
+        this._flushForwarding();
+      } else if (!this._fwdTimer) {
+        this._fwdTimer = setTimeout(() => this._flushForwarding(), FORWARD_FLUSH_MS);
+        if (typeof this._fwdTimer?.unref === 'function') this._fwdTimer.unref();
+      }
+    } catch { /* forwarding must never break logging */ }
+  }
+
+  /** A different message arrived: emit the finished run as one `<entry> (×N)` line. */
+  _endDedupeRun() {
+    const run = this._fwdRun;
+    this._fwdRun = null;
+    if (run && run.count > 1 && run.count > run.reported) this._forwardLine(`${run.entry} (×${run.count})`);
+  }
+
+  /** Send the queued lines (plus any open dedupe run's total) to the main process. */
+  _flushForwarding() {
+    try {
+      if (this._fwdTimer) { clearTimeout(this._fwdTimer); this._fwdTimer = null; }
+      const api = this._sessionLogApi();
+      if (!api) { this._fwdQueue = []; return; }
+      const run = this._fwdRun;
+      if (run && run.count > 1 && run.count > run.reported) {
+        run.reported = run.count;
+        this._fwdQueue.push(`${run.entry} (×${run.count})`);
+        if (this._fwdQueue.length > FORWARD_QUEUE_MAX) {
+          this._fwdQueue.splice(0, this._fwdQueue.length - FORWARD_QUEUE_MAX);
+        }
+      }
+      if (this._fwdQueue.length === 0) return;
+      const batch = this._fwdQueue;
+      this._fwdQueue = [];
+      api.appendSessionLog(batch);
+    } catch { /* never throw into callers */ }
   }
 
   /**
@@ -396,7 +469,10 @@ export class EventLoggerSingleton {
    * jumped") without requiring manual try/catch everywhere.
    */
   _installErrorCapture() {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+
+    // The renderer may be gone right after this; push queued lines to main now.
+    window.addEventListener('pagehide', () => this._flushForwarding());
 
     window.addEventListener('error', (e) => {
       const loc = e.filename ? ` (${e.filename.split('/').pop()}:${e.lineno})` : '';

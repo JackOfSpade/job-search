@@ -204,6 +204,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   discardJobRun:  (args) => ipcRenderer.invoke('discard-job-run', args),
   discardUnknownOwnerJobRun: (args) => ipcRenderer.invoke('discard-unknown-owner-job-run', args),
   recordResolveMerge: (args) => ipcRenderer.invoke('record-resolve-merge', args),
+  appendSessionLog: (lines) => ipcRenderer.send('session-log:append', lines),
   // Board-only safety check for non-identical, high-similarity descriptions.
   // The main process queues its batches on the existing AI handoff worker pool.
   confirmJobLocationConsolidations: (args) => ipcRenderer.invoke('confirm-job-location-consolidations', args),

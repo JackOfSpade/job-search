@@ -336,6 +336,7 @@ import expense_outcome_contractions from './tests/expense-outcome-contractions.j
 import scrape_pace from './tests/scrape-pace.js';
 import scrape_per_source_state from './tests/scrape-per-source-state.js';
 import auto_solve from './tests/auto-solve.js';
+import session_log from './tests/session-log.js';
 import listing_withdraw from './tests/listing-withdraw.js';
 import panel_walk_interrupt from './tests/panel-walk-interrupt.js';
 import job_source_hard_block_retry from './tests/job-source-hard-block-retry.js';
@@ -373,6 +374,7 @@ const testGroups = [
   ['scrape-pace.js', scrape_pace],
   ['scrape-per-source-state.js', scrape_per_source_state],
   ['auto-solve.js', auto_solve],
+  ['session-log.js', session_log],
   ['listing-withdraw.js', listing_withdraw],
   ['panel-walk-interrupt.js', panel_walk_interrupt],
   ['job-source-hard-block-retry.js', job_source_hard_block_retry],
