@@ -3,6 +3,7 @@
  * route — see glassdoorJobPage.js for its pacing, 429 ladder and challenge rule).
  */
 import { CONTENT_POLL_MS, waitForAbortableDelay } from '../../../../../../shared/electron/ipc/browser/manualScraper/walkRules.js';
+import { dismissGlassdoorOpportunityModal } from './descriptionDom.js';
 import {
   ZIPRECRUITER_APPCAST_RESTRICTED_RECOVERY_RETRIES,
   ZIPRECRUITER_429_RETRIES,
@@ -194,9 +195,30 @@ export async function expandDescriptionsByNavigation(page, jobs, sourceId, overl
   // Set once the walk's first Glassdoor job page was opened: only that page may
   // be a warm-up 403 (see the warm-up rule below).
   let glassdoorWarmupUsed = false;
+  // Glassdoor opens its "Never Miss an Opportunity" job-alert prompt on the
+  // results tab a few seconds after the list loads. This walk reads job pages in
+  // the separate detail tab and never clicks the results tab, so nothing else
+  // closes it and the waiting tab looks stuck behind it. Close it between job
+  // pages with the panel walk's own fingerprinted check (only that exact prompt,
+  // only a visible, uncovered close control). Only while the detail tab is in
+  // use: if job pages fall back to the list page, that page is not idle.
+  let listTabAlertsClosed = 0;
+  let listTabAlertFailureLogged = false;
+  const closeListTabJobAlert = async () => {
+    if (!glassdoorJobPage || !detailPage || fetchPage === page) return;
+    const result = await dismissGlassdoorOpportunityModal(page).catch(() => null);
+    if (result?.action === 'dismissed') {
+      listTabAlertsClosed += 1;
+      logger.info(`[BrowserScraper] ${overlayBase.srcName}: closed the job-alert prompt on the waiting results tab (${listTabAlertsClosed} this batch)`);
+    } else if (result?.action === 'failed' && !listTabAlertFailureLogged) {
+      listTabAlertFailureLogged = true;
+      logger.info(`[BrowserScraper] ${overlayBase.srcName}: could not close the job-alert prompt on the waiting results tab (${result.reason || 'unknown'})`);
+    }
+  };
   try {
     for (let i = 0; i < enhanced.length; i++) {
       const job = enhanced[i];
+      await closeListTabJobAlert();
       // Per-row flag: safe to re-initialise here because a retry of the same
       // row legitimately re-derives it.
       let detailErrorShellSeen = false;

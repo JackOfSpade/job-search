@@ -120,7 +120,7 @@ function fakeBrowser(pages) {
       return true;
     },
   };
-  return { listPage, runtime, observed, close: () => listDom.window.close() };
+  return { listPage, listDom, runtime, observed, close: () => listDom.window.close() };
 }
 
 const okPage = (fields = {}) => ({
@@ -897,6 +897,43 @@ export default [
       state2.panelBlock = { code: 'description-rate-limited', at: 1900, reprobes: 0 };
       await expandGlassdoorDescriptions({ url: () => LIST_URL }, [usRow(4)], 'glassdoor', overlayBase, 1, null, { detailPacing: pacing2 }, null, cfg, deps);
       assert.equal(glassdoorPanelBlockIsSourceWide(pacing2), false);
+    },
+  },
+  {
+    name: 'Glassdoor job-page walk closes the job-alert prompt on the waiting results tab, and nothing else',
+    async run() {
+      const fake = fakeBrowser({ 1: okPage(), 2: okPage() });
+      const doc = fake.listDom.window.document;
+      // jsdom has no layout: give every element a box, and make the hit test land
+      // on whatever close control is in the visible job-alert prompt.
+      fake.listDom.window.Element.prototype.getBoundingClientRect = () => ({ left: 10, top: 10, width: 40, height: 40 });
+      doc.elementFromPoint = () => doc.querySelector('[data-test="auth-modal-close-button"]') || doc.body;
+      doc.body.insertAdjacentHTML('beforeend', [
+        '<dialog id="other" open aria-modal="true"><p>Cookies</p><button aria-label="Close">x</button></dialog>',
+        '<dialog id="alert" open aria-modal="true"><div data-test="unified-auth-modal-content">',
+        '<button aria-label="Close authentication modal" data-test="auth-modal-close-button"><svg></svg></button>',
+        '<h2>Never Miss an Opportunity</h2><p>Create a job alert for ai product engineer jobs in Canada</p>',
+        '<button><span>Continue with Google</span></button><button><span>Continue with Apple or email</span></button>',
+        '</div></dialog>',
+      ].join(''));
+      const clicks = [];
+      fake.listPage.mouse = {
+        move: async () => {},
+        click: async (x, y) => {
+          clicks.push([x, y]);
+          // The real close control removes the prompt; any other click must not happen.
+          doc.getElementById('alert')?.remove();
+        },
+      };
+      try {
+        const result = await walk(fake, [row(1), row(2)], {});
+        assert.deepEqual(result.rowOutcomes, ['expanded', 'expanded'], 'job pages are still read');
+        assert.equal(doc.getElementById('alert'), null, 'the job-alert prompt was closed');
+        assert.deepEqual(clicks, [[30, 30]], 'one click, at the centre of its close control');
+        assert.ok(doc.getElementById('other'), 'an unrelated dialog is never touched');
+      } finally {
+        fake.close();
+      }
     },
   },
 ];
