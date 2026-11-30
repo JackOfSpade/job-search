@@ -102,13 +102,20 @@ export function autoSolveLaneForSource(sourceId) {
   return sourceId === 'indeed' ? 'indeed' : 'shared';
 }
 
-/** Whether a saved Auto-Solve record still has work to do for this run. */
+/**
+ * Whether a saved Auto-Solve record still has work to do for this run: a
+ * gating warning whose next action is 'solve', 'wait', 'skip' or 'park'. A
+ * 'park' counts because the driver must still record it (a source saved as
+ * 'solving' that is now at the press limit, needs a person, or is not
+ * solvable); sources already in a terminal state are 'done' and never count.
+ * A stopped or missing record has no pending work.
+ */
 export function autoSolveHasPendingWork(record, warnings, now = Date.now()) {
   if (!record || record.stopped) return false;
   const list = Array.isArray(warnings) ? warnings : [];
   return list.some(warning => {
     if (!isJobSourceWarningGating(warning)) return false;
     const next = autoSolveNextAction(warning, record.sources?.[warning.sourceId] || null, now, { startedAt: record.startedAt });
-    return next.action === 'solve' || next.action === 'wait' || next.action === 'skip';
+    return next.action === 'solve' || next.action === 'wait' || next.action === 'skip' || next.action === 'park';
   });
 }

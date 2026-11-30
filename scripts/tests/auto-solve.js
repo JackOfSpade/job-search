@@ -12,6 +12,7 @@ import { readJobListingStream } from '../../shared/electron/ipc/jobListingStream
 
 const NOW = 1_800_000_000_000;
 const captcha = (sourceId) => ({ sourceId, code: 'captcha', severity: 'block', action: 'resolve' });
+const linkedinRateLimited = { sourceId: 'linkedin', code: 'linkedin-rate-limited', severity: 'throttle' };
 const hardBlock = (sourceId, retryAfterAt) => ({ sourceId, code: 'cloudflare-hard-block', severity: 'block', retryAfterAt });
 const waitFor = async (predicate, label, ms = 4000) => {
   const startedAt = Date.now();
@@ -26,7 +27,9 @@ const waitFor = async (predicate, label, ms = 4000) => {
  * card answers over the same DOM protocol as JobSourceCardNode: a synchronous
  * ack, then one job-source-solve-done; Skip acks and clears the warning.
  */
-async function withAutoSolve({ warnings, sourceIds, record = undefined, cards }, run) {
+const MAX_UNAPPLIED_UPDATES = 200;
+
+async function withAutoSolve({ warnings, sourceIds, record = undefined, cards, deferUpdates = false }, run) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-auto-solve-test-'));
   const entry = path.join(directory, 'AutoSolveProbe.jsx');
   await fs.writeFile(entry, `import { useCoordinatorAutoSolve } from ${JSON.stringify(path.resolve('apps/job-search/src/nodes/jobcoordinator/useCoordinatorAutoSolve.js'))};
@@ -44,8 +47,28 @@ export function Probe(props) { const value = useCoordinatorAutoSolve(props); pro
       const events = { solves: [], skips: [], stops: [], outstanding: new Set(), maxOutstanding: 0 };
       let latest = null;
       let render;
+      let updateCalls = 0;
+      let unapplied = 0;
+      let closed = false;
+      const applyUpdate = (patch) => {
+        const next = typeof patch === 'function' ? patch(hub) : patch;
+        if (!next) return;
+        hub.data = { ...hub.data, ...next };
+        void Promise.resolve(render?.()).catch(() => {});
+      };
       const updateGlobal = (nodeId, patch) => {
         if (nodeId !== 'hub') return;
+        updateCalls += 1;
+        if (deferUpdates) {
+          // Like React's setNodes: the patch is queued and only reaches the hub on a later macrotask.
+          unapplied += 1;
+          if (unapplied > MAX_UNAPPLIED_UPDATES) throw new Error(`more than ${MAX_UNAPPLIED_UPDATES} updateGlobal calls queued without React committing`);
+          setTimeout(() => {
+            unapplied -= 1;
+            if (!closed) applyUpdate(patch);
+          }, 0);
+          return;
+        }
         const next = typeof patch === 'function' ? patch(hub) : patch;
         if (!next) return;
         hub.data = { ...hub.data, ...next };
@@ -100,8 +123,9 @@ export function Probe(props) { const value = useCoordinatorAutoSolve(props); pro
       render = () => act(async () => root.render(React.createElement(Probe, props())));
       try {
         await render();
-        await run({ hub, events, scrapeWarningsRef, latest: () => latest, removeWarning });
+        await run({ hub, events, scrapeWarningsRef, latest: () => latest, removeWarning, updates: () => updateCalls });
       } finally {
+        closed = true;
         await act(async () => root.unmount());
         document.removeEventListener('job-source-solve-request', onSolve);
         document.removeEventListener('job-source-skip-request', onSkip);
@@ -171,6 +195,23 @@ export default [
       assert.equal(autoSolveHasPendingWork(record, [captcha('google')], NOW), false);
       assert.equal(autoSolveHasPendingWork(record, [captcha('google'), captcha('glassdoor')], NOW), true);
       assert.equal(autoSolveHasPendingWork({ ...record, stopped: true }, [captcha('glassdoor')], NOW), false);
+    },
+  },
+  {
+    name: 'auto-solve policy: a source that can only be parked still counts as pending work until it is parked',
+    run() {
+      const solving = { runId: 'r', stopped: false, startedAt: NOW - 60_000, sources: { linkedin: { state: 'solving', presses: 3 } } };
+      assert.equal(autoSolveNextAction(linkedinRateLimited, solving.sources.linkedin, NOW).action, 'park');
+      assert.equal(autoSolveHasPendingWork(solving, [linkedinRateLimited], NOW), true, 'a solving source at the press limit still needs its park recorded');
+      const login = { sourceId: 'glassdoor', code: 'login-required', severity: 'block', action: 'login-platform' };
+      const pending = { runId: 'r', stopped: false, sources: { glassdoor: { state: 'pending' } } };
+      assert.equal(autoSolveNextAction(login, pending.sources.glassdoor, NOW).action, 'park');
+      assert.equal(autoSolveHasPendingWork(pending, [login], NOW), true, 'a pending person-action source still needs its park recorded');
+      for (const parked of ['failed', 'needs-you']) {
+        assert.equal(autoSolveHasPendingWork({ ...pending, sources: { glassdoor: { state: parked } } }, [login], NOW), false, `already ${parked}`);
+      }
+      assert.equal(autoSolveHasPendingWork({ ...solving, sources: { linkedin: { state: 'failed', reason: 'press-limit', presses: 3 } } }, [linkedinRateLimited], NOW), false, 'an already parked press-limit source');
+      assert.equal(autoSolveHasPendingWork({ ...solving, stopped: true }, [linkedinRateLimited], NOW), false, 'a stopped record has no pending work');
     },
   },
   {
@@ -291,6 +332,80 @@ export default [
       await waitFor(() => state(hub, 'glassdoor') === 'resolved', 'waiting source pressed after its wait');
       assert.equal(state(hub, 'google'), 'needs-you');
       assert.deepEqual(events.solves.map(entry => entry.sourceId), ['glassdoor'], 'the parked source is not pressed again');
+    }),
+  },
+  {
+    name: 'auto-solve driver (deferred updates): a saved press-limit linkedin source parks failed without a Solve and without an update storm',
+    run: () => withAutoSolve({
+      deferUpdates: true,
+      // google is only here so the saved record has work and the driver starts.
+      warnings: [linkedinRateLimited, captcha('google')],
+      sourceIds: ['linkedin', 'google'],
+      record: () => ({ runId: 'run-1', startedAt: Date.now() - 60_000, stopped: false, sources: { linkedin: { state: 'resolved', presses: 3 } } }),
+      cards: {
+        linkedin: async () => ({ outcome: 'resolved' }),
+        google: async ({ removeWarning }) => { removeWarning('google'); return { outcome: 'resolved' }; },
+      },
+    }, async ({ hub, events, latest, updates }) => {
+      await waitFor(() => state(hub, 'google') === 'resolved', 'google resolved');
+      await waitFor(() => latest().running === false, 'driver finished');
+      assert.equal(state(hub, 'linkedin'), 'failed');
+      assert.equal(hub.data.autoSolve.sources.linkedin.reason, 'press-limit');
+      assert.deepEqual(events.solves.map(entry => entry.sourceId), ['google'], 'linkedin is never pressed');
+      assert.ok(updates() <= 5, `expected at most 5 updateGlobal calls, saw ${updates()}`);
+    }),
+  },
+  {
+    name: 'auto-solve driver (deferred updates): a resolved pass that leaves the warning presses once, then parks failed at the press limit and finishes',
+    run: () => withAutoSolve({
+      deferUpdates: true,
+      warnings: [linkedinRateLimited],
+      sourceIds: ['linkedin'],
+      record: () => ({ runId: 'run-1', startedAt: Date.now() - 60_000, stopped: false, sources: { linkedin: { state: 'pending', presses: 2 } } }),
+      cards: { linkedin: async () => ({ outcome: 'resolved' }) },
+    }, async ({ hub, events, latest, updates }) => {
+      await waitFor(() => state(hub, 'linkedin') === 'failed', 'linkedin parked failed');
+      await waitFor(() => latest().running === false, 'driver finished');
+      assert.equal(hub.data.autoSolve.sources.linkedin.reason, 'press-limit');
+      assert.equal(hub.data.autoSolve.sources.linkedin.presses, 3);
+      assert.deepEqual(events.solves.map(entry => entry.sourceId), ['linkedin'], 'exactly one Solve');
+      assert.ok(updates() <= 6, `expected at most 6 updateGlobal calls, saw ${updates()}`);
+    }),
+  },
+  {
+    name: 'auto-solve driver (deferred updates): a person-action source parks as Needs you once and the driver finishes',
+    run: () => withAutoSolve({
+      deferUpdates: true,
+      // google is only here so the saved record has work and the driver starts.
+      warnings: [{ sourceId: 'glassdoor', code: 'login-required', severity: 'block', action: 'login-platform' }, captcha('google')],
+      sourceIds: ['glassdoor', 'google'],
+      record: () => ({ runId: 'run-1', startedAt: Date.now() - 60_000, stopped: false, sources: {} }),
+      cards: {
+        glassdoor: async () => ({ outcome: 'resolved' }),
+        google: async ({ removeWarning }) => { removeWarning('google'); return { outcome: 'resolved' }; },
+      },
+    }, async ({ hub, events, latest, updates }) => {
+      await waitFor(() => state(hub, 'google') === 'resolved', 'google resolved');
+      await waitFor(() => latest().running === false, 'driver finished');
+      assert.equal(state(hub, 'glassdoor'), 'needs-you');
+      assert.equal(hub.data.autoSolve.sources.glassdoor.reason, 'person-action');
+      assert.deepEqual(events.solves.map(entry => entry.sourceId), ['google'], 'the person-action source is never pressed');
+      assert.ok(updates() <= 5, `expected at most 5 updateGlobal calls, saw ${updates()}`);
+    }),
+  },
+  {
+    name: 'auto-solve driver (deferred updates): a saved solving linkedin source at the press limit is parked failed on mount without a Solve',
+    run: () => withAutoSolve({
+      deferUpdates: true,
+      warnings: [linkedinRateLimited],
+      sourceIds: ['linkedin'],
+      record: () => ({ runId: 'run-1', startedAt: Date.now() - 60_000, stopped: false, sources: { linkedin: { state: 'solving', presses: 3 } } }),
+      cards: { linkedin: async () => ({ outcome: 'resolved' }) },
+    }, async ({ hub, events, latest }) => {
+      await waitFor(() => state(hub, 'linkedin') === 'failed', 'linkedin parked failed');
+      await waitFor(() => latest().running === false, 'driver finished');
+      assert.equal(hub.data.autoSolve.sources.linkedin.reason, 'press-limit');
+      assert.deepEqual(events.solves, [], 'no Solve is pressed');
     }),
   },
   {

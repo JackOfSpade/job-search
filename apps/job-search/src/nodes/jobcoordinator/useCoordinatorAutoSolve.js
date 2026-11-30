@@ -40,11 +40,42 @@ export function useCoordinatorAutoSolve({
   const runningRef = useRef(false);
   const stopRef = useRef(false);
   const wakeRef = useRef(new Set());
-  const [running, setRunning] = useState(false);
-  const [activeSources, setActiveSources] = useState({});
+  const [running, setRunningState] = useState(false);
+  const [activeSources, setActiveSourcesState] = useState({});
 
-  const readRecord = useCallback(() => getNode(id)?.data?.autoSolve || null, [getNode, id]);
+  // A lane that outlives the component (a pass ends after unmount) must not set state.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const setRunning = useCallback((value) => { if (mountedRef.current) setRunningState(value); }, []);
+  const setActiveSources = useCallback((value) => { if (mountedRef.current) setActiveSourcesState(value); }, []);
+
+  // updateGlobal only QUEUES a canvas update; getNode shows it after React
+  // commits. The driver keeps its own writes here, per source, for the run it is
+  // driving, so its next read sees them at once instead of the stale state.
+  const localRef = useRef({ runId: null, sources: {} });
+
+  const readRecord = useCallback(() => {
+    const stored = getNode(id)?.data?.autoSolve || null;
+    const local = localRef.current;
+    if (!stored || !local.runId || stored.runId !== local.runId) return stored;
+    const patched = Object.keys(local.sources);
+    if (!patched.length) return stored;
+    const sources = { ...(stored.sources || {}) };
+    for (const sourceId of patched) sources[sourceId] = { ...(sources[sourceId] || {}), ...local.sources[sourceId] };
+    return { ...stored, sources };
+  }, [getNode, id]);
+
   const writeSource = useCallback((sourceId, patch) => {
+    const updatedAt = Date.now();
+    const data = getNode(id)?.data;
+    const stored = data?.autoSolve;
+    const local = localRef.current;
+    if (stored && local.runId && stored.runId === local.runId && stored.runId === (data?.jobRunId || null)) {
+      local.sources[sourceId] = { ...(local.sources[sourceId] || {}), ...patch, updatedAt };
+    }
     updateGlobal(id, (node) => {
       const current = node?.data?.autoSolve;
       if (!current || current.runId !== (node?.data?.jobRunId || null)) return null;
@@ -52,11 +83,11 @@ export function useCoordinatorAutoSolve({
       return {
         autoSolve: {
           ...current,
-          sources: { ...(current.sources || {}), [sourceId]: { ...previous, ...patch, updatedAt: Date.now() } },
+          sources: { ...(current.sources || {}), [sourceId]: { ...previous, ...patch, updatedAt } },
         },
       };
     });
-  }, [id, updateGlobal]);
+  }, [getNode, id, updateGlobal]);
 
   const stillOwned = useCallback((runId) => {
     if (stopRef.current || isJobWorkflowDeletionPending(id)) return false;
@@ -164,16 +195,22 @@ export function useCoordinatorAutoSolve({
         if (['board-owned', 'stale-run', 'hub-locked', 'cancelled', 'fenced', 'interrupted'].includes(outcome)) return;
         break;
       }
-      if (acted) continue;
+      if (acted) {
+        // Never let a pass loop run synchronously: yield a macrotask so React can
+        // commit; the loop top then re-checks ownership.
+        await sleep(0);
+        continue;
+      }
       if (nextWakeAt == null) return;
       await interruptibleWait(nextWakeAt - Date.now());
     }
-  }, [gatingWarningFor, id, interruptibleWait, pressSkip, pressSolve, readRecord, sourceIds, stillOwned, writeSource]);
+  }, [gatingWarningFor, id, interruptibleWait, pressSkip, pressSolve, readRecord, setActiveSources, sourceIds, stillOwned, writeSource]);
 
   const drive = useCallback(async (runId) => {
     if (runningRef.current) return;
     runningRef.current = true;
     stopRef.current = false;
+    localRef.current = { runId, sources: {} };
     setRunning(true);
     ensureBlockedSourceCards(scrapeWarningsRef.current, sourceIds);
     // Give freshly spawned cards one React turn to mount their listeners.
@@ -187,7 +224,7 @@ export function useCoordinatorAutoSolve({
       setActiveSources({});
       EventLogger.log(`[JobCoordinator][${id}] Auto-Solve ${stopRef.current ? 'stopped' : 'finished'} for run ${runId}`);
     }
-  }, [ensureBlockedSourceCards, id, runLane, scrapeWarningsRef, sourceIds]);
+  }, [ensureBlockedSourceCards, id, runLane, scrapeWarningsRef, setActiveSources, setRunning, sourceIds]);
 
   const stop = useCallback(() => {
     stopRef.current = true;
