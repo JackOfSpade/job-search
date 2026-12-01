@@ -27,7 +27,7 @@ import {
   isBoardListingStoreInBigQuery,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingRecordSet.js';
 import { runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
-import { runBoardBodyTrimPass } from '../../apps/job-board/electron/ipc/jobs/boardBodyTrim.js';
+import { BOARD_BODY_SLIM_CHUNK, runBoardBodyTrimPass } from '../../apps/job-board/electron/ipc/jobs/boardBodyTrim.js';
 import { BOARD_JOB_RESTORE_SQL, boardBodyQueries, createBoardBodySources, restoreBoardRowBodies } from '../../apps/job-board/electron/ipc/jobs/boardBodyRestore.js';
 import { boardCapacityRecords, boardLiveCapacity, boardLiveReadLimit } from '../../apps/job-board/electron/ipc/jobs/boardLiveCap.js';
 import { boardBodyTrimRunning, boardDeletedRowRecords, boardShownRows, registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
@@ -236,6 +236,9 @@ const slimTests = [
       });
       assert.equal(result.slimmed, 1);
       assert.deepEqual(result.failures, []);
+      assert.deepEqual(result.slim, {
+        skipped: null, eligible: 2, requested: 2, fetched: 2, missing: 0, notMatching: 0, nothingToSlim: 0, changed: 1, slimmed: 1, remaining: 0, failure: null,
+      });
       const state = await loadBoardListingState(storePath);
       assert.deepEqual(state.rows.get('k1').job.bodyTrim.rowDetail, { v: 1, assessments: ['m1'], scores: { [CAREER_A]: Object.keys(FAT_SCORE) } });
       assert.deepEqual(state.rows.get('k1').scores[CAREER_A], { matchScore: 60, careerSnapshotId: CAREER_A });
@@ -246,6 +249,88 @@ const slimTests = [
       const failed = await runBoardBodyTrimPass({ storePath, sources, now: () => T0 + 2000, fetchWholeJobs: async () => { throw new Error('offline'); } });
       assert.equal(failed.slimmed, 0);
       assert.deepEqual(failed.failures, ['slim: offline']);
+      assert.equal(failed.slim.failure, 'slim: offline');
+      assert.equal(failed.slim.skipped, null);
+      assert.equal(failed.slim.eligible, 1);
+      assert.equal(failed.slim.requested, 1);
+      assert.equal(failed.slim.fetched, 0);
+      assert.equal(failed.slim.slimmed, 0);
+    },
+  },
+  {
+    name: 'board row stub: more eligible stubs than BOARD_BODY_SLIM_CHUNK are fetched in several calls of at most the chunk size, and all are slimmed',
+    async run() {
+      const dir = tempDir();
+      const storePath = path.join(dir, 'board.jsonl');
+      const total = BOARD_BODY_SLIM_CHUNK * 2 + 7;
+      const numbers = Array.from({ length: total }, (_, i) => i + 1);
+      const wholes = new Map(numbers.map(n => [`k${n}`, wholeCoordinatorJob(n)]));
+      await appendBoardListingRecords(storePath, numbers.map(n => coordinatorRow(n, wholes.get(`k${n}`), { job: boardStubJob(wholes.get(`k${n}`), stubBodyTrim(wholes.get(`k${n}`))) })), { now: T0 });
+      const sources = { ready: async () => true, board: { store: 'x', scopeOf: () => 'board.jsonl', confirmed: async () => new Map() } };
+      const calls = [];
+      const result = await runBoardBodyTrimPass({
+        storePath, sources, now: () => T0 + 1000, maxKeys: total - 3,
+        fetchWholeJobs: async (rows) => { calls.push(rows.map(row => row.key)); return new Map(rows.map(row => [row.key, wholes.get(row.key)])); },
+      });
+      assert.deepEqual(calls.map(keys => keys.length), [BOARD_BODY_SLIM_CHUNK, BOARD_BODY_SLIM_CHUNK, 4]);
+      assert.equal(new Set(calls.flat()).size, total - 3, 'no stub is asked for twice');
+      assert.equal(result.slimmed, total - 3);
+      assert.equal(result.slim.eligible, total);
+      assert.equal(result.slim.requested, total - 3);
+      assert.equal(result.slim.fetched, total - 3);
+      assert.equal(result.slim.slimmed, total - 3);
+      assert.equal(result.slim.remaining, 3);
+      assert.equal(result.slim.missing + result.slim.notMatching + result.slim.nothingToSlim + result.slim.changed, 0);
+      assert.equal(result.slim.failure, null);
+    },
+  },
+  {
+    name: 'board row stub: a failed later chunk stops the fetching and still slims the rows already fetched',
+    async run() {
+      const dir = tempDir();
+      const storePath = path.join(dir, 'board.jsonl');
+      const total = BOARD_BODY_SLIM_CHUNK + 5;
+      const numbers = Array.from({ length: total }, (_, i) => i + 1);
+      const wholes = new Map(numbers.map(n => [`k${n}`, wholeCoordinatorJob(n)]));
+      await appendBoardListingRecords(storePath, numbers.map(n => coordinatorRow(n, wholes.get(`k${n}`), { job: boardStubJob(wholes.get(`k${n}`), stubBodyTrim(wholes.get(`k${n}`))) })), { now: T0 });
+      const sources = { ready: async () => true, board: { store: 'x', scopeOf: () => 'board.jsonl', confirmed: async () => new Map() } };
+      let calls = 0;
+      const logged = [];
+      const result = await runBoardBodyTrimPass({
+        storePath, sources, now: () => T0 + 1000, log: line => logged.push(line),
+        fetchWholeJobs: async (rows) => {
+          calls += 1;
+          if (calls > 1) throw new Error('boom');
+          return new Map(rows.map(row => [row.key, wholes.get(row.key)]));
+        },
+      });
+      assert.equal(calls, 2);
+      assert.equal(result.slimmed, BOARD_BODY_SLIM_CHUNK);
+      assert.deepEqual(result.failures, ['slim: boom']);
+      assert.deepEqual(logged, ['slim: boom']);
+      assert.equal(result.slim.failure, 'slim: boom');
+      assert.equal(result.slim.fetched, BOARD_BODY_SLIM_CHUNK);
+      assert.equal(result.slim.requested, total);
+      assert.equal(result.slim.slimmed, BOARD_BODY_SLIM_CHUNK);
+    },
+  },
+  {
+    name: 'board row stub: a stub whose whole job the fetch does not return is counted as missing, and a pass without a fetch says why it skipped',
+    async run() {
+      const dir = tempDir();
+      const storePath = path.join(dir, 'board.jsonl');
+      const whole = wholeCoordinatorJob(1);
+      await appendBoardListingRecords(storePath, [coordinatorRow(1, whole, { job: boardStubJob(whole, stubBodyTrim(whole)) })], { now: T0 });
+      const sources = { ready: async () => true, board: { store: 'x', scopeOf: () => 'board.jsonl', confirmed: async () => new Map() } };
+      const result = await runBoardBodyTrimPass({ storePath, sources, now: () => T0 + 1000, fetchWholeJobs: async () => new Map() });
+      assert.equal(result.slimmed, 0);
+      assert.deepEqual(result.failures, []);
+      assert.deepEqual(result.slim, {
+        skipped: null, eligible: 1, requested: 1, fetched: 0, missing: 1, notMatching: 0, nothingToSlim: 0, changed: 0, slimmed: 0, remaining: 0, failure: null,
+      });
+      assert.equal((await runBoardBodyTrimPass({ storePath, sources, now: () => T0 + 2000 })).slim.skipped, 'no-fetch');
+      assert.equal((await runBoardBodyTrimPass({ storePath, sources, overrideActive: true, fetchWholeJobs: async () => new Map() })).slim.skipped, 'override');
+      assert.equal((await runBoardBodyTrimPass({ storePath, sources: { ...sources, ready: async () => false }, fetchWholeJobs: async () => new Map() })).slim.skipped, 'not-ready');
     },
   },
   {

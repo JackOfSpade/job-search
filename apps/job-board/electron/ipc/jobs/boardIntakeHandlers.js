@@ -28,7 +28,7 @@ import {
   appendBoardListingRecords, appendBoardListingRecordsWith, boardJobBodyTrimmed, boardListingStorePath, boardRowRecord, compactBoardListingStore,
   loadBoardListingState, removeBoardListingStore, summarizeBoardListingState, summarizeBoardLiveBytes,
 } from './boardListingStore.js';
-import { BOARD_BODY_TRIM_EVERY_MS, boardLocationSiblingKeys, runBoardBodyTrimPass } from './boardBodyTrim.js';
+import { BOARD_BODY_SLIM_RETRY_MS, BOARD_BODY_TRIM_EVERY_MS, boardLocationSiblingKeys, runBoardBodyTrimPass } from './boardBodyTrim.js';
 import { createBoardBodySources } from './boardBodyRestore.js';
 import {
   BOARD_LIVE_TRIM_RATIO, boardCapacityForWindow, boardCapacityRecords, boardLiveCapacity, boardLiveLimitsFor, boardLiveReadLimit, boardStreamHoldsAfterStep,
@@ -363,12 +363,25 @@ export function registerBoardIntakeHandlers(ctx) {
       }
       return result;
     })().then((result) => {
-      lastTrimByStore.set(storePath, { ts: Date.now(), ok: true, trimmed: result.trimmed, stubbed: result.stubbed || 0, candidates: result.candidates, confirmed: result.confirmed, checkpointOutcome: result.checkpoint?.outcome || null });
+      const slim = result.slim && typeof result.slim === 'object' ? { ...result.slim } : null;
+      lastTrimByStore.set(storePath, {
+        ts: Date.now(), ok: true, trimmed: result.trimmed, stubbed: result.stubbed || 0, slimmed: result.slimmed || 0, slim,
+        candidates: result.candidates, confirmed: result.confirmed, checkpointOutcome: result.checkpoint?.outcome || null,
+      });
       if (result.stubbed > 0) stubsMade.add(storePath);
+      if (slim) {
+        if (result.slimmed > 0) logger.info(`[BoardIntake][${nodeId}] slimmed ${result.slimmed} fat stub(s) (${slim.eligible} eligible, ${slim.fetched} fetched, ${slim.remaining} still to slim)`);
+        else if (slim.eligible > 0) {
+          const counts = `${slim.eligible} eligible, ${slim.requested} requested, ${slim.fetched} fetched, ${slim.missing} missing, ${slim.notMatching} not matching, ${slim.nothingToSlim} nothing to slim, ${slim.changed} changed${slim.failure ? `, failed: ${slim.failure}` : ''}`;
+          logger.warn(`[BoardIntake][${nodeId}] stub slimming slimmed none: ${slim.skipped || counts}`);
+        }
+        // More stubs to slim after a productive pass, or sources not ready yet: do not wait the whole hour.
+        if ((slim.remaining > 0 && result.slimmed > 0) || slim.skipped === 'not-ready') trimNotBefore.set(storePath, Date.now() + BOARD_BODY_SLIM_RETRY_MS);
+      }
       if (result.trimmed > 0) logger.info(`[BoardIntake][${nodeId}] kept ${result.trimmed} hidden listing(s) only in BigQuery (${result.stubbed || 0} as stubs; ${result.candidates} checked, ${result.confirmed} confirmed)`);
       return result;
     }, (error) => {
-      lastTrimByStore.set(storePath, { ts: Date.now(), ok: false, trimmed: null, stubbed: null, candidates: null, confirmed: null, checkpointOutcome: null });
+      lastTrimByStore.set(storePath, { ts: Date.now(), ok: false, trimmed: null, stubbed: null, slimmed: null, slim: null, candidates: null, confirmed: null, checkpointOutcome: null });
       logger.warn(`[BoardIntake][${nodeId}] text trim failed and will be tried next hour: ${error?.message || error}`);
       return null;
     }).finally(() => { if (trimRunning.get(storePath) === run) trimRunning.delete(storePath); });

@@ -57,6 +57,10 @@ export const BOARD_BODY_TRIM_VERSION = 1;
 export const BOARD_BODY_TRIM_MAX_KEYS = 5000;
 /** Limit on each presence query, and on a restore. */
 export const BOARD_BODY_TRIM_TIMEOUT_MS = 20000;
+/** Whole jobs asked of BigQuery per fetch while slimming stubs (each fetch has its own timeout). */
+export const BOARD_BODY_SLIM_CHUNK = 500;
+/** After a productive slimming pass with stubs left, or sources not ready, the next pass may run this soon. */
+export const BOARD_BODY_SLIM_RETRY_MS = 2 * 60 * 1000;
 /** A pass runs at most this often per Board while it is open. */
 export const BOARD_BODY_TRIM_EVERY_MS = 60 * 60 * 1000;
 /** The archive keeps one text of at most this many characters (listingArchive.js ARCHIVE_TEXT_MAX_CHARS). */
@@ -192,16 +196,23 @@ const slimChecked = new Map();
 
 /**
  * Stubs made before their verdicts and scores were slimmed (no `bodyTrim.rowDetail`) fat: fetch the whole job
- * of up to `maxKeys` of them (`fetchWholeJobs(rows, { timeoutMs })` → Map key → the pushed whole job, sha verified)
- * and slim what boardSlimStubRowDetail can, under compare and set. Counts them in `result.slimmed`; a failed
- * fetch goes to `result.failures` and slims nothing.
+ * of up to `maxKeys` of them, BOARD_BODY_SLIM_CHUNK per call (`fetchWholeJobs(rows, { timeoutMs })` → Map key → the
+ * pushed whole job, sha verified; each call under its own timeout) and slim what boardSlimStubRowDetail can, under
+ * compare and set. Counts them in `result.slimmed`; a failed chunk goes to `result.failures` and `result.slim.failure`,
+ * stops the later chunks and keeps the rows already fetched. `result.slim` always says what happened (counts only).
  */
 async function slimFatStubs({
   storePath, sources, protectedKeys = [], overrideActive = false, now = Date.now, fetchWholeJobs = null,
   maxKeys = BOARD_BODY_TRIM_MAX_KEYS, timeoutMs = BOARD_BODY_TRIM_TIMEOUT_MS, log = () => {},
 }, result) {
-  if (typeof fetchWholeJobs !== 'function' || overrideActive || !sources || !Array.isArray(protectedKeys)) return;
-  if (sources.ready && !(await Promise.resolve().then(() => sources.ready()).catch(() => false))) return;
+  const outcome = {
+    skipped: null, eligible: 0, requested: 0, fetched: 0, missing: 0, notMatching: 0, nothingToSlim: 0, changed: 0, slimmed: 0, remaining: 0, failure: null,
+  };
+  result.slim = outcome;
+  if (typeof fetchWholeJobs !== 'function') { outcome.skipped = 'no-fetch'; return; }
+  if (overrideActive) { outcome.skipped = 'override'; return; }
+  if (!sources || !Array.isArray(protectedKeys)) { outcome.skipped = 'not-ready'; return; }
+  if (sources.ready && !(await Promise.resolve().then(() => sources.ready()).catch(() => false))) { outcome.skipped = 'not-ready'; return; }
   const state = await loadBoardListingState(storePath);
   const kept = new Set(protectedKeys);
   const siblings = boardLocationSiblingKeys(state);
@@ -213,25 +224,41 @@ async function slimFatStubs({
     && (hasEntries(row.verdicts) || hasEntries(row.scores))
     && (row.state === 'filtered' || (row.state === 'scored' && !boardRowShown(row)))
     && !kept.has(row.key) && !siblings.has(row.key) && !boardRowPickedByOtherPlan(row, from);
-  const rows = [...state.rows.values()]
+  const every = [...state.rows.values()]
     .filter(row => row.job && eligible(row, state) && typeof row.job.bodyTrim.from.jobSha === 'string' && !checked.has(idOf(row)))
-    .sort((a, b) => a.at - b.at)
-    .slice(0, Math.max(0, Math.floor(maxKeys)));
-  if (rows.length === 0) return;
-  let wholes = null;
-  try {
-    wholes = await withBoardTimeout(fetchWholeJobs(rows, { timeoutMs }), timeoutMs, 'The whole-job fetch');
-  } catch (error) {
-    result.failures.push(`slim: ${error?.message || error}`);
-    log(result.failures[result.failures.length - 1]);
-    return;
+    .sort((a, b) => a.at - b.at);
+  const rows = every.slice(0, Math.max(0, Math.floor(maxKeys)));
+  outcome.eligible = every.length;
+  if (every.length === 0) { outcome.skipped = 'none-eligible'; return; }
+  const answered = [];
+  const wholes = new Map();
+  for (let start = 0; start < rows.length; start += BOARD_BODY_SLIM_CHUNK) {
+    const chunk = rows.slice(start, start + BOARD_BODY_SLIM_CHUNK);
+    outcome.requested += chunk.length;
+    try {
+      const got = await withBoardTimeout(fetchWholeJobs(chunk, { timeoutMs }), timeoutMs, 'The whole-job fetch');
+      for (const row of chunk) {
+        answered.push(row);
+        const whole = got?.get?.(row.key);
+        if (whole) wholes.set(row.key, whole);
+      }
+    } catch (error) {
+      const message = `slim: ${error?.message || error}`;
+      result.failures.push(message);
+      outcome.failure = message;
+      log(message);
+      break;
+    }
   }
+  outcome.remaining = every.length - outcome.requested;
   const snapshot = new Map();
-  for (const row of rows) {
-    const whole = wholes?.get?.(row.key);
-    if (!whole || typeof whole !== 'object' || boardJobBodyTrimmed(whole) || boardListingMark(whole) !== row.mark) continue;
+  for (const row of answered) {
+    const whole = wholes.get(row.key);
+    if (!whole || typeof whole !== 'object') { outcome.missing += 1; continue; }
+    outcome.fetched += 1;
+    if (boardJobBodyTrimmed(whole) || boardListingMark(whole) !== row.mark) { outcome.notMatching += 1; continue; }
     const slim = boardSlimStubRowDetail(row, whole);
-    if (!slim) { checked.add(idOf(row)); continue; }
+    if (!slim) { outcome.nothingToSlim += 1; checked.add(idOf(row)); continue; }
     snapshot.set(row.key, {
       signature: rowSignature(row), job: JSON.stringify(row.job), verdicts: JSON.stringify(row.verdicts), scores: JSON.stringify(row.scores), slim,
     });
@@ -253,6 +280,8 @@ async function slimFatStubs({
     return records;
   }, { now: at });
   result.slimmed = appended;
+  outcome.slimmed = appended;
+  outcome.changed = Math.max(0, snapshot.size - appended);
 }
 
 async function trimBoardBodies({

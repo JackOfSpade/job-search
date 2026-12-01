@@ -726,6 +726,19 @@ export default [
         '  - Capacity: holds 1.0 MB of the 8.0 MB cap (stops reading new listings at 6.0 MB) · full since 2026-11-23T12:00:00.000Z · reading new listings'
         + ' · held by: shown cards 0.5 MB, hidden scored 0.5 MB, filtered 0.0 MB, waiting for a description 0.0 MB, unscored 0.0 MB, deleted/dropped 0.0 MB, stubs 0.0 MB, other 0.0 MB'
         + ' · last text trim 5s ago: failed');
+      const roomyHead = '  - Capacity: holds 1.0 MB of the 8.0 MB cap (stops reading new listings at 6.0 MB) · not full · reading new listings'
+        + ' · held by: shown cards 0.5 MB, hidden scored 0.5 MB, filtered 0.0 MB, waiting for a description 0.0 MB, unscored 0.0 MB, deleted/dropped 0.0 MB, stubs 0.0 MB, other 0.0 MB';
+      const trimBase = { ts: now - 821000, ok: true, trimmed: 0, stubbed: 0, candidates: 0, confirmed: 0 };
+      const trimText = ' · last text trim 821s ago: freed text of 0 listing(s) (0 as stubs; 0 checked, 0 confirmed in BigQuery)';
+      // A receipt without `slim` renders as before.
+      assert.equal(boardCapacityReportLine({ ...roomy, lastTrim: trimBase }, { now }), roomyHead + trimText);
+      const slimCounts = { skipped: null, eligible: 13000, requested: 500, fetched: 480, missing: 20, notMatching: 3, nothingToSlim: 4, changed: 2, slimmed: 471, remaining: 12500, failure: null };
+      assert.equal(boardCapacityReportLine({ ...roomy, lastTrim: { ...trimBase, slim: slimCounts } }, { now }),
+        `${roomyHead}${trimText}; stub slimming: 13000 eligible, 480 fetched, 471 slimmed, 12500 still to slim (missing 20, not matching 3, nothing to slim 4, changed 2)`);
+      assert.equal(boardCapacityReportLine({ ...roomy, lastTrim: { ...trimBase, slim: { ...slimCounts, failure: 'slim: offline' } } }, { now }),
+        `${roomyHead}${trimText}; stub slimming: 13000 eligible, 480 fetched, 471 slimmed, 12500 still to slim (missing 20, not matching 3, nothing to slim 4, changed 2), failed: slim: offline`);
+      assert.equal(boardCapacityReportLine({ ...roomy, lastTrim: { ...trimBase, slim: { ...slimCounts, skipped: 'not-ready' } } }, { now }),
+        `${roomyHead}${trimText}; stub slimming skipped (not-ready)`);
       assert.equal(boardCapacityReportLine(null, { now }), null);
       assert.equal(boardCapacityReportLine({ cap: 1 }, { now }), null);
     },

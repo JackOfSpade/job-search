@@ -18,7 +18,19 @@ function trimTerm(lastTrim, now) {
   const ago = finite(lastTrim.ts) ? `${Math.max(0, Math.round((now - lastTrim.ts) / 1000))}s ago` : 'at an unknown time';
   if (lastTrim.ok !== true) return `last text trim ${ago}: failed`;
   const count = value => (finite(value) ? value : '?');
-  return `last text trim ${ago}: freed text of ${count(lastTrim.trimmed)} listing(s) (${count(lastTrim.stubbed)} as stubs; ${count(lastTrim.candidates)} checked, ${count(lastTrim.confirmed)} confirmed in BigQuery)`;
+  const base = `last text trim ${ago}: freed text of ${count(lastTrim.trimmed)} listing(s) (${count(lastTrim.stubbed)} as stubs; ${count(lastTrim.candidates)} checked, ${count(lastTrim.confirmed)} confirmed in BigQuery)`;
+  return `${base}${slimTerm(lastTrim.slim)}`;
+}
+
+const SLIM_SKIPS = new Set(['no-fetch', 'override', 'not-ready', 'none-eligible']);
+
+/** The stub-slimming clause of a trim receipt (fixed codes and numbers only), or '' for an old receipt. */
+function slimTerm(slim) {
+  if (!slim || typeof slim !== 'object') return '';
+  if (slim.skipped) return `; stub slimming skipped (${SLIM_SKIPS.has(slim.skipped) ? slim.skipped : 'unknown'})`;
+  const n = value => (finite(value) ? value : '?');
+  const failure = typeof slim.failure === 'string' && slim.failure ? `, failed: ${slim.failure}` : '';
+  return `; stub slimming: ${n(slim.eligible)} eligible, ${n(slim.fetched)} fetched, ${n(slim.slimmed)} slimmed, ${n(slim.remaining)} still to slim (missing ${n(slim.missing)}, not matching ${n(slim.notMatching)}, nothing to slim ${n(slim.nothingToSlim)}, changed ${n(slim.changed)})${failure}`;
 }
 
 /** `  - Capacity: ...` for one Board's recorded capacity, or null when it is missing or invalid. */
