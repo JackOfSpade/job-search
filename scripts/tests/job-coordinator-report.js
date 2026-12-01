@@ -218,4 +218,37 @@ export default [
       assert.match(read('shared/electron/ipc/jobRoleScreenVerdicts.js'), /const ROLE_SCREEN_VERDICT_MAX_ENTRIES = 50_000;/);
     },
   },
+  {
+    name: 'report build timing: Runtime Identity names the slowest gather steps, sanitizes names, and reports the hand-off and stream read',
+    async run() {
+      const base = { description: 'timing check', filterCode: 'FULL', nodes: [], edges: [], drawings: [], frontEndState: {}, nodeInternals: [], nodeComponentStates: [], eventLogs: [] };
+      const reportTiming = { clickedAt: 1000, gatherMs: 28750, sentAt: 29800, steps: [['nodeComponentStates', 27000], ['reportNodes', 900], ['pointerProbes', 3], ['bad<name>', 5000]] };
+      const report = generateMarkdown({ ...base, reportTiming }, null, { reportBuildTiming: { receivedAt: 29950, evidenceMs: 140 } }).markdown;
+      const bullet = report.split('\n').find(line => line.startsWith('- Report build:'));
+      assert.ok(bullet, 'the bullet is rendered');
+      assert.ok(bullet.includes('window gather 28750 ms (slowest: nodeComponentStates 27000 ms, other 5000 ms, reportNodes 900 ms)'), bullet);
+      assert.ok(!bullet.includes('pointerProbes'), 'only the 3 slowest steps are listed');
+      assert.ok(!bullet.includes('bad<name>'), 'an unsafe step name is not echoed');
+      assert.ok(bullet.includes('handed to app process after 150 ms'), bullet);
+      assert.ok(bullet.includes('coordinator stream read 140 ms'), bullet);
+      assert.match(bullet, /report sections \d+ ms$/);
+      const lines = report.split('\n');
+      const generatedIndex = lines.findIndex(line => line.startsWith('- Report generated:'));
+      assert.equal(lines[generatedIndex + 1], bullet, 'the bullet follows Report generated');
+      const skewed = generateMarkdown({ ...base, reportTiming: { ...reportTiming, steps: [] } }, null, { reportBuildTiming: { receivedAt: 100, evidenceMs: -5 } }).markdown;
+      assert.ok(skewed.includes('handed to app process after 0 ms'), 'negative clock skew clamps to 0');
+      assert.ok(skewed.includes('coordinator stream read 0 ms'), 'negative duration clamps to 0');
+      assert.ok(!skewed.includes('(slowest:'), 'no steps means no slowest list');
+    },
+  },
+  {
+    name: 'report build timing: a payload without reportTiming says the window timing was not recorded',
+    async run() {
+      const base = { description: 'timing check', filterCode: 'FULL', nodes: [], edges: [], drawings: [], frontEndState: {}, nodeInternals: [], nodeComponentStates: [], eventLogs: [] };
+      const report = generateMarkdown(base).markdown;
+      const bullet = report.split('\n').find(line => line.startsWith('- Report build:'));
+      assert.ok(bullet, 'the bullet is always present');
+      assert.match(bullet, /^- Report build: window timing not recorded · coordinator stream read not recorded · report sections \d+ ms$/);
+    },
+  },
 ];

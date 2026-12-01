@@ -50,11 +50,22 @@ export function useIssueReporter({
       return;
     }
     try {
+      // Report-build timing: records where the renderer-side gather spent its
+      // time so a slow "Copy bug report" can be attributed from the report itself.
+      const startedAt = Date.now();
+      const startedPerf = performance.now();
+      const steps = [];
+      const timed = (name, fn) => {
+        const t = performance.now();
+        try { return fn(); }
+        finally { steps.push([name, Math.round(performance.now() - t)]); }
+      };
+
       // Snapshot the viewport so resize/position math can be verified in reports.
       const viewport = getViewport();
 
       // For group nodes (CanvasNode), capture all three size fields separately.
-      const nodeInternals = nodes.map(n => {
+      const nodeInternals = timed('nodeInternals', () => nodes.map(n => {
         return {
           id: n.id,
           type: n.type,
@@ -77,7 +88,7 @@ export function useIssueReporter({
           measured_width:  n.measured?.width,
           measured_height: n.measured?.height,
         };
-      });
+      }));
 
       // Snapshot whether any contenteditable is currently focused. A "save lost
       // my edit" bug is almost always caused by the user pressing Cmd+S while
@@ -182,7 +193,7 @@ export function useIssueReporter({
       // Validate before taking the event snapshot. The warning must be part of
       // THIS report (not merely visible in the next one), so it is recorded
       // before rawLogs/filteredLogs are captured below.
-      const requestedFilter = applyBugReportCode(EventLogger.getLogs(), {}, filterCode);
+      const requestedFilter = timed('eventLogValidate', () => applyBugReportCode(EventLogger.getLogs(), {}, filterCode));
 
       const unknownFilterWarning = requestedFilter.unknownCodes?.length > 0
         ? `ERROR: Bug report filter: unknown code(s): ${requestedFilter.unknownCodes.join(', ')}`
@@ -192,7 +203,7 @@ export function useIssueReporter({
       }
       const rawLogs = EventLogger.getLogs();
       const { filteredLogs: selectedLogs, sectionExclusions, label: filterLabel } =
-        applyBugReportCode(rawLogs, {}, filterCode);
+        timed('eventLogFilter', () => applyBugReportCode(rawLogs, {}, filterCode));
       // A narrow code such as UI+NOPE would otherwise omit the unknown-code
       // warning it just created. Attach the exact last event explicitly so the
       // malformed filter is self-evident in every report mode, even QUICK.
@@ -205,8 +216,8 @@ export function useIssueReporter({
       // job carries a description + résumé) — 150+ of those would blow the report
       // size budget and crowd out the logs. Replace the array with a count; the
       // Node Diagnostics section surfaces `scoredJobs: N` from it.
-      const reportNodes = nodes.map(redactNodeForIssueReport);
-      const nodeComponentStates = EventLogger.getNodeStates();
+      const reportNodes = timed('reportNodes', () => nodes.map(redactNodeForIssueReport));
+      const nodeComponentStates = timed('nodeComponentStates', () => EventLogger.getNodeStates());
 
       // Local AI job state lives on job cards, and the fallback manager drives
       // cards the active React Flow arrays cannot see (collapsed groups,
@@ -237,8 +248,8 @@ export function useIssueReporter({
       // as the FULL Board diagnostic. A flattened id map plus root-only edges
       // cannot prove a nested Board's source relation and can cross-link two
       // imported duplicate ids in sibling groups.
-      const compactBoardTopology = collectCompactJobBoardTopology(nodes, edges);
-      const allJobBoardStates = compactBoardTopology.boards
+      const compactBoardTopology = timed('boardTopology', () => collectCompactJobBoardTopology(nodes, edges));
+      const allJobBoardStates = timed('jobBoardStates', () => compactBoardTopology.boards
         .map(({ node, id, scope, connectedSourceHubIds, renderedCardCount }) => {
           const data = safeReportField(node, 'data');
           const rawClear = safeReportField(data, 'clearProvenance');
@@ -292,7 +303,7 @@ export function useIssueReporter({
             connectedSourceHubIds: [...new Set(connectedSourceHubIds)].slice(0, 25),
             clearProvenance,
           };
-        });
+        }));
       const localApplications = (allNodesDeep || []).flatMap((n) => {
         const localApplication = n?.type === 'jobcard' ? n?.data?.localApplication : null;
         return localApplication?.id ? [{
@@ -325,6 +336,10 @@ export function useIssueReporter({
           };
         });
 
+      const jobCompensationSnapshot = timed('jobCompensationSnapshot', () => collectJobCompensationReport(allNodesDeep, { flat: true }));
+      const officialPostingSnapshot = timed('officialPostingSnapshot', () => collectOfficialPostingReport(allNodesDeep, { flat: true }));
+      const perf = timed('perfDiagnosticsSnapshot', () => perfDiagnosticsSnapshot());
+
       // Build the full payload, then drop sections excluded by the filter code.
       const fullPayload = {
         description,
@@ -352,8 +367,8 @@ export function useIssueReporter({
         imageState,
         issueReporterDraft,
         jobRecoveryOfferStates,
-        jobCompensationSnapshot: collectJobCompensationReport(allNodesDeep, { flat: true }),
-        officialPostingSnapshot: collectOfficialPostingReport(allNodesDeep, { flat: true }),
+        jobCompensationSnapshot,
+        officialPostingSnapshot,
         frontEndState: {
           activeTool,
           placementMode,
@@ -377,7 +392,7 @@ export function useIssueReporter({
         eventLogs: filteredLogs,
         eventHistoryMetadata: EventLogger.getEventHistoryMetadata(),
         lastSaveError: EventLogger.getLastSaveError(),
-        perf: perfDiagnosticsSnapshot(),
+        perf,
         activeEditableText,
       };
 
@@ -386,6 +401,13 @@ export function useIssueReporter({
       for (const section of sectionExclusions) {
         delete payload[section];
       }
+      // Added after the exclusion loop so no filter code can drop it.
+      payload.reportTiming = {
+        clickedAt: startedAt,
+        gatherMs: Math.round(performance.now() - startedPerf),
+        sentAt: Date.now(),
+        steps,
+      };
 
       if (mode === 'clipboard') {
         const res = await window.electronAPI.generateBugReportMarkdown(payload);

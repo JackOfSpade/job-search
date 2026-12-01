@@ -2055,7 +2055,40 @@ function buildAIConfigurationMarkdown() {
   return aiConfigMarkdown;
 }
 
+/** One Runtime Identity bullet saying where this report's own build time went. All inputs are untrusted. */
+function reportBuildBullet(payload, buildTiming, sectionsMs) {
+  const clampMs = (value) => (typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.round(value)) : null);
+  const fmt = (value) => {
+    const clamped = clampMs(value);
+    return clamped === null ? 'not recorded' : `${clamped} ms`;
+  };
+  const tail = `coordinator stream read ${fmt(buildTiming?.evidenceMs)} · report sections ${fmt(sectionsMs)}`;
+  const timing = payload?.reportTiming;
+  if (!timing || typeof timing !== 'object' || Array.isArray(timing)) {
+    return `- Report build: window timing not recorded · ${tail}`;
+  }
+  const steps = (Array.isArray(timing.steps) ? timing.steps.slice(0, 20) : [])
+    .map((step) => {
+      if (!Array.isArray(step)) return null;
+      const ms = clampMs(step[1]);
+      if (ms === null || ms < 1) return null;
+      const name = typeof step[0] === 'string' && /^[A-Za-z0-9 _.-]{1,40}$/.test(step[0]) ? step[0] : 'other';
+      return { name, ms };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.ms - a.ms)
+    .slice(0, 3);
+  const slowest = steps.length > 0 ? ` (slowest: ${steps.map(({ name, ms }) => `${name} ${ms} ms`).join(', ')})` : '';
+  const sentAt = timing.sentAt;
+  const receivedAt = buildTiming?.receivedAt;
+  const handedOff = [sentAt, receivedAt].every((v) => typeof v === 'number' && Number.isFinite(v))
+    ? fmt(receivedAt - sentAt)
+    : 'not recorded';
+  return `- Report build: window gather ${fmt(timing.gatherMs)}${slowest} · handed to app process after ${handedOff} · ${tail}`;
+}
+
 export function generateMarkdown(payload, reportWindowId = null, options = {}) {
+  const sectionsStartedAt = performance.now();
   const { description, nodes, edges, drawings, frontEndState, nodeInternals, nodeComponentStates, mediaState, imageState, lastSaveError, activeEditableText } = payload;
 
   // A filter code (e.g. LEAN) may have dropped whole sections before the payload
@@ -2711,6 +2744,8 @@ Not applicable: this app runs no searches. Its Boards read saved listing streams
     jobSourceHealth = jobSourceHealthAlarmItems(getJobsTelemetryForReport(telemetryOwners, reportWindowId)?.search);
   } catch { jobSourceHealth = []; }
 
+  const reportBuildMarkdown = reportBuildBullet(payload, options?.reportBuildTiming, performance.now() - sectionsStartedAt);
+
   let baseMarkdown = `At the end of your debug, assess whether a new bug-report filter code is needed. This occurs when even if the user used the "FULL" filter code, it would not have been enough reporting data to debug this issue smoothly. Every new diagnostic filter code must be included by FULL; a narrow code may still select just its relevant section.
 
 # Bug Report
@@ -2732,6 +2767,7 @@ ${viewportBlock}
 - Runtime: Electron ${systemInfo.electronVersion || '?'} · Chromium ${systemInfo.chromiumVersion || '?'} · Node ${systemInfo.nodeVersion || '?'}
 - OS release: ${systemInfo.osRelease}
 - Report generated: ${systemInfo.generatedAt} · timezone ${systemInfo.timezone} · UTC offset ${systemInfo.utcOffsetMinutes >= 0 ? '+' : ''}${systemInfo.utcOffsetMinutes} min
+${reportBuildMarkdown}
 ${buildRendererCrashMarkdown(app.getPath('userData'))}${(isFullReport || reportCodes.has('WSIO') || reportCodes.has('SAVE')) ? workspaceIoDiagnosticsMarkdown() : ''}${(isFullReport || reportCodes.has('PERF')) ? performanceDiagnosticsMarkdown(payload.perf) : ''}${buildFreshnessMarkdown}${pointerProbeMarkdown}${persistedWorkspaceMarkdown}${missingPreviewRelinkMarkdown}${activeTasksMarkdown}${aiConfigMarkdown}${jobsConfigMarkdown}${jobCompletionAssessmentMarkdown}${jobBoardDiagnosticsMarkdown}${jobCompensationMarkdown}${officialPostingMarkdown}${officialPostingDiscoveryMarkdown}${nonApiHandoffMarkdown}${(isFullReport || reportCodes.has('CLAUDEPAUSE')) ? claudePauseDiagnosticsMarkdown({ current: claudeUsageLimit() }) : ''}${pasteHandoffMarkdown}${applicationCitationsMarkdown}${applicationCorrectionsMarkdown}${applicationRejectionTextMarkdown}${pasteRejectionTraceMarkdown}${applicationOutputMarkdown}${(isFullReport || reportCodes.has('APPLINK')) ? callReportSource('application', 'savedApplicationLinkDiagnosticsMarkdown') || '' : ''}${jobLinkMarkdown}${jobSearchDateHistoryMarkdown}${jobCoordinatorMarkdown}${jobRecoveryOfferMarkdown}${jobRecoveryMarkdown}${issueReporterDraftMarkdown}${jobsPipelineMarkdown}${sessionPersistenceMarkdown}${jobSessionsMarkdown}${verifyTimingMarkdown}${authWindowMarkdown}${(isFullReport || reportCodes.has('BTABS')) ? browserTabRestoreDiagnosticsMarkdown() : ''}${scraperAdaptationMarkdown}${activeEditableMarkdown}${lastSaveErrorMarkdown}${nodeDiagMarkdown}${mediaMarkdown}${imageMarkdown}
 `;
 
@@ -2776,11 +2812,15 @@ export function registerBugReportHandlers() {
   // maxChars is passed here even though the clipboard path below shares this
   // same generateMarkdown function.
   handleSafe('export-bug-report', async (event, payload) => {
+    const receivedAt = Date.now();
     if (isBackgroundE2E()) return { success: false, canceled: true };
     const descriptionValidation = validateIssueReportDescription(payload?.description);
     if (!descriptionValidation.ok) throw new TypeError(descriptionValidation.error);
     const safePayload = { ...payload, description: descriptionValidation.value };
-    const { markdown: markdownContent } = generateMarkdown(safePayload, event.sender?.id ?? null, await coordinatorEvidenceOptions(safePayload));
+    const evidenceStartedAt = performance.now();
+    const evidenceOptions = await coordinatorEvidenceOptions(safePayload);
+    const evidenceMs = Math.round(performance.now() - evidenceStartedAt);
+    const { markdown: markdownContent } = generateMarkdown(safePayload, event.sender?.id ?? null, { ...evidenceOptions, reportBuildTiming: { receivedAt, evidenceMs } });
 
     const { canceled, filePath } = await dialog.showSaveDialog({
       title: 'Save Bug Report',
@@ -2804,11 +2844,14 @@ export function registerBugReportHandlers() {
   // instead. See shared/electron/ipc/bugReport/reportFile.js for the file lifecycle
   // (retained across app starts, then pruned by age and count retention).
   handleSafe('generate-bug-report-markdown', async (event, payload) => {
+    const receivedAt = Date.now();
     const descriptionValidation = validateIssueReportDescription(payload?.description);
     if (!descriptionValidation.ok) throw new TypeError(descriptionValidation.error);
     const safePayload = { ...payload, description: descriptionValidation.value };
+    const evidenceStartedAt = performance.now();
     const coordinatorEvidence = await coordinatorEvidenceOptions(safePayload);
-    const full = generateMarkdown(safePayload, event.sender?.id ?? null, coordinatorEvidence); // UNCAPPED — the file is the artifact
+    const evidenceMs = Math.round(performance.now() - evidenceStartedAt);
+    const full = generateMarkdown(safePayload, event.sender?.id ?? null, { ...coordinatorEvidence, reportBuildTiming: { receivedAt, evidenceMs } }); // UNCAPPED — the file is the artifact
 
     // Mirror filterSummary.js's own read of these two payload fields (see
     // buildFilterSummaryMarkdown) instead of re-deriving them from inside

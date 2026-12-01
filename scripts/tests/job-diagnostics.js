@@ -6248,9 +6248,13 @@ export default [
       // Save-to-file content exactly, including the oldest event the old capped
       // clipboard path used to shed.
       const savedBody = fs.readFileSync(viaIpc.savedPath, 'utf8');
+      // The "- Report build:" timing line legitimately differs: only the IPC
+      // handler measures its own coordinator read, so compare without it.
+      const withoutBuildLine = text => text.replace(/^- Report build: .*$/mu, '');
       assert(savedBody.includes('IPC EVT 0 ') && savedBody.includes('IPC EVT 2999 ')
-        && savedBody.length === direct.markdown.length,
-      `the saved report file must be the full uncapped report (saved ${savedBody.length} vs direct ${direct.markdown.length})`);
+        && /^- Report build: /mu.test(savedBody)
+        && withoutBuildLine(savedBody).length === withoutBuildLine(direct.markdown).length,
+      `the saved report file must be the full uncapped report (saved ${withoutBuildLine(savedBody).length} vs direct ${withoutBuildLine(direct.markdown).length}, build line excluded)`);
 
       // The load-bearing assertion: generated report content stays file-backed
       // while the intentional description is included in full. A regression
