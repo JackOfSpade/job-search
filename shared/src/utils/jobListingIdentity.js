@@ -65,7 +65,24 @@ export function jobAndVariantKeys(item) {
 // deleted (a Google card later resolves to the employer's page).
 export function boardDeletionKeys(item) {
   const streamKey = item?.listingStreamKey;
-  return [...jobAndVariantKeys(item), ...(typeof streamKey === 'string' && streamKey ? [`stream:${streamKey}`] : [])];
+  const officialKey = officialPostingDeletionKey(item);
+  return [
+    ...jobAndVariantKeys(item),
+    ...(typeof streamKey === 'string' && streamKey ? [`stream:${streamKey}`] : []),
+    ...(officialKey ? [officialKey] : []),
+  ];
+}
+
+// The employer posting a row resolved to. Rows from different sites that share
+// it are one job, so a deleted card also deletes the others. Kept out of
+// dedupKeysFor/jobAndVariantKeys, which seen-history uses too.
+export function officialPostingDeletionKey(item) {
+  const official = item?.officialPosting;
+  if (!official || typeof official !== 'object') return '';
+  if (official.outcome !== 'found' && official.outcome !== 'link-only') return '';
+  if (typeof official.sourceUrl !== 'string' || !official.sourceUrl) return '';
+  const url = normUrl(official.sourceUrl);
+  return url ? `official:${url}` : '';
 }
 
 export function boardDeletedJobKeys(savedKeys, liveCards) {

@@ -26,7 +26,7 @@ import {
 } from '../../shared/src/utils/jobBoardSourceAdmission.js';
 import { terminalJobSearchOutcome } from '../../shared/src/utils/jobBoardPausedSourceContinuation.js';
 import { isJobSearchModuleNode } from '../../shared/src/utils/jobModuleLinks.js';
-import { boardDeletedJobKeys, dropDeletedFromBuild, jobAndVariantKeys, splitBoardDeletedJobs } from '../../shared/src/utils/jobListingIdentity.js';
+import { boardDeletedJobKeys, boardDeletionKeys, dropDeletedFromBuild, jobAndVariantKeys, officialPostingDeletionKey, splitBoardDeletedJobs } from '../../shared/src/utils/jobListingIdentity.js';
 import { planJobCardDeletionCleanup } from '../../shared/src/utils/jobCardDeletionCleanup.js';
 import { discardDeletedJobAnalysisSnapshots } from '../../shared/src/utils/canvasInteractions.js';
 
@@ -388,6 +388,46 @@ export default [
         'Combine reads the listings the user deleted from this Board');
       assert(!boardSource.includes('dismissedJobKeys: dismissedJobKeysAtCombine'),
         'a Combine commit leaves the saved list alone, so a card deleted while it ran is still remembered');
+    },
+  },
+  {
+    name: 'a card deleted from the Board also deletes other rows that resolve to the same employer posting',
+    run: () => {
+      const sourceUrl = 'https://job-boards.greenhouse.io/acme/jobs/123';
+      const board = { id: 'board', type: 'jobboard', data: { dismissedJobKeys: [] } };
+      const glassdoor = { title: 'Engineer', company: 'Acme', source: 'glassdoor', url: 'https://glassdoor.test/job/1',
+        officialPosting: { outcome: 'found', sourceUrl } };
+      const card = { id: 'card', type: 'jobcard', data: { hubId: 'board', ...glassdoor } };
+      const keys = planJobCardDeletionCleanup([card], [board], () => board).boardUpdates[0].stats.dismissedJobKeys;
+      // (a) the employer posting is remembered
+      assert.deepEqual(keys.filter(key => key.startsWith('official:')), [`official:${sourceUrl}`]);
+      assert.equal(officialPostingDeletionKey(glassdoor), `official:${sourceUrl}`);
+      // (b) another site's row for the same employer posting is left out
+      const indeed = { title: 'Software Engineer II', company: 'Acme Corp', source: 'indeed', url: 'https://indeed.test/viewjob?jk=abc',
+        officialPosting: { outcome: 'link-only', sourceUrl } };
+      const split = splitBoardDeletedJobs([indeed], boardDeletedJobKeys(keys, []));
+      assert.deepEqual(split.removed, [indeed]);
+      assert.deepEqual(split.kept, []);
+      // (c) a row whose lookup did not find the posting is kept
+      const notFound = { ...indeed, officialPosting: { outcome: 'not-found', sourceUrl } };
+      assert.deepEqual(splitBoardDeletedJobs([notFound], boardDeletedJobKeys(keys, [])).kept, [notFound]);
+      assert.equal(officialPostingDeletionKey(notFound), '');
+      assert.equal(officialPostingDeletionKey({ officialPosting: { outcome: 'found', sourceUrl: '' } }), '');
+      assert.equal(officialPostingDeletionKey({ officialPosting: { outcome: 'found' } }), '');
+      assert.equal(officialPostingDeletionKey({}), '');
+      // (d) a live card with the same employer posting keeps the row
+      const live = { type: 'jobcard', data: { ...indeed } };
+      const liveKeys = boardDeletedJobKeys(keys, [live]);
+      assert(!liveKeys.includes(`official:${sourceUrl}`), 'a live card un-deletes the employer posting key');
+      assert.deepEqual(splitBoardDeletedJobs([indeed], liveKeys).removed, []);
+      // (e) seen-history keys do not carry the employer posting
+      assert.equal(jobAndVariantKeys(glassdoor).some(key => key.startsWith('official:')), false);
+      assert.equal(boardDeletionKeys(glassdoor).includes(`official:${sourceUrl}`), true);
+      const boardSource = readNodeSource();
+      const researchAt = boardSource.indexOf('union = boardResearch.jobs;');
+      const reapplyAt = boardSource.indexOf('splitBoardDeletedJobs(union, dismissedJobKeysAtCombine)', researchAt);
+      assert(researchAt > 0 && reapplyAt > researchAt,
+        'Combine leaves out rows that share a deleted card\'s employer posting once research has resolved it');
     },
   },
   {

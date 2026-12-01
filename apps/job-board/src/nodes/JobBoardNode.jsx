@@ -2086,7 +2086,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       mergeStats.deletedRemoved = deletedSplit.removed.length;
       // These rows were shown on this Board before the user deleted them, so
       // their Searches still count as shown here.
-      const deletedOriginIdsAtCombine = [...new Set(deletedSplit.removed.map(job => job?.originHubId).filter(Boolean))];
+      let deletedOriginIdsAtCombine = [...new Set(deletedSplit.removed.map(job => job?.originHubId).filter(Boolean))];
       if (deletedSplit.removed.length > 0) {
         EventLogger.log(`[JobBoard] combine left out ${deletedSplit.removed.length} job(s) the user deleted from this Board id=${id} savedKeys=${dismissedJobKeysAtCombine.length}`);
       }
@@ -2148,6 +2148,18 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       });
       if (boardResearch.cancelled) return cancelledOutsideBoard('official-postings');
       union = boardResearch.jobs;
+      // Rows only get their employer posting from the research stage, so a row that
+      // shares a deleted card's employer posting can be left out only now.
+      const officialDeletedSplit = splitBoardDeletedJobs(union, dismissedJobKeysAtCombine);
+      if (officialDeletedSplit.removed.length > 0) {
+        union = officialDeletedSplit.kept;
+        mergeStats.deletedRemoved = (mergeStats.deletedRemoved || 0) + officialDeletedSplit.removed.length;
+        deletedOriginIdsAtCombine = [...new Set([
+          ...deletedOriginIdsAtCombine,
+          ...officialDeletedSplit.removed.map(job => job?.originHubId).filter(Boolean),
+        ])];
+        EventLogger.log(`[JobBoard] combine left out ${officialDeletedSplit.removed.length} job(s) sharing a deleted card's employer posting id=${id}`);
+      }
       const researchRemovedLookups = boardResearch.removedLookups?.length
         ? { sourceRuns: sourceRunsAtCombine, entries: boardResearch.removedLookups } : null;
       if (boardResearch.reusedRemovals) EventLogger.log(`[JobBoard] combine reused ${boardResearch.reusedRemovals} official lookup(s) from rows the previous Combine removed id=${id}`);
