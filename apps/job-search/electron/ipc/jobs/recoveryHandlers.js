@@ -330,6 +330,16 @@ export function registerRecoveryHandlers(ctx) {
               signal,
               maxAgeDays: activeSearchWindow.providerLookbackDays,
               fetchLinkedInJobs,
+              onProgress: ({ completed, total, count, detail }) => {
+                const pageMatch = /\bp(\d+)\b/.exec(String(detail || ''));
+                const pageDetail = pageMatch ? ` · page ${pageMatch[1]}` : '';
+                sendProgress({
+                  nodeId, sourceId: 'linkedin', status: 'searching',
+                  count: Number.isFinite(count) ? count : allLinkedIn.length,
+                  detail: `walking unfinished query ${completed + 1}/${total}${pageDetail}`,
+                  warning: null,
+                });
+              },
               onQueryFinished: async ({ query, index, jobs, pages }) => {
                 // A query that could not be checkpointed is still finished for
                 // this pass; a later Solve may simply walk it again.
@@ -370,7 +380,7 @@ export function registerRecoveryHandlers(ctx) {
             repairJobsMojibake(walked);
             normalizeJobsMarkup(walked);
             const newRows = appendNewSourceRows(allLinkedInRaw, walked, 'linkedin');
-            logger.info(`[Jobs][${nodeId}] LinkedIn Solve walk: ${walk.finishedIndexes.length}/${walkPlan.remaining.length} queries finished, ${walk.items.length} row(s) read, ${newRows.length} new after filters; walkComplete=${walkComplete}`);
+            logger.info(`[Jobs][${nodeId}] LinkedIn Solve walk: ${walk.finishedIndexes.length}/${walkPlan.remaining.length} queries finished, ${walk.items.length} row(s) read, ${newRows.length} new after filters; walkComplete=${walkComplete}; warning=${walk.warning?.code || 'none'}${walk.warning?.evidence ? ` (${String(walk.warning.evidence).slice(0, 200)})` : ''}`);
             if (newRows.length > 0) {
               try {
                 await persistRecoveryPool(allLinkedInRaw, { appendRows: newRows });

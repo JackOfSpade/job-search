@@ -463,6 +463,7 @@ export async function fetchLinkedInJobs(queries, signal = null, maxAgeDays = nul
     const rowsBeforeQuery = allJobs.length;
     const warningBeforeQuery = warning;
     let firstPageUnanswered = false;
+    let ignoredMatchLogged = false;
     let stopReason = null;
     let unproductiveStreak = 0;
     // No user page/row cap is plumbed into this source, so this walk is always
@@ -524,7 +525,11 @@ export async function fetchLinkedInJobs(queries, signal = null, maxAgeDays = nul
 
       // First detected warning wins — the rest of the loop bails. LinkedIn is
       // a heavy anti-bot source so if page 0 is blocked, page 1 will be too.
-      if (r.warning && !warning) warning = r.warning;
+      // An OK page's warning comes from a body-text pattern match, which an
+      // ordinary job title or company name can trip. It is adopted only once
+      // the page is known to hold no cards (below); every other response adopts
+      // it here, as before.
+      if (r.warning && !warning && !r.ok) warning = r.warning;
       if (abortedDuringFetch(signal, r)) { stopReason = 'aborted'; break; }
       if (isLinkedInGuestPageLimit(r, start)) {
         logger.info(`[LinkedIn API] Query ${qi + 1}/${queryList.length} reached the guest page limit at page ${pageIndex}`);
@@ -542,6 +547,7 @@ export async function fetchLinkedInJobs(queries, signal = null, maxAgeDays = nul
       if (!html || html.trim().length < 50) {
         // An empty FIRST page may be a soft block rather than "no results".
         if (start === 0) firstPageUnanswered = true;
+        if (r.warning && !warning) warning = r.warning;
         stopReason = 'empty-response';
         break;
       }
@@ -625,6 +631,18 @@ export async function fetchLinkedInJobs(queries, signal = null, maxAgeDays = nul
           });
         } catch {
           // Skip malformed cards
+        }
+      }
+
+      if (r.warning) {
+        if (cardsOnPage > 0) {
+          // A page that served real cards is not a wall; the match is job-card text.
+          if (!ignoredMatchLogged) {
+            ignoredMatchLogged = true;
+            logger.info(`[LinkedIn API] Query ${qi + 1}/${queryList.length} page ${pageIndex}: ignored a body-text anti-bot match on a page that served ${cardsOnPage} card(s) — ${r.warning.code}: ${String(r.warning.evidence || '').slice(0, 120)}`);
+          }
+        } else if (!warning) {
+          warning = r.warning;
         }
       }
 

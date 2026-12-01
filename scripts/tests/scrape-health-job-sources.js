@@ -520,6 +520,51 @@ export default [
     },
   },
   {
+    name: 'LinkedIn walk: an anti-bot text match on an OK page that served cards is ignored, so every query finishes and the walk carries no warning',
+    async run() {
+      const requested = [];
+      const finished = [];
+      const result = await withFetch((url) => {
+        const params = new URL(url).searchParams;
+        const keywords = params.get('keywords');
+        const start = params.get('start');
+        requested.push(`${keywords}@${start}`);
+        if (keywords === 'a') return respond(start === '0' ? `${cards(25)}\n<p>Access Denied Inc</p>` : '');
+        return respond(start === '0' ? cards(3, 500) : '');
+      }, () => fetchLinkedInJobs(['a', 'b'], null, 7, 'Toronto', null, {
+        requestPacing: () => ({ delayDue: false }),
+        onQueryFinished: async (entry) => { finished.push(entry.query); },
+      }));
+      assert.equal(result.warning, null, 'card text that trips a body pattern is not a wall');
+      assert.deepEqual(result.finishedQueries, ['a', 'b']);
+      assert.deepEqual(finished, ['a', 'b'], 'both queries were checkpointed');
+      assert.ok(requested.includes('b@0'), 'the walk went on to the second query');
+      assert.equal(result.items.length, 28);
+      assert.ok(result.items.some(job => job.title === 'Engineer 0'), 'rows of the first query are kept');
+      assert.ok(result.items.some(job => job.title === 'Engineer 500'), 'rows of the second query are kept');
+    },
+  },
+  {
+    name: 'LinkedIn walk: an anti-bot text match on an OK page with no cards is still a wall and stops the walk before the next query',
+    async run() {
+      const requested = [];
+      const finished = [];
+      const wall = '<html><body><p>Access Denied. Your request was blocked, please verify that you are human.</p></body></html>';
+      const result = await withFetch((url) => {
+        const params = new URL(url).searchParams;
+        requested.push(`${params.get('keywords')}@${params.get('start')}`);
+        return respond(wall);
+      }, () => fetchLinkedInJobs(['a', 'b'], null, 7, 'Toronto', null, {
+        requestPacing: () => ({ delayDue: false }),
+        onQueryFinished: async (entry) => { finished.push(entry.query); },
+      }));
+      assert.notEqual(result.warning, null, 'a served wall with no cards is adopted');
+      assert.deepEqual(requested, ['a@0'], 'query b is never started');
+      assert.deepEqual(result.finishedQueries, []);
+      assert.deepEqual(finished, []);
+    },
+  },
+  {
     name: 'LinkedIn checkpoint: Pause after one finished query stages that query terminal at its run position and stages nothing else',
     async run() {
       const controller = new AbortController();

@@ -846,6 +846,39 @@ export default [
     },
   },
   {
+    name: 'LinkedIn walk resume forwards the fetcher\'s page progress against its own plan and survives a throwing listener',
+    async run() {
+      const plan = { remaining: [{ query: 'b', index: 1, location: '' }, { query: 'c', index: 2, location: '' }], total: 5 };
+      const received = [];
+      let fetcherSawFunction = false;
+      await runLinkedInWalkResume({
+        plan,
+        onProgress: payload => { received.push(payload); },
+        fetchLinkedInJobs: async (_queries, _signal, _age, _location, progress) => {
+          fetcherSawFunction = typeof progress === 'function';
+          progress({ completed: 1, total: 2, count: 5, detail: 'q2/2 · p3' });
+          return { items: [], warning: null, cancelled: false };
+        },
+      });
+      assert.equal(fetcherSawFunction, true, 'the fetcher receives a progress callback');
+      assert.equal(received.length, 1);
+      assert.equal(received[0].completed, 1);
+      assert.equal(received[0].total, plan.remaining.length);
+      assert.equal(received[0].count, 5);
+      assert.equal(received[0].detail, 'q2/2 · p3');
+
+      const survived = await runLinkedInWalkResume({
+        plan,
+        onProgress: () => { throw new Error('listener failed'); },
+        fetchLinkedInJobs: async (_queries, _signal, _age, _location, progress) => {
+          progress({ completed: 0, total: 2, count: 0, detail: 'q1/2' });
+          return { items: [], warning: null, cancelled: false };
+        },
+      });
+      assert.equal(survived.walkComplete, false, 'a throwing listener does not abort the walk');
+    },
+  },
+  {
     name: 'Appending walked LinkedIn rows drops listings the pool already holds and repeats among the new rows',
     run() {
       const known = row('linkedin', { url: 'https://linkedin.test/known' });

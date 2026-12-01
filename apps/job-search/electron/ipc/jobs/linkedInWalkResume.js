@@ -46,7 +46,7 @@ export function linkedInWalkResumePlan({ manifest, jobRunId } = {}) {
  * `walkComplete` is true only when nothing blocked or cancelled the pass and
  * every planned query finished.
  */
-export async function runLinkedInWalkResume({ plan, signal = null, maxAgeDays = null, fetchLinkedInJobs, onQueryFinished = null } = {}) {
+export async function runLinkedInWalkResume({ plan, signal = null, maxAgeDays = null, fetchLinkedInJobs, onQueryFinished = null, onProgress = null } = {}) {
   const remaining = Array.isArray(plan?.remaining) ? plan.remaining : [];
   if (remaining.length === 0) return { items: [], warning: null, finishedIndexes: [], walkComplete: true };
 
@@ -57,7 +57,15 @@ export async function runLinkedInWalkResume({ plan, signal = null, maxAgeDays = 
     signal,
     maxAgeDays,
     remaining[0].location || '',
-    null,
+    typeof onProgress === 'function'
+      ? (payload) => {
+        try {
+          onProgress({ ...payload, completed: Math.floor(Number(payload?.completed) || 0), total: remaining.length });
+        } catch {
+          // Progress is diagnostics-only — never let it break the walk.
+        }
+      }
+      : null,
     {
       locations: remaining.map(entry => entry.location),
       onQueryFinished: async ({ queryIndex, query, jobs, pages }) => {
