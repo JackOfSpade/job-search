@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { atomicWriteJson } from '../../../../shared/electron/utils/pathSafety.js';
+import { assertImprovementFolderWritable } from '../../../../shared/electron/bigquery/improvementFolderGuard.js';
 
 export const WATCH_READY_OCCURRENCES = 3;
 // Below one correction in six reviewed bundles the pattern reads as variation.
@@ -35,6 +36,7 @@ export async function readWatchlist(root) {
 }
 
 async function writeWatchlist(root, list) {
+  assertImprovementFolderWritable(root);
   const target = watchFile(root);
   await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
   await atomicWriteJson(target, list, { mode: 0o600, pretty: true, ensureDir: false });

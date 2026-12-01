@@ -22,6 +22,7 @@ import bigquery_record_set from './tests/bigquery-record-set.js';
 import bigquery_quit_progress from './tests/bigquery-quit-progress.js';
 import bigquery_quit_log from './tests/bigquery-quit-log.js';
 import bigquery_seen_history from './tests/bigquery-seen-history.js';
+import bigquery_improvement_folder from './tests/bigquery-improvement-folder.js';
 import bigquery_board_listings from './tests/bigquery-board-listings.js';
 import bigquery_query_shape from './tests/bigquery-query-shape.js';
 import bigquery_run_telemetry from './tests/bigquery-run-telemetry.js';
@@ -361,6 +362,7 @@ const testGroups = [
   ['bigquery-quit-progress.js', bigquery_quit_progress],
   ['bigquery-quit-log.js', bigquery_quit_log],
   ['bigquery-seen-history.js', bigquery_seen_history],
+  ['bigquery-improvement-folder.js', bigquery_improvement_folder],
   ['bigquery-board-listings.js', bigquery_board_listings],
   ['bigquery-query-shape.js', bigquery_query_shape],
   ['bigquery-run-telemetry.js', bigquery_run_telemetry],

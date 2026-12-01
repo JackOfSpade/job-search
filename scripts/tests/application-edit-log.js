@@ -234,8 +234,10 @@ export default [{
     const stateOf = async () => JSON.parse(await fs.readFile(path.join(root, 'application-improvement/state.json'), 'utf8'));
     const notes = 'Dropped the Kite project because it repeats the platform bullet.';
     try {
-      assert.equal(await logBundleEditNotes({ root, workspaceDir, editNotes: notes }), null, 'a workspace with no pair returns null');
-      assert.deepEqual(await bundleEditNotes({ root, workspaceDir }), { editNotes: '', editNotesAt: null });
+      // No pair yet: the notes are kept as an unmatched save, never dropped.
+      assert.equal((await logBundleEditNotes({ root, workspaceDir, editNotes: notes })).unmatched, true);
+      assert.equal((await bundleEditNotes({ root, workspaceDir })).editNotes, notes);
+      assert.equal((await stateOf()).unmatchedSaves[0].editNotes, notes);
 
       await logGeneratedBundle({ root, workspaceDir, html: html('<p>alpha one</p>', '<p>letter one</p>'), posting: 'Notes posting', appVersion: 'test' });
       await logSavedBundle({ root, workspaceDir, html: html('<p>alpha one revised</p>', '<p>letter one</p>') });
@@ -369,5 +371,66 @@ export default [{
       else process.env.IC_APPLICATION_MODEL_FILE = priorModelFile;
       await fs.rm(root, { recursive: true, force: true });
     }
+  },
+}, {
+  name: 'application edits: an unreadable model label never archives pairs or resets the counter, and status leaves the file alone',
+  run: async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-edit-log-unreadable-'));
+    const workspaceDir = path.join(root, 'workspace');
+    const stateFile = path.join(root, 'application-improvement/state.json');
+    const priorModelFile = process.env.IC_APPLICATION_MODEL_FILE;
+    try {
+      const modelFile = path.join(root, 'model.json');
+      await fs.writeFile(modelFile, '{"label":"synthetic-current-model"}');
+      process.env.IC_APPLICATION_MODEL_FILE = modelFile;
+      await logGeneratedBundle({ root, workspaceDir, html: html('<p>one</p>', '<p>letter</p>'), posting: 'Unreadable label fixture', appVersion: 'test' });
+      const before = await fs.readFile(stateFile, 'utf8');
+      const beforeMtime = (await fs.stat(stateFile)).mtimeMs;
+      // A status run from another folder cannot find the label file.
+      process.env.IC_APPLICATION_MODEL_FILE = path.join(root, 'missing', 'application-model.json');
+      const status = await improvementStatus(root);
+      assert.equal(status.modelLabel, 'synthetic-current-model', 'the stored label stands');
+      await generationGateInputs(root);
+      assert.equal(await fs.readFile(stateFile, 'utf8'), before, 'the stored state is unchanged');
+      assert.equal((await fs.stat(stateFile)).mtimeMs, beforeMtime, 'a status read does not rewrite the file');
+      await assert.rejects(fs.readdir(path.join(root, 'application-improvement/archive')), { code: 'ENOENT' }, 'nothing is archived');
+    } finally {
+      if (priorModelFile === undefined) delete process.env.IC_APPLICATION_MODEL_FILE;
+      else process.env.IC_APPLICATION_MODEL_FILE = priorModelFile;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+}, {
+  name: 'application edits: a save or notes for a bundle with no record are kept as an unmatched save, never dropped',
+  run: async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-edit-log-unmatched-'));
+    const workspaceDir = path.join(root, 'no-record');
+    const stateFile = path.join(root, 'application-improvement/state.json');
+    try {
+      assert.equal(await logSavedBundle({ root, workspaceDir, html: html('<p>resume</p>', '<p>edited letter</p>'), editNotes: 'Plainer opening.', editNotesDocument: 'cover' }), null);
+      let state = JSON.parse(await fs.readFile(stateFile, 'utf8'));
+      assert.equal(state.pairs.length, 0, 'no record is invented');
+      assert.equal(state.unmatchedSaves.length, 1);
+      const [entry] = state.unmatchedSaves;
+      assert.equal(entry.workspaceDir, path.resolve(workspaceDir));
+      assert.match(JSON.stringify(entry.saved), /edited letter/, 'the saved document is kept');
+      assert.equal(entry.editNotesByDocument.cover, 'Plainer opening.', 'the notes are kept');
+
+      const notesOnly = await logBundleEditNotes({ root, workspaceDir, editNotes: 'Shorter close.', document: 'resume' });
+      assert.equal(notesOnly.editNotes, 'Shorter close.', 'the notes box keeps what was typed');
+      assert.equal(notesOnly.unmatched, true);
+      const readBack = await bundleEditNotes({ root, workspaceDir });
+      assert.equal(readBack.editNotesByDocument.cover, 'Plainer opening.');
+      assert.equal(readBack.editNotesByDocument.resume, 'Shorter close.');
+
+      await logSavedBundle({ root, workspaceDir, html: html('<p>resume</p>', '<p>edited again</p>') });
+      state = JSON.parse(await fs.readFile(stateFile, 'utf8'));
+      assert.equal(state.unmatchedSaves.length, 1, 'one entry per bundle');
+      assert.match(JSON.stringify(state.unmatchedSaves[0].saved), /edited again/, 'the latest save wins');
+      assert.equal(state.unmatchedSaves[0].editNotesByDocument.cover, 'Plainer opening.', 'earlier notes survive a later save');
+      const status = await improvementStatus(root);
+      assert.equal(status.unmatchedSaves, 1);
+      assert.equal(status.count, 0, 'an unmatched save never makes a session due on its own');
+    } finally { await fs.rm(root, { recursive: true, force: true }); }
   },
 }];

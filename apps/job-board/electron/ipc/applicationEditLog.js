@@ -6,20 +6,31 @@ import { JSDOM } from 'jsdom';
 import { careerImportReview, careerImportStatus } from '../../../../shared/electron/ipc/careerImportLog.js';
 import { watchlistStatus } from './applicationWatchlist.js';
 import { sha256Hex } from '../../../../shared/electron/utils/sha256Hex.js';
+import { assertImprovementFolderWritable } from '../../../../shared/electron/bigquery/improvementFolderGuard.js';
+import { logger } from '../../../../shared/electron/logger.js';
 
 const MAX_PAIRS = 100;
+// Saves and notes for a bundle with no record (pruned past MAX_PAIRS, logged
+// before logging existed, or lost as on 2026-12-01) are kept here, one entry
+// per workspace, instead of being dropped without a word.
+const MAX_UNMATCHED = 50;
 const SUMMARY_AGE_MS = 183 * 24 * 60 * 60 * 1000;
 let queue = Promise.resolve();
 
-export function modelLabel() {
+const UNREADABLE_LABEL = 'unspecified';
+
+/** The configured label, or null when config/application-model.json cannot be read. */
+function configuredModelLabel() {
   const file = process.env.IC_APPLICATION_MODEL_FILE || (process.resourcesPath && fs.existsSync(path.join(process.resourcesPath, 'config/application-model.json'))
     ? path.join(process.resourcesPath, 'config/application-model.json')
     : path.join(process.cwd(), 'config/application-model.json'));
   try {
     const label = JSON.parse(fs.readFileSync(file, 'utf8')).label;
-    return typeof label === 'string' && label.trim() ? label.trim().slice(0, 120) : 'unspecified';
-  } catch { return 'unspecified'; }
+    return typeof label === 'string' && label.trim() ? label.trim().slice(0, 120) : null;
+  } catch { return null; }
 }
+
+export function modelLabel() { return configuredModelLabel() ?? UNREADABLE_LABEL; }
 
 function storePath(root) { return path.join(root, 'application-improvement'); }
 function stateFile(root) { return path.join(storePath(root), 'state.json'); }
@@ -36,6 +47,7 @@ async function read(root) {
   catch (error) { if (error?.code === 'ENOENT') return blank(modelLabel()); throw error; }
 }
 async function write(root, state) {
+  assertImprovementFolderWritable(root);
   const dir = storePath(root);
   await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
   const frozen = path.join(dir, 'frozen-regression.json');
@@ -364,8 +376,11 @@ export async function generationGateInputs(root) {
 }
 
 async function alignModel(root, state) {
-  const label = modelLabel();
-  if (state.modelLabel === label) return state;
+  const label = configuredModelLabel();
+  // A label file that cannot be read (a CLI run from another folder, a missing
+  // config) is not a model change: archiving the pairs and zeroing the counter
+  // on it would wipe a session's evidence (2026-12-01).
+  if (label === null || state.modelLabel === label) return state;
   if (state.pairs?.length) {
     const archive = path.join(storePath(root), 'archive');
     await fs.promises.mkdir(archive, { recursive: true, mode: 0o700 });
@@ -375,6 +390,7 @@ async function alignModel(root, state) {
 }
 function prune(state) {
   state.pairs = (state.pairs || []).slice(-MAX_PAIRS);
+  if (Array.isArray(state.unmatchedSaves)) state.unmatchedSaves = state.unmatchedSaves.slice(-MAX_UNMATCHED);
   state.summaries = (state.summaries || []).filter(row => Date.parse(row.at) >= Date.now() - SUMMARY_AGE_MS);
   return state;
 }
@@ -469,7 +485,13 @@ export async function logBundleEditNotes({ root, workspaceDir, editNotes, docume
   return serialize(async () => {
     const state = await alignModel(root, await read(root));
     const pair = state.pairs.findLast(item => item.workspaceId === idFor(workspaceDir));
-    if (!pair) return null;
+    if (!pair) {
+      const entry = keepUnmatched(state, workspaceDir, {});
+      const text = applyEditNotes(entry, editNotes, document);
+      await write(root, prune(state));
+      warnUnmatched(workspaceDir, 'edit notes');
+      return { editNotes: text, ...(document ? { document } : {}), unmatched: true };
+    }
     const text = applyEditNotes(pair, editNotes, document);
     await write(root, state);
     return { editNotes: text, ...(document ? { document } : {}) };
@@ -479,7 +501,8 @@ export async function logBundleEditNotes({ root, workspaceDir, editNotes, docume
 export async function bundleEditNotes({ root, workspaceDir }) {
   return serialize(async () => {
     const state = await read(root);
-    const pair = (state.pairs || []).findLast(item => item.workspaceId === idFor(workspaceDir));
+    const pair = (state.pairs || []).findLast(item => item.workspaceId === idFor(workspaceDir))
+      ?? (state.unmatchedSaves || []).findLast(item => item.workspaceId === idFor(workspaceDir));
     if (!pair || state.modelLabel !== modelLabel()) return { editNotes: '', editNotesAt: null };
     return {
       editNotes: typeof pair.editNotes === 'string' ? pair.editNotes : '',
@@ -489,11 +512,34 @@ export async function bundleEditNotes({ root, workspaceDir }) {
   });
 }
 
+/** The workspace's unmatched-save entry, updated in place and moved to the end. */
+function keepUnmatched(state, workspaceDir, fields) {
+  const workspaceId = idFor(workspaceDir);
+  const list = Array.isArray(state.unmatchedSaves) ? state.unmatchedSaves : [];
+  const previous = list.find(item => item.workspaceId === workspaceId);
+  const entry = { ...(previous || {}), workspaceId, workspaceDir: path.resolve(workspaceDir), at: new Date().toISOString() };
+  for (const [key, value] of Object.entries(fields)) if (value !== undefined) entry[key] = value;
+  state.unmatchedSaves = [...list.filter(item => item.workspaceId !== workspaceId), entry];
+  return entry;
+}
+
+function warnUnmatched(workspaceDir, what) {
+  logger.info(`[ApplicationEdits] ${what} for ${path.resolve(workspaceDir)} kept as an unmatched save: the improvement log has no record of this bundle.`);
+}
+
 export async function logSavedBundle({ root, workspaceDir, html, letterRemoved = false, editNotes, editNotesDocument }) {
   return serialize(async () => {
     const state = await alignModel(root, await read(root));
     const pair = state.pairs.findLast(item => item.workspaceId === idFor(workspaceDir));
-    if (!pair) return null; // Legacy workspaces have no generated baseline.
+    if (!pair) {
+      // No generated baseline to compare with: keep the saved document and any
+      // notes for the session, and say so, rather than drop them.
+      const entry = keepUnmatched(state, workspaceDir, { saved: documentSnapshot(html), letterRemoved: letterRemoved || undefined });
+      if (typeof editNotes === 'string') applyEditNotes(entry, editNotes, editNotesDocument);
+      await write(root, prune(state));
+      warnUnmatched(workspaceDir, typeof editNotes === 'string' && editNotes.trim() ? 'saved application and edit notes' : 'saved application');
+      return null;
+    }
     const id = pair.id;
     const at = new Date().toISOString();
     pair.saved = documentSnapshot(html);
@@ -550,8 +596,9 @@ export function recurringEditSections(state, { window = RECURRING_WINDOW, min = 
 
 export async function improvementStatus(root) {
   return serialize(async () => {
-    const state = await alignModel(root, await read(root));
-    await write(root, state);
+    const stored = await read(root);
+    const state = await alignModel(root, stored);
+    if (state !== stored) await write(root, state);
     const count = reviewableBundleCount(state);
     const recurring = recurringEditSections(state);
     const gate = normalizeGate(state.generationGate);
@@ -561,7 +608,8 @@ export async function improvementStatus(root) {
     const careerDataHistory = await careerImportStatus(root);
     // A damaged watch list must not hide the counter; the session CLI reports the parse error itself.
     const watchlist = await watchlistStatus(root).catch(() => ({ unreadable: true }));
-    return { count, bundlesSinceSession: state.countSinceSession || 0, due: count >= SESSION_DUE_COUNT, earlyDue: recurring.length > 0, recurring, modelLabel: state.modelLabel, generationGate, careerDataHistory, watchlist };
+    const unmatchedSaves = (state.unmatchedSaves || []).length;
+    return { count, bundlesSinceSession: state.countSinceSession || 0, unmatchedSaves, due: count >= SESSION_DUE_COUNT, earlyDue: recurring.length > 0, recurring, modelLabel: state.modelLabel, generationGate, careerDataHistory, watchlist };
   });
 }
 

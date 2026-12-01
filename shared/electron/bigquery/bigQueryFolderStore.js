@@ -7,7 +7,8 @@
  *            it is not on disk, it is rebuilt from BigQuery: the newest version
  *            of every file in the `folder_files` table, plus versions still waiting in
  *            the outbox. A folder already on disk (another app has it open, or
- *            a crash left it) is used as it is.
+ *            a crash left it) is used as it is; files written into a folder
+ *            nobody held are not (see stray files below).
  *   release  at quit, the last app with the folder open pushes once: every file
  *            that changed since the version BigQuery holds, and a tombstone for
  *            every file removed. The local copy is deleted only after BigQuery
@@ -25,9 +26,10 @@
  *   - `hydrating` and `deleting` in the state file let an open recover from a
  *     crash part way through a rebuild or the delete (G1.2, G1.3);
  *   - push confirmation is pruned by store and the rows' recorded_at range (G1.4);
- *   - a spec with `mergeStray` treats files found after the last holder pushed
- *     and deleted everything (`cleared`, no lease, nothing half done) as written
- *     by a process that held no lease: it rebuilds and folds them in (G0.2);
+ *   - files found after the last holder pushed and deleted everything
+ *     (`cleared`, no lease, nothing half done) were written by a process that
+ *     held no lease: a spec with `mergeStray` rebuilds and folds them in (G0.2);
+ *     any other spec keeps them beside the state file and rebuilds from BigQuery;
  *   - a release deletes the local copy only when every file still matches what
  *     BigQuery holds, so the next start never sees half a folder.
  */
@@ -430,7 +432,7 @@ function isStray(state) {
 
 /**
  * Open a folder for this process (see the header). Resolves to
- * { store, source: 'bigquery' | 'bigquery+stray' | 'disk' | 'shared', files }; throws when the
+ * { store, source: 'bigquery' | 'bigquery+stray' | 'bigquery+stray-kept' | 'disk' | 'shared', files }; throws when the
  * BigQuery read fails, so the caller never works on an empty stand-in.
  */
 export async function openBigQueryFolder(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, app = null, log = () => {} } = {}) {
@@ -472,8 +474,32 @@ export async function openBigQueryFolder(spec, { client, pid = process.pid, isAl
         await hydrate(spec, client, { only: restore, beforeWrite: async (rels) => { state.hydrating = { files: rels }; await writeState(file, state); } });
         delete state.hydrating;
         source = 'disk';
-      } else if (local.size && !(stray && typeof spec.mergeStray === 'function')) source = 'disk';
-      else if (local.size) {
+      } else if (local.size && !stray) source = 'disk';
+      else if (local.size && typeof spec.mergeStray !== 'function') {
+        // Files found after the last holder pushed and deleted everything were
+        // written by a process that held no lease. Without a merge rule they
+        // are not the folder: using them as it is made the next quit push them
+        // and delete every other file (2026-12-01, the improvement folder lost
+        // its counter, watch list and archives). They are kept beside the state
+        // file and the folder is rebuilt from BigQuery.
+        const strayFiles = new Map();
+        for (const [rel, full] of local) {
+          const data = await fs.promises.readFile(full).catch(() => null);
+          if (data) strayFiles.set(rel, data);
+        }
+        // BigQuery is read before the stray files are touched: a failed read leaves them in place.
+        const fromBigQuery = await readBigQueryFolderFiles(spec, { client });
+        const aside = `${file}.stray-${now()}`;
+        await writeFileAtomic(aside, `${JSON.stringify(Object.fromEntries([...strayFiles].map(([rel, data]) => [rel, Buffer.from(data).toString('base64')])))}\n`);
+        log(`[bigquery] ${spec.store}: ${[...strayFiles.keys()].join(', ')} was written by a process that did not open the store; kept in ${aside} and rebuilt from BigQuery.`);
+        state.hydrating = { files: [...new Set([...strayFiles.keys(), ...fromBigQuery.keys()])] };
+        await writeState(file, state);
+        for (const rel of strayFiles.keys()) await removeRel(spec, rel);
+        state.manifest = await writeFolderFiles(spec, fromBigQuery);
+        delete state.hydrating;
+        state.hydratedAt = now();
+        source = 'bigquery+stray-kept';
+      } else if (local.size) {
         // G0.2: rebuild, then fold the stray files in with the store's own merge rule.
         const strayFiles = new Map();
         for (const [rel, full] of local) {

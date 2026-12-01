@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ensureDirectoryWithinRoot } from '../utils/pathSafety.js';
+import { assertImprovementFolderWritable } from '../bigquery/improvementFolderGuard.js';
 import { careerSnapshotStorageRoot, readCareerSnapshot, readPinnedCareerSnapshot } from './careerSnapshot.js';
 
 const sha = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -63,6 +64,7 @@ async function read(root) {
 }
 
 async function write(root, state) {
+  assertImprovementFolderWritable(root);
   const directory = await directoryFor(root, true);
   const temporary = path.join(directory, `.career-imports-${crypto.randomUUID()}.tmp`);
   let handle;
