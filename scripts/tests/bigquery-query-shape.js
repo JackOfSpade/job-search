@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { buildBigQueryRow, configureBigQueryOutbox, enqueueBigQueryRows, flushBigQueryBuffer, flushBigQueryOutbox } from '../../shared/electron/bigquery/bigQueryOutbox.js';
 import { fileRows } from '../../shared/electron/bigquery/bigQueryMirror.js';
 import { BIGQUERY_TABLES, FOLDER_FILES_TABLE, bigQueryTableForRow } from '../../shared/electron/bigquery/bigQueryTables.js';
-import { createBigQueryClient, DEFAULT_MAX_BYTES_BILLED, MANUAL_MAX_BYTES_BILLED } from '../../shared/electron/bigquery/bigQueryClient.js';
+import { BigQuery, BigQueryDate, BigQueryTimestamp } from '@google-cloud/bigquery';
+import { bindTypedParams, createBigQueryClient, DEFAULT_MAX_BYTES_BILLED, MANUAL_MAX_BYTES_BILLED } from '../../shared/electron/bigquery/bigQueryClient.js';
 import { LISTING_ARCHIVE_SQL, LISTING_COVERAGE_SQL, onArchiveAppend, queryListingArchive, queryListingCoverage, queryListingCoverageSnapshot } from '../../shared/electron/bigquery/listingArchiveStore.js';
 import { openBigQueryFolder, releaseBigQueryFolder } from '../../shared/electron/bigquery/bigQueryFolderStore.js';
 import { forgetBigQueryRecordSet, openBigQueryRecordSet, releaseBigQueryRecordSet } from '../../shared/electron/bigquery/bigQueryRecordSet.js';
@@ -429,6 +430,64 @@ export default [{
       const text = fs.readFileSync(path.join(REPO, rel), 'utf8');
       assert.equal((text.match(/client\.query\(\{/g) || []).length, (text.match(/maximumBytesBilled: MANUAL_MAX_BYTES_BILLED/g) || []).length, `${rel}: every direct query is capped`);
     }
+  },
+}, {
+  name: 'query shape: query() and queryPages() wrap DATE and TIMESTAMP string params, which the library otherwise binds so they match nothing',
+  async run() {
+    const jobs = [];
+    const bigquery = {
+      async createQueryJob(options) {
+        jobs.push(options);
+        return [{
+          async getMetadata() { return [{ statistics: { totalBytesProcessed: '1' } }]; },
+          async getQueryResults() { return [[{ row: '{}' }], null]; },
+        }];
+      },
+    };
+    const client = createBigQueryClient({ bigquery });
+    const sql = 'SELECT 1 FROM t WHERE DATE(recorded_at) IN UNNEST(@days) AND id IN UNNEST(@ids)';
+    const assertBound = (options, days) => {
+      const bound = options.params.days[0];
+      assert.notEqual(typeof bound, 'string');
+      assert.ok(bound instanceof BigQueryDate, 'the day reaches createQueryJob as a BigQueryDate');
+      assert.equal(bound.value, '2026-11-30');
+      assert.deepEqual(options.params.ids, ['a']);
+      assert.deepEqual(options.types, { days: ['DATE'], ids: ['STRING'] });
+      assert.deepEqual(days, ['2026-11-30'], 'the caller\'s array still holds the string');
+    };
+    const days = ['2026-11-30'];
+    const params = { days, ids: ['a'] };
+    await client.query({ query: sql, params, types: { days: ['DATE'], ids: ['STRING'] } });
+    assertBound(jobs[0], days);
+    assert.equal(params.days, days, 'the caller\'s params object is not rewritten');
+    assert.equal(typeof params.days[0], 'string');
+
+    const pagesDays = ['2026-11-30'];
+    await client.queryPages({ query: sql, params: { days: pagesDays, ids: ['a'] }, types: { days: ['DATE'], ids: ['STRING'] }, onPage: async () => {} });
+    assertBound(jobs[1], pagesDays);
+
+    const since = '2026-11-30T12:00:00.000Z';
+    await client.query({ query: 'SELECT @since', params: { since, other: '2026-11-30' }, types: { since: 'TIMESTAMP', other: 'STRING' } });
+    assert.ok(jobs[2].params.since instanceof BigQueryTimestamp, 'a scalar TIMESTAMP string is wrapped');
+    assert.equal(jobs[2].params.since.value, since);
+    assert.equal(jobs[2].params.other, '2026-11-30', 'a STRING param is untouched');
+
+    // The helper alone: untyped params, other types, non-strings and wrapped values pass through.
+    const wrapped = BigQuery.date('2026-11-30');
+    const input = { untyped: '2026-11-30', wrapped, none: null, count: 3, list: [wrapped, '2026-12-01'], text: '2026-11-30' };
+    const types = { wrapped: 'DATE', none: 'DATE', count: 'INT64', list: ['DATE'], text: 'STRING' };
+    const output = bindTypedParams(input, types, BigQuery);
+    assert.notEqual(output, input);
+    assert.equal(output.untyped, '2026-11-30');
+    assert.equal(output.wrapped, wrapped);
+    assert.equal(output.none, null);
+    assert.equal(output.count, 3);
+    assert.equal(output.text, '2026-11-30');
+    assert.equal(output.list[0], wrapped);
+    assert.ok(output.list[1] instanceof BigQueryDate);
+    assert.equal(output.list[1].value, '2026-12-01');
+    assert.equal(input.list[1], '2026-12-01', 'the input array is not mutated');
+    assert.equal(bindTypedParams(input, undefined, BigQuery), input, 'no types: params returned as-is');
   },
 }, {
   name: 'query shape: a normal folder release and a normal record-set release each send exactly one confirmation query',

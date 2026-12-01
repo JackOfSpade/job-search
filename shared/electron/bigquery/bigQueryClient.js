@@ -18,6 +18,30 @@ import { clearBigQuerySchemaVersions, readBigQuerySchemaVersions, recordBigQuery
 export const DEFAULT_MAX_BYTES_BILLED = 2 * 1024 ** 3; // 2 GiB: runtime reads.
 export const MANUAL_MAX_BYTES_BILLED = 5 * 1024 ** 3; // 5 GiB: backfill, moves and other manual scripts pass it explicitly.
 
+/**
+ * Params for createQueryJob with DATE / TIMESTAMP string values wrapped as
+ * BigQuery.date / BigQuery.timestamp: the library binds plain strings typed
+ * DATE or TIMESTAMP in a way that matches nothing. Scalar ('DATE') and array
+ * (['DATE']) types are handled; non-string values and other types pass through.
+ * Returns a new object and never mutates the caller's params or arrays.
+ */
+export function bindTypedParams(params, types, BigQuery) {
+  if (!params || !types) return params;
+  const wrappers = { DATE: value => BigQuery.date(value), TIMESTAMP: value => BigQuery.timestamp(value) };
+  const wrap = (type, value) => (typeof value === 'string' && wrappers[type] ? wrappers[type](value) : value);
+  const bound = { ...params };
+  for (const [name, type] of Object.entries(types)) {
+    if (!Object.hasOwn(bound, name)) continue;
+    const value = bound[name];
+    if (Array.isArray(type)) {
+      if (type.length === 1 && Array.isArray(value)) bound[name] = value.map(item => wrap(type[0], item));
+    } else {
+      bound[name] = wrap(type, value);
+    }
+  }
+  return bound;
+}
+
 let BigQueryClass = null;
 async function bigQueryClass() {
   if (!BigQueryClass) ({ BigQuery: BigQueryClass } = await import('@google-cloud/bigquery'));
@@ -287,9 +311,10 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
   /**
    * Read API for batch work. `query` is GoogleSQL; name tables as
    * tableRef('<table>'). `params` are named @params; `types` gives the type of
-   * a param that may be null. Pass dates as strings typed 'STRING' and cast in
-   * SQL (TIMESTAMP(@since)): a string typed 'TIMESTAMP' silently matches
-   * nothing. For one row per record, read the base table filtered on its
+   * a param that may be null. String values of params typed DATE / TIMESTAMP
+   * (or ['DATE'] / ['TIMESTAMP']) are wrapped by the client with BigQuery.date /
+   * BigQuery.timestamp, because the library otherwise binds them so that they
+   * match nothing; pass ISO strings and do not wrap them yourself. For one row per record, read the base table filtered on its
    * partition and clustering columns and keep
    * QUALIFY ROW_NUMBER() OVER (PARTITION BY dedup_key ORDER BY ingested_at) = 1,
    * with filters on columns outside the key after it; never a *_dedup view
@@ -304,7 +329,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
       const bq = await client();
       const [job] = await bq.createQueryJob({
         query: sql,
-        params,
+        params: bindTypedParams(params, types, await bigQueryClass()),
         ...(types ? { types } : {}),
         location,
         useLegacySql: false,
@@ -336,7 +361,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
       const bq = await client();
       const [job] = await bq.createQueryJob({
         query: sql,
-        params,
+        params: bindTypedParams(params, types, await bigQueryClass()),
         ...(types ? { types } : {}),
         location,
         useLegacySql: false,
