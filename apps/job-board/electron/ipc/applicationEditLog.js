@@ -630,3 +630,43 @@ export async function resetImprovementCounter(root) {
     await write(root, state);
   });
 }
+
+const idList = (value, label) => {
+  if (!Array.isArray(value) || value.some(id => typeof id !== 'string' || !id)) throw new Error(`Frozen regression set: ${label} must be an array of non-empty pair ids.`);
+  return value;
+};
+
+/** Replaces the private frozen regression set's pairs: drops by id, then appends full copies of retained pairs by id. */
+export async function refreshFrozenRegressionSet(root, { add = [], drop = [] } = {}) {
+  return serialize(async () => {
+    assertImprovementFolderWritable(root);
+    const target = path.join(storePath(root), 'frozen-regression.json');
+    let current;
+    try { current = JSON.parse(await fs.promises.readFile(target, 'utf8')); }
+    catch (error) { if (error?.code === 'ENOENT') current = []; else throw error; }
+    if (!Array.isArray(current)) throw new Error('Frozen regression set: frozen-regression.json is not an array.');
+    const state = await read(root);
+    idList(add, 'add');
+    idList(drop, 'drop');
+    const frozenIds = new Set(current.map(pair => pair?.id));
+    for (const id of drop) if (!frozenIds.has(id)) throw new Error(`Frozen regression set: cannot drop ${id}, it is not in the frozen set.`);
+    const kept = current.filter(pair => !drop.includes(pair?.id));
+    const keptIds = new Set(kept.map(pair => pair?.id));
+    const added = [];
+    for (const id of add) {
+      const pair = state.pairs.find(item => item.id === id);
+      if (!pair) throw new Error(`Frozen regression set: cannot add ${id}, it is not a retained pair.`);
+      if (keptIds.has(id)) throw new Error(`Frozen regression set: cannot add ${id}, it is already in the frozen set.`);
+      keptIds.add(id);
+      added.push(structuredClone(pair));
+    }
+    const result = [...kept, ...added];
+    await fs.promises.mkdir(storePath(root), { recursive: true, mode: 0o700 });
+    const tmp = `${target}.${crypto.randomUUID()}.tmp`;
+    try {
+      await fs.promises.writeFile(tmp, JSON.stringify(result, null, 2) + '\n', { mode: 0o600 });
+      await fs.promises.rename(tmp, target);
+    } finally { await fs.promises.unlink(tmp).catch(() => {}); }
+    return { count: result.length, added: [...add], dropped: [...drop] };
+  });
+}

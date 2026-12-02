@@ -1248,12 +1248,12 @@ export default [
   },
   {
     // EMPLOYMENT_FRAME_RES frames 2 and 3: filler words between "as a" and at/for/with must not hold a preposition, or a non-role noun phrase reads as a title.
-    name: "adaptability ownership [fixed defect]: 'as a hub for internal tools with React,' is not read as naming React as the candidate's employer",
+    name: "adaptability ownership [fixed defect]: 'as a home for team dashboards with React,' is not read as naming React as the candidate's employer",
     run() {
       const namesAsEmployer = (errors, org) => errors.some(error => error.includes(`names ${JSON.stringify(org)} as the candidate's employer`));
       assertNoViolations(violationsAcrossProfiles(person => {
         const A = build(baseSpec(person));
-        const text = 'I built a web app as a hub for internal tools with React, Django and Nginx.';
+        const text = 'I built a web app as a home for team dashboards with React, Django and Nginx.';
         const errors = attributionErrors(A, { text, evidenceIds: evidenceIdsOf(A, person.currentBullets[0].key) });
         const controlText = `As a ${person.current.title} with ${person.outsider}, I built a web app.`;
         const control = attributionErrors(A, { text: controlText, evidenceIds: evidenceIdsOf(A, 'outsider') });

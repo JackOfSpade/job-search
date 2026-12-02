@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { EDIT_NOTES_MAX_CHARS, RECURRING_MIN_BUNDLES, RECURRING_WINDOW, bundleEditNotes, documentSnapshot, generationGateInputDigest, generationGateInputs, editSummaries, improvementStatus, logBundleEditNotes, logGeneratedBundle, logSavedBundle, normalizeEditNotes, recurringEditSections, resetImprovementCounter } from '../../apps/job-board/electron/ipc/applicationEditLog.js';
+import { EDIT_NOTES_MAX_CHARS, RECURRING_MIN_BUNDLES, RECURRING_WINDOW, bundleEditNotes, documentSnapshot, generationGateInputDigest, generationGateInputs, editSummaries, improvementStatus, refreshFrozenRegressionSet, logBundleEditNotes, logGeneratedBundle, logSavedBundle, normalizeEditNotes, recurringEditSections, resetImprovementCounter } from '../../apps/job-board/electron/ipc/applicationEditLog.js';
 import { __recordWorkspaceEditNotesForTests, __workspaceStatusForTests, __removeCoverLetterForTests, __withoutCoverLetterForTests, inspectApplicationSyncRevision, mergeSelectedApplicationPanel, registerApplicationSyncWorkspace } from '../../apps/job-board/electron/ipc/applicationSync.js';
 import electronPkg from 'electron';
 import { PDFDocument } from 'pdf-lib';
@@ -431,6 +431,42 @@ export default [{
       const status = await improvementStatus(root);
       assert.equal(status.unmatchedSaves, 1);
       assert.equal(status.count, 0, 'an unmatched save never makes a session due on its own');
+    } finally { await fs.rm(root, { recursive: true, force: true }); }
+  },
+}, {
+  name: 'application edits: refreshing the frozen regression set drops and adds full pairs and rejects bad ids without writing',
+  run: async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-edit-log-frozen-'));
+    const dir = path.join(root, 'application-improvement');
+    const frozenFile = path.join(dir, 'frozen-regression.json');
+    try {
+      for (const name of ['one', 'two', 'three']) {
+        await logGeneratedBundle({ root, workspaceDir: path.join(root, name), html: html(`<p>${name} resume</p>`, `<p>${name} letter</p>`), posting: `Frozen fixture ${name}`, appVersion: 'test' });
+      }
+      const { pairs } = JSON.parse(await fs.readFile(path.join(dir, 'state.json'), 'utf8'));
+      assert.equal(pairs.length, 3);
+      const [first, second, third] = pairs;
+      await fs.writeFile(frozenFile, JSON.stringify([first]));
+
+      const unchanged = async (options, pattern) => {
+        const before = await fs.readFile(frozenFile);
+        await assert.rejects(refreshFrozenRegressionSet(root, options), pattern);
+        assert.ok(before.equals(await fs.readFile(frozenFile)), 'the frozen file is byte-identical after a rejection');
+      };
+      await unchanged({ add: ['no-such-pair'] }, /no-such-pair/);
+      await unchanged({ add: [first.id] }, new RegExp(first.id));
+      await unchanged({ drop: [second.id] }, new RegExp(second.id));
+      await unchanged({ drop: [first.id], add: [second.id, 'missing-id'] }, /missing-id/);
+
+      const result = await refreshFrozenRegressionSet(root, { drop: [first.id], add: [third.id, second.id] });
+      assert.deepEqual(result, { count: 2, added: [third.id, second.id], dropped: [first.id] });
+      assert.deepEqual(JSON.parse(await fs.readFile(frozenFile, 'utf8')), [third, second], 'full pairs, in the order given');
+      assert.equal((await fs.stat(frozenFile)).mode & 0o777, 0o600);
+
+      const again = await refreshFrozenRegressionSet(root, { add: [first.id] });
+      assert.deepEqual(again, { count: 3, added: [first.id], dropped: [] });
+      assert.deepEqual(JSON.parse(await fs.readFile(frozenFile, 'utf8')), [third, second, first]);
+      assert.deepEqual((await fs.readdir(dir)).filter(name => name.endsWith('.tmp')), [], 'no temp files are left behind');
     } finally { await fs.rm(root, { recursive: true, force: true }); }
   },
 }];

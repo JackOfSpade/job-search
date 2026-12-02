@@ -1872,7 +1872,7 @@ export default [
       // same term a letter writes as “full stack” or “full-stack”, and the
       // reverse; an unrelated two-word mechanic is still caught beside it.
       const stackPosting = `${posting} The role is titled Software Engineer II, Fullstack, on the ads team.`;
-      const stackEvidence = { bulletTexts: [...priorWorkEvidence.bulletTexts, 'Built a full stack web app as a hub for internal tools.'] };
+      const stackEvidence = { bulletTexts: [...priorWorkEvidence.bulletTexts, 'Built a full stack web app as a home for team dashboards.'] };
       for (const spelling of ['full stack', 'full-stack']) {
         const compound = checkTargetClaimScope({ roleThesis: `For this role's attendance reporting, I would bring ${spelling} experience.` }, [], stackEvidence, stackPosting);
         assert(compound.passed, `“${spelling}” is the posting's own “Fullstack”: ${compound.detail}`);

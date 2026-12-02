@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applicationCareerHistory, improvementStatus, resetImprovementCounter } from '../apps/job-board/electron/ipc/applicationEditLog.js';
+import { applicationCareerHistory, improvementStatus, refreshFrozenRegressionSet, resetImprovementCounter } from '../apps/job-board/electron/ipc/applicationEditLog.js';
 import { readCareerImportHistory } from '../shared/electron/ipc/careerImportLog.js';
 import { careerSnapshotStorageRoot } from '../shared/electron/ipc/careerSnapshot.js';
 import { SHARED_APP_DATA_FOLDER } from '../shared/electron/ipc/sharedAppData.js';
@@ -62,12 +62,13 @@ function snapshotRootFor(dataRoot) {
 }
 
 const [action, flag, root, optionFlag, optionValue, ...extra] = process.argv.slice(2);
-const option = { 'career-history': '--pair', 'watch-review': '--file' }[action];
-if (!['status', 'reset', 'career-history', 'watch', 'watch-review'].includes(action) || flag !== '--data-root' || !root || !path.isAbsolute(root)
-  || extra.length || (optionFlag !== undefined && (optionFlag !== option || !optionValue)) || (action === 'watch-review' && !optionValue)) {
+const option = { 'career-history': '--pair', 'watch-review': '--file', 'frozen-set': '--file' }[action];
+if (!['status', 'reset', 'career-history', 'watch', 'watch-review', 'frozen-set'].includes(action) || flag !== '--data-root' || !root || !path.isAbsolute(root)
+  || extra.length || (optionFlag !== undefined && (optionFlag !== option || !optionValue)) || ((action === 'watch-review' || action === 'frozen-set') && !optionValue)) {
   console.error('Usage: node scripts/application-improvement-state.mjs <status|reset|watch> --data-root <absolute Electron userData path>\n'
     + '       node scripts/application-improvement-state.mjs career-history --data-root <path> [--pair <pair-id>]\n'
-    + '       node scripts/application-improvement-state.mjs watch-review --data-root <path> --file <session review JSON>');
+    + '       node scripts/application-improvement-state.mjs watch-review --data-root <path> --file <session review JSON>\n'
+    + '       node scripts/application-improvement-state.mjs frozen-set --data-root <path> --file <{"add":[pairId],"drop":[pairId]} JSON>');
   process.exitCode = 2;
 } else {
   await withBigQueryFolders(root, async () => {
@@ -79,6 +80,8 @@ if (!['status', 'reset', 'career-history', 'watch', 'watch-review'].includes(act
       console.log(JSON.stringify(await watchlistReport(root), null, 2));
     } else if (action === 'watch-review') {
       console.log(JSON.stringify(await applyWatchlistReview(root, JSON.parse(await fs.readFile(optionValue, 'utf8'))), null, 2));
+    } else if (action === 'frozen-set') {
+      console.log(JSON.stringify(await refreshFrozenRegressionSet(root, JSON.parse(await fs.readFile(optionValue, 'utf8'))), null, 2));
     } else {
       await resetImprovementCounter(root);
       console.log(JSON.stringify(await improvementStatus(root), null, 2));

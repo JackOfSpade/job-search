@@ -223,28 +223,29 @@ export default [
   {
     name: 'write-verify brief frames the letter as a persuasive essay with a hedged thesis, point-first body paragraphs and an argued close',
     run() {
-      assert.equal(WRITE_VERIFY_BRIEF_MAX_CHARS, 1791, 'the brief budget is fixed at 1791 characters (raised on 2026-11-29 for the candidate as the body point\'s subject and a plain-words closing; raised on 2026-11-26 for a general thesis; earlier on 2026-11-16 for anchored past-work references, the role\'s need and shared work told as we; on 2026-11-15 for the close\'s link to this job and the past-employer naming rule; earlier raised on 2026-11-07 for naming where proof comes from and on 2026-10-21 for the explicit-link, link-pattern and need-it-meets wording)');
-      assert.ok(WRITE_VERIFY_BRIEF.includes('first naming the job or project they come from'), 'the brief asks the proof to name the job or project it comes from');
+      assert.equal(WRITE_VERIFY_BRIEF_MAX_CHARS, 1657, 'the brief budget is fixed at 1657 characters (lowered on 2026-12-01 for the general point, reveal-the-proof wording and the once-only past-employer name; raised to 1791 on 2026-11-29 for the candidate as the body point\'s subject and a plain-words closing; raised on 2026-11-26 for a general thesis; earlier on 2026-11-16 for anchored past-work references, the role\'s need and shared work told as we; on 2026-11-15 for the close\'s link to this job and the past-employer naming rule; earlier raised on 2026-11-07 for naming where proof comes from and on 2026-10-21 for the explicit-link, link-pattern and need-it-meets wording)');
+      assert.ok(WRITE_VERIFY_BRIEF.includes('the first naming the job or project they come from'), 'the brief asks the proof to name the job or project it comes from');
       assert.ok(WRITE_VERIFY_BRIEF.includes('Close in first person on what your past work taught you'), 'the close is in first person on past work');
       assert.equal(WRITE_VERIFY_BRIEF.includes('this proof'), false, 'the old this-proof wording is gone');
-      assert.ok(WRITE_VERIFY_COVER_BRIEF.includes('first naming the job or project they come from'), 'the cover brief carries the naming rule');
+      assert.ok(WRITE_VERIFY_COVER_BRIEF.includes('the first naming the job or project they come from'), 'the cover brief carries the naming rule');
       assert.ok(WRITE_VERIFY_COVER_BRIEF.includes('Close in first person on what your past work taught you'), 'the cover brief carries the new close');
       assert.ok(WRITE_VERIFY_JUDGE_RUBRIC.includes('bare and'), 'the rubric marks down a bare-and join of need and proof');
       assert.ok(WRITE_VERIFY_JUDGE_RUBRIC.includes('your products'), 'the rubric marks down crediting the reader with owning products');
       assert.ok(WRITE_VERIFY_JUDGE_RUBRIC.includes('a date range or city is not needed'), 'the rubric marks down proof with no named job or project');
       assert.ok(WRITE_VERIFY_BRIEF.length <= WRITE_VERIFY_BRIEF_MAX_CHARS, `the brief is ${WRITE_VERIFY_BRIEF.length} characters`);
       assert.match(WRITE_VERIFY_BRIEF, /as the cover letter a persuasive essay to the hiring manager/u, 'the letter is written as an essay to a named reader');
-      assert.ok(WRITE_VERIFY_BRIEF.includes(" Open on a thesis: the role's main need as you read the posting, framed once as your reading, not a probability, then that you meet it, stated as fact, in general terms that leave each job, project and detail to the body. "), 'the thesis is the writer\u2019s reading, framed once and not as a probability, then the claim of meeting it as fact');
-      assert.ok(WRITE_VERIFY_BRIEF.includes(' Start each body paragraph with its full point in one or two sentences'), 'each body paragraph leads with its full point');
-      for (const sentence of ['with I as the subject', 'never a project or example as what proves or meets it']) {
+      assert.ok(WRITE_VERIFY_BRIEF.includes(" Open on a thesis: the role's main need as you read the posting, framed once as your reading, not a probability, then that you meet it, stated as fact, with nothing yet on how. "), 'the thesis is the writer\u2019s reading, framed once and not as a probability, then the claim of meeting it as fact');
+      assert.ok(WRITE_VERIFY_BRIEF.includes(' Start each body paragraph with its point in general terms, with I as the subject'), 'each body paragraph leads with its full point');
+      for (const sentence of ['with I as the subject', 'but not where you did it, with what, or in the thesis\'s words', 'Then reveal the proof: specific examples that add to the point and never restate it']) {
         assert.ok(WRITE_VERIFY_BRIEF.includes(sentence), `the brief carries "${sentence}"`);
         assert.ok(WRITE_VERIFY_COVER_BRIEF.includes(sentence), `the cover brief carries "${sentence}"`);
       }
-      assert.ok(WRITE_VERIFY_BRIEF.includes('Start each body paragraph with its full point in one or two sentences with I as the subject, the kind of work you did and, stated outright for a reader who has not memorized the posting, which need of this role it meets, as the role\'s need rather than the reader\'s interest, never a project or example as what proves or meets it and not in the thesis\'s words again, then prove it with specific examples, first naming the job or project they come from. Do not open consecutive paragraphs with the same word or link two paragraphs to the job with the same sentence pattern.'), 'the point states the kind of work and, outright, which of this job\u2019s needs it meets, proved with specific examples, then the paragraph-opener rule');
-      assert.equal(WRITE_VERIFY_BRIEF.split("which need of this role it meets, as the role's need rather than the reader's interest").length, 2, 'the need-it-meets phrase appears exactly once');
+      assert.ok(WRITE_VERIFY_BRIEF.includes('Start each body paragraph with its point in general terms, with I as the subject: the kind of work you did and which need of this role it meets, stated outright for a reader who has not memorized the posting, but not where you did it, with what, or in the thesis\'s words. Then reveal the proof: specific examples that add to the point and never restate it, the first naming the job or project they come from. Do not open consecutive paragraphs with the same word or link two paragraphs to the job with the same sentence pattern.'), 'the point states the kind of work and, outright, which of this job\u2019s needs it meets, proved with specific examples, then the paragraph-opener rule');
+      assert.equal(WRITE_VERIFY_BRIEF.split("State each need as the role's, never the reader's interest.").length, 2, 'the role-need sentence appears exactly once');
+      assert.ok(WRITE_VERIFY_COVER_BRIEF.includes("State each need as the role's, never the reader's interest."), 'the cover brief carries the role-need sentence');
       assert.ok(WRITE_VERIFY_BRIEF.includes('Do not open consecutive paragraphs with the same word or link two paragraphs to the job with the same sentence pattern.'), 'the brief forbids consecutive paragraphs opening with the same word');
       assert.equal(WRITE_VERIFY_BRIEF.includes('where this job needs it'), false, 'the old where-this-job-needs-it wording is gone (user decision, 2026-10-20)');
-      assert.equal(WRITE_VERIFY_BRIEF.length, 1791, 'the brief is exactly 1791 characters after the subject and plain-closing wording (2026-11-29)');
+      assert.equal(WRITE_VERIFY_BRIEF.length, 1657, 'the brief is exactly 1657 characters after the general-point and reveal-the-proof wording (2026-12-01)');
       assert.equal(WRITE_VERIFY_BRIEF.includes('the need it serves'), false, 'the need-it-serves wording was replaced so the point says the work meets the need (user decision, 2026-10-21)');
       assert.equal(WRITE_VERIFY_BRIEF.includes('in plain words'), false, 'the plain-words wording was replaced by the explicit-link wording (user decision, 2026-10-21)');
       assert.equal(WRITE_VERIFY_BRIEF.includes('a claim about your work this job needs'), false, 'the implicit-link wording is gone');
@@ -254,7 +255,7 @@ export default [
       assert.ok(WRITE_VERIFY_SHORTLIST_STEP.indexOf('EDITORIAL SUMMARY') > WRITE_VERIFY_SHORTLIST_STEP.indexOf('EVIDENCE SHORTLIST'), 'the explanation follows the evidence appendix');
       assert.match(WRITE_VERIFY_SHORTLIST_STEP, /After the complete letter, add two editorial appendices/u);
       assert.ok(WRITE_VERIFY_BRIEF.includes(' Close in first person on what your past work taught you, in plain literal words rather than a turn of phrase, and how you would apply it in this job, not a verdict on yourself. '), 'the close says what the past work taught the writer and what that means for this job, in first person, not a verdict on the candidate');
-      const employerNaming = 'Introduce a past employer by its full name and what you did there, never part of the name. Afterwards, a sentence that turns from this job back to past work says plainly that it is past work and which job (at my previous job, in an earlier role); a sentence that stays on the same past job needs no name. No bare earlier, that job or project nickname. For work shared with a colleague write we, and leave who did which part to the interview.';
+      const employerNaming = 'Name a past employer in full once, where its work first appears, never part of the name. After that, a sentence that turns back to past work says so plainly (at my previous job, in an earlier role).';
       assert.equal(WRITE_VERIFY_BRIEF.includes('a plain reference to that job'), false, 'the plain-reference wording invited bare pointers (that job, earlier) and is replaced (2026-11-16)');
       assert.ok(WRITE_VERIFY_JUDGE_RUBRIC.includes('a reference to past work that leaves the reader unsure which job it means or that it is past work'), 'the panel marks an unanchored past-work reference down');
       assert.ok(WRITE_VERIFY_JUDGE_RUBRIC.includes('a breakdown of who did which part of shared work'), 'the panel marks a who-did-what breakdown down');
@@ -265,6 +266,9 @@ export default [
       assert.equal(WRITE_VERIFY_BRIEF.includes('adds up to'), false, 'the adds-up-to closing produced third-person self-verdicts and is replaced');
       assert.equal(WRITE_VERIFY_BRIEF.includes('End on your argument, not stock courtesy.'), false, 'the old closing sentence is replaced');
       // Sabotage: the replaced letter sentences must be gone, so the brief carries one letter instruction set, not two.
+      for (const gone of ['Introduce a past employer by its full name and what you did there', 'in general terms that leave each job, project and detail to the body', 'its full point in one or two sentences', 'a sentence that stays on the same past job needs no name']) {
+        assert.equal(WRITE_VERIFY_BRIEF.includes(gone), false, `the replaced wording "${gone}" is gone`);
+      }
       assert.equal(WRITE_VERIFY_BRIEF.includes('your hedged read'), false, 'the old hedged-read wording is gone');
       assert.equal(WRITE_VERIFY_BRIEF.includes('your read of what the role most needs, hedged once'), false, 'the old thesis wording is gone');
       assert.equal(WRITE_VERIFY_BRIEF.includes('hedged once'), false, 'the hedged-once thesis rule is gone (user decision, 2026-10-20)');
