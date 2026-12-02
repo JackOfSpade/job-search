@@ -487,6 +487,7 @@ export function registerRecoveryHandlers(ctx) {
               code: 'linkedin-rate-limited', severity: 'throttle', shortLabel: 'Wait or switch VPN',
               evidence: `Still on IP ${currentIp}, which just hit LinkedIn's guest ceiling. Waiting ${waitSeconds}s avoids an immediate repeat on the same IP.`,
               suggestion: `Wait ${waitSeconds}s, then click Solve to retry this IP; or switch VPN to a new working location and Solve now.`,
+              solveProgress: { recovered: 0, remaining: needEnrich.length },
             };
             recordResolve({ needEnrich: needEnrich.length, enrichSuccess: 0, walled: true, skippedSameIp: true, warmIp: currentIp });
             // walled: true — this observed-IP guard skipped an immediate retry;
@@ -579,6 +580,7 @@ export function registerRecoveryHandlers(ctx) {
               code: 'linkedin-rate-limited', severity: 'throttle', shortLabel: 'No internet',
               evidence: `This VPN IP has no working internet${ipNote} — description fetches failed at the network layer${successCount > 0 ? ` after +${successCount} this pass` : ''}. ${stillEmpty} job(s) still without a description.`,
               suggestion: 'The VPN server you switched to has no connection. Switch to a DIFFERENT VPN location (confirm a web page loads), then click Solve to continue.',
+              solveProgress: { recovered: successCount, remaining: stillEmpty },
             };
             sendProgress({ nodeId, sourceId: 'linkedin', count: items.length, status: 'error', url: 'https://www.linkedin.com/jobs', warning: offlineWarning });
             return { resolved: true, items: scoringItems, warning: offlineWarning, replaceSourceItems: true, nextBlockedUrl: null, walkComplete };
@@ -607,6 +609,7 @@ export function registerRecoveryHandlers(ctx) {
               code: 'linkedin-rate-limited', severity: 'throttle', shortLabel: 'Wait or switch VPN',
               evidence: `${reason} after +${successCount} this pass${ipNote} — ${stillEmpty} job(s) still without a description.`,
               suggestion: linkedInRateLimitSuggestion({ successCount, stillEmpty, attempted: needEnrich.length }),
+              solveProgress: { recovered: successCount, remaining: stillEmpty },
             };
             sendProgress({ nodeId, sourceId: 'linkedin', count: items.length, status: 'error', url: 'https://www.linkedin.com/jobs', warning: rateWarning });
             return { resolved: true, items: scoringItems, warning: rateWarning, replaceSourceItems: true, nextBlockedUrl: null, walkComplete };

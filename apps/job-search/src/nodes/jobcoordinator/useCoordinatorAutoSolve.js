@@ -10,6 +10,9 @@
  *   leaves it for the person; a recommended Skip is pressed; a timed block gets
  *   one retry after its wait (at most 60 minutes), then Skip. The rules live in
  *   shared/src/utils/autoSolvePolicy.js.
+ * - A pass that ends still blocked leaves the source "waiting" (repeat-wait);
+ *   the lane sleeps until its retryAt, then presses Solve again. A Skip pressed
+ *   on the card wakes the lanes early.
  * - Parked sources do not hold anything up: every listing already gathered is
  *   on the Job Board, which judges it as it arrives. The run finishes by itself
  *   once the last parked source is solved or skipped by the person.
@@ -23,7 +26,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isJobWorkflowDeletionPending } from '../../../../../shared/src/utils/nodeDeletionLifecycle';
 import { isJobSourceWarningGating } from '../../../../../shared/src/utils/jobSourceWarningPolicy';
 import {
-  autoSolveAfterSolve, autoSolveHasPendingWork, autoSolveLaneForSource, autoSolveNextAction,
+  autoSolveAfterSolve, autoSolveHasPendingWork, autoSolveLaneForSource, autoSolveNextAction, autoSolvePressHistory,
 } from '../../../../../shared/src/utils/autoSolvePolicy';
 import { EventLogger } from '../../../../../shared/src/utils/EventLogger';
 import { requestSkip, requestSolve } from './useCoordinatorSolveAll';
@@ -183,7 +186,9 @@ export function useCoordinatorAutoSolve({
           outcome, extra: detail, timedRetry: next.timedRetry === true, sourceState: readRecord()?.sources?.[sourceId] || null,
         });
         const { skip, ...patch } = after;
-        writeSource(sourceId, patch);
+        // What each press did, so a report can tell a source that recovers a
+        // little every time from one that recovers nothing.
+        writeSource(sourceId, { ...patch, history: autoSolvePressHistory(readRecord()?.sources?.[sourceId]?.history, { outcome, detail, after }) });
         EventLogger.log(`[JobCoordinator][${id}] Auto-Solve ${sourceId}: ${outcome} -> ${after.state}${after.reason ? ` (${after.reason})` : ''}`);
         if (skip) {
           const skipped = await pressSkip(sourceId);
@@ -225,6 +230,18 @@ export function useCoordinatorAutoSolve({
       EventLogger.log(`[JobCoordinator][${id}] Auto-Solve ${stopRef.current ? 'stopped' : 'finished'} for run ${runId}`);
     }
   }, [ensureBlockedSourceCards, id, runLane, scrapeWarningsRef, setActiveSources, setRunning, sourceIds]);
+
+  // A pressed Skip on one of this hub's cards clears its warning: wake the lanes
+  // so a source that was waiting is not slept on after it is gone.
+  useEffect(() => {
+    const onSkipAck = (event) => {
+      const detail = event?.detail || {};
+      if (detail.hubId !== id || detail.pressed !== true) return;
+      for (const wake of [...wakeRef.current]) wake();
+    };
+    document.addEventListener('job-source-skip-ack', onSkipAck);
+    return () => document.removeEventListener('job-source-skip-ack', onSkipAck);
+  }, [id]);
 
   const stop = useCallback(() => {
     stopRef.current = true;

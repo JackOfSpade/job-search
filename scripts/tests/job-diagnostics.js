@@ -10447,7 +10447,7 @@ export default [
         && sourceCard.includes('const savedRecoveryFence = needsSavedRecoveryProof && (')
         && sourceCard.includes('const hasVisibleResolverControl = Boolean(')
         && sourceCard.includes('!hasVisibleResolverControl\n      || !sourceResolveRunId')
-        && sourceCard.includes('{hasVisibleResolverControl && (')
+        && sourceCard.includes('{hasVisibleResolverControl && !autoSolveActive && (')
         && sourceCard.includes('const needsSavedRecoveryProof = hubResolveState !== \'searching\' && hasVisibleResolverControl;')
         && sourceCard.includes('const providerRecoveryProofKey = `${nav?.currentFile || \'\'}\\u0000${data.hubId || \'\'}\\u0000${sourceResolveRunId || \'\'}`;')
         && sourceCard.includes('providerRecoveryReadiness.proofKey !== providerRecoveryProofKey')

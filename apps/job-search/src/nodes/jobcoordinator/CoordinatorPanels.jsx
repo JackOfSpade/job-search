@@ -79,7 +79,10 @@ function AutoSolveStatus({ autoSolve, warnings, now }) {
         const state = entry?.state || (record.stopped ? null : 'pending');
         let label = state ? (AUTO_SOLVE_STATE_LABELS[state] || state) : 'left for you';
         if (state === 'waiting' && Number.isFinite(entry?.retryAt)) {
-          label = `retry in ${Math.max(1, Math.ceil((entry.retryAt - now) / 60_000))}m`;
+          const minutes = Math.max(1, Math.ceil((entry.retryAt - now) / 60_000));
+          label = entry.reason === 'repeat-wait'
+            ? `auto-solving, next try in ${minutes}m (try ${(Number(entry.presses) || 0) + 1})`
+            : `retry in ${minutes}m`;
         }
         const needsYou = state === 'needs-you' || state === 'stalled' || state === 'failed';
         return (

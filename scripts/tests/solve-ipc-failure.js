@@ -564,7 +564,7 @@ export default [
       const gateStart = jobSource.indexOf('const hasVisibleResolverControl = Boolean(');
       const gateEnd = jobSource.indexOf('\n  );', gateStart);
       assert(gateStart !== -1 && gateEnd > gateStart
-        && jobSource.includes('{hasVisibleResolverControl && (')
+        && jobSource.includes('{hasVisibleResolverControl && !autoSolveActive && (')
         && jobSource.includes('!hasVisibleResolverControl\n      || !sourceResolveRunId'),
       'one visibility predicate gates both the Solve/Continue control and its recovery polling');
       const gate = new Function(

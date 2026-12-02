@@ -18,6 +18,8 @@ import { reportCorrelationDigest } from './helpers.js';
 import { getCoordinatorMembers, JOB_COORDINATOR_TYPE } from '../../../src/utils/jobCoordinatorTopology.js';
 import { jobSearchRescrapeAvailability } from '../../../src/utils/jobSearchSourceCoverage.js';
 import { completionTimestampIso } from '../../../src/utils/completionTimestamp.js';
+import { AUTO_SOLVE_MAX_NO_PROGRESS, AUTO_SOLVE_MAX_PRESSES, autoSolveNextAction } from '../../../src/utils/autoSolvePolicy.js';
+import { isJobSourceWarningGating } from '../../../src/utils/jobSourceWarningPolicy.js';
 
 /** The most stream records one report reads per Coordinator. */
 export const COORDINATOR_REPORT_MAX_STREAM_RECORDS = 40_000;
@@ -190,6 +192,46 @@ function savingsLines(savings) {
   return lines;
 }
 
+const NEXT_ACTION_TEXT = {
+  done: 'nothing (not blocked)',
+  solve: 'press Solve',
+  wait: 'wait, then press Solve',
+  skip: 'press Skip',
+  park: 'leave it for you',
+};
+
+/**
+ * Auto-Solve's saved record for the Coordinator's current run: per blocked
+ * source, its state, presses (limit AUTO_SOLVE_MAX_PRESSES), each press's
+ * recorded outcome, and what the driver will do next with the warnings as
+ * saved. Answers "is it looping, and will it try again?" without the UI.
+ */
+export function autoSolveLines(data, now = Date.now()) {
+  const record = data?.autoSolve;
+  if (!record || typeof record !== 'object') return ['  - Auto-Solve: no record on this Coordinator.'];
+  const current = record.runId && record.runId === (data.jobRunId || null);
+  const lines = [`  - Auto-Solve: record for run ${digest(record.runId)} (${current ? 'the current run' : `not the current run ${digest(data.jobRunId)}; ignored`}) · started ${timestamp(record.startedAt)}${record.stopped ? ` · stopped by you ${timestamp(record.stoppedAt)}` : ''} · Solve presses repeat with a wait between them while each press recovers something; a source stops after ${AUTO_SOLVE_MAX_NO_PROGRESS} presses in a row that recover nothing, or at the safety cap of ${AUTO_SOLVE_MAX_PRESSES} presses.`];
+  if (!current) return lines;
+  const warnings = (Array.isArray(data.scrapeWarnings) ? data.scrapeWarnings : []).filter(warning => warning && isJobSourceWarningGating(warning));
+  const sources = record.sources && typeof record.sources === 'object' ? record.sources : {};
+  const ids = [...new Set([...warnings.map(warning => warning.sourceId), ...Object.keys(sources)])].filter(Boolean).sort().slice(0, 12);
+  if (ids.length === 0) lines.push('    - No source has an Auto-Solve state and none is blocked.');
+  for (const sourceId of ids) {
+    const entry = sources[sourceId] && typeof sources[sourceId] === 'object' ? sources[sourceId] : {};
+    const warning = warnings.find(item => item.sourceId === sourceId) || null;
+    let next = { action: 'done' };
+    try { next = record.stopped ? { action: 'done' } : autoSolveNextAction(warning, entry, now, { startedAt: record.startedAt }); } catch { next = { action: 'unknown' }; }
+    const presses = Number.isFinite(entry.presses) ? entry.presses : 0;
+    lines.push(`    - \`${safeCode(sourceId)}\`: state ${safeCode(entry.state || 'none')}${entry.reason ? ` (${safeCode(entry.reason)})` : ''} · presses ${presses} of ${AUTO_SOLVE_MAX_PRESSES}${Number.isFinite(entry.noProgress) ? ` · no-progress streak ${entry.noProgress}` : ''} · warning ${warning ? `\`${safeCode(warning.code)}\` gating` : 'none gating'} · updated ${timestamp(entry.updatedAt)}${Number.isFinite(entry.retryAt) ? ` · retry at ${timestamp(entry.retryAt)}` : ''} · next: ${record.stopped ? 'nothing (Auto-Solve stopped)' : (next.action === 'done' && warning ? 'nothing more: left for you on its card (Solve or Skip by hand)' : (NEXT_ACTION_TEXT[next.action] || safeCode(next.action)))}${next.reason ? ` (${safeCode(next.reason)})` : ''}.`);
+    const history = Array.isArray(entry.history) ? entry.history.slice(-8) : [];
+    if (history.length === 0 && presses > 0) lines.push('      - Per-press outcomes: not recorded (pressed before this was recorded).');
+    for (const press of history) {
+      lines.push(`      - ${timestamp(press?.at)} · ${safeCode(press?.outcome)} → ${safeCode(press?.state)}${press?.reason ? ` (${safeCode(press.reason)})` : ''}${Number.isFinite(press?.remaining) ? ` · blocked queries left ${press.remaining}` : ''}${Number.isFinite(press?.recovered) ? ` · recovered ${press.recovered}` : ''}${press?.stalled === true ? ' · backend: no progress' : ''}${press?.recommendation ? ` · backend recommends ${safeCode(press.recommendation)}` : ''}`);
+    }
+  }
+  return lines;
+}
+
 export function buildJobCoordinatorReport(nodes, edges, evidence = null, { now = Date.now() } = {}) {
   const lines = ['\n## Job Search Coordinators (COORDINATOR)',
     '> Observation-only. A Coordinator is the only place a Job Search scrape starts. Per member: its platforms and 24-hour cooldown (from saved bookmarks; the career-data comparison that can lift a cooldown is not re-run here), and, from the Coordinator\'s listing stream for its latest run, how many rows each member dropped for each fixed settings reason and how its role screen judged. Counts and fixed codes only; module ids are one-way digests.'];
@@ -228,6 +270,7 @@ export function buildJobCoordinatorReport(nodes, edges, evidence = null, { now =
       }
     }
     lines.push(...savingsLines(data.lastRunSavings));
+    lines.push(...autoSolveLines(data, now));
     if (!run) {
       lines.push('  - Stream: evidence not collected for this report.');
     } else if (run.error) {

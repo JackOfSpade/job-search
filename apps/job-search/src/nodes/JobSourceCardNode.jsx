@@ -1332,7 +1332,10 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
             count: nextCount(prev),
           } : prev));
           solveOutcome = 'still-blocked';
-          solveOutcomeExtra = { recoveryGuidance: result.warning?.recoveryGuidance || null };
+          solveOutcomeExtra = {
+            recoveryGuidance: result.warning?.recoveryGuidance || null,
+            solveProgress: result.warning?.solveProgress || null,
+          };
           break;
         } else {
           setDismissed(true);
@@ -1821,6 +1824,44 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       return record.sources?.[data.sourceId]?.state || null;
     }, [data.hubId, data.sourceId])
   );
+  // The pieces of that record the Auto-Solve row shows. Primitives only, so a
+  // selector never returns a new object.
+  const autoSolveRetryAt = useStore(
+    useCallback((s) => {
+      const hub = s.nodeLookup.get(data.hubId)?.data;
+      const record = hub?.autoSolve;
+      if (!record || record.runId !== (hub?.jobRunId || null)) return null;
+      const retryAt = record.sources?.[data.sourceId]?.retryAt;
+      return Number.isFinite(retryAt) ? retryAt : null;
+    }, [data.hubId, data.sourceId])
+  );
+  const autoSolvePresses = useStore(
+    useCallback((s) => {
+      const hub = s.nodeLookup.get(data.hubId)?.data;
+      const record = hub?.autoSolve;
+      if (!record || record.runId !== (hub?.jobRunId || null)) return 0;
+      return Number(record.sources?.[data.sourceId]?.presses) || 0;
+    }, [data.hubId, data.sourceId])
+  );
+  const autoSolveStopped = useStore(
+    useCallback((s) => {
+      const hub = s.nodeLookup.get(data.hubId)?.data;
+      return !!hub?.autoSolve?.stopped;
+    }, [data.hubId])
+  );
+  // One-second tick for the countdown, only while a repeat wait is showing.
+  const autoSolveWaiting = autoSolveState === 'waiting' && autoSolveRetryAt != null;
+  // While Auto-Solve is working this source, the card offers only Skip: its
+  // own Solve presses go through the solve-request event, not this button.
+  const autoSolveActive = !autoSolveStopped
+    && (autoSolveState === 'waiting' || autoSolveState === 'solving' || autoSolveState === 'pending');
+  const [autoSolveNow, setAutoSolveNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!autoSolveWaiting) return undefined;
+    setAutoSolveNow(Date.now());
+    const timer = setInterval(() => setAutoSolveNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [autoSolveWaiting, autoSolveRetryAt]);
   // Automatic provider-only recovery deliberately pauses before the final
   // post-filter recovery checkpoint. Its manifest has no provider marker and
   // a source resolver would be fenced by the backend, so do not offer a dead
@@ -2086,6 +2127,26 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           {autoSolveState === 'stalled' ? 'Needs you: stopped recovering' : 'Needs you'}
         </div>
       )}
+      {warning && autoSolveActive && (
+        <div className="px-2.5 pb-1 flex items-center justify-between gap-2 text-[9px] font-semibold text-sky-300" role="status">
+          <span>
+            {autoSolveWaiting && autoSolveRetryAt > autoSolveNow
+              ? `Auto-solving · next try in ${Math.floor(Math.ceil((autoSolveRetryAt - autoSolveNow) / 1000) / 60)}:${String(Math.ceil((autoSolveRetryAt - autoSolveNow) / 1000) % 60).padStart(2, '0')}`
+              : `Auto-solving · try ${autoSolvePresses + 1}`}
+          </span>
+          {!dismissed && !hubLocked && !sourceActionDisabled && (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); skipButtonRef.current?.click(); }}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="nodrag px-1.5 py-0.5 text-[9px] font-medium text-white/70 hover:text-white bg-white/10 hover:bg-white/20 rounded transition-colors"
+              title="Stop auto-solving and skip this source, scoring what was gathered"
+            >
+              Skip
+            </button>
+          )}
+        </div>
+      )}
       {(isError || isSkipped) && warningLabel && <div className="px-2.5 pb-1.5 text-[8px] leading-snug text-white/50 break-words">
         {warningLabel}
       </div>}
@@ -2140,7 +2201,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           button inside keeps its own `warning`-dependent gating. */}
       {((warning && !dismissed) || canStopSolveWalk) && (
         <div className="flex border-t border-white/10">
-          {hasVisibleResolverControl && (
+          {hasVisibleResolverControl && !autoSolveActive && (
             <button
               onClick={(e) => { e.stopPropagation(); handleSolve(); }}
               onPointerDown={(e) => e.stopPropagation()}
