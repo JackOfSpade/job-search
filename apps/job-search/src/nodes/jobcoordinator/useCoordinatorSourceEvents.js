@@ -99,13 +99,24 @@ export function useCoordinatorSourceEvents({ id, getNode, updateGlobal, refs, se
       const items = Array.isArray(detail.items) ? detail.items : [];
       if (hubStateRef.current === 'searching') warningOverridesRef.current.set(sourceId, detail.warning || null);
       const previous = Array.isArray(pendingJobsRef.current) ? pendingJobsRef.current : [];
-      const { mergedPending } = mergeResolvedSourceItems(previous, items, sourceId, {
+      const { fresh, mergedPending, replacedExisting } = mergeResolvedSourceItems(previous, items, sourceId, {
         replaceSourceItems: !!detail.replaceSourceItems,
         replaceMatchingItems: !!detail.replaceMatchingItems,
         removedItemKeys: Array.isArray(detail.removedItemKeys) ? detail.removedItemKeys : [],
       });
       pendingJobsRef.current = mergedPending;
       const runId = detail.jobRunId || jobRunIdRef.current || null;
+      // Report the merge outcome like the solo Job Search card does: the
+      // completion assessment's recovered-row count depends on it. Diagnostics
+      // must never break the Solve, so a missing bridge or a failed call is ignored.
+      try {
+        if (typeof window !== 'undefined') {
+          Promise.resolve(window.electronAPI?.recordResolveMerge?.({
+            sourceId, nodeId: id, jobRunId: runId, replacedExisting, fresh: fresh.length,
+            pendingBefore: previous.length, pendingAfter: mergedPending.length,
+          })).catch(() => {});
+        }
+      } catch { /* diagnostics only */ }
       // Rows this Solve replaced or found closed come off the Board too.
       const withdrawKeys = withdrawnSourceKeys(previous, mergedPending, items, sourceId);
       if (items.length > 0 || withdrawKeys.length > 0) {
