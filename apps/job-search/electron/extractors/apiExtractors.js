@@ -1152,6 +1152,10 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
   // and must consume the rolling request window. Do NOT reset this at a guest
   // context rotation: a new cookie jar does not erase an IP/fingerprint limit.
   let detailRequestsIssued = 0;
+  // Checkpoints come every few requests; one log line per checkpoint filled the
+  // bug report's log ring and pushed out how the run began, so log the first and
+  // then every 20th, saying how many were not logged.
+  let pacingCheckpoints = 0;
 
   // Shared login-wall URL pattern. Applied to both the pre-evaluate finalUrl
   // (HTTP redirects) and the post-evaluate page.url() (JS redirects).
@@ -1204,7 +1208,10 @@ export async function enrichLinkedInDescriptionsBrowser(jobs, signal, { preferAu
         const pacing = linkedInDescriptionPacing({ mode, requestsIssued: detailRequestsIssued });
         if (detailRequestsIssued > 0) {
           if (pacing.checkpointDue) {
-            logger.info(`[LinkedIn/Browser] pausing at least ${Math.ceil(pacing.checkpointCooldownMs / 1000)}s after ${detailRequestsIssued} LinkedIn detail request(s) to let the rolling request window drain`);
+            pacingCheckpoints += 1;
+            if (pacingCheckpoints === 1 || pacingCheckpoints % 20 === 0) {
+              logger.info(`[LinkedIn/Browser] pausing at least ${Math.ceil(pacing.checkpointCooldownMs / 1000)}s after ${detailRequestsIssued} LinkedIn detail request(s) to let the rolling request window drain (pause ${pacingCheckpoints}; only the first and every 20th are logged)`);
+            }
           }
           // One wait covers the normal cadence and (when due) its longer
           // checkpoint; see linkedInPacingWaitMs for the short-checkpoint case.
