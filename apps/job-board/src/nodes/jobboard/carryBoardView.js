@@ -45,6 +45,64 @@ export function reuseLiveBoardCards(rows, liveCards) {
   return result;
 }
 
+/**
+ * Split rows (with `reuseCardId` set by reuseLiveBoardCards) into the ones a
+ * live card already shows and new ones held in reserve. Order is kept;
+ * shownIndexes are the shown rows' positions in `rows`.
+ */
+export function splitBoardReserve(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const shownRows = [];
+  const reserveRows = [];
+  const shownIndexes = [];
+  list.forEach((row, index) => {
+    if (nonempty(row?.reuseCardId)) { shownRows.push(row); shownIndexes.push(index); } else reserveRows.push(row);
+  });
+  return { shownRows, reserveRows, shownIndexes };
+}
+
+/**
+ * The grouping already on screen, for a rebuild that adds no card. Each row
+ * (with `reuseCardId` set by reuseLiveBoardCards) joins the role group that
+ * holds its card now; bands and ranges are the ones saved at the last commit.
+ * Returns null when a card would appear or the shown grouping cannot be read,
+ * so the caller plans a new taxonomy as before.
+ */
+export function keepShownTaxonomy({ rows, liveNodes, hubId, savedTaxonomy }) {
+  const list = Array.isArray(rows) ? rows : [];
+  const nodes = Array.isArray(liveNodes) ? liveNodes : [];
+  if (list.length === 0) return null;
+  const bands = savedTaxonomy?.likelihoodBands;
+  const ranges = savedTaxonomy?.salaryRanges;
+  if (!Array.isArray(bands) || bands.length === 0 || !Array.isArray(ranges) || ranges.length === 0) return null;
+  const liveCardIds = new Set(nodes.filter(n => n?.type === 'jobcard' && n.data?.hubId === hubId).map(n => n.id));
+  const rolesOfCard = new Map();
+  for (const node of nodes) {
+    if (node?.type !== 'jobgroup' || node.data?.hubId !== hubId || node.data?.kind !== 'role') continue;
+    for (const childId of new Set(node.data.childIds || [])) {
+      if (!rolesOfCard.has(childId)) rolesOfCard.set(childId, []);
+      rolesOfCard.get(childId).push(node);
+    }
+  }
+  const seen = new Set();
+  const roles = new Map();
+  for (let index = 0; index < list.length; index += 1) {
+    const cardId = list[index]?.reuseCardId;
+    if (!liveCardIds.has(cardId) || seen.has(cardId)) return null;
+    seen.add(cardId);
+    const holders = rolesOfCard.get(cardId);
+    const name = holders?.length === 1 ? holders[0].data.label : null;
+    if (!nonempty(name) || !name.trim()) return null;
+    if (!roles.has(name)) roles.set(name, []);
+    roles.get(name).push(index);
+  }
+  return {
+    likelihoodBands: bands,
+    salaryRanges: ranges,
+    roles: [...roles].map(([name, jobIndices]) => ({ name, jobIndices })),
+  };
+}
+
 // Each pair is one result: a changed half carries both, an unchanged pair leaves the build's own.
 const LOOKUP_PAIRS = [['officialPosting', 'postedBy'], ['listingLiveness', 'boardClosed']];
 

@@ -779,6 +779,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
     // this function should never be able to observe a queued run still owning
     // this id, even for the instant before deleteElements' async cleanup runs.)
     cancelQueuedRunsForNode(id, 'Job card dismissed before generation started');
+    EventLogger.noteJobCardDismissalSource(id, 'dismiss-button');
     await deleteElements({ nodes: [{ id }] });
   }, [id, effectiveLock, data.hubId, deleteElements, getLiveNode, cancelQueuedRunsForNode]);
 

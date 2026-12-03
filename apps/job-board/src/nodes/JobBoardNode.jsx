@@ -45,7 +45,7 @@ import { JobBoardStreamStatus } from './jobboard/JobBoardStreamStatus.jsx';
 import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLinks.js';
 import { holdJobBoardIntake, jobBoardHiddenKeysWithoutCombine, jobBoardIntakeDeletedRowKeys, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeCandidates, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
 import { approvedJobBoardCareerOverrideSnapshotId as boardOwnCareerSnapshotId } from '../../../../shared/src/utils/jobBoardCareerOverride.js';
-import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, reuseLiveBoardCards } from './jobboard/carryBoardView.js';
+import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, keepShownTaxonomy, reuseLiveBoardCards, splitBoardReserve } from './jobboard/carryBoardView.js';
 import { getRunningApplicationDocument } from '../../../../shared/src/utils/applicationDocumentRuns.js';
 import { JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardDeletionsAwaitCombine, jobBoardFullModuleStatus, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs } from '../utils/jobBoardStreamIntake.js';
 import { boardFullToastContent, boardFullToastKey, boardFullToastPlan } from '../utils/boardFullToast.js';
@@ -893,6 +893,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       hubState: 'done', resultCount: applicationCardIds.length, moduleCount: liveInputs.completed.length,
       scoreThreshold: 0, scoreRangeMin: 0, scoreRangeMax: 100,
       sourceFilter: null, jobTaxonomy: null, finalSourceCounts: {},
+      reserveJobCount: 0, reserveSignature: null,
       mergeStats: {
         totalIncoming: 0, unique: 0, duplicatesRemoved: 0,
         collisions: 0, collisionUpgrades: 0, collisionAssessmentUpgrades: 0, modules: liveInputs.completed.length, perModule,
@@ -1396,6 +1397,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       resultCount: 0, moduleCount: 0,
       scoreThreshold: 0, scoreRangeMin: 0, scoreRangeMax: 100,
       sourceFilter: null, jobTaxonomy: null, finalSourceCounts: {}, mergeStats: null,
+      reserveJobCount: 0, reserveSignature: null,
       combineSignature: null, combineSourceRuns: null, researchRemovedLookups: null, stale: false, staleReason: null,
       dismissedJobKeys,
       clearProvenance,
@@ -1906,7 +1908,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     };
     compensationRequestIdRef.current = compensationRequestId;
     setCombining(true);
-    EventLogger.log(`[JobBoard] combine started id=${id} trigger=${options?.fromListingStream ? 'new-listings' : 'person'}`);
+    EventLogger.log(`[JobBoard] combine started id=${id} trigger=${options?.fromDeletions ? 'deleted-cards' : options?.fromListingStream ? 'new-listings' : 'person'}`);
     setCompensationProgress(null);
     setCombineResearchProgress(null);
     const traceStartedAt = Date.now();
@@ -1979,9 +1981,10 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       const readyAtCombine = inputsAtCombine.ready;
       // Listings kept below 70 are recorded as seen by the Combine that would
       // have shown them as cards, as those cards were; one the user deleted is left out.
-      const recordBoardListingsSeen = async (shown, modules) => {
+      // Listings held in reserve are not seen yet: they are neither shown nor hidden.
+      const recordBoardListingsSeen = async (shown, modules, reserveKeys = new Set()) => {
         const shownKeys = new Set(shown.map(entry => entry.key));
-        const hiddenKeys = [...new Set(modules.flatMap(module => module.hiddenKeys || []))].filter(key => !shownKeys.has(key));
+        const hiddenKeys = [...new Set(modules.flatMap(module => module.hiddenKeys || []))].filter(key => !shownKeys.has(key) && !reserveKeys.has(key));
         if (shown.length === 0 && hiddenKeys.length === 0) return;
         try {
           const deletedKeys = Array.isArray(getNode(id)?.data?.dismissedJobKeys) ? getNode(id).data.dismissedJobKeys : [];
@@ -2245,31 +2248,68 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // carries snippets/reasoning and used to serialize hundreds of KB over
       // IPC for nothing. Index alignment with `union` is what matters.
       let bucketTree;
+      let reserveRows = [];
       try {
         recordCombineStage('taxonomy');
-        const compactJobs = union.map((j) => ({
-          careerDirection: j.careerDirection || '',
-          matchScore: normalizeJobMatchScore(j.matchScore),
-          salary: j.salary || '',
-          title: j.title || '',
-          source: j.source || '',
-        }));
-        const res = await window.electronAPI.bucketJobs({ jobs: compactJobs, nodeId: id, manualAiRunId });
-        if (cancelled() || !getNode(id)) {
-          EventLogger.log(`[JobBoard] combine cancelled before spawn id=${id}`);
-          return { status: 'cancelled' };
+        // An automatic rebuild never adds a card or regroups: listings with no
+        // card yet wait in reserve until the person brings them in.
+        const liveCardsForTaxonomy = getNodes().filter(node => node?.type === 'jobcard' && node?.data?.hubId === id);
+        let keptTaxonomy = null;
+        if (options?.fromListingStream && liveCardsForTaxonomy.length > 0) {
+          const split = splitBoardReserve(reuseLiveBoardCards(union, liveCardsForTaxonomy));
+          reserveRows = split.reserveRows;
+          if (reserveRows.length > 0) {
+            EventLogger.log(`[JobBoard] combine held ${reserveRows.length} new card(s) in reserve id=${id}`);
+            union = split.shownRows;
+          }
+          keptTaxonomy = keepShownTaxonomy({
+            rows: union,
+            liveNodes: getNodes(),
+            hubId: id,
+            savedTaxonomy: getNode(id)?.data?.jobTaxonomy,
+          });
+          if (!keptTaxonomy && reserveRows.length > 0) {
+            // The shown grouping cannot be read, so the display stays as it is; only the reserve is recorded.
+            updateGlobal(id, {
+              reserveJobCount: reserveRows.length,
+              reserveSignature: sigAtCombine,
+              combineSignature: sigAtCombine,
+              combineSourceRuns: sourceRunsAtCombine,
+              stale: false, staleReason: null,
+            });
+            recordCombineStage('cleanup', 'completed');
+            await completeManualAiRun(manualAiRunId);
+            return { status: 'completed' };
+          }
         }
-        if (!res?.success) {
-          if (isJobBoardUserCancellation(res)) return cancelledOutsideBoard('taxonomy');
-          const error = new Error(res?.error || 'Job Board taxonomy generation failed.');
-          error.code = res?.errorCode;
-          throw error;
+        if (keptTaxonomy) {
+          bucketTree = keptTaxonomy;
+          EventLogger.log(`[JobBoard] combine kept the shown grouping id=${id} cards=${union.length} reason=no-new-cards`);
+        } else {
+          const compactJobs = union.map((j) => ({
+            careerDirection: j.careerDirection || '',
+            matchScore: normalizeJobMatchScore(j.matchScore),
+            salary: j.salary || '',
+            title: j.title || '',
+            source: j.source || '',
+          }));
+          const res = await window.electronAPI.bucketJobs({ jobs: compactJobs, nodeId: id, manualAiRunId });
+          if (cancelled() || !getNode(id)) {
+            EventLogger.log(`[JobBoard] combine cancelled before spawn id=${id}`);
+            return { status: 'cancelled' };
+          }
+          if (!res?.success) {
+            if (isJobBoardUserCancellation(res)) return cancelledOutsideBoard('taxonomy');
+            const error = new Error(res?.error || 'Job Board taxonomy generation failed.');
+            error.code = res?.errorCode;
+            throw error;
+          }
+          bucketTree = {
+            likelihoodBands: res.likelihoodBands,
+            salaryRanges: res.salaryRanges,
+            roles: res.roles,
+          };
         }
-        bucketTree = {
-          likelihoodBands: res.likelihoodBands,
-          salaryRanges: res.salaryRanges,
-          roles: res.roles,
-        };
         const taxonomyCheck = validateJobBoardTaxonomy(bucketTree, union.length);
         if (!taxonomyCheck.valid) throw new Error(`Job Board taxonomy was invalid: ${taxonomyCheck.reason}`);
       } catch (err) {
@@ -2588,6 +2628,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           // Baseline for staleness detection (connection/data drift vs. this combine).
           combineSignature: sigAtCombine,
           combineSourceRuns: sourceRunsAtCombine,
+          reserveJobCount: reserveRows.length,
+          reserveSignature: reserveRows.length > 0 ? sigAtCombine : null,
           researchRemovedLookups,
           salaryCareerSnapshotId: salaryCareerAtCombine.careerSnapshotId,
           salaryMethodVersion: JOB_COMPENSATION_METHOD_VERSION,
@@ -2666,7 +2708,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
             ? job.postingVariants.map(variant => ({ source: variant.source || job.source, company: job.company, title: job.title, location: variant.location || job.location, url: variant.url || job.url }))
             : [{ source: job.source, company: job.company, title: job.title, location: job.location, url: job.url }],
         }));
-        await recordBoardListingsSeen(shown, completedAtCombine);
+        const reserveKeys = new Set(reserveRows.map(job => job?.listingStreamKey).filter(key => typeof key === 'string' && key));
+        await recordBoardListingsSeen(shown, completedAtCombine, reserveKeys);
       }
       recordCombineStage('cleanup', 'completed');
       // Keys deleted through a whole Combine: the host may now drop their rows (an Undo before then still finds its row).
@@ -2750,7 +2793,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     const timer = setTimeout(async () => {
       const signature = liveSignature;
       const clearsBefore = boardClearCountRef.current;
-      const outcome = await handleCombineRef.current({ fromListingStream: true }).catch(error => ({ status: 'failed', error: error?.message }));
+      const outcome = await handleCombineRef.current({ fromListingStream: true, ...(deletionsWait && !boardBehindListings ? { fromDeletions: true } : {}) }).catch(error => ({ status: 'failed', error: error?.message }));
       lastBuildEndedAtRef.current = Date.now();
       if (outcome?.status === 'completed') rebuildFailuresRef.current = 0;
       else if (outcome?.status === 'failed') rebuildFailuresRef.current += 1;
@@ -3716,6 +3759,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           showReviewCards={data.showReviewCards !== false}
           setShowReviewCards={setShowReviewCards}
           onRecombine={() => handleCombine()}
+          reserveCount={Number(data.reserveJobCount) > 0 ? Number(data.reserveJobCount) : 0}
+          onBringInReserve={() => handleCombine()}
           recombineBlockedReason={combining ? 'combining' : durableRecoveryActive ? 'recovery' : cancellationCleanupActive ? 'stopping' : null}
           onClear={handleClear}
           combining={combining}

@@ -110,6 +110,8 @@ export class EventLoggerSingleton {
     this._suppressedNodeRemovalIds = new Map();
     this._suppressedEdgeRemovalIds = new Map();
     this._suppressedJobCardDismissalIds = new Map();
+    // How a card is about to be dismissed, noted by the control that deletes it.
+    this._jobCardDismissalSources = new Map();
     this._nodeStates = new Map();
     this._lastSaveError = null;
     this._cumulativeEvents = new Map();
@@ -299,10 +301,18 @@ export class EventLoggerSingleton {
     return true;
   }
 
+  /** Note which control is dismissing a card; the next dismissal row for it uses and clears this. */
+  noteJobCardDismissalSource(id, source) {
+    if (typeof id !== 'string' || !id || typeof source !== 'string' || !source) return;
+    this._jobCardDismissalSources.set(id, source);
+  }
+
   /** Log a manual Job Card dismissal unless its board is clearing it in bulk. */
   logJobCardDismissal(id, boardId, remaining) {
+    const source = this._jobCardDismissalSources.get(id) || 'canvas-delete';
+    this._jobCardDismissalSources.delete(id);
     if (this._suppressedJobCardDismissalIds.delete(id)) return false;
-    this.log(`[JobCard] dismissed id=${id} board=${boardId} remaining=${remaining}`);
+    this.log(`[JobCard] dismissed id=${id} board=${boardId} remaining=${remaining} via=${source}`);
     return true;
   }
 

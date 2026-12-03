@@ -117,4 +117,29 @@ export default [
       assert(!run.includes('log: EventLogger.log,'), 'the Coordinator passes a wrapped logger');
     },
   },
+  {
+    name: 'a Job Card dismissal row names its source: the X button when noted, the canvas otherwise, never leaking',
+    run: () => {
+      const logger = new EventLoggerSingleton();
+      logger.noteJobCardDismissalSource('card-x', 'dismiss-button');
+      logger.logJobCardDismissal('card-x', 'board-1', 2);
+      logger.logJobCardDismissal('card-key', 'board-1', 1);
+      // The noted source is used once: a later deletion of the same id is a canvas deletion.
+      logger.logJobCardDismissal('card-x', 'board-1', 0);
+      const rows = logger.getLogs().filter(line => line.includes('[JobCard] dismissed'));
+      assert(rows.length === 3, 'every manual dismissal is logged');
+      assert(rows[0].endsWith('[JobCard] dismissed id=card-x board=board-1 remaining=2 via=dismiss-button'), 'the X button is named');
+      assert(rows[1].endsWith('[JobCard] dismissed id=card-key board=board-1 remaining=1 via=canvas-delete'), 'any other deletion is a canvas deletion');
+      assert(rows[2].endsWith('remaining=0 via=canvas-delete'), 'a noted source is removed after use');
+
+      // A bulk-suppressed dismissal drops its noted source instead of keeping it for a later card.
+      const bulk = logger.beginRemovalBatch({ jobCardDismissalIds: ['card-bulk'], summary: '[JobBoard] child cascade requested id=board-1' });
+      logger.noteJobCardDismissalSource('card-bulk', 'dismiss-button');
+      assert(logger.logJobCardDismissal('card-bulk', 'board-1', 5) === false, 'the bulk dismissal is not logged');
+      logger.endRemovalBatch(bulk);
+      logger.logJobCardDismissal('card-bulk', 'board-1', 4);
+      const last = logger.getLogs().at(-1);
+      assert(last.endsWith('[JobCard] dismissed id=card-bulk board=board-1 remaining=4 via=canvas-delete'), 'a suppressed dismissal does not leak its source');
+    },
+  },
 ];

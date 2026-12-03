@@ -56,6 +56,8 @@ export function JobBoardDoneState({
   setShowReviewCards,
   // Actions
   onRecombine,
+  reserveCount = 0,
+  onBringInReserve,
   // Why Re-combine cannot run right now (combining, recovery, stopping), or null.
   recombineBlockedReason = null,
   onClear,
@@ -280,6 +282,23 @@ export function JobBoardDoneState({
           </span>
         )}
       </div>
+
+      {!locked && summaryCount(reserveCount) > 0 && typeof onBringInReserve === 'function' && (
+        <div className="mt-2 flex w-full items-center gap-1" data-summary="reserve">
+          <span className="flex-1 text-[10px] leading-snug text-emerald-300/90">
+            {summaryCount(reserveCount)} new job {summaryCount(reserveCount) === 1 ? 'card' : 'cards'} in reserve
+          </span>
+          <button
+            onClick={onBringInReserve}
+            onPointerDown={(e) => e.stopPropagation()}
+            disabled={!!recombineBlocked}
+            className="nodrag rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-1 text-[10px] text-emerald-200 transition-colors hover:bg-emerald-500/25 disabled:opacity-50"
+            title={recombineBlocked ? recombineBlocked.title : 'Bring the held new cards onto the board. This rebuilds and regroups the board, so cards may move.'}
+          >
+            Bring in {summaryCount(reserveCount)}
+          </button>
+        </div>
+      )}
 
       {!locked && (
         <div className="flex gap-1 mt-2 w-full">
