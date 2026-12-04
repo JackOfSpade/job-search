@@ -12,6 +12,32 @@ function abortError() {
   return error;
 }
 
+// Every loaded bundle carries its own React and Scheduler. In Node the
+// Scheduler posts its work loop with the setImmediate it captured when the
+// bundle loaded, and an update made outside act() queues a root render there
+// that reads window.event. bundleComponent hands the bundle a tracked
+// setImmediate so withDom can let that work finish before it removes the
+// globals, instead of the render crashing a later test.
+const pendingBundleImmediates = new Map();
+const nextImmediate = () => new Promise(resolve => setImmediate(resolve));
+
+function pendingBundleEntries() {
+  return [...pendingBundleImmediates].filter(([, { handles }]) => handles.size).map(([, { entry }]) => entry);
+}
+
+export async function settleBundledSchedulers({ timeoutMs = 2000 } = {}) {
+  if (process.env.IC_RENDER_SCHEDULER_DEBUG === '1' && pendingBundleEntries().length) process.stderr.write(`[render harness] React work still queued at teardown from ${pendingBundleEntries().join(', ')}\n`);
+  const deadline = Date.now() + timeoutMs;
+  while (pendingBundleEntries().length && Date.now() < deadline) await nextImmediate();
+  const stuck = pendingBundleEntries();
+  if (!stuck.length) return;
+  for (const { handles } of pendingBundleImmediates.values()) {
+    for (const handle of handles) clearImmediate(handle);
+    handles.clear();
+  }
+  throw new Error(`React work from ${stuck.join(', ')} was still queued ${timeoutMs}ms after the test; it was cancelled before the DOM globals were removed`);
+}
+
 async function raceAbort(promise, signal) {
   if (!signal) return promise;
   if (signal.aborted) throw abortError();
@@ -39,9 +65,14 @@ export async function bundleComponent(entry, {
   let messageChannelDescriptor;
   let messageChannelPatched = false;
   let disposePromise;
+  const entryPath = path.resolve(entry);
+  const relativeEntry = path.relative(process.cwd(), entryPath);
+  const immediateTracker = { entry: relativeEntry.startsWith('..') ? entryPath : relativeEntry, handles: new Set() };
   const dispose = () => {
     if (!disposePromise) disposePromise = (async () => {
       signal?.removeEventListener('abort', onAbort);
+      for (const handle of immediateTracker.handles) clearImmediate(handle);
+      pendingBundleImmediates.delete(immediateTracker);
       if (messageChannelPatched) {
         if (messageChannelDescriptor) Object.defineProperty(globalThis, 'MessageChannel', messageChannelDescriptor);
         else delete globalThis.MessageChannel;
@@ -91,7 +122,28 @@ export async function bundleComponent(entry, {
       Object.defineProperty(globalThis, 'MessageChannel', { configurable: true, writable: true, value: TrackedMessageChannel });
       messageChannelPatched = true;
     }
-    const bundledModule = await raceAbort(loadModule(`${pathToFileURL(outfile).href}?t=${Date.now()}`), signal);
+    const nativeSetImmediate = globalThis.setImmediate;
+    const setImmediateDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'setImmediate');
+    const { handles } = immediateTracker;
+    const trackedSetImmediate = (callback, ...args) => {
+      const handle = nativeSetImmediate(() => {
+        handles.delete(handle);
+        callback(...args);
+      });
+      handles.add(handle);
+      return handle;
+    };
+    pendingBundleImmediates.set(immediateTracker, immediateTracker);
+    // Only module-evaluation time matters: Scheduler keeps the reference it
+    // reads now, and every other caller sees the native function again.
+    Object.defineProperty(globalThis, 'setImmediate', { configurable: true, writable: true, value: trackedSetImmediate });
+    let bundledModule;
+    try {
+      bundledModule = await raceAbort(loadModule(`${pathToFileURL(outfile).href}?t=${Date.now()}`), signal);
+    } finally {
+      if (setImmediateDescriptor) Object.defineProperty(globalThis, 'setImmediate', setImmediateDescriptor);
+      else delete globalThis.setImmediate;
+    }
     throwIfAborted();
     return Object.freeze({
       directory,
@@ -128,11 +180,15 @@ export async function withDom(fn) {
     for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: values[key] });
     return await fn(dom.window);
   } finally {
-    for (const key of keys) {
-      const descriptor = previous.get(key);
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete globalThis[key];
+    try {
+      await settleBundledSchedulers();
+    } finally {
+      for (const key of keys) {
+        const descriptor = previous.get(key);
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else delete globalThis[key];
+      }
+      dom.window.close();
     }
-    dom.window.close();
   }
 }
