@@ -1,5 +1,5 @@
 import { getJobSourceResolveConfig } from './sourceResolveConfig.js';
-import { ACTIVE_SOURCE_IDS, acceptProviderSearchResults, buildResolvedDescriptionWarning, consumeRecoveryBlockedUrl, filterJobsByDescriptionEvidence, hasResolvedJobDescription, indeedResumeWalkComplete, linkedInBrowserUnavailableWarning, listingReadProgress, mergeDescriptionRecoverySourceJobs, mergeResolvedDescriptionRecoveryCandidate, nextDescriptionRecoveryGuidance, overlayResolvedRecoveryRows, partitionResolvedDescriptionRecoveryCandidates, reconcileResolvedDescriptionRecovery, recoveryBlockedUrlsForSource, resolveSourceLabel, retiredListingKeys, snapshotDescriptionRecoveryJobs, sourceHealthWarningForRows } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
+import { ACTIVE_SOURCE_IDS, acceptProviderSearchResults, buildResolvedDescriptionWarning, consumeRecoveryBlockedUrl, filterJobsByDescriptionEvidence, hasResolvedJobDescription, indeedResumeTerminalCheckpoints, indeedResumeWalkComplete, linkedInBrowserUnavailableWarning, listingReadProgress, mergeDescriptionRecoverySourceJobs, mergeResolvedDescriptionRecoveryCandidate, nextDescriptionRecoveryGuidance, overlayResolvedRecoveryRows, partitionResolvedDescriptionRecoveryCandidates, reconcileResolvedDescriptionRecovery, recoveryBlockedUrlsForSource, resolveSourceLabel, retiredListingKeys, snapshotDescriptionRecoveryJobs, sourceHealthWarningForRows } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 import { GOOGLE_APPLY_LINKS_RATE_LIMITED_CODE, buildPhysicalCardWalkPlan, enrichResolvedJobDescriptions, googleApplyLinksRateLimitedWarning, normalizeGoogleApplyOptions, preloadResolvedJobList, selectGoogleApplyUrl, withoutGlassdoorJobPageUrl } from '../browser/manualScraper.js';
 import { JOB_SEARCH_TEST_MODE } from '../../../../../shared/src/utils/jobSourceScope.js';
 import { applyMemberVerdicts, carryUnrunGroups, groupResumeByLocation, indeedGroupEndsResume, memberVerdictStamps, mergeIndeedGroupResults, orphanSoloRunRefusal, readCoordinatorRecoveryState, restampMemberVerdicts } from './coordinatorRecovery.js';
@@ -2034,6 +2034,26 @@ export function registerRecoveryHandlers(ctx) {
     const unreadListings = listingReadProgress(
       descriptionEvidence.dropped.filter(job => !retiredKeySet.has(sourceJobKey(job))),
     ).unreadListings;
+    // Checkpoint every query this resume walked to its end, block or not. A run
+    // can need several Solves: one walks q1–q2 to the end and stops on a check
+    // in q3, the next walks only q3. Without this the last Solve saw just its
+    // own q3, called the walk incomplete, and Indeed's scan date never moved.
+    if (canvasFilePath && jobRunId) {
+      const checkpoints = indeedResumeTerminalCheckpoints({
+        terminalQueryIndexes: result?.terminalQueryIndexes, queryIndexes: resumeQueryIndexes, queries: remainingQueries,
+      });
+      for (const { queryIndex, query } of checkpoints) {
+        try {
+          const written = await recordSourcePage(canvasFilePath, {
+            sourceId: 'indeed', query, queryIndex, page: 0, jobs: [], terminal: true, now: Date.now(),
+            expectedRunId: jobRunId, nodeId, expectedOperationAuthority: operationAuthority,
+          });
+          if (written !== true) logger.warn(`[Jobs][${nodeId}] Indeed resume: query #${queryIndex} was not recorded as finished in the run ledger`);
+        } catch (error) {
+          logger.warn(`[Jobs][${nodeId}] Indeed resume: query #${queryIndex} could not be recorded as finished — ${error?.message || error}`);
+        }
+      }
+    }
     let walkComplete = false;
     if (warning?.severity !== 'block' && warning?.severity !== 'throttle' && canvasFilePath && jobRunId) {
       try {

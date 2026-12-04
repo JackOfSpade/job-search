@@ -159,6 +159,12 @@ function savingsLines(savings) {
     const count = value => (Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : 0);
     lines.push(`    - listing archive (BigQuery): ${archive.available === true ? 'snapshot read' : `unavailable (${safeCode(archive.unavailableReason || 'unknown')})`} · rows ${count(archive.snapshotRows)} · ${count(archive.snapshotMs)} ms`
       + ` · queued listings ${count(written.listings)} · tombstones ${count(written.tombstones)} · sightings ${count(written.sightings)} · claims ${count(written.claims)} · skipped (no read time ${count(written.skippedNoReadTime)}, weak key ${count(written.skippedWeakKey)}, derived ${count(written.skippedDerived)})`);
+    const failedPlatforms = Array.isArray(archive.snapshotPlatformsFailed) ? archive.snapshotPlatformsFailed.slice(0, 12) : [];
+    if (failedPlatforms.length > 0) {
+      const reasons = archive.snapshotPlatformFailureReasons && typeof archive.snapshotPlatformFailureReasons === 'object' ? archive.snapshotPlatformFailureReasons : {};
+      // A platform listed here answers every detail-reuse lookup "snapshot unavailable" below.
+      lines.push(`      - snapshot not loaded for ${failedPlatforms.map(id => `\`${safeCode(id)}\` (${safeCode(reasons[id] || 'unrecorded')})`).join(', ')}`);
+    }
     const reuse = archive.detailReuse && typeof archive.detailReuse === 'object' ? archive.detailReuse : null;
     if (reuse) {
       const enabled = Array.isArray(reuse.enabledPlatforms) ? reuse.enabledPlatforms.map(id => `\`${safeCode(id)}\``).join(', ') : '';

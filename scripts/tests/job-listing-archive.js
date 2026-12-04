@@ -12,7 +12,7 @@ import {
   JOB_LISTING_STREAM_RETENTION_MS, appendJobListingStreamRecords, jobListingStreamDay, runJobListingStreamMaintenance,
 } from '../../shared/electron/ipc/jobListingStream.js';
 import { buildJobCoordinatorReport } from '../../shared/electron/ipc/bugReport/jobCoordinatorSnapshot.js';
-import { onArchiveAppend } from '../../shared/electron/bigquery/listingArchiveStore.js';
+import { ARCHIVE_SNAPSHOT_TIMEOUT_MS, COVERAGE_SNAPSHOT_TIMEOUT_MS, onArchiveAppend } from '../../shared/electron/bigquery/listingArchiveStore.js';
 
 const read = relative => fs.readFileSync(new URL(`../../${relative}`, import.meta.url), 'utf8');
 const DAY = 24 * 60 * 60 * 1000;
@@ -237,6 +237,12 @@ export default [
       const partial = await failure({ load: async ({ platform }) => (platform === 'linkedin' ? { ok: true, byListingKey: new Map([['linkedin:a', rec('linkedin:a')]]) } : { ok: false, error: 'x' }) });
       assert.equal(partial.ok, true, 'one platform failing leaves the others usable');
       assert.deepEqual(partial.platformsFailed, ['indeed']);
+      assert.deepEqual(partial.platformFailureReasons, { indeed: 'error' }, 'each failed platform keeps its own reason for the report');
+      const slowOne = await failure({ load: async ({ platform }) => (platform === 'linkedin' ? { ok: true, byListingKey: new Map() } : { ok: false, error: 'Archive snapshot timed out after 10000 ms.' }) });
+      assert.deepEqual(slowOne.platformFailureReasons, { indeed: 'timeout' });
+      // Bug report 2026-12-04: per-platform reads took 10–21 s, so the listing snapshot allows 30 s; the walk-plan coverage read stays at 10 s.
+      assert.equal(ARCHIVE_SNAPSHOT_TIMEOUT_MS, 30000);
+      assert.equal(COVERAGE_SNAPSHOT_TIMEOUT_MS, 10000);
       const bounded = await failure({ maxRows: 1, load: async ({ platform }) => ({ ok: true, byListingKey: new Map([[`${platform}:a`, rec('a')], [`${platform}:b`, rec('b')]]) }) });
       assert.equal(bounded.rows, 1, 'the row bound holds across the whole snapshot');
       assert.equal(bounded.truncated, true);

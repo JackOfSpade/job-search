@@ -321,6 +321,22 @@ export function indeedResumeWalkComplete({ manifest, jobRunId, terminalQueryInde
 }
 
 /**
+ * The ledger checkpoints an Indeed Solve resume owes: one per query it walked
+ * to its end, named by the query's original plan index. A run can need several
+ * Solves (one finishes q1–q2 and stops on a check in q3, the next walks only
+ * q3), and `indeedResumeWalkComplete` reads the earlier ones from the ledger,
+ * so each resume must write its own there, whether or not it ended on a block.
+ */
+export function indeedResumeTerminalCheckpoints({ terminalQueryIndexes, queryIndexes, queries } = {}) {
+  const indexes = Array.isArray(queryIndexes) ? queryIndexes : [];
+  const texts = Array.isArray(queries) ? queries : [];
+  const queryAt = new Map(indexes.map((queryIndex, position) => [queryIndex, texts[position]]));
+  return [...new Set(Array.isArray(terminalQueryIndexes) ? terminalQueryIndexes : [])]
+    .filter(queryIndex => Number.isSafeInteger(queryIndex) && queryIndex >= 0)
+    .map(queryIndex => ({ queryIndex, query: typeof queryAt.get(queryIndex) === 'string' ? queryAt.get(queryIndex) : '' }));
+}
+
+/**
  * The keys of one platform's unread listings that another platform read in the
  * same scan. The scan scores that other copy, so this one is not owed: it counts
  * as read and is not opened again. "Same job" is the scan's own cross-platform

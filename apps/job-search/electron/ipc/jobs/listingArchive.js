@@ -380,9 +380,13 @@ export async function loadArchiveSnapshot({
     if (outcome === 'timeout') return empty('timeout');
     const byPlatform = new Map();
     const failed = [];
+    const failureReasons = {};
     let rows = 0; let bytes = 0; let truncated = false; let firstReason = null;
     for (const { platform, result } of outcome) {
-      if (!result?.ok) { failed.push(platform); firstReason ||= classifySnapshotFailure(result?.error); continue; }
+      if (!result?.ok) {
+        const reason = classifySnapshotFailure(result?.error);
+        failed.push(platform); failureReasons[platform] = reason; firstReason ||= reason; continue;
+      }
       const map = new Map();
       for (const [key, record] of result.byListingKey || []) {
         const size = approxBytes(record);
@@ -392,7 +396,7 @@ export async function loadArchiveSnapshot({
       byPlatform.set(platform, map);
     }
     // One platform failing is not a failed run: the others still answer, and a miss reads live.
-    return { ok: byPlatform.size > 0, unavailableReason: byPlatform.size > 0 ? null : (firstReason || 'error'), byPlatform, rows, bytes, truncated, platformsFailed: failed, ms: Date.now() - startedAt };
+    return { ok: byPlatform.size > 0, unavailableReason: byPlatform.size > 0 ? null : (firstReason || 'error'), byPlatform, rows, bytes, truncated, platformsFailed: failed, platformFailureReasons: failureReasons, ms: Date.now() - startedAt };
   } catch (error) {
     return empty(classifySnapshotFailure(error?.message));
   }
@@ -923,6 +927,7 @@ export function createListingArchiveRun({
     snapshotBytes: snapshot?.bytes ?? 0,
     snapshotTruncated: snapshot?.truncated === true,
     snapshotPlatformsFailed: snapshot?.platformsFailed ?? [],
+    snapshotPlatformFailureReasons: { ...(snapshot?.platformFailureReasons || {}) },
     searchKeys: Object.fromEntries(Object.entries(keysByPlatform).map(([platform, keys]) => [platform, keys.length])),
     written: { ...counts },
     claimsSkipped: { ...claimsSkipped },
@@ -934,7 +939,7 @@ export function createListingArchiveRun({
     evidence: evidence(endedAt),
   });
 
-  /** Wait for the run-start read for at most `graceMs` (it has its own 10 s bound); never throws. */
+  /** Wait for the run-start read for at most `graceMs` (it has its own 30 s bound); never throws. */
   const settleSnapshot = async (graceMs = 0) => {
     if (!snapshotPromise || snapshot) return snapshot;
     let timer = null;

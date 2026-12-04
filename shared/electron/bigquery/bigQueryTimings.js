@@ -94,7 +94,7 @@ export function bigQueryTimingsMarkdown(snapshot = bigQueryTimings()) {
   try {
     const { events: list = [], queries: runs = [] } = snapshot || {};
     if (!list.length && !runs.length) return '';
-    const lines = ['', '## BigQuery Timings', '> How long this process waited on BigQuery (UTC times). App start: the first window waits for every folder and record set open. Run start: the archive snapshot and coverage reads (fail-open, 10 s limit).'];
+    const lines = ['', '## BigQuery Timings', '> How long this process waited on BigQuery (UTC times). App start: the first window waits for every folder and record set open. Run start: the archive snapshot (fail-open, 30 s limit) and coverage reads (fail-open, 10 s limit).'];
     for (const item of list) {
       const flag = item.ok ? '' : ' · **failed**';
       if (item.kind === 'app-start') {

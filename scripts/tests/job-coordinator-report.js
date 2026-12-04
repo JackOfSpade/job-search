@@ -59,6 +59,20 @@ export default [
     },
   },
   {
+    name: 'coordinator report: the archive snapshot names each platform it could not load and why',
+    async run() {
+      const { nodes, edges } = canvas();
+      nodes[0].data.lastRunSavings = { ...nodes[0].data.lastRunSavings, archive: {
+        available: true, snapshotRows: 226, snapshotMs: 10001, written: {},
+        snapshotPlatformsFailed: ['glassdoor', 'dice'], snapshotPlatformFailureReasons: { glassdoor: 'timeout' },
+      } };
+      const text = buildJobCoordinatorReport(nodes, edges, {}, { now: T0 });
+      assert.match(text, /snapshot not loaded for `glassdoor` \(timeout\), `dice` \(unrecorded\)/);
+      nodes[0].data.lastRunSavings.archive.snapshotPlatformsFailed = [];
+      assert.ok(!buildJobCoordinatorReport(nodes, edges, {}, { now: T0 }).includes('snapshot not loaded'), 'nothing printed when every platform loaded');
+    },
+  },
+  {
     name: 'coordinator report: no Coordinator, omitted nodes and missing stream evidence are each stated plainly',
     async run() {
       assert.match(buildJobCoordinatorReport([{ id: 'x', type: 'jobhub', data: {} }], []), /No Job Search Coordinator on this canvas/);

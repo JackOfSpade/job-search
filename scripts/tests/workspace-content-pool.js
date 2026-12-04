@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { serializeWorkspaceForSave, serializeWorkspaceForSaveOffThread } from '../../shared/electron/ipc/filesystem.js';
-import { performanceDiagnosticsMarkdown, recordMainPerf } from '../../shared/electron/ipc/perfDiagnostics.js';
+import { mainStallTick, noteSystemSleep, performanceDiagnosticsMarkdown, recordMainPerf } from '../../shared/electron/ipc/perfDiagnostics.js';
 import { fingerprint, persistenceContentFingerprint } from '../../shared/src/utils/serializationUtils.js';
 import { undoHistoryLimit } from '../../shared/src/utils/undoMemoryBudget.js';
 
@@ -266,5 +266,17 @@ export default [
     for (let i = 0; i < 40; i++) recordMainPerf('save-request', 5);
     const line = performanceDiagnosticsMarkdown().split('\n').find(row => row.startsWith('  - worst: ') && row.includes('34655 ms')) || '';
     assert.match(line, /worst: \d{4}-\d\d-\d\dT[^ ]+ · 34655 ms · 108 MB/u);
+  } },
+  { name: 'PERF does not count the time the computer slept as an app-process stall', run() {
+    // Bug report 2026-12-04: a 933676 ms "could not respond" ended inside a suspend/resume pair.
+    const t = 1_000_000_000;
+    noteSystemSleep(false, t);
+    assert.equal(mainStallTick(t + 100), 0, 'an on-time tick');
+    assert.equal(mainStallTick(t + 700), 500, 'a busy app process is still a stall');
+    noteSystemSleep(true, t + 800);
+    assert.equal(mainStallTick(t + 800 + 933_776), 0, 'a dark-wake tick during sleep records nothing');
+    noteSystemSleep(false, t + 2_000_000);
+    assert.equal(mainStallTick(t + 2_000_100), 0, 'the first tick after resume measures from the resume, not from before sleep');
+    assert.equal(mainStallTick(t + 2_000_500), 300);
   } },
 ];

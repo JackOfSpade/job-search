@@ -4,7 +4,7 @@ import { assessSourceHealth, DESCRIPTIONS_NOT_FETCHED_CODE, descriptionsNotFetch
 import { collectionScopeCaveatsFromSourceResults, describeSourceHealthFailures, normalizeCollectionScopeCaveats, sourceHealthCaveats } from '../../shared/src/utils/jobCollectionScopeCaveats.js';
 import { AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS, automaticDescriptionSolveDue, EMPLOYER_POSTING_READ_SOURCE_IDS, employerPostingReadOnSkip, isJobSourceWarningGating } from '../../shared/src/utils/jobSourceWarningPolicy.js';
 import { EMPLOYER_POSTING_READ_MAX_LISTINGS, readListingsFromEmployerPostings } from '../../apps/job-search/electron/ipc/jobs/employerPostingRead.js';
-import { browserQueryProgress, indeedResumeWalkComplete, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedReadKeysForResume, stagedUnreadQueryIndexes } from '../../shared/electron/ipc/jobs/sourceRules.js';
+import { browserQueryProgress, indeedResumeTerminalCheckpoints, indeedResumeWalkComplete, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedReadKeysForResume, stagedUnreadQueryIndexes } from '../../shared/electron/ipc/jobs/sourceRules.js';
 import { applyResolvedListingsToPendingCoverage, applySourceSolveToPendingCoverage, buildSourceCoverageCommitPatch, sourceOwedKeysForRun, sourcesWithoutDateProgress } from '../../shared/src/utils/jobSearchSourceCoverage.js';
 import { sourceJobKey } from '../../shared/src/utils/jobIdentity.js';
 import { filterJobsByPostedSince } from '../../shared/electron/ipc/jobDateFilter.js';
@@ -587,6 +587,36 @@ export default [
       assert.equal(indeedResumeWalkComplete({ manifest: null, jobRunId: 'r', terminalQueryIndexes: [0, 1, 2] }), false);
       assert.equal(indeedResumeWalkComplete({ manifest: { ...manifest, inputs: {} }, jobRunId: 'r', terminalQueryIndexes: [0, 1, 2] }), false);
       assert.equal(indeedResumeWalkComplete({ manifest: { ...manifest, inputs: { queries: [] } }, jobRunId: 'r', terminalQueryIndexes: [] }), false);
+    },
+  },
+  {
+    name: 'Each Indeed Solve checkpoints the queries it walked to their end, so a later Solve that walks only the rest moves the scan date',
+    run() {
+      // Bug report 2026-12-04: nothing terminal from the blocked first scrape; Solve 1 walked
+      // q0 and q1 to their ends and stopped on a check in q2 (page 12); Solve 2 walked only q2.
+      const manifest = { runId: 'r', inputs: { queries: ['q0', 'q1', 'q2'] }, sources: { indeed: { status: 'blocked', queries: {} } } };
+      const record = ({ queryIndex }) => {
+        const entry = manifest.sources.indeed.queries[`#${queryIndex}`] || (manifest.sources.indeed.queries[`#${queryIndex}`] = { lastPage: -1 });
+        entry.terminal = true;
+      };
+      const first = indeedResumeTerminalCheckpoints({ terminalQueryIndexes: [0, 1], queryIndexes: [0, 1, 2], queries: ['q0', 'q1', 'q2'] });
+      assert.deepEqual(first, [{ queryIndex: 0, query: 'q0' }, { queryIndex: 1, query: 'q1' }], 'written even though Solve 1 ended on a block');
+      first.forEach(record);
+      const second = indeedResumeTerminalCheckpoints({ terminalQueryIndexes: [2], queryIndexes: [2], queries: ['q2'] });
+      assert.deepEqual(second, [{ queryIndex: 2, query: 'q2' }], 'named by the original plan index, not the resume position');
+      assert.equal(indeedResumeWalkComplete({ manifest, jobRunId: 'r', terminalQueryIndexes: [2], warning: null }), true);
+      second.forEach(record);
+      assert.equal(indeedResumeWalkComplete({ manifest, jobRunId: 'r', terminalQueryIndexes: [], warning: null }), true);
+
+      assert.deepEqual(indeedResumeTerminalCheckpoints({ terminalQueryIndexes: [3, 3, -1, 1.5, '2'], queryIndexes: [2], queries: ['q2'] }),
+        [{ queryIndex: 3, query: '' }], 'deduplicated; malformed indexes dropped; an unknown index keeps its slot with no text');
+      assert.deepEqual(indeedResumeTerminalCheckpoints({}), []);
+
+      const handler = fs.readFileSync('apps/job-search/electron/ipc/jobs/recoveryHandlers.js', 'utf8');
+      assert.match(handler, /indeedResumeTerminalCheckpoints\(\{[\s\S]{0,200}\}\);\s*for \(const \{ queryIndex, query \} of checkpoints\) \{[\s\S]{0,120}recordSourcePage\(canvasFilePath, \{\s*sourceId: 'indeed',[^}]*terminal: true/,
+        'the Indeed resume writes its checkpoints to the run ledger');
+      assert.ok(handler.indexOf('indeedResumeTerminalCheckpoints({') < handler.indexOf('walkComplete = indeedResumeWalkComplete('),
+        'before the walk check reads the ledger');
     },
   },
   {

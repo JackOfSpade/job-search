@@ -158,7 +158,12 @@ export async function queryListingCoverage({ searchKey, from = null, to = null, 
 
 // ---------------------------------------------------------------- run-start snapshot
 
-export const ARCHIVE_SNAPSHOT_TIMEOUT_MS = 10000;
+// The listing snapshot loads in the background from run start; a run waits on it only at its first
+// detail page. Per-platform reads measured 10–21 s on a large run (bug report 2026-12-04), so a 10 s
+// bound left detail reuse off for most platforms. The coverage read keeps its own 10 s bound: a walk
+// plan waits on it.
+export const ARCHIVE_SNAPSHOT_TIMEOUT_MS = 30000;
+export const COVERAGE_SNAPSHOT_TIMEOUT_MS = 10000;
 export const ARCHIVE_SNAPSHOT_MAX_KEYS = 20000;
 export const ARCHIVE_SNAPSHOT_MAX_ROWS = 200000;
 const SNAPSHOT_MAX_BYTES_BILLED = 5 * 1024 ** 3;
@@ -236,7 +241,7 @@ export const COVERAGE_SNAPSHOT_MAX_ROWS = 200000;
  * the sightings as incomplete.
  */
 export async function queryListingCoverageSnapshot({
-  platform, searchKeys = [], coveredSince = null, timeoutMs = ARCHIVE_SNAPSHOT_TIMEOUT_MS, client = null,
+  platform, searchKeys = [], coveredSince = null, timeoutMs = COVERAGE_SNAPSHOT_TIMEOUT_MS, client = null,
 } = {}) {
   const startedAt = Date.now();
   const fail = error => ({ ok: false, claims: [], sightings: [], truncated: false, error, durationMs: Date.now() - startedAt });

@@ -58,14 +58,28 @@ export function recordMainPerf(kind, ms, megabytes = null, reason = null) {
   if (ring.length > KEEP_PER_KIND) ring.shift();
 }
 
-// A timer that fires late means the app process was busy that whole time.
+// A timer that fires late means the app process was busy that whole time,
+// unless the computer was asleep: a sleep (and the dark wakes inside one) is
+// not a stall, so nothing is recorded from suspend until the tick after resume.
 let lastTick = Date.now();
-const stallTimer = setInterval(() => {
-  const now = Date.now();
+let systemAsleep = false;
+
+/** One stall-timer tick at `now`; returns the stall it recorded in ms, or 0. */
+export function mainStallTick(now = Date.now()) {
   const late = now - lastTick - STALL_SAMPLE_MS;
   lastTick = now;
-  if (late >= STALL_MINIMUM_MS) recordMainPerf('main-stall', late);
-}, STALL_SAMPLE_MS);
+  if (systemAsleep || late < STALL_MINIMUM_MS) return 0;
+  recordMainPerf('main-stall', late);
+  return late;
+}
+
+/** The power monitor's suspend (true) and resume (false). */
+export function noteSystemSleep(asleep, now = Date.now()) {
+  systemAsleep = asleep === true;
+  lastTick = now;
+}
+
+const stallTimer = setInterval(() => mainStallTick(), STALL_SAMPLE_MS);
 stallTimer.unref?.();
 
 const REASON_CODES = new Set(Object.values(MAIN_KIND_REASONS).flat());

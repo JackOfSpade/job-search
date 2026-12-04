@@ -48,6 +48,7 @@ import { attachRendererRecovery, hasStoppedRenderer, recordRendererCrash } from 
 import { configureAiRecording } from './ipc/aiReplaySamples.js';
 import { configureModelCalibration, registerModelCalibrationHandler } from './ipc/aiModelCalibration.js';
 import { recordClaudePauseEvent } from './ipc/claudePauseDiagnostics.js';
+import { noteSystemSleep } from './ipc/perfDiagnostics.js';
 import { registerAccountsHandlers, schedulePlatformVerification, verifyAllPlatforms } from './ipc/accounts.js';
 import { closeAllPages } from './ipc/browserPool.js';
 import { closeAllAuthWindows, closeStealthBrowser } from './ipc/stealthBrowser.js';
@@ -1273,8 +1274,12 @@ if (!gotTheLock) {
     registerClaudePauseHandlers({ ipcMain: electronPkg.ipcMain });
     // Timers across system sleep are unreliable, so wake re-checks the wall clock.
     try {
-      electronPkg.powerMonitor.on('suspend', () => recordClaudePauseEvent({ kind: 'system-suspend' }));
+      electronPkg.powerMonitor.on('suspend', () => {
+        noteSystemSleep(true);
+        recordClaudePauseEvent({ kind: 'system-suspend' });
+      });
       electronPkg.powerMonitor.on('resume', () => {
+        noteSystemSleep(false);
         try {
           recordClaudePauseEvent({ kind: 'system-resume' });
           recheckClaudeUsageAfterWake();
