@@ -1901,7 +1901,9 @@ export function registerSearchHandlers(ctx) {
         if (hasIndeed && browserOrder[0] !== 'indeed') sequence.push(runIndeedBranch);
         for (const branch of sequence) await branch();
       } else {
-        logger.info(`[Jobs] Browser sources: Indeed in parallel with ${trioOrder.join(' → ') || 'no other browser source'}`);
+        logger.info(hasIndeed
+          ? `[Jobs] Browser sources: Indeed in parallel with ${trioOrder.join(' → ') || 'no other browser source'}`
+          : `[Jobs] Browser sources: ${trioOrder.join(' → ') || 'none'} (Indeed not in this run)`);
         const branches = [
           hasIndeed ? guardBranch(runIndeedBranch) : null,
           trioOrder.length ? guardBranch(runTrioBranch) : null,

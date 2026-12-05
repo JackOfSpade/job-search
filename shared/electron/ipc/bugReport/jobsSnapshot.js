@@ -6684,7 +6684,7 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
         'rerun-button': 'Re-run Search button',
         'job-board-scan': 'Job Board scan',
         'manual-ai-resume': 'Resume saved job search',
-        'crash-resume': 'Crash-recovery Resume',
+        'crash-resume': 'Resume of a saved run (after Stop, quit or crash)',
         unknown: 'Unknown/legacy caller',
       }[p.runOrigin] || String(p.runOrigin || 'Unknown/legacy caller');
       // Describes the INPUT this run was given, not that a parse action

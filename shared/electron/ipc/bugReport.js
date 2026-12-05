@@ -1067,7 +1067,12 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
       // its own made a healthy 31 → 5 → 3 run look as though only three
       // listings had been fetched. Keep the compact Node Diagnostics preview
       // truthful without changing the persisted legacy field names.
-      if (typeof d.scrapedCount === 'number') {
+      if (n.type === 'jobcoordinator' && d.hubState !== 'done' && (typeof d.scrapedCount === 'number' || typeof d.gatheredCount === 'number')) {
+        // A Coordinator that is not done: gatheredCount is the live run's count while
+        // scrapedCount is left over from the previous finished run. Never pair them.
+        if (typeof d.gatheredCount === 'number') previewParts.push(`gathered so far: ${d.gatheredCount}`);
+        if (typeof d.scrapedCount === 'number') previewParts.push(`last finished run kept: ${d.scrapedCount}`);
+      } else if (typeof d.scrapedCount === 'number') {
         const gatheredCount = typeof d.gatheredCount === 'number' ? d.gatheredCount : null;
         previewParts.push(gatheredCount != null && gatheredCount !== d.scrapedCount
           ? `scraped: ${gatheredCount} → kept: ${d.scrapedCount}`

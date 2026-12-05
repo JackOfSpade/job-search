@@ -434,6 +434,7 @@ export function useCoordinatorRun({
       failRun(early.error, priorState);
       return outcome('not-ready', { error: early.error, memberId: early.memberId });
     }
+    EventLogger.log(`[JobCoordinator][${id}] Run requested`);
     const cancelled = epoch.start();
     admissionRef.current = true;
     let lease = null;
@@ -681,6 +682,7 @@ export function useCoordinatorRun({
     if (!canvasFilePath) return outcome('not-ready', { error: 'Save the canvas before resuming a Coordinator.' });
     const offered = requested || resumeOffer;
     if (!isOwnIncompleteOffer(offered, id)) return outcome('not-found');
+    EventLogger.log(`[JobCoordinator][${id}] Resume requested run=${offered.runId} finishWithSavedListings=${finishWithSavedListings === true}`);
     const priorState = live.hubState === 'done' ? 'done' : 'empty';
     const cancelled = epoch.start();
     admissionRef.current = true;
@@ -855,10 +857,12 @@ export function useCoordinatorRun({
       });
       if (acknowledgement?.settled !== true) throw new Error('The Coordinator did not confirm that its saved work had stopped. Try Stop again.');
     } catch (error) {
+      EventLogger.error(`[JobCoordinator][${id}] Stop not acknowledged run=${jobRunIdRef.current || 'none'} cause=${cause}:`, error);
       addToast({ title: 'Stop not confirmed', description: error?.message || 'Try Stop again.', type: 'error' });
       return { success: false, error: error?.message };
     }
     operation.revoke();
+    EventLogger.log(`[JobCoordinator][${id}] Stopped run=${jobRunIdRef.current || 'none'} cause=${cause}`);
     setPrepStatus(null);
     write({ hubState: live.lastRunSummary ? 'done' : 'empty', queuedModuleRun: null, errorMessage: null });
     resetInFlightSourceCards();
