@@ -57,6 +57,8 @@ const trimNotBefore = new Map();
 const trimRunning = new Map();
 // What each Board's last trim pass in this process did (counts only; for the bug report).
 const lastTrimByStore = new Map();
+// When each Board's latest trim pass started (an urgent pass waits BOARD_BODY_SLIM_RETRY_MS after it).
+const trimStartedAt = new Map();
 // Whether each Board's last step had Board preferences on: once they are cleared, the pool kept whole for them
 // is trimmed at the next pass without waiting out the hour.
 const overrideWasOn = new Map();
@@ -338,10 +340,13 @@ export function registerBoardIntakeHandlers(ctx) {
     const overrideOn = trim.overrideActive === true;
     if (overrideWasOn.get(storePath) === true && !overrideOn && !trimRunning.has(storePath)) trimNotBefore.delete(storePath);
     overrideWasOn.set(storePath, overrideOn);
-    if (trimRunning.has(storePath) || Date.now() < (trimNotBefore.get(storePath) || 0)) return null;
+    // An emptied, full Board asks for its space now (`urgent`): the hourly wait is skipped, at most every BOARD_BODY_SLIM_RETRY_MS.
+    const urgentOk = trim.urgent === true && Date.now() >= (trimStartedAt.get(storePath) || 0) + BOARD_BODY_SLIM_RETRY_MS;
+    if (trimRunning.has(storePath) || (Date.now() < (trimNotBefore.get(storePath) || 0) && !urgentOk)) return null;
     const sources = bodySources();
     if (!sources) return null;
     trimNotBefore.set(storePath, Date.now() + BOARD_BODY_TRIM_EVERY_MS);
+    trimStartedAt.set(storePath, Date.now());
     const pass = () => runBoardBodyTrimPass({
       storePath, sources, protectedKeys: trim.protectedKeys.filter(key => typeof key === 'string').slice(0, 100000), overrideActive: trim.overrideActive === true,
       // Stubs made before their verdicts and scores were slimmed shrink once the whole job is read back.
@@ -358,7 +363,8 @@ export function registerBoardIntakeHandlers(ctx) {
         });
         if (pushed?.outcome === 'checkpointed' || pushed?.outcome === 'unchanged') {
           const again = await pass();
-          result = { ...again, trimmed: result.trimmed + again.trimmed, stubbed: (result.stubbed || 0) + (again.stubbed || 0), slimmed: (result.slimmed || 0) + (again.slimmed || 0), checkpoint: pushed };
+          result = { ...again, trimmed: result.trimmed + again.trimmed, stubbed: (result.stubbed || 0) + (again.stubbed || 0), slimmed: (result.slimmed || 0) + (again.slimmed || 0),
+            hashed: (result.hashed || 0) + (again.hashed || 0), checkpoint: pushed };
         }
       }
       return result;
@@ -367,6 +373,7 @@ export function registerBoardIntakeHandlers(ctx) {
       lastTrimByStore.set(storePath, {
         ts: Date.now(), ok: true, trimmed: result.trimmed, stubbed: result.stubbed || 0, slimmed: result.slimmed || 0, slim,
         candidates: result.candidates, confirmed: result.confirmed, checkpointOutcome: result.checkpoint?.outcome || null,
+        hashed: result.hashed || 0, skipped: result.skipped || null, excluded: result.excluded && typeof result.excluded === 'object' ? { ...result.excluded } : null,
       });
       if (result.stubbed > 0) stubsMade.add(storePath);
       if (slim) {
@@ -378,6 +385,7 @@ export function registerBoardIntakeHandlers(ctx) {
         // More stubs to slim after a productive pass, or sources not ready yet: do not wait the whole hour.
         if ((slim.remaining > 0 && result.slimmed > 0) || slim.skipped === 'not-ready') trimNotBefore.set(storePath, Date.now() + BOARD_BODY_SLIM_RETRY_MS);
       }
+      if (result.hashed > 0) logger.info(`[BoardIntake][${nodeId}] ${result.hashed} stub(s) now keep their criteria by hash`);
       if (result.trimmed > 0) logger.info(`[BoardIntake][${nodeId}] kept ${result.trimmed} hidden listing(s) only in BigQuery (${result.stubbed || 0} as stubs; ${result.candidates} checked, ${result.confirmed} confirmed)`);
       return result;
     }, (error) => {

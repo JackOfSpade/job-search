@@ -16,7 +16,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { boardJobBodyOf, boardJobBodyTrimmed, boardListingMark, boardRestoredJob, boardRestoredStubRowDetail, boardSameBody } from './boardListingStore.js';
+import { boardJobBodyOf, boardJobBodyTrimmed, boardListingMark, boardRestoredJob, boardRestoredStubRowDetail, boardSameBody, boardStubFetchedMark, boardJobNestedTrimmed } from './boardListingStore.js';
 import { BOARD_ARCHIVE_TEXT_KINDS, BOARD_BODY_TRIM_TIMEOUT_MS, boardArchiveBody, boardArchiveContentHash, withBoardTimeout } from './boardBodyTrim.js';
 import { FOLDER_FILES_TABLE } from '../../../../../shared/electron/bigquery/bigQueryTables.js';
 import { HOT_BOARD_RECORDS_TABLE } from '../../../../../shared/electron/bigquery/bigQueryRecordSet.js';
@@ -429,8 +429,9 @@ export async function restoreBoardRowBodies(rows, { client, streamSpec = null, t
   const settle = (row, body) => {
     const job = body ? boardRestoredJob(row.job, body) : null;
     if (job && boardListingMark(job) === row.mark && (!row.job.bodyTrim.contentHash || boardArchiveContentHash(job) === row.job.bodyTrim.contentHash)) restored.set(row.key, job);
-    else unavailable.add(row.key);
+    else { unavailable.add(row.key); details.delete(row.key); }
   };
+  const textRows = [];
   const work = async () => {
     const boardRows = list.filter(row => row.job.bodyTrim.from?.kind === 'board' && typeof row.job.bodyTrim.from.jobSha === 'string'
       && row.job.bodyTrim.from.store && row.job.bodyTrim.from.scope && Number.isFinite(row.job.bodyTrim.from.pushedAt));
@@ -451,21 +452,30 @@ export async function restoreBoardRowBodies(rows, { client, streamSpec = null, t
           // The whole job as it was pushed: its sha is its id, and it still gives the row's mark. A member
           // outcome applied to the stub since then (bodyTrim.overlay) goes over it, as it would have on the whole row.
           // Verdicts and scores slimmed to the whole job (bodyTrim.rowDetail) are rebuilt from the pushed job first.
-          const whole0 = job && typeof job === 'object' && !boardJobBodyTrimmed(job) && boardListingMark(job) === row.mark ? job : null;
+          // A nested stub's pushed job is itself text-trimmed (archive or stream): its text comes back in the step below.
+          const nested = row.job.bodyTrim.nested === true;
+          const usable = job && typeof job === 'object' && !Array.isArray(job)
+            && (nested ? boardJobNestedTrimmed(job) : !boardJobBodyTrimmed(job));
+          const whole0 = usable && boardListingMark(job) === boardStubFetchedMark(row) ? job : null;
           const rebuilt = whole0 ? boardRestoredStubRowDetail(row, whole0) : null;
           const whole = rebuilt ? boardMemberStubRestoredJob({ ...row, scores: rebuilt.scores, verdicts: rebuilt.verdicts }, whole0) : null;
-          if (whole && boardListingMark(whole) === row.mark) {
-            restored.set(row.key, whole);
+          if (whole && boardListingMark(whole) === boardStubFetchedMark(row)) {
             details.set(row.key, { verdicts: rebuilt.verdicts, scores: rebuilt.scores });
+            if (nested) textRows.push({ ...row, job: whole });
+            else restored.set(row.key, whole);
           } else unavailable.add(row.key);
         }
       }));
     }
-    const archiveRows = list.filter(row => row.job.bodyTrim.from?.kind === 'archive' && row.job.bodyTrim.from.recordId);
-    const streamRows = list.filter(row => row.job.bodyTrim.from?.kind === 'stream' && row.job.bodyTrim.from.relPath && row.job.bodyTrim.from.contentSha256
+    const archiveOf = rows => rows.filter(row => row.job.bodyTrim.from?.kind === 'archive' && row.job.bodyTrim.from.recordId);
+    const streamOf = rows => rows.filter(row => row.job.bodyTrim.from?.kind === 'stream' && row.job.bodyTrim.from.relPath && row.job.bodyTrim.from.contentSha256
       && (row.job.bodyTrim.from.store || streamSpec?.store));
-    const fetchable = new Set([...boardRows, ...archiveRows, ...streamRows]);
+    const fetchable = new Set([...boardRows, ...archiveOf(list), ...streamOf(list)]);
     for (const row of list) if (!fetchable.has(row)) unavailable.add(row.key);
+    // Nested stubs, now their text-trimmed job: fetched with the rows trimmed that way all along.
+    for (const row of textRows) if (!archiveOf([row]).length && !streamOf([row]).length) { unavailable.add(row.key); details.delete(row.key); }
+    const archiveRows = archiveOf([...list, ...textRows]);
+    const streamRows = streamOf([...list, ...textRows]);
     if (archiveRows.length > 0) {
       const texts = await archiveTexts(client, archiveRows.map(row => ({
         recordId: row.job.bodyTrim.from.recordId, platform: row.job.bodyTrim.from.platform, listingKey: row.job.bodyTrim.from.listingKey,
@@ -532,7 +542,8 @@ export async function fetchBoardStubWholeJobs(rows, { client, timeoutMs = BOARD_
       for (const row of group.rows) {
         let job = null;
         try { job = texts.has(row.job.bodyTrim.from.jobSha) ? JSON.parse(texts.get(row.job.bodyTrim.from.jobSha)) : null; } catch { job = null; }
-        if (job && typeof job === 'object' && !Array.isArray(job) && !boardJobBodyTrimmed(job)) out.set(row.key, job);
+        const usable = row.job.bodyTrim.nested === true ? boardJobNestedTrimmed(job) : !boardJobBodyTrimmed(job);
+        if (job && typeof job === 'object' && !Array.isArray(job) && usable) out.set(row.key, job);
       }
     }));
   };

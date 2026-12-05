@@ -18,8 +18,17 @@ function trimTerm(lastTrim, now) {
   const ago = finite(lastTrim.ts) ? `${Math.max(0, Math.round((now - lastTrim.ts) / 1000))}s ago` : 'at an unknown time';
   if (lastTrim.ok !== true) return `last text trim ${ago}: failed`;
   const count = value => (finite(value) ? value : '?');
+  if (lastTrim.skipped === 'not-ready') return `last text trim ${ago}: skipped (BigQuery not ready)${slimTerm(lastTrim.slim)}`;
   const base = `last text trim ${ago}: freed text of ${count(lastTrim.trimmed)} listing(s) (${count(lastTrim.stubbed)} as stubs; ${count(lastTrim.candidates)} checked, ${count(lastTrim.confirmed)} confirmed in BigQuery)`;
-  return `${base}${slimTerm(lastTrim.slim)}`;
+  const hashed = finite(lastTrim.hashed) && lastTrim.hashed > 0 ? `; ${lastTrim.hashed} stub(s) now keep their criteria by hash` : '';
+  return `${base}${excludedTerm(lastTrim.excluded)}${slimTerm(lastTrim.slim)}${hashed}`;
+}
+
+/** Why hidden rows that still hold their text were not checked (counts only), or '' for an old receipt. */
+function excludedTerm(excluded) {
+  if (!excluded || typeof excluded !== 'object') return '';
+  const n = value => (finite(value) ? value : '?');
+  return `; of ${n(excluded.inTrimSet)} hidden row(s) that could become stubs, kept whole: card ${n(excluded.protectedCard)}, location sibling ${n(excluded.locationSibling)}, re-judge by another plan ${n(excluded.otherPlan)}, preference override ${n(excluded.override)}`;
 }
 
 const SLIM_SKIPS = new Set(['no-fetch', 'override', 'not-ready', 'none-eligible']);
@@ -29,7 +38,7 @@ function slimTerm(slim) {
   if (!slim || typeof slim !== 'object') return '';
   if (slim.skipped) return `; stub slimming skipped (${SLIM_SKIPS.has(slim.skipped) ? slim.skipped : 'unknown'})`;
   const n = value => (finite(value) ? value : '?');
-  const failure = typeof slim.failure === 'string' && slim.failure ? `, failed: ${slim.failure}` : '';
+  const failure = typeof slim.failure === 'string' && slim.failure ? `, failed: ${slim.failure}` : (slim.failed === true ? ', a fetch failed' : '');
   return `; stub slimming: ${n(slim.eligible)} eligible, ${n(slim.fetched)} fetched, ${n(slim.slimmed)} slimmed, ${n(slim.remaining)} still to slim (missing ${n(slim.missing)}, not matching ${n(slim.notMatching)}, nothing to slim ${n(slim.nothingToSlim)}, changed ${n(slim.changed)})${failure}`;
 }
 

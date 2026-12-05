@@ -316,6 +316,12 @@ export default [
       assert.equal(boardCardFloorScore({ matchScore: 60, boardBestScore: 80 }), 80);
       // A card scored again later is held to its newer, higher score.
       assert.equal(isJobCardVisible({ matchScore: 75, boardBestScore: 62 }, filter), true);
+      // Rescored on the official posting from 70 to 66: the listing's 70 no longer holds it up (2026-12-04 report).
+      assert.equal(isJobCardVisible({ matchScore: 66, boardBestScore: 70, officialRescore: { previousScore: 70 } }, filter), false);
+      assert.equal(boardCardFloorScore({ matchScore: 66, boardBestScore: 70, officialRescore: { previousScore: 70 } }), 66);
+      // Another member's higher score still does.
+      assert.equal(isJobCardVisible({ matchScore: 66, boardBestScore: 82, officialRescore: { previousScore: 70 } }, filter), true);
+      assert.equal(isJobCardVisible({ matchScore: 66, boardBestScore: 70, officialRescore: { previousScore: 70 }, localApplication: { id: 'a2' } }, filter), true);
       // Exempt: an unscored placeholder (fallback 50), a legacy placeholder, a card with an application, a card with no score.
       assert.equal(isJobCardVisible({ matchScore: 50, scoreStatus: 'unscored:format' }, filter), true);
       assert.equal(isJobCardVisible({ matchScore: 50, reasoning: 'Unable to score' }, filter), true);

@@ -20,13 +20,13 @@ import { appendJobListingStreamRecords, readJobListingStream } from '../../share
 import {
   appendBoardListingRecords, appendBoardListingRecordsWith, boardJobBodyTrimmed, boardJobStubbed, boardListingMark, boardListingStorePath, boardRowShown,
   compactBoardListingStore, foldBoardListingText, loadBoardListingState, summarizeBoardListingState,
-  boardRestoredStubRowDetail, boardRowRecord, boardSlimStubRowDetail, boardStubJob,
+  boardRestoredStubRowDetail, boardRowRecord, boardSlimStubRowDetail, boardStubJob, boardCriterionHash, boardStubRowWithHashedCriteria, boardJobNestedTrimmed, boardTrimmedJob,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
 import {
   __resetBoardListingRecordSetsForTests, boardJobSha, boardListingConfirmedJobs, boardListingRecordSetSpec, checkpointBoardListingStore, ensureBoardListingStore,
   isBoardListingStoreInBigQuery,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingRecordSet.js';
-import { runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
+import { boardRowJudgedByOtherPlan, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
 import { BOARD_BODY_SLIM_CHUNK, runBoardBodyTrimPass } from '../../apps/job-board/electron/ipc/jobs/boardBodyTrim.js';
 import { BOARD_JOB_RESTORE_SQL, boardBodyQueries, createBoardBodySources, restoreBoardRowBodies } from '../../apps/job-board/electron/ipc/jobs/boardBodyRestore.js';
 import { boardCapacityRecords, boardLiveCapacity, boardLiveReadLimit } from '../../apps/job-board/electron/ipc/jobs/boardLiveCap.js';
@@ -193,7 +193,8 @@ const slimTests = [
       const row = coordinatorRow(1, whole);
       const slim = boardSlimStubRowDetail(row, whole);
       assert.deepEqual(slim.rowDetail, { v: 1, assessments: ['m1'], scores: { [CAREER_A]: Object.keys(FAT_SCORE) } });
-      assert.deepEqual(slim.verdicts.m1.preferenceAssessment, { status: 'filtered', matches: FAT_ASSESSMENT.matches.map(match => ({ criterion: match.criterion })) });
+      // Criteria by hash (2026-12-04: names repeated in every stub filled a Board).
+      assert.deepEqual(slim.verdicts.m1.preferenceAssessment, { status: 'filtered', matches: FAT_ASSESSMENT.matches.map(match => ({ ch: boardCriterionHash(match.criterion) })) });
       assert.deepEqual(slim.scores[CAREER_A], { matchScore: 60, careerSnapshotId: CAREER_A });
       // Not reproducible from the whole job: byte-identical.
       assert.equal(JSON.stringify(slim.verdicts.m2), JSON.stringify(row.verdicts.m2));
@@ -212,6 +213,25 @@ const slimTests = [
       assert.deepEqual(after.restored.get('k1'), whole);
       // The restore gives back exactly the pre-stub verdicts and scores (m2 and career B were never slimmed).
       assert.deepEqual(after.details.get('k1'), { verdicts: row.verdicts, scores: row.scores });
+      // A stub written before criteria were hashed (names) still restores exactly, and once hashed too.
+      const named = structuredClone(fullStub);
+      named.verdicts.m1.preferenceAssessment = { status: 'filtered', matches: FAT_ASSESSMENT.matches.map(match => ({ criterion: match.criterion })) };
+      named.job.preferenceAssessment = { matches: FAT_ASSESSMENT.matches.map(match => ({ criterion: match.criterion })) };
+      const namedBack = await restoreBoardRowBodies([named], { client });
+      assert.deepEqual(namedBack.restored.get('k1'), whole);
+      assert.deepEqual(namedBack.details.get('k1'), { verdicts: row.verdicts, scores: row.scores });
+      const hashed = boardStubRowWithHashedCriteria(named);
+      assert.deepEqual(hashed.verdicts.m1.preferenceAssessment, slim.verdicts.m1.preferenceAssessment, 'the named slim form becomes the hashed one exactly');
+      assert.deepEqual(hashed.job.preferenceAssessment, fullStub.job.preferenceAssessment);
+      assert.equal(JSON.stringify(hashed.verdicts.m2), JSON.stringify(named.verdicts.m2), 'a whole assessment is not touched');
+      assert.equal(boardStubRowWithHashedCriteria(hashed), null, 'nothing left to hash');
+      const hashedBack = await restoreBoardRowBodies([hashed], { client });
+      assert.deepEqual(hashedBack.details.get('k1'), { verdicts: row.verdicts, scores: row.scores });
+      // The other-plan selector reads hashed criteria as it read names.
+      const plan = { softPreferences: FAT_ASSESSMENT.matches.map(match => ({ criterion: match.criterion })) };
+      const memberRow = { ...hashed, state: 'filtered', runId: 'r1', planKey: null, job: { ...hashed.job, preferenceAssessment: hashed.verdicts.m1.preferenceAssessment } };
+      assert.equal(boardRowJudgedByOtherPlan(memberRow, { jobPreferencePlan: plan }), false);
+      assert.equal(boardRowJudgedByOtherPlan(memberRow, { jobPreferencePlan: { softPreferences: plan.softPreferences.slice(1) } }), true);
     },
   },
   {
@@ -553,6 +573,43 @@ export default [
         assert.equal(asked.length, 1, 'one query for the batch');
         assert.deepEqual(asked[0].params.days, [isoDay(after.rows.get('k2').job.bodyTrim.from.pushedAt)]);
         assert.equal(asked[0].params.scope, spec.scope);
+      });
+    },
+  },
+  {
+    name: 'board row stub: a hidden row whose job no longer gives its mark (description fetched later) becomes a stub carrying its job\'s mark, and comes back whole; the archive never trims it',
+    async run() {
+      await withHotBoard(async ({ storePath, spec, client }) => {
+        await ensureBoardListingStore(storePath, { client });
+        // 2026-12-04 report: 727 of 731 hidden rows holding text were never trimmed, their job enriched after the read.
+        const enriched = soloRow(1, 'scored', 60);
+        enriched.job = { ...enriched.job, description: `${LONG} fetched later` };
+        assert.notEqual(boardListingMark(enriched.job), enriched.mark);
+        await appendBoardListingRecords(storePath, [enriched], { now: T0 });
+        const before = structuredClone(await loadBoardListingState(storePath));
+        const sources = createBoardBodySources({ client });
+        await checkpointBoardListingStore(storePath, { client });
+        const result = await runBoardBodyTrimPass({ storePath, sources, protectedKeys: [], now: () => T0 + 6 });
+        assert.deepEqual([result.trimmed, result.stubbed], [1, 1], result.failures.join('; '));
+        const after = await loadBoardListingState(storePath);
+        const stub = after.rows.get('k1');
+        assert.equal(boardJobStubbed(stub.job), true);
+        assert.equal(stub.mark, enriched.mark, 'the row keeps its listing mark');
+        assert.equal(stub.job.bodyTrim.mark, enriched.mark);
+        assert.equal(stub.job.bodyTrim.jobMark, boardListingMark(enriched.job), 'the stub carries its job\'s own mark');
+        assert.equal((await releaseBigQueryRecordSet(spec, { client })).outcome, 'pushed');
+        __resetBoardListingRecordSetsForTests();
+        await ensureBoardListingStore(storePath, { client });
+        const restarted = await loadBoardListingState(storePath);
+        const back = await restoreBoardRowBodies([restarted.rows.get('k1')], { client });
+        assert.deepEqual([...back.unavailable], []);
+        assert.deepEqual(back.restored.get('k1'), before.rows.get('k1').job, 'the whole job, exactly');
+        // A row with an ordinary stub keeps no jobMark.
+        const plain = soloRow(2, 'filtered');
+        await appendBoardListingRecords(storePath, [plain], { now: T0 + 10 });
+        await checkpointBoardListingStore(storePath, { client });
+        assert.equal((await runBoardBodyTrimPass({ storePath, sources, protectedKeys: [], now: () => T0 + 20 })).stubbed, 1);
+        assert.equal('jobMark' in (await loadBoardListingState(storePath)).rows.get('k2').job.bodyTrim, false);
       });
     },
   },

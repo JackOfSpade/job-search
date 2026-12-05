@@ -229,39 +229,131 @@ const STUB_VARIANT_FIELDS = Object.freeze(['url', 'googleCardUrl', 'title', 'com
 const scalar = value => value === null || ['string', 'number', 'boolean'].includes(typeof value);
 const pickScalars = (value, fields) => Object.fromEntries(fields.filter(field => value?.[field] !== undefined && scalar(value[field])).map(field => [field, value[field]]));
 
+/**
+ * True when `job` is text-trimmed to the listing archive or the job stream
+ * (not a stub): what a nested stub's pushed job is. Its text comes back from there.
+ */
+export function boardJobNestedTrimmed(job) {
+  return boardJobBodyTrimmed(job) && job.bodyTrim.stub !== true && ['archive', 'stream'].includes(job.bodyTrim.from?.kind)
+    && !job.bodyTrim.unavailable;
+}
+
 /** True when a row's job is a stub: only `bodyTrim.from.jobSha`'s record in BigQuery holds the whole job. */
 export function boardJobStubbed(job) {
   return boardJobBodyTrimmed(job) && job.bodyTrim.stub === true && job.bodyTrim.from?.kind === 'board';
 }
 
+const STUB_CRITERION_CHARS = 300;
+/**
+ * A criterion name as a stub keeps it: the first 12 hex of the sha256 of its
+ * first 300 characters. A run's plan has a few dozen criteria, and every stub
+ * repeated their full names (2026-12-04: 32 MB of a full Board's 160 MB, 60
+ * distinct names); the other-plan selector only asks whether a name is the
+ * plan's, which the hash answers (boardCriterionKnown).
+ */
+export function boardCriterionHash(name) {
+  return crypto.createHash('sha256').update(String(name).slice(0, STUB_CRITERION_CHARS), 'utf8').digest('hex').slice(0, 12);
+}
+
+/** A matched criterion as a stub keeps it: `{ ch }` (its hash), or `{ criterion: null }` for one without a name. */
+function stubCriterion(match) {
+  if (typeof match?.ch === 'string' && match.ch) return { ch: match.ch };
+  return typeof match?.criterion === 'string' ? { ch: boardCriterionHash(match.criterion) } : { criterion: null };
+}
+
+/** The matched criteria a stub keeps (at most 200), by hash. */
+export function boardStubCriteria(matches) {
+  return Array.isArray(matches) ? matches.slice(0, 200).map(stubCriterion) : [];
+}
+
+/** True when a stub's matches still name criteria in full (written before they were kept by hash). */
+export function boardCriteriaNamed(matches) {
+  return Array.isArray(matches) && matches.some(match => typeof match?.criterion === 'string');
+}
+
+/** The plan's known criteria as hashes, cached on the Set. */
+const knownHashCache = new WeakMap();
+/** True when a match (named, or a stub's hash) is one of `known` (a Set of criterion names). */
+export function boardCriterionKnown(match, known) {
+  if (typeof match?.ch === 'string') {
+    let hashes = knownHashCache.get(known);
+    if (!hashes) {
+      hashes = new Set([...known].filter(name => typeof name === 'string').map(boardCriterionHash));
+      knownHashCache.set(known, hashes);
+    }
+    return hashes.has(match.ch);
+  }
+  return known.has(match?.criterion);
+}
+
 /**
  * The stub of a hidden row's job. The other-plan selector reads only the
- * criteria its preference check matched, so those stay (names only).
+ * criteria its preference check matched, so those stay (by hash).
  */
 export function boardStubJob(job, bodyTrim) {
   const stub = pickScalars(job, BOARD_STUB_JOB_FIELDS);
   if (Array.isArray(job?.postingVariants)) stub.postingVariants = job.postingVariants.slice(0, 50).map(variant => pickScalars(variant, STUB_VARIANT_FIELDS));
   const matches = job?.preferenceAssessment?.matches;
-  if (Array.isArray(matches) && matches.length > 0) {
-    stub.preferenceAssessment = { matches: matches.slice(0, 200).map(match => ({ criterion: typeof match?.criterion === 'string' ? match.criterion.slice(0, 300) : null })) };
-  }
+  if (Array.isArray(matches) && matches.length > 0) stub.preferenceAssessment = { matches: boardStubCriteria(matches) };
   return { ...stub, bodyTrim };
 }
 
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const isPlainObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
-/** The slim form of a preference assessment a stub row keeps: its status and the criterion names only. */
-export function slimStubAssessment(assessment) {
+function slimAssessmentWith(assessment, criteria) {
   // Short scalar fields (status, by, ...) stay: they are tiny, and a stub that is judged again without a fetch needs them.
   const out = { status: assessment?.status };
   for (const [field, value] of Object.entries(isPlainObject(assessment) ? assessment : {})) {
     if (field === 'matches' || field === 'status') continue;
     if (typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && value.length <= 300)) out[field] = value;
   }
-  if (Array.isArray(assessment?.matches)) {
-    out.matches = assessment.matches.slice(0, 200).map(match => ({ criterion: typeof match?.criterion === 'string' ? match.criterion.slice(0, 300) : null }));
-  }
+  if (Array.isArray(assessment?.matches)) out.matches = criteria(assessment.matches);
   return out;
+}
+
+/** The slim form of a preference assessment a stub row keeps: its status, short scalars and the criteria by hash. */
+export function slimStubAssessment(assessment) {
+  return slimAssessmentWith(assessment, boardStubCriteria);
+}
+
+/** The slim form written before criteria were kept by hash (names, cut at 300 characters). */
+function namedSlimStubAssessment(assessment) {
+  return slimAssessmentWith(assessment, matches => matches.slice(0, 200)
+    .map(match => ({ criterion: typeof match?.criterion === 'string' ? match.criterion.slice(0, STUB_CRITERION_CHARS) : null })));
+}
+
+/** True when `slim` is the slim form of `full`, in either the hashed or the earlier named form. */
+export function boardSlimAssessmentOf(slim, full) {
+  if (!isPlainObject(slim) || !isPlainObject(full)) return false;
+  return sameJson(slim, slimStubAssessment(full)) || sameJson(slim, namedSlimStubAssessment(full));
+}
+
+/**
+ * A stub row with its criteria kept by hash instead of by name (the stub job's
+ * matches and the slimmed member assessments `bodyTrim.rowDetail` lists), or
+ * null when it has none by name. A named slim assessment becomes exactly the
+ * hashed slim form of the same whole assessment, so a restore still finds it.
+ */
+export function boardStubRowWithHashedCriteria(row) {
+  if (!boardJobStubbed(row?.job)) return null;
+  let changed = false;
+  let job = row.job;
+  if (boardCriteriaNamed(job.preferenceAssessment?.matches)) {
+    job = { ...job, preferenceAssessment: { ...job.preferenceAssessment, matches: boardStubCriteria(job.preferenceAssessment.matches) } };
+    changed = true;
+  }
+  let verdicts = row.verdicts;
+  const slimmed = Array.isArray(job.bodyTrim.rowDetail?.assessments) ? job.bodyTrim.rowDetail.assessments : [];
+  for (const memberId of slimmed) {
+    const assessment = verdicts?.[memberId]?.preferenceAssessment;
+    if (!isPlainObject(assessment) || !boardCriteriaNamed(assessment.matches)) continue;
+    // Only a slim form (criterion names alone) is rewritten: a full assessment keeps every field.
+    if (!assessment.matches.every(match => isPlainObject(match) && Object.keys(match).length === 1 && Object.hasOwn(match, 'criterion'))) continue;
+    if (verdicts === row.verdicts) verdicts = { ...row.verdicts };
+    verdicts[memberId] = { ...verdicts[memberId], preferenceAssessment: { ...assessment, matches: boardStubCriteria(assessment.matches) } };
+    changed = true;
+  }
+  return changed ? { ...row, job, verdicts } : null;
 }
 const SLIM_SCORE_FIELDS = Object.freeze(['matchScore', 'careerSnapshotId']);
 // A stub is always fetched back before it is judged again, so only a field too small to be worth naming stays whole.
@@ -315,10 +407,9 @@ export function boardRestoredStubRowDetail(row, wholeJob) {
   const verdicts = isPlainObject(row.verdicts) ? { ...row.verdicts } : row.verdicts;
   const scores = isPlainObject(row.scores) ? { ...row.scores } : row.scores;
   if (isPlainObject(verdicts) && isPlainObject(wholeJob.preferenceAssessment)) {
-    const slim = slimStubAssessment(wholeJob.preferenceAssessment);
     for (const memberId of detail.assessments) {
       const verdict = verdicts[memberId];
-      if (isPlainObject(verdict) && verdict.preferenceAssessment !== undefined && sameJson(verdict.preferenceAssessment, slim)) {
+      if (isPlainObject(verdict) && verdict.preferenceAssessment !== undefined && boardSlimAssessmentOf(verdict.preferenceAssessment, wholeJob.preferenceAssessment)) {
         verdicts[memberId] = { ...verdict, preferenceAssessment: wholeJob.preferenceAssessment };
       }
     }
@@ -337,6 +428,27 @@ export function boardRestoredStubRowDetail(row, wholeJob) {
     scores[career] = rebuilt;
   }
   return { verdicts, scores };
+}
+
+/**
+ * The mark a stub's job gives as BigQuery holds it (`bodyTrim.from.jobSha`).
+ * A stub of a job whose own text moved on after the listing was read (a
+ * description fetched later, for one), or of a job already text-trimmed
+ * (`bodyTrim.nested`), carries that job's own mark in `bodyTrim.jobMark`:
+ * the pushed job is proved by its sha, and gives that mark, not the row's.
+ */
+export function boardStubFetchedMark(row) {
+  const jobMark = row?.job?.bodyTrim?.jobMark;
+  return row?.job?.bodyTrim?.stub === true && typeof jobMark === 'string' && jobMark ? jobMark : row?.mark;
+}
+
+/**
+ * The mark a trimmed row's job gives once it is whole again. A nested stub's
+ * pushed job is itself text-trimmed: its text comes from the archive or the
+ * stream, which hold the listing as read, so the whole job gives the row's mark.
+ */
+export function boardTrimmedJobMark(row) {
+  return row?.job?.bodyTrim?.stub === true && row.job.bodyTrim.nested === true ? row.mark : boardStubFetchedMark(row);
 }
 
 /** What a listing says, for telling an unchanged re-read from a real change. */

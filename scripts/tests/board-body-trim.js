@@ -6,6 +6,7 @@
 // judged for a member B connected later on the stream's full copy, without
 // any fetch and in the same number of steps as without trimming.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,16 +18,17 @@ import {
 } from '../../shared/electron/ipc/jobListingStream.js';
 import { archiveContentHash, archiveListingKey } from '../../apps/job-search/electron/ipc/jobs/listingArchive.js';
 import {
-  appendBoardListingRecords, boardJobBodyTrimmed, boardListingMark, boardListingStorePath, boardRowShown, boardTrimmedJob, loadBoardListingState, summarizeBoardListingState,
+  appendBoardListingRecords, boardJobBodyTrimmed, boardListingMark, boardListingStorePath, boardRowShown, boardTrimmedJob, boardTrimmedJobMark, loadBoardListingState, summarizeBoardListingState,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
 import { runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
 import {
-  boardArchiveContentHash, boardArchiveListingKey, boardBodyTrimCandidates, runBoardBodyTrimPass,
+  boardArchiveContentHash, boardArchiveListingKey, boardBodyTrimCandidates, boardBodyTrimExclusions, runBoardBodyTrimPass,
 } from '../../apps/job-board/electron/ipc/jobs/boardBodyTrim.js';
 import { createBoardBodySources, restoreBoardRowBodies } from '../../apps/job-board/electron/ipc/jobs/boardBodyRestore.js';
 import { boardBodyTrimRunning, boardShownRows, boardSiblingRestoreRunning, registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
 
 const DAY = 24 * 60 * 60 * 1000;
+const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');
 const T0 = Date.UTC(2026, 10, 20, 12, 0, 0);
 const CAREER_A = 'a'.repeat(64);
 const CAREER_B = 'b'.repeat(64);
@@ -209,8 +211,13 @@ export default [
         const storePath = await store(dir, [{ t: 'run', streamId: 'search-1', runId: 'r-old', run: { jobPreferencePlan: plan } }, ...rows]);
         // A copy: the folded record in memory is the one later appends update.
         const before = structuredClone(await loadBoardListingState(storePath));
-        assert.deepEqual(boardBodyTrimCandidates(before, { protectedKeys: ['k4'] }).map(row => row.key).sort(), ['k1', 'k2', 'k5', 'k9']);
+        // k8's job no longer gives its mark: it is a candidate only to become a stub (the archive pass below skips it).
+        assert.deepEqual(boardBodyTrimCandidates(before, { protectedKeys: ['k4'] }).map(row => row.key).sort(), ['k1', 'k2', 'k5', 'k8', 'k9']);
         assert.deepEqual(boardBodyTrimCandidates(before, { protectedKeys: ['k4'], overrideActive: true }), [], 'the override pool keeps its text');
+        // The bug report's breakdown of the hidden rows that are not candidates (k1, k2, k5, k8, k9 are).
+        assert.deepEqual(boardBodyTrimExclusions(before, { protectedKeys: ['k4'] }),
+          { inTrimSet: 8, override: 0, protectedCard: 1, locationSibling: 1, otherPlan: 1 });
+        assert.equal(boardBodyTrimExclusions(before, { protectedKeys: ['k4'], overrideActive: true }).override, 8);
 
         const sources = confirmingArchive({ refuse: new Set(['k5']) });
         const result = await runBoardBodyTrimPass({ storePath, sources, protectedKeys: ['k4'], now: () => T0 + 5000 });
@@ -240,6 +247,58 @@ export default [
         assert.deepEqual(again.asked[0].keys, ['k5']);
         // No protected keys named (an older Board window): nothing is trimmed.
         assert.equal((await runBoardBodyTrimPass({ storePath, sources: confirmingArchive(), protectedKeys: null })).candidates, 0);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board body trim: a row text-trimmed to the archive before stubs existed becomes a nested stub; its job comes back from BigQuery, then its text from the archive, exactly',
+    async run() {
+      const dir = tempDir();
+      try {
+        const rows = [soloRow(1, 'filtered'), soloRow(2, 'scored', 40)];
+        const storePath = await store(dir, rows);
+        const client = fakeBigQuery();
+        archiveRow(client, rows[0].job);
+        archiveRow(client, rows[1].job);
+        // 1. The archive trims them, as it did before stubs (no board source).
+        assert.equal((await runBoardBodyTrimPass({ storePath, sources: createBoardBodySources({ client }), protectedKeys: [], now: () => T0 + 1000 })).trimmed, 2);
+        const trimmedState = structuredClone(await loadBoardListingState(storePath));
+        // 2. BigQuery holds their trimmed jobs (the Board's push): they become nested stubs.
+        const pushed = new Map();
+        for (const row of trimmedState.rows.values()) { const text = JSON.stringify(row.job); pushed.set(sha256(text), { text, at: T0 + 2000 }); }
+        const query = client.query;
+        client.query = async (options) => {
+          if (!options.query.startsWith('-- hot_board_records:job-restore')) return query(options);
+          client.queries.push({ kind: '-- hot_board_records:job-restore', params: options.params });
+          return { rows: options.params.ids.filter(id => pushed.has(id)).map(id => ({ record_id: id, text: pushed.get(id).text })) };
+        };
+        const sources = { ...createBoardBodySources({ client }), board: { store: 'board-listings', scopeOf: () => 'scope-1', confirmed: async () => new Map([...pushed].map(([sha, value]) => [sha, value.at])) } };
+        assert.deepEqual(boardBodyTrimExclusions(trimmedState, { protectedKeys: [] }).inTrimSet, 2, 'text-trimmed rows can become stubs');
+        const result = await runBoardBodyTrimPass({ storePath, sources, protectedKeys: [], now: () => T0 + 3000 });
+        assert.deepEqual([result.trimmed, result.stubbed], [2, 2], result.failures.join('; '));
+        const after = await loadBoardListingState(storePath);
+        for (const key of ['k1', 'k2']) {
+          const stub = after.rows.get(key);
+          assert.equal(stub.job.bodyTrim.stub, true);
+          assert.equal(stub.job.bodyTrim.nested, true);
+          assert.equal(stub.job.bodyTrim.from.jobSha, sha256(JSON.stringify(trimmedState.rows.get(key).job)));
+          assert.equal(stub.mark, trimmedState.rows.get(key).mark);
+          assert.ok(JSON.stringify(stub).length < JSON.stringify(trimmedState.rows.get(key)).length);
+        }
+        // 3. A restore gives back the original whole job: the trimmed job from BigQuery, then its text from the archive.
+        client.queries.length = 0;
+        const back = await restoreBoardRowBodies(['k1', 'k2'].map(key => after.rows.get(key)), { client });
+        assert.deepEqual([...back.unavailable], []);
+        assert.deepEqual(client.queries.map(item => item.kind), ['-- hot_board_records:job-restore', '-- listing_archive:body-restore']);
+        for (const [index, key] of ['k1', 'k2'].entries()) {
+          assert.deepEqual(back.restored.get(key), rows[index].job, 'the whole job, exactly');
+          assert.equal(boardTrimmedJobMark(after.rows.get(key)), rows[index].mark);
+        }
+        // An archive that no longer holds the text: unavailable, with no rebuilt detail left behind.
+        client.rows.find(row => row.listing_key === archiveListingKey(rows[0].job)).record.text = 'Something else entirely';
+        const gone = await restoreBoardRowBodies([after.rows.get('k1')], { client });
+        assert.deepEqual([...gone.unavailable], ['k1']);
+        assert.equal(gone.details.has('k1'), false);
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
@@ -450,6 +509,19 @@ export default [
         await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: false } });
         assert.equal(boardBodyTrimRunning(storePath), null, 'not again within the hour');
         assert.equal(sources.asked.length, 1);
+        // An emptied, full Board asks for its space now: not within two minutes of the last pass, then at once.
+        await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: false, urgent: true } });
+        assert.equal(boardBodyTrimRunning(storePath), null, 'an urgent pass still waits two minutes');
+        const realNow = Date.now;
+        try {
+          Date.now = () => realNow() + 3 * 60 * 1000;
+          await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: false, urgent: true } });
+          const urgent = boardBodyTrimRunning(storePath);
+          assert.ok(urgent, 'an urgent pass skips the hourly wait');
+          await urgent;
+          await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: false } });
+          assert.equal(boardBodyTrimRunning(storePath), null, 'an ordinary step waits the hour again');
+        } finally { Date.now = realNow; }
         // Board preferences on, then cleared: the pool kept whole for them is trimmed at once, not after the hour.
         await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: true } });
         assert.equal(boardBodyTrimRunning(storePath), null);

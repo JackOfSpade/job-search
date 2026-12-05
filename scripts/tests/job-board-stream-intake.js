@@ -8,11 +8,43 @@ import {
   jobBoardRebuildDelayMs,
   jobBoardStreamRunId,
   nextJobBoardIntakeDelayMs,
+  jobBoardAutoFillStep,
 } from '../../apps/job-board/src/utils/jobBoardStreamIntake.js';
 
 const NOW = 1_800_000_000_000;
 
 export default [
+  {
+    name: 'job board refill: an emptied Board brings in its reserve, frees space when full, and fills until it is full again',
+    run() {
+      const T = 1000;
+      // Cards on screen: the reserve waits (the old rule).
+      assert.deepEqual(jobBoardAutoFillStep({ visibleCards: 3, reserve: 4, now: T }),
+        { autoFill: null, changed: false, holdReserve: true, bringIn: false, urgentTrim: false });
+      // Not settled (a build is running): nothing starts.
+      assert.equal(jobBoardAutoFillStep({ visibleCards: 0, reserve: 4, settled: false, now: T }).autoFill, null);
+      // Empty, nothing in reserve, not full: nothing to do.
+      assert.equal(jobBoardAutoFillStep({ visibleCards: 0, reserve: 0, now: T }).autoFill, null);
+      // Emptied with a reserve, room to spare: bring it in; listings now come in as cards.
+      const started = jobBoardAutoFillStep({ visibleCards: 0, reserve: 4, now: T });
+      assert.deepEqual(started, { autoFill: { since: T, sawRoom: true }, changed: true, holdReserve: false, bringIn: true, urgentTrim: false });
+      // Cards are back on screen: the refill goes on (nothing new in reserve meanwhile).
+      const filling = jobBoardAutoFillStep({ autoFill: started.autoFill, visibleCards: 5, reserve: 0, now: T + 1 });
+      assert.deepEqual(filling, { autoFill: started.autoFill, changed: false, holdReserve: false, bringIn: false, urgentTrim: false });
+      // Full again: the refill ends and new cards wait in reserve again.
+      assert.deepEqual(jobBoardAutoFillStep({ autoFill: started.autoFill, visibleCards: 40, reserve: 0, stopped: true, now: T + 2 }),
+        { autoFill: null, changed: true, holdReserve: true, bringIn: false, urgentTrim: false });
+      // Emptied while full: clean up at once (urgent trim), and do not end before it has had room.
+      const whileFull = jobBoardAutoFillStep({ visibleCards: 0, reserve: 0, stopped: true, now: T });
+      assert.deepEqual(whileFull, { autoFill: { since: T, sawRoom: false }, changed: true, holdReserve: false, bringIn: false, urgentTrim: true });
+      assert.deepEqual(jobBoardAutoFillStep({ autoFill: whileFull.autoFill, visibleCards: 0, reserve: 2, stopped: true, now: T + 1 }).autoFill, whileFull.autoFill);
+      const room = jobBoardAutoFillStep({ autoFill: whileFull.autoFill, visibleCards: 0, reserve: 2, stopped: false, now: T + 2 });
+      assert.deepEqual(room, { autoFill: { since: T, sawRoom: true }, changed: true, holdReserve: false, bringIn: true, urgentTrim: false });
+      assert.equal(jobBoardAutoFillStep({ autoFill: room.autoFill, visibleCards: 30, reserve: 0, stopped: true, now: T + 3 }).autoFill, null);
+      // A malformed saved state is no refill.
+      assert.equal(jobBoardAutoFillStep({ autoFill: { sawRoom: true }, visibleCards: 2, reserve: 1 }).holdReserve, true);
+    },
+  },
   {
     name: 'board stream rules: status lines are shown in the Board\'s own words, and only a recent one means "searching now"',
     run() {

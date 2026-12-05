@@ -216,8 +216,25 @@ export function boardIntakeCapacity(capacity) {
     ...boardTelemetryCounts(capacity, ['liveBytes', 'cap', 'stopAt', 'fullSince', 'stoppedSince']),
     stopAtCap: capacity.stopAtCap === true, full: capacity.full === true, stopped: capacity.stopped === true,
     bytes: boardTelemetryCounts(capacity.bytes, ['total', 'shownCards', 'hiddenScored', 'filtered', 'waiting', 'unscored', 'dropped', 'stubbedRows', 'otherRows', 'nonRow']),
-    lastTrim: trim ? { ...boardTelemetryCounts(trim, ['ts', 'trimmed', 'stubbed', 'candidates', 'confirmed']), ok: trim.ok === true } : null,
+    lastTrim: trim ? {
+      ...boardTelemetryCounts(trim, ['ts', 'trimmed', 'stubbed', 'slimmed', 'hashed', 'candidates', 'confirmed']), ok: trim.ok === true,
+      skipped: BOARD_TRIM_SKIPS.has(trim.skipped) ? trim.skipped : null,
+      excluded: trim.excluded && typeof trim.excluded === 'object' ? boardTelemetryCounts(trim.excluded, BOARD_TRIM_EXCLUSION_COUNTS) : null,
+      slim: boardTrimSlimOutcome(trim.slim),
+    } : null,
   };
+}
+
+const BOARD_TRIM_SKIPS = new Set(['not-ready']);
+const BOARD_SLIM_SKIPS = new Set(['no-fetch', 'override', 'not-ready', 'none-eligible']);
+const BOARD_TRIM_EXCLUSION_COUNTS = ['inTrimSet', 'override', 'protectedCard', 'locationSibling', 'otherPlan'];
+const BOARD_SLIM_COUNTS = ['eligible', 'requested', 'fetched', 'missing', 'notMatching', 'nothingToSlim', 'changed', 'slimmed', 'remaining'];
+
+// A trim pass's stub-slimming outcome: fixed codes and counts; a failure is reduced to whether there was one.
+function boardTrimSlimOutcome(slim) {
+  if (!slim || typeof slim !== 'object' || Array.isArray(slim)) return null;
+  if (slim.skipped) return { skipped: BOARD_SLIM_SKIPS.has(slim.skipped) ? slim.skipped : 'unknown' };
+  return { ...boardTelemetryCounts(slim, BOARD_SLIM_COUNTS), failed: typeof slim.failure === 'string' && slim.failure.length > 0 };
 }
 
 export function boardTelemetryCounts(value, keys) {

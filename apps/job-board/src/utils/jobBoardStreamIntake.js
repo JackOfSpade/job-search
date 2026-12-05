@@ -133,3 +133,33 @@ export function jobBoardRebuildDelayMs({ behind = false, canBuild = false, strea
   if (!streamActive) return JOB_BOARD_REBUILD_SETTLE_MS;
   return Math.max(JOB_BOARD_REBUILD_SETTLE_MS, JOB_BOARD_REBUILD_MIN_GAP_ACTIVE_MS - sinceBuild);
 }
+
+/**
+ * Refilling a Board the person emptied (owner decision 2026-12-04). Cards
+ * otherwise never arrive on their own: new ones wait in the reserve until
+ * Bring in. But a Board whose every visible card was deleted has no order to
+ * keep, so it fills itself: the reserve comes in, the hidden rows' space is
+ * freed at once if the Board is full (an urgent text trim), and listings read
+ * from then on become cards directly, until the Board is full again.
+ *
+ * `autoFill` is the saved state ({ since, sawRoom } or null). It starts when
+ * the settled Board shows no card and has a reserve or is full; `sawRoom`
+ * records that it has had room since, and the next time it is full the
+ * refill ends (a Board emptied while full first has to make room).
+ * Returns { autoFill, changed, holdReserve, bringIn, urgentTrim }.
+ */
+export function jobBoardAutoFillStep({ autoFill = null, visibleCards = 0, reserve = 0, stopped = false, settled = true, now = Date.now() } = {}) {
+  const was = autoFill && typeof autoFill === 'object' && Number.isFinite(autoFill.since) ? autoFill : null;
+  let next = was;
+  if (!next && settled && visibleCards === 0 && (reserve > 0 || stopped)) next = { since: now, sawRoom: !stopped };
+  if (next && !stopped && next.sawRoom !== true) next = { ...next, sawRoom: true };
+  else if (next && stopped && next.sawRoom === true) next = null;
+  const active = !!next;
+  return {
+    autoFill: next,
+    changed: next !== was,
+    holdReserve: !active,
+    bringIn: active && reserve > 0,
+    urgentTrim: active && stopped,
+  };
+}

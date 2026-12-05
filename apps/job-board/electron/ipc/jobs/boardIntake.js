@@ -29,7 +29,7 @@ import crypto from 'node:crypto';
 import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobListingIdentity.js';
 import { listingHasText } from '../../../../../shared/src/utils/listingContent.js';
 import {
-  boardJobBodyOf, boardJobBodyTrimmed, boardJobStubbed, boardListingMark, boardRowRecord, boardRowShown as boardRowIsShown, boardSameBody, boardStubJob, boardTrimmedJob, slimStubAssessment,
+  boardJobBodyOf, boardJobBodyTrimmed, boardJobStubbed, boardListingMark, boardTrimmedJobMark, boardRowRecord, boardRowShown as boardRowIsShown, boardSameBody, boardStubJob, boardTrimmedJob, boardCriterionKnown, boardSlimAssessmentOf,
   continuedBoardRun, derivedBoardRowState, rowVerdicts,
 } from './boardListingStore.js';
 
@@ -867,7 +867,7 @@ export function boardMemberStubRestoredJob(row, whole) {
     if (row.state === 'scored' && originScore) Object.assign(restored, originScore);
     const merged = { ...restored, ...overlay };
     if (origin?.preferenceAssessment && overlay.preferenceAssessment !== undefined
-      && JSON.stringify(overlay.preferenceAssessment) === JSON.stringify(slimStubAssessment(origin.preferenceAssessment))) {
+      && boardSlimAssessmentOf(overlay.preferenceAssessment, origin.preferenceAssessment)) {
       merged.preferenceAssessment = origin.preferenceAssessment;
     }
     return merged;
@@ -900,7 +900,8 @@ export function boardRowJudgedByOtherPlan(row, run) {
   if (!plan || !Array.isArray(matches) || matches.length === 0) return false;
   const known = new Set([...(plan.softPreferences || []), ...(plan.strictRequirements || [])].map(item => item?.criterion));
   for (const direction of [...(plan.direction?.roleDirections || []), ...(plan.direction?.avoidDirections || [])]) known.add(direction);
-  return matches.some(match => !known.has(match?.criterion));
+  // A stub keeps its criteria by hash (boardStubCriteria); a whole row by name.
+  return matches.some(match => !boardCriterionKnown(match, known));
 }
 
 /**
@@ -964,7 +965,7 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
   if (trimmedRows.length > 0) {
     for (const row of trimmedRows) {
       const job = fetched?.restored?.get(row.key);
-      if (job && !boardJobBodyTrimmed(job) && boardListingMark(job) === row.mark) {
+      if (job && !boardJobBodyTrimmed(job) && boardListingMark(job) === boardTrimmedJobMark(row)) {
         restored.set(row.key, job);
         // A stub slimmed to its whole job gets its full verdicts and scores back with the text.
         const detail = fetched?.details?.get?.(row.key);

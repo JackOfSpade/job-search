@@ -94,7 +94,12 @@ const scoreOrNull = value => (value === null || value === undefined || value ===
 
 export function boardCardFloorScore(jobData = {}) {
   const own = scoreOrNull(jobData?.matchScore);
-  const best = scoreOrNull(jobData?.boardBestScore);
+  let best = scoreOrNull(jobData?.boardBestScore);
+  // A rescore on the official posting replaced the score `boardBestScore` was
+  // taken from (it is the pre-rescore listing score): that number no longer
+  // holds the card up. Only another member's higher score still does.
+  const previous = scoreOrNull(jobData?.officialRescore?.previousScore);
+  if (best !== null && previous !== null && best <= previous) best = null;
   if (own === null) return best;
   return best === null ? own : Math.max(own, best);
 }

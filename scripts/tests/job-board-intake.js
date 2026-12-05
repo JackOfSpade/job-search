@@ -16,6 +16,7 @@ import {
   continuedBoardRun,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
 import { boardCapacityReportLine } from '../../shared/electron/ipc/bugReport/boardCapacityLines.js';
+import { boardIntakeCapacity } from '../../shared/electron/ipc/jobs/telemetry.js';
 import { boardRowJudgedByOtherPlan, boardRowMatchedMembers, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
 import { addBoardDeletedJobKeys, jobAndVariantKeys } from '../../shared/src/utils/jobListingIdentity.js';
 
@@ -739,6 +740,14 @@ export default [
         `${roomyHead}${trimText}; stub slimming: 13000 eligible, 480 fetched, 471 slimmed, 12500 still to slim (missing 20, not matching 3, nothing to slim 4, changed 2), failed: slim: offline`);
       assert.equal(boardCapacityReportLine({ ...roomy, lastTrim: { ...trimBase, slim: { ...slimCounts, skipped: 'not-ready' } } }, { now }),
         `${roomyHead}${trimText}; stub slimming skipped (not-ready)`);
+      // Through the telemetry projection the report reads (it once dropped `slim`, so a full Board never said why it stayed full).
+      const excluded = { inTrimSet: 900, override: 0, protectedCard: 2, locationSibling: 8, otherPlan: 890 };
+      const projected = boardIntakeCapacity({ ...roomy, lastTrim: { ...trimBase, excluded, slim: { ...slimCounts, failure: 'slim: /private/path offline' } } });
+      assert.equal(boardCapacityReportLine(projected, { now }),
+        `${roomyHead}${trimText}; of 900 hidden row(s) that could become stubs, kept whole: card 2, location sibling 8, re-judge by another plan 890, preference override 0`
+        + '; stub slimming: 13000 eligible, 480 fetched, 471 slimmed, 12500 still to slim (missing 20, not matching 3, nothing to slim 4, changed 2), a fetch failed');
+      assert.equal(boardCapacityReportLine(boardIntakeCapacity({ ...roomy, lastTrim: { ...trimBase, skipped: 'not-ready', slim: { skipped: 'not-ready' } } }), { now }),
+        `${roomyHead} · last text trim 821s ago: skipped (BigQuery not ready); stub slimming skipped (not-ready)`);
       assert.equal(boardCapacityReportLine(null, { now }), null);
       assert.equal(boardCapacityReportLine({ cap: 1 }, { now }), null);
     },

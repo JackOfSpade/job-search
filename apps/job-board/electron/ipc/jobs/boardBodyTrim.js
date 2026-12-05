@@ -26,6 +26,7 @@
  * (boardStubJob: identity and the shown score, about 0.5 KB) and its row
  * fields as they are. `bodyTrim` is then
  *   { v, stub: true, mark, chars, at, from: { kind: 'board', store, scope, jobSha, pushedAt } }
+ *   (plus `jobMark` when the job's own mark is not the row's: its text changed after the listing was read)
  * and the restore reads that one job record back by its sha, on its push day.
  * The same exemptions hold. Stubs come first; the archive and the stream
  * folder trim only the bodies of rows no push has confirmed yet.
@@ -47,7 +48,7 @@ import crypto from 'node:crypto';
 import { jobTitleCompanyLocationKey, sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { normalizeText } from '../../../../../shared/src/utils/jobLocationConsolidation.js';
 import {
-  BOARD_BODY_FIELDS, appendBoardListingRecordsWith, boardJobBodyOf, boardJobBodyTrimmed, boardListingMark, boardRestoredJob,
+  BOARD_BODY_FIELDS, appendBoardListingRecordsWith, boardJobBodyOf, boardJobBodyTrimmed, boardJobNestedTrimmed, boardListingMark, boardStubFetchedMark, boardStubRowWithHashedCriteria, boardRestoredJob,
   boardJobStubbed, boardRowRecord, boardRowShown, boardSameBody, boardSlimStubRowDetail, boardStubJob, boardTrimmedJob, loadBoardListingState,
 } from './boardListingStore.js';
 import { boardMemberRun, boardRowJudgedByOtherPlan, memberVerdictRow } from './boardIntake.js';
@@ -103,6 +104,17 @@ export function boardRowInTrimSet(row) {
   return row.state === 'filtered' || (row.state === 'scored' && !boardRowShown(row));
 }
 
+/**
+ * A row that is never a card and may become a stub: one that still carries
+ * its text, or one text-trimmed to the archive or the stream before stubs
+ * existed (its job keeps every judgement field; it becomes a nested stub).
+ */
+export function boardRowStubbable(row) {
+  if (boardRowInTrimSet(row)) return true;
+  if (!row?.job || !boardJobNestedTrimmed(row.job)) return false;
+  return row.state === 'filtered' || (row.state === 'scored' && !boardRowShown(row));
+}
+
 /** True when the other-plan re-judge would pick the row, for any of its members. */
 export function boardRowPickedByOtherPlan(row, state) {
   const run = state?.runs?.get(`${row.streamId || ''}\n${row.runId}`) || {};
@@ -119,14 +131,33 @@ export function boardLocationSiblingKeys(state) {
   return new Set(scored.filter(row => !boardRowShown(row) && groups.has(consolidationGroupKey(row.job))).map(row => row.key));
 }
 
-/** The rows a pass may trim, oldest first. */
+/**
+ * Why rows that never show as cards and still hold their text are not trim
+ * candidates (bug report): counts only, the first rule that keeps each row.
+ */
+export function boardBodyTrimExclusions(state, { protectedKeys = [], overrideActive = false } = {}) {
+  const out = { inTrimSet: 0, override: 0, protectedCard: 0, locationSibling: 0, otherPlan: 0 };
+  const kept = new Set(Array.isArray(protectedKeys) ? protectedKeys : []);
+  const siblings = boardLocationSiblingKeys(state);
+  for (const row of state?.rows?.values?.() || []) {
+    if (!boardRowStubbable(row)) continue;
+    out.inTrimSet += 1;
+    if (overrideActive) out.override += 1;
+    else if (kept.has(row.key)) out.protectedCard += 1;
+    else if (siblings.has(row.key)) out.locationSibling += 1;
+    else if (boardRowPickedByOtherPlan(row, state)) out.otherPlan += 1;
+  }
+  return out;
+}
+
+/** The rows a pass may trim, oldest first. A row whose job no longer gives its mark may only become a stub. */
 export function boardBodyTrimCandidates(state, { protectedKeys = [], overrideActive = false } = {}) {
   if (overrideActive) return [];
   const kept = new Set(Array.isArray(protectedKeys) ? protectedKeys : []);
   const siblings = boardLocationSiblingKeys(state);
   return [...(state?.rows?.values?.() || [])]
-    .filter(row => boardRowInTrimSet(row) && !kept.has(row.key) && !siblings.has(row.key)
-      && !boardRowPickedByOtherPlan(row, state) && boardListingMark(row.job) === row.mark)
+    .filter(row => boardRowStubbable(row) && !kept.has(row.key) && !siblings.has(row.key)
+      && !boardRowPickedByOtherPlan(row, state))
     .sort((a, b) => a.at - b.at);
 }
 
@@ -188,7 +219,31 @@ const rowSignature = row => JSON.stringify([row.state, row.reason, row.mark, row
 export async function runBoardBodyTrimPass(options) {
   const result = await trimBoardBodies(options);
   await slimFatStubs(options, result);
+  await hashStubCriteria(options, result);
   return result;
+}
+
+/**
+ * Stubs that still name their matched criteria in full keep them by hash
+ * (boardStubRowWithHashedCriteria): no query, under compare and set. Counts
+ * them in `result.hashed`. Rows a person or a step changed meanwhile are left
+ * for the next pass.
+ */
+async function hashStubCriteria({ storePath, overrideActive = false, now = Date.now }, result) {
+  result.hashed = 0;
+  if (overrideActive) return;
+  const state = await loadBoardListingState(storePath);
+  const keys = [...state.rows.values()].filter(row => boardStubRowWithHashedCriteria(row)).map(row => row.key);
+  if (keys.length === 0) return;
+  const { appended } = await appendBoardListingRecordsWith(storePath, (current) => {
+    const records = [];
+    for (const key of keys) {
+      const next = boardStubRowWithHashedCriteria(current.rows.get(key));
+      if (next) records.push(boardRowRecord(next));
+    }
+    return records;
+  }, { now: Number(now()) });
+  result.hashed = appended;
 }
 
 // Stubs this process already compared with their whole job and found nothing to slim: storePath → Set of `key\njobSha`.
@@ -256,7 +311,8 @@ async function slimFatStubs({
     const whole = wholes.get(row.key);
     if (!whole || typeof whole !== 'object') { outcome.missing += 1; continue; }
     outcome.fetched += 1;
-    if (boardJobBodyTrimmed(whole) || boardListingMark(whole) !== row.mark) { outcome.notMatching += 1; continue; }
+    const usable = row.job.bodyTrim.nested === true ? boardJobNestedTrimmed(whole) : !boardJobBodyTrimmed(whole);
+    if (!usable || boardListingMark(whole) !== boardStubFetchedMark(row)) { outcome.notMatching += 1; continue; }
     const slim = boardSlimStubRowDetail(row, whole);
     if (!slim) { outcome.nothingToSlim += 1; checked.add(idOf(row)); continue; }
     snapshot.set(row.key, {
@@ -290,10 +346,11 @@ async function trimBoardBodies({
 }) {
   // unconfirmedChars: the whole jobs (as JSON) of candidates no push has confirmed yet; above a limit the caller pushes first.
   const result = { candidates: 0, confirmed: 0, trimmed: 0, stubbed: 0, slimmed: 0, unconfirmedChars: 0, failures: [] };
-  if (!sources || !Array.isArray(protectedKeys)) return result;
-  if (sources.ready && !(await Promise.resolve().then(() => sources.ready()).catch(() => false))) return result;
+  if (!sources || !Array.isArray(protectedKeys)) { result.skipped = 'not-ready'; return result; }
+  if (sources.ready && !(await Promise.resolve().then(() => sources.ready()).catch(() => false))) { result.skipped = 'not-ready'; return result; }
   const state = await loadBoardListingState(storePath);
   const every = boardBodyTrimCandidates(state, { protectedKeys, overrideActive });
+  result.excluded = boardBodyTrimExclusions(state, { protectedKeys, overrideActive });
   const at = Number(now());
   const confirmed = new Map();
   // Whole rows BigQuery holds become stubs; this reads no table, so every candidate is checked.
@@ -309,6 +366,9 @@ async function trimBoardBodies({
         stubShas.set(row.key, sha);
         confirmed.set(row.key, {
           v: BOARD_BODY_TRIM_VERSION, stub: true, mark: row.mark, chars: text.length, at,
+          ...(boardListingMark(row.job) !== row.mark ? { jobMark: boardListingMark(row.job) } : {}),
+          // A row text-trimmed before stubs existed: BigQuery holds that trimmed job, whose text the archive or stream holds.
+          ...(boardJobBodyTrimmed(row.job) ? { nested: true } : {}),
           from: { kind: 'board', store: sources.board.store, scope: sources.board.scopeOf(storePath), jobSha: sha, pushedAt },
         });
       }
@@ -317,7 +377,9 @@ async function trimBoardBodies({
     }
   }
   // The archive and stream checks are queries: at most `maxKeys` rows a pass, of those no push confirmed.
-  const candidates = every.filter(row => !confirmed.has(row.key)).slice(0, Math.max(0, Math.floor(maxKeys)));
+  // The archive and the stream hold the listing as read: only a row whose job still gives its mark can come back from them.
+  const candidates = every.filter(row => !confirmed.has(row.key) && !boardJobBodyTrimmed(row.job) && boardListingMark(row.job) === row.mark)
+    .slice(0, Math.max(0, Math.floor(maxKeys)));
   result.candidates = candidates.length + confirmed.size;
   if (result.candidates === 0) return result;
   const snapshot = new Map([...candidates, ...every.filter(row => confirmed.has(row.key))].map(row => [row.key, { signature: rowSignature(row), body: boardJobBodyOf(row.job), row }]));
@@ -378,7 +440,7 @@ async function trimBoardBodies({
       const row = current.rows.get(key);
       const was = snapshot.get(key);
       if (!row || rowSignature(row) !== was.signature || !boardSameBody(row.job, was.body)) continue;
-      if (!boardRowInTrimSet(row) || kept.has(key) || siblings.has(key) || boardRowPickedByOtherPlan(row, current)) continue;
+      if (!boardRowStubbable(row) || kept.has(key) || siblings.has(key) || boardRowPickedByOtherPlan(row, current)) continue;
       if (bodyTrim.stub) {
         // The whole job must still be the one BigQuery holds.
         if (jobSha(row.job) !== stubShas.get(key)) continue;
