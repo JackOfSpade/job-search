@@ -5,6 +5,7 @@ import electronPkg from 'electron';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logger } from '../logger.js';
 import { ensureListingLivenessRules } from './listingLivenessCalibration.js';
+import { noteMainRequest } from './perfDiagnostics.js';
 const { ipcMain } = electronPkg;
 
 // AI handoffs can be reached several async layers below an IPC handler. Keep
@@ -606,6 +607,9 @@ export function handleSafe(channel, handler, timeoutOrOptions = 0) {
     if (quitPausedSenders.has(event.sender) && QUIT_PAUSE_WORK_CHANNELS.has(channel)) {
       return { success: false, pausedForQuit: true, errorCode: 'APP_QUIT_PAUSED', error: 'App paused for quit' };
     }
+    // The stall timer names the requests that were running when the app process stalled.
+    noteMainRequest(channel, true);
+    try {
     const { ac, signal, cleanup, retainHandoffRendererLifecycle, isRendererIndependent, isHandoffRendererGone } = createSenderAbortController(event, timeoutMs);
     let nodeId = null;
     let additionalNodeIds = [];
@@ -710,6 +714,9 @@ export function handleSafe(channel, handler, timeoutOrOptions = 0) {
       for (const ownerId of additionalNodeIds) if (ownerId !== nodeId) unregisterNodeTask(event.sender, ownerId, ac);
       try { cleanup(); }
       finally { if (senderTaskRegistered) unregisterSenderTask(event.sender, ac); }
+    }
+    } finally {
+      noteMainRequest(channel, false);
     }
   });
 }

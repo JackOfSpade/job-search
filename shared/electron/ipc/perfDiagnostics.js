@@ -36,8 +36,31 @@ const totals = new Map(Object.keys(MAIN_KINDS).map(kind => [kind, {
 }]));
 const startedAt = Date.now();
 
+// App-process requests (handleSafe channel names: fixed code constants, never
+// content) that were running, started or finished since the previous stall
+// tick. A late tick means something blocked the process in that window, so
+// these name the likely culprits; replying to a request (copying its result
+// to the window) happens just after it finishes, so finished ones count too.
+const CHANNEL_RE = /^[a-z0-9][a-z0-9:._-]{0,79}$/u;
+const DURING_SHOWN = 4;
+const activeChannels = new Map();
+const touchedSinceTick = new Set();
+
+/** handleSafe calls this when a request starts (`true`) and ends (`false`). */
+export function noteMainRequest(channel, started) {
+  if (typeof channel !== 'string' || !CHANNEL_RE.test(channel)) return;
+  touchedSinceTick.add(channel);
+  const count = (activeChannels.get(channel) || 0) + (started ? 1 : -1);
+  if (count > 0) activeChannels.set(channel, count);
+  else activeChannels.delete(channel);
+}
+
+function requestsInWindow() {
+  return [...new Set([...activeChannels.keys(), ...touchedSinceTick])].sort();
+}
+
 /** `reason` is kept only when it is one of the kind's fixed codes. */
-export function recordMainPerf(kind, ms, megabytes = null, reason = null) {
+export function recordMainPerf(kind, ms, megabytes = null, reason = null, during = null) {
   const ring = rings.get(kind);
   const duration = Math.round(Number(ms));
   if (!ring || !Number.isFinite(duration) || duration < 0) return;
@@ -51,7 +74,13 @@ export function recordMainPerf(kind, ms, megabytes = null, reason = null) {
     at: Date.now(), ms: duration,
     ...(Number.isFinite(megabytes) ? { mb: Math.round(megabytes * 10) / 10 } : {}),
     ...(code ? { reason: code } : {}),
+    ...(Array.isArray(during) ? { during: during.filter(name => CHANNEL_RE.test(name)) } : {}),
   };
+  if (Array.isArray(entry.during)) {
+    total.during ??= {};
+    const names = entry.during.length ? entry.during : ['(no app request)'];
+    for (const name of names) total.during[name] = (total.during[name] || 0) + 1;
+  }
   if (duration > total.worstMs || !total.worst) total.worst = entry;
   total.worstMs = Math.max(total.worstMs, duration);
   ring.push(entry);
@@ -68,8 +97,10 @@ let systemAsleep = false;
 export function mainStallTick(now = Date.now()) {
   const late = now - lastTick - STALL_SAMPLE_MS;
   lastTick = now;
+  const during = requestsInWindow();
+  touchedSinceTick.clear();
   if (systemAsleep || late < STALL_MINIMUM_MS) return 0;
-  recordMainPerf('main-stall', late);
+  recordMainPerf('main-stall', late, null, null, during);
   return late;
 }
 
@@ -104,6 +135,24 @@ function sentSummary(sent) {
   return ` · sent ${what} in ${plural(calls, 'call')}${largest}`;
 }
 
+function duringSummary(during) {
+  if (!Array.isArray(during)) return '';
+  const names = during.filter(name => typeof name === 'string' && CHANNEL_RE.test(name));
+  if (!names.length) return ' · during: no app request';
+  const more = names.length > DURING_SHOWN ? ` +${names.length - DURING_SHOWN} more` : '';
+  return ` · during: ${names.slice(0, DURING_SHOWN).join(', ')}${more}`;
+}
+
+// Across every recorded stall, not only the newest few: which requests were
+// running most often when the app process stalled.
+function duringTotals(counts) {
+  if (!counts || typeof counts !== 'object') return '';
+  const top = Object.entries(counts)
+    .filter(([name, n]) => (name === '(no app request)' || CHANNEL_RE.test(name)) && Number.isInteger(n) && n > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 6);
+  return top.length ? ` · most often during: ${top.map(([name, n]) => `${name} ${n}`).join(', ')}` : '';
+}
+
 function cleanRecord(record) {
   const at = Number(record?.at);
   const ms = Number(record?.ms);
@@ -112,7 +161,8 @@ function cleanRecord(record) {
     : Number.isFinite(record?.mb) ? ` · ${record.mb} MB` : '';
   const sent = sentSummary(record?.sent);
   const reason = REASON_CODES.has(record?.reason) ? ` · ${record.reason}` : '';
-  return { at, text: `${new Date(at).toISOString()} · ${Math.round(ms)} ms${size}${sent}${reason}` };
+  const during = duringSummary(record?.during);
+  return { at, text: `${new Date(at).toISOString()} · ${Math.round(ms)} ms${size}${sent}${reason}${during}` };
 }
 
 function kindLines(label, total, records, endedNote = '') {
@@ -125,7 +175,7 @@ function kindLines(label, total, records, endedNote = '') {
   // after newer small entries have evicted it from the ring.
   const worstRow = cleanRecord(total?.worst);
   const worstLine = worstRow ? [`  - worst: ${worstRow.text}`] : [];
-  return [`- **${label}:** ${count} recorded · worst ${worst} ms${reasonSummary(total?.reasons)} · newest first${endedNote}:`, ...worstLine, ...rows.map(row => `  - ${row.text}`)];
+  return [`- **${label}:** ${count} recorded · worst ${worst} ms${reasonSummary(total?.reasons)}${duringTotals(total?.during)} · newest first${endedNote}:`, ...worstLine, ...rows.map(row => `  - ${row.text}`)];
 }
 
 const minutes = ms => (Number.isFinite(ms) && ms >= 0 ? `${Math.round(ms / 60000)} min` : 'unknown time');

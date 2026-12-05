@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { serializeWorkspaceForSave, serializeWorkspaceForSaveOffThread } from '../../shared/electron/ipc/filesystem.js';
-import { mainStallTick, noteSystemSleep, performanceDiagnosticsMarkdown, recordMainPerf } from '../../shared/electron/ipc/perfDiagnostics.js';
+import { mainStallTick, noteMainRequest, noteSystemSleep, performanceDiagnosticsMarkdown, recordMainPerf } from '../../shared/electron/ipc/perfDiagnostics.js';
 import { fingerprint, persistenceContentFingerprint } from '../../shared/src/utils/serializationUtils.js';
 import { undoHistoryLimit } from '../../shared/src/utils/undoMemoryBudget.js';
 
@@ -278,5 +278,29 @@ export default [
     noteSystemSleep(false, t + 2_000_000);
     assert.equal(mainStallTick(t + 2_000_100), 0, 'the first tick after resume measures from the resume, not from before sleep');
     assert.equal(mainStallTick(t + 2_000_500), 300);
+  } },
+  { name: 'PERF names the app requests that ran during an app-process stall', run() {
+    // Bug report 2026-12-05: 122 stalls of 200-550 ms with nothing saying what the process was doing.
+    const t = 3_000_000_000;
+    noteSystemSleep(false, t);
+    noteMainRequest('board-intake-state', true);
+    noteMainRequest('board-intake-state', false);
+    assert.equal(mainStallTick(t + 100), 0, 'an on-time tick forgets requests that ended before it');
+    noteMainRequest('board-intake-step', true);
+    noteMainRequest('non-api-ai-submit', true);
+    noteMainRequest('non-api-ai-submit', false);
+    noteMainRequest('Not A Channel/with path', true);
+    assert.equal(mainStallTick(t + 600), 400);
+    assert.equal(mainStallTick(t + 1_100), 400, 'a request still running is named again');
+    noteMainRequest('board-intake-step', false);
+    assert.equal(mainStallTick(t + 1_200), 0);
+    assert.equal(mainStallTick(t + 1_700), 400, 'a stall with nothing running says so');
+    const report = performanceDiagnosticsMarkdown();
+    assert.ok(report.includes('400 ms · during: board-intake-step, non-api-ai-submit'), report);
+    assert.ok(report.includes('400 ms · during: board-intake-step\n'), 'the next stall names only what was still running');
+    assert.ok(report.includes('400 ms · during: no app request'), 'an empty window is reported, not omitted');
+    assert.ok(!report.includes('board-intake-state'), 'a request that ended before the stall window is not blamed');
+    assert.ok(!/with path|Not A Channel/u.test(report), 'only code channel names are recorded');
+    assert.match(report, /most often during: [^\n]*board-intake-step 2[,· ]/u, "the header counts every stall a request ran in");
   } },
 ];

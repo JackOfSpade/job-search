@@ -1,6 +1,7 @@
-import { __getJobsTelemetryForReportForTests, __queryFanOutForTests, __resetJobsTelemetryForTests, __runWithIpcRequestContextForTests, activateRunForResume, assert, appendJobsHistory, blankJobPreferencePlan, buildJobAnalysisSnapshot, buildJobRunCompletionReceipt, careerInputFingerprint, careerProfileFingerprint, clearRun, clearRunWithResult, completeRunWithReceipt, createModuleRunQueue, evaluateJobPreferences, fs, getJobsTelemetry, ipcMain, isJobRunAutomaticRecoveryEligible, jobRunPathScopeForCanvas, lastRunReceiptPathForCanvas, markProviderGathered, markSourceStatus, normalizeJobPreferencePlan, normalizeJobRunProfileFingerprint, os, path, pauseRunForManualResume, readLastRunReceipt, readRunState, readStagedJobs, recordLinkedinResolveAttempt, recordResolveMergeOutcome, recordSourcePage, sanitizeJobPreferencePlan, sanitizeJobPreferences, sanitizeLastRunReceipt, setStage, startRun, validateExactResumeRun, validateJobPreferenceListingSubmission, validateJobPreferencePlanSubmission, writeLastRunReceipt } from '../test-dependencies.js';
+import { __getJobsTelemetryForReportForTests, __queryFanOutForTests, __resetJobsTelemetryForTests, __runWithIpcRequestContextForTests, activateRunForResume, assert, appendJobsHistory, blankJobPreferencePlan, buildJobAnalysisSnapshot, buildJobRunCompletionReceipt, careerInputFingerprint, careerProfileFingerprint, clearRun, clearRunWithResult, completeRunWithReceipt, createModuleRunQueue, evaluateJobPreferences as evaluateJobPreferencesDirect, listingIdsForRootBatch, fs, getJobsTelemetry, ipcMain, isJobRunAutomaticRecoveryEligible, jobRunPathScopeForCanvas, lastRunReceiptPathForCanvas, markProviderGathered, markSourceStatus, normalizeJobPreferencePlan, normalizeJobRunProfileFingerprint, os, path, pauseRunForManualResume, readLastRunReceipt, readRunState, readStagedJobs, recordLinkedinResolveAttempt, recordResolveMergeOutcome, recordSourcePage, sanitizeJobPreferencePlan, sanitizeJobPreferences, sanitizeLastRunReceipt, setStage, startRun, validateExactResumeRun, validateJobPreferenceListingSubmission, validateJobPreferencePlanSubmission, writeLastRunReceipt } from '../test-dependencies.js';
 import { readJobsSource, readJobsSources } from './jobsSourceFixture.mjs';
 import { TRANSIENT_PROCESSING_HUB_STATES } from '../../shared/src/utils/persistenceTransientState.js';
+
 // The bug-report builders under test. test-dependencies.js already re-exports
 // all three; they are imported on their own line so the shared bundle import
 // above stays untouched while other sessions edit it.
@@ -44,6 +45,20 @@ import electronPkg from 'electron';
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
 import { soloAsMember, soloManifestArgs, soloSetId } from './soloAsMember.mjs';
 import { unresolvedOfficialPosting } from '../../shared/electron/ipc/officialPostingResolver.js';
+
+// A real answer copies each listing's opaque listingId from the prompt, and a
+// row without it is not merged (it is re-asked). Fakes written before ids
+// existed omit it, so fill in the id from the prompt where a row has none.
+const promptListingIds = prompt => [...String(prompt).matchAll(/"listingId":"(listing-[^"]+)"/gu)].map(match => match[1]);
+const withPromptListingIds = (prompt, value) => {
+  if (!value || !Array.isArray(value.assessments)) return value;
+  const ids = promptListingIds(prompt);
+  if (!ids.length) return value;
+  return { ...value, assessments: value.assessments.map(row => (row && Number.isInteger(row.index) && !Object.hasOwn(row, 'listingId') ? { ...row, listingId: ids[row.index] } : row)) };
+};
+const evaluateJobPreferences = args => evaluateJobPreferencesDirect(typeof args?.callText === 'function'
+  ? { ...args, callText: async (prompt, options) => withPromptListingIds(prompt, await args.callText(prompt, options)) }
+  : args);
 
 // These staging tests stub the newly added network/bridge boundary. Resolver
 // behavior is exercised separately; the real search/checkpoint code still runs.
@@ -1368,6 +1383,42 @@ export default [
       assert(validateJobPreferenceListingSubmission({ assessments: [] }, [{ title: 'X' }], valid, { requireComplete: false }),
         'an omitted row is accepted by the relaxed validator so it can be re-requested on its own');
 
+      // Bug report 2026-12-05: one malformed row in a 20-listing answer made the
+      // AI rewrite all 20. Now a permissive answer keeps its good rows and the
+      // malformed one is re-asked alone, through the same strict follow-up.
+      const twoJobs = [{ source: 's', id: 'a', title: 'Frontend Developer', url: 'https://jobs.example.test/a' },
+        { source: 's', id: 'b', title: 'Data Engineer', url: 'https://jobs.example.test/b' }];
+      const twoIds = listingIdsForRootBatch(twoJobs);
+      const goodRow = index => ({ index, listingId: twoIds[index], matches: [{ preferenceId: 'pivot', outcome: 'unverified', evidence: 'n/a' }] });
+      const oneBad = { assessments: [goodRow(0), { index: 1, listingId: twoIds[1], matches: [] }] };
+      assert(validateJobPreferenceListingSubmission(oneBad, twoJobs, valid, { requireComplete: false, listingIds: twoIds }) === oneBad,
+        'a permissive answer with a usable row is accepted even when another row is malformed');
+      let allBadRejected = false;
+      try {
+        validateJobPreferenceListingSubmission({ assessments: [{ index: 0, listingId: 'wrong', matches: [] }, { index: 1, listingId: twoIds[1], matches: [] }] },
+          twoJobs, valid, { requireComplete: false, listingIds: twoIds });
+      } catch { allBadRejected = true; }
+      assert(allBadRejected, 'a permissive answer with no usable row is still rejected with a correction');
+      let strictStillRejects = false;
+      try { validateJobPreferenceListingSubmission(oneBad, twoJobs, valid, { listingIds: twoIds }); } catch { strictStillRejects = true; }
+      assert(strictStillRejects, 'the strict follow-up never accepts a malformed row');
+      const asked = [];
+      const rowRecovered = await evaluateJobPreferences({
+        jobs: twoJobs, jobPreferences: 'I want to pivot away from web development.', preferencePlan: valid,
+        callRaw: () => { throw new Error('no research expected'); },
+        callText: async (prompt, options) => {
+          const ids = [...prompt.matchAll(/"listingId":"(listing-[^"]+)"/gu)].map(match => match[1]);
+          asked.push(ids);
+          const value = asked.length === 1 ? oneBad : { assessments: ids.map((listingId, index) => ({ index, listingId, matches: [{ preferenceId: 'pivot', outcome: 'conflicts', evidence: 'Data role', evidenceQuote: 'Data Engineer' }] })) };
+          options.responseValidator?.(value);
+          return value;
+        },
+      });
+      assert(asked.length === 2 && asked[1].length === 1 && asked[1][0] === twoIds[1],
+        `only the malformed listing is re-asked, got ${JSON.stringify(asked)}`);
+      const dataMatch = rowRecovered.candidatePool.find(job => job.title === 'Data Engineer')?.preferenceAssessment?.matches?.[0];
+      assert(dataMatch?.outcome === 'conflicts', `the re-asked listing takes the follow-up's answer, got ${JSON.stringify(dataMatch)}`);
+
       // A worker that retypes an opaque id wrong can only converge if the
       // correction names the id it should have copied.
       let wrongIdError = null;
@@ -1445,8 +1496,9 @@ export default [
               if (call.released) return;
               call.released = true;
               rollingActive -= 1;
+              const promptIds = [...prompt.matchAll(/"listingId":"(listing-[^"]+)"/gu)].map(match => match[1]);
               resolve({ assessments: Array.from({ length: rollingCarried }, (_, index) => ({
-                index,
+                index, listingId: promptIds[index],
                 matches: [{ preferenceId: 'pivot', outcome: 'unverified', evidence: 'No signal.', evidenceQuote: '' }],
               })) });
             },
@@ -1542,7 +1594,7 @@ export default [
               resolve(incomplete
                 ? { assessments: [] }
                 : { assessments: Array.from({ length: recoveryCarried }, (_, index) => ({
-                  index,
+                  index, listingId: [...prompt.matchAll(/"listingId":"(listing-[^"]+)"/gu)][index]?.[1],
                   matches: [{ preferenceId: 'pivot', outcome: 'unverified', evidence: 'No signal.', evidenceQuote: '' }],
                 })) });
             },
@@ -1588,8 +1640,9 @@ export default [
           recalledHints.push(options.hints);
           const carried = (prompt.match(/https:\/\/jobs\.example\.test\//g) || []).length;
           recalledCalls += 1;
+          const promptIds = [...prompt.matchAll(/"listingId":"(listing-[^"]+)"/gu)].map(match => match[1]);
           return { assessments: Array.from({ length: recalledCalls === 1 ? carried - 1 : carried }, (_, index) => ({
-            index,
+            index, listingId: promptIds[index],
             matches: [{ preferenceId: 'pivot', outcome: 'unverified', evidence: 'No signal.', evidenceQuote: '' }],
           })) };
         },
@@ -1830,10 +1883,10 @@ export default [
         // user instruction is authoritative and must be interpreted again.
         preferencePlan: { ...interpretedPlan, softPreferences: [], strictRequirements: [] },
         callRaw: () => { throw new Error('role requirement uses listing evidence'); },
-        callText: async (_prompt, options) => {
+        callText: async (prompt, options) => {
           tasks.push(options.task);
           if (options.task === 'job-preference-interpretation') return interpretedPlan;
-          return { assessments: [{ index: 0, matches: [{ preferenceId: 'no-web', outcome: 'conflicts', evidence: 'Role title', evidenceQuote: 'Web Developer' }] }] };
+          return { assessments: [{ index: 0, listingId: prompt.match(/"listingId":"(listing-[^"]+)"/u)?.[1], matches: [{ preferenceId: 'no-web', outcome: 'conflicts', evidence: 'Role title', evidenceQuote: 'Web Developer' }] }] };
         },
       });
       assert(JSON.stringify(tasks) === JSON.stringify(['job-preference-interpretation', 'job-preference-evaluation']) && direct.filteredJobs.length === 1,
@@ -1851,10 +1904,10 @@ export default [
         jobs: [{ title: 'Web Developer' }], jobPreferences: raw,
         preferencePlan: { ...interpretedPlan, direction: 'not an object', softPreferences: 'not an array', strictRequirements: [] },
         callRaw: () => { throw new Error('role requirement uses listing evidence'); },
-        callText: async (_prompt, options) => {
+        callText: async (prompt, options) => {
           repairTasks.push(options.task);
           if (options.task === 'job-preference-interpretation') return interpretedPlan;
-          return { assessments: [{ index: 0, matches: [{ preferenceId: 'no-web', outcome: 'conflicts', evidence: 'Role title', evidenceQuote: 'Web Developer' }] }] };
+          return { assessments: [{ index: 0, listingId: prompt.match(/"listingId":"(listing-[^"]+)"/u)?.[1], matches: [{ preferenceId: 'no-web', outcome: 'conflicts', evidence: 'Role title', evidenceQuote: 'Web Developer' }] }] };
         },
       });
       assert(malformedRejected && JSON.stringify(repairTasks) === JSON.stringify(['job-preference-interpretation', 'job-preference-evaluation'])
@@ -2004,10 +2057,10 @@ export default [
           warnings: [],
           titles: [],
         },
-        callText: async (_prompt, options) => {
+        callText: async (prompt, options) => {
           if (options.task === 'job-preference-evaluation') {
             listingCalls += 1;
-            return { assessments: [{ index: 0, matches: [{ preferenceId: 'lunch', outcome: 'unverified', evidence: 'Listing does not mention meals.' }] }] };
+            return { assessments: [{ index: 0, listingId: prompt.match(/"listingId":"(listing-[^"]+)"/u)?.[1], matches: [{ preferenceId: 'lunch', outcome: 'unverified', evidence: 'Listing does not mention meals.' }] }] };
           }
           throw new Error(`unexpected text task ${options.task}`);
         },

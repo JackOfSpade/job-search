@@ -1088,15 +1088,45 @@ function listingAssessmentByIndex(raw, jobs, plan) {
     });
   });
 }
+// The listing indexes whose row passes every per-row check below, each index
+// answered exactly once. A row that fails one is not kept (its preferences
+// would default to `unverified` and read as an unchecked pass): it is treated
+// as missing, so the targeted follow-up asks for that listing again.
+export function usableListingRowIndexes(value, jobs, plan, listingIds = null) {
+  const expectedIds = new Set(allPlanItems(normalizeJobPreferencePlan(plan)).map(item => item.id));
+  const count = Array.isArray(jobs) ? jobs.length : 0;
+  const rows = Array.isArray(value?.assessments) ? value.assessments : [];
+  const seen = new Map();
+  for (const row of rows) if (Number.isInteger(row?.index)) seen.set(row.index, (seen.get(row.index) || 0) + 1);
+  const listingIdUses = new Map();
+  for (const row of rows) if (typeof row?.listingId === 'string') listingIdUses.set(row.listingId, (listingIdUses.get(row.listingId) || 0) + 1);
+  const usable = new Set();
+  for (const row of rows) {
+    const index = row?.index;
+    if (!Number.isInteger(index) || index < 0 || index >= count || seen.get(index) !== 1) continue;
+    if (listingIds && (typeof row.listingId !== 'string' || row.listingId !== listingIds[index] || listingIdUses.get(row.listingId) !== 1)) continue;
+    const matches = Array.isArray(row.matches) ? row.matches : [];
+    if (matches.length !== expectedIds.size) continue;
+    const ids = new Set();
+    const ok = matches.every(match => {
+      if (!expectedIds.has(match?.preferenceId) || ids.has(match.preferenceId) || !OUTCOMES.has(match.outcome)) return false;
+      ids.add(match.preferenceId);
+      return !(['confirmed', 'conflicts'].includes(match.outcome) && !cleanText(match.evidenceQuote, 280));
+    });
+    if (ok) usable.add(index);
+  }
+  return usable;
+}
 function validateJobPreferenceListingRowsCore(value, jobs, plan, { requireComplete = true, listingIds = null } = {}) {
   const expectedItems = allPlanItems(normalizeJobPreferencePlan(plan));
   const expectedIds = new Set(expectedItems.map(item => item.id));
   const rows = Array.isArray(value?.assessments) ? value.assessments : [];
-  // ONLY the row-count axis is relaxable. A missing ROW can be re-requested for
-  // exactly the listings it covers; a short `matches` array cannot, because
-  // normalizeMatch defaults an absent preference to `unverified`, so an accepted-
-  // but-short response would silently pass a job it never checked. That axis
-  // stays unconditional below.
+  // ONLY the row-count axis is relaxable here. A short `matches` array is never
+  // accepted as a row, because normalizeMatch defaults an absent preference to
+  // `unverified`, so a merged short row would silently pass a job it never
+  // checked. A permissive answer with other usable rows is accepted before this
+  // runs (validateJobPreferenceListingRows), and the short row is then treated
+  // as missing and re-requested; this core still rejects it whenever it runs.
   if (requireComplete && rows.length !== jobs.length) throw validationFailure({ message: `Job Preference evaluation must return exactly ${jobs.length} listing rows.`, code: null });
   const seenIndexes = new Set();
   const seenListingIds = new Set();
@@ -2127,11 +2157,9 @@ export async function evaluateJobPreferences({ jobs, jobPreferences, preferenceP
   // listingAssessmentByIndex fills every gap with a default `unverified` match,
   // which reads as an unchecked pass — so an uncovered index
   // must be re-requested, never merged.
-  const coveredIndexes = (result, batch) => new Set(
-    (Array.isArray(result?.assessments) ? result.assessments : [])
-      .filter(row => Number.isInteger(row?.index) && row.index >= 0 && row.index < batch.length)
-      .map(row => row.index),
-  );
+  // A row that fails a per-row check counts as uncovered too (see
+  // usableListingRowIndexes), so it is re-requested rather than merged.
+  const coveredIndexes = (result, batch, listingIds) => usableListingRowIndexes(result, batch, plan, listingIds);
   // Up to LISTING_EVAL_CONCURRENCY prompts pending at once. A failure in any one
   // worker must not strand its siblings as chips the user can see but nothing
   // can cancel, so abort the shared signal before the rejection propagates.
@@ -2219,10 +2247,10 @@ export async function evaluateJobPreferences({ jobs, jobPreferences, preferenceP
         // A permissive first submission may cover only some listing rows. Its
         // contribution is those rows—not every preference match, and not the
         // full root batch that a targeted recovery will finish below.
-        measureProgressUnits: value => coveredIndexes(value, batch).size,
+        measureProgressUnits: value => coveredIndexes(value, batch, rootListingIds).size,
         meta });
       throwIfAborted(listingSignal);
-      const covered = coveredIndexes(result, batch);
+      const covered = coveredIndexes(result, batch, rootListingIds);
       listingAssessmentByIndex(result, batch, plan).forEach((matches, index) => {
         if (covered.has(index)) rows[start + index] = matches;
       });
@@ -2238,7 +2266,7 @@ export async function evaluateJobPreferences({ jobs, jobPreferences, preferenceP
         const followUp = await callText(buildListingPrompt(followUpBatch, followUpListingIds), { signal: listingSignal, task: 'job-preference-evaluation', responseSchema: JOB_PREFERENCE_LISTING_EVALUATION_SCHEMA, hints: { itemCount: followUpBatch.length, matchCount: followUpBatch.length * items.length, batch: thisBatchIndex, itemsDone: listingsDone, itemsTotal: pool.length, progressScopeId: listingProgressScopeId, progressUnitId, progressUnits: batch.length, planItemCount: items.length, attemptKind: 'partial-recovery', rootBatchSize: batch.length, queuedWorkForecast }, responseValidator: value => validateJobPreferenceListingSubmission(value, followUpBatch, plan, { listingIds: followUpListingIds }),
           // This recovery shares its parent's unit ID/cap, so its distinct
           // rows add only what the permissive response omitted.
-          measureProgressUnits: value => coveredIndexes(value, followUpBatch).size,
+          measureProgressUnits: value => coveredIndexes(value, followUpBatch, followUpListingIds).size,
           meta });
         throwIfAborted(listingSignal);
         listingAssessmentByIndex(followUp, followUpBatch, plan).forEach((matches, offset) => { rows[start + missing[offset]] = matches; });
@@ -2296,6 +2324,11 @@ export function validateJobPreferencePlanSubmission(value) {
 }
 
 function validateJobPreferenceListingRows(value, jobs, plan, options = {}) {
+  // A first (permissive) answer keeps the rows that pass and the targeted
+  // follow-up re-asks only the rest, instead of a correction round that makes
+  // the AI rewrite every listing (about 15k tokens for 20) for one bad row.
+  // With no usable row at all it is rejected as before.
+  if (options.requireComplete === false && usableListingRowIndexes(value, jobs, plan, options.listingIds ?? null).size > 0) return value;
   try { return validateJobPreferenceListingRowsCore(value, jobs, plan, options); } catch (error) {
     const issues = collector(), { requireComplete = true, listingIds = null } = options;
     const ids = new Set(allPlanItems(normalizeJobPreferencePlan(plan)).map(item => item.id));
