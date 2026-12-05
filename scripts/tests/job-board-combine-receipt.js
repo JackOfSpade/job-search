@@ -121,7 +121,7 @@ async function startCombineCommitFixture({ unmatchedProtected = false } = {}) {
   const union = attached.jobs.concat(attached.unmatchedProtected);
   const env = {
     id: 'board', canvasFilePath: '/tmp/synthetic-board.json', union, completedAtCombine: [{ ...module }],
-    protectedBoardCards: [protectedCard], sigAtCombine: inputSignature([module]), expectedSourceRuns: null,
+    protectedBoardCards: [protectedCard], sigAtCombine: inputSignature([module]), cardsSigAtCombine: 'cards:' + inputSignature([module]), expectedSourceRuns: null,
     exactSourceRunsAtCombine, sourceRunsAtCombine: exactSourceRunsAtCombine, dismissedJobKeysAtCombine: [], deletedOriginIdsAtCombine: [],
     boardDeletedJobKeys, dropDeletedFromBuild,
     manualAiRunId: 'board-manual-run', combineToken: Symbol('combine'), combineStartedAt: 1,

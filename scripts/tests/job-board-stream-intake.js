@@ -5,6 +5,8 @@ import {
   JOB_BOARD_STREAM_ACTIVE_STATUS_MAX_AGE_MS,
   describeJobBoardStreamStatus,
   isJobBoardStreamRunId,
+  jobBoardBehindOnlyHidden,
+  stripHiddenFingerprintSuffix,
   jobBoardRebuildDelayMs,
   jobBoardStreamRunId,
   nextJobBoardIntakeDelayMs,
@@ -87,6 +89,23 @@ export default [
       assert.equal(jobBoardRebuildDelayMs({ behind: true, canBuild: true, failures: 1, lastBuildEndedAt: NOW, now: NOW }), 60_000);
       assert.equal(jobBoardRebuildDelayMs({ behind: true, canBuild: true, failures: 3, lastBuildEndedAt: NOW, now: NOW }), 240_000);
       assert.equal(jobBoardRebuildDelayMs({ behind: true, canBuild: true, failures: 30, lastBuildEndedAt: NOW, now: NOW }), 15 * 60 * 1000);
+    },
+  },
+  {
+    name: 'job board hidden-only rebuild: only a change in the below-70 part of the fingerprints skips the Combine',
+    run() {
+      assert.equal(stripHiddenFingerprintSuffix('7:164:2033685575.h6891:abc123'), '7:164:2033685575');
+      assert.equal(stripHiddenFingerprintSuffix('7:164:2033685575'), '7:164:2033685575');
+      assert.equal(stripHiddenFingerprintSuffix(undefined), '');
+      const base = { savedCardsSignature: 'hub|7:164:2033685575', liveCardsSignature: 'hub|7:164:2033685575', savedSignature: 'hub|7:164:2033685575.h6886:aa', liveSignature: 'hub|7:164:2033685575.h6891:bb' };
+      assert.equal(jobBoardBehindOnlyHidden(base), true);
+      // A scored row changed: a real Combine must run.
+      assert.equal(jobBoardBehindOnlyHidden({ ...base, liveCardsSignature: 'hub|7:165:1111111111', liveSignature: 'hub|7:165:1111111111.h6891:bb' }), false);
+      // Saved before cards signatures existed: one normal Combine saves it.
+      assert.equal(jobBoardBehindOnlyHidden({ ...base, savedCardsSignature: null }), false);
+      assert.equal(jobBoardBehindOnlyHidden({ ...base, savedCardsSignature: '' }), false);
+      // Nothing differs at all: not behind.
+      assert.equal(jobBoardBehindOnlyHidden({ ...base, liveSignature: base.savedSignature }), false);
     },
   },
 ];

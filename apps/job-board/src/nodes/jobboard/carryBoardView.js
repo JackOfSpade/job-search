@@ -103,6 +103,19 @@ export function keepShownTaxonomy({ rows, liveNodes, hubId, savedTaxonomy }) {
   };
 }
 
+/**
+ * What an automatic rebuild (one a listing stream starts) may do with the
+ * grouping already on screen. With cards on the Board it first tries to keep
+ * the shown grouping (cards never regroup or move on their own), also while
+ * the Board refills itself. Only a Board that is not refilling holds new
+ * cards back in reserve. A Combine the person pressed does neither.
+ * Returns { holdReserve, tryKeepShown }.
+ */
+export function automaticRebuildGrouping({ fromListingStream = false, liveCardCount = 0, refilling = false } = {}) {
+  const automatic = fromListingStream === true && Number.isFinite(liveCardCount) && liveCardCount > 0;
+  return { holdReserve: automatic && !refilling, tryKeepShown: automatic };
+}
+
 // Each pair is one result: a changed half carries both, an unchanged pair leaves the build's own.
 const LOOKUP_PAIRS = [['officialPosting', 'postedBy'], ['listingLiveness', 'boardClosed']];
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildJobTreeNodes, computeJobTreeView } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
-import { carryBoardFilters, carryBoardTreeView, keepShownTaxonomy, reuseLiveBoardCards, splitBoardReserve } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
+import { automaticRebuildGrouping, carryBoardFilters, carryBoardTreeView, keepShownTaxonomy, reuseLiveBoardCards, splitBoardReserve } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
 import { validateJobBoardTaxonomy } from '../../shared/src/utils/jobBoardAiProvider.js';
 import { replaceBoardDisplayChildren } from '../../apps/job-board/src/nodes/jobboard/replaceBoardDisplayChildren.js';
 
@@ -234,6 +234,17 @@ export default [
       const titles = cardsOf(rebuilt.newNodes).map(n => n.data.title);
       assert.ok(!titles.includes('Engineer 9') && !titles.includes('Engineer 10'), 'no held row becomes a card');
       assert.equal(titles.length, 4);
+    },
+  },
+  {
+    name: 'job board carry view: an automatic rebuild keeps the shown grouping, also while refilling',
+    run() {
+      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: true, liveCardCount: 5, refilling: true }), { holdReserve: false, tryKeepShown: true });
+      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: true, liveCardCount: 5, refilling: false }), { holdReserve: true, tryKeepShown: true });
+      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: false, liveCardCount: 5, refilling: false }), { holdReserve: false, tryKeepShown: false });
+      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: false, liveCardCount: 5, refilling: true }), { holdReserve: false, tryKeepShown: false });
+      // No cards on screen: nothing to keep.
+      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: true, liveCardCount: 0, refilling: true }), { holdReserve: false, tryKeepShown: false });
     },
   },
 ];

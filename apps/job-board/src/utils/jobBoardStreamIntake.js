@@ -112,6 +112,28 @@ export function jobBoardDeletionsAwaitCombine({ stopped = false, deletedKeys = [
   return deletedKeys.some(key => typeof key === 'string' && key && !settled.has(key));
 }
 
+/**
+ * A module fingerprint without its hidden part. Listings kept below 70 add
+ * `.h<count>:<hash>` to the end; they show no card, so a change there alone
+ * leaves the cards as they were.
+ */
+export function stripHiddenFingerprintSuffix(fingerprint) {
+  return String(fingerprint ?? '').replace(/\.h\d+:[0-9a-zA-Z_-]+$/u, '');
+}
+
+/**
+ * True when the live inputs differ from the last Combine's only in the hidden
+ * (below 70) part of the fingerprints: the full signatures differ, a cards
+ * signature was saved, and it equals the live one. A Board saved without a
+ * cards signature is never treated so (it gets one normal Combine, which saves it).
+ */
+export function jobBoardBehindOnlyHidden({ savedCardsSignature = null, liveCardsSignature = null, savedSignature = null, liveSignature = null } = {}) {
+  const text = value => typeof value === 'string' && value.length > 0;
+  if (!text(savedCardsSignature) || !text(liveCardsSignature) || !text(liveSignature)) return false;
+  if (savedSignature === liveSignature) return false;
+  return savedCardsSignature === liveCardsSignature;
+}
+
 /** While a search is still sending, the Board rebuilds its cards at most this often. */
 export const JOB_BOARD_REBUILD_MIN_GAP_ACTIVE_MS = 5 * 60 * 1000;
 /** Quiet time after the newest listing before a rebuild starts. */

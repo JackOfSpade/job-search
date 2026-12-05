@@ -2232,7 +2232,7 @@ export default [
       const combineEnd = board.indexOf('\n  return (', combineStart);
       const combine = board.slice(combineStart, combineEnd);
       assert(board.includes('const salaryNeedsRefresh = jobBoardSalaryNeedsRefresh(data, salaryCareerKey);')
-        && board.includes('&& (hubState !== \'done\' || data.combineSignature !== liveSignature || salaryNeedsRefresh);')
+        && board.includes('&& (hubState !== \'done\' || (data.combineSignature !== liveSignature && !behindOnlyHidden) || salaryNeedsRefresh);')
         && combine.includes('salaryMethodVersion: JOB_COMPENSATION_METHOD_VERSION,'),
       'a salary methodology change makes the Board rebuild its cards, and successful publication must save the new version');
       const combineBusyAt = combine.indexOf("if (combineRunRef.current) return { status: 'busy' };");

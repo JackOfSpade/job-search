@@ -45,9 +45,9 @@ import { JobBoardStreamStatus } from './jobboard/JobBoardStreamStatus.jsx';
 import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLinks.js';
 import { holdJobBoardIntake, jobBoardHiddenKeysWithoutCombine, jobBoardIntakeDeletedRowKeys, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeCandidates, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
 import { approvedJobBoardCareerOverrideSnapshotId as boardOwnCareerSnapshotId } from '../../../../shared/src/utils/jobBoardCareerOverride.js';
-import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, keepShownTaxonomy, reuseLiveBoardCards, splitBoardReserve } from './jobboard/carryBoardView.js';
+import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, automaticRebuildGrouping, keepShownTaxonomy, reuseLiveBoardCards, splitBoardReserve } from './jobboard/carryBoardView.js';
 import { getRunningApplicationDocument } from '../../../../shared/src/utils/applicationDocumentRuns.js';
-import { JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardAutoFillStep, jobBoardDeletionsAwaitCombine, jobBoardFullModuleStatus, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs } from '../utils/jobBoardStreamIntake.js';
+import { JOB_BOARD_REBUILD_SETTLE_MS, JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardAutoFillStep, jobBoardDeletionsAwaitCombine, jobBoardFullModuleStatus, jobBoardBehindOnlyHidden, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs, stripHiddenFingerprintSuffix } from '../utils/jobBoardStreamIntake.js';
 import { boardFullToastContent, boardFullToastKey, boardFullToastPlan } from '../utils/boardFullToast.js';
 import { ACTIVE_JOB_SEARCH_STATES, attachCompensationRemoteResidences, unionScoredJobs, moduleCombineFingerprint, combineSignature, normalizeJobMatchScore, staleReason, isLegacyCombineSignature, emptyReplacementIneligibilityReason, shouldKeepCompletedBoardSnapshotVisible } from '../../../../shared/src/nodes/jobboard/mergeJobs';
 import { runBoardResearchStage, removedLookupEntry, MAX_BOARD_REMOVED_LOOKUPS } from './jobboard/jobBoardResearchStage.js';
@@ -247,12 +247,14 @@ function liveCombineInputs(boardId, nodes, edges) {
   return { all, completed, settled, ready: completed.filter(module => module.count > 0 || (overrideActive && module.preferenceCandidatePool.length > 0)) };
 }
 
-function boardInputSignature(completedModules, connectedModules) {
+// `cards: true` leaves out the part of each fingerprint that comes from listings kept below 70 (they show no card).
+function boardInputSignature(completedModules, connectedModules, { cards = false } = {}) {
   const completedById = new Map(
     (Array.isArray(completedModules) ? completedModules : []).map(module => [module.id, module]),
   );
   return combineSignature((Array.isArray(connectedModules) ? connectedModules : []).map((module) => {
     const completed = completedById.get(module.id);
+    if (completed && cards) return { ...completed, fingerprint: stripHiddenFingerprintSuffix(completed.fingerprint) };
     return completed || {
       id: module.id,
       // Nonterminal/unmergeable modules contribute no jobs, but their connected
@@ -600,6 +602,17 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     () => boardInputSignature(completedModules, connectedModules),
     [completedModules, connectedModules],
   );
+  // The same without the listings kept below 70: a change in those alone shows no new card.
+  const liveCardsSignature = useMemo(
+    () => boardInputSignature(completedModules, connectedModules, { cards: true }),
+    [completedModules, connectedModules],
+  );
+  const behindOnlyHidden = hubState === 'done' && jobBoardBehindOnlyHidden({
+    savedCardsSignature: data.combineCardsSignature,
+    liveCardsSignature,
+    savedSignature: data.combineSignature,
+    liveSignature,
+  });
   const salaryCareerKey = useStore(useCallback(store => {
     const connected = new Set(getConnectedJobSearchIds(id, store.nodes, store.edges));
     const selected = resolveSalaryCareerSnapshotId({
@@ -899,6 +912,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         collisions: 0, collisionUpgrades: 0, collisionAssessmentUpgrades: 0, modules: liveInputs.completed.length, perModule,
       },
       combineSignature: liveInputSignature,
+      combineCardsSignature: boardInputSignature(liveInputs.completed, liveInputs.all, { cards: true }),
       combineSourceRuns: boundedCombinedSourceRuns(liveInputs.completed),
       stale: false, staleReason: null,
       clearProvenance: null,
@@ -1398,7 +1412,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       scoreThreshold: 0, scoreRangeMin: 0, scoreRangeMax: 100,
       sourceFilter: null, jobTaxonomy: null, finalSourceCounts: {}, mergeStats: null,
       reserveJobCount: 0, reserveSignature: null, autoFill: null,
-      combineSignature: null, combineSourceRuns: null, researchRemovedLookups: null, stale: false, staleReason: null,
+      combineSignature: null, combineCardsSignature: null, combineSourceRuns: null, researchRemovedLookups: null, stale: false, staleReason: null,
       dismissedJobKeys,
       clearProvenance,
       manualAiResume: null,
@@ -2028,6 +2042,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         return { status: 'cancelled' };
       }
       const sigAtCombine = boardInputSignature(completedAtCombine, inputsAtCombine.all);
+      // The same without the listings kept below 70, so a later change in those alone is told from a change in cards.
+      const cardsSigAtCombine = boardInputSignature(completedAtCombine, inputsAtCombine.all, { cards: true });
       if (readyAtCombine.length === 0) {
         addToast({ title: 'No current jobs to combine', description: 'Connected Job Search results changed while this board was queued.', type: 'info' });
         return { status: 'superseded' };
@@ -2243,6 +2259,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
               carriedJobs: carriedJobsAtCombine(),
             },
             combineSignature: sigAtCombine,
+            combineCardsSignature: cardsSigAtCombine,
             combineSourceRuns: sourceRunsAtCombine,
             researchRemovedLookups,
             stale: false, staleReason: null,
@@ -2279,15 +2296,19 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         let keptTaxonomy = null;
         // A Board the person emptied refills itself until it is full again (jobBoardAutoFillStep): no reserve then.
         const refilling = !!getNode(id)?.data?.autoFill;
-        if (options?.fromListingStream && liveCardsForTaxonomy.length > 0 && !refilling) {
-          const split = splitBoardReserve(reuseLiveBoardCards(union, liveCardsForTaxonomy));
-          reserveRows = split.reserveRows;
-          if (reserveRows.length > 0) {
-            EventLogger.log(`[JobBoard] combine held ${reserveRows.length} new card(s) in reserve id=${id}`);
-            union = split.shownRows;
+        // A refilling Board keeps its grouping too when no card would appear; it only holds nothing back.
+        const grouping = automaticRebuildGrouping({ fromListingStream: !!options?.fromListingStream, liveCardCount: liveCardsForTaxonomy.length, refilling });
+        if (grouping.tryKeepShown) {
+          if (grouping.holdReserve) {
+            const split = splitBoardReserve(reuseLiveBoardCards(union, liveCardsForTaxonomy));
+            reserveRows = split.reserveRows;
+            if (reserveRows.length > 0) {
+              EventLogger.log(`[JobBoard] combine held ${reserveRows.length} new card(s) in reserve id=${id}`);
+              union = split.shownRows;
+            }
           }
           keptTaxonomy = keepShownTaxonomy({
-            rows: union,
+            rows: grouping.holdReserve ? union : reuseLiveBoardCards(union, liveCardsForTaxonomy),
             liveNodes: getNodes(),
             hubId: id,
             savedTaxonomy: getNode(id)?.data?.jobTaxonomy,
@@ -2298,6 +2319,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
               reserveJobCount: reserveRows.length,
               reserveSignature: sigAtCombine,
               combineSignature: sigAtCombine,
+              combineCardsSignature: cardsSigAtCombine,
               combineSourceRuns: sourceRunsAtCombine,
               stale: false, staleReason: null,
             });
@@ -2651,6 +2673,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           },
           // Baseline for staleness detection (connection/data drift vs. this combine).
           combineSignature: sigAtCombine,
+          combineCardsSignature: cardsSigAtCombine,
           combineSourceRuns: sourceRunsAtCombine,
           reserveJobCount: reserveRows.length,
           reserveSignature: reserveRows.length > 0 ? sigAtCombine : null,
@@ -2793,7 +2816,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   handleCombineRef.current = handleCombine;
   // Behind: it holds listings its cards do not show yet, or the pay method changed since they were built.
   const boardBehindListings = readyModules.length > 0
-    && (hubState !== 'done' || data.combineSignature !== liveSignature || salaryNeedsRefresh);
+    && (hubState !== 'done' || (data.combineSignature !== liveSignature && !behindOnlyHidden) || salaryNeedsRefresh);
   // An emptied Board refilling itself brings its reserve in (jobBoardAutoFillStep).
   const autoFillBringIn = readyModules.length > 0 && !!data.autoFill && Number(data.reserveJobCount) > 0;
   const [stoppedBuildSignature, setStoppedBuildSignature] = useState(null);
@@ -2838,6 +2861,50 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // card to build, so no Combine runs: they are recorded here instead, once
   // per set of listings (the set is part of liveSignature), as such a Combine
   // would have; one the user deleted is left out.
+  // When only the listings below 70 changed since the last Combine, no card
+  // would change, so no Combine runs (it would redo location, posting, research,
+  // pay and taxonomy work for nothing): the new keys are recorded as seen and
+  // the Board's baseline moves on.
+  const hiddenOnlyDoneSignatureRef = useRef(null);
+  useEffect(() => {
+    if (!behindOnlyHidden || !canvasFilePath || readyModules.length === 0 || combining || data.locked || data.boardCancellation || salaryNeedsRefresh) return undefined;
+    if (hiddenOnlyDoneSignatureRef.current === liveSignature) return undefined;
+    const savedSignature = data.combineSignature;
+    const timer = setTimeout(() => {
+      const inputs = liveCombineInputs(id, getNodes(), getEdges());
+      const sig = boardInputSignature(inputs.completed, inputs.all);
+      const cardsSig = boardInputSignature(inputs.completed, inputs.all, { cards: true });
+      // The inputs moved on again (or a card changed) since this was decided: the next pass decides afresh.
+      if (sig !== liveSignature || cardsSig !== liveCardsSignature) return;
+      hiddenOnlyDoneSignatureRef.current = liveSignature;
+      const hiddenKeys = [...new Set(inputs.all.flatMap(module => module.hiddenKeys || []))];
+      const deletedKeys = Array.isArray(getNode(id)?.data?.dismissedJobKeys) ? getNode(id).data.dismissedJobKeys : [];
+      const finish = (recorded) => {
+        const current = getNode(id)?.data;
+        // A Combine that ran meanwhile has already set its own baseline.
+        if (!current || current.combineSignature !== savedSignature) return;
+        updateGlobal(id, { combineSignature: sig, combineCardsSignature: cardsSig, stale: false, staleReason: null });
+        EventLogger.log(`[JobBoard] new listings below 70 recorded as seen without a rebuild id=${id} hidden=${hiddenKeys.length} written=${recorded?.written ?? '?'}`);
+      };
+      if (hiddenKeys.length === 0 || !window.electronAPI?.recordBoardShownListings) {
+        finish(null);
+        return;
+      }
+      window.electronAPI.recordBoardShownListings({ canvasFilePath, nodeId: id, shown: [], hiddenKeys, deletedKeys }).then((recorded) => {
+        if (recorded?.success === false) {
+          hiddenOnlyDoneSignatureRef.current = null;
+          return;
+        }
+        finish(recorded);
+      }, (error) => {
+        hiddenOnlyDoneSignatureRef.current = null;
+        EventLogger.error('[JobBoard] Listings below 70 could not be recorded as seen:', error);
+      });
+    }, JOB_BOARD_REBUILD_SETTLE_MS);
+    return () => clearTimeout(timer);
+    // intakeVersion restarts the quiet period each time a listing arrives.
+  }, [behindOnlyHidden, canvasFilePath, combining, data.boardCancellation, data.combineSignature, data.locked, getEdges, getNode, getNodes, id, intakeVersion, liveCardsSignature, liveSignature, readyModules.length, salaryNeedsRefresh, updateGlobal]);
+
   const hiddenSeenSignatureRef = useRef(null);
   useEffect(() => {
     if (!canvasFilePath || readyModules.length > 0 || combining || data.locked || !window.electronAPI?.recordBoardShownListings) return;
@@ -3663,7 +3730,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     updateGlobal(id, {
       hubState: 'done', resultCount: applicationCardIds.length, moduleCount: live.completed.length,
       scoreThreshold: 0, scoreRangeMin: 0, scoreRangeMax: 100, sourceFilter: null, jobTaxonomy: null, finalSourceCounts: {},
-      combineSignature: boardInputSignature(live.completed, live.all), combineSourceRuns: boundedCombinedSourceRuns(live.completed),
+      combineSignature: boardInputSignature(live.completed, live.all), combineCardsSignature: boardInputSignature(live.completed, live.all, { cards: true }), combineSourceRuns: boundedCombinedSourceRuns(live.completed),
       stale: false, staleReason: null, clearProvenance: null,
     });
     return { status: 'completed' };

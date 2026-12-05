@@ -5228,6 +5228,16 @@ export function buildJobBoardDiagnostics(nodes, edges, nodeComponentStates = [])
       bounded, ambiguousOwnership, scope,
     };
   });
+  // A Board the person emptied refills itself; the saved state is { since, sawRoom }.
+  const reportedAt = Date.now();
+  const boardRefillDiagnostic = (data) => {
+    const autoFill = boardDiagnosticSafely(() => boardDiagnosticValue(data, 'autoFill'), null);
+    const since = autoFill && typeof autoFill === 'object' && !Array.isArray(autoFill)
+      ? boardDiagnosticSafely(() => boardDiagnosticValue(autoFill, 'since'), null)
+      : null;
+    if (typeof since !== 'number' || !Number.isFinite(since)) return ' · refill=off';
+    return ` · refill=on (since ${Math.max(0, Math.floor((reportedAt - since) / 1000))}s ago)`;
+  };
   const claimsBySourceId = recoveryClaimMap(normalizedRows);
   // Label every identity that may appear in this report section before writing
   // any row. This gives repeated and one-at-a-time fields one stable collision
@@ -5250,8 +5260,8 @@ export function buildJobBoardDiagnostics(nodes, edges, nodeComponentStates = [])
     } = row;
     const countQualification = bounded ? ' · counts may be partial (input bounded)' : '';
     const ownershipQualification = ambiguousOwnership ? ' · ⚠️ duplicate Board id in this canvas level; child/connectivity ownership ambiguous' : '';
-    lines.push(`- Board \`${boardDiagnosticIdList([boardDiagnosticValue(board, 'id')], labelContext).replace(/`/g, '')}\`: scope=${scope} · state=\`${receiptIdentifier(boardDiagnosticValue(data, 'hubState'), 'not retained')}\` · results=${resultCount ?? 'not retained'} · groups=${groups} · cards=${cards} · hidden-children=${hiddenChildren} · reserve=${Number.isSafeInteger(boardDiagnosticValue(data, 'reserveJobCount')) && boardDiagnosticValue(data, 'reserveJobCount') > 0 ? boardDiagnosticValue(data, 'reserveJobCount') : 0} · stale=${boardStaleDiagnostic(data)} · hidden=${boardDiagnosticBoolean(boardDiagnosticValue(data, 'hidden') ?? boardDiagnosticValue(data, 'isHidden'))}${countQualification}${ownershipQualification}.`);
-    lines.push(`  - Sources: selected=${boardDiagnosticIdList(selected, labelContext)} · connected=${boardDiagnosticIdList(connectedIds, labelContext)} · combined=${boardDiagnosticIdList(combined, labelContext)} · combine-source-runs=${combineSourceRuns.length}${combineSourceRuns.length ? ` (${boardDiagnosticIdList(combineSourceRuns.map(pair => pair.sourceHubId), labelContext)})` : ''} · combine-signature=${typeof boardDiagnosticValue(data, 'combineSignature') === 'string' ? 'present' : 'absent'} · combine-input=${typeof boardDiagnosticValue(resume, 'combineInputSignature') === 'string' ? 'present' : 'absent'}.`);
+    lines.push(`- Board \`${boardDiagnosticIdList([boardDiagnosticValue(board, 'id')], labelContext).replace(/`/g, '')}\`: scope=${scope} · state=\`${receiptIdentifier(boardDiagnosticValue(data, 'hubState'), 'not retained')}\` · results=${resultCount ?? 'not retained'} · groups=${groups} · cards=${cards} · hidden-children=${hiddenChildren} · reserve=${Number.isSafeInteger(boardDiagnosticValue(data, 'reserveJobCount')) && boardDiagnosticValue(data, 'reserveJobCount') > 0 ? boardDiagnosticValue(data, 'reserveJobCount') : 0}${boardRefillDiagnostic(data)} · stale=${boardStaleDiagnostic(data)} · hidden=${boardDiagnosticBoolean(boardDiagnosticValue(data, 'hidden') ?? boardDiagnosticValue(data, 'isHidden'))}${countQualification}${ownershipQualification}.`);
+    lines.push(`  - Sources: selected=${boardDiagnosticIdList(selected, labelContext)} · connected=${boardDiagnosticIdList(connectedIds, labelContext)} · combined=${boardDiagnosticIdList(combined, labelContext)} · combine-source-runs=${combineSourceRuns.length}${combineSourceRuns.length ? ` (${boardDiagnosticIdList(combineSourceRuns.map(pair => pair.sourceHubId), labelContext)})` : ''} · combine-signature=${typeof boardDiagnosticValue(data, 'combineSignature') === 'string' ? 'present' : 'absent'} · cards-signature=${typeof boardDiagnosticValue(data, 'combineCardsSignature') === 'string' ? 'present' : 'absent'} · combine-input=${typeof boardDiagnosticValue(resume, 'combineInputSignature') === 'string' ? 'present' : 'absent'}.`);
     const selectedIds = new Set(selected);
     const savedScores = connectedNodes.filter(entry => boardDiagnosticValue(entry.node, 'type') !== 'jobhublink').slice(0, MAX_BOARD_DIAGNOSTIC_IDS).map(entry => boardDiagnosticSafely(
       () => `${boardDiagnosticIdList([entry.id], labelContext)}: ${savedSourceScoringSummary(entry.node)}`,
