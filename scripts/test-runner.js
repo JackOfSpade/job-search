@@ -78,6 +78,7 @@ import official_posting_r3_recovery from './tests/official-posting-r3-recovery.j
 import official_posting_r4_bundle from './tests/official-posting-r4-bundle.js';
 import official_posting_r4_ui from './tests/official-posting-r4-ui.js';
 import toast_stack from './tests/toast-stack.js';
+import render_harness_teardown from './tests/render-harness-teardown.js';
 import career_change_cooldown from './tests/career-change-cooldown.js';
 import official_posting_r4_skills from './tests/official-posting-r4-skills.js';
 import official_posting_r4_generation from './tests/official-posting-r4-generation.js';
@@ -427,6 +428,7 @@ const testGroups = [
   ['official-posting-r4-bundle.js', official_posting_r4_bundle],
   ['official-posting-r4-ui.js', official_posting_r4_ui],
   ['toast-stack.js', toast_stack],
+  ['render-harness-teardown.js', render_harness_teardown],
   ['career-change-cooldown.js', career_change_cooldown],
   ['official-posting-r4-skills.js', official_posting_r4_skills],
   ['official-posting-r4-generation.js', official_posting_r4_generation],
