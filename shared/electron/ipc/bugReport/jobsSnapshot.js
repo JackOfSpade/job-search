@@ -1996,7 +1996,9 @@ function snapshotRecoveryLine(label, record, canvasFilePath, currentNodeIds) {
   return `- ${label}: parseable${parsed.legacyOwned ? ' (legacy ownership verified)' : ''} · ${jobCountLabel} · ${recoveryJobs} recovery-pool job(s) · ${profileCountLabel(snapshot.profile)} · created ${recoveryTimestampLabel(snapshot.createdAt)} · run \`${snapshotRunIdentifier(snapshot.runId)}\` · ${receiptHubCorrelation(nodeId, currentNodeIds)} · ${recoveryCanvasCorrelation(recordedCanvas, canvasFilePath)}${integrityWarnings()}`;
 }
 
-function ownedSnapshotLines(label, canvasFilePath, currentNodeIds, currentJobHubIds, kind) {
+// pluralLabel heads the multi-bundle line. Defaulting to `${label}s` only
+// reads right when the label ends in a noun, so generation labels pass one.
+function ownedSnapshotLines(label, canvasFilePath, currentNodeIds, currentJobHubIds, kind, pluralLabel = `${label}s`) {
   const records = ownedSnapshotRecords(canvasFilePath, currentJobHubIds, kind);
   // Do not turn every unrelated canvas node into a noisy “absent” row. More
   // importantly, a legacy canvas-wide artifact is physically the same file
@@ -2013,7 +2015,7 @@ function ownedSnapshotLines(label, canvasFilePath, currentNodeIds, currentJobHub
   if (shown.length === 0) return [snapshotRecoveryLine(label, { state: 'absent', parsed: { exists: false } }, canvasFilePath, currentNodeIds)];
   if (shown.length === 1) return [snapshotRecoveryLine(label, shown[0], canvasFilePath, currentNodeIds)];
   const allOwnershipVerified = shown.every(record => record.state === 'parseable');
-  const lines = [`- ${label}s: ${shown.length} owner-scoped bundle(s) retained; ${allOwnershipVerified
+  const lines = [`- ${pluralLabel}: ${shown.length} owner-scoped bundle(s) retained; ${allOwnershipVerified
     ? 'each is independently ownership-verified.'
     : 'at least one is unverified or invalid; see individual rows below.'}`];
   for (const [index, record] of shown.entries()) {
@@ -4136,7 +4138,16 @@ ${scoreReadyDiffLine}- Reanalysis scoring: ${completion ? `input ${completionInp
       : `- Terminal receipt: ${receiptCompleted ? 'completed' : receipt.terminal?.status || 'unknown'} · run \`${reportOpaqueIdentifier(receipt.runId)}\`${receiptScoreReady != null ? ` · terminal score-ready ${receiptScoreReady}` : ''}${receipt.funnel ? ` · initial funnel kept ${receipt.funnel.kept}` : ''}${receiptRecovery != null ? ` · recovery net ${receiptRecovery >= 0 ? '+' : '−'}${Math.abs(receiptRecovery)}` : ''} · cleanup ${receiptCleanupConfirmed ? 'confirmed' : 'not confirmed'}${postCompletionAppend ? ` · ℹ️ a late source appended ${scored - receiptScoreReady} job(s) after this receipt was written, so it understates the run by design` : ''}${receiptOwnerJoinedViaBoard ? ' · ℹ️ owner resolved via a connected Job Board\'s already-resolved source hub, not live telemetry' : ''}.`;
   const snapshotLine = snapshot.state === 'parseable'
     ? `- Saved score-ready snapshot: ${snapshot.jobs ?? '?'} job(s)${snapshot.candidatePoolJobs != null && snapshot.candidatePoolJobs !== snapshot.jobs ? ` · ${snapshot.candidatePoolJobs} retained for preference re-evaluation` : ''} · run \`${snapshotRunIdentifier(snapshot.runId)}\`${snapshot.canvasMatches === false ? ' · ⚠️ canvas differs' : ''}${snapshot.hubPresent === false ? ' · ⚠️ hub missing' : ''}.`
-    : `- Saved score-ready snapshot: ${snapshot.state === 'unavailable' ? 'unavailable (no saved canvas path)' : snapshot.state}.`;
+    : `- Saved score-ready snapshot: ${snapshot.state === 'unavailable'
+      ? 'unavailable (no saved canvas path)'
+      // Internal state codes read as prose, never as raw identifiers. A live
+      // run with no terminal receipt deliberately does not select a snapshot:
+      // a mid-run snapshot would feed the gap checks with partial counts.
+      : snapshot.state === 'multiple-owned-snapshots'
+        ? `not selected — ${snapshot.count ?? 'several'} current Job Search cards hold saved snapshots and ${receiptState?.liveOwnerWithoutTerminalReceipt ? 'the live run has no terminal receipt to select one yet' : 'no terminal receipt names one'} (each is listed in Job Recovery Diagnostics)`
+        : snapshot.state === 'generation-unavailable'
+          ? 'not selected — the terminal receipt does not name both its hub and its run'
+          : snapshot.state}.`;
   // State the other run as a fact of its own instead of letting its phase and
   // its error masquerade as this run's. Observations only — a stopped run is
   // not evidence about the run reconciled above, in either direction.
@@ -4189,7 +4200,11 @@ ${scoreReadyDiffLine}- Reanalysis scoring: ${completion ? `input ${completionInp
   const googleCoverage = !googleSource
     ? (coverageBySource.length === 0 ? 'no scroll-backed Google source was recorded for this run' : null)
     : !googleReveal.retained
-      ? '⚠️ Google reveal outcome was not retained — pipeline completion proves every collected row was processed, not that the visible Google result list was exhausted'
+      ? (receiptCompleted
+        ? '⚠️ Google reveal outcome was not retained — pipeline completion proves every collected row was processed, not that the visible Google result list was exhausted'
+        // No completed terminal receipt: do not lean on a completion that was
+        // never recorded (a run paused at sources-blocked, for example).
+        : '⚠️ Google reveal outcome was not retained and this run has no completed terminal receipt — neither processing of every collected row nor exhaustion of the visible Google result list is proven')
       : googleReveal.proven
         ? `✅ Google ${googleReveal.outcomes.map(revealOutcomeLabel).join('; ')}`
         : `⚠️ Google ${googleReveal.outcomes.map(revealOutcomeLabel).join('; ')}`;
@@ -5316,7 +5331,7 @@ const RECOVERY_OFFER_REASONS = new Set([
   'location-mismatch-or-missing', 'profile-unavailable',
   'checkpoint-profile-metadata-missing', 'current-profile-metadata-missing',
   'profile-mismatch', 'queries-missing', 'job-board-owns-action', 'controls-locked',
-  'already-finished-with-saved-listings', 'no-saved-listings',
+  'already-finished-with-saved-listings', 'no-saved-listings', 'runs-through-coordinator',
 ]);
 
 function recoveryOfferEnum(value, allowed, fallback = 'unknown') {
@@ -5378,7 +5393,7 @@ export function buildJobRecoveryOfferSnapshot(states = []) {
         const stateLabel = visible === true ? (enabled === true ? 'enabled' : 'disabled') : 'not offered';
         return `${name}=${stateLabel}${reasons.length ? ` (${reasons.join(', ')})` : ''}`;
       };
-      return `- Hub \`${reportCorrelationDigest(state.id)}\` · state=\`${hubState}\` · peek=\`${peek}\` · offer=${offer.found === true ? 'found' : 'none'} · owner=\`${owner}\` · stage=\`${stage}\`${offer.orphanSoloRun === true ? ' · run=orphan solo (started by this card, no Coordinator; source Solve refused)' : ''} · saved-listing finish=${offer.finishedWithSavedListings === true ? 'already selected' : 'not selected'} · banner=${offer.bannerVisible === true ? 'visible' : `not visible${bannerSuppressedBy.length ? ` (${bannerSuppressedBy.join(', ')})` : ''}`} · ${action('resume', offer.resumeVisible === true, offer.resumeEnabled === true, resumeBlockedBy)} · ${action('finish', offer.finishVisible === true, offer.finishEnabled === true, finishBlockedBy)}.`;
+      return `- Hub \`${reportCorrelationDigest(state.id)}\` · state=\`${hubState}\` · peek=\`${peek}\` · offer=${offer.found === true ? 'found' : 'none'} · owner=\`${owner}\` · stage=\`${stage}\`${offer.orphanSoloRun === true ? ' · run=orphan solo (started by this card, no Coordinator; source Solve refused)' : ''} · saved-listing finish=${offer.finishedWithSavedListings === true ? 'already selected' : 'not selected'}${typeof offer.bannerVisible === 'boolean' ? ` · banner=${offer.bannerVisible ? 'visible' : `not visible${bannerSuppressedBy.length ? ` (${bannerSuppressedBy.join(', ')})` : ''}`}` : ''} · ${action('resume', offer.resumeVisible === true, offer.resumeEnabled === true, resumeBlockedBy)} · ${action('finish', offer.finishVisible === true, offer.finishEnabled === true, finishBlockedBy)}.`;
     });
   if (rows.length === 0) return '';
   return `
@@ -5571,8 +5586,8 @@ export function buildJobRecoverySnapshot(canvasFilePath, currentNodeIds = new Se
 
   lines.push(...ownedSnapshotLines('Current saved scrape', canvasFilePath, currentNodeIds, currentJobHubIds, 'current'));
   lines.push(...ownedSnapshotLines('Last successful saved scrape', canvasFilePath, currentNodeIds, currentJobHubIds, 'last-success'));
-  lines.push(...ownedSnapshotLines('Successful saved scrape generation 2', canvasFilePath, currentNodeIds, currentJobHubIds, 'last-success-2'));
-  lines.push(...ownedSnapshotLines('Successful saved scrape generation 3 (oldest)', canvasFilePath, currentNodeIds, currentJobHubIds, 'last-success-3'));
+  lines.push(...ownedSnapshotLines('Successful saved scrape generation 2', canvasFilePath, currentNodeIds, currentJobHubIds, 'last-success-2', 'Successful saved scrapes, generation 2'));
+  lines.push(...ownedSnapshotLines('Successful saved scrape generation 3 (oldest)', canvasFilePath, currentNodeIds, currentJobHubIds, 'last-success-3', 'Successful saved scrapes, generation 3 (oldest)'));
   lines.push(...descriptionRecoveryCheckpointLines(canvasFilePath, currentNodeIds));
   lines.push(...operationAuthorityRecoverySummary(canvasFilePath, currentJobHubIds));
   const lifecycleMarkdown = formatJobAnalysisRecoveryLifecycleMarkdown(
@@ -6880,7 +6895,16 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
       }
     }
     if (postCompletionRecoveryAttempts > 0) {
-      lines.push(`- _Initial-pass counters only — ${postCompletionRecoveryAttempts} later recovery pass${postCompletionRecoveryAttempts === 1 ? '' : 'es'} superseded this result. Final recovered-source funnels are reported under Resume attempts and Captcha-resolve / Solve below._`);
+      // Point only at sections this report actually renders below.
+      const recoveryPointers = [];
+      if (t.resumeAttempts && Object.keys(t.resumeAttempts).length > 0) recoveryPointers.push('Resume attempts');
+      else if (hasMultiHubAttribution && multiHubAttribution.some(hub => hub.resumeAttempts?.length > 0)) recoveryPointers.push('Per-hub records');
+      if (hasResolves) recoveryPointers.push('Captcha-resolve / Solve (latest pass per source, with the net across passes)');
+      if (Array.isArray(t.linkedinEnrich) && t.linkedinEnrich.length > 0) recoveryPointers.push('LinkedIn enrichment — egress IP / browser trail (every LinkedIn pass)');
+      const recoveryPointer = recoveryPointers.length
+        ? ` Recovered-source results are under ${recoveryPointers.length === 1 ? recoveryPointers[0] : `${recoveryPointers.slice(0, -1).join(', ')} and ${recoveryPointers[recoveryPointers.length - 1]}`} below.`
+        : '';
+      lines.push(`- _Initial-pass counters only — ${postCompletionRecoveryAttempts} later recovery pass${postCompletionRecoveryAttempts === 1 ? '' : 'es'} superseded this result.${recoveryPointer}_`);
     }
     lines.push(s.relevanceDropped > 0
       ? '- _(title-relevance / dedup / age / history drops are by-design — not jobs we failed to analyze)_'
@@ -7002,35 +7026,58 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
             : rawLocation.adherence,
         }
       : rawLocation;
-    if (loc && (loc.rawInput || loc.canonical)) {
-      if (loc.rawInput && loc.canonical && loc.rawInput.toLowerCase() !== loc.canonical.toLowerCase()) {
-        lines.push(`- **Target location: "${loc.rawInput}" → "${loc.canonical}"** ${loc.corrected ? '(typo-corrected ✅)' : ''}`);
-      } else {
-        const inferred = loc.inferredFromCareerData
-          ? ' (inferred from career data because Preferred location was blank)'
-          : '';
-        lines.push(`- **Target location: ${loc.canonical || loc.rawInput || '(none)'}**${inferred}${loc.rawInput && !loc.canonical ? ' ⚠️ raw input did not resolve to a canonical place' : ''}`);
+    // A Coordinator run sends no run-level location: each (query, place) pair
+    // carries its own, so the run-level tally above is null and the per-place
+    // tallies are the only location adherence measured. Same privacy contract:
+    // the place's location (and country) text is withheld wherever it appears
+    // in a treatment like "param: l=<place>"; the country scope line follows the
+    // request-parameters section; adherence keeps counts only.
+    const withholdPlaceText = (text, place) => {
+      let out = String(text || '');
+      const forms = [
+        place?.location, String(place?.location || '').trim().replace(/\s+/g, ' ').slice(0, 120),
+        place?.country, String(place?.country || '').trim().replace(/\s+/g, ' ').slice(0, 60),
+      ].map(form => String(form || '').trim()).filter(Boolean).sort((a, b) => b.length - a.length);
+      for (const form of forms) {
+        // Whole-token match only, so a short code ("US") never eats part of a word.
+        out = out.replace(new RegExp(`(?<![A-Za-z0-9])${form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9])`, 'gi'), '(withheld)');
       }
-      if (loc.perSource && Object.keys(loc.perSource).length > 0) {
-        lines.push('- Per-source location treatment (how each platform received the target):');
-        // `perSource` is STATIC pre-run metadata, derived from the target string
-        // alone — it cannot see what tier the locId actually resolved to. A run
-        // that resolved "United States" to a nation-tier locId logged "the board
-        // does not enforce nation-tier scopes" and still printed "Verified
-        // location filter" here, with the contradiction parked in a different
-        // section. Join the runtime fact to the claim that depends on it.
-        const nationTierBySource = new Set(
-          originPool.filter(e => e?.phase === 'location-nation-tier-unenforced').map(e => e?.sourceId).filter(Boolean),
-        );
-        for (const [k, treat] of Object.entries(loc.perSource)) {
-          const caveat = nationTierBySource.has(k)
-            ? ' — ⚠️ **but this run resolved a nation-tier locId, which this board accepts and echoes without filtering on it**, so these rows follow this machine\'s browsing region; the adherence tally below is the authority, not this line'
-            : '';
-          lines.push(`  - \`${k}\`: ${treat}${caveat}`);
-        }
-      }
-      const ad = loc.adherence;
-      if (ad && ad.total > 0) {
+      return out.slice(0, 400);
+    };
+    const places = Array.isArray(loc?.places)
+      ? loc.places.filter(place => place && typeof place === 'object').slice(0, 16).map(place => ({
+          hasLocation: !!String(place.location || '').trim(),
+          country: String(place.country || '').trim() ? receiptIdentifier(String(place.country), 'recorded (withheld)') : 'not sent',
+          kept: nonnegativeCount(place.kept),
+          perSource: place.perSource && typeof place.perSource === 'object'
+            ? Object.fromEntries(Object.entries(place.perSource).slice(0, 24).map(([sourceId, treat]) => [receiptIdentifier(sourceId, 'unknown'), withholdPlaceText(treat, place)]))
+            : null,
+          adherence: place.adherence && typeof place.adherence === 'object'
+            ? {
+                ...place.adherence,
+                country: place.adherence.country ? 'selected country' : place.adherence.country,
+                target: place.adherence.target ? 'configured location' : place.adherence.target,
+                foreignDetectable: [], unclearSamples: [], offSamples: [],
+              }
+            : null,
+        }))
+      : [];
+    const placesOmitted = nonnegativeCount(loc?.placesOmitted) || 0;
+    const unattributedKept = nonnegativeCount(loc?.unattributedKept) || 0;
+    const hasRunLocation = !!(loc && (loc.rawInput || loc.canonical));
+    const runTallyMeasured = !!(hasRunLocation && loc.adherence && loc.adherence.total > 0);
+    const placeTallyMeasured = places.some(place => place.adherence && place.adherence.total > 0);
+    // The nation-tier caveat must name a tally that exists in this report.
+    const runTallyPointer = runTallyMeasured
+      ? 'the adherence tally below is the authority, not this line'
+      : placeTallyMeasured
+        ? 'the per-place adherence tally below is the authority, not this line'
+        : 'Location adherence was not measured for this run.';
+    if (loc && (hasRunLocation || places.length > 0)) {
+      const nationTierBySource = new Set(
+        originPool.filter(e => e?.phase === 'location-nation-tier-unenforced').map(e => e?.sourceId).filter(Boolean),
+      );
+      const locationAdherenceLines = (ad, perSource, indent = '') => {
         const pct = Math.round((ad.matched / ad.total) * 100);
         // Attribute off-targets to the RIGHT cause. A "soft" source (keyword-only
         // like Google, or a remote board) legitimately spills nearby/unrelated
@@ -7041,7 +7088,7 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
         // Shared by the off-target attribution AND the in-area caveat below:
         // "soft" means the source never received a location param, so its
         // location strings are the provider's own rendering either way.
-        const isSoft = (id) => /keyword-only|best-effort|remote board|global remote/i.test(loc.perSource?.[id] || '');
+        const isSoft = (id) => /keyword-only|best-effort|remote board|global remote/i.test(perSource?.[id] || '');
         let offFlag = '';
         if (ad.offTarget > 0) {
           if (ad.country) {
@@ -7065,7 +7112,7 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
         // carrying a remote token (plus remote-only boards), which is not a census
         // of remote-eligible roles — a listing whose work arrangement lives only
         // in its title or description is not in it.
-        lines.push(`- Location adherence over ${ad.total} kept job(s)${scopeNote}: ${ad.matched} in-area (${pct}%), ${ad.remote} remote-by-location, ${ad.offTarget} off-target${unclearPart}, ${ad.unknown} no-location${offFlag}`);
+        lines.push(`${indent}- Location adherence over ${ad.total} kept job(s)${scopeNote}: ${ad.matched} in-area (${pct}%), ${ad.remote} remote-by-location, ${ad.offTarget} off-target${unclearPart}, ${ad.unknown} no-location${offFlag}`);
         if (ad.country) {
           // State the detector's reach with the figure it qualifies. We can only
           // enumerate subdivisions for the countries in foreignDetectable, so a
@@ -7075,7 +7122,7 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
           const reach = detectable.length > 0
             ? ` Cross-border detection covers ${detectable.length} configured country vocabulary/vocabularies only; listings outside that vocabulary land in "unclear", so "0 off-target" is not proof that no foreign listing exists.`
             : '';
-          lines.push(`  - ℹ️ Country-level target — "in-area" means within the configured country scope. Use a city/province to tighten results and get city-level adherence.${reach}`);
+          lines.push(`${indent}  - ℹ️ Country-level target — "in-area" means within the configured country scope. Use a city/province to tighten results and get city-level adherence.${reach}`);
         }
         // An in-area figure sourced entirely from location-param-less platforms is
         // an echo of the query, not corroboration of it: the same run produced one
@@ -7083,7 +7130,7 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
         // on a posting whose title named a German city.
         const matchedSources = Object.keys(ad.matchedBySource || {});
         if (pct >= 90 && matchedSources.length > 0 && matchedSources.every(isSoft)) {
-          lines.push(`  - ⚠️ ${pct}% in-area rests entirely on keyword-only source(s) [${matchedSources.join(', ')}] that take no location parameter — their location strings come from the provider's own search-results rendering, so a high in-area figure is not independent confirmation of location targeting. Read it as "${ad.matched} location string(s) carried a configured-target token".`);
+          lines.push(`${indent}  - ⚠️ ${pct}% in-area rests entirely on keyword-only source(s) [${matchedSources.join(', ')}] that take no location parameter — their location strings come from the provider's own search-results rendering, so a high in-area figure is not independent confirmation of location targeting. Read it as "${ad.matched} location string(s) carried a configured-target token".`);
         }
         if (ad.unclear > 0) {
           // Deliberately NOT counted as a leak. We can enumerate a country's
@@ -7093,15 +7140,60 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
           // concentrated in one source is still worth a look: that source is
           // returning locations too bare to verify.
           const bySrc = Object.entries(ad.unclearBySource || {}).map(([k, v]) => `${k}=${v}`).join(', ');
-          lines.push(`  - ℹ️ ${ad.unclear} unclear: the listing location could not be classified against the configured country/foreign-region vocabulary, so membership can't be decided either way — NOT counted as a leak${bySrc ? ` · by source: ${bySrc}` : ''}`);
+          lines.push(`${indent}  - ℹ️ ${ad.unclear} unclear: the listing location could not be classified against the configured country/foreign-region vocabulary, so membership can't be decided either way — NOT counted as a leak${bySrc ? ` · by source: ${bySrc}` : ''}`);
           if (Array.isArray(ad.unclearSamples) && ad.unclearSamples.length > 0) {
-            lines.push(`    - ${ad.unclearSamples.length} unclear location sample(s) recorded (values withheld).`);
+            lines.push(`${indent}    - ${ad.unclearSamples.length} unclear location sample(s) recorded (values withheld).`);
           }
         }
         if (Array.isArray(ad.offSamples) && ad.offSamples.length > 0) {
-          lines.push(`  - ${ad.offSamples.length} off-target sample(s) recorded (listing/location values withheld).`);
+          lines.push(`${indent}  - ${ad.offSamples.length} off-target sample(s) recorded (listing/location values withheld).`);
         }
+      };
+      if (hasRunLocation) {
+        if (loc.rawInput && loc.canonical && loc.rawInput.toLowerCase() !== loc.canonical.toLowerCase()) {
+          lines.push(`- **Target location: "${loc.rawInput}" → "${loc.canonical}"** ${loc.corrected ? '(typo-corrected ✅)' : ''}`);
+        } else {
+          const inferred = loc.inferredFromCareerData
+            ? ' (inferred from career data because Preferred location was blank)'
+            : '';
+          lines.push(`- **Target location: ${loc.canonical || loc.rawInput || '(none)'}**${inferred}${loc.rawInput && !loc.canonical ? ' ⚠️ raw input did not resolve to a canonical place' : ''}`);
+        }
+        if (loc.perSource && Object.keys(loc.perSource).length > 0) {
+          lines.push('- Per-source location treatment (how each platform received the target):');
+          // `perSource` is STATIC pre-run metadata, derived from the target string
+          // alone — it cannot see what tier the locId actually resolved to. A run
+          // that resolved "United States" to a nation-tier locId logged "the board
+          // does not enforce nation-tier scopes" and still printed "Verified
+          // location filter" here, with the contradiction parked in a different
+          // section. Join the runtime fact to the claim that depends on it.
+          for (const [k, treat] of Object.entries(loc.perSource)) {
+            const caveat = nationTierBySource.has(k)
+              ? ` — ⚠️ **but this run resolved a nation-tier locId, which this board accepts and echoes without filtering on it**, so these rows follow this machine's browsing region; ${runTallyPointer}`
+              : '';
+            lines.push(`  - \`${k}\`: ${treat}${caveat}`);
+          }
+        }
+        const ad = loc.adherence;
+        if (ad && ad.total > 0) locationAdherenceLines(ad, loc.perSource, '');
       }
+      places.forEach((place, index) => {
+        const keptPart = place.kept != null ? ` · ${place.kept} kept job(s) found by this place` : '';
+        lines.push(`- **Place ${index + 1}**: location ${place.hasLocation ? 'sent (withheld)' : 'none (nationwide or remote)'} · country scope ${place.country}${keptPart}`);
+        const placeMeasured = !!(place.adherence && place.adherence.total > 0);
+        if (place.perSource && Object.keys(place.perSource).length > 0) {
+          lines.push('  - Per-source location treatment (how each platform received this place):');
+          for (const [k, treat] of Object.entries(place.perSource)) {
+            const caveat = nationTierBySource.has(k)
+              ? ` — ⚠️ **but this run resolved a nation-tier locId, which this board accepts and echoes without filtering on it**, so these rows follow this machine's browsing region; ${placeMeasured ? 'this place\'s adherence tally below is the authority, not this line' : 'Location adherence was not measured for this place.'}`
+              : '';
+            lines.push(`    - \`${k}\`: ${treat}${caveat}`);
+          }
+        }
+        if (placeMeasured) locationAdherenceLines(place.adherence, place.perSource, '  ');
+        else lines.push('  - Location adherence was not measured for this place (no kept job found by it).');
+      });
+      if (placesOmitted > 0) lines.push(`- ${placesOmitted} more places not shown`);
+      if (unattributedKept > 0) lines.push(`- ${unattributedKept} kept listings had no place stamp`);
       if (Array.isArray(s.queryStrings) && s.queryStrings.length > 0) {
         lines.push(`- ${s.queryStrings.length} role query/queries issued across sources (values withheld).`);
       }
@@ -8755,12 +8847,23 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
   const nationTierNotes = originPool.filter(e => e?.phase === 'location-nation-tier-unenforced');
   if (nationTierNotes.length > 0) {
     lines.push('\n### Country scope not enforced');
+    // Point at a tally only when the report printed one. A Coordinator run has
+    // no run-level location, so its only tally is the per-place one.
+    const searchLocation = t.search?.location;
+    const runTally = !!((searchLocation?.rawInput || searchLocation?.canonical) && searchLocation?.adherence?.total > 0);
+    const placeTally = Array.isArray(searchLocation?.places)
+      && searchLocation.places.slice(0, 16).some(place => place?.adherence?.total > 0);
+    const evidence = runTally
+      ? ' The header naming the country is NOT evidence of scoping; the location adherence summary above is.'
+      : placeTally
+        ? ' The header naming the country is NOT evidence of scoping; the per-place location adherence tally above is.'
+        : ' The header naming the country is NOT evidence of scoping. Location adherence was not measured for this run.';
     for (const e of nationTierNotes.slice(0, 4)) {
       lines.push(
         `- \`${e.sourceId || '?'}\` requested a nation-tier country scope (location identifier withheld)`
         + ' — the board accepts and echoes it but does not filter on it, so these rows follow this machine\'s'
-        + ' browsing region. The header naming the country is NOT evidence of scoping; the location adherence'
-        + ' summary above is. Set a state/province or city to actually scope this source — those tiers ARE enforced.',
+        + ` browsing region.${evidence}`
+        + ' Set a state/province or city to actually scope this source — those tiers ARE enforced.',
       );
     }
   }
@@ -9091,8 +9194,15 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
           if (!cooldownByIdentity.has(key)) cooldownByIdentity.set(key, { ip: e.ip, browserGen: e.browserGen, walled: [], clean: [] });
           const sample = cooldownByIdentity.get(key);
           const idle = Math.max(0, (e.startedAt ?? e.ts) - previousActual.ts);
-          if (isRateLimited) sample.walled.push(idle);
-          else sample.clean.push(idle);
+          // Keep each pass's workload: a clean retry over far fewer listings
+          // than the blocked pass it follows says little about cooldown expiry.
+          const attempted = Number.isFinite(e.attempted) ? e.attempted : null;
+          const pairedAttempted = Number.isFinite(previousActual.attempted) ? previousActual.attempted : null;
+          if (isRateLimited) {
+            sample.walled.push({ idle, attempted, urlWall: !!e.walled, stillEmpty: Number.isFinite(e.stillEmpty) ? e.stillEmpty : null });
+          } else {
+            sample.clean.push({ idle, attempted, pairedAttempted });
+          }
         }
       }
       previousActual = e;
@@ -9100,16 +9210,40 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
     const cooldownSamples = [...cooldownByIdentity.values()];
     const boundedCooldowns = cooldownSamples.filter(sample => sample.clean.length > 0);
     if (boundedCooldowns.length > 0) {
+      // Bounds keep seconds below 10 minutes: whole-minute rounding turned two
+      // different ~3-minute gaps into "between 3m and 3m".
+      const fmtBound = (ms) => {
+        if (ms >= 600000 || ms < 60000) return fmtGap(ms);
+        const totalS = Math.round(ms / 1000);
+        return `${Math.floor(totalS / 60)}m${totalS % 60 ? `${totalS % 60}s` : ''}`;
+      };
+      // Far fewer listings than the blocked pass = not a comparable retry.
+      const tooSmall = (cleanAttempted, blockedAttempted) => cleanAttempted != null && blockedAttempted != null
+        && cleanAttempted < blockedAttempted / 2;
       for (const sample of boundedCooldowns) {
-        const minClean = Math.min(...sample.clean);
-        const walledBelow = sample.walled.filter(wait => wait < minClean);
+        const clean = sample.clean.reduce((best, entry) => (entry.idle < best.idle ? entry : best));
+        const walledBelow = sample.walled.filter(entry => entry.idle < clean.idle);
         const identity = `${ipLabel(sample.ip)}, browser#${sample.browserGen}`;
         if (walledBelow.length > 0) {
-          const loStr = fmtGap(Math.max(...walledBelow));
-          const hiStr = fmtGap(minClean);
-          lines.push(`- 🧊 **Cooldown on ${identity}: between ${loStr} and ${hiStr}.** A same-IP/browser retry still walled after ${loStr}, then one finished clean after ${hiStr}.`);
+          const blocked = walledBelow.reduce((best, entry) => (entry.idle > best.idle ? entry : best));
+          const loStr = fmtBound(blocked.idle);
+          const hiStr = fmtBound(clean.idle);
+          const blockedStr = blocked.urlWall
+            ? 'still walled'
+            // stillEmpty counts the whole remaining pool, not just this pass's
+            // listings, so it is never phrased as "N of attempted".
+            : `was still soft-blocked${blocked.stillEmpty != null ? ` (${blocked.stillEmpty} still empty${blocked.attempted != null ? ` after trying ${blocked.attempted}` : ''})` : ''}`;
+          if (tooSmall(clean.attempted, blocked.attempted)) {
+            lines.push(`- 🧊 **Cooldown on ${identity}: inconclusive.** A same-IP/browser retry ${blockedStr} after ${loStr}, but the clean retry after ${hiStr} tried only ${clean.attempted} listing(s) against ${blocked.attempted}, so it does not bound the cooldown.`);
+          } else if (loStr === hiStr) {
+            lines.push(`- 🧊 **Cooldown on ${identity}: inconclusive (≈${loStr}).** A same-IP/browser retry ${blockedStr} and another finished clean after nearly the same idle, so this is not a usable bound.`);
+          } else {
+            lines.push(`- 🧊 **Cooldown on ${identity}: between ${loStr} and ${hiStr}.** A same-IP/browser retry ${blockedStr} after ${loStr}, then one finished clean after ${hiStr}.`);
+          }
+        } else if (tooSmall(clean.attempted, clean.pairedAttempted)) {
+          lines.push(`- 🧊 **Cooldown on ${identity}: inconclusive.** A same-IP/browser retry finished clean after ${fmtBound(clean.idle)}, but it tried only ${clean.attempted} listing(s) against ${clean.pairedAttempted} in the blocked pass before it, so it does not bound the cooldown.`);
         } else {
-          lines.push(`- 🧊 **Cooldown on ${identity}: ≤ ${fmtGap(minClean)}.** A same-IP/browser retry finished clean after that idle; test shorter waits to tighten the bound.`);
+          lines.push(`- 🧊 **Cooldown on ${identity}: ≤ ${fmtBound(clean.idle)}.** A same-IP/browser retry finished clean after that idle; test shorter waits to tighten the bound.`);
         }
       }
     } else if (realPasses.some(e => e.walled || (e.noDescSoftBlock || 0) > 0)) {

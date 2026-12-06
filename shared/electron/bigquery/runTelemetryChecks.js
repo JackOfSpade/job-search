@@ -174,6 +174,18 @@ export function addDays(day, days) {
   return new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
+/**
+ * The days a daily check covered, inclusive: its stored window is half-open
+ * [targetFrom, targetTo), so the end day itself was never checked.
+ */
+export function checkedDaysText(daily) {
+  const from = daily?.targetFrom;
+  const to = daily?.targetTo;
+  if (!isDay(from) || !isDay(to) || from >= to) return 'no new days';
+  const last = addDays(to, -1);
+  return last === from ? `day ${from}` : `days ${from}..${last}`;
+}
+
 const isDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 
 /**
@@ -342,7 +354,7 @@ export function bigQueryChecksMarkdown(state) {
     if (daily.error) lines.push(`- Daily check: last attempt ${daily.attemptAt ? new Date(daily.attemptAt).toISOString() : '?'} failed: ${String(daily.error).slice(0, 200)}${daily.ranAt ? ` · last success ${when}` : ''}`);
     if (daily.ok || daily.ranAt) {
       const s = daily.summary || {};
-      lines.push(`- Daily check ${when} (days ${daily.targetFrom}..${daily.targetTo}, ${ANOMALY_MODEL}): ${(daily.anomalies || []).length} anomalies over ${daily.seriesChecked ?? 0} series; last ${SUMMARY_DAYS} days${s.from && s.to ? ` (${s.from}..${addDays(s.to, -1)})` : ''}: ${s.runs ?? 0} runs, ${s.failedRuns ?? 0} failed, ${s.keptListings ?? 0} kept, ${s.listingsSent ?? 0} sent, ${s.aiCalls ?? 0} AI calls $${s.aiCostUsd ?? 0}`);
+      lines.push(`- Daily check ${when} (${checkedDaysText(daily)}, ${ANOMALY_MODEL}): ${(daily.anomalies || []).length} anomalies over ${daily.seriesChecked ?? 0} series; last ${SUMMARY_DAYS} days${s.from && s.to ? ` (${s.from}..${addDays(s.to, -1)})` : ''}: ${s.runs ?? 0} runs, ${s.failedRuns ?? 0} failed, ${s.keptListings ?? 0} kept, ${s.listingsSent ?? 0} sent, ${s.aiCalls ?? 0} AI calls $${s.aiCostUsd ?? 0}`);
       for (const item of (daily.anomalies || []).slice(0, 8)) lines.push(`  - ${item.app}${item.platform ? `/${item.platform}` : ''} ${item.metric} ${item.day}: ${item.value} (band ${item.lower}..${item.upper}, p ${item.probability})`);
     }
   }
@@ -463,7 +475,7 @@ export async function runDueBigQueryChecks({ client, store, now = Date.now(), ti
     try {
       state.daily = await runDailyChecks({ client, now, timeZone, lastTargetTo: state.daily?.targetTo ?? null });
       ran.push('daily');
-      log(`[bigquery-checks] daily: ${state.daily.anomalies.length} anomalies over ${state.daily.seriesChecked} series (${state.daily.targetFrom}..${state.daily.targetTo})`);
+      log(`[bigquery-checks] daily: ${state.daily.anomalies.length} anomalies over ${state.daily.seriesChecked} series (${checkedDaysText(state.daily)})`);
     } catch (error) {
       state.daily = { ...(state.daily || {}), ok: Boolean(state.daily?.ok), error: errorText(error), attemptAt: now };
       log(`[bigquery-checks] daily check failed: ${errorText(error)}`);

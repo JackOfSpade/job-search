@@ -37,13 +37,17 @@ export function recordPerf(kind, ms, nodeCount = null, sent = null) {
   if (!ring || !Number.isFinite(duration) || duration < (MINIMUM_MS[kind] ?? 0)) return;
   const total = totals.get(kind);
   total.count += 1;
-  total.worstMs = Math.max(total.worstMs, duration);
   const sentSummary = cleanSent(sent);
-  ring.push({
+  const entry = {
     at: Date.now(), ms: duration,
     ...(Number.isInteger(nodeCount) ? { nodes: nodeCount } : {}),
     ...(sentSummary ? { sent: sentSummary } : {}),
-  });
+  };
+  // Kept apart from the ring so the report can still place the worst one in
+  // time after newer entries push it out of the rows it shows.
+  if (duration > total.worstMs || !total.worst) total.worst = entry;
+  total.worstMs = Math.max(total.worstMs, duration);
+  ring.push(entry);
   if (ring.length > KEEP_PER_KIND) ring.shift();
 }
 

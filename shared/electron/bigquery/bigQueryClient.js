@@ -94,6 +94,27 @@ const OUTBOX_SCHEMA_STORE = Object.freeze({
   clear: clearBigQuerySchemaVersions,
 });
 
+/**
+ * A failed load job's message: errorResult first, then errors[] without the
+ * entry that repeats it, row-level errors ("... in row starting at position N")
+ * ahead of the rest, so a capped log line still shows which row failed.
+ */
+export function loadFailureMessage(failure, errors = []) {
+  const head = String(failure?.message || failure?.reason || 'load failed');
+  const seenText = new Set([head]);
+  const others = [];
+  for (const item of Array.isArray(errors) ? errors : []) {
+    const text = String(item?.message || '').trim();
+    if (!text || seenText.has(text)) continue;
+    seenText.add(text);
+    others.push(text);
+  }
+  const isRowError = text => /\bin row\b|\brow starting at\b/i.test(text);
+  const rowErrors = others.filter(isRowError);
+  const detail = [...rowErrors, ...others.filter(text => !isRowError(text))].slice(0, 5).join(' | ');
+  return { message: `${head}${detail ? ` — ${detail}` : ''}`, rowErrors };
+}
+
 function loadError(message, { permanent = false, retryWithNewJobId = false, missingSchema = false, cause = null } = {}) {
   const error = new Error(message);
   error.permanent = permanent;
@@ -285,10 +306,9 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
     }
     const failure = metadata?.status?.errorResult;
     if (failure) {
-      const detail = (metadata.status.errors || []).slice(0, 5).map(item => item.message).join(' | ');
-      const message = `${failure.message || failure.reason}${detail ? ` — ${detail}` : ''}`;
+      const { message, rowErrors } = loadFailureMessage(failure, metadata.status.errors);
       const missingSchema = isMissingSchemaError({ message, errorResult: failure });
-      if (failure.reason === 'invalid') throw loadError(message, { permanent: true, missingSchema });
+      if (failure.reason === 'invalid') throw Object.assign(loadError(message, { permanent: true, missingSchema }), { rowErrors });
       // The job ran and failed for another reason: retry under a new id.
       throw loadError(message, { retryWithNewJobId: true, missingSchema });
     }

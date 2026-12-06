@@ -884,7 +884,7 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
             // country-filtered one, which is exactly what the header check does.
             if (task._glassdoorLocT === 'N' && !nationTierCaveatRecorded) {
               nationTierCaveatRecorded = true;
-              const evidence = `${srcName} accepted the country scope "${task.resolveGlassdoorLocation}" (locId ${picked.locId}, nation tier) — but Glassdoor does not enforce nation-tier scopes: the results reflect this machine's browsing region, while the page header still names the requested country. Treat these rows as region-unverified; the location adherence summary is the authority, not the header.`;
+              const evidence = `${srcName} accepted the country scope "${task.resolveGlassdoorLocation}" (locId ${picked.locId}, nation tier) — but Glassdoor does not enforce nation-tier scopes: the results reflect this machine's browsing region, while the page header still names the requested country. Treat these rows as region-unverified. Trust the place's location adherence tally in the bug report, not the header; with no tally, this run's country scope was not measured.`;
               logger.warn(`[BrowserScraper] ${evidence}`);
               recordManualScraperTelemetry({
                 phase: 'location-nation-tier-unenforced',

@@ -112,14 +112,30 @@ export function bigQueryDedupKey(table, identity) {
   return hashHex(`${table}\n${stableStringify(identity)}`);
 }
 
+// BigQuery's TIMESTAMP and DATE end at year 9999; a later time (a microsecond
+// value read as milliseconds, say) makes the whole load job reject the row.
+export const BIGQUERY_MAX_TIME_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+export function bigQueryTimeInRange(time) {
+  return Number.isFinite(time) && time >= 0 && time <= BIGQUERY_MAX_TIME_MS;
+}
+
 function toTimestamp(value, fallback) {
-  if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString();
-  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return new Date(value).toISOString();
+  if (value instanceof Date && bigQueryTimeInRange(value.getTime())) return value.toISOString();
+  if (typeof value === 'number' && value > 0 && bigQueryTimeInRange(value)) return new Date(value).toISOString();
   if (typeof value === 'string' && value.trim()) {
     const parsed = Date.parse(value);
-    if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+    if (bigQueryTimeInRange(parsed)) return new Date(parsed).toISOString();
   }
   return fallback;
+}
+
+/**
+ * One outbox line. A lone UTF-16 surrogate (half of an emoji cut by a
+ * truncation, for example) is written by JSON.stringify as a \udXXX escape
+ * that BigQuery's JSON reader refuses, failing the row; it becomes U+FFFD.
+ */
+export function bigQueryRowLine(row) {
+  return JSON.stringify(row, (_key, value) => (typeof value === 'string' && !value.isWellFormed() ? value.toWellFormed() : value));
 }
 
 export function configureBigQueryOutbox({ root, app = null, now = () => Date.now(), maxBytes = OUTBOX_MAX_BYTES } = {}) {
@@ -329,7 +345,7 @@ export async function flushBigQueryBuffer() {
         const lines = [];
         let size = await outboxBytes();
         for (const row of fresh) {
-          const line = JSON.stringify(row);
+          const line = bigQueryRowLine(row);
           const bytes = Buffer.byteLength(line) + 1;
           if (size + bytes > (lowPriorityTables.has(table) ? config.maxBytes * LOW_PRIORITY_BYTE_SHARE : config.maxBytes)) { droppedSinceState += 1; continue; }
           size += bytes;
@@ -647,6 +663,19 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
           return s;
         });
       };
+      // The batch loaded once BigQuery skipped its unreadable rows: recorded
+      // beside real failures (loadedSkippingBadRows) but never as a lasting error.
+      const recordSkippedRows = async (name, table, rowCount, error, badRecords) => {
+        const message = String(error?.message || error).slice(0, 2000);
+        const rowError = String(error?.rowErrors?.[0] || message).slice(0, 300);
+        const loaded = badRecords == null ? `${rowCount} rows` : `${Math.max(0, rowCount - badRecords)} of ${rowCount} rows`;
+        const skipped = badRecords == null ? 'an unknown number of' : String(badRecords);
+        warn(`[bigquery] batch ${name} loaded ${loaded} of ${table} and skipped ${skipped} unreadable row(s): ${rowError}`);
+        await updateBigQueryOutboxState((s) => {
+          s.failedBatches = [...(s.failedBatches || []), { name, table, rows: rowCount, at: config.now(), error: message, loadedSkippingBadRows: true, badRecords }].slice(-200);
+          return s;
+        });
+      };
       for (const name of names) {
         const table = name.split('__')[0];
         const filePath = sub('sealed', name);
@@ -675,7 +704,8 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
             // Retry once letting BigQuery skip the rows it cannot read.
             try {
               outcome = await loader.load({ table, filePath, jobId: `${loadJobId(table, batchHash, attempts)}_skipbad`, rowCount: rows.length, maxBadRecords: rows.length });
-              await recordFailure(name, table, rows.length, error, { loadedSkippingBadRows: true, badRecords: Number(outcome?.badRecords) || null });
+              const badRecords = Number(outcome?.badRecords);
+              await recordSkippedRows(name, table, rows.length, error, Number.isFinite(badRecords) && outcome?.badRecords != null ? badRecords : null);
               result.skippedBadRows += Number(outcome?.badRecords) || 0;
             } catch (again) {
               if (again?.permanent) {

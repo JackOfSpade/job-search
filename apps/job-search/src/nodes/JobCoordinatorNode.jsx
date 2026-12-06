@@ -153,6 +153,13 @@ function ActiveCoordinator({ id, data }) {
     updateGlobal(id, { manualAiPreSearch: null });
   }, [getNode, id, updateGlobal]);
   useEffect(() => {
+    // Why resume/finish are not offered or not enabled, as fixed codes the report allowlists.
+    // An offer that is found but not visible is held back only by the hub not being idle.
+    const actionBlockedBy = [
+      !resumeFound && 'no-offer',
+      resumeFound && !resumeVisible && 'hub-not-idle',
+      resumeVisible && data.locked && 'controls-locked',
+    ].filter(Boolean);
     EventLogger.registerNodeState(id, {
       jobRecoveryOffer: {
         peek: 'resolved',
@@ -165,6 +172,8 @@ function ActiveCoordinator({ id, data }) {
         resumeEnabled: resumeVisible && !data.locked,
         finishVisible: resumeVisible,
         finishEnabled: resumeVisible && !data.locked,
+        resumeBlockedBy: actionBlockedBy,
+        finishBlockedBy: actionBlockedBy,
       },
     });
     return () => EventLogger.unregisterNodeState(id);

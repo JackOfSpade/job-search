@@ -821,6 +821,55 @@ export function filterProvablyOutsideCountryScope(jobs, canonical) {
 }
 
 /**
+ * A Coordinator run has no run-level location: each (query, place) pair carries
+ * its own. Tally adherence once per distinct place, over the kept rows that pair
+ * provenance (`pairIndexes`) says that place found. Places are numbered the same
+ * way the request-parameters section numbers them (first appearance of each
+ * location + country), so "Place 2" means the same place in both. A place with
+ * no location but a country (remote-only) is judged against the country. A row
+ * found by two places counts in both; a row with no pair stamp is counted in
+ * `unattributed` instead of being guessed into a place.
+ */
+export function summarizeLocationAdherenceByPlace(jobs, { locations = [], countries = [], maxPlaces = 16 } = {}) {
+  const rows = Array.isArray(jobs) ? jobs : [];
+  const places = [];
+  const placeOfPair = new Map();
+  const byKey = new Map();
+  (Array.isArray(locations) ? locations : []).forEach((raw, pairIndex) => {
+    const location = String(raw || '').trim();
+    const country = String((Array.isArray(countries) ? countries[pairIndex] : '') || '').trim();
+    const key = `${location.toLowerCase()}\u0000${country}`;
+    let place = byKey.get(key);
+    if (!place) {
+      place = { location, country, pairIndexes: [] };
+      byKey.set(key, place);
+      places.push(place);
+    }
+    place.pairIndexes.push(pairIndex);
+    placeOfPair.set(pairIndex, place);
+  });
+  const rowsByPlace = new Map(places.map(place => [place, []]));
+  let unattributed = 0;
+  for (const job of rows) {
+    const owners = new Set((Array.isArray(job?.pairIndexes) ? job.pairIndexes : []).map(index => placeOfPair.get(index)).filter(Boolean));
+    if (owners.size === 0) { unattributed++; continue; }
+    for (const place of owners) rowsByPlace.get(place).push(job);
+  }
+  const shown = places.slice(0, Math.max(0, maxPlaces));
+  return {
+    places: shown.map(place => ({
+      location: place.location,
+      country: place.country,
+      pairIndexes: place.pairIndexes,
+      kept: rowsByPlace.get(place).length,
+      adherence: summarizeLocationAdherence(rowsByPlace.get(place), place.location || place.country),
+    })),
+    placesOmitted: places.length - shown.length,
+    unattributed,
+  };
+}
+
+/**
  * Audit how many KEPT jobs sit in the target location so a leak (a Denver search
  * surfacing a Miami role) is visible in the bug report instead of hidden.
  * Heuristic, diagnostic-only: city substring OR same-state (code OR full name) =

@@ -50,6 +50,39 @@ export default [
     },
   },
   {
+    name: 'Job date diagnostics: a Coordinator commit records how the collection ended and when it ran',
+    async run() {
+      const full = commit(memberData(), stage(), true).jobSearchDateDiagnostics.at(-1);
+      assert.equal(full.collectionDisposition, 'full');
+      assert.equal(full.collectionStartedAt, START);
+      assert.equal(full.collectionCompletedAt, END);
+      const blocked = commit(memberData(), stage({ hasUnfinishedSources: true, completedSourceIds: ['indeed'] }), false)
+        .jobSearchDateDiagnostics.at(-1);
+      assert.equal(blocked.collectionDisposition, 'unfinished-sources');
+      assert.equal(blocked.collectionStartedAt, START);
+      assert.equal(blocked.collectionCompletedAt, END);
+      const finished = commit(memberData(), stage({ collectionDisposition: 'user-finished-partial', completedSourceIds: ['indeed'] }), false)
+        .jobSearchDateDiagnostics.at(-1);
+      assert.equal(finished.collectionDisposition, 'user-finished-partial');
+      // A run staged before the disposition was saved: a partial commit cannot tell which kind it was.
+      const { collectionDisposition: _dropped, ...legacyPending } = stage({ hasUnfinishedSources: true }).pendingSourceCoverage;
+      const legacy = commit(memberData(), { pendingSourceCoverage: legacyPending, pendingCollectionCompletion: null }, false)
+        .jobSearchDateDiagnostics.at(-1);
+      assert.equal(legacy.collectionDisposition, 'unknown');
+      assert.equal(legacy.collectionCompletedAt, END, 'the staged times are still known');
+      // A run staged as full that the commit treats as partial does not claim 'full'.
+      const contradicted = commit(memberData(), stage(), false).jobSearchDateDiagnostics.at(-1);
+      assert.equal(contradicted.reason, 'partial-collection');
+      assert.equal(contradicted.collectionDisposition, 'unknown');
+      assert.equal(contradicted.collectionCompletedAt, END);
+      // A caller that knows the disposition is 'unknown' is not turned into 'full'.
+      const explicit = jobSearchDateDiagnosticPatch({}, {
+        event: 'finalization', reason: 'partial-collection', runId: 'r', searchResult: { collectionDisposition: 'unknown' },
+      }).jobSearchDateDiagnostics.at(-1);
+      assert.equal(explicit.collectionDisposition, 'unknown');
+    },
+  },
+  {
     name: 'Job date diagnostics: a platform whose date will not move is reported before the commit, and a clean run reports nothing',
     async run() {
       const blocked = stage({ hasUnfinishedSources: true, completedSourceIds: ['indeed'], sourceQueryProgress: { linkedin: { finishedQueries: ['a'] } } });

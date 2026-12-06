@@ -1,5 +1,7 @@
 import { LOCATION_TREATMENT, PLATFORM_AUTH_COOKIES, assert, buildJobsPipelineSnapshot, classifyGlassdoorLookupFailure, decodeHtmlEntities, deriveLocationParam, describeGlassdoorLocationFailure, describeLocationTreatment, detectLanguage, englishShare, explicitSalaryCurrency, filterNonEnglishJobs, filterProvablyOutsideCountryScope, foldVerificationSample, formatSalaryCurrencyLabel, getJobsTelemetry, glassdoorCachedLocationUsable, glassdoorDateFilterReapplyUrl, glassdoorLookupAttemptIsTransient, glassdoorRequestedCountry, glassdoorUrlHasLocationId, glassdoorLocationProof, isGlassdoorCanonicalResultsUrl, parseClaimedResultTotal, zipRecruiterSearchPageNumber, shouldTryZipRecruiterDirectContinuation, REVEAL_STABLE_PASSES, hasMojibake, indeedHostForLocation, inferSalaryCurrency, normalizeJobMarkup, normalizeJobsMarkup, orderByVerification, pickGlassdoorLocation, recordJobsSourceScope, repairJobsMojibake, repairMojibake, stripHtmlToText, summarizeGlassdoorLookupAttempts, summarizeJobLanguages, summarizeLocationAdherence, upgradeGlassdoorCountryRootCache, validateGlassdoorLocationPick, verificationScore } from '../test-dependencies.js';
-import { normalizeCountry, normalizeLocationInput } from '../../shared/src/utils/jobLocation.js';
+import { normalizeCountry, normalizeLocationInput, summarizeLocationAdherenceByPlace } from '../../shared/src/utils/jobLocation.js';
+import { getManualScraperTelemetry, recordManualScraperTelemetry, resetManualScraperTelemetry } from '../test-dependencies.js';
+import fs from 'node:fs';
 
 // Synthetic sections long enough to stand alone as a language-detection chunk.
 const FRENCH_JOB_SECTION = "Nous recherchons une personne expérimentée pour rejoindre notre équipe et développer des applications fiables en collaboration avec les responsables du produit et les autres collègues tout en améliorant la qualité des logiciels et en accompagnant les nouveaux membres de notre entreprise.";
@@ -399,6 +401,43 @@ export default [
     },
   },
 {
+    name: 'summarizeLocationAdherenceByPlace: a Coordinator run (no run-level location) still gets one tally per place',
+    run: () => {
+      // Pairs 0 and 2 share Denver; pair 1 is a remote-only Canada pair (no location, country only).
+      const jobs = [
+        { title: 'A', location: 'Denver, CO', source: 'indeed', pairIndexes: [0] },
+        { title: 'B', location: 'Miami, FL', source: 'linkedin', pairIndexes: [2] },
+        { title: 'C', location: 'Toronto, ON', source: 'glassdoor', pairIndexes: [1] },
+        { title: 'D', location: 'Austin, TX', source: 'glassdoor', pairIndexes: [1] },
+        { title: 'E', location: 'Boulder, CO', source: 'dice', pairIndexes: [0, 1] },
+        { title: 'F', location: 'Denver, CO', source: 'dice' },
+      ];
+      const r = summarizeLocationAdherenceByPlace(jobs, { locations: ['Denver, CO', '', 'Denver, CO'], countries: ['United States', 'Canada', 'United States'] });
+      assert(r.places.length === 2, `two distinct places, got ${r.places.length}`);
+      const [denver, canada] = r.places;
+      assert(denver.pairIndexes.join() === '0,2' && denver.kept === 3, 'Denver collects rows from both of its pairs');
+      assert(denver.adherence.matched === 2 && denver.adherence.offTarget === 1, 'Miami is off-target for Denver');
+      assert(canada.kept === 3 && canada.adherence.target === 'Canada', 'a remote-only place is judged against its country');
+      assert(canada.adherence.matched === 1 && canada.adherence.offTarget === 2, `Toronto in-area; Austin and Boulder cross-border, got ${JSON.stringify(canada.adherence)}`);
+      assert(r.unattributed === 1, 'a row with no pair stamp is counted apart, not guessed into a place');
+      const capped = summarizeLocationAdherenceByPlace(jobs, { locations: ['Denver, CO', '', 'Denver, CO'], countries: ['United States', 'Canada', 'United States'], maxPlaces: 1 });
+      assert(capped.places.length === 1 && capped.placesOmitted === 1, 'places beyond the cap are counted as omitted');
+      return { ok: true };
+    },
+  },
+  {
+    name: 'search-jobs records per-place adherence; the Glassdoor nation-tier note names it',
+    run: () => {
+      const handlers = fs.readFileSync('apps/job-search/electron/ipc/jobs/searchHandlers.js', 'utf8');
+      assert(/summarizeLocationAdherenceByPlace\(kept, \{ locations: memberCtx\.locations, countries: memberCtx\.countries \}\)/.test(handlers), 'kept rows are tallied per Coordinator place');
+      assert(/places: placeAdherence\.places\.map/.test(handlers), 'location telemetry carries the per-place tallies');
+      const scraper = fs.readFileSync('apps/job-search/electron/ipc/browser/manualScraper.js', 'utf8');
+      assert(!scraper.includes('the location adherence summary is the authority'), 'the note no longer points at a run-level summary a Coordinator run never has');
+      assert(scraper.includes("Trust the place's location adherence tally in the bug report, not the header; with no tally, this run's country scope was not measured."), 'the note names the per-place tally and the no-tally case');
+      return { ok: true };
+    },
+  },
+{
     name: 'summarizeLocationAdherence: remote-board listings count as remote (not off-target) even with a city',
     run: () => {
       const jobs = [
@@ -753,6 +792,78 @@ export default [
         telemetry.bucketing = prior.bucketing;
         telemetry.search = prior.search;
         telemetry.pipeline = prior.pipeline;
+      }
+    },
+  },
+{
+    // Every run is a Coordinator run: no run-level location, one tally per place.
+    // The report must print those tallies, withhold each place's location text
+    // the way the request-parameters section does, and point the nation-tier
+    // caveats at a tally only when one was measured.
+    name: 'bug report: a Coordinator run renders per-place location adherence with the place withheld',
+    run: () => {
+      const telemetry = getJobsTelemetry();
+      const prior = { nodeId: telemetry.nodeId, boardNodeId: telemetry.boardNodeId, windowId: telemetry.windowId, bucketing: telemetry.bucketing, search: telemetry.search, pipeline: telemetry.pipeline };
+      const scrapeTelemetry = getManualScraperTelemetry();
+      const savedEvents = scrapeTelemetry.events;
+      const render = (location) => {
+        recordJobsSourceScope('place-adherence-diagnostics', 904);
+        telemetry.pipeline = null;
+        telemetry.search = { ts: Date.now(), queries: 2, raw: 4, deduped: 4, ageDropped: 0, historyDropped: 0, kept: 4, location };
+        return buildJobsPipelineSnapshot(new Set(['place-adherence-diagnostics']), 904, null);
+      };
+      const coordinatorLocation = (jobs) => {
+        const byPlace = summarizeLocationAdherenceByPlace(jobs, { locations: ['Zanzibarville, CO', ''], countries: ['US', 'Canada'], maxPlaces: 1 });
+        return {
+          rawInput: null, canonical: null, corrected: false, inferredFromCareerData: false, target: null,
+          perSource: {}, adherence: null,
+          places: byPlace.places.map(place => ({
+            ...place,
+            perSource: {
+              indeed: `Verified location filter — ${describeLocationTreatment('indeed', place.location, place.country)}`,
+              glassdoor: `Verified location filter — ${describeLocationTreatment('glassdoor', place.location, place.country)}`,
+              google: `Best-effort — ${describeLocationTreatment('google', place.location, place.country)}`,
+            },
+          })),
+          placesOmitted: byPlace.placesOmitted,
+          unattributedKept: byPlace.unattributed,
+        };
+      };
+      try {
+        resetManualScraperTelemetry();
+        recordManualScraperTelemetry({ phase: 'location-nation-tier-unenforced', sourceId: 'glassdoor', srcName: 'Glassdoor', location: 'United States', locId: '1', locT: 'N' });
+        const measured = render(coordinatorLocation([
+          { title: 'A', location: 'Zanzibarville, CO', source: 'indeed', pairIndexes: [0] },
+          { title: 'B', location: 'Boulder, CO', source: 'indeed', pairIndexes: [0] },
+          { title: 'C', location: 'Miami, FL', source: 'google', pairIndexes: [0, 1] },
+          { title: 'D', location: 'Remote', source: 'indeed' },
+        ]));
+        const lines = measured.split('\n');
+        assert(lines.some(l => l === '- **Place 1**: location sent (withheld) · country scope US · 3 kept job(s) found by this place'),
+          `the place header withholds the location like the request-parameters section, got: ${lines.filter(l => l.includes('Place 1')).join(' | ')}`);
+        assert(lines.some(l => l === '    - `indeed`: Verified location filter — param: l=(withheld)'),
+          `the place's per-source treatment prints with its location withheld, got: ${lines.filter(l => l.includes('`indeed`')).join(' | ')}`);
+        assert(lines.some(l => l.startsWith('  - Location adherence over 3 kept job(s): 2 in-area (67%), 0 remote-by-location, 1 off-target')),
+          `the place's tally reuses the adherence line, got: ${lines.filter(l => l.includes('Location adherence')).join(' | ')}`);
+        assert(lines.some(l => l === '- 1 more places not shown'), 'omitted places are counted');
+        assert(lines.some(l => l === '- 1 kept listings had no place stamp'), 'unstamped kept rows are counted');
+        assert(!measured.includes('Target location'), 'no run-level target line is invented for a Coordinator run');
+        const glassdoorLine = lines.find(l => l.startsWith('    - `glassdoor`:')) || '';
+        assert(glassdoorLine.includes("this place's adherence tally below is the authority"), `the per-place caveat points at the place's tally, got: ${glassdoorLine}`);
+        assert(measured.includes('the per-place location adherence tally above is.'), 'the nation-tier note points at the per-place tally');
+        assert(!measured.includes('the location adherence summary above is.'), 'the nation-tier note does not name a run-level summary that was never printed');
+        for (const leaked of ['Zanzibarville', 'Boulder', 'Miami', 'Canada']) assert(!measured.includes(leaked), `${leaked} stays out of the report`);
+
+        const unmeasured = render(coordinatorLocation([{ title: 'D', location: 'Remote', source: 'indeed' }]));
+        assert(unmeasured.includes('- **Place 1**: location sent (withheld)'), 'a place with no kept rows still prints');
+        assert(unmeasured.includes('  - Location adherence was not measured for this place (no kept job found by it).'), 'a place with no rows says it was not measured');
+        assert(unmeasured.includes('Location adherence was not measured for this run.'), 'the nation-tier note says nothing was measured when no tally exists');
+        assert(!unmeasured.includes('tally above is'), 'no tally is pointed at when none exists');
+        return { ok: true };
+      } finally {
+        Object.assign(telemetry, prior);
+        resetManualScraperTelemetry();
+        scrapeTelemetry.events = savedEvents;
       }
     },
   },

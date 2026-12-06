@@ -23,6 +23,7 @@ import { enforceClipboardMarkdownCap, collapseEventBursts, collapseLogRepeats } 
 // end-to-end path; these pure builders are what let a test seed a fixture ring,
 // which the live auth-window ring offers no seam for.
 import { buildAuthLifecycleTableMarkdown, buildNativeChallengeSessionMarkdown, formatAuthHistoryTruncationNote, selectAuthHistoryForReport } from '../../shared/electron/ipc/bugReport.js';
+import { reportBrowserProfileLabel } from '../../shared/electron/ipc/bugReport/helpers.js';
 import { SAVED_REPORT_MAX_AGE_MS, SAVED_REPORT_RETENTION, __resetSavedBugReportPruneForTests, buildClipboardPointer, pruneSavedBugReports, savedBugReportDir, writeSavedBugReport } from '../../shared/electron/ipc/bugReport/reportFile.js';
 import { validateIssueReportDescription } from '../../shared/src/utils/issueReportDescription.js';
 import { buildFilterSummaryMarkdown } from '../test-dependencies.js';
@@ -1383,7 +1384,8 @@ export default [
         // active:false but is not terminal. The same hub's previous receipt must
         // not be presented as this run's, nor reported as run-token drift.
         Object.assign(getJobsTelemetry(), {
-          nodeId: hubA, search: null, resolves: {}, scoring: null, bucketing: null, history: null,
+          nodeId: hubA, resolves: {}, scoring: null, bucketing: null, history: null,
+          search: { ts: Date.now(), runId: 'shared-prefix-run-paused', bySource: { google: { count: 1, gathered: 1 } } },
           pipeline: { runId: 'shared-prefix-run-paused', phase: 'sources-blocked', active: false },
         });
         try {
@@ -1393,6 +1395,15 @@ export default [
             && !paused.includes('run tokens disagree')
             && !paused.includes('terminal score-ready 3'),
           `a paused sources-blocked run must not borrow the same hub's older receipt, got:\n${paused}`);
+          // Two hubs hold snapshots and the live run has no receipt to pick one:
+          // say so in words, never as the raw state code.
+          assert(paused.includes('Saved score-ready snapshot: not selected — 2 current Job Search cards hold saved snapshots and the live run has no terminal receipt to select one yet')
+            && !paused.includes('Saved score-ready snapshot: multiple-owned-snapshots'),
+          `an unselected snapshot is explained, got:\n${paused}`);
+          // No completed receipt: the Google caveat must not lean on a completion.
+          assert(paused.includes('Google reveal outcome was not retained and this run has no completed terminal receipt')
+            && !paused.includes('pipeline completion proves every collected row was processed'),
+          `an unfinished run does not claim pipeline completion, got:\n${paused}`);
         } finally {
           __resetJobsTelemetryForTests();
         }
@@ -2320,6 +2331,19 @@ export default [
       assert(!direct.includes('run=orphan solo'), 'an ordinary run is not called an orphan');
       const orphan = buildJobRecoveryOfferSnapshot([{ ...states[0], recoveryOffer: { ...states[0].recoveryOffer, orphanSoloRun: true } }]);
       assert(orphan.includes('run=orphan solo (started by this card, no Coordinator; source Solve refused)'), 'an orphan run is named');
+      const member = buildJobRecoveryOfferSnapshot([{ ...states[0], recoveryOffer: { ...states[0].recoveryOffer,
+        resumeVisible: false, finishVisible: false,
+        resumeBlockedBy: ['runs-through-coordinator'], finishBlockedBy: ['runs-through-coordinator'] } }]);
+      assert(member.includes('resume=not offered (runs-through-coordinator) · finish=not offered (runs-through-coordinator)'),
+        'a member hub says its resume and finish run through the Coordinator');
+      // A Coordinator publishes no banner; its row must not claim one was hidden.
+      const { bannerVisible: _banner, bannerSuppressedBy: _suppressed, ...coordinatorOffer } = states[0].recoveryOffer;
+      const coordinator = buildJobRecoveryOfferSnapshot([{ ...states[0], hubState: 'sources-ready', recoveryOffer: { ...coordinatorOffer,
+        stage: 'gathered', resumeVisible: false, finishVisible: false,
+        resumeBlockedBy: ['hub-not-idle'], finishBlockedBy: ['hub-not-idle'] } }]);
+      assert(!coordinator.includes('banner=') && coordinator.includes("saved-listing finish=not selected · resume=")
+        && coordinator.includes('resume=not offered (hub-not-idle) · finish=not offered (hub-not-idle)'),
+        'a Coordinator row omits the banner field and names why resume and finish are held back');
       for (const secret of ['PRIVATE QUERY', 'PRIVATE FINGERPRINT', 'PRIVATE RUN ID', nodeId, 'nested-unmounted-hub-private-id']) {
         assert(!direct.includes(secret), `recovery offer diagnostics must redact or reject ${secret}`);
       }
@@ -2635,6 +2659,19 @@ export default [
           && recovery.includes('Last successful saved scrape 1/2: parseable')
           && recovery.includes('Last successful saved scrape 2/2: parseable'),
         'recovery diagnostics enumerate each current hub’s owner-scoped current and last-success analysis metadata');
+        // Generation labels end in a number, so the multi-bundle header needs its own plural.
+        for (const [analysis, owner] of [[analysisA, hubA], [analysisB, hubB]]) {
+          fs.writeFileSync(analysis.lastSuccessJsonPaths[1], JSON.stringify({
+            runId: `scoped-success-gen2-${owner}`, sourceHubId: owner, canvasFilePath: canvas, createdAt: 1_700_000_000_600,
+            jobs: [{}], profile: {},
+          }), 'utf8');
+        }
+        const generations = buildJobRecoverySnapshot(canvas, new Set([hubA, hubB]));
+        assert(generations.includes('Successful saved scrapes, generation 2: 2 owner-scoped bundle(s) retained')
+          && generations.includes('Successful saved scrape generation 2 1/2: parseable')
+          && !generations.includes('generation 2s'),
+        'a numbered generation header is pluralised as a whole, never as "generation 2s"');
+        for (const analysis of [analysisA, analysisB]) fs.rmSync(analysis.lastSuccessJsonPaths[1], { force: true });
         const assessment = buildJobCompletionAssessment(canvas, new Set([hubA, hubB]));
         assert(assessment.includes('Terminal receipt: ⚠️ ambiguous across 2 current Job Search hubs')
           && assessment.includes('Saved score-ready snapshot: ambiguous terminal receipts.')
@@ -5346,6 +5383,9 @@ export default [
           && report.includes('Cookies DB')
           && report.includes('Completed auth-browser close lifecycle'),
         'session-persistence reports must include profile checkpoints and structured close outcomes');
+        assert(report.includes('- Browser profile: `shared profile`')
+          && report.includes('- Browser profile: `Indeed profile` (Indeed logs in and scrapes here)'),
+        'session-persistence reports list the shared and the Indeed profile folders separately, by label');
         assert(!/cookie value/i.test(report) || report.includes('cookie values are never read or exported'),
           'session-persistence diagnostics must never expose cookie values');
       }
@@ -5628,8 +5668,8 @@ export default [
         'a record carrying a wait but no stamped phase says so rather than being attributed to a phase');
       assert(table.includes('| — (phase not recorded) |'),
         'a record with neither a wait nor a phase reports both as unrecorded');
-      assert(table.includes('<local-path>') && !table.includes('Ada Lovelace') && !table.includes('marisol-quenby'),
-        'the auth lifecycle preserves configured-path facts without exporting executable or profile paths');
+      assert(table.includes('`other browser`') && table.includes('`other profile`') && !table.includes('Ada Lovelace') && !table.includes('marisol-quenby'),
+        'the auth lifecycle labels the executable and profile without exporting either path');
       return { phasesRendered: 3 };
     },
   },
@@ -5714,6 +5754,82 @@ export default [
     },
   },
 {
+    // 2026-12-06 report: Indeed's own folder (browser-data-indeed) and the
+    // shared folder both rendered as `<local-path>`, so the lifecycle Profile
+    // column could never show which folder a login window used.
+    name: 'auth lifecycle names the Indeed and shared profile folders by label, never by path',
+    run: () => {
+      const dirs = {
+        shared: '/Users/marisol-quenby/Library/Application Support/Job Search/browser-data',
+        indeed: '/Users/marisol-quenby/Library/Application Support/Job Search/browser-data-indeed',
+      };
+      const row = (platformId, profileDir) => ({ platformId, mode: 'native-chrome', result: 'closed', finishedAt: new Date().toISOString(), profileDir });
+      const table = buildAuthLifecycleTableMarkdown([
+        row('indeed', `${dirs.indeed}/`), row('linkedin', dirs.shared), row('other', '/tmp/somewhere-else'),
+      ], dirs);
+      assert(table.includes('`Indeed profile`') && table.includes('`shared profile`') && table.includes('`other profile`')
+        && !table.includes('marisol-quenby') && !table.includes('<local-path>'),
+      'each profile folder renders as a fixed label and no path component is exported');
+      assert(reportBrowserProfileLabel('', dirs, '—') === '—', 'a missing profile keeps the fallback');
+      return { labelled: 3 };
+    },
+  },
+{
+    // 2026-12-06 report: a native-login verdict ('auto-detected') and an Indeed
+    // cookie verdict ('auth-cookie') rendered as HTTP statuses, the check label
+    // 'native-chrome-login-window' became '<redacted-url>', and the historical
+    // negative dropped the authCookiePresent=false fact it was based on.
+    name: 'verify-trace blocks label non-HTTP verdicts, keep internal check labels, and keep the cookie fact on a historical negative',
+    run: () => {
+      const traces = renderSessionTraceBlocks([{ id: 'indeed', name: 'Indeed' }], {
+        indeed: {
+          connected: true,
+          lastTrace: {
+            target: 'native-chrome-login-window', status: 'auto-detected',
+            checks: [{ target: 'native-chrome-login-window', status: 'auto-detected', finalUrl: 'https://myjobs.indeed.com/saved?tk=secret' },
+              { target: 'https://secure.indeed.com/settings/account?q=secret', status: 200 }],
+          },
+          lastNegative: {
+            reason: 'logged out', ts: Date.now() - 1000,
+            trace: { target: 'indeed-profile-cookie', status: 'auth-cookie', authCookiePresent: false, authCookieNames: ['PPID'] },
+          },
+        },
+      });
+      assert(traces.includes('verdict: `auto-detected`') && !traces.includes('HTTP status: `auto-detected`')
+        && !traces.includes('HTTP auto-detected') && !traces.includes('HTTP auth-cookie'),
+      `non-numeric statuses render as verdicts, not HTTP codes → ${traces}`);
+      assert(traces.includes('native-chrome-login-window | verdict: auto-detected | https://myjobs.indeed.com/saved')
+        && traces.includes('https://secure.indeed.com/settings/account | HTTP 200')
+        && !traces.includes('<redacted-url>') && !traces.includes('secret'),
+      'an internal check label is shown as is, while a URL target is still redacted');
+      assert(traces.includes('indeed-profile-cookie | verdict: auth-cookie | authCookiePresent=false | authCookieNames=PPID'),
+      'the historical negative keeps the cookie fact its verdict was based on');
+      const unsafe = renderSessionTraceBlocks([{ id: 'x', name: 'X' }], { x: { lastTrace: { target: 'C:\\Users\\someone\\x', status: 'auth-cookie' } } });
+      assert(unsafe.includes('<local-path>') && !unsafe.includes('someone'), 'a path-like target is still redacted');
+      return { verdicts: 3 };
+    },
+  },
+{
+    // 2026-12-06 report: a Glassdoor list-panel failure logged `key=<listing>`
+    // and the report redactor rewrote it as `credential=<redacted>`. The
+    // producers now log `listingKey=` / `jobkey=`, which the redactor keeps.
+    name: 'listing-key log fields survive the report log redactor while bare key= is still redacted',
+    run: () => {
+      assert(redactReportLogSecrets('HTTP 500 for listingKey=1009876543; stopping') === 'HTTP 500 for listingKey=1009876543; stopping'
+        && redactReportLogSecrets('residual low-evidence jobkey=abc123def attempts=2') === 'residual low-evidence jobkey=abc123def attempts=2',
+      'listing ids keep their value and are not called credentials');
+      assert(redactReportLogSecrets('key=abc123').includes('credential=<redacted>')
+        && redactReportLogSecrets('api-key=zzz').includes('credential=<redacted>'),
+      'bare key= and api-key= values are still redacted');
+      const panel = fs.readFileSync(path.join(process.cwd(), 'apps/job-search/electron/ipc/browser/manualScraper/expandByPanel.js'), 'utf8');
+      const indeed = fs.readFileSync(path.join(process.cwd(), 'apps/job-search/electron/extractors/indeedBrowser.js'), 'utf8');
+      assert(!/\bkey=\$\{/.test(panel) && !/[ (]key="?\$\{/.test(panel) && panel.includes('for listingKey=${failureKey}')
+        && indeed.includes(' jobkey=${job.jobkey'),
+      'listing-key log fields use names the redactor does not treat as secrets');
+      return { kept: 2 };
+    },
+  },
+{
     // accounts.js writeStatusCache keeps a SEPARATE `lastNegative` slot that
     // only a connected:false write ever touches, so a definitive "not
     // connected" verdict survives a later connected:true write clobbering
@@ -5741,8 +5857,8 @@ export default [
           },
         },
       });
-      assert(reconnected.includes('HTTP status: `auto-detected`'),
-        'the current positive trace still renders alongside the preserved negative');
+      assert(reconnected.includes('verdict: `auto-detected`') && !reconnected.includes('HTTP status: `auto-detected`'),
+        'the current positive trace still renders alongside the preserved negative, as a verdict rather than an HTTP status');
       assert(reconnected.includes('ℹ️ historical NOT-CONNECTED verdict (')
         && !reconnected.includes('⚠️ preserved prior NOT-CONNECTED verdict'),
       'a prior negative is retained as historical evidence without presenting it as a conflicting current warning');
@@ -7912,6 +8028,28 @@ export default [
         assert(stableIdentityReport.includes('Cooldown on egress 1, browser#3: ≤ 24s')
           && !stableIdentityReport.includes('70.0.0.1'),
           'a clean retry after a wall can bound cooldown only for its matching IP/browser identity');
+
+        // 2026-12-06 report: a soft-blocked pass (10 of 12 recovered) then a clean
+        // pass over 2 listings, both about 3 minutes idle. That printed
+        // "between 3m and 3m" and called the soft-blocked pass "still walled".
+        const softBlockTrail = (cleanAttempted) => [
+          { ts: now - 900_000, startedAt: now - 960_000, kind: 'search', ip: '70.0.0.1', walled: false, noDesc: 3, noDescSoftBlock: 3, attempted: 20, enriched: 17, stillEmpty: 3, browserGen: 2 },
+          { ts: now - 500_000, startedAt: now - 700_000, kind: 'solve', ip: '70.0.0.1', walled: false, noDesc: 2, noDescSoftBlock: 2, attempted: 12, enriched: 10, stillEmpty: 2, browserGen: 2 },
+          { ts: now - 1_000, startedAt: now - 290_000, kind: 'solve', ip: '70.0.0.1', walled: false, attempted: cleanAttempted, enriched: cleanAttempted, stillEmpty: 0, browserGen: 2 },
+        ];
+        telemetry.linkedinEnrich = softBlockTrail(2);
+        const smallClean = buildJobsPipelineSnapshot(new Set(['linkedin-identity-controls']), null, null);
+        assert(smallClean.includes('Cooldown on egress 1, browser#2: inconclusive.')
+          && smallClean.includes('was still soft-blocked (2 still empty after trying 12) after 3m20s')
+          && smallClean.includes('tried only 2 listing(s) against 12')
+          && !smallClean.includes('between 3m and 3m')
+          && !smallClean.includes('still walled'),
+        'a clean retry over far fewer listings does not bound the cooldown, and a soft-block is not called a wall');
+        telemetry.linkedinEnrich = softBlockTrail(10);
+        const comparableClean = buildJobsPipelineSnapshot(new Set(['linkedin-identity-controls']), null, null);
+        assert(comparableClean.includes('Cooldown on egress 1, browser#2: between 3m20s and 3m30s.')
+          && !comparableClean.includes('between 3m and 3m'),
+        'a comparable clean retry bounds the cooldown with seconds precision');
       } finally {
         Object.assign(telemetry, saved);
       }
@@ -8960,11 +9098,11 @@ export default [
         nodeId: telemetry.nodeId, windowId: telemetry.windowId, search: telemetry.search,
         pipeline: telemetry.pipeline, resolves: telemetry.resolves,
         resumeAttempts: telemetry.resumeAttempts, sourceEvents: telemetry.sourceEvents,
-        scoring: telemetry.scoring,
+        scoring: telemetry.scoring, linkedinEnrich: telemetry.linkedinEnrich,
       };
       const now = Date.now();
       Object.assign(telemetry, {
-        nodeId: 'resolved-resume-reporting', windowId: null,
+        nodeId: 'resolved-resume-reporting', windowId: null, linkedinEnrich: [],
         pipeline: { ts: now - 1_000, durationMs: 7_100, active: false, phase: 'completed' },
         search: {
           ts: now - 10_000, queries: 1, raw: 0, relevanceDropped: 0, deduped: 0,
@@ -8986,6 +9124,18 @@ export default [
           && !report.includes('`indeed`: error⚠scrape-failed@+0s')
           && !report.includes('carried over from a prior run'),
         'a resolved resume must override stale zero-result, progress, per-source fallback, and carry-over reporting');
+        assert(report.includes('Recovered-source results are under Resume attempts below.')
+          && report.includes('### Resume attempts'),
+        'the initial-pass note names Resume attempts only when that section renders');
+        // No Resume attempts recorded: the note must not point to a missing section.
+        // Auto-Solve LinkedIn passes leave no Resume attempts, only the egress trail.
+        telemetry.resumeAttempts = {};
+        telemetry.linkedinEnrich = [{ ts: now, startedAt: now - 500, kind: 'solve', ip: '70.0.0.9', walled: false, attempted: 2, enriched: 2, stillEmpty: 0, browserGen: 2 }];
+        const noResume = buildJobsPipelineSnapshot(new Set(['resolved-resume-reporting']), null, null);
+        const noteLine = noResume.split('\n').find(line => line.includes('Initial-pass counters only')) || '';
+        assert(noteLine.includes('LinkedIn enrichment — egress IP / browser trail (every LinkedIn pass)')
+          && !noteLine.includes('Resume attempts') && !noResume.includes('### Resume attempts'),
+          'the initial-pass note names only sections the report renders');
       } finally {
         Object.assign(telemetry, saved);
       }
@@ -15706,6 +15856,9 @@ export default [
         const locLine = (report.split('\n').find(l => l.includes('`glassdoor`: configured')) || '');
         assert(locLine.includes('nation-tier locId') && !report.includes('United States'),
           'the runtime caveat rides the redacted location-treatment fact without exposing the selected country');
+        assert(locLine.includes('Location adherence was not measured for this run.') && !report.includes('tally below is the authority')
+          && !report.includes('summary above is.'),
+        'with no adherence tally recorded, neither caveat points at a tally that is not in the report');
       } finally {
         Object.assign(telemetry, saved);
         resetManualScraperTelemetry();

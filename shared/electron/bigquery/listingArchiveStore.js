@@ -21,7 +21,7 @@
  *   platform, searchKey, listingKey (or key), contentHash, scrapedAt
  *   coveredFrom, coveredTo   ISO days, coverage records only
  */
-import { buildBigQueryRow, enqueueBigQueryRows, isBigQueryOutboxConfigured } from './bigQueryOutbox.js';
+import { bigQueryTimeInRange, buildBigQueryRow, enqueueBigQueryRows, isBigQueryOutboxConfigured } from './bigQueryOutbox.js';
 import { getBigQueryClient } from './bigQueryClient.js';
 
 export const LISTING_ARCHIVE_TABLE = 'listing_archive';
@@ -31,14 +31,19 @@ export const ARCHIVE_APPEND_MAX_RECORDS = 5000;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const RECORD_ID = /^[A-Za-z0-9_.:-]{8,128}$/;
 const text = value => (value === undefined || value === null || value === '' ? null : String(value));
+// A value BigQuery's DATE or TIMESTAMP cannot read (2026-13-45, a year past
+// 9999) fails the row in the load job, so it is stored as null instead.
 const day = (value) => {
-  if (typeof value === 'string' && ISO_DAY.test(value)) return value;
+  if (typeof value === 'string' && ISO_DAY.test(value)) {
+    const time = Date.parse(`${value}T00:00:00Z`);
+    return bigQueryTimeInRange(time) && new Date(time).toISOString().slice(0, 10) === value ? value : null;
+  }
   const time = typeof value === 'number' ? value : Date.parse(value ?? '');
-  return Number.isFinite(time) && time > 0 ? new Date(time).toISOString().slice(0, 10) : null;
+  return time > 0 && bigQueryTimeInRange(time) ? new Date(time).toISOString().slice(0, 10) : null;
 };
 const stamp = (value) => {
   const time = typeof value === 'number' ? value : Date.parse(value ?? '');
-  return Number.isFinite(time) && time > 0 ? new Date(time).toISOString() : null;
+  return time > 0 && bigQueryTimeInRange(time) ? new Date(time).toISOString() : null;
 };
 
 let skipped = 0;

@@ -238,7 +238,7 @@ export async function expandDescriptionsByPanel(page, jobs, sourceId, overlayBas
         key: rateLimitKey.slice(0, 80), reason: 'http-429', status: rateLimit.status,
         url: rateLimit.url,
       }, { updateActive: false });
-      logger.warn(`[BrowserScraper] ${sourceId}: Glassdoor rate-limited the list-panel request for key=${rateLimitKey}; stopping card enrichment without retrying`);
+      logger.warn(`[BrowserScraper] ${sourceId}: Glassdoor rate-limited the list-panel request for listingKey=${rateLimitKey}; stopping card enrichment without retrying`);
       descWarning ||= {
         code: 'description-rate-limited', severity: 'block',
         evidence: `Glassdoor returned HTTP 429 while loading the right-side panel for "${title || 'an untitled listing'}". The scraper stopped panel enrichment immediately instead of retrying more cards and extending the throttle. List rows were kept, but this and later listings carry no description and are held back from scoring.`,
@@ -267,7 +267,7 @@ export async function expandDescriptionsByPanel(page, jobs, sourceId, overlayBas
       key: failureKey.slice(0, 80), reason: `http-${failure.status}`,
       status: failure.status, url: failure.url,
     }, { updateActive: false });
-    logger.warn(`[BrowserScraper] ${sourceId}: Glassdoor denied the list-panel request with HTTP ${failure.status} for key=${failureKey}; stopping without another request`);
+    logger.warn(`[BrowserScraper] ${sourceId}: Glassdoor denied the list-panel request with HTTP ${failure.status} for listingKey=${failureKey}; stopping without another request`);
     descWarning ||= {
       code: 'description-panel-http-error', severity: 'warn',
       evidence: `Glassdoor returned HTTP ${failure.status} from its right-side panel endpoint for "${title || 'an untitled listing'}". This is a source response failure, not a panel-selector timeout; the scraper stopped before issuing another request.`,
@@ -676,7 +676,7 @@ export async function expandDescriptionsByPanel(page, jobs, sourceId, overlayBas
           const clickInterrupt = interruptStopText(clickInspection, consecutiveClickFails, 'click');
           await abortWithError(
             clickInterrupt?.evidence
-              ?? `${consecutiveClickFails} consecutive card-click failures for ${sourceId} — card element not found in DOM (key="${key}")`,
+              ?? `${consecutiveClickFails} consecutive card-click failures for ${sourceId} — card element not found in DOM (listingKey="${key}")`,
             clickInterrupt?.suggestion
               ?? `The card selector for ${sourceId} description expansion may have changed. Check DESC_CONFIGS['${sourceId}'] cardAttr/cardIdPrefix/cardHrefKey in shared/electron/ipc/browser/manualScraper/walkRules.js.`,
             'stale-desc-selectors',

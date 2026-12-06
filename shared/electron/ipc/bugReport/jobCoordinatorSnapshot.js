@@ -58,6 +58,9 @@ function countBy(target, key) {
   target[key] = (target[key] || 0) + 1;
 }
 
+/** Stream record types that each name one row of a run by its `key`. */
+const ROW_RECORD_TYPES = new Set(['listing', 'update', 'member-outcomes']);
+
 /**
  * What the Coordinator's stream holds for its latest run: the newest status, and per member the settings drops
  * and role-screen outcomes. Bounded; a failure to read one stream never fails the report.
@@ -77,8 +80,14 @@ export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, 
       // Only the latest run's tallies are kept: per member, the FINAL entry for each row (listing, update and
       // member-outcomes records of one row all carry `members`; the last one is what the member got).
       let finals = new Map();
+      // Rows of the latest run, by key, from every record that names one: listing, update and the bulk
+      // member-outcomes records written after the post-gather screen.
       let listingKeys = new Set();
       let runsInWindow = 0;
+      // Whether the latest run's own first run-started record was read. A Resume writes another run-started
+      // (marked `resumed`) under the same runId, so only an unresumed one proves the run began in the window.
+      // When it was not read and the read was bounded, every count below covers only part of the run.
+      let runStartInWindow = false;
       let read = 0;
       let truncated = tail ? !tail.complete : false;
       for (let atEnd = !tail; !atEnd;) {
@@ -92,10 +101,11 @@ export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, 
               finals = new Map();
               listingKeys = new Set();
             }
+            if (latestRunId !== null && record.runId === latestRunId && record.run?.resumed !== true) runStartInWindow = true;
             continue;
           }
           if (latestRunId === null || record.runId !== latestRunId) continue;
-          if (record.type === 'listing' && typeof record.key === 'string') listingKeys.add(record.key);
+          if (ROW_RECORD_TYPES.has(record.type) && typeof record.key === 'string') listingKeys.add(record.key);
           if (!record.members || typeof record.members !== 'object' || typeof record.key !== 'string') continue;
           for (const [memberId, outcome] of Object.entries(record.members)) {
             finals.set(`${memberId}\u0000${record.key}`, {
@@ -120,6 +130,7 @@ export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, 
         status: status ? { code: safeCode(status.code), at: Number.isFinite(status.at) ? status.at : null, runId: statusRunId } : null,
         runId: latestRunId,
         runsInStream: runsInWindow,
+        runStartInWindow,
         records: read,
         listings: listingKeys.size,
         members,
@@ -256,6 +267,8 @@ export function buildJobCoordinatorReport(nodes, edges, evidence = null, { now =
     const byId = new Map(levelNodes.map(entry => [entry?.id, entry]));
     lines.push(`- Coordinator \`${digest(node.id)}\` · hubState \`${safeCode(data.hubState || 'unknown')}\` · members ${memberIds.length} · locked ${data.locked ? 'yes' : 'no'}.`);
     const run = evidence?.[node.id] || null;
+    // A bounded read that never saw the latest run's start holds only the run's later records.
+    const partialRun = Boolean(run && !run.error && run.truncated && run.runStartInWindow !== true);
     for (const memberId of memberIds) {
       const memberData = byId.get(memberId)?.data || {};
       let availability = null;
@@ -270,7 +283,7 @@ export function buildJobCoordinatorReport(nodes, edges, evidence = null, { now =
       }
       const outcome = run?.members?.[memberId] || null;
       if (outcome) {
-        lines.push(`    - Latest run rows with a member outcome ${outcome.rows} · settings drops: ${countText(outcome.drops)} · role screen: ${countText(outcome.roleScreen)}.`);
+        lines.push(`    - Latest run rows with a member outcome ${outcome.rows} · settings drops: ${countText(outcome.drops)} · role screen: ${countText(outcome.roleScreen)}${partialRun ? ' (read window only; the run began before it)' : ''}.`);
       } else if (run && !run.error) {
         lines.push('    - Latest run: no member outcome rows in the stream.');
       }
@@ -283,7 +296,7 @@ export function buildJobCoordinatorReport(nodes, edges, evidence = null, { now =
       lines.push(`  - Stream: could not be read (\`${run.error}\`).`);
     } else {
       const status = run.status;
-      lines.push(`  - Stream: newest status ${status ? `\`${status.code}\` at ${timestamp(status.at)}` : 'none'} · latest run ${run.runId ? digest(run.runId) : 'none'} · runs in the read window ${run.runsInStream} · records read ${run.records}${run.truncated ? ' (older records were outside the bounded read)' : ''} · listings in latest run ${run.listings}.`);
+      lines.push(`  - Stream: newest status ${status ? `\`${status.code}\` at ${timestamp(status.at)}` : 'none'} · latest run ${run.runId ? digest(run.runId) : 'none'} · runs in the read window ${run.runsInStream} · records read ${run.records}${run.truncated ? ' (older records were outside the bounded read)' : ''} · ${partialRun ? `listings seen in the read window ${run.listings} (the run began before the window)` : `listings in latest run ${run.listings}`}.`);
     }
   }
   return `${lines.join('\n')}\n`;

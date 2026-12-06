@@ -563,8 +563,19 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         },
       }));
     };
-    const warningAction = progress?.warning?.action;
-    const resumeState = progress?.warning?.resumeState;
+    // An Indeed card saved before its login warning carried a continuation
+    // (code login-required, action login-platform) only opened the sign-in
+    // window, then pointed at a retry no Coordinator offers, so the source
+    // stayed blocked after the person signed in. Send it the same way as the
+    // current needs-login card: sign in, then walk the queries the run still
+    // owes, which the main process reads from the run's own ledger.
+    const indeedLedgerContinuation = progress?.warning?.action === 'login-platform'
+      && data.sourceId === 'indeed'
+      && !progress?.warning?.resumeState;
+    const warningAction = indeedLedgerContinuation ? null : progress?.warning?.action;
+    const resumeState = indeedLedgerContinuation
+      ? { mode: 'native-login', fromRunLedger: true }
+      : progress?.warning?.resumeState;
     // Opening a listing or platform-login window is observation/preparation,
     // not a source mutation. Keep these two actions usable while saved recovery
     // proof is pending; the actual resolver and Skip/score continuation fence
@@ -603,16 +614,18 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
     // A login gate must use the app's shared-profile login IPC. Opening the
     // provider URL externally would use the system browser's unrelated cookie
     // jar, leave this source blocked, and falsely suggest that a retry ran.
-    // Keep the warning in place even when the login window reports success;
-    // only the explicit "Retry remaining sources" recovery can prove that the
-    // resumed scraper can now use the authenticated profile.
+    // Keep the warning in place even when the login window reports success:
+    // only Indeed can be continued inside the run (its card is routed to the
+    // resume above); for every other platform the next run reads what this
+    // one missed, so the toast says that instead of naming a retry no
+    // Coordinator offers.
     if (warningAction === 'login-platform') {
       if (resolving || externalOpenInFlightRef.current) { finishSolveRequest('busy'); return; }
       const platformId = progress?.warning?.platformId || data.sourceId;
       if (!platformId || !window.electronAPI?.openLoginWindow) {
         addToast({
           title: 'Login unavailable',
-          description: 'Open Settings → Job Platform Logins, then retry the remaining saved sources.',
+          description: 'Open Settings → Job Platform Logins to sign in. The next run reads what this run missed.',
           type: 'error',
           dedupeKey: `job-source-login-unavailable:${id}`,
         });
@@ -624,9 +637,9 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         const result = await window.electronAPI.openLoginWindow({ platformId });
         addToast({
           title: result?.connected ? 'Login verified' : 'Login not verified',
-          description: result?.reason || (result?.connected
-            ? 'Retry the remaining saved sources to continue recovery.'
-            : 'Complete sign-in in the login window, then retry the remaining saved sources.'),
+          description: result?.connected
+            ? 'Signed in. This run cannot read this site again: Skip this card, or finish with the listings gathered, and the next run reads what it missed.'
+            : (result?.reason || 'Complete sign-in in the login window, then press Log in again.'),
           type: result?.connected ? 'success' : 'error',
           dedupeKey: `job-source-login:${id}`,
         });

@@ -479,8 +479,13 @@ export async function closeOwnedBrowserProcess(browser, {
  * values are never opened or exported; file identity/mtime is enough to tell
  * whether a successful login ever checkpointed the profile before restart.
  */
-export function getBrowserProfileDiagnostics() {
-  const userDataDir = _userDataDir || browserDataDirPath();
+export function getBrowserProfileDiagnostics(profileId = 'shared') {
+  // Indeed logs in and scrapes in its own folder, so the report reads each
+  // profile by id. Never ensurePlatformProfile here: that creates and seeds the
+  // folder, and a missing Indeed folder must show as missing.
+  const userDataDir = profileId === 'shared'
+    ? (_userDataDir || browserDataDirPath())
+    : platformProfileDirPath(profileId);
   const snapshotFile = (filePath) => {
     try {
       const stat = fs.statSync(filePath);

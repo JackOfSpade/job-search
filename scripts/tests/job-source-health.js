@@ -620,6 +620,33 @@ export default [
     },
   },
   {
+    name: 'A Solve that walks every query and ends clean marks its source done in the run ledger, so Stop scrape and resume stop calling it blocked',
+    run() {
+      // Bug report 2026-12-06: Auto-Solve resolved LinkedIn with all 9 queries terminal, but the
+      // manifest still said linkedin=blocked, so Stop scrape warned it had stopped on a block.
+      const handler = fs.readFileSync('apps/job-search/electron/ipc/jobs/recoveryHandlers.js', 'utf8');
+      assert.match(handler, /import \{ markSourceStatus, readRunState, recordSourcePage \} from '[^']*jobRunStaging\.js';/);
+      assert.match(handler, /markSourceStatus\(canvasFilePath, sourceId, 'done', Date\.now\(\), \{\s*expectedRunId: jobRunId, nodeId, expectedOperationAuthority: operationAuthority, recoveryDisposition: null,/,
+        'the write is bound to the Solve run and its operation authority');
+      const helper = handler.slice(handler.indexOf('async function markSolvedSourceDone('), handler.indexOf('/** Seen-history dedup'));
+      assert.match(helper, /if \(!canvasFilePath \|\| !jobRunId\) return false;/);
+      assert.match(helper, /catch \(error\) \{[\s\S]*return false;/, 'a failed write never fails the Solve');
+
+      const resolve = handler.slice(handler.indexOf("handleSafe('resolve-job-source'"), handler.indexOf("handleSafe('resume-job-source'"));
+      const doneSends = resolve.match(/sendProgress\(\{ nodeId, sourceId: 'linkedin', count: [\w.]+, status: 'done' \}\);/g) || [];
+      const marked = resolve.match(/if \(walkComplete\) await markSolvedSourceDone\(canvasFilePath, 'linkedin', \{ jobRunId, nodeId, operationAuthority \}\);\n\s*sendProgress\(\{ nodeId, sourceId: 'linkedin', count: [\w.]+, status: 'done' \}\);/g) || [];
+      assert.ok(doneSends.length >= 3);
+      assert.equal(marked.length, doneSends.length, 'every clean LinkedIn Solve finish marks the source done, and only when the walk is complete');
+      assert.equal((resolve.match(/markSolvedSourceDone\(/g) || []).length, marked.length,
+        'no error, throttle or incomplete-walk return marks LinkedIn done');
+
+      const resume = handler.slice(handler.indexOf("handleSafe('resume-job-source'"));
+      assert.match(resume, /if \(resolved && walkComplete && resumeStatus === 'done'\) \{\s*await markSolvedSourceDone\(canvasFilePath, sourceId, \{ jobRunId, nodeId, operationAuthority \}\);/,
+        'the Indeed resume marks the source done only after a complete, warning-free walk');
+      assert.ok(resume.indexOf('walkComplete = indeedResumeWalkComplete(') < resume.indexOf('await markSolvedSourceDone('));
+    },
+  },
+  {
     name: 'The Indeed resume reports walk completion and retires the gather-stage block, and the card and hub pass it on',
     run() {
       const handler = fs.readFileSync('apps/job-search/electron/ipc/jobs/recoveryHandlers.js', 'utf8');

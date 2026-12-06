@@ -853,11 +853,11 @@ export function zipRecruiterSignInWallWarning({ srcName = 'ZipRecruiter', pageNu
     code: 'login-required',
     severity: 'block',
     evidence: `${srcName} asked for a sign-in${at} instead of showing results, so ${queries === 1 ? '1 query was' : `${queries} queries were`} cut short. Every listing read before that was kept.`,
-    suggestion: `Log in to ${srcName}, then retry the remaining saved sources. Each query continues from the page the sign-in stopped. Skip continues now without the later pages.`,
+    suggestion: `Log in to ${srcName} with this card's "Log in" button so later runs see every page. This run cannot read the cut-short pages again: Skip continues now, and the next run reads what the sign-in cut short.`,
     action: 'login-platform',
     platformId: 'ziprecruiter',
     actionLabel: 'Log in',
-    actionTitle: `Open ${srcName}'s verified Job Platform Login window. After it confirms sign-in, retry this saved search.`,
+    actionTitle: `Open ${srcName}'s verified Job Platform Login window. The next run reads what this run missed.`,
   };
 }
 

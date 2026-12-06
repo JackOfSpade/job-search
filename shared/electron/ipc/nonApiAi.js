@@ -114,10 +114,16 @@ const HANDOFF_LIFECYCLE_AGGREGATE_WINDOW_LIMIT = 64;
 // A card's official-posting Cancel is a deliberate user label, not a deleted
 // card: without it in this set the supplied cause fell outside the allowlist
 // and the bug report recorded a plain Cancel as cancelled(node-deleted).
+// The search-run causes (Stop, Reset, card removal, Board clear) are the keys
+// of CANCEL_CAUSE_LABELS in jobs/analysisStore.js. They are listed literally
+// because importing that module here would create an import cycle
+// (analysisStore -> careerInput/llm -> nonApiAi); a test keeps the two in step.
 export const SAFE_NON_API_AI_CANCEL_CAUSES = Object.freeze([
   'app-quit', 'manual-ai-cancelled', 'job-board-cancelled', 'board-run-cancelled',
   'node-deleted', 'sender-destroyed', 'worker-aborted', 'worker-timeout',
   'worker-unavailable', 'comparative-unavailable', 'official-posting-cancelled',
+  'user-stopped', 'job-source-card-removed', 'user-reset', 'career-files-cleared',
+  'reanalysis-cancelled', 'board-cleared', 'board-unmounted',
   'unknown',
 ]);
 const SAFE_NON_API_AI_CANCEL_CAUSE_SET = new Set(SAFE_NON_API_AI_CANCEL_CAUSES);

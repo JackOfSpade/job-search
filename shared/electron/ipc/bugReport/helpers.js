@@ -76,6 +76,22 @@ export function reportBrowserBuildLabel(value, fallback = '(unavailable)') {
   return 'other browser';
 }
 
+// Which browser profile folder a window used, as a fixed label. Indeed has its
+// own folder, and a fully redacted path makes it look the same as the shared
+// one. `knownDirs` maps a profile id to its folder; no path is kept.
+const PROFILE_LABELS = Object.freeze({ shared: 'shared profile', indeed: 'Indeed profile' });
+const normalizeProfileDir = (value) => String(value).trim().replace(/\\/g, '/').replace(/\/+$/u, '');
+export function reportBrowserProfileLabel(value, knownDirs = {}, fallback = '(unavailable)') {
+  if (typeof value !== 'string' || !value.trim()) return fallback;
+  const target = normalizeProfileDir(value);
+  for (const [id, dir] of Object.entries(knownDirs || {})) {
+    if (typeof dir === 'string' && dir.trim() && normalizeProfileDir(dir) === target) {
+      return PROFILE_LABELS[id] || 'other profile';
+    }
+  }
+  return 'other profile';
+}
+
 export function redactReportLocalPathsInText(value) {
   return String(value ?? '').replace(LOCAL_REPORT_PATH, '$1<local-path>');
 }
@@ -401,6 +417,23 @@ const preservedNegativeVerdict = (entry) => (
     : null
 );
 
+// A verify trace's status is an HTTP code for a page fetch, but a cookie or
+// native-login verdict stamps a marker such as 'auth-cookie' or
+// 'auto-detected'. Only a number is an HTTP status.
+const traceStatusLabel = (status) => (
+  Number.isFinite(Number(status)) && String(status).trim() !== '' ? `HTTP ${status}` : `verdict: ${status}`
+);
+
+// A trace target is a URL for a page fetch, but cookie and native-login checks
+// use an internal label such as 'indeed-profile-cookie'. A bare label has no
+// scheme, slash or query, so it cannot carry a token or a path and is shown
+// as is. Anything else still goes through URL redaction.
+const traceTargetLabel = (value) => {
+  const raw = String(value ?? '').trim();
+  if (/^[a-z0-9][a-z0-9-]{0,63}$/i.test(raw)) return raw;
+  return redactReportUrl(raw);
+};
+
 /** Per-platform verify-trace blocks (only platforms with a recorded trace, or a preserved negative worth surfacing). */
 export const renderSessionTraceBlocks = (platforms, cache) => platforms.map(p => {
   const entry = cache[p.id];
@@ -411,9 +444,9 @@ export const renderSessionTraceBlocks = (platforms, cache) => platforms.map(p =>
   if (t) {
     lines.push(
       ...[
-        `  - target: \`${redactReportUrl(t.target) || '—'}\``,
+        `  - target: \`${traceTargetLabel(t.target) || '—'}\``,
         t.finalUrl != null ? `  - finalUrl: \`${redactReportUrl(t.finalUrl)}\`` : null,
-        t.status != null ? `  - HTTP status: \`${t.status}\`` : null,
+        t.status != null ? (Number.isFinite(Number(t.status)) && String(t.status).trim() !== '' ? `  - HTTP status: \`${t.status}\`` : `  - verdict: \`${t.status}\``) : null,
         t.htmlBytes != null ? `  - htmlBytes: \`${t.htmlBytes}\`` : null,
         t.softWallMatch ? '  - softWall: detected' : null,
         t.error ? '  - error: recorded' : null,
@@ -427,8 +460,8 @@ export const renderSessionTraceBlocks = (platforms, cache) => platforms.map(p =>
       lines.push('  - checks:');
       for (const check of t.checks) {
         const parts = [
-          redactReportUrl(check.target) || '—',
-          check.status != null ? `HTTP ${check.status}` : null,
+          traceTargetLabel(check.target) || '—',
+          check.status != null ? traceStatusLabel(check.status) : null,
           check.finalUrl ? redactReportUrl(check.finalUrl) : null,
           check.softWallMatch ? 'softWall=detected' : null,
           check.antiBot ? `antiBot=${check.antiBot}` : null,
@@ -469,11 +502,14 @@ export const renderSessionTraceBlocks = (platforms, cache) => platforms.map(p =>
     if (negative.trace && typeof negative.trace === 'object') {
       const nt = negative.trace;
       const negTraceParts = [
+        nt.target ? traceTargetLabel(nt.target) : null,
         nt.finalUrl != null ? `finalUrl=${redactReportUrl(nt.finalUrl)}` : null,
-        nt.status != null ? `HTTP ${nt.status}` : null,
+        nt.status != null ? traceStatusLabel(nt.status) : null,
         nt.htmlBytes != null ? `htmlBytes=${nt.htmlBytes}` : null,
         nt.softWallMatch ? 'softWall=detected' : null,
         nt.error ? 'error=recorded' : null,
+        typeof nt.authCookiePresent === 'boolean' ? `authCookiePresent=${nt.authCookiePresent}` : null,
+        Array.isArray(nt.authCookieNames) && nt.authCookieNames.length > 0 ? `authCookieNames=${nt.authCookieNames.join(', ')}` : null,
       ].filter(Boolean);
       if (negTraceParts.length > 0) {
         lines.push(`    - ${clipReportText(negTraceParts.join(' | ').replace(/`/g, "'"), 320)}`);

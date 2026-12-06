@@ -10,7 +10,7 @@ import { createListingStreamEmitter, sendListingsToStream } from '../../apps/job
 import { buildGeoTermSet, fetchLinkedInJobs, filterWholeFeedJobsByTitleRelevance } from '../../apps/job-search/electron/extractors/apiExtractors.js';
 import { sourceJobKey } from '../../shared/src/utils/jobIdentity.js';
 import { coordinatorSeenMatcher, memberHistoryKey } from '../../shared/electron/ipc/jobCoordinatorHistory.js';
-import { buildJobTasks, selectIndeedResumePlan, __queryFanOutForTests } from '../../apps/job-search/electron/ipc/jobs/collection.js';
+import { buildJobTasks, indeedNativeLoginResumeState, indeedNativeLoginResumeStateFromManifest, selectIndeedResumePlan, __queryFanOutForTests } from '../../apps/job-search/electron/ipc/jobs/collection.js';
 import { createPageTitleScreen, partitionByPageTitleScreen } from '../../shared/electron/ipc/jobs/pageTitleScreen.js';
 import {
   anyMemberHasExplicitCap, coordinatorSeenListingMatcher, coordinatorShownElsewhereMatcher,
@@ -202,6 +202,39 @@ export default [
       assert.deepEqual(restricted.queries, ['a', 'c']);
       assert.equal(restricted.startPages.length, 2);
       assert.deepEqual(restricted.pageBudgets, [2, 5]);
+    },
+  },
+  {
+    name: 'an Indeed login card continues the unfinished queries from their saved pages (bug report 2026-12-06)',
+    async run() {
+      const plans = [{ startPage: 14, durable: true }, { startPage: 6, durable: true, terminal: true }, { startPage: 1, durable: false }];
+      const state = indeedNativeLoginResumeState(['a', 'b', 'c'], plans, null, [null, null, null]);
+      assert.equal(state.mode, 'native-login');
+      assert.deepEqual(state.queryIndexes, [0, 2], 'a finished query is not walked again');
+      assert.deepEqual(state.remainingQueries, ['a', 'c']);
+      assert.deepEqual(state.startPages, [13, 0], 'each query restarts after its last saved page');
+      assert.equal(state.startPage, 13);
+      assert.equal(state.pageBudgets.length, 2);
+      assert.deepEqual(indeedNativeLoginResumeState(['a', 'b', 'c'], plans, null, [null, null, null], index => index !== 0).queryIndexes, [2],
+        'a pair Indeed does not serve is left out');
+      assert.equal(indeedNativeLoginResumeState(['a'], [{ startPage: 3, terminal: true }], null, [null]), null, 'nothing left: no continuation');
+
+      // The same plan from the durable manifest, for a card saved before the warning carried it.
+      const manifest = {
+        runId: 'run-1',
+        inputs: {
+          queries: ['a', 'b', 'c'],
+          queryLocations: ['Austin, TX', 'Austin, TX', 'Austin, TX'],
+          queryCountries: ['US', 'US', 'US'],
+          queryMembers: [['m1'], ['m1'], ['m1']],
+          members: sanitizeCoordinatorMembers([member('m1')]),
+        },
+        sources: { indeed: { status: 'blocked', queries: { '#0': { lastPage: 13 }, '#1': { lastPage: 5, terminal: true } } } },
+      };
+      const fromManifest = indeedNativeLoginResumeStateFromManifest(manifest);
+      assert.deepEqual(fromManifest.queryIndexes, [0, 2]);
+      assert.deepEqual(fromManifest.startPages, [13, 0]);
+      assert.equal(indeedNativeLoginResumeStateFromManifest({ runId: 'x', inputs: { queries: ['a'] } }), null, 'no Coordinator pairs: nothing to rebuild');
     },
   },
   {

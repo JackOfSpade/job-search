@@ -3,7 +3,7 @@ import { describeJobCollectionLimits, normalizeJobCollectionLimits, resolveJobsP
 import { collectionScopeCaveatsFromCompletedManifestSources, collectionScopeCaveatsFromSourceResults, hydrateCollectionScopeCaveatsIntoSourceResults } from '../../../../../shared/src/utils/jobCollectionScopeCaveats.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { filterNonEnglishJobs, summarizeJobLanguages } from '../../../../../shared/src/utils/jobLanguage.js';
-import { describeLocationTreatment, filterProvablyOutsideCountryScope, normalizeLocationInput, summarizeLocationAdherence } from '../../../../../shared/src/utils/jobLocation.js';
+import { describeLocationTreatment, filterProvablyOutsideCountryScope, normalizeLocationInput, summarizeLocationAdherence, summarizeLocationAdherenceByPlace } from '../../../../../shared/src/utils/jobLocation.js';
 import { getEnabledJobSourceIds, getRunnableJobSourceIds } from '../../../../../shared/src/utils/jobPlatformSelection.js';
 import { reconcileGlassdoorSalaryFromDescription } from '../../../src/utils/jobSalaryReconciliation.js';
 import { normalizeJobSearchInitialLookbackDays } from '../../../../../shared/src/utils/jobSearchDateWindow.js';
@@ -44,7 +44,7 @@ import { boardClosedSetAside } from '../../../../../shared/electron/ipc/official
 import { getVerificationSnapshot, markManualSolveRequired, orderBrowserSources, recordVerificationOutcome, resetManualSolveTracking, wasManualSolveRequired } from '../../../../../shared/electron/ipc/scrapeVerification.js';
 import { CANCEL_CAUSE_LABELS, CHECKPOINT_PRESERVING_ABORT_CAUSES, JobOperationSupersededError, claimExactJobRunExecution, isJobOperationSupersededError, normalizeCareerSnapshotIdentifier, requireSavedJobRecoveryCanvas, shouldDiscardJobRunAfterAbort } from '../../../../../shared/electron/ipc/jobs/analysisStore.js';
 import { describeSearchRequestContext } from './searchRequestParameters.js';
-import { abortableDelay, authoritativeFreshJobSearchWindow, buildAlreadyReadHook, buildJobTasks, completedJobSourceIds, effectiveJobSearchWindow, enrichLinkedInDescriptionsLocked, getEgressIp, glassdoorPostedBucket, listWalkStoppedByProviderBlock, manualAiPreSearchRecoveryWindow, narrowJobSearchSourceWindows, runCooldownProbe, selectIndeedResumePlan, walkerAlreadyReadTest, withFreshManualScraperTelemetry } from './collection.js';
+import { abortableDelay, authoritativeFreshJobSearchWindow, buildAlreadyReadHook, buildJobTasks, completedJobSourceIds, effectiveJobSearchWindow, enrichLinkedInDescriptionsLocked, getEgressIp, glassdoorPostedBucket, indeedNativeLoginResumeState, listWalkStoppedByProviderBlock, manualAiPreSearchRecoveryWindow, narrowJobSearchSourceWindows, runCooldownProbe, selectIndeedResumePlan, walkerAlreadyReadTest, withFreshManualScraperTelemetry } from './collection.js';
 import { reconcileSearchFunnel, validateExactResumeRun } from '../../../../../shared/electron/ipc/jobs/scoring.js';
 import { ACTIVE_SOURCE_IDS, ACTIVE_SOURCE_ID_SET, BROWSER_SCRAPE_ORDER, EXACT_RESUME_PROVIDER_ONLY_SOURCE_IDS, JOB_SOURCE_DISPLAY_NAMES, WALK_GUARD_WARNING_CODE, acceptProviderSearchResults, boundedDedupProvenance, boundedRecoveryBlockedUrls, canRecoverGatheredRunDirectly, capPlatformJobsAfterWindow, dedupByTitleCompany, extractExecutedGoogleQueryStrings, filterJobsByDescriptionEvidence, browserQueryProgress, getCompletedQueriesFromDetail, getEffectiveSourceWarning, getQueryProgressTotal, hasResolvedJobDescription, stagedReadKeysForResume, createReadElsewhereRegistry, glassdoorCardSalaryCarryover, preferDescribedRows, jobSourceAuthPreflightScope, jobSourceRecoveryDisposition, linkedInBrowserUnavailableWarning, linkedInShortDescriptionWarning, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes, mergeJobSourceCollectionCap, orderedBlockedManualSourceUrls, reconcileTitleRelevanceFunnel, refreshManualSourceUrlIndex, sanitizeWalkGuards, synthScrapeWarning, walkGuardWarning } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 import { clearLinkedInCeiling, jobsTelemetry, linkedinCeiling, rememberLinkedInCeiling } from '../../../../../shared/electron/ipc/jobs/state.js';
@@ -1194,17 +1194,36 @@ export function registerSearchHandlers(ctx) {
     const sourceResults = {};
     for (const sourceId of loginBlockedSourceIds) {
       const sourceName = JOB_SOURCE_DISPLAY_NAMES[sourceId] || sourceId;
-      const warning = {
+      // Indeed's sign-in has a continuation: the card's "Log in" opens the
+      // native window and then walks the queries this run still owes, from
+      // their saved pages. A bare login action only signed in; nothing offered
+      // the retry its text promised, so the source stayed blocked for good.
+      const indeedResumeState = sourceId === 'indeed'
+        ? indeedNativeLoginResumeState(queries, queryPlans?.indeed, normalizedCollectionLimits, memberCtx.pairPageLimits,
+          index => pairEligibility.eligible('indeed', index))
+        : null;
+      const warning = indeedResumeState ? {
+        code: 'needs-login',
+        severity: 'block',
+        evidence: `${sourceName} is not connected in Job Platform Logins.`,
+        suggestion: `Click "Log in" on this card to sign in to ${sourceName} in a real Chrome window. The search then continues ${sourceName} from where it stopped. Other staged and eligible-source results were kept.`,
+        actionLabel: 'Log in',
+        actionTitle: `Opens a real Chrome window to sign in to ${sourceName}, then resumes this search automatically`,
+        resumeState: indeedResumeState,
+      } : {
         code: 'login-required',
         severity: 'block',
         // Do not expose cache values, cookies, account identifiers, or the
         // verifier's raw failure. The actionable fact is enough for recovery.
         evidence: `${sourceName} is not connected in Job Platform Logins.`,
-        suggestion: `Log in to ${sourceName} in Settings → Job Platform Logins, then retry the remaining saved sources. Other staged and eligible-source results were kept.`,
+        // Only Indeed can be continued inside this run (above). Say what a
+        // sign-in does here: the next run reads what this source missed, since
+        // an unfinished source never advances its scan date.
+        suggestion: `Log in to ${sourceName} with this card's "Log in" button. This run cannot read ${sourceName} again after the sign-in: Skip it here, or finish with the listings gathered, and the next run reads what ${sourceName} missed. Other staged and eligible-source results were kept.`,
         action: 'login-platform',
         platformId: sourceId,
         actionLabel: 'Log in',
-        actionTitle: `Open ${sourceName}'s verified Job Platform Login window. After it confirms sign-in, retry this saved search.`,
+        actionTitle: `Open ${sourceName}'s verified Job Platform Login window. The next run reads what this run missed.`,
       };
       // Match every other resumable source-results entry: recovered staged
       // rows may be appended below, then flow through the normal page/stop
@@ -3799,22 +3818,32 @@ export function registerSearchHandlers(ctx) {
     // actually sent ("Denver, CO"), how each active source applied it, and an
     // adherence tally over the KEPT jobs — so "did the typo get corrected?" and
     // "was location adhered to per platform?" are answerable from the report.
+    const describeSourceTreatment = (id, policy, placeLocation, placeCountry) => {
+      if (!policy.include) return [id, `Skipped — ${policy.reason}`];
+      const mechanism = describeLocationTreatment(id, placeLocation, placeCountry);
+      if (policy.filterStrength === 'global-remote') return [id, `${policy.label} — no country filter; eligibility remains listing-specific`];
+      if (policy.filterStrength === 'best-effort') return [id, `${policy.label} — ${mechanism}`];
+      if (policy.requiresResolvedLocation) return [id, `${policy.label} — ${mechanism}; skipped unless exact resolution succeeds`];
+      return [id, `${policy.label} — ${mechanism}`];
+    };
+    // A Coordinator run sends no run-level location (each pair carries its own),
+    // so the run-level tally below is null. Tally each place over the kept rows
+    // its pairs found instead, numbered like the request-parameters places.
+    const placeAdherence = summarizeLocationAdherenceByPlace(kept, { locations: memberCtx.locations, countries: memberCtx.countries });
     const locationTelemetry = {
       rawInput: String(rawLocation || '').trim() || null,
       canonical: location || null,
       corrected: !!(rawLocation && location && String(rawLocation).trim().toLowerCase() !== location.toLowerCase()),
       inferredFromCareerData: !String(rawLocation || '').trim() && !!location,
       target: normalizeLocationInput(location),
-      perSource: Object.fromEntries(activeSourceIds.map((id) => {
-        const policy = sourceCountryPolicyById[id] || getJobSourceCountryPolicy(id, location);
-        if (!policy.include) return [id, `Skipped — ${policy.reason}`];
-        const mechanism = describeLocationTreatment(id, location, countryScope);
-        if (policy.filterStrength === 'global-remote') return [id, `${policy.label} — no country filter; eligibility remains listing-specific`];
-        if (policy.filterStrength === 'best-effort') return [id, `${policy.label} — ${mechanism}`];
-        if (policy.requiresResolvedLocation) return [id, `${policy.label} — ${mechanism}; skipped unless exact resolution succeeds`];
-        return [id, `${policy.label} — ${mechanism}`];
-      })),
+      perSource: Object.fromEntries(activeSourceIds.map(id => describeSourceTreatment(id, sourceCountryPolicyById[id] || getJobSourceCountryPolicy(id, location), location, countryScope))),
       adherence: summarizeLocationAdherence(kept, location),
+      places: placeAdherence.places.map(place => ({
+        ...place,
+        perSource: Object.fromEntries(activeSourceIds.map(id => describeSourceTreatment(id, getJobSourceCountryPolicy(id, place.location), place.location, place.country))),
+      })),
+      placesOmitted: placeAdherence.placesOmitted,
+      unattributedKept: placeAdherence.unattributed,
     };
     // Compact all-source relevance audit over the final kept set. Exact source
     // admission evidence is retained for keyword-less feeds. For provider-ranked

@@ -464,7 +464,7 @@ function logIndeedResidualEnrichmentDiagnostics(jobs) {
   for (const job of residual) {
     const attempts = Array.isArray(job._enrichAttempts) ? job._enrichAttempts : [];
     const trail = attempts.map(attempt => `${attempt.stage}:${attempt.outcome}${attempt.reason ? `(${attempt.reason})` : ''}`).join('>') || 'none';
-    logger.info(`[Indeed/Browser][QUALITY] residual low-evidence path=${job._extractPath || 'unknown'} chars=${indeedDescriptionLength(job)} key=${job.jobkey || 'none'} attempts=${trail} title="${String(job.title || '(untitled)').replace(/\s+/g, ' ').slice(0, 100)}"`);
+    logger.info(`[Indeed/Browser][QUALITY] residual low-evidence path=${job._extractPath || 'unknown'} chars=${indeedDescriptionLength(job)} jobkey=${job.jobkey || 'none'} attempts=${trail} title="${String(job.title || '(untitled)').replace(/\s+/g, ' ').slice(0, 100)}"`);
   }
 }
 

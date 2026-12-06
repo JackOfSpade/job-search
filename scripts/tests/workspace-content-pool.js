@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { serializeWorkspaceForSave, serializeWorkspaceForSaveOffThread } from '../../shared/electron/ipc/filesystem.js';
 import { mainStallTick, noteMainRequest, noteSystemSleep, performanceDiagnosticsMarkdown, recordMainPerf } from '../../shared/electron/ipc/perfDiagnostics.js';
+import { perfDiagnosticsSnapshot, recordPerf } from '../../shared/src/utils/perfDiagnostics.js';
 import { fingerprint, persistenceContentFingerprint } from '../../shared/src/utils/serializationUtils.js';
 import { undoHistoryLimit } from '../../shared/src/utils/undoMemoryBudget.js';
 
@@ -266,6 +267,16 @@ export default [
     for (let i = 0; i < 40; i++) recordMainPerf('save-request', 5);
     const line = performanceDiagnosticsMarkdown().split('\n').find(row => row.startsWith('  - worst: ') && row.includes('34655 ms')) || '';
     assert.match(line, /worst: \d{4}-\d\d-\d\dT[^ ]+ · 34655 ms · 108 MB/u);
+  } },
+  { name: 'PERF keeps the worst window-side entry visible after newer small ones push it out of the shown rows', run() {
+    // Bug report 2026-12-06: "worst 26493 ms" for whole auto-saves with no worst row to place it in time.
+    recordPerf('save-total', 26493, 812);
+    for (let i = 0; i < 40; i++) recordPerf('save-total', 900 + i, 812);
+    const snapshot = perfDiagnosticsSnapshot();
+    assert.equal(snapshot.kinds['save-total'].worst.ms, 26493);
+    assert.equal(snapshot.kinds['save-total'].recent.some(entry => entry.ms === 26493), false, 'the ring no longer holds it');
+    const line = performanceDiagnosticsMarkdown(snapshot).split('\n').find(row => row.startsWith('  - worst: ') && row.includes('26493 ms')) || '';
+    assert.match(line, /worst: \d{4}-\d\d-\d\dT[^ ]+ · 26493 ms · 812 nodes on the open level/u);
   } },
   { name: 'PERF does not count the time the computer slept as an app-process stall', run() {
     // Bug report 2026-12-04: a 933676 ms "could not respond" ended inside a suspend/resume pair.

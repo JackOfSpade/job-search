@@ -131,12 +131,47 @@ export default [
         assert.equal(run.members['m-a'].rows, 1, 'one row, counted once');
         assert.deepEqual(run.members['m-a'].drops, {}, 'a row the member finally kept is not a drop');
         assert.deepEqual(run.members['m-a'].roleScreen, { match: 1 });
+        assert.equal(run.runStartInWindow, true, 'the run-started record of the latest run was read');
+        await appendJobListingStreamRecords(dir, 'coord-1', [
+          { type: 'member-outcomes', ...base(2), members: { 'm-a': { roleScreen: { outcome: 'match' } } } },
+        ], { now: T0 });
+        const later = (await collectJobCoordinatorStreamEvidence(nodes, edges, { root: dir }))['coord-1'];
+        assert.equal(later.listings, 2, 'a row seen only in a member-outcomes record still counts as a listing of the run');
+        assert.equal(later.members['m-a'].rows, 2);
+        const resumedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coordinator-report-'));
+        try {
+          await appendJobListingStreamRecords(resumedDir, 'coord-1', [
+            { type: 'status', code: 'run-started', runId: 'r1', run: { resumed: true } },
+            { type: 'listing', ...base(5), members: { 'm-a': { drop: 'cap' } }, job: { title: 'T5', url: 'https://x.test/5', source: 'linkedin' } },
+          ], { now: T0 });
+          const resumed = (await collectJobCoordinatorStreamEvidence(nodes, edges, { root: resumedDir }))['coord-1'];
+          assert.equal(resumed.runId, 'r1');
+          assert.equal(resumed.runStartInWindow, false, "a Resume's run-started is not the run's own start");
+        } finally { fs.rmSync(resumedDir, { recursive: true, force: true }); }
         const whole = await jobListingStreamTailPosition(dir, 'coord-1');
         assert.deepEqual(whole, { position: { day: whole.position.day, offset: 0 }, complete: true });
         const tiny = await jobListingStreamTailPosition(dir, 'coord-1', { maxBytes: 200 });
         assert.equal(tiny.complete, false, 'an oversized newest file is read from a line start near its end');
         assert.ok(tiny.position.offset > 0);
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'coordinator report: a bounded read that missed the run start labels its counts as read-window only',
+    async run() {
+      const { nodes, edges } = canvas();
+      const evidence = (runStartInWindow, truncated) => ({ 'coord-1': {
+        status: { code: 'run-finished', at: T0, runId: 'run-abc' }, runId: 'run-abc', runsInStream: 0, records: 8905, listings: 397,
+        runStartInWindow, truncated, members: { 'm-a': { rows: 6218, drops: {}, roleScreen: { match: 5338 } } },
+      } });
+      const partial = buildJobCoordinatorReport(nodes, edges, evidence(false, true), { now: T0 });
+      assert.match(partial, /listings seen in the read window 397 \(the run began before the window\)\./);
+      assert.ok(!partial.includes('listings in latest run'), 'a partial count is not worded as the whole run');
+      assert.match(partial, /role screen: match 5338 \(read window only; the run began before it\)\./);
+      for (const whole of [buildJobCoordinatorReport(nodes, edges, evidence(true, true), { now: T0 }), buildJobCoordinatorReport(nodes, edges, evidence(false, false), { now: T0 })]) {
+        assert.match(whole, /listings in latest run 397\./);
+        assert.ok(!whole.includes('read window only'));
+      }
     },
   },
   {
@@ -165,6 +200,34 @@ export default [
     },
   },
   {
+    name: 'coordinator report: each reconciled warning and card states its card action and whether it carries a continuation, as fixed codes only',
+    async run() {
+      const nodes = [
+        { id: 'coord-login', type: 'jobcoordinator', data: { hubState: 'sources-ready', scrapeWarnings: [
+          { sourceId: 'indeed', code: 'login-required', severity: 'block', action: 'login-platform', resumeState: { mode: 'native-login', remainingQueries: ['secret role query'], challengeUrl: 'https://secure.indeed.example/auth?x=1' }, evidence: 'Sign in to continue secret evidence' },
+          { sourceId: 'linkedin', code: 'login-required', severity: 'block', action: 'login-platform' },
+          { sourceId: 'glassdoor', code: 'captcha', severity: 'block', action: 'free text action', resumeState: { mode: 'made-up mode' } },
+          { sourceId: 'dice', code: 'partial', severity: 'warn', resumeState: {} },
+        ] } },
+        { id: 'card-in', type: 'jobsourcecard', data: { hubId: 'coord-login', sourceId: 'indeed', persistedProgress: { status: 'blocked', warning: { code: 'login-required', severity: 'block', action: 'login-platform' } } } },
+        { id: 'card-gd', type: 'jobsourcecard', data: { hubId: 'coord-login', sourceId: 'glassdoor', persistedProgress: { status: 'blocked', warning: { code: 'captcha', severity: 'block', action: 'open-external', resumeState: { mode: 'retry-later' } } } } },
+        { id: 'card-di', type: 'jobsourcecard', data: { hubId: 'coord-login', sourceId: 'dice', persistedProgress: { status: 'done' } } },
+      ];
+      const report = generateMarkdown({ description: 'continuation', filterCode: 'FULL', nodes, edges: [], drawings: [], frontEndState: {}, nodeInternals: [], nodeComponentStates: [], eventLogs: [] }).markdown;
+      const section = report.slice(report.indexOf('## Job Source Warning Reconciliation'));
+      assert.match(section, /warning `indeed` · login-required · block · .* · action login-platform · continuation=resume \(native-login\)$/m);
+      assert.match(section, /warning `linkedin` · login-required · block · .* · action login-platform · continuation=none$/m);
+      assert.match(section, /warning `glassdoor` · captcha · block · .* · action none · continuation=resume \(unrecognized mode\)$/m);
+      assert.match(section, /warning `dice` · partial · warn · .* · action none · continuation=resume \(no mode\)$/m);
+      assert.match(section, /card `indeed` · status blocked · warning login-required\/block · action login-platform · continuation=none$/m);
+      assert.match(section, /card `glassdoor` · status blocked · warning captcha\/block · action open-external · continuation=resume \(retry-later\)$/m);
+      assert.match(section, /card `dice` · status done · warning none$/m, 'a card with no warning states no warning facts');
+      for (const leaked of ['secret role query', 'secure.indeed.example', 'secret evidence', 'free text action', 'made-up mode']) {
+        assert.ok(!section.includes(leaked), `${leaked} stays out of the section`);
+      }
+    },
+  },
+  {
     name: 'coordinator report: FULL and COORDINATOR reports carry the section, an unrelated code does not, and the code is known',
     async run() {
       const { nodes, edges } = canvas();
@@ -189,7 +252,14 @@ export default [
       assert.deepEqual(redacted.data.lastRunSavings, { complete: true });
       const hook = read('shared/src/hooks/useIssueReporter.js');
       assert.ok(hook.includes("isJobSearchRunOwnerType(node?.type)"), 'recovery owners include a Coordinator');
-      assert.ok(read('apps/job-search/src/nodes/JobCoordinatorNode.jsx').includes('jobRecoveryOffer'), 'the Coordinator registers its recovery offer state');
+      const coordinatorSource = read('apps/job-search/src/nodes/JobCoordinatorNode.jsx');
+      assert.ok(coordinatorSource.includes('jobRecoveryOffer'), 'the Coordinator registers its recovery offer state');
+      // The report explains a found offer that is not shown, using allowlisted codes only.
+      assert.ok(coordinatorSource.includes("!resumeFound && 'no-offer'")
+        && coordinatorSource.includes("resumeFound && !resumeVisible && 'hub-not-idle'")
+        && coordinatorSource.includes("resumeVisible && data.locked && 'controls-locked'")
+        && coordinatorSource.includes('resumeBlockedBy: actionBlockedBy')
+        && coordinatorSource.includes('finishBlockedBy: actionBlockedBy'), 'the Coordinator says why resume and finish are held back');
     },
   },
   {

@@ -9,6 +9,8 @@ import { normalizeCompletionTimestamp } from '../../../../../shared/src/utils/co
 import { buildSourceCoverageCommitPatch, sourcesWithoutDateProgress } from '../../../../../shared/src/utils/jobSearchSourceCoverage.js';
 import { jobSearchDateDiagnosticPatch } from '../../../../../shared/src/utils/jobSearchDateDiagnostics.js';
 
+const COLLECTION_DISPOSITIONS = new Set(['full', 'user-finished-partial', 'unfinished-sources']);
+
 const queryKey = (text) => String(text || '').normalize('NFC').replace(/\s+/gu, ' ').trim().toLowerCase();
 
 /**
@@ -39,6 +41,8 @@ export function memberPendingCoverage(pending, snapshot, local) {
     careerSnapshotId: snapshot?.careerSnapshotId || null,
     collectionStartedAt: pending.collectionStartedAt,
     collectionCompletedAt: pending.collectionCompletedAt,
+    // How the run's collection ended, for the member's date history only.
+    collectionDisposition: COLLECTION_DISPOSITIONS.has(pending.collectionDisposition) ? pending.collectionDisposition : null,
     completedSourceIds,
     sourceQueryProgress,
     locationKey: local?.locationKey || '',
@@ -85,11 +89,32 @@ export function buildMemberCoveragePatch({ memberData, memberId, snapshot, local
   }
   // Observation only (never read by admission or window selection): what this commit did to the
   // member's dates, kept in the same saved history a bug report prints for a Job Search.
+  // The collection facts come from the run's staged record; a disposition it did not save is
+  // 'full' only when a full collection's completion was staged, otherwise it stays 'unknown'.
+  // A staged 'full' that this commit did not treat as full is not asserted.
+  const stagedDisposition = memberPending.collectionDisposition
+    || (COLLECTION_DISPOSITIONS.has(completion?.collectionDisposition) ? completion.collectionDisposition : null);
+  const collectionDisposition = stagedDisposition === 'full' && !fullCollection
+    ? 'unknown'
+    : stagedDisposition || (fullCollection && completion ? 'full' : 'unknown');
+  const collectionStartedAt = normalizeCompletionTimestamp(completion?.collectionStartedAt)
+    ?? normalizeCompletionTimestamp(memberPending.collectionStartedAt);
+  const collectionCompletedAt = normalizeCompletionTimestamp(completion?.collectionCompletedAt)
+    ?? normalizeCompletionTimestamp(memberPending.collectionCompletedAt);
+  const collectionKnown = collectionDisposition !== 'unknown' || collectionStartedAt != null || collectionCompletedAt != null;
   Object.assign(patch, jobSearchDateDiagnosticPatch(memberData, {
     event: 'finalization',
     runId: memberPending.runId || null,
     reason: fullCollection && completion ? 'completion-committed' : fullCollection ? 'missing-pending-completion' : 'partial-collection',
     nextData: { ...memberData, ...patch },
+    ...(collectionKnown ? {
+      searchResult: {
+        collectionDisposition,
+        hasUnfinishedSources: collectionDisposition === 'unfinished-sources',
+        collectionStartedAt,
+        collectionCompletedAt,
+      },
+    } : {}),
   }));
   return patch;
 }
@@ -162,12 +187,17 @@ export function buildStagedCollectionPatch(searchResult, { runId, careerSnapshot
     ?? normalizeCompletionTimestamp(searchResult?.searchWindow?.startTimestamp)
     ?? collectionCompletedAt;
   const partial = searchResult?.collectionDisposition === 'user-finished-partial' || searchResult?.hasUnfinishedSources === true;
+  // Kept for each member's date history: how this collection ended.
+  const collectionDisposition = searchResult?.collectionDisposition === 'user-finished-partial'
+    ? 'user-finished-partial'
+    : partial ? 'unfinished-sources' : 'full';
   const pendingSourceCoverage = Array.isArray(searchResult?.completedSourceIds)
     ? {
       runId,
       careerSnapshotId,
       collectionStartedAt,
       collectionCompletedAt,
+      collectionDisposition,
       completedSourceIds: searchResult.completedSourceIds,
       sourceQueryProgress: searchResult.sourceQueryProgress || null,
       // Each member's own location and read context are applied at commit.
@@ -194,6 +224,7 @@ export function buildStagedCollectionPatch(searchResult, { runId, careerSnapshot
       careerSnapshotId,
       collectionStartedAt,
       collectionCompletedAt,
+      collectionDisposition,
       searchWindow: searchResult?.searchWindow && typeof searchResult.searchWindow === 'object' ? searchResult.searchWindow : null,
     },
     ...(pendingSourceCoverage ? { pendingSourceCoverage } : {}),

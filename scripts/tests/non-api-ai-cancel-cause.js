@@ -1,7 +1,8 @@
 import nodeAssert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { abortNodeTasksAndWait, cancellationError, handleSafe } from '../../shared/electron/ipc/ipcUtils.js';
-import { __allowDurableTaskIdsForTests, _resetNonApiAiHandoffLifecycle, getNonApiAiHandoffLifecycleSnapshot } from '../../shared/electron/ipc/nonApiAi.js';
+import { CANCEL_CAUSE_LABELS } from '../../shared/electron/ipc/jobs/analysisStore.js';
+import { SAFE_NON_API_AI_CANCEL_CAUSES, __allowDurableTaskIdsForTests, _resetNonApiAiHandoffLifecycle, getNonApiAiHandoffLifecycleSnapshot } from '../../shared/electron/ipc/nonApiAi.js';
 import {
   buildNonApiAiHandoffLifecycleMarkdown,
   ipcMain,
@@ -11,7 +12,7 @@ import {
 
 // Synthetic task ids are not in the real task list; keep their durable steps
 // like a production task so each probe handoff behaves exactly like a real one.
-__allowDurableTaskIdsForTests(['test-cancel-cause-official', 'test-cancel-cause-unknown', 'test-cancel-cause-node-deleted']);
+__allowDurableTaskIdsForTests(['test-cancel-cause-official', 'test-cancel-cause-unknown', 'test-cancel-cause-node-deleted', 'test-cancel-cause-user-stopped']);
 
 /**
  * Leave one local handoff pending on `nodeId`, then cancel it with the exact
@@ -115,6 +116,31 @@ export default [
         'the Node deleted sentinel still infers a deleted node when nothing named the cause');
       nodeAssert.equal(cancelledByCause.unknown, 0, 'an inferable deletion is not left unexplained');
       nodeAssert.match(markdown, /\*\*cancelled\(node-deleted\)\*\* in /u, 'the receipt names the deleted node');
+    },
+  },
+  {
+    name: 'non-API AI: a Job Search Stop records user-stopped, never unknown',
+    run: async () => {
+      const { snapshot, markdown } = await cancelPendingHandoff({
+        cause: 'user-stopped',
+        nodeId: 'cancel-cause-user-stopped-node',
+        windowId: 9_404,
+        task: 'test-cancel-cause-user-stopped',
+      });
+      const cancelledByCause = snapshot.aggregate.cancelledByCause;
+      nodeAssert.equal(cancelledByCause['user-stopped'], 1, 'the Stop is the cause counted for the handoff');
+      nodeAssert.equal(cancelledByCause.unknown, 0, 'a search-run Stop is never demoted to unknown');
+      nodeAssert.equal(cancelledByCause['node-deleted'], 0, 'no card was deleted');
+      nodeAssert.match(markdown, /\*\*cancelled\(user-stopped\)\*\* in /u, 'the receipt names the Stop');
+      nodeAssert.match(markdown, /user-stopped=1/u, 'the aggregate lists the Stop count');
+    },
+  },
+  {
+    name: 'non-API AI: every search-run cancel cause label is a recognised handoff cancel cause',
+    run: () => {
+      const missing = Object.keys(CANCEL_CAUSE_LABELS).filter(cause => !SAFE_NON_API_AI_CANCEL_CAUSES.includes(cause));
+      nodeAssert.deepEqual(missing, [],
+        'a cause in CANCEL_CAUSE_LABELS must also be in SAFE_NON_API_AI_CANCEL_CAUSES, or its handoffs are counted as unknown');
     },
   },
 ];

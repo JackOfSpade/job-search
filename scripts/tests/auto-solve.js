@@ -568,4 +568,17 @@ export default [
       await waitFor(() => latest().running === false, 'driver finished');
     }),
   },
+  {
+    name: 'Indeed needs-login: Auto-Solve presses it, resumes when signed in, and parks otherwise (bug report 2026-12-06)',
+    async run() {
+      const needsLogin = { sourceId: 'indeed', code: 'needs-login', severity: 'block', resumeState: { mode: 'native-login', remainingQueries: ['q'] } };
+      assert.equal(autoSolveNextAction(needsLogin, null, NOW).action, 'solve', 'a sign-in with a continuation is pressed, not parked up front');
+      assert.equal(autoSolveAfterSolve({ outcome: 'needs-person', sourceState: null, now: NOW }).state, 'needs-you');
+      const source = await fs.readFile(new URL('../../apps/job-search/electron/ipc/jobs/recoveryHandlers.js', import.meta.url), 'utf8');
+      const shortcut = source.indexOf("Auto-Solve found Indeed signed in (session cookie present)");
+      const park = source.indexOf('Auto-Solve left Indeed for the person');
+      assert.ok(shortcut > 0 && park > shortcut, 'the session-cookie check runs before the park');
+      assert.ok(source.includes("readPlatformAuthCookieState('indeed')"), 'it reads Indeed\'s own folder');
+    },
+  },
 ];

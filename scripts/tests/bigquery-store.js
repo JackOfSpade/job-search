@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   bigQueryDedupKey,
+  bigQueryRowLine,
+  bigQueryTimeInRange,
   buildBigQueryRow,
   configureBigQueryOutbox,
   countBigQueryOutboxRows,
@@ -11,13 +13,14 @@ import {
   flushBigQueryBuffer,
   flushBigQueryOutbox,
   readBigQueryOutboxState,
+  setBigQueryOutboxLogger,
   stableStringify,
 } from '../../shared/electron/bigquery/bigQueryOutbox.js';
 import { fileRows, jobsHistoryRows, listingStreamRows, mirrorListingStreamRecords, parseCsv, startBigQueryMirror, stopBigQueryMirror } from '../../shared/electron/bigquery/bigQueryMirror.js';
 import { spawn } from 'node:child_process';
 import { AI_REPLAY_MIRROR_PER_TASK_PER_DAY, boardListingEntries, mirrorAiReplaySample, mirrorRoleScreenVerdicts, roleScreenVerdictEntries, researchCacheEntries } from '../../shared/electron/bigquery/bigQueryStoreHooks.js';
 import { BIGQUERY_TABLES, dedupViewSql } from '../../shared/electron/bigquery/bigQueryTables.js';
-import { createBigQueryClient } from '../../shared/electron/bigquery/bigQueryClient.js';
+import { createBigQueryClient, loadFailureMessage } from '../../shared/electron/bigquery/bigQueryClient.js';
 import { runBigQueryBackfill } from '../../shared/electron/bigquery/bigQueryBackfill.js';
 import { onArchiveAppend, queryListingArchive, queryListingArchiveSnapshot, queryListingCoverage, ARCHIVE_APPEND_MAX_RECORDS } from '../../shared/electron/bigquery/listingArchiveStore.js';
 import { appendJobListingStreamRecords } from '../../shared/electron/ipc/jobListingStream.js';
@@ -591,11 +594,18 @@ export default [{
         async load({ filePath, jobId, maxBadRecords }) {
           loads.push({ name: path.basename(filePath), jobId, maxBadRecords });
           if (filePath.includes('a-bad')) throw Object.assign(new Error('JSON parsing error'), { permanent: true });
-          if (filePath.includes('b-skipbad') && !maxBadRecords) throw Object.assign(new Error('invalid row'), { permanent: true });
+          if (filePath.includes('b-skipbad') && !maxBadRecords) throw Object.assign(new Error('too many errors — JSON parsing error in row starting at position 9'), { permanent: true, rowErrors: ['JSON parsing error in row starting at position 9'] });
           return { ok: true, badRecords: filePath.includes('b-skipbad') ? 1 : 0 };
         },
       };
-      const result = await flushBigQueryOutbox({ loader });
+      const warnings = [];
+      setBigQueryOutboxLogger({ warn: m => warnings.push(m) });
+      let result;
+      try { result = await flushBigQueryOutbox({ loader }); } finally { setBigQueryOutboxLogger(null); }
+      const skipLine = warnings.find(m => m.includes('b-skipbad'));
+      assert.match(skipLine, /loaded 0 of 1 rows of records and skipped 1 unreadable row\(s\): JSON parsing error in row starting at position 9$/, 'a skip-bad load is not logged as a failure');
+      assert.doesNotMatch(skipLine, /could not be loaded/);
+      assert.match(warnings.find(m => m.includes('a-bad')), /could not be loaded: JSON parsing error/, 'a batch moved to failed\/ keeps the failure wording');
       assert.equal(result.error, undefined);
       assert.equal(result.loadedBatches, 2, 'the batch after the bad one still loads');
       assert.equal(result.failedBatches, 1);
@@ -606,7 +616,7 @@ export default [{
       assert.deepEqual(fs.readdirSync(path.join(outbox, 'failed')), ['records__2026-11-26T00-00-00-000Z__a-bad.ndjson'], 'kept aside for diagnosis, inside its cap');
       const state = await readBigQueryOutboxState();
       assert.equal(state.failedBatches.length, 2, 'both problems are recorded');
-      assert.ok(state.failedBatches.some(entry => entry.loadedSkippingBadRows));
+      assert.ok(state.failedBatches.some(entry => entry.loadedSkippingBadRows && entry.badRecords === 1));
       const again = await flushBigQueryOutbox({ loader });
       assert.equal(again.loadedBatches + again.failedBatches, 0, 'the failed batch is not retried forever');
     });
@@ -779,8 +789,34 @@ export default [{
     const invalid = createBigQueryClient({ destination: { projectId: 'p', datasetId: 'd', location: 'US' }, bigquery: fakeBigQuery(() => [{ id: 'j2' }]) });
     await assert.rejects(invalid.load({ table: 'records', filePath: '/x', jobId: 'j2' }), error => error.permanent === true && /row 1/.test(error.message));
 
+    // BigQuery repeats errorResult as errors[0]; the row-level error comes right after it.
+    const head = 'Error while reading data, error message: JSON table encountered too many errors, giving up. Rows: 6905; errors: 1.';
+    const rowError = 'Error while reading data, error message: JSON parsing error in row starting at position 5967562: Unexpected token';
+    const repeated = loadFailureMessage({ reason: 'invalid', message: head }, [
+      { message: head },
+      { message: 'Error while reading data, error message: JSON processing encountered too many errors, giving up. Rows: 6905; errors: 1; max bad: 0; error percent: 0' },
+      { message: rowError },
+    ]);
+    assert.equal(repeated.message.split(head).length, 2, 'the errorResult sentence appears once');
+    assert.ok(repeated.message.startsWith(`${head} — ${rowError} | `), 'the row-level error comes first in the detail');
+    assert.deepEqual(repeated.rowErrors, [rowError]);
+    jobs.set('j4', { status: { state: 'DONE', errorResult: { reason: 'invalid', message: head }, errors: [{ message: head }, { message: rowError }] } });
+    const rowLevel = createBigQueryClient({ destination: { projectId: 'p', datasetId: 'd', location: 'US' }, bigquery: fakeBigQuery(() => [{ id: 'j4' }]) });
+    await assert.rejects(rowLevel.load({ table: 'records', filePath: '/x', jobId: 'j4' }), error => error.permanent === true && error.rowErrors?.[0] === rowError);
+
     jobs.set('j3', { status: { state: 'DONE', errorResult: { reason: 'backendError', message: 'try later' } } });
     const backend = createBigQueryClient({ destination: { projectId: 'p', datasetId: 'd', location: 'US' }, bigquery: fakeBigQuery(() => [{ id: 'j3' }]) });
     await assert.rejects(backend.load({ table: 'records', filePath: '/x', jobId: 'j3' }), error => !error.permanent && error.retryWithNewJobId === true);
+  },
+}, {
+  name: 'rows BigQuery would refuse are cleaned before they are written (bug report 2026-12-06)',
+  run: async () => {
+    const line = bigQueryRowLine({ dedup_key: 'k', record: { title: `cut emoji ${'\u{1F600}'.slice(0, 1)}`, ok: 'é' } });
+    assert.ok(!line.includes('\\ud83d'), 'no lone surrogate escape reaches the outbox');
+    assert.equal(JSON.parse(line).record.title, 'cut emoji \uFFFD');
+    assert.equal(JSON.parse(line).record.ok, 'é');
+    assert.ok(bigQueryTimeInRange(Date.UTC(9999, 11, 31)) && !bigQueryTimeInRange(Date.UTC(10000, 0, 1)) && !bigQueryTimeInRange(-1));
+    const row = buildBigQueryRow('records', { identity: { n: 1 }, recordedAt: 1_700_000_000_000_000, columns: { store: 'test', record_id: '1', payload: {} } });
+    assert.ok(/^\d{4}-/.test(row.recorded_at), 'a microsecond time falls back to now instead of a year BigQuery cannot read');
   },
 }];

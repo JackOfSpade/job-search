@@ -2,7 +2,7 @@
 // Indeed resume plan, Glassdoor buckets), the query fan-out and HTTP-source fetcher,
 // job location resolution, egress-IP and abortable-delay utilities, locked LinkedIn
 // enrichment and the cooldown probe.
-import { sanitizeJobSearchSourceWindows, sanitizeJobSearchWindow } from '../../../../../shared/electron/ipc/jobRunStaging.js';
+import { computeResumeStartPagesByQuery, sanitizeJobSearchSourceWindows, sanitizeJobSearchWindow } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { normalizeJobSearchInitialLookbackDays, providerLookbackDaysForStart, resolveJobSearchDateWindow, startOfLocalDay } from '../../../../../shared/src/utils/jobSearchDateWindow.js';
 import { withSharedProfileLock } from '../../../../../shared/electron/ipc/sharedProfileLock.js';
 import { resetManualScraperTelemetry } from '../browser/manualScraper.js';
@@ -19,7 +19,7 @@ import { makeJobPageStop } from '../jobPageStop.js';
 import { resolveIndeedPageBudgets } from '../../extractors/indeedBrowser.js';
 import { getJobsSettings } from '../../../../../shared/electron/ipc/settings.js';
 import { isJobOperationSupersededError } from '../../../../../shared/electron/ipc/jobs/analysisStore.js';
-import { foldPairProvenance, stampPairProvenance } from './coordinatorRun.js';
+import { buildCoordinatorContext, foldPairProvenance, pairSourceEligibility, restrictPlanToEligible, stampPairProvenance } from './coordinatorRun.js';
 export { resolveJobSearchLocation } from '../../../../../shared/electron/ipc/jobs/searchLocation.js';
 
 const DEFAULT_MAX_AGE_DAYS = 21;
@@ -919,6 +919,56 @@ export function selectIndeedResumePlan(queries, resumePlans, collectionLimits = 
     }),
     pageBudgets: indexes.map(index => originalBudgets[index]),
   };
+}
+
+/**
+ * The Indeed card state for a source that needs a sign-in before it can walk
+ * its unfinished queries: the same plan the run's own Indeed pass would walk
+ * (terminal slots left out, each query from its own durable page, pairs Indeed
+ * does not serve left out by `keep`). The card's "Log in" opens the sign-in
+ * window and then walks this plan; a bare login action only signed in and left
+ * the source blocked. Null when no query is left to walk.
+ */
+export function indeedNativeLoginResumeState(queries, resumePlans, collectionLimits = null, pairPageLimits = null, keep = null) {
+  const selected = selectIndeedResumePlan(queries, resumePlans, collectionLimits, pairPageLimits);
+  const plan = typeof keep === 'function' ? restrictPlanToEligible(selected, keep) : selected;
+  if (plan.indexes.length === 0) return null;
+  return {
+    mode: 'native-login',
+    remainingQueries: plan.queries,
+    startPage: plan.startPages[0] || 0,
+    startPages: plan.startPages,
+    pageBudgets: plan.pageBudgets,
+    queryIndexes: plan.indexes,
+  };
+}
+
+/**
+ * The same continuation, rebuilt from a Coordinator run's durable manifest: its
+ * frozen pairs and members, and Indeed's per-query ledger. For an Indeed card
+ * saved before its login warning carried a continuation. Null when the
+ * manifest has no Coordinator pairs or Indeed has no query left to walk.
+ */
+export function indeedNativeLoginResumeStateFromManifest(manifest) {
+  const inputs = manifest?.inputs && typeof manifest.inputs === 'object' ? manifest.inputs : null;
+  if (!inputs) return null;
+  const built = buildCoordinatorContext({
+    members: inputs.members,
+    queries: inputs.queries,
+    queryLocations: inputs.queryLocations,
+    queryCountries: inputs.queryCountries,
+    queryMembers: inputs.queryMembers,
+  });
+  if (built.error || !built.ctx) return null;
+  const { ctx } = built;
+  const eligibility = pairSourceEligibility(['indeed'], ctx.locations);
+  return indeedNativeLoginResumeState(
+    ctx.queries,
+    computeResumeStartPagesByQuery(manifest.sources?.indeed, ctx.queries),
+    inputs.collectionLimits || null,
+    ctx.pairPageLimits,
+    index => eligibility.eligible('indeed', index),
+  );
 }
 
 // Fan-out a single-query fetcher across all queries, merge and deduplicate by

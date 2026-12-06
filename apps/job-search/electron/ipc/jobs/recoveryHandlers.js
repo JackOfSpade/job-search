@@ -11,7 +11,7 @@ import { buildJobAnalysisSnapshot } from '../../../../../shared/electron/ipc/job
 import { canPerformJobSourceAction, canWriteJobResolveTelemetry, jobSourceActionAuthorization, nativeChallengeTerminalDisposition, nextResolvePassTrail, recordJobSourceProgress, recordJobSourceResolvePass, recordJobSourceResumeAttempt, recordLinkedinEnrichPass, recordLinkedinResolveAttempt, recordResolveMergeOutcome, recordResumeAttemptTelemetry, recordSourceResolvedAfterGather, summarizeIndeedResumeEnrichment, syncIndeedSessionStatusFromScrape } from '../../../../../shared/electron/ipc/jobs/telemetry.js';
 import { createOfficialPostingRecoveryPassResolver } from '../../../../../shared/electron/ipc/officialPostingService.js';
 import { dedupAgainstHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
-import { effectiveJobSearchWindow, getEgressIp, runCooldownProbe } from './collection.js';
+import { effectiveJobSearchWindow, getEgressIp, indeedNativeLoginResumeStateFromManifest, runCooldownProbe } from './collection.js';
 import { enrichLinkedInDescriptionsBrowser, fetchLinkedInJobs } from '../../extractors/apiExtractors.js';
 import { appendNewSourceRows, linkedInWalkResumePlan, runLinkedInWalkResume } from './linkedInWalkResume.js';
 import { stampPairProvenance } from './coordinatorRun.js';
@@ -26,14 +26,35 @@ import { loadAppliedListingKeys } from '../../../../../shared/electron/ipc/saved
 import { logger } from '../../../../../shared/electron/logger.js';
 import { normalizeJobCollectionLimits } from '../../../../../shared/src/utils/jobCollectionLimits.js';
 import { normalizeJobsMarkup, repairJobsMojibake } from '../../../../../shared/src/utils/textEncoding.js';
-import { openCaptchaResolveWindow, openNativeIndeedChallengeWindow } from '../../../../../shared/electron/ipc/browser/authWindows.js';
+import { openCaptchaResolveWindow, openNativeIndeedChallengeWindow, readPlatformAuthCookieState } from '../../../../../shared/electron/ipc/browser/authWindows.js';
 import { readStatusCache, runPlatformLoginFlow } from '../../../../../shared/electron/ipc/accounts.js';
-import { readRunState, recordSourcePage } from '../../../../../shared/electron/ipc/jobRunStaging.js';
+import { markSourceStatus, readRunState, recordSourcePage } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { reconcileGlassdoorSalaryFromDescription } from '../../../src/utils/jobSalaryReconciliation.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { loadCoordinatorHistory, loadSoloSeenHistory, partitionCoordinatorSeen } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
 import { withSharedProfileLock } from '../../../../../shared/electron/ipc/sharedProfileLock.js';
 import { withProfileLock } from '../../../../../shared/electron/ipc/platformProfiles.js';
+
+/**
+ * Mark a source 'done' in the run ledger after a Solve walked every planned
+ * query and ended clean. The search left the source 'blocked', and only this
+ * Solve knows it recovered; without the write, Stop scrape warned that the
+ * source "stopped on a block or error" and a resume re-scoped it. A false
+ * result (the run moved on, or another operation owns it) is only logged.
+ */
+async function markSolvedSourceDone(canvasFilePath, sourceId, { jobRunId, nodeId, operationAuthority }) {
+  if (!canvasFilePath || !jobRunId) return false;
+  try {
+    const marked = await markSourceStatus(canvasFilePath, sourceId, 'done', Date.now(), {
+      expectedRunId: jobRunId, nodeId, expectedOperationAuthority: operationAuthority, recoveryDisposition: null,
+    });
+    if (marked !== true) logger.info(`[Jobs][${nodeId}] ${sourceId} Solve finished, but the run ledger did not record the source as done`);
+    return marked === true;
+  } catch (error) {
+    logger.warn(`[Jobs][${nodeId}] ${sourceId} Solve finished, but the source could not be recorded as done — ${error?.message || error}`);
+    return false;
+  }
+}
 
 /** Seen-history dedup for a Coordinator run, in the `{ kept, removed, samples }` shape `dedupAgainstHistory` returns. */
 function coordinatorSeenPartition(rows, members, history) {
@@ -454,6 +475,7 @@ export function registerRecoveryHandlers(ctx) {
             if (foundMs != null) {
               if (canWriteTelemetry()) clearLinkedInCeiling();
               logger.info(`[Jobs][${nodeId}] Cooldown probe FOUND: guest wall clears after ~${Math.round(foundMs / 60000)}m idle on the same IP/browser.`);
+              if (walkComplete) await markSolvedSourceDone(canvasFilePath, 'linkedin', { jobRunId, nodeId, operationAuthority });
               sendProgress({ nodeId, sourceId: 'linkedin', count: merged.length, status: 'done' });
               return { resolved: true, items: scoringMerged, replaceSourceItems: true, nextBlockedUrl: null, walkComplete };
             }
@@ -620,6 +642,7 @@ export function registerRecoveryHandlers(ctx) {
             // tail, so it must retire its own sources-blocked stage entry.
             recordSourceResolvedAfterGather('linkedin');
           }
+          if (walkComplete) await markSolvedSourceDone(canvasFilePath, 'linkedin', { jobRunId, nodeId, operationAuthority });
           sendProgress({ nodeId, sourceId: 'linkedin', count: items.length, status: 'done' });
           return { resolved: true, items: scoringItems, replaceSourceItems: true, nextBlockedUrl: null, walkComplete, unreadListings: unreadListingsOf(items) };
         } else if (allLinkedIn.length > 0) {
@@ -633,6 +656,7 @@ export function registerRecoveryHandlers(ctx) {
             clearLinkedInCeiling();
             recordSourceResolvedAfterGather('linkedin');
           }
+          if (walkComplete) await markSolvedSourceDone(canvasFilePath, 'linkedin', { jobRunId, nodeId, operationAuthority });
           sendProgress({ nodeId, sourceId: 'linkedin', count: allLinkedIn.length, status: 'done' });
           return { resolved: true, items, replaceSourceItems: true, nextBlockedUrl: null, walkComplete, unreadListings: unreadListingsOf(allLinkedIn) };
         } else {
@@ -1600,6 +1624,23 @@ export function registerRecoveryHandlers(ctx) {
       recordResumeAttempt(sourceId, attemptMode, 'blocked', 'source disabled');
       return { resolved: false, disabled: true, items: [] };
     }
+    // An older login card carries no query plan: read what Indeed still owes
+    // from this run's own manifest (its frozen pairs and Indeed's ledger).
+    if (resumeState?.fromRunLedger === true && !(Array.isArray(resumeState.remainingQueries) && resumeState.remainingQueries.length > 0)) {
+      let ledgerState = null;
+      try {
+        const runState = await readRunState(canvasFilePath, Date.now(), { nodeId });
+        if (runState?.manifest?.runId === jobRunId) ledgerState = indeedNativeLoginResumeStateFromManifest(runState.manifest);
+      } catch (error) {
+        logger.warn(`[Jobs][${nodeId}] Indeed Continue could not read its run ledger: ${error?.message || error}`);
+      }
+      if (!ledgerState) {
+        recordResumeAttempt(sourceId, attemptMode, 'blocked', 'no unfinished Indeed queries in the run ledger');
+        return { resolved: false, items: [] };
+      }
+      logger.info(`[Jobs][${nodeId}] Indeed Continue rebuilt ${ledgerState.remainingQueries.length} unfinished queries from the run ledger`);
+      resumeState = { ...ledgerState, mode: resumeState.mode || ledgerState.mode };
+    }
     if (resumeState?.mode === 'retry-descriptions') {
       const retryRows = Array.isArray(resumeState.jobs) ? resumeState.jobs : [];
       if (retryRows.length === 0) {
@@ -1723,6 +1764,19 @@ export function registerRecoveryHandlers(ctx) {
       if (Date.now() - indeedLoginStamp.confirmedAt < RECENT_INDEED_LOGIN_MS) {
         logger.info(`[Jobs][${nodeId}] Indeed login already completed ${Math.round((Date.now() - indeedLoginStamp.confirmedAt) / 1000)}s ago — resuming without opening a second window`);
         recordResumeAttempt(sourceId, attemptMode, 'logged-in', 'reused the login completed moments earlier');
+        effectiveResumeState = { ...effectiveResumeState, mode: null };
+      }
+    }
+    // A person may already have signed in (from the card or Settings) after
+    // the run marked Indeed logged out. Auto-Solve then needs no window: the
+    // session cookie in Indeed's own folder is the same proof the scrape's
+    // preflight uses, and a dead one only brings the needs-login card back,
+    // which the no-progress rule bounds. A manual press still opens the window.
+    if (autoSolve === true && effectiveResumeState.mode === 'native-login') {
+      const cookie = await readPlatformAuthCookieState('indeed').catch(() => ({ known: false, present: false }));
+      if (cookie?.known && cookie.present) {
+        logger.info(`[Jobs][${nodeId}] Auto-Solve found Indeed signed in (session cookie present) — resuming without a login window`);
+        recordResumeAttempt(sourceId, attemptMode, 'logged-in', 'auto-solve: Indeed session cookie present');
         effectiveResumeState = { ...effectiveResumeState, mode: null };
       }
     }
@@ -2112,6 +2166,10 @@ export function registerRecoveryHandlers(ctx) {
     // its terminal state intact while recording the source card's actual resume
     // result in the durable event trail and live renderer progress.
     const resumeStatus = warning?.severity === 'info' ? 'skipped' : warning ? 'error' : 'done';
+    // Every planned query is finished and the pass ended clean: the source is done.
+    if (resolved && walkComplete && resumeStatus === 'done') {
+      await markSolvedSourceDone(canvasFilePath, sourceId, { jobRunId, nodeId, operationAuthority });
+    }
     const resumeProgress = {
       nodeId,
       sourceId,

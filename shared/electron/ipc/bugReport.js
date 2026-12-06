@@ -8,19 +8,19 @@ import path from 'path';
 import os from 'os';
 
 import { handleSafe, snapshotActiveNodeTasks } from './ipcUtils.js';
-import { getJobLoginPlatforms, getSharedProfileReservationInfo, getStealthBrowserInfo, getBrowserProfileDiagnostics } from './stealthBrowser.js';
+import { getJobLoginPlatforms, getSharedProfileReservationInfo, getStealthBrowserInfo, getBrowserProfileDiagnostics, platformProfileDirPath } from './stealthBrowser.js';
 import { getManualScraperTelemetry } from './browser/manualScraper/scrapeTelemetry.js';
 import { getLaunchCollisions } from './browserLaunchTelemetry.js';
 import { browserTabRestoreDiagnosticsMarkdown } from './browser/tabRestoreState.js';
 import { getStatusCacheSync, getVerifyTimingSummary } from './accounts.js';
 import { getRecentLogs } from '../logger.js';
-import { getJobsTelemetry, getJobsTelemetryForReport } from './jobs/telemetry.js';
+import { getJobsTelemetry, getJobsTelemetryForReport, SOURCE_RUN_RESUME_MODES } from './jobs/telemetry.js';
 import { getSharedProfileLockSnapshot } from './sharedProfileLock.js';
 import { getBudgetSnapshot } from './scrapeBudget.js';
 import { getRateLimiterSnapshot } from './rateLimiter.js';
 import { getKnownTaskIds, taskModelRoutingSnapshot } from './llm.js';
 import { getNonApiAiHandoffLifecycle } from './nonApiAi.js';
-import { buildWindowSizeLine, clipReportText, closeReportDiagnostic, projectReportDiagnostic, reportCorrelationDigest, redactReportLogSecrets, redactReportPath, reportBrowserBuildLabel, redactReportLocalPathsInText, redactReportOpaqueIds, redactReportUrl, redactReportUrlsInText, redactReportEventHistoryLine, renderSessionRows, renderSessionTraceBlocks } from './bugReport/helpers.js';
+import { buildWindowSizeLine, clipReportText, closeReportDiagnostic, projectReportDiagnostic, reportCorrelationDigest, redactReportLogSecrets, redactReportPath, reportBrowserBuildLabel, reportBrowserProfileLabel, redactReportLocalPathsInText, redactReportOpaqueIds, redactReportUrl, redactReportUrlsInText, redactReportEventHistoryLine, renderSessionRows, renderSessionTraceBlocks } from './bugReport/helpers.js';
 import { buildMainProcessLogsMarkdown, buildReverseChronologicalLogBlock, eventHistoryHeading, enforceClipboardMarkdownCap } from './bugReport/clipboardCap.js';
 import { buildFilterSummaryMarkdown, codeIncludesFull } from './bugReport/filterSummary.js';
 import { codeIncludesApplicationOutput } from './bugReport/applicationOutput.js';
@@ -273,11 +273,21 @@ export function formatAuthHistoryTruncationNote(selection, label = 'record(s)') 
  * column contract below (and the mislabelled pre-close column it replaces)
  * went unguarded.
  */
-export function buildAuthLifecycleTableMarkdown(history) {
-  // The lifecycle only needs to establish whether each launch had a configured
-  // executable/profile; private path components do not aid that diagnosis.
+// Folder of each known browser profile, so a report can name which one a
+// window used without printing the path.
+function knownBrowserProfileDirs() {
+  const dirs = {};
+  for (const id of ['shared', 'indeed']) {
+    try { dirs[id] = platformProfileDirPath(id); } catch { /* unknown in this build */ }
+  }
+  return dirs;
+}
+
+export function buildAuthLifecycleTableMarkdown(history, profileDirs = knownBrowserProfileDirs()) {
+  // The lifecycle needs which browser build and which profile folder each
+  // launch used; private path components do not aid that diagnosis.
   const execLabel = (value) => reportBrowserBuildLabel(value, '—');
-  const profileLabel = (value) => redactReportPath(value, '—');
+  const profileLabel = (value) => reportBrowserProfileLabel(value, profileDirs, '—');
   const retainedRecords = (Array.isArray(history) ? history : []).filter(Boolean);
   const isLifecycleMode = (item) => item?.mode === 'puppeteer-visible' || item?.mode === 'native-chrome';
   const selection = selectAuthHistoryForReport(retainedRecords.filter(isLifecycleMode));
@@ -1402,6 +1412,25 @@ ${(cardOmitted > 0 || groupOmitted > 0) ? `\n_+ ${[cardOmitted > 0 ? `${cardOmit
  * was nowhere in the report and had to be inferred by differencing the event log
  * across hours. States observations only — it asserts no cause.
  */
+// The card actions a warning can carry instead of the generic Solve/Skip. Any
+// other value prints as `none`, so free text never reaches the report.
+const JOB_SOURCE_WARNING_CARD_ACTIONS = new Set(['login-platform', 'open-external']);
+
+/**
+ * The two fixed facts that decide whether a card can continue after its
+ * button is pressed: which card action the warning carries and whether it
+ * carries a resume state. Fixed codes only; no URLs, queries or evidence.
+ */
+export function jobSourceWarningContinuationFacts(warning) {
+  const action = JOB_SOURCE_WARNING_CARD_ACTIONS.has(warning?.action) ? warning.action : 'none';
+  let continuation = 'none';
+  if (warning?.resumeState && typeof warning.resumeState === 'object') {
+    const mode = typeof warning.resumeState.mode === 'string' ? warning.resumeState.mode : '';
+    continuation = `resume (${SOURCE_RUN_RESUME_MODES.has(mode) ? mode : mode ? 'unrecognized mode' : 'no mode'})`;
+  }
+  return ` · action ${action} · continuation=${continuation}`;
+}
+
 function buildJobSourceWarningReconciliationMarkdown(nodes, sourceCardsByHub, now = Date.now()) {
   // A Coordinator owns its run, its scrapeWarnings and its source cards (their
   // data.hubId is the Coordinator), so it is reconciled exactly like a hub.
@@ -1417,7 +1446,8 @@ function buildJobSourceWarningReconciliationMarkdown(nodes, sourceCardsByHub, no
       const d = card.data || {};
       const p = d.persistedProgress || {};
       return `    - card \`${d.sourceId || '?'}\` · status ${p.status || 'none'}`
-        + ` · warning ${p.warning?.code || 'none'}${p.warning?.severity ? `/${p.warning.severity}` : ''}`;
+        + ` · warning ${p.warning?.code || 'none'}${p.warning?.severity ? `/${p.warning.severity}` : ''}`
+        + (p.warning ? jobSourceWarningContinuationFacts(p.warning) : '');
     });
     const warningRows = warnings.map(w => (
       `    - warning \`${w?.sourceId || '?'}\` · ${w?.code || '?'} · ${w?.severity || '?'}`
@@ -1426,6 +1456,7 @@ function buildJobSourceWarningReconciliationMarkdown(nodes, sourceCardsByHub, no
       // What "Solve all" drives: excludes login/open-external and a hard block still cooling down.
       + ` · auto-solvable ${canAutomaticallyResolveJobSourceWarning(w, now) ? 'yes' : 'no'}`
       + (hardBlockRetryWaitMs(w, now) > 0 ? ` · retry wait ${Math.ceil(hardBlockRetryWaitMs(w, now) / 1000)}s` : '')
+      + jobSourceWarningContinuationFacts(w)
     ));
     // The number the paused-state UI actually prints.
     return [
@@ -1441,7 +1472,9 @@ function buildJobSourceWarningReconciliationMarkdown(nodes, sourceCardsByHub, no
 ## Job Source Warning Reconciliation
 > Observation-only. The paused Job Search / Coordinator UI prints the count of DISTINCT
 > gating \`sourceId\`s in the owner's \`scrapeWarnings\`; each source card separately holds its
-> own copy of its warning. "auto-solvable" is what the Coordinator's "Solve all" would drive. A report of "N sources blocked but every card looks
+> own copy of its warning. "auto-solvable" is what the Coordinator's "Solve all" would drive. "action" is
+> the card action the warning carries (\`none\` = the generic Solve/Skip); "continuation=resume (mode)"
+> means the warning carries a resume state the card's button continues from. A report of "N sources blocked but every card looks
 > settled" is a divergence between these two lists, so both are printed here
 > verbatim. No cause is asserted.
 
@@ -1713,7 +1746,10 @@ ${lookupRows ? `\n- Official posting lookup rows in progress: ${lookupRows} (par
 
 function buildSessionPersistenceMarkdown() {
   let sessionPersistenceMarkdown = '';
-    const profile = getBrowserProfileDiagnostics?.() || {};
+    const profile = getBrowserProfileDiagnostics?.('shared') || {};
+    let indeedProfile = null;
+    try { indeedProfile = getBrowserProfileDiagnostics?.('indeed') || null; } catch { indeedProfile = null; }
+    const profileDirs = knownBrowserProfileDirs();
     const cache = getStatusCacheSync?.() || {};
     const authDiag = getAuthWindowDiagnostics?.() || {};
     const fileLine = (label, entry) => entry?.exists
@@ -1766,20 +1802,26 @@ function buildSessionPersistenceMarkdown() {
 > live query) — \`idle — 0 live pages\` while \`running\` means it holds the shared
 > profile lock but isn't doing anything, the signature of a wake-and-forget call.
 
-- Browser profile: \`${redactReportPath(profile.userDataDir)}\`
+- Browser profile: \`${reportBrowserProfileLabel(profile.userDataDir, profileDirs)}\`
 - Current shared browser: ${currentBrowser.connected ? 'running' : 'stopped'} · generation ${currentBrowser.generation ?? '—'} · executable \`${reportBrowserBuildLabel(currentBrowser.executablePath, '(not launched this process)')}\` · activity: ${formatStealthBrowserActivity(currentBrowser.activity)}
 ${fileLine('Cookies DB', profile.cookies)}
 ${fileLine('Cookies journal', profile.cookiesJournal)}
 ${fileLine('Cookies WAL', profile.cookiesWal)}
 ${fileLine('Local State', profile.localState)}
 ${fileLine('Default/Preferences', profile.preferences)}
+${indeedProfile ? `- Browser profile: \`${reportBrowserProfileLabel(indeedProfile.userDataDir, profileDirs)}\` (Indeed logs in and scrapes here)
+${fileLine('Cookies DB', indeedProfile.cookies)}
+${fileLine('Cookies journal', indeedProfile.cookiesJournal)}
+${fileLine('Cookies WAL', indeedProfile.cookiesWal)}
+${fileLine('Local State', indeedProfile.localState)}
+${fileLine('Default/Preferences', indeedProfile.preferences)}` : '- Indeed profile: could not be read'}
 - In-memory session-cache entries: ${cacheEntries.length}
 - Still sourced from prior-process restore: ${restoredIds.length ? restoredIds.map(id => `\`${id}\``).join(', ') : '(none — every current row is fresh or disconnected)'}
 - Auth cookie present on disk, per platform with a known session cookie (recorded when a survival check ran — confirmed logged-out verify or trusted native login):
 ${authCookiePresenceLines}
 ${indeedPpidCrossReference}
 
-${buildAuthLifecycleTableMarkdown(authDiag.history)}
+${buildAuthLifecycleTableMarkdown(authDiag.history, profileDirs)}
 
 ${buildNativeChallengeSessionMarkdown(authDiag.history)}`;
   return sessionPersistenceMarkdown;

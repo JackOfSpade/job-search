@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   ANOMALY_MODEL, BIGQUERY_COST_SQL, COST_INTERVAL_MS, FREE_QUERY_BYTES, RUN_TELEMETRY_ANOMALY_SQL,
   anomalyWindows, anomalyWorthReporting, bigQueryChecksMarkdown, billingMonth, checkAlerts, costAlert,
-  CHECK_RETRY_MS, checkAlertId, checksDue, createBigQueryChecksStore, currentCheckAlerts, dismissCheckAlert, readAnomalyRows, readCostRow, runDueBigQueryChecks,
+  CHECK_RETRY_MS, checkAlertId, checkedDaysText, checksDue, createBigQueryChecksStore, currentCheckAlerts, dismissCheckAlert, readAnomalyRows, readCostRow, runDueBigQueryChecks,
 } from '../../shared/electron/bigquery/runTelemetryChecks.js';
 import { BIGQUERY_CHECKS_CHANGED_CHANNEL } from '../../shared/electron/ipc/bigQueryChecks.js';
 import { bigQueryCheckToast, createBigQueryCheckToasts } from '../../shared/src/hooks/useBigQueryCheckAlerts.js';
@@ -74,6 +74,16 @@ export default [{
     assert.equal(billingMonth(Date.parse('2026-12-01T05:00:00Z')).monthStart, '2026-11-01', 'the billing month is Pacific time');
   },
 }, {
+  name: 'bigquery checks: the checked days print inclusive of the half-open window, and say when no day was new',
+  run() {
+    assert.equal(checkedDaysText({ targetFrom: '2026-12-04', targetTo: '2026-12-05' }), 'day 2026-12-04');
+    assert.equal(checkedDaysText({ targetFrom: '2026-12-01', targetTo: '2026-12-05' }), 'days 2026-12-01..2026-12-04');
+    assert.equal(checkedDaysText({ targetFrom: '2026-12-05', targetTo: '2026-12-05' }), 'no new days', 'never a backwards range');
+    assert.equal(checkedDaysText({}), 'no new days');
+    const source = read('shared/electron/bigquery/runTelemetryChecks.js');
+    assert.ok(source.includes('series (${checkedDaysText(state.daily)})`'), 'the log line uses the same days');
+  },
+}, {
   name: 'bigquery checks: SQL reads the base table with constant partition bounds before the QUALIFY, pins TimesFM 2.5, and never reads query text out',
   run() {
     const sql = RUN_TELEMETRY_ANOMALY_SQL('`p.d.run_telemetry`');
@@ -126,6 +136,8 @@ export default [{
       const { state } = first;
       assert.deepEqual(state.daily.summary, { from: '2026-11-20', to: '2026-11-27', days: 2, runs: 5, failedRuns: 1, keptListings: 200, listingsSent: 160, aiCalls: 20, aiCostUsd: 0.72, warnings: 2 });
       assert.match(bigQueryChecksMarkdown(state), /last 7 days \(2026-11-20\.\.2026-11-26\): 5 runs/, 'the bug-report line names its days');
+      assert.match(bigQueryChecksMarkdown(state), /\(day 2026-11-26, /, 'the anomaly days exclude today, which the window leaves out');
+      assert.doesNotMatch(bigQueryChecksMarkdown(state), /2026-11-26\.\.2026-11-27/);
       assert.equal(state.daily.anomalies.length, 1);
       assert.equal(state.cost.bytesBilled, 4575985664);
       assert.equal(state.alerts.length, 1, 'one anomaly toast; cost is far under the threshold');

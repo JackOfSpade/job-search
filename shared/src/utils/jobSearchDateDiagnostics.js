@@ -55,9 +55,10 @@ export function jobSearchDateDiagnosticPatch(data, {
   const priorCollection = runId
     ? history.findLast(entry => entry.runId === runId && entry.collectionDisposition !== 'unknown')
     : null;
+  // A caller that already knows the disposition (including 'unknown') passes it as is.
   const collectionDisposition = searchResult
-    ? searchResult.collectionDisposition === 'user-finished-partial'
-      ? 'user-finished-partial'
+    ? DISPOSITIONS.has(searchResult.collectionDisposition)
+      ? searchResult.collectionDisposition
       : searchResult.hasUnfinishedSources === true ? 'unfinished-sources' : 'full'
     : priorCollection?.collectionDisposition || 'unknown';
   const entry = sanitizeEntry({
