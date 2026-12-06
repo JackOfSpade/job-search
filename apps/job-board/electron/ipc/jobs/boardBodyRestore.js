@@ -341,7 +341,7 @@ export function createBoardBodySources({ client, streamRoot = null, streamSpec =
     board,
     archive,
     stream,
-    restore: (rows, { timeoutMs } = {}) => restoreBoardRowBodies(rows, { client, streamSpec, ...(Number.isFinite(timeoutMs) ? { timeoutMs } : {}) }),
+    restore: (rows, { timeoutMs, detailsOnly } = {}) => restoreBoardRowBodies(rows, { client, streamSpec, ...(Number.isFinite(timeoutMs) ? { timeoutMs } : {}), ...(detailsOnly ? { detailsOnly: true } : {}) }),
   };
 }
 
@@ -419,7 +419,7 @@ async function streamVersions(client, store, versions, { timeoutMs }) {
  * row is unavailable when its source no longer holds a text that reproduces
  * its mark. `streamSpec` names the stream store for a row that pins none.
  */
-export async function restoreBoardRowBodies(rows, { client, streamSpec = null, timeoutMs = BOARD_BODY_TRIM_TIMEOUT_MS } = {}) {
+export async function restoreBoardRowBodies(rows, { client, streamSpec = null, timeoutMs = BOARD_BODY_TRIM_TIMEOUT_MS, detailsOnly = false } = {}) {
   const restored = new Map();
   // key → { verdicts, scores }: a stub's verdicts and scores as they were before they were slimmed.
   const details = new Map();
@@ -461,12 +461,14 @@ export async function restoreBoardRowBodies(rows, { client, streamSpec = null, t
           const whole = rebuilt ? boardMemberStubRestoredJob({ ...row, scores: rebuilt.scores, verdicts: rebuilt.verdicts }, whole0) : null;
           if (whole && boardListingMark(whole) === boardStubFetchedMark(row)) {
             details.set(row.key, { verdicts: rebuilt.verdicts, scores: rebuilt.scores });
-            if (nested) textRows.push({ ...row, job: whole });
+            if (nested) { if (!detailsOnly) textRows.push({ ...row, job: whole }); }
             else restored.set(row.key, whole);
           } else unavailable.add(row.key);
         }
       }));
     }
+    // Details only: the Board step above is all that runs; no archive or stream query, nothing marked unavailable here.
+    if (detailsOnly) return;
     const archiveOf = rows => rows.filter(row => row.job.bodyTrim.from?.kind === 'archive' && row.job.bodyTrim.from.recordId);
     const streamOf = rows => rows.filter(row => row.job.bodyTrim.from?.kind === 'stream' && row.job.bodyTrim.from.relPath && row.job.bodyTrim.from.contentSha256
       && (row.job.bodyTrim.from.store || streamSpec?.store));

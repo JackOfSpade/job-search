@@ -5,7 +5,8 @@ import { isLoginPageCopyAntiBot } from '../../shared/electron/ipc/accounts.js';
 import { shouldAutoCloseCaptchaResolveWithoutExtractor } from '../test-dependencies.js';
 // Imported at the source: the shared test-dependencies barrel is edited by
 // other areas, and this helper is only exercised here.
-import { classifyCaptchaResolveEmptyRead, normalizeNativeTabQueryError } from '../../shared/electron/ipc/browser/authWindows.js';
+import { classifyCaptchaResolveEmptyRead, isCaptchaResolveHardBlock, normalizeNativeTabQueryError } from '../../shared/electron/ipc/browser/authWindows.js';
+import { hasManualHardBlockText } from '../../shared/electron/ipc/browser/manualScraper/pageReadiness.js';
 import { getRecentLogs } from '../../shared/electron/logger.js';
 import { buildIndeedReadFailureWarning, readIndeedPageContent } from '../../apps/job-search/electron/extractors/indeedBrowser.js';
 
@@ -1077,6 +1078,46 @@ export default [
       assert(classifyCaptchaResolveEmptyRead({ siteChanged: true, textLength: 1501, emptyMs: 30000, siteChangedMs: 30000 }) === 'site-changed'
         && classifyCaptchaResolveEmptyRead({ siteChanged: true, textLength: 1500, emptyMs: 30000, siteChangedMs: 30000 }) === 'keep-waiting',
         'defaults use the shared 1500-char READINESS.BODY_TEXT_GATE and 30s grace');
+      return { ok: true };
+    },
+  },
+{
+    // Glassdoor's terminal Cloudflare block ("Help Us Protect Glassdoor", ~979
+    // chars, no widget) left the Solve window open for 2.5 hours.
+    name: 'captcha resolve recognises a terminal block page only when no widget, no consent, small body and block copy',
+    run: () => {
+      const block = [
+        'Help Us Protect Glassdoor',
+        'Glassdoor uses advanced security systems to keep our site safe and prevent misuse or unauthorized access. In rare cases, these protections may mistakenly block legitimate activity from real users.',
+        'Please visit our Help Center for more information on how to access Glassdoor.',
+        'We apologize for the inconvenience and appreciate your understanding.',
+        'Ray ID: 9a1b2c3d4e5f6a7b',
+        'Timestamp: 2025-01-01 12:00:00 UTC',
+        'Your IP address: 203.0.113.7',
+        'Cloudflare Location: Toronto',
+        'Requested URL: www.glassdoor.com/Job/jobs.htm',
+        'User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+      ].join('\n').padEnd(979, ' ');
+      assert(block.length === 979, 'fixture mirrors the observed 979-char body');
+      assert(isCaptchaResolveHardBlock({ hits: [], consentVisible: false, bodyText: block, textLength: block.length }) === true,
+        'the Glassdoor block page (no widgets, small body, block copy) is a terminal hard block');
+      assert(isCaptchaResolveHardBlock({ hits: ['turnstile'], consentVisible: false, bodyText: block, textLength: block.length }) === false,
+        'a visible challenge widget means there is something to solve — not a hard block');
+      assert(isCaptchaResolveHardBlock({ hits: [], consentVisible: true, bodyText: block, textLength: block.length }) === false,
+        'a consent overlay holds the window open — not a hard block');
+      const longPosting = `${'help us protect glassdoor '}${'x'.repeat(5000 - 26)}`;
+      assert(longPosting.length === 5000, 'long fixture is 5000 chars');
+      assert(isCaptchaResolveHardBlock({ hits: [], consentVisible: false, bodyText: longPosting, textLength: longPosting.length }) === false,
+        'a 5000-char body that merely contains a marker is a real page, not an interstitial');
+      const ordinary = 'Senior engineer role. Build things with a friendly team. '.repeat(20).slice(0, 900);
+      assert(isCaptchaResolveHardBlock({ hits: [], consentVisible: false, bodyText: ordinary, textLength: ordinary.length }) === false,
+        'an ordinary small page without block copy is not a hard block');
+      assert(isCaptchaResolveHardBlock({ hits: [], consentVisible: false, bodyText: block, textLength: 0 }) === false,
+        'an empty (still loading) body is not a hard block');
+      assert(hasManualHardBlockText('Help Us Protect Glassdoor') === true
+        && hasManualHardBlockText('In rare cases, these protections may mistakenly block legitimate activity from real users.') === true,
+        'the new Glassdoor wording is hard-block text (case-insensitive)');
+      assert(hasManualHardBlockText(ordinary) === false, 'ordinary prose is not hard-block text');
       return { ok: true };
     },
   },

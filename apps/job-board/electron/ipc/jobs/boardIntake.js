@@ -289,7 +289,8 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
     let failure = null;
     try {
       if (typeof deps.restoreBodies !== 'function') throw new Error('restoreBodies is not available');
-      fetched = await deps.restoreBodies(slimEntries.map(entry => state.rows.get(entry.key)));
+      // Only the prior verdicts and scores are needed here: the Board step gives them; a nested stub's text is not fetched.
+      fetched = await deps.restoreBodies(slimEntries.map(entry => state.rows.get(entry.key)), { detailsOnly: true });
     } catch (error) {
       failure = error;
     }

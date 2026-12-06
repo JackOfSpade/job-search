@@ -20,7 +20,7 @@ import { appendJobListingStreamRecords, readJobListingStream } from '../../share
 import {
   appendBoardListingRecords, appendBoardListingRecordsWith, boardJobBodyTrimmed, boardJobStubbed, boardListingMark, boardListingStorePath, boardRowShown,
   compactBoardListingStore, foldBoardListingText, loadBoardListingState, summarizeBoardListingState,
-  boardRestoredStubRowDetail, boardRowRecord, boardSlimStubRowDetail, boardStubJob, boardCriterionHash, boardStubRowWithHashedCriteria, boardJobNestedTrimmed, boardTrimmedJob,
+  boardRestoredStubRowDetail, boardRowRecord, boardSlimStubRowDetail, boardStubJob, boardCriterionHash, boardStubRowWithHashedCriteria, boardTrimmedJob,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
 import {
   __resetBoardListingRecordSetsForTests, boardJobSha, boardListingConfirmedJobs, boardListingRecordSetSpec, checkpointBoardListingStore, ensureBoardListingStore,
@@ -376,9 +376,10 @@ async function stubbedCoordinatorBoard(dir, { filterFor = {}, restore }) {
   const storePath = boardListingStorePath(path.join(dir, 'canvas.json'), 'board-1');
   const memory = memoryBoardStore();
   const restoreCalls = [];
+  const restoreOptions = [];
   const b = coordinatorBoard({
     streamRoot: path.join(dir, 'streams'), storePath, filterFor,
-    restoreBodies: async (rows) => { restoreCalls.push(rows.map(row => row.key)); return restore(rows, memory); },
+    restoreBodies: async (rows, options) => { restoreCalls.push(rows.map(row => row.key)); restoreOptions.push(options); return restore(rows, memory, options); },
   });
   await b.append([
     { type: 'status', code: 'run-started', runId: 'run-c', run: b.run },
@@ -392,9 +393,25 @@ async function stubbedCoordinatorBoard(dir, { filterFor = {}, restore }) {
   const saved = [];
   const save = b.deps.save;
   b.deps.save = async (records) => { saved.push(...records); return save(records); };
-  return { b, memory, restoreCalls, saved, storePath };
+  return { b, memory, restoreCalls, restoreOptions, saved, storePath };
 }
 const positionsOf = state => JSON.stringify([...state.positions.entries()]);
+
+/**
+ * The held stubs of `state` as nested stubs: each pushed job is itself text-trimmed to the job stream (the shape rows
+ * trimmed before stubs existed have), and `memory` holds that trimmed job as the Board's push. Returns the rows.
+ */
+async function nestedStubRows(state, memory) {
+  return [...state.rows.values()].filter(row => row.job?.bodyTrim?.rowDetail).map((row) => {
+    const trimmed = boardTrimmedJob(JSON.parse(memory.pushed.get(row.job.bodyTrim.from.jobSha).text), {
+      v: 1, from: { kind: 'stream', store: 'stream-store', relPath: '2026-11-27/coord-1.jsonl', contentSha256: 'c'.repeat(64), offset: 0, end: 100 }, at: T0,
+    });
+    const text = JSON.stringify(trimmed);
+    const jobSha = sha256(text);
+    memory.pushed.set(jobSha, { text, at: T0 + 40 });
+    return { ...row, job: boardStubJob(trimmed, { ...row.job.bodyTrim, nested: true, jobMark: boardListingMark(trimmed), from: { ...row.job.bodyTrim.from, jobSha } }) };
+  });
+}
 
 slimTests.push(
   {
@@ -453,6 +470,69 @@ slimTests.push(
         const done = await loadBoardListingState(storePath);
         assert.equal([...done.rows.values()].every(row => row.verdicts.B?.state === 'scored'), true, 'B is judged once the fetch works');
         assert.ok(b.calls.score > worked.score);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board row stub (intake): the batched restore asks for details only',
+    async run() {
+      const dir = tempDir();
+      try {
+        const { b, restoreCalls, restoreOptions } = await stubbedCoordinatorBoard(dir, { restore: (rows, memory, options) => restoreBoardRowBodies(rows, { client: memory.client, ...options }) });
+        await b.untilDone(['A', 'B']);
+        assert.equal(restoreCalls.length, 1);
+        assert.deepEqual(restoreOptions, [{ detailsOnly: true }]);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board row stub (intake): a nested stub\'s verdicts and scores come back without its text; the stream and archive are never queried',
+    async run() {
+      const dir = tempDir();
+      try {
+        const { b, memory, restoreCalls, restoreOptions, storePath } = await stubbedCoordinatorBoard(dir, { restore: (rows, mem, options) => restoreBoardRowBodies(rows, { client: mem.client, ...options }) });
+        const nested = await nestedStubRows(await b.load(), memory);
+        await appendBoardListingRecords(storePath, nested.map(row => boardRowRecord(row)), { now: T0 + 100 });
+        const held = [...(await b.load()).rows.values()];
+        assert.equal(held.length, 2);
+        for (const row of held) assert.equal(row.job.bodyTrim.nested, true, 'both rows are nested stubs');
+        memory.queries.length = 0;
+        await b.untilDone(['A', 'B']);
+        assert.equal(restoreCalls.length, 1, 'one batched call');
+        assert.deepEqual(restoreOptions, [{ detailsOnly: true }]);
+        assert.deepEqual(memory.queries.map(query => query.kind), ['-- hot_board_records:job-restore'], 'only the Board query ran');
+        const after = await loadBoardListingState(storePath);
+        for (const key of held.map(row => row.key)) {
+          const row = after.rows.get(key);
+          assert.deepEqual(row.scores[CAREER_A], { matchScore: 60, careerSnapshotId: CAREER_A, ...judgement }, 'A\'s kept score is whole');
+          assert.equal(row.scores[CAREER_B].matchScore, 82);
+          assert.equal(row.verdicts.B?.state, 'scored');
+        }
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board row stub: restoreBoardRowBodies with detailsOnly returns a nested stub\'s details from the Board query alone',
+    async run() {
+      const dir = tempDir();
+      try {
+        const { b, memory } = await stubbedCoordinatorBoard(dir, { restore: () => { throw new Error('must not be called'); } });
+        const plain = [...(await b.load()).rows.values()];
+        const wholeDetails = (await restoreBoardRowBodies(plain, { client: memory.client })).details;
+        assert.equal(wholeDetails.size, 2);
+        const nested = await nestedStubRows(await b.load(), memory);
+        memory.queries.length = 0;
+        const result = await restoreBoardRowBodies(nested, { client: memory.client, detailsOnly: true });
+        assert.deepEqual(memory.queries.map(query => query.kind), ['-- hot_board_records:job-restore'], 'no archive or stream query');
+        assert.deepEqual([...result.details.keys()].sort(), nested.map(row => row.key).sort());
+        for (const row of nested) {
+          assert.deepEqual(result.details.get(row.key), wholeDetails.get(row.key));
+          assert.deepEqual(result.details.get(row.key).scores[CAREER_A].fitAssessment, judgement.fitAssessment);
+        }
+        assert.equal(result.restored.size, 0);
+        assert.equal(result.unavailable.size, 0);
+        // Without the option the same rows need the stream's text, which this client cannot answer.
+        await assert.rejects(restoreBoardRowBodies(nested, { client: memory.client }));
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },

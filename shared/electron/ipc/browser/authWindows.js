@@ -4,6 +4,7 @@ import { profileIdForPlatform, ensurePlatformProfile } from '../platformProfiles
 import { pauseBrowserPool } from '../browserPool.js';
 import { READINESS } from '../scrapeBudget.js';
 import { matchesNoResultsSentinel } from '../antiBotDetector.js';
+import { CHALLENGE_INTERSTITIAL_MAX_CHARS, CHALLENGE_TERMINAL_TRANSITION_GRACE_MS, hasManualHardBlockText } from './manualScraper/pageReadiness.js';
 import { execFile as execFileCb, spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -625,6 +626,25 @@ export function classifyCaptchaResolveEmptyRead({
       : 'keep-waiting';
   }
   return Number(emptyMs) < Number(graceMs) ? 'keep-waiting' : 'empty-grace';
+}
+
+/**
+ * True when the Solve window is sitting on a provider's terminal block page:
+ * no visible challenge widget, no consent overlay, a body small enough to BE an
+ * interstitial (not a real posting that merely quotes the wording), and the
+ * provider's hard-block copy. There is nothing for the user to solve there.
+ */
+export function isCaptchaResolveHardBlock({
+  hits = [],
+  consentVisible = false,
+  bodyText = '',
+  textLength = 0,
+} = {}) {
+  if (Array.isArray(hits) ? hits.length > 0 : !!hits) return false;
+  if (consentVisible) return false;
+  const len = Number(textLength);
+  if (!(len > 0 && len <= CHALLENGE_INTERSTITIAL_MAX_CHARS)) return false;
+  return hasManualHardBlockText(bodyText) === true;
 }
 
 // Glassdoor redirects an authenticated session to its country-specific domain
@@ -2847,6 +2867,11 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
     let substantialThrowSince = null; // when SITE_CHANGED throws began on a body over BODY_TEXT_GATE
     let siteChangedHandled = false; // de-dupe guard for the SITE_CHANGED branch — must NOT be `isTerminated`, see below
     let pollTimedOut = false;     // auto-detect poll gave up before any resolve
+    // Terminal provider block page (no widget to solve): when it first looked
+    // like one, and whether we already closed for it. Dedicated flag — NOT
+    // `isTerminated` (cleanup()'s latch), see the site-changed comment below.
+    let hardBlockSince = null;
+    let hardBlocked = false;
     // Auto-Solve bookkeeping: when a human check first stayed visible, and why
     // the window was closed without waiting for a person.
     let challengeVisibleSince = null;
@@ -3005,6 +3030,35 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
         }
 
         const noChallenge = probe.hits.length === 0;
+
+        // A provider's terminal block page has no widget, so nothing here can
+        // ever clear it. Cloudflare can briefly show a block-like DOM during a
+        // Turnstile transition, so require it to persist for the grace first.
+        const hardBlockNow = isCaptchaResolveHardBlock({
+          hits: probe.hits,
+          consentVisible: probe.consentVisible,
+          bodyText: probe.bodyText,
+          textLength: probe.textLength,
+        });
+        if (hardBlockNow) {
+          if (hardBlockSince == null) hardBlockSince = Date.now();
+        } else {
+          hardBlockSince = null;
+        }
+        if (
+          hardBlockNow
+          && !hardBlocked
+          && !resolved
+          && !isTerminated
+          && Date.now() - hardBlockSince >= CHALLENGE_TERMINAL_TRANSITION_GRACE_MS
+        ) {
+          hardBlocked = true;
+          if (autoClosePoll) { clearInterval(autoClosePoll); autoClosePoll = null; }
+          if (autoCloseTimeout) { clearTimeout(autoCloseTimeout); autoCloseTimeout = null; }
+          logger.info(`[StealthBrowser] ${currentHost} shows a terminal block page (no challenge to solve, textLen=${probe.textLength}) — closing the Solve window`);
+          await requestCaptchaBrowserClose();
+          return;
+        }
 
         if (parkOnHumanCheck && !resolved) {
           const challengeNow = !noChallenge || isAuthChallengeUrl(currentUrl);
@@ -3266,6 +3320,8 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
             ? `visible challenge widgets: [${probe.hits.join(', ')}]`
             : probe.consentVisible
               ? `cookie-consent wall up — waiting for the user to accept/dismiss (not closing as empty)`
+              : hardBlockNow
+                ? `terminal block page (no challenge widgets, textLen=${probe.textLength}) — closing after the transition grace`
               : (inlineExtractorJS
                   ? (lastExtractCount > 0
                       ? `no widgets; extractor at ${lastExtractCount} item(s), waiting for count to settle`
@@ -3330,6 +3386,7 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
       // unexplained dead end.
       const closeReason = resolved ? (autoCloseReason || 'cleared')
         : siteChangedError ? 'site-changed-auto-close'
+        : hardBlocked ? 'hard-block'
         : autoSolveClose ? `auto-solve-${autoSolveClose.reason}`
         : signal?.aborted ? 'aborted'
         : sender?.isDestroyed?.() ? 'app-closed'
@@ -3349,6 +3406,7 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
         // Only a latched drift verdict: an early hydration-time throw is not
         // evidence of stale selectors, and the report reads this as exactly that.
         siteChangedError: siteChangedError || null,
+        hardBlocked: !!hardBlocked,
         postprocessOutcome,
         postprocessMeta,
       };
@@ -3376,8 +3434,14 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
       // (which would re-trigger the same bot wall).
       resolve({
         success: true, resolved, items: extractedItems,
-        warning: postprocessWarning,
+        warning: postprocessWarning || (hardBlocked ? {
+          code: 'anti-bot-block',
+          severity: 'block',
+          evidence: 'The site showed its security block page in the visible window (no check to solve). It usually lifts on its own after a while.',
+          suggestion: 'Wait, then press Solve again later. Solving more now will not help.',
+        } : null),
         siteChangedError: siteChangedError || null,
+        ...(hardBlocked ? { hardBlocked: true } : {}),
         closedByApp: sender?.isDestroyed?.(),
         // Auto-Solve left this source for the person (the window is closed and
         // its folder's reservation released above).

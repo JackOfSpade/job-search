@@ -203,11 +203,15 @@ const MANUAL_VERIFICATION_TEXT_MARKERS = Object.freeze([
   'humans only',
   'glassdoor has been built on the contributions of real employees and job seekers',
   'if you have been mistakenly blocked from accessing our site',
+  'help us protect glassdoor',
+  'these protections may mistakenly block legitimate activity',
 ]);
 
 const MANUAL_HARD_BLOCK_TEXT_MARKERS = Object.freeze([
   'humans only',
   'if you have been mistakenly blocked from accessing our site',
+  'help us protect glassdoor',
+  'these protections may mistakenly block legitimate activity',
 ]);
 
 /** Text-only seam shared by the browser probe and deterministic regressions. */
