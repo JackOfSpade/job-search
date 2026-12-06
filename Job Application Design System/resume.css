@@ -483,6 +483,22 @@
 .role-meta + .highlights > li:first-child,
 .role-header + .highlights > li:first-child { break-before: avoid; }
 
+/* -------- nested lists --------
+   Tab in the application editor nests a bullet under the one above it
+   (Shift+Tab lifts it back). A sub-point hangs off its parent's text edge
+   and takes an open bullet. Numbered lists use the browser's own list
+   numbering (1. / a. / i. by depth), never CSS `content`, which would put
+   the numbers where copy-paste and PDF extraction drop them. */
+.highlights li > ul,
+.highlights li > ol { margin: var(--s-2) 0 0; padding: 0; }
+.highlights li li::before { content: "\25E6"; }  /* U+25E6 WHITE BULLET */
+ol { margin: 0; padding: 0 0 0 1.4em; list-style: decimal outside; }
+ol ol { list-style-type: lower-alpha; }
+ol ol ol { list-style-type: lower-roman; }
+.highlights li > ol { padding-left: 1.4em; }
+.highlights ol > li { padding-left: 0; }
+.highlights ol > li::before { content: none; }
+
 /* -------- inline annotations on a bullet --------
    Annotation labels ("·", "· trade-off:") are written in the
    HTML as <span class="annotation-label"> rather than injected

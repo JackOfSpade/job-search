@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"JobApplicationDesignSystem_895a4b","components":[],"sourceHashes":{"build/annotation-budget-test.js":"645527f59d68","build/annotation-typography-test.js":"45b5e4e71b74","build/ats-parse-test.js":"225855c96a52","build/bullet-redundancy-gate-doc-test.js":"fa0e3538c1da","build/css-tokens.js":"f8a1824a49ed","build/dual-mode-pdf.js":"2baecfd80478","build/education-placement-test.js":"4f7e567ccf91","build/fixture-safety-test.js":"548a45aad8c5","build/harness.js":"ed3529261dc9","build/page-policy-doc-test.js":"ed9f21c03ff5","build/parallelism-gate-doc-test.js":"97da1de7fa75","build/synthesis-scope-gate-doc-test.js":"58c28bf21c4f","build/test.js":"3b6f0b1d06e0","build/token-sync-test.js":"a3fea44beecb","handoff/pagination-contract-check.js":"ea0805ee741d"},"inlinedExternals":[],"unexposedExports":[]} */
+/* @ds-bundle: {"format":4,"namespace":"JobApplicationDesignSystem_895a4b","components":[],"sourceHashes":{"build/annotation-budget-test.js":"645527f59d68","build/annotation-typography-test.js":"45b5e4e71b74","build/ats-parse-test.js":"00e5aaf2ba7c","build/bullet-redundancy-gate-doc-test.js":"fa0e3538c1da","build/css-tokens.js":"f8a1824a49ed","build/dual-mode-pdf.js":"2baecfd80478","build/education-placement-test.js":"4f7e567ccf91","build/fixture-safety-test.js":"548a45aad8c5","build/harness.js":"ed3529261dc9","build/page-policy-doc-test.js":"ed9f21c03ff5","build/parallelism-gate-doc-test.js":"97da1de7fa75","build/synthesis-scope-gate-doc-test.js":"58c28bf21c4f","build/test.js":"3b6f0b1d06e0","build/token-sync-test.js":"a3fea44beecb","handoff/pagination-contract-check.js":"ea0805ee741d"},"inlinedExternals":[],"unexposedExports":[]} */
 
 (() => {
 
@@ -675,12 +675,13 @@ assert(/font-variant-numeric\s*:\s*normal/.test(css), 'proportional numerals are
 var sectionHeadRule = /\.section-head\s+h2\s*\{([^}]*)\}/.exec(css);
 assert(sectionHeadRule && /letter-spacing\s*:\s*(?:normal|0(?:\.0+)?(?:px|pt|em|rem|%)?)\s*;/.test(sectionHeadRule[1]), 'section headings use contiguous text, not positive letter-spacing', sectionHeadRule ? (sectionHeadRule[1].match(/letter-spacing\s*:[^;]+;/) || ['no letter-spacing declaration'])[0] : 'section heading rule missing');
 
-/* CSS `content` is DECORATIVE ONLY: the bullet glyph, nothing else. Any
+/* CSS `content` is DECORATIVE ONLY: the bullet glyph (and the open
+   bullet U+25E6 that marks a nested sub-point), nothing else. Any
    other value is text meaning that copy-paste and PDF extraction drop —
    the exact failure the annotation labels were moved into markup to avoid
    (§5.4). Whitelist by EXACT value: a substring test would wave through
    `content: " · trade-off: "`, which is the case this check exists for. */
-var DECORATIVE = /^("|')(\\2022|\u2022|\s*)\1$/;
+var DECORATIVE = /^("|')(\\2022|\u2022|\\25E6|\u25E6|\s*)\1$/;
 var contents = (css.match(/content\s*:\s*("[^"]*"|'[^']*')/g) || []).map(function (d) {
   return d.replace(/content\s*:\s*/, '').trim();
 });
@@ -689,7 +690,7 @@ var meaningful = contents.filter(function (v) {
 });
 assert(meaningful.length === 0, 'CSS content is decorative only (bullet glyph); no text meaning lives in CSS', meaningful.join(' | '));
 /* Guard the guard: the whitelist must actually reject a real label. */
-assert(!DECORATIVE.test('" \u00b7 trade-off: "') && DECORATIVE.test('"\\2022"'), 'the decorative whitelist rejects a multi-word label and accepts the bullet glyph');
+assert(!DECORATIVE.test('" \u00b7 trade-off: "') && !DECORATIVE.test('"1."') && DECORATIVE.test('"\\2022"') && DECORATIVE.test('"\\25E6"'), 'the decorative whitelist rejects a multi-word label and accepts the bullet glyph');
 
 /* The list above must cover every stylesheet the target documents
    actually link — otherwise a new surface stylesheet ships unscanned and

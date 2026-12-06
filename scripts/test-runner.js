@@ -70,6 +70,7 @@ import application_career_authority from './tests/application-career-authority.j
 import application_write_verify from './tests/application-write-verify.js';
 import application_single_document from './tests/application-single-document.js';
 import application_editor_undo from './tests/application-editor-undo.js';
+import application_editor_list_indent from './tests/application-editor-list-indent.js';
 import official_posting_gates from './tests/official-posting-gates.js';
 import official_posting_r2_subject from './tests/official-posting-r2-subject.js';
 import official_posting_r3_identities from './tests/official-posting-r3-identities.js';
@@ -420,6 +421,7 @@ const testGroups = [
   ['application-write-verify.js', application_write_verify],
   ['application-single-document.js', application_single_document],
   ['application-editor-undo.js', application_editor_undo],
+  ['application-editor-list-indent.js', application_editor_list_indent],
   ['official-posting-gates.js', official_posting_gates],
   ['official-posting-r2-subject.js', official_posting_r2_subject],
   ['official-posting-r3-identities.js', official_posting_r3_identities],

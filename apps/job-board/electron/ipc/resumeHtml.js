@@ -106,7 +106,7 @@ function escapeHtml(s) {
 const SAFE_DOCUMENT_TAGS = new Set([
   'main', 'header', 'section', 'article', 'div',
   'h1', 'h2', 'h3', 'p', 'span', 'strong', 'b', 'em',
-  'ul', 'li', 'dl', 'dt', 'dd', 'time', 'a', 'code', 'kbd', 'samp', 'br', 'hr',
+  'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'time', 'a', 'code', 'kbd', 'samp', 'br', 'hr',
 ]);
 const RESUME_MODEL_CLASSES = new Set([
   'page', 'resume-header', 'name', 'tagline', 'subtitle-role', 'credential', 'contact',
@@ -2693,6 +2693,101 @@ ${APPLICATION_EDIT_NOTES_RUNTIME}
       event.preventDefault();
       redoPanelEdit(kind);
     }
+  });
+
+  // Tab nests the selected list items one level under the item above them;
+  // Shift+Tab lifts them back out. Outside a list Tab keeps moving focus.
+  // The move is plain DOM surgery followed by a synthetic input event, so it
+  // lands in the panel's own undo history, autosave and PDF-stale marking.
+  function icListItemFor(node, panel) {
+    var element = node && (node.nodeType === 1 ? node : node.parentElement);
+    var item = element && element.closest ? element.closest('li') : null;
+    return item && panel.contains(item) ? item : null;
+  }
+  function icSelectedListRun(panel, range) {
+    var first = icListItemFor(range.startContainer, panel);
+    var last = icListItemFor(range.endContainer, panel);
+    if (!first) return null;
+    if (!last || last === first) return [first];
+    // Lift both ends to siblings in one list, so a selection that runs into a
+    // nested item moves that item with its parent instead of on its own.
+    while (last && last.parentElement !== first.parentElement) {
+      last = last.parentElement && last.parentElement.closest ? last.parentElement.closest('li') : null;
+      if (last && !panel.contains(last)) last = null;
+    }
+    if (!last) return [first];
+    var run = [];
+    for (var item = first; item; item = item.nextElementSibling) {
+      if (item.localName === 'li') run.push(item);
+      if (item === last) return run;
+    }
+    return [first];
+  }
+  function icIndentListRun(run) {
+    var previous = run[0].previousElementSibling;
+    while (previous && previous.localName !== 'li') previous = previous.previousElementSibling;
+    if (!previous) return false;
+    var parentList = run[0].parentElement;
+    var nested = previous.lastElementChild;
+    if (!nested || (nested.localName !== 'ul' && nested.localName !== 'ol')) {
+      nested = document.createElement(parentList.localName === 'ol' ? 'ol' : 'ul');
+      previous.appendChild(nested);
+    }
+    // Sub-items travel with their item, one level deeper, as in a word processor.
+    run.forEach(function (item) { nested.appendChild(item); });
+    return true;
+  }
+  function icOutdentListRun(run) {
+    var parentList = run[0].parentElement;
+    var parentItem = parentList && parentList.parentElement;
+    if (!parentItem || parentItem.localName !== 'li') return false;
+    var last = run[run.length - 1];
+    // Items after the run stay nested, now under the last lifted item.
+    var trailing = [];
+    for (var next = last.nextElementSibling; next; next = next.nextElementSibling) trailing.push(next);
+    if (trailing.length) {
+      var holder = last.lastElementChild;
+      if (!holder || holder.localName !== parentList.localName) {
+        holder = document.createElement(parentList.localName);
+        last.appendChild(holder);
+      }
+      trailing.forEach(function (item) { holder.appendChild(item); });
+    }
+    var anchor = parentItem;
+    run.forEach(function (item) {
+      anchor.parentNode.insertBefore(item, anchor.nextSibling);
+      anchor = item;
+    });
+    if (!parentList.firstElementChild) parentList.remove();
+    return true;
+  }
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Tab' || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
+    if (!historyKindForEvent(event)) return;
+    var panel = event.target.closest('main[contenteditable="true"]');
+    var selection = window.getSelection();
+    if (!selection || !selection.rangeCount) return;
+    var range = selection.getRangeAt(0);
+    if (!panel.contains(range.startContainer)) return;
+    var run = icSelectedListRun(panel, range);
+    if (!run) return;
+    // Inside a list Tab never leaves the document, even when there is nothing
+    // to nest under or nothing to lift out of.
+    event.preventDefault();
+    var saved = [range.startContainer, range.startOffset, range.endContainer, range.endOffset];
+    var changed = event.shiftKey ? icOutdentListRun(run) : icIndentListRun(run);
+    if (!changed) return;
+    try {
+      var restored = document.createRange();
+      restored.setStart(saved[0], saved[1]);
+      restored.setEnd(saved[2], saved[3]);
+      selection.removeAllRanges();
+      selection.addRange(restored);
+    } catch (e) {}
+    var input;
+    try { input = new InputEvent('input', { bubbles: true, inputType: event.shiftKey ? 'formatOutdent' : 'formatIndent' }); }
+    catch (e) { input = new Event('input', { bubbles: true }); }
+    panel.dispatchEvent(input);
   });
   document.addEventListener('beforeinput', function (event) {
     if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return;

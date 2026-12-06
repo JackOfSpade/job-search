@@ -190,12 +190,13 @@ assert(sectionHeadRule && /letter-spacing\s*:\s*(?:normal|0(?:\.0+)?(?:px|pt|em|
   'section headings use contiguous text, not positive letter-spacing',
   sectionHeadRule ? (sectionHeadRule[1].match(/letter-spacing\s*:[^;]+;/) || ['no letter-spacing declaration'])[0] : 'section heading rule missing');
 
-/* CSS `content` is DECORATIVE ONLY: the bullet glyph, nothing else. Any
+/* CSS `content` is DECORATIVE ONLY: the bullet glyph (and the open
+   bullet U+25E6 that marks a nested sub-point), nothing else. Any
    other value is text meaning that copy-paste and PDF extraction drop —
    the exact failure the annotation labels were moved into markup to avoid
    (§5.4). Whitelist by EXACT value: a substring test would wave through
    `content: " · trade-off: "`, which is the case this check exists for. */
-var DECORATIVE = /^("|')(\\2022|\u2022|\s*)\1$/;
+var DECORATIVE = /^("|')(\\2022|\u2022|\\25E6|\u25E6|\s*)\1$/;
 var contents = (css.match(/content\s*:\s*("[^"]*"|'[^']*')/g) || [])
   .map(function (d) { return d.replace(/content\s*:\s*/, '').trim(); });
 var meaningful = contents.filter(function (v) { return !DECORATIVE.test(v); });
@@ -203,7 +204,7 @@ assert(meaningful.length === 0,
   'CSS content is decorative only (bullet glyph); no text meaning lives in CSS',
   meaningful.join(' | '));
 /* Guard the guard: the whitelist must actually reject a real label. */
-assert(!DECORATIVE.test('" \u00b7 trade-off: "') && DECORATIVE.test('"\\2022"'),
+assert(!DECORATIVE.test('" \u00b7 trade-off: "') && !DECORATIVE.test('"1."') && DECORATIVE.test('"\\2022"') && DECORATIVE.test('"\\25E6"'),
   'the decorative whitelist rejects a multi-word label and accepts the bullet glyph');
 
 /* The list above must cover every stylesheet the target documents
