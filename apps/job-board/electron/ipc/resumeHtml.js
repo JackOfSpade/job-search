@@ -997,6 +997,9 @@ const INJECTED_CHROME_CSS = `
 .ic-job-posting-link { display: inline-flex; align-items: center; margin: -8px 0 18px; color: #f7f1e6; font-size: 12px; font-weight: 600; text-underline-offset: 3px; }
 .ic-job-posting-links { display: flex; flex-direction: column; gap: 6px; margin: -8px 0 18px; }
 .ic-job-posting-links .ic-job-posting-link { margin: 0; }
+.ic-reveal-folder-link { display: flex; width: fit-content; align-items: center; margin: -10px 0 18px; color: #f7f1e6; font-size: 12px; font-weight: 600; text-underline-offset: 3px; }
+.ic-reveal-folder-link[hidden] { display: none; }
+.ic-reveal-folder-link:hover { color: #fffaf0; }
 .ic-job-posting-link:hover { color: #fffaf0; }
 .ic-official-posting-status { margin: -4px 0 18px; color: #f7f1e6; font-size: 12px; line-height: 1.5; }
 .ic-official-posting-status strong { display: block; color: inherit; font-weight: 600; }
@@ -1803,6 +1806,7 @@ function buildSkillWorkspace({ skillInsights, skillHistogram, jobContext, jobUrl
   <h1 class="ic-workspace-title">Application, with receipts.</h1>
   <p class="ic-workspace-context">${escapeHtml(context)}</p>
   ${originalJobLink}
+  <a class="ic-reveal-folder-link" id="ic-reveal-folder-link" href="#" hidden>Open folder in Finder</a>
   ${postingStatusBlock}
   ${coverLetterCheckSummary ? `<p class="ic-panel-note" role="status">${escapeHtml(coverLetterCheckSummary)}</p>` : ''}
   <div id="ic-skill-workspace-data" data-ic-workspace="${escapeHtml(json)}" hidden></div>
@@ -1923,6 +1927,26 @@ ${editableRuntimeSanitizerSource()}
   var activeDocument = resumeMain ? 'resume' : 'cover';
   var documentTabs = Array.prototype.slice.call(document.querySelectorAll('[data-ic-document-tab]'));
   var removeCoverBtn = document.getElementById('ic-remove-cover-btn');
+  var revealFolderLink = document.getElementById('ic-reveal-folder-link');
+  (function () {
+    var revealSync = BUNDLE_DATA.sync || {};
+    if (!revealFolderLink || !HAS_APPLICATION_BUNDLE || typeof fetch !== 'function' || !revealSync.endpoint || !revealSync.token) return;
+    revealFolderLink.hidden = false;
+    revealFolderLink.addEventListener('click', function (event) {
+      event.preventDefault();
+      fetch(revealSync.endpoint, {
+        method: 'POST', mode: 'cors', credentials: 'omit',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: revealSync.token, action: 'reveal' })
+      }).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (body) {
+          if (!response.ok || !body.success) throw new Error(body.error || 'Infinite Canvas could not open this folder.');
+        });
+      }).catch(function (error) {
+        if (pdfBundleNote) pdfBundleNote.textContent = (!error || error instanceof TypeError) ? 'Open Infinite Canvas, then try again.' : error.message;
+      });
+    });
+  })();
   var improvementDue = document.getElementById('ic-improvement-due');
   var improvementTitle = improvementDue ? improvementDue.querySelector('.ic-improvement-title') : null;
   var improvementMessage = improvementDue ? improvementDue.querySelector('.ic-improvement-message') : null;

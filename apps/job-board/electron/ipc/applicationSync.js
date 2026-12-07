@@ -29,7 +29,7 @@ import { bundleEditNotes, improvementStatus, logBundleEditNotes, logSavedBundle 
 import { sha256Hex } from '../../../../shared/electron/utils/sha256Hex.js';
 import { provideReportSource } from '../../../../shared/electron/ipc/reportSources.js';
 
-const { app } = electronPkg;
+const { app, shell } = electronPkg;
 
 // A stable, loopback-only port means a saved HTML document keeps working after
 // a normal app restart. The capability token remains the authorization layer.
@@ -1185,6 +1185,18 @@ async function workspaceStatus(payload) {
 }
 export const __workspaceStatusForTests = workspaceStatus;
 
+// Opens this application's own folder in Finder. The folder comes from the
+// token's registered workspace, never from the page, and must still exist.
+async function revealWorkspaceFolder(payload) {
+  const { workspace } = registeredWorkspaceForToken(payload);
+  const stat = await fs.promises.stat(workspace.workspaceDir).catch(() => null);
+  if (!stat?.isDirectory()) throw Object.assign(new Error('This application folder no longer exists.'), { statusCode: 404 });
+  const error = await shell.openPath(workspace.workspaceDir);
+  if (error) throw Object.assign(new Error(`Finder could not open this folder: ${error}`), { statusCode: 500 });
+  return { revealed: true };
+}
+export const __revealWorkspaceFolderForTests = revealWorkspaceFolder;
+
 async function syncWorkspace(payload) {
   const { token, workspace } = registeredWorkspaceForToken(payload);
   const documentKind = payload?.document === 'cover' ? 'cover' : payload?.document === 'resume' ? 'resume' : '';
@@ -1454,6 +1466,8 @@ export async function startApplicationSyncServer() {
           ? await recordWorkspaceEditNotes(payload)
           : payload?.action === 'reconcile'
           ? await reconcileWorkspacePdfs(payload)
+          : payload?.action === 'reveal'
+          ? await revealWorkspaceFolder(payload)
           : await syncWorkspace(payload);
         sendJson(response, 200, { success: true, ...result }, origin);
       } catch (error) {
