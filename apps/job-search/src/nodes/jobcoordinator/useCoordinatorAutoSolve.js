@@ -119,6 +119,16 @@ export function useCoordinatorAutoSolve({
       await sleep(500);
       ({ outcome, detail } = await requestSolve(id, sourceId, { auto: true }));
     }
+    // The card is still checking its saved recovery: nothing was attempted, so
+    // press again in place, about 30 s at most, rather than parking the source.
+    for (
+      let retries = 0;
+      outcome === 'recovery-not-ready' && detail?.recoveryReadiness === 'pending' && retries < 30 && !stopRef.current;
+      retries += 1
+    ) {
+      await sleep(1000);
+      ({ outcome, detail } = await requestSolve(id, sourceId, { auto: true }));
+    }
     return { outcome, detail: detail || {} };
   }, [id]);
 

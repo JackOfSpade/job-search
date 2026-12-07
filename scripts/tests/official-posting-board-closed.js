@@ -802,6 +802,19 @@ const pureTests = [
       assert.equal(second.boardClosedDropped, 1);
       await assert.rejects(createOfficialPostingRecoveryPassResolver(async rows => ({ jobs: rows.slice(1), officialPosting: null, officialDedupDropped: 0,
         officialDedupDrops: [], boardClosedDropped: 0, boardClosedDrops: [] }))([open, row({ title: 'Lost' })]), /omitted an input identity/u);
+      await assert.rejects(createOfficialPostingRecoveryPassResolver(async rows => ({ jobs: rows.slice(1), officialPosting: null, officialDedupDropped: 0,
+        officialDedupDrops: [], boardClosedDropped: 0, boardClosedDrops: [] }))([open, row({ title: 'Lost', company: 'Secret Co', location: 'Hidden City' })]),
+      error => /^Recovery resolution omitted an input identity \(source remoteok\)\.$/u.test(error.message)
+        && !/Lost|Secret Co|Hidden City|listing\.example/u.test(error.message));
+      // A row whose scraped identity cannot self-match (empty title) must not wedge the pass.
+      const untitled = row({ title: '', source: 'dice', url: 'https://listing.example.test/untitled' });
+      const untitledPass = await createOfficialPostingRecoveryPassResolver(async rows => ({ jobs: rows, officialPosting: null, officialDedupDropped: 0,
+        officialDedupDrops: [], boardClosedDropped: 0, boardClosedDrops: [] }))([open, untitled]);
+      assert.equal(untitledPass.jobs.length, 2);
+      assert.equal(untitledPass.jobs.some(job => job.source === 'dice' && job.title === ''), true);
+      await assert.rejects(createOfficialPostingRecoveryPassResolver(async rows => ({ jobs: rows.filter(job => job.title), officialPosting: null, officialDedupDropped: 0,
+        officialDedupDrops: [], boardClosedDropped: 0, boardClosedDrops: [] }))([open, untitled]),
+      error => error.message === 'Recovery resolution omitted an input identity (source dice; scraped identity unmatchable).');
       await assert.rejects(createOfficialPostingRecoveryPassResolver(async () => ({ jobs: [], officialPosting: null, officialDedupDropped: 0,
         officialDedupDrops: [], boardClosedDropped: 2, boardClosedDrops: [] }))([open]), /board-closed receipt/u);
     },

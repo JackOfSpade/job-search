@@ -21,9 +21,13 @@ export function coreTitle(value, { company = '', location = '', employerHypothes
   // explicit pay label is required; level numbers remain identity-bearing.
   title = title.replace(/\s*(?:[-–—|,(]\s*)?(?:[$€£]|(?:USD|CAD|US\$|CA\$|C\$)\s*\d|(?:salary|pay|compensation|equity)\s*[:$€£\d])[^]*$/iu, '');
   if (company) title = title.replace(new RegExp(`\\s*[-–—|]\\s*${escape(text(company))}\\s*$`, 'iu'), '');
+  // A leading work-mode label is presentation only when bracketed or separated;
+  // "Remote Sensing Engineer" keeps its role word. Text must remain after it.
+  const leadingMode = title.replace(/^(?:[([]\s*(?:remote|hybrid|on[- ]?site)\s*[)\]]|(?:remote|hybrid|on[- ]?site)(?:\s*[:|,]|\s+[-–—]|[-–—]\s))\s*/iu, '');
+  if (leadingMode && key(leadingMode)) title = leadingMode;
   for (let pass = 0; pass < 3; pass++) {
     title = title.replace(/\s*[-–—|]\s*(?:hiring|apply)\s+now\s*$/iu, '');
-    title = title.replace(/\s*(?:[-–—|,]\s*)?\(?\b(?:remote|hybrid|on[- ]?site)\b(?:\s*[-–—,:]\s*[^()]+)?\)?\s*$/iu, '');
+    title = title.replace(/(?<=[^\s([])\s*(?:[-–—|,]\s*)?\(?\b(?:remote|hybrid|on[- ]?site)\b(?:\s*[-–—,:]\s*[^()]+)?\)?\s*$/iu, '');
     for (const place of places) title = title.replace(new RegExp(`\\s*(?:[-–—|,]|\\()\\s*${escape(text(place))}\\)?\\s*$`, 'iu'), '');
     const employerSuffix = title.match(/\s+(?:[-–—|]\s*)?at\s+(.+)$/iu);
     if (employerSuffix && [company, ...(Array.isArray(employerHypotheses) ? employerHypotheses : [])]

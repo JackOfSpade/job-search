@@ -348,15 +348,19 @@ export default [
       } } } };
       const text = buildJobCoordinatorReport([parked], [], null, { now: T0 + 2 * HOUR });
       assert.match(text, /Auto-Solve: record for run #[0-9a-f]{10} \(the current run\)/);
-      assert.match(text, /`linkedin`: state failed \(press-limit\) · presses 3 of 40 · no-progress streak 2 · warning `linkedin-rate-limited` gating .* next: nothing more: left for you on its card/);
+      assert.match(text, /`linkedin`: state failed \(press-limit\) · presses 3 · no-progress streak 2 · warning `linkedin-rate-limited` gating .* next: nothing more: left for you on its card/);
       assert.match(text, /still-blocked → pending \(still-blocked\) · blocked queries left 2 · recovered 16/);
-      assert.match(text, /presses repeat with a wait between them while each press recovers something; a source stops after 3 presses in a row that recover nothing, or at the safety cap of 40 presses\./);
+      assert.match(text, /Solve presses repeat with a wait between them, with no total limit, while each press leaves fewer listings or queries to recover than the fewest seen before; a source stops after 3 presses in a row that make no progress, 10 presses in a row that could not start, or 40 presses in a row whose progress could not be measured\./);
       assert.match(text, /still-blocked → stalled \(no-progress\) · backend: no progress/);
       assert.ok(!text.includes('run-9') && !text.includes('coord-9'), 'raw ids stay out');
 
       const fresh = { ...base, data: { ...base.data, autoSolve: { runId: 'run-9', startedAt: T0, stopped: false, sources: { linkedin: { state: 'pending', presses: 1, updatedAt: T0 } } } } };
       const freshText = buildJobCoordinatorReport([fresh], [], null, { now: T0 + 2 * HOUR });
-      assert.match(freshText, /presses 1 of 40 .* next: press Solve/);
+      assert.match(freshText, /presses 1 · warning `linkedin-rate-limited` gating .* next: press Solve/);
+      assert.ok(!freshText.includes('could-not-start streak') && !freshText.includes('unmeasured streak'), 'zero streaks are not printed');
+      const streaky = { ...base, data: { ...base.data, autoSolve: { runId: 'run-9', startedAt: T0, stopped: false, sources: { linkedin: { state: 'pending', presses: 7, idle: 4, unmeasured: 6, updatedAt: T0 } } } } };
+      const streakyText = buildJobCoordinatorReport([streaky], [], null, { now: T0 + 2 * HOUR });
+      assert.match(streakyText, /presses 7 · could-not-start streak 4 · unmeasured streak 6 · warning `linkedin-rate-limited` gating/);
       assert.match(freshText, /Per-press outcomes: not recorded/);
 
       const old = { ...base, data: { ...base.data, autoSolve: { runId: 'run-8', startedAt: T0, sources: {} } } };

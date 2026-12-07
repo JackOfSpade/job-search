@@ -687,7 +687,9 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           : 'This provider-only recovery has not prepared its final source-recovery checkpoint yet.',
         type: 'info',
       });
-      finishSolveRequest('recovery-not-ready');
+      finishSolveRequest('recovery-not-ready', {
+        recoveryReadiness: providerRecoveryReadiness.status === 'pending' ? 'pending' : 'awaiting-resume',
+      });
       return;
     }
     const jobRunId = effectiveJobSourceCardRunId(

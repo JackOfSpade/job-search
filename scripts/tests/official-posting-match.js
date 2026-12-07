@@ -7,6 +7,7 @@ import {
   consolidatedSinglePlace, coreTitle, descriptionOverlap, frozenOfficialEmployer, isSingleStatedPlace,
   locationsCompatible, posterEmployerSignals, resolveScrapedEmployer,
 } from '../../shared/electron/ipc/officialPostingMatch.js';
+import { officialPostingAliases, officialPostingRecordMatchesScrapedIdentity } from '../../shared/electron/ipc/officialPostingStore.js';
 
 const EMPLOYER = 'Northwind Labs';
 const DESCRIPTION = 'Design reliable ledger reconciliation services for regional dispatch teams. '
@@ -134,6 +135,17 @@ export default [
       assert.notEqual(coreTitle('Software Engineer'), coreTitle('Forward Deployed Engineer'));
       assert.notEqual(coreTitle('Senior Software Engineer'), coreTitle('Staff Software Engineer'));
       assert.notEqual(coreTitle('Software Engineer II'), coreTitle('Software Engineer III'));
+      assert.equal(coreTitle('Onsite: FullStack Web Developer'), 'fullstack web developer');
+      assert.equal(coreTitle('Onsite: FullStack Web Developer', { company: 'KE Staffing', location: 'Chicago, Illinois, USA' }), 'fullstack web developer');
+      assert.equal(coreTitle('Remote - Senior Engineer'), 'senior engineer');
+      assert.equal(coreTitle('(Hybrid) Data Analyst'), 'data analyst');
+      assert.equal(coreTitle('Remote Sensing Engineer'), 'remote sensing engineer');
+      assert.equal(coreTitle('Senior Engineer (Remote)'), 'senior engineer');
+      const dice = { source: 'dice', title: 'Onsite: FullStack Web Developer', company: 'KE Staffing', location: 'Chicago, Illinois, USA',
+        url: 'https://www.dice.com/job-detail/ke-1' };
+      assert.equal(officialPostingRecordMatchesScrapedIdentity(dice, { aliases: officialPostingAliases(dice) }), true);
+      const untitled = { ...dice, title: '' };
+      assert.equal(officialPostingRecordMatchesScrapedIdentity(untitled, { aliases: officialPostingAliases(untitled) }), false);
     },
   },
   {

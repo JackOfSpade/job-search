@@ -18,7 +18,9 @@ import { reportCorrelationDigest } from './helpers.js';
 import { getCoordinatorMembers, JOB_COORDINATOR_TYPE } from '../../../src/utils/jobCoordinatorTopology.js';
 import { jobSearchRescrapeAvailability } from '../../../src/utils/jobSearchSourceCoverage.js';
 import { completionTimestampIso } from '../../../src/utils/completionTimestamp.js';
-import { AUTO_SOLVE_MAX_NO_PROGRESS, AUTO_SOLVE_MAX_PRESSES, autoSolveNextAction } from '../../../src/utils/autoSolvePolicy.js';
+import {
+  AUTO_SOLVE_MAX_IDLE_PRESSES, AUTO_SOLVE_MAX_NO_PROGRESS, AUTO_SOLVE_MAX_UNMEASURED_PRESSES, autoSolveNextAction,
+} from '../../../src/utils/autoSolvePolicy.js';
 import { isJobSourceWarningGating } from '../../../src/utils/jobSourceWarningPolicy.js';
 
 /** The most stream records one report reads per Coordinator. */
@@ -219,7 +221,8 @@ const NEXT_ACTION_TEXT = {
 
 /**
  * Auto-Solve's saved record for the Coordinator's current run: per blocked
- * source, its state, presses (limit AUTO_SOLVE_MAX_PRESSES), each press's
+ * source, its state, presses (no total limit; stops are the no-progress,
+ * could-not-start and unmeasured streaks), each press's
  * recorded outcome, and what the driver will do next with the warnings as
  * saved. Answers "is it looping, and will it try again?" without the UI.
  */
@@ -227,7 +230,7 @@ export function autoSolveLines(data, now = Date.now()) {
   const record = data?.autoSolve;
   if (!record || typeof record !== 'object') return ['  - Auto-Solve: no record on this Coordinator.'];
   const current = record.runId && record.runId === (data.jobRunId || null);
-  const lines = [`  - Auto-Solve: record for run ${digest(record.runId)} (${current ? 'the current run' : `not the current run ${digest(data.jobRunId)}; ignored`}) · started ${timestamp(record.startedAt)}${record.stopped ? ` · stopped by you ${timestamp(record.stoppedAt)}` : ''} · Solve presses repeat with a wait between them while each press recovers something; a source stops after ${AUTO_SOLVE_MAX_NO_PROGRESS} presses in a row that recover nothing, or at the safety cap of ${AUTO_SOLVE_MAX_PRESSES} presses.`];
+  const lines = [`  - Auto-Solve: record for run ${digest(record.runId)} (${current ? 'the current run' : `not the current run ${digest(data.jobRunId)}; ignored`}) · started ${timestamp(record.startedAt)}${record.stopped ? ` · stopped by you ${timestamp(record.stoppedAt)}` : ''} · Solve presses repeat with a wait between them, with no total limit, while each press leaves fewer listings or queries to recover than the fewest seen before; a source stops after ${AUTO_SOLVE_MAX_NO_PROGRESS} presses in a row that make no progress, ${AUTO_SOLVE_MAX_IDLE_PRESSES} presses in a row that could not start, or ${AUTO_SOLVE_MAX_UNMEASURED_PRESSES} presses in a row whose progress could not be measured.`];
   if (!current) return lines;
   const warnings = (Array.isArray(data.scrapeWarnings) ? data.scrapeWarnings : []).filter(warning => warning && isJobSourceWarningGating(warning));
   const sources = record.sources && typeof record.sources === 'object' ? record.sources : {};
@@ -239,7 +242,7 @@ export function autoSolveLines(data, now = Date.now()) {
     let next = { action: 'done' };
     try { next = record.stopped ? { action: 'done' } : autoSolveNextAction(warning, entry, now, { startedAt: record.startedAt }); } catch { next = { action: 'unknown' }; }
     const presses = Number.isFinite(entry.presses) ? entry.presses : 0;
-    lines.push(`    - \`${safeCode(sourceId)}\`: state ${safeCode(entry.state || 'none')}${entry.reason ? ` (${safeCode(entry.reason)})` : ''} · presses ${presses} of ${AUTO_SOLVE_MAX_PRESSES}${Number.isFinite(entry.noProgress) ? ` · no-progress streak ${entry.noProgress}` : ''} · warning ${warning ? `\`${safeCode(warning.code)}\` gating` : 'none gating'} · updated ${timestamp(entry.updatedAt)}${Number.isFinite(entry.retryAt) ? ` · retry at ${timestamp(entry.retryAt)}` : ''} · next: ${record.stopped ? 'nothing (Auto-Solve stopped)' : (next.action === 'done' && warning ? 'nothing more: left for you on its card (Solve or Skip by hand)' : (NEXT_ACTION_TEXT[next.action] || safeCode(next.action)))}${next.reason ? ` (${safeCode(next.reason)})` : ''}.`);
+    lines.push(`    - \`${safeCode(sourceId)}\`: state ${safeCode(entry.state || 'none')}${entry.reason ? ` (${safeCode(entry.reason)})` : ''} · presses ${presses}${Number.isFinite(entry.noProgress) ? ` · no-progress streak ${entry.noProgress}` : ''}${Number.isFinite(entry.idle) && entry.idle > 0 ? ` · could-not-start streak ${entry.idle}` : ''}${Number.isFinite(entry.unmeasured) && entry.unmeasured > 0 ? ` · unmeasured streak ${entry.unmeasured}` : ''} · warning ${warning ? `\`${safeCode(warning.code)}\` gating` : 'none gating'} · updated ${timestamp(entry.updatedAt)}${Number.isFinite(entry.retryAt) ? ` · retry at ${timestamp(entry.retryAt)}` : ''} · next: ${record.stopped ? 'nothing (Auto-Solve stopped)' : (next.action === 'done' && warning ? 'nothing more: left for you on its card (Solve or Skip by hand)' : (NEXT_ACTION_TEXT[next.action] || safeCode(next.action)))}${next.reason ? ` (${safeCode(next.reason)})` : ''}.`);
     const history = Array.isArray(entry.history) ? entry.history.slice(-8) : [];
     if (history.length === 0 && presses > 0) lines.push('      - Per-press outcomes: not recorded (pressed before this was recorded).');
     for (const press of history) {

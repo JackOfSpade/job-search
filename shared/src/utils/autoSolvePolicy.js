@@ -3,7 +3,7 @@
 //
 // The driver presses each source card's own Solve and Skip. This module only
 // decides WHICH of those to press next, how long to wait, and when to leave a
-// source for the person. The rules, as decided by the owner (2026-11-28):
+// source for the person. The rules, as decided by the owner (2026-12-07):
 // - A real human check (captcha, login, challenge window) parks the source as
 //   "Needs you" and the driver moves on.
 // - The backend's recovery guidance `recommendation: 'skip'` presses Skip.
@@ -12,10 +12,19 @@
 // - A timed block gets one retry per source after its wait, at most 60
 //   minutes; if it blocks again after that retry, Skip.
 // - A pass that ends still blocked or failed waits (repeat-wait, doubling for
-//   each press in a row that recovered nothing, at most 15 minutes) and then
-//   presses Solve again. A source that recovers a little on every press keeps
-//   going; it parks as "stopped recovering" after AUTO_SOLVE_MAX_NO_PROGRESS
-//   presses in a row with no progress, or at the AUTO_SOLVE_MAX_PRESSES cap.
+//   each press in a row that made no progress, at most 15 minutes) and then
+//   presses Solve again. There is no total cap on presses while progress
+//   continues. Progress means fewer listings or queries are left to recover
+//   than the fewest seen before (or, with no earlier count, something was
+//   recovered). A source stops ("stopped recovering") after
+//   AUTO_SOLVE_MAX_NO_PROGRESS presses in a row with no progress,
+//   AUTO_SOLVE_MAX_IDLE_PRESSES presses in a row that could not start, or
+//   AUTO_SOLVE_MAX_UNMEASURED_PRESSES presses in a row whose progress could
+//   not be measured (they recovered something but gave no remaining count).
+// - A press the card ended `recovery-not-ready` while still checking its saved
+//   recovery (recoveryReadiness 'pending') waits like a repeat-wait without
+//   counting as no-progress, but counts as a press that could not start; one
+//   awaiting a Resume parks as "Needs you".
 import {
   AUTOMATIC_DESCRIPTION_SOLVE_CODES, AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS,
   canAttemptJobSourceResolve, hardBlockRetryWaitMs, isJobSourceWarningGating,
@@ -23,11 +32,14 @@ import {
 } from './jobSourceWarningPolicy.js';
 
 export const AUTO_SOLVE_MAX_TIMED_WAIT_MS = 60 * 60 * 1000;
-// Safety cap on Solve presses per source in one Auto-Solve run, against an
-// endless loop. Normal stops are the no-progress and person rules.
-export const AUTO_SOLVE_MAX_PRESSES = 40;
 // Presses in a row that made no progress before the source is left for the person.
 export const AUTO_SOLVE_MAX_NO_PROGRESS = 3;
+// Presses in a row that could not start (busy, recovery not ready) before the
+// source is left for the person.
+export const AUTO_SOLVE_MAX_IDLE_PRESSES = 10;
+// Presses in a row that recovered something but gave no remaining count to
+// measure it against, before the source is left for the person.
+export const AUTO_SOLVE_MAX_UNMEASURED_PRESSES = 40;
 // Wait between presses; doubles per no-progress press, up to the cap.
 export const AUTO_SOLVE_REPEAT_WAIT_MS = AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS;
 export const AUTO_SOLVE_MAX_REPEAT_WAIT_MS = 15 * 60 * 1000;
@@ -41,7 +53,8 @@ export function autoSolveRepeatWaitMs(noProgress = 0) {
 // again in the same run; `waiting` is pressed once its `retryAt` passes.
 export const AUTO_SOLVE_PARKED_STATES = new Set(['needs-you', 'stalled', 'failed']);
 // 'resolved' is not terminal: a source whose warning is still gating after a
-// resolved pass is pressed again, bounded by AUTO_SOLVE_MAX_PRESSES.
+// resolved pass is pressed again, bounded by AUTO_SOLVE_MAX_NO_PROGRESS. A
+// legacy record saved as failed/press-limit stays terminal here.
 export const AUTO_SOLVE_TERMINAL_STATES = new Set(['skipped', ...AUTO_SOLVE_PARKED_STATES]);
 
 const PERSON_ACTIONS = new Set(['open-external', 'login-platform']);
@@ -82,14 +95,17 @@ export function autoSolveNextAction(warning, sourceState = null, now = Date.now(
   if ((Number(state.noProgress) || 0) >= AUTO_SOLVE_MAX_NO_PROGRESS) {
     return { action: 'park', state: 'stalled', reason: 'no-progress' };
   }
+  if ((Number(state.unmeasured) || 0) >= AUTO_SOLVE_MAX_UNMEASURED_PRESSES) {
+    return { action: 'park', state: 'stalled', reason: 'unmeasured-progress' };
+  }
+  if ((Number(state.idle) || 0) >= AUTO_SOLVE_MAX_IDLE_PRESSES) {
+    return { action: 'park', state: 'stalled', reason: 'never-ready' };
+  }
   // A platform that refused descriptions gets the same rest the scan gives a
   // refusal before its first unattended Solve (the existing automatic retry).
   if (AUTOMATIC_DESCRIPTION_SOLVE_CODES.has(warning.code) && !(Number(state.presses) > 0)
     && Number.isFinite(startedAt) && now < startedAt + AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS) {
     return { action: 'wait', state: 'waiting', retryAt: startedAt + AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS, reason: 'refusal-rest' };
-  }
-  if ((Number(state.presses) || 0) >= AUTO_SOLVE_MAX_PRESSES) {
-    return { action: 'park', state: 'failed', reason: 'press-limit' };
   }
   return { action: 'solve' };
 }
@@ -117,21 +133,45 @@ export function autoSolveAfterSolve({
   if (guidance?.stalled === true) return { ...base, state: 'stalled', reason: 'no-progress' };
   if (extra?.stoppedByUser) return { ...base, state: 'pending', reason: 'stopped' };
   if (outcome === 'still-blocked' || outcome === 'failed') {
-    // Progress: it recovered something, or fewer are left than after the last press.
+    // Progress: fewer are left than the fewest seen before; with no earlier
+    // count, or none now, it recovered something.
     const progressFact = extra?.solveProgress || null;
     const previousRemaining = Number.isFinite(sourceState?.lastRemaining) ? sourceState.lastRemaining : null;
     const factRemaining = Number.isFinite(progressFact?.remaining) ? progressFact.remaining : null;
     const queueRemaining = Number.isFinite(extra?.remainingBlockedCount) ? extra.remainingBlockedCount : null;
-    const progress = progressFact?.recovered > 0
-      || (factRemaining != null && previousRemaining != null && factRemaining < previousRemaining)
-      || (queueRemaining != null && previousRemaining != null && queueRemaining < previousRemaining);
-    const lastRemaining = factRemaining ?? queueRemaining ?? previousRemaining;
+    const remainingNow = factRemaining ?? queueRemaining;
+    const recovered = progressFact?.recovered > 0;
+    let progress;
+    let lastRemaining = previousRemaining;
+    let unmeasured = 0;
+    if (remainingNow != null) {
+      progress = previousRemaining != null ? remainingNow < previousRemaining : recovered;
+      lastRemaining = previousRemaining != null ? Math.min(previousRemaining, remainingNow) : remainingNow;
+    } else {
+      progress = recovered;
+      unmeasured = progress ? (Number(sourceState?.unmeasured) || 0) + 1 : 0;
+    }
     const noProgress = progress ? 0 : (Number(sourceState?.noProgress) || 0) + 1;
     return {
-      ...base, state: 'waiting', reason: 'repeat-wait', retryAt: now + autoSolveRepeatWaitMs(noProgress), lastRemaining, noProgress,
+      ...base, state: 'waiting', reason: 'repeat-wait', retryAt: now + autoSolveRepeatWaitMs(noProgress),
+      lastRemaining, noProgress, unmeasured, idle: 0,
     };
   }
-  if (outcome === 'busy') return { ...base, state: 'pending', reason: outcome };
+  if (outcome === 'busy') return { ...base, state: 'pending', reason: outcome, idle: (Number(sourceState?.idle) || 0) + 1 };
+  if (outcome === 'recovery-not-ready') {
+    if (extra?.recoveryReadiness === 'pending') {
+      // Nothing was attempted, so this is not a no-progress press: keep the
+      // streak. It is a press that could not start, so it counts toward idle.
+      const noProgress = Number(sourceState?.noProgress) || 0;
+      const lastRemaining = Number.isFinite(sourceState?.lastRemaining) ? sourceState.lastRemaining : undefined;
+      return {
+        ...base, state: 'waiting', reason: 'repeat-wait', retryAt: now + autoSolveRepeatWaitMs(noProgress), noProgress,
+        idle: (Number(sourceState?.idle) || 0) + 1,
+        ...(lastRemaining !== undefined ? { lastRemaining } : {}),
+      };
+    }
+    return { ...base, state: 'needs-you', reason: 'recovery-not-ready' };
+  }
   // Ownership changes and anything unknown leave the source for the person.
   return { ...base, state: 'failed', reason: outcome || 'unknown' };
 }
@@ -171,8 +211,8 @@ export function autoSolveLaneForSource(sourceId) {
  * Whether a saved Auto-Solve record still has work to do for this run: a
  * gating warning whose next action is 'solve', 'wait', 'skip' or 'park'. A
  * 'park' counts because the driver must still record it (a source saved as
- * 'solving' that is now at the press limit, needs a person, or is not
- * solvable); sources already in a terminal state are 'done' and never count.
+ * 'solving' that is now stalled, needs a person, or is not solvable);
+ * sources already in a terminal state are 'done' and never count.
  * A stopped or missing record has no pending work.
  */
 export function autoSolveHasPendingWork(record, warnings, now = Date.now()) {

@@ -229,7 +229,12 @@ export function createOfficialPostingRecoveryPassResolver(resolveRows, { signal 
     });
     const fresh = planned.filter(item => !item.receipt);
     // Snapshot authorization before a provider or cleanup can mutate a row.
-    const identities = fresh.map(({ job }) => ({ key: sourceJobKey(job), aliases: officialPostingAliases(job), inputHash: inputHash(job) }));
+    const identities = fresh.map(({ job }) => {
+      const aliases = officialPostingAliases(job);
+      return { key: sourceJobKey(job), aliases, inputHash: inputHash(job),
+        source: typeof job?.source === 'string' ? job.source : '',
+        selfMatches: officialPostingRecordMatchesScrapedIdentity(job, { aliases }) };
+    });
     if (fresh.length) {
       const resolved = await resolveRows(fresh.map(item => item.job));
       if (signal?.aborted) throw signal.reason || workerError('worker-aborted');
@@ -244,11 +249,18 @@ export function createOfficialPostingRecoveryPassResolver(resolveRows, { signal 
       const usedKept = new Set(); const usedDrops = new Set();
       for (const [index, item] of fresh.entries()) {
         const identity = identities[index];
+        const sameAliases = candidate => {
+          const own = new Set(officialPostingAliases(candidate));
+          return own.size === identity.aliases.length && identity.aliases.every(alias => own.has(alias));
+        };
         const sameInput = candidate => sourceJobKey(candidate) === identity.key
-          && officialPostingRecordMatchesScrapedIdentity(candidate, identity);
+          && (identity.selfMatches ? officialPostingRecordMatchesScrapedIdentity(candidate, identity) : sameAliases(candidate));
         const keptIndex = resolved.jobs.findIndex((value, at) => !usedKept.has(at) && sameInput(value));
         const droppedIndex = keptIndex < 0 ? accountedDrops.findIndex((value, at) => !usedDrops.has(at) && sameInput(value.dropped)) : -1;
-        if (keptIndex < 0 && droppedIndex < 0) throw new TypeError('Recovery resolution omitted an input identity.');
+        if (keptIndex < 0 && droppedIndex < 0) {
+          const source = identity.source.replace(/[^\w.-]+/gu, '').slice(0, 40) || 'unknown';
+          throw new TypeError(`Recovery resolution omitted an input identity (source ${source}${identity.selfMatches ? '' : '; scraped identity unmatchable'}).`);
+        }
         if (keptIndex >= 0) usedKept.add(keptIndex); else usedDrops.add(droppedIndex);
         const kept = resolved.jobs[keptIndex];
         const bucket = receipts.get(identity.key) || [];

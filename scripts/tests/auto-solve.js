@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { bundleComponent, withDom } from './fixtures/practice-connector/mountComponent.js';
 import {
-  AUTO_SOLVE_HISTORY_LIMIT, AUTO_SOLVE_MAX_NO_PROGRESS, AUTO_SOLVE_MAX_PRESSES, AUTO_SOLVE_MAX_REPEAT_WAIT_MS, AUTO_SOLVE_MAX_TIMED_WAIT_MS,
+  AUTO_SOLVE_HISTORY_LIMIT, AUTO_SOLVE_MAX_IDLE_PRESSES, AUTO_SOLVE_MAX_NO_PROGRESS, AUTO_SOLVE_MAX_REPEAT_WAIT_MS, AUTO_SOLVE_MAX_TIMED_WAIT_MS,
+  AUTO_SOLVE_MAX_UNMEASURED_PRESSES,
   AUTO_SOLVE_REPEAT_WAIT_MS, autoSolveRepeatWaitMs, autoSolveAfterSolve, autoSolvePressHistory, autoSolveHasPendingWork, autoSolveLaneForSource, autoSolveNextAction,
 } from '../../shared/src/utils/autoSolvePolicy.js';
 import { AUTO_SOLVE_PARK_AFTER_MS, AUTO_SOLVE_UNATTENDED_IDLE_MS, autoSolveWindowCloseDecision } from '../../shared/electron/ipc/browser/authWindows.js';
@@ -192,7 +193,8 @@ export default [
   {
     name: 'auto-solve policy: presses are capped, restart resumes an open press or Skip, and lanes follow the folders',
     run() {
-      assert.equal(autoSolveNextAction(captcha('google'), { state: 'pending', presses: AUTO_SOLVE_MAX_PRESSES }, NOW).action, 'park');
+      assert.equal(autoSolveNextAction(captcha('google'), { state: 'pending', presses: 40 }, NOW).action, 'solve', 'presses alone never cap a source');
+      assert.equal(autoSolveNextAction(captcha('google'), { state: 'pending', presses: 5, idle: AUTO_SOLVE_MAX_IDLE_PRESSES }, NOW).action, 'park');
       assert.equal(autoSolveNextAction(captcha('google'), { state: 'solving', presses: 1 }, NOW).action, 'solve');
       assert.equal(autoSolveNextAction(captcha('google'), { state: 'skipping', reason: 'recommended-skip' }, NOW).action, 'skip');
       const rated = { sourceId: 'google', code: 'description-rate-limited', severity: 'block', action: 'resolve' };
@@ -209,9 +211,9 @@ export default [
   {
     name: 'auto-solve policy: a source that can only be parked still counts as pending work until it is parked',
     run() {
-      const solving = { runId: 'r', stopped: false, startedAt: NOW - 60_000, sources: { linkedin: { state: 'solving', presses: AUTO_SOLVE_MAX_PRESSES } } };
+      const solving = { runId: 'r', stopped: false, startedAt: NOW - 60_000, sources: { linkedin: { state: 'solving', presses: 5, idle: AUTO_SOLVE_MAX_IDLE_PRESSES } } };
       assert.equal(autoSolveNextAction(linkedinRateLimited, solving.sources.linkedin, NOW).action, 'park');
-      assert.equal(autoSolveHasPendingWork(solving, [linkedinRateLimited], NOW), true, 'a solving source at the press limit still needs its park recorded');
+      assert.equal(autoSolveHasPendingWork(solving, [linkedinRateLimited], NOW), true, 'a solving source that never became ready still needs its park recorded');
       const login = { sourceId: 'glassdoor', code: 'login-required', severity: 'block', action: 'login-platform' };
       const pending = { runId: 'r', stopped: false, sources: { glassdoor: { state: 'pending' } } };
       assert.equal(autoSolveNextAction(login, pending.sources.glassdoor, NOW).action, 'park');
@@ -219,7 +221,7 @@ export default [
       for (const parked of ['failed', 'needs-you']) {
         assert.equal(autoSolveHasPendingWork({ ...pending, sources: { glassdoor: { state: parked } } }, [login], NOW), false, `already ${parked}`);
       }
-      assert.equal(autoSolveHasPendingWork({ ...solving, sources: { linkedin: { state: 'failed', reason: 'press-limit', presses: AUTO_SOLVE_MAX_PRESSES } } }, [linkedinRateLimited], NOW), false, 'an already parked press-limit source');
+      assert.equal(autoSolveHasPendingWork({ ...solving, sources: { linkedin: { state: 'failed', reason: 'press-limit', presses: 40 } } }, [linkedinRateLimited], NOW), false, 'an already parked press-limit source');
       assert.equal(autoSolveHasPendingWork({ ...solving, stopped: true }, [linkedinRateLimited], NOW), false, 'a stopped record has no pending work');
     },
   },
@@ -344,13 +346,13 @@ export default [
     }),
   },
   {
-    name: 'auto-solve driver (deferred updates): a saved press-limit linkedin source parks failed without a Solve and without an update storm',
+    name: 'auto-solve driver (deferred updates): a saved linkedin source at the no-progress limit parks stalled without a Solve and without an update storm',
     run: () => withAutoSolve({
       deferUpdates: true,
       // google is only here so the saved record has work and the driver starts.
       warnings: [linkedinRateLimited, captcha('google')],
       sourceIds: ['linkedin', 'google'],
-      record: () => ({ runId: 'run-1', startedAt: Date.now() - 60_000, stopped: false, sources: { linkedin: { state: 'resolved', presses: AUTO_SOLVE_MAX_PRESSES } } }),
+      record: () => ({ runId: 'run-1', startedAt: Date.now() - 60_000, stopped: false, sources: { linkedin: { state: 'resolved', presses: 40, noProgress: 3 } } }),
       cards: {
         linkedin: async () => ({ outcome: 'resolved' }),
         google: async ({ removeWarning }) => { removeWarning('google'); return { outcome: 'resolved' }; },
@@ -358,25 +360,25 @@ export default [
     }, async ({ hub, events, latest, updates }) => {
       await waitFor(() => state(hub, 'google') === 'resolved', 'google resolved');
       await waitFor(() => latest().running === false, 'driver finished');
-      assert.equal(state(hub, 'linkedin'), 'failed');
-      assert.equal(hub.data.autoSolve.sources.linkedin.reason, 'press-limit');
+      assert.equal(state(hub, 'linkedin'), 'stalled');
+      assert.equal(hub.data.autoSolve.sources.linkedin.reason, 'no-progress');
       assert.deepEqual(events.solves.map(entry => entry.sourceId), ['google'], 'linkedin is never pressed');
       assert.ok(updates() <= 5, `expected at most 5 updateGlobal calls, saw ${updates()}`);
     }),
   },
   {
-    name: 'auto-solve driver (deferred updates): a resolved pass that leaves the warning presses once, then parks failed at the press limit and finishes',
+    name: 'auto-solve driver (deferred updates): a resolved pass that leaves the warning presses once, then parks stalled for no progress and finishes',
     run: () => withAutoSolve({
       deferUpdates: true,
       warnings: [linkedinRateLimited],
       sourceIds: ['linkedin'],
-      record: () => ({ runId: 'run-1', startedAt: Date.now() - 60_000, stopped: false, sources: { linkedin: { state: 'pending', presses: AUTO_SOLVE_MAX_PRESSES - 1 } } }),
+      record: () => ({ runId: 'run-1', startedAt: Date.now() - 60_000, stopped: false, sources: { linkedin: { state: 'pending', presses: 39, noProgress: 2 } } }),
       cards: { linkedin: async () => ({ outcome: 'resolved' }) },
     }, async ({ hub, events, latest, updates }) => {
-      await waitFor(() => state(hub, 'linkedin') === 'failed', 'linkedin parked failed');
+      await waitFor(() => state(hub, 'linkedin') === 'stalled', 'linkedin parked stalled');
       await waitFor(() => latest().running === false, 'driver finished');
-      assert.equal(hub.data.autoSolve.sources.linkedin.reason, 'press-limit');
-      assert.equal(hub.data.autoSolve.sources.linkedin.presses, AUTO_SOLVE_MAX_PRESSES);
+      assert.equal(hub.data.autoSolve.sources.linkedin.reason, 'no-progress');
+      assert.equal(hub.data.autoSolve.sources.linkedin.presses, 40);
       assert.deepEqual(events.solves.map(entry => entry.sourceId), ['linkedin'], 'exactly one Solve');
       assert.ok(updates() <= 6, `expected at most 6 updateGlobal calls, saw ${updates()}`);
     }),
@@ -403,17 +405,17 @@ export default [
     }),
   },
   {
-    name: 'auto-solve driver (deferred updates): a saved solving linkedin source at the press limit is parked failed on mount without a Solve',
+    name: 'auto-solve driver (deferred updates): a saved solving linkedin source that never became ready is parked stalled on mount without a Solve',
     run: () => withAutoSolve({
       deferUpdates: true,
       warnings: [linkedinRateLimited],
       sourceIds: ['linkedin'],
-      record: () => ({ runId: 'run-1', startedAt: Date.now() - 60_000, stopped: false, sources: { linkedin: { state: 'solving', presses: AUTO_SOLVE_MAX_PRESSES } } }),
+      record: () => ({ runId: 'run-1', startedAt: Date.now() - 60_000, stopped: false, sources: { linkedin: { state: 'solving', presses: 5, idle: AUTO_SOLVE_MAX_IDLE_PRESSES } } }),
       cards: { linkedin: async () => ({ outcome: 'resolved' }) },
     }, async ({ hub, events, latest }) => {
-      await waitFor(() => state(hub, 'linkedin') === 'failed', 'linkedin parked failed');
+      await waitFor(() => state(hub, 'linkedin') === 'stalled', 'linkedin parked stalled');
       await waitFor(() => latest().running === false, 'driver finished');
-      assert.equal(hub.data.autoSolve.sources.linkedin.reason, 'press-limit');
+      assert.equal(hub.data.autoSolve.sources.linkedin.reason, 'never-ready');
       assert.deepEqual(events.solves, [], 'no Solve is pressed');
     }),
   },
@@ -478,7 +480,8 @@ export default [
   {
     name: 'auto-solve policy: a press that recovered something waits (repeat-wait) and the next press comes after the wait',
     run() {
-      assert.equal(AUTO_SOLVE_MAX_PRESSES, 40);
+      assert.equal(AUTO_SOLVE_MAX_IDLE_PRESSES, 10);
+      assert.equal(AUTO_SOLVE_MAX_UNMEASURED_PRESSES, 40);
       assert.equal(AUTO_SOLVE_MAX_NO_PROGRESS, 3);
       assert.equal(AUTO_SOLVE_REPEAT_WAIT_MS, 120_000);
       const after = autoSolveAfterSolve({
@@ -498,6 +501,36 @@ export default [
       assert.equal(failed.state, 'waiting', 'a failed pass also waits and retries');
       const busy = autoSolveAfterSolve({ outcome: 'busy', sourceState: { noProgress: 2 }, now: NOW });
       assert.deepEqual({ state: busy.state, reason: busy.reason, noProgress: busy.noProgress, retryAt: busy.retryAt }, { state: 'pending', reason: 'busy', noProgress: undefined, retryAt: undefined });
+    },
+  },
+  {
+    name: 'auto-solve policy: a recovery-not-ready press still checking saved recovery waits without counting as no-progress',
+    run() {
+      const after = autoSolveAfterSolve({
+        outcome: 'recovery-not-ready', extra: { recoveryReadiness: 'pending' }, sourceState: { presses: 1, noProgress: 1, lastRemaining: 4 }, now: NOW,
+      });
+      assert.equal(after.state, 'waiting');
+      assert.equal(after.reason, 'repeat-wait');
+      assert.equal(after.presses, 2, 'the press still counts toward the cap');
+      assert.equal(after.noProgress, 1, 'noProgress is unchanged');
+      assert.equal(after.lastRemaining, 4);
+      assert.equal(after.retryAt, NOW + autoSolveRepeatWaitMs(1));
+      const sourceState = { state: after.state, reason: after.reason, retryAt: after.retryAt, presses: after.presses, noProgress: after.noProgress };
+      const next = autoSolveNextAction(linkedinRateLimited, sourceState, NOW + 1000);
+      assert.equal(next.action, 'wait');
+      assert.equal(next.retryAt, after.retryAt);
+    },
+  },
+  {
+    name: 'auto-solve policy: a recovery-not-ready press awaiting a Resume, or without readiness detail, needs the person and never fails',
+    run() {
+      for (const extra of [{ recoveryReadiness: 'awaiting-resume' }, undefined]) {
+        const after = autoSolveAfterSolve({ outcome: 'recovery-not-ready', extra, sourceState: { presses: 1, noProgress: 1 }, now: NOW });
+        assert.equal(after.state, 'needs-you');
+        assert.equal(after.reason, 'recovery-not-ready');
+        assert.notEqual(after.state, 'failed');
+        assert.equal(after.presses, 2);
+      }
     },
   },
   {
@@ -534,11 +567,89 @@ export default [
     },
   },
   {
-    name: 'auto-solve policy: a source that keeps recovering parks press-limit only at the safety cap',
+    name: 'auto-solve policy: a source that keeps making progress has no cap on presses',
     run() {
-      const nearCap = { state: 'pending', presses: AUTO_SOLVE_MAX_PRESSES - 1, noProgress: 0 };
-      assert.equal(autoSolveNextAction(linkedinRateLimited, nearCap, NOW).action, 'solve');
-      assert.deepEqual(autoSolveNextAction(linkedinRateLimited, { ...nearCap, presses: AUTO_SOLVE_MAX_PRESSES }, NOW), { action: 'park', state: 'failed', reason: 'press-limit' });
+      assert.deepEqual(autoSolveNextAction(linkedinRateLimited, { state: 'pending', presses: 500, noProgress: 0 }, NOW), { action: 'solve' });
+    },
+  },
+  {
+    name: 'auto-solve policy: recovering but with the remaining count not below the lowest seen is not progress',
+    run() {
+      const same = autoSolveAfterSolve({
+        outcome: 'still-blocked', extra: { solveProgress: { recovered: 2, remaining: 3 } }, sourceState: { lastRemaining: 3, noProgress: 0 }, now: NOW,
+      });
+      assert.equal(same.noProgress, 1, 'recovered 2 but still 3 left is the real LinkedIn case: no progress');
+      assert.equal(same.lastRemaining, 3);
+      assert.equal(same.unmeasured, 0);
+      const fewer = autoSolveAfterSolve({
+        outcome: 'still-blocked', extra: { solveProgress: { recovered: 0, remaining: 2 } }, sourceState: { lastRemaining: 3, noProgress: 2 }, now: NOW,
+      });
+      assert.equal(fewer.noProgress, 0);
+      assert.equal(fewer.lastRemaining, 2);
+      const bounced = autoSolveAfterSolve({
+        outcome: 'still-blocked', extra: { solveProgress: { recovered: 4, remaining: 5 } }, sourceState: { lastRemaining: 3, noProgress: 0 }, now: NOW,
+      });
+      assert.equal(bounced.noProgress, 1, 'a count that rose again is not progress');
+      assert.equal(bounced.lastRemaining, 3, 'the lowest count seen is kept');
+      const afterBounce = autoSolveAfterSolve({
+        outcome: 'still-blocked', extra: { solveProgress: { recovered: 0, remaining: 4 } }, sourceState: bounced, now: NOW,
+      });
+      assert.equal(afterBounce.noProgress, 2, '4 is below the last count (5) but not below the lowest seen (3)');
+      assert.equal(afterBounce.lastRemaining, 3);
+    },
+  },
+  {
+    name: 'auto-solve policy: progress with no remaining count is unmeasured and parks stalled at the unmeasured limit',
+    run() {
+      let sourceState = { presses: 0 };
+      for (let i = 0; i < AUTO_SOLVE_MAX_UNMEASURED_PRESSES; i += 1) {
+        assert.equal(autoSolveNextAction(linkedinRateLimited, { ...sourceState, state: 'pending' }, NOW).action, 'solve', `press ${i + 1} is allowed`);
+        sourceState = autoSolveAfterSolve({ outcome: 'still-blocked', extra: { solveProgress: { recovered: 1 } }, sourceState, now: NOW });
+        assert.equal(sourceState.unmeasured, i + 1);
+        assert.equal(sourceState.noProgress, 0, 'recovering something is progress when there is no count');
+      }
+      assert.deepEqual(
+        autoSolveNextAction(linkedinRateLimited, { ...sourceState, state: 'pending' }, NOW),
+        { action: 'park', state: 'stalled', reason: 'unmeasured-progress' },
+      );
+      assert.equal(autoSolveNextAction(linkedinRateLimited, { ...sourceState, state: 'pending', unmeasured: AUTO_SOLVE_MAX_UNMEASURED_PRESSES - 1 }, NOW).action, 'solve');
+      const nothing = autoSolveAfterSolve({ outcome: 'still-blocked', extra: { solveProgress: { recovered: 0 } }, sourceState, now: NOW });
+      assert.equal(nothing.unmeasured, 0, 'a press that recovered nothing resets the unmeasured streak');
+      assert.equal(nothing.noProgress, 1);
+      const measured = autoSolveAfterSolve({ outcome: 'still-blocked', extra: { solveProgress: { recovered: 1, remaining: 8 } }, sourceState, now: NOW });
+      assert.equal(measured.unmeasured, 0, 'a measured press resets the unmeasured streak');
+    },
+  },
+  {
+    name: 'auto-solve policy: presses that could not start count as idle, park stalled at the idle limit, and a still-blocked press resets idle',
+    run() {
+      let sourceState = { presses: 0 };
+      for (let i = 0; i < AUTO_SOLVE_MAX_IDLE_PRESSES; i += 1) {
+        assert.equal(autoSolveNextAction(linkedinRateLimited, { ...sourceState, state: 'pending' }, NOW).action, 'solve', `press ${i + 1} is allowed`);
+        sourceState = autoSolveAfterSolve({ outcome: 'busy', sourceState, now: NOW });
+        assert.equal(sourceState.state, 'pending');
+        assert.equal(sourceState.reason, 'busy');
+        assert.equal(sourceState.idle, i + 1);
+      }
+      assert.deepEqual(
+        autoSolveNextAction(linkedinRateLimited, sourceState, NOW),
+        { action: 'park', state: 'stalled', reason: 'never-ready' },
+      );
+      assert.equal(autoSolveNextAction(linkedinRateLimited, { ...sourceState, idle: AUTO_SOLVE_MAX_IDLE_PRESSES - 1 }, NOW).action, 'solve');
+      const later = autoSolveAfterSolve({ outcome: 'still-blocked', extra: { solveProgress: { recovered: 1, remaining: 6 } }, sourceState, now: NOW });
+      assert.equal(later.idle, 0, 'a press that ran resets idle');
+    },
+  },
+  {
+    name: 'auto-solve policy: a recovery-not-ready press still checking saved recovery counts as idle',
+    run() {
+      const first = autoSolveAfterSolve({ outcome: 'recovery-not-ready', extra: { recoveryReadiness: 'pending' }, sourceState: { presses: 1, noProgress: 1 }, now: NOW });
+      assert.equal(first.idle, 1);
+      assert.equal(first.noProgress, 1);
+      const second = autoSolveAfterSolve({ outcome: 'recovery-not-ready', extra: { recoveryReadiness: 'pending' }, sourceState: first, now: NOW });
+      assert.equal(second.idle, 2);
+      const parked = autoSolveNextAction(linkedinRateLimited, { state: 'pending', idle: AUTO_SOLVE_MAX_IDLE_PRESSES }, NOW);
+      assert.deepEqual(parked, { action: 'park', state: 'stalled', reason: 'never-ready' });
     },
   },
   {
