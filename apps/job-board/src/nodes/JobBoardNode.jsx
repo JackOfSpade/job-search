@@ -27,6 +27,7 @@ import { carryBoardOfficialPostingResults, countBoardOfficialRetries } from '../
 import { carryBoardDeadSourceUrls } from '../../../../shared/src/utils/jobSourceLinks';
 import { beginOfficialPostingPreparation, getOfficialPostingPreparation } from '../../../../shared/src/utils/officialPostingPreparation';
 import { EventLogger } from '../../../../shared/src/utils/EventLogger';
+import { logJobTreeRelayout } from '../../../../shared/src/utils/jobTreeRelayoutLog';
 import { JOB_COMPENSATION_METHOD_VERSION, jobBoardSalaryNeedsRefresh } from '../../../../shared/src/utils/jobCompensationVersion';
 import { hubCardFilter, isJobCardVisible, isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard, jobCardClosedAtMostOfficialSource } from '../../../../shared/src/utils/jobCardFilters';
 import { buildJobTreeNodes, computeJobTreeView } from '../../../../shared/src/nodes/jobsearch/buildJobTree';
@@ -644,7 +645,11 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       scoreThreshold: st !== undefined ? st : base.scoreThreshold,
       showReviewCards: rc !== undefined ? rc : base.showReviewCards,
     };
-    setNodes((nodes) => computeJobTreeView(nodes, id, filter));
+    setNodes((nodes) => {
+      const next = computeJobTreeView(nodes, id, filter);
+      logJobTreeRelayout({ before: nodes, after: next, hubId: id, reason: 'filter-changed' });
+      return next;
+    });
   }, [data.sourceFilter, data.scoreThreshold, data.showReviewCards, id, setNodes]);
 
   const toggleSourceFilter = useCallback((sourceId) => {
@@ -692,7 +697,11 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     if (hasFilter) applyCardFilters({});
     else if (closedCardsChanged) {
       const filter = hubCardFilter({ sourceFilter: data.sourceFilter, scoreThreshold: data.scoreThreshold, showReviewCards: data.showReviewCards });
-      setNodes(nodes => computeJobTreeView(nodes, id, filter, undefined, false, { keepUserLayout: true }));
+      setNodes((nodes) => {
+        const next = computeJobTreeView(nodes, id, filter, undefined, false, { keepUserLayout: true });
+        logJobTreeRelayout({ before: nodes, after: next, hubId: id, reason: 'closed-cards-changed' });
+        return next;
+      });
     }
   }, [applyCardFilters, closedCardIds, data.scoreThreshold, data.scoreRangeMin, data.sourceFilter, data.showReviewCards, data.stale, id, setNodes]);
 
@@ -716,7 +725,11 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // from each group's preserved `data.expanded` × the active filter, so the prior
   // expand/collapse + filter view comes back intact.
   const showBoardChildren = useCallback(() => {
-    setNodes((nodes) => computeJobTreeView(nodes, id, hubCardFilter({ sourceFilter: data.sourceFilter, scoreThreshold: data.scoreThreshold, showReviewCards: data.showReviewCards })));
+    setNodes((nodes) => {
+      const next = computeJobTreeView(nodes, id, hubCardFilter({ sourceFilter: data.sourceFilter, scoreThreshold: data.scoreThreshold, showReviewCards: data.showReviewCards }));
+      logJobTreeRelayout({ before: nodes, after: next, hubId: id, reason: 'board-shown' });
+      return next;
+    });
   }, [id, setNodes, data.sourceFilter, data.scoreThreshold, data.showReviewCards]);
 
   // Use one guarded path for every place a changing connected Search can

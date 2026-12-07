@@ -86,6 +86,27 @@ export function markJobCardsUserPositioned(nodes, cardIds) {
 }
 
 /**
+ * Mark each listed job group (a band, salary range or role the person dragged)
+ * as user-positioned, with the same key as a hand-placed card: every later
+ * relayout leaves the group where it was dropped. Same identity rules as
+ * markJobCardsUserPositioned; never mutates the input.
+ */
+export function markJobGroupsUserPositioned(nodes, groupIds) {
+  if (!Array.isArray(nodes) || !groupIds) return nodes;
+  const ids = groupIds instanceof Set ? groupIds : new Set(groupIds);
+  if (ids.size === 0) return nodes;
+  let changed = false;
+  const out = nodes.map((node) => {
+    if (node?.type !== 'jobgroup'
+        || !ids.has(node.id)
+        || node.data?.[JOB_CARD_USER_POSITION_KEY] === true) return node;
+    changed = true;
+    return { ...node, data: { ...node.data, [JOB_CARD_USER_POSITION_KEY]: true } };
+  });
+  return changed ? out : nodes;
+}
+
+/**
  * Drop the restore-only layout guard from this board's cards. Returns the same
  * array when there is nothing to clear, preserving React Flow's no-op path.
  * It deliberately leaves JOB_CARD_USER_POSITION_KEY alone: that mark is the
@@ -149,6 +170,32 @@ export const ROLE_VISIBLE_DEFAULT = 10;
 /** Saved pagination values must never become a negative slice or reveal all jobs. */
 export function normalizeJobGroupVisibleCount(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : ROLE_VISIBLE_DEFAULT;
+}
+
+/**
+ * What one automatic re-layout did to a Board's tree, for the event log: how
+ * many of its cards and groups moved, appeared or disappeared between `before`
+ * and `after`. A node present on only one side is ignored (it was added or
+ * deleted, which is logged elsewhere). Pure; counts only, never ids or text.
+ */
+export function summarizeJobTreeRelayout(before, after, hubId) {
+  const summary = { cardsMoved: 0, groupsMoved: 0, cardsShown: 0, cardsHidden: 0, groupsShown: 0, groupsHidden: 0 };
+  if (!Array.isArray(before) || !Array.isArray(after) || before === after) return summary;
+  const previous = new Map();
+  for (const node of before) if (isOwnedJobTreeNode(node, hubId)) previous.set(node.id, node);
+  for (const node of after) {
+    if (!isOwnedJobTreeNode(node, hubId)) continue;
+    const old = previous.get(node.id);
+    if (!old || old === node) continue;
+    const isCard = node.type === 'jobcard';
+    if (!!old.hidden !== !!node.hidden) {
+      if (node.hidden) summary[isCard ? 'cardsHidden' : 'groupsHidden'] += 1;
+      else summary[isCard ? 'cardsShown' : 'groupsShown'] += 1;
+    } else if (!node.hidden && (old.position?.x !== node.position?.x || old.position?.y !== node.position?.y)) {
+      summary[isCard ? 'cardsMoved' : 'groupsMoved'] += 1;
+    }
+  }
+  return summary;
 }
 
 function isOwnedJobTreeNode(node, hubId) {
@@ -977,6 +1024,9 @@ export function computeLayoutPositions(nodes, hubId, COL_X_, hubPos) {
     // position it has, mark and all — and let it consume no vertical space, so
     // the cards below close up the gap it left in the column.
     if (node.type === 'jobcard' && node.data?.[JOB_CARD_USER_POSITION_KEY] === true) return startY;
+    // A group the user dragged keeps its own position the same way and takes no
+    // row of its own, but its cards and sub-groups stay in the tree's columns.
+    const groupPlacedByHand = node.type === 'jobgroup' && node.data?.[JOB_CARD_USER_POSITION_KEY] === true;
 
     let x;
     if (node.type === 'jobcard') {
@@ -986,7 +1036,7 @@ export function computeLayoutPositions(nodes, hubId, COL_X_, hubPos) {
       if (kx == null) return startY;
       x = hubPos.x + kx;
     }
-    positions[nodeId] = { x, y: startY };
+    if (!groupPlacedByHand) positions[nodeId] = { x, y: startY };
 
     if (node.type === 'jobcard') {
       // Height-aware stacking: a card taller than the fixed row (e.g. one whose
@@ -997,7 +1047,7 @@ export function computeLayoutPositions(nodes, hubId, COL_X_, hubPos) {
       const h = node.measured?.height;
       return startY + (h ? Math.max(ROW_H.job, h + JOB_V_GAP) : ROW_H.job);
     }
-    if (!node.data?.expanded) return startY + ROW_H.group;
+    if (!node.data?.expanded) return groupPlacedByHand ? startY : startY + ROW_H.group;
 
     // Walk EVERY child: visibility (incl. the role leaves' visibleCount window,
     // which under a filter slices the MATCHING cards, not raw childIds) is

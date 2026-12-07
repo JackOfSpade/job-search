@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildJobTreeNodes, computeJobTreeView } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { JOB_CARD_USER_POSITION_KEY, buildJobTreeNodes, computeJobTreeView, markJobGroupsUserPositioned } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 import { automaticRebuildGrouping, carryBoardFilters, carryBoardTreeView, keepShownTaxonomy, reuseLiveBoardCards, splitBoardReserve } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
 import { validateJobBoardTaxonomy } from '../../shared/src/utils/jobBoardAiProvider.js';
 import { replaceBoardDisplayChildren } from '../../apps/job-board/src/nodes/jobboard/replaceBoardDisplayChildren.js';
@@ -124,6 +124,21 @@ export default [
       for (const title of ['Engineer 1', 'Engineer 2', 'Engineer 3']) assert.equal(idOf(next, title), idOf(live, title), 'the card showing a listing is kept');
       const shown = next.filter(n => !n.hidden).map(n => `${n.position.x}:${n.position.y}`);
       assert.equal(new Set(shown).size, shown.length, 'nothing visible overlaps');
+    },
+  },
+  {
+    name: 'Board rebuild: a role group the person dragged keeps its dropped position and its mark',
+    run() {
+      const live0 = openedBoard();
+      const role = group(live0, 'role', 'Product');
+      const dropped = { x: 9000, y: 4321 };
+      const live = markJobGroupsUserPositioned(live0.map(n => (n.id === role.id ? { ...n, position: dropped } : n)), [role.id]);
+      const rebuilt = tree([job(1, 80), job(2, 78), job(3, 75)], [{ name: 'Product', jobIndices: [0, 1] }, { name: 'Data', jobIndices: [2] }], 'b2', cardsOf(live));
+      const next = carryBoardTreeView({ liveNodes: live, newNodes: rebuilt.newNodes, hubId: HUB, hubPosition: POS, filter: {} });
+      const carried = group(next, 'role', 'Product');
+      assert.deepEqual(carried.position, dropped);
+      assert.equal(carried.data[JOB_CARD_USER_POSITION_KEY], true);
+      assert.notDeepEqual(group(next, 'salary').position, dropped, 'groups the person did not drag are still laid out');
     },
   },
   {

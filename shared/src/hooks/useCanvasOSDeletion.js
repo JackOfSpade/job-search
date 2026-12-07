@@ -1,6 +1,7 @@
 import { isJobCardDisplayRemoval, isJobTreeDisplayRemoval } from '../utils/jobCardRemovalIntent.js';
 import { useCallback, useRef } from 'react';
 import { EventLogger } from '../utils/EventLogger';
+import { logJobTreeRelayout } from '../utils/jobTreeRelayoutLog';
 import {
   applyManualAiRetirementReceiptsToNodes,
   cancelNodeTasksRecursively,
@@ -382,6 +383,8 @@ export function useCanvasOSDeletion({
         cardIds.forEach((cardId) => {
           EventLogger.logJobCardDismissal(cardId, hubId, stats.resultCount);
         });
+        // The deletion re-lays out the Board's tree; record what else moved.
+        logJobTreeRelayout({ before: nodesAfterRemoval, after: treeNodes, hubId, reason: 'card-deleted' });
       });
     }
 

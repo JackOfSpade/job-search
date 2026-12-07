@@ -12,6 +12,7 @@ import { markJobTreeLayoutUserArranged } from '../nodes/jobsearch/buildJobTree';
 // The persisted, per-card counterpart of that board-wide guard: a card the user
 // dropped by hand is marked so no later relayout snaps it back into the column.
 import { markJobCardsUserPositioned } from '../nodes/jobsearch/buildJobTree';
+import { markJobGroupsUserPositioned } from '../nodes/jobsearch/buildJobTree.js';
 
 // ────────────────────────────────────────────────────────────────────────────
 
@@ -566,6 +567,14 @@ export function useDragCorrections({ setNodes, setEdges, getNodes, getEdges, get
       .map(n => n.id);
     if (placedCardIds.length > 0) {
       setNodes(nds => markJobCardsUserPositioned(nds, placedCardIds));
+    }
+    // A Board group (band, salary range, role) the user dropped keeps its place
+    // through later relayouts the same way.
+    const placedGroupIds = droppedCards
+      .filter(n => n.type === 'jobgroup' && n.data?.hubId)
+      .map(n => n.id);
+    if (placedGroupIds.length > 0) {
+      setNodes(nds => markJobGroupsUserPositioned(nds, placedGroupIds));
     }
 
     // Snapshot the final resting canvas state for ordinary drags only. Hub-input

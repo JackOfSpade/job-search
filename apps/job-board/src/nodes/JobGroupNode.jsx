@@ -3,6 +3,7 @@ import { useReactFlow, useStore } from '@xyflow/react';
 import { ChevronRight, ChevronDown, Plus } from 'lucide-react';
 import { NodeHandles } from '../../../../shared/src/nodes/_shared/NodeHandles';
 import { EventLogger } from '../../../../shared/src/utils/EventLogger';
+import { logJobTreeRelayout } from '../../../../shared/src/utils/jobTreeRelayoutLog';
 import { clearRestoredJobTreeLayout, computeJobTreeView, countMatchingDescendantCards, normalizeJobGroupVisibleCount, ROLE_VISIBLE_DEFAULT } from '../../../../shared/src/nodes/jobsearch/buildJobTree';
 import { hubCardFilter } from '../../../../shared/src/utils/jobCardFilters';
 
@@ -140,7 +141,9 @@ export const JobGroupNode = React.memo(function JobGroupNode({ id, data }) {
       // A hierarchy click is an explicit request to use the automatic layout
       // again, including after this tree was restored with manually arranged
       // cards.
-      return computeJobTreeView(clearRestoredJobTreeLayout(updated, data.hubId), data.hubId, filter);
+      const next = computeJobTreeView(clearRestoredJobTreeLayout(updated, data.hubId), data.hubId, filter);
+      logJobTreeRelayout({ before: nodes, after: next, hubId: data.hubId, reason: willExpand ? 'group-expanded' : 'group-collapsed' });
+      return next;
     });
     EventLogger.log(`[JobTree] ${willExpand ? 'expanded' : 'collapsed'} ${kind} "${data.label}" id=${id}`);
   };
@@ -150,16 +153,18 @@ export const JobGroupNode = React.memo(function JobGroupNode({ id, data }) {
     if (!isLeaf || !hasMore || hubLocked) return;
     const nextCount = Math.min(visibleCount + ROLE_VISIBLE_DEFAULT, liveCount);
     const filter = hubFilter();
-    setNodes(nodes =>
-      computeJobTreeView(
+    setNodes((nodes) => {
+      const next = computeJobTreeView(
         clearRestoredJobTreeLayout(
           nodes.map(n => (n.id === id ? { ...n, data: { ...n.data, visibleCount: nextCount } } : n)),
           data.hubId,
         ),
         data.hubId,
         filter,
-      ),
-    );
+      );
+      logJobTreeRelayout({ before: nodes, after: next, hubId: data.hubId, reason: 'show-more' });
+      return next;
+    });
     EventLogger.log(`[JobTree] show more in role "${data.label}" id=${id} (now ${nextCount}/${liveCount})`);
   };
 

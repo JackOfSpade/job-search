@@ -9,7 +9,9 @@ import {
   computeJobTreeView,
   computeLayoutPositions,
   markJobCardsUserPositioned,
+  markJobGroupsUserPositioned,
   markJobTreeLayoutUserArranged,
+  summarizeJobTreeRelayout,
 } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 
 const readSource = (relative) => fs.readFileSync(new URL(relative, import.meta.url), 'utf8');
@@ -34,6 +36,47 @@ const tree = () => [
 ];
 
 export default [
+  {
+    name: 'a role group the user dragged keeps its position through a relayout; its cards stay in the column',
+    run: async () => {
+      const dropped = { x: 7777, y: 5555 };
+      const marked = markJobGroupsUserPositioned(tree().map(n => (n.id === 'R' ? { ...n, position: dropped } : n)), ['R']);
+      assert.strictEqual(marked.find(n => n.id === 'R').data[JOB_CARD_USER_POSITION_KEY], true);
+      assert(markJobGroupsUserPositioned(marked, ['R']) === marked, 're-marking is a no-op');
+      assert(markJobGroupsUserPositioned(tree(), ['c1']) !== null && markJobGroupsUserPositioned(tree(), ['c1']).find(n => n.id === 'c1').data[JOB_CARD_USER_POSITION_KEY] === undefined, 'cards are not marked by the group helper');
+      // Deleting c1 makes the Board lay out again.
+      const out = computeJobTreeView(marked.filter(n => n.id !== 'c1'), 'hub', {}, COL_X, true);
+      assert.deepStrictEqual(out.find(n => n.id === 'R').position, dropped, 'the dragged group did not move');
+      assert.strictEqual(out.find(n => n.id === 'c2').position.y, 0, 'the remaining cards close up in the column');
+      // Without the mark the same relayout snaps the group back into the tree.
+      const unmarked = computeJobTreeView(tree().map(n => (n.id === 'R' ? { ...n, position: dropped } : n)).filter(n => n.id !== 'c1'), 'hub', {}, COL_X, true);
+      assert.notDeepStrictEqual(unmarked.find(n => n.id === 'R').position, dropped);
+    },
+  },
+  {
+    name: 'summarizeJobTreeRelayout counts moved, shown and hidden cards and groups of one Board only',
+    run: async () => {
+      const before = tree();
+      const after = before.map((node) => {
+        if (node.id === 'R') return { ...node, position: { x: 1000, y: 40 } };
+        if (node.id === 'c2') return { ...node, position: { x: 1400, y: 300 } };
+        if (node.id === 'c3') return { ...node, hidden: true };
+        if (node.id === 'o1') return { ...node, position: { x: 1400, y: 3100 } };
+        return node;
+      });
+      assert.deepStrictEqual(summarizeJobTreeRelayout(before, after, 'hub'), {
+        cardsMoved: 1, groupsMoved: 1, cardsShown: 0, cardsHidden: 1, groupsShown: 0, groupsHidden: 0,
+      });
+      const reshown = after.map(node => (node.id === 'c3' ? { ...node, hidden: false } : node));
+      assert.strictEqual(summarizeJobTreeRelayout(after, reshown, 'hub').cardsShown, 1);
+      // A card that exists on only one side was added or deleted, not moved.
+      const withoutC1 = before.filter(node => node.id !== 'c1');
+      assert.strictEqual(summarizeJobTreeRelayout(before, withoutC1, 'hub').cardsMoved, 0);
+      assert.deepStrictEqual(summarizeJobTreeRelayout(before, before, 'hub'), {
+        cardsMoved: 0, groupsMoved: 0, cardsShown: 0, cardsHidden: 0, groupsShown: 0, groupsHidden: 0,
+      });
+    },
+  },
   {
     name: 'markJobTreeLayoutUserArranged flags only the named hub\'s job cards and never mutates its input',
     run: async () => {

@@ -3,7 +3,7 @@
 // what they set: which groups are open, the filters, hand-placed cards, and
 // the cards themselves (notes, marks and queued work live on the card).
 import { jobTitleCompanyUrlKey } from '../../../../../shared/src/utils/jobIdentity.js';
-import { JOB_TREE_LAYOUT_RESTORE_KEY, ROLE_VISIBLE_DEFAULT, computeJobTreeView, normalizeJobGroupVisibleCount } from '../../../../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { JOB_CARD_USER_POSITION_KEY, JOB_TREE_LAYOUT_RESTORE_KEY, ROLE_VISIBLE_DEFAULT, computeJobTreeView, normalizeJobGroupVisibleCount } from '../../../../../shared/src/nodes/jobsearch/buildJobTree.js';
 
 const nonempty = value => typeof value === 'string' && value.length > 0;
 
@@ -205,11 +205,13 @@ export function carryBoardTreeView({ liveNodes, newNodes, hubId, hubPosition, fi
     const opened = new Set();
     const pages = new Map();
     const positions = new Map();
+    const placedByHand = new Set();
     const openPath = (id) => { for (let at = id; at && !opened.has(at); at = after.parent.get(at)) opened.add(at); };
     const reachable = id => { for (let at = before.parent.get(id); at; at = before.parent.get(at)) if (!before.groups.get(at)?.data.expanded) return false; return true; };
     for (const [oldId, newId] of continuedBy) {
       const old = before.groups.get(oldId);
       if (old.position && !positions.has(newId)) positions.set(newId, old.position);
+      if (old.data?.[JOB_CARD_USER_POSITION_KEY] === true) placedByHand.add(newId);
       if (!old.data.expanded || !reachable(oldId)) continue;
       openPath(newId);
       if (old.data.kind === 'role') pages.set(newId, Math.max(pages.get(newId) || ROLE_VISIBLE_DEFAULT, normalizeJobGroupVisibleCount(old.data.visibleCount)));
@@ -220,9 +222,12 @@ export function carryBoardTreeView({ liveNodes, newNodes, hubId, hubPosition, fi
       return { ...node, data: { ...node.data,
         expanded: opened.has(node.id),
         ...(pages.has(node.id) ? { visibleCount: pages.get(node.id) } : {}),
+        ...(placedByHand.has(node.id) ? { [JOB_CARD_USER_POSITION_KEY]: true } : {}),
         ...(arranged ? { [JOB_TREE_LAYOUT_RESTORE_KEY]: 'user-arranged' } : {}) } };
     });
     nodes = layout(nodes);
+    // A group the person dragged keeps its place across the rebuild too.
+    nodes = nodes.map(node => (placedByHand.has(node.id) && positions.has(node.id) ? { ...node, position: positions.get(node.id) } : node));
     if (arranged) {
       // A hand-arranged tree stays where the person put it.
       nodes = nodes.map((node) => {
