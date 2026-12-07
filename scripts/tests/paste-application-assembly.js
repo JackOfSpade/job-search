@@ -2240,7 +2240,7 @@ Dates: May 2019 — August 2019
       const html = renderStructuredApplicationResume(resume, context);
       assert(!html.includes('role-meta') && !html.includes('role-location'),
         `a lone location renders no .role-meta row and no .role-location cell (html=${html})`);
-      assert(html.includes('<p class="role-dates">2022-04 – 2025-07<span class="sep" aria-hidden="true">·</span>Brookfield, Ohio</p>'),
+      assert(html.includes('<p class="role-dates">2022-04 – 2025-07<span class="sep" aria-hidden="true">|</span>Brookfield, Ohio</p>'),
         `the dates cell carries the folded location after the standard separator (html=${html})`);
       return { folded: true };
     },

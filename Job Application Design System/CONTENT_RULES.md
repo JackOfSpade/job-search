@@ -72,9 +72,9 @@ There is **no Education section**. The degree rides in the header
 subtitle, directly under the name:
 
 > **Anya R. Castellanos**
-> Staff Engineer · B.S. Computer Science, Carnegie Mellon University
+> Staff Engineer | B.S. Computer Science, Carnegie Mellon University
 
-The pattern is `[current professional role] · [highest completed
+The pattern is `[current professional role] | [highest completed
 degree], [institution]`, as plain text inside `<main>` so every ATS
 reads it. If the candidate has no documented degree, the subtitle is
 the role alone — there is no alternate layout, no early-career
@@ -375,7 +375,7 @@ raw metric size or chronology decide it.
   contact data.** Never infer a city from the job posting, the
   employer's HQ, a prior office, a school, an area code, or a
   timezone — omit the field instead (`STYLE.md §9.1`). The shipped
-  samples run a two-item contact line, **email · phone**, which is
+  samples run a two-item contact line, **email | phone**, which is
   complete on its own; location and one canonical URL are optional
   additions, not expected fields.
 - Adjectives without numbers ("scalable", "robust",

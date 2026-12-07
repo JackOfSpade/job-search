@@ -836,7 +836,7 @@ function canonicalizeResumePdfLines(lines, main) {
 }
 
 function isPresentationalToken(token) {
-  return token === '•' || token === '·';
+  return token === '•' || token === '·' || token === '|';
 }
 
 function restoreDomPresentationTokens(current, incoming) {

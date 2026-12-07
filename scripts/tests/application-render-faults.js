@@ -1,8 +1,23 @@
 import { __writeVerifyRenderPhaseForTests, __setLocalAiRenderPdfForTests, PDFLib, __holdWriteVerifyRenderForTests, __readWriteVerifyRenderHoldForTests, fs, os, path, classifyRenderFaults, renderDocumentsWithHostRetry, fitRejectionMessage, hostOwnedPunctuationFaults, hostOwnedPunctuationMessage, fitMeasurement, sameFitMeasurement, recordPasteHandoffDiagnostic, getPasteHandoffDiagnosticsSnapshot, buildPasteHandoffDiagnosticsMarkdown, _resetPasteHandoffDiagnostics } from '../test-dependencies.js';
 import { assert } from './testHelpers.js';
-import { pageTextMeasurementExpression } from '../../apps/job-board/electron/ipc/resumeRender.js';
+import { pageTextMeasurementExpression, pdfDocumentTitleExpression } from '../../apps/job-board/electron/ipc/resumeRender.js';
+import { JSDOM } from 'jsdom';
 const clean = () => ({ pageCount: 1, fontsLoaded: true, bytes: new Uint8Array([1]), layout: { contentHeightPx: 640, typeAreaHeightPx: 800, horizontalOverflowCount: 0 } });
 export default [
+  { name: 'Printed PDF title names the candidate and document instead of the workspace', run() {
+    const workspace = '<title>Application Workspace</title><section data-ic-document-panel="resume"><main class="page"><h1 class="name">Ada  Lovelace</h1></main></section>'
+      + '<section data-ic-document-panel="cover" hidden><main class="page"><header class="letter-letterhead"><h1 class="name">Ada Lovelace</h1></header></main></section>';
+    const titleFor = (html, kind) => {
+      const dom = new JSDOM(html);
+      try { return new Function('document', `return ${pdfDocumentTitleExpression(kind)};`)(dom.window.document); }
+      finally { dom.window.close(); }
+    };
+    assert(titleFor(workspace, 'resume') === 'Ada Lovelace \u2013 Résumé', 'résumé panel title');
+    assert(titleFor(workspace, 'cover') === 'Ada Lovelace \u2013 Cover Letter', 'cover panel title');
+    assert(titleFor('<main class="page"><header class="letter-letterhead"><h1 class="name">Ada</h1></header></main>', null) === 'Ada \u2013 Cover Letter', 'standalone letter title');
+    assert(titleFor('<main class="page"><h1 class="name">Ada</h1></main>', null) === 'Ada \u2013 Résumé', 'standalone résumé title');
+    assert(titleFor('<title>Kept</title><main class="page"></main>', null) === 'Kept', 'no name heading leaves a standalone title alone');
+  } },
   { name: 'Application page measurements use paper coordinates at every preview zoom', run() {
     const probe = new Function('document', 'getComputedStyle', 'NodeFilter', `return ${pageTextMeasurementExpression()};`);
     for (const scale of [0.4, 0.65, 1, 1.5]) for (const overflow of [0, 1.5, 12]) for (const initialZoom of ['', String(scale)]) {

@@ -486,19 +486,48 @@
 /* -------- nested lists --------
    Tab in the application editor nests a bullet under the one above it
    (Shift+Tab lifts it back). A sub-point hangs off its parent's text edge
-   and keeps the same solid bullet as its parent: the indent alone marks
-   the nesting (an open bullet read as barely visible). Numbered lists use
+   and takes a right-turning arrow (↳, drawn below) so it reads as a
+   continuation of the bullet above (an open ◦ bullet read as barely
+   visible). Numbered lists use
    the browser's own list
    numbering (1. / a. / i. by depth), never CSS `content`, which would put
    the numbers where copy-paste and PDF extraction drop them. */
 .highlights li > ul,
 .highlights li > ol { margin: var(--s-2) 0 0; padding: 0; }
+/* The sub-point marker is a ↳ (down-then-right) arrow drawn with borders
+   in the bullet ink, not a text glyph: a glyph lands in the PDF's text
+   layer, where ATS parsers read "↳ Built…" (U+21B3 is not a bullet
+   character they strip), and Arial, the PDF body face, has no such glyph.
+   ::before is the L-shaped stem, ::after the chevron tip; both are pure
+   vector strokes with no text and no image (the workspace CSP blocks
+   images). Sizes are in em so the mark scales with the bullet text. */
+.highlights li li::before {
+  content: "";
+  top: 0.32em;
+  left: 0.12em;
+  width: 0.42em;
+  height: 0.42em;
+  border-left: 0.075em solid currentColor;
+  border-bottom: 0.075em solid currentColor;
+}
+.highlights li li::after {
+  content: "";
+  position: absolute;
+  top: calc(0.32em + 0.42em - 0.16em);
+  left: calc(0.12em + 0.42em - 0.2em);
+  width: 0.24em;
+  height: 0.24em;
+  border-top: 0.075em solid var(--ink-quiet);
+  border-right: 0.075em solid var(--ink-quiet);
+  transform: rotate(45deg);
+}
 ol { margin: 0; padding: 0 0 0 1.4em; list-style: decimal outside; }
 ol ol { list-style-type: lower-alpha; }
 ol ol ol { list-style-type: lower-roman; }
 .highlights li > ol { padding-left: 1.4em; }
 .highlights ol > li { padding-left: 0; }
-.highlights ol > li::before { content: none; }
+.highlights ol > li::before,
+.highlights ol > li::after { content: none; }
 
 /* -------- inline annotations on a bullet --------
    Annotation labels ("·", "· trade-off:") are written in the

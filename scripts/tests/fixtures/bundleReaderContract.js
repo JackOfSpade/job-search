@@ -24,6 +24,15 @@ const redactIdentity = text => safeString(String(text || '')
   .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/giu, '[redacted email]')
   .replace(/(?:\+?\d[\d .()-]{7,}\d)/gu, '[redacted phone]'));
 
+// PDFs are named after the candidate ("Jack Wu Resume.pdf"); older bundles use
+// the fixed name. The reader takes the single candidate-named file, else the fixed one.
+function pdfName(directory, legacyName) {
+  const suffix = ` ${legacyName}`;
+  let names = [];
+  try { names = fs.readdirSync(directory).filter(name => !name.startsWith('.') && name.length > suffix.length && name.endsWith(suffix)); } catch { /* fall back */ }
+  return names.length === 1 ? names[0] : legacyName;
+}
+
 function readOptional(directory, name) {
   try { return fs.readFileSync(path.join(directory, name)); } catch (error) {
     if (error?.code === 'ENOENT') return null;
@@ -70,8 +79,8 @@ export function readBundleContract({ directory }) {
   const files = {
     html: readOptional(directory, 'Application.html'),
     listing: readOptional(directory, 'Original Job Listing.md'),
-    resumePdf: readOptional(directory, 'Resume.pdf'),
-    coverPdf: readOptional(directory, 'Cover Letter.pdf'),
+    resumePdf: readOptional(directory, pdfName(directory, 'Resume.pdf')),
+    coverPdf: readOptional(directory, pdfName(directory, 'Cover Letter.pdf')),
   };
   if (!files.html || !files.listing) throw new Error('a saved bundle needs Application.html and Original Job Listing.md');
   const audit = readOptional(directory, 'Generation Audit.json')?.toString('utf8');

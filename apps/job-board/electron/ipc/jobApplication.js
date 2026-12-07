@@ -48,6 +48,7 @@ export {
 import { stableJson } from '../../../../shared/src/utils/stableJson.js';
 import { normalizeCareerDataText } from '../../../../shared/electron/ipc/resumeProjectProvenance.js';
 import { provideReportSource } from '../../../../shared/electron/ipc/reportSources.js';
+import { applicationPdfFileNames, LEGACY_APPLICATION_PDF_FILE_NAMES, resolveApplicationPdfPaths } from './applicationPdfFileNames.js';
 export { careerDataProjectProvenanceHeadingForName, resumeProjectProvenanceFailures } from '../../../../shared/electron/ipc/resumeProjectProvenance.js';
 
 const { app } = electronPkg;
@@ -1157,7 +1158,7 @@ function resumeRoleDatesAndLocation(roleHtml) {
   // cell cost 2.4s per pass here, and this runs per role inside the synchronous
   // Local AI import on the main process. indexOf/slice is linear and does the
   // same job.
-  const at = dates.lastIndexOf('·');
+  const at = Math.max(dates.lastIndexOf('·'), dates.lastIndexOf('|'));
   if (at < 0) return { dates, location: '' };
   const head = dates.slice(0, at).trim();
   const tail = dates.slice(at + 1).trim();
@@ -1316,7 +1317,7 @@ export function resumeRoleLocationFailures(roles, careerData) {
   }
   const problems = [];
   if (missing.length) {
-    problems.push(`Every role must show the work location its career-data entry states, in a <p class="role-location"> inside <div class="role-meta meta-row"> or folded into the .role-dates cell after a <span class="sep" aria-hidden="true">·</span>. Missing for: ${missing.join('; ')}.`);
+    problems.push(`Every role must show the work location its career-data entry states, in a <p class="role-location"> inside <div class="role-meta meta-row"> or folded into the .role-dates cell after a <span class="sep" aria-hidden="true">|</span>. Missing for: ${missing.join('; ')}.`);
   }
   if (wrong.length) {
     problems.push(`A role's work location must be the one the career data states: ${wrong.join('; ')}.`);
@@ -1359,7 +1360,7 @@ export function extractResumeEvidence(mainHtml) {
     .replace(/\/\*[\s\S]*?\*\//g, ' ');
   const contactText = firstResumeClassText(html, 'contact');
   const contact = contactText
-    .split(/\s*·\s*/)
+    .split(/\s*[·|]\s*/u)
     .map(item => item.trim())
     .filter(Boolean);
   const roles = [];
@@ -2525,8 +2526,12 @@ export function registerJobApplicationHandlers() {
     ));
 
     applicationFile = path.join(dir, 'Application.html');
-    resumeFile = path.join(dir, 'Resume.pdf');
-    coverLetterFile = path.join(dir, 'Cover Letter.pdf');
+    // PDFs are named after the candidate; a legacy "Resume.pdf" / "Cover
+    // Letter.pdf" pair in this folder is read for a one-document merge and then
+    // removed by the same transaction (see applicationPdfFileNames.js).
+    const pdfFileNames = applicationPdfFileNames(pending.candidateName);
+    resumeFile = path.join(dir, pdfFileNames.resume);
+    coverLetterFile = path.join(dir, pdfFileNames.cover);
     jobListingFile = path.join(dir, 'Original Job Listing.md');
     generationAuditFile = path.join(dir, 'Generation Audit.json');
     generationLogFile = path.join(dir, 'Generation Log.jsonl');
@@ -2612,7 +2617,7 @@ export function registerJobApplicationHandlers() {
         merged = existingHtml == null ? null : mergeApplicationDocument({ existingHtml, stagedHtml: sourceHtml, documentScope: pending.documentScope });
         if (merged) {
           sourceDocumentSnapshot = merged.html;
-          const otherFile = pending.documentScope === 'resume' ? coverLetterFile : resumeFile;
+          const otherFile = resolveApplicationPdfPaths(dir, pending.candidateName)[pending.documentScope === 'resume' ? 'cover' : 'resume'];
           const otherPdf = await fs.promises.readFile(otherFile).catch(error => {
             if (error?.code === 'ENOENT') return null;
             throw error;
@@ -2659,12 +2664,19 @@ export function registerJobApplicationHandlers() {
         });
 
       const finalizedGenerationLogData = await mergeApplicationGenerationLogs(generationLogFile, generationLogData);
-      // A merge leaves the kept document's PDF file exactly as it is.
+      // A merge keeps the other document's PDF bytes exactly as they are; they
+      // are rewritten only when the file moves from its legacy name.
       const keptPdf = merged ? merged.keptKind : null;
+      const keptPdfMoves = keptPdf != null
+        && path.basename(resolveApplicationPdfPaths(dir, pending.candidateName)[keptPdf]) !== pdfFileNames[keptPdf];
+      const legacyPdfRemovals = ['resume', 'cover']
+        .filter(kind => LEGACY_APPLICATION_PDF_FILE_NAMES[kind] !== pdfFileNames[kind])
+        .map(kind => ({ destination: path.join(dir, LEGACY_APPLICATION_PDF_FILE_NAMES[kind]), data: null }));
       const saved = await replaceApplicationBundleAtomically([
         { destination: applicationFile, data: generatedHtml },
-        ...(keptPdf === 'resume' ? [] : [{ destination: resumeFile, data: resumePdfData }]),
-        ...(keptPdf === 'cover' ? [] : [{ destination: coverLetterFile, data: coverLetterPdfData }]),
+        ...(keptPdf === 'resume' && !keptPdfMoves ? [] : [{ destination: resumeFile, data: resumePdfData }]),
+        ...(keptPdf === 'cover' && !keptPdfMoves ? [] : [{ destination: coverLetterFile, data: coverLetterPdfData }]),
+        ...legacyPdfRemovals,
         { destination: jobListingFile, data: jobListingData },
         { destination: generationAuditFile, data: finalizedGenerationAuditData },
         { destination: generationLogFile, data: finalizedGenerationLogData },

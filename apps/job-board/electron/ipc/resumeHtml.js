@@ -484,7 +484,7 @@ function candidateResumeTextFromDocument(document, trustedRenderedRoleDates) {
         const visible = String(element.textContent || '').replace(/\s+/g, ' ').trim();
         const trustedDate = trustedDates.find((date) => {
           if (visible === date) return true;
-          return visible.startsWith(date) && /^\s*·\s*/u.test(visible.slice(date.length));
+          return visible.startsWith(date) && /^\s*[·|]\s*/u.test(visible.slice(date.length));
         });
         if (!trustedDate) return;
         element.textContent = visible.slice(trustedDate.length);
@@ -3416,7 +3416,7 @@ export function buildCoverLetterDocument({ letter = {}, variantAttrs = '', docId
   const contactHtml = contacts
     .filter(Boolean)
     .map(c => escapeHtml(decodeTextEscapes(c)))
-    .join('\n      <span class="sep" aria-hidden="true">·</span>\n      ');
+    .join('\n      <span class="sep" aria-hidden="true">|</span>\n      ');
 
   const date       = escapeHtml(decodeTextEscapes(letter.date || ''));
   const dateTime   = coverLetterDateTime(letter.date);
@@ -3443,15 +3443,19 @@ export function buildCoverLetterDocument({ letter = {}, variantAttrs = '', docId
   const flattenedTagline = headerText(taglineSource);
   const flattenedRole = headerText(subtitleRoleSource);
   const flattenedCredential = headerText(credentialSource);
+  // Older résumé headers join role and credential with a middle dot; current
+  // ones with the structural bar. Either is the same structured header, and
+  // the letterhead repeats whichever glyph the résumé it pairs with printed.
+  const taglineSeparator = flattenedCredential && flattenedTagline === `${flattenedRole} · ${flattenedCredential}` ? '·' : '|';
   const canonicalTagline = flattenedCredential
-    ? `${flattenedRole} · ${flattenedCredential}`
+    ? `${flattenedRole} ${taglineSeparator} ${flattenedCredential}`
     : flattenedRole;
   const hasCanonicalStructuredTagline = Boolean(flattenedRole)
     && flattenedTagline === canonicalTagline;
   const letterheadTagline = hasCanonicalStructuredTagline
     ? `<p class="tagline">
       <span class="subtitle-role" itemprop="jobTitle">${subtitleRole}</span>${flattenedCredential ? `
-      <span class="sep" aria-hidden="true">·</span>
+      <span class="sep" aria-hidden="true">${taglineSeparator}</span>
       <span class="credential">${credential}</span>` : ''}
     </p>`
     : (tagline ? `<p class="tagline" itemprop="jobTitle">${tagline}</p>` : '');

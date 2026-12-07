@@ -476,7 +476,8 @@ this budget moves with the location's own width.
 - Bullet glyph is **always `•` (U+2022)**, applied via the
   `.highlights li::before` pseudo-element — not typed into the
   bullet text. The CSS hardcodes this; do not override it. The
-  glyphs `·` (separator inside the contact line and metrics),
+  glyphs `|` (structural separator: contact line, title | company,
+  dates | place — §ATS), `·` (inside skill lists and metrics),
   `–` (en dash, **date and numeric ranges only**, never sentence
   punctuation), and `→` (state
   change inside a bullet's prose, e.g. `380 ms → 18 ms`) are the
@@ -1161,8 +1162,13 @@ the cost is bounded:
   the only carrier of a claim**: if the direction of a number matters to
   a screener, say it in words in the same line (`ingest cost down 74%`).
   That is a copy rule, not a design change.
-- `·` mid dots as separators. They extract as themselves, which is
-  correct — they are punctuation, not content.
+- Structural separators are a vertical bar `|` (U+007C): title | company,
+  dates | place, the contact line, the header subtitle, and the education /
+  certification detail cells. `|` is the delimiter résumé parsers
+  conventionally split fields on; the `·` mid dot is not documented by any
+  ATS vendor, so it stays only where nothing is split into fields (skill
+  lists, metrics, the `·` / `· trade-off:` annotation labels). Readers of
+  saved documents accept both, because older bundles carry `·`.
 
 **Section-segmenting parsers — two known, accepted costs.**
 

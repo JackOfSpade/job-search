@@ -2039,7 +2039,12 @@ function escapeHtml(value) {
   return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-function separator() { return '<span class="sep" aria-hidden="true">·</span>'; }
+// Structural separator between title | company, dates | place and contact
+// channels. A vertical bar is the separator résumé parsers conventionally split
+// on; the middle dot (still used inside skill lists) is not. Readers of saved
+// documents accept both glyphs, since older bundles carry the middle dot.
+export const STRUCTURAL_SEPARATOR = '|';
+function separator() { return `<span class="sep" aria-hidden="true">${STRUCTURAL_SEPARATOR}</span>`; }
 function sectionHead(title, id) { return `<div class="section-head"><h2 id="${id}">${escapeHtml(title)}</h2><span class="rule" aria-hidden="true"></span></div>`; }
 
 // Host-owned dates (a role's, an education record's, a certification's) remain
@@ -2089,13 +2094,13 @@ export function sameDatePresentation(left, right) {
 // costs zero lines and changes no typography, because both cells already share
 // one rule. `resumeRoleDatesAndLocation` reads that shape back.
 //
-// Fold only what that reader can parse back: it splits on the LAST `·`,
+// Fold only what that reader can parse back: it splits on the LAST separator,
 // requires a digit in the head, and refuses a tail carrying a bare four-digit
 // year (which would read as a second date range). A location that would break
 // either condition keeps its own row rather than becoming unreadable.
 function foldableRoleLocation(dates, location) {
   return Boolean(dates) && Boolean(location)
-    && /\d/.test(dates) && !/\b\d{4}\b/.test(location) && !location.includes('\u00b7');
+    && /\d/.test(dates) && !/\b\d{4}\b/.test(location) && !/[\u00b7|]/u.test(location);
 }
 
 function renderRole(role) {
@@ -2155,11 +2160,11 @@ function renderProjects(projects, careerData, authorityMode = false, projectRole
 }
 
 function renderEducation(items) {
-  return `<section class="section education" aria-labelledby="sec-education">${sectionHead('Education', 'sec-education')}<dl class="credentials-list">${items.map(item => `<div class="credential-item"><dt>${escapeHtml(item.credential)}</dt><dd>${[item.institution, formatRoleDateForPresentation(item.dates)].filter(Boolean).map(escapeHtml).join(' · ')}</dd></div>`).join('')}</dl></section>`;
+  return `<section class="section education" aria-labelledby="sec-education">${sectionHead('Education', 'sec-education')}<dl class="credentials-list">${items.map(item => `<div class="credential-item"><dt>${escapeHtml(item.credential)}</dt><dd>${[item.institution, formatRoleDateForPresentation(item.dates)].filter(Boolean).map(escapeHtml).join(` ${STRUCTURAL_SEPARATOR} `)}</dd></div>`).join('')}</dl></section>`;
 }
 
 function renderCredentials(items) {
-  return `<section class="section certifications" aria-labelledby="sec-credentials">${sectionHead('Certifications', 'sec-credentials')}<dl class="credentials-list">${items.map(item => `<div class="credential-item"><dt>${escapeHtml(item.name)}</dt><dd>${[item.issuer, formatRoleDateForPresentation(item.dates)].filter(Boolean).map(escapeHtml).join(' · ')}</dd></div>`).join('')}</dl></section>`;
+  return `<section class="section certifications" aria-labelledby="sec-credentials">${sectionHead('Certifications', 'sec-credentials')}<dl class="credentials-list">${items.map(item => `<div class="credential-item"><dt>${escapeHtml(item.name)}</dt><dd>${[item.issuer, formatRoleDateForPresentation(item.dates)].filter(Boolean).map(escapeHtml).join(` ${STRUCTURAL_SEPARATOR} `)}</dd></div>`).join('')}</dl></section>`;
 }
 
 // A writer can split one category across two groups (each citing different

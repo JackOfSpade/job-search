@@ -20,6 +20,7 @@ import { buildResumeDocument, embedApplicationSyncConfig } from '../../apps/job-
 import { applicationSyncConfig, mergeSelectedApplicationPanel, workspacePanelsMatchBundle } from '../../apps/job-board/electron/ipc/applicationSync.js';
 import { documentSnapshot, editSummaries, logGeneratedBundle, improvementStatus } from '../../apps/job-board/electron/ipc/applicationEditLog.js';
 import { registerJobApplicationHandlers, registerPendingApplicationWorkspace } from '../../apps/job-board/electron/ipc/jobApplication.js';
+import { applicationPdfFileNames, applicationPdfNamePrefix, resolveApplicationPdfPaths } from '../../apps/job-board/electron/ipc/applicationPdfFileNames.js';
 import { fitMeasurement, sameFitMeasurement, fitRejectionMessage, classifyRenderFaults } from '../../apps/job-board/electron/ipc/applicationV2HostFaults.js';
 import { splitWriteVerifyWriterResponse } from '../../apps/job-board/electron/ipc/applicationV2WriterShortlist.js';
 import { applicationUnitRegistry } from '../../apps/job-board/electron/ipc/applicationUnitPatches.js';
@@ -626,6 +627,54 @@ export default [
         const finalHtml = await fs.readFile(path.join(one.dir, 'Application.html'), 'utf8');
         assert.deepEqual(workspaceDocumentKinds(finalHtml), ['resume', 'cover'], 'neither save overwrote the other');
         assert.ok(panelText(finalHtml, 'resume')); assert.ok(panelText(finalHtml, 'cover'));
+      } finally { await fs.rm(root, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'saved PDFs are named after the candidate, and a legacy Resume.pdf moves to the new name with its bytes intact',
+    async run() {
+      assert.deepEqual(applicationPdfFileNames('Jack Wu'), { resume: 'Jack Wu Resume.pdf', cover: 'Jack Wu Cover Letter.pdf' });
+      assert.deepEqual(applicationPdfFileNames(''), { resume: 'Resume.pdf', cover: 'Cover Letter.pdf' }, 'no name keeps the legacy names');
+      assert.equal(applicationPdfNamePrefix(' ../Ada:\tLove/lace* '), 'Ada Love lace', 'path and reserved characters never reach the file name');
+      assert.equal(applicationPdfNamePrefix('12345'), '', 'a name without letters is not used');
+      registerJobApplicationHandlers();
+      const saveApplication = ipcMain.__getInvokeHandler('save-application');
+      const listing = '# Synthetic role\n\nThe same original listing.\n';
+      const sender = { id: 942, isDestroyed: () => false, once: () => {}, on: () => {}, removeListener: () => {} };
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), 'named-pdf-save-'));
+      const outputRoot = path.join(root, 'Applied Jobs');
+      await fs.mkdir(outputRoot);
+      await fs.writeFile(path.join(root, 'canvas.json'), '{}');
+      const save = async (name, documentScope, html, pdf = null) => {
+        const workDir = path.join(root, 'stage', name);
+        await fs.mkdir(workDir, { recursive: true });
+        const resumeHtmlPath = path.join(workDir, 'Application.html');
+        const jobListingPath = path.join(workDir, 'Original Job Listing.md');
+        const pdfPath = pdf ? path.join(workDir, 'staged.pdf') : null;
+        await fs.writeFile(resumeHtmlPath, html); await fs.writeFile(jobListingPath, listing);
+        if (pdf) await fs.writeFile(pdfPath, pdf);
+        registerPendingApplicationWorkspace({ workDir, senderId: sender.id, company: 'Sample Co', candidateName: 'Sample Person', documentScope, applicationRoot: outputRoot,
+          resumeHtmlPath, jobListingPath, cleanupOnDiscard: false, cleanupOnSaveFailure: false,
+          ...(documentScope === 'cover' && pdf ? { coverLetterPdfPath: pdfPath } : {}),
+          artifactData: { resumeHtml: html, jobListing: listing } });
+        return saveApplication({ sender }, { resumeHtmlPath, resumePdfPath: null, coverLetterPdfPath: documentScope === 'cover' ? pdfPath : null, jobListingPath,
+          generationAuditPath: null, generationLogPath: null, scrapedListingPath: null, workDir,
+          jobTitle: 'Synthetic Role', location: 'Lakeview', canvasFilePath: path.join(root, 'canvas.json'), suppressReveal: true });
+      };
+      try {
+        const first = await save('first', 'resume', resumeOnly('named-r'));
+        assert.equal(first.success, true, first.error);
+        // An older save left the fixed legacy name in this folder.
+        const legacyPdf = await onePagePdf('legacy');
+        await fs.writeFile(path.join(first.dir, 'Resume.pdf'), legacyPdf);
+        assert.equal(path.basename(resolveApplicationPdfPaths(first.dir).resume), 'Resume.pdf', 'readers still find a legacy PDF');
+        const second = await save('second', 'cover', coverOnly('named-c'));
+        assert.equal(second.success, true, second.error);
+        const names = (await fs.readdir(second.dir)).filter(name => name.endsWith('.pdf')).sort();
+        assert.deepEqual(names, ['Sample Person Resume.pdf'], `the legacy résumé PDF moved to the candidate name (folder holds ${names.join(', ')})`);
+        assert.ok(Buffer.from(await fs.readFile(path.join(second.dir, 'Sample Person Resume.pdf'))).equals(legacyPdf), 'the moved PDF keeps its bytes');
+        assert.equal(resolveApplicationPdfPaths(second.dir).resume, path.join(second.dir, 'Sample Person Resume.pdf'), 'a reader without the name finds the candidate-named PDF');
+        assert.equal(resolveApplicationPdfPaths(second.dir, 'Sample Person').cover, path.join(second.dir, 'Sample Person Cover Letter.pdf'), 'a PDF not written yet gets the candidate name');
       } finally { await fs.rm(root, { recursive: true, force: true }); }
     },
   },

@@ -14,6 +14,7 @@ import { JSDOM } from 'jsdom';
 import { workspaceDocumentKinds, workspaceDocumentKindsFromBundleData } from '../../../../shared/electron/ipc/applicationDocumentScope.js';
 import { PDFDocument } from 'pdf-lib';
 import { renderPdf, applyDualPdf, pdfHasDualModeBackground } from './resumeRender.js';
+import { resolveApplicationPdfPaths } from './applicationPdfFileNames.js';
 import {
   embedApplicationSyncConfig,
   extractVariantAttrs,
@@ -146,8 +147,11 @@ function normalizeWorkspace(raw) {
   const workspaceDir = typeof raw?.workspaceDir === 'string' ? path.resolve(raw.workspaceDir) : '';
   if (!token || !workspaceDir || !path.isAbsolute(workspaceDir)) return null;
   const applicationPath = path.resolve(workspaceDir, 'Application.html');
-  const resumePdfPath = path.resolve(workspaceDir, 'Resume.pdf');
-  const coverLetterPdfPath = path.resolve(workspaceDir, 'Cover Letter.pdf');
+  // The PDFs carry the candidate's name ("Jack Wu Resume.pdf"); older bundles
+  // hold the fixed legacy names. Resolve whichever this folder has.
+  const pdfPaths = resolveApplicationPdfPaths(workspaceDir);
+  const resumePdfPath = pdfPaths.resume;
+  const coverLetterPdfPath = pdfPaths.cover;
   const generationAuditPath = path.resolve(workspaceDir, 'Generation Audit.json');
   // Keep persisted data intentionally tiny and reconstruct filenames rather
   // than trusting paths from the state file.
@@ -526,6 +530,19 @@ function applicationSyncDataFromHtml(html) {
     if (!node) throw new Error('Application workspace is missing its Sync data.');
     const data = JSON.parse(node.textContent || '{}');
     return data?.sync && typeof data.sync === 'object' ? data.sync : {};
+  } finally {
+    dom.window.close();
+  }
+}
+
+function bundleCandidateName(html) {
+  const dom = new JSDOM(String(html || ''));
+  try {
+    const node = dom.window.document.querySelector('[id="ic-application-bundle-data"][type="application/json"]');
+    const data = node ? JSON.parse(node.textContent || '{}') : {};
+    return typeof data?.candidateName === 'string' ? data.candidateName : '';
+  } catch {
+    return '';
   } finally {
     dom.window.close();
   }
@@ -1257,7 +1274,12 @@ async function syncWorkspace(payload) {
       // one-sided external PDF edit (safe to import) from simultaneous HTML
       // and PDF edits (a conflict that must not be resolved silently).
       mergedHtml = withApplicationDocumentRevision(mergedHtml, documentKind, pdf, token);
-      const pdfPath = documentKind === 'cover' ? workspace.coverLetterPdfPath : workspace.resumePdfPath;
+      // An existing PDF keeps its name; one Sync creates is named after the
+      // candidate the document's own bundle data records.
+      const pdfPath = resolveApplicationPdfPaths(workspace.workspaceDir, bundleCandidateName(mergedHtml))[documentKind];
+      if (!isInside(workspace.workspaceDir, pdfPath)) {
+        throw Object.assign(new Error('The application PDF path left its workspace.'), { statusCode: 409 });
+      }
       try {
         await captureOrVerifyWorkspaceIdentity(workspace);
         await assertWorkspaceHtmlUnchanged(workspace, storedHtml);

@@ -237,8 +237,8 @@ export default [
           `${career.key}: the validated draft keeps every approved date spelling byte for byte`);
         const html = render(resume, kit);
         assert(roleCell(html) === career.shown.role, `${career.key}: role dates print as "${career.shown.role}" (got "${roleCell(html)}")`);
-        assert(educationCell(html) === `${career.edu.institution} · ${career.shown.edu}`, `${career.key}: education prints "${career.shown.edu}" (got "${educationCell(html)}")`);
-        assert(certificationCell(html) === `${career.cert.issuer} · ${career.shown.cert}`, `${career.key}: certification prints "${career.shown.cert}" (got "${certificationCell(html)}")`);
+        assert(educationCell(html) === `${career.edu.institution} | ${career.shown.edu}`, `${career.key}: education prints "${career.shown.edu}" (got "${educationCell(html)}")`);
+        assert(certificationCell(html) === `${career.cert.issuer} | ${career.shown.cert}`, `${career.key}: certification prints "${career.shown.cert}" (got "${certificationCell(html)}")`);
         assert(roleCell(html) === formatRoleDateForPresentation(source.dates), `${career.key}: the printed role cell is exactly the host's trusted display projection`);
         assert(resume.roles[0].dates === source.dates && resume.education[0].dates === career.edu.dates, `${career.key}: rendering leaves the response untouched`);
       }
@@ -253,10 +253,10 @@ export default [
         const trusted = [formatRoleDateForPresentation(kit.sourceRoles[0].dates)];
         const gate = markup => assertCandidateDashPunctuation({ resumeMainHtml: markup, trustedRenderedRoleDates: trusted });
         assert(!rejects(() => gate(html), /./u), `${career.key}: the printed résumé passes the dash gate`);
-        const rawEdu = `${career.edu.institution} · ${career.edu.dates}`;
+        const rawEdu = `${career.edu.institution} | ${career.edu.dates}`;
         if (/\s-\s/u.test(career.edu.dates)) {
           // What printing the source text verbatim would have done: the gate refuses a spaced hyphen in a date cell it does not mask.
-          const verbatim = html.replace(`${career.edu.institution} · ${career.shown.edu}`, rawEdu);
+          const verbatim = html.replace(`${career.edu.institution} | ${career.shown.edu}`, rawEdu);
           assert(verbatim !== html && rejects(() => gate(verbatim), /spaced hyphen/u),
             `${career.key}: fixture: a verbatim spaced-hyphen education range is what the dash gate refuses`);
         }

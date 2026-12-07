@@ -99,6 +99,25 @@ export function atsSafePdfFontExpression() {
   })()`;
 }
 
+// Title for the printed PDF: "<Candidate> – Résumé" / "<Candidate> – Cover
+// Letter", read from the printed document's own name heading. `document` is
+// only ever 'resume' | 'cover' | null, mapped here to fixed literals.
+export function pdfDocumentTitleExpression(document = null) {
+  const scope = document === 'cover' ? '[data-ic-document-panel="cover"] '
+    : document === 'resume' ? '[data-ic-document-panel="resume"] ' : '';
+  const label = document === 'cover' ? 'Cover Letter' : 'Résumé';
+  return `(function () {
+    var heading = document.querySelector(${JSON.stringify(`${scope}main .name`)})
+      || document.querySelector('main .name');
+    var name = heading ? String(heading.textContent || '').replace(/\\s+/g, ' ').trim() : '';
+    if (!${JSON.stringify(document)} && !heading) return document.title;
+    var kind = ${JSON.stringify(label)};
+    if (!${JSON.stringify(document)} && document.querySelector('main .letter-letterhead')) kind = 'Cover Letter';
+    document.title = name ? name + ' \\u2013 ' + kind : kind;
+    return document.title;
+  })()`;
+}
+
 // Keep the browser-side probe self-contained and assemble it without a
 // JavaScript template literal. The previous template contained a backtick in
 // an inline comment; that closed the template early and made Chromium try to
@@ -377,6 +396,19 @@ async function renderPdfOnce(html, { signal, document = null } = {}) {
       );
       throwIfAborted(signal);
     }
+
+    // Chromium writes document.title into the PDF's Title, and the PDF asks
+    // viewers to show it in place of the file name. The workspace title
+    // ("Application Workspace") is the editor's, not the employer's: name the
+    // printed document after the candidate shown on it. Read from the DOM
+    // only — nothing caller-controlled is interpolated.
+    await withTimeout(
+      wc.executeJavaScript(pdfDocumentTitleExpression(document)),
+      RENDER_TIMEOUT_MS,
+      'renderPdf: set PDF title',
+      signal,
+    );
+    throwIfAborted(signal);
 
     await withTimeout(
       wc.executeJavaScript(atsSafePdfFontExpression()),
