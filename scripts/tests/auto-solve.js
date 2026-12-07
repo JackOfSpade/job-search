@@ -31,7 +31,7 @@ const waitFor = async (predicate, label, ms = 4000) => {
  */
 const MAX_UNAPPLIED_UPDATES = 200;
 
-async function withAutoSolve({ warnings, sourceIds, record = undefined, cards, deferUpdates = false }, run) {
+async function withAutoSolve({ warnings, sourceIds, record = undefined, cards, deferUpdates = false, skipBusy = 0 }, run) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-auto-solve-test-'));
   const entry = path.join(directory, 'AutoSolveProbe.jsx');
   await fs.writeFile(entry, `import { useCoordinatorAutoSolve } from ${JSON.stringify(path.resolve('apps/job-search/src/nodes/jobcoordinator/useCoordinatorAutoSolve.js'))};
@@ -46,7 +46,8 @@ export function Probe(props) { const value = useCoordinatorAutoSolve(props); pro
       const savedRecord = typeof record === 'function' ? record() : record;
       const hub = { id: 'hub', data: { hubState: 'sources-ready', jobRunId: 'run-1', ...(savedRecord !== undefined ? { autoSolve: savedRecord } : {}) } };
       const scrapeWarningsRef = { current: (typeof warnings === 'function' ? warnings() : warnings).slice() };
-      const events = { solves: [], skips: [], stops: [], outstanding: new Set(), maxOutstanding: 0 };
+      const events = { solves: [], skips: [], skipRequests: 0, stops: [], outstanding: new Set(), maxOutstanding: 0 };
+      let busyAcksLeft = skipBusy;
       let latest = null;
       let render;
       let updateCalls = 0;
@@ -100,6 +101,13 @@ export function Probe(props) { const value = useCoordinatorAutoSolve(props); pro
       const onSkip = (event) => {
         const { hubId, sourceId, requestId } = event.detail;
         if (hubId !== 'hub' || !cards[sourceId]) return;
+        events.skipRequests += 1;
+        if (busyAcksLeft > 0) {
+          // The card has not repainted after its Solve: it declines to press.
+          busyAcksLeft -= 1;
+          document.dispatchEvent(new CustomEvent('job-source-skip-ack', { detail: { hubId, sourceId, requestId, pressed: false, busy: true } }));
+          return;
+        }
         events.skips.push(sourceId);
         document.dispatchEvent(new CustomEvent('job-source-skip-ack', { detail: { hubId, sourceId, requestId, pressed: true } }));
         setTimeout(() => removeWarning(sourceId), 20);
@@ -290,6 +298,51 @@ export default [
       assert.deepEqual(events.skips, ['google']);
       assert.equal(events.solves.filter(entry => entry.sourceId === 'glassdoor').length, 1, 'a stalled source is pressed once');
     }),
+  },
+  {
+    name: 'auto-solve driver: a card that acks Skip busy is asked again until it presses',
+    run: () => withAutoSolve({
+      warnings: [captcha('glassdoor')],
+      sourceIds: ['glassdoor'],
+      skipBusy: 2,
+      cards: {
+        glassdoor: async () => ({ outcome: 'still-blocked', extra: { recoveryGuidance: { recommendation: 'skip', stalled: false } } }),
+      },
+    }, async ({ hub, events }) => {
+      await waitFor(() => state(hub, 'glassdoor') === 'skipped', 'skipped after busy acks');
+      assert.equal(events.skipRequests, 3, 'two busy answers, then the press');
+      assert.deepEqual(events.skips, ['glassdoor'], 'the card was pressed exactly once, after it stopped being busy');
+    }),
+  },
+  {
+    name: 'requestSkip answers busy for a busy ack and keeps its other answers',
+    run: async () => {
+      const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-request-skip-test-'));
+      const entry = path.join(directory, 'RequestSkipProbe.jsx');
+      await fs.writeFile(entry, `export { requestSkip } from ${JSON.stringify(path.resolve('apps/job-search/src/nodes/jobcoordinator/useCoordinatorSolveAll.js'))};`);
+      let bundle;
+      try {
+        bundle = await bundleComponent(entry);
+        await withDom(async () => {
+          const { requestSkip } = bundle.module;
+          const answerWith = (detail) => {
+            const onRequest = (event) => {
+              if (!detail) return;
+              document.dispatchEvent(new CustomEvent('job-source-skip-ack', { detail: { hubId: 'hub', sourceId: 'glassdoor', requestId: event.detail.requestId, ...detail } }));
+            };
+            document.addEventListener('job-source-skip-request', onRequest);
+            try { return requestSkip('hub', 'glassdoor'); } finally { document.removeEventListener('job-source-skip-request', onRequest); }
+          };
+          assert.equal(answerWith({ pressed: false, busy: true }), 'busy');
+          assert.equal(answerWith({ pressed: true }), 'pressed');
+          assert.equal(answerWith({ pressed: false }), 'not-pressable');
+          assert.equal(answerWith(null), 'not-delivered');
+        });
+      } finally {
+        await bundle?.dispose();
+        await fs.rm(directory, { recursive: true, force: true });
+      }
+    },
   },
   {
     name: 'auto-solve driver: a timed block gets one retry, then Skip when it blocks again',

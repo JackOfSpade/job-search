@@ -1,4 +1,6 @@
 import jobSearchDateDiagnosticsTests from './jobSearchDateDiagnosticsFixture.mjs';
+import strictAssert from 'node:assert/strict';
+import { splitStalledSources } from '../../apps/job-search/src/nodes/jobcoordinator/coverage.js';
 import {
   assert,
   JOB_SEARCH_DEFAULT_INITIAL_LOOKBACK_DAYS,
@@ -19,6 +21,24 @@ const localDate = (year, month, day, hour = 0, minute = 0) => new Date(year, mon
 
 export default [
   ...jobSearchDateDiagnosticsTests,
+  {
+    name: 'splitStalledSources: Finish expects every stall; a skip expects only a not-fully-walked skipped platform',
+    run: () => {
+      const glassdoor = { memberId: 'm1', sourceId: 'glassdoor', walkComplete: false, unreadListings: 11 };
+      const indeed = { memberId: 'm1', sourceId: 'indeed', walkComplete: false, unreadListings: 3 };
+      const walked = { memberId: 'm1', sourceId: 'google', walkComplete: true, unreadListings: 2 };
+      const none = new Set();
+      const finished = splitStalledSources([glassdoor, indeed], { reason: 'user-finished-partial', skippedSourceIds: none });
+      strictAssert.deepEqual(finished, { expected: [glassdoor, indeed], unexpected: [] });
+      const skipped = splitStalledSources([glassdoor], { reason: 'all-blocks-skipped', skippedSourceIds: new Set(['glassdoor']) });
+      strictAssert.deepEqual(skipped, { expected: [glassdoor], unexpected: [] });
+      const notSkipped = splitStalledSources([glassdoor, indeed], { reason: 'all-blocks-skipped', skippedSourceIds: new Set(['glassdoor']) });
+      strictAssert.deepEqual(notSkipped, { expected: [glassdoor], unexpected: [indeed] });
+      const walkedSkip = splitStalledSources([walked], { reason: 'all-blocks-skipped', skippedSourceIds: new Set(['google']) });
+      strictAssert.deepEqual(walkedSkip, { expected: [], unexpected: [walked] });
+      strictAssert.deepEqual(splitStalledSources([indeed], { reason: 'collected', skippedSourceIds: none }), { expected: [], unexpected: [indeed] });
+    },
+  },
   {
     name: 'Job Search history always wins over first-search lookback',
     run: () => {

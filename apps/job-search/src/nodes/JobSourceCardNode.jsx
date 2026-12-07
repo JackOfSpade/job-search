@@ -221,6 +221,10 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
   // user to every remaining query.
   const stopWalkRef = useRef(false);
   const skipButtonRef = useRef(null);
+  // What the last RENDERED Skip button would do on click. The button's onClick
+  // closes over that render's `resolving`/`canStopSolveWalk`, which lag the
+  // refs right after a Solve ends, so Auto-Solve's press must consult this.
+  const skipRenderStateRef = useRef({ stopsWalk: false, resolving: false });
   const employerReadRunRef = useRef(null);
   const [skipAfterEmployerRead, setSkipAfterEmployerRead] = useState(false);
   // Set by the hub's "Solve all" driver immediately before it invokes this
@@ -1770,9 +1774,19 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       const detail = event.detail || {};
       if (detail.hubId !== data.hubId || detail.sourceId !== data.sourceId) return;
       const button = skipButtonRef.current;
-      const pressable = !!button && !button.disabled && !resolveInFlightRef.current;
+      const rendered = skipRenderStateRef.current;
+      // Solve just ended but React has not repainted: the button's click handler
+      // would still stop a walk (or bail as resolving) instead of skipping.
+      const busy = !!button && !button.disabled && (rendered.stopsWalk || rendered.resolving);
+      const pressable = !!button && !button.disabled && !resolveInFlightRef.current && !busy;
       document.dispatchEvent(new CustomEvent('job-source-skip-ack', {
-        detail: { hubId: detail.hubId, sourceId: detail.sourceId, requestId: detail.requestId, pressed: pressable },
+        detail: {
+          hubId: detail.hubId,
+          sourceId: detail.sourceId,
+          requestId: detail.requestId,
+          pressed: pressable,
+          ...(busy ? { busy: true } : {}),
+        },
       }));
       if (pressable) button.click();
     };
@@ -2072,6 +2086,10 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
   // walk Skip stays live — but ONLY to stop the walk. Ownership guards are
   // deliberately preserved; only the `resolving` term is relaxed.
   const canStopSolveWalk = !sourceOwnershipBlocked && !sourceActionRecoveryFenced && resolving;
+  // Mirror what the rendered Skip button will do, after every commit.
+  useEffect(() => {
+    skipRenderStateRef.current = { stopsWalk: canStopSolveWalk, resolving };
+  });
   const isSearching = status === 'searching';
   const isDone      = status === 'done';
   const isError     = status === 'error';

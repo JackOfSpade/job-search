@@ -27,7 +27,7 @@ import { createRunOwnershipGuard } from '../../utils/runOwnership';
 import { nextPendingWithdraws, withdrawsToSend } from '../../utils/jobSourceResolveMerge';
 import { admitCoordinatorMembers } from './admission';
 import { buildResumePayload, changedBriefMemberIds, COORDINATOR_BRIEF_CHANGED_NOTE, coordinatorQuitDisposition, frozenResumeMembers, isOwnIncompleteOffer } from './recovery';
-import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource, isScanDateStallUnexpected, stalledMemberSources } from './coverage';
+import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource, isScanDateStallUnexpected, splitStalledSources, stalledMemberSources } from './coverage';
 import { planMemberCooldowns, describeCooldownPlan } from './cooldown';
 import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity, memberLabel, memberRunSettings, memberSearchWindows, unionSourceWindows } from './memberSnapshot';
 import { applyFrozenMemberWindows, buildPreSearchMarker, notePendingStep, preSearchProfileMismatch, readPreSearchMarker, resolvePreSearchRecovery, settlePendingStep } from './preSearchMarker';
@@ -161,21 +161,33 @@ export function useCoordinatorRun({
           pending: live.pendingSourceCoverage?.runId === runId ? live.pendingSourceCoverage : null,
           getMemberData: (memberId) => getNode(memberId)?.data || null,
         });
-        const stalledDetail = () => stalled.map(entry => `${entry.sourceId} resumes ${entry.resumesFrom == null ? 'unset' : new Date(entry.resumesFrom).toISOString()}`
+        const stalledDetail = (entries) => entries.map(entry => `${entry.sourceId} resumes ${entry.resumesFrom == null ? 'unset' : new Date(entry.resumesFrom).toISOString()}`
           + ` (${entry.walkComplete ? 'fully walked' : 'not fully walked'}, ${entry.unreadListings} listing(s) unread)`).join(', ');
+        // Platforms skipped in THIS run (by the person or Auto-Solve) before they were fully walked
+        // keep their dates by design, exactly like a Finish.
+        const skippedThisRun = skippedDuringSearchRef.current?.runId === runId
+          ? skippedDuringSearchRef.current.sourceIds
+          : new Set();
         if (stalled.length > 0 && !isScanDateStallUnexpected(reason)) {
           // The person pressed Finish: the platforms they did not wait for keep their dates, by design.
-          EventLogger.log(`[JobCoordinator][${id}] Scan date kept for unfinished platforms run=${runId} reason=${reason}: ${stalledDetail()}`);
+          EventLogger.log(`[JobCoordinator][${id}] Scan date kept for unfinished platforms run=${runId} reason=${reason}: ${stalledDetail(stalled)}`);
         } else if (stalled.length > 0) {
-          const names = [...new Set(stalled.map(entry => JOB_SOURCE_BY_ID[entry.sourceId]?.name || entry.sourceId))];
-          EventLogger.error(`[JobCoordinator][${id}] Scan date did not move run=${runId} reason=${reason}: ${stalledDetail()}`);
-          addToast({
-            title: `Scan date did not move: ${names.join(', ')}`,
-            description: `${names.length === 1 ? 'This platform' : 'These platforms'} did not finish for ${stalled.length === 1 ? 'a Job Search' : 'some Job Searches'}, so the next scan reads the same days again. Send a bug report so the cause can be fixed.`,
-            type: 'error',
-            duration: 0,
-            dedupeKey: `job-scan-date-stalled:${id}:${runId}`,
-          });
+          const { expected, unexpected } = splitStalledSources(stalled, { reason, skippedSourceIds: skippedThisRun });
+          if (expected.length > 0) {
+            // Skipped in this run before it was fully walked: the days it never read keep their dates, by design.
+            EventLogger.log(`[JobCoordinator][${id}] Scan date kept for unfinished platforms run=${runId} reason=${reason} (skipped before it was fully walked): ${stalledDetail(expected)}`);
+          }
+          if (unexpected.length > 0) {
+            const names = [...new Set(unexpected.map(entry => JOB_SOURCE_BY_ID[entry.sourceId]?.name || entry.sourceId))];
+            EventLogger.error(`[JobCoordinator][${id}] Scan date did not move run=${runId} reason=${reason}: ${stalledDetail(unexpected)}`);
+            addToast({
+              title: `Scan date did not move: ${names.join(', ')}`,
+              description: `${names.length === 1 ? 'This platform' : 'These platforms'} did not finish for ${unexpected.length === 1 ? 'a Job Search' : 'some Job Searches'}, so the next scan reads the same days again. Send a bug report so the cause can be fixed.`,
+              type: 'error',
+              duration: 0,
+              dedupeKey: `job-scan-date-stalled:${id}:${runId}`,
+            });
+          }
         }
         // Each frozen member gets the commit a solo run would have made.
         commitMemberCoverage({

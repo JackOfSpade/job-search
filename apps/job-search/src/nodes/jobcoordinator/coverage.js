@@ -150,6 +150,26 @@ export function isScanDateStallUnexpected(reason) {
 }
 
 /**
+ * Splits stalled (member, platform) entries into the ones that are expected and the ones worth
+ * a bug report. After a Finish ('user-finished-partial') every one is expected. Otherwise an
+ * entry is expected only when the person (or Auto-Solve) skipped that platform in this run
+ * (`skippedSourceIds`) before it was fully walked: the results it never saw cannot be owed, so
+ * it keeps its date by design. A skipped platform whose walk was complete, and any platform
+ * that was not skipped, are unexpected.
+ */
+export function splitStalledSources(stalled, { reason, skippedSourceIds } = {}) {
+  const skipped = skippedSourceIds instanceof Set ? skippedSourceIds : new Set(skippedSourceIds || []);
+  const expected = [];
+  const unexpected = [];
+  for (const entry of Array.isArray(stalled) ? stalled : []) {
+    const isExpected = !isScanDateStallUnexpected(reason)
+      || (skipped.has(entry?.sourceId) && entry?.walkComplete !== true);
+    (isExpected ? expected : unexpected).push(entry);
+  }
+  return { expected, unexpected };
+}
+
+/**
  * Commit every frozen member. `applyPatch(memberId, fn)` is updateGlobal-shaped:
  * fn receives the live member node, so the commit reads the member's CURRENT
  * data (it may have run solo or been edited since the snapshot) and is skipped

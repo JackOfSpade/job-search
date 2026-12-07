@@ -138,6 +138,13 @@ export function useCoordinatorAutoSolve({
       await sleep(0);
       answer = requestSkip(id, sourceId);
     }
+    // The card still renders as solving (its Solve just ended and React has not
+    // repainted): a click now would only stop a walk, so it declined. Ask again
+    // shortly, about 10 s at most.
+    for (let retries = 0; answer === 'busy' && retries < 40 && !stopRef.current; retries += 1) {
+      await sleep(250);
+      answer = requestSkip(id, sourceId);
+    }
     if (answer !== 'pressed') return answer;
     // The card's Skip clears the warning through the hub; wait until it has.
     const startedAt = Date.now();

@@ -46,15 +46,17 @@ export function requestSolve(hubId, sourceId, { auto = false } = {}) {
 
 /**
  * Press a source card's own Skip. Resolves 'pressed' once the card has pressed
- * it, 'not-pressable' when the button was disabled, 'not-delivered' when no
- * card answered. The card acks synchronously during the dispatch.
+ * it, 'not-pressable' when the button was disabled, 'busy' when the card is
+ * still rendered as solving (a click now would only stop its Solve walk, so it
+ * was not pressed; ask again), 'not-delivered' when no card answered. The card
+ * acks synchronously during the dispatch.
  */
 export function requestSkip(hubId, sourceId) {
   const requestId = globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   let answer = 'not-delivered';
   const onAck = (event) => {
     const d = event.detail || {};
-    if (d.hubId === hubId && d.requestId === requestId) answer = d.pressed ? 'pressed' : 'not-pressable';
+    if (d.hubId === hubId && d.requestId === requestId) answer = d.pressed ? 'pressed' : (d.busy === true ? 'busy' : 'not-pressable');
   };
   document.addEventListener('job-source-skip-ack', onAck);
   try {
