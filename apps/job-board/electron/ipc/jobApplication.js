@@ -952,14 +952,41 @@ export function resumeTypeAreaUtilization(layout) {
 }
 
 // The generator returns a raw design-system <main>, not a built document.
-// Keep parsing deliberately regex-based: packaged Electron has no DOM parser,
-// and these model-markup blocks follow the fixed design-system component
-// shapes. Do not point this at buildResumeDocument output — its inlined CSS
-// contains commented <main> examples that are decoys for a first-main scan.
+// The role/project/skills/education blocks are located by regex because they
+// follow the fixed design-system component shapes; highlight lists, which can
+// nest one level, are walked as a DOM (resumeTextDocument already relies on
+// jsdom in this file). Do not point this at buildResumeDocument output — its
+// inlined CSS contains commented <main> examples that are decoys for a
+// first-main scan.
 const ROLE_ARTICLE_RE = /<article\b[^>]*class=(?:"[^"]*\brole\b[^"]*"|'[^']*\brole\b[^']*')[^>]*>([\s\S]*?)<\/article>/gi;
 const PROJECT_ARTICLE_RE = /<article\b[^>]*class=(?:"[^"]*\bproject\b[^"]*"|'[^']*\bproject\b[^']*')[^>]*>([\s\S]*?)<\/article>/gi;
-const HIGHLIGHTS_RE = /<ul\b[^>]*class=(?:"[^"]*\bhighlights\b[^"]*"|'[^']*\bhighlights\b[^']*')[^>]*>([\s\S]*?)<\/ul>/i;
-const LIST_ITEM_RE = /<li\b[^>]*>([\s\S]*?)<\/li>/gi;
+
+// A role's first `ul.highlights`, as a flat document-order list of its bullets:
+// every direct `li`, each followed by the direct `li` children of any list
+// nested in it (ONE level; deeper lists are not bullets). `html` is the li's OWN
+// content, with nested lists removed, so a parent never carries its children's
+// text. `parent` is the index of the parent within the returned list.
+function resumeHighlightListItems(roleHtml) {
+  const list = JSDOM.fragment(String(roleHtml || '')).querySelector('ul.highlights');
+  if (!list) return [];
+  const items = [];
+  const ownHtml = li => {
+    const clone = li.cloneNode(true);
+    for (const nested of clone.querySelectorAll('ul, ol')) nested.remove();
+    return clone.innerHTML;
+  };
+  const childItems = parent => Array.from(parent.children).filter(child => child.localName === 'li');
+  for (const li of childItems(list)) {
+    const parentIndex = items.length;
+    items.push({ html: ownHtml(li), depth: 0, parent: -1 });
+    for (const nestedList of Array.from(li.children).filter(child => child.localName === 'ul' || child.localName === 'ol')) {
+      for (const child of childItems(nestedList)) {
+        items.push({ html: ownHtml(child), depth: 1, parent: parentIndex });
+      }
+    }
+  }
+  return items;
+}
 const SKILLS_RE = /<dl\b[^>]*class=(?:"[^"]*\bskills\b[^"]*"|'[^']*\bskills\b[^']*')[^>]*>([\s\S]*?)<\/dl>/i;
 const SKILL_PAIR_RE = /<dt\b[^>]*>([\s\S]*?)<\/dt>\s*<dd\b[^>]*>([\s\S]*?)<\/dd>/gi;
 const EDU_LINE_RE = /<div\b[^>]*class=(?:"[^"]*\bedu-line\b[^"]*"|'[^']*\bedu-line\b[^']*')[^>]*>([\s\S]*?)<\/div>/gi;
@@ -1065,16 +1092,7 @@ export function retainedResumeRolesWithoutBullets(mainHtml) {
   ROLE_ARTICLE_RE.lastIndex = 0;
   while ((roleMatch = ROLE_ARTICLE_RE.exec(String(mainHtml || '')))) {
     const roleHtml = roleMatch[1];
-    const highlights = HIGHLIGHTS_RE.exec(roleHtml)?.[1] || '';
-    let hasBullet = false;
-    let bulletMatch;
-    LIST_ITEM_RE.lastIndex = 0;
-    while ((bulletMatch = LIST_ITEM_RE.exec(highlights))) {
-      if (resumeTextFromHtml(bulletMatch[1])) {
-        hasBullet = true;
-        break;
-      }
-    }
+    const hasBullet = resumeHighlightListItems(roleHtml).some(item => resumeTextFromHtml(item.html));
     if (!hasBullet) {
       roles.push({
         title: firstResumeClassText(roleHtml, 'title'),
@@ -1353,12 +1371,14 @@ export function extractResumeEvidence(mainHtml) {
   while ((roleMatch = ROLE_ARTICLE_RE.exec(html))) {
     const roleHtml = roleMatch[1];
     const bullets = [];
-    const highlights = HIGHLIGHTS_RE.exec(roleHtml)?.[1] || '';
-    let bulletMatch;
-    LIST_ITEM_RE.lastIndex = 0;
-    while ((bulletMatch = LIST_ITEM_RE.exec(highlights))) {
-      const text = resumeTextFromHtml(bulletMatch[1]);
-      const ids = resumeAchievementIds(bulletMatch[1]);
+    // Maps a highlight-list item index to its index in `bullets` (-1 when the
+    // item had no text and produced no bullet).
+    const bulletIndexByItem = [];
+    for (const item of resumeHighlightListItems(roleHtml)) {
+      const itemHtml = item.html;
+      const text = resumeTextFromHtml(itemHtml);
+      const ids = resumeAchievementIds(itemHtml);
+      bulletIndexByItem.push(-1);
       if (text) {
         // The `.tradeoff` clause carries its own STYLE.md §5.4 sub-budget, so
         // it is captured separately from the bullet's full visible text. Its
@@ -1367,11 +1387,20 @@ export function extractResumeEvidence(mainHtml) {
         // The label span is removed BEFORE the clause is extracted: it nests
         // inside `.tradeoff`, and a non-greedy same-tag match would otherwise
         // stop at the label's own closing tag and measure nothing.
-        const withoutLabels = String(bulletMatch[1]).replace(
+        const withoutLabels = itemHtml.replace(
           /<([a-z][\w:-]*)\b[^>]*class=(?:"[^"]*\bannotation-label\b[^"]*"|'[^']*\bannotation-label\b[^']*')[^>]*>[\s\S]*?<\/\1>/gi, ' ',
         );
         const tradeoff = resumeBudgetTextFromHtml(firstResumeClassHtml(withoutLabels, 'tradeoff'));
-        bullets.push({ text, tradeoff, budgetText: resumeBudgetTextFromHtml(bulletMatch[1]), achievementIds: ids });
+        const bullet = { text, tradeoff, budgetText: resumeBudgetTextFromHtml(itemHtml), achievementIds: ids, depth: 0 };
+        // A sub-bullet points at its parent bullet; if the parent had no text
+        // (so no bullet exists to point at) it is kept as a top-level bullet.
+        const parentIndex = item.depth === 1 ? bulletIndexByItem[item.parent] : -1;
+        if (parentIndex >= 0) {
+          bullet.depth = 1;
+          bullet.parentIndex = parentIndex;
+        }
+        bulletIndexByItem[bulletIndexByItem.length - 1] = bullets.length;
+        bullets.push(bullet);
         bulletTexts.push(text);
       }
       for (const id of ids) if (!achievementIds.includes(id)) achievementIds.push(id);
@@ -1496,10 +1525,12 @@ const resumeBulletText = bullet => String(bullet?.text || '').replace(/\s+/g, ' 
  * Reject only high-confidence backward references here; broader antecedent
  * ambiguity remains an editorial review concern.
  */
- function checkResumeBulletSelfContainment(mainHtml, evidence = extractResumeEvidence(mainHtml)) {
+export function checkResumeBulletSelfContainment(mainHtml, evidence = extractResumeEvidence(mainHtml)) {
   const observations = [];
   evidence.roles.forEach((role, roleIndex) => {
     (Array.isArray(role.bullets) ? role.bullets : []).forEach((bullet, bulletIndex) => {
+      // A sub-bullet's referent is its parent by construction.
+      if (bullet?.depth === 1) return;
       const text = resumeBulletText(bullet);
       const dependent = DEPENDENT_RESUME_SYSTEM_REFERENCE.exec(text);
       const leading = LEADING_RESUME_REFERENCE.exec(text);

@@ -67,7 +67,7 @@ export function inferredPasteValidationErrorId(message) {
 const row = (scope, strategy, extra = {}) => Object.freeze({ tier: 'content', scope, strategy, ...extra });
 const unitRules = [
   'evidence-id-is-verified', 'evidence-includes-career-data', 'approved-skill-spelling', 'prose-names-approved-skill-its-evidence-does-not-state',
-  'bullet-cites-own-role-career-section', 'project-field-occurs-in-cited-career-evidence', 'project-description-shares-career-evidence-terms',
+  'bullet-cites-own-role-career-section', 'bullet-parent-id-invalid', 'project-field-occurs-in-cited-career-evidence', 'project-description-shares-career-evidence-terms',
   'skill-item-occurs-in-cited-career-evidence', 'skill-item-is-a-filterable-name', 'skill-group-label-claims-a-level',
   'education-field-occurs-in-cited-career-evidence', 'certification-field-occurs-in-cited-career-evidence',
   'education-dates-state-one-end-of-a-range', 'certification-dates-state-one-end-of-a-range',

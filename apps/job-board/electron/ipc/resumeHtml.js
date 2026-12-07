@@ -323,13 +323,39 @@ export function decodeTextEscapes(s) {
  * the ledger resolver below.
  */
 export function neutralizeHighlightTextEmphasis(mainHtml) {
-  return String(mainHtml || '').replace(
-    /(<ul\b[^>]*class=(?:"[^"]*\bhighlights\b[^"]*"|'[^']*\bhighlights\b[^']*')[^>]*>)([\s\S]*?)(<\/ul>)/gi,
-    (_whole, open, highlights, close) => `${open}${highlights.replace(
-      /(<li\b[^>]*>)([\s\S]*?)(<\/li>)/gi,
-      (_item, itemOpen, content, itemClose) => `${itemOpen}${content.replace(/<(\/?)(?:b|strong)\b([^>]*)>/gi, '<$1span$2>')}${itemClose}`,
-    )}${close}`,
-  );
+  // Highlight lists may nest one level, so a non-greedy `<ul>…</ul>` match
+  // would stop at the inner `</ul>` and skip every later bullet. Instead walk
+  // the tags in order, tracking `ul` depth inside the highlights list and
+  // which levels currently have an open `li`; only the emphasis tags are
+  // rewritten, so every other byte (and any markup without emphasis) is kept.
+  const html = String(mainHtml || '');
+  const highlightsClass = /\bclass=(?:"[^"]*\bhighlights\b[^"]*"|'[^']*\bhighlights\b[^']*')/i;
+  let listDepth = 0;
+  let itemOpen = [];
+  return html.replace(/<(\/?)([a-z][\w:-]*)\b([^>]*)>/gi, (tag, slash, rawName, attrs) => {
+    const name = rawName.toLowerCase();
+    if (listDepth === 0) {
+      if (name === 'ul' && !slash && highlightsClass.test(attrs)) {
+        listDepth = 1;
+        itemOpen = [false];
+      }
+      return tag;
+    }
+    if (name === 'ul') {
+      if (slash) {
+        listDepth -= 1;
+        itemOpen.pop();
+      } else {
+        listDepth += 1;
+        itemOpen.push(false);
+      }
+    } else if (name === 'li') {
+      itemOpen[listDepth - 1] = !slash;
+    } else if ((name === 'b' || name === 'strong') && itemOpen.some(Boolean)) {
+      return `<${slash}span${attrs}>`;
+    }
+    return tag;
+  });
 }
 
 /**

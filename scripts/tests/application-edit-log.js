@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { EDIT_NOTES_MAX_CHARS, RECURRING_MIN_BUNDLES, RECURRING_WINDOW, bundleEditNotes, documentSnapshot, generationGateInputDigest, generationGateInputs, editSummaries, improvementStatus, refreshFrozenRegressionSet, logBundleEditNotes, logGeneratedBundle, logSavedBundle, normalizeEditNotes, recurringEditSections, resetImprovementCounter } from '../../apps/job-board/electron/ipc/applicationEditLog.js';
+import { EDIT_NOTES_MAX_CHARS, editDiffs, RECURRING_MIN_BUNDLES, RECURRING_WINDOW, bundleEditNotes, documentSnapshot, generationGateInputDigest, generationGateInputs, editSummaries, improvementStatus, refreshFrozenRegressionSet, logBundleEditNotes, logGeneratedBundle, logSavedBundle, normalizeEditNotes, recurringEditSections, resetImprovementCounter } from '../../apps/job-board/electron/ipc/applicationEditLog.js';
 import { __recordWorkspaceEditNotesForTests, __workspaceStatusForTests, __removeCoverLetterForTests, __withoutCoverLetterForTests, inspectApplicationSyncRevision, mergeSelectedApplicationPanel, registerApplicationSyncWorkspace } from '../../apps/job-board/electron/ipc/applicationSync.js';
 import electronPkg from 'electron';
 import { PDFDocument } from 'pdf-lib';
@@ -468,5 +468,45 @@ export default [{
       assert.deepEqual(JSON.parse(await fs.readFile(frozenFile, 'utf8')), [third, second, first]);
       assert.deepEqual((await fs.readdir(dir)).filter(name => name.endsWith('.tmp')), [], 'no temp files are left behind');
     } finally { await fs.rm(root, { recursive: true, force: true }); }
+  },
+}, {
+  name: 'application edits: a pure Tab re-indent is one indented row, never a rewrite plus a removal',
+  run: () => {
+    const page = body => `<main class="page">${body}</main>`;
+    const generated = page('<h2>Experience</h2><ul><li>Led the quarry survey</li><li>Mapped the harbour wall</li></ul>');
+    const saved = page('<h2>Experience</h2><ul><li>Led the quarry survey<ul><li>Mapped the harbour wall</li></ul></li></ul>');
+    const rows = editSummaries({ resume: generated }, { resume: saved }, 'x', 'now');
+    assert.deepEqual(rows, [{ id: 'x', at: 'now', document: 'resume', section: 'Experience', kind: 'li', op: 'indented' }]);
+    assert(!rows.some(row => row.op === 'rewritten' || row.op === 'removed' || row.op === 'added'));
+    const diffs = editDiffs({ resume: generated }, { resume: saved });
+    assert.deepEqual(diffs.map(diff => diff.op), ['indented'], 'the gate sees an indentation change only');
+    assert.equal(diffs[0].section, 'Experience');
+    assert.match(diffs[0].before, /^depth 0: Mapped the harbour wall$/);
+    assert.match(diffs[0].after, /^depth 1: Mapped the harbour wall$/);
+    // Shift-Tab is the same change in reverse.
+    assert.deepEqual(editSummaries({ resume: saved }, { resume: generated }, 'x', 'now').map(row => row.op), ['indented']);
+  },
+}, {
+  name: 'application edits: an edited nested child is one rewritten row for the child; its parent is unchanged',
+  run: () => {
+    const page = body => `<main class="page">${body}</main>`;
+    const nested = child => page(`<h2>Experience</h2><ul><li>Led the quarry survey<ul><li>${child}</li></ul></li><li>Wrote the field manual</li></ul>`);
+    const generated = nested('Mapped the harbour wall with a drone');
+    const saved = nested('Mapped the harbour wall');
+    const rows = editSummaries({ resume: generated }, { resume: saved }, 'x', 'now');
+    assert.equal(rows.length, 1, 'only the child changed');
+    assert.deepEqual([rows[0].op, rows[0].section, rows[0].kind, rows[0].chars, rows[0].wordsRemoved, rows[0].wordsAdded], ['rewritten', 'Experience', 'li', [36, 23], 3, 0]);
+    const diffs = editDiffs({ resume: generated }, { resume: saved });
+    assert.deepEqual(diffs.map(diff => [diff.op, diff.before, diff.after]), [['rewritten', 'Mapped the harbour wall with a drone', 'Mapped the harbour wall']], 'the parent text excludes the nested list, so it is not part of the diff');
+  },
+}, {
+  name: 'application edits: flat documents are unchanged by nested-list handling (the first summaries case above covers flat equivalence)',
+  run: () => {
+    const page = body => `<main class="page">${body}</main>`;
+    // A p inside a li stays merged into that li, and an unedited nested document yields no rows.
+    const withParagraph = page('<h2>Experience</h2><ul><li><p>alpha one</p></li></ul>');
+    assert.deepEqual(editSummaries({ resume: withParagraph }, { resume: withParagraph.replace('alpha one', 'alpha one two') }, 'x', 'now').map(row => [row.op, row.kind]), [['rewritten', 'li']], 'a paragraph in a li stays part of the li block');
+    const nested = page('<h2>Experience</h2><ul><li>alpha<ul><li>beta</li></ul></li></ul>');
+    assert.deepEqual(editSummaries({ resume: nested }, { resume: nested.replace('<main', '<main id="m"') }, 'x', 'now').map(row => row.op), ['markup']);
   },
 }];

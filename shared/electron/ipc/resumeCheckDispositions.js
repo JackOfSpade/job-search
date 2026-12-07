@@ -38,7 +38,7 @@ export const RESUME_CHECK_DISPOSITION_VALUES = Object.freeze(['gate', 'advisory'
 // disposition without a stated reason.
 const ROWS = Object.freeze([
   // ---- rendered-résumé prose checks (jobApplication.js evaluateResumeProseChecks)
-  ['resume-bullet-self-containment', 'advisory', 'TASTE', 'a bullet that opens on a pronoun or leans on "that <noun>" reads worse out of context; the free-form résumés were rejected here although the referent sat in the preceding bullet. No fact is at stake.'],
+  ['resume-bullet-self-containment', 'advisory', 'TASTE', 'a bullet that opens on a pronoun or leans on "that <noun>" reads worse out of context; the free-form résumés were rejected here although the referent sat in the preceding bullet. A sub-bullet beneath its parent is not a defect. No fact is at stake.'],
   ['resume-bullet-focus', 'off', 'TASTE', 'relational-word heuristic over the skills block; it never fired on a real résumé and judges taste.'],
   ['resume-bullet-length', 'advisory', 'TASTE', 'the 180-character cap is a proxy for page fit, which the renderer measures on the rendered page and the fit loop corrects with real overflow numbers. Dense bullets are a true readability defect, so the writer is still told.'],
   ['resume-role-bullet-budget', 'advisory', 'HYGIENE', 'a layout proxy for the same measured page fit; the hard schema ceiling (STRUCTURED_RESUME_LIMITS.bulletsPerRole) still bounds a pathological response. Reported as guidance because fewer, stronger bullets read better.'],
@@ -55,7 +55,8 @@ const ROWS = Object.freeze([
   ['prose-names-approved-skill-its-evidence-does-not-state', 'gate', 'TRUTH', 'naming a skill says the work used it; the cited quote must state it.'],
   ['bullet-cites-own-role-career-section', 'gate', 'TRUTH', 'attributes one employer’s work to another otherwise.'],
   ['bullet-cites-past-its-section-opening-block', 'advisory', 'TASTE', 'a bullet that restates the role header is a weak bullet, not a false one; a citation-quality preference.'],
-  ['bullet-cites-evidence-already-spent-in-role', 'advisory', 'MIXED', 'anti-fragmentation guidance: the same accomplishment as two bullets is redundancy, not a fabrication.'],
+  ['bullet-cites-evidence-already-spent-in-role', 'advisory', 'MIXED', 'anti-fragmentation guidance: the same accomplishment as two bullets is redundancy, not a fabrication; a sub-bullet elaborating its own parent is not a defect.'],
+  ['bullet-parent-id-invalid', 'gate', 'HYGIENE', 'a broken parent link would render a misplaced or orphaned sub-bullet.'],
   ['project-field-occurs-in-cited-career-evidence', 'gate', 'TRUTH', 'a project name or metric the cited evidence never states is invented.'],
   ['project-description-shares-career-evidence-terms', 'gate', 'TRUTH', 'the only grounding a project description gets: a description with no countable term in common with its cited evidence asserts nothing the evidence supports.'],
   ['project-cites-job-listing-evidence', 'advisory', 'TASTE', 'relevance selection, which the contract itself says is not grounding.'],

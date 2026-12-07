@@ -71,6 +71,8 @@ import application_write_verify from './tests/application-write-verify.js';
 import application_single_document from './tests/application-single-document.js';
 import application_editor_undo from './tests/application-editor-undo.js';
 import application_editor_list_indent from './tests/application-editor-list-indent.js';
+import structured_resume_sub_bullets from './tests/structured-resume-sub-bullets.js';
+import resume_nested_bullet_extraction from './tests/resume-nested-bullet-extraction.js';
 import official_posting_gates from './tests/official-posting-gates.js';
 import official_posting_r2_subject from './tests/official-posting-r2-subject.js';
 import official_posting_r3_identities from './tests/official-posting-r3-identities.js';
@@ -422,6 +424,8 @@ const testGroups = [
   ['application-single-document.js', application_single_document],
   ['application-editor-undo.js', application_editor_undo],
   ['application-editor-list-indent.js', application_editor_list_indent],
+  ['structured-resume-sub-bullets.js', structured_resume_sub_bullets],
+  ['resume-nested-bullet-extraction.js', resume_nested_bullet_extraction],
   ['official-posting-gates.js', official_posting_gates],
   ['official-posting-r2-subject.js', official_posting_r2_subject],
   ['official-posting-r3-identities.js', official_posting_r3_identities],

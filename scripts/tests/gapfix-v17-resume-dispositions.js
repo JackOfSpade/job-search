@@ -273,6 +273,17 @@ const SCENARIOS = [
     },
   },
   {
+    rule: 'bullet-parent-id-invalid', mode: 'legacy',
+    build(kit, fixed) {
+      const draft = baseDraft(kit);
+      draft.roles[0].bullets.push({
+        id: 'b1-child', text: kit.spec.roles[0].b, evidenceIds: [kit.ids.r1b],
+        parentId: fixed ? draft.roles[0].bullets[0].id : 'no-such-bullet',
+      });
+      return { draft };
+    },
+  },
+  {
     rule: 'project-field-occurs-in-cited-career-evidence', mode: 'legacy',
     build(kit, fixed) {
       const draft = baseDraft(kit);

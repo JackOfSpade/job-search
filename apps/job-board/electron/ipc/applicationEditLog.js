@@ -95,20 +95,38 @@ export function appBuild() {
 const BLOCKS = 'h1, h2, h3, p, li, dt, dd, article.project';
 const squash = value => String(value || '').replace(/\s+/g, ' ').trim();
 
-/** Leaf content blocks in reading order, each tagged with its section heading. */
+/**
+ * Leaf content blocks in reading order, each tagged with its section heading
+ * and list depth. A li nested in a list block (li > ul > li) is its own block
+ * (depth 1+), and its parent li's text excludes the nested list; every other
+ * nested element stays merged into its block as before.
+ */
 function contentBlocks(html) {
   if (!html) return [];
   const dom = new JSDOM(html);
   try {
     const rows = [];
+    const listDepth = new Map();
     let section = '';
     for (const el of dom.window.document.querySelectorAll(BLOCKS)) {
-      if (el.parentElement?.closest(BLOCKS)) continue;
-      const text = squash(el.textContent);
+      const outer = el.parentElement?.closest(BLOCKS);
+      let depth = 0;
+      if (outer) {
+        // Only a li directly inside the list of a block-level li is a nested item.
+        if (el.tagName !== 'LI' || !listDepth.has(outer)) continue;
+        depth = listDepth.get(outer) + 1;
+      }
+      if (el.tagName === 'LI') listDepth.set(el, depth);
+      let source = el;
+      if (el.tagName === 'LI' && el.querySelector('ul, ol')) {
+        source = el.cloneNode(true);
+        for (const list of [...source.querySelectorAll('ul, ol')]) list.remove();
+      }
+      const text = squash(source.textContent);
       if (el.tagName === 'H2') section = text;
       if (!text) continue;
       const kind = el.tagName.toLowerCase() + (el.classList[0] ? `.${el.classList[0]}` : '');
-      rows.push({ text, section, kind });
+      rows.push({ text, section, kind, depth });
     }
     return rows;
   } finally { dom.window.close(); }
@@ -156,7 +174,11 @@ function pairBlocks(before, after) {
   for (const [i, block] of before.entries()) {
     const j = afterByText.get(block.text)?.shift();
     if (j === undefined) freeBefore.push(i);
-    else { freeAfter.delete(j); pairs.push({ i, j }); }
+    else {
+      freeAfter.delete(j);
+      // Same text at a different list depth: a pure re-indent, not an edit of wording.
+      pairs.push({ i, j, indented: (block.depth || 0) !== (after[j].depth || 0) });
+    }
   }
   // A leftover block in the same section and kind that keeps at least half its words is a rewrite.
   const candidates = [];
@@ -203,7 +225,11 @@ export function editSummaries(generated, saved, id, at) {
       const move = moved.has(k) ? { moved: true, to: next.section } : {};
       if (pair.rewritten) {
         row(block, { op: 'rewritten', chars: [block.text.length, next.text.length], wordsRemoved: pair.wordsRemoved, wordsAdded: pair.wordsAdded, ...move });
-      } else if (moved.has(k)) row(block, { op: 'moved', to: next.section });
+      } else {
+        // A rewrite that also changed depth stays a single 'rewritten' row (no extra 'indented').
+        if (pair.indented) row(block, { op: 'indented' });
+        if (moved.has(k)) row(block, { op: 'moved', to: next.section });
+      }
     }
     for (const i of freeBefore) if (!rewrittenBefore.has(i)) row(before[i], { op: 'removed', chars: [before[i].text.length, 0] });
     for (const j of freeAfter) row(after[j], { op: 'added', chars: [0, after[j].text.length] });
@@ -229,6 +255,12 @@ export function editDiffs(generated, saved) {
     const after = contentBlocks(afterHtml);
     const { pairs, freeBefore, rewrittenBefore, freeAfter } = pairBlocks(before, after);
     for (const pair of pairs) {
+      if (pair.indented) {
+        // An indentation change keeps its text; before/after carry the list depth instead of a rewrite.
+        const block = before[pair.i];
+        rows.push({ document, section: block.section, kind: block.kind, op: 'indented', before: `depth ${block.depth || 0}: ${cap(block.text)}`, after: `depth ${after[pair.j].depth || 0}: ${cap(after[pair.j].text)}` });
+        continue;
+      }
       if (!pair.rewritten) continue;
       const block = before[pair.i];
       rows.push({ document, section: block.section, kind: block.kind, op: 'rewritten', before: cap(block.text), after: cap(after[pair.j].text) });
@@ -569,7 +601,7 @@ export async function logSavedBundle({ root, workspaceDir, html, letterRemoved =
 export const SESSION_DUE_COUNT = 5;
 export const RECURRING_WINDOW = 8;
 export const RECURRING_MIN_BUNDLES = 4;
-const EDIT_OPS = new Set(['added', 'removed', 'rewritten', 'moved']);
+const EDIT_OPS = new Set(['added', 'removed', 'rewritten', 'moved', 'indented']);
 
 /**
  * Sections edited in at least `min` of the last `window` accepted bundles

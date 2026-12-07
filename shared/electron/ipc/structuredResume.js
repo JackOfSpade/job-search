@@ -952,7 +952,14 @@ const ROLE_BULLET_EVIDENCE_REUSE_RULE = 'bullet-cites-evidence-already-spent-in-
 // different sentence. A later bullet that cites even one career-data ID no
 // earlier bullet in the role cites still passes, because it carries a fact
 // the role did not already have on the page.
-export const ROLE_BULLET_EVIDENCE_EXCLUSIVITY_RULE = 'each bullet must cite at least one career-data evidence id that no earlier bullet in that same role already cites, because a later bullet whose career-data ids are all already cited by an earlier one reports that same source accomplishment a second time rather than a new one';
+//
+// The one exception is a sub-bullet (parentId) measured against its OWN
+// parent: it elaborates that accomplishment, so that single comparison is
+// skipped. Every other comparison is unchanged.
+export const ROLE_BULLET_EVIDENCE_EXCLUSIVITY_RULE = 'each bullet must cite at least one career-data evidence id that no earlier bullet in that same role already cites, because a later bullet whose career-data ids are all already cited by an earlier one reports that same source accomplishment a second time rather than a new one (a sub-bullet that elaborates its own parent bullet is exempt from that comparison with its parent only)';
+
+const BULLET_PARENT_ID_RULE = 'bullet-parent-id-invalid';
+const MAX_SUB_BULLETS_PER_PARENT = 3;
 
 const PROSE_NAMES_APPROVED_SKILL_RULE = 'prose-names-approved-skill-its-evidence-does-not-state';
 
@@ -1039,8 +1046,39 @@ function normalizeRole(raw, index, sourceById, allowedEvidenceIds, careerEvidenc
       evidenceIds: normalizeEvidenceIds(bullet.evidenceIds, `roles[${index}].bullets[${bulletIndex}].evidenceIds`, allowedEvidenceIds, careerEvidenceIds, { requireCareerEvidence: true, collect: bulletOffenses, unit: bullet.id }),
     };
     evidenceAccepted[bulletIndex] = bulletOffenses.length === offensesBefore;
+    // Optional one-level sub-bullet link; the key is omitted when absent so
+    // résumés without it normalize exactly as before.
+    if (bullet.parentId !== undefined) {
+      if (typeof bullet.parentId === 'string' && bullet.parentId.trim()) {
+        normalizedBullet.parentId = bullet.parentId;
+      } else {
+        offend(bulletOffenses, BULLET_PARENT_ID_RULE, `roles[${index}].bullets[${bulletIndex}].parentId`,
+          `roles[${index}].bullets[${bulletIndex}].parentId must be a non-empty string naming the id of an earlier bullet in the same role, or be omitted.`, bullet.id);
+      }
+    }
     return normalizedBullet;
   });
+  {
+    const childCounts = new Map();
+    for (const [bulletIndex, bullet] of normalized.bullets.entries()) {
+      if (bullet.parentId === undefined) continue;
+      const where = `roles[${index}].bullets[${bulletIndex}].parentId`;
+      const invalid = reason => offend(bulletOffenses, BULLET_PARENT_ID_RULE, where,
+        `roles[${index}].bullets[${bulletIndex}].parentId ${JSON.stringify(bullet.parentId)} is invalid: ${reason}. A sub-bullet must name the id of an earlier top-level bullet in the same role, sit directly after that bullet (or its earlier sub-bullets), and each bullet takes at most ${MAX_SUB_BULLETS_PER_PARENT} sub-bullets; otherwise omit parentId.`, bullet.id);
+      if (bullet.parentId === bullet.id) { invalid('a bullet cannot be its own parent'); continue; }
+      const parentIndex = normalized.bullets.findIndex(candidate => candidate.id === bullet.parentId);
+      if (parentIndex < 0) { invalid('no bullet in this role has that id'); continue; }
+      if (parentIndex > bulletIndex) { invalid('the parent must come before its sub-bullet'); continue; }
+      if (normalized.bullets[parentIndex].parentId !== undefined) { invalid('the parent is itself a sub-bullet; only one level of nesting is allowed'); continue; }
+      if (normalized.bullets.slice(parentIndex + 1, bulletIndex).some(between => between.parentId !== bullet.parentId)) {
+        invalid('a bullet that is not a sub-bullet of the same parent sits between it and its parent');
+        continue;
+      }
+      const count = (childCounts.get(parentIndex) || 0) + 1;
+      childCounts.set(parentIndex, count);
+      if (count > MAX_SUB_BULLETS_PER_PARENT) invalid('that parent already has the maximum number of sub-bullets');
+    }
+  }
   const careerRegion = careerDataRoleRegions?.get(roleId);
   if (careerRegion) {
     const bodyStart = careerSectionBodyStart(careerRegion, source);
@@ -1112,6 +1150,8 @@ function normalizeRole(raw, index, sourceById, allowedEvidenceIds, careerEvidenc
         const earlierIds = careerIdsByBullet[earlierIndex];
         if (!earlierIds || ![...laterIds].every(evidenceId => earlierIds.has(evidenceId))) continue;
         const earlierBullet = normalized.bullets[earlierIndex];
+        // A sub-bullet elaborates its own parent; only that one comparison is skipped.
+        if (bullet.parentId !== undefined && bullet.parentId === earlierBullet.id) continue;
         const shared = [...laterIds];
         offend(bulletOffenses, ROLE_BULLET_EVIDENCE_REUSE_RULE, `roles[${index}].bullets[${bulletIndex}]`,
           `roles[${index}] bullets "${earlierBullet.id}" and "${bullet.id}" both rest on career-data evidence ${shared.length === 1 ? 'id' : 'ids'} ${shared.map(evidenceId => `"${evidenceId}"`).join(', ')} with no career-data id of its own beyond ${shared.length === 1 ? 'that one' : 'those'}: two bullets reporting one source accomplishment, not two. Combine "${earlierBullet.id}" and "${bullet.id}" into a single bullet, or cite a career-data evidence id that no other bullet in roles[${index}] cites.`, bullet.id);
@@ -1547,7 +1587,7 @@ const credentialRangeRule = kind => `${kind}-dates-state-one-end-of-a-range`;
  */
 export const STRUCTURED_RESUME_RULE_IDS = Object.freeze([
   UNKNOWN_EVIDENCE_RULE, CAREER_EVIDENCE_RULE, APPROVED_SPELLING_RULE, PROSE_NAMES_APPROVED_SKILL_RULE,
-  ROLE_BULLET_SCOPE_RULE, ROLE_BULLET_OPENING_BLOCK_RULE, ROLE_BULLET_EVIDENCE_REUSE_RULE,
+  ROLE_BULLET_SCOPE_RULE, ROLE_BULLET_OPENING_BLOCK_RULE, ROLE_BULLET_EVIDENCE_REUSE_RULE, BULLET_PARENT_ID_RULE,
   PROJECT_OCCURRENCE_RULE, PROJECT_DESCRIPTION_RULE, PROJECT_LISTING_EVIDENCE_RULE, PROJECT_LISTING_OVERLAP_RULE,
   PROJECT_EMPLOYER_TASK_RULE,
   SKILL_ITEM_RULE, SKILL_ITEM_FILTERABLE_NOUN_RULE, SKILL_ITEM_LOOKS_FILTERABLE_RULE,
@@ -2068,8 +2108,17 @@ function renderRole(role) {
   // A row still carrying a second cell is the grid doing its job; leave it.
   const location = role.location && !folded ? `<p class="role-location">${escapeHtml(role.location)}</p>` : '';
   const meta = summary || location ? `<div class="role-meta meta-row">${summary}${location}</div>` : '';
-  const bullets = role.bullets.map(bullet => {
-    return `<li>${escapeHtml(bullet.text)}</li>`;
+  // A bullet carrying parentId nests under the top-level bullet it names; a
+  // bullet that names anything else renders as its own item.
+  const groups = [];
+  for (const bullet of role.bullets) {
+    const group = groups[groups.length - 1];
+    if (bullet.parentId !== undefined && group && group.parent.id === bullet.parentId) group.children.push(bullet);
+    else groups.push({ parent: bullet, children: [] });
+  }
+  const bullets = groups.map(({ parent, children }) => {
+    const nested = children.length ? `<ul>${children.map(child => `<li>${escapeHtml(child.text)}</li>`).join('')}</ul>` : '';
+    return `<li>${escapeHtml(parent.text)}${nested}</li>`;
   }).join('');
   return `<article class="role" itemprop="hasOccupation" itemscope itemtype="https://schema.org/EmployeeRole"><div class="role-header meta-row"><p class="role-title-line"><span class="title">${escapeHtml(role.title)}</span>${company}</p>${dates}</div>${meta}<ul class="highlights">${bullets}</ul></article>`;
 }
