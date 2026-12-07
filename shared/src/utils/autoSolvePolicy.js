@@ -24,7 +24,8 @@
 // - A press the card ended `recovery-not-ready` while still checking its saved
 //   recovery (recoveryReadiness 'pending') waits like a repeat-wait without
 //   counting as no-progress, but counts as a press that could not start; one
-//   awaiting a Resume parks as "Needs you".
+//   awaiting a Resume parks as "Needs you". Legacy records saved as
+//   failed/recovery-not-ready are re-pressed, keeping their counters.
 import {
   AUTOMATIC_DESCRIPTION_SOLVE_CODES, AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS,
   canAttemptJobSourceResolve, hardBlockRetryWaitMs, isJobSourceWarningGating,
@@ -65,7 +66,11 @@ const PERSON_ACTIONS = new Set(['open-external', 'login-platform']);
  */
 export function autoSolveNextAction(warning, sourceState = null, now = Date.now(), { startedAt = null } = {}) {
   if (!warning || !isJobSourceWarningGating(warning)) return { action: 'done' };
-  const state = sourceState || {};
+  const saved = sourceState || {};
+  // A record saved before recovery-not-ready stopped parking as failed is
+  // pressable again: continue as if it had no state, keeping its counters.
+  const legacyNotReady = saved.state === 'failed' && saved.reason === 'recovery-not-ready';
+  const state = legacyNotReady ? { ...saved, state: undefined, reason: undefined } : saved;
   if (AUTO_SOLVE_TERMINAL_STATES.has(state.state)) return { action: 'done' };
   // A Skip that was decided but had not landed when the app closed.
   if (state.state === 'skipping') return { action: 'skip', reason: state.reason || 'resumed-skip' };

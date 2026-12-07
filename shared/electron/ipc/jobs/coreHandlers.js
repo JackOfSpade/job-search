@@ -15,7 +15,7 @@ import { careerTextDifference } from '../../../src/utils/careerTextDifference.js
 import { claimJobAnalysisOperationAuthority, clearJobAnalysisOperationAuthority, currentJobAnalysisOperationAuthority, jobAnalysisOperationAuthorityReceipt, jobRunResumeOperationAuthority, revokeJobAnalysisOperationAuthority, withCurrentJobAnalysisOperationAuthority } from '../jobAnalysisOperationAuthorityStore.js';
 import { clearAllSessionStatusCache, getActiveLoginFlowInfo, invalidatePlatformSessionStatus } from '../accounts.js';
 import { clearBrowserSession, getBrowserSessionResetBlocker, getProfileReservationInfo, resetPlatformSession } from '../stealthBrowser.js';
-import { completeRunWithReceipt, isJobRunAutomaticRecoveryEligible, normalizeJobRunProfileFingerprint, pauseRunForManualResume, providerGatheredAtForManifest, readLastRunReceipt, readRunState, rebindRunOperationAuthority } from '../jobRunStaging.js';
+import { completeRunWithReceipt, isJobRunAutomaticRecoveryEligible, normalizeJobRunProfileFingerprint, pauseRunForManualResume, providerGatheredAtForManifest, readLastRunReceipt, readRunState, readRunSummary, rebindRunOperationAuthority } from '../jobRunStaging.js';
 import { deriveLocationParam, normalizeLocationInput } from '../../../src/utils/jobLocation.js';
 import { durableRunHasAnyTask } from '../nonApiAi.js';
 import { flattenJobSearchQueries } from '../../../src/utils/jobSearchQueries.js';
@@ -747,7 +747,7 @@ Return a JSON object with four arrays of search query strings:
   // the cleanup is always recoverable.
 
   handleSafe('peek-job-run', async (event, { canvasFilePath, nodeId = null } = {}) => {
-    const state = await readRunState(canvasFilePath, Date.now(), { nodeId });
+    const state = await readRunSummary(canvasFilePath, Date.now(), { nodeId });
     if (!state) return { found: false };
     const sources = state.manifest.sources || {};
     const sourceSummary = Object.entries(sources).map(([id, s]) => ({
@@ -763,7 +763,7 @@ Return a JSON object with four arrays of search query strings:
       runId: state.manifest.runId || null,
       startedAt: state.manifest.startedAt,
       ageMs: state.ageMs,
-      gatheredCount: state.stagedJobs.length,
+      gatheredCount: state.stagedJobCount,
       totalSources: sourceSummary.length,
       // A policy-skipped source has reached a terminal collection outcome just
       // like a source that returned listings.  Count both so the saved-run

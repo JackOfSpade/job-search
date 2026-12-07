@@ -226,6 +226,30 @@ export default [
     },
   },
   {
+    name: 'auto-solve policy: a legacy failed/recovery-not-ready source is pressed again; press-limit and unknown failures stay done',
+    run() {
+      const startedAt = NOW - 200_000;
+      const rated = { sourceId: 'google', code: 'description-rate-limited', severity: 'block', action: 'resolve' };
+      const legacy = { state: 'failed', reason: 'recovery-not-ready', presses: 1 };
+      assert.equal(autoSolveNextAction(rated, legacy, NOW, { startedAt }).action, 'solve', 'a legacy recovery-not-ready source is pressable');
+      assert.equal(autoSolveNextAction(captcha('google'), legacy, NOW, { startedAt }).action, 'solve');
+      // Its counters still apply once it is pressable.
+      assert.deepEqual(
+        autoSolveNextAction(captcha('google'), { ...legacy, noProgress: AUTO_SOLVE_MAX_NO_PROGRESS }, NOW, { startedAt }),
+        { action: 'park', state: 'stalled', reason: 'no-progress' },
+        'the saved no-progress streak is kept',
+      );
+      const record = { runId: 'r', stopped: false, startedAt, sources: { glassdoor: legacy } };
+      assert.equal(autoSolveHasPendingWork(record, [captcha('glassdoor')], NOW), true, 'a legacy recovery-not-ready source is pending work');
+      assert.equal(autoSolveHasPendingWork({ ...record, stopped: true }, [captcha('glassdoor')], NOW), false, 'a stopped record still has none');
+      for (const reason of ['press-limit', 'unknown']) {
+        const failed = { state: 'failed', reason, presses: 1 };
+        assert.equal(autoSolveNextAction(captcha('glassdoor'), failed, NOW, { startedAt }).action, 'done', `failed/${reason} stays terminal`);
+        assert.equal(autoSolveHasPendingWork({ ...record, sources: { glassdoor: failed } }, [captcha('glassdoor')], NOW), false, `failed/${reason} is not pending work`);
+      }
+    },
+  },
+  {
     name: 'auto-solve window: closes on a human check that stays 15 s, and on a page with nothing to wait for',
     run() {
       assert.equal(autoSolveWindowCloseDecision({ challengeVisibleSince: NOW - AUTO_SOLVE_PARK_AFTER_MS, now: NOW })?.reason, 'needs-person');

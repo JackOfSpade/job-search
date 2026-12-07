@@ -21,6 +21,7 @@ import { canAutomaticallyResolveJobSourceWarning, jobSourceWarningAction, jobSou
 import { __canPerformJobSourceActionForTests, __createDescriptionRecoveryCheckpointForTests, __jobSourceActionAuthorizationForTests, __pruneSupersededDescriptionRecoveryCheckpointsForTests, authoritativeFreshJobSearchWindow, claimExactJobRunExecution, effectiveJobSearchWindow, filterAndDedupJobsByPostedSince, freshJobSearchWindow, jobSourceRecoveryDisposition, legacyJobSearchWindow, manualAiPreSearchRecoveryWindow, mergeJobSourceCollectionCap, mergeRoleScreenedJobs, __registerJobsHandlersForTests, shouldDiscardJobRunAfterAbort } from '../../dev/electron/ipc/jobs.js';
 import { capPlatformJobsAfterWindow } from '../../dev/electron/ipc/jobs.js';
 import { collectionCompletedAtForManifest, finishRunWithSavedListings, providerGatheredAtForManifest, rebindRunOperationAuthority, rebindJobRunRecoveryOwners, sanitizeJobSearchWindow } from '../../shared/electron/ipc/jobRunStaging.js';
+import { readRunSummary } from '../../shared/electron/ipc/jobRunStaging.js';
 import { beginJobContinuation, claimJobContinuation, completeJobContinuation, listJobContinuations, pauseJobContinuations, rebindJobContinuationOwners, releaseJobContinuationExecution } from '../../shared/electron/ipc/jobContinuation.js';
 import { acquireCanvasRecoveryRead, __canvasRecoveryPathsForTests, withCanvasRecoveryRebind } from '../../shared/electron/ipc/canvasRecoveryPaths.js';
 import { getJobAnalysisPaths, getJobDescriptionRecoveryCheckpointPath, rebindJobAnalysisRecoveryOwners } from '../../shared/electron/ipc/jobAnalysisPaths.js';
@@ -125,6 +126,46 @@ async function sealContinuationFixture(canvasFilePath, identity, { careerSnapsho
 export default [
   ...jobCollectionDiagnosticsTests,
   ...quitWorkflowPauseTests,
+  {
+    name: 'job run staging: readRunSummary counts rows like readRunState, tolerates a torn line, and invalidates on append',
+    run: async () => {
+      const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-job-staging-summary-'));
+      const canvasPath = path.join(root, 'workspace.json');
+      const nodeId = 'summary-hub';
+      const runId = 'summary-run';
+      try {
+        await startRun(canvasPath, { runId, startedAt: 1, nodeId, sourceIds: ['indeed'] });
+        const missing = await readRunSummary(canvasPath, 2, { nodeId });
+        assert(missing.stagedJobCount === 0 && !Object.hasOwn(missing, 'stagedJobs'),
+          'a run with no ledger yet counts 0');
+        await recordSourcePage(canvasPath, {
+          sourceId: 'indeed', query: 'example', queryIndex: 0, page: 1,
+          jobs: [{ title: 'One' }, { title: 'Two' }], now: 2, nodeId, expectedRunId: runId,
+        });
+        const scope = jobRunPathScopeForCanvas(canvasPath, nodeId);
+        const stagingPath = path.join(scope.dir, `${scope.base}.jobs-staging.${scope.canvasHash}.${scope.ownerHash}.jsonl`);
+        await fs.promises.appendFile(stagingPath, '{"sourceId":"indeed","job":{"title":"torn');
+        const full = await readRunState(canvasPath, 3, { nodeId });
+        const summary = await readRunSummary(canvasPath, 3, { nodeId });
+        assert(full.stagedJobs.length === 2 && summary.stagedJobCount === 2,
+          `summary count ${summary.stagedJobCount} must equal readRunState rows ${full.stagedJobs.length} with a torn final line`);
+        assert(!Object.hasOwn(summary, 'stagedJobs') && summary.manifest.runId === runId
+          && summary.resumable === full.resumable && summary.ageMs === full.ageMs,
+        'the summary keeps the readRunState shape but carries no stagedJobs array');
+        // Cached read still returns the same count.
+        assert((await readRunSummary(canvasPath, 3, { nodeId })).stagedJobCount === 2, 'a cache hit returns the same count');
+        // Complete the torn line plus a new row: size/mtime change must invalidate.
+        await fs.promises.appendFile(stagingPath, '"}}\n' + JSON.stringify({ sourceId: 'indeed', job: { title: 'Three' } }) + '\n');
+        const afterFull = await readRunState(canvasPath, 4, { nodeId });
+        const afterSummary = await readRunSummary(canvasPath, 4, { nodeId });
+        assert(afterSummary.stagedJobCount === afterFull.stagedJobs.length && afterSummary.stagedJobCount === 4,
+          `after an append the count must be recomputed (got ${afterSummary.stagedJobCount}, expected 4)`);
+        return { count: afterSummary.stagedJobCount };
+      } finally {
+        await fs.promises.rm(root, { recursive: true, force: true });
+      }
+    },
+  },
   {
     name: 'job run staging: resuming a torn final row preserves every newly checkpointed job',
     run: async () => {

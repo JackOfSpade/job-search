@@ -2175,6 +2175,53 @@ async function readStagedJobsRaw(canvasFilePath, nodeIdOrOptions = null) {
   return readStagedJobsFromFiles(files, manifest);
 }
 
+// Staged-row count cache keyed by ledger path + size + mtime + inode. The
+// renderer polls peek-job-run every 750 ms per Source card, so a multi-MB
+// ledger must not be re-read and re-parsed while it is unchanged.
+const STAGED_COUNT_CACHE_MAX = 16;
+const stagedCountCache = new Map();
+
+function countStagedRowsInText(raw) {
+  let count = 0;
+  let start = 0;
+  while (start <= raw.length) {
+    let end = raw.indexOf('\n', start);
+    if (end === -1) end = raw.length;
+    const t = raw.slice(start, end).trim();
+    start = end + 1;
+    if (!t) continue;
+    // Same keep rule as readStagedJobsFromFiles: a row counts iff it parses.
+    try { JSON.parse(t); count += 1; } catch { /* torn last line after a crash — skip */ }
+  }
+  return count;
+}
+
+/**
+ * Count the rows readStagedJobsFromFiles would return, without retaining row
+ * objects. Cached by path+size+mtime; a hit costs only a stat. Missing → 0.
+ */
+async function countStagedJobsFromFiles(files) {
+  if (!files) return 0;
+  const key = files.staging;
+  let st;
+  try { st = await fs.promises.stat(key); }
+  catch { stagedCountCache.delete(key); return 0; }
+  const signature = `${st.size}:${st.mtimeMs}:${st.ino}`;
+  const cached = stagedCountCache.get(key);
+  if (cached && cached.signature === signature) return cached.count;
+  let raw;
+  try { raw = await fs.promises.readFile(key, 'utf8'); }
+  catch { stagedCountCache.delete(key); return 0; }
+  const count = countStagedRowsInText(raw);
+  raw = null;
+  stagedCountCache.delete(key);
+  stagedCountCache.set(key, { signature, count });
+  while (stagedCountCache.size > STAGED_COUNT_CACHE_MAX) {
+    stagedCountCache.delete(stagedCountCache.keys().next().value);
+  }
+  return count;
+}
+
 /**
  * Read the full run state for resume detection. Returns null when there is no
  * (parseable) manifest. `resumable` is the historical <=24h freshness signal
@@ -2198,6 +2245,25 @@ async function readRunStateRaw(canvasFilePath, now = null, nodeIdOrOptions = nul
   // sole modern hub's staging file during a migration.
   const stagedJobs = await readStagedJobsFromFiles(located.files, manifest);
   return { manifest, stagedJobs, incomplete, ageMs, resumable: incomplete && recent, legacy: located.legacy === true };
+}
+
+/**
+ * Same as readRunStateRaw but carries `stagedJobCount` instead of `stagedJobs`,
+ * so the peek poll never parses the whole ledger into row objects.
+ */
+async function readRunSummaryRaw(canvasFilePath, now = null, nodeIdOrOptions = null) {
+  const located = await locateRun(canvasFilePath, nodeIdOrOptions);
+  const { manifest } = located;
+  if (!manifest) return null;
+  const incomplete = true;
+  const ageMs = (typeof now === 'number' && typeof manifest.lastUpdated === 'number')
+    ? now - manifest.lastUpdated
+    : null;
+  const recent = ageMs == null ? true : ageMs <= RESUMABLE_MAX_AGE_MS;
+  // Reuse the exact ledger locateRun selected (see readRunStateRaw): re-locating
+  // by a nullable `files.nodeId` could read the sole modern hub's staging file.
+  const stagedJobCount = await countStagedJobsFromFiles(located.files);
+  return { manifest, stagedJobCount, incomplete, ageMs, resumable: incomplete && recent, legacy: located.legacy === true };
 }
 
 /**
@@ -2462,5 +2528,6 @@ export const activateRunForResume = recoveryBound(activateRunForResumeRaw);
 export const finishRunWithSavedListings = recoveryBound(finishRunWithSavedListingsRaw);
 export const readStagedJobs = recoveryBound(readStagedJobsRaw);
 export const readRunState = recoveryBound(readRunStateRaw);
+export const readRunSummary = recoveryBound(readRunSummaryRaw);
 export const clearRunWithResult = recoveryBound(clearRunWithResultRaw);
 export const completeRunWithReceipt = recoveryBound(completeRunWithReceiptRaw);
