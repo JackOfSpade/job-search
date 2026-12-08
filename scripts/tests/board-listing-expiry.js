@@ -2,8 +2,10 @@
 // kept 14 days without ever becoming a card (ruled out, scored below 70,
 // waiting, unscored) is dropped as 'expired'; its text goes, its mark stays,
 // so the same listing arriving again stays dropped and a changed one is judged
-// afresh. Cards, rows scored 70 or more and location siblings of shown cards
-// are never touched. Age counts from the row's first record (`firstAt`), which
+// afresh. A row scored 70 or more waiting in the Board's reserve (held back
+// while the Board is full; owner decision 2026-12-08) goes after 14 days too,
+// but only when the Board names it as reserve. Cards, other 70+ rows and
+// location siblings of shown cards are never touched. Age counts from the row's first record (`firstAt`), which
 // survives re-judging, compaction and a rebuild from BigQuery.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,7 +19,7 @@ import {
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
 import { boardListingCodec } from '../../apps/job-board/electron/ipc/jobs/boardListingRecordSet.js';
 import { runBoardIntakeStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
-import { BOARD_UNSHOWN_MAX_AGE_MS, boardExpiredRowRecords, registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
+import { BOARD_RESERVE_MAX_AGE_MS, BOARD_UNSHOWN_MAX_AGE_MS, boardExpiredRowRecords, registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 11, 1, 12, 0, 0);
@@ -55,6 +57,25 @@ function plainDeps(streamRoot, storePath, { score = 50, clock = { at: T0 } } = {
 }
 
 export default [
+  {
+    name: 'board listing expiry: a 70+ listing waiting in the reserve goes after 14 days, only when the Board names it as reserve and it has no card',
+    run() {
+      assert.equal(BOARD_RESERVE_MAX_AGE_MS, 14 * DAY);
+      const state = emptyBoardListingState();
+      const fold = (record, at) => foldBoardListingText(JSON.stringify({ ...record, at }), state);
+      fold(row(1, 'scored', 85), T0); // reserve, old: goes
+      fold(row(2, 'scored', 90), T0); // 70+, not named as reserve (a card the window could not name, or never built): stays
+      fold(row(3, 'scored', 88), T0); // named as reserve but now a card (brought in): stays
+      fold(row(4, 'scored', 80), T0 + 5 * DAY); // reserve, 10 days old: stays
+      fold(row(5, 'scored', 40), T0); // below 70: goes as before
+      const now = T0 + 15 * DAY;
+      const keys = boardExpiredRowRecords(state, { protectedKeys: ['k3'], reserveKeys: ['k1', 'k3', 'k4'], now }).map(record => record.key).sort();
+      assert.deepEqual(keys, ['k1', 'k5']);
+      assert.deepEqual(boardExpiredRowRecords(state, { protectedKeys: ['k3'], now }).map(record => record.key), ['k5'], 'no reserve named, no 70+ row goes');
+      assert.deepEqual(boardExpiredRowRecords(state, { protectedKeys: [], reserveKeys: ['k1'], now, reserveMaxAgeMs: null }).map(record => record.key), ['k5'], 'reserve expiry off');
+      assert.deepEqual(boardExpiredRowRecords(state, { reserveKeys: ['k1'], now: T0 + 14 * DAY - 1 }).map(record => record.key), [], 'nothing is 14 days old yet');
+    },
+  },
   {
     name: 'board listing expiry: only listings kept 14 days that never became cards go; cards, 70+ rows, location siblings and newer rows stay',
     async run() {

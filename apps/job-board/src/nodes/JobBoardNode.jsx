@@ -1709,6 +1709,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   useEffect(() => { rememberBoardDeletedKeysAtStart(id, dismissedKeysRef.current); }, [id]);
   // The deleted keys the last finished Combine started with (set by the Combine).
   const deletedThroughCombineRef = useRef([]);
+  // The listings the last build held in reserve (Board full): the host expires them after 14 days. Null until a build in this window.
+  const reserveListingKeysRef = useRef(null);
   // A stopped Board with deleted cards whose rows wait for a Combine: it combines on its own (nothing else would start one).
   const [deletionsAwaitCombine, setDeletionsAwaitCombine] = useState(false);
   const deletedNotHeldByCards = useCallback(() => boardDeletedJobKeys(dismissedKeysRef.current, getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id)), [getNodes, id]);
@@ -1819,6 +1821,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
             trim: {
               protectedKeys: getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id && typeof node.data?.listingStreamKey === 'string')
                 .map(node => node.data.listingStreamKey),
+              ...(Array.isArray(reserveListingKeysRef.current) ? { reserveKeys: reserveListingKeysRef.current } : {}),
               overrideActive: intakeOverrideActiveRef.current === true,
               // An emptied, full Board frees its hidden rows' space now, not within the hour.
               ...(autoFillUrgentTrimRef.current ? { urgent: true } : {}),
@@ -2346,6 +2349,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           });
           if (!keptTaxonomy && reserveRows.length > 0) {
             // The shown grouping cannot be read, so the display stays as it is; only the reserve is recorded.
+            reserveListingKeysRef.current = reserveRows.map(job => job?.listingStreamKey).filter(key => typeof key === 'string' && key);
             updateGlobal(id, {
               reserveJobCount: reserveRows.length,
               reserveSignature: sigAtCombine,
@@ -2670,6 +2674,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         rememberBoundedRunId(committedCombineManualAiRunIdsRef.current, manualAiRunId);
       }
       setFinalizingCommittedCombine(true);
+      reserveListingKeysRef.current = reserveRows.map(job => job?.listingStreamKey).filter(key => typeof key === 'string' && key);
       updateGlobal(id, (node) => {
         const existingManualResume = node?.data?.manualAiResume;
         const sameManualRun = existingManualResume?.runId === manualAiRunId;

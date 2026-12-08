@@ -221,30 +221,41 @@ export function boardDeletedRowRecords(state, settledKeys, { protectedKeys = [] 
 
 /** How long a listing that never became a card stays on the Board (owner decision 2026-12-08: 14 days, was 7). */
 export const BOARD_UNSHOWN_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+/**
+ * How long a listing scored 70 or more stays waiting in the Board's reserve (held back because the Board
+ * is full) before it goes (owner decision 2026-12-08). Only listings the Board names as its reserve.
+ */
+export const BOARD_RESERVE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 /** Expiry runs at most this often per Board. */
 export const BOARD_EXPIRY_EVERY_MS = 30 * 60 * 1000;
 
 /**
  * Listings that never became a card, dropped once the Board has held them for
  * `maxAgeMs` (counted from when it first took them): ruled out by the rules,
- * scored below 70, still waiting for text, or never scored. Kept: every row
- * with a card on this Board (`protectedKeys`), every row scored 70 or more
- * (shown, or waiting in the reserve), and a hidden row that lists another
- * location of a shown card. The row stays as a drop with its mark, so the
+ * scored below 70, still waiting for text, or never scored. A row scored 70
+ * or more goes only when the Board names it as waiting in its reserve
+ * (`reserveKeys`, from its last build) and it is older than `reserveMaxAgeMs`;
+ * one the Board does not name is kept. Always kept: every row with a card on
+ * this Board (`protectedKeys`) and a hidden row that lists another location of
+ * a shown card. The row stays as a drop with its mark, so the
  * same listing arriving again unchanged costs nothing; a changed one is judged
  * as new.
  */
-export function boardExpiredRowRecords(state, { protectedKeys = [], now, maxAgeMs = BOARD_UNSHOWN_MAX_AGE_MS } = {}) {
+export function boardExpiredRowRecords(state, {
+  protectedKeys = [], reserveKeys = [], now, maxAgeMs = BOARD_UNSHOWN_MAX_AGE_MS, reserveMaxAgeMs = BOARD_RESERVE_MAX_AGE_MS,
+} = {}) {
   const at = Number(now);
   if (!Number.isFinite(at) || !(maxAgeMs > 0)) return [];
   const kept = new Set(Array.isArray(protectedKeys) ? protectedKeys : []);
+  const reserve = new Set(Array.isArray(reserveKeys) ? reserveKeys : []);
   const siblings = boardLocationSiblingKeys(state);
   const records = [];
   for (const row of state.rows.values()) {
     if (!row.job || row.state === 'dropped' || kept.has(row.key) || siblings.has(row.key)) continue;
-    if (row.state === 'scored' && boardRowShown(row)) continue;
+    const shown = row.state === 'scored' && boardRowShown(row);
+    if (shown && (!reserve.has(row.key) || !(reserveMaxAgeMs > 0))) continue;
     const takenAt = boardRowTakenAt(row);
-    if (!(takenAt > 0) || at - takenAt < maxAgeMs) continue;
+    if (!(takenAt > 0) || at - takenAt < (shown ? reserveMaxAgeMs : maxAgeMs)) continue;
     const verdicts = row.verdicts ? Object.fromEntries(Object.entries(row.verdicts).map(([memberId, verdict]) => [memberId,
       verdict?.state === 'dropped' ? verdict : {
         mark: verdict?.mark || row.mark, streamId: verdict?.streamId || row.streamId, ...(verdict?.runId ? { runId: verdict.runId } : {}), state: 'dropped', reason: 'expired',
@@ -359,6 +370,7 @@ export function registerBoardIntakeHandlers(ctx) {
   const bodySources = typeof ctx.boardBodySources === 'function' ? ctx.boardBodySources : defaultBoardBodySources;
   // 14-day expiry of listings that never became cards; a test set on fixed past dates passes null to keep its rows.
   const unshownMaxAgeMs = ctx.boardUnshownMaxAgeMs === undefined ? BOARD_UNSHOWN_MAX_AGE_MS : ctx.boardUnshownMaxAgeMs;
+  const unshownReserveMaxAgeMs = ctx.boardReserveMaxAgeMs === undefined ? BOARD_RESERVE_MAX_AGE_MS : ctx.boardReserveMaxAgeMs;
   // The live-state limits (boardLiveCap.js); a test passes small ones. The stop at the cap is on (T2)
   // once hidden rows do become stubs: the Board is held in BigQuery and holds stubs (or made some in this
   // process). Until then (today's 208 MB Board on its first start, before its first push) and wherever
@@ -594,13 +606,20 @@ export function registerBoardIntakeHandlers(ctx) {
       const { appended } = await appendBoardListingRecordsWith(storePath, current => boardDeletedRowRecords(current, settled, { protectedKeys }), { now: Date.now() });
       if (appended > 0) logger.info(`[BoardIntake][${nodeId}] dropped ${appended} listing(s) whose cards were deleted, freeing their space`);
     }
-    // Listings kept 14 days without ever becoming a card go; needs the Board's card list so no card's listing is touched.
+    // Listings kept 14 days without ever becoming a card go, and reserve listings (70+, held back while the Board is
+    // full) after 14 days; needs the Board's card list so no card's listing is touched.
     if (unshownMaxAgeMs > 0 && Array.isArray(trim?.protectedKeys) && Date.now() >= (expiryNotBefore.get(storePath) || 0)) {
       expiryNotBefore.set(storePath, Date.now() + BOARD_EXPIRY_EVERY_MS);
       const protectedKeys = trim.protectedKeys.filter(key => typeof key === 'string');
+      const reserveKeys = Array.isArray(trim.reserveKeys) ? trim.reserveKeys.filter(key => typeof key === 'string') : [];
       try {
-        const { appended } = await appendBoardListingRecordsWith(storePath, current => boardExpiredRowRecords(current, { protectedKeys, now: Date.now(), maxAgeMs: unshownMaxAgeMs }), { now: Date.now() });
-        if (appended > 0) logger.info(`[BoardIntake][${nodeId}] dropped ${appended} listing(s) kept 14 days without becoming a card`);
+        let fromReserve = 0;
+        const { appended } = await appendBoardListingRecordsWith(storePath, (current) => {
+          const records = boardExpiredRowRecords(current, { protectedKeys, reserveKeys, now: Date.now(), maxAgeMs: unshownMaxAgeMs, reserveMaxAgeMs: unshownReserveMaxAgeMs });
+          fromReserve = records.filter(record => reserveKeys.includes(record.key) && boardRowShown(current.rows.get(record.key))).length;
+          return records;
+        }, { now: Date.now() });
+        if (appended > 0) logger.info(`[BoardIntake][${nodeId}] dropped ${appended} listing(s) kept 14 days without becoming a card (${fromReserve} from the reserve)`);
       } catch (error) {
         logger.warn(`[BoardIntake][${nodeId}] expiring old listings failed: ${error?.message || error}`);
       }

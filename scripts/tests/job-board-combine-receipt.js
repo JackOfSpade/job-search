@@ -139,7 +139,7 @@ async function startCombineCommitFixture({ unmatchedProtected = false } = {}) {
     normalizeJobBoardRecoveryTimestamp, buildJobTreeNodes, replaceBoardDisplayChildren, carryBoardDeadSourceUrls, finalSourceCountsOf,
     carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, getRunningApplicationDocument, existingBoardCards: [protectedCard, oldCard], reuseLiveBoardCards, hubCardFilter, isJobBoardStreamRunId: runId => String(runId).startsWith('stream:'),
     keepCompletedSnapshotDuringActiveSearch: () => true, hideBoardChildren() {},
-    autoResumedManualAiRunRef: { current: 'board-manual-run' }, committedCombineRef: { current: null }, deletedThroughCombineRef: { current: [] },
+    autoResumedManualAiRunRef: { current: 'board-manual-run' }, committedCombineRef: { current: null }, deletedThroughCombineRef: { current: [] }, reserveListingKeysRef: { current: null },
     committedCombineManualAiRunIdsRef: { current: new Set() }, rememberBoundedRunId: (set, runId) => set.add(runId),
     setFinalizingCommittedCombine() {}, recordCombineStage() {}, markBoardPreferencesCombined() {}, fitView() {},
     // Seen recording (cards and the listings kept below 70) is the Board's own closure; board-hide-below-threshold.js tests it.
