@@ -147,3 +147,15 @@ export function boardStreamHoldsAfterStep({ stopped, streams, previous = {} }) {
   }
   return next;
 }
+
+/** Keep a processed stream day until every scored listing from it is committed to the Board. */
+export function boardPendingDisplayHolds(state) {
+  const holds = {};
+  for (const row of state?.rows?.values?.() || []) {
+    const day = row?.sourcePosition?.day;
+    const streamId = row?.streamId;
+    if (row?.state !== 'scored' || !row.job || row.boardCommittedAt || typeof streamId !== 'string' || typeof day !== 'string') continue;
+    if (!holds[streamId] || day < holds[streamId].day) holds[streamId] = { day };
+  }
+  return holds;
+}

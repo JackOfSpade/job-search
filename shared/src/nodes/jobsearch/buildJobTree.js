@@ -1378,6 +1378,9 @@ export function buildJobTreeNodes({
         originHubId: job.originHubId || null,
         // The listing's identity in its stream, so a rebuild can find the card already showing it.
         listingStreamKey: typeof job.listingStreamKey === 'string' && job.listingStreamKey ? job.listingStreamKey : undefined,
+        // Receipt of the exact stream version represented by this card. Intake
+        // uses it after restart to acknowledge only cards that actually landed.
+        listingStreamMark: typeof job.listingStreamMark === 'string' ? job.listingStreamMark : undefined,
         // When this row passed its search's applied-listing check
         // (filterAppliedListings). A card later found to be an applied job is
         // removed only when this is after the bundle was saved; a missing

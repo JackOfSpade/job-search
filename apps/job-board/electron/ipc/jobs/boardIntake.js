@@ -244,7 +244,7 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
       pendingBytes += adding;
       const stored = state.rows.get(key);
       const entry = {
-        key, job, mark, streamId, runId: typeof record.runId === 'string' ? record.runId : null, wasShown: stored?.state === 'scored',
+        key, job, mark, streamId, sourcePosition: record.next, runId: typeof record.runId === 'string' ? record.runId : null, wasShown: stored?.state === 'scored',
         ...(memberOutcomes ? {
           // A row the Board already holds is updated, not seen for the first time: only what was shown can hide it.
           heldRow: !!stored,
@@ -443,6 +443,7 @@ async function judgeSingleBriefListings({ entries, streamId, counts, isDeleted, 
     return {
       t: 'row', key: entry.key, streamId: entry.streamId || streamId, runId: entry.runId, state: entry.state,
       ...(entry.reason ? { reason: entry.reason } : {}), mark: entry.mark,
+      ...(entry.sourcePosition ? { sourcePosition: entry.sourcePosition } : {}),
       ...(planKey ? { planKey } : {}),
       ...(entry.state !== 'dropped' ? { job: entry.job } : {}),
     };

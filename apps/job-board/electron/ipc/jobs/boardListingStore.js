@@ -532,7 +532,12 @@ function applyRecord(state, record, bytes = null) {
   if (record.t === 'row' && typeof record.key === 'string' && record.key && BOARD_LISTING_STATES.includes(record.state)) {
     const verdicts = normalizeBoardVerdicts(record.verdicts);
     const scores = normalizeBoardScores(record.scores);
-    const firstAt = boardRowFirstAt(state.rows.get(record.key), record);
+    const previous = state.rows.get(record.key);
+    const firstAt = boardRowFirstAt(previous, record);
+    const sourcePosition = record.sourcePosition && typeof record.sourcePosition.day === 'string'
+      ? normalizeJobListingStreamPosition(record.sourcePosition) : previous?.sourcePosition;
+    const boardCommittedAt = Number(record.boardCommittedAt) > 0 ? Number(record.boardCommittedAt)
+      : (record.sourcePosition ? null : previous?.boardCommittedAt);
     state.rows.set(record.key, {
       key: record.key,
       streamId: typeof record.streamId === 'string' ? record.streamId : null,
@@ -544,6 +549,8 @@ function applyRecord(state, record, bytes = null) {
       ...(verdicts ? { verdicts } : {}),
       ...(scores ? { scores } : {}),
       ...(shortString(record.originMemberId) ? { originMemberId: record.originMemberId } : {}),
+      ...(sourcePosition ? { sourcePosition } : {}),
+      ...(boardCommittedAt ? { boardCommittedAt } : {}),
       job: STATES_WITH_JOB.has(record.state) && record.job && typeof record.job === 'object' ? record.job : null,
       at: Number(record.at) || 0,
       ...(firstAt ? { firstAt } : {}),
@@ -675,6 +682,8 @@ export function boardRowRecord(row) {
     ...(row.reason ? { reason: row.reason } : {}), mark: row.mark, ...(row.planKey ? { planKey: row.planKey } : {}),
     ...(row.verdicts ? { verdicts: row.verdicts } : {}), ...(row.scores ? { scores: row.scores } : {}),
     ...(row.originMemberId ? { originMemberId: row.originMemberId } : {}),
+    ...(row.sourcePosition ? { sourcePosition: row.sourcePosition } : {}),
+    ...(row.boardCommittedAt ? { boardCommittedAt: row.boardCommittedAt } : {}),
     ...(row.job ? { job: row.job } : {}), ...(row.at ? { at: row.at } : {}),
     ...(row.firstAt && row.firstAt < row.at ? { firstAt: row.firstAt } : {}),
   };

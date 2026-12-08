@@ -88,6 +88,7 @@ const withoutNewFields = (job) => {
 /** The card's identity rows as the Board window sends them (postingVariants or the card itself). */
 const shownEntry = job => ({
   key: job.listingStreamKey,
+  mark: job.listingStreamMark,
   rows: [{ source: job.source, company: job.company, title: job.title, location: job.location, url: job.url }],
 });
 /** Seen history without its write times, comparable across two canvases. */
@@ -170,6 +171,31 @@ export default [
         assert.equal(again.rowsUnchanged, true);
         assert.deepEqual(again.rows, []);
         assert.deepEqual(again.hiddenKeys, []);
+      } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake keeps processed listings pending until a matching card version is confirmed',
+    async run() {
+      const dir = tempDir();
+      try {
+        const { canvas } = harness(dir);
+        const board = canvas('pending-display');
+        await board.append([soloRow('k1', 85, {}, { sourcePosition: { day: '2026-11-27', offset: 150 }, at: T0 })]);
+        const pending = await board.call('board-intake-state', { includeRows: true });
+        assert.deepEqual(pending.pendingDisplayKeys, [{ key: 'k1', mark: 'm-k1' }]);
+        const listing = pending.rows.find(row => row.listingStreamKey === 'k1');
+        assert.equal(listing.listingStreamMark, 'm-k1');
+        const stale = await board.call('record-board-shown-listings', { shown: [{ ...shownEntry(listing), mark: 'older-version' }] });
+        assert.equal(stale.acknowledged, 0, 'a stale card cannot acknowledge a newer stream update');
+        assert.deepEqual((await board.call('board-intake-state')).pendingDisplayKeys, [{ key: 'k1', mark: 'm-k1' }]);
+        const committed = await board.call('record-board-shown-listings', { shown: [shownEntry(listing)] });
+        assert.equal(committed.acknowledged, 1);
+        assert.deepEqual((await board.call('board-intake-state')).pendingDisplayKeys, []);
+        const restored = await loadBoardListingState(board.storePath);
+        assert.equal(restored.rows.get('k1').boardCommittedAt > 0, true, 'the commit receipt survives reload');
+        await board.append([{ ...soloRow('k1', 85), mark: 'm-k1-new', sourcePosition: { day: '2026-11-28', offset: 25 }, at: T0 + 1 }]);
+        assert.deepEqual((await board.call('board-intake-state')).pendingDisplayKeys, [{ key: 'k1', mark: 'm-k1-new' }], 'a newer stream version needs a fresh display receipt');
       } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },

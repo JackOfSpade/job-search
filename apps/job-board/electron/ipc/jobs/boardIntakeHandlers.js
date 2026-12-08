@@ -31,7 +31,7 @@ import {
 import { BOARD_BODY_SLIM_RETRY_MS, BOARD_BODY_TRIM_EVERY_MS, boardLocationSiblingKeys, runBoardBodyTrimPass } from './boardBodyTrim.js';
 import { createBoardBodySources } from './boardBodyRestore.js';
 import {
-  BOARD_LIVE_TRIM_RATIO, boardCapacityForWindow, boardCapacityRecords, boardLiveCapacity, boardLiveLimitsFor, boardLiveReadLimit, boardStreamHoldsAfterStep,
+  BOARD_LIVE_TRIM_RATIO, boardCapacityForWindow, boardCapacityRecords, boardLiveCapacity, boardLiveLimitsFor, boardLiveReadLimit, boardPendingDisplayHolds, boardStreamHoldsAfterStep,
 } from './boardLiveCap.js';
 import { isBigQueryOutboxConfigured } from '../../../../../shared/electron/bigquery/bigQueryOutbox.js';
 import { bigQueryMirrorDisabledByEnv } from '../../../../../shared/electron/bigquery/bigQueryMirror.js';
@@ -112,12 +112,22 @@ const sameHolds = (a, b) => JSON.stringify(Object.entries(a || {}).map(([id, hol
  * full, and until it has read past it, so pruning keeps the listings waiting
  * for it. Best effort: a failed write is logged and tried at the next step.
  */
-async function syncBoardStreamHolds({ storePath, nodeId, streamIds, streams, stopped, root = jobListingStreamRoot() }) {
-  if (!root || (!stopped && boardHasHolds.get(storePath) === false)) return;
+async function syncBoardStreamHolds({ storePath, nodeId, streamIds, streams, stopped, state = null, root = jobListingStreamRoot() }) {
+  const pendingDisplay = boardPendingDisplayHolds(state);
+  if (!root || (!stopped && boardHasHolds.get(storePath) === false && Object.keys(pendingDisplay).length === 0)) return;
   const scope = path.basename(storePath);
   try {
     const previous = (await readJobListingStreamHolds(root))[scope] || {};
     const next = boardStreamHoldsAfterStep({ stopped, streams, previous });
+    // A scored listing remains in the source stream until the renderer confirms
+    // its Board commit. Hold its source day even though intake has persisted a
+    // copy, so retention cannot discard the last retryable source record.
+    for (const [streamId, pending] of Object.entries(pendingDisplay)) {
+      const existing = next[streamId];
+      const oldDay = existing?.day ?? null;
+      const pendingDay = pending?.day ?? null;
+      next[streamId] = { day: oldDay === null || pendingDay === null ? null : (oldDay < pendingDay ? oldDay : pendingDay) };
+    }
     // A stream this step could not read keeps its hold.
     for (const streamId of streamIds) if (previous[streamId] && !streams?.[streamId] && !next[streamId]) next[streamId] = previous[streamId];
     if (!sameHolds(previous, next)) {
@@ -128,6 +138,28 @@ async function syncBoardStreamHolds({ storePath, nodeId, streamIds, streams, sto
   } catch (error) {
     logger.warn(`[BoardIntake][${nodeId}] stream holds not saved: ${error?.message || error}`);
   }
+}
+
+/** Establish source retention before intake can move its durable read cursor. */
+async function holdBoardStreamsBeforeStep({ storePath, nodeId, streamIds, state, root = jobListingStreamRoot() }) {
+  const ids = [...new Set((streamIds || []).filter(id => typeof id === 'string' && id))];
+  if (ids.length === 0) return;
+  const scope = path.basename(storePath);
+  const previous = (await readJobListingStreamHolds(root))[scope] || {};
+  const next = { ...previous };
+  const keepFrom = (streamId, day) => {
+    const oldDay = next[streamId]?.day ?? null;
+    next[streamId] = { day: oldDay === null || day === null ? null : (oldDay < day ? oldDay : day) };
+  };
+  for (const [streamId, hold] of Object.entries(boardPendingDisplayHolds(state))) keepFrom(streamId, hold.day);
+  for (const streamId of ids) {
+    const position = state?.positions?.get(streamId);
+    keepFrom(streamId, typeof position?.day === 'string' ? position.day : null);
+  }
+  if (!sameHolds(previous, next) && !await setJobListingStreamHolds(root, scope, next, { now: Date.now() })) {
+    throw new Error(`[BoardIntake][${nodeId}] source listings could not be secured before processing; the queue position was not advanced.`);
+  }
+  boardHasHolds.set(storePath, Object.keys(next).length > 0);
 }
 
 /** Drop a Board's holds on one stream (`streamId`), or on all of them (null). */
@@ -283,7 +315,7 @@ export const BOARD_INTAKE_CANDIDATES_PAGE = 500;
 function boardWindowRow(row) {
   const best = row.state === 'scored' ? boardRowBestScore(row) : null;
   return {
-    ...row.job, originHubId: (row.verdicts && row.originMemberId) || row.streamId, listingStreamKey: row.key,
+    ...row.job, originHubId: (row.verdicts && row.originMemberId) || row.streamId, listingStreamKey: row.key, listingStreamMark: row.mark,
     ...(row.verdicts ? { originMemberId: row.originMemberId || null, matchedMembers: boardRowMatchedMembers(row) } : {}),
     ...(best !== null ? { boardBestScore: best } : {}),
   };
@@ -651,6 +683,9 @@ export function registerBoardIntakeHandlers(ctx) {
         ...(coordinatorIds.length > 0 ? { connectedMembers: connectedIds } : {}) });
     } else {
       readStreamIds = coordinatorIds.length > 0 ? normalizedIds([...connectedIds, ...coordinatorIds]) : connectedIds;
+      // Install the retention fence before any scoring or cursor write. If
+      // this fails, the handler stops before the stream position can advance.
+      await holdBoardStreamsBeforeStep({ storePath, nodeId, streamIds: readStreamIds, state });
       result = await runBoardIntakeStep({
         streamIds: readStreamIds,
         ...(coordinatorIds.length > 0 ? { connectedMembers: connectedIds, coordinatorMembers: await coordinatorMemberLists(coordinatorIds) } : {}),
@@ -687,8 +722,8 @@ export function registerBoardIntakeHandlers(ctx) {
       if (capacity.stopped && capacity.stoppedSince === null) logger.warn(`[BoardIntake][${nodeId}] new listings now wait in the job stream: the Board holds ${Math.round(capacity.liveBytes / 1048576)} MB (limit ${Math.round(capacity.stopAt / 1048576)} MB)`);
       if (!capacity.stopped && capacity.stoppedSince !== null) logger.info(`[BoardIntake][${nodeId}] there is room again: listings waiting in the job stream are taken, oldest first`);
     }
-    if (!reevaluate) await syncBoardStreamHolds({ storePath, nodeId, streamIds: readStreamIds, streams: result.streams, stopped: capacity.stopped || !!result.full });
     const stateAfter = await loadBoardListingState(storePath);
+    if (!reevaluate) await syncBoardStreamHolds({ storePath, nodeId, streamIds: readStreamIds, streams: result.streams, stopped: capacity.stopped || !!result.full, state: stateAfter });
     const summary = summarizeBoardListingState(stateAfter);
     const { counts } = result;
     const worked = counts.read > counts.unchanged;
@@ -744,7 +779,10 @@ export function registerBoardIntakeHandlers(ctx) {
     const siblingTextPending = boardTrimmedSiblingRows(state).length > 0
       && (siblingRestoreRunning.has(storePath) || Date.now() >= (siblingRestoreNotBefore.get(storePath) || 0));
     if (siblingTextPending) startSiblingRestore({ storePath, nodeId, state });
-    if (known?.id === revision.id && known.all === revision.all) return { success: true, unchanged: true, revision, capacity, siblingTextPending };
+    const pendingDisplayKeys = [...state.rows.values()]
+      .filter(row => row.state === 'scored' && row.job && row.sourcePosition && !row.boardCommittedAt)
+      .slice(0, 10000).map(row => ({ key: row.key, mark: row.mark }));
+    if (known?.id === revision.id && known.all === revision.all) return { success: true, unchanged: true, revision, capacity, siblingTextPending, pendingDisplayKeys };
     // A Coordinator's stream status is its members' status: the Board shows it on each member box.
     const statuses = Object.fromEntries(state.statuses);
     if (state.statuses.size > 0) {
@@ -768,6 +806,7 @@ export function registerBoardIntakeHandlers(ctx) {
       rows: shown.rows,
       filtered: [],
       hiddenKeys: shown.hiddenKeys,
+      pendingDisplayKeys,
       deletedRowKeys,
       capacity,
       siblingTextPending,
@@ -839,6 +878,7 @@ export function registerBoardIntakeHandlers(ctx) {
     const text = value => (typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim().slice(0, 2000) : '');
     const rows = [];
     const memberShown = [];
+    const committedKeys = new Map();
     let refused = 0;
     const recordRows = (stored, identityRows) => {
       for (const row of identityRows) {
@@ -856,7 +896,9 @@ export function registerBoardIntakeHandlers(ctx) {
     for (const entry of Array.isArray(shown) ? shown.slice(0, 10000) : []) {
       const stored = state.rows.get(entry?.key);
       if (stored?.state !== 'scored') { refused += 1; continue; }
+      if (stored.sourcePosition && entry.mark !== stored.mark) { refused += 1; continue; }
       shownKeys.add(entry.key);
+      committedKeys.set(entry.key, stored.mark);
       recordRows(stored, Array.isArray(entry.rows) ? entry.rows.slice(0, 50) : []);
     }
     const isDeleted = createBoardDeletedMatcher(deletedKeys);
@@ -866,14 +908,28 @@ export function registerBoardIntakeHandlers(ctx) {
       const stored = state.rows.get(key);
       if (stored?.state !== 'scored' || !stored.job) { refused += 1; continue; }
       if (isDeleted({ ...stored.job, listingStreamKey: key }, { copies: false })) continue;
+      committedKeys.set(key, stored.mark);
       const job = stored.job;
       hiddenWritten += 1;
       recordRows(stored, [{ source: job.source, company: job.company, title: job.title, location: job.location, url: job.url }]);
     }
     if (memberShown.length > 0) await recordCoordinatorShown(canvasFilePath, memberShown);
     const result = rows.length > 0 ? await appendJobsHistory(canvasFilePath, rows) : { written: 0, pruned: 0 };
+    // The renderer calls this only after replacing/confirming the visible
+    // Board cascade. Persist that receipt before releasing source-stream holds.
+    let acknowledged = 0;
+    if (committedKeys.size > 0) {
+      const at = Date.now();
+      const saved = await appendBoardListingRecordsWith(storePath, current => [...committedKeys]
+        .map(([key, mark]) => current.rows.get(key)?.mark === mark ? current.rows.get(key) : null)
+        .filter(row => row?.state === 'scored')
+        .map(row => boardRowRecord({ ...row, boardCommittedAt: at })), { now: at });
+      acknowledged = saved.appended;
+    }
+    // The next intake step recomputes holds against both this receipt and the
+    // live capacity state; do not release a full Board's unread-stream hold here.
     if (refused > 0) logger.warn(`[BoardIntake][${nodeId}] ${refused} shown listing(s) were not in this Board's record and were not marked seen`);
-    return { success: true, written: Number(result?.written) || 0, refused, hidden: hiddenWritten };
+    return { success: true, written: Number(result?.written) || 0, refused, hidden: hiddenWritten, acknowledged };
   });
 
   // The Board stopped reading a stream (its Search was disconnected), or the

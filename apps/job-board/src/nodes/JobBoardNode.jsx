@@ -1763,6 +1763,19 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         known = state.revision ?? null;
         setJobBoardIntakeState(id, state);
       }
+      // A prior Combine may have committed the canvas but crashed before its
+      // intake acknowledgment. Retry only when the current card carries the
+      // exact listing version still pending in the durable Board store.
+      if (Array.isArray(state.pendingDisplayKeys) && window.electronAPI?.recordBoardShownListings) {
+        const pending = new Map(state.pendingDisplayKeys.map(row => [row.key, row.mark]));
+        const shown = getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id
+          && pending.get(node.data.listingStreamKey) === node.data.listingStreamMark)
+          .map(node => ({ key: node.data.listingStreamKey, mark: node.data.listingStreamMark, rows: Array.isArray(node.data.postingVariants) && node.data.postingVariants.length > 0
+            ? node.data.postingVariants.map(variant => ({ source: variant.source || node.data.source, company: node.data.company, title: node.data.title, location: variant.location || node.data.location, url: variant.url || node.data.url }))
+            : [{ source: node.data.source, company: node.data.company, title: node.data.title, location: node.data.location, url: node.data.url }] }));
+        if (shown.length > 0) void window.electronAPI.recordBoardShownListings({ canvasFilePath, nodeId: id, shown,
+          deletedKeys: Array.isArray(getNode(id)?.data?.dismissedJobKeys) ? getNode(id).data.dismissedJobKeys : [] }).catch(() => {});
+      }
       // Board preferences read every saved listing; without them only the cards' listings are held.
       if (intakeOverrideActiveRef.current && !jobBoardIntakeHasCandidates(jobBoardIntakeSnapshot(id))) {
         await loadJobBoardIntakeCandidates(id, canvasFilePath).catch(() => false);
@@ -1862,7 +1875,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       stopped = true; if (timer) clearTimeout(timer); setIntakeBacklog(false); setIntakeChecking(false); setIntakeSiblingTextPending(false);
       if (intakeRefreshRef.current === poll) intakeRefreshRef.current = null;
     };
-  }, [boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, deletedNotHeldByCards, getNodes, id, intakeStreamKey, setIntakeCapacity]);
+  }, [boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, deletedNotHeldByCards, getNode, getNodes, id, intakeStreamKey, setIntakeCapacity]);
   // While the Board reads nothing, its member boxes say their listings wait, not where the search is.
   const intakeStopped = intakeCapacity?.stopped === true;
   const streamStatusModules = useMemo(
@@ -2787,6 +2800,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         const shown = newNodes.length === 0 ? [] : union.filter(job => typeof job?.listingStreamKey === 'string' && job.listingStreamKey
           && !isUnscoredPlaceholderCard(job) && !isLegacyUnscoredPlaceholder(job)).map(job => ({
           key: job.listingStreamKey,
+          mark: job.listingStreamMark,
           rows: Array.isArray(job.postingVariants) && job.postingVariants.length > 0
             ? job.postingVariants.map(variant => ({ source: variant.source || job.source, company: job.company, title: job.title, location: variant.location || job.location, url: variant.url || job.url }))
             : [{ source: job.source, company: job.company, title: job.title, location: job.location, url: job.url }],

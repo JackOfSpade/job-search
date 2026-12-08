@@ -21,7 +21,7 @@ import {
 import { runBoardIntakeStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
 import {
   BOARD_FULL_SINCE_KEY, BOARD_LIVE_CAP_BYTES, BOARD_LIVE_CEILING_BYTES, boardCapacityRecords, boardLiveCapacity, boardLiveLimits, boardLiveReadLimit,
-  boardLiveLimitsFor, boardLiveStopAtCap, boardStreamHoldsAfterStep,
+  boardLiveLimitsFor, boardLiveStopAtCap, boardPendingDisplayHolds, boardStreamHoldsAfterStep,
 } from '../../apps/job-board/electron/ipc/jobs/boardLiveCap.js';
 import { registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
 import { BOARD_FULL_TOAST_EVERY_MS, boardFullToastContent, boardFullToastPlan } from '../../apps/job-board/src/utils/boardFullToast.js';
@@ -253,6 +253,12 @@ export default [
         assert.deepEqual(boardStreamHoldsAfterStep({ stopped: false, streams: { a: { position: { day: '2026-11-21', offset: 1 }, atEnd: false } }, previous: { a: { day: '2026-11-20' } } }), { a: { day: '2026-11-21' } });
         assert.deepEqual(boardStreamHoldsAfterStep({ stopped: false, streams: { a: { position: { day: '2026-11-22', offset: 9 }, atEnd: true } }, previous: { a: { day: '2026-11-21' } } }), {});
         assert.deepEqual(boardStreamHoldsAfterStep({ stopped: false, streams }), {}, 'a Board that was never full holds nothing');
+        assert.deepEqual(boardPendingDisplayHolds({ rows: new Map([
+          ['committed', { key: 'committed', streamId: 's', state: 'scored', job: job(1), sourcePosition: { day: '2026-11-19', offset: 1 }, boardCommittedAt: T0 }],
+          ['pending-old', { key: 'pending-old', streamId: 's', state: 'scored', job: job(2), sourcePosition: { day: '2026-11-20', offset: 7 } }],
+          ['pending-new', { key: 'pending-new', streamId: 's', state: 'scored', job: job(3), sourcePosition: { day: '2026-11-22', offset: 3 } }],
+          ['filtered', { key: 'filtered', streamId: 's', state: 'filtered', job: job(4), sourcePosition: { day: '2026-11-18', offset: 2 } }],
+        ]) }), { s: { day: '2026-11-20' } }, 'retention follows the oldest uncommitted scored listing');
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
