@@ -176,6 +176,9 @@ export function hasStoppedRenderer(win) {
 
 export function attachRendererRecovery(win, {
   isQuitting, record, showMessageBox, reload, log = () => {},
+  // Hang diagnostics: one line when the window stops responding (with the last
+  // memory sample) and one when it responds again (with how long it was stuck).
+  logHang = () => {},
   sampleMemory = () => defaultSampleMemory(win),
   sampleIntervalMs = DEFAULT_SAMPLE_INTERVAL_MS,
   now = Date.now,
@@ -237,12 +240,32 @@ export function attachRendererRecovery(win, {
     finally { showing = false; }
   };
   const onLoaded = () => { win.__rendererStopped = false; };
+  let unresponsiveSince = null;
+  const onUnresponsive = () => {
+    if (unresponsiveSince !== null) return;
+    unresponsiveSince = now();
+    const memory = ring.length ? ring[ring.length - 1] : null;
+    const memoryText = memory
+      ? ` · last memory sample ${megabytes(memory.workingSetBytes)} MB${memory.jsHeapUsedBytes == null ? '' : ` (JS heap ${megabytes(memory.jsHeapUsedBytes)} MB)`} ${Math.max(0, Math.round((unresponsiveSince - memory.sampledAt) / 1000))}s earlier`
+      : ' · no memory sample yet';
+    try { logHang(`[Hang] window stopped responding at ${new Date(unresponsiveSince).toISOString()}${memoryText}`); } catch { /* diagnostics only */ }
+  };
+  const onResponsive = () => {
+    if (unresponsiveSince === null) return;
+    const seconds = ((now() - unresponsiveSince) / 1000).toFixed(1);
+    unresponsiveSince = null;
+    try { logHang(`[Hang] window responding again after ${seconds}s`); } catch { /* diagnostics only */ }
+  };
   contents.on('render-process-gone', onGone);
   contents.on('did-finish-load', onLoaded);
+  contents.on?.('unresponsive', onUnresponsive);
+  contents.on?.('responsive', onResponsive);
   return () => {
     stopSampling();
     win.removeListener?.('closed', onClosed);
     contents.removeListener('render-process-gone', onGone);
     contents.removeListener('did-finish-load', onLoaded);
+    contents.removeListener?.('unresponsive', onUnresponsive);
+    contents.removeListener?.('responsive', onResponsive);
   };
 }

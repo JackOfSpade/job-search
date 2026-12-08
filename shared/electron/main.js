@@ -45,6 +45,7 @@ import { isTrustedCanvasNavigation } from './canvasNavigation.js';
 import { logger, setLogSink } from './logger.js';
 import { installSessionLog } from './sessionLog.js';
 import { attachRendererRecovery, hasStoppedRenderer, recordRendererCrash } from './rendererRecovery.js';
+import { startMainStallMonitor } from './mainStallMonitor.js';
 import { configureAiRecording } from './ipc/aiReplaySamples.js';
 import { configureModelCalibration, registerModelCalibrationHandler } from './ipc/aiModelCalibration.js';
 import { recordClaudePauseEvent } from './ipc/claudePauseDiagnostics.js';
@@ -622,6 +623,7 @@ function createWindow(initSpec = { mode: 'auto' }) {
     reload: () => loadCanvas(win.webContents.__canvasPath
       ? { mode: 'file', filePath: win.webContents.__canvasPath } : initSpec),
     log: message => logger.error(`[RendererRecovery] ${message}`),
+    logHang: message => logger.warn(message),
   });
   win.once('closed', detachRecovery);
   loadCanvas(initSpec).catch(() => logger.error('[Main] Failed to load canvas renderer'));
@@ -949,6 +951,8 @@ if (!gotTheLock) {
     // macOS otherwise creates/activates a Dock presence even for a hidden
     // BrowserWindow. The smoke launch must never surface over desktop apps.
     if (isBackgroundE2E && process.platform === 'darwin') app.dock?.hide?.();
+    // A blocked app process leaves a "[Hang]" line once it runs again.
+    startMainStallMonitor({ log: message => logger.warn(message) });
     // Prune expired/excess saved bug reports (see bugReport/reportFile.js)
     // before anything else in this callback. Copy-to-clipboard paths must
     // remain readable across a restart, so this is retention cleanup rather

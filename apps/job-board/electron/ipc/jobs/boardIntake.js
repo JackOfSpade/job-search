@@ -810,8 +810,8 @@ function applyMemberOutcomes({ row, outcomes, connected, runId = null }) {
   let changed = false;
   for (const [memberId, outcome] of Object.entries(connected ? connectedOutcomes(outcomes, connected) : outcomes)) {
     const prior = verdicts[memberId];
-    // Gone for good (seen, applied, deleted, language) before any brief was consulted.
-    if (prior?.state === 'dropped' && ['seen', 'applied', 'deleted', 'language'].includes(prior.reason)) continue;
+    // Gone for good (seen, applied, deleted, language) before any brief was consulted, or expired with its text gone.
+    if (prior?.state === 'dropped' && ['seen', 'applied', 'deleted', 'language', 'expired'].includes(prior.reason)) continue;
     const mismatch = outcome?.roleScreen?.outcome === 'mismatch';
     const dropped = MEMBER_DROP_REASONS.has(outcome?.drop) ? 'settings' : (mismatch ? 'role' : null);
     const screen = outcome?.roleScreen && typeof outcome.roleScreen === 'object' ? outcome.roleScreen : null;

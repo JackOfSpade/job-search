@@ -56,8 +56,11 @@ export function jobTitleCompanyLocationKey(job) {
 }
 
 function parsedHttpUrlOrNull(url) {
+  const text = String(url || '').trim();
+  // An empty string never parses; skip the exception a missing URL would throw.
+  if (!text) return null;
   try {
-    const parsed = new URL(String(url || '').trim());
+    const parsed = new URL(text);
     return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname
       ? parsed
       : null;
@@ -157,7 +160,7 @@ function normalizedNativeIdOrNull(job) {
 // or a missing URL must not split one platform's stable ID. URL-derived
 // identities additionally retain their validated/canonical host namespace so
 // an untrusted host cannot claim ZipRecruiter's `jid` identity.
-function sourceListingIdentityKey(job) {
+export function sourceListingIdentityKey(job) {
   const source = keyPart(job?.source);
   const rawUrl = String((job?.source === 'google' ? (job?.googleCardUrl || job?.url) : job?.url) || '').trim();
   const parsed = parsedHttpUrlOrNull(rawUrl);
@@ -193,14 +196,10 @@ function sourceListingIdentityKey(job) {
 // employer, and location while carrying different IDs / URLs.
 // The one exception is a repost with an identical full description (see
 // `repostMatch` in dedupJobsAcrossSources).
-function sameSourceListingIdentity(a, b) {
-  const aIdentity = sourceListingIdentityKey(a);
-  const bIdentity = sourceListingIdentityKey(b);
-  if (aIdentity && bIdentity) return aIdentity === bIdentity;
-  const aUrl = normalizedUrlOrNull(a);
-  const bUrl = normalizedUrlOrNull(b);
-  return !!aUrl && aUrl === bUrl;
-}
+// The check: two rows with a parsed listing identity match when the identities
+// are equal; otherwise they match on the same non-empty URL.
+// dedupJobsAcrossSources applies it through two indexes (sourceListingReps and
+// sourceUrlReps) instead of comparing rows pairwise.
 
 // A secondary, deliberately high-confidence cross-board identity signal. Some
 // boards decorate the employer ("Town of …, Ontario") or location ("Surrey"
@@ -261,9 +260,19 @@ function locationCityOrNull(job) {
  */
 export function dedupJobsAcrossSources(jobs, { onDuplicate } = {}) {
   const groups = new Map(); // title/company -> retained representatives
-  const contentGroups = new Map(); // title/full description -> representative/city
+  // title/full description -> representatives with their city. `all` keeps
+  // first-seen order; `byCity` and `unknownCity` split it so a lookup reads only
+  // the entries whose city can match, `seq` restoring the first-seen order.
+  const contentGroups = new Map();
   const sourceListingReps = new Map(); // source listing identity -> representative
+  // source + normalized URL -> representatives holding a row with that URL, for
+  // rows with no parseable listing identity (compared by raw URL instead).
+  const sourceUrlReps = new Map();
   const result = [];
+  const firstIn = (entries, accepts) => {
+    for (const entry of entries || []) if (accepts(entry)) return entry;
+    return undefined;
+  };
 
   // Every index points to a retained representative, including aliases learned
   // from dropped cross-board copies. Remember all represented sources: once an
@@ -271,26 +280,52 @@ export function dedupJobsAcrossSources(jobs, { onDuplicate } = {}) {
   // cannot use that same cross-board heuristic to disappear into it too.
   const remember = (rep, job, source, listingIdentity, contentKey, city) => {
     if (source) {
-      const sourceRows = rep.sourceRows.get(source) || [];
+      // `sourceRows` holds, per source, the raw URLs of the rows with no parsed
+      // identity (a row with no URL can never match another, so it is not kept).
+      let urls = rep.sourceRows.get(source);
+      if (!urls) { urls = new Set(); rep.sourceRows.set(source, urls); }
       // Parsed/native identities are already indexed above. Only unparseable
       // legacy URLs need the fallback comparison, and repeated pages must not
-      // grow that list with copies of the same row.
-      if (!listingIdentity && !sourceRows.some(row => sameSourceListingIdentity(row, job))) sourceRows.push(job);
-      rep.sourceRows.set(source, sourceRows);
+      // grow that set with copies of the same row.
+      const url = listingIdentity ? null : normalizedUrlOrNull(job);
+      if (url && !urls.has(url)) {
+        urls.add(url);
+        const indexKey = `${source}\u0000${url}`;
+        const reps = sourceUrlReps.get(indexKey);
+        if (reps) reps.push(rep); else sourceUrlReps.set(indexKey, [rep]);
+      }
     }
     const loc = normalizedLocationOrNull(job);
     if (rep.loc === null && loc !== null) rep.loc = loc;
     if (listingIdentity) sourceListingReps.set(listingIdentity, rep);
     const groupKey = jobTitleCompanyKey(job);
     const group = groups.get(groupKey) || [];
-    if (!group.includes(rep)) group.push(rep);
+    if (!rep.groupPositions.has(groupKey)) { rep.groupPositions.set(groupKey, group.length); group.push(rep); }
     groups.set(groupKey, group);
     if (contentKey) {
-      const content = contentGroups.get(contentKey) || [];
-      const entry = content.find(candidate => candidate.rep === rep);
-      if (!entry) content.push({ rep, city });
-      else if (entry.city === null && city !== null) entry.city = city;
-      contentGroups.set(contentKey, content);
+      let content = contentGroups.get(contentKey);
+      if (!content) {
+        content = { all: [], byCity: new Map(), unknownCity: [], byRep: new Map() };
+        contentGroups.set(contentKey, content);
+      }
+      const entry = content.byRep.get(rep);
+      if (!entry) {
+        const added = { rep, city, seq: content.all.length };
+        content.byRep.set(rep, added);
+        content.all.push(added);
+        if (city === null) content.unknownCity.push(added);
+        else if (content.byCity.has(city)) content.byCity.get(city).push(added);
+        else content.byCity.set(city, [added]);
+      } else if (entry.city === null && city !== null) {
+        // The first location-bearing copy gives the entry its city; keep first-seen order in the new bucket.
+        entry.city = city;
+        content.unknownCity.splice(content.unknownCity.indexOf(entry), 1);
+        const bucket = content.byCity.get(city) || [];
+        let at = bucket.length;
+        while (at > 0 && bucket[at - 1].seq > entry.seq) at -= 1;
+        bucket.splice(at, 0, entry);
+        content.byCity.set(city, bucket);
+      }
     }
   };
 
@@ -301,16 +336,36 @@ export function dedupJobsAcrossSources(jobs, { onDuplicate } = {}) {
     const contentKey = content ? `${keyPart(job?.title)}|${content}` : '';
     const city = locationCityOrNull(job);
     const loc = normalizedLocationOrNull(job);
-    const group = groups.get(jobTitleCompanyKey(job)) || [];
+    const groupKey = jobTitleCompanyKey(job);
+    const group = groups.get(groupKey) || [];
     const sameSource = rep => !!source && rep.sourceRows.has(source);
-    const listingMatch = (listingIdentity && sourceListingReps.get(listingIdentity))
-      || group.find(rep => sameSource(rep)
-        && rep.sourceRows.get(source).some(row => sameSourceListingIdentity(row, job)));
-    const contentMatch = !listingMatch && contentKey
-      ? (contentGroups.get(contentKey) || []).find(entry =>
-        !sameSource(entry.rep) && (source || entry.rep.sourceRows.size > 0)
-        && (city === null || entry.city === null || city === entry.city))?.rep
-      : null;
+    // The retained rows carry no parsed identity, so a row matches this job
+    // exactly when both hold the same non-empty URL. The first representative
+    // of this title/company group holding such a row wins.
+    const sameUrlRep = () => {
+      const url = source ? normalizedUrlOrNull(job) : null;
+      if (!url) return undefined;
+      let best;
+      let bestPosition = Infinity;
+      for (const rep of sourceUrlReps.get(`${source}\u0000${url}`) || []) {
+        const position = rep.groupPositions.get(groupKey);
+        if (position !== undefined && position < bestPosition) { best = rep; bestPosition = position; }
+      }
+      return best;
+    };
+    const listingMatch = (listingIdentity && sourceListingReps.get(listingIdentity)) || sameUrlRep();
+    const contentGroup = contentKey ? contentGroups.get(contentKey) : undefined;
+    const acceptsContent = entry => !sameSource(entry.rep) && (source || entry.rep.sourceRows.size > 0);
+    let contentEntry;
+    if (!listingMatch && contentGroup) {
+      if (city === null) contentEntry = firstIn(contentGroup.all, acceptsContent);
+      else {
+        const known = firstIn(contentGroup.byCity.get(city), acceptsContent);
+        const unknown = firstIn(contentGroup.unknownCity, acceptsContent);
+        contentEntry = known && unknown ? (known.seq < unknown.seq ? known : unknown) : (known || unknown);
+      }
+    }
+    const contentMatch = contentEntry?.rep || null;
     // A repost on the SAME board: another listing id, but the same title, the
     // same full description and the same city. Boards list one opening under
     // several employer profiles ("Nesto", "Nesto Cloud", "Nesto Group") or
@@ -318,7 +373,7 @@ export function dedupJobsAcrossSources(jobs, { onDuplicate } = {}) {
     // The city must be the same on both sides (two unread locations count as
     // the same), so one description posted for several cities stays separate.
     const repostMatch = !listingMatch && !contentMatch && contentKey && source
-      ? (contentGroups.get(contentKey) || []).find(entry => sameSource(entry.rep) && city === entry.city)?.rep
+      ? firstIn(city === null ? contentGroup?.unknownCity : contentGroup?.byCity.get(city), entry => sameSource(entry.rep))?.rep
       : null;
     const metadataMatch = !listingMatch && !contentMatch && !repostMatch
       ? group.find(rep => !sameSource(rep) && (loc === null || rep.loc === null || loc === rep.loc))
@@ -335,7 +390,7 @@ export function dedupJobsAcrossSources(jobs, { onDuplicate } = {}) {
       });
       continue;
     }
-    const rep = { job, loc, sourceRows: new Map() };
+    const rep = { job, loc, sourceRows: new Map(), groupPositions: new Map() };
     result.push(job);
     remember(rep, job, source, listingIdentity, contentKey, city);
   }

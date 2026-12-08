@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { JOB_BOARD_PREFERENCE_BRIEF_MAX_LENGTH } from '../../../../../shared/src/utils/jobBoardPreferenceOverride';
 import { BUTTON_CLASS } from './overridePanelClasses';
 
-export function JobBoardPreferenceOverridePanel({ view, busy = false, hasSavedJobs = false, onApply, onClear }) {
+export function JobBoardPreferenceOverridePanel({ view, busy = false, applying = false, hasSavedJobs = false, onApply, onClear }) {
   const saved = view?.brief || '';
   const [draft, setDraft] = useState(null);
   // The box holds only what the person applied or typed, and nothing takes effect
@@ -29,7 +29,11 @@ export function JobBoardPreferenceOverridePanel({ view, busy = false, hasSavedJo
         className="nodrag nowheel mt-1.5 w-full resize-y rounded border border-white/10 bg-white/5 px-2 py-1 text-[10px] leading-snug text-white/70 placeholder:text-white/25 focus:border-blue-400/50 focus:outline-none disabled:opacity-50"
       />
       {view?.state === 'pending' && trimmed === saved.trim() && (
-        <p className="mt-1 text-[9px] leading-snug text-amber-300/70">These preferences have not finished applying. Apply again to continue.</p>
+        <p className="mt-1 text-[9px] leading-snug text-amber-300/70">
+          {applying
+            ? 'Applying these preferences. The Board is checking its saved jobs; this can take a few minutes.'
+            : 'These preferences were saved but did not finish applying. Press Apply to Board to try again.'}
+        </p>
       )}
       {trimmed !== saved.trim() && (
         <p className="mt-1 text-[9px] leading-snug text-amber-300/70">

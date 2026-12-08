@@ -43,7 +43,8 @@ import { BOARD_CARD_MIN_SCORE, isLegacyUnscoredPlaceholder, isUnscoredPlaceholde
 
 export const BOARD_LISTING_STATES = Object.freeze(['scored', 'filtered', 'waiting', 'unscored', 'dropped']);
 // 'withdrawn': the search that sent the listing took it back (a later Solve replaced it or found it closed).
-export const BOARD_LISTING_DROP_REASONS = Object.freeze(['seen', 'applied', 'deleted', 'language', 'role', 'settings', 'withdrawn']);
+// 'expired': kept 7 days without ever being shown on a card (boardExpiredRowRecords); its text goes, its mark stays.
+export const BOARD_LISTING_DROP_REASONS = Object.freeze(['seen', 'applied', 'deleted', 'language', 'role', 'settings', 'withdrawn', 'expired']);
 /** States whose listing text is kept, because it may be judged again. */
 const STATES_WITH_JOB = new Set(['scored', 'filtered', 'waiting', 'unscored']);
 /** A row's state when its member verdicts disagree: the most useful one wins. */
@@ -502,6 +503,25 @@ export function boardLineBytes(line) {
   return Buffer.byteLength(line, 'utf8') + 1;
 }
 
+/**
+ * When the Board first took this listing, kept only while it is older than
+ * the row's own `at` (a listing judged again keeps its first time). A listing
+ * that comes back after it was dropped is new again.
+ */
+function boardRowFirstAt(previous, record) {
+  const at = Number(record.at) || 0;
+  const candidates = [Number(record.firstAt) || 0];
+  if (previous && previous.state !== 'dropped') candidates.push(Number(previous.firstAt) || 0, Number(previous.at) || 0);
+  if (previous?.state === 'dropped' && record.state === 'dropped') candidates.push(Number(previous.firstAt) || 0, Number(previous.at) || 0);
+  const earliest = Math.min(...candidates.filter(value => value > 0), Infinity);
+  return Number.isFinite(earliest) && at > 0 && earliest < at ? earliest : null;
+}
+
+/** When the Board first took a folded row's listing. */
+export function boardRowTakenAt(row) {
+  return Number(row?.firstAt) || Number(row?.at) || 0;
+}
+
 /** `bytes`: the length of the record's line in the file (with its newline), counted toward `liveBytes`. */
 function applyRecord(state, record, bytes = null) {
   if (!record || typeof record !== 'object') return;
@@ -512,6 +532,7 @@ function applyRecord(state, record, bytes = null) {
   if (record.t === 'row' && typeof record.key === 'string' && record.key && BOARD_LISTING_STATES.includes(record.state)) {
     const verdicts = normalizeBoardVerdicts(record.verdicts);
     const scores = normalizeBoardScores(record.scores);
+    const firstAt = boardRowFirstAt(state.rows.get(record.key), record);
     state.rows.set(record.key, {
       key: record.key,
       streamId: typeof record.streamId === 'string' ? record.streamId : null,
@@ -525,8 +546,11 @@ function applyRecord(state, record, bytes = null) {
       ...(shortString(record.originMemberId) ? { originMemberId: record.originMemberId } : {}),
       job: STATES_WITH_JOB.has(record.state) && record.job && typeof record.job === 'object' ? record.job : null,
       at: Number(record.at) || 0,
+      ...(firstAt ? { firstAt } : {}),
     });
-    if (size) setLiveLine(state, `r${record.key}`, size);
+    // Live size as a compaction writes the line: with the `firstAt` the row carries, whether or not this line had it.
+    const firstAtBytes = value => (value ? `,"firstAt":${JSON.stringify(value)}`.length : 0);
+    if (size) setLiveLine(state, `r${record.key}`, size + firstAtBytes(firstAt) - firstAtBytes(record.firstAt));
   } else if (record.t === 'pos' && typeof record.streamId === 'string') {
     state.positions.set(record.streamId, normalizeJobListingStreamPosition(record.position));
     if (size) setLiveLine(state, `p${record.streamId}`, size);
@@ -652,6 +676,7 @@ export function boardRowRecord(row) {
     ...(row.verdicts ? { verdicts: row.verdicts } : {}), ...(row.scores ? { scores: row.scores } : {}),
     ...(row.originMemberId ? { originMemberId: row.originMemberId } : {}),
     ...(row.job ? { job: row.job } : {}), ...(row.at ? { at: row.at } : {}),
+    ...(row.firstAt && row.firstAt < row.at ? { firstAt: row.firstAt } : {}),
   };
 }
 

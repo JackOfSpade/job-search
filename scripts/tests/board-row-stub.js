@@ -709,6 +709,7 @@ export default [
             boardBodySources: () => createBoardBodySources({ client }),
             boardCheckpoint: async (target) => { const result = await checkpointBoardListingStore(target, { client }); checkpoints.push(result.outcome); return result; },
             boardCheckpointMinChars: 1000,
+            boardUnshownMaxAgeMs: null, // fixed past dates: no 7-day expiry (board-listing-expiry.js)
           });
           const call = (channel, args = {}) => handlers.get(channel)({}, { canvasFilePath, nodeId: 'board-1', ...args });
           const first = await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: false } });

@@ -591,6 +591,18 @@ export default [
             await render({ state: 'applied', brief: 'No agencies', counts: null });
             assert.equal(box().value, 'No agencies', 'applied preferences show as applied');
             assert.doesNotMatch(window.document.body.textContent, /Not applied yet/);
+
+            const pending = jobBoardPreferenceOverrideView({ jobBoardPreferenceOverride: { version: 1, brief: 'Remote only', combinedAt: null } });
+            assert.equal(pending.state, 'pending');
+            const renderPending = extra => act(async () => { rootNode.render(React.createElement(Panel, { ...props, view: pending, ...extra })); await Promise.resolve(); });
+            await renderPending({ applying: true, busy: true });
+            assert.match(window.document.body.textContent, /Applying these preferences/);
+            assert.doesNotMatch(window.document.body.textContent, /did not finish applying/);
+            assert.equal(box().disabled, true, 'the box is locked while the apply runs');
+            await renderPending({ applying: false, busy: false });
+            assert.match(window.document.body.textContent, /did not finish applying/);
+            assert.doesNotMatch(window.document.body.textContent, /Applying these preferences/);
+            assert.equal(button('Apply to Board').disabled, false, 'a stopped apply can be retried');
           } finally { await act(async () => rootNode.unmount()); }
         });
       } finally {

@@ -47,6 +47,7 @@ import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLin
 import { holdJobBoardIntake, jobBoardHiddenKeysWithoutCombine, jobBoardIntakeDeletedRowKeys, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeCandidates, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
 import { approvedJobBoardCareerOverrideSnapshotId as boardOwnCareerSnapshotId } from '../../../../shared/src/utils/jobBoardCareerOverride.js';
 import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, automaticRebuildGrouping, keepShownTaxonomy, reuseLiveBoardCards, splitBoardReserve } from './jobboard/carryBoardView.js';
+import { boardPreferenceBaseline, captureBoardPreferenceBaseline, forgetBoardPreferenceBaseline, planBoardPreferenceRestore, rememberBoardPreferenceBaseline } from './jobboard/boardPreferenceBaseline.js';
 import { getRunningApplicationDocument } from '../../../../shared/src/utils/applicationDocumentRuns.js';
 import { JOB_BOARD_REBUILD_SETTLE_MS, JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardAutoFillStep, jobBoardDeletionsAwaitCombine, jobBoardFullModuleStatus, jobBoardBehindOnlyHidden, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs, stripHiddenFingerprintSuffix } from '../utils/jobBoardStreamIntake.js';
 import { boardFullToastContent, boardFullToastKey, boardFullToastPlan } from '../utils/boardFullToast.js';
@@ -323,6 +324,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // While Board preferences are on, the Board reads every saved listing, those below 70 included.
   const intakeOverrideActive = !!activeJobBoardPreferenceOverride(data);
   const [combining, setCombining] = useState(false);
+  // True while Board preferences read the saved listings, before the build sets combining.
+  const [preferenceListingsReading, setPreferenceListingsReading] = useState(false);
   // Board career override: live run id of this renderer's compile, if any.
   const careerOverrideRunRef = useRef(null);
   const careerOverrideMountRetiredRef = useRef(false);
@@ -1938,8 +1941,20 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     // Board preferences judge every saved listing, those below 70 included: read them before the build holds its input.
     if (activeJobBoardPreferenceOverride(getNode(id)?.data) && !jobBoardIntakeHasCandidates(jobBoardIntakeSnapshot(id))) {
       let loaded = false;
-      try { loaded = await loadJobBoardIntakeCandidates(id, canvasFilePath); } catch (error) {
-        EventLogger.log(`[JobBoard] saved listings for Board preferences could not be read id=${id}: ${String(error?.message || error).slice(0, 200)}`);
+      setPreferenceListingsReading(true);
+      const readStartedAt = Date.now();
+      EventLogger.log(`[JobBoard] preferences saved listings read started id=${id}`);
+      try {
+        try { loaded = await loadJobBoardIntakeCandidates(id, canvasFilePath); } catch (error) {
+          EventLogger.log(`[JobBoard] saved listings for Board preferences could not be read id=${id}: ${String(error?.message || error).slice(0, 200)}`);
+        }
+      } finally {
+        setPreferenceListingsReading(false);
+      }
+      {
+        const candidates = jobBoardIntakeSnapshot(id).candidates;
+        const count = byStream => [...(byStream?.values?.() || [])].reduce((sum, rows) => sum + rows.length, 0);
+        EventLogger.log(`[JobBoard] preferences saved listings read id=${id} ms=${Date.now() - readStartedAt} kept=${loaded} scored=${count(candidates?.scoredByStream)} filtered=${count(candidates?.filteredByStream)}`);
       }
       if (!loaded) {
         combineRunRef.current = null;
@@ -2099,14 +2114,17 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           reapply: args => window.electronAPI.reapplyJobPreferences(args),
           evaluate: args => window.electronAPI.evaluateJobPreferences(args),
           score: args => window.electronAPI.scoreBoardPreferenceJobs(args),
+          log: message => EventLogger.log(message),
         });
         if (applied.cancelled) return { status: 'cancelled' };
         jobArrays = applied.jobArrays;
         preferenceOverrideCounts = applied.counts;
       }
       // The Board's rows no longer come only from the Search's own result.
+      // A build on the searches' own rules is the Board's own again: the copy kept for clearing preferences no longer applies.
       const markBoardPreferencesCombined = () => {
         if (preferenceOverrideAtCombine) updateGlobal(id, node => ({ jobBoardPreferenceOverride: { ...activeJobBoardPreferenceOverride(node?.data), combinedAt: Date.now() } }));
+        else forgetBoardPreferenceBaseline(canvasFilePath, id);
       };
       const mergeStats = {};
       let union = unionScoredJobs(jobArrays, mergeStats);
@@ -3723,18 +3741,84 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     addToast({ title: 'Career data for applications cleared', description: 'Job cards go back to the career data of their Job Search.', type: 'info' });
   }, [addToast, data.locked, id, retireCareerOverrideRuns, updateGlobal]);
 
+  // Clearing Board preferences puts back the Board kept when they were first applied (boardPreferenceBaseline.js):
+  // no grouping, official-posting or pay step runs again. False when it cannot, so the caller rebuilds in full.
+  const restorePreferenceBaseline = useCallback(() => {
+    const baseline = boardPreferenceBaseline(canvasFilePath, id);
+    forgetBoardPreferenceBaseline(canvasFilePath, id);
+    if (!baseline) return false;
+    const boardNode = getNode(id);
+    if (!boardNode || boardNode.data?.locked || combineRunRef.current) return false;
+    const startedAt = Date.now();
+    const liveNodes = getNodes();
+    const plan = planBoardPreferenceRestore({
+      baseline, liveNodes, hubId: id, deletedKeys: boardNode.data?.dismissedJobKeys,
+      isProtected: card => isProtectedJobCard(card) || !!getRunningApplicationDocument(card.id),
+    });
+    if (plan.fallback) {
+      EventLogger.log(`[JobBoard] preferences cleared, kept Board not restored id=${id} reason=${plan.fallback}`);
+      return false;
+    }
+    try {
+      const originalPos = boardNode.position || { x: 0, y: 0 };
+      const { newNodes: builtNodes, newEdges, scoreRangeMin, scoreRangeMax, taxonomy } = buildJobTreeNodes({
+        displayedJobs: plan.rows, bucketTree: plan.bucketTree, originalPos, hubId: id,
+        baseNodeId: `board-${id}-${Date.now()}`, protectedCards: plan.protectedCards,
+      });
+      const finalSourceCounts = finalSourceCountsOf(plan.rows);
+      const keptFilters = carryBoardFilters(boardNode.data, { scoreRangeMin, scoreRangeMax, finalSourceCounts });
+      // The kept groups give the view back: which were open, and what was placed by hand.
+      const newNodes = carryBoardTreeView({ liveNodes: baseline.nodes, newNodes: builtNodes, hubId: id, hubPosition: originalPos, filter: hubCardFilter(keptFilters) });
+      document.dispatchEvent(new CustomEvent('canvas-take-snapshot'));
+      replaceBoardDisplayChildren({
+        hubId: id, newNodes, newEdges, getNodes, clearChildren: clearBoardChildren, setNodes,
+        addElements: (addedNodes, addedEdges) => {
+          if (addElementsGlobally) addElementsGlobally(id, addedNodes, addedEdges, 'sibling');
+          else { addNodes(addedNodes); addEdges(addedEdges); }
+        },
+      });
+      const kept = baseline.data;
+      updateGlobal(id, {
+        ...kept,
+        hubState: 'done',
+        resultCount: plan.rows.length,
+        scoreRangeMin, scoreRangeMax,
+        scoreThreshold: keptFilters.scoreThreshold, sourceFilter: keptFilters.sourceFilter,
+        jobTaxonomy: { likelihoodBands: taxonomy.likelihoodBands, salaryRanges: taxonomy.salaryRanges },
+        finalSourceCounts,
+        mergeStats: kept.mergeStats ? { ...kept.mergeStats, resultCount: plan.rows.length } : kept.mergeStats,
+        stale: false, staleReason: null, clearProvenance: null,
+      });
+      EventLogger.log(`[JobBoard] preferences cleared, kept Board restored id=${id} cards=${plan.rows.length} deletedLeftOut=${plan.deletedLeftOut} ms=${Date.now() - startedAt}`);
+      return true;
+    } catch (error) {
+      EventLogger.log(`[JobBoard] preferences cleared, kept Board not restored id=${id} reason=build-failed ${String(error?.message || error).slice(0, 200)}`);
+      return false;
+    }
+  }, [addEdges, addElementsGlobally, addNodes, canvasFilePath, clearBoardChildren, getNode, getNodes, id, setNodes, updateGlobal]);
+
   const preferenceOverrideView = jobBoardPreferenceOverrideView(data);
   const handlePreferenceOverrideApply = useCallback(async (brief) => {
+    // The first preferences keep a copy of the Board as the searches built it, so clearing them puts it back fast.
+    const boardData = getNode(id)?.data;
+    if (!activeJobBoardPreferenceOverride(boardData)) {
+      const baseline = captureBoardPreferenceBaseline({ hubId: id, nodes: getNodes(), data: boardData });
+      if (baseline) {
+        rememberBoardPreferenceBaseline(canvasFilePath, id, baseline);
+        EventLogger.log(`[JobBoard] preferences kept the Board before them id=${id} cards=${baseline.nodes.filter(node => node.type === 'jobcard').length}`);
+      } else forgetBoardPreferenceBaseline(canvasFilePath, id);
+    }
     updateGlobal(id, node => ({ jobBoardPreferenceOverride: applyJobBoardPreferenceBrief(node?.data, brief) }));
     await waitForRendererCommitFrame();
     return handleCombine({ preferencesJustApplied: true });
-  }, [handleCombine, id, updateGlobal]);
+  }, [canvasFilePath, getNode, getNodes, handleCombine, id, updateGlobal]);
   const handlePreferenceOverrideClear = useCallback(async () => {
     updateGlobal(id, { jobBoardPreferenceOverride: null });
     addToast({ title: 'Board preferences cleared', description: 'This Board goes back to each search’s own rules.', type: 'info' });
     await waitForRendererCommitFrame();
     const live = liveCombineInputs(id, getNodes(), getEdges());
     if (live.completed.length === 0) return { status: 'not-ready' };
+    if (live.ready.length > 0 && restorePreferenceBaseline()) return { status: 'completed' };
     if (live.ready.length > 0) return handleCombine({ preferencesJustApplied: true });
     // The searches' own rules pass nothing, so the override's cards have no source left.
     document.dispatchEvent(new CustomEvent('canvas-take-snapshot'));
@@ -3747,7 +3831,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       stale: false, staleReason: null, clearProvenance: null,
     });
     return { status: 'completed' };
-  }, [addToast, clearBoardChildren, getEdges, getNodes, handleCombine, id, updateGlobal]);
+  }, [addToast, clearBoardChildren, getEdges, getNodes, handleCombine, id, restorePreferenceBaseline, updateGlobal]);
 
   const careerOverrideView = jobBoardCareerOverrideView(data, { localRunId: careerOverrideLocalRunId, locked: !!data.locked });
   const careerCanvasFiles = careerCanvasOpen ? canvasCareerImportCandidates(getNodes()) : [];
@@ -3830,7 +3914,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         />
         <JobBoardPreferenceOverridePanel
           view={preferenceOverrideView}
-          busy={!!data.locked || boardRunVisible}
+          busy={!!data.locked || boardRunVisible || preferenceListingsReading}
+          applying={boardRunVisible || preferenceListingsReading}
           hasSavedJobs={completedModules.length > 0}
           onApply={handlePreferenceOverrideApply}
           onClear={handlePreferenceOverrideClear}

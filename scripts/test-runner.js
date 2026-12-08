@@ -151,6 +151,10 @@ import official_posting_service from './tests/official-posting-service.js';
 import official_posting_search from './tests/official-posting-search.js';
 import research_gate from './tests/research-gate.js';
 import job_preference_reevaluation from './tests/job-preference-reevaluation.js';
+import board_preference_apply_scale from './tests/board-preference-apply-scale.js';
+import board_listing_expiry from './tests/board-listing-expiry.js';
+import board_preference_baseline from './tests/board-preference-baseline.js';
+import hang_diagnostics from './tests/hang-diagnostics.js';
 import official_posting_consumers from './tests/official-posting-consumers.js';
 import official_posting_freeze from './tests/official-posting-freeze.js';
 import official_posting_bundle from './tests/official-posting-bundle.js';
@@ -504,6 +508,10 @@ const testGroups = [
   ['official-posting-search.js', official_posting_search],
   ['research-gate.js', research_gate],
   ['job-preference-reevaluation.js', job_preference_reevaluation],
+  ['board-preference-apply-scale.js', board_preference_apply_scale],
+  ['board-listing-expiry.js', board_listing_expiry],
+  ['board-preference-baseline.js', board_preference_baseline],
+  ['hang-diagnostics.js', hang_diagnostics],
   ['official-posting-consumers.js', official_posting_consumers],
   ['official-posting-freeze.js', official_posting_freeze],
   ['official-posting-bundle.js', official_posting_bundle],

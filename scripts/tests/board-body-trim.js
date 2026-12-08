@@ -497,7 +497,8 @@ export default [
           return { restored: new Map(rows.filter(row => row.key === 'k1').map(row => [row.key, originals.get(row.key)])), unavailable: new Set(rows.filter(row => row.key !== 'k1').map(row => row.key)) };
         };
         const handlers = new Map();
-        registerBoardIntakeHandlers({ handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null, boardBodySources: () => sources });
+        registerBoardIntakeHandlers({ handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null, boardBodySources: () => sources,
+          boardUnshownMaxAgeMs: null /* fixed past dates: no 7-day expiry (board-listing-expiry.js) */ });
         const call = (channel, args = {}) => handlers.get(channel)({}, { canvasFilePath, nodeId: 'board-1', ...args });
         // A window that names no cards starts no pass.
         await call('board-intake-step', { streamIds: [] });
@@ -770,7 +771,8 @@ export default [
         const restored = [];
         sources.restore = async (rows) => { restored.push(rows.map(row => row.key)); return { restored: new Map(rows.map(row => [row.key, original])), unavailable: new Set() }; };
         const handlers = new Map();
-        registerBoardIntakeHandlers({ handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null, boardBodySources: () => sources });
+        registerBoardIntakeHandlers({ handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null, boardBodySources: () => sources,
+          boardUnshownMaxAgeMs: null /* fixed past dates: no 7-day expiry (board-listing-expiry.js) */ });
         const call = (channel, args = {}) => handlers.get(channel)({}, { canvasFilePath, nodeId: 'board-1', ...args });
         await call('board-intake-step', { streamIds: [], trim: { protectedKeys: [], overrideActive: false } });
         assert.equal((await boardBodyTrimRunning(storePath)).trimmed, 1);
