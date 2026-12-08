@@ -1,6 +1,7 @@
 import { APPLICATION_EDIT_NOTES_MARKUP, APPLICATION_EDIT_NOTES_RUNTIME, APPLICATION_EDIT_NOTES_RESTORE } from './applicationEditNotesUi.js';
 import { forbiddenPunctuationKinds } from './candidatePunctuation.js';
 import { officialPostingLookupStatus, officialPostingStatesClosed } from '../../../../shared/electron/ipc/officialPostingFields.js';
+import { officialPostingHostLabel } from './postingHostLabel.js';
 export { forbiddenPunctuationKinds } from './candidatePunctuation.js';
 /**
  * Self-contained HTML builders for the job-application generator (résumé +
@@ -1001,6 +1002,8 @@ const INJECTED_CHROME_CSS = `
 .ic-reveal-folder-link[hidden] { display: none; }
 .ic-reveal-folder-link:hover { color: #fffaf0; }
 .ic-job-posting-link:hover { color: #fffaf0; }
+.ic-job-posting-host { font-weight: 500; opacity: 0.8; overflow-wrap: anywhere; }
+.ic-job-posting-note { margin: 0; color: #f7f1e6; opacity: 0.75; font-size: 11px; line-height: 1.4; }
 .ic-official-posting-status { margin: -4px 0 18px; color: #f7f1e6; font-size: 12px; line-height: 1.5; }
 .ic-official-posting-status strong { display: block; color: inherit; font-weight: 600; }
 .ic-official-posting-status span { color: #c8c1b5; }
@@ -1729,7 +1732,7 @@ function injectInferredSkills(mainHtml, insights, showAllVerifySkills = false) {
   return mainHtml.replace(/<\/main>\s*$/i, () => `${fallback}</main>`);
 }
 
-function buildSkillWorkspace({ skillInsights, skillHistogram, jobContext, jobUrl, listingLinkUrl, officialPosting, postingVariants, skillOpportunityError, coverLetterCheckSummary }) {
+function buildSkillWorkspace({ skillInsights, skillHistogram, jobContext, jobUrl, listingLinkUrl, officialPosting, postingVariants, postingText, skillOpportunityError, coverLetterCheckSummary }) {
   const insights = normaliseSkillInsights(skillInsights);
   const rawRole = skillInsights?.role && typeof skillInsights.role === 'object' ? skillInsights.role : {};
   const matchedRoleId = String(rawRole.matchedRoleId || '').trim();
@@ -1761,9 +1764,16 @@ function buildSkillWorkspace({ skillInsights, skillHistogram, jobContext, jobUrl
   const listingUrl = safeJobPostingUrl(jobUrl);
   const openListingUrl = safeJobPostingUrl(listingLinkUrl) || (listingUrl && !closedVariantUrls.has(listingUrl) ? listingUrl : '') || openVariantUrl;
   const singlePostingUrl = officialUrl || (officialPostingStatesClosed(officialPosting) ? '' : openListingUrl);
-  const originalJobLink = singlePostingUrl
-    ? `<a class="ic-job-posting-link" href="${escapeHtml(singlePostingUrl)}" target="_blank" rel="noopener noreferrer">View ${officialUrl ? 'official' : 'original'} job posting</a>`
+  // A careers site on another company's host (Venmo on paypal.eightfold.ai) names that host beside the link; the URL is unchanged.
+  const hostLabel = officialUrl && singlePostingUrl === officialUrl
+    ? officialPostingHostLabel({ url: officialUrl, company: company || officialPosting?.employer, postingText })
+    : { showHost: false, hostLabel: '', note: '' };
+  const postingAnchor = singlePostingUrl
+    ? `<a class="ic-job-posting-link" href="${escapeHtml(singlePostingUrl)}" target="_blank" rel="noopener noreferrer"${hostLabel.showHost ? ` data-ic-posting-host="${escapeHtml(hostLabel.hostLabel)}"` : ''}>View ${officialUrl ? 'official' : 'original'} job posting${hostLabel.showHost ? `<span class="ic-job-posting-host">&nbsp;· ${escapeHtml(hostLabel.hostLabel)}</span>` : ''}</a>`
     : '';
+  const originalJobLink = postingAnchor && hostLabel.showHost && hostLabel.note
+    ? `<div class="ic-job-posting-links">${postingAnchor}<p class="ic-job-posting-note">${escapeHtml(hostLabel.note)}</p></div>`
+    : postingAnchor;
   const postingStatusBlock = `<p class="ic-official-posting-status" data-ic-official-posting-status="${officialStatus.state}" role="status"><strong>${escapeHtml(officialStatus.label)}</strong>${officialStatus.detail ? `<span>${escapeHtml(officialStatus.detail)}</span>` : ''}</p>`;
   const card = (item) => `<article class="ic-insight-card${item.kind === 'learn' ? ' ic-learn-card' : ''}" data-ic-insight="${escapeHtml(item.id)}" data-ic-kind="${item.kind}">
   <p class="ic-insight-skill">${escapeHtml(item.skill)}</p>
@@ -3147,7 +3157,7 @@ export function buildResumeDocument({ documentScope = null, resumeMainHtml, vari
   const bundle = normaliseResumeDownloadBundle(downloadBundle);
   const workspace = buildSkillWorkspace({
     skillInsights, skillHistogram, jobContext, jobUrl: bundle.jobUrl, listingLinkUrl: bundle.listingLinkUrl, officialPosting: bundle.officialPosting,
-    postingVariants: bundle.postingVariants,
+    postingVariants: bundle.postingVariants, postingText: bundle.jobMarkdown,
     skillOpportunityError, coverLetterCheckSummary,
   });
   if (resumeHeld) main = injectInferredSkills(main, workspace.insights, showAllVerifySkills);

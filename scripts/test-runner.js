@@ -53,6 +53,7 @@ import application_watchlist from './tests/application-watchlist.js';
 import career_import_log from './tests/career-import-log.js';
 import application_generation_gate from './tests/application-generation-gate.js';
 import application_multi_posting from './tests/application-multi-posting.js';
+import posting_host_label from './tests/posting-host-label.js';
 import cover_letter_harness from './tests/cover-letter-harness.js';
 import job_collection_limits from './tests/job-collection-limits.js';
 import job_search_queries from './tests/job-search-queries.js';
@@ -410,6 +411,7 @@ const testGroups = [
   ['career-import-log.js', career_import_log],
   ['application-generation-gate.js', application_generation_gate],
   ['application-multi-posting.js', application_multi_posting],
+  ['posting-host-label.js', posting_host_label],
   ['cover-letter-harness.js', cover_letter_harness],
   ['job-collection-limits.js', job_collection_limits],
   ['job-search-queries.js', job_search_queries],
