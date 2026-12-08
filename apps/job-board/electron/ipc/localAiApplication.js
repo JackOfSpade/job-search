@@ -47,7 +47,7 @@ import { recordApplicationCorrectionCheck, recordApplicationRejectionText } from
 import { MAX_SOURCE_GROUNDING_QUOTE_CHARS as SOURCE_GROUNDING_QUOTE_CHARS } from '../../../../shared/electron/ipc/applicationSourceLimits.js';
 import { canonicalizeHostOwnedResumeFields, hostOwnedResumeRecordFields } from './hostOwnedResumeFields.js';
 import { expectedExactlyClause } from '../../../../shared/electron/ipc/hostOwnedText.js';
-import { CLAIM_GROUNDING_RULE, SPELLED_NUMBER_PATTERN, assessBulkQuantity, assessComparativeMagnitude, assessScaleWord, assessStrengthFamily, claimGroundingFindings, claimedIntervals, clauseIndexesContaining, describeClaimFinding, evidenceBody, groundingClauses, quoteVerbHints, relatedQuoteIndexes, relatednessStem, spelledNumberValue, statedBesideSameWords, statedIntervals } from './applicationClaimGrounding.js';
+import { CANDIDATE_AGENT_AFTER, CLAIM_GROUNDING_RULE, SPELLED_NUMBER_PATTERN, assessBulkQuantity, assessComparativeMagnitude, assessScaleWord, assessStrengthFamily, claimGroundingFindings, claimedIntervals, clauseIndexesContaining, describeClaimFinding, evidenceBody, groundingClauses, quoteVerbHints, relatedQuoteIndexes, relatednessStem, spelledNumberValue, statedBesideSameWords, statedIntervals } from './applicationClaimGrounding.js';
 import { supportsExpensePurpose } from './expenseOutcomeEquivalence.js';
 import { createAuthorityLedgerStore, openAuthorityLedgerStore } from './applicationAuthorityLedgerStore.js';
 import { APPLICATION_AUTHORITY_MATCH_PAGE_EVIDENCE, APPLICATION_AUTHORITY_WORKFLOW_VERSION, authorityDigest, createStoreAuthorityWorkflowRoot } from '../../../../shared/electron/ipc/applicationAuthorityWorkflow.js';
@@ -4990,7 +4990,11 @@ async function writeVerifyFrozenContext(input, state) {
     // The letter is sent with the résumé the card saved; a cover-only job may
     // read it as context. It is never part of the résumé or of the checks.
     savedResumeText: input.documentScope === 'cover' ? input.savedResumeText || '' : '',
-    posting, requirements, listingEvidence, identity: hydrated.snapshot.profile.identity,
+    // The identity the converted résumé is checked against (name and projected contact row), not the
+    // snapshot's raw identity: a header line the compiler filed as other evidence (a home location) is a
+    // contact in the authority, so showing the raw list made most drafts omit it and fail the identity check.
+    // Read from the authority hydrated just above, so it is never missing here.
+    posting, requirements, listingEvidence, identity: authorityTrustedIdentity(hydrated.authority),
     sourceRoles: hydrated.sourceRoles, profile: hydrated.snapshot.profile, catalog, lengthBudget,
     careerSkillEvidence: hydrated.skillEvidence,
     groundingContract: writeVerifyGroundingContract(),
@@ -12552,7 +12556,7 @@ function isImpersonalSourceRestatement(sentence, sourceBodyTokens) {
 // only when it speaks to the reader (second person), names the employer, or
 // points at this role, team or position, which is how a sentence about the
 // target's own stack reads whatever its tense.
-const TARGET_ADDRESS_RE = /\b(?:you|your|yours|yourself|you['’](?:re|ll|ve|d))\b|\bthis\s+(?:role|position|job|team|company|organi[sz]ation|opportunity|department)\b|\b(?:the|this)\s+(?:posting|listing|job\s+(?:description|ad|advert|advertisement))\b/iu;
+const TARGET_ADDRESS_RE = /\b(?:you|your|yours|yourself|you['’](?:re|ll|ve|d))\b|\bthis\s+(?:role|position|job|team|company|organi[sz]ation|opportunity|department)\b|\bthe\s+(?:role|position)['’]s\b|\b(?:the|this)\s+(?:posting|listing|job\s+(?:description|ad|advert|advertisement))\b/iu;
 const COMPANY_SUFFIX_WORDS = new Set(['inc', 'incorporated', 'llc', 'ltd', 'limited', 'corp', 'corporation', 'co', 'company', 'plc', 'gmbh', 'lp', 'llp']);
 
 export function sentenceAddressesTarget(sentence, targetCompany = '') {
@@ -12820,8 +12824,22 @@ function speaksOnlyOfApplicationIntent(text) {
     && !/\b(?:that|which)\b[^,;.!?]*\b(?:I|we|my|our)\b/iu.test(value);
 }
 
-function reportsNoPastWork(text) {
-  const value = String(text ?? '');
+// Intent sentences that restate a posting participle (a closing that says "each approved plan", "to shipped
+// code") stay graded as claims about past work on purpose: the participle is read as a past verb. Four
+// adversarial rounds on 2026-12-08 showed that blanking such participles hid invented figures and names
+// ("apply a managed budget of $2 million to the plan"), so the blanking was removed and the HEAD reading kept.
+
+// A present or infinitive passive ("... this role asks for once a plan is approved",
+// "the workflow this position is built around") is a state of the thing it
+// describes, not work done: its participle is blanked where the caller says the
+// text only addresses the target (clauseOnlyAddressesTarget), at the same length.
+// A past passive ("was built") keeps "was", which is a career action on its own.
+const PRESENT_PASSIVE_RE = /\b((?:is|are|be|being)\s+(?:[\p{L}]+ly\s+)?)([\p{L}'’-]+)/giu;
+
+function reportsNoPastWork(text, { passivesAreStates = false } = {}) {
+  let value = String(text ?? '');
+  // A passive whose agent is the candidate ("is built by me") is the candidate's own work, not a state.
+  if (passivesAreStates) value = value.replace(PRESENT_PASSIVE_RE, (whole, lead, word, offset, all) => (CANDIDATE_AGENT_AFTER.test(all.slice(offset + whole.length)) ? whole : `${lead}${' '.repeat(word.length)}`));
   return !PAST_EFFECT_WORD_RE.test(value) && !CAREER_ASSERTION_ACTION_RE.test(value) && !CAREER_ASSERTION_REGULAR_PAST_RE.test(value);
 }
 
@@ -12876,7 +12894,7 @@ function clauseOnlyAddressesTarget(part, sentence, grounding, targetCompany, ref
     && !/^\p{L}+ing\b/iu.test(text)
     && sentenceAddressesTarget(text, targetCompany)
     && !speaksAsCandidate(text, referenceTexts)
-    && !CAREER_ASSERTION_ACTION_RE.test(text) && !CAREER_ASSERTION_REGULAR_PAST_RE.test(text) && !PAST_EFFECT_WORD_RE.test(text)
+    && reportsNoPastWork(text, { passivesAreStates: true })
     && !textWritesGroundedClaim(text, grounding, targetCompany, { strength: true, postingText });
 }
 
@@ -13471,8 +13489,18 @@ export function assertSourceQuoteLinksFinalText(finalText, sourceQuotes, label, 
     if (affirmsWork) {
       const sentenceTokens = meaningfulSourceTokens(sentence);
       const sentenceShared = sharedTerms(sentenceTokens);
+      // A sentence ending in a clause addressed to the target ("..., which is the core of this role") still
+      // owes two shared terms. An adversarial check on 2026-12-08 showed that with one, a head could carry
+      // unstated mentoring, negotiation or award claims on a single shared noun. And at least one of them
+      // must come from the part that speaks of the candidate: words of the target tail ("the role's call
+      // for code that works with other platforms") that the quotes happen to contain do not ground a head
+      // about something else.
       const sentenceMinimum = sentenceTokens.length === 1 ? 1 : MIN_SHARED_SOURCE_TERMS;
-      if (!sentenceTokens.length || sentenceShared.length < sentenceMinimum) {
+      const targetTail = Boolean(postingGrant) && !postingGrant.free[0] && postingGrant.free.slice(1).some(Boolean);
+      const headShared = targetTail
+        ? sharedTerms(meaningfulSourceTokens(postingGrant.clauses.filter((_, i) => !postingGrant.free[i]).map(clause => clause.text).join(' ')))
+        : sentenceShared;
+      if (!sentenceTokens.length || sentenceShared.length < sentenceMinimum || headShared.length < 1) {
         ungrounded.push({ position: sentenceIndex + 1, sentence });
         continue;
       }

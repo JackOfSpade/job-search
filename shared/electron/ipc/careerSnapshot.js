@@ -179,6 +179,7 @@ export const CAREER_SNAPSHOT_TASK_OUTPUT_TOKEN_LIMITS = Object.freeze({
   'career-profile-clean': CAREER_CLEAN_RESPONSE_TOKEN_LIMIT,
   'career-profile-compile': BATCH_OUTPUT_TOKEN_BUDGET,
   'career-profile-compile-edit': BATCH_OUTPUT_TOKEN_BUDGET,
+  'career-profile-active-context-scan': BATCH_OUTPUT_TOKEN_BUDGET,
   'career-profile-repair': BATCH_OUTPUT_TOKEN_BUDGET,
   'career-profile-audit-completeness': 8_192,
   'career-profile-audit-grounding': 8_192,
@@ -2196,6 +2197,28 @@ function applicationProjectionItems(value) {
   return Array.isArray(value) ? value : [];
 }
 
+/**
+ * The candidate's contact lines for an application header. A career file's
+ * header block can hold a line the compiler files as other evidence rather than
+ * as a contact (a home location, for example). Evidence cited only from the
+ * identity's own source segments belongs to that header, so it is a contact
+ * too. Both the writer's projection and the application authority read this,
+ * so what the writer is shown is exactly what the identity check expects.
+ */
+export function careerIdentityContacts(profile) {
+  const identity = profile?.identity || {};
+  const contacts = applicationProjectionItems(identity.contacts).map(String);
+  const identitySegments = new Set(applicationProjectionItems(identity.evidenceSegmentIds));
+  if (!identitySegments.size) return contacts;
+  for (const item of applicationProjectionItems(profile?.otherEvidence)) {
+    const segments = applicationProjectionItems(item?.evidenceSegmentIds);
+    const text = applicationProjectionText(item?.text);
+    if (!text || !segments.length || !segments.every(id => identitySegments.has(id))) continue;
+    if (!contacts.includes(text)) contacts.push(text);
+  }
+  return contacts;
+}
+
 function applicationProjectionEntityById(items) {
   return new Map(applicationProjectionItems(items).map(item => [item?.id, item]));
 }
@@ -2411,7 +2434,7 @@ export function projectApprovedCareerSnapshotForApplication(snapshot) {
     '',
     '## Identity',
     `- Name: ${applicationProjectionText(profile.identity?.name)}`,
-    ...applicationProjectionItems(profile.identity?.contacts).map(contact => `- Contact: ${applicationProjectionText(contact)}`),
+    ...careerIdentityContacts(profile).map(contact => `- Contact: ${applicationProjectionText(contact)}`),
     '',
     '## Work Experience',
   ];
@@ -2855,10 +2878,10 @@ async function scanPagedActiveContexts({ corpus, page, ledger, contextPages, cal
         throwIfAborted(workerSignal);
         const scan = normalizeAiObject(await callText(buildCareerProfileActiveContextScanPrompt(corpus, page, ledger, contextPage, { maxPromptChars }), {
           signal: workerSignal,
-          // Reuse the compile lane: this is a bounded compile subrequest with
-          // the same privacy classification/output envelope, not an
-          // unregistered AI capability. `phase` makes receipts/UI clear.
-          task: 'career-profile-compile', responseSchema: CAREER_PROFILE_ACTIVE_CONTEXT_SCAN_SCHEMA,
+          // Its own task id (2026-12-08; it ran under career-profile-compile):
+          // a different prompt, schema and validator, so the compile's model
+          // test does not prove it (docs/ai-model-selection.md).
+          task: 'career-profile-active-context-scan', responseSchema: CAREER_PROFILE_ACTIVE_CONTEXT_SCAN_SCHEMA,
           responseValidator: value => {
             const checked = validateActiveContextScan(normalizeAiObject(value, `Career-profile ${page.id} active-context scan`), page, ledger, contextPage);
             if (!checked.valid) throwActiveContextScanError(page, checked.errors);

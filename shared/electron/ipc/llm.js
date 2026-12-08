@@ -41,6 +41,7 @@ const TASK_MAX_TOKENS = {
   // corpus, while repair returns the complete corrected candidate snapshot.
   'career-profile-compile': CAREER_SNAPSHOT_TASK_OUTPUT_TOKEN_LIMITS['career-profile-compile'],
   'career-profile-compile-edit': CAREER_SNAPSHOT_TASK_OUTPUT_TOKEN_LIMITS['career-profile-compile-edit'],
+  'career-profile-active-context-scan': CAREER_SNAPSHOT_TASK_OUTPUT_TOKEN_LIMITS['career-profile-active-context-scan'],
   'career-profile-clean': CAREER_SNAPSHOT_TASK_OUTPUT_TOKEN_LIMITS['career-profile-clean'],
   'career-profile-audit-completeness': CAREER_SNAPSHOT_TASK_OUTPUT_TOKEN_LIMITS['career-profile-audit-completeness'],
   'career-profile-audit-grounding': CAREER_SNAPSHOT_TASK_OUTPUT_TOKEN_LIMITS['career-profile-audit-grounding'],

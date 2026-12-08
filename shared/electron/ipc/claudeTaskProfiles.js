@@ -105,6 +105,11 @@ export const CLAUDE_TASK_PROFILES = Object.freeze({
   // and kept every bounded skill the judge required, at $0.32 vs $0.37 a call; Sonnet high and Haiku high dropped a required
   // bounded skill on the dense prompt in 4 of 4 runs (docs/ai-model-selection.md).
   'career-profile-compile-edit': profile('opus', 'high'),
+  // The active-context scan inside a multi-page compile, its own id since 2026-12-08 (it ran under
+  // career-profile-compile at Opus xhigh with no test of its own). It fires only past 100 active
+  // entities and has never run in production. A constructed test (2026-12-08) found Sonnet low equal
+  // to xhigh on small inputs; xhigh stays until a real prompt is tested (docs/ai-model-selection.md).
+  'career-profile-active-context-scan': profile('opus', 'xhigh'),
   // Placeholder chosen by reasoning 2026-11-21, not yet tested (a blank-brief search is rare and no prompt is stored): it
   // turns the profile into title, adjacent-role and skill queries plus a structured location, a judgement over many brief
   // details like preference interpretation, where Haiku medium was judged best (8/10), Haiku low lost a brief item (7/10),

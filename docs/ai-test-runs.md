@@ -7417,3 +7417,1490 @@ Recorded cost so far: $0.900.
 
 Recorded cost so far: $3.052.
 <!-- /ai-test-run:2026-12-07T06-53-28-577Z-claude-effort-ladderrun-4aea77 -->
+
+<!-- ai-test-run:2026-12-08T08-08-14-156Z-context-scan-first-testhand-b38918 -->
+### 2026-12-08 08:08 UTC · context-scan-first-test (hand) · career-profile-active-context-scan
+
+- Status: **finished** (updated 2026-12-08 08:08:14 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/context-scan-first-test-2026-12-08`
+- Verdict: insufficient data: stopped before laddering
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| none | 0 | 0 | 0 | $0.000 | no scan prompt exists: 0 of 27 career-profile-compile and 0 of ~300 career-* ai-replay-samples (BigQuery, through 2026-12-07) and 0 of 14 stored 2026-11-26/27 capture baselines contain the scan wording or phase; no spend |
+
+Recorded cost so far: $0.000.
+<!-- /ai-test-run:2026-12-08T08-08-14-156Z-context-scan-first-testhand-b38918 -->
+
+<!-- ai-test-run:2026-12-08T08-08-16-982Z-claude-effort-ladderrun-4d69a3 -->
+### 2026-12-08 08:08 UTC · claude-effort-ladder run · job-query-rewording · flash:off, flash:low, haiku:low, haiku:medium
+
+- Status: **finished** (updated 2026-12-08 08:09:47 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08/b-ladder`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08/records-b.jsonl --configs flash:off,flash:low,haiku:low,haiku:medium --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08/b-ladder --concurrency 4`
+- Records: 15 from ~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08/records-b.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-query-rewording flash:low | 30 | 30 | 0 | $0.017 |  |
+| job-query-rewording flash:off | 30 | 30 | 0 | $0.011 |  |
+| job-query-rewording haiku:low | 30 | 30 | 0 | $0.027 |  |
+| job-query-rewording haiku:medium | 30 | 30 | 0 | $0.029 |  |
+
+Recorded cost so far: $0.083.
+<!-- /ai-test-run:2026-12-08T08-08-16-982Z-claude-effort-ladderrun-4d69a3 -->
+
+<!-- ai-test-run:2026-12-08T08-08-33-189Z-claude-effort-ladderrun-f5577e -->
+### 2026-12-08 08:08 UTC · claude-effort-ladder run · write · haiku:high, sonnet:medium, sonnet:high, opus:low
+
+- Status: **finished** (updated 2026-12-08 08:10:52 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/write`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/records-probe.jsonl --configs haiku:high,sonnet:medium,sonnet:high,opus:low --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/write --concurrency 4`
+- Records: 1 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/records-probe.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| write haiku:high | 1 | 1 | 0 | $0.026 |  |
+| write opus:low | 1 | 1 | 0 | $0.228 |  |
+| write sonnet:high | 1 | 1 | 0 | $0.154 |  |
+| write sonnet:medium | 1 | 1 | 0 | $0.142 |  |
+
+Recorded cost so far: $0.550.
+<!-- /ai-test-run:2026-12-08T08-08-33-189Z-claude-effort-ladderrun-f5577e -->
+
+<!-- ai-test-run:2026-12-08T08-09-05-882Z-claude-effort-ladderrun-3d3372 -->
+### 2026-12-08 08:09 UTC · claude-effort-ladder run · application-edit-recurrence · haiku:medium
+
+- Status: **finished** (updated 2026-12-08 08:09:53 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08/c-ladder`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08/records-c.jsonl --configs haiku:medium --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08/c-ladder --concurrency 2`
+- Records: 4 from ~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08/records-c.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| application-edit-recurrence haiku:medium | 8 | 8 | 0 | $0.017 |  |
+
+Recorded cost so far: $0.017.
+<!-- /ai-test-run:2026-12-08T08-09-05-882Z-claude-effort-ladderrun-3d3372 -->
+
+<!-- ai-test-run:2026-12-08T08-09-29-106Z-claude-effort-ladderrun-1fc380 -->
+### 2026-12-08 08:09 UTC · claude-effort-ladder run · job-compensation-assessment-batch · flash:off, flash:low, flash:medium, flash:high, sonnet:low
+
+- Status: **finished** (updated 2026-12-08 08:29:49 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/comp-run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/records-comp.jsonl --configs flash:off,flash:low,flash:medium,flash:high,sonnet:low --reps 1 --concurrency 3 --out ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/comp-run`
+- Records: 10 from ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/records-comp.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-compensation-assessment-batch flash:high | 10 | 8 | 2 | $0.153 |  |
+| job-compensation-assessment-batch flash:low | 10 | 9 | 1 | $0.200 |  |
+| job-compensation-assessment-batch flash:medium | 10 | 7 | 3 | $0.158 |  |
+| job-compensation-assessment-batch flash:off | 10 | 9 | 0 | $0.134 |  |
+| job-compensation-assessment-batch sonnet:low | 10 | 10 | 0 | $1.517 |  |
+
+Recorded cost so far: $2.162.
+<!-- /ai-test-run:2026-12-08T08-09-29-106Z-claude-effort-ladderrun-1fc380 -->
+
+<!-- ai-test-run:2026-12-08T08-10-29-930Z-claude-effort-ladderrun-f38de2 -->
+### 2026-12-08 08:10 UTC · claude-effort-ladder run · job-query-rewording-judge · opus:medium
+
+- Status: **finished** (updated 2026-12-08 08:11:07 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08/b-judge/run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08/b-judge/judge-records.jsonl --configs opus:medium --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08/b-judge/run --concurrency 4`
+- Records: 30 from ~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08/b-judge/judge-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-query-rewording-judge opus:medium | 30 | 30 | 0 | $0.749 |  |
+
+Recorded cost so far: $0.749.
+<!-- /ai-test-run:2026-12-08T08-10-29-930Z-claude-effort-ladderrun-f38de2 -->
+
+<!-- ai-test-run:2026-12-08T08-10-50-825Z-interpretEditRecurrence-scorehand-6d5e26 -->
+### 2026-12-08 08:10 UTC · interpretEditRecurrence-score (hand) · application-edit-recurrence
+
+- Status: **finished** (updated 2026-12-08 08:10:50 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08`
+- Level: 2
+- Reason: f2bfe400 added op 'indented' (before/after 'depth N: text') and nested li rows to edit-log diffs that feed the prompt; builder and validator unchanged since baseline
+- Verdict: pass, baseline moves to HEAD
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| haiku:medium (claude-haiku-5-5), 2 real stored prompts x2 reps | 4 | 4 | 0 | $0.012 | real: blocked 4/4, same as stored production (blocked); no parse/validator failure |
+| haiku:medium (claude-haiku-5-5), 2 planted indented-sub-bullet prompts x2 reps | 4 | 4 | 0 | $0.005 | planted recurs-3-of-4: blocked 2/2 (indent pattern found in bundles 1,2,3); planted indent-once: not blocked 2/2 |
+
+Recorded cost so far: $0.018.
+<!-- /ai-test-run:2026-12-08T08-10-50-825Z-interpretEditRecurrence-scorehand-6d5e26 -->
+
+<!-- ai-test-run:2026-12-08T08-11-03-568Z-claude-effort-ladderrun-bc4c41 -->
+### 2026-12-08 08:11 UTC · claude-effort-ladder run · write · haiku:high, sonnet:medium, sonnet:high, opus:low
+
+- Status: **finished** (updated 2026-12-08 08:27:04 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/write`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/records.jsonl --configs haiku:high,sonnet:medium,sonnet:high,opus:low --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/write --concurrency 8`
+- Records: 12 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| write haiku:high | 24 | 24 | 0 | $0.741 |  |
+| write opus:low | 24 | 24 | 0 | $5.707 |  |
+| write sonnet:high | 24 | 24 | 0 | $4.254 |  |
+| write sonnet:medium | 24 | 24 | 0 | $3.474 |  |
+
+Recorded cost so far: $14.18.
+<!-- /ai-test-run:2026-12-08T08-11-03-568Z-claude-effort-ladderrun-bc4c41 -->
+
+<!-- ai-test-run:2026-12-08T08-11-06-711Z-livebundleharness-79e705 -->
+### 2026-12-08 08:11 UTC · live bundle harness · application bundles · production (no stage overrides)
+
+- Status: **finished** (updated 2026-12-08 08:31:00 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/corrections-level2-2026-12-08/run1`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES= node scripts/live-bundle-harness.mjs --job ~/Library/Application Support/Job Board/ai-test-runs/corrections-level2-2026-12-08/inputs-src/freed.json --job ~/Library/Application Support/Job Board/ai-test-runs/corrections-level2-2026-12-08/inputs-src/affirm.json --job ~/Library/Application Support/Job Board/ai-test-runs/corrections-level2-2026-12-08/inputs-src/exelixis.json --job ~/Library/Application Support/Job Board/ai-test-runs/corrections-level2-2026-12-08/inputs-src/stripe.json --max-minutes 150 --out ~/Library/Application Support/Job Board/ai-test-runs/corrections-level2-2026-12-08/run1`
+- Jobs: 4
+- Candidates: default
+- Bundles finished: 4 of 4 queued
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| Freed | 1 | 1 | 0 | $5.914 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 0/5 sonnet-5-5; verify-correction 3/6 haiku-5-5; fit-correction 2/2 sonnet-5-5; pick 1/1 opus-5-5 |
+| Affirm | 1 | 1 | 0 | $4.487 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 0/5 sonnet-5-5; verify-correction 5/8 haiku-5-5; pick 1/1 opus-5-5 |
+| Exelixis | 1 | 1 | 0 | $3.038 | bundle finished; accepted/calls: requirements 3/3 sonnet-5-5; convert 1/5 sonnet-5-5; verify-correction 2/2 haiku-5-5; fit-correction 2/2 sonnet-5-5; pick 1/1 opus-5-5 |
+| Stripe | 1 | 1 | 0 | $2.728 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 2/5 sonnet-5-5; verify-correction 2/3 haiku-5-5; fit-correction 1/2 sonnet-5-5; pick 1/1 opus-5-5 |
+
+Recorded cost so far: $16.17.
+<!-- /ai-test-run:2026-12-08T08-11-06-711Z-livebundleharness-79e705 -->
+
+<!-- ai-test-run:2026-12-08T08-11-31-719Z-blind-judgeopusmediumhand-scored-cd0ce1 -->
+### 2026-12-08 08:11 UTC · blind-judge opus:medium (hand-scored) · job-query-rewording
+
+- Status: **finished** (updated 2026-12-08 08:11:31 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/background-misc-2026-12-08/b-judge`
+- Prompts: 15
+- Judge: claude-opus-5-5 medium, 30 calls, 2 shuffled orders per prompt, 9 anonymous candidates each, 0.7487 USD
+- NoiseFloor: rep-to-rep per-prompt gap 0.50-0.73 mean, max 2
+- FlashOffMinusLow: -0.12 mean over 15 prompts, SE 0.20, Flash off higher on 5, lower on 10
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| flash:low (deepseek-flash) | 60 | 60 | 0 | $0.001 | mean overall 3.98 of 5; 30/30 answers valid |
+| flash:off (deepseek-flash) | 60 | 60 | 0 | $0.000 | mean overall 3.87; 30/30 valid |
+| haiku:medium (claude-haiku-5-5) | 60 | 60 | 0 | $0.001 | mean overall 3.73; 30/30 valid |
+| production-stored (13 Flash low, 2 Haiku medium) | 30 | 30 | 0 | $0.000 | mean overall 3.67; 15/15 accepted |
+| haiku:low (claude-haiku-5-5) | 60 | 60 | 0 | $0.001 | mean overall 3.47; 30/30 valid |
+
+Recorded cost so far: $0.003.
+<!-- /ai-test-run:2026-12-08T08-11-31-719Z-blind-judgeopusmediumhand-scored-cd0ce1 -->
+
+<!-- ai-test-run:2026-12-08T08-11-41-545Z-claude-effort-ladderrun-5bc96a -->
+### 2026-12-08 08:11 UTC · claude-effort-ladder run · write · opus:low
+
+- Status: **finished** (updated 2026-12-08 08:14:12 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/write-convert-level2-2026-12-08/write-run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/write-convert-level2-2026-12-08/records-write.jsonl --configs opus:low --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/write-convert-level2-2026-12-08/write-run --concurrency 4`
+- Records: 19 from ~/Library/Application Support/Job Board/ai-test-runs/write-convert-level2-2026-12-08/records-write.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| write opus:low | 19 | 19 | 0 | $4.872 |  |
+
+Recorded cost so far: $4.872.
+<!-- /ai-test-run:2026-12-08T08-11-41-545Z-claude-effort-ladderrun-5bc96a -->
+
+<!-- ai-test-run:2026-12-08T08-16-11-633Z-claude-effort-ladderrun-a9983f -->
+### 2026-12-08 08:16 UTC · claude-effort-ladder run · convert · sonnet:medium
+
+- Status: **finished** (updated 2026-12-08 08:17:49 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/write-convert-level2-2026-12-08/convert-run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/write-convert-level2-2026-12-08/records-convert.jsonl --configs sonnet:medium --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/write-convert-level2-2026-12-08/convert-run --concurrency 4`
+- Records: 19 from ~/Library/Application Support/Job Board/ai-test-runs/write-convert-level2-2026-12-08/records-convert.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| convert sonnet:medium | 19 | 19 | 0 | $2.512 |  |
+
+Recorded cost so far: $2.512.
+<!-- /ai-test-run:2026-12-08T08-16-11-633Z-claude-effort-ladderrun-a9983f -->
+
+<!-- ai-test-run:2026-12-08T08-19-23-559Z-convertgatescorergatemjsprompt-derivedproductioncomparison-af91c2 -->
+### 2026-12-08 08:19 UTC · convert gate scorer (gate.mjs, prompt-derived) + production comparison · write/convert level 2
+
+- Status: **finished** (updated 2026-12-08 08:19:23 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/write-convert-level2-2026-12-08`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| write opus:low (HEAD prompts, 14 resume-only + 5 two-document) | 19 | 19 | 0 | $4.872 | app splitter accepted 19/19 (production 100% of 230 runs); resolved claude-opus-5-5; no prompt cache so $0.24-0.32/call vs production $0.17-0.24 |
+| convert sonnet:medium on those outputs, content gate | 19 | 17 | 2 | $2.512 | resume-only 14/14 pass (production post-f2bfe400 content rejections 3/70); two-document 3/5 pass (letter unit-source-grounding 2; production two-doc content rejections 29/45); no bullet-parent-id-invalid; 37 parentIds all valid; fit not measured; claude-sonnet-5-5 |
+| gate calibration vs production answers | 141 | 141 | 0 |  | verdict agrees on 141/141 stored production convert answers since 2026-12-02 (content pass/fail; fit excluded) |
+| production convert resume-only, before f2bfe400 prompt | 96 | 73 | 23 |  | first-try accepted 76.0%; fit-only rejections 15; content 8 |
+| production convert resume-only, after f2bfe400 prompt | 70 | 44 | 26 |  | first-try accepted 62.9%; fit-only rejections 23 (32.9%); content 3; bullet-parent-id-invalid 0 |
+
+Recorded cost so far: $7.384.
+- Note: Gate is prompt-derived (structured-resume validator authorityMode, prose checks, per-bullet and per-paragraph grounding, cover checks, dropped-skill), not the full job-state gate; attributes-work-to findings dropped as replay artifacts. Out dir: ~/Library/Application Support/Job Board/ai-test-runs/write-convert-level2-2026-12-08
+<!-- /ai-test-run:2026-12-08T08-19-23-559Z-convertgatescorergatemjsprompt-derivedproductioncomparison-af91c2 -->
+
+<!-- ai-test-run:2026-12-08T08-28-10-963Z-claude-effort-ladderrun-770cea -->
+### 2026-12-08 08:28 UTC · claude-effort-ladder run · convert · sonnet:medium
+
+- Status: **finished** (updated 2026-12-08 08:29:37 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert-records-stage1.jsonl --configs sonnet:medium --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert --concurrency 8`
+- Records: 36 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert-records-stage1.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| convert sonnet:medium | 36 | 36 | 0 | $4.532 |  |
+
+Recorded cost so far: $4.532.
+<!-- /ai-test-run:2026-12-08T08-28-10-963Z-claude-effort-ladderrun-770cea -->
+
+<!-- ai-test-run:2026-12-08T08-29-55-084Z-claude-effort-ladderrun-ead798 -->
+### 2026-12-08 08:29 UTC · claude-effort-ladder run · job-compensation-assessment-batch · pro:off, pro:low
+
+- Status: **finished** (updated 2026-12-08 08:58:32 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/comp-run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/records-comp.jsonl --configs pro:off,pro:low --reps 1 --concurrency 3 --out ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/comp-run`
+- Records: 10 from ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/records-comp.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-compensation-assessment-batch flash:high | 10 | 8 | 2 | $0.153 |  |
+| job-compensation-assessment-batch flash:low | 10 | 9 | 1 | $0.200 |  |
+| job-compensation-assessment-batch flash:medium | 10 | 7 | 3 | $0.158 |  |
+| job-compensation-assessment-batch flash:off | 10 | 9 | 0 | $0.134 |  |
+| job-compensation-assessment-batch pro:low | 10 | 8 | 2 | $0.620 |  |
+| job-compensation-assessment-batch pro:off | 10 | 10 | 0 | $0.483 |  |
+| job-compensation-assessment-batch sonnet:low | 10 | 10 | 0 | $1.517 |  |
+
+Recorded cost so far: $3.264.
+<!-- /ai-test-run:2026-12-08T08-29-55-084Z-claude-effort-ladderrun-ead798 -->
+
+<!-- ai-test-run:2026-12-08T08-30-27-139Z-claude-effort-ladderrun-03d6d0 -->
+### 2026-12-08 08:30 UTC · claude-effort-ladder run · career-profile-clean · flash:off, flash:low, pro:off, haiku:low
+
+- Status: **finished** (updated 2026-12-08 08:55:53 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/clean-run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/records-clean.jsonl --configs flash:off,flash:low,pro:off,haiku:low --reps 2 --concurrency 3 --out ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/clean-run`
+- Records: 9 from ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/records-clean.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| career-profile-clean flash:low | 18 | 18 | 0 | $0.349 |  |
+| career-profile-clean flash:off | 18 | 18 | 0 | $0.321 |  |
+| career-profile-clean haiku:low | 18 | 18 | 0 | $0.260 |  |
+| career-profile-clean pro:off | 18 | 18 | 0 | $1.214 |  |
+
+Recorded cost so far: $2.144.
+<!-- /ai-test-run:2026-12-08T08-30-27-139Z-claude-effort-ladderrun-03d6d0 -->
+
+<!-- ai-test-run:2026-12-08T08-33-27-663Z-claude-effort-ladderrun-5c9c92 -->
+### 2026-12-08 08:33 UTC · claude-effort-ladder run · improvement-panel · opus:high
+
+- Status: **finished** (updated 2026-12-08 08:34:14 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-s1-records.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge --concurrency 8`
+- Records: 48 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-s1-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel opus:high | 48 | 48 | 0 | $1.741 |  |
+
+Recorded cost so far: $1.741.
+<!-- /ai-test-run:2026-12-08T08-33-27-663Z-claude-effort-ladderrun-5c9c92 -->
+
+<!-- ai-test-run:2026-12-08T08-37-46-865Z-claude-effort-ladderrun-516e87 -->
+### 2026-12-08 08:37 UTC · claude-effort-ladder run · convert · sonnet:medium
+
+- Status: **finished** (updated 2026-12-08 08:38:29 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert-records-stage2.jsonl --configs sonnet:medium --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert --concurrency 8`
+- Records: 12 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert-records-stage2.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| convert sonnet:medium | 48 | 48 | 0 | $6.030 |  |
+
+Recorded cost so far: $6.030.
+<!-- /ai-test-run:2026-12-08T08-37-46-865Z-claude-effort-ladderrun-516e87 -->
+
+<!-- ai-test-run:2026-12-08T08-38-30-243Z-claude-effort-ladderrun-afe3c1 -->
+### 2026-12-08 08:38 UTC · claude-effort-ladder run · improvement-panel · opus:high
+
+- Status: **finished** (updated 2026-12-08 08:39:04 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-s2-records.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge --concurrency 8`
+- Records: 24 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-s2-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel opus:high | 72 | 72 | 0 | $2.657 |  |
+
+Recorded cost so far: $2.657.
+<!-- /ai-test-run:2026-12-08T08-38-30-243Z-claude-effort-ladderrun-afe3c1 -->
+
+<!-- ai-test-run:2026-12-08T08-39-14-049Z-claude-effort-ladderrun-657c84 -->
+### 2026-12-08 08:39 UTC · claude-effort-ladder run · convert · sonnet:medium
+
+- Status: **finished** (updated 2026-12-08 08:39:51 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert-records-stage3.jsonl --configs sonnet:medium --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert --concurrency 8`
+- Records: 12 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert-records-stage3.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| convert sonnet:medium | 60 | 60 | 0 | $7.535 |  |
+
+Recorded cost so far: $7.535.
+<!-- /ai-test-run:2026-12-08T08-39-14-049Z-claude-effort-ladderrun-657c84 -->
+
+<!-- ai-test-run:2026-12-08T08-39-51-379Z-claude-effort-ladderrun-71435d -->
+### 2026-12-08 08:39 UTC · claude-effort-ladder run · improvement-panel · opus:high
+
+- Status: **finished** (updated 2026-12-08 08:40:47 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-s3-records.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge --concurrency 8`
+- Records: 48 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-s3-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel opus:high | 120 | 120 | 0 | $4.435 |  |
+
+Recorded cost so far: $4.435.
+<!-- /ai-test-run:2026-12-08T08-39-51-379Z-claude-effort-ladderrun-71435d -->
+
+<!-- ai-test-run:2026-12-08T08-40-59-684Z-blindpairwisejudgeOpushighhandscorer-424249 -->
+### 2026-12-08 08:40 UTC · blind pairwise judge (Opus high, hand scorer) · write (résumé-only)
+
+- Status: **finished** (updated 2026-12-08 08:40:59 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08`
+- JudgeModel: claude-opus-5-5 effort high
+- WriterModels: claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5
+- ConvertModel: claude-sonnet-5-5 medium
+- Baseline: HEAD 01343f03 (brief f2bfe400)
+- TotalSpendUsd: 26.15 (write 14.18, convert 7.53, judge 4.44)
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| write haiku:high vs opus:low (judged converted résumés, 12 jobs x 2 orders) | 12 | 12 | 0 | $0.000 | mean overall diff -11.75 (all 12 jobs lower); win-rate 0.00; fails |
+| write sonnet:medium vs opus:low rep1 (12 jobs x2 orders) | 12 | 12 | 0 | $0.000 | mean overall diff -1.79, win-rate 0.375, 4 jobs higher/7 lower |
+| write sonnet:medium rep2 vs opus:low rep2 (12 jobs x2 orders) | 12 | 12 | 0 | $0.000 | mean overall diff -2.50, win-rate 0.292, 4 higher/8 lower |
+| NOISE opus:low rep2 vs rep1 (12 jobs x2 orders) | 12 | 12 | 0 | $0.000 | mean overall diff +0.50, win-rate 0.542, per-job mean abs diff 5.17, sd 5.83 |
+
+Recorded cost so far: $0.000.
+- Note: Gate was a proxy (JSON + hard contracts), not the app's per-job pinned-authority convert gate. One-page fit not measured. Scripts in out dir scripts/.
+<!-- /ai-test-run:2026-12-08T08-40-59-684Z-blindpairwisejudgeOpushighhandscorer-424249 -->
+
+<!-- ai-test-run:2026-12-08T08-45-14-891Z-corrections-level2productionsignal-2dd937 -->
+### 2026-12-08 08:45 UTC · corrections-level2 production signal · verify-correction/fit-correction/fact-correction
+
+- Status: **finished** (updated 2026-12-08 08:45:14 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/corrections-level2-2026-12-08`
+- bullet-parent-id-invalid occurrences in all 146 production claude-runs files: 0
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| verify-correction prod 2026-11-21..12-07 07:14Z | 105 | 48 | 57 | $0.000 | attempts accepted/rejected; 24 jobs, first-try 13 |
+| verify-correction prod after f2bfe400 | 8 | 7 | 1 | $0.000 | 2 jobs, both first-try; 1 unit-source-grounding |
+| fit-correction prod 2026-11-21..12-07 07:14Z | 61 | 57 | 4 | $0.000 | 30 jobs all first-try accepted |
+| fit-correction prod after f2bfe400 | 23 | 23 | 0 | $0.000 | 14 jobs all first-try |
+| fact-correction prod 2026-11-21..12-07 07:14Z | 13 | 10 | 3 | $0.000 | 10 jobs, first-try 8 |
+| fact-correction prod after f2bfe400 | 3 | 2 | 1 | $0.000 | 2 jobs, first-try 1; 1 measured-one-page-fit |
+
+Recorded cost so far: $0.000.
+- Note: Source: Job Search canvas .local-ai/claude-runs; split at f2bfe400 commit 2026-12-07T07:14:35Z
+<!-- /ai-test-run:2026-12-08T08-45-14-891Z-corrections-level2productionsignal-2dd937 -->
+
+<!-- ai-test-run:2026-12-08T08-45-14-939Z-corrections-level2liveworkingtree-e2c1be -->
+### 2026-12-08 08:45 UTC · corrections-level2 live (working tree) · verify-correction/fit-correction/fact-correction
+
+- Status: **finished** (updated 2026-12-08 08:45:14 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/corrections-level2-2026-12-08`
+- bullet-parent-id-invalid: 0; parent bullet removed by a correction=0 of 8 fit/fact removal ops (only children/leaf)
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| verify-correction haiku-5-5 medium | 19 | 12 | 7 | $0.000 | 4 jobs; first-try accepted 3/4 jobs; rejections: unit-source-grounding 4, transfer-benefit-support 2, measured-one-page-fit 2 |
+| fit-correction sonnet-5-5 high | 6 | 5 | 1 | $0.000 | 3 jobs; first-try 2/3; one unit-patch (lengthens text) rejection, accepted on retry |
+| fact-correction opus-5-5 high | 1 | 1 | 0 | $0.000 | 1 job flagged |
+
+Recorded cost so far: $0.000.
+- Note: 4 jobs (Freed, Affirm two-document; Exelixis, Stripe resume-only), snapshot ebb541cb, run dir run1, cost 16.17
+<!-- /ai-test-run:2026-12-08T08-45-14-939Z-corrections-level2liveworkingtree-e2c1be -->
+
+<!-- ai-test-run:2026-12-08T08-58-50-098Z-claude-effort-ladderrun-202d87 -->
+### 2026-12-08 08:58 UTC · claude-effort-ladder run · job-compensation-assessment-batch · sonnet:low, pro:off, flash:low
+
+- Status: **finished** (updated 2026-12-08 09:12:42 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/comp-run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/records-comp.jsonl --configs sonnet:low,pro:off,flash:low --reps 2 --concurrency 3 --out ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/comp-run`
+- Records: 10 from ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/records-comp.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-compensation-assessment-batch flash:high | 10 | 8 | 2 | $0.153 |  |
+| job-compensation-assessment-batch flash:low | 21 | 18 | 3 | $0.356 |  |
+| job-compensation-assessment-batch flash:medium | 10 | 7 | 3 | $0.158 |  |
+| job-compensation-assessment-batch flash:off | 10 | 9 | 0 | $0.134 |  |
+| job-compensation-assessment-batch pro:low | 10 | 8 | 2 | $0.620 |  |
+| job-compensation-assessment-batch pro:off | 20 | 20 | 0 | $0.779 |  |
+| job-compensation-assessment-batch sonnet:low | 20 | 20 | 0 | $3.056 |  |
+
+Recorded cost so far: $5.255.
+<!-- /ai-test-run:2026-12-08T08-58-50-098Z-claude-effort-ladderrun-202d87 -->
+
+<!-- ai-test-run:2026-12-08T09-13-21-825Z-claude-effort-ladderrun-4173d0 -->
+### 2026-12-08 09:13 UTC · claude-effort-ladder run · judge-comp · opus:high
+
+- Status: **finished** (updated 2026-12-08 09:14:02 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/judge-run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/records-judge.jsonl --configs opus:high --reps 1 --concurrency 4 --out ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/judge-run`
+- Records: 15 from ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/records-judge.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| judge-comp opus:high | 15 | 15 | 0 | $0.984 |  |
+
+Recorded cost so far: $0.984.
+<!-- /ai-test-run:2026-12-08T09-13-21-825Z-claude-effort-ladderrun-4173d0 -->
+
+<!-- ai-test-run:2026-12-08T09-14-31-696Z-claude-effort-ladderrun-52d5b4 -->
+### 2026-12-08 09:14 UTC · claude-effort-ladder run · judge-comp · opus:high
+
+- Status: **finished** (updated 2026-12-08 09:15:32 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/judge-run2`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/records-judge2.jsonl --configs opus:high --reps 1 --concurrency 4 --out ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/judge-run2`
+- Records: 8 from ~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08/records-judge2.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| judge-comp opus:high | 8 | 8 | 0 | $1.284 |  |
+
+Recorded cost so far: $1.284.
+<!-- /ai-test-run:2026-12-08T09-14-31-696Z-claude-effort-ladderrun-52d5b4 -->
+
+<!-- ai-test-run:2026-12-08T09-16-06-959Z-deepseek-armscomp-assessmentre-scoreappvalidatorrangeagreement-8648c8 -->
+### 2026-12-08 09:16 UTC · deepseek-arms comp-assessment re-score (app validator + range agreement) · job-compensation-assessment-batch
+
+- Status: **finished** (updated 2026-12-08 09:16:06 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08`
+- Reference: production Sonnet low stored answers plus 2 reruns
+- Validator: validateCompensationEvidenceBatchSubmission rebuilt from prompt (comp-validate.mjs); accepts 132/136 production answers
+- Prompts: 10 real BigQuery ai-replay-samples prompts, 1 to 21 cohorts
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| sonnet:low (claude-sonnet-5-5) reps 1-2, 10 real prompts | 20 | 20 | 0 | $3.056 | $0.153/call; app validator 20/20; noise floor: range-key Jaccard vs production 0.835/0.782, rep1 vs rep2 0.883 (mean 0.833); typical-band match (+-5%) 0.758/0.764/0.839 (mean 0.787) |
+| flash:off (deepseek-flash) | 10 | 6 | 0 | $0.134 | $0.0134/call; schema 9/10, app validator 6/10 (verbatim-quote and schema rejects); Jaccard vs sonnet reps 0.809/0.693 (valid only) |
+| flash:low (deepseek-flash) reps 1-2 | 20 | 17 | 2 | $0.356 | $0.0198/call valid; app validator 17/20; 2 cells hit the 32k output cap (the 21-cohort prompt, both reps, retried once, same result; its cost not recorded); 1 reject; Jaccard vs sonnet r1/r2 0.779,0.823/0.715,0.757 (mean 0.769, noise 0.833); band match mean 0.713 (noise 0.787) |
+| flash:medium (deepseek-flash) | 10 | 7 | 3 | $0.158 | 3 cells hit 32k cap (8, 13 and 21-cohort prompts); Jaccard vs sonnet 0.892/0.804 |
+| flash:high (deepseek-flash) | 10 | 5 | 2 | $0.153 | 2 cap hits (13, 21 cohorts); 3 app rejects; Jaccard vs sonnet 0.933/0.791 (n=5) |
+| pro:off (deepseek-v4-pro) reps 1-2 | 20 | 20 | 0 | $0.779 | $0.0389/call (3.9x cheaper than sonnet low); app validator 20/20; Jaccard vs sonnet r1/r2 0.770,0.819/0.684,0.729 (mean 0.751); band match mean 0.623 (noise 0.787) |
+| pro:low (deepseek-v4-pro) | 10 | 7 | 2 | $0.620 | $0.0774/call; 2 cap hits; 1 reject; Jaccard vs sonnet 0.746/0.768 |
+
+Recorded cost so far: $5.256.
+- Note: Agreement = Jaccard of comparable=true range keys (url\|min\|max) per listing; band match = typical band within 5%. Scripts in out dir.
+<!-- /ai-test-run:2026-12-08T09-16-06-959Z-deepseek-armscomp-assessmentre-scoreappvalidatorrangeagreement-8648c8 -->
+
+<!-- ai-test-run:2026-12-08T09-16-07-008Z-blindjudgeOpushigh9prompts-53a704 -->
+### 2026-12-08 09:16 UTC · blind judge Opus high, 9 prompts · job-compensation-assessment-batch
+
+- Status: **finished** (updated 2026-12-08 09:16:07 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08`
+- Judge: claude-opus-5-5 high
+- Judge total cost: $2.268
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| flash:low rep2 vs sonnet:low rep1 (blind, shuffled) | 9 | 9 | 0 | $1.500 | ranges judged correct 163 vs 163; wrongly usable 9 vs 6; wrongly excluded 16 vs 15; preferred flash 3, sonnet 3, tie 3 |
+| NOISE sonnet:low rep2 vs rep1 (blind, shuffled) | 9 | 9 | 0 | $0.800 | correct 152 vs 162; wrongly usable 7 vs 7; wrongly excluded 14 vs 5; rep2 better 1, rep1 better 3, tie 4 |
+| pro:off rep1 vs sonnet:low rep1 (blind, 5 small prompts) | 5 | 5 | 0 | $0.500 | correct 56 vs 56; wrongly usable 6 vs 0; wrongly excluded 0 vs 1; preferred pro 1, sonnet 3, tie 1 |
+
+Recorded cost so far: $2.800.
+<!-- /ai-test-run:2026-12-08T09-16-07-008Z-blindjudgeOpushigh9prompts-53a704 -->
+
+<!-- ai-test-run:2026-12-08T09-16-07-057Z-deepseek-armscareer-profile-cleanvalidateCareerCleanPageeditoverlap-a5d37d -->
+### 2026-12-08 09:16 UTC · deepseek-arms career-profile-clean (validateCareerCleanPage + edit overlap) · career-profile-clean
+
+- Status: **finished** (updated 2026-12-08 09:16:07 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/deepseek-arms-2026-12-08`
+- Production first-try on these samples: 8 of 11 stored calls accepted first try
+- Output cap: 32000 tokens (OFFLOAD_MAX_TOKENS), largest answers about 21k tokens, no truncation
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| haiku:low (claude-haiku-5-5) rerun x2, 9 real prompts (52-418 rows) | 18 | 18 | 0 | $0.260 | $0.0145/call; accepted edits 42 over 18 runs; vs production's 62 edits per set: 28 same, 14 extra; edit-set Jaccard rerun vs rerun 0.50, vs production 0.205 |
+| flash:off (deepseek-flash) | 18 | 18 | 0 | $0.321 | $0.0178/call; 0 truncations; 38 accepted edits, 0 extra, 2 non-orthographic rejected; Jaccard vs haiku 0.294, vs production 0.306; self rerun 0.357 (swings 18 to 0 edits on one prompt) |
+| flash:low (deepseek-flash) | 18 | 18 | 0 | $0.349 | $0.0194/call; 0 truncations; 31 accepted edits, 1 extra; Jaccard vs haiku 0.683, vs production 0.24; self rerun 0.938 |
+| pro:off (deepseek-v4-pro) | 18 | 18 | 0 | $1.214 | $0.0674/call; 0 truncations; 30 accepted edits, 10 extra (up to 6 extra on one prompt); Jaccard vs haiku 0.411, vs production 0.150 |
+
+Recorded cost so far: $2.144.
+<!-- /ai-test-run:2026-12-08T09-16-07-057Z-deepseek-armscareer-profile-cleanvalidateCareerCleanPageeditoverlap-a5d37d -->
+
+<!-- ai-test-run:2026-12-08T09-20-43-975Z-claude-effort-ladderrun-bbaa69 -->
+### 2026-12-08 09:20 UTC · claude-effort-ladder run · write · sonnet:low
+
+- Status: **finished** (updated 2026-12-08 09:21:10 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/write`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/records-probe.jsonl --configs sonnet:low --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/write --concurrency 1`
+- Records: 1 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/records-probe.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| write haiku:high | 24 | 24 | 0 | $0.741 |  |
+| write opus:low | 24 | 24 | 0 | $5.707 |  |
+| write sonnet:high | 24 | 24 | 0 | $4.254 |  |
+| write sonnet:low | 1 | 1 | 0 | $0.126 |  |
+| write sonnet:medium | 24 | 24 | 0 | $3.474 |  |
+
+Recorded cost so far: $14.30.
+<!-- /ai-test-run:2026-12-08T09-20-43-975Z-claude-effort-ladderrun-bbaa69 -->
+
+<!-- ai-test-run:2026-12-08T09-21-17-503Z-claude-effort-ladderrun-66d44e -->
+### 2026-12-08 09:21 UTC · claude-effort-ladder run · write · sonnet:low
+
+- Status: **finished** (updated 2026-12-08 09:22:42 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/write`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/records.jsonl --configs sonnet:low --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/write --concurrency 8`
+- Records: 12 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| write haiku:high | 24 | 24 | 0 | $0.741 |  |
+| write opus:low | 24 | 24 | 0 | $5.707 |  |
+| write sonnet:high | 24 | 24 | 0 | $4.254 |  |
+| write sonnet:low | 24 | 24 | 0 | $3.122 |  |
+| write sonnet:medium | 24 | 24 | 0 | $3.474 |  |
+
+Recorded cost so far: $17.30.
+<!-- /ai-test-run:2026-12-08T09-21-17-503Z-claude-effort-ladderrun-66d44e -->
+
+<!-- ai-test-run:2026-12-08T09-21-48-271Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-d8f19f -->
+### 2026-12-08 09:21 UTC · recheck-production (capture-career replay + stored-answer HEAD validator re-check) · haiku:medium
+
+- Status: **finished** (updated 2026-12-08 09:21:49 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-01/recheck`
+- Command: `node --import ./scripts/test-stubs/register.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/recheck-production.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-01`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 96 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 0 | 0 | 0 | $0.000 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.000.
+<!-- /ai-test-run:2026-12-08T09-21-48-271Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-d8f19f -->
+
+<!-- ai-test-run:2026-12-08T09-21-50-299Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-eef48b -->
+### 2026-12-08 09:21 UTC · recheck-production (capture-career replay + stored-answer HEAD validator re-check) · haiku:medium
+
+- Status: **failed: LADDER_BASELINE_MISS: no usable stored baseline for career-profile-compile:1 (sha256 f195125939d49982e8b73827252b41ad2e2b0c91ab3e61db212bc76052dfce43). Capture the baseline without --baseline-from.** (updated 2026-12-08 09:21:50 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-07/recheck`
+- Command: `node --import ./scripts/test-stubs/register.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/recheck-production.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-07`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 1 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 0 | 0 | 0 | $0.000 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.000.
+<!-- /ai-test-run:2026-12-08T09-21-50-299Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-eef48b -->
+
+<!-- ai-test-run:2026-12-08T09-22-52-271Z-context-scan-constructedladder-58d47d -->
+### 2026-12-08 09:22 UTC · context-scan-constructed ladder · career-profile-active-context-scan · opus:xhigh
+
+- Status: **finished** (updated 2026-12-08 09:23:16 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/context-scan-constructed-2026-12-08/ref`
+- Command: `run.mjs opus:xhigh 2 ref`
+- Inputs: CONSTRUCTED from real career data: real compiled shards of 6 real career-data revisions, page 2 source, all page-1 roles/projects treated as active and split into 4-entry context pages
+- Records: 9
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| career-profile-active-context-scan opus:xhigh | 18 | 18 | 0 | $1.025 |  |
+
+Recorded cost so far: $1.025.
+<!-- /ai-test-run:2026-12-08T09-22-52-271Z-context-scan-constructedladder-58d47d -->
+
+<!-- ai-test-run:2026-12-08T09-22-52-273Z-context-scan-constructedladder-4164f7 -->
+### 2026-12-08 09:22 UTC · context-scan-constructed ladder · career-profile-active-context-scan · haiku:medium,haiku:high,sonnet:medium,sonnet:high
+
+- Status: **finished** (updated 2026-12-08 09:23:42 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/context-scan-constructed-2026-12-08/cheap`
+- Command: `run.mjs haiku:medium,haiku:high,sonnet:medium,sonnet:high 1 cheap`
+- Inputs: CONSTRUCTED from real career data: real compiled shards of 6 real career-data revisions, page 2 source, all page-1 roles/projects treated as active and split into 4-entry context pages
+- Records: 9
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| career-profile-active-context-scan haiku:high | 9 | 8 | 0 | $0.027 |  |
+| career-profile-active-context-scan haiku:medium | 9 | 9 | 0 | $0.026 |  |
+| career-profile-active-context-scan sonnet:high | 9 | 9 | 0 | $0.257 |  |
+| career-profile-active-context-scan sonnet:medium | 9 | 9 | 0 | $0.252 |  |
+
+Recorded cost so far: $0.561.
+<!-- /ai-test-run:2026-12-08T09-22-52-273Z-context-scan-constructedladder-4164f7 -->
+
+<!-- ai-test-run:2026-12-08T09-22-52-595Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-6fcdaa -->
+### 2026-12-08 09:22 UTC · recheck-production (capture-career replay + stored-answer HEAD validator re-check) · haiku:medium
+
+- Status: **finished** (updated 2026-12-08 09:22:54 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-07/recheck`
+- Command: `node --import ./scripts/test-stubs/register.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/recheck-production.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-07`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 58 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 0 | 0 | 0 | $0.000 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.000.
+<!-- /ai-test-run:2026-12-08T09-22-52-595Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-6fcdaa -->
+
+<!-- ai-test-run:2026-12-08T09-23-20-198Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-fe22e9 -->
+### 2026-12-08 09:23 UTC · recheck-production (capture-career replay + stored-answer HEAD validator re-check) · career-profile-audit-skills · haiku:medium
+
+- Status: **failed: LADDER_BASELINE_MISS: no usable stored baseline for career-profile-repair:1 (sha256 d4a815e38c22b0de5ff550088f8e9f0ee3d8c344aae2920dfa98bcd6878035c5). Capture the baseline without --baseline-from.** (updated 2026-12-08 09:23:20 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-01/skills-haiku-medium-x2`
+- Command: `node --import ./scripts/test-stubs/register.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/run-skills-x2.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-01`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 3 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 0 | 0 | 0 | $0.000 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.000.
+<!-- /ai-test-run:2026-12-08T09-23-20-198Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-fe22e9 -->
+
+<!-- ai-test-run:2026-12-08T09-23-20-243Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-d06273 -->
+### 2026-12-08 09:23 UTC · recheck-production (capture-career replay + stored-answer HEAD validator re-check) · career-profile-audit-skills · haiku:medium
+
+- Status: **interrupted (SIGTERM) before finishing; rows above are complete up to that point** (updated 2026-12-08 09:26:06 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-07/skills-haiku-medium-x2`
+- Command: `node --import ./scripts/test-stubs/register.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/run-skills-x2.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-07`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 40 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 10 | 7 | 0 | $0.076 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.076.
+<!-- /ai-test-run:2026-12-08T09-23-20-243Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-d06273 -->
+
+<!-- ai-test-run:2026-12-08T09-23-39-029Z-claude-effort-ladderrun-746714 -->
+### 2026-12-08 09:23 UTC · claude-effort-ladder run · convert · sonnet:medium
+
+- Status: **finished** (updated 2026-12-08 09:24:36 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert-records-sonlow.jsonl --configs sonnet:medium --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert --concurrency 8`
+- Records: 24 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/convert-records-sonlow.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| convert sonnet:medium | 84 | 84 | 0 | $10.52 |  |
+
+Recorded cost so far: $10.52.
+<!-- /ai-test-run:2026-12-08T09-23-39-029Z-claude-effort-ladderrun-746714 -->
+
+<!-- ai-test-run:2026-12-08T09-24-30-748Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-dc0a84 -->
+### 2026-12-08 09:24 UTC · recheck-production (capture-career replay + stored-answer HEAD validator re-check) · career-profile-audit-skills · haiku:medium
+
+- Status: **failed: LADDER_BASELINE_MISS: no usable stored baseline for career-profile-repair:1 (sha256 d4a815e38c22b0de5ff550088f8e9f0ee3d8c344aae2920dfa98bcd6878035c5). Capture the baseline without --baseline-from.** (updated 2026-12-08 09:24:30 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-01/skills-haiku-medium-x2`
+- Command: `node --import ./scripts/test-stubs/register.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/run-skills-x2.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-01`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 3 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 0 | 0 | 0 | $0.000 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.000.
+<!-- /ai-test-run:2026-12-08T09-24-30-748Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-dc0a84 -->
+
+<!-- ai-test-run:2026-12-08T09-25-24-875Z-claude-effort-ladderrun-ce7fed -->
+### 2026-12-08 09:25 UTC · claude-effort-ladder run · improvement-panel · opus:high
+
+- Status: **finished** (updated 2026-12-08 09:26:16 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-s4-records.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge --concurrency 8`
+- Records: 48 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-s4-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel opus:high | 168 | 168 | 0 | $6.210 |  |
+
+Recorded cost so far: $6.210.
+<!-- /ai-test-run:2026-12-08T09-25-24-875Z-claude-effort-ladderrun-ce7fed -->
+
+<!-- ai-test-run:2026-12-08T09-25-40-315Z-context-scan-constructedblankedladder-ae43ad -->
+### 2026-12-08 09:25 UTC · context-scan-constructed blanked ladder · career-profile-active-context-scan · haiku:medium,haiku:high,sonnet:medium,sonnet:high
+
+- Status: **finished** (updated 2026-12-08 09:28:06 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/context-scan-constructed-2026-12-08/pos-cheap`
+- Command: `run2.mjs haiku:medium,haiku:high,sonnet:medium,sonnet:high 1 pos-cheap`
+- Inputs: CONSTRUCTED from real career data: real page-1 compiled shard entities with some REAL field values blanked (truth = the real shard value) plus page-1 real source (P-), or page-2 source that cannot supply them (N-)
+- Records: 10
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| career-profile-active-context-scan haiku:high | 10 | 10 | 0 | $0.054 |  |
+| career-profile-active-context-scan haiku:medium | 10 | 9 | 0 | $0.041 |  |
+| career-profile-active-context-scan sonnet:high | 10 | 10 | 0 | $0.385 |  |
+| career-profile-active-context-scan sonnet:medium | 10 | 10 | 0 | $0.348 |  |
+
+Recorded cost so far: $0.829.
+<!-- /ai-test-run:2026-12-08T09-25-40-315Z-context-scan-constructedblankedladder-ae43ad -->
+
+<!-- ai-test-run:2026-12-08T09-25-40-314Z-context-scan-constructedblankedladder-3e1987 -->
+### 2026-12-08 09:25 UTC · context-scan-constructed blanked ladder · career-profile-active-context-scan · opus:xhigh
+
+- Status: **finished** (updated 2026-12-08 09:27:24 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/context-scan-constructed-2026-12-08/pos-ref`
+- Command: `run2.mjs opus:xhigh 2 pos-ref`
+- Inputs: CONSTRUCTED from real career data: real page-1 compiled shard entities with some REAL field values blanked (truth = the real shard value) plus page-1 real source (P-), or page-2 source that cannot supply them (N-)
+- Records: 10
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| career-profile-active-context-scan opus:xhigh | 20 | 20 | 0 | $1.883 |  |
+
+Recorded cost so far: $1.883.
+<!-- /ai-test-run:2026-12-08T09-25-40-314Z-context-scan-constructedblankedladder-3e1987 -->
+
+<!-- ai-test-run:2026-12-08T09-26-11-538Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-57f87d -->
+### 2026-12-08 09:26 UTC · recheck-production (capture-career replay + stored-answer HEAD validator re-check) · career-profile-audit-skills · haiku:medium
+
+- Status: **finished** (updated 2026-12-08 09:35:07 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-01/skills-haiku-medium-x2`
+- Command: `node --import ./scripts/test-stubs/register.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/run-skills-x2.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-01`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 96 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 30 | 28 | 0 | $0.258 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.258.
+<!-- /ai-test-run:2026-12-08T09-26-11-538Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-57f87d -->
+
+<!-- ai-test-run:2026-12-08T09-26-11-617Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-be0599 -->
+### 2026-12-08 09:26 UTC · recheck-production (capture-career replay + stored-answer HEAD validator re-check) · career-profile-audit-skills · haiku:medium
+
+- Status: **finished** (updated 2026-12-08 09:30:49 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-07/skills-haiku-medium-x2`
+- Command: `node --import ./scripts/test-stubs/register.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/run-skills-x2.mjs ~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08/runs/2026-12-07`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production baseline | 58 | 0 |  | $0.000 | 0 repairs |
+| ladder cells | 18 | 14 | 0 | $0.154 | per-config rows: summarize --out |
+
+Recorded cost so far: $0.154.
+<!-- /ai-test-run:2026-12-08T09-26-11-617Z-recheck-productioncapture-careerreplaystored-answerHEADvalidatorre-check-be0599 -->
+
+<!-- ai-test-run:2026-12-08T09-27-05-795Z-blindpairwisejudgeOpushighhandscorerstep1sonnetlow-e01d4c -->
+### 2026-12-08 09:27 UTC · blind pairwise judge (Opus high, hand scorer) step 1 sonnet:low · write (resume-only) confirm
+
+- Status: **finished** (updated 2026-12-08 09:27:05 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08`
+- JudgeModel: claude-opus-5-5 high
+- Spend: write 3.12 + convert 2.99 + judge 1.78 = 7.89 USD
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| write sonnet:low vs opus:low rep1 (12 jobs x2 orders) | 12 | 12 | 0 | $0.000 | mean overall diff +0.38, win-rate 0.542, 6 higher/6 lower |
+| write sonnet:low rep2 vs opus:low rep2 (12 jobs x2 orders) | 12 | 12 | 0 | $0.000 | mean overall diff -3.29, win-rate 0.375, 4 higher/8 lower; pooled -1.46, win 0.458 |
+| write sonnet:low cost per call (24 calls + 1 probe) | 25 | 25 | 0 | $3.120 | mean 0.125/call vs sonnet:medium 0.145, opus:low 0.238; claude-sonnet-5-5; convert sonnet:medium gate 24/24 proxy pass |
+
+Recorded cost so far: $3.120.
+- Note: Noise floor from morning: opus:low rep2 vs rep1 +0.50 win 0.542 mean abs 5.17 sd 5.83. Scripts in out dir scripts/. Proxy convert gate, one-page fit not measured.
+<!-- /ai-test-run:2026-12-08T09-27-05-795Z-blindpairwisejudgeOpushighhandscorerstep1sonnetlow-e01d4c -->
+
+<!-- ai-test-run:2026-12-08T09-28-39-535Z-context-scan-constructedladder-ef8169 -->
+### 2026-12-08 09:28 UTC · context-scan-constructed ladder · career-profile-active-context-scan · haiku:low,sonnet:low
+
+- Status: **finished** (updated 2026-12-08 09:29:05 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/context-scan-constructed-2026-12-08/cheap`
+- Command: `run.mjs haiku:low,sonnet:low 1 cheap`
+- Inputs: CONSTRUCTED from real career data: real compiled shards of 6 real career-data revisions, page 2 source, all page-1 roles/projects treated as active and split into 4-entry context pages
+- Records: 9
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| career-profile-active-context-scan haiku:high | 9 | 8 | 0 | $0.027 |  |
+| career-profile-active-context-scan haiku:low | 9 | 9 | 0 | $0.024 |  |
+| career-profile-active-context-scan haiku:medium | 9 | 9 | 0 | $0.026 |  |
+| career-profile-active-context-scan sonnet:high | 9 | 9 | 0 | $0.257 |  |
+| career-profile-active-context-scan sonnet:low | 9 | 9 | 0 | $0.248 |  |
+| career-profile-active-context-scan sonnet:medium | 9 | 9 | 0 | $0.252 |  |
+
+Recorded cost so far: $0.834.
+<!-- /ai-test-run:2026-12-08T09-28-39-535Z-context-scan-constructedladder-ef8169 -->
+
+<!-- ai-test-run:2026-12-08T09-28-39-538Z-context-scan-constructedblankedladder-c9f1d1 -->
+### 2026-12-08 09:28 UTC · context-scan-constructed blanked ladder · career-profile-active-context-scan · haiku:low,haiku:medium,haiku:high,sonnet:low,sonnet:medium,sonnet:high
+
+- Status: **finished** (updated 2026-12-08 09:32:37 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/context-scan-constructed-2026-12-08/pos-cheap`
+- Command: `run2.mjs haiku:low,haiku:medium,haiku:high,sonnet:low,sonnet:medium,sonnet:high 2 pos-cheap`
+- Inputs: CONSTRUCTED from real career data: real page-1 compiled shard entities with some REAL field values blanked (truth = the real shard value) plus page-1 real source (P-), or page-2 source that cannot supply them (N-)
+- Records: 10
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| career-profile-active-context-scan haiku:high | 20 | 20 | 0 | $0.106 |  |
+| career-profile-active-context-scan haiku:low | 20 | 20 | 0 | $0.071 |  |
+| career-profile-active-context-scan haiku:medium | 20 | 19 | 0 | $0.081 |  |
+| career-profile-active-context-scan sonnet:high | 20 | 20 | 0 | $0.768 |  |
+| career-profile-active-context-scan sonnet:low | 20 | 20 | 0 | $0.659 |  |
+| career-profile-active-context-scan sonnet:medium | 20 | 20 | 0 | $0.690 |  |
+
+Recorded cost so far: $2.375.
+<!-- /ai-test-run:2026-12-08T09-28-39-538Z-context-scan-constructedblankedladder-c9f1d1 -->
+
+<!-- ai-test-run:2026-12-08T09-28-45-928Z-context-scan-constructedladder-4a9fbd -->
+### 2026-12-08 09:28 UTC · context-scan-constructed ladder · career-profile-active-context-scan · haiku:medium,haiku:high,sonnet:medium,sonnet:high
+
+- Status: **finished** (updated 2026-12-08 09:29:50 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/context-scan-constructed-2026-12-08/cheap`
+- Command: `run.mjs haiku:medium,haiku:high,sonnet:medium,sonnet:high 2 cheap`
+- Inputs: CONSTRUCTED from real career data: real compiled shards of 6 real career-data revisions, page 2 source, all page-1 roles/projects treated as active and split into 4-entry context pages
+- Records: 9
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| career-profile-active-context-scan haiku:high | 18 | 17 | 0 | $0.053 |  |
+| career-profile-active-context-scan haiku:low | 2 | 2 | 0 | $0.006 |  |
+| career-profile-active-context-scan haiku:medium | 18 | 18 | 0 | $0.051 |  |
+| career-profile-active-context-scan sonnet:high | 18 | 18 | 0 | $0.513 |  |
+| career-profile-active-context-scan sonnet:low | 3 | 3 | 0 | $0.081 |  |
+| career-profile-active-context-scan sonnet:medium | 18 | 18 | 0 | $0.504 |  |
+
+Recorded cost so far: $1.208.
+<!-- /ai-test-run:2026-12-08T09-28-45-928Z-context-scan-constructedladder-4a9fbd -->
+
+<!-- ai-test-run:2026-12-08T09-29-05-110Z-livebundleharness-31500c -->
+### 2026-12-08 09:29 UTC · live bundle harness · application bundles · production (no stage overrides)
+
+- Status: **finished** (updated 2026-12-08 09:43:12 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-prod`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES= node scripts/live-bundle-harness.mjs --job ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-inputs/leap.json --job ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-inputs/servicenow.json --job ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-inputs/decoda.json --job ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-inputs/remitly.json --max-minutes 150 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-prod`
+- Jobs: 4
+- Candidates: default
+- Bundles finished: 3 of 3 queued
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| ServiceNow, Inc. | 1 | 1 | 0 | $2.939 | bundle finished; accepted/calls: requirements 4/4 sonnet-5-5; convert 1/5 sonnet-5-5; verify-correction 3/4 haiku-5-5; fit-correction 1/1 sonnet-5-5; pick 1/1 opus-5-5 |
+| Decoda Health | 1 | 1 | 0 | $3.308 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 0/5 sonnet-5-5; verify-correction 4/5 haiku-5-5; fit-correction 1/1 sonnet-5-5; pick 1/1 opus-5-5 |
+| Remitly | 1 | 1 | 0 | $2.607 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 2/5 sonnet-5-5; verify-correction 1/3 haiku-5-5; fit-correction 2/2 sonnet-5-5; pick 1/1 opus-5-5 |
+
+Recorded cost so far: $8.854.
+<!-- /ai-test-run:2026-12-08T09-29-05-110Z-livebundleharness-31500c -->
+
+<!-- ai-test-run:2026-12-08T09-29-23-537Z-livebundleharness-069cdb -->
+### 2026-12-08 09:29 UTC · live bundle harness · application bundles · write=sonnet:low
+
+- Status: **finished** (updated 2026-12-08 09:44:00 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-sonlow`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES=write=sonnet:low node scripts/live-bundle-harness.mjs --job ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-inputs/leap.json --job ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-inputs/servicenow.json --job ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-inputs/decoda.json --job ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-inputs/remitly.json --max-minutes 150 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-sonlow`
+- Jobs: 4
+- Candidates: default
+- Bundles finished: 3 of 3 queued
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| ServiceNow, Inc. | 1 | 1 | 0 | $2.552 | bundle finished; accepted/calls: requirements 4/4 sonnet-5-5; convert 1/5 sonnet-5-5; verify-correction 4/6 haiku-5-5; pick 1/1 opus-5-5 |
+| Decoda Health | 1 | 1 | 0 | $2.469 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 0/5 sonnet-5-5; verify-correction 5/8 haiku-5-5; pick 1/1 opus-5-5 |
+| Remitly | 1 | 1 | 0 | $1.839 | bundle finished; accepted/calls: requirements 1/1 sonnet-5-5; convert 1/5 sonnet-5-5; verify-correction 4/6 haiku-5-5; pick 1/1 opus-5-5 |
+
+Recorded cost so far: $6.859.
+<!-- /ai-test-run:2026-12-08T09-29-23-537Z-livebundleharness-069cdb -->
+
+<!-- ai-test-run:2026-12-08T09-33-39-001Z-context-scan-constructed-summary-e1bb2a -->
+### 2026-12-08 09:33 UTC · context-scan-constructed-summary · career-profile-active-context-scan
+
+- Status: **finished** (updated 2026-12-08 09:33:39 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/context-scan-constructed-2026-12-08`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| constructed sonnet:low | 38 | 38 | 0 | $1.310 | claude-sonnet-5-5; 20 positive (identical to opus xhigh and to blanked real values) + 18 negative (empty, as xhigh); cost 0.659 pos + 0.65 neg approx |
+| constructed sonnet:medium | 38 | 38 | 0 | $1.390 | claude-sonnet-5-5; identical to xhigh 38/38 |
+| constructed haiku:low/medium/high | 116 | 115 | 0 | $0.460 | claude-haiku-5-5; positive set: 15/20, 17/19(+1 invalid digest), 18/20 prompts exact; fails |
+| constructed opus:xhigh x2 | 76 | 76 | 0 | $3.000 | claude-opus-5-5; rerun-vs-rerun identical 19/19 prompts |
+
+Recorded cost so far: $6.160.
+- Note: INPUTS CONSTRUCTED from real career data (no real scan prompt exists; scan needs >100 active entities). Not run: opus medium/high (cheaper Sonnet low passes), real-compile --profile-override confirmation (scan cannot fire on the real source)
+<!-- /ai-test-run:2026-12-08T09-33-39-001Z-context-scan-constructed-summary-e1bb2a -->
+
+<!-- ai-test-run:2026-12-08T09-33-49-071Z-context-scan-constructed-summary-corrected-2f3751 -->
+### 2026-12-08 09:33 UTC · context-scan-constructed-summary-corrected · career-profile-active-context-scan
+
+- Status: **finished** (updated 2026-12-08 09:33:49 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/context-scan-constructed-2026-12-08`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| constructed haiku:low | 29 | 29 | 0 | $0.095 | claude-haiku-5-5; positive set 15/20 prompts exactly right |
+| constructed haiku:medium | 38 | 37 | 0 | $0.132 | claude-haiku-5-5; 1 invalid digest echo; positive 17/19 exact |
+| constructed haiku:high | 38 | 37 | 0 | $0.159 | claude-haiku-5-5; 1 schema-invalid; positive 18/20 exact, one prompt 8 fields vs 2 true |
+| constructed sonnet:low | 29 | 29 | 0 | $0.907 | claude-sonnet-5-5; positive 20/20 identical to xhigh and real values; negatives 9/9 empty |
+| constructed sonnet:medium | 38 | 38 | 0 | $1.194 | claude-sonnet-5-5; identical to xhigh |
+| constructed sonnet:high | 38 | 38 | 0 | $1.282 | claude-sonnet-5-5; identical to xhigh |
+| constructed opus:xhigh x2 | 38 | 38 | 0 | $2.908 | claude-opus-5-5; rerun-vs-rerun identical 19/19 prompts |
+
+Recorded cost so far: $6.677.
+- Note: Supersedes the preceding context-scan-constructed-summary entry, whose n and cost cells were not computed from results. INPUTS CONSTRUCTED from real career data; total spend 6.677 USD.
+<!-- /ai-test-run:2026-12-08T09-33-49-071Z-context-scan-constructed-summary-corrected-2f3751 -->
+
+<!-- ai-test-run:2026-12-08T09-35-40-234Z-livebundleharness-2b3de0 -->
+### 2026-12-08 09:35 UTC · live bundle harness · application bundles · production (no stage overrides)
+
+- Status: **finished** (updated 2026-12-08 09:48:02 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-prod-faire`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES= node scripts/live-bundle-harness.mjs --job ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-inputs/faire.json --max-minutes 150 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-prod-faire`
+- Jobs: 1
+- Candidates: default
+- Bundles finished: 1 of 1 queued
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| Faire | 1 | 1 | 0 | $4.074 | bundle finished; accepted/calls: requirements 3/3 sonnet-5-5; convert 0/5 sonnet-5-5; fit-correction 5/5 sonnet-5-5; verify-correction 0/6 haiku-5-5; pick 1/1 opus-5-5 |
+
+Recorded cost so far: $4.074.
+<!-- /ai-test-run:2026-12-08T09-35-40-234Z-livebundleharness-2b3de0 -->
+
+<!-- ai-test-run:2026-12-08T09-35-57-653Z-recheckcapture-careerreplayaudit-skillsdriftlevel2-2a600a -->
+### 2026-12-08 09:35 UTC · recheck + capture-career replay (audit-skills drift level 2) · career-profile-audit-skills
+
+- Status: **finished** (updated 2026-12-08 09:35:57 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/audit-skills-drift-2026-12-08`
+- Verdict: setting stays (haiku medium); no code change since baseline 91e853be to careerSnapshot.js/careerProfileEdits.js; drift is model error on hard page content (chance + one hard prompt)
+- Fisher one-sided production 5/12 vs replay 6/48 invalid: 0.033 (all cells), 0.11 (distinct prompt x rep 4/24)
+- Source of cause: 12-07 source differs from 12-01 only in the document, validator unchanged; 12-07 compile mixed incremental compile-edit; page-0001 compile shard synthesized from audit prompt profile for replay (all 30 later keys hit)
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production attempt 0 (haiku-5-5 medium), 12-01 + 12-07, 12 stored prompts | 12 | 7 | 5 | $0.000 | rejections: AUDIT_EDIT_PAGE_INVALID literal-grounding 3 (12-01 migration-integrations, 12-07 ticketing-maintenance/Gemini evaluation, 12-07 NOTAM capability rename), EDIT_FIELD_NOT_EDITABLE segmentCoverage entityIds 1, EDIT_VALUE_JSON_INVALID 1; all five accepted on attempt 1; HEAD validator reproduces production verdict 12/12 (all 6 audits+repair 77/77) |
+| haiku-5-5 medium x2 on the same prompts, HEAD validator with pageCheck | 48 | 42 | 0 | $0.412 | first try 42/48 (87.5%); first occurrence per prompt and rep 20/24; 6 invalid: AUDIT_EDIT_PAGE_INVALID 5, FIELD_NOT_EDITABLE 1; 4 of 6 on one 12-07 page-0002 prompt (migration integrations + Gemini Notebook evaluation); findings present-or-not agreement with production 35/48; rep-vs-rep same verdict 7/12 identical-prompt pairs; 11-28 comparison: 24/30 valid, 19/30 agreement, 1/4 rep-vs-rep |
+
+Recorded cost so far: $0.412.
+- Note: 12-07 replay needed a synthetic page-0001 compile answer (sample missing); later keys all replayed 58/58 so the reconstruction is exact where it matters. Working tree had uncommitted unrelated changes (active-context-scan task id).
+<!-- /ai-test-run:2026-12-08T09-35-57-653Z-recheckcapture-careerreplayaudit-skillsdriftlevel2-2a600a -->
+
+<!-- ai-test-run:2026-12-08T09-36-07-525Z-livebundleharness-af3fc9 -->
+### 2026-12-08 09:36 UTC · live bundle harness · application bundles · write=sonnet:low
+
+- Status: **finished** (updated 2026-12-08 09:46:42 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-sonlow-faire`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES=write=sonnet:low node scripts/live-bundle-harness.mjs --job ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-inputs/faire.json --max-minutes 150 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/live-sonlow-faire`
+- Jobs: 1
+- Candidates: default
+- Bundles finished: 1 of 1 queued
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| Faire | 1 | 1 | 0 | $2.838 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 0/5 sonnet-5-5; verify-correction 4/9 haiku-5-5; fit-correction 1/1 sonnet-5-5; pick 1/1 opus-5-5 |
+
+Recorded cost so far: $2.838.
+<!-- /ai-test-run:2026-12-08T09-36-07-525Z-livebundleharness-af3fc9 -->
+
+<!-- ai-test-run:2026-12-08T09-49-18-105Z-claude-effort-ladderrun-aa1caf -->
+### 2026-12-08 09:49 UTC · claude-effort-ladder run · improvement-panel · opus:high
+
+- Status: **finished** (updated 2026-12-08 09:49:27 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-live`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-live-records.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-live --concurrency 8`
+- Records: 8 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-live-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel opus:high | 8 | 8 | 0 | $0.302 |  |
+
+Recorded cost so far: $0.302.
+<!-- /ai-test-run:2026-12-08T09-49-18-105Z-claude-effort-ladderrun-aa1caf -->
+
+<!-- ai-test-run:2026-12-08T09-49-46-468Z-claude-effort-ladderrun-f2d4a3 -->
+### 2026-12-08 09:49 UTC · claude-effort-ladder run · improvement-panel · opus:high
+
+- Status: **finished** (updated 2026-12-08 09:49:55 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-live`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-live-records.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-live --concurrency 8`
+- Records: 8 from ~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08/judge-live-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel opus:high | 8 | 8 | 0 | $0.296 |  |
+
+Recorded cost so far: $0.296.
+<!-- /ai-test-run:2026-12-08T09-49-46-468Z-claude-effort-ladderrun-f2d4a3 -->
+
+<!-- ai-test-run:2026-12-08T09-50-09-965Z-resume-onlywriterliveconfirmsummaryhandanalysis-d38502 -->
+### 2026-12-08 09:50 UTC · resume-only writer live confirm summary (hand analysis) · write (resume-only) live: write=sonnet:low vs production opus:low
+
+- Status: **finished** (updated 2026-12-08 09:50:09 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/resume-only-writer-2026-12-08`
+- Spend: live 22.63 + judge 0.60 + step1 7.89 = 31.1 USD
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| live production write=opus:low (Decoda, ServiceNow, Remitly postings, Faire) | 4 | 4 | 0 | $12.93 | convert first-try accepted 3/20 candidates; verify-correction rounds 18; fit-correction rounds 9; fact findings 0; writer cost 3.62 (5 candidates/job); résumé chars 2240/2349/2055/2086; measured-one-page-fit rejections 5 in convert, 4 in verify-correction (Faire) |
+| live write=sonnet:low | 4 | 4 | 0 | $9.700 | convert first-try accepted 2/20; verify-correction rounds 29; fit-correction rounds 1; fact findings 0; writer cost 2.02; résumé chars 1903/1891/1922/1854; measured-one-page-fit rejections 1 |
+| blind pairwise Opus high both orders, sonnet:low vs opus:low final résumés (4 jobs) | 4 | 4 | 0 | $0.300 | win-rate 0.50, mean overall diff -0.88 (jobs -9.5, +4, -0.5, +2.5), 2 of 4 jobs flip with order; first judge pass (posting text mismatched by a script bug) voided, cost 0.30 |
+
+Recorded cost so far: $22.93.
+- Note: Jobs queued via official-posting prepare: Leap Tools refused (official match uncertain), Faire added. Convert dominant rejection in both arms: Identity does not exactly match approved authority identity (harness snapshot). Run dirs live-prod, live-prod-faire, live-sonlow, live-sonlow-faire.
+<!-- /ai-test-run:2026-12-08T09-50-09-965Z-resume-onlywriterliveconfirmsummaryhandanalysis-d38502 -->
+
+<!-- ai-test-run:2026-12-08T10-18-59-819Z-claude-effort-ladderrun-e79d04 -->
+### 2026-12-08 10:18 UTC · claude-effort-ladder run · pick · opus:high
+
+- Status: **finished** (updated 2026-12-08 10:22:54 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/run-new1`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/records-new.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/run-new1 --concurrency 4`
+- Records: 30 from ~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/records-new.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| pick opus:high | 30 | 30 | 0 | $8.829 | top-1 agreement with baseline 17/30 (56.7%) |
+
+Recorded cost so far: $8.829.
+<!-- /ai-test-run:2026-12-08T10-18-59-819Z-claude-effort-ladderrun-e79d04 -->
+
+<!-- ai-test-run:2026-12-08T10-19-43-717Z-livebundleharness-5d83fb -->
+### 2026-12-08 10:19 UTC · live bundle harness · application bundles · production (no stage overrides)
+
+- Status: **finished** (updated 2026-12-08 10:32:15 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES= node scripts/live-bundle-harness.mjs --job ~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08/src/exelixis.json --job ~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08/src/stripe.json --job ~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08/src/freed.json --job ~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08/src/affirm.json --job ~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08/src/leap.json --out ~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08`
+- Jobs: 5
+- Candidates: default
+- Bundles finished: 1 of 3 queued
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| Exelixis | 1 | 0 | 1 | $4.357 | failed at verify-correction; accepted/calls: requirements 8/8 sonnet-5-5; convert 0/5 sonnet-5-5; verify-correction 0/14 haiku-5-5 |
+| Stripe | 1 | 1 | 0 | $2.860 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 1/5 sonnet-5-5; verify-correction 0/12 haiku-5-5 |
+| Affirm | 1 | 0 | 1 | $2.707 | failed at verify-correction; accepted/calls: requirements 2/2 sonnet-5-5; convert 0/5 sonnet-5-5; verify-correction 0/15 haiku-5-5 |
+
+Recorded cost so far: $9.924.
+<!-- /ai-test-run:2026-12-08T10-19-43-717Z-livebundleharness-5d83fb -->
+
+<!-- ai-test-run:2026-12-08T10-20-55-376Z-capacity-fix-calibration-7b92d2 -->
+### 2026-12-08 10:20 UTC · capacity-fix-calibration
+
+- Status: **finished** (updated 2026-12-08 10:20:55 UTC)
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| résumé-only convert answers 2026-11-28..12-08 (95 pre, 70 post f2bfe400) | 165 | 165 | 0 | $0.000 | overflow 38/165 (pre 15/95, post 23/70); by items incl sub-bullets: 9:0/7 10:7/56 11:13/66 12:11/26 13:7/10; logistic on chars+items: 0.00452/char + 0.697/item => ~154 chars per bullet (sub ~ top; boot 5-95% 44-850); new cap 10 incl sub-bullets, rule items<=10 observed 7/63 overflow vs 38/165; no live run; dir capacity-fix-2026-12-08 |
+
+Recorded cost so far: $0.000.
+<!-- /ai-test-run:2026-12-08T10-20-55-376Z-capacity-fix-calibration-7b92d2 -->
+
+<!-- ai-test-run:2026-12-08T10-22-54-986Z-claude-effort-ladderrun-5612e8 -->
+### 2026-12-08 10:22 UTC · claude-effort-ladder run · pick · opus:high
+
+- Status: **finished** (updated 2026-12-08 10:26:38 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/run-old1`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/records-old.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/run-old1 --concurrency 4`
+- Records: 30 from ~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/records-old.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| pick opus:high | 30 | 30 | 0 | $8.732 | top-1 agreement with baseline 18/30 (60%) |
+
+Recorded cost so far: $8.732.
+<!-- /ai-test-run:2026-12-08T10-22-54-986Z-claude-effort-ladderrun-5612e8 -->
+
+<!-- ai-test-run:2026-12-08T10-26-38-749Z-claude-effort-ladderrun-a074a3 -->
+### 2026-12-08 10:26 UTC · claude-effort-ladder run · pick · opus:high
+
+- Status: **interrupted (SIGTERM) before finishing; rows above are complete up to that point** (updated 2026-12-08 10:26:42 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/run-new2`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/records-new.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/run-new2 --concurrency 4`
+- Records: 30 from ~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/records-new.jsonl
+- Reps: 1
+
+No results yet.
+<!-- /ai-test-run:2026-12-08T10-26-38-749Z-claude-effort-ladderrun-a074a3 -->
+
+<!-- ai-test-run:2026-12-08T10-26-49-348Z-claude-effort-ladderrun-bfc7eb -->
+### 2026-12-08 10:26 UTC · claude-effort-ladder run · pick · opus:high
+
+- Status: **finished** (updated 2026-12-08 10:29:52 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/run-new2`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/records-new-24.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/run-new2 --concurrency 4`
+- Records: 24 from ~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08/records-new-24.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| pick opus:high | 24 | 24 | 0 | $7.004 | top-1 agreement with baseline 14/24 (58.3%) |
+
+Recorded cost so far: $7.004.
+<!-- /ai-test-run:2026-12-08T10-26-49-348Z-claude-effort-ladderrun-bfc7eb -->
+
+<!-- ai-test-run:2026-12-08T10-30-19-515Z-handcomparison-6b80a8 -->
+### 2026-12-08 10:30 UTC · hand comparison · pick · level 2 after rubric addedInformation sentence change (general-then-proof)
+
+- Status: **finished** (updated 2026-12-08 10:30:19 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/pick-level2-2026-12-08`
+- Records: 30 newest archived pick prompts with page images (2026-12-01 09:21 to 2026-12-07 17:19 UTC; 2 predate the 2026-12-02 brief commit db9f441b); old rubric sentence present byte-exact in 30/30, replaced once each
+- Resolved model: claude-opus-5-5 (all calls)
+- Total spend: 24.566 USD (cap 25; rep2 limited to the newest 24 prompts to stay under cap)
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| opus:high new rubric rep1 vs production | 30 | 30 | 0 | $8.829 | top-1 17/30 (57%); five-candidate 16/29 (55%) |
+| opus:high new rubric rep2 (newest 24) vs production | 24 | 24 | 0 | $7.004 | top-1 14/24 (58%); five-candidate 13/23 (57%); rep1 on same 24: 15/24 (63%) |
+| opus:high OLD rubric same-day control vs production | 30 | 30 | 0 | $8.733 | top-1 18/30 (60%); five-candidate 17/29 (59%); same 24: 16/24 (67%) |
+| new rep1 vs new rep2 (noise floor, 24) | 24 |  |  | $0.000 | top-1 agree 15/24 (63%); old control vs new rep2 14/24 (58%); new rep1 vs old control 25/30 (83%) on 30 |
+
+Recorded cost so far: $24.57.
+- Note: Verdict: no regression detected. New-vs-production 55-58% sits inside the old-rubric control's own 59-67% and the new rubric's rep-vs-rep 63%; 5/30 picks changed between new rep1 and old control, fewer than the 37% rep-vs-rep disagreement. Spot check of 5 changed picks: 3 were resume-only candidates (no letter paragraphs); in the 2 with letters both picks' paragraphs open on a claim and then name Thompson School District, no visible shift toward general-then-reveal.
+<!-- /ai-test-run:2026-12-08T10-30-19-515Z-handcomparison-6b80a8 -->
+
+<!-- ai-test-run:2026-12-08T10-34-16-403Z-livebundleharness-ef5421 -->
+### 2026-12-08 10:34 UTC · live bundle harness · application bundles · production (no stage overrides)
+
+- Status: **finished** (updated 2026-12-08 10:46:30 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES= node scripts/live-bundle-harness.mjs --job ~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08/src/exelixis.json --job ~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08/src/stripe.json --job ~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08/src/affirm.json --job ~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08/src/leap.json --job ~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08/src/freed.json --out ~/Library/Application Support/Job Board/ai-test-runs/harness-smoke-2026-12-08`
+- Jobs: 5
+- Candidates: default
+- Bundles finished: 4 of 4 queued
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| Exelixis | 1 | 1 | 0 | $3.331 | bundle finished; accepted/calls: requirements 6/6 sonnet-5-5; convert 2/5 sonnet-5-5; verify-correction 2/2 haiku-5-5; fit-correction 1/1 sonnet-5-5; pick 1/1 opus-5-5 |
+| Stripe | 1 | 1 | 0 | $2.021 | bundle finished; accepted/calls: requirements 2/3 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+| Affirm | 1 | 1 | 0 | $1.636 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+| Freed | 1 | 1 | 0 | $2.178 | bundle finished; accepted/calls: requirements 3/3 sonnet-5-5; convert 4/5 sonnet-5-5; fit-correction 1/1 sonnet-5-5; pick 1/1 opus-5-5 |
+
+Recorded cost so far: $9.166.
+<!-- /ai-test-run:2026-12-08T10-34-16-403Z-livebundleharness-ef5421 -->
+
+<!-- ai-test-run:2026-12-08T10-50-52-555Z-livebundleharness-092f8e -->
+### 2026-12-08 10:50 UTC · live bundle harness · application bundles · production (no stage overrides)
+
+- Status: **interrupted (SIGTERM) before finishing; rows above are complete up to that point** (updated 2026-12-08 11:04:44 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/probe-run`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES= node scripts/live-bundle-harness.mjs --job inputs/amplitude.json --job inputs/assetmark-financial-inc.json --job inputs/autodesk-inc.json --job inputs/cisco.json --job inputs/cointracker.json --job inputs/gainwell-technologies.json --job inputs/microsoft-corporation.json --job inputs/sdvi-corporation.json --job inputs/smart-communications-holding-inc.json --job inputs/swing-education.json --job inputs/united-states-digital-space-llc.json --out ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/probe-run --max-minutes 1`
+- Jobs: 11
+- Candidates: default
+
+No results yet.
+<!-- /ai-test-run:2026-12-08T10-50-52-555Z-livebundleharness-092f8e -->
+
+<!-- ai-test-run:2026-12-08T11-06-20-077Z-livebundleharness-145eff -->
+### 2026-12-08 11:06 UTC · live bundle harness · application bundles · production (no stage overrides)
+
+- Status: **finished** (updated 2026-12-08 11:35:18 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/prodA`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES= node scripts/live-bundle-harness.mjs --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/assetmark-financial-inc.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/cointracker.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/swing-education.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/sdvi-corporation.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/microsoft-corporation.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/cisco.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/gainwell-technologies.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/smart-communications-holding-inc.json --out ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/prodA --max-minutes 150`
+- Jobs: 8
+- Candidates: default
+- Bundles finished: 8 of 8 queued
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| AssetMark Financial, Inc | 1 | 1 | 0 | $2.351 | bundle finished; accepted/calls: requirements 3/4 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+| CoinTracker | 1 | 1 | 0 | $1.980 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+| Swing Education | 1 | 1 | 0 | $2.625 | bundle finished; accepted/calls: requirements 4/4 sonnet-5-5; convert 2/5 sonnet-5-5; fit-correction 3/3 sonnet-5-5; pick 1/1 opus-5-5 |
+| SDVI Corporation | 1 | 1 | 0 | $2.551 | bundle finished; accepted/calls: requirements 4/4 sonnet-5-5; convert 3/5 sonnet-5-5; verify-correction 2/2 haiku-5-5; pick 1/1 opus-5-5 |
+| Microsoft Corporation | 1 | 1 | 0 | $2.705 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 4/5 sonnet-5-5; fit-correction 1/2 sonnet-5-5; verify-correction 0/1 haiku-5-5; pick 1/1 opus-5-5 |
+| Cisco | 1 | 1 | 0 | $2.758 | bundle finished; accepted/calls: requirements 6/6 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+| Gainwell Technologies | 1 | 1 | 0 | $4.138 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 2/5 sonnet-5-5; verify-correction 3/4 haiku-5-5; pick 1/1 opus-5-5 |
+| Smart Communications Holding, Inc. | 1 | 1 | 0 | $6.305 | bundle finished; accepted/calls: requirements 7/7 sonnet-5-5; convert 0/5 sonnet-5-5; verify-correction 5/5 haiku-5-5; pick 1/1 opus-5-5 |
+
+Recorded cost so far: $25.41.
+<!-- /ai-test-run:2026-12-08T11-06-20-077Z-livebundleharness-145eff -->
+
+<!-- ai-test-run:2026-12-08T11-06-44-612Z-livebundleharness-8674c1 -->
+### 2026-12-08 11:06 UTC · live bundle harness · application bundles · production (no stage overrides)
+
+- Status: **finished** (updated 2026-12-08 11:34:50 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/prodB`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES= node scripts/live-bundle-harness.mjs --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/assetmark-financial-inc.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/cointracker.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/swing-education.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/sdvi-corporation.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/microsoft-corporation.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/cisco.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/gainwell-technologies.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/smart-communications-holding-inc.json --out ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/prodB --max-minutes 150`
+- Jobs: 8
+- Candidates: default
+- Bundles finished: 8 of 8 queued
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| AssetMark Financial, Inc | 1 | 1 | 0 | $2.102 | bundle finished; accepted/calls: requirements 3/3 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+| CoinTracker | 1 | 1 | 0 | $1.955 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+| Swing Education | 1 | 1 | 0 | $2.965 | bundle finished; accepted/calls: requirements 5/5 sonnet-5-5; convert 2/5 sonnet-5-5; verify-correction 1/1 haiku-5-5; fit-correction 2/2 sonnet-5-5; pick 1/1 opus-5-5 |
+| SDVI Corporation | 1 | 1 | 0 | $2.418 | bundle finished; accepted/calls: requirements 3/3 sonnet-5-5; convert 3/5 sonnet-5-5; fit-correction 1/1 sonnet-5-5; verify-correction 1/1 haiku-5-5; pick 1/1 opus-5-5 |
+| Microsoft Corporation | 1 | 1 | 0 | $1.925 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+| Cisco | 1 | 1 | 0 | $2.751 | bundle finished; accepted/calls: requirements 6/6 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+| Gainwell Technologies | 1 | 1 | 0 | $4.536 | bundle finished; accepted/calls: requirements 6/6 sonnet-5-5; convert 3/5 sonnet-5-5; fit-correction 2/2 sonnet-5-5; pick 1/1 opus-5-5 |
+| Smart Communications Holding, Inc. | 1 | 1 | 0 | $5.340 | bundle finished; accepted/calls: requirements 5/5 sonnet-5-5; convert 0/5 sonnet-5-5; verify-correction 5/5 haiku-5-5; pick 1/1 opus-5-5 |
+
+Recorded cost so far: $23.99.
+<!-- /ai-test-run:2026-12-08T11-06-44-612Z-livebundleharness-8674c1 -->
+
+<!-- ai-test-run:2026-12-08T11-07-10-541Z-livebundleharness-d50512 -->
+### 2026-12-08 11:07 UTC · live bundle harness · application bundles · write=sonnet:low
+
+- Status: **finished** (updated 2026-12-08 11:22:04 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/sonlow`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES=write=sonnet:low node scripts/live-bundle-harness.mjs --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/assetmark-financial-inc.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/cointracker.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/swing-education.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/sdvi-corporation.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/microsoft-corporation.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/cisco.json --out ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/sonlow --max-minutes 150`
+- Jobs: 6
+- Candidates: default
+- Bundles finished: 6 of 6 queued
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| AssetMark Financial, Inc | 1 | 1 | 0 | $2.226 | bundle finished; accepted/calls: requirements 3/3 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/2 opus-5-5 |
+| CoinTracker | 1 | 1 | 0 | $1.987 | bundle finished; accepted/calls: requirements 4/4 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+| Swing Education | 1 | 1 | 0 | $1.657 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 4/5 sonnet-5-5; verify-correction 1/1 haiku-5-5; pick 1/1 opus-5-5 |
+| SDVI Corporation | 1 | 1 | 0 | $2.383 | bundle finished; accepted/calls: requirements 4/4 sonnet-5-5; convert 1/5 sonnet-5-5; verify-correction 4/5 haiku-5-5; pick 1/1 opus-5-5 |
+| Microsoft Corporation | 1 | 1 | 0 | $1.550 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+| Cisco | 1 | 1 | 0 | $1.740 | bundle finished; accepted/calls: requirements 3/3 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+
+Recorded cost so far: $11.54.
+<!-- /ai-test-run:2026-12-08T11-07-10-541Z-livebundleharness-d50512 -->
+
+<!-- ai-test-run:2026-12-08T11-35-55-081Z-claude-effort-ladderrun-811eb4 -->
+### 2026-12-08 11:35 UTC · claude-effort-ladder run · improvement-panel · opus:high
+
+- Status: **finished** (updated 2026-12-08 11:36:32 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/judge`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/judge-records.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/judge --concurrency 8`
+- Records: 44 from ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/judge-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel opus:high | 44 | 44 | 0 | $1.564 |  |
+
+Recorded cost so far: $1.564.
+<!-- /ai-test-run:2026-12-08T11-35-55-081Z-claude-effort-ladderrun-811eb4 -->
+
+<!-- ai-test-run:2026-12-08T11-38-37-283Z-livebundleharness-335a4c -->
+### 2026-12-08 11:38 UTC · live bundle harness · application bundles · write=sonnet:low
+
+- Status: **finished** (updated 2026-12-08 11:53:42 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/sonlowB`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES=write=sonnet:low node scripts/live-bundle-harness.mjs --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/assetmark-financial-inc.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/cointracker.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/swing-education.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/sdvi-corporation.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/microsoft-corporation.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/cisco.json --out ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/sonlowB --max-minutes 150`
+- Jobs: 6
+- Candidates: default
+- Bundles finished: 6 of 6 queued
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| AssetMark Financial, Inc | 1 | 1 | 0 | $1.294 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+| CoinTracker | 1 | 1 | 0 | $1.661 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 4/5 sonnet-5-5; verify-correction 1/1 haiku-5-5; pick 1/1 opus-5-5 |
+| Swing Education | 1 | 1 | 0 | $3.147 | bundle finished; accepted/calls: requirements 5/6 sonnet-5-5; convert 1/5 sonnet-5-5; verify-correction 3/4 haiku-5-5; fit-correction 1/1 sonnet-5-5; pick 1/1 opus-5-5 |
+| SDVI Corporation | 1 | 1 | 0 | $2.172 | bundle finished; accepted/calls: requirements 4/4 sonnet-5-5; convert 2/5 sonnet-5-5; verify-correction 3/3 haiku-5-5; pick 1/1 opus-5-5 |
+| Microsoft Corporation | 1 | 1 | 0 | $1.578 | bundle finished; accepted/calls: requirements 2/2 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+| Cisco | 1 | 1 | 0 | $1.737 | bundle finished; accepted/calls: requirements 3/3 sonnet-5-5; convert 5/5 sonnet-5-5; pick 1/1 opus-5-5 |
+
+Recorded cost so far: $11.59.
+<!-- /ai-test-run:2026-12-08T11-38-37-283Z-livebundleharness-335a4c -->
+
+<!-- ai-test-run:2026-12-08T11-53-51-681Z-claude-effort-ladderrun-5fc0d3 -->
+### 2026-12-08 11:53 UTC · claude-effort-ladder run · improvement-panel · opus:high
+
+- Status: **finished** (updated 2026-12-08 11:54:21 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/judge2`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/judge-records2.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/judge2 --concurrency 8`
+- Records: 36 from ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/judge-records2.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel opus:high | 36 | 36 | 0 | $1.265 |  |
+
+Recorded cost so far: $1.265.
+<!-- /ai-test-run:2026-12-08T11-53-51-681Z-claude-effort-ladderrun-5fc0d3 -->
+
+<!-- ai-test-run:2026-12-08T11-55-05-235Z-live-confirmhandanalysisoflivebundleharnessarms-f513f5 -->
+### 2026-12-08 11:55 UTC · live-confirm (hand analysis of live bundle harness arms) · write (resume-only) live: production x2 vs write=sonnet:low x2 at the 2026-12-08 working tree
+
+- Status: **finished** (updated 2026-12-08 11:55:05 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08`
+- Resolved models: write claude-opus-5-5 (production) or claude-sonnet-5-5 (SONLOW); convert and requirements claude-sonnet-5-5; verify-correction claude-haiku-5-5; fit-correction claude-sonnet-5-5; pick and fact-check and judge claude-opus-5-5
+- Jobs: 6 resume-only: AssetMark Front-End Developer, CoinTracker Product Engineer, Swing Education Product Engineer, SDVI Backend Software Engineer, Microsoft Software Engineer II, Cisco Software Engineer II; 2 two-document: Gainwell Associate Application Developer, Smart Communications Full Stack Developer (November board postings, re-queued against snapshot ebb541cb; none used by the earlier 2026-12-08 live runs)
+- Judge PROD-A vs PROD-B (noise floor), resume, 8 jobs: A win-rate 0.375, mean overall diff A-B -2.56, mean abs per-job diff 5.81, 2 of 8 jobs flip with order
+- Judge SONLOW vs PROD-A, 6 jobs: win 0.583, diff +2.08; vs PROD-B win 0.333, diff -2.67; SONLOW-B vs PROD-A win 0.667, diff +1.83; vs PROD-B win 0.167, diff -4.58; SONLOW-B vs SONLOW win 0.583, diff -0.08 (all inside the noise floor of mean abs 5.81)
+- Judge letters (2 two-document jobs) PROD-A vs PROD-B: A win-rate 0.5, diff -2.25
+- Authority errors does-not-belong-to-role (convert, resume-only, 60 candidates per side): production 3 (2+1), Sonnet low 12 (5+7); concentrated in SDVI and Swing
+- Verify-correction rounds resume-only (12 bundles per side): production 5 (3+2), Sonnet low 14 (6+8)
+- Writer cost per resume-only bundle: production 0.80 (9.62 over 12), Sonnet low 0.45 (5.42 over 12); bundle cost production 2.42 (29.09 over 12), Sonnet low 1.93 (23.13 over 12), 20 percent lower
+- Fact-check findings: 0 in all 28 bundles
+- Excluded from cost: official-posting lookups (not in claude-runs), the 11-job prepare probe
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| PROD-A production, 6 resume-only + 2 two-document jobs | 8 | 8 | 0 | $25.41 | bundles finished 8 of 8; resume-only convert first-try accepted 24/30, fit-only first-try 4/30, belong-to-role 2, identity mismatch 0; verify rounds 3, fit rounds 5; writer 4.79; mean resume 1977 chars; items 9.67 mean |
+| PROD-B production again (noise floor), same 8 jobs | 8 | 8 | 0 | $24.00 | bundles finished 8 of 8; resume-only convert first-try accepted 25/30, fit-only first-try 3/30, belong-to-role 1, identity mismatch 0; verify rounds 2, fit rounds 3; writer 4.83; mean resume 1989 chars; items 9.83 mean |
+| SONLOW write=sonnet:low, 6 resume-only jobs | 6 | 6 | 0 | $11.54 | convert first-try accepted 25/30, fit-only 0/30, belong-to-role 5, identity mismatch 0; verify rounds 6, fit rounds 0; writer 2.73; mean resume 1832 chars |
+| SONLOW-B write=sonnet:low again, same 6 jobs | 6 | 6 | 0 | $11.59 | convert first-try accepted 22/30, fit-only 0/30, belong-to-role 7, identity mismatch 0; verify rounds 8, fit rounds 1; writer 2.68; mean resume 1807 chars |
+| blind pairwise Opus high judge, both orders, resumes (and 2 letters) | 80 | 80 | 0 | $2.830 | 44 calls (PROD-A vs PROD-B, SONLOW vs PROD-A, SONLOW vs PROD-B) plus 36 calls (SONLOW-B vs PROD-A, PROD-B, SONLOW) |
+
+Recorded cost so far: $75.37.
+- Note: Verdict write resume-only: KEEP Opus low. Sonnet low is inside the judge noise floor and has equal convert first-try acceptance (47/60 against 49/60), but cross-role authority errors (12 vs 3 of 60) and verify-correction rounds (14 vs 5) are outside the production A-vs-B spread in both Sonnet low repeats, which agree with each other; the 20 percent bundle saving (about 0.50 a resume-only bundle) does not pay for that. No two-document Sonnet low arm was run.
+<!-- /ai-test-run:2026-12-08T11-55-05-235Z-live-confirmhandanalysisoflivebundleharnessarms-f513f5 -->
+
+<!-- ai-test-run:2026-12-08T11-55-30-210Z-live-confirmhandanalysiscapacityfixandlevel2verdicts-17b4fa -->
+### 2026-12-08 11:55 UTC · live-confirm (hand analysis: capacity fix and level 2 verdicts) · write, convert, fit-correction, verify-correction level 2; one-page capacity fix; identity fix
+
+- Status: **finished** (updated 2026-12-08 11:55:30 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08`
+- Fit-only counts: the app's own measured-one-page-fit rule on the first convert answer of each candidate session
+- Harness fix confirmed live: identity mismatches 0 in 140 convert candidates (earlier 2026-12-08 live runs: convert first-try 2-3 of 20)
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| production resume-only first-try one-page overflow, this tree (PROD-A plus PROD-B) | 60 | 60 | 0 |  | 7 of 60 (11.7 percent, Wilson 5.8-22.2) with items per answer at most 10 in 60 of 60 (mean 9.75); production before sub-bullets 15 of 95 (15.8 percent), after 23 of 70 (32.9 percent); Fisher p 0.006 against after, 0.64 against before |
+| production resume-only convert first-try content rejection (not fit), this tree | 60 | 60 | 0 |  | 4 of 60 (6.7 percent); before sub-bullets 8 of 95 (8.4), after 3 of 70 (4.3); no rise |
+| convert first-try accepted, resume-only | 60 | 49 | 0 |  | 49 of 60 production (24 of 30, 25 of 30); before 72 of 95, after 44 of 70; two-document 5 of 20 (25 percent) against production 14 of 45 (31 percent); identity mismatches 0 of 140 candidates across all four arms |
+| fit-correction production, this tree | 10 | 9 | 0 |  | 9 of 10 submissions accepted (4 of 5 and 5 of 5); 10 rounds in 7 bundles removed one sub-bullet and no credential, education or project unit, the others shortened text; history 57 of 61 before, 23 of 23 after f2bfe400; every bundle imported with no fit message |
+| verify-correction production, this tree | 19 | 17 | 0 |  | 17 of 19 submissions accepted (10 of 12 and 7 of 7); history 48 of 105 before, 7 of 8 after f2bfe400; removals seen in verify were one bullet and one sub-bullet (cross-role evidence), no cascade defect |
+
+Recorded cost so far: $0.000.
+- Note: Verdicts: (1) capacity fix YES: resume-only fit rate 11.7 percent back to the pre-sub-bullet level (15.8 percent), no rise in content rejections, writers obeyed the 10-item cap (60 of 60 answers). (3) write Opus low, convert Sonnet medium, fit-correction Sonnet high, verify-correction Haiku medium: no regression detected against the baseline; the noise floor was measured by the PROD-A and PROD-B rerun (convert first-try 26 and 28 of 40, fit rounds 5 and 5, verify 12 and 7 rounds) and every measure sits inside it. Not exercised: a parent bullet removal by fit-correction (none seen).
+<!-- /ai-test-run:2026-12-08T11-55-30-210Z-live-confirmhandanalysiscapacityfixandlevel2verdicts-17b4fa -->
+
+<!-- ai-test-run:2026-12-08T11-55-40-387Z-live-confirmhandanalysisparentremovalcascadecoverage-cb69e8 -->
+### 2026-12-08 11:55 UTC · live-confirm (hand analysis: parent removal cascade coverage) · verify-correction, fit-correction
+
+- Status: **finished** (updated 2026-12-08 11:55:40 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| removal patches seen in verify-correction and fit-correction, all 4 arms | 11 | 11 | 0 |  | 11 removals, none removed a parent bullet that had sub-bullets, so the parent-removal cascade is still not exercised live (covered by the unit test only) |
+
+Recorded cost so far: $0.000.
+<!-- /ai-test-run:2026-12-08T11-55-40-387Z-live-confirmhandanalysisparentremovalcascadecoverage-cb69e8 -->
+
+<!-- ai-test-run:2026-12-08T12-06-54-432Z-livebundleharness-25e85c -->
+### 2026-12-08 12:06 UTC · live bundle harness · application bundles · production (no stage overrides)
+
+- Status: **finished** (updated 2026-12-08 12:29:24 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/two-doc-close-fix-2026-12-08/runA`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES= node scripts/live-bundle-harness.mjs --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/gainwell-technologies.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/smart-communications-holding-inc.json --out ~/Library/Application Support/Job Board/ai-test-runs/two-doc-close-fix-2026-12-08/runA --max-minutes 90`
+- Jobs: 2
+- Candidates: default
+- Bundles finished: 2 of 2 queued
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| Gainwell Technologies | 1 | 1 | 0 | $5.270 | bundle finished; accepted/calls: requirements 4/4 sonnet-5-5; convert 0/5 sonnet-5-5; verify-correction 3/8 haiku-5-5; fit-correction 1/1 sonnet-5-5; pick 1/1 opus-5-5 |
+| Smart Communications Holding, Inc. | 1 | 1 | 0 | $7.488 | bundle finished; accepted/calls: requirements 8/8 sonnet-5-5; convert 0/5 sonnet-5-5; verify-correction 4/5 haiku-5-5; fit-correction 1/1 sonnet-5-5; pick 1/2 opus-5-5 |
+
+Recorded cost so far: $12.76.
+<!-- /ai-test-run:2026-12-08T12-06-54-432Z-livebundleharness-25e85c -->
+
+<!-- ai-test-run:2026-12-08T12-29-30-708Z-livebundleharness-8d11dc -->
+### 2026-12-08 12:29 UTC · live bundle harness · application bundles · production (no stage overrides)
+
+- Status: **finished** (updated 2026-12-08 12:50:54 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/two-doc-close-fix-2026-12-08/runB`
+- Command: `INFINITE_CANVAS_STAGE_PROFILES= node scripts/live-bundle-harness.mjs --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/gainwell-technologies.json --job ~/Library/Application Support/Job Board/ai-test-runs/live-confirm-2026-12-08/armjobs/smart-communications-holding-inc.json --out ~/Library/Application Support/Job Board/ai-test-runs/two-doc-close-fix-2026-12-08/runB --max-minutes 90`
+- Jobs: 2
+- Candidates: default
+- Bundles finished: 2 of 2 queued
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| Gainwell Technologies | 1 | 1 | 0 | $4.297 | bundle finished; accepted/calls: requirements 3/3 sonnet-5-5; convert 1/5 sonnet-5-5; verify-correction 3/3 haiku-5-5; fit-correction 1/1 sonnet-5-5; pick 1/1 opus-5-5 |
+| Smart Communications Holding, Inc. | 1 | 1 | 0 | $6.340 | bundle finished; accepted/calls: requirements 9/9 sonnet-5-5; convert 2/5 sonnet-5-5; verify-correction 3/4 haiku-5-5; pick 1/1 opus-5-5 |
+
+Recorded cost so far: $10.64.
+<!-- /ai-test-run:2026-12-08T12-29-30-708Z-livebundleharness-8d11dc -->
+
+<!-- ai-test-run:2026-12-08-cover-grounding-replay -->
+## 2026-12-08 cover-letter grounding replay (offline, no AI calls)
+
+- Status: finished
+- Tool: `node scripts/cover-grounding-replay.mjs --label <name>`, which replays the app's paragraph grounding gate over stored convert answers
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/cover-replay/` (`out-repo-check.json`, `out-final3.json`, `out-final4.json`). The HEAD baseline was run from a git archive of 01343f03 with `--repo`.
+- Corpus: 525 cover paragraphs from 105 convert calls. These are the 4 live two-document arms of 2026-12-08 plus 13 production two-document jobs since 2026-11-28. The replay agrees with the recorded verdicts on 499 of 510 gradable paragraphs; the 11 mismatches are gate-version differences.
+
+| Gate version | Rejected | Live | Production | Newly rejected vs HEAD |
+|---|---|---|---|---|
+| HEAD 01343f03 | 106 | 51 | 55 | – |
+| working tree with the one-term tail minimum (removed) | 91 | 41 | 50 | 0 |
+| final working tree (two-term minimum, head term required) | 95 | 45 | 50 | 0 |
+
+Cost: $0. The probes for the adversarial check are in the session scratchpad and are not kept; the doc Log entry records their result.
+<!-- /ai-test-run:2026-12-08-cover-grounding-replay -->
+
+<!-- ai-test-run:2026-12-08T15-16-42-123Z-claude-effort-ladderrun-d54b26 -->
+### 2026-12-08 15:16 UTC · claude-effort-ladder run · job-compensation-assessment-batch · sonnet:low
+
+- Status: **finished** (updated 2026-12-08 15:32:46 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/sonnet-run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/records-sonnet.jsonl --configs sonnet:low --reps 2 --concurrency 3 --out ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/sonnet-run`
+- Records: 16 from ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/records-sonnet.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-compensation-assessment-batch sonnet:low | 32 | 31 | 0 | $7.198 |  |
+
+Recorded cost so far: $7.198.
+<!-- /ai-test-run:2026-12-08T15-16-42-123Z-claude-effort-ladderrun-d54b26 -->
+
+<!-- ai-test-run:2026-12-08T15-16-42-124Z-claude-effort-ladderrun-81b19f -->
+### 2026-12-08 15:16 UTC · claude-effort-ladder run · job-compensation-assessment-batch · flash:low
+
+- Status: **finished** (updated 2026-12-08 15:29:41 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/flash-run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/records-flash.jsonl --configs flash:low --reps 2 --concurrency 4 --out ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/flash-run`
+- Records: 17 from ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/records-flash.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-compensation-assessment-batch flash:low | 34 | 33 | 1 | $0.515 |  |
+
+Recorded cost so far: $0.515.
+<!-- /ai-test-run:2026-12-08T15-16-42-124Z-claude-effort-ladderrun-81b19f -->
+
+<!-- ai-test-run:2026-12-08T15-33-17-799Z-claude-effort-ladderrun-85181c -->
+### 2026-12-08 15:33 UTC · claude-effort-ladder run · judge-comp · opus:high
+
+- Status: **finished** (updated 2026-12-08 15:39:47 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/judge-run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/records-judge.jsonl --configs opus:high --reps 1 --concurrency 4 --out ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/judge-run`
+- Records: 52 from ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/records-judge.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| judge-comp opus:high | 52 | 52 | 0 | $9.731 |  |
+
+Recorded cost so far: $9.731.
+<!-- /ai-test-run:2026-12-08T15-33-17-799Z-claude-effort-ladderrun-85181c -->

@@ -119,6 +119,22 @@ const pureTests = [
     assert(!rebound.errors.length && rebound.documents.coverLetter.coverLetterArgument.primaryEvidence.evidence === docs.resume.roles[0].bullets[1].text && rebound.documents.coverLetter.coverLetterArgument.primaryEvidence.evidenceRole === 'Engineer at Acme', 'one answer can rebind and remove');
     assert(api.openUnits({ tier: 'content', registry: api.applicationUnitRegistry(docs), findings: [{ scope: 'unit', units: ['b-1'], implicated: [] }], argumentBindings: { primary: 'b-1' } }).includes('@argument.primary'), 'open bound bullet opens the slot');
   } },
+  { name: 'W5 merge: removing a parent bullet removes its sub-bullets, and a role cannot be emptied that way', run: async () => {
+    const api = await unitApi(), docs = documents('e-career');
+    docs.resume.roles[0].bullets.push({ id: 'b-3', text: 'Cut synthetic latency in half.', evidenceIds: ['e-career'], parentId: 'b-2' },
+      { id: 'b-4', text: 'Added synthetic alerting.', evidenceIds: ['e-career'], parentId: 'b-2' });
+    const rows = api.applicationUnitRegistry(docs).rows;
+    assert(rows.find(row => row.id === 'b-3').parentId === 'b-2' && !Object.hasOwn(rows.find(row => row.id === 'b-3').fields, 'parentId'), 'registry exposes parentId outside the editable fields');
+    const removed = api.mergeUnitPatches(docs, [{ unit: 'b-2', op: 'remove' }], pureOptions(docs, api, { open: ['b-2'] }));
+    nodeAssert.deepEqual(removed.errors, []);
+    nodeAssert.deepEqual(removed.documents.resume.roles[0].bullets.map(bullet => bullet.id), ['b-1']);
+    nodeAssert.deepEqual([...removed.removed].sort(), ['b-2', 'b-3', 'b-4']);
+    const child = api.mergeUnitPatches(docs, [{ unit: 'b-3', op: 'remove' }], pureOptions(docs, api, { open: ['b-3'] }));
+    nodeAssert.deepEqual(child.documents.resume.roles[0].bullets.map(bullet => bullet.id), ['b-1', 'b-2', 'b-4']);
+    const only = clone(docs); only.resume.roles[0].bullets.shift();
+    const floor = api.mergeUnitPatches(only, [{ unit: 'b-2', op: 'remove' }], pureOptions(only, api, { open: ['b-2'] }));
+    assert(floor.errors.some(error => error.code === 'floor' && error.text.includes('sub-bullets go with it')), `parent of the role's only other bullets is the last bullet: ${JSON.stringify(floor.errors)}`);
+  } },
   { name: 'W5 fit patches: strings cannot grow, item arrays keep order, and every failing document must shrink', run: async () => {
     const api = await unitApi(), docs = documents('e-career'); docs.resume.skills = [{ id: 's-1', group: 'Tools', items: ['Alpha', 'Beta', 'Gamma'], evidenceIds: ['e-career'] }];
     const opts = pureOptions(docs, api, { shortenOnly: true, open: ['b-1', 's-1', '@argument.primary'] });
@@ -259,6 +275,7 @@ const promptTests = [
     unitState.fitMeasurement = [{ document: 'resume', pageCount: 2, contentHeightPx: 1100, typeAreaHeightPx: 900 }]; state.candidates[0].unitState = unitState;
     const prompt = w5Policy.writeVerifyPrompt({ stage: 'fit-correction', state, sourcePrompt: '', envelope: {} });
     assert(prompt.includes('content 1100px of a 900px type area') && prompt.includes('UNIT SIZES:') && prompt.includes('OPEN (measured-one-page-fit)'), 'fit uses shared measured data');
+    assert(/Shorten or remove a sub-bullet, or shorten another bullet, before removing a whole credential, education or project unit\./.test(prompt) && !/Tableau/i.test(prompt), 'fit correction orders sub-bullet shortening before removing a whole unit, in general terms');
     state.candidates[0].status = 'accepted'; state.ranking = ['candidate-1']; state.factIndex = 0;
     assert(w5Policy.writeVerifyStageKey(state, 'fact-recheck', 'job') === 'v2:job:candidate-1:fact-recheck', 'legacy first key remains');
     state.factRecheckReopens = 2;

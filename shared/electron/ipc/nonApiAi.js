@@ -3263,7 +3263,7 @@ export const WORKER_RELEASE_ONE_TASKS = Object.freeze([
   'job-compensation-research-batch', 'job-preference-evaluation',
   'job-preference-interpretation',
   'job-preference-research-batch', 'job-preference-research-batch-assessment', 'job-query-generation', 'job-search-location',
-  'career-profile-compile', 'career-profile-compile-edit', 'career-profile-clean', 'career-profile-audit-completeness', 'career-profile-audit-grounding',
+  'career-profile-compile', 'career-profile-compile-edit', 'career-profile-active-context-scan', 'career-profile-clean', 'career-profile-audit-completeness', 'career-profile-audit-grounding',
   'career-profile-audit-attribution', 'career-profile-audit-metrics', 'career-profile-audit-skills',
   'career-profile-audit-conflicts', 'career-profile-repair',
   'job-location-consolidation-confirmation', 'job-role-audit', 'job-role-screen-batch', 'job-role-screen-page', 'job-role-snippet-screen-batch', 'job-query-rewording', 'job-scoring', 'job-gap-review', 'application-edit-recurrence',

@@ -188,6 +188,11 @@ function lastIndexOfRegex(text, regex) {
   return index;
 }
 
+export const CANDIDATE_AGENT_AFTER = /^\s+by\s+(?:me|myself|us|ourselves|our|my|mine|yours\s+truly|(?:this|the)\s+(?:applicant|candidate))(?![\p{L}\p{N}])/iu;
+// A candidate named after the verb in the same sentence ("dispatch rosters I sold", "which we maintained") is the verb's agent.
+const FIRST_PERSON_AFTER = /(?<![\p{L}\p{N}])(?:I|[Ww]e|[Mm]e|[Mm]y|[Mm]ine|[Oo]ur|[Oo]urs|[Aa]pplicant|[Cc]andidate)(?![\p{L}\p{N}])/u;
+const TARGET_SUBJECT_PRESENT_PASSIVE = /\b(?:this|the|your)\s+(?:role|position|job|posting|listing)\s+(?:is|are)\s+(?:\p{L}+ly\s+)?$/iu;
+
 function classifyMention(text, mention) {
   const prefix = clausePrefix(text, mention.start);
   const after = text.slice(mention.end, mention.end + 48);
@@ -209,6 +214,11 @@ function classifyMention(text, mention) {
     if (pronounIndex !== -1 && pronounIndex > personIndex) other = true;
   }
   if (!other && (PRONOUN_OTHER.test(prefix) || ROLE_NOUN_SUBJECT.test(prefix))) other = true;
+  // "... the workflow this position is built around": the target is the subject of a present passive, so
+  // the verb states what the posting is made of, not work the candidate made. Measured 2026-12-08: a
+  // letter's appositive tail read "built" there as the candidate's authorship and was rejected for it.
+  // Unless the passive names the candidate as its agent ("this role is built by me"): that is the candidate's own authorship.
+  if (!other && mention.kind === 'verb' && TARGET_SUBJECT_PRESENT_PASSIVE.test(prefix) && !CANDIDATE_AGENT_AFTER.test(after) && !FIRST_PERSON_AFTER.test(text.slice(mention.end).split(/[.!?;](?:\s|$)/u)[0])) other = true;
   if (!other && GROUP_SUBJECT.test(prefix)) level = 0;
   if (!other && mention.kind === 'noun' && DETERMINER_BEFORE_NOUN.test(prefix) && !SELF_FRAME_BEFORE_NOUN.test(prefix)) other = true;
   mention.level = level;
@@ -238,8 +248,17 @@ function contentTokens(sentence, mentions, ctx) {
   return ctx.meaningful(sentence).filter(token => !mentionWords.has(token));
 }
 
+// Two families are joined here beyond plural, -ed and -ing, measured 2026-12-08 on the
+// letter's recorded rejections: a noun made with -ment is one family with its verb
+// (deployment/deployed), and the written-out "application" with its everyday short form
+// "app". A letter that says "built web applications ... and their deployment" for a quote's
+// "Built a web app ... deployed on any VM" shared one word with it, so the authorship the quote
+// states was reported as stated by no quote about the same work. Neither join pairs two words
+// that name different work.
 const lightStem = token => {
   let word = String(token).toLowerCase();
+  if (/^applications?$/u.test(word)) return 'app';
+  if (word.length > 7 && word.endsWith('ment')) word = word.slice(0, -4);
   if (word.length > 4) word = word.replace(/(?:ing|ed)$/u, '');
   if (word.length > 3) word = word.replace(/(?:es|s|e)$/u, '');
   return word;
@@ -504,7 +523,8 @@ export function namedTermFindings(sentence, bodies, ctx) {
     } else if (core || standaloneBoundary) {
       open = null;
     }
-    clauseInitial = /[.!?;:]$/u.test(trail) || standaloneBoundary;
+    // A colon does not open a sentence: a capitalized word after "...: Kafka" is a name, not a sentence-initial capital.
+    clauseInitial = /[.!?;]$/u.test(trail) || standaloneBoundary;
     if (/,$/u.test(trail) && open) open = null;
   }
   const seen = new Set();

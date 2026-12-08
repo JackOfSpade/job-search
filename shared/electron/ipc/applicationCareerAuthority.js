@@ -1,4 +1,4 @@
-import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED, isCareerSkillIndexEligible, projectLegacyCareerProfile, unlinkedAchievementRoleLinks, vettedCareerSkillInventory } from './careerSnapshot.js';
+import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED, careerIdentityContacts, isCareerSkillIndexEligible, projectLegacyCareerProfile, unlinkedAchievementRoleLinks, vettedCareerSkillInventory } from './careerSnapshot.js';
 import { expectedExactlyClause } from './hostOwnedText.js';
 import { verifyCareerCleanText } from './careerCleanLayer.js';
 import { authorityDigest as digest, canonicalAuthorityValue as canonical } from './applicationAuthorityWorkflow.js';
@@ -217,7 +217,7 @@ export function buildApplicationCareerAuthority(snapshot) {
   // whose evidence actually matched this job. The authority selection phase
   // ranks education records from exhaustive requirement matches instead.
   const identity = deepFreeze({
-    name: String(profile.identity?.name || ''), contact: Object.freeze([...(profile.identity?.contacts || [])].map(String)),
+    name: String(profile.identity?.name || ''), contact: Object.freeze(careerIdentityContacts(profile)),
   });
   const roles = sourceRoles(profile);
   const authority = {

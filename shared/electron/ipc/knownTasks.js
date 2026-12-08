@@ -13,6 +13,7 @@
 export const KNOWN_TASKS = new Set([
   'career-profile-compile',
   'career-profile-compile-edit',
+  'career-profile-active-context-scan',
   'career-profile-clean',
   'career-profile-audit-completeness',
   'career-profile-audit-grounding',

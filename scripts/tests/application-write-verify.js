@@ -277,7 +277,9 @@ export default [
       assert.equal(WRITE_VERIFY_BRIEF.includes('Lead with the strongest true evidence.'), false, 'the evidence-first sentence is gone');
       assert.equal(WRITE_VERIFY_BRIEF.includes('The letter adds what the quoted evidence states beyond the résumé.'), false);
       assert.match(WRITE_VERIFY_JUDGE_RUBRIC, /the letter argues rather than lists/u, 'the panel that picks the draft rewards the same structure');
-      assert.ok(WRITE_VERIFY_JUDGE_RUBRIC.includes('states its full point in its first one or two sentences'), 'the panel rewards point-first paragraphs');
+      assert.ok(WRITE_VERIFY_JUDGE_RUBRIC.includes('opens on its point in general terms'), 'the panel rewards point-first paragraphs, as the brief asks since 2026-12-01');
+      assert.ok(WRITE_VERIFY_JUDGE_RUBRIC.includes('then reveals the proof'), 'the panel rewards proof that reveals the specifics');
+      assert.equal(WRITE_VERIFY_JUDGE_RUBRIC.includes('states its full point'), false, 'the full-point wording the brief dropped on 2026-12-01 is gone from the panel');
       assert.ok(WRITE_VERIFY_JUDGE_RUBRIC.includes('opens on evidence or only on what the role needs'), 'the panel marks evidence-first paragraphs down');
       assert.ok(WRITE_VERIFY_JUDGE_RUBRIC.includes("a closing of stock courtesy rather than the letter's own argument"), 'the panel marks a courtesy close down');
       assert.ok(WRITE_VERIFY_JUDGE_RUBRIC.includes("a close that brings new proof, recaps examples the body already gave without drawing a lesson from them, rests on a maxim any applicant could write, or passes a verdict on the candidate, in the third person or as self-praise, instead of closing in the writer's own voice on what the body's proof taught them and how it applies to this job"), 'the panel marks a new-proof, example-recap or self-verdict close down, and asks the close to say what the proof means for this job');
@@ -1068,6 +1070,14 @@ export default [
       assert.ok(!prompt.includes('85–100%') && !prompt.includes('drafting targets'));
       assert.ok(projectHeavy.maxCharacters !== roleHeavy.maxCharacters);
       assert.ok(projectHeavy.maxBullets < roleHeavy.maxBullets);
+      // Measured 2026-12-08: the maximum counts sub-bullets, and the line says so and prices a bullet's lost line room.
+      assert.equal(roleHeavy.maxBullets, 10);
+      assert.equal(writeVerifyLengthBudgetForStructure({ roles: 5, education: 1, skillsRows: 3, projects: 0 }).maxBullets, 8);
+      for (const scope of ['resume', null]) {
+        const writerPrompt = writeVerifyPrompt({ stage: 'write', state: { ...initialWriteVerifyState(1), ordinal: 0 }, sourcePrompt: 'SOURCE', posting: '', hand: '', envelope: {}, documentScope: scope });
+        assert.ok(writerPrompt.includes('A sub-bullet counts toward the bullet maximum in MEASURED RÉSUMÉ CAPACITY'), `writer prompt (${scope}) ties sub-bullets to the bullet maximum`);
+      }
+      assert.ok(prompt.includes('up to 10 bullets') && prompt.includes('A sub-bullet counts as a bullet toward the maximum') && prompt.includes('about 150 characters of room'));
       // At most one Personal Projects entry, and only from unlinked projects.
       const variants = writeVerifyLengthBudgets({ education: [{}], skills: [{}, {}, {}], projects: [{}, {}, { roleId: 'r1' }] }, [{}, {}, {}]);
       assert.deepEqual(variants, [roleHeavy, writeVerifyLengthBudgetForStructure({ roles: 3, education: 1, skillsRows: 1, projects: 1 })]);

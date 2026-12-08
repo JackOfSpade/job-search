@@ -336,7 +336,7 @@ async function runEditProtocol({
       const pageIndex = options.hints?.pageIndex ?? 0;
       log.calls.push({ task: options.task, phase, prompt, options, pageIndex });
       let candidates;
-      if (options.task === 'career-profile-compile') {
+      if (options.task === 'career-profile-compile' || options.task === 'career-profile-active-context-scan') {
         const compiled = compile ? compile(corpus, pageIndex, prompt, options) : pageTransport(validProfile(corpus));
         if (!Array.isArray(compiled)) return compiled;
         candidates = compiled;

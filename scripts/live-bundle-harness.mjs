@@ -7,6 +7,16 @@
 //   node scripts/live-bundle-harness.mjs --job <input.json> [--job <input.json>] [--candidates N] [--max-minutes 240]
 //     [--out tmp/claude-e2e/runs/<name>] [--retry <jobId>] [--ephemeral]
 //
+// Seeding: the throwaway profile gets a read-only copy of the owner's CURRENT approved
+// career snapshots, from the same place the Job Board reads them: the shared folder
+// <appData>/infinite-canvas-shared/career-snapshot-store, which the app rebuilds from
+// BigQuery at start (shared/electron/main.js openJobAppBigQueryFolders). The harness opens
+// that store the way scripts/application-improvement-state.mjs does (a running app's
+// folder is used as is and left to that app; otherwise it is rebuilt from BigQuery and
+// released again), then copies it. The old infinite-canvas folder is stale (2026-11-21).
+// A job input's documentScope ('resume', 'cover-letter', ...) is passed to the queue call.
+// The app is launched from the repo root resolved from this file, so any cwd works.
+//
 // Build first (npm run build:compile). An arm under test is set with
 // INFINITE_CANVAS_STAGE_PROFILES='<stage>=<model>:<effort>,...' (honored only
 // because the harness sets INFINITE_CANVAS_E2E=1). The run copies its --job
@@ -17,9 +27,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron as electron } from 'playwright';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { assertDurableOutDir, createRunJournal, takeEphemeralFlag } from './ai-test-journal.mjs';
 
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const [argv, allowEphemeral] = takeEphemeralFlag(process.argv.slice(2));
 const option = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : fallback; };
 const jobInputs = argv.flatMap((arg, i) => (arg === '--job' ? [argv[i + 1]] : []));
@@ -29,8 +41,8 @@ if (!jobInputs.length && !retryIds.length) throw new Error('Pass at least one --
 const candidateCount = option('candidates') ? Number(option('candidates')) : undefined;
 const maxMs = Number(option('max-minutes', '240')) * 60_000;
 const stamp = new Date().toISOString().replace(/[:.]/gu, '-');
-const runRoot = path.resolve(option('out', path.join('tmp', 'claude-e2e', 'runs', stamp)));
-const realUserData = path.join(os.homedir(), 'Library', 'Application Support', 'infinite-canvas');
+const runRoot = path.resolve(option('out', path.join(repoRoot, 'tmp', 'claude-e2e', 'runs', stamp)));
+const appSupport = path.join(os.homedir(), 'Library', 'Application Support');
 const userDataDir = path.join(runRoot, 'profile');
 const canvasDir = path.join(runRoot, 'canvas');
 const canvasFilePath = path.join(canvasDir, 'Live Test.json');
@@ -40,8 +52,54 @@ const arm = process.env.INFINITE_CANVAS_STAGE_PROFILES || 'production (no stage 
 
 await fs.mkdir(userDataDir, { recursive: true, mode: 0o700 });
 await fs.mkdir(canvasDir, { recursive: true, mode: 0o700 });
-// Read-only use of the approved career snapshots; nothing is written back to the real profile.
-await fs.cp(path.join(realUserData, 'career-snapshot-store'), path.join(userDataDir, 'career-snapshot-store'), { recursive: true });
+/**
+ * The current approved career snapshot store, as the Job Board itself sees it: the
+ * shared folder, opened from BigQuery unless a running app already holds it. Copied
+ * into the throwaway profile; nothing is written back (a folder this call rebuilt is
+ * released again, which pushes nothing new because nothing changed).
+ */
+async function seedCareerSnapshotStore(destination) {
+  const sharedRoot = path.join(appSupport, 'infinite-canvas-shared');
+  const sharedStore = path.join(sharedRoot, 'career-snapshot-store');
+  let client = null;
+  let store = null;
+  let release = async () => {};
+  try {
+    const { bigQueryMirrorDisabledByEnv } = await import('../shared/electron/bigquery/bigQueryMirror.js');
+    if (bigQueryMirrorDisabledByEnv() || !existsSync(sharedRoot)) throw new Error('BigQuery stores are disabled or the shared folder is missing');
+    const { configureBigQueryOutbox } = await import('../shared/electron/bigquery/bigQueryOutbox.js');
+    const { jobAppBigQueryFolders, openBigQueryFolder, releaseBigQueryFolder } = await import('../shared/electron/bigquery/bigQueryFolderStore.js');
+    const { isAppRunning } = await import('../shared/electron/ipc/appPresence.js');
+    const { getBigQueryClient } = await import('../shared/electron/bigquery/bigQueryClient.js');
+    configureBigQueryOutbox({ root: sharedRoot, app: 'live-bundle-harness' });
+    client = getBigQueryClient();
+    const spec = jobAppBigQueryFolders({ sharedRoot, userData: path.join(appSupport, 'Job Board') }).find(item => item.store.endsWith('/career-snapshot-store'));
+    const info = await openBigQueryFolder(spec, { client, app: 'live-bundle-harness', log: line => console.error(line) });
+    store = { source: `bigquery:${info.source}`, files: info.files };
+    release = () => releaseBigQueryFolder(spec, { client, otherAppRunning: () => ['job-search', 'job-board'].some(role => isAppRunning(sharedRoot, role)), log: line => console.error(line) });
+  } catch (error) {
+    // A failed open is not released: a push could send a half-built folder to BigQuery. Any lease it took
+    // names this process, so it lapses when the harness exits, and the next open redoes a partial rebuild.
+    // Only a folder an app already materialized is an acceptable substitute, and it is reported loudly.
+    if (!existsSync(sharedStore)) throw new Error(`No current career snapshot store: ${error?.message || error}`);
+    console.error(`WARNING: BigQuery open failed (${error?.message || error}); using the shared folder on disk as is.`);
+    store = { source: 'shared folder on disk (BigQuery open failed)', files: null };
+  }
+  try {
+    await fs.cp(sharedStore, destination, { recursive: true });
+    const names = await fs.readdir(path.join(destination, 'career-snapshots')).catch(() => []);
+    // The newest approved snapshot by its own approvedAt (file times are the rebuild time).
+    const approved = [];
+    for (const name of names) {
+      try { approved.push({ id: name.replace(/\.json$/u, ''), at: String(JSON.parse(await fs.readFile(path.join(destination, 'career-snapshots', name), 'utf8')).approvedAt || '') }); } catch { /* unreadable file */ }
+    }
+    approved.sort((a, b) => a.at.localeCompare(b.at));
+    return { ...store, snapshots: names.length, newestApprovedSnapshotId: approved.at(-1)?.id ?? null, newestApprovedAt: approved.at(-1)?.at ?? null, snapshotIds: approved.map(item => item.id) };
+  } finally {
+    await release().catch(error => console.error(`Could not release the career snapshot store: ${error?.message || error}`));
+  }
+}
+const seeded = await seedCareerSnapshotStore(path.join(userDataDir, 'career-snapshot-store'));
 if (!(await fs.stat(canvasFilePath).catch(() => null))) {
   await fs.writeFile(canvasFilePath, JSON.stringify({ schemaVersion: 1, nodes: [], edges: [], drawings: [] }), { mode: 0o600 });
 }
@@ -74,13 +132,14 @@ for (const [key, value] of Object.entries(process.env)) {
 env.INFINITE_CANVAS_E2E = '1';
 env.INFINITE_CANVAS_E2E_BACKGROUND = '1';
 
+log({ event: 'career-snapshot-store-seeded', ...seeded, snapshotIds: undefined });
 log({ event: 'launching', runRoot, canvasFilePath, jobs: localInputs, sourceInputs: jobInputs, arm, candidateCount: candidateCount ?? 'default' });
 const journal = createRunJournal({
   tool: 'live bundle harness', task: 'application bundles', label: arm, outDir: runRoot, exitOnSignal: false,
   command: `INFINITE_CANVAS_STAGE_PROFILES=${process.env.INFINITE_CANVAS_STAGE_PROFILES || ''} node scripts/live-bundle-harness.mjs ${argv.join(' ')}`,
   facts: { Jobs: jobInputs.length + retryIds.length, Candidates: candidateCount ?? 'default' },
 });
-const app = await electron.launch({ args: ['.', `--user-data-dir=${userDataDir}`], env, timeout: 180_000 });
+const app = await electron.launch({ args: [repoRoot, `--user-data-dir=${userDataDir}`], env, timeout: 180_000 });
 const child = app.process();
 child.stderr?.on('data', chunk => fs.appendFile(path.join(runRoot, 'electron-stderr.log'), chunk).catch(() => {}));
 child.stdout?.on('data', chunk => fs.appendFile(path.join(runRoot, 'electron-stdout.log'), chunk).catch(() => {}));
@@ -142,6 +201,10 @@ try {
    // A job the app refuses to queue (for example an unverified official posting) is skipped, not fatal.
    try {
     const input = JSON.parse(await fs.readFile(inputPath, 'utf8'));
+    // The input pins a snapshot; say so when it is not the owner's current one (or is missing from the store).
+    if (input.careerSnapshotId !== seeded.newestApprovedSnapshotId) {
+      log({ event: 'snapshot-not-newest', input: path.basename(inputPath), pinned: input.careerSnapshotId, inStore: seeded.snapshotIds.includes(input.careerSnapshotId), newest: seeded.newestApprovedSnapshotId });
+    }
     // Generate now requires a fresh official-posting lookup before queueing.
     const prepared = await page.evaluate(value => window.electronAPI.prepareOfficialPostingForGeneration(value),
       { job: input.job, nodeId: input.nodeId, cardId: input.nodeId, manualAiRunId: `harness-${Date.now()}` });
@@ -152,7 +215,7 @@ try {
     const args = {
       resolutionId,
       nodeId: input.nodeId, canvasFilePath, priorLocalApplicationId: null, transport: 'paste', job: input.job,
-      careerSnapshotId: input.careerSnapshotId, additionalNotes: input.additionalNotes || '',
+      careerSnapshotId: input.careerSnapshotId, ...(input.documentScope ? { documentScope: input.documentScope } : {}), additionalNotes: input.additionalNotes || '',
       reasoning: input.reasoning, matchScore: input.matchScore,
       ...(candidateCount ? { candidateCount } : {}),
     };

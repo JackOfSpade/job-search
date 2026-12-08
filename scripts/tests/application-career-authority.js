@@ -1,6 +1,6 @@
 import { assert } from './testHelpers.js';
 import fs from 'node:fs';
-import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED } from '../../shared/electron/ipc/careerSnapshot.js';
+import { approvedCareerEvidenceCatalog, CAREER_SNAPSHOT_STATUS_APPROVED, careerIdentityContacts, projectApprovedCareerSnapshotForApplication } from '../../shared/electron/ipc/careerSnapshot.js';
 import { authorityAchievementRoleId, authorityCareerQuotes, buildApplicationCareerAuthority, resolveAuthorityEvidence, resolveAuthorityProject, resolveAuthorityRole, resolveAuthoritySkill, validateAuthorityCertificationEvidence, validateAuthorityEducationEvidence, validateAuthorityIdentityAndLocation, validateAuthorityProjectEvidence, validateAuthorityRoleEvidence, validateAuthoritySkillGroup } from '../../shared/electron/ipc/applicationCareerAuthority.js';
 import { assemblePasteApplicationResult, assertAuthorityDraftSelection, assertFrozenEvidencePlan } from '../../apps/job-board/electron/ipc/pasteApplicationAssembly.js';
 import { APPLICATION_QUALITY_CHECKLIST_VERSION, __localAiApplicationOutputTelemetryForTests } from '../../apps/job-board/electron/ipc/localAiApplication.js';
@@ -31,6 +31,26 @@ const lostLinkSnapshot = () => {
 };
 
 export default [{
+  name: 'Application career authority: a header line filed as other evidence is a contact; other evidence elsewhere is not',
+  run() {
+    const value = snapshot();
+    value.profile.identity = { name: 'Ada', contacts: ['ada@example.test', '555-0100'], evidenceSegmentIds: ['h1', 'h2', 'h3'] };
+    value.profile.otherEvidence = [
+      { id: 'o-home', kind: 'candidate-location', label: 'Lakeview, Ontario', text: 'Lakeview, Ontario', evidenceSegmentIds: ['h3'] },
+      { id: 'o-campus', kind: 'education-location', label: 'Toronto', text: 'Toronto', evidenceSegmentIds: ['h9'] },
+      { id: 'o-mixed', kind: 'note', label: 'Mixed', text: 'Mixed', evidenceSegmentIds: ['h1', 'h9'] },
+    ];
+    const authority = buildApplicationCareerAuthority(value);
+    assert(JSON.stringify(authority.identity.contact) === JSON.stringify(['ada@example.test', '555-0100', 'Lakeview, Ontario']), `header-only evidence joins the contacts after them: ${JSON.stringify(authority.identity.contact)}`);
+    validateAuthorityIdentityAndLocation(authority, { name: 'Ada', contact: ['ada@example.test', '555-0100', 'Lakeview, Ontario'] }, 'r1', 'Lakeview');
+    let refused = false;
+    try { validateAuthorityIdentityAndLocation(authority, { name: 'Ada', contact: ['ada@example.test', '555-0100'] }, 'r1', 'Lakeview'); } catch { refused = true; }
+    assert(refused, 'leaving the header line out is still an identity mismatch');
+    const shown = projectApprovedCareerSnapshotForApplication(value).split('\n').filter(line => line.startsWith('- Contact: ')).map(line => line.slice('- Contact: '.length));
+    assert(JSON.stringify(shown) === JSON.stringify(authority.identity.contact), `the writer is shown exactly the contacts the identity check expects, in order: ${JSON.stringify(shown)}`);
+    assert(JSON.stringify(careerIdentityContacts({ identity: { contacts: ['a'] }, otherEvidence: value.profile.otherEvidence })) === '["a"]', 'an identity with no cited segments adds nothing');
+  },
+}, {
   name: 'Application career authority: a lost role link is recovered from the role block, for that role only',
   run() {
     const authority = buildApplicationCareerAuthority(lostLinkSnapshot());

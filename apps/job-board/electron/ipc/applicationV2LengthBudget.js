@@ -7,7 +7,12 @@ export function writeVerifyLengthBudgetForStructure({ roles, education, skillsRo
   // row consumes space before prose; the fit gate remains the final authority.
   const capacity = Math.max(300, 1780 - 30 * roles - 25 * education - 65 * skillsRows - 25 * projects);
   const maxCharacters = Math.round(capacity / 10) * 10;
-  const maxBullets = Math.max(2, Math.min(11, 11 - projects - Math.max(0, roles - 3)));
+  // Bullets and sub-bullets together. Measured 2026-12-08 on 165 production résumé-only convert answers
+  // (95 before sub-bullets, 70 after): one-page overflow was 0/7 at 9 bullets, 7/56 at 10, 13/66 at 11,
+  // 11/26 at 12 and 7/10 at 13. A sub-bullet costs a bullet (about 150 characters of lost line room each,
+  // logistic fit on characters plus bullet count), and writers had counted only top-level bullets against
+  // the old maximum of 11, so the cap is now 10 for the three-role structure and includes sub-bullets.
+  const maxBullets = Math.max(2, Math.min(10, 10 - projects - Math.max(0, roles - 3)));
   return { structure: { roles, education, skillsRows, projects }, maxCharacters, maxBullets };
 }
 

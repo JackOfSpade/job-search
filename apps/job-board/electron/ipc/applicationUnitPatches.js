@@ -46,7 +46,10 @@ export function applicationUnitRegistry(documents) {
       seen.add(id);
       const fields = Object.fromEntries(meta.fields.filter(field => Object.hasOwn(entry, field)).map(field => [field, structuredClone(entry[field])]));
       const role = meta.kind === 'bullet' ? (Array.isArray(documents?.resume?.roles) ? documents.resume.roles : []).find(role => Array.isArray(role?.bullets) && role.bullets.includes(entry)) : null;
-      rows.push({ id, kind: meta.kind, doc: meta.doc, ...(role ? { roleId: role.id } : {}), fields });
+      // parentId is structure, not an editable field: it stays out of fields
+      // (and so out of unit digests) but lets a patch see and keep sub-bullets.
+      const parentId = meta.kind === 'bullet' && nonblank(entry.parentId) ? entry.parentId : null;
+      rows.push({ id, kind: meta.kind, doc: meta.doc, ...(role ? { roleId: role.id } : {}), ...(parentId ? { parentId } : {}), fields });
     }
   }
   // A résumé-only job's documents have no letter to require these of.
@@ -114,12 +117,22 @@ export function mergeUnitPatches(documents, patches, { open = [], registry = app
     const meta = metadata(row.kind), at = location(next, row);
     if (patch.op === 'remove') {
       if (row.kind === 'thesis' || meta.slot === 'primary') { add('floor', id, i, `patches[${i}] cannot remove unit ${own(id)}.`); continue; }
-      if ((row.kind === 'bullet' || row.kind === 'paragraph') && at.array.length <= 1) {
-        add('floor', id, i, `patches[${i}] removes unit ${own(id)}, the last ${row.kind === 'bullet' ? `bullet of role ${own(row.roleId)}` : 'paragraph of the letter'}; a role keeps at least one bullet and the letter at least one paragraph, so set this unit's text and evidence instead.`); continue;
+      // A removed bullet takes its sub-bullets with it: a sub-bullet only makes
+      // sense under its parent, and a dangling parentId fails the gate.
+      const children = row.kind === 'bullet' ? at.array.filter(unit => unit?.parentId === id).map(unit => unit.id) : [];
+      if ((row.kind === 'bullet' || row.kind === 'paragraph') && at.array.length - children.length <= 1) {
+        add('floor', id, i, `patches[${i}] removes unit ${own(id)}, the last ${row.kind === 'bullet' ? `bullet of role ${own(row.roleId)}${children.length ? ' (its sub-bullets go with it)' : ''}` : 'paragraph of the letter'}; a role keeps at least one bullet and the letter at least one paragraph, so set this unit's text and evidence instead.`); continue;
       }
       if (meta.slot) delete at.object[at.field];
       else at.array.splice(at.index, 1);
-      if (row.kind === 'bullet') removedBullets.push({ id, index: i });
+      if (row.kind === 'bullet') {
+        removedBullets.push({ id, index: i });
+        for (const child of children) {
+          const childIndex = at.array.findIndex(unit => unit?.id === child);
+          if (childIndex >= 0) at.array.splice(childIndex, 1);
+          removedBullets.push({ id: child, index: i });
+        }
+      }
       continue;
     }
     const beforeErrors = errors.length;
