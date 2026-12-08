@@ -694,6 +694,22 @@ export function useCoordinatorRun({
     if (!canvasFilePath) return outcome('not-ready', { error: 'Save the canvas before resuming a Coordinator.' });
     const offered = requested || resumeOffer;
     if (!isOwnIncompleteOffer(offered, id)) return outcome('not-found');
+    if (!finishWithSavedListings) {
+      const frozen = frozenResumeMembers(offered, live);
+      const selected = coordinatorUnionSources(frozen);
+      const loginIds = getJobAuthPreflightSourceIds(ids => ids.filter(platformId => selected.includes(platformId)));
+      const notLoggedIn = (await Promise.all(loginIds.map(async platformId => {
+        try {
+          const status = await window.electronAPI.checkJobPlatformAuth?.({ platformId });
+          return status?.connected ? null : (JOB_SOURCE_BY_ID[platformId]?.name || platformId);
+        } catch { return JOB_SOURCE_BY_ID[platformId]?.name || platformId; }
+      }))).filter(Boolean);
+      if (notLoggedIn.length > 0) {
+        const error = `Sign in to ${notLoggedIn.join(', ')} in Settings → Job Platform Logins before resuming. The saved search was kept and nothing was started.`;
+        addToast({ title: 'Log In Before Resume', description: error, type: 'warning' });
+        return outcome('not-ready', { error, reason: 'platform-login-required' });
+      }
+    }
     EventLogger.log(`[JobCoordinator][${id}] Resume requested run=${offered.runId} finishWithSavedListings=${finishWithSavedListings === true}`);
     const priorState = live.hubState === 'done' ? 'done' : 'empty';
     const cancelled = epoch.start();
@@ -728,6 +744,20 @@ export function useCoordinatorRun({
       const { identity, payload: base } = await buildResumePayload({
         coordinatorId: id, canvasFilePath, manualAiRunId, offer, snapshots, operationAuthority: null, finishWithSavedListings,
       });
+      if (!finishWithSavedListings && base.enabledSourceIds?.length) {
+        const loginIds = getJobAuthPreflightSourceIds(ids => ids.filter(platformId => base.enabledSourceIds.includes(platformId)));
+        const notLoggedIn = (await Promise.all(loginIds.map(async platformId => {
+          try {
+            const status = await window.electronAPI.checkJobPlatformAuth?.({ platformId });
+            return status?.connected ? null : (JOB_SOURCE_BY_ID[platformId]?.name || platformId);
+          } catch { return JOB_SOURCE_BY_ID[platformId]?.name || platformId; }
+        }))).filter(Boolean);
+        if (notLoggedIn.length > 0) {
+          const error = `Sign in to ${notLoggedIn.join(', ')} in Settings → Job Platform Logins before resuming. The saved search was kept and nothing was started.`;
+          addToast({ title: 'Log In Before Resume', description: error, type: 'warning' });
+          return outcome('not-ready', { error, reason: 'platform-login-required' });
+        }
+      }
       if (identity.careerSnapshotId !== offer.careerSnapshotId) {
         failRun('This saved search belongs to different career data than its saved Job Searches. Its checkpoint was kept.', priorState);
         return outcome('superseded', { error: 'Snapshot set mismatch.' });
@@ -812,7 +842,7 @@ export function useCoordinatorRun({
       releaseTransientState(priorState, cancelled);
       void refreshResumeOffer();
     }
-  }, [canvasFilePath, cards, data, epoch, failRun, getNode, guard, id, jobRunIdRef, moduleRunQueue, operation, refreshResumeOffer, releaseTransientState, resetInFlightSourceCards, resumeOffer, settleSearch, updateGlobal, write]);
+  }, [addToast, canvasFilePath, cards, data, epoch, failRun, getNode, guard, id, jobRunIdRef, moduleRunQueue, operation, refreshResumeOffer, releaseTransientState, resetInFlightSourceCards, resumeOffer, settleSearch, updateGlobal, write]);
 
   /**
    * Stop a saved run that gathered no listings. There is nothing to finish with, so its checkpoint

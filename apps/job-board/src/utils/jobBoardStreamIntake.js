@@ -157,15 +157,13 @@ export function jobBoardRebuildDelayMs({ behind = false, canBuild = false, strea
 }
 
 /**
- * Refilling a Board the person emptied (owner decision 2026-12-04). Cards
- * otherwise never arrive on their own: new ones wait in the reserve until
- * Bring in. But a Board whose every visible card was deleted has no order to
- * keep, so it fills itself: the reserve comes in, the hidden rows' space is
- * freed at once if the Board is full (an urgent text trim), and listings read
- * from then on become cards directly, until the Board is full again.
+ * Refilling a Board the person emptied. Cards otherwise wait in the reserve
+ * until Bring in. An empty Board has no shown ordering to preserve, so it
+ * brings in its reserve and frees hidden-row space if full, then continues
+ * adding cards until full again.
  *
  * `autoFill` is the saved state ({ since, sawRoom } or null). It starts when
- * the settled Board shows no card and has a reserve or is full; `sawRoom`
+ * the settled Board has no cards and has a reserve or is full; `sawRoom`
  * records that it has had room since, and the next time it is full the
  * refill ends (a Board emptied while full first has to make room).
  * Returns { autoFill, changed, holdReserve, bringIn, urgentTrim }.

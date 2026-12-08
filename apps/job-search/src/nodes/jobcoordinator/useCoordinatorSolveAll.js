@@ -14,6 +14,8 @@ import {
   canAutomaticallyResolveJobSourceWarning, isJobSourceWarningGating,
 } from '../../../../../shared/src/utils/jobSourceWarningPolicy';
 import { EventLogger } from '../../../../../shared/src/utils/EventLogger';
+import { JOB_SOURCE_BY_ID } from '../../../../../shared/src/utils/constants';
+import { getJobAuthPreflightSourceIds } from '../../utils/jobAuthPreflight';
 
 /** One request, one terminal reply, correlated by request id. Unanswered means no card was listening. */
 export function requestSolve(hubId, sourceId, { auto = false } = {}) {
@@ -91,8 +93,6 @@ export function useCoordinatorSolveAll({
   const drive = useCallback(async (automaticCodes = null) => {
     if (runningRef.current || isJobWorkflowDeletionPending(id)) return;
     if (getNode(id)?.data?.hubState !== 'sources-ready' || guard.active) return;
-    ensureBlockedSourceCards(scrapeWarningsRef.current, sourceIds);
-
     // In the run's own source order, one entry per source.
     const blocked = [];
     for (const sourceId of sourceIds) {
@@ -112,6 +112,25 @@ export function useCoordinatorSolveAll({
       });
       return;
     }
+
+    // Solve All can touch any selected source, so require verified sessions
+    // for the whole run before dispatching even the first card action.
+    const loginIds = getJobAuthPreflightSourceIds(ids => ids.filter(sourceId => sourceIds.includes(sourceId)));
+    const notLoggedIn = (await Promise.all(loginIds.map(async platformId => {
+      try {
+        const status = await window.electronAPI?.checkJobPlatformAuth?.({ platformId });
+        return status?.connected ? null : (JOB_SOURCE_BY_ID[platformId]?.name || platformId);
+      } catch { return JOB_SOURCE_BY_ID[platformId]?.name || platformId; }
+    }))).filter(Boolean);
+    if (notLoggedIn.length > 0) {
+      if (!automaticCodes) addToast({
+        title: 'Log In Before Solve All',
+        description: `Sign in to ${notLoggedIn.join(', ')} in Settings → Job Platform Logins, then try again. No sources were started.`,
+        type: 'warning',
+      });
+      return;
+    }
+    ensureBlockedSourceCards(scrapeWarningsRef.current, sourceIds);
 
     runningRef.current = true;
     abortRef.current = false;

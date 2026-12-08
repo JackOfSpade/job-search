@@ -29,7 +29,7 @@ import { beginOfficialPostingPreparation, getOfficialPostingPreparation } from '
 import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { logJobTreeRelayout } from '../../../../shared/src/utils/jobTreeRelayoutLog';
 import { JOB_COMPENSATION_METHOD_VERSION, jobBoardSalaryNeedsRefresh } from '../../../../shared/src/utils/jobCompensationVersion';
-import { hubCardFilter, isJobCardVisible, isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard, jobCardClosedAtMostOfficialSource } from '../../../../shared/src/utils/jobCardFilters';
+import { hubCardFilter, isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard, jobCardClosedAtMostOfficialSource } from '../../../../shared/src/utils/jobCardFilters';
 import { buildJobTreeNodes, computeJobTreeView } from '../../../../shared/src/nodes/jobsearch/buildJobTree';
 import {
   createPrefixedManualAiRunId,
@@ -1714,17 +1714,23 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // A stopped Board with deleted cards whose rows wait for a Combine: it combines on its own (nothing else would start one).
   const [deletionsAwaitCombine, setDeletionsAwaitCombine] = useState(false);
   const deletedNotHeldByCards = useCallback(() => boardDeletedJobKeys(dismissedKeysRef.current, getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id)), [getNodes, id]);
-  // A Board whose every visible card the person deleted refills itself until it is full again (owner decision
-  // 2026-12-04; jobBoardAutoFillStep): the reserve comes in, a full Board frees its hidden rows' space at once,
-  // and new listings become cards directly. Otherwise cards never arrive on their own.
+  // An empty Board may bring in its reserve on the next rebuild; while it has
+  // cards, new listings stay in reserve until the person brings them in.
   const autoFillUrgentTrimRef = useRef(false);
   useEffect(() => {
     const live = getNode(id)?.data;
     if (!live) return;
-    const filter = hubCardFilter({ sourceFilter: live.sourceFilter, scoreThreshold: live.scoreThreshold, showReviewCards: live.showReviewCards });
-    const visibleCards = getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id && isJobCardVisible(node.data, filter)).length;
+    const boardCards = getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id).length;
+    // A legacy refill flag can survive after the Board has filled once. Only
+    // the empty-board transition may start automatic additions; once any card
+    // exists, clear the flag so later listings wait in reserve.
+    if (live.autoFill && boardCards > 0) {
+      autoFillUrgentTrimRef.current = false;
+      updateGlobal(id, { autoFill: null });
+      return;
+    }
     const step = jobBoardAutoFillStep({
-      autoFill: live.autoFill || null, visibleCards, reserve: Number(live.reserveJobCount) || 0,
+      autoFill: live.autoFill || null, visibleCards: boardCards, reserve: Number(live.reserveJobCount) || 0,
       stopped: intakeCapacity?.stopped === true,
       settled: live.hubState === 'done' && !combining && !live.locked && !live.boardCancellation,
     });
