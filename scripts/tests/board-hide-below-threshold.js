@@ -83,6 +83,7 @@ const withoutNewFields = (job) => {
   const copy = { ...job };
   delete copy.boardBestScore;
   delete copy.consolidationOnly;
+  delete copy.listingStreamMark;
   return copy;
 };
 /** The card's identity rows as the Board window sends them (postingVariants or the card itself). */
@@ -250,20 +251,24 @@ export default [
         const pool = { revision: null, filtered: [], scored: [] };
         let offset = 0;
         let pages = 0;
+        let snapshotId = null;
         while (offset !== null) {
-          const page = await board.call('board-intake-candidates', { offset, limit: 2, revision: pool.revision });
+          const page = await board.call('board-intake-candidates', { offset, limit: 2, snapshotId });
           assert.equal(page.success, true);
           assert.notEqual(page.stale, true);
           pool.revision = page.revision;
+          snapshotId = page.snapshotId || null;
           pool.filtered.push(...page.filtered);
           pool.scored.push(...page.scored);
           offset = page.next;
           pages += 1;
+          // A row that arrives mid-read does not change the pages of a read already under way.
+          if (pages === 1) await board.append([soloRow('k9', 77)]);
         }
-        assert.equal(pages, 4, 'seven rows in pages of two');
-        // A page asked for an older revision says so.
-        await board.append([soloRow('k9', 77)]);
-        const stale = await board.call('board-intake-candidates', { offset: 0, revision: pool.revision });
+        assert.equal(pages, 4, 'seven rows in pages of two, all from the snapshot the first page took');
+        assert.equal(snapshotId, null, 'the last page releases its snapshot');
+        // A page asked for a snapshot that is gone (expired, released or unknown) says so, and the reader starts again.
+        const stale = await board.call('board-intake-candidates', { offset: 2, snapshotId: 'gone' });
         assert.equal(stale.stale, true);
         // Into the window's copy, and through the same module input a Combine reads.
         forgetJobBoardIntake(boardId);

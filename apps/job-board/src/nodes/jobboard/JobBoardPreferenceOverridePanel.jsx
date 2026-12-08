@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { JOB_BOARD_PREFERENCE_BRIEF_MAX_LENGTH } from '../../../../../shared/src/utils/jobBoardPreferenceOverride';
 import { BUTTON_CLASS } from './overridePanelClasses';
 
-export function JobBoardPreferenceOverridePanel({ view, busy = false, applying = false, hasSavedJobs = false, onApply, onClear }) {
+export function JobBoardPreferenceOverridePanel({ view, busy = false, applying = false, cancellable = false, hasSavedJobs = false, onApply, onClear, onCancel }) {
   const saved = view?.brief || '';
   const [draft, setDraft] = useState(null);
   // The box holds only what the person applied or typed, and nothing takes effect
@@ -37,7 +37,9 @@ export function JobBoardPreferenceOverridePanel({ view, busy = false, applying =
       )}
       {trimmed !== saved.trim() && (
         <p className="mt-1 text-[9px] leading-snug text-amber-300/70">
-          Not applied yet. Until you press Apply to Board, Combine uses {saved ? 'the preferences applied earlier' : 'each search’s own rules'}.
+          {saved
+            ? `Draft not applied. The saved Board preferences (${saved.length} characters) remain active until you apply this draft.`
+            : 'Not applied yet. Until you press Apply to Board, each search’s own rules stay in use.'}
         </p>
       )}
       {view?.state === 'applied' && counts && (
@@ -55,6 +57,15 @@ export function JobBoardPreferenceOverridePanel({ view, busy = false, applying =
         >
           Apply to Board
         </button>
+        {cancellable && (
+          <button
+            type="button"
+            className={`${BUTTON_CLASS} border-red-400/30 text-red-200 hover:bg-red-400/10`}
+            onClick={() => onCancel?.()}
+          >
+            Cancel check & clear preferences
+          </button>
+        )}
       </div>
     </div>
   );

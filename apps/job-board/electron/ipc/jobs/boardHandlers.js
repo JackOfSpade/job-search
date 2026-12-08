@@ -478,7 +478,7 @@ export function registerBoardHandlers(ctx) {
   // Board-stage call. The shared helper repeats that gate defensively and
   // queues only deterministic ≥75% wording candidates through the existing
   // automatic handoff pool. A false/unclear verdict leaves both cards intact.
-  handleSafe('confirm-job-location-consolidations', async (_event, { jobs, nodeId } = {}, signal) => {
+  handleSafe('confirm-job-location-consolidations', async (event, { jobs, nodeId, manualAiRunId } = {}, signal) => {
     if (!Array.isArray(jobs)) throw new Error('Job location consolidation requires a jobs array.');
     const postingJob = await officialPostingConsumerMap(jobs);
     const result = await confirmSimilarJobLocationPairs(jobs, {
@@ -488,6 +488,11 @@ export function registerBoardHandlers(ctx) {
       memo: locationPairMemo,
       onProgress: ({ completed, total, batch, batchTotal }) => {
         logger.info(`[Jobs][${nodeId}] Location consolidation confirmation ${completed}/${total} pair(s), batch ${batch}/${batchTotal}`);
+        try {
+          event.sender?.send('job-location-consolidation-progress', {
+            nodeId, manualAiRunId, completed, total, batch, batchTotal,
+          });
+        } catch { /* progress is display-only; the confirmation result owns the operation */ }
       },
     });
     if (result.candidateCount > 0) {

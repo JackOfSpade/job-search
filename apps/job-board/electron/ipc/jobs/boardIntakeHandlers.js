@@ -50,6 +50,28 @@ const REEVALUATION_SELECTORS = Object.freeze({
   all: row => ['scored', 'filtered', 'unscored'].includes(row.state),
 });
 
+// A Board preferences read pages through a potentially large saved pool while
+// live intake can keep changing the folded store. Keep one small array of row
+// references so every page belongs to the same revision without rebuilding the
+// full candidate list (and copying every listing body) for each 500-row page.
+const boardCandidateSnapshots = new Map();
+let boardCandidateSnapshotSequence = 0;
+const BOARD_CANDIDATE_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
+const BOARD_CANDIDATE_SNAPSHOT_LIMIT = 12;
+
+function rememberBoardCandidateSnapshot(snapshot) {
+  const now = Date.now();
+  for (const [id, candidate] of boardCandidateSnapshots) {
+    if (candidate.expiresAt <= now) boardCandidateSnapshots.delete(id);
+  }
+  while (boardCandidateSnapshots.size >= BOARD_CANDIDATE_SNAPSHOT_LIMIT) {
+    boardCandidateSnapshots.delete(boardCandidateSnapshots.keys().next().value);
+  }
+  const id = `${now.toString(36)}-${(++boardCandidateSnapshotSequence).toString(36)}`;
+  boardCandidateSnapshots.set(id, { ...snapshot, expiresAt: now + BOARD_CANDIDATE_SNAPSHOT_TTL_MS });
+  return id;
+}
+
 const rejudgeNotBefore = new Map();
 // 14-day expiry of listings that never became cards (boardExpiredRowRecords): at most one pass per Board every 30 minutes.
 const expiryNotBefore = new Map();
@@ -816,50 +838,59 @@ export function registerBoardIntakeHandlers(ctx) {
   // The Board preference override's pool, as the Board read it before cards
   // below 70 were hidden: every listing preferences ruled out (`filtered`) and
   // every scored listing, shown or not (`scored`), in the record's order. Read
-  // in pages; `revision` is the `rows` revision of the first page, and a page
-  // asked for an older one says `stale` so the reader starts again.
-  handleSafe('board-intake-candidates', async (_event, { canvasFilePath, nodeId, offset = 0, limit = BOARD_INTAKE_CANDIDATES_PAGE, revision = null } = {}) => {
+  // in pages from one in-memory row-reference snapshot, so live intake cannot
+  // invalidate later pages or force the reader to rebuild the whole pool.
+  handleSafe('board-intake-candidates', async (_event, { canvasFilePath, nodeId, offset = 0, limit = BOARD_INTAKE_CANDIDATES_PAGE, snapshotId = null } = {}) => {
     const storePath = boardListingStorePath(canvasFilePath, nodeId);
-    if (!storePath) return { success: true, revision: null, filtered: [], scored: [], next: null, total: 0 };
-    await ensureBoardListingStore(storePath);
-    let state = await loadBoardListingState(storePath);
-    let current = { id: state.id, rows: state.rowsRevision };
-    if (revision && (revision.id !== current.id || revision.rows !== current.rows)) return { success: true, stale: true, revision: current };
-    // Rows whose text BigQuery holds come back whole first, once (see writeBackOverridePool), so the
-    // override judges what it judged before and no later read fetches anything.
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const trimmedRows = trimmedInPool(state);
-      if (trimmedRows.length === 0) break;
-      try {
-        await writeBackOverridePool({ storePath, nodeId, rows: trimmedRows });
-      } catch (error) {
-        logger.warn(`[BoardIntake][${nodeId}] listing text could not be fetched from BigQuery: ${error?.message || error}`);
-        return { success: false, error: 'Listing text could not be fetched from BigQuery. The current cards are kept.', code: 'BODY_RESTORE_FAILED' };
-      }
-      state = await loadBoardListingState(storePath);
-      current = { id: state.id, rows: state.rowsRevision };
-      // A reader past its first page started on rows that have changed since: it starts again.
-      if (revision) return { success: true, stale: true, revision: current };
+    if (!storePath) return { success: true, revision: null, snapshotId: null, filtered: [], scored: [], next: null, total: 0 };
+    let snapshot = snapshotId ? boardCandidateSnapshots.get(snapshotId) : null;
+    if (snapshotId && (!snapshot || snapshot.expiresAt <= Date.now() || snapshot.storePath !== storePath || snapshot.nodeId !== nodeId)) {
+      boardCandidateSnapshots.delete(snapshotId);
+      return { success: true, stale: true };
     }
-    if (trimmedInPool(state).length > 0) return { success: false, error: 'Listing text could not be fetched from BigQuery. The current cards are kept.', code: 'BODY_RESTORE_FAILED' };
-    const all = [...state.rows.values()];
-    const sequence = [
-      ...all.filter(row => row.state === 'filtered' && row.job).map(row => ['filtered', row]),
-      ...all.filter(row => row.state === 'scored' && row.job).map(row => ['scored', row]),
-    ];
+    if (!snapshot) {
+      await ensureBoardListingStore(storePath);
+      let state = await loadBoardListingState(storePath);
+      // Rows whose text BigQuery holds come back whole first, once (see
+      // writeBackOverridePool), so the override judges what it judged before.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const trimmedRows = trimmedInPool(state);
+        if (trimmedRows.length === 0) break;
+        try {
+          await writeBackOverridePool({ storePath, nodeId, rows: trimmedRows });
+        } catch (error) {
+          logger.warn(`[BoardIntake][${nodeId}] listing text could not be fetched from BigQuery: ${error?.message || error}`);
+          return { success: false, error: 'Listing text could not be fetched from BigQuery. The current cards are kept.', code: 'BODY_RESTORE_FAILED' };
+        }
+        state = await loadBoardListingState(storePath);
+      }
+      if (trimmedInPool(state).length > 0) return { success: false, error: 'Listing text could not be fetched from BigQuery. The current cards are kept.', code: 'BODY_RESTORE_FAILED' };
+      const all = [...state.rows.values()];
+      const pooled = all.filter(row => (row.state === 'filtered' || row.state === 'scored') && row.job);
+      // Text that could not come back (marked unavailable) is left out of the preference check, and counted.
+      const unavailable = pooled.filter(row => boardJobBodyTrimmed(row.job)).length;
+      const candidateRows = [
+        ...pooled.filter(row => row.state === 'filtered' && !boardJobBodyTrimmed(row.job)).map(row => ['filtered', row]),
+        ...pooled.filter(row => row.state === 'scored' && !boardJobBodyTrimmed(row.job)).map(row => ['scored', row]),
+      ];
+      const revision = { id: state.id, rows: state.rowsRevision };
+      snapshotId = rememberBoardCandidateSnapshot({ storePath, nodeId, sequence: candidateRows, revision, unavailable });
+      snapshot = boardCandidateSnapshots.get(snapshotId);
+    }
+    const sequence = snapshot.sequence;
     const start = Math.max(0, Math.floor(Number(offset) || 0));
     const size = Math.min(BOARD_INTAKE_CANDIDATES_PAGE, Math.max(1, Math.floor(Number(limit) || BOARD_INTAKE_CANDIDATES_PAGE)));
-    // Text that could not come back (marked unavailable) is left out of the preference check.
-    const unavailableKeys = new Set(sequence.slice(start, start + size).filter(([, row]) => boardJobBodyTrimmed(row.job)).map(([, row]) => row.key));
-    const page = sequence.slice(start, start + size).filter(([, row]) => !unavailableKeys.has(row.key));
+    const next = start + size < sequence.length ? start + size : null;
+    if (next === null) boardCandidateSnapshots.delete(snapshotId);
     return {
       success: true,
-      revision: current,
-      filtered: page.filter(([list]) => list === 'filtered').map(([, row]) => boardWindowRow(row)),
-      scored: page.filter(([list]) => list === 'scored').map(([, row]) => boardWindowRow(row)),
-      next: start + size < sequence.length ? start + size : null,
+      revision: snapshot.revision,
+      snapshotId: next === null ? null : snapshotId,
+      filtered: sequence.slice(start, start + size).filter(([list]) => list === 'filtered').map(([, row]) => boardWindowRow(row)),
+      scored: sequence.slice(start, start + size).filter(([list]) => list === 'scored').map(([, row]) => boardWindowRow(row)),
+      next,
       total: sequence.length,
-      ...(unavailableKeys.size > 0 ? { bodyUnavailable: unavailableKeys.size } : {}),
+      ...(start === 0 && snapshot.unavailable > 0 ? { bodyUnavailable: snapshot.unavailable } : {}),
     };
   }, { logTaskRegistration: false });
 

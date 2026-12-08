@@ -208,6 +208,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Board-only safety check for non-identical, high-similarity descriptions.
   // The main process queues its batches on the existing AI handoff worker pool.
   confirmJobLocationConsolidations: (args) => ipcRenderer.invoke('confirm-job-location-consolidations', args),
+  onLocationConsolidationProgress: createListener('job-location-consolidation-progress'),
   bucketJobs: (args) => ipcRenderer.invoke('bucket-jobs', args),
   // Board Combine runs this after global taxonomy validation and before cards
   // are built, so compensation context is still available on the full jobs.

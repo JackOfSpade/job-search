@@ -108,6 +108,35 @@ import {
 
 const ACTIVE_SEARCH_STATES = ACTIVE_JOB_SEARCH_STATES;
 
+const BOARD_COMBINE_PHASE_LABELS = Object.freeze({
+  admission: 'Preparing the Board update…',
+  'board-preferences': 'Applying Board preferences…',
+  'location-consolidation': 'Grouping listings by location…',
+  'official-postings': 'Checking official job postings…',
+  taxonomy: 'Organizing Board cards…',
+  compensation: 'Researching compensation…',
+  'card-build': 'Building Board cards…',
+  'history-preflight': 'Saving listing history…',
+  commit: 'Updating Board cards…',
+  cleanup: 'Finishing the Board update…',
+});
+
+function boardCombineProgressLabel({ trace, queuedRun, researchProgress, compensationProgress }) {
+  if (queuedRun) {
+    const position = Math.max(1, Math.floor(Number(queuedRun.position) || 1));
+    return `Waiting for a Job Search slot${position > 1 ? ` · queue position ${position}` : ''}…`;
+  }
+  if (['board-preferences', 'location-consolidation', 'official-postings'].includes(trace?.phase) && researchProgress?.label) {
+    return researchProgress.label;
+  }
+  const processed = Math.max(0, Math.floor(Number(compensationProgress?.processed) || 0));
+  const total = Math.max(0, Math.floor(Number(compensationProgress?.total) || 0));
+  if (trace?.phase === 'compensation' && total > 0) {
+    return `Researching compensation: ${processed} of ${total} jobs…`;
+  }
+  return BOARD_COMBINE_PHASE_LABELS[trace?.phase] || 'Updating the Board…';
+}
+
 function createManualAiRunId(nodeId) {
   return createPrefixedManualAiRunId('job-board', nodeId);
 }
@@ -181,26 +210,31 @@ function boardBuildTouchesPendingDeletion(boardId, manualResume = null) {
 /**
  * Read the Board preference override's pool (every ruled-out listing and
  * every scored one, those below 70 included) from the app process, page by
- * page, and put it on the Board's intake copy. A page read at a newer rows
- * revision starts the read again; after three such restarts it gives up and
- * the next refresh tries again. Returns true when the pool was kept.
+ * page from one stable saved-store snapshot, and put it on the Board's intake
+ * copy. If that snapshot no longer matches the renderer's latest Board state,
+ * restart the read briefly while intake catches up. Returns true when kept.
  */
 async function loadJobBoardIntakeCandidates(boardId, canvasFilePath) {
   if (!canvasFilePath || !window.electronAPI?.boardIntakeCandidates) return false;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
     const pool = { revision: null, filtered: [], scored: [] };
     let offset = 0;
     let stale = false;
+    let snapshotId = null;
     while (offset !== null) {
-      const page = await window.electronAPI.boardIntakeCandidates({ canvasFilePath, nodeId: boardId, offset, revision: pool.revision });
+      const page = await window.electronAPI.boardIntakeCandidates({ canvasFilePath, nodeId: boardId, offset, snapshotId });
       if (!page?.success) throw new Error(page?.error || 'The Job Board could not read its saved listings.');
       if (page.stale) { stale = true; break; }
       pool.revision = page.revision ?? pool.revision;
+      snapshotId = page.snapshotId || null;
       pool.filtered.push(...(page.filtered || []));
       pool.scored.push(...(page.scored || []));
       offset = Number.isSafeInteger(page.next) ? page.next : null;
     }
-    if (!stale) return setJobBoardIntakeCandidates(boardId, pool);
+    if (!stale && setJobBoardIntakeCandidates(boardId, pool)) return true;
+    // Intake can advance the live Board cache between snapshot capture and
+    // commit. Give its state refresh a moment before taking another snapshot.
+    if (attempt < 7) await new Promise(resolve => setTimeout(resolve, 125));
   }
   return false;
 }
@@ -428,6 +462,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       ...details,
     };
     combineTraceRef.current = next;
+    setCombineResearchProgress(null);
+    setCompensationProgress(null);
     setCombineTrace(next);
   }, []);
   const [emptyReplacementPrompt, setEmptyReplacementPrompt] = useState(null);
@@ -440,6 +476,21 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       const activeRequestId = compensationRequestIdRef.current;
       if (!activeRequestId || payload?.nodeId !== id || payload?.requestId !== activeRequestId) return;
       setCompensationProgress({ processed: payload.processed ?? 0, total: payload.total ?? 0 });
+    });
+  }, [id]);
+
+  useEffect(() => {
+    if (!window.electronAPI?.onLocationConsolidationProgress) return undefined;
+    return window.electronAPI.onLocationConsolidationProgress((payload) => {
+      const active = activeCombineManualAiRunRef.current;
+      if (!active?.runId || payload?.nodeId !== id || payload?.manualAiRunId !== active.runId) return;
+      const completed = Math.max(0, Math.floor(Number(payload.completed) || 0));
+      const total = Math.max(0, Math.floor(Number(payload.total) || 0));
+      const batch = Math.max(0, Math.floor(Number(payload.batch) || 0));
+      const batchTotal = Math.max(0, Math.floor(Number(payload.batchTotal) || 0));
+      setCombineResearchProgress({
+        label: `Checking listing locations: ${completed} of ${total} pairs${batchTotal > 0 ? ` · batch ${batch} of ${batchTotal}` : ''}…`,
+      });
     });
   }, [id]);
 
@@ -1779,8 +1830,10 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           .map(node => ({ key: node.data.listingStreamKey, mark: node.data.listingStreamMark, rows: Array.isArray(node.data.postingVariants) && node.data.postingVariants.length > 0
             ? node.data.postingVariants.map(variant => ({ source: variant.source || node.data.source, company: node.data.company, title: node.data.title, location: variant.location || node.data.location, url: variant.url || node.data.url }))
             : [{ source: node.data.source, company: node.data.company, title: node.data.title, location: node.data.location, url: node.data.url }] }));
-        if (shown.length > 0) void window.electronAPI.recordBoardShownListings({ canvasFilePath, nodeId: id, shown,
-          deletedKeys: Array.isArray(getNode(id)?.data?.dismissedJobKeys) ? getNode(id).data.dismissedJobKeys : [] }).catch(() => {});
+        if (shown.length > 0) {
+          const deletedKeys = Array.isArray(getNode(id)?.data?.dismissedJobKeys) ? getNode(id).data.dismissedJobKeys : [];
+          void window.electronAPI.recordBoardShownListings({ canvasFilePath, nodeId: id, shown, deletedKeys }).catch(() => {});
+        }
       }
       // Board preferences read every saved listing; without them only the cards' listings are held.
       if (intakeOverrideActiveRef.current && !jobBoardIntakeHasCandidates(jobBoardIntakeSnapshot(id))) {
@@ -1960,6 +2013,9 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     const compensationRequestId = `board-compensation:${id}:${entropy}`;
     const combineStartedAt = Date.now();
     combineRunRef.current = combineToken;
+    // Claim cancellation before the potentially long saved-listings read too,
+    // so Cancel can retire the run before AI preference checks begin.
+    const cancelled = epoch.start();
     // Board preferences judge every saved listing, those below 70 included: read them before the build holds its input.
     if (activeJobBoardPreferenceOverride(getNode(id)?.data) && !jobBoardIntakeHasCandidates(jobBoardIntakeSnapshot(id))) {
       let loaded = false;
@@ -1973,6 +2029,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       } finally {
         setPreferenceListingsReading(false);
       }
+      if (cancelled() || combineRunRef.current !== combineToken) return { status: 'cancelled' };
       {
         const candidates = jobBoardIntakeSnapshot(id).candidates;
         const count = byStream => [...(byStream?.values?.() || [])].reduce((sum, rows) => sum + rows.length, 0);
@@ -2007,7 +2064,6 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     };
     combineTraceRef.current = initialTrace;
     setCombineTrace(initialTrace);
-    const cancelled = epoch.start();
     // A dock "Cancel task" aborts the in-flight request before its DOM event
     // reaches this Board. Every user-cancellation exit therefore starts this
     // Board's own exact cancellation while combineRunRef still owns this run,
@@ -3823,6 +3879,10 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   }, [addEdges, addElementsGlobally, addNodes, canvasFilePath, clearBoardChildren, getNode, getNodes, id, setNodes, updateGlobal]);
 
   const preferenceOverrideView = jobBoardPreferenceOverrideView(data);
+  const preferenceCheckCancellable = !data.locked && !finalizingCommittedCombine
+    && (preferenceListingsReading
+      || (combining && combineTrace?.phase === 'board-preferences')
+      || (preferenceOverrideView.state === 'pending' && durableRecoveryActive));
   const handlePreferenceOverrideApply = useCallback(async (brief) => {
     // The first preferences keep a copy of the Board as the searches built it, so clearing them puts it back fast.
     const boardData = getNode(id)?.data;
@@ -3857,6 +3917,25 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     });
     return { status: 'completed' };
   }, [addToast, clearBoardChildren, getEdges, getNodes, handleCombine, id, restorePreferenceBaseline, updateGlobal]);
+  const handlePreferenceOverrideCancel = useCallback(async () => {
+    // Remove the trigger before stopping the run: new intake arriving during
+    // cancellation must not immediately start the same preference evaluation.
+    updateGlobal(id, { jobBoardPreferenceOverride: null });
+    const stopped = await handleCancelRun({ suppressToast: true });
+    if (stopped.status === 'failed') return stopped;
+    await waitForRendererCommitFrame();
+    const live = liveCombineInputs(id, getNodes(), getEdges());
+    if (live.completed.length > 0 && restorePreferenceBaseline()) {
+      addToast({ title: 'Preferences cleared', description: 'The Board was restored without its dismissed cards.', type: 'info' });
+      return { status: 'completed' };
+    }
+    // A baseline exists only for the current app session. After a restart,
+    // clearing the override keeps the exact current card set instead of doing
+    // a fallback rebuild that could change what is on screen.
+    EventLogger.log(`[JobBoard] preference check cancelled; current Board kept id=${id} completedSources=${live.completed.length}`);
+    addToast({ title: 'Preferences cleared', description: 'The preference check stopped. The cards already on the Board were kept.', type: 'info' });
+    return { status: 'completed' };
+  }, [addToast, getEdges, getNodes, handleCancelRun, id, restorePreferenceBaseline, updateGlobal]);
 
   const careerOverrideView = jobBoardCareerOverrideView(data, { localRunId: careerOverrideLocalRunId, locked: !!data.locked });
   const careerCanvasFiles = careerCanvasOpen ? canvasCareerImportCandidates(getNodes()) : [];
@@ -3883,7 +3962,12 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   const boardProgress = normalizeProgress(finalizingCommittedCombine
     ? { label: 'Board updated — finalizing saved recovery cleanup…' }
     : combining
-      ? { label: combineResearchProgress?.label || 'Adding new listings to the Board…' }
+      ? { label: boardCombineProgressLabel({
+        trace: combineTrace,
+        queuedRun: data.queuedModuleRun,
+        researchProgress: combineResearchProgress,
+        compensationProgress,
+      }) }
       : durableRecoveryActive ? { label: 'Finishing the stopped Board build…' } : null, connectedModuleIds.length);
   usePublishJobRunStatus(id, boardWorkRunning ? {
     label: 'Job Board',
@@ -3914,6 +3998,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         notice={intakeNotice || (combining ? null : recoveryError)}
         checking={intakeChecking}
         building={combining}
+        buildingLabel={boardProgress?.label || 'Updating the Board…'}
         behind={boardBehindListings}
         // Stopping a build keeps the cards already on screen; the new set is not finished.
         onStopBuilding={combining && !finalizingCommittedCombine && !data.locked ? () => { void handleCancelRun(); } : null}
@@ -3941,9 +4026,11 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           view={preferenceOverrideView}
           busy={!!data.locked || boardRunVisible || preferenceListingsReading}
           applying={boardRunVisible || preferenceListingsReading}
+          cancellable={preferenceCheckCancellable}
           hasSavedJobs={completedModules.length > 0}
           onApply={handlePreferenceOverrideApply}
           onClear={handlePreferenceOverrideClear}
+          onCancel={() => { void handlePreferenceOverrideCancel(); }}
         />
       </div>
 

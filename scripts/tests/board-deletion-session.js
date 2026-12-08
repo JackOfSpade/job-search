@@ -163,13 +163,13 @@ export default [
       const source = readSource('../../apps/job-board/src/nodes/JobBoardNode.jsx');
       const calls = callArguments(source, 'recordBoardShownListings?.({')
         .concat(callArguments(source, 'window.electronAPI.recordBoardShownListings({'));
-      assert.strictEqual(calls.length, 3, 'there are exactly three recordBoardShownListings calls');
+      assert.strictEqual(calls.length, 4, 'there are exactly four recordBoardShownListings calls (the fourth retries a display receipt a crash left pending)');
       for (const call of calls) {
         assert(/, deletedKeys \}$/.test(call), 'the call passes the local deletedKeys list');
         assert(!call.includes('permanentBoardDeletedKeys'), 'the call is not filtered');
       }
       const full = /const deletedKeys = Array\.isArray\(getNode\(id\)\?\.data\?\.dismissedJobKeys\) \? getNode\(id\)\.data\.dismissedJobKeys : \[\];/g;
-      assert.strictEqual((source.match(full) || []).length, 3, 'all three calls take the full dismissedJobKeys');
+      assert.strictEqual((source.match(full) || []).length, 4, 'all four calls take the full dismissedJobKeys');
     },
   },
   {

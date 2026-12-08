@@ -5,7 +5,7 @@ import React from 'react';
  * line per search, and what the Board has done with the listings so far. The
  * Board shows this; it never starts, pauses or steers a search.
  */
-export function JobBoardStreamStatus({ modules = [], summary = null, notice = null, building = false, behind = false, checking = false, onStopBuilding = null }) {
+export function JobBoardStreamStatus({ modules = [], summary = null, notice = null, building = false, buildingLabel = 'Updating the Board…', behind = false, checking = false, onStopBuilding = null }) {
   if (!Array.isArray(modules) || modules.length === 0) {
     return (
       <p className="px-3 pb-2 text-center text-[10px] leading-snug text-white/35" data-testid="job-board-stream-status">
@@ -39,13 +39,13 @@ export function JobBoardStreamStatus({ modules = [], summary = null, notice = nu
       {checking && !building && <p className="text-[10px] leading-snug text-blue-300/70">Checking and scoring new listings…</p>}
       {building && (
         <div className="flex items-center justify-between gap-2">
-          <p className="text-[10px] leading-snug text-blue-300/70">Adding new listings to the Board…</p>
+          <p className="text-[10px] leading-snug text-blue-300/70">{buildingLabel}</p>
           {onStopBuilding && (
             <button
               type="button"
               onClick={onStopBuilding}
               className="nodrag shrink-0 rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-white/60 hover:bg-white/10"
-              title="Stop adding listings for now. The cards already shown stay."
+              title="Stop this Board update for now. The cards already shown stay."
             >Stop</button>
           )}
         </div>
