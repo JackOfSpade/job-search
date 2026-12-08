@@ -802,6 +802,10 @@ export function filterProvablyOutsideCountryScope(jobs, canonical) {
   if (!countryOnly) return { jobs: Array.isArray(jobs) ? jobs : [], dropped: 0, droppedBySource: {} };
 
   const foreignRes = buildForeignRegexes(targetCountry);
+  const targetRe = buildCountryRegex(targetCountry);
+  // A listing for several places ("Toronto, Canada | Chicago, United States")
+  // is outside the scope only when none of its places is in the target country.
+  const placesOf = location => location.split(/\s*(?:\||;|•|\n)\s*/u).map(place => place.trim()).filter(Boolean);
   const kept = [];
   const droppedBySource = {};
   for (const job of (Array.isArray(jobs) ? jobs : [])) {
@@ -811,7 +815,8 @@ export function filterProvablyOutsideCountryScope(jobs, canonical) {
       kept.push(job);
       continue;
     }
-    if (!foreignRes.some(entry => entry.re.test(location))) {
+    if (!foreignRes.some(entry => entry.re.test(location))
+      || (targetRe && placesOf(location).some(place => targetRe.test(place) && !foreignRes.some(entry => entry.re.test(place))))) {
       kept.push(job);
       continue;
     }

@@ -4916,8 +4916,11 @@ export function boardSelectorRuntimeSummary(snapshot) {
   return `rows=${snapshot.rowCount ?? 'not retained'} · selected=${snapshot.selectedCount ?? 'not retained'} · action=${action}${rendered} · reasons=${reasons} · selector=${selectorBoundsSummary(snapshot.selectorBounds)} · source-list=${selectorBoundsSummary(snapshot.sourceListBounds)} · recovery-error-latch=${recoveryErrorLatch} · awaited-source=${awaitedSource}${unfinishedRuns}`;
 }
 
+// Must list every phase JobBoardNode's recordCombineStage() can record;
+// 'board-preferences' and 'official-postings' were missing, so a Combine
+// running its official-posting lookups reported "phase=not retained".
 const JOB_BOARD_COMBINE_PHASES = new Set([
-  'admission', 'location-consolidation', 'taxonomy', 'compensation',
+  'admission', 'board-preferences', 'official-postings', 'location-consolidation', 'taxonomy', 'compensation',
   'card-build', 'history-preflight', 'commit', 'cleanup', 'settled', 'unknown',
 ]);
 const JOB_BOARD_COMBINE_STATUSES = new Set(['running', 'completed', 'failed', 'stopped']);

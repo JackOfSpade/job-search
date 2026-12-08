@@ -911,6 +911,10 @@ export function registerBoardIntakeHandlers(ctx) {
     const memberShown = [];
     const committedKeys = new Map();
     let refused = 0;
+    // Of `refused`, how many were listings kept below 70 (not shown cards): a
+    // row the intake withdrew, expired or re-judged between the Combine's
+    // snapshot and this call is expected to be refused, and is not an error.
+    let refusedHidden = 0;
     const recordRows = (stored, identityRows) => {
       for (const row of identityRows) {
         const next = { source: text(row?.source), company: text(row?.company), title: text(row?.title), location: text(row?.location), url: text(row?.url) };
@@ -937,7 +941,7 @@ export function registerBoardIntakeHandlers(ctx) {
     for (const key of new Set(Array.isArray(hiddenKeys) ? hiddenKeys.slice(0, 100000) : [])) {
       if (typeof key !== 'string' || shownKeys.has(key)) continue;
       const stored = state.rows.get(key);
-      if (stored?.state !== 'scored' || !stored.job) { refused += 1; continue; }
+      if (stored?.state !== 'scored' || !stored.job) { refused += 1; refusedHidden += 1; continue; }
       if (isDeleted({ ...stored.job, listingStreamKey: key }, { copies: false })) continue;
       committedKeys.set(key, stored.mark);
       const job = stored.job;
@@ -959,7 +963,7 @@ export function registerBoardIntakeHandlers(ctx) {
     }
     // The next intake step recomputes holds against both this receipt and the
     // live capacity state; do not release a full Board's unread-stream hold here.
-    if (refused > 0) logger.warn(`[BoardIntake][${nodeId}] ${refused} shown listing(s) were not in this Board's record and were not marked seen`);
+    if (refused > 0) logger.warn(`[BoardIntake][${nodeId}] ${refused} listing(s) were not in this Board's record as scored (${refused - refusedHidden} shown, ${refusedHidden} kept below 70; usually withdrawn or re-judged since the Combine began) and were not marked seen`);
     return { success: true, written: Number(result?.written) || 0, refused, hidden: hiddenWritten, acknowledged };
   });
 

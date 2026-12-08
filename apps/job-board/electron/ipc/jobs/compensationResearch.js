@@ -23,6 +23,7 @@ import { consolidatedSinglePlace } from '../../../../../shared/electron/ipc/offi
 import { getOfficialPostingStore, getOfficialPostingView } from '../../../../../shared/electron/ipc/officialPostingService.js';
 import { consolidatedOfficialPostingLocation } from '../../../../../shared/electron/ipc/officialPostingStore.js';
 import { normalizeOfficialPosting } from '../../../../../shared/electron/ipc/officialPostingFields.js';
+import { preferredListedPlace } from '../../../../../shared/src/utils/salaryCurrency.js';
 import { createDependencyReadyQueue, HANDOFF_CONCURRENCY, mapAutomaticHandoffs, runAutomaticHandoffWorkers } from '../../../../../shared/src/utils/handoffScheduler.js';
 import { normalizeCareerSnapshotIdentifier } from '../../../../../shared/electron/ipc/jobs/analysisStore.js';
 import { officialPostingConsumerMap, jobEvidenceTextForFit } from '../../../../../shared/electron/ipc/jobs/scoring.js';
@@ -1464,7 +1465,13 @@ export async function researchCompensationAssessments(scoredJobs, { remoteReside
     const salary = typeof resolved.salary?.text === 'string' && resolved.salary.text ? resolved.salary.text : consumer.salary;
     const shadow = { ...consumer, salary, salaryProvenance: resolved.salary?.provenance || job.salaryProvenance || 'unknown' };
     const context = compensationContextForSalary(shadow, job.compensationContext || {});
-    const found = resolved.location;
+    // A posting listing places in several countries ("Toronto, Canada | Chicago,
+    // United States") is no single pay market. Compare at the place this
+    // listing (or its search's country) is about, and say the card covers more.
+    const narrowed = resolved.location && !resolved.location.remote
+      ? preferredListedPlace(resolved.location.display, { listingLocation: job.location, searchCountryCode: job.compensationSearchCountry })
+      : null;
+    const found = narrowed ? { ...resolved.location, display: narrowed.place } : resolved.location;
     const located = found ? applyLookedUpLocation(shadow, context, found) : { job: shadow, context };
     // The official posting replaces the scraped location only when that
     // location actually resolves. An unresolvable posting place (for example
@@ -1473,10 +1480,12 @@ export async function researchCompensationAssessments(scoredJobs, { remoteReside
     const officialLocationResolves = Boolean(resolveCompensationLocation(
       located.job, located.context, compensationResidencesForJob(job, remoteResidences)));
     const applied = officialLocationResolves ? located : { job: shadow, context };
+    const otherPlaces = narrowed && officialLocationResolves ? narrowed.others.slice(0, 3).join('; ') : '';
     locationLookupHits.set(job, { ...applied, official: true,
       source: resolved.sourceUrl && officialLocationResolves && (found?.display || found?.remote)
         ? { sourceUrl: resolved.sourceUrl }
-        : null });
+        : null,
+      ...(otherPlaces ? { scopeNote: `This card also covers ${otherPlaces}; this assessment applies to ${found.display} only.` } : {}) });
   }
   // A consolidated row whose postings all name one place, spelled differently by each board, is labeled "Multiple
   // locations" but is not several places. When nothing above gave it a usable location, use its most specific spelling.

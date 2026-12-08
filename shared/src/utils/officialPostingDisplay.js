@@ -1,5 +1,6 @@
 import { mostOfficialSource, normalizeOfficialPosting, officialPostingClosureReadFullPage, officialPostingExhausted, officialPostingLookupStatus, OFFICIAL_POSTING_LABELS } from '../../electron/ipc/officialPostingFields.js';
 import { normalizeJobListingExternalUrl } from './jobListingUrl.js';
+import { locationListNearestFirst } from './salaryCurrency.js';
 import { officialPostingNegativeNeedsRecheck } from '../../electron/ipc/officialPostingNegativePolicy.js';
 import { researchSkipReason, RESEARCH_MIN_FIT_SCORE } from '../../electron/ipc/researchGate.js';
 
@@ -55,7 +56,11 @@ export function officialPostingDisplay(job = {}) {
     employer, postedBy, via, employerLabel, unnamedOfficial,
     label: unnamedOfficial ? [employerLabel, via].filter(Boolean).join(' · ') : employer || postedBy || title || 'job', title,
     officialOnly,
-    location: text(posting?.location?.display) || (officialOnly ? '' : text(job.location)),
+    // An employer page may list several places in its own order; lead with the
+    // ones the listing (and the search that found it) is about.
+    location: text(posting?.location?.display)
+      ? locationListNearestFirst(text(posting.location.display), { listingLocation: text(job.location), searchCountryCode: text(job.compensationSearchCountry) })
+      : officialOnly ? '' : text(job.location),
     salary: text(posting?.salary?.text) || (officialOnly ? '' : text(job.salary)),
     levelLabel,
     statusLabel: [unknown ? 'poster, employer unknown' : '', status.label].filter(Boolean).join(' · '),

@@ -249,4 +249,19 @@ export default [
       assert(normalizeLocationInput('New York').subdivisionCode === 'NY', 'a spaced full name still resolves');
     },
   },
+  {
+    name: 'a multi-location listing with a place in the target country stays in a country search',
+    run() {
+      const rows = [
+        { source: 'google', location: 'Toronto, Canada | Chicago, United States' },
+        { source: 'google', location: 'Toronto, Canada' },
+        { source: 'google', location: 'Toronto, ON; Vancouver, BC' },
+        { source: 'google', location: 'Chicago, IL' },
+      ];
+      const kept = filterProvablyOutsideCountryScope(rows, 'United States').jobs.map(row => row.location);
+      assert(kept.length === 2, `kept ${JSON.stringify(kept)}`);
+      assert(kept.includes('Toronto, Canada | Chicago, United States'), 'the US place keeps the listing');
+      assert(kept.includes('Chicago, IL'), 'a US listing stays');
+    },
+  },
 ];

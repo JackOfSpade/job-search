@@ -8,7 +8,7 @@ import {
   compensationAssessment, mergeCompetitiveRanges, parseGuaranteedCashOffer,
   retainConsistentCompetitiveRanges, typicalCompetitiveBand,
 } from '../../shared/electron/ipc/jobCompensation.js';
-import { formatSalaryCurrencyLabel, inferSalaryCurrency, salaryCurrencyAmbiguousAcrossLocations } from '../../shared/src/utils/salaryCurrency.js';
+import { explicitSalaryCurrencies, formatSalaryCurrencyLabel, inferSalaryCurrency, locationListNearestFirst, preferredListedPlace, salaryCurrencyAmbiguousAcrossLocations } from '../../shared/src/utils/salaryCurrency.js';
 import { isCompensationRecommendationCurrent, normalizeCompensationAssessment } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 
 const SNAPSHOT = 'a'.repeat(64);
@@ -270,6 +270,35 @@ export default [
       assert.doesNotThrow(() => validatePersonalSalaryRecommendation(inside, {
         marketRange: assessment.competitiveRange, evidence: PACKET, offered: offer,
       }), 'an answer inside the saved typical band stays valid');
+    },
+  },
+  {
+    name: 'A currency named in words before a pay noun is a stated currency; a place or the pronoun "us" is not',
+    run: () => {
+      const stripe = 'The annual US base salary range for this role is $156,800 - $235,200.';
+      assert.deepEqual(explicitSalaryCurrencies(stripe), ['USD']);
+      assert.equal(formatSalaryCurrencyLabel(stripe, 'Toronto, Canada | Chicago, United States'), 'USD');
+      assert.deepEqual(explicitSalaryCurrencies('$100K U.S. dollars'), ['USD']);
+      assert.deepEqual(explicitSalaryCurrencies('Canadian base salary $120K'), ['CAD']);
+      assert.deepEqual(explicitSalaryCurrencies('usd 100k'), ['USD'], 'the code stays case-insensitive');
+      for (const text of ['$150K, New York, US', 'The US team pays $100K', 'Join us: pay $100K', 'us pay $1'])
+        assert.deepEqual(explicitSalaryCurrencies(text), [], text);
+    },
+  },
+  {
+    name: 'A posting\'s places lead with the listing\'s own city, then its country, and only a known preference narrows a pay market',
+    run: () => {
+      const list = 'Toronto, Canada | Chicago, United States | New York, United States | South San Francisco';
+      assert.equal(locationListNearestFirst(list, { listingLocation: 'New York, NY' }),
+        'New York, United States | Chicago, United States | Toronto, Canada | South San Francisco');
+      assert.equal(locationListNearestFirst(list, { searchCountryCode: 'US' }),
+        'Chicago, United States | New York, United States | Toronto, Canada | South San Francisco');
+      assert.equal(locationListNearestFirst(list, {}), list, 'no preference keeps the posting\'s order');
+      assert.equal(locationListNearestFirst('Austin, TX', { searchCountryCode: 'CA' }), 'Austin, TX');
+      assert.deepEqual(preferredListedPlace(list, { listingLocation: 'Chicago, IL' }),
+        { place: 'Chicago, United States', others: ['New York, United States', 'Toronto, Canada', 'South San Francisco'] });
+      assert.equal(preferredListedPlace(list, {}), null);
+      assert.equal(preferredListedPlace('Austin, TX | Dallas, TX', { searchCountryCode: 'US' }), null, 'one country is one market already');
     },
   },
 ];

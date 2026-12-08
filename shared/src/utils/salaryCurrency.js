@@ -11,8 +11,15 @@ import { US_STATES, CA_PROVINCES } from './jobLocation.js';
 const US_STATE_NAMES = Object.values(US_STATES).join('|');
 
 const EXPLICIT_CURRENCIES = [
-  ['CAD', /(?:\bCAD\b|(?<![a-z])(?:CA\$|C\$))/i],
-  ['USD', /(?:\bUSD\b|(?<![a-z])US\$)/i],
+  // Besides codes and prefixed symbols, a posting often names the currency in
+  // words: "The annual US base salary range for this role is $156,800 -
+  // $235,200", "U.S. dollars", "Canadian base pay". The country word must sit
+  // directly before a pay noun (or "dollars"), so a place ("New York, US") or
+  // a sentence that merely mentions the country is never read as a currency.
+  ['CAD', /(?:\bCAD\b|(?<![a-z])(?:CA\$|C\$)|\bcanadian\s+(?:(?:annual|yearly|hourly|base)\s+)*(?:salary|pay|compensation|wages?|dollars?)\b)/i],
+  // The words form of USD is case-sensitive ("US", not the pronoun "us"); the
+  // code and symbol stay case-insensitive as before.
+  ['USD', /(?:\b[Uu][Ss][Dd]\b|(?<![a-zA-Z])[Uu][Ss]\$|(?<![a-zA-Z.])(?:U\.S\.(?:A\.)?|USA?|[Aa]merican)\s+(?:(?:[Aa]nnual|[Yy]early|[Hh]ourly|[Bb]ase)\s+)*(?:[Ss]alary|[Pp]ay|[Cc]ompensation|[Ww]ages?|[Dd]ollars?)\b)/],
   ['AUD', /(?:\bAUD\b|(?<![a-z])(?:AU\$|A\$))/i],
   ['NZD', /(?:\bNZD\b|(?<![a-z])NZ\$)/i],
   ['HKD', /(?:\bHKD\b|(?<![a-z])HK\$)/i],
@@ -110,6 +117,57 @@ export function locationListSegments(location) {
     .split(/\s*(?:\||;|•|\n)\s*/)
     .map((segment) => segment.replace(/\((?:remote|hybrid|on[-\s]?site)\)/ig, '').trim())
     .filter((segment) => segment && !PLACEHOLDER_LOCATION_RE.test(segment));
+}
+
+const LIST_SEPARATOR_RE = /\s*(?:\||;|•|\n)\s*/;
+const COUNTRY_CODE_CURRENCIES = { US: 'USD', CA: 'CAD', GB: 'GBP', UK: 'GBP', AU: 'AUD', NZ: 'NZD', IN: 'INR', SG: 'SGD' };
+const cityOf = (place) => String(place || '').split(',')[0].replace(/\((?:remote|hybrid|on[-\s]?site)\)/ig, '')
+  .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
+
+/**
+ * A posting's list of places with the ones this listing is about first: the
+ * listing's own city, then every place in the listing's country (or, when the
+ * listing names none, the country the search was for), each group in the
+ * posting's own order. An employer page that lists "Toronto, Canada | Chicago,
+ * United States | ..." for a role a United States search found then leads with
+ * Chicago instead of reading as a Canadian job. Only the order changes; a
+ * single place, or a list already in that order, comes back untouched.
+ */
+export function locationListNearestFirst(location, { listingLocation = '', searchCountryCode = '' } = {}) {
+  const raw = String(location || '');
+  const places = raw.split(LIST_SEPARATOR_RE).map((place) => place.trim()).filter(Boolean);
+  if (places.length < 2) return raw;
+  const listingCity = locationListSegments(listingLocation).length === 1 ? cityOf(listingLocation) : '';
+  const wanted = locationCurrency(String(listingLocation || ''))
+    || COUNTRY_CODE_CURRENCIES[String(searchCountryCode || '').trim().toUpperCase()] || '';
+  const rank = (place) => {
+    if (listingCity && cityOf(place) === listingCity) return 0;
+    return wanted && locationCurrency(place) === wanted ? 1 : 2;
+  };
+  const ordered = places.map((place, index) => ({ place, index, rank: rank(place) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index);
+  if (ordered.every((entry, index) => entry.index === index)) return raw;
+  return ordered.map((entry) => entry.place).join(' | ');
+}
+
+/**
+ * For a posting whose places span more than one country's currency, the one
+ * place a pay comparison should use: the first of locationListNearestFirst,
+ * when the listing or its search actually prefers it. Null when the list is a
+ * single country, or nothing says which of its places this listing is about
+ * (the caller then keeps its existing handling).
+ */
+export function preferredListedPlace(location, { listingLocation = '', searchCountryCode = '' } = {}) {
+  const raw = String(location || '');
+  if (locationListCurrencies(raw).size < 2) return null;
+  const listingCity = locationListSegments(listingLocation).length === 1 ? cityOf(listingLocation) : '';
+  const wanted = locationCurrency(String(listingLocation || ''))
+    || COUNTRY_CODE_CURRENCIES[String(searchCountryCode || '').trim().toUpperCase()] || '';
+  const ordered = locationListNearestFirst(raw, { listingLocation, searchCountryCode }).split(LIST_SEPARATOR_RE)
+    .map((place) => place.trim()).filter(Boolean);
+  const [place, ...others] = ordered;
+  const preferred = place && ((listingCity && cityOf(place) === listingCity) || (wanted && locationCurrency(place) === wanted));
+  return preferred ? { place, others } : null;
 }
 
 /** The currencies named by the individual places of a posting's location list. */

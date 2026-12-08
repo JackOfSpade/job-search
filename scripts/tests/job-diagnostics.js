@@ -17468,6 +17468,20 @@ export default [
       assert(visibleGate.includes('Selector runtime: rows=4 · selected=not retained · action=enabled (Combine saved results)'),
       'a visible action must render the same enabled label as legacy snapshots');
 
+      // Regression: every phase recordCombineStage() can record must be retained.
+      // 'official-postings' and 'board-preferences' used to read "phase=not retained",
+      // hiding what a long-running Combine was doing.
+      for (const phase of ['board-preferences', 'official-postings']) {
+        const phaseReport = buildJobBoardDiagnostics([
+          { id: boardId, type: 'jobboard', data: {} },
+        ], [], [{
+          id: boardId,
+          jobBoardCombine: { attempt: 3, startedAt: Date.now() - 173_000, phase, phaseAt: Date.now() - 100_000, status: 'running', combining: true, activeCombineOwner: true },
+        }]);
+        assert(phaseReport.includes(`status=running · phase=${phase} `),
+          `a Combine in the ${phase} phase must report that phase, got:\n${phaseReport}`);
+      }
+
       const bogusVisibility = buildJobBoardDiagnostics([
         { id: boardId, type: 'jobboard', data: {} },
       ], [], [{
