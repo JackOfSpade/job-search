@@ -43,7 +43,7 @@ import { BOARD_CARD_MIN_SCORE, isLegacyUnscoredPlaceholder, isUnscoredPlaceholde
 
 export const BOARD_LISTING_STATES = Object.freeze(['scored', 'filtered', 'waiting', 'unscored', 'dropped']);
 // 'withdrawn': the search that sent the listing took it back (a later Solve replaced it or found it closed).
-// 'expired': kept 7 days without ever being shown on a card (boardExpiredRowRecords); its text goes, its mark stays.
+// 'expired': kept 14 days without ever being shown on a card (boardExpiredRowRecords); its text goes, its mark stays.
 export const BOARD_LISTING_DROP_REASONS = Object.freeze(['seen', 'applied', 'deleted', 'language', 'role', 'settings', 'withdrawn', 'expired']);
 /** States whose listing text is kept, because it may be judged again. */
 const STATES_WITH_JOB = new Set(['scored', 'filtered', 'waiting', 'unscored']);

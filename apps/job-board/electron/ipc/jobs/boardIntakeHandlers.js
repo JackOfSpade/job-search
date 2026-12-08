@@ -51,7 +51,7 @@ const REEVALUATION_SELECTORS = Object.freeze({
 });
 
 const rejudgeNotBefore = new Map();
-// 7-day expiry of listings that never became cards (boardExpiredRowRecords): at most one pass per Board every 30 minutes.
+// 14-day expiry of listings that never became cards (boardExpiredRowRecords): at most one pass per Board every 30 minutes.
 const expiryNotBefore = new Map();
 
 // Body trimming (boardBodyTrim.js): at most one pass per Board an hour, never two at once.
@@ -219,8 +219,8 @@ export function boardDeletedRowRecords(state, settledKeys, { protectedKeys = [] 
   return records;
 }
 
-/** How long a listing that never became a card stays on the Board (owner decision, 2026-12-07). */
-export const BOARD_UNSHOWN_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/** How long a listing that never became a card stays on the Board (owner decision 2026-12-08: 14 days, was 7). */
+export const BOARD_UNSHOWN_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 /** Expiry runs at most this often per Board. */
 export const BOARD_EXPIRY_EVERY_MS = 30 * 60 * 1000;
 
@@ -357,7 +357,7 @@ export function boardSeenLoaders({ canvasFilePath, nodeId = null }) {
 export function registerBoardIntakeHandlers(ctx) {
   const { handleSafe, resolvePinnedScoringInputForHandler, runScoreBatch, runGapReview } = ctx;
   const bodySources = typeof ctx.boardBodySources === 'function' ? ctx.boardBodySources : defaultBoardBodySources;
-  // 7-day expiry of listings that never became cards; a test set on fixed past dates passes null to keep its rows.
+  // 14-day expiry of listings that never became cards; a test set on fixed past dates passes null to keep its rows.
   const unshownMaxAgeMs = ctx.boardUnshownMaxAgeMs === undefined ? BOARD_UNSHOWN_MAX_AGE_MS : ctx.boardUnshownMaxAgeMs;
   // The live-state limits (boardLiveCap.js); a test passes small ones. The stop at the cap is on (T2)
   // once hidden rows do become stubs: the Board is held in BigQuery and holds stubs (or made some in this
@@ -594,13 +594,13 @@ export function registerBoardIntakeHandlers(ctx) {
       const { appended } = await appendBoardListingRecordsWith(storePath, current => boardDeletedRowRecords(current, settled, { protectedKeys }), { now: Date.now() });
       if (appended > 0) logger.info(`[BoardIntake][${nodeId}] dropped ${appended} listing(s) whose cards were deleted, freeing their space`);
     }
-    // Listings kept 7 days without ever becoming a card go; needs the Board's card list so no card's listing is touched.
+    // Listings kept 14 days without ever becoming a card go; needs the Board's card list so no card's listing is touched.
     if (unshownMaxAgeMs > 0 && Array.isArray(trim?.protectedKeys) && Date.now() >= (expiryNotBefore.get(storePath) || 0)) {
       expiryNotBefore.set(storePath, Date.now() + BOARD_EXPIRY_EVERY_MS);
       const protectedKeys = trim.protectedKeys.filter(key => typeof key === 'string');
       try {
         const { appended } = await appendBoardListingRecordsWith(storePath, current => boardExpiredRowRecords(current, { protectedKeys, now: Date.now(), maxAgeMs: unshownMaxAgeMs }), { now: Date.now() });
-        if (appended > 0) logger.info(`[BoardIntake][${nodeId}] dropped ${appended} listing(s) kept 7 days without becoming a card`);
+        if (appended > 0) logger.info(`[BoardIntake][${nodeId}] dropped ${appended} listing(s) kept 14 days without becoming a card`);
       } catch (error) {
         logger.warn(`[BoardIntake][${nodeId}] expiring old listings failed: ${error?.message || error}`);
       }

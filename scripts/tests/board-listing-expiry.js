@@ -1,5 +1,5 @@
-// Board listing expiry (owner decision 2026-12-07, "do 7 days"): a listing
-// kept 7 days without ever becoming a card (ruled out, scored below 70,
+// Board listing expiry (owner decision 2026-12-07, "do 7 days", then 2026-12-08 "14 days"): a listing
+// kept 14 days without ever becoming a card (ruled out, scored below 70,
 // waiting, unscored) is dropped as 'expired'; its text goes, its mark stays,
 // so the same listing arriving again stays dropped and a changed one is judged
 // afresh. Cards, rows scored 70 or more and location siblings of shown cards
@@ -56,7 +56,7 @@ function plainDeps(streamRoot, storePath, { score = 50, clock = { at: T0 } } = {
 
 export default [
   {
-    name: 'board listing expiry: only listings kept 7 days that never became cards go; cards, 70+ rows, location siblings and newer rows stay',
+    name: 'board listing expiry: only listings kept 14 days that never became cards go; cards, 70+ rows, location siblings and newer rows stay',
     async run() {
       const dir = tempDir();
       try {
@@ -70,7 +70,7 @@ export default [
           row(6, 'scored', 40, { job: { title: 'Analyst 3', company: 'Company 3', url: 'https://www.indeed.com/viewjob?jk=sibling0000000006', location: 'Dallas, TX' } }), // sibling of 3
           row(7, 'dropped', null, { reason: 'deleted' }), // already gone
         ], { now: T0 });
-        await appendBoardListingRecords(storePath, [row(8, 'filtered')], { now: T0 + 3 * DAY }); // only 4 days old: stays
+        await appendBoardListingRecords(storePath, [row(8, 'filtered')], { now: T0 + 10 * DAY }); // only 4 days old: stays
         const state = await loadBoardListingState(storePath);
         const liveBefore = state.liveBytes;
         const now = T0 + BOARD_UNSHOWN_MAX_AGE_MS + 1000;
@@ -80,7 +80,7 @@ export default [
           assert.deepEqual([record.state, record.reason, record.job, record.firstAt], ['dropped', 'expired', undefined, T0]);
           assert.equal(record.mark, state.rows.get(record.key).mark, 'the mark stays, so the same listing arriving again stays dropped');
         }
-        assert.deepEqual(boardExpiredRowRecords(state, { now: T0 + BOARD_UNSHOWN_MAX_AGE_MS - 1 }), [], 'nothing is 7 days old yet');
+        assert.deepEqual(boardExpiredRowRecords(state, { now: T0 + BOARD_UNSHOWN_MAX_AGE_MS - 1 }), [], 'nothing is 14 days old yet');
         assert.deepEqual(boardExpiredRowRecords(state, { now: Number.NaN }), [], 'no clock, no expiry');
         await appendBoardListingRecordsWith(storePath, current => boardExpiredRowRecords(current, { protectedKeys: ['k4'], now }), { now });
         const after = await loadBoardListingState(storePath);
@@ -101,7 +101,7 @@ export default [
       fold(row(1, 'filtered'), T0);
       fold(row(1, 'scored', 60), T0 + 5 * DAY); // re-judged under new preferences
       assert.equal(boardRowTakenAt(state.rows.get('k1')), T0, 're-judging does not restart the clock');
-      assert.equal(boardExpiredRowRecords(state, { now: T0 + 7 * DAY }).length, 1);
+      assert.equal(boardExpiredRowRecords(state, { now: T0 + 14 * DAY }).length, 1);
       // Compaction keeps it.
       const compacted = foldBoardListingText(compactedBoardListingRecords(state, T0 + 6 * DAY).map(record => JSON.stringify(record)).join('\n'));
       assert.equal(boardRowTakenAt(compacted.rows.get('k1')), T0);
@@ -113,7 +113,7 @@ export default [
       fold(row(2, 'filtered'), T0 + DAY);
       assert.equal(state.rows.get('k2').firstAt, undefined);
       assert.equal(boardRowTakenAt(state.rows.get('k2')), T0 + DAY);
-      // Dropped, then a changed listing arrives: it is a new listing and its 7 days start again.
+      // Dropped, then a changed listing arrives: it is a new listing and its 14 days start again.
       fold({ ...row(1, 'dropped', null, { reason: 'withdrawn' }), mark: null }, T0 + 6 * DAY);
       fold(row(1, 'filtered', null, { job: { description: `${TEXT} Now hybrid.` } }), T0 + 8 * DAY);
       assert.equal(boardRowTakenAt(state.rows.get('k1')), T0 + 8 * DAY);
@@ -131,7 +131,7 @@ export default [
         const first = plainDeps(streamRoot, storePath, { score: 50, clock });
         await runBoardIntakeStep({ streamIds: ['search-1'], state: await loadBoardListingState(storePath), deps: first.deps, careerSnapshotId: CAREER });
         assert.deepEqual(first.judged, ['Analyst 1', 'Analyst 2']);
-        const now = T0 + 8 * DAY;
+        const now = T0 + 15 * DAY;
         await appendBoardListingRecordsWith(storePath, current => boardExpiredRowRecords(current, { now }), { now });
         const expired = await loadBoardListingState(storePath);
         assert.deepEqual(['k1', 'k2'].map(key => expired.rows.get(key).reason), ['expired', 'expired']);
@@ -147,7 +147,7 @@ export default [
         const after = await loadBoardListingState(storePath);
         assert.deepEqual([after.rows.get('k1').state, after.rows.get('k1').reason], ['dropped', 'expired']);
         assert.equal(after.rows.get('k2').state, 'scored');
-        assert.equal(boardRowTakenAt(after.rows.get('k2')), after.rows.get('k2').at, 'the changed listing starts its own 7 days');
+        assert.equal(boardRowTakenAt(after.rows.get('k2')), after.rows.get('k2').at, 'the changed listing starts its own 14 days');
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
@@ -159,7 +159,7 @@ export default [
         configureSharedAppDataRoot(dir);
         const canvasFilePath = path.join(dir, 'canvas.json');
         const storePath = boardListingStorePath(canvasFilePath, 'board-1');
-        const old = Date.now() - 8 * DAY;
+        const old = Date.now() - 15 * DAY;
         await appendBoardListingRecords(storePath, [row(1, 'filtered'), row(2, 'scored', 85)], { now: old });
         const handlers = new Map();
         registerBoardIntakeHandlers({
