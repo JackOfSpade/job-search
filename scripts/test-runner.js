@@ -312,6 +312,7 @@ import quit_autosave from './tests/quit-autosave.js';
 import autosave_recovery from './tests/autosave-recovery.js';
 import workspace_content_pool from './tests/workspace-content-pool.js';
 import workspace_save_delta from './tests/workspace-save-delta.js';
+import workspace_save_text_cache from './tests/workspace-save-text-cache.js';
 import job_tree_user_arranged_layout from './tests/job-tree-user-arranged-layout.js';
 import job_tree_cascade_delete from './tests/job-tree-cascade-delete.js';
 import board_deletion_session from './tests/board-deletion-session.js';
@@ -684,6 +685,7 @@ const testGroups = [
   ['autosave-recovery.js', autosave_recovery],
   ['workspace-content-pool.js', workspace_content_pool],
   ['workspace-save-delta.js', workspace_save_delta],
+  ['workspace-save-text-cache.js', workspace_save_text_cache],
   ['job-tree-user-arranged-layout.js', job_tree_user_arranged_layout],
   ['job-tree-cascade-delete.js', job_tree_cascade_delete],
   ['board-deletion-session.js', board_deletion_session],

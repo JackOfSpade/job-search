@@ -9,10 +9,11 @@ import { createHash } from 'crypto';
 import {
   WORKSPACE_SHARED_KEY,
   WORKSPACE_SHARED_REF_KEY,
+  createSharedValueTextCache,
   stringifyWorkspaceSharingValues,
 } from '../../src/utils/sharedValueJson.js';
 
-export { WORKSPACE_SHARED_KEY, WORKSPACE_SHARED_REF_KEY, stringifyWorkspaceSharingValues };
+export { WORKSPACE_SHARED_KEY, WORKSPACE_SHARED_REF_KEY, createSharedValueTextCache, stringifyWorkspaceSharingValues };
 
 export const WORKSPACE_POOL_KEY = '$canvasContentPool';
 export const WORKSPACE_REF_KEY = '$canvasRef';

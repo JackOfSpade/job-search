@@ -15,6 +15,7 @@ import {
   parseWorkspaceText,
   parseWorkspaceTextKeepingShared,
   poolWorkspaceContent,
+  createSharedValueTextCache,
   stringifyWorkspaceSharingValues,
 } from './workspaceContentPool.js';
 import path from 'path';
@@ -1871,17 +1872,46 @@ function pooledFormOf(plain) {
 
 // The canvas as JSON, with an object that sits in several places written once
 // (see workspaceContentPool.js). `shared` says the text needs the v2 header.
-function plainWorkspaceText(data) {
+// With `textCache`, a big value that has not changed since the last save is
+// not walked or written again (see sharedValueJson.js); the text is the same.
+function plainWorkspaceText(data, { textCache = null, candidates = null, mutable = null } = {}) {
   let result;
   try {
-    result = stringifyWorkspaceSharingValues(data);
+    result = stringifyWorkspaceSharingValues(data, textCache ? { cache: textCache, candidates, mutable } : {});
   } catch (error) {
     if (error instanceof RangeError && /string length/i.test(error.message)) throw workspaceSaveTooLargeError();
     throw error;
   }
-  const byteLength = Buffer.byteLength(result.text, 'utf8');
+  const byteLength = result.pieces ? cachedPiecesByteLength(result.pieces) : Buffer.byteLength(result.text, 'utf8');
   if (byteLength > WORKSPACE_MAX_BYTES) throw workspaceSaveTooLargeError(byteLength);
-  return { plain: result.text, shared: result.shared };
+  return { plain: result.text, shared: result.shared, pieces: result.pieces ?? null };
+}
+
+// UTF-8 size of the joined text without counting a cached value's text again.
+const cachedTextByteLengths = new WeakMap();
+function cachedPiecesByteLength({ skeleton, markers, entries }) {
+  let total = Buffer.byteLength(skeleton, 'utf8');
+  entries.forEach((entry, index) => {
+    let size = cachedTextByteLengths.get(entry);
+    if (size === undefined) cachedTextByteLengths.set(entry, size = Buffer.byteLength(entry.text, 'utf8'));
+    total += size - Buffer.byteLength(markers[index], 'utf8');
+  });
+  return total;
+}
+
+/**
+ * Per-window memory for auto-saves: the text of big unchanged values, and the
+ * last file text with what it was made from. A save whose plain text is made
+ * of the same pieces gets that file text back without the separate process.
+ */
+export function createWorkspaceSaveCache() {
+  return { textCache: createSharedValueTextCache(), last: null };
+}
+
+function samePieces(a, b) {
+  return a.skeleton === b.skeleton
+    && a.entries.length === b.entries.length
+    && a.entries.every((entry, index) => entry === b.entries[index]);
 }
 
 export function serializeWorkspaceForSave(data) {
@@ -1980,11 +2010,24 @@ export function pooledFormInChildProcess(plain, {
  * larger. The work is never retried here, since running out of memory on the
  * main thread would end the app.
  */
-export async function serializeWorkspaceForSaveOffThread(data, workerOptions = {}) {
+export async function serializeWorkspaceForSaveOffThread(data, options = {}) {
+  const { saveCache = null, candidates = null, mutable = null, ...workerOptions } = options;
   const megabytes = text => text.length / 1024 / 1024;
   let started = performance.now();
-  const { plain, shared } = plainWorkspaceText(data);
+  const { plain, shared, pieces } = plainWorkspaceText(data, saveCache
+    ? { textCache: saveCache.textCache, candidates, mutable }
+    : {});
   recordMainPerf('save-serialize', performance.now() - started, megabytes(plain));
+  if (saveCache) {
+    const last = saveCache.last;
+    saveCache.last = null;
+    if (pieces && last && samePieces(pieces, last.pieces)) {
+      // The plain text is exactly the last save's, so its file text is too.
+      saveCache.last = last;
+      recordMainPerf('save-compress-reused', 0, megabytes(last.result));
+      return last.result;
+    }
+  }
   let pooled = null;
   started = performance.now();
   try {
@@ -1997,8 +2040,13 @@ export async function serializeWorkspaceForSaveOffThread(data, workerOptions = {
     const reason = ['timeout', 'exit', 'no-result'].includes(error?.saveWorkerReason) ? error.saveWorkerReason : 'other';
     recordMainPerf('save-compress-failed', performance.now() - started, megabytes(plain), reason);
     logger.warn(`[FileSystem] Canvas save worker failed; saving the canvas without pooling: ${error?.message || error}`);
+    return formatPlainWorkspace(plain, { shared });
   }
-  return pooled ?? formatPlainWorkspace(plain, { shared });
+  const result = pooled ?? formatPlainWorkspace(plain, { shared });
+  // Only a finished separate process is remembered: a failed one is tried
+  // again next time.
+  if (saveCache && pieces) saveCache.last = { pieces, result };
+  return result;
 }
 
 /** Read through a bound handle and verify its public entry before exposing bytes. */
@@ -3307,10 +3355,13 @@ async function traverseCanvasNodesAsync(nodes, fn) {
   }
 }
 
+// Returns every node data object it may have changed in place.
 function annotatePortableFilePaths(data, canvasPath) {
+  const visited = [];
   traverseCanvasNodes(data?.nodes, (node) => {
     const d = node?.data;
     if (!d) return;
+    if (typeof d === 'object') visited.push(d);
 
     const rel = relativePortablePath(canvasPath, d.filePath);
     if (rel) d.relativeFilePath = rel;
@@ -3335,6 +3386,7 @@ function annotatePortableFilePaths(data, canvasPath) {
       delete d.relativeImagePaths;
     }
   });
+  return visited;
 }
 
 const SLOW_WORKSPACE_LOAD_MS = 5_000;
@@ -3492,6 +3544,12 @@ export function registerFilesystemHandlers() {
   // What each window's auto-saves have sent so far, so a save can name an
   // unchanged node instead of sending it again. Dropped with the window.
   const canvasDeltaStores = new WeakMap();
+  const workspaceSaveCaches = new WeakMap();
+  const workspaceSaveCacheFor = (sender) => {
+    let cache = workspaceSaveCaches.get(sender);
+    if (!cache) workspaceSaveCaches.set(sender, cache = createWorkspaceSaveCache());
+    return cache;
+  };
   const canvasDeltaStoreFor = (sender) => {
     let store = canvasDeltaStores.get(sender);
     if (!store) canvasDeltaStores.set(sender, store = createCanvasDeltaStore());
@@ -3552,10 +3610,15 @@ export function registerFilesystemHandlers() {
     // then replayed on every reload. Keep load-time migration for legacy files,
     // but stop generating fresh embedded progress on save.
     delete data.transientProgress;
-    annotatePortableFilePaths(data, targetPath);
+    const annotated = annotatePortableFilePaths(data, targetPath);
     // Refuse before any mutation below: an oversized write would replace the
-    // last good canvas with one the load path cannot open.
-    const serializedCanvas = await serializeWorkspaceForSaveOffThread(data);
+    // last good canvas with one the load path cannot open. An auto-save sent
+    // as changed nodes gets back the same objects for its unchanged big values,
+    // so their text is kept between saves; the node data annotated just above
+    // is changed in place, so nothing holding it is kept.
+    const serializedCanvas = await serializeWorkspaceForSaveOffThread(data, args.canvas
+      ? { saveCache: workspaceSaveCacheFor(event.sender), candidates: canvasDeltaStoreFor(event.sender).partValues(), mutable: annotated }
+      : {});
 
     // Delete legacy separate sidecar progress file if present. Bind this
     // sibling deletion just like the canvas write: a path swap after the
