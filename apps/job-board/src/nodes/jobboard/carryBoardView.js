@@ -3,6 +3,7 @@
 // what they set: which groups are open, the filters, hand-placed cards, and
 // the cards themselves (notes, marks and queued work live on the card).
 import { jobTitleCompanyUrlKey } from '../../../../../shared/src/utils/jobIdentity.js';
+import { isJobCardVisible } from '../../../../../shared/src/utils/jobCardFilters.js';
 import { JOB_CARD_USER_POSITION_KEY, JOB_TREE_LAYOUT_RESTORE_KEY, ROLE_VISIBLE_DEFAULT, computeJobTreeView, normalizeJobGroupVisibleCount } from '../../../../../shared/src/nodes/jobsearch/buildJobTree.js';
 
 const nonempty = value => typeof value === 'string' && value.length > 0;
@@ -62,20 +63,20 @@ export function splitBoardReserve(rows) {
 }
 
 /**
- * The grouping already on screen, for a rebuild that adds no card. Each row
- * (with `reuseCardId` set by reuseLiveBoardCards) joins the role group that
- * holds its card now; bands and ranges are the ones saved at the last commit.
- * Returns null when a card would appear or the shown grouping cannot be read,
- * so the caller plans a new taxonomy as before.
+ * The role group each row's card sits in now, parallel to `rows` (which carry
+ * `reuseCardId` from reuseLiveBoardCards); null for a row with no card yet.
+ * Bands and ranges are the ones saved at the last commit. Returns null when
+ * the shown grouping cannot be read: no saved bands or ranges, a card that is
+ * not in exactly one named role group, or two rows naming one card.
  */
-export function keepShownTaxonomy({ rows, liveNodes, hubId, savedTaxonomy }) {
+function shownRoles({ rows, liveNodes, hubId, savedTaxonomy }) {
   const list = Array.isArray(rows) ? rows : [];
   const nodes = Array.isArray(liveNodes) ? liveNodes : [];
   if (list.length === 0) return null;
   const bands = savedTaxonomy?.likelihoodBands;
   const ranges = savedTaxonomy?.salaryRanges;
   if (!Array.isArray(bands) || bands.length === 0 || !Array.isArray(ranges) || ranges.length === 0) return null;
-  const liveCardIds = new Set(nodes.filter(n => n?.type === 'jobcard' && n.data?.hubId === hubId).map(n => n.id));
+  const liveCards = new Map(nodes.filter(n => n?.type === 'jobcard' && n.data?.hubId === hubId).map(n => [n.id, n]));
   const rolesOfCard = new Map();
   for (const node of nodes) {
     if (node?.type !== 'jobgroup' || node.data?.hubId !== hubId || node.data?.kind !== 'role') continue;
@@ -85,35 +86,104 @@ export function keepShownTaxonomy({ rows, liveNodes, hubId, savedTaxonomy }) {
     }
   }
   const seen = new Set();
-  const roles = new Map();
-  for (let index = 0; index < list.length; index += 1) {
-    const cardId = list[index]?.reuseCardId;
-    if (!liveCardIds.has(cardId) || seen.has(cardId)) return null;
+  const keptRoles = [];
+  const cards = [];
+  for (const row of list) {
+    const cardId = row?.reuseCardId;
+    if (!nonempty(cardId)) { keptRoles.push(null); cards.push(null); continue; }
+    if (!liveCards.has(cardId) || seen.has(cardId)) return null;
     seen.add(cardId);
     const holders = rolesOfCard.get(cardId);
     const name = holders?.length === 1 ? holders[0].data.label : null;
     if (!nonempty(name) || !name.trim()) return null;
+    keptRoles.push(name);
+    cards.push(liveCards.get(cardId));
+  }
+  return { bands, ranges, keptRoles, cards };
+}
+
+const rolesOf = (names) => {
+  const roles = new Map();
+  names.forEach((name, index) => {
     if (!roles.has(name)) roles.set(name, []);
     roles.get(name).push(index);
+  });
+  return [...roles].map(([name, jobIndices]) => ({ name, jobIndices }));
+};
+
+/**
+ * The grouping already on screen, for a rebuild that adds no card. Each row
+ * (with `reuseCardId` set by reuseLiveBoardCards) joins the role group that
+ * holds its card now; bands and ranges are the ones saved at the last commit.
+ * Returns null when a card would appear or the shown grouping cannot be read.
+ */
+export function keepShownTaxonomy({ rows, liveNodes, hubId, savedTaxonomy }) {
+  const shown = shownRoles({ rows, liveNodes, hubId, savedTaxonomy });
+  if (!shown || shown.keptRoles.includes(null)) return null;
+  return { likelihoodBands: shown.bands, salaryRanges: shown.ranges, roles: rolesOf(shown.keptRoles) };
+}
+
+// How a role label reads once the taxonomy handler has cleaned it.
+const cleanRoleName = name => String(name || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+
+/**
+ * What it takes to add new cards to the grouping on screen without planning it
+ * again: `keptRoles` (each row's shown role, null for a new row) and
+ * `roleNames`, the role groups a new card may join. Only a group that still
+ * holds a card the Board can show is offered (`isShowable(cardData)`), so a
+ * group the person emptied is never filled again or used as a model.
+ * Returns null when there is no new row or the shown grouping cannot be read.
+ */
+export function shownGroupingForInsert({ rows, liveNodes, hubId, savedTaxonomy, isShowable = () => true }) {
+  const shown = shownRoles({ rows, liveNodes, hubId, savedTaxonomy });
+  if (!shown || !shown.keptRoles.includes(null)) return null;
+  const roleNames = [];
+  shown.keptRoles.forEach((name, index) => {
+    if (name === null || roleNames.includes(name) || !isShowable(shown.cards[index].data || {})) return;
+    roleNames.push(name);
+  });
+  return { keptRoles: shown.keptRoles, roleNames, likelihoodBands: shown.bands, salaryRanges: shown.ranges };
+}
+
+/**
+ * The taxonomy for a rebuild that added new cards to the shown grouping:
+ * `roles` is what the taxonomy handler answered for shownGroupingForInsert's
+ * request. Bands and ranges stay the saved ones. Returns null unless every
+ * shown row is still in its own group and every row has exactly one group, so
+ * a wrong answer can never regroup a card that is on screen.
+ */
+export function insertedTaxonomy(shown, roles) {
+  const count = shown?.keptRoles?.length || 0;
+  const roleOfRow = Array(count).fill(null);
+  for (const role of Array.isArray(roles) ? roles : []) {
+    const name = cleanRoleName(role?.name);
+    if (!name || !Array.isArray(role?.jobIndices)) return null;
+    for (const index of role.jobIndices) {
+      if (!Number.isInteger(index) || index < 0 || index >= count || roleOfRow[index] !== null) return null;
+      roleOfRow[index] = name;
+    }
   }
-  return {
-    likelihoodBands: bands,
-    salaryRanges: ranges,
-    roles: [...roles].map(([name, jobIndices]) => ({ name, jobIndices })),
-  };
+  for (let index = 0; index < count; index += 1) {
+    if (roleOfRow[index] === null) return null;
+    const kept = shown.keptRoles[index];
+    if (kept === null) continue;
+    if (roleOfRow[index] !== cleanRoleName(kept)) return null;
+    // The shown label is kept letter for letter.
+    roleOfRow[index] = kept;
+  }
+  return { likelihoodBands: shown.likelihoodBands, salaryRanges: shown.salaryRanges, roles: rolesOf(roleOfRow) };
 }
 
 /**
  * What an automatic rebuild (one a listing stream starts) may do with the
- * grouping already on screen. With cards on the Board it first tries to keep
- * the shown grouping (cards never regroup or move on their own), also while
- * the Board refills itself. Only a Board that is not refilling holds new
- * cards back in reserve. A Combine the person pressed does neither.
- * Returns { holdReserve, tryKeepShown }.
+ * grouping already on screen. With a card in view it keeps the shown grouping:
+ * no card regroups, and listings with no card yet are added to it (a shown
+ * group, or a new one when none fits) instead of the whole Board being planned
+ * again. A Combine the person pressed, and a Board with no card in view, plan
+ * a new grouping. Returns { keepShown }.
  */
-export function automaticRebuildGrouping({ fromListingStream = false, liveCardCount = 0, refilling = false } = {}) {
-  const automatic = fromListingStream === true && Number.isFinite(liveCardCount) && liveCardCount > 0;
-  return { holdReserve: automatic && !refilling, tryKeepShown: automatic };
+export function automaticRebuildGrouping({ fromListingStream = false, liveCardCount = 0 } = {}) {
+  return { keepShown: fromListingStream === true && Number.isFinite(liveCardCount) && liveCardCount > 0 };
 }
 
 // Each pair is one result: a changed half carries both, an unchanged pair leaves the build's own.
@@ -216,6 +286,15 @@ export function carryBoardTreeView({ liveNodes, newNodes, hubId, hubPosition, fi
       openPath(newId);
       if (old.data.kind === 'role') pages.set(newId, Math.max(pages.get(newId) || ROLE_VISIBLE_DEFAULT, normalizeJobGroupVisibleCount(old.data.visibleCount)));
     }
+    // A card that is new to the Board sorts in by score. An open role group shows
+    // one more card for each one the filters let through, so none of the cards in
+    // view is pushed out of it (a new card the filters hide takes no place).
+    const newById = new Map(newNodes.map(node => [node.id, node]));
+    for (const [groupId, page] of pages) {
+      let added = 0;
+      for (const cardId of after.cards.get(groupId)) if (!liveById.has(cardId) && isJobCardVisible(newById.get(cardId)?.data || {}, filter || {})) added += 1;
+      if (added > 0) pages.set(groupId, page + added);
+    }
     const arranged = liveNodes.some(n => n.data?.hubId === hubId && n.data?.[JOB_TREE_LAYOUT_RESTORE_KEY] === 'user-arranged');
     nodes = newNodes.map((node) => {
       if (node.type !== 'jobgroup') return node;
@@ -228,7 +307,12 @@ export function carryBoardTreeView({ liveNodes, newNodes, hubId, hubPosition, fi
     nodes = layout(nodes);
     // A group the person dragged keeps its place across the rebuild too.
     nodes = nodes.map(node => (placedByHand.has(node.id) && positions.has(node.id) ? { ...node, position: positions.get(node.id) } : node));
-    if (arranged) {
+    // A card that is new to the Board needs a place in its column. The layout
+    // already leaves every card and group the person dragged where it is and
+    // only slides the rest, so it is kept; freezing the rest too would put the
+    // new card on top of one of them.
+    const addsCards = newNodes.some(node => node.type === 'jobcard' && !liveById.has(node.id));
+    if (arranged && !addsCards) {
       // A hand-arranged tree stays where the person put it.
       nodes = nodes.map((node) => {
         const position = node.type === 'jobcard' ? liveById.get(node.id)?.position : positions.get(node.id);

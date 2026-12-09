@@ -15,7 +15,7 @@ import {
 import { getCoordinatorMembers, getMemberCoordinatorId } from '../../shared/src/utils/jobCoordinatorTopology.js';
 import { isJobSearchRunOwnerType } from '../../shared/src/utils/jobRunOwner.js';
 import { withCrossProcessLock } from '../../shared/electron/utils/crossProcessLock.js';
-import { coordinatorSeenMatcher, loadCoordinatorHistory, loadSoloSeenHistory, partitionCoordinatorSeen, recordCoordinatorJudged, recordCoordinatorShown, soloSeenRows } from '../../shared/electron/ipc/jobCoordinatorHistory.js';
+import { coordinatorSeenLookup, coordinatorSeenMatcher, loadCoordinatorHistory, loadSoloSeenHistory, partitionCoordinatorSeen, recordCoordinatorJudged, recordCoordinatorShown, soloSeenRows } from '../../shared/electron/ipc/jobCoordinatorHistory.js';
 import { appendJobsHistory, dedupAgainstHistory, historyPathV2ForCanvas } from '../../shared/electron/ipc/jobsHistory.js';
 import { createCoordinatorSavingsRecorder } from '../../apps/job-search/electron/ipc/jobs/coordinatorSavings.js';
 
@@ -125,6 +125,48 @@ export default [
         await appendJobsHistory(canvas, [other]);
         history = await loadCoordinatorHistory(canvas);
         assert.equal(coordinatorSeenMatcher([a, bEdited], history)(other).seen, true);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+
+  {
+    name: 'coordinator history: one lookup over a loaded history answers every listing as a fresh matcher would, whoever is asked and however',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coord-history-lookup-'));
+      const canvas = path.join(dir, 'canvas.json');
+      fs.writeFileSync(canvas, '{}');
+      try {
+        const shown = { source: 'indeed', company: 'Acme', title: 'Data Analyst', location: 'Austin, TX', url: 'https://www.indeed.com/viewjob?jk=21' };
+        const judged = { ...shown, title: 'Carpenter', url: 'https://www.indeed.com/viewjob?jk=22' };
+        const legacy = { ...shown, title: 'Welder', url: 'https://www.indeed.com/viewjob?jk=23' };
+        const fresh = { ...shown, title: 'Plumber', url: 'https://www.indeed.com/viewjob?jk=24' };
+        const a = { memberId: 'A', jobPreferences: 'a', jobPreferencePlan: { titles: ['Data Analyst'] }, countryScope: 'US', canonicalLocation: '' };
+        const b = { memberId: 'B', jobPreferences: 'b', jobPreferencePlan: { titles: ['Carpenter'] }, countryScope: 'US', canonicalLocation: '' };
+        const aEdited = { ...a, jobPreferencePlan: { titles: ['Data Analyst', 'Carpenter'] } };
+        await recordCoordinatorShown(canvas, [{ job: shown, member: a }]);
+        await recordCoordinatorJudged(canvas, [{ job: judged, member: a, kind: 'role' }, { job: judged, member: b, kind: 'preference' }]);
+        await appendJobsHistory(canvas, [legacy]);
+        const history = await loadCoordinatorHistory(canvas);
+        const lookup = coordinatorSeenLookup(history);
+        const questions = [
+          [[a, b], undefined], [[a, b], { shownOnly: true }], [[a, b], { judgedKinds: ['role'] }],
+          [[aEdited, b], undefined], [[aEdited], { judgedKinds: ['role'] }], [[b], { shownOnly: true }], [[], undefined],
+        ];
+        // Asked twice over, in an order that makes each question reuse what an earlier one built.
+        for (let round = 0; round < 2; round += 1) {
+          for (const [members, options] of questions) {
+            for (const job of [shown, judged, legacy, fresh]) {
+              assert.deepEqual(lookup(job, members, options), coordinatorSeenMatcher(members, history, options)(job).unseenMembers,
+                `${members.map(member => member.memberId).join('+')} ${JSON.stringify(options || {})} ${job.title}`);
+            }
+          }
+        }
+        // The cases the reuse must keep apart: the same member under an edited brief, and the same members asked differently.
+        assert.deepEqual(lookup(judged, [a], { judgedKinds: ['role'] }), []);
+        assert.deepEqual(lookup(judged, [aEdited], { judgedKinds: ['role'] }), ['A']);
+        assert.deepEqual(lookup(judged, [a, b], { shownOnly: true }).sort(), ['A', 'B']);
+        assert.deepEqual(lookup(judged, [a, b]), []);
+        assert.deepEqual(lookup(legacy, [a, b], { shownOnly: true }), [], 'a legacy row counts for every member');
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },

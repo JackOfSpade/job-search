@@ -30,7 +30,7 @@ import {
   RESEARCH_ELIGIBILITY, RESEARCH_MIN_FIT_SCORE,
 } from '../../shared/electron/ipc/researchGate.js';
 import { UNSCORED_SCORE_STATUS } from '../../shared/electron/ipc/jobBatchReconcile.js';
-import { filterNonEnglishJobs } from '../../shared/src/utils/jobLanguage.js';
+import { filterNonEnglishJobsInSlices } from '../../shared/src/utils/jobLanguage.js';
 import { scoreSafeRowsWithBoardClosed } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
 import { createOfficialPostingRecoveryPassResolver } from '../../shared/electron/ipc/officialPostingService.js';
 import { COMPANY_RESEARCH_VERSION, evaluateJobPreferences, researchDeferredJobPreferences } from '../../shared/electron/ipc/jobPreferences.js';
@@ -239,7 +239,7 @@ export default [
       const init = source.indexOf('const resolveGenericPostings =', source.indexOf('const runGenericResolve = async () =>'));
       const persist = source.indexOf('const persistSourceRecoveryJobs = async', init);
       const publish = source.indexOf('const officialResolution = await resolveGenericPostings(', persist);
-      const languageFilter = source.indexOf('const languageFilter = filterNonEnglishJobs(items);', publish);
+      const languageFilter = source.indexOf('const languageFilter = await filterNonEnglishJobsInSlices(items);', publish);
       assert.ok(init > 0 && persist > init && publish > persist && languageFilter > publish, 'the generic glue markers are present');
       const settleCalls = []; const checkpoints = [];
       const { calls, context } = researchTrapContext({
@@ -249,7 +249,7 @@ export default [
         sourceRecoveryJobs: [], sourceRecoveryCheckpointOwned: true, recoveryCheckpointOutcome: 'unchanged', sourceId: 'remoteok',
         snapshotDescriptionRecoveryJobs: snapshot => snapshot.descriptionRecoveryJobs,
         mergeDescriptionRecoverySourceJobs: (_previous, _source, rows) => rows,
-        filterJobsByDescriptionEvidence, filterNonEnglishJobs, scoreSafeRowsWithBoardClosed,
+        filterJobsByDescriptionEvidence, filterNonEnglishJobsInSlices, noteMainStep: () => {}, scoreSafeRowsWithBoardClosed,
         overlayResolvedRecoveryRows: rows => rows,
         buildJobAnalysisSnapshot: args => ({ snapshot: args }),
         saveDescriptionRecoverySnapshotIfCurrent: async snapshot => { await Promise.resolve(); checkpoints.push(snapshot); return { saved: true }; },
@@ -283,7 +283,7 @@ export default [
       const settleCalls = [];
       const { calls, context } = researchTrapContext({
         settleScrapedRowsForScoring: async (rows, options) => { settleCalls.push({ rows, options }); return { jobs: rows }; },
-        scoreSafeRowsWithBoardClosed, filterJobsByDescriptionEvidence, overlayResolvedRecoveryRows: rows => rows, filterNonEnglishJobs,
+        scoreSafeRowsWithBoardClosed, filterJobsByDescriptionEvidence, overlayResolvedRecoveryRows: rows => rows, filterNonEnglishJobsInSlices, noteMainStep: () => {},
         snapshotRecoveryJobs: [], logger: { info() {} }, nodeId: 'hub', signal: new AbortController().signal,
       });
       vm.runInNewContext(`${linked.slice(admitStart, admitEnd)}\nglobalThis.admit = admitForScoring;`, context);
@@ -351,7 +351,7 @@ export default [
         loadJobsHistory: async () => ({}), loadSoloSeenHistory: async () => [], dedupAgainstHistory: items => ({ kept: items, removed: 0, samples: [] }),
         loadAppliedListingKeys: async () => new Set(), filterAppliedListings: items => ({ kept: items, removed: 0, samples: [] }),
         repairJobsMojibake: () => {}, normalizeJobsMarkup: () => {},
-        filterJobsByDescriptionEvidence, scoreSafeRowsWithBoardClosed, filterNonEnglishJobs, sourceHealthWarningForRows: () => null,
+        filterJobsByDescriptionEvidence, scoreSafeRowsWithBoardClosed, filterNonEnglishJobsInSlices, noteMainStep: () => {}, sourceHealthWarningForRows: () => null,
         settleScrapedRowsForScoring: async (rows, options) => { settleCalls.push({ rows, options }); return { jobs: rows }; },
         coordinatorRun: { members: [{ memberId: 'member-1', enabledSourceIds: ['indeed'], collectionLimits: { jobsPerPlatform: null }, canonicalLocation: '', countryScope: '' }], queryMembers: [['member-1']], queryLocations: [''] },
         groupResumeByLocation, mergeIndeedGroupResults, indeedGroupEndsResume, carryUnrunGroups, applyMemberVerdicts, memberVerdictStamps,

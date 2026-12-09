@@ -19,6 +19,7 @@ import { boardCapacityReportLine } from '../../shared/electron/ipc/bugReport/boa
 import { boardIntakeCapacity } from '../../shared/electron/ipc/jobs/telemetry.js';
 import { boardRowJudgedByOtherPlan, boardRowMatchedMembers, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
 import { addBoardDeletedJobKeys, jobAndVariantKeys } from '../../shared/src/utils/jobListingIdentity.js';
+import { markedSteps } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
 
 const T0 = Date.UTC(2026, 10, 23, 12, 0, 0);
 const CAREER = 'c'.repeat(64);
@@ -750,6 +751,31 @@ export default [
         `${roomyHead} · last text trim 821s ago: skipped (BigQuery not ready); stub slimming skipped (not-ready)`);
       assert.equal(boardCapacityReportLine(null, { now }), null);
       assert.equal(boardCapacityReportLine({ cap: 1 }, { now }), null);
+    },
+  },
+  {
+    name: 'board intake: each long step marks its start and its answer, and gives back exactly what the step gave',
+    async run() {
+      const marks = [];
+      const failure = new Error('scorer down');
+      const deps = markedSteps({
+        save: async records => records.length,
+        filterLanguage: jobs => jobs.slice(1),
+        evaluate: async () => { throw failure; },
+        score: () => { throw failure; },
+        hasDescription: () => true,
+        recordJudged: null,
+      }, label => marks.push(label));
+      assert.equal(await deps.save([1, 2, 3]), 3);
+      assert.deepEqual(deps.filterLanguage(['a', 'b']), ['b'], 'a step that answers at once is not turned into a promise');
+      await assert.rejects(deps.evaluate({}), failure);
+      assert.throws(() => deps.score({}), failure);
+      assert.equal(deps.hasDescription({}), true, 'a quick check is left unmarked');
+      assert.equal(deps.recordJudged, null, 'a missing step stays missing');
+      assert.deepEqual(marks, [
+        'intake:save', 'intake:save:done', 'intake:language', 'intake:language:done',
+        'intake:evaluate', 'intake:evaluate:done', 'intake:score', 'intake:score:done',
+      ]);
     },
   },
 ];

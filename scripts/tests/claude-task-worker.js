@@ -8,7 +8,7 @@ import {
   CLAUDE_TASK_PROFILES,
   profile,
 } from '../../shared/electron/ipc/claudeTaskProfiles.js';
-import { cachedPromptParts, claudeTaskStatusView, CLAUDE_TASK_PAUSE_CODES, createClaudeTaskWorker } from '../../shared/electron/ipc/claudeTaskWorker.js';
+import { cachedPromptParts, claudeTaskIdleLimitMs, claudeTaskStatusView, CLAUDE_TASK_PAUSE_CODES, createClaudeTaskWorker } from '../../shared/electron/ipc/claudeTaskWorker.js';
 import { noteParallelLimit, PARALLEL_LIMIT_NOTICE, parallelBlocked, parallelExhaustedError, parallelPlainLeads, resetParallelLimit } from '../../shared/electron/ipc/parallelSearch.js';
 import { createShadowMeasure } from '../../shared/electron/ipc/aiShadowMeasure.js';
 import { configureAiRecording } from '../../shared/electron/ipc/aiReplaySamples.js';
@@ -482,6 +482,44 @@ export default [
       state.timers.shift().fn();
       await settle();
       assert.equal(state.pending.size, 0);
+    },
+  },
+  {
+    // Report 2026-12-08: scoring calls that never answered held a Board's intake; nothing ended them short of 45 minutes.
+    name: 'claude task worker: a task without tools gets an idle limit, and a stalled call is a failed attempt asked again after the backoff',
+    async run() {
+      assert.equal(claudeTaskIdleLimitMs(profile('opus', 'low')), 4 * 60_000);
+      assert.equal(claudeTaskIdleLimitMs(profile('haiku', 'medium')), 4 * 60_000);
+      assert.equal(claudeTaskIdleLimitMs(profile('opus', 'high')), 10 * 60_000);
+      assert.equal(claudeTaskIdleLimitMs(profile('opus', 'xhigh')), 10 * 60_000);
+      // Tools or a workflow can be quiet while they run: no limit.
+      assert.equal(claudeTaskIdleLimitMs(profile('sonnet', 'medium', 'WebSearch,WebFetch')), null);
+      assert.equal(claudeTaskIdleLimitMs(profile('opus', 'high', '', { ultracode: true })), null);
+      assert.equal(claudeTaskIdleLimitMs(null), null);
+
+      let tries = 0;
+      const { worker, state } = harness({
+        entries: [entry('a')],
+        runStage: () => { tries += 1; if (tries === 1) failing('CLAUDE_STALLED')(); return answer; },
+      });
+      worker.start();
+      await settle();
+      assert.equal(state.stages[0].idleTimeoutMs, 4 * 60_000, 'job-scoring (Opus low) is ended after four silent minutes');
+      assert.equal(state.pending.size, 1, 'a stalled call keeps its request');
+      assert.equal(state.returned.length + state.failed.length, 0, 'it is not handed to the person or failed');
+      assert.equal(worker.activity().tasks.a.failure.code, 'CLAUDE_STALLED');
+      assert.equal(state.timers[0].ms, 30_000);
+      state.clock += 30_000;
+      state.timers.shift().fn();
+      await settle();
+      assert.equal(state.stages.length, 2);
+      assert.equal(state.pending.size, 0);
+
+      // A web task's stage gets no idle limit.
+      const web = harness({ entries: [entry('w', { task: 'job-official-posting-match' })], runStage: () => answer });
+      web.worker.start();
+      await settle();
+      assert.equal('idleTimeoutMs' in web.state.stages[0], false);
     },
   },
   {

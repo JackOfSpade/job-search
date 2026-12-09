@@ -11,6 +11,7 @@ import {
   jobBoardStreamRunId,
   nextJobBoardIntakeDelayMs,
   jobBoardAutoFillStep,
+  jobBoardReserveComesIn,
 } from '../../apps/job-board/src/utils/jobBoardStreamIntake.js';
 
 const NOW = 1_800_000_000_000;
@@ -45,6 +46,22 @@ export default [
       assert.equal(jobBoardAutoFillStep({ autoFill: room.autoFill, visibleCards: 30, reserve: 0, stopped: true, now: T + 3 }).autoFill, null);
       // A malformed saved state is no refill.
       assert.equal(jobBoardAutoFillStep({ autoFill: { sawRoom: true }, visibleCards: 2, reserve: 1 }).holdReserve, true);
+    },
+  },
+  {
+    name: 'job board reserve: comes in by itself unless the build that held it could not read the grouping on screen',
+    run() {
+      // Nothing held: nothing to bring in.
+      assert.equal(jobBoardReserveComesIn({ reserve: 0 }), false);
+      assert.equal(jobBoardReserveComesIn(), false);
+      // Held by an older build (no mark): the next automatic rebuild adds them to the shown grouping.
+      assert.equal(jobBoardReserveComesIn({ reserve: 4 }), true);
+      assert.equal(jobBoardReserveComesIn({ reserve: 4, unreadable: null }), true);
+      // Held because the grouping could not be read: waits for the person, or the rebuild would hold them again.
+      assert.equal(jobBoardReserveComesIn({ reserve: 4, unreadable: true }), false);
+      // An emptied Board has no card to move, so it comes in either way.
+      assert.equal(jobBoardReserveComesIn({ reserve: 4, unreadable: true, refilling: true }), true);
+      assert.equal(jobBoardReserveComesIn({ reserve: 0, refilling: true }), false);
     },
   },
   {
@@ -83,7 +100,9 @@ export default [
       assert.equal(jobBoardRebuildDelayMs({ behind: true, canBuild: true, streamActive: false, lastBuildEndedAt: NOW - 1000, now: NOW }), JOB_BOARD_REBUILD_SETTLE_MS);
       // Still sending: the first build is prompt, later ones keep their distance.
       assert.equal(jobBoardRebuildDelayMs({ behind: true, canBuild: true, streamActive: true, lastBuildEndedAt: 0, now: NOW }), JOB_BOARD_REBUILD_SETTLE_MS);
-      assert.equal(jobBoardRebuildDelayMs({ behind: true, canBuild: true, streamActive: true, lastBuildEndedAt: NOW - 60_000, now: NOW }), JOB_BOARD_REBUILD_MIN_GAP_ACTIVE_MS - 60_000);
+      assert.equal(jobBoardRebuildDelayMs({ behind: true, canBuild: true, streamActive: true, lastBuildEndedAt: NOW - 10_000, now: NOW }), JOB_BOARD_REBUILD_MIN_GAP_ACTIVE_MS - 10_000);
+      // A listing scored while others are still being judged reaches the Board within a minute, not after a five-minute wait.
+      assert.ok(JOB_BOARD_REBUILD_MIN_GAP_ACTIVE_MS <= 60_000 && JOB_BOARD_REBUILD_MIN_GAP_ACTIVE_MS > JOB_BOARD_REBUILD_SETTLE_MS);
       assert.equal(jobBoardRebuildDelayMs({ behind: true, canBuild: true, streamActive: true, lastBuildEndedAt: NOW - JOB_BOARD_REBUILD_MIN_GAP_ACTIVE_MS - 1, now: NOW }), JOB_BOARD_REBUILD_SETTLE_MS);
       // A build that keeps failing waits longer each time rather than repeating at once.
       assert.equal(jobBoardRebuildDelayMs({ behind: true, canBuild: true, failures: 1, lastBuildEndedAt: NOW, now: NOW }), 60_000);

@@ -786,15 +786,21 @@ export function appendShownJobsHistoryV2(canvasFilePath, rows, options) {
   return appendHistoryV2(canvasFilePath, rows, options, 'shown');
 }
 
+/** The index of legacy rows, for several matchers built over the same rows (`createBriefSeenMatcher`'s `legacyIndex`). */
+export function legacySeenIndex(legacyRows) {
+  return buildKeyIndex(Array.isArray(legacyRows) ? legacyRows : []);
+}
+
 /**
  * Which members have not yet seen a listing. A legacy row counts for every
  * brief. A v2 row counts only for its own brief while its briefKey still
  * matches. The matcher returns `{ seen, unseenMembers }`; a listing is seen
- * only when no member is left unseen.
+ * only when no member is left unseen. `legacyIndex` (from `legacySeenIndex`
+ * of the same rows) saves indexing them again.
  */
-export function createBriefSeenMatcher(legacyRows, v2Rows, members) {
+export function createBriefSeenMatcher(legacyRows, v2Rows, members, { legacyIndex: givenLegacyIndex = null } = {}) {
   const list = (Array.isArray(members) ? members : []).filter(m => m && typeof m.brief === 'string' && m.brief);
-  const legacyIndex = buildKeyIndex(Array.isArray(legacyRows) ? legacyRows : []);
+  const legacyIndex = givenLegacyIndex || buildKeyIndex(Array.isArray(legacyRows) ? legacyRows : []);
   const byBrief = new Map();
   for (const row of Array.isArray(v2Rows) ? v2Rows : []) {
     if (!V2_STATES.has(row?.state)) continue;

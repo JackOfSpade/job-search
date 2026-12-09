@@ -10,7 +10,7 @@ import { JOB_SOURCE_BY_ID } from '../../../../../shared/src/utils/constants';
 import { fitViewDuration } from '../../../../../shared/src/utils/layoutGeometry';
 import { isJobSourceWarningGating } from '../../../../../shared/src/utils/jobSourceWarningPolicy';
 import { buildSourceCardElements, COORDINATOR_CARD_SIZE } from './spawnCards';
-import { staleFinishedRunCardIds } from './finishedRunCards';
+import { restingRunCardIds, staleFinishedRunCardIds } from './finishedRunCards';
 
 const EDGE_COLOR = 'rgba(96,165,250,0.5)';
 
@@ -100,5 +100,21 @@ export function useCoordinatorSourceCards({ id, addElementsGlobally, jobRunIdRef
     }));
   }, [id]);
 
-  return { ensureSourceCards, ensureBlockedSourceCards, removeFinishedRunCards, dismissCleanFinishedRunCards };
+  /**
+   * A Coordinator at rest without a recorded finish (stopped, failed, or waiting on a blocked platform):
+   * cards showing a search that is not running go, and clean ones are asked to dismiss themselves
+   * (see restingRunCardIds). Returns how many of each it acted on.
+   */
+  const clearRestingRunCards = useCallback((hub) => {
+    const { clean, stale } = restingRunCardIds({ hubId: id, hub, nodes: getNodes() });
+    if (stale.length > 0) deleteElements({ nodes: stale.map(nodeId => ({ id: nodeId })) });
+    if (clean.length > 0) {
+      document.dispatchEvent(new CustomEvent('job-source-dismiss-clean', {
+        detail: { hubId: id, reason: 'coordinator-at-rest' },
+      }));
+    }
+    return { clean: clean.length, stale: stale.length };
+  }, [deleteElements, getNodes, id]);
+
+  return { ensureSourceCards, ensureBlockedSourceCards, removeFinishedRunCards, dismissCleanFinishedRunCards, clearRestingRunCards };
 }

@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { serializeWorkspaceForSave, serializeWorkspaceForSaveOffThread } from '../../shared/electron/ipc/filesystem.js';
-import { mainStallTick, noteMainRequest, noteSystemSleep, performanceDiagnosticsMarkdown, recordMainPerf } from '../../shared/electron/ipc/perfDiagnostics.js';
+import { mainStallTick, noteMainRequest, noteMainStep, noteSystemSleep, performanceDiagnosticsMarkdown, recordMainPerf } from '../../shared/electron/ipc/perfDiagnostics.js';
 import { perfDiagnosticsSnapshot, recordPerf } from '../../shared/src/utils/perfDiagnostics.js';
 import { fingerprint, persistenceContentFingerprint } from '../../shared/src/utils/serializationUtils.js';
 import { undoHistoryLimit } from '../../shared/src/utils/undoMemoryBudget.js';
@@ -313,5 +313,36 @@ export default [
     assert.ok(!report.includes('board-intake-state'), 'a request that ended before the stall window is not blamed');
     assert.ok(!/with path|Not A Channel/u.test(report), 'only code channel names are recorded');
     assert.match(report, /most often during: [^\n]*board-intake-step 2[,· ]/u, "the header counts every stall a request ran in");
+  } },
+  { name: 'PERF names the step of a long request the app process was blocked in', run() {
+    // Bug report 2026-12-08: 341 stalls "during: board-intake-step", a request that runs for minutes.
+    const t = 5_000_000_000;
+    noteSystemSleep(false, t);
+    noteMainRequest('board-intake-step', true);
+    // A step entered long before the stall, and steps entered while a healthy process ticked on time.
+    noteMainStep('intake:evaluate', t + 10);
+    assert.equal(mainStallTick(t + 100), 0);
+    noteMainStep('intake:score', t + 150);
+    assert.equal(mainStallTick(t + 200), 0);
+    // The block: save is entered, nothing else runs for 520 ms, then the next step is entered.
+    noteMainStep('intake:save', t + 230);
+    noteMainStep('intake:evaluate', t + 750);
+    noteMainStep('not a step/with path', t + 760);
+    assert.equal(mainStallTick(t + 800), 500);
+    // A stall with no new mark: the step entered last is still the one running.
+    assert.equal(mainStallTick(t + 1_300), 400);
+    noteMainRequest('board-intake-step', false);
+    assert.equal(mainStallTick(t + 1_400), 0);
+    const report = performanceDiagnosticsMarkdown();
+    assert.ok(report.includes('500 ms · during: board-intake-step · longest stretch: 520 ms after step intake:save'), report);
+    assert.ok(report.includes('400 ms · during: board-intake-step · longest stretch: 500 ms after step intake:evaluate'), report);
+    assert.match(report, /longest stretch most often after step: [^\n]*intake:evaluate 1[^\n]*intake:save 1/u);
+    assert.ok(!/with path|not a step/u.test(report), 'only code step labels are recorded');
+    // A request that marks nothing is reported as before.
+    noteSystemSleep(false, t + 10_000);
+    noteMainRequest('save-workspace', true);
+    assert.equal(mainStallTick(t + 10_700), 600);
+    noteMainRequest('save-workspace', false);
+    assert.match(performanceDiagnosticsMarkdown(), /600 ms · during: save-workspace · heap \d+ MB\n/u, 'no step is claimed when none was marked');
   } },
 ];

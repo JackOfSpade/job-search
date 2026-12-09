@@ -119,7 +119,39 @@ export function detectLanguage(text) {
 // first language in a bilingual description decide the whole listing. Short or
 // inconclusive chunks keep detectLanguage's conservative English default.
 export function englishShare(text) {
-  const pieces = String(text || '').slice(0, 8000).split(/[\r\n]+|(?<=[.!?。])\s+/u);
+  const sample = String(text || '').slice(0, 8000);
+  // The same listing text is measured again on every Solve, re-score and Board
+  // step, and one measurement costs several milliseconds (about forty tinyld
+  // calls); the answer depends on the text alone, so it is remembered.
+  const key = `${sample.length}:${textHash(sample)}`;
+  const remembered = measuredShares.get(key);
+  if (remembered) return { ...remembered };
+  const measured = measureEnglishShare(sample);
+  if (measuredShares.size >= MEASURED_SHARES_KEPT) measuredShares.delete(measuredShares.keys().next().value);
+  measuredShares.set(key, measured);
+  return { ...measured };
+}
+
+const MEASURED_SHARES_KEPT = 20000;
+const measuredShares = new Map();
+
+// cyrb53: a 53-bit hash of the text. With its length in the key, two different
+// descriptions sharing a key is not a practical concern at this cache size.
+function textHash(text) {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 2654435761);
+    h2 = Math.imul(h2 ^ code, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+}
+
+function measureEnglishShare(sample) {
+  const pieces = sample.split(/[\r\n]+|(?<=[.!?。])\s+/u);
   const nonEnglishWeights = new Map();
   let englishWeight = 0;
   let totalWeight = 0;
@@ -158,19 +190,45 @@ export function englishShare(text) {
 export function filterNonEnglishJobs(jobs) {
   const kept = [];
   const dropped = [];
+  for (const job of Array.isArray(jobs) ? jobs : []) sortJobByLanguage(job, kept, dropped);
+  return { jobs: kept, dropped };
+}
+
+function sortJobByLanguage(job, kept, dropped) {
+  if (!job || typeof job !== 'object') {
+    kept.push(job);
+    return;
+  }
+  const description = String(job.description || '').trim();
+  const { share, dominant } = englishShare(description || job.snippet);
+  if (share < 0.5) {
+    job.language = dominant;
+    dropped.push(job);
+  } else {
+    delete job.language;
+    kept.push(job);
+  }
+}
+
+// How long one stretch of measuring may hold the process before it lets other work run.
+const LANGUAGE_SLICE_MS = 12;
+const nextTurn = () => new Promise(resolve => (typeof setImmediate === 'function' ? setImmediate(resolve) : setTimeout(resolve, 0)));
+
+/**
+ * `filterNonEnglishJobs` for a long list on a process that must keep answering
+ * (the app process): the same rows, tags and order, measured a few
+ * milliseconds at a time. Several hundred unmeasured descriptions take seconds
+ * in one go, and nothing else in the process runs meanwhile.
+ */
+export async function filterNonEnglishJobsInSlices(jobs, { sliceMs = LANGUAGE_SLICE_MS, now = () => Date.now() } = {}) {
+  const kept = [];
+  const dropped = [];
+  let sliceStarted = now();
   for (const job of Array.isArray(jobs) ? jobs : []) {
-    if (!job || typeof job !== 'object') {
-      kept.push(job);
-      continue;
-    }
-    const description = String(job.description || '').trim();
-    const { share, dominant } = englishShare(description || job.snippet);
-    if (share < 0.5) {
-      job.language = dominant;
-      dropped.push(job);
-    } else {
-      delete job.language;
-      kept.push(job);
+    sortJobByLanguage(job, kept, dropped);
+    if (now() - sliceStarted >= sliceMs) {
+      await nextTurn();
+      sliceStarted = now();
     }
   }
   return { jobs: kept, dropped };

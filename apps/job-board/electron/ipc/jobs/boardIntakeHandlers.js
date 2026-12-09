@@ -11,14 +11,15 @@ import { filterAppliedListings } from '../../../../../shared/src/utils/applicati
 import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobListingIdentity.js';
 import { normalizeText } from '../../../../../shared/src/utils/jobLocationConsolidation.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
-import { filterNonEnglishJobs } from '../../../../../shared/src/utils/jobLanguage.js';
+import { filterNonEnglishJobsInSlices } from '../../../../../shared/src/utils/jobLanguage.js';
+import { noteMainStep } from '../../../../../shared/electron/ipc/perfDiagnostics.js';
 import { logger } from '../../../../../shared/electron/logger.js';
 import { readJobListingStream, readJobListingStreamHolds, readLatestJobListingStreamStatus, setJobListingStreamHolds } from '../../../../../shared/electron/ipc/jobListingStream.js';
 import { evaluateJobPreferences, screenJobRolesByTitle } from '../../../../../shared/electron/ipc/jobPreferences.js';
 import { needsRoleScreen } from '../../../../../shared/electron/ipc/jobs/pageTitleScreen.js';
 import { getJobRoleScreenVerdictStore } from '../../../../../shared/electron/ipc/jobRoleScreenVerdicts.js';
 import { appendJobsHistory, dedupAgainstHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
-import { coordinatorSeenMatcher, loadCoordinatorHistory, recordCoordinatorJudged, recordCoordinatorShown, soloSeenRows } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
+import { coordinatorSeenLookup, loadCoordinatorHistory, recordCoordinatorJudged, recordCoordinatorShown, soloSeenRows } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
 import { callLLMRaw, callLLMText } from '../../../../../shared/electron/ipc/llm.js';
 import { loadAppliedListingKeys } from '../../../../../shared/electron/ipc/savedApplicationReceipts.js';
 import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
@@ -413,10 +414,42 @@ export function boardSeenLoaders({ canvasFilePath, nodeId = null }) {
       };
     },
     loadMemberSeen: async () => {
-      const history = await loadCoordinatorHistory(canvasFilePath);
-      return (job, members, options) => coordinatorSeenMatcher(members, history, options)(job).unseenMembers;
+      // One index per distinct question, not one per listing: the history is tens of thousands of rows.
+      return coordinatorSeenLookup(await loadCoordinatorHistory(canvasFilePath));
     },
   };
+}
+
+const MARKED_INTAKE_STEPS = Object.freeze({
+  readStream: 'intake:read-stream', loadSeen: 'intake:load-seen', loadMemberSeen: 'intake:load-member-seen', filterLanguage: 'intake:language',
+  evaluate: 'intake:evaluate', score: 'intake:score', save: 'intake:save', recordJudged: 'intake:record-judged', restoreBodies: 'intake:restore-bodies',
+});
+
+/**
+ * The same dependencies, each long one marking when it starts and when it has
+ * answered (`…:done`): what runs after a `:done` mark is the intake's own work
+ * between two dependencies.
+ */
+export function markedSteps(deps, mark = noteMainStep) {
+  const marked = { ...deps };
+  for (const [name, label] of Object.entries(MARKED_INTAKE_STEPS)) {
+    const run = deps[name];
+    if (typeof run !== 'function') continue;
+    marked[name] = (...args) => {
+      mark(label);
+      let result;
+      try {
+        result = run(...args);
+      } catch (error) {
+        mark(`${label}:done`);
+        throw error;
+      }
+      if (result && typeof result.then === 'function') return result.finally(() => mark(`${label}:done`));
+      mark(`${label}:done`);
+      return result;
+    };
+  }
+  return marked;
 }
 
 export function registerBoardIntakeHandlers(ctx) {
@@ -567,7 +600,9 @@ export function registerBoardIntakeHandlers(ctx) {
     return run;
   };
 
-  const intakeDeps = ({ canvasFilePath, storePath, nodeId, signal }) => ({
+  // Each intake step marks where it is, so an app-process stall in the bug report (PERF) names the stretch it fell in.
+  const intakeDeps = args => markedSteps(unmarkedIntakeDeps(args));
+  const unmarkedIntakeDeps = ({ canvasFilePath, storePath, nodeId, signal }) => ({
     readStream: (streamId, position, options) => readJobListingStream(jobListingStreamRoot(), streamId, position, options),
     readLatestStatus: streamId => readLatestJobListingStreamStatus(jobListingStreamRoot(), streamId),
     ...boardSeenLoaders({ canvasFilePath, nodeId }),
@@ -575,7 +610,7 @@ export function registerBoardIntakeHandlers(ctx) {
       logger.warn(`[BoardIntake][${nodeId}] member verdicts not recorded in seen history: ${error?.message || error}`);
     }),
     hasDescription: hasResolvedJobDescription,
-    filterLanguage: jobs => filterNonEnglishJobs(jobs).jobs,
+    filterLanguage: async jobs => (await filterNonEnglishJobsInSlices(jobs)).jobs,
     // Judged by the preferences of the search run that found the listing.
     evaluate: async ({ jobs, run }) => {
       const plan = run?.jobPreferencePlan || null;
@@ -678,7 +713,9 @@ export function registerBoardIntakeHandlers(ctx) {
         logger.warn(`[BoardIntake][${nodeId}] expiring old listings failed: ${error?.message || error}`);
       }
     }
+    noteMainStep('intake:load-state');
     const state = await loadBoardListingState(storePath);
+    noteMainStep('intake:step-start');
     const boardCareer = typeof careerSnapshotId === 'string' && careerSnapshotId ? careerSnapshotId : null;
     const telemetry = getScopedJobsTelemetry();
     const startedAt = Date.now();
@@ -733,7 +770,9 @@ export function registerBoardIntakeHandlers(ctx) {
       Object.assign(record, { ts: Date.now(), running: false, error: true, errorCode: error?.code || null });
       throw error;
     }
+    noteMainStep('intake:compact');
     await compactBoardListingStore(storePath, { now: Date.now() }).catch(() => false);
+    noteMainStep('intake:capacity');
     // The full and stopped episodes are saved with the record, so a restart sees the same ones.
     const capacityAt = Date.now();
     const capacity = boardLiveCapacity(await loadBoardListingState(storePath), { limits, stoppedNow: !reevaluate && !!result.full });
@@ -745,6 +784,7 @@ export function registerBoardIntakeHandlers(ctx) {
       if (!capacity.stopped && capacity.stoppedSince !== null) logger.info(`[BoardIntake][${nodeId}] there is room again: listings waiting in the job stream are taken, oldest first`);
     }
     const stateAfter = await loadBoardListingState(storePath);
+    noteMainStep('intake:summary');
     if (!reevaluate) await syncBoardStreamHolds({ storePath, nodeId, streamIds: readStreamIds, streams: result.streams, stopped: capacity.stopped || !!result.full, state: stateAfter });
     const summary = summarizeBoardListingState(stateAfter);
     const { counts } = result;
@@ -774,6 +814,7 @@ export function registerBoardIntakeHandlers(ctx) {
     // A trimmed hidden row that a newly shown card made its location sibling gets its text back.
     startSiblingRestore({ storePath, nodeId, state: stateAfter });
     const { full: _full, ...rest } = result;
+    noteMainStep('intake:reply');
     return {
       success: true, ...rest, summary, capacity: boardCapacityForWindow(capacity, capacityAt),
       ...(result.full ? { full: { liveBytes: capacity.liveBytes, cap: capacity.stopAt } } : {}),
@@ -815,7 +856,9 @@ export function registerBoardIntakeHandlers(ctx) {
       }
     }
     const rowsUnchanged = known?.id === revision.id && known.rows === revision.rows;
+    noteMainStep('intake-state:shown-rows');
     const shown = includeRows && !rowsUnchanged ? boardShownRows(state) : { rows: [], hiddenKeys: [] };
+    noteMainStep('intake-state:shown-rows:done');
     // Rows dropped after their cards were deleted: a card brought back for one is kept from its own data (owner decision D1).
     const deletedRowKeys = includeRows && !rowsUnchanged
       ? [...state.rows.values()].filter(row => row.state === 'dropped' && row.reason === 'deleted').map(row => row.key) : [];

@@ -22,6 +22,9 @@ export default [
         assert.ok(!on.includes('refill=off'));
         const off = boardLine({ reserveJobCount: 3 });
         assert.ok(off.includes('reserve=3 · refill=off · stale='), `plain Board line, got: ${off}`);
+        // Held because the grouping on screen could not be read: said beside the count.
+        assert.ok(boardLine({ reserveJobCount: 3, reserveUnreadable: true }).includes('reserve=3 (held: the grouping on screen could not be read) · refill=off · stale='));
+        assert.ok(boardLine({ reserveJobCount: 0, reserveUnreadable: true }).includes('reserve=0 · refill=off'));
         // A malformed autoFill is not a refill.
         assert.ok(boardLine({ autoFill: { since: 'soon' } }).includes(' · refill=off'));
         assert.ok(boardLine({ autoFill: true }).includes(' · refill=off'));

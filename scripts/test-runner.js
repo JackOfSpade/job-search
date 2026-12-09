@@ -39,6 +39,9 @@ import claude_prompt_limit from './tests/claude-prompt-limit.js';
 import claude_task_worker from './tests/claude-task-worker.js';
 import claude_pause_notice from './tests/claude-pause-notice.js';
 import claude_pause_diagnostics from './tests/claude-pause-diagnostics.js';
+import claude_task_worker_diagnostics from './tests/claude-task-worker-diagnostics.js';
+import main_stall_profiler from './tests/main-stall-profiler.js';
+import job_taxonomy_insert from './tests/job-taxonomy-insert.js';
 import claude_accounts from './tests/claude-accounts.js';
 import job_extractors_auth from './tests/job-extractors-auth.js';
 import job_diagnostics_locks from './tests/job-diagnostics-locks.js';
@@ -397,6 +400,9 @@ const testGroups = [
   ['claude-task-worker.js', claude_task_worker],
   ['claude-pause-notice.js', claude_pause_notice],
   ['claude-pause-diagnostics.js', claude_pause_diagnostics],
+  ['claude-task-worker-diagnostics.js', claude_task_worker_diagnostics],
+  ['main-stall-profiler.js', main_stall_profiler],
+  ['job-taxonomy-insert.js', job_taxonomy_insert],
   ['claude-accounts.js', claude_accounts],
   ['job-extractors-auth.js', job_extractors_auth],
   ['job-diagnostics-locks.js', job_diagnostics_locks],

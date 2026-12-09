@@ -184,6 +184,8 @@ export const BOARD_BUCKET_COUNTS = ['ts', 'input', 'placed', 'missing', 'duplica
   'taxonomyChunksCompleted', 'taxonomyChunkCount', 'taxonomyChunkSize', 'taxonomyVocabularySize',
   'taxonomyRepresentativeCount', 'taxonomyPlannedAssignments', 'taxonomyClassifiedAssignments', 'taxonomyAuditOmitted'];
 
+export const BOARD_INSERT_COUNTS = ['kept', 'added', 'belowBar', 'joinedShown', 'startedRoleCount', 'shownRoleCount'];
+
 export const BOARD_COMPENSATION_COUNTS = ['ts', 'scoredInput', 'eligible', 'preResearchCandidates', 'skippedBelowFit',
   'skippedNoExperience', 'skippedNoExperienceBand', 'missingOffer', 'recommendedNoOffer', 'skippedNoCurrency',
   'skippedNoLocation', 'roleBandLookups', 'roleBandResearches', 'roleBandCacheHits', 'roleBandFailures',
@@ -285,6 +287,12 @@ export function getJobsBoardTelemetryForReport(boardIds, reportWindowId = null, 
       if (bucketing) {
         bucketing.taxonomyStage = BOARD_TAXONOMY_STAGES.has(telemetry.bucketing.taxonomyStage) ? telemetry.bucketing.taxonomyStage : null;
         bucketing.blocked = telemetry.bucketing.blocked === true;
+        // A rebuild that added new cards to the grouping on screen instead of planning it again (counts only).
+        if (telemetry.bucketing.strategy === 'insert-shown-groups') {
+          bucketing.strategy = 'insert-shown-groups';
+          bucketing.insert = telemetry.bucketing.insert && typeof telemetry.bucketing.insert === 'object'
+            ? boardTelemetryCounts(telemetry.bucketing.insert, BOARD_INSERT_COUNTS) : null;
+        }
       }
       const compensation = boardTelemetryStage(telemetry.compensation, BOARD_COMPENSATION_COUNTS);
       if (compensation && telemetry.compensation.locationLookup) {

@@ -287,7 +287,7 @@ export const __boardHistoryAuthorityForTests = {
 const locationPairMemo = createLocationPairMemo();
 
 export function registerBoardHandlers(ctx) {
-  const { dependencies, handleSafe, resolvePinnedScoringInputForHandler, runScoreBatch, runGapReview, runBoardTaxonomy, resolveBoardCompensationCareerInputs, callListingLiveness, listingLivenessCalibrationStore, settleBoardClosedRowsForHandler } = ctx;
+  const { dependencies, handleSafe, resolvePinnedScoringInputForHandler, runScoreBatch, runGapReview, runBoardTaxonomy, runBoardTaxonomyInsert, resolveBoardCompensationCareerInputs, callListingLiveness, listingLivenessCalibrationStore, settleBoardClosedRowsForHandler } = ctx;
   // ── Jobs history (60-day rolling CSV next to the canvas JSON) ─────────────
   handleSafe('prepare-board-jobs-history', async (event, args = {}) => prepareBoardHistoryWrite(event, args));
 
@@ -508,9 +508,19 @@ export function registerBoardHandlers(ctx) {
   // per-job careerDirection guesses into clean role names. The strict indexed
   // contract and the local backstop both require complete assignments before
   // renderer placement; a partial taxonomy never becomes a plausible board.
-  handleSafe('bucket-jobs', async (event, { jobs, nodeId }, signal) => {
+  //
+  // `insert` adds new jobs to the grouping already on screen instead of
+  // planning one: { keptRoles (the shown role per job, null for a new job),
+  // roleNames (the role groups still in view), salaryRanges (the saved ones) }.
+  // Shown jobs keep their group; only the new ones are classified.
+  handleSafe('bucket-jobs', async (event, { jobs, nodeId, insert = null }, signal) => {
     const telemetry = getScopedJobsTelemetry();
-    logger.info(`[Jobs][${nodeId}] Bucketing ${jobs.length} jobs into fit-score/salary/role taxonomy`);
+    const inserting = Array.isArray(insert?.keptRoles);
+    // What the insert did, for the report (counts only); null for a planned taxonomy.
+    let insertReceipt = null;
+    logger.info(inserting
+      ? `[Jobs][${nodeId}] Adding ${insert.keptRoles.filter(role => !role).length} new job(s) to the shown grouping of ${jobs.length} (no re-plan)`
+      : `[Jobs][${nodeId}] Bucketing ${jobs.length} jobs into fit-score/salary/role taxonomy`);
     recordJobsBoardScope(nodeId, event.sender?.id ?? null);
     telemetry.bucketing = { ts: Date.now(), input: jobs.length, roleCount: 0,
       placed: 0, missing: jobs.length, duplicated: 0, taxonomyStage: 'planning' };
@@ -521,7 +531,7 @@ export function registerBoardHandlers(ctx) {
     let result;
     try {
       jobs = await officialPostingConsumerJobs(jobs);
-      result = await runBoardTaxonomy(jobs, {
+      const taxonomyOptions = {
         signal,
         meta: bucketMeta,
         callText: callLLMText,
@@ -555,7 +565,20 @@ export function registerBoardHandlers(ctx) {
               : '';
           logger.info(`[Jobs][${nodeId}] Taxonomy ${progress.stage}: ${classifierChunks}, ${progress.processed}/${progress.total} job(s)${detail}`);
         },
-      });
+      };
+      result = inserting
+        ? await runBoardTaxonomyInsert(jobs, { ...taxonomyOptions, keptRoles: insert.keptRoles, roleNames: insert.roleNames, salaryRanges: insert.salaryRanges })
+        : await runBoardTaxonomy(jobs, taxonomyOptions);
+      if (inserting) {
+        const done = result?.insert || {};
+        insertReceipt = {
+          kept: Number(done.kept) || 0, added: Number(done.added) || 0, belowBar: Number(done.belowBar) || 0,
+          joinedShown: Number(done.joinedShown) || 0,
+          startedRoleCount: Array.isArray(done.startedRoles) ? done.startedRoles.length : 0,
+          shownRoleCount: Array.isArray(insert.roleNames) ? insert.roleNames.length : 0,
+        };
+        logger.info(`[Jobs][${nodeId}] Added to the shown grouping: ${insertReceipt.added} new job(s), ${insertReceipt.joinedShown} joined a shown group, ${insertReceipt.startedRoleCount} new group(s), ${insertReceipt.belowBar} below the fit bar; ${insertReceipt.kept} kept in place`);
+      }
     } catch (err) {
       // A provider failure aborts Combine. Record why it failed, but never
       // manufacture a deterministic taxonomy or let the caller create a board
@@ -574,6 +597,7 @@ export function registerBoardHandlers(ctx) {
           fallback: bucketMeta.fallback || null,
           fallbacks: bucketMeta.fallbacks || (bucketMeta.fallback ? [bucketMeta.fallback] : []),
           strategy: 'bounded-plan-chunks',
+          ...(inserting ? { strategy: 'insert-shown-groups', insert: insertReceipt } : {}),
           taxonomyStage: taxonomyProgress.stage,
           taxonomyChunksCompleted: taxonomyProgress.completedBatches,
           taxonomyChunkCount: taxonomyProgress.batchCount,
@@ -650,6 +674,7 @@ export function registerBoardHandlers(ctx) {
         fallback: bucketMeta.fallback || null,
         fallbacks: bucketMeta.fallbacks || (bucketMeta.fallback ? [bucketMeta.fallback] : []),
         strategy: 'bounded-plan-chunks',
+        ...(inserting ? { strategy: 'insert-shown-groups', insert: insertReceipt } : {}),
         taxonomyStage: taxonomyProgress.stage,
         taxonomyChunksCompleted: taxonomyProgress.completedBatches,
         taxonomyChunkCount: taxonomyProgress.batchCount,
@@ -808,6 +833,7 @@ export function registerBoardHandlers(ctx) {
       fallback: bucketMeta.fallback || null,
       fallbacks: bucketMeta.fallbacks || (bucketMeta.fallback ? [bucketMeta.fallback] : []),
       strategy: 'bounded-plan-chunks',
+      ...(inserting ? { strategy: 'insert-shown-groups', insert: insertReceipt } : {}),
       taxonomyStage: 'complete',
       // `sanitizeJobTaxonomy` intentionally returns only the renderer-facing
       // tree, so orchestration metadata must come from the last bounded-run

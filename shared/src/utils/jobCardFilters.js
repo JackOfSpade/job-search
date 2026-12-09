@@ -115,6 +115,26 @@ export function isBelowBoardCardFloor(jobData = {}, cardFloor = BOARD_CARD_MIN_S
   return score !== null && score < cardFloor;
 }
 
+// A card the Board can show whatever the person's own slider and source filter
+// say: not below the fixed floor and not closed at its most official source.
+// A Board whose every card fails this looks empty, and the person cannot bring
+// those cards back by changing a filter, so the Board counts as having no card:
+// it refills and its next build plans a new grouping (jobBoardAutoFillStep, automaticRebuildGrouping).
+export function isBoardCardShowable(jobData = {}) {
+  if (!jobData || typeof jobData !== 'object') return false;
+  return !jobCardClosedAtMostOfficialSource(jobData) && !isBelowBoardCardFloor(jobData, BOARD_CARD_MIN_SCORE);
+}
+
+/** How many of a Board's job card nodes it can show (isBoardCardShowable). */
+export function countShowableBoardCards(nodes, hubId) {
+  if (!Array.isArray(nodes) || !hubId) return 0;
+  let count = 0;
+  for (const node of nodes) {
+    if (node?.type === 'jobcard' && node.data?.hubId === hubId && isBoardCardShowable(node.data)) count += 1;
+  }
+  return count;
+}
+
 export function isJobCardVisible(jobData = {}, {
   sourceFilter = null,
   scoreThreshold = 0,

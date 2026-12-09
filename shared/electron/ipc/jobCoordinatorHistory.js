@@ -17,6 +17,7 @@ import {
   briefKeyFor,
   createBriefSeenMatcher,
   historyPathV2ForCanvas,
+  legacySeenIndex,
   loadJobsHistory,
   loadJobsHistoryV2,
 } from './jobsHistory.js';
@@ -91,20 +92,46 @@ export async function loadSoloSeenHistory(canvasFilePath, nodeId) {
  * already holds is not hidden by an earlier verdict about its older content);
  * `judgedKinds` keeps only those kinds of 'judged' row.
  */
-export function coordinatorSeenMatcher(members, { legacy = [], v2 = [] } = {}, { shownOnly = false, judgedKinds = null } = {}) {
+export function coordinatorSeenMatcher(members, history, options) {
+  return seenMatcherFor(seenQuestion(members, options), history);
+}
+
+/** Who is asked about, and which of their history rows count. */
+function seenQuestion(members, { shownOnly = false, judgedKinds = null } = {}) {
   const list = (Array.isArray(members) ? members : []).filter(memberIdOf);
   // `judgedKinds` (['role']) narrows which kinds of 'judged' row still count.
   const keysByMember = new Map(list.map(member => [member.memberId, Array.isArray(judgedKinds)
     ? new Set(judgedKinds.map(kind => memberHistoryKey(kind, member)).filter(Boolean))
     : memberHistoryKeys(member)]));
+  return { list, keysByMember, shownOnly: shownOnly === true };
+}
+
+function seenMatcherFor({ list, keysByMember, shownOnly }, { legacy = [], v2 = [] } = {}, legacyIndex = null) {
   const currentRows = v2
     .filter(row => keysByMember.has(row.brief) && !(shownOnly && row.state !== 'shown') && (row.state === 'shown' || keysByMember.get(row.brief).has(row.briefKey)))
     .map(row => ({ ...row, briefKey: CURRENT }));
-  const match = createBriefSeenMatcher(legacy, currentRows, list.map(member => ({ brief: member.memberId, briefKey: CURRENT })));
+  const match = createBriefSeenMatcher(legacy, currentRows, list.map(member => ({ brief: member.memberId, briefKey: CURRENT })), { legacyIndex });
   return job => {
     if (list.length === 0) return { seen: false, unseenMembers: [] };
     const result = match(job);
     return { seen: result?.seen === true, unseenMembers: Array.isArray(result?.unseenMembers) ? result.unseenMembers : [] };
+  };
+}
+
+/**
+ * One load of the history, asked about many listings: `(job, members, options)
+ * => unseenMembers`. Indexing the history costs far more than one lookup (tens
+ * of thousands of rows), so each distinct question (the same members with the
+ * same current keys, and the same options) is indexed once and reused.
+ */
+export function coordinatorSeenLookup(history) {
+  const matchers = new Map();
+  let legacyIndex = null;
+  return (job, members, options) => {
+    const question = seenQuestion(members, options);
+    const signature = JSON.stringify([question.shownOnly, question.list.map(member => [member.memberId, [...question.keysByMember.get(member.memberId)]])]);
+    if (!matchers.has(signature)) matchers.set(signature, seenMatcherFor(question, history, legacyIndex ||= legacySeenIndex(history?.legacy)));
+    return matchers.get(signature)(job).unseenMembers;
   };
 }
 

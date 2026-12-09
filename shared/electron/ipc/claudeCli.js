@@ -21,6 +21,8 @@ export function answeringModel(requested, models) {
 // Normal Opus write stages take 5-7 minutes; the cap leaves room for Claude
 // Code's own recovery after a cut-off API stream.
 export const CLAUDE_STAGE_TIMEOUT_MS = 45 * 60_000;
+/** A stage whose stream stayed silent for its caller's idle limit (see runClaudeSdkStage's idleTimeoutMs). */
+export const CLAUDE_STALLED = 'CLAUDE_STALLED';
 
 // Appended to every CLI invocation so Claude replies in the format the app's
 // validator accepts (no prose around a JSON answer).
@@ -34,6 +36,7 @@ export const MESSAGES = Object.freeze({
   promptTooLong: 'This AI request is too large for Claude to accept.',
   login: 'Claude Code is not signed in. Run claude in a terminal and sign in with your Claude subscription, then retry.',
   timeout: minutes => `Claude did not finish this stage within ${minutes} minutes.`,
+  stalled: minutes => `Claude sent nothing for ${minutes} minutes, so this call was ended and will be asked again.`,
   workflowTimeout: minutes => `Claude's workflow did not finish within ${minutes} minutes, so its answer was not used.`,
   cancelled: 'Claude run was cancelled.',
   tooMany: runs => `Stopped after ${runs} Claude runs without finishing this application.`,

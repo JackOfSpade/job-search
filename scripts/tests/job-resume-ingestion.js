@@ -2572,7 +2572,7 @@ export default [
         && resume.includes('repairJobsMojibake(items);')
         && resume.includes('normalizeJobsMarkup(items);')
         && resume.includes('const descriptionEvidence = filterJobsByDescriptionEvidence(items);')
-        && resume.includes('const languageFilter = filterNonEnglishJobs(items);')
+        && resume.includes('const languageFilter = await filterNonEnglishJobsInSlices(items);')
         && resume.includes('items = languageFilter.jobs;')
         && resume.includes('jobsTelemetry.resolves[sourceId] = {')
         && resume.includes('resumeFunnel: {')

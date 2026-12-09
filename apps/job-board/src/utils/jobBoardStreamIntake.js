@@ -134,16 +134,25 @@ export function jobBoardBehindOnlyHidden({ savedCardsSignature = null, liveCards
   return savedCardsSignature === liveCardsSignature;
 }
 
-/** While a search is still sending, the Board rebuilds its cards at most this often. */
-export const JOB_BOARD_REBUILD_MIN_GAP_ACTIVE_MS = 5 * 60 * 1000;
+/**
+ * While listings are still being judged, one rebuild starts at least this long
+ * after the last one ended. It is short so a listing reaches the Board (as a
+ * card on an empty Board, otherwise in the reserve count) soon after it is
+ * scored, not minutes later; it only keeps listings scored together in one
+ * rebuild. A rebuild is asked for only when a card would change (a change in
+ * the listings kept below 70 alone starts none: jobBoardBehindOnlyHidden), and
+ * an automatic rebuild keeps the shown grouping, so a short gap regroups nothing.
+ */
+export const JOB_BOARD_REBUILD_MIN_GAP_ACTIVE_MS = 30 * 1000;
 /** Quiet time after the newest listing before a rebuild starts. */
 export const JOB_BOARD_REBUILD_SETTLE_MS = 5_000;
 
 /**
  * When a Board that is behind its listings should next rebuild its cards, as a
  * delay from now; null when it should not (nothing new, or it cannot build).
- * Rebuilding regroups every card, so while listings are still arriving it is
- * spaced out; once the search stops sending, the Board catches up at once.
+ * While listings are still arriving, rebuilds keep a short distance
+ * (JOB_BOARD_REBUILD_MIN_GAP_ACTIVE_MS); once the search stops sending, the
+ * Board catches up at once.
  */
 export function jobBoardRebuildDelayMs({ behind = false, canBuild = false, streamActive = false, lastBuildEndedAt = 0, failures = 0, now = Date.now() } = {}) {
   if (!behind || !canBuild) return null;
@@ -157,9 +166,21 @@ export function jobBoardRebuildDelayMs({ behind = false, canBuild = false, strea
 }
 
 /**
- * Refilling a Board the person emptied. Cards otherwise wait in the reserve
- * until Bring in. An empty Board has no shown ordering to preserve, so it
- * brings in its reserve and frees hidden-row space if full, then continues
+ * Whether a Board's reserve comes in by itself on its next automatic rebuild.
+ * New cards are added to the grouping on screen, so a reserve is only still
+ * needed when that grouping could not be read (`unreadable`, set by the build
+ * that held it): then it waits for the person, unless the Board is refilling
+ * (no card in view, so nothing can move). A reserve saved by an older build has
+ * no such mark and comes in.
+ */
+export function jobBoardReserveComesIn({ reserve = 0, refilling = false, unreadable = false } = {}) {
+  return Number(reserve) > 0 && (refilling === true || unreadable !== true);
+}
+
+/**
+ * Refilling a Board the person emptied. An empty Board has no shown ordering
+ * to preserve, so it brings in any reserve (listings a build could not add to
+ * an unreadable grouping) and frees hidden-row space if full, then continues
  * adding cards until full again.
  *
  * `autoFill` is the saved state ({ since, sawRoom } or null). It starts when

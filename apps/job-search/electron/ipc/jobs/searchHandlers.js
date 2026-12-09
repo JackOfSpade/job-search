@@ -2,7 +2,8 @@ import { filterAppliedListings } from '../../../../../shared/src/utils/applicati
 import { describeJobCollectionLimits, normalizeJobCollectionLimits, resolveJobsPerPlatform } from '../../../../../shared/src/utils/jobCollectionLimits.js';
 import { collectionScopeCaveatsFromCompletedManifestSources, collectionScopeCaveatsFromSourceResults, hydrateCollectionScopeCaveatsIntoSourceResults } from '../../../../../shared/src/utils/jobCollectionScopeCaveats.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
-import { filterNonEnglishJobs, summarizeJobLanguages } from '../../../../../shared/src/utils/jobLanguage.js';
+import { filterNonEnglishJobsInSlices, summarizeJobLanguages } from '../../../../../shared/src/utils/jobLanguage.js';
+import { noteMainStep } from '../../../../../shared/electron/ipc/perfDiagnostics.js';
 import { describeLocationTreatment, filterProvablyOutsideCountryScope, normalizeLocationInput, summarizeLocationAdherence, summarizeLocationAdherenceByPlace } from '../../../../../shared/src/utils/jobLocation.js';
 import { getEnabledJobSourceIds, getRunnableJobSourceIds } from '../../../../../shared/src/utils/jobPlatformSelection.js';
 import { reconcileGlassdoorSalaryFromDescription } from '../../../src/utils/jobSalaryReconciliation.js';
@@ -1526,6 +1527,8 @@ export function registerSearchHandlers(ctx) {
       }
     }
     const stageOnPage = async ({ sourceId, query, queryIndex = null, page, jobs: pageJobs, terminal = false }) => {
+      // Step marks name the stretch an app-process stall fell in (bug report, PERF).
+      noteMainStep('search:stage-page');
       // Coordinator runs: the row says which pair found it, saved with the row
       // (a resume reads it back) and remembered here for the post-gather
       // per-member cap. The stream strips it before writing.
@@ -1811,6 +1814,7 @@ export function registerSearchHandlers(ctx) {
     };
 
     const runBrowserSourcesInOrder = async () => {
+      noteMainStep('search:browser-phase');
       let indeedResult = null;
       const manualResults = [];
       resetManualSolveTracking();          // fresh per-run manual-solve flags
@@ -2075,6 +2079,7 @@ export function registerSearchHandlers(ctx) {
       if (coveragePlan && !skipProviderCollection) {
         for (const [name, served] of coveragePlan.servedByPair) {
           if (!served.rows.length) continue;
+          noteMainStep('search:coverage-staging');
           const sourceId = name.slice(0, name.indexOf('#'));
           await stageOnPage({ sourceId, query: queries[served.queryIndex], queryIndex: served.queryIndex, page: 0, jobs: served.rows, terminal: false });
         }
@@ -2082,6 +2087,7 @@ export function registerSearchHandlers(ctx) {
       // This branch deliberately does no browser work and does not acquire the
       // profile lock merely to reset diagnostics: a gathered recovery must
       // remain independent of an unrelated hub's browser lifetime.
+      noteMainStep('search:gather-start');
       if (skipProviderCollection) {
         [browserOut, httpResults] = [{ manualResults: [], indeedResult: null }, []];
       } else {
@@ -3570,7 +3576,9 @@ export function registerSearchHandlers(ctx) {
     // Filter by the English share of the scraped description. Keep English-majority bilingual jobs; dropped rows never reach
     // scoring or seen-history. Tally the pre-filter list after the helper tags
     // only the dropped rows, so diagnostics retain their languages and samples.
-    const languageFilter = filterNonEnglishJobs(kept);
+    noteMainStep('search:language');
+    const languageFilter = await filterNonEnglishJobsInSlices(kept);
+    noteMainStep('search:language:done');
     const languageTelemetry = summarizeJobLanguages(kept);
     kept = languageFilter.jobs;
     if (languageFilter.dropped.length > 0) {

@@ -11,7 +11,7 @@ import { readRunState, sanitizeLastRunReceipt } from '../../shared/electron/ipc/
 import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
 import { soloAsMember, soloSetId } from './soloAsMember.mjs';
 import { reconcileGlassdoorSalaryFromDescription } from '../../apps/job-search/src/utils/jobSalaryReconciliation.js';
-import { filterNonEnglishJobs } from '../../shared/src/utils/jobLanguage.js';
+import { filterNonEnglishJobsInSlices } from '../../shared/src/utils/jobLanguage.js';
 import { withListingClosed } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
 import { RESEARCH_MIN_FIT_SCORE } from '../../shared/electron/ipc/researchGate.js';
 
@@ -35,7 +35,7 @@ export default [
       let options;
       const binding = { settleScrapedRowsForScoring: async (rows, value) => { options = value; return { jobs: rows }; },
         scoreSafeRowsWithBoardClosed: value => value, filterJobsByDescriptionEvidence: value => value,
-        filterNonEnglishJobs, logger: { info() {} },
+        filterNonEnglishJobsInSlices, noteMainStep: () => {}, logger: { info() {} },
         overlayResolvedRecoveryRows: value => value, snapshotRecoveryJobs: [], nodeId: 'hub', signal: new AbortController().signal };
       vm.runInNewContext(`${linked.slice(admitStart, admitEnd)}\nglobalThis.admit = admitForScoring;`, binding);
       return binding.admit([{ id: 'english', description: englishDescription }, { id: 'french', description: frenchDescription }]).then(rows => {
@@ -163,14 +163,14 @@ export default [
       assert.ok(main.indexOf('kept = finalDeduped;') < main.indexOf('await settleScrapedRowsForScoring(kept,'));
       assert.ok(main.indexOf('await settleScrapedRowsForScoring(kept,') < main.indexOf("phase: 'before-final-stage'"));
       const linked = recoveryBlock('const isLinkedInReEnrich =', "// Use the source's ordinary list extractor");
-      assert.match(linked, /const admitForScoring = async rows => \{\s*const officialResolution = await settleScrapedRowsForScoring/u);
-      assert.match(linked, /const languageFilter = filterNonEnglishJobs\(officialResolution.jobs\)/u);
+      assert.match(linked, /const admitForScoring = async rows => \{[^;]*noteMainStep\('solve:settle-rows'\);\s*const officialResolution = await settleScrapedRowsForScoring/u);
+      assert.match(linked, /const languageFilter = await filterNonEnglishJobsInSlices\(officialResolution.jobs\)/u);
       assert.match(linked, /const scoringJobs = await admitForScoring\(descriptionRecoveryJobs\)/u);
       assert.doesNotMatch(linked, /items: admitForScoring\(/u);
       const generic = recoveryBlock('const runGenericResolve = async () =>', "checkpointContinuationBeforeReply('resolve-job-source')");
       assert.match(generic, /const resolveGenericPostings = createOfficialPostingRecoveryPassResolver\(rows =>\s*settleScrapedRowsForScoring\(rows, \{ signal \}\), \{ signal \}\)/u);
       assert.match(generic, /const resolvedJobs = \(await resolveGenericPostings\(scoreSafeRowsWithBoardClosed\(filterJobsByDescriptionEvidence\(descriptionRecoveryJobs\)\)\)\).jobs/u);
-      assert.match(generic, /const scoringJobs = filterNonEnglishJobs\(resolvedJobs\).jobs/u);
+      assert.match(generic, /const scoringJobs = \(await filterNonEnglishJobsInSlices\(resolvedJobs\)\).jobs/u);
       assert.match(generic, /const officialResolution = await resolveGenericPostings\(\s*overlayResolvedRecoveryRows\(scoreSafeRowsWithBoardClosed\(descriptionEvidence\), sourceRecoverySnapshot\?\.jobs\)\)/u);
       assert.match(linked, /scoringItems = await persistRecoveryPool\(items\)/u);
       assert.doesNotMatch(linked, /const scoringItems = await admitForScoring\(items\)/u);

@@ -35,6 +35,7 @@ import { JOB_COLLECTION_AUTO_LABEL, JOB_COLLECTION_AUTO_LIMITS, normalizeJobColl
 import { consolidateBoardCascadeNodes, summarizeConsolidation } from '../../../src/utils/jobLocationConsolidation.js';
 import { classifyJobBoardSourceAdmission, jobSearchShownRun } from '../../../src/utils/jobBoardSourceAdmission.js';
 import { jobBoardPreferenceOverrideView } from '../../../src/utils/jobBoardPreferenceOverride.js';
+import { isBelowBoardCardFloor, jobCardClosedAtMostOfficialSource } from '../../../src/utils/jobCardFilters.js';
 import { resolveNextJobSearchRunWindow } from '../../../src/utils/jobSearchSourceCoverage.js';
 import { describeSourceHealthFailures } from '../../../src/utils/jobCollectionScopeCaveats.js';
 
@@ -5243,7 +5244,7 @@ export function buildJobBoardDiagnostics(nodes, edges, nodeComponentStates = [])
       board, data, resume, selected, connectedIds, connectedNodes, combined, cards, groups,
       hiddenChildren, resultCount, combineSourceRuns, resumeFacts, clear,
       clearCount, cancellation, recoverableFailure, componentRuntime, consolidation,
-      bounded, ambiguousOwnership, scope,
+      bounded, ambiguousOwnership, scope, cardNodes: entry.cardNodes,
     };
   });
   // A Board the person emptied refills itself; the saved state is { since, sawRoom }.
@@ -5255,6 +5256,25 @@ export function buildJobBoardDiagnostics(nodes, edges, nodeComponentStates = [])
       : null;
     if (typeof since !== 'number' || !Number.isFinite(since)) return ' · refill=off';
     return ` · refill=on (since ${Math.max(0, Math.floor((reportedAt - since) / 1000))}s ago)`;
+  };
+  // Of a Board's cards, how many it can show: one kept below 70 or closed is a
+  // card node that shows nothing, so `cards=5` alone can describe a Board that
+  // looks empty (report 2026-12-08). Counted from the saved card data only; the
+  // person's own slider, source filter and collapsed groups are not applied.
+  const boardShowableDiagnostic = (cardNodes, cards) => {
+    const nodes = boardDiagnosticArray(cardNodes);
+    if (!nodes || nodes.length === 0 || nodes.length !== cards) return '';
+    return boardDiagnosticSafely(() => {
+      let closed = 0;
+      let belowFloor = 0;
+      for (const node of nodes) {
+        const cardData = boardDiagnosticValue(node, 'data');
+        if (!cardData || typeof cardData !== 'object') return '';
+        if (jobCardClosedAtMostOfficialSource(cardData)) closed += 1;
+        else if (isBelowBoardCardFloor(cardData)) belowFloor += 1;
+      }
+      return ` (showable=${nodes.length - closed - belowFloor} · below-70=${belowFloor} · closed=${closed})`;
+    }, '');
   };
   const claimsBySourceId = recoveryClaimMap(normalizedRows);
   // Label every identity that may appear in this report section before writing
@@ -5274,11 +5294,11 @@ export function buildJobBoardDiagnostics(nodes, edges, nodeComponentStates = [])
       board, data, resume, selected, connectedIds, connectedNodes, combined, cards, groups,
       hiddenChildren, resultCount, combineSourceRuns, resumeFacts, clear,
       clearCount, cancellation, recoverableFailure, componentRuntime, consolidation,
-      bounded, ambiguousOwnership, scope,
+      bounded, ambiguousOwnership, scope, cardNodes,
     } = row;
     const countQualification = bounded ? ' · counts may be partial (input bounded)' : '';
     const ownershipQualification = ambiguousOwnership ? ' · ⚠️ duplicate Board id in this canvas level; child/connectivity ownership ambiguous' : '';
-    lines.push(`- Board \`${boardDiagnosticIdList([boardDiagnosticValue(board, 'id')], labelContext).replace(/`/g, '')}\`: scope=${scope} · state=\`${receiptIdentifier(boardDiagnosticValue(data, 'hubState'), 'not retained')}\` · results=${resultCount ?? 'not retained'} · groups=${groups} · cards=${cards} · hidden-children=${hiddenChildren} · reserve=${Number.isSafeInteger(boardDiagnosticValue(data, 'reserveJobCount')) && boardDiagnosticValue(data, 'reserveJobCount') > 0 ? boardDiagnosticValue(data, 'reserveJobCount') : 0}${boardRefillDiagnostic(data)} · stale=${boardStaleDiagnostic(data)} · hidden=${boardDiagnosticBoolean(boardDiagnosticValue(data, 'hidden') ?? boardDiagnosticValue(data, 'isHidden'))}${countQualification}${ownershipQualification}.`);
+    lines.push(`- Board \`${boardDiagnosticIdList([boardDiagnosticValue(board, 'id')], labelContext).replace(/`/g, '')}\`: scope=${scope} · state=\`${receiptIdentifier(boardDiagnosticValue(data, 'hubState'), 'not retained')}\` · results=${resultCount ?? 'not retained'} · groups=${groups} · cards=${cards}${boardShowableDiagnostic(cardNodes, cards)} · hidden-children=${hiddenChildren} · reserve=${Number.isSafeInteger(boardDiagnosticValue(data, 'reserveJobCount')) && boardDiagnosticValue(data, 'reserveJobCount') > 0 ? `${boardDiagnosticValue(data, 'reserveJobCount')}${boardDiagnosticValue(data, 'reserveUnreadable') === true ? ' (held: the grouping on screen could not be read)' : ''}` : 0}${boardRefillDiagnostic(data)} · stale=${boardStaleDiagnostic(data)} · hidden=${boardDiagnosticBoolean(boardDiagnosticValue(data, 'hidden') ?? boardDiagnosticValue(data, 'isHidden'))}${countQualification}${ownershipQualification}.`);
     lines.push(`  - Sources: selected=${boardDiagnosticIdList(selected, labelContext)} · connected=${boardDiagnosticIdList(connectedIds, labelContext)} · combined=${boardDiagnosticIdList(combined, labelContext)} · combine-source-runs=${combineSourceRuns.length}${combineSourceRuns.length ? ` (${boardDiagnosticIdList(combineSourceRuns.map(pair => pair.sourceHubId), labelContext)})` : ''} · combine-signature=${typeof boardDiagnosticValue(data, 'combineSignature') === 'string' ? 'present' : 'absent'} · cards-signature=${typeof boardDiagnosticValue(data, 'combineCardsSignature') === 'string' ? 'present' : 'absent'} · combine-input=${typeof boardDiagnosticValue(resume, 'combineInputSignature') === 'string' ? 'present' : 'absent'}.`);
     const selectedIds = new Set(selected);
     const savedScores = connectedNodes.filter(entry => boardDiagnosticValue(entry.node, 'type') !== 'jobhublink').slice(0, MAX_BOARD_DIAGNOSTIC_IDS).map(entry => boardDiagnosticSafely(
@@ -6429,6 +6449,13 @@ function boardWorkTelemetryLines(records, ownership = {}) {
     }
     const taxonomy = record.bucketing;
     if (taxonomy) lines.push(`  - Taxonomy${ago(taxonomy.ts)}: input ${count(taxonomy.input)} · placed ${count(taxonomy.placed)} · missing ${count(taxonomy.missing)} · duplicated ${count(taxonomy.duplicated)} · ${taxonomy.error || taxonomy.blocked ? 'failed or blocked' : 'stage recorded'}.`);
+    // The latest build added new cards to the grouping on screen: shown cards kept their group, only new ones were classified.
+    if (taxonomy?.strategy === 'insert-shown-groups') {
+      const done = taxonomy.insert;
+      lines.push(done
+        ? `    - Added to the grouping on screen (no re-plan): ${count(done.added)} new job(s) · ${count(done.joinedShown)} joined a role group in view · ${count(done.startedRoleCount)} new role group(s) started · ${count(done.belowBar)} below the fit bar (never shown, not classified) · ${count(done.kept)} shown job(s) kept in their group · ${count(done.shownRoleCount)} role group(s) in view were offered.`
+        : '    - Adding new cards to the grouping on screen (no re-plan) did not finish; the Board was left as it was.');
+    }
     const compensation = record.compensation;
     if (compensation) lines.push(`  - Compensation${ago(compensation.ts)}: input ${count(compensation.scoredInput)} · eligible ${count(compensation.eligible)} · assessed ${count(compensation.assessed)} · researched cohorts ${count(compensation.researched)} · failed cohorts ${count(compensation.failedCohorts)}${compensationSkipDetail(compensation)}.`);
     if (compensation) lines.push(...boardCompensationDetailLines(compensation));
@@ -9692,6 +9719,20 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
         : '';
       const provider = b.provider ? ` · provider \`${String(b.provider).replace(/`/g, '')}\`` : '';
       lines.push(`- Bounded taxonomy: stage ${b.taxonomyStage || 'unknown'} · ${chunkProgress}${assignmentProgress} · max ${Number(b.taxonomyChunkSize || 0) || '?'} jobs/request · ${Number(b.taxonomyRepresentativeCount || 0)} planning sample(s) · ${Number(b.taxonomyVocabularySize || 0)} role label(s)${provider}.`);
+    }
+    if (b.strategy === 'insert-shown-groups') {
+      // An automatic rebuild that adds new cards to the grouping on screen:
+      // shown cards keep their group, only new ones are classified.
+      const chunkCount = Math.max(0, Number(b.taxonomyChunkCount) || 0);
+      const chunks = chunkCount > 0 ? `${Number(b.taxonomyChunksCompleted || 0)}/${chunkCount} classifier chunk(s)` : 'no classifier call needed';
+      const done = b.insert && typeof b.insert === 'object' ? b.insert : null;
+      if (done) {
+        const count = key => Math.max(0, Number(done[key]) || 0);
+        const elsewhere = Math.max(0, count('added') - count('joinedShown') - count('belowBar'));
+        lines.push(`- Added to the grouping on screen (no re-plan): ${count('added')} new job(s) — ${count('joinedShown')} joined a role group in view, ${elsewhere} went to ${count('startedRoleCount')} new role group(s) or Other, ${count('belowBar')} below the fit bar (never shown, not classified) · ${count('kept')} shown job(s) kept in their group · ${count('shownRoleCount')} role group(s) in view offered to the classifier · ${chunks}.`);
+      } else {
+        lines.push(`- Adding to the grouping on screen (no re-plan) did not finish: stage ${b.taxonomyStage || 'unknown'} · ${chunks}.`);
+      }
     }
     if (b.error) {
       // Taxonomy is a transactional prerequisite. A provider failure must not

@@ -353,6 +353,183 @@ function mergeModelDiagnostics(meta, diagnostics) {
 }
 
 /**
+ * Classify rows into a frozen role vocabulary. `chunks` are arrays of
+ * { index, job }; each is one bounded call. Resolves, in chunk order, to
+ * { chunk, classified, diagnostics } where classified.roleByIndex holds one
+ * index into `roleFamilies` per row of that chunk.
+ */
+async function classifyTaxonomyChunks(chunks, roleFamilies, { callText, signal, itemsDone = 0, itemsTotal = 0, onChunkDone = null }) {
+  const batchCount = chunks.length;
+  const classifyAbort = new AbortController();
+  const classifySignal = signal ? AbortSignal.any([signal, classifyAbort.signal]) : classifyAbort.signal;
+  // Display-only accepted-progress scope: every chunk shares one denominator
+  // while retaining a distinct accepted work-unit identity.
+  const classifyProgressScopeId = crypto.randomUUID();
+  const classifyChunk = async (chunk, batchIndex) => {
+    abortIfNeeded(classifySignal);
+    const batchMeta = {};
+    const assertChunkShape = (roleIndexes) => {
+      const shape = inspectJobTaxonomyRoleIndexes(roleIndexes, chunk.length, roleFamilies.length);
+      if (!(shape.missingCount || shape.nonIntegerCount || shape.outOfRangeCount || shape.extraCount)) return;
+      const issues = collector();
+      if (shape.rawEntryCount !== chunk.length) issues.add('taxonomy.chunk-count', '', { raw: shape.rawEntryCount });
+      for (const i of shape.missingIndices) issues.add('taxonomy.chunk-missing', i);
+      for (const i of shape.nonIntegerIndices) issues.add('taxonomy.chunk-non-integer', i);
+      for (const i of shape.outOfRangeIndices) issues.add('taxonomy.chunk-out-of-range', i);
+      if (shape.extraCount) issues.add('taxonomy.chunk-extra', '', { raw: shape.extraCount });
+      issues.fail({ templates: TAXONOMY_CORRECTION_TEMPLATES, vars: { total: chunk.length, max: chunk.length - 1, families: roleFamilies.length }, message: `Invalid taxonomy chunk ${batchIndex + 1}/${batchCount}: received ${shape.rawEntryCount} entries; exactly ${chunk.length} required (${shape.missingCount} missing, ${shape.nonIntegerCount} non-integer, ${shape.outOfRangeCount} out-of-range, ${shape.extraCount} extra).` });
+    };
+    const classified = await callText(buildJobTaxonomyChunkPrompt(chunk.map(entry => entry.job), roleFamilies), {
+      signal: classifySignal,
+      task: 'job-taxonomy-classify-batch',
+      hints: {
+        itemCount: chunk.length,
+        batch: batchIndex + 1,
+        batchTotal: chunks.length,
+        itemsDone,
+        itemsTotal,
+        progressScopeId: classifyProgressScopeId,
+        progressUnitId: `classify:${batchIndex + 1}`,
+        progressUnits: chunk.length,
+      },
+      responseSchema: JOB_TAXONOMY_CLASSIFY_SCHEMA, meta: batchMeta,
+      responseValidator: value => assertChunkShape(value?.roleByIndex),
+    });
+    abortIfNeeded(classifySignal);
+    assertChunkShape(classified?.roleByIndex);
+    onChunkDone?.(chunk);
+    return { chunk, classified, diagnostics: snapshotModelDiagnostics(batchMeta) };
+  };
+  try {
+    // Chunks classify disjoint rows with no data dependency, so they share one
+    // bounded automatic roster. A freed slot immediately claims the next
+    // chunk while output remains in chunk order.
+    return await mapAutomaticHandoffs(
+      chunks,
+      HANDOFF_CONCURRENCY,
+      (chunk, batchIndex) => classifyChunk(chunk, batchIndex),
+    );
+  } catch (error) {
+    classifyAbort.abort(error);
+    throw error;
+  }
+}
+
+const chunksOf = entries => Array.from({ length: Math.ceil(entries.length / JOB_TAXONOMY_CHUNK_SIZE) }, (_, batch) => (
+  entries.slice(batch * JOB_TAXONOMY_CHUNK_SIZE, (batch + 1) * JOB_TAXONOMY_CHUNK_SIZE)
+));
+
+const sameRoleName = (a, b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
+// A scorer's direction that names no role family (the same words buildJobTree's recovery ignores).
+const NO_DIRECTION_RE = /^(?:other|unknown|unspecified|none|null|n\/?a)$/i;
+
+/**
+ * Add new jobs to a grouping that is already on screen, without planning it
+ * again. `keptRoles` runs parallel to `jobs`: the role group a shown job stays
+ * in, or null for a job that has no card yet. `roleNames` are the role groups
+ * the person can still see; a group they emptied is not among them, so nothing
+ * is put back into it.
+ *
+ * A new job at or above the fit bar is classified against those names plus the
+ * reserved Other. When the classifier picks Other (no shown group fits), the
+ * job starts a group named after its own suggested direction, or joins Other
+ * when it has none. A new job below the bar is never shown, so it costs no
+ * call and joins Other. Kept jobs are never re-classified and salary ranges
+ * are passed through unchanged.
+ */
+export async function runJobTaxonomyInsert(jobs, {
+  keptRoles,
+  roleNames,
+  salaryRanges,
+  callText,
+  signal,
+  meta = null,
+  onProgress = null,
+} = {}) {
+  if (typeof callText !== 'function') throw new Error('runJobTaxonomyInsert requires callText.');
+  const list = Array.isArray(jobs) ? jobs : [];
+  if (!list.length) throw new Error('Job taxonomy requires at least one job.');
+  if (!Array.isArray(keptRoles) || keptRoles.length !== list.length) throw new Error('Inserting into a Job Board grouping requires one kept role (or null) per job.');
+  abortIfNeeded(signal);
+  const roleByIndex = Array(list.length);
+  const fresh = [];
+  keptRoles.forEach((kept, index) => {
+    const name = compactText(kept, 120);
+    if (name) roleByIndex[index] = name;
+    else fresh.push(index);
+  });
+  // The names the classifier may choose from: shown groups first, then the reserved Other.
+  const vocabulary = [];
+  for (const raw of Array.isArray(roleNames) ? roleNames : []) {
+    const name = compactText(raw, 120);
+    if (name && !vocabulary.some(known => sameRoleName(known, name))) vocabulary.push(name);
+  }
+  let otherIndex = vocabulary.findIndex(name => /^other$/i.test(name));
+  if (otherIndex < 0) {
+    // An Other group that is kept but not in view keeps its spelling, so a second one never appears beside it.
+    const keptOther = roleByIndex.find(name => name && /^other$/i.test(name));
+    otherIndex = vocabulary.push(keptOther || 'Other') - 1;
+  }
+  const otherName = vocabulary[otherIndex];
+  // Every name a job may end up under, so two spellings never make two groups.
+  const names = [...vocabulary];
+  for (const name of roleByIndex) if (name && !names.some(known => sameRoleName(known, name))) names.push(name);
+  const named = (name) => {
+    const known = names.find(candidate => sameRoleName(candidate, name));
+    if (known) return known;
+    names.push(name);
+    return name;
+  };
+  const toClassify = [];
+  let belowBar = 0;
+  for (const index of fresh) {
+    if (typeof list[index]?.matchScore === 'number' && list[index].matchScore < RESEARCH_MIN_FIT_SCORE) { roleByIndex[index] = otherName; belowBar += 1; }
+    else toClassify.push({ index, job: list[index] });
+  }
+  // With no role group in view there is nothing to choose between: each new
+  // job is named by its own direction below, without a call.
+  const nothingToChoose = vocabulary.length === 1;
+  const chunks = nothingToChoose ? [] : chunksOf(toClassify);
+  const batchCount = chunks.length;
+  const plannedAssignments = list.length - (nothingToChoose ? 0 : toClassify.length);
+  const progress = (stage, completedBatches, processed) => onProgress?.({ stage, completedBatches, batchCount, processed, total: list.length,
+    chunkSize: JOB_TAXONOMY_CHUNK_SIZE, vocabularySize: vocabulary.length, representativeCount: 0,
+    plannedAssignments, classifiedAssignments: processed - plannedAssignments });
+  progress(batchCount ? 'classifying' : 'planned', 0, plannedAssignments);
+  let completedBatches = 0;
+  let processed = plannedAssignments;
+  const classifiedChunks = await classifyTaxonomyChunks(chunks, vocabulary, {
+    callText, signal, itemsDone: plannedAssignments, itemsTotal: list.length,
+    onChunkDone: (chunk) => { completedBatches += 1; processed += chunk.length; progress('classifying', completedBatches, processed); },
+  });
+  mergeModelDiagnostics(meta, classifiedChunks.map(({ diagnostics }) => diagnostics));
+  const startedRoles = [];
+  let joinedShown = 0;
+  const place = ({ index, job }, roleIndex) => {
+    if (roleIndex !== otherIndex) { roleByIndex[index] = vocabulary[roleIndex]; joinedShown += 1; return; }
+    const direction = compactText(job?.careerDirection, 120);
+    const before = names.length;
+    roleByIndex[index] = direction && !NO_DIRECTION_RE.test(direction) ? named(direction) : otherName;
+    if (names.length > before) startedRoles.push(roleByIndex[index]);
+    else if (vocabulary.some(name => name !== otherName && sameRoleName(name, roleByIndex[index]))) joinedShown += 1;
+  };
+  if (nothingToChoose) for (const entry of toClassify) place(entry, otherIndex);
+  for (const { chunk, classified } of classifiedChunks) {
+    classified.roleByIndex.forEach((roleIndex, localIndex) => place(chunk[localIndex], roleIndex));
+  }
+  return {
+    salaryRanges,
+    roleFamilies: names,
+    roleByIndex,
+    batchCount,
+    chunkSize: JOB_TAXONOMY_CHUNK_SIZE,
+    plannedAssignments,
+    classifiedAssignments: nothingToChoose ? 0 : toClassify.length,
+    insert: { kept: list.length - fresh.length, added: fresh.length, belowBar, joinedShown, startedRoles },
+  };
+}
+
+/**
  * Run the plan + bounded classification sequence. `callText` has the same
  * shape as callLLMText(prompt, options), making arbitrary-size fixtures cheap
  * to exercise in tests.
@@ -403,9 +580,7 @@ export async function runBoundedJobTaxonomy(jobs, {
     else unmapped.push({ index, job: list[index] });
   }
   const plannedAssignments = list.length - unmapped.length;
-  const chunks = Array.from({ length: Math.ceil(unmapped.length / JOB_TAXONOMY_CHUNK_SIZE) }, (_, batch) => (
-    unmapped.slice(batch * JOB_TAXONOMY_CHUNK_SIZE, (batch + 1) * JOB_TAXONOMY_CHUNK_SIZE)
-  ));
+  const chunks = chunksOf(unmapped);
   const batchCount = chunks.length;
   onProgress?.({ stage: batchCount ? 'classifying' : 'planned', completedBatches: 0, batchCount, processed: plannedAssignments, total: list.length,
     chunkSize, vocabularySize: plan.value.roleFamilies.length, representativeCount: summary.representativeJobs.length,
@@ -415,65 +590,16 @@ export async function runBoundedJobTaxonomy(jobs, {
   // progress is therefore cumulative across those direct assignments and the
   // rare/unmapped fallback rows, never a misleading 0/N restart.
   let processed = plannedAssignments;
-  const classifyAbort = new AbortController();
-  const classifySignal = signal ? AbortSignal.any([signal, classifyAbort.signal]) : classifyAbort.signal;
-  // Display-only accepted-progress scope: every chunk shares one denominator
-  // while retaining a distinct accepted work-unit identity.
-  const classifyProgressScopeId = crypto.randomUUID();
-  const classifyChunk = async (chunk, batchIndex) => {
-    abortIfNeeded(classifySignal);
-    const batchMeta = {};
-    const assertChunkShape = (roleIndexes) => {
-      const shape = inspectJobTaxonomyRoleIndexes(roleIndexes, chunk.length, plan.value.roleFamilies.length);
-      if (!(shape.missingCount || shape.nonIntegerCount || shape.outOfRangeCount || shape.extraCount)) return;
-      const issues = collector();
-      if (shape.rawEntryCount !== chunk.length) issues.add('taxonomy.chunk-count', '', { raw: shape.rawEntryCount });
-      for (const i of shape.missingIndices) issues.add('taxonomy.chunk-missing', i);
-      for (const i of shape.nonIntegerIndices) issues.add('taxonomy.chunk-non-integer', i);
-      for (const i of shape.outOfRangeIndices) issues.add('taxonomy.chunk-out-of-range', i);
-      if (shape.extraCount) issues.add('taxonomy.chunk-extra', '', { raw: shape.extraCount });
-      issues.fail({ templates: TAXONOMY_CORRECTION_TEMPLATES, vars: { total: chunk.length, max: chunk.length - 1, families: plan.value.roleFamilies.length }, message: `Invalid taxonomy chunk ${batchIndex + 1}/${batchCount}: received ${shape.rawEntryCount} entries; exactly ${chunk.length} required (${shape.missingCount} missing, ${shape.nonIntegerCount} non-integer, ${shape.outOfRangeCount} out-of-range, ${shape.extraCount} extra).` });
-    };
-    const classified = await callText(buildJobTaxonomyChunkPrompt(chunk.map(entry => entry.job), plan.value.roleFamilies), {
-      signal: classifySignal,
-      task: 'job-taxonomy-classify-batch',
-      hints: {
-        itemCount: chunk.length,
-        batch: batchIndex + 1,
-        batchTotal: chunks.length,
-        itemsDone: plannedAssignments,
-        itemsTotal: list.length,
-        progressScopeId: classifyProgressScopeId,
-        progressUnitId: `classify:${batchIndex + 1}`,
-        progressUnits: chunk.length,
-      },
-      responseSchema: JOB_TAXONOMY_CLASSIFY_SCHEMA, meta: batchMeta,
-      responseValidator: value => assertChunkShape(value?.roleByIndex),
-    });
-    abortIfNeeded(classifySignal);
-    assertChunkShape(classified?.roleByIndex);
-    completedBatches += 1;
-    processed += chunk.length;
-    onProgress?.({ stage: 'classifying', completedBatches, batchCount, processed, total: list.length,
-      chunkSize, vocabularySize: plan.value.roleFamilies.length, representativeCount: summary.representativeJobs.length,
-      plannedAssignments, classifiedAssignments: processed - plannedAssignments });
-    return { chunk, classified, diagnostics: snapshotModelDiagnostics(batchMeta) };
-  };
-  const classifiedChunks = [];
-  try {
-    // Chunks classify disjoint rows with no data dependency, so they share one
-    // bounded automatic roster. A freed slot immediately claims the next
-    // chunk while output remains in chunk order.
-    const output = await mapAutomaticHandoffs(
-      chunks,
-      HANDOFF_CONCURRENCY,
-      (chunk, batchIndex) => classifyChunk(chunk, batchIndex),
-    );
-    classifiedChunks.push(...output);
-  } catch (error) {
-    classifyAbort.abort(error);
-    throw error;
-  }
+  const classifiedChunks = await classifyTaxonomyChunks(chunks, plan.value.roleFamilies, {
+    callText, signal, itemsDone: plannedAssignments, itemsTotal: list.length,
+    onChunkDone: (chunk) => {
+      completedBatches += 1;
+      processed += chunk.length;
+      onProgress?.({ stage: 'classifying', completedBatches, batchCount, processed, total: list.length,
+        chunkSize, vocabularySize: plan.value.roleFamilies.length, representativeCount: summary.representativeJobs.length,
+        plannedAssignments, classifiedAssignments: processed - plannedAssignments });
+    },
+  });
   mergeModelDiagnostics(meta, [planDiagnostics, ...classifiedChunks.map(({ diagnostics }) => diagnostics)]);
   for (const { chunk, classified } of classifiedChunks) {
     classified.roleByIndex.forEach((roleIndex, localIndex) => {

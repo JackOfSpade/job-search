@@ -259,7 +259,7 @@ export { nativeLoginAppleScriptTarget, canAuthCookieBypassLoginUrl, classifyNati
 export { APPLICATION_COVER_LETTER_SCHEMA, APPLICATION_DIRECT_COVER_LETTER_SCHEMA, JOB_TAXONOMY_CLASSIFY_SCHEMA, JOB_TAXONOMY_PLAN_SCHEMA, JOB_SCORING_SCHEMA, LETTER_GROUNDING_AUDIT_SCHEMA, LETTER_NEEDS_SCHEMA, LETTER_PLAN_SCHEMA } from '../shared/electron/ipc/aiSchemas.js';
 export { JOB_TAXONOMY_CHUNK_SIZE, buildJobTaxonomyPlanSummary, inspectJobTaxonomyRoleIndexes, normalizeJobTaxonomyPlan, validateJobTaxonomyPlan, runBoundedJobTaxonomy } from '../shared/electron/ipc/jobTaxonomy.js';
 export { deriveLocationParam, summarizeLocationAdherence, filterProvablyOutsideCountryScope, pickGlassdoorLocation, describeLocationTreatment, LOCATION_TREATMENT } from '../shared/src/utils/jobLocation.js';
-export { detectLanguage, englishShare, filterNonEnglishJobs, summarizeJobLanguages } from '../shared/src/utils/jobLanguage.js';
+export { detectLanguage, englishShare, filterNonEnglishJobs, filterNonEnglishJobsInSlices, summarizeJobLanguages } from '../shared/src/utils/jobLanguage.js';
 export { reconcileGlassdoorSalaryFromDescription } from '../apps/job-search/src/utils/jobSalaryReconciliation.js';
 export { repairMojibake, hasMojibake, repairJobsMojibake, normalizeJobMarkup, normalizeJobsMarkup, decodeHtmlEntities, stripHtmlToText } from '../shared/src/utils/textEncoding.js';
 export { foldVerificationSample, orderByVerification, verificationScore } from '../shared/src/utils/scrapeOrder.js';

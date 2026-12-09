@@ -109,7 +109,7 @@ function connectedMembersMark(connected) {
  * @param {function} args.deps.readStream        (streamId, position, { limit }) → { records, position, atEnd }
  * @param {function} args.deps.loadSeen          () → { dropSeen(jobs, streamId) → { kept, seen, applied } }  one load per step
  * @param {function} args.deps.hasDescription    (job) → boolean
- * @param {function} args.deps.filterLanguage    (jobs) → jobs kept
+ * @param {function} args.deps.filterLanguage    (jobs) → jobs kept (may be a promise)
  * @param {function} args.deps.evaluate          ({ jobs, run, streamId }) → { accepted, filtered, wrongRole }  wrongRole lists indexes; a row in none was not judged and is kept
  * @param {function} args.deps.score             ({ jobs, careerSnapshotId }) → scored rows, same order (a row may come back unscored)
  * @param {function} [args.deps.readLatestStatus] (streamId) → the newest status in the stream, which a Board with a backlog has not reached yet
@@ -380,7 +380,7 @@ async function judgeSingleBriefListings({ entries, streamId, counts, isDeleted, 
   }
   {
     const rest = undecided();
-    const kept = new Set(deps.filterLanguage(rest.map(entry => entry.job)));
+    const kept = new Set(await deps.filterLanguage(rest.map(entry => entry.job)));
     for (const entry of rest) if (!kept.has(entry.job)) decide(entry, 'dropped', 'language');
   }
   // Judge each listing by the search run that found it.
@@ -554,7 +554,7 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
   for (const item of work) if (!item.shared && !deps.hasDescription(item.job)) sharedDecide(item, 'waiting');
   {
     const rest = work.filter(item => !item.shared);
-    const kept = new Set(deps.filterLanguage(rest.map(item => item.job)));
+    const kept = new Set(await deps.filterLanguage(rest.map(item => item.job)));
     for (const item of rest) if (!kept.has(item.job)) sharedDecide(item, 'dropped', 'language');
   }
 

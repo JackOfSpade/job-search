@@ -2,7 +2,7 @@
 import { callLLMText } from '../llm.js';
 import { recallRunMigration, rememberRunMigration } from '../nonApiAi.js';
 import { compileAuditedCareerSnapshot } from '../careerSnapshot.js';
-import { runBoundedJobTaxonomy } from '../jobTaxonomy.js';
+import { runBoundedJobTaxonomy, runJobTaxonomyInsert } from '../jobTaxonomy.js';
 import electronPkg from 'electron';
 import { getCurrentIpcRequestContext, handleSafe as registerIpcHandler, nodeCancellationError } from '../ipcUtils.js';
 import { logger } from '../../logger.js';
@@ -37,6 +37,7 @@ export function registerJobsHandlersWithDependencies(dependencies = {}, { groups
 
   const runGapReview = dependencies.runGapReview || callLLMText;
   const runBoardTaxonomy = dependencies.runBoardTaxonomy || runBoundedJobTaxonomy;
+  const runBoardTaxonomyInsert = dependencies.runBoardTaxonomyInsert || runJobTaxonomyInsert;
   const resolveBoardCompensationCareerInputs = dependencies.resolveCompensationCareerInputs || defaults.resolveCompensationCareerInputs;
   const runHttpSources = dependencies.fetchHttpSources || defaults.fetchHttpSources;
   const beforeSearchStageWrite = dependencies.beforeSearchStageWrite || (async () => {});
@@ -140,7 +141,7 @@ export function registerJobsHandlersWithDependencies(dependencies = {}, { groups
   };
   void pruneStaleUnsavedAnalysisArtifacts();
   void pruneStaleCareerInputStages();
-  const ctx = { handleSafe, ipcMain, resolveRequiredPinnedCareerInputForHandler, runHttpSources, beforeSearchStageWrite, afterSearchProviderResult, retryIndeedDescriptions, retryGoogleApplyLinks, settleScrapedRowsForScoring, compileCareerSnapshot, dependencies, resolvePinnedScoringInputForHandler, beforeScoreSideEffect, runScoreBatch, reuseStoreDeps, runGapReview, runBoardTaxonomy, resolveBoardCompensationCareerInputs, callListingLiveness, listingLivenessCalibrationStore, settleBoardClosedRowsForHandler };
+  const ctx = { handleSafe, ipcMain, resolveRequiredPinnedCareerInputForHandler, runHttpSources, beforeSearchStageWrite, afterSearchProviderResult, retryIndeedDescriptions, retryGoogleApplyLinks, settleScrapedRowsForScoring, compileCareerSnapshot, dependencies, resolvePinnedScoringInputForHandler, beforeScoreSideEffect, runScoreBatch, reuseStoreDeps, runGapReview, runBoardTaxonomy, runBoardTaxonomyInsert, resolveBoardCompensationCareerInputs, callListingLiveness, listingLivenessCalibrationStore, settleBoardClosedRowsForHandler };
   registerCoreHandlers(ctx);
   for (const register of groups) register(ctx);
 }

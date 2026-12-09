@@ -3,7 +3,7 @@ import { readJobsSource } from './jobsSourceFixture.mjs';
 import vm from 'node:vm';
 import { createOfficialPostingRecoveryPassResolver, officialPostingDedup, resolveOfficialPostings } from '../../shared/electron/ipc/officialPostingService.js';
 import { scoreSafeRowsWithBoardClosed } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
-import { filterNonEnglishJobs } from '../../shared/src/utils/jobLanguage.js';
+import { filterNonEnglishJobsInSlices } from '../../shared/src/utils/jobLanguage.js';
 
 const description = 'Requirements include building reliable dispatch services and documenting route reports with the operations team.';
 const job = (id, extra = {}) => ({ source: 'google', title: 'Dispatch Engineer', company: 'Northwind Labs', location: 'Lakeview, Ontario, Canada',
@@ -20,7 +20,7 @@ function actualGenericGlue(resolveRows, row, checkpoints) {
   const init = source.indexOf('const resolveGenericPostings =', generic);
   const persist = source.indexOf('const persistSourceRecoveryJobs = async', generic);
   const publish = source.indexOf('const officialResolution = await resolveGenericPostings(', generic);
-  const languageFilter = source.indexOf('const languageFilter = filterNonEnglishJobs(items);', publish);
+  const languageFilter = source.indexOf('const languageFilter = await filterNonEnglishJobsInSlices(items);', publish);
   assert.ok(init > generic && persist > init && publish > persist, 'generic handler owns one pass receipt across checkpoint and publication');
   assert.ok(languageFilter > publish, 'generic publication settles scraped rows before filtering listing languages');
   const context = {
@@ -29,7 +29,7 @@ function actualGenericGlue(resolveRows, row, checkpoints) {
     sourceRecoveryJobs: [row], sourceRecoveryCheckpointOwned: true, recoveryCheckpointOutcome: 'unchanged', sourceId: 'google',
     snapshotDescriptionRecoveryJobs: snapshot => snapshot.descriptionRecoveryJobs,
     mergeDescriptionRecoverySourceJobs: (_previous, _source, rows) => rows,
-    filterJobsByDescriptionEvidence: rows => ({ jobs: rows }), filterNonEnglishJobs, overlayResolvedRecoveryRows: rows => rows, scoreSafeRowsWithBoardClosed,
+    filterJobsByDescriptionEvidence: rows => ({ jobs: rows }), filterNonEnglishJobsInSlices, noteMainStep: () => {}, overlayResolvedRecoveryRows: rows => rows, scoreSafeRowsWithBoardClosed,
     buildJobAnalysisSnapshot: args => ({ snapshot: args }),
     saveDescriptionRecoverySnapshotIfCurrent: async snapshot => { await Promise.resolve(); checkpoints.push(snapshot); return { saved: true }; },
     requireDescriptionRecoveryCheckpointPersisted: receipt => { assert.equal(receipt.saved, true); return receipt; },

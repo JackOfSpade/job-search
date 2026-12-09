@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { JOB_CARD_USER_POSITION_KEY, buildJobTreeNodes, computeJobTreeView, markJobGroupsUserPositioned } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
-import { automaticRebuildGrouping, carryBoardFilters, carryBoardTreeView, keepShownTaxonomy, reuseLiveBoardCards, splitBoardReserve } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
+import { JOB_CARD_USER_POSITION_KEY, buildJobTreeNodes, computeJobTreeView, emptiedJobTreeGroups, expandJobTreeDeletion, markJobCardsUserPositioned, markJobGroupsUserPositioned } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { automaticRebuildGrouping, carryBoardFilters, carryBoardTreeView, insertedTaxonomy, keepShownTaxonomy, reuseLiveBoardCards, shownGroupingForInsert, splitBoardReserve } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
 import { validateJobBoardTaxonomy } from '../../shared/src/utils/jobBoardAiProvider.js';
+import { countShowableBoardCards, isBoardCardShowable } from '../../shared/src/utils/jobCardFilters.js';
+import { jobBoardAutoFillStep } from '../../apps/job-board/src/utils/jobBoardStreamIntake.js';
 import { replaceBoardDisplayChildren } from '../../apps/job-board/src/nodes/jobboard/replaceBoardDisplayChildren.js';
 
 const HUB = 'board';
@@ -252,14 +254,205 @@ export default [
     },
   },
   {
-    name: 'job board carry view: an automatic rebuild keeps the shown grouping, also while refilling',
+    name: 'job board carry view: an automatic rebuild keeps the shown grouping whenever a card is in view',
     run() {
-      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: true, liveCardCount: 5, refilling: true }), { holdReserve: false, tryKeepShown: true });
-      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: true, liveCardCount: 5, refilling: false }), { holdReserve: true, tryKeepShown: true });
-      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: false, liveCardCount: 5, refilling: false }), { holdReserve: false, tryKeepShown: false });
-      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: false, liveCardCount: 5, refilling: true }), { holdReserve: false, tryKeepShown: false });
+      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: true, liveCardCount: 5 }), { keepShown: true });
+      // A Combine the person pressed plans the grouping again.
+      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: false, liveCardCount: 5 }), { keepShown: false });
       // No cards on screen: nothing to keep.
-      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: true, liveCardCount: 0, refilling: true }), { holdReserve: false, tryKeepShown: false });
+      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: true, liveCardCount: 0 }), { keepShown: false });
+      assert.deepEqual(automaticRebuildGrouping(), { keepShown: false });
+    },
+  },
+  {
+    name: 'Board insert: new rows join the shown grouping and every existing card keeps its band, range, role and order',
+    run() {
+      const { jobs, saved, live } = shownBoard();
+      const before = placements(live);
+      const added = [spread(9, 95, '$150,000 a year'), spread(10, 72, '$55,000 a year'), spread(11, 90, '')];
+      const union = [added[0], jobs[0], jobs[1], added[1], jobs[2], jobs[3], added[2]];
+      const rows = reuseLiveBoardCards(union, cardsOf(live));
+      assert.equal(keepShownTaxonomy({ rows, liveNodes: live, hubId: HUB, savedTaxonomy: saved }), null, 'a card would appear, so keeping alone is not enough');
+      const shown = shownGroupingForInsert({ rows, liveNodes: live, hubId: HUB, savedTaxonomy: saved, isShowable: isBoardCardShowable });
+      assert.deepEqual(shown.keptRoles, [null, 'Product', 'Product', null, 'Data', 'Data', null]);
+      // Engineer 4 scored 60 is not shown, but Engineer 3 keeps Data in view.
+      assert.deepEqual(shown.roleNames, ['Product', 'Data']);
+      // What the handler answers: 9 joins Product, 10 joins Data, 11 starts a new group.
+      const answered = [{ name: 'Product', jobIndices: [0, 1, 2] }, { name: 'Data', jobIndices: [3, 4, 5] }, { name: 'Design', jobIndices: [6] }];
+      const bucketTree = insertedTaxonomy(shown, answered);
+      assert.equal(validateJobBoardTaxonomy(bucketTree, rows.length).valid, true);
+      assert.equal(bucketTree.salaryRanges, saved.salaryRanges);
+      assert.equal(bucketTree.likelihoodBands, saved.likelihoodBands);
+      const rebuilt = buildJobTreeNodes({ displayedJobs: rows, bucketTree, originalPos: POS, hubId: HUB, baseNodeId: 'b2', protectedCards: cardsOf(live) });
+      const after = placements(rebuilt.newNodes);
+      const oldTitles = new Set(before.map(p => p.title));
+      assert.deepEqual(after.filter(p => oldTitles.has(p.title)), before, 'no existing card changed band, range, role or relative order');
+      const placed = Object.fromEntries(after.map(p => [p.title, p]));
+      // A new card's salary range is the one the saved ranges give its pay, the same as the card beside it.
+      assert.deepEqual([placed['Engineer 9'].role, placed['Engineer 9'].range], ['Product', placed['Engineer 1'].range]);
+      assert.deepEqual([placed['Engineer 10'].role, placed['Engineer 10'].range], ['Data', placed['Engineer 2'].range]);
+      assert.deepEqual([placed['Engineer 11'].role, placed['Engineer 11'].range], ['Design', saved.salaryRanges.at(-1).label]);
+      assert.notEqual(placed['Engineer 1'].range, placed['Engineer 2'].range);
+      assert.equal(placed['Engineer 9'].band, placed['Engineer 1'].band, 'a new card is banded by its score like the cards beside it');
+      const idOf = (nodes, title) => cardsOf(nodes).find(n => n.data.title === title).id;
+      for (const title of oldTitles) assert.equal(idOf(rebuilt.newNodes, title), idOf(live, title), 'the card showing a listing is kept, not made again');
+    },
+  },
+  {
+    name: 'Board insert: a group the person emptied is not offered, and nothing is offered when no row is new',
+    run() {
+      const { jobs, saved, live } = shownBoard();
+      // The person deleted Engineer 3; Data now holds only Engineer 4 (scored 60, never shown).
+      const gone = cardsOf(live).find(n => n.data.title === 'Engineer 3').id;
+      const liveAfter = live.filter(n => n.id !== gone);
+      const rows = reuseLiveBoardCards([jobs[0], jobs[1], jobs[3], spread(9, 91, '')], cardsOf(liveAfter));
+      const shown = shownGroupingForInsert({ rows, liveNodes: liveAfter, hubId: HUB, savedTaxonomy: saved, isShowable: isBoardCardShowable });
+      assert.deepEqual(shown.roleNames, ['Product'], 'Data has no card in view, so no new card is put into it');
+      assert.deepEqual(shown.keptRoles, ['Product', 'Product', 'Data', null], 'the hidden card still keeps its own group');
+      // Without the showable test every group that still holds a card is offered.
+      assert.deepEqual(shownGroupingForInsert({ rows, liveNodes: liveAfter, hubId: HUB, savedTaxonomy: saved }).roleNames, ['Product', 'Data']);
+      const noneNew = reuseLiveBoardCards([jobs[0], jobs[1]], cardsOf(liveAfter));
+      assert.equal(shownGroupingForInsert({ rows: noneNew, liveNodes: liveAfter, hubId: HUB, savedTaxonomy: saved }), null);
+      // An unreadable grouping: no saved ranges, or a card that sits in no role group.
+      assert.equal(shownGroupingForInsert({ rows, liveNodes: liveAfter, hubId: HUB, savedTaxonomy: { likelihoodBands: saved.likelihoodBands } }), null);
+      const orphaned = liveAfter.map(n => (n.type === 'jobgroup' && n.data.kind === 'role' ? { ...n, data: { ...n.data, childIds: [] } } : n));
+      assert.equal(shownGroupingForInsert({ rows, liveNodes: orphaned, hubId: HUB, savedTaxonomy: saved }), null);
+    },
+  },
+  {
+    name: 'Board insert: an answer that would move a shown card, skip a row or place one twice is refused',
+    run() {
+      const shown = { keptRoles: ['Product', null, 'Data  science'], roleNames: ['Product'], likelihoodBands: [{ label: 'A' }], salaryRanges: [{ label: 'R' }] };
+      const ok = insertedTaxonomy(shown, [{ name: 'Product', jobIndices: [0, 1] }, { name: 'Data science', jobIndices: [2] }]);
+      // The handler tidies spacing in a label; the card stays under the label it has on screen.
+      assert.deepEqual(ok.roles, [{ name: 'Product', jobIndices: [0, 1] }, { name: 'Data  science', jobIndices: [2] }]);
+      assert.equal(insertedTaxonomy(shown, [{ name: 'Data science', jobIndices: [0, 2] }, { name: 'Product', jobIndices: [1] }]), null, 'a shown card would change group');
+      assert.equal(insertedTaxonomy(shown, [{ name: 'Product', jobIndices: [0] }, { name: 'Data science', jobIndices: [2] }]), null, 'the new row has no group');
+      assert.equal(insertedTaxonomy(shown, [{ name: 'Product', jobIndices: [0, 1] }, { name: 'Data science', jobIndices: [2, 1] }]), null, 'a row is in two groups');
+      assert.equal(insertedTaxonomy(shown, [{ name: 'Product', jobIndices: [0, 1, 7] }, { name: 'Data science', jobIndices: [2] }]), null, 'an index names no row');
+      assert.equal(insertedTaxonomy(shown, [{ name: ' ', jobIndices: [0, 1] }, { name: 'Data science', jobIndices: [2] }]), null);
+      assert.equal(insertedTaxonomy(shown, undefined), null);
+    },
+  },
+  {
+    name: 'Board insert: an open role group shows one more card per new card, and a dragged card stays where it was dropped',
+    run() {
+      const jobs = Array.from({ length: 12 }, (_, i) => job(i, 80));
+      const roles = [{ name: 'Product', jobIndices: jobs.map((_, i) => i) }];
+      const built = tree(jobs, roles, 'b1');
+      let live = open([{ id: HUB, type: 'jobboard', position: POS, data: {} }, ...built.newNodes], built.newNodes.filter(n => n.type === 'jobgroup').map(n => n.id));
+      const shownBefore = visibleTitles(live);
+      assert.equal(shownBefore.length, 10);
+      // The person dragged one card in view; a drag also marks the Board hand-arranged.
+      const dragged = cardsOf(live).find(n => n.data.title === 'Engineer 3');
+      const dropped = { x: 7000, y: 3333 };
+      live = markJobCardsUserPositioned(live.map(n => (n.id === dragged.id ? { ...n, position: dropped } : n)), [dragged.id]);
+      live = live.map(n => (n.type === 'jobcard' ? { ...n, data: { ...n.data, _preserveTreeLayoutOnRestore: 'user-arranged' } } : n));
+      // Two new cards that outscore every card in the group.
+      const nextJobs = [...jobs, job(50, 84), job(51, 83)];
+      const rebuilt = tree(nextJobs, [{ name: 'Product', jobIndices: nextJobs.map((_, i) => i) }], 'b2', cardsOf(live));
+      const next = carryBoardTreeView({ liveNodes: live, newNodes: rebuilt.newNodes, hubId: HUB, hubPosition: POS, filter: {} });
+      assert.equal(group(next, 'role', 'Product').data.visibleCount, 12);
+      const shownAfter = visibleTitles(next);
+      for (const title of shownBefore) assert.ok(shownAfter.includes(title), `${title} is still in view`);
+      assert.ok(shownAfter.includes('Engineer 50') && shownAfter.includes('Engineer 51'));
+      const kept = cardsOf(next).find(n => n.id === dragged.id);
+      assert.deepEqual(kept.position, dropped);
+      assert.equal(kept.data[JOB_CARD_USER_POSITION_KEY], true);
+      const spots = next.filter(n => !n.hidden).map(n => `${n.position.x}:${n.position.y}`);
+      assert.equal(new Set(spots).size, spots.length, 'the new cards land on no other card');
+      // A new card the filters hide takes no place in the open group: the window grows only for the one that shows.
+      const mixedJobs = [...jobs, job(60, 84), job(61, 83, { source: 'dice' })];
+      const mixed = tree(mixedJobs, [{ name: 'Product', jobIndices: mixedJobs.map((_, i) => i) }], 'b3', cardsOf(live));
+      assert.equal(group(mixed.newNodes, 'role', 'Product').data.childIds.length, 14, 'both new cards are in the open group');
+      const filtered = carryBoardTreeView({ liveNodes: live, newNodes: mixed.newNodes, hubId: HUB, hubPosition: POS, filter: { sourceFilter: 'indeed' } });
+      assert.equal(group(filtered, 'role', 'Product').data.visibleCount, 11);
+      assert.ok(!visibleTitles(filtered).includes('Engineer 61') && visibleTitles(filtered).includes('Engineer 60'));
+      // The cards the person did not drag keep their order below the new ones.
+      const column = cardsOf(next).filter(n => !n.hidden && n.id !== dragged.id).sort((a, b) => a.position.y - b.position.y).map(n => n.data.title);
+      assert.deepEqual(column.slice(0, 2), ['Engineer 50', 'Engineer 51']);
+      const orderBefore = cardsOf(live).filter(n => !n.hidden && n.id !== dragged.id).sort((a, b) => a.position.y - b.position.y).map(n => n.data.title);
+      assert.deepEqual(column.slice(2), orderBefore);
+    },
+  },
+  {
+    name: 'Board deletion: a group left with no card goes with its last cards, up to each parent it was the last child of',
+    run() {
+      const { live } = shownBoard();
+      const byTitle = title => cardsOf(live).find(n => n.data.title === title);
+      const holder = (kind, childId) => live.find(n => n.type === 'jobgroup' && n.data.kind === kind && n.data.childIds.includes(childId));
+      // Engineer 2 (74, $60k) is alone in its role, salary range and score band.
+      const alone = byTitle('Engineer 2');
+      const role = holder('role', alone.id);
+      const range = holder('salary', role.id);
+      const band = holder('likelihood', range.id);
+      assert.deepEqual(emptiedJobTreeGroups([alone], live).map(n => n.id).sort(), [band.id, range.id, role.id].sort());
+      // Engineer 1 and 3 share a band and a range but not a role: deleting one empties only its role.
+      const one = byTitle('Engineer 1');
+      const oneRole = holder('role', one.id);
+      assert.deepEqual(emptiedJobTreeGroups([one], live).map(n => n.id), [oneRole.id]);
+      // Both together empty the range and the band too.
+      const both = emptiedJobTreeGroups([one, byTitle('Engineer 3')], live);
+      assert.equal(both.length, 4);
+      assert.deepEqual([...new Set(both.map(n => n.data.kind))].sort(), ['likelihood', 'role', 'salary']);
+      // Deleting a group cascades to its cards first; the parents it leaves empty follow.
+      const cascade = expandJobTreeDeletion([oneRole], live);
+      assert.deepEqual(emptiedJobTreeGroups(cascade, live).map(n => n.id), []);
+      const rangeOfOne = holder('salary', oneRole.id);
+      const wholeRange = expandJobTreeDeletion([rangeOfOne], live);
+      assert.deepEqual(emptiedJobTreeGroups(wholeRange, live).map(n => n.id), [holder('likelihood', rangeOfOne.id).id]);
+      // A locked group stays, and so does everything above a card that stays.
+      const locked = live.map(n => (n.id === role.id ? { ...n, data: { ...n.data, locked: true } } : n));
+      assert.deepEqual(emptiedJobTreeGroups([alone], locked).map(n => n.id).sort(), [band.id, range.id].sort());
+      // A Board replacing its own cards during a rebuild empties nothing.
+      assert.deepEqual(emptiedJobTreeGroups([alone], live, { isPersonDeletion: () => false }), []);
+      // Nothing but cards of this Board counts.
+      assert.deepEqual(emptiedJobTreeGroups([{ id: 'x', type: 'textnode', data: {} }], live), []);
+      assert.deepEqual(emptiedJobTreeGroups(undefined, live), []);
+      // After the deletion the next insert has no such group to choose or reopen.
+      const after = live.filter(n => ![alone.id, role.id, range.id, band.id].includes(n.id));
+      assert.equal(after.some(n => n.type === 'jobgroup' && n.data.label === role.data.label && n.data.childIds.includes(alone.id)), false);
+    },
+  },
+  {
+    // Report 2026-12-08: after the person deleted every card in view, two Boards stayed empty with 3 and 5
+    // cards in reserve, because their cards rescored below 70 (hidden by the fixed floor) still counted as cards.
+    name: 'job board refill: cards the Board cannot show (below 70, or closed) do not count as cards',
+    run() {
+      const card = (id, data, hubId = HUB) => ({ id, type: 'jobcard', data: { hubId, title: id, ...data } });
+      // The listing itself says closed and no official posting outranks it.
+      const closed = { listingLiveness: { verdict: 'closed', basis: 'structural', board: 'indeed', at: '2026-10-01T00:00:00.000Z' } };
+      assert.equal(isBoardCardShowable({ matchScore: 82 }), true);
+      assert.equal(isBoardCardShowable({ matchScore: 69 }), false);
+      // Another Coordinator member scored it at least 70: it shows.
+      assert.equal(isBoardCardShowable({ matchScore: 61, boardBestScore: 74 }), true);
+      // A card holding a generated application shows whatever its score.
+      assert.equal(isBoardCardShowable({ matchScore: 40, localApplication: { path: 'x' } }), true);
+      // No score at all is not a low score.
+      assert.equal(isBoardCardShowable({ title: 'unscored' }), true);
+      assert.equal(isBoardCardShowable(null), false);
+
+      const hiddenOnly = [
+        { id: HUB, type: 'jobboard', data: {} },
+        card('a', { matchScore: 56 }), card('b', { matchScore: 69 }), card('c', { matchScore: 64 }),
+        card('other-board', { matchScore: 90 }, 'elsewhere'),
+        { id: 'g', type: 'jobgroup', data: { hubId: HUB } },
+      ];
+      assert.equal(countShowableBoardCards(hiddenOnly, HUB), 0);
+      assert.equal(countShowableBoardCards([...hiddenOnly, card('d', { matchScore: 71 })], HUB), 1);
+      assert.equal(countShowableBoardCards(null, HUB), 0);
+      assert.equal(countShowableBoardCards(hiddenOnly, ''), 0);
+      // A closed card leaves view whatever its score, so it is not a card in view either.
+      assert.equal(countShowableBoardCards([card('e', { matchScore: 88, ...closed })], HUB), 0);
+      assert.equal(countShowableBoardCards([card('f', { matchScore: 88, ...closed, localApplication: { path: 'x' } })], HUB), 1);
+
+      // With that count the emptied Board refills, and its next automatic rebuild holds nothing back.
+      const visibleCards = countShowableBoardCards(hiddenOnly, HUB);
+      const step = jobBoardAutoFillStep({ visibleCards, reserve: 3, now: 1000 });
+      assert.deepEqual([step.bringIn, step.holdReserve, !!step.autoFill], [true, false, true]);
+      assert.deepEqual(automaticRebuildGrouping({ fromListingStream: true, liveCardCount: visibleCards }), { keepShown: false });
+      // Counting every card node (the defect) kept the reserve held.
+      assert.equal(jobBoardAutoFillStep({ visibleCards: 3, reserve: 3, now: 1000 }).bringIn, false);
     },
   },
 ];

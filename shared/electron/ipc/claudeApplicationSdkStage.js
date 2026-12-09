@@ -9,6 +9,7 @@ import {
   CLAUDE_HANDOFF_SYSTEM_PROMPT,
   CLAUDE_SAFEGUARD_MESSAGE as SAFEGUARD_MESSAGE,
   CLAUDE_STAGE_TIMEOUT_MS,
+  CLAUDE_STALLED,
   CLAUDE_ULTRACODE_SETTINGS,
   CLAUDE_WORKFLOW_TOOL,
   CLAUDE_WORKFLOW_UNFINISHED,
@@ -71,6 +72,14 @@ export async function runClaudeSdkStage({
   // runs as the account that is active now.
   accountEnv = applyClaudeAccountEnv,
   timeoutMs = CLAUDE_STAGE_TIMEOUT_MS,
+  // Optional: end a stage whose stream has gone silent. While Claude works the
+  // SDK sends partial stream events continuously, so no message of any kind for
+  // this long means the call has stalled. Without it only `timeoutMs` (45
+  // minutes) ends such a call, and everything waiting on its answer waits too
+  // (report 2026-12-08: three scoring calls unanswered for 18 minutes held a
+  // Board's intake). Off unless the caller sets it: a stage with tools or a
+  // workflow can be quiet for a long time while that work runs.
+  idleTimeoutMs = null,
   onThinkingSummary = async () => {},
   onActivity = () => {},
   // Optional: told about every tool result ({ toolName, isError, text }) the stage
@@ -118,6 +127,7 @@ export async function runClaudeSdkStage({
   let outputBytes = 0;
   let interrupted = null;
   let timer = null;
+  let idleTimer = null;
   let refuse = null;
   let rejectInterruption;
   const interruption = new Promise((_, reject) => { rejectInterruption = reject; });
@@ -136,6 +146,24 @@ export async function runClaudeSdkStage({
 
   function checkInterrupted() {
     if (interrupted) throw interrupted;
+  }
+
+  const idleLimitMs = Number.isFinite(idleTimeoutMs) && idleTimeoutMs > 0 ? idleTimeoutMs : null;
+  /** Start the silence clock again: called when the stage starts and on every message it receives. */
+  // How far the stream got before it went quiet: a count and the last message's kind (the SDK's own
+  // type word), so a stalled call says whether Claude never answered or stopped part way.
+  let messagesSeen = 0;
+  let lastMessageType = null;
+  function noteStreamActivity(message = null) {
+    if (message) {
+      messagesSeen += 1;
+      lastMessageType = typeof message.type === 'string' && /^[a-z_]{1,40}$/u.test(message.type) ? message.type : 'other';
+    }
+    if (idleLimitMs === null || interrupted) return;
+    if (idleTimer !== null) clearTimeoutImpl(idleTimer);
+    idleTimer = setTimeoutImpl(() => interrupt(new ClaudeRunnerError(CLAUDE_STALLED,
+      MESSAGES.stalled(Math.max(1, Math.round(idleLimitMs / 60000))), { ...detail(), idleMs: idleLimitMs, messagesSeen, lastMessageType })), idleLimitMs);
+    idleTimer?.unref?.();
   }
 
   function countText(value) {
@@ -215,6 +243,7 @@ export async function runClaudeSdkStage({
       const item = await iterator.next();
       checkInterrupted();
       if (item.done) break;
+      noteStreamActivity(item.value && typeof item.value === 'object' ? item.value : { type: 'other' });
       const message = item.value;
       if (!message || typeof message !== 'object') continue;
       if (message.type === 'rate_limit_event' && message.rate_limit_info?.status === 'rejected') {
@@ -367,6 +396,7 @@ export async function runClaudeSdkStage({
     ? new ClaudeRunnerError(CLAUDE_WORKFLOW_UNFINISHED, MESSAGES.workflowTimeout(timeoutMinutes), detail())
     : new ClaudeRunnerError('CLAUDE_TIMEOUT', MESSAGES.timeout(timeoutMinutes), detail())), timeoutMs);
   timer?.unref?.();
+  noteStreamActivity();
   const work = consume().catch(error => {
     if (interrupted) throw interrupted;
     if (error instanceof ClaudeRunnerError) throw error;
@@ -385,6 +415,7 @@ export async function runClaudeSdkStage({
     return await Promise.race([work, interruption]);
   } finally {
     if (timer !== null) clearTimeoutImpl(timer);
+    if (idleTimer !== null) clearTimeoutImpl(idleTimer);
     signal?.removeEventListener?.('abort', onAbort);
     controller.abort();
     closeQuery();

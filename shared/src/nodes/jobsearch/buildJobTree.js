@@ -250,6 +250,57 @@ export function expandJobTreeDeletion(requestedNodes, liveNodes, options = {}) {
   return added.length > 0 ? [...requested, ...added] : [...requested];
 }
 
+/**
+ * The groups a deletion leaves with no job card under them. Deleting the last
+ * cards of a role, a salary range or a score band takes that group with them,
+ * and each parent it was the last child of, so an emptied category does not
+ * stay behind for a later rebuild to reopen or fill again.
+ *
+ * `deletedNodes` is the whole deletion (expandJobTreeDeletion's result).
+ * `isPersonDeletion(card)` says which deleted cards the person removed; a
+ * Board replacing its own cards during a rebuild empties nothing here. Only a
+ * group that held one of those cards is considered, a locked group stays, and
+ * a group still holding any live card (shown or not) stays. Returns the extra
+ * group nodes to delete; cycles and ids naming missing nodes are tolerated.
+ */
+export function emptiedJobTreeGroups(deletedNodes, liveNodes, { isPersonDeletion = () => true } = {}) {
+  const deleted = Array.isArray(deletedNodes) ? deletedNodes : [];
+  const removedCards = deleted.filter(node => node?.type === 'jobcard' && typeof node.data?.hubId === 'string' && node.data.hubId && isPersonDeletion(node));
+  if (removedCards.length === 0) return [];
+  const deletedIds = new Set(deleted.map(node => node?.id));
+  const removedCardIds = new Set(removedCards.map(node => node.id));
+  const hubIds = new Set(removedCards.map(node => node.data.hubId));
+  const live = new Map();
+  for (const node of Array.isArray(liveNodes) ? liveNodes : []) {
+    if (node?.id !== undefined && node.id !== null && !live.has(node.id)) live.set(node.id, node);
+  }
+  // Per group: does a card stay under it, and did it hold a card the person removed.
+  const facts = new Map();
+  const read = (group) => {
+    if (facts.has(group.id)) return facts.get(group.id);
+    const fact = { stays: false, held: false };
+    facts.set(group.id, fact); // guard against cycles
+    for (const childId of jobTreeChildIds(group)) {
+      if (removedCardIds.has(childId)) { fact.held = true; continue; }
+      const child = live.get(childId);
+      if (!isOwnedJobTreeNode(child, group.data.hubId)) continue;
+      if (child.type === 'jobcard') { if (!deletedIds.has(childId)) fact.stays = true; continue; }
+      // A group that is itself being deleted is still read: the cards the person removed may sit below it.
+      const below = read(child);
+      if (below.stays) fact.stays = true;
+      if (below.held) fact.held = true;
+    }
+    return fact;
+  };
+  const emptied = [];
+  for (const node of live.values()) {
+    if (node?.type !== 'jobgroup' || !hubIds.has(node.data?.hubId) || node.data?.locked || deletedIds.has(node.id)) continue;
+    const fact = read(node);
+    if (fact.held && !fact.stays) emptied.push(node);
+  }
+  return emptied;
+}
+
 // One scoring rubric, shared by every run and every saved taxonomy. Allowing the
 // bucketing model to move these thresholds made a score of 55 "Good fit" even
 // though the scoring rubric defines 40–69 as a partial/stretch outcome.

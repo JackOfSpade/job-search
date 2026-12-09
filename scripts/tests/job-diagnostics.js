@@ -2100,8 +2100,17 @@ export default [
       const rows = report.split('\n').filter(line => line.startsWith('- Board '));
       assert(rows.length === 2
         && rows.some(line => line.includes('scope=root') && line.includes('groups=0 · cards=0'))
-        && rows.some(line => line.includes('scope=nested canvas 1 (depth 1)') && line.includes('groups=1 · cards=1 · hidden-children=1')),
+        && rows.some(line => line.includes('scope=nested canvas 1 (depth 1)') && line.includes('groups=1 · cards=1 (showable=1 · below-70=0 · closed=0) · hidden-children=1')),
       `nested Board/card/group facts must be rendered from their own canvas level, got:\n${report}`);
+      // A Board whose cards all fell below 70 looks empty though it holds card nodes: the line says so (report 2026-12-08).
+      const emptyLooking = buildJobBoardDiagnostics([
+        { id: 'board-low', type: 'jobboard', data: { hubState: 'done', resultCount: 3, reserveJobCount: 2 } },
+        { id: 'low-1', type: 'jobcard', data: { hubId: 'board-low', matchScore: 56 } },
+        { id: 'low-2', type: 'jobcard', data: { hubId: 'board-low', matchScore: 69 } },
+        { id: 'ok-1', type: 'jobcard', data: { hubId: 'board-low', matchScore: 40, localApplication: { path: 'kept' } } },
+      ], []);
+      assert(emptyLooking.split('\n').some(line => line.startsWith('- Board ') && line.includes('cards=3 (showable=1 · below-70=2 · closed=0)') && line.includes('reserve=2')),
+        `the Board line must say how many of its cards it can show, got:\n${emptyLooking}`);
       const sourceLines = report.split('\n').filter(line => line.includes('  - Sources:'));
       const sourceCorrelations = sourceLines.map(line => line.match(/#[a-f0-9]{10}/)?.[0]).filter(Boolean);
       assert(sourceLines.length === 2

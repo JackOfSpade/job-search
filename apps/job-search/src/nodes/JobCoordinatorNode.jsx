@@ -7,7 +7,7 @@
  * unchanged. See docs/job-search-coordinator-design.md.
  */
 import React, { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
-import { useReactFlow } from '@xyflow/react';
+import { useReactFlow, useStore } from '@xyflow/react';
 import { Layers } from 'lucide-react';
 import { CanvasNavigationContext } from '../../../../shared/src/contexts/CanvasNavigationContext';
 import { useModuleRunQueue } from '../../../../shared/src/contexts/useModuleRunQueue';
@@ -26,7 +26,7 @@ import { COORDINATOR_SOLVE_UNAVAILABLE_MESSAGE, useCoordinatorRun } from './jobc
 import { useCoordinatorSolveAll } from './jobcoordinator/useCoordinatorSolveAll';
 import { useCoordinatorAutoSolve } from './jobcoordinator/useCoordinatorAutoSolve';
 import { useCoordinatorSourceCards } from './jobcoordinator/useCoordinatorSourceCards';
-import { coordinatorRunIsFinished } from './jobcoordinator/finishedRunCards';
+import { coordinatorRunIsFinished, restingRunCardIds } from './jobcoordinator/finishedRunCards';
 import { useCoordinatorSourceEvents } from './jobcoordinator/useCoordinatorSourceEvents';
 import { useCoordinatorMembers, useCoordinatorMembershipPublisher } from './jobcoordinator/useCoordinatorMembership';
 import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
@@ -105,6 +105,27 @@ function ActiveCoordinator({ id, data }) {
     }, COORDINATOR_CLEAN_CARD_DISMISS_GRACE_MS);
     return () => clearTimeout(timer);
   }, [finishedRunId, getNode, id, removeFinishedRunCards, dismissCleanFinishedRunCards]);
+
+  // At rest without a recorded finish (stopped, failed, or waiting on a blocked platform) no removal
+  // above applies, so cards stayed for good. Clean ones, and ones a Stop left without progress, leave
+  // after the same grace; blocked, failed, warning and in-flight cards stay. Counted from the store so a
+  // card that turns clean later (a Solve while others stay blocked) is picked up too.
+  const { clearRestingRunCards } = cards;
+  const restingCardCount = useStore(useCallback((store) => {
+    const { clean, stale } = restingRunCardIds({ hubId: id, hub: store.nodeLookup.get(id)?.data, nodes: store.nodes });
+    return clean.length + stale.length;
+  }, [id]));
+  const restingRunKey = restingCardCount > 0 ? `${hubState}|${data.jobRunId || ''}|${restingCardCount}` : null;
+  useEffect(() => {
+    if (!restingRunKey) return undefined;
+    const timer = setTimeout(() => {
+      const cleared = clearRestingRunCards(getNode(id)?.data);
+      if (cleared.clean + cleared.stale > 0) {
+        EventLogger.log(`[JobCoordinator][${id}] cleared source cards at rest state=${getNode(id)?.data?.hubState || 'empty'} clean=${cleared.clean} stale=${cleared.stale}`);
+      }
+    }, COORDINATOR_CLEAN_CARD_DISMISS_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [restingRunKey, clearRestingRunCards, getNode, id]);
 
   // Quitting the app pauses a run this card owns, through the same registry a Job Search card uses.
   const jobSearchCoordinator = useJobSearchCoordinator();

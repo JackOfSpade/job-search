@@ -51,6 +51,31 @@ export default [
     },
   },
   {
+    name: 'Board report says when the latest build added new cards to the grouping on screen, in counts only',
+    run() {
+      __resetJobsTelemetryForTests();
+      try {
+        recordBoard();
+        const stamp = (extra) => run(boardId, 'bucket-jobs', () => {
+          recordJobsBoardScope(boardId, sender.id);
+          getJobsTelemetry().bucketing = { ts: Date.now(), input: 40, placed: 40, missing: 0, duplicated: 0, roleCount: 6,
+            taxonomyStage: 'complete', error: null, strategy: 'insert-shown-groups', ...extra };
+        });
+        stamp({ insert: { kept: 36, added: 4, belowBar: 1, joinedShown: 2, startedRoleCount: 1, shownRoleCount: 5, startedRoles: ['private role label'] } });
+        const output = pipeline();
+        assert.match(output, /Taxonomy.*input 40 · placed 40/);
+        assert.match(output, /Added to the grouping on screen \(no re-plan\): 4 new job\(s\) · 2 joined a role group in view · 1 new role group\(s\) started · 1 below the fit bar \(never shown, not classified\) · 36 shown job\(s\) kept in their group · 5 role group\(s\) in view were offered\./);
+        assert(!output.includes('private role label'));
+        // A failed attempt has no receipt.
+        stamp({ insert: null, error: 'provider said no', taxonomyStage: 'classifying' });
+        assert.match(pipeline(), /Adding new cards to the grouping on screen \(no re-plan\) did not finish; the Board was left as it was\./);
+        // A planned taxonomy prints neither line.
+        recordBoard();
+        assert.doesNotMatch(pipeline(), /grouping on screen/);
+      } finally { __resetJobsTelemetryForTests(); }
+    },
+  },
+  {
     name: 'Board-only process pipeline retains taxonomy compensation and history independently of absent source searches',
     run() {
       __resetJobsTelemetryForTests();

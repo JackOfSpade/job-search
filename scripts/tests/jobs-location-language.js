@@ -1,4 +1,4 @@
-import { LOCATION_TREATMENT, PLATFORM_AUTH_COOKIES, assert, buildJobsPipelineSnapshot, classifyGlassdoorLookupFailure, decodeHtmlEntities, deriveLocationParam, describeGlassdoorLocationFailure, describeLocationTreatment, detectLanguage, englishShare, explicitSalaryCurrency, filterNonEnglishJobs, filterProvablyOutsideCountryScope, foldVerificationSample, formatSalaryCurrencyLabel, getJobsTelemetry, glassdoorCachedLocationUsable, glassdoorDateFilterReapplyUrl, glassdoorLookupAttemptIsTransient, glassdoorRequestedCountry, glassdoorUrlHasLocationId, glassdoorLocationProof, isGlassdoorCanonicalResultsUrl, parseClaimedResultTotal, zipRecruiterSearchPageNumber, shouldTryZipRecruiterDirectContinuation, REVEAL_STABLE_PASSES, hasMojibake, indeedHostForLocation, inferSalaryCurrency, normalizeJobMarkup, normalizeJobsMarkup, orderByVerification, pickGlassdoorLocation, recordJobsSourceScope, repairJobsMojibake, repairMojibake, stripHtmlToText, summarizeGlassdoorLookupAttempts, summarizeJobLanguages, summarizeLocationAdherence, upgradeGlassdoorCountryRootCache, validateGlassdoorLocationPick, verificationScore } from '../test-dependencies.js';
+import { LOCATION_TREATMENT, PLATFORM_AUTH_COOKIES, assert, buildJobsPipelineSnapshot, classifyGlassdoorLookupFailure, decodeHtmlEntities, deriveLocationParam, describeGlassdoorLocationFailure, describeLocationTreatment, detectLanguage, englishShare, explicitSalaryCurrency, filterNonEnglishJobs, filterNonEnglishJobsInSlices, filterProvablyOutsideCountryScope, foldVerificationSample, formatSalaryCurrencyLabel, getJobsTelemetry, glassdoorCachedLocationUsable, glassdoorDateFilterReapplyUrl, glassdoorLookupAttemptIsTransient, glassdoorRequestedCountry, glassdoorUrlHasLocationId, glassdoorLocationProof, isGlassdoorCanonicalResultsUrl, parseClaimedResultTotal, zipRecruiterSearchPageNumber, shouldTryZipRecruiterDirectContinuation, REVEAL_STABLE_PASSES, hasMojibake, indeedHostForLocation, inferSalaryCurrency, normalizeJobMarkup, normalizeJobsMarkup, orderByVerification, pickGlassdoorLocation, recordJobsSourceScope, repairJobsMojibake, repairMojibake, stripHtmlToText, summarizeGlassdoorLookupAttempts, summarizeJobLanguages, summarizeLocationAdherence, upgradeGlassdoorCountryRootCache, validateGlassdoorLocationPick, verificationScore } from '../test-dependencies.js';
 import { normalizeCountry, normalizeLocationInput, summarizeLocationAdherenceByPlace } from '../../shared/src/utils/jobLocation.js';
 import { getManualScraperTelemetry, recordManualScraperTelemetry, resetManualScraperTelemetry } from '../test-dependencies.js';
 import fs from 'node:fs';
@@ -957,6 +957,54 @@ export default [
       assert(englishShare(null).share === 1 && englishShare('').dominant === null, 'empty evidence defaults to English');
       assert(filterNonEnglishJobs(null).jobs.length === 0, 'missing lists are harmless');
       return { share: tied.share };
+    },
+  },
+{
+    name: 'filterNonEnglishJobsInSlices: the same rows, tags and order as the one-go filter, handing the process back between slices',
+    run: async () => {
+      const rows = () => [
+        { id: 1, description: ENGLISH_JOB_SECTION },
+        { id: 2, description: FRENCH_JOB_SECTION, language: 'en' },
+        null,
+        { id: 3, description: ' ', snippet: FRENCH_JOB_SECTION },
+        { id: 4, description: `${ENGLISH_JOB_SECTION} ${FRENCH_JOB_SECTION.slice(0, 200)}`, language: 'fr' },
+        { id: 5, description: 'VP' },
+      ];
+      const whole = rows();
+      const expected = filterNonEnglishJobs(whole);
+      // A clock that jumps a slice on every reading: the filter must yield after each row and still agree.
+      let clock = 0;
+      let turns = 0;
+      const sliced = rows();
+      const pending = filterNonEnglishJobsInSlices(sliced, { sliceMs: 5, now: () => (clock += 5) });
+      setImmediate(() => { turns += 1; });
+      const result = await pending;
+      assert(turns === 1, 'other work in the process ran before the filter finished');
+      const ids = list => list.map(job => (job ? job.id : null));
+      assert(JSON.stringify(ids(result.jobs)) === JSON.stringify(ids(expected.jobs))
+        && JSON.stringify(ids(result.dropped)) === JSON.stringify(ids(expected.dropped)), 'kept and dropped rows match, in order');
+      assert(JSON.stringify(sliced) === JSON.stringify(whole), 'language tags are set and cleared the same way');
+      assert(result.dropped.length === 2 && result.dropped.every(job => job.language === 'fr') && result.jobs.includes(null), 'French rows drop; a non-row passes through');
+      const empty = await filterNonEnglishJobsInSlices(null);
+      assert(empty.jobs.length === 0 && empty.dropped.length === 0, 'a missing list is harmless');
+      return { dropped: result.dropped.length };
+    },
+  },
+{
+    name: 'englishShare: a remembered measurement equals a fresh one and cannot be changed by its caller',
+    run: () => {
+      const text = `${FRENCH_JOB_SECTION}\n${ENGLISH_JOB_SECTION.slice(0, 100)} (remembered-measurement case)`;
+      const first = englishShare(text);
+      first.share = -1;
+      first.dominant = 'xx';
+      const second = englishShare(text);
+      assert(second.share >= 0 && second.share < 0.5 && second.dominant === 'fr', 'the second reading is the measured value, not the caller\'s edit');
+      // Same length, different words: the two must not share an answer.
+      const english = `${ENGLISH_JOB_SECTION}\n`.repeat(3).slice(0, 600);
+      const french = `${FRENCH_JOB_SECTION}\n`.repeat(3).slice(0, 600);
+      assert(english.length === french.length, 'fixture: equal lengths');
+      assert(englishShare(english).share === 1 && englishShare(french).dominant === 'fr' && englishShare(english).share === 1, 'texts of one length keep their own answers');
+      return { share: second.share };
     },
   },
 {

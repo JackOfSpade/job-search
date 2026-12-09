@@ -58,8 +58,8 @@ export const CODE_DEFINITIONS = {
 
   PERF: {
     label: 'Performance',
-    description: 'For lag, freezes and slowness: how long the window and the app process were blocked, and how long undo steps and auto-saves took. Included automatically in FULL. Timings only; no canvas content, ids or paths.',
-    logFilter: line => /viewport changed|node resized|save|undo|redo|canvas load|expanded|collapsed/i.test(line),
+    description: 'For lag, freezes and slowness: how long the window and the app process were blocked, which functions the app process was running while blocked, how its memory moved over the run, and how long undo steps and auto-saves took. Included automatically in FULL. Timings, memory sizes and code locations only; no canvas content, ids or paths.',
+    logFilter: line => /viewport changed|node resized|save|undo|redo|canvas load|expanded|collapsed|\[Hang\]|\[Memory\]/i.test(line),
     excludeSections: HEAVY_DUMP_SECTIONS,
   },
 
@@ -74,6 +74,13 @@ export const CODE_DEFINITIONS = {
     label: 'Claude Usage Pauses',
     description: 'Claude usage-limit pauses, resumes and system sleep/wake events with reset times. Included automatically in FULL. No prompts, answers, paths or error text are retained.',
     logFilter: line => /\[Claude tasks\]|usage limit|CLAUDE_USAGE_LIMIT/i.test(line),
+    excludeSections: HEAVY_DUMP_SECTIONS,
+  },
+
+  CLAUDEWORK: {
+    label: 'Claude Task Worker',
+    description: 'For AI work that looks stuck: what the Claude worker is doing with each unanswered call (running, waiting, retrying, held by Pause, left to you), with ages and the time since Claude last sent anything. Included automatically in FULL. Task ids, states, ages and fixed codes only; no prompts, answers, paths or error text.',
+    logFilter: line => /\[Claude tasks\]|\[Non-API AI\]|\[BoardIntake\]|CLAUDE_[A-Z_]+/i.test(line),
     excludeSections: HEAVY_DUMP_SECTIONS,
   },
 

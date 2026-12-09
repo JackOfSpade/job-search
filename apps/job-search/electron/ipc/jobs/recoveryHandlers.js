@@ -18,7 +18,8 @@ import { stampPairProvenance } from './coordinatorRun.js';
 import { fetchIndeedListingsBrowser } from '../../extractors/indeedBrowser.js';
 import { filterAppliedListings } from '../../../../../shared/src/utils/applicationBundleIdentity.js';
 import { filterJobsByPostedSince } from '../../../../../shared/electron/ipc/jobDateFilter.js';
-import { filterNonEnglishJobs } from '../../../../../shared/src/utils/jobLanguage.js';
+import { filterNonEnglishJobsInSlices } from '../../../../../shared/src/utils/jobLanguage.js';
+import { noteMainStep } from '../../../../../shared/electron/ipc/perfDiagnostics.js';
 import { getRunnableJobSourceIds } from '../../../../../shared/src/utils/jobPlatformSelection.js';
 import { listingStateRank } from '../../../../../shared/electron/ipc/officialPostingFields.js';
 import { linkedInClosedSetAsideCount, linkedInRateLimitSuggestion, linkedInRowsNeedingDescription, linkedInStillOwedCount } from './linkedInRefetchRows.js';
@@ -258,11 +259,15 @@ export function registerRecoveryHandlers(ctx) {
         let needEnrich = linkedInRowsNeedingDescription(allLinkedIn, filterJobsByDescriptionEvidence);
         let closedSetAside = linkedInClosedSetAsideCount(allLinkedIn, filterJobsByDescriptionEvidence);
         const admitForScoring = async rows => {
+          // Step marks name the stretch an app-process stall fell in (bug report, PERF).
+          noteMainStep('solve:settle-rows');
           const officialResolution = await settleScrapedRowsForScoring(
             scoreSafeRowsWithBoardClosed(filterJobsByDescriptionEvidence(overlayResolvedRecoveryRows(rows, snapshotRecoveryJobs))), { signal },
           );
           // This branch publishes directly, before the generic Solve filter.
-          const languageFilter = filterNonEnglishJobs(officialResolution.jobs);
+          noteMainStep('solve:language');
+          const languageFilter = await filterNonEnglishJobsInSlices(officialResolution.jobs);
+          noteMainStep('solve:language:done');
           if (languageFilter.dropped.length > 0) {
             logger.info(`[Jobs][${nodeId}] LinkedIn recovery languageDropped=${languageFilter.dropped.length} — descriptions not primarily English, not scored or marked seen`);
           }
@@ -280,6 +285,7 @@ export function registerRecoveryHandlers(ctx) {
             ? [...mergedRecoveryJobs, ...appendRows]
             : mergedRecoveryJobs;
           const scoringJobs = await admitForScoring(descriptionRecoveryJobs);
+          noteMainStep('solve:build-snapshot');
           const { snapshot: nextSnapshot } = buildJobAnalysisSnapshot({
             jobs: scoringJobs,
             descriptionRecoveryJobs,
@@ -869,7 +875,7 @@ export function registerRecoveryHandlers(ctx) {
       const resolvedJobs = (await resolveGenericPostings(scoreSafeRowsWithBoardClosed(filterJobsByDescriptionEvidence(descriptionRecoveryJobs)))).jobs;
       // Keep the durable scoring snapshot on the same admission policy as the
       // reply below; retain all rows only in the separate recovery pool.
-      const scoringJobs = filterNonEnglishJobs(resolvedJobs).jobs;
+      const scoringJobs = (await filterNonEnglishJobsInSlices(resolvedJobs)).jobs;
       const { snapshot: nextSnapshot } = buildJobAnalysisSnapshot({
         jobs: scoringJobs,
         descriptionRecoveryJobs,
@@ -1307,7 +1313,7 @@ export function registerRecoveryHandlers(ctx) {
     const officialResolution = await resolveGenericPostings(
       overlayResolvedRecoveryRows(scoreSafeRowsWithBoardClosed(descriptionEvidence), sourceRecoverySnapshot?.jobs));
     items = officialResolution.jobs;
-    const languageFilter = filterNonEnglishJobs(items);
+    const languageFilter = await filterNonEnglishJobsInSlices(items);
     items = languageFilter.jobs;
     if (languageFilter.dropped.length > 0) {
       logger.info(`[Jobs][${nodeId}] Resolve dropped ${languageFilter.dropped.length} listing(s) whose descriptions are not primarily English — not scored or marked seen`);
@@ -1659,7 +1665,7 @@ export function registerRecoveryHandlers(ctx) {
       const retriedUnavailable = Array.isArray(retried.unavailable) ? retried.unavailable : [];
       const retriedBoardClosedKept = retriedUnavailable.filter(item => boardClosedOutcome.keptKeys.has(item?.key)).length;
       // Use the recovered final description before exposing score-ready rows.
-      const languageFilter = filterNonEnglishJobs(items);
+      const languageFilter = await filterNonEnglishJobsInSlices(items);
       items = languageFilter.jobs;
       if (languageFilter.dropped.length > 0) {
         logger.info(`[Jobs][${nodeId}] Description retry dropped ${languageFilter.dropped.length} listing(s) whose descriptions are not primarily English — not scored or marked seen`);
@@ -2061,7 +2067,7 @@ export function registerRecoveryHandlers(ctx) {
     const officialResolution = await settleScrapedRowsForScoring(scoreSafeRowsWithBoardClosed(descriptionEvidence), { signal });
     items = officialResolution.jobs;
     // Keep the resumed scoring queue on the same majority-English policy.
-    const languageFilter = filterNonEnglishJobs(items);
+    const languageFilter = await filterNonEnglishJobsInSlices(items);
     items = languageFilter.jobs;
     if (languageFilter.dropped.length > 0) {
       logger.info(`[Jobs][${nodeId}] Indeed resume dropped ${languageFilter.dropped.length} listing(s) whose descriptions are not primarily English — not scored or marked seen`);

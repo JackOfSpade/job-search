@@ -1,5 +1,6 @@
 // Process-local timing receipts for "the app feels slow" reports. Numbers and
 // fixed labels only: no canvas content, ids, paths or text are retained.
+import { STALL_FRAME_RE, STALL_PROFILE_MIN_STALL_MS, stallProfileText } from '../mainStallProfiler.js';
 
 const MAIN_KINDS = Object.freeze({
   'main-stall': 'App process could not respond (delays every button that asks the app for something)',
@@ -59,8 +60,50 @@ function requestsInWindow() {
   return [...new Set([...activeChannels.keys(), ...touchedSinceTick])].sort();
 }
 
+// A request name says which button's work was running, not which part of it
+// blocked: report 2026-12-08 had 341 stalls of about half a second "during:
+// board-intake-step", a request that runs for minutes. Long requests therefore
+// mark their steps (fixed code labels, never content) as they enter them. The
+// process runs one thing at a time, so the longest stretch between two marks
+// inside a stall's window is where it was blocked: the earlier mark names it.
+const STEP_KEEP = 60;
+const stepMarks = [];
+
+/** A long request calls this as it enters a step. `label` is a fixed code word such as 'intake:save'. */
+export function noteMainStep(label, at = Date.now()) {
+  if (typeof label !== 'string' || !CHANNEL_RE.test(label) || !Number.isFinite(at)) return;
+  stepMarks.push({ label, at });
+  if (stepMarks.length > STEP_KEEP) stepMarks.shift();
+}
+
+/**
+ * The longest stretch between marks inside [from, to]: `{ step, ms }`, or null
+ * with no mark to go by. The last mark before `from` counts from `from` (its
+ * step may still have been running), and the last mark runs to `to`.
+ */
+function longestStepStretch(from, to) {
+  let before = null;
+  const inside = [];
+  for (const mark of stepMarks) {
+    if (mark.at < from) before = mark;
+    else if (mark.at <= to) inside.push(mark);
+  }
+  const marks = before ? [{ label: before.label, at: from }, ...inside] : inside;
+  let longest = null;
+  marks.forEach((mark, index) => {
+    const ms = (index + 1 < marks.length ? marks[index + 1].at : to) - mark.at;
+    if (!longest || ms > longest.ms) longest = { step: mark.label, ms };
+  });
+  return longest;
+}
+
+/** After a tick only the newest mark matters: its step may still be running at the next one. */
+function forgetStepsBeforeTick() {
+  if (stepMarks.length > 1) stepMarks.splice(0, stepMarks.length - 1);
+}
+
 /** `reason` is kept only when it is one of the kind's fixed codes. */
-export function recordMainPerf(kind, ms, megabytes = null, reason = null, during = null) {
+export function recordMainPerf(kind, ms, megabytes = null, reason = null, during = null, stretch = null) {
   const ring = rings.get(kind);
   const duration = Math.round(Number(ms));
   if (!ring || !Number.isFinite(duration) || duration < 0) return;
@@ -75,7 +118,13 @@ export function recordMainPerf(kind, ms, megabytes = null, reason = null, during
     ...(Number.isFinite(megabytes) ? { mb: Math.round(megabytes * 10) / 10 } : {}),
     ...(code ? { reason: code } : {}),
     ...(Array.isArray(during) ? { during: during.filter(name => CHANNEL_RE.test(name)) } : {}),
+    ...(stretch && CHANNEL_RE.test(stretch.step) && Number.isFinite(stretch.ms) && stretch.ms >= 0
+      ? { step: stretch.step, stepMs: Math.round(stretch.ms) } : {}),
   };
+  if (entry.step) {
+    total.steps ??= {};
+    total.steps[entry.step] = (total.steps[entry.step] || 0) + 1;
+  }
   if (Array.isArray(entry.during)) {
     total.during ??= {};
     const names = entry.during.length ? entry.during : ['(no app request)'];
@@ -85,6 +134,64 @@ export function recordMainPerf(kind, ms, megabytes = null, reason = null, during
   total.worstMs = Math.max(total.worstMs, duration);
   ring.push(entry);
   if (ring.length > KEEP_PER_KIND) ring.shift();
+  return entry;
+}
+
+// What the app process ran during a stall (mainStallProfiler.js), and what it
+// held in memory. Both are set from main.js; a process that sets neither (a
+// test, a helper) records stalls as before.
+let stallProfiler = null;
+let stallLog = null;
+const STALL_LOG_MIN_MS = 1000;
+
+/** `profiler` is createMainStallProfiler(); `log` receives one line per stall of a second or more. */
+export function setMainStallProfiler(profiler, { log = null } = {}) {
+  stallProfiler = profiler && typeof profiler.tick === 'function' && typeof profiler.state === 'function' ? profiler : null;
+  stallLog = typeof log === 'function' ? log : null;
+}
+
+function profileStall(entry, now, late) {
+  if (!stallProfiler) return;
+  let pending;
+  try { pending = stallProfiler.tick(now, entry ? late : 0); } catch { return; }
+  if (!entry || !pending || typeof pending.then !== 'function') return;
+  pending.then((summary) => {
+    const text = stallProfileText(summary);
+    if (!text) return;
+    entry.ran = summary;
+    const first = summary.ran?.[0]?.frame || summary.inside?.[0]?.frame;
+    const total = totals.get('main-stall');
+    if (first) {
+      total.ran ??= {};
+      total.ran[first] = (total.ran[first] || 0) + 1;
+    }
+    if (late >= STALL_LOG_MIN_MS && stallLog) {
+      try { stallLog(`[Hang] during that ${(late / 1000).toFixed(1)}s block the app process ${text}`); } catch { /* logging never stops the monitor */ }
+    }
+  }, () => {});
+}
+
+// Memory the app process holds, sampled by mainMemoryMonitor.js (megabytes only).
+const MEMORY_KEEP = 360;
+const MEMORY_TREND_POINTS = 9;
+const memorySamples = [];
+const memoryPeak = { heap: null, rss: null };
+const megabytes = value => (Number.isFinite(value) && value >= 0 ? Math.round(value / (1024 * 1024)) : null);
+
+/** One reading of process.memoryUsage() (bytes), with the heap limit when known. */
+export function noteMainMemory(usage, at = Date.now(), heapLimitBytes = null) {
+  const heap = megabytes(usage?.heapUsed);
+  const rss = megabytes(usage?.rss);
+  if (heap === null || rss === null || !Number.isFinite(at)) return;
+  const sample = { at, heap, rss, external: megabytes(usage?.external), limit: megabytes(heapLimitBytes) };
+  memorySamples.push(sample);
+  if (memorySamples.length > MEMORY_KEEP) memorySamples.shift();
+  if (!memoryPeak.heap || heap > memoryPeak.heap.heap) memoryPeak.heap = sample;
+  if (!memoryPeak.rss || rss > memoryPeak.rss.rss) memoryPeak.rss = sample;
+}
+
+function heapAtStall() {
+  try { return megabytes(process.memoryUsage().heapUsed); } catch { return null; }
 }
 
 // A timer that fires late means the app process was busy that whole time,
@@ -95,12 +202,25 @@ let systemAsleep = false;
 
 /** One stall-timer tick at `now`; returns the stall it recorded in ms, or 0. */
 export function mainStallTick(now = Date.now()) {
+  const previousTick = lastTick;
   const late = now - lastTick - STALL_SAMPLE_MS;
   lastTick = now;
   const during = requestsInWindow();
   touchedSinceTick.clear();
-  if (systemAsleep || late < STALL_MINIMUM_MS) return 0;
-  recordMainPerf('main-stall', late, null, null, during);
+  const stalled = !systemAsleep && late >= STALL_MINIMUM_MS;
+  const stretch = stalled ? longestStepStretch(previousTick, now) : null;
+  forgetStepsBeforeTick();
+  if (!stalled) {
+    // Also lets the profiler drop the samples it no longer needs.
+    profileStall(null, now, 0);
+    return 0;
+  }
+  const entry = recordMainPerf('main-stall', late, null, null, during, stretch);
+  if (entry && late >= STALL_PROFILE_MIN_STALL_MS) {
+    const heap = heapAtStall();
+    if (heap !== null) entry.heap = heap;
+  }
+  profileStall(entry, now, late);
   return late;
 }
 
@@ -108,6 +228,8 @@ export function mainStallTick(now = Date.now()) {
 export function noteSystemSleep(asleep, now = Date.now()) {
   systemAsleep = asleep === true;
   lastTick = now;
+  // Marks from before a sleep say nothing about what runs after it.
+  stepMarks.length = 0;
 }
 
 const stallTimer = setInterval(() => mainStallTick(), STALL_SAMPLE_MS);
@@ -153,6 +275,69 @@ function duringTotals(counts) {
   return top.length ? ` · most often during: ${top.map(([name, n]) => `${name} ${n}`).join(', ')}` : '';
 }
 
+// Where inside the request the process was blocked, when the request marked its steps.
+function stepSummary(record) {
+  if (typeof record?.step !== 'string' || !CHANNEL_RE.test(record.step) || !Number.isFinite(record?.stepMs)) return '';
+  return ` · longest stretch: ${Math.round(record.stepMs)} ms after step ${record.step}`;
+}
+
+function stepTotals(counts) {
+  if (!counts || typeof counts !== 'object') return '';
+  const top = Object.entries(counts)
+    .filter(([name, n]) => CHANNEL_RE.test(name) && Number.isInteger(n) && n > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 6);
+  return top.length ? ` · longest stretch most often after step: ${top.map(([name, n]) => `${name} ${n}`).join(', ')}` : '';
+}
+
+// The functions the app process was in, for a stall long enough to be profiled.
+function ranSummary(record) {
+  const text = stallProfileText(record?.ran);
+  const heap = Number.isInteger(record?.heap) && record.heap >= 0 ? ` · heap ${record.heap} MB` : '';
+  return `${heap}${text ? ` · ${text}` : ''}`;
+}
+
+function ranTotals(counts) {
+  if (!counts || typeof counts !== 'object') return '';
+  const top = Object.entries(counts)
+    .filter(([frame, n]) => STALL_FRAME_RE.test(frame) && Number.isInteger(n) && n > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 4);
+  return top.length ? ` · most often in: ${top.map(([frame, n]) => `${frame} ${n}`).join(', ')}` : '';
+}
+
+function profilerLine() {
+  if (!stallProfiler) return '- What ran during a stall: not recorded in this process.';
+  let state = null;
+  try { state = stallProfiler.state(); } catch { state = null; }
+  if (state?.active === true) {
+    return `- What ran during a stall: recorded for app-process stalls of ${STALL_PROFILE_MIN_STALL_MS} ms or more (the call stack is sampled every 10 ms; function and source file names only).`;
+  }
+  const code = typeof state?.code === 'string' && /^[a-z-]{1,30}$/u.test(state.code) ? state.code : 'unknown';
+  return `- What ran during a stall: not recorded (${code}).`;
+}
+
+function memoryLines() {
+  if (memorySamples.length === 0) return ['- App process memory: no reading yet.'];
+  const latest = memorySamples[memorySamples.length - 1];
+  const when = sample => new Date(sample.at).toISOString();
+  const lines = [`- **App process memory (main thread heap, read each minute):** now heap ${latest.heap} MB · resident ${latest.rss} MB`
+    + `${latest.external !== null ? ` · outside the heap ${latest.external} MB` : ''}`
+    + `${latest.limit ? ` · heap limit ${latest.limit} MB` : ''}`
+    + `${memoryPeak.heap ? ` · highest heap ${memoryPeak.heap.heap} MB at ${when(memoryPeak.heap)}` : ''}`
+    + `${memoryPeak.rss ? ` · highest resident ${memoryPeak.rss.rss} MB at ${when(memoryPeak.rss)}` : ''}`];
+  if (memorySamples.length > 1) {
+    const picks = [];
+    const last = memorySamples.length - 1;
+    const steps = Math.min(MEMORY_TREND_POINTS, memorySamples.length);
+    for (let index = 0; index < steps; index += 1) picks.push(memorySamples[Math.round((index * last) / (steps - 1))]);
+    const ago = (sample) => {
+      const mins = Math.round((latest.at - sample.at) / 60000);
+      return mins <= 0 ? 'now' : mins < 120 ? `-${mins}m` : `-${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, '0')}m`;
+    };
+    lines.push(`  - heap over the last ${minutes(latest.at - memorySamples[0].at)}: ${picks.map(sample => `${ago(sample)} ${sample.heap} MB`).join(' → ')}`);
+  }
+  return lines;
+}
+
 function cleanRecord(record) {
   const at = Number(record?.at);
   const ms = Number(record?.ms);
@@ -162,7 +347,7 @@ function cleanRecord(record) {
   const sent = sentSummary(record?.sent);
   const reason = REASON_CODES.has(record?.reason) ? ` · ${record.reason}` : '';
   const during = duringSummary(record?.during);
-  return { at, text: `${new Date(at).toISOString()} · ${Math.round(ms)} ms${size}${sent}${reason}${during}` };
+  return { at, text: `${new Date(at).toISOString()} · ${Math.round(ms)} ms${size}${sent}${reason}${during}${stepSummary(record)}${ranSummary(record)}` };
 }
 
 function kindLines(label, total, records, endedNote = '') {
@@ -175,7 +360,7 @@ function kindLines(label, total, records, endedNote = '') {
   // after newer small entries have evicted it from the ring.
   const worstRow = cleanRecord(total?.worst);
   const worstLine = worstRow ? [`  - worst: ${worstRow.text}`] : [];
-  return [`- **${label}:** ${count} recorded · worst ${worst} ms${reasonSummary(total?.reasons)}${duringTotals(total?.during)} · newest first${endedNote}:`, ...worstLine, ...rows.map(row => `  - ${row.text}`)];
+  return [`- **${label}:** ${count} recorded · worst ${worst} ms${reasonSummary(total?.reasons)}${duringTotals(total?.during)}${stepTotals(total?.steps)}${ranTotals(total?.ran)} · newest first${endedNote}:`, ...worstLine, ...rows.map(row => `  - ${row.text}`)];
 }
 
 const minutes = ms => (Number.isFinite(ms) && ms >= 0 ? `${Math.round(ms / 60000)} min` : 'unknown time');
@@ -183,13 +368,14 @@ const minutes = ms => (Number.isFinite(ms) && ms >= 0 ? `${Math.round(ms / 60000
 /** `rendererPerf` is the window's own snapshot; only numbers are read from it. */
 export function performanceDiagnosticsMarkdown(rendererPerf = null) {
   const lines = ['', '## Performance (PERF)',
-    '> Timings only, this app run only; no canvas content, ids or paths. A window stall of a few hundred ms is a visible hitch. Stalls under 150 ms (window) or 200 ms (app process) and undo steps under 30 ms are not recorded. Each kind keeps its newest 30 and shows 8; the count and worst cover the whole run.',
+    '> Timings, memory sizes and code locations only, this app run only; no canvas content, ids or paths. A window stall of a few hundred ms is a visible hitch. Stalls under 150 ms (window) or 200 ms (app process) and undo steps under 30 ms are not recorded. Each kind keeps its newest 30 and shows 8; the count and worst cover the whole run.',
     `- Window observed for ${minutes(Number(rendererPerf?.observedForMs))} · stall detection: ${['active', 'unsupported', 'unavailable'].includes(rendererPerf?.stallObserver) ? rendererPerf.stallObserver : 'not reported'}.`];
   for (const [kind, label] of Object.entries(RENDERER_KINDS)) {
     const entry = rendererPerf?.kinds?.[kind];
     lines.push(...kindLines(label, entry, entry?.recent, ENDED_KINDS.has(kind) ? ' · each time is when the stall ended' : ''));
   }
   lines.push(`- App process observed for ${minutes(Date.now() - startedAt)}.`);
+  lines.push(profilerLine(), ...memoryLines());
   for (const [kind, label] of Object.entries(MAIN_KINDS)) {
     lines.push(...kindLines(label, totals.get(kind), rings.get(kind), ENDED_KINDS.has(kind) ? ' · each time is when the stall ended' : ''));
   }

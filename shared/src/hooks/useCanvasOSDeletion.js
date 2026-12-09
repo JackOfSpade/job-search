@@ -17,7 +17,7 @@ import {
   collectSurvivingRepresentedPaths,
   collectTrashEligiblePaths,
 } from '../utils/osDeletionPaths';
-import { expandJobTreeDeletion } from '../nodes/jobsearch/buildJobTree.js';
+import { emptiedJobTreeGroups, expandJobTreeDeletion } from '../nodes/jobsearch/buildJobTree.js';
 import { planJobCardDeletionCleanup } from '../utils/jobCardDeletionCleanup';
 import { textDocumentSessions } from '../utils/textDocumentSessions';
 import { useJobSearchCoordinator } from '../contexts/useJobSearchCoordinator';
@@ -63,13 +63,22 @@ export function useCanvasOSDeletion({
     const originalRequestedNodes = requestedNodesInput || [];
     // A Board's own display replacement deletes only the groups it owns; the
     // preserved cards below them must not be cascaded into that deletion.
-    const requestedNodes = expandJobTreeDeletion(originalRequestedNodes, getNodes?.() ?? [], {
+    const cascadedNodes = expandJobTreeDeletion(originalRequestedNodes, getNodes?.() ?? [], {
       skipCascadeFrom: (node) => isJobTreeDisplayRemoval(node?.id),
     });
-    const cascadedCount = requestedNodes.length - originalRequestedNodes.length;
+    const cascadedCount = cascadedNodes.length - originalRequestedNodes.length;
     if (cascadedCount > 0) {
       EventLogger.log(`[JobTree] delete cascaded to ${cascadedCount} descendant node(s)`);
     }
+    // A category the person emptied goes with its last cards (a locked card is
+    // kept, so it still counts as a card under its group).
+    const emptiedGroups = emptiedJobTreeGroups(cascadedNodes.filter(node => !node?.data?.locked), getNodes?.() ?? [], {
+      isPersonDeletion: (node) => !isJobCardDisplayRemoval(node?.id),
+    });
+    if (emptiedGroups.length > 0) {
+      EventLogger.log(`[JobTree] delete removed ${emptiedGroups.length} group(s) left with no card`);
+    }
+    const requestedNodes = emptiedGroups.length > 0 ? [...cascadedNodes, ...emptiedGroups] : cascadedNodes;
     const lockedIds = new Set((requestedNodes || [])
       .filter(node => node?.data?.locked)
       .map(node => node.id));

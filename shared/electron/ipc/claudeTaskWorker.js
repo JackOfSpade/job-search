@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { logger } from '../logger.js';
+import { claudeTaskWaitLogLines } from './claudeTaskWorkerDiagnostics.js';
 import { claudeChildEnv, resolveClaudeBinary } from './claudeCli.js';
 import {
   addClaudeAccount, cancelClaudeAccountLogin, listClaudeAccounts, listClaudeAccountsCached,
@@ -52,6 +53,7 @@ import { noteAiUsageForRunTelemetry } from '../bigquery/runTelemetry.js';
 import { isBigQueryMirrorActive } from '../bigquery/bigQueryMirror.js';
 
 export const CLAUDE_TASK_CONCURRENCY = 4;
+const WAIT_LOG_EVERY_MS = 60_000;
 export const CLAUDE_TASK_USAGE_FILE = 'claude-task-usage.jsonl';
 const SAFEGUARD_ATTEMPTS = 3;
 const TRUNCATION_ATTEMPTS = 3;
@@ -59,6 +61,28 @@ const RETRY_BASE_MS = 30_000;
 const RETRY_PAUSE_MS = 10 * 60_000;
 const RETRY_MAX_MS = RETRY_PAUSE_MS;
 const USAGE_LIMIT_WAIT_MS = CLAUDE_LIMIT_PROBE_MS;
+// How long a call may send nothing at all before it is ended and asked again
+// (runClaudeSdkStage's idleTimeoutMs). A task without tools streams from its
+// first token to its last, and whole low or medium effort calls finish in
+// seconds to a couple of minutes, so minutes of silence is a stalled call.
+// Higher efforts get longer in case a long think sends its summaries late.
+// A task with tools or a workflow gets no limit: that work can be quiet.
+const IDLE_LIMIT_QUICK_MS = 4 * 60_000;
+const IDLE_LIMIT_DEEP_MS = 10 * 60_000;
+/** For a call that went silent: how much of an answer had arrived, from the stage's own counts. */
+function stalledNote(error) {
+  if (error?.code !== 'CLAUDE_STALLED') return '';
+  const seen = Number.isSafeInteger(error.detail?.messagesSeen) ? error.detail.messagesSeen : null;
+  const last = typeof error.detail?.lastMessageType === 'string' && /^[a-z_]{1,40}$/u.test(error.detail.lastMessageType) ? error.detail.lastMessageType : null;
+  const quiet = Number.isFinite(error.detail?.idleMs) ? `${Math.round(error.detail.idleMs / 60000)} min of silence` : 'silence';
+  if (seen === null) return `: ${quiet}`;
+  return seen === 0 ? `: ${quiet}, nothing received from Claude` : `: ${quiet} after ${seen} message(s), the last a '${last || 'other'}'`;
+}
+
+export function claudeTaskIdleLimitMs(profile) {
+  if (!profile || profile.tools || profile.ultracode === true) return null;
+  return profile.effort === 'low' || profile.effort === 'medium' ? IDLE_LIMIT_QUICK_MS : IDLE_LIMIT_DEEP_MS;
+}
 const RESEARCH_MAX_TURNS = 16;
 const IMAGE_MAX_EDGE = 1568;
 const ACTIVITY_NOTIFY_MS = 500;
@@ -121,6 +145,30 @@ export function claudeTaskWorkerStatus() {
 export function registerClaudeTaskStatusHandler({ ipcMain, status = claudeTaskWorkerStatus } = {}) {
   ipcMain.removeHandler?.(CLAUDE_TASK_STATUS_CHANNEL);
   ipcMain.handle(CLAUDE_TASK_STATUS_CHANNEL, () => status());
+}
+
+/**
+ * Plain data for the bug report's Claude Task Worker section
+ * (claudeTaskWorkerDiagnostics.js renders it): the worker's own counts, its
+ * view of every unanswered call, the Pause holds, and how many pending
+ * handoffs the registry is not offering it, by the registry's fixed reason.
+ */
+export function claudeTaskWorkerDiagnostics() {
+  if (!current) return { started: false };
+  let queue = null;
+  try {
+    const listed = listWorkerHandoffs({ allowTasks: new Set(CLAUDE_TASK_IDS) });
+    queue = { pending: listed.pending, offered: listed.handoffs.length, excluded: { ...listed.excluded }, retryAfterMs: listed.retryAfterMs };
+  } catch { queue = null; }
+  return {
+    started: true,
+    concurrency: CLAUDE_TASK_CONCURRENCY,
+    taskIds: [...CLAUDE_TASK_IDS],
+    status: current.status(),
+    activity: claudeTaskWorkerActivity(),
+    held: heldClaudeKeys(),
+    queue,
+  };
 }
 
 /** The dock's live steps for every handoff the worker knows about. */
@@ -340,7 +388,7 @@ export function createClaudeTaskWorker({
     }
     const failure = failures.get(entry.requestId) || { attempts: 0, blocked: 0, notBefore: 0 };
     failure.attempts += 1;
-    logger.warn(`[Claude tasks] '${entry.task}' failed (${error?.code || 'error'}), attempt ${failure.attempts}.`);
+    logger.warn(`[Claude tasks] '${entry.task}' failed (${error?.code || 'error'}), attempt ${failure.attempts}${stalledNote(error)}.`);
     if (error?.code === 'CLAUDE_SAFEGUARD_BLOCKED') {
       // These flags are sometimes false alarms and a fresh attempt usually passes.
       failure.blocked += 1;
@@ -461,6 +509,8 @@ export function createClaudeTaskWorker({
         pageImages, signal: controller.signal,
         onActivity: event => activity.event(entry.requestId, event),
         model: profile.model, effort: profile.effort, persistSession: false,
+        // A stalled call is a failed attempt: it is logged and asked again after the usual backoff.
+        ...(claudeTaskIdleLimitMs(profile) ? { idleTimeoutMs: claudeTaskIdleLimitMs(profile) } : {}),
         // Ultracode is off unless a profile records the opt-in.
         ...(profile.ultracode === true ? { ultracode: true } : {}),
         // A web task gets its profile's tools and the research turn budget. Only a Parallel web task
@@ -669,11 +719,20 @@ export function startClaudeTaskWorker({ userData, nativeImage = null, getAllWind
       else if (usageFile) void fs.promises.appendFile(usageFile, `${JSON.stringify(row)}\n`, { mode: 0o600 }).catch(() => {});
     },
   });
+  // A call still unanswered after minutes leaves a trail in the session log (claudeTaskWorkerDiagnostics.js).
+  const waitMemory = new Map();
+  const waitTimer = setInterval(() => {
+    try {
+      for (const line of claudeTaskWaitLogLines({ snapshot: claudeTaskWorkerDiagnostics(), memory: waitMemory })) logger.warn(line);
+    } catch { /* reporting cannot affect a task */ }
+  }, WAIT_LOG_EVERY_MS);
+  waitTimer.unref?.();
   const worker = Object.freeze({
     ...base,
     stop() {
       base.stop();
       for (const unsubscribe of unsubscribers) unsubscribe();
+      clearInterval(waitTimer);
       if (standaloneTimer) clearTimeout(standaloneTimer);
       standaloneTimer = null;
       if (current === worker) current = null;

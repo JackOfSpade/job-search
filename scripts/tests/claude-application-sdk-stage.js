@@ -612,6 +612,54 @@ export default [
     },
   },
   {
+    // Report 2026-12-08: three scoring calls stayed unanswered for 18 minutes and held a Board's intake;
+    // only the 45-minute stage timeout would have ended them.
+    name: 'claude SDK: a stream silent for the idle limit ends as CLAUDE_STALLED; every message restarts the clock; off unless asked for',
+    async run() {
+      const fakeTimers = () => {
+        const timers = [];
+        const cleared = [];
+        return {
+          timers, cleared,
+          setTimeoutImpl: (callback, ms) => { const timer = { callback, ms, unref() {} }; timers.push(timer); return timer; },
+          clearTimeoutImpl: (timer) => { cleared.push(timer); },
+        };
+      };
+      // One message arrives, then nothing more.
+      const firstSeen = deferred();
+      const silent = fakeQuery(async function* produce() { yield assistant(); firstSeen.resolve(); yield await new Promise(() => {}); });
+      const clock = fakeTimers();
+      const observed = rejected(stage(silent.queryImpl, { idleTimeoutMs: 240_000, setTimeoutImpl: clock.setTimeoutImpl, clearTimeoutImpl: clock.clearTimeoutImpl }), 'CLAUDE_STALLED');
+      await firstSeen.promise;
+      await new Promise(resolve => setImmediate(resolve));
+      const idle = clock.timers.filter(timer => timer.ms === 240_000);
+      assert.equal(clock.timers[0].ms, CLAUDE_STAGE_TIMEOUT_MS, 'the stage timeout still stands');
+      assert.equal(idle.length, 2, 'armed at the start, and again when the message arrived');
+      assert.ok(clock.cleared.includes(idle[0]), 'the earlier silence clock was replaced');
+      idle[1].callback();
+      const error = await observed;
+      assert.equal(silent.calls[0].closed, true);
+      assert.equal(silent.calls[0].options.abortController.signal.aborted, true);
+      assert.ok(clock.cleared.includes(idle[1]) && clock.cleared.includes(clock.timers[0]), 'both timers are cleared when the stage settles');
+      if (error) assert.match(String(error.message), /sent nothing for 4 minutes/);
+      assert.equal(error.detail.messagesSeen, 1, 'the failure says how much had arrived');
+      assert.equal(error.detail.lastMessageType, 'assistant');
+
+      // A stage that answers is not touched by the limit, and its clocks are cleared.
+      const answering = fakeQuery(async function* produce() { yield assistant(); yield result(); });
+      const answerClock = fakeTimers();
+      await stage(answering.queryImpl, { idleTimeoutMs: 240_000, setTimeoutImpl: answerClock.setTimeoutImpl, clearTimeoutImpl: answerClock.clearTimeoutImpl });
+      const answerIdle = answerClock.timers.filter(timer => timer.ms === 240_000);
+      assert.ok(answerIdle.length >= 2 && answerIdle.every(timer => answerClock.cleared.includes(timer)));
+
+      // No idle limit asked for: only the stage timeout is armed (a stage with tools may be quiet for long).
+      const plain = fakeQuery(async function* produce() { yield assistant(); yield result(); });
+      const plainClock = fakeTimers();
+      await stage(plain.queryImpl, { setTimeoutImpl: plainClock.setTimeoutImpl, clearTimeoutImpl: plainClock.clearTimeoutImpl });
+      assert.deepEqual(plainClock.timers.map(timer => timer.ms), [CLAUDE_STAGE_TIMEOUT_MS]);
+    },
+  },
+  {
     name: 'claude SDK: cancellation during a summary write prevents later answer consumption',
     async run() {
       const controller = new AbortController();

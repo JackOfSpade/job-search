@@ -46,3 +46,43 @@ export function staleFinishedRunCardIds({ hubId, hub, nodes }) {
     })
     .map(node => node.id);
 }
+
+/**
+ * A Coordinator at rest without a recorded finish: stopped (its saved run can
+ * be continued), failed, or waiting in 'sources-ready' for a blocked platform.
+ * Its cards used to stay for good, because every removal waited for a recorded
+ * finish (report 2026-12-08: nine cards on a stopped Coordinator, clean ones
+ * beside a blocked platform on a waiting one).
+ *
+ * `clean`: finished or skipped with no warning. Nothing on it can be acted on
+ * whatever the run does next, so it leaves after the same grace as after a
+ * finish (through 'job-source-dismiss-clean', which the card itself checks).
+ * `stale`: only on a stopped Coordinator ('done' / 'empty'): a card with no
+ * progress at all, which is what Stop leaves of a platform it interrupted.
+ * Kept in every case: a blocked or failed card, one with a warning to read,
+ * and one marked in flight (a Solve runs on a card while its Coordinator rests).
+ * Continuing the run adds the cards it needs again (ensureSourceCards), and a
+ * platform that blocks later gets its card back (ensureBlockedSourceCards).
+ */
+const STOPPED_REST_STATES = new Set(['done', 'empty']);
+
+export function restingRunCardIds({ hubId, hub, nodes }) {
+  const none = { clean: [], stale: [] };
+  if (!hubId || !hub || typeof hub !== 'object' || coordinatorRunIsFinished(hub)) return none;
+  const hubState = hub.hubState || 'empty';
+  const stopped = STOPPED_REST_STATES.has(hubState);
+  if (!stopped && hubState !== 'sources-ready') return none;
+  const clean = [];
+  const stale = [];
+  for (const node of Array.isArray(nodes) ? nodes : []) {
+    if (node?.type !== 'jobsourcecard' || node.data?.hubId !== hubId) continue;
+    const progress = node.data?.persistedProgress;
+    if (!progress || typeof progress !== 'object') {
+      if (stopped) stale.push(node.id);
+      continue;
+    }
+    if (progress.warning || progress.status === 'error') continue;
+    if (progress.status === 'done' || progress.status === 'skipped') clean.push(node.id);
+  }
+  return { clean, stale };
+}

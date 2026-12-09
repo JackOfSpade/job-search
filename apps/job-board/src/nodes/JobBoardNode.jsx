@@ -29,7 +29,7 @@ import { beginOfficialPostingPreparation, getOfficialPostingPreparation } from '
 import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { logJobTreeRelayout } from '../../../../shared/src/utils/jobTreeRelayoutLog';
 import { JOB_COMPENSATION_METHOD_VERSION, jobBoardSalaryNeedsRefresh } from '../../../../shared/src/utils/jobCompensationVersion';
-import { hubCardFilter, isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard, jobCardClosedAtMostOfficialSource } from '../../../../shared/src/utils/jobCardFilters';
+import { countShowableBoardCards, hubCardFilter, isBoardCardShowable, isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard, jobCardClosedAtMostOfficialSource } from '../../../../shared/src/utils/jobCardFilters';
 import { buildJobTreeNodes, computeJobTreeView } from '../../../../shared/src/nodes/jobsearch/buildJobTree';
 import {
   createPrefixedManualAiRunId,
@@ -46,10 +46,10 @@ import { JobBoardStreamStatus } from './jobboard/JobBoardStreamStatus.jsx';
 import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLinks.js';
 import { holdJobBoardIntake, jobBoardHiddenKeysWithoutCombine, jobBoardIntakeDeletedRowKeys, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeCandidates, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
 import { approvedJobBoardCareerOverrideSnapshotId as boardOwnCareerSnapshotId } from '../../../../shared/src/utils/jobBoardCareerOverride.js';
-import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, automaticRebuildGrouping, keepShownTaxonomy, reuseLiveBoardCards, splitBoardReserve } from './jobboard/carryBoardView.js';
+import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, automaticRebuildGrouping, insertedTaxonomy, keepShownTaxonomy, reuseLiveBoardCards, shownGroupingForInsert, splitBoardReserve } from './jobboard/carryBoardView.js';
 import { boardPreferenceBaseline, captureBoardPreferenceBaseline, forgetBoardPreferenceBaseline, planBoardPreferenceRestore, rememberBoardPreferenceBaseline } from './jobboard/boardPreferenceBaseline.js';
 import { getRunningApplicationDocument } from '../../../../shared/src/utils/applicationDocumentRuns.js';
-import { JOB_BOARD_REBUILD_SETTLE_MS, JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardAutoFillStep, jobBoardDeletionsAwaitCombine, jobBoardFullModuleStatus, jobBoardBehindOnlyHidden, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs, stripHiddenFingerprintSuffix } from '../utils/jobBoardStreamIntake.js';
+import { JOB_BOARD_REBUILD_SETTLE_MS, JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardAutoFillStep, jobBoardDeletionsAwaitCombine, jobBoardReserveComesIn, jobBoardFullModuleStatus, jobBoardBehindOnlyHidden, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs, stripHiddenFingerprintSuffix } from '../utils/jobBoardStreamIntake.js';
 import { boardFullToastContent, boardFullToastKey, boardFullToastPlan } from '../utils/boardFullToast.js';
 import { ACTIVE_JOB_SEARCH_STATES, attachCompensationRemoteResidences, unionScoredJobs, moduleCombineFingerprint, combineSignature, normalizeJobMatchScore, staleReason, isLegacyCombineSignature, emptyReplacementIneligibilityReason, shouldKeepCompletedBoardSnapshotVisible } from '../../../../shared/src/nodes/jobboard/mergeJobs';
 import { runBoardResearchStage, removedLookupEntry, MAX_BOARD_REMOVED_LOOKUPS } from './jobboard/jobBoardResearchStage.js';
@@ -973,7 +973,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       hubState: 'done', resultCount: applicationCardIds.length, moduleCount: liveInputs.completed.length,
       scoreThreshold: 0, scoreRangeMin: 0, scoreRangeMax: 100,
       sourceFilter: null, jobTaxonomy: null, finalSourceCounts: {},
-      reserveJobCount: 0, reserveSignature: null, autoFill: null,
+      reserveJobCount: 0, reserveSignature: null, reserveUnreadable: null, autoFill: null,
       mergeStats: {
         totalIncoming: 0, unique: 0, duplicatesRemoved: 0,
         collisions: 0, collisionUpgrades: 0, collisionAssessmentUpgrades: 0, modules: liveInputs.completed.length, perModule,
@@ -1478,7 +1478,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       resultCount: 0, moduleCount: 0,
       scoreThreshold: 0, scoreRangeMin: 0, scoreRangeMax: 100,
       sourceFilter: null, jobTaxonomy: null, finalSourceCounts: {}, mergeStats: null,
-      reserveJobCount: 0, reserveSignature: null, autoFill: null,
+      reserveJobCount: 0, reserveSignature: null, reserveUnreadable: null, autoFill: null,
       combineSignature: null, combineCardsSignature: null, combineSourceRuns: null, researchRemovedLookups: null, stale: false, staleReason: null,
       dismissedJobKeys,
       clearProvenance,
@@ -1760,21 +1760,24 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   useEffect(() => { rememberBoardDeletedKeysAtStart(id, dismissedKeysRef.current); }, [id]);
   // The deleted keys the last finished Combine started with (set by the Combine).
   const deletedThroughCombineRef = useRef([]);
-  // The listings the last build held in reserve (Board full): the host expires them after 14 days. Null until a build in this window.
+  // The listings the last build held in reserve (its shown grouping could not be read): the host expires them after 14 days. Null until a build in this window.
   const reserveListingKeysRef = useRef(null);
   // A stopped Board with deleted cards whose rows wait for a Combine: it combines on its own (nothing else would start one).
   const [deletionsAwaitCombine, setDeletionsAwaitCombine] = useState(false);
   const deletedNotHeldByCards = useCallback(() => boardDeletedJobKeys(dismissedKeysRef.current, getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id)), [getNodes, id]);
-  // An empty Board may bring in its reserve on the next rebuild; while it has
-  // cards, new listings stay in reserve until the person brings them in.
+  // An empty Board brings in any reserve on the next rebuild and frees space if it is full.
   const autoFillUrgentTrimRef = useRef(false);
+  // Read from the store so the effect below runs again when a card stops showing without a deletion (a rescore below 70, a posting found closed).
+  const showableCardCount = useStore(useCallback(store => countShowableBoardCards(store.nodes, id), [id]));
   useEffect(() => {
     const live = getNode(id)?.data;
     if (!live) return;
-    const boardCards = getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id).length;
-    // A legacy refill flag can survive after the Board has filled once. Only
-    // the empty-board transition may start automatic additions; once any card
-    // exists, clear the flag so later listings wait in reserve.
+    // Cards the Board can show. One kept below 70, or closed, is still a node
+    // but shows nothing: counted, it left a Board that looked empty holding
+    // its new cards in reserve for good.
+    const boardCards = countShowableBoardCards(getNodes(), id);
+    // The refill state belongs to an empty Board only: once any card shows,
+    // new listings are added to the grouping on screen and the flag is cleared.
     if (live.autoFill && boardCards > 0) {
       autoFillUrgentTrimRef.current = false;
       updateGlobal(id, { autoFill: null });
@@ -1788,9 +1791,9 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     autoFillUrgentTrimRef.current = step.urgentTrim;
     if (!step.changed) return;
     updateGlobal(id, { autoFill: step.autoFill });
-    if (!live.autoFill && step.autoFill) EventLogger.log(`[JobBoard] emptied: refilling until full id=${id} reserve=${Number(live.reserveJobCount) || 0} full=${intakeCapacity?.stopped === true}`);
+    if (!live.autoFill && step.autoFill) EventLogger.log(`[JobBoard] emptied: refilling id=${id} reserve=${Number(live.reserveJobCount) || 0} full=${intakeCapacity?.stopped === true} cardsNotShown=${getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id).length}`);
     else if (live.autoFill && !step.autoFill) EventLogger.log(`[JobBoard] refill ended: the Board is full again id=${id}`);
-  }, [combining, data.autoFill, data.dismissedJobKeys, data.hubState, data.reserveJobCount, data.resultCount, getNode, getNodes, id, intakeCapacity, updateGlobal]);
+  }, [combining, data.autoFill, data.dismissedJobKeys, data.hubState, data.reserveJobCount, data.resultCount, getNode, getNodes, id, intakeCapacity, showableCardCount, updateGlobal]);
   useEffect(() => {
     if (!combining) {
       intakeHoldReleaseRef.current?.();
@@ -2399,43 +2402,45 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       let reserveRows = [];
       try {
         recordCombineStage('taxonomy');
-        // An automatic rebuild never adds a card or regroups: listings with no
-        // card yet wait in reserve until the person brings them in.
+        // An automatic rebuild never regroups a card that is on screen. Listings
+        // with no card yet are added to the shown grouping: a role group in view,
+        // or a new one when none fits. Only a Combine the person presses, or a
+        // Board with no card in view, plans the grouping again.
         const liveCardsForTaxonomy = getNodes().filter(node => node?.type === 'jobcard' && node?.data?.hubId === id);
         let keptTaxonomy = null;
-        // A Board the person emptied refills itself until it is full again (jobBoardAutoFillStep): no reserve then.
-        const refilling = !!getNode(id)?.data?.autoFill;
-        // A refilling Board keeps its grouping too when no card would appear; it only holds nothing back.
-        const grouping = automaticRebuildGrouping({ fromListingStream: !!options?.fromListingStream, liveCardCount: liveCardsForTaxonomy.length, refilling });
-        if (grouping.tryKeepShown) {
-          if (grouping.holdReserve) {
-            const split = splitBoardReserve(reuseLiveBoardCards(union, liveCardsForTaxonomy));
+        let insertInto = null;
+        // Only cards the Board can show count: with none in view there is no shown order to keep.
+        const grouping = automaticRebuildGrouping({ fromListingStream: !!options?.fromListingStream, liveCardCount: liveCardsForTaxonomy.filter(node => isBoardCardShowable(node.data)).length });
+        if (grouping.keepShown) {
+          const rows = reuseLiveBoardCards(union, liveCardsForTaxonomy);
+          const shownNow = { rows, liveNodes: getNodes(), hubId: id, savedTaxonomy: getNode(id)?.data?.jobTaxonomy };
+          keptTaxonomy = keepShownTaxonomy(shownNow);
+          if (!keptTaxonomy) insertInto = shownGroupingForInsert({ ...shownNow, isShowable: isBoardCardShowable });
+          if (keptTaxonomy || insertInto) {
+            union = rows;
+          } else {
+            // The shown grouping cannot be read, so nothing can be added to it
+            // safely: the display stays as it is and the new listings wait
+            // until the person brings them in (a full Combine).
+            const split = splitBoardReserve(rows);
             reserveRows = split.reserveRows;
             if (reserveRows.length > 0) {
-              EventLogger.log(`[JobBoard] combine held ${reserveRows.length} new card(s) in reserve id=${id}`);
-              union = split.shownRows;
+              EventLogger.log(`[JobBoard] combine held ${reserveRows.length} new card(s) in reserve id=${id} reason=shown-grouping-unreadable`);
+              reserveListingKeysRef.current = reserveRows.map(job => job?.listingStreamKey).filter(key => typeof key === 'string' && key);
+              updateGlobal(id, {
+                reserveJobCount: reserveRows.length,
+                reserveSignature: sigAtCombine,
+                // Held for the person: another automatic rebuild would hold them again.
+                reserveUnreadable: true,
+                combineSignature: sigAtCombine,
+                combineCardsSignature: cardsSigAtCombine,
+                combineSourceRuns: sourceRunsAtCombine,
+                stale: false, staleReason: null,
+              });
+              recordCombineStage('cleanup', 'completed');
+              await completeManualAiRun(manualAiRunId);
+              return { status: 'completed' };
             }
-          }
-          keptTaxonomy = keepShownTaxonomy({
-            rows: grouping.holdReserve ? union : reuseLiveBoardCards(union, liveCardsForTaxonomy),
-            liveNodes: getNodes(),
-            hubId: id,
-            savedTaxonomy: getNode(id)?.data?.jobTaxonomy,
-          });
-          if (!keptTaxonomy && reserveRows.length > 0) {
-            // The shown grouping cannot be read, so the display stays as it is; only the reserve is recorded.
-            reserveListingKeysRef.current = reserveRows.map(job => job?.listingStreamKey).filter(key => typeof key === 'string' && key);
-            updateGlobal(id, {
-              reserveJobCount: reserveRows.length,
-              reserveSignature: sigAtCombine,
-              combineSignature: sigAtCombine,
-              combineCardsSignature: cardsSigAtCombine,
-              combineSourceRuns: sourceRunsAtCombine,
-              stale: false, staleReason: null,
-            });
-            recordCombineStage('cleanup', 'completed');
-            await completeManualAiRun(manualAiRunId);
-            return { status: 'completed' };
           }
         }
         if (keptTaxonomy) {
@@ -2449,7 +2454,10 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
             title: j.title || '',
             source: j.source || '',
           }));
-          const res = await window.electronAPI.bucketJobs({ jobs: compactJobs, nodeId: id, manualAiRunId });
+          const res = await window.electronAPI.bucketJobs({
+            jobs: compactJobs, nodeId: id, manualAiRunId,
+            ...(insertInto ? { insert: { keptRoles: insertInto.keptRoles, roleNames: insertInto.roleNames, salaryRanges: insertInto.salaryRanges } } : {}),
+          });
           if (cancelled() || !getNode(id)) {
             EventLogger.log(`[JobBoard] combine cancelled before spawn id=${id}`);
             return { status: 'cancelled' };
@@ -2460,11 +2468,19 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
             error.code = res?.errorCode;
             throw error;
           }
-          bucketTree = {
-            likelihoodBands: res.likelihoodBands,
-            salaryRanges: res.salaryRanges,
-            roles: res.roles,
-          };
+          if (insertInto) {
+            // Shown cards stay in their groups whatever came back; an answer that would move one is refused.
+            bucketTree = insertedTaxonomy(insertInto, res.roles);
+            if (!bucketTree) throw new Error('Adding new cards to the Job Board would have moved a card that is on screen, so nothing was changed.');
+            const added = insertInto.keptRoles.filter(role => role === null).length;
+            EventLogger.log(`[JobBoard] combine added new cards to the shown grouping id=${id} added=${added} kept=${union.length - added} shownRoleGroups=${insertInto.roleNames.length} roleGroupsAfter=${bucketTree.roles.length}`);
+          } else {
+            bucketTree = {
+              likelihoodBands: res.likelihoodBands,
+              salaryRanges: res.salaryRanges,
+              roles: res.roles,
+            };
+          }
         }
         const taxonomyCheck = validateJobBoardTaxonomy(bucketTree, union.length);
         if (!taxonomyCheck.valid) throw new Error(`Job Board taxonomy was invalid: ${taxonomyCheck.reason}`);
@@ -2788,6 +2804,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           combineSourceRuns: sourceRunsAtCombine,
           reserveJobCount: reserveRows.length,
           reserveSignature: reserveRows.length > 0 ? sigAtCombine : null,
+          reserveUnreadable: null,
           researchRemovedLookups,
           salaryCareerSnapshotId: salaryCareerAtCombine.careerSnapshotId,
           salaryMethodVersion: JOB_COMPENSATION_METHOD_VERSION,
@@ -2921,7 +2938,10 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
 
   // A Board that is behind the listings it holds rebuilds its cards on its own.
   // Nobody presses Combine for it: the cards on screen stay until the new set
-  // is ready. While a search is still sending, rebuilds are spaced out.
+  // is ready. Each listing reaches the Board as a card soon after it is scored:
+  // added to the grouping on screen, or in a newly planned one on a Board with
+  // no card in view. Only when the shown grouping cannot be read do new
+  // listings wait in the reserve count (Bring in).
   const lastBuildEndedAtRef = useRef(0);
   const rebuildFailuresRef = useRef(0);
   const handleCombineRef = useRef(handleCombine);
@@ -2929,8 +2949,9 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // Behind: it holds listings its cards do not show yet, or the pay method changed since they were built.
   const boardBehindListings = readyModules.length > 0
     && (hubState !== 'done' || (data.combineSignature !== liveSignature && !behindOnlyHidden) || salaryNeedsRefresh);
-  // An emptied Board refilling itself brings its reserve in (jobBoardAutoFillStep).
-  const autoFillBringIn = readyModules.length > 0 && !!data.autoFill && Number(data.reserveJobCount) > 0;
+  // A reserve comes in on its own (an emptied Board refilling, or one an older build held), unless
+  // the build that held it could not read the shown grouping (jobBoardReserveComesIn).
+  const autoFillBringIn = readyModules.length > 0 && jobBoardReserveComesIn({ reserve: data.reserveJobCount, refilling: !!data.autoFill, unreadable: data.reserveUnreadable === true });
   const [stoppedBuildSignature, setStoppedBuildSignature] = useState(null);
   const boardCanBuildNow = !!canvasFilePath && salaryCareerKey !== 'pending' && stoppedBuildSignature !== liveSignature && !combining && !data.locked && !data.boardCancellation
     && !intakeSiblingTextPending
@@ -2944,8 +2965,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     const delay = jobBoardRebuildDelayMs({
       behind: boardBehindListings || deletionsWait || autoFillBringIn,
       canBuild: boardCanBuildNow,
-      // Listings still being judged arrive like a live search's: without this a
-      // backlog rebuilt the whole Board seconds after each build ended.
+      // Listings still being judged arrive like a live search's: those scored
+      // together share one rebuild (a short gap, not a wait of minutes).
       streamActive: anyStreamActive || intakeChecking || intakeBacklog,
       lastBuildEndedAt: lastBuildEndedAtRef.current,
       failures: rebuildFailuresRef.current,

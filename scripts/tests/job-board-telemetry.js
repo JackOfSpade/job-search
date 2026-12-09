@@ -70,6 +70,42 @@ export default [
     },
   },
   {
+    name: 'Board taxonomy handler: an insert request classifies only new jobs, keeps the saved ranges and records what it added',
+    async run() {
+      __resetJobsTelemetryForTests();
+      const owner = sender(8151);
+      const ranges = [{ label: '$100k+', minSalary: 100000, maxSalary: 0 }, { label: 'Unspecified', minSalary: 0, maxSalary: 0 }];
+      const seen = [];
+      __registerJobsHandlersForTests({
+        runBoardTaxonomy: async () => { throw new Error('an insert must not plan the Board again'); },
+        runBoardTaxonomyInsert: async (rows, options) => {
+          seen.push({ titles: rows.map(row => row.title), keptRoles: options.keptRoles, roleNames: options.roleNames, salaryRanges: options.salaryRanges });
+          options.onProgress({ stage: 'classifying', total: rows.length, processed: rows.length, completedBatches: 1, batchCount: 1,
+            plannedAssignments: 2, classifiedAssignments: 1, vocabularySize: 3, chunkSize: 40 });
+          return { salaryRanges: options.salaryRanges, roleByIndex: ['Product', 'Design', 'Data'],
+            insert: { kept: 2, added: 1, belowBar: 0, joinedShown: 0, startedRoles: ['Design'] } };
+        },
+      });
+      const result = await invoke('bucket-jobs', owner, { nodeId: 'board-insert', jobs: jobs(3, 'Row'),
+        insert: { keptRoles: ['Product', null, 'Data'], roleNames: ['Product', 'Data'], salaryRanges: ranges } });
+      assert.equal(result.success, true);
+      assert.deepEqual(seen.map(call => [call.keptRoles, call.roleNames]), [[['Product', null, 'Data'], ['Product', 'Data']]]);
+      assert.deepEqual(seen[0].salaryRanges, ranges);
+      assert.deepEqual(result.roles, [{ name: 'Product', jobIndices: [0] }, { name: 'Design', jobIndices: [1] }, { name: 'Data', jobIndices: [2] }]);
+      // The Board itself keeps its saved bands and ranges (insertedTaxonomy); only the roles are taken from this answer.
+      const [row] = report(owner, ['board-insert']);
+      assert.equal(row.bucketing.strategy, 'insert-shown-groups');
+      assert.equal(row.bucketing.taxonomyStage, 'complete');
+      // Counts only: role labels and listing text stay out of the report.
+      assert.deepEqual(row.bucketing.insert, { kept: 2, added: 1, belowBar: 0, joinedShown: 0, startedRoleCount: 1, shownRoleCount: 2 });
+      // A request without `insert` plans as before.
+      __registerJobsHandlersForTests({ runBoardTaxonomy: async rows => taxonomy(rows) });
+      assert.equal((await invoke('bucket-jobs', owner, { nodeId: 'board-insert', jobs: jobs(2) })).success, true);
+      assert.equal(report(owner, ['board-insert'])[0].bucketing.strategy, undefined);
+      assert.equal(report(owner, ['board-insert'])[0].bucketing.insert, undefined);
+    },
+  },
+  {
     name: 'A restarted Board keeps its latest bucket attempt when an older taxonomy request finishes late',
     async run() {
       __resetJobsTelemetryForTests();

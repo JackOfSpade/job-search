@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { coordinatorRunIsFinished, staleFinishedRunCardIds } from '../../apps/job-search/src/nodes/jobcoordinator/finishedRunCards.js';
+import { coordinatorRunIsFinished, restingRunCardIds, staleFinishedRunCardIds } from '../../apps/job-search/src/nodes/jobcoordinator/finishedRunCards.js';
 import {
   careerDerivedStateMatches,
   createManualAiRunId,
@@ -718,6 +718,61 @@ export default [
       const recheckAt = timerBody.indexOf('coordinatorRunIsFinished(hub) && hub?.jobRunId === finishedRunId');
       const dispatchAt = timerBody.indexOf('dismissCleanFinishedRunCards()');
       assert.ok(recheckAt >= 0 && dispatchAt > recheckAt, 'the dismissal re-checks the same finished run first');
+    },
+  },
+  {
+    // Report 2026-12-08: a stopped Coordinator kept nine cards and one waiting on a blocked platform kept
+    // its clean ones, because every removal waited for a recorded finish.
+    name: 'Coordinator at rest without a recorded finish: clean cards and cards a Stop left without progress go; blocked, failed, warning and in-flight cards stay',
+    run() {
+      const card = (sourceId, persistedProgress, hubId = 'c') => ({ id: `card-${sourceId}-${hubId}`, type: 'jobsourcecard', data: { hubId, sourceId, persistedProgress } });
+      const gating = { code: 'scrape-failed', failureType: 'block', sourceId: 'indeed' };
+      const nodes = [
+        card('ziprecruiter', { status: 'done', count: 40 }),
+        card('usajobs', { status: 'skipped' }),
+        card('glassdoor', { status: 'done', count: 3, warning: { code: 'query-off-target', sourceId: 'glassdoor' } }),
+        card('indeed', { status: 'error', warning: gating }),
+        card('dice', { status: 'done', warning: gating }),
+        card('linkedin', null),
+        card('google', { status: 'searching' }),
+        card('remoteok', { status: 'done', count: 9 }, 'other'),
+        { id: 'c', type: 'jobcoordinator', data: {} },
+      ];
+      const sorted = ({ clean, stale }) => ({ clean: [...clean].sort(), stale: [...stale].sort() });
+      // Stopped: the hub shows 'done' from an earlier run's summary, or 'empty' when it never finished one.
+      for (const hub of [
+        { hubState: 'done', jobRunId: 'r2', lastRunSummary: { runId: 'r1' } },
+        { hubState: 'empty', jobRunId: 'r2' },
+        { jobRunId: null },
+        { hubState: 'done', jobRunId: 'r2', lastRunSummary: { runId: 'r2' }, errorMessage: 'The run could not be finalized.' },
+      ]) {
+        assert.deepEqual(sorted(restingRunCardIds({ hubId: 'c', hub, nodes })),
+          { clean: ['card-usajobs-c', 'card-ziprecruiter-c'], stale: ['card-linkedin-c'] }, JSON.stringify(hub));
+      }
+      // Waiting on a blocked platform: only the clean cards go. A card without progress may be about to start.
+      assert.deepEqual(sorted(restingRunCardIds({ hubId: 'c', hub: { hubState: 'sources-ready', jobRunId: 'r2' }, nodes })),
+        { clean: ['card-usajobs-c', 'card-ziprecruiter-c'], stale: [] });
+      // A running search, and a recorded finish (which has its own removal), are left alone.
+      for (const hub of [
+        { hubState: 'searching', jobRunId: 'r2' }, { hubState: 'queued' }, { hubState: 'querying' }, { hubState: 'interpreting-preferences' },
+        { hubState: 'done', jobRunId: 'r2', lastRunSummary: { runId: 'r2' }, errorMessage: null },
+      ]) {
+        assert.deepEqual(restingRunCardIds({ hubId: 'c', hub, nodes }), { clean: [], stale: [] }, JSON.stringify(hub));
+      }
+      assert.deepEqual(restingRunCardIds({ hubId: 'c', hub: null, nodes }), { clean: [], stale: [] });
+      assert.deepEqual(restingRunCardIds({ hubId: '', hub: { hubState: 'done' }, nodes }), { clean: [], stale: [] });
+      assert.deepEqual(restingRunCardIds({ hubId: 'c', hub: { hubState: 'done' }, nodes: null }), { clean: [], stale: [] });
+
+      const node = fs.readFileSync('apps/job-search/src/nodes/JobCoordinatorNode.jsx', 'utf8');
+      const hook = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/useCoordinatorSourceCards.js', 'utf8');
+      // The clean ones leave through the card's own check, after the same grace as after a finish.
+      assert.match(hook, /new CustomEvent\('job-source-dismiss-clean', \{\s*detail: \{ hubId: id, reason: 'coordinator-at-rest' \},?\s*\}\)/);
+      const effectStart = node.indexOf('const restingRunKey =');
+      const effectEnd = node.indexOf('}, [restingRunKey,', effectStart);
+      assert.ok(effectStart >= 0 && effectEnd > effectStart, 'resting-cards effect found');
+      const effect = node.slice(effectStart, effectEnd);
+      assert.ok(effect.includes('clearRestingRunCards(getNode(id)?.data)') && effect.includes('}, COORDINATOR_CLEAN_CARD_DISMISS_GRACE_MS);') && effect.includes('return () => clearTimeout(timer);'),
+        'the saved state is read again when the grace ends, and a state change cancels it');
     },
   },
 ];

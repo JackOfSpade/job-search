@@ -46,10 +46,12 @@ import { logger, setLogSink } from './logger.js';
 import { installSessionLog } from './sessionLog.js';
 import { attachRendererRecovery, hasStoppedRenderer, recordRendererCrash } from './rendererRecovery.js';
 import { startMainStallMonitor } from './mainStallMonitor.js';
+import { startMainMemoryMonitor } from './mainMemoryMonitor.js';
+import { createMainStallProfiler } from './mainStallProfiler.js';
 import { configureAiRecording } from './ipc/aiReplaySamples.js';
 import { configureModelCalibration, registerModelCalibrationHandler } from './ipc/aiModelCalibration.js';
 import { recordClaudePauseEvent } from './ipc/claudePauseDiagnostics.js';
-import { noteSystemSleep } from './ipc/perfDiagnostics.js';
+import { noteMainMemory, noteSystemSleep, setMainStallProfiler } from './ipc/perfDiagnostics.js';
 import { registerAccountsHandlers, schedulePlatformVerification, verifyAllPlatforms } from './ipc/accounts.js';
 import { closeAllPages } from './ipc/browserPool.js';
 import { closeAllAuthWindows, closeStealthBrowser } from './ipc/stealthBrowser.js';
@@ -953,6 +955,15 @@ if (!gotTheLock) {
     if (isBackgroundE2E && process.platform === 'darwin') app.dock?.hide?.();
     // A blocked app process leaves a "[Hang]" line once it runs again.
     startMainStallMonitor({ log: message => logger.warn(message) });
+    // After a block, name the functions the process was in (bug report, PERF); see mainStallProfiler.js.
+    // Set INFINITE_CANVAS_STALL_PROFILER=0 to run without it.
+    const stallProfiler = createMainStallProfiler();
+    setMainStallProfiler(stallProfiler, { log: message => logger.warn(message) });
+    void stallProfiler.start().then((active) => {
+      if (!active) logger.info(`[Hang] what ran during a block is not recorded (${stallProfiler.state().code})`);
+    }).catch(() => {});
+    // The heap each minute, for the report's trend, and a line whenever it climbs another step.
+    startMainMemoryMonitor({ log: message => logger.warn(message), record: noteMainMemory });
     // Prune expired/excess saved bug reports (see bugReport/reportFile.js)
     // before anything else in this callback. Copy-to-clipboard paths must
     // remain readable across a restart, so this is retention cleanup rather

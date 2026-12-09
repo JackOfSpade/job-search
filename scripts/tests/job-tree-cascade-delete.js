@@ -140,7 +140,7 @@ export default [
     name: 'useCanvasOSDeletion expands the request with expandJobTreeDeletion before the locked filter',
     run: async () => {
       const source = readSource('../../shared/src/hooks/useCanvasOSDeletion.js');
-      assert(/import \{ expandJobTreeDeletion \} from '\.\.\/nodes\/jobsearch\/buildJobTree\.js';/.test(source),
+      assert(/import \{ emptiedJobTreeGroups, expandJobTreeDeletion \} from '\.\.\/nodes\/jobsearch\/buildJobTree\.js';/.test(source),
         'expandJobTreeDeletion is imported from buildJobTree');
       const start = source.indexOf('const onBeforeDelete');
       assert(start >= 0, 'onBeforeDelete is defined');
@@ -149,6 +149,12 @@ export default [
       assert(callIndex > start, 'expandJobTreeDeletion is called inside onBeforeDelete');
       assert(lockedIndex > start, 'the locked filter is inside onBeforeDelete');
       assert(callIndex < lockedIndex, 'the cascade runs before the locked filter');
+      // Groups the deletion leaves with no card join the same request, so their
+      // edges, the lock filter and the cleanup all see them.
+      const emptiedIndex = source.indexOf('emptiedJobTreeGroups(cascadedNodes.filter(node => !node?.data?.locked)', start);
+      assert(emptiedIndex > callIndex && emptiedIndex < lockedIndex, 'emptied groups are found after the cascade and before the locked filter');
+      assert(source.includes('isPersonDeletion: (node) => !isJobCardDisplayRemoval(node?.id)'), 'a Board replacing its own cards empties no group');
+      assert(source.includes('const requestedNodes = emptiedGroups.length > 0 ? [...cascadedNodes, ...emptiedGroups] : cascadedNodes;'), 'the emptied groups are deleted with the cards');
     },
   },
   {
