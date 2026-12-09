@@ -8,6 +8,7 @@ const MAIN_KINDS = Object.freeze({
   'save-compress': 'Auto-save: removing repeated content and proving it restores (separate process, does not block the app)',
   'save-compress-unpooled': 'Auto-save: separate process finished but kept the plain form (nothing repeated, or the pooled form did not restore identically)',
   'save-compress-failed': 'Auto-save: separate process failed; saved without removing repeated content',
+  'save-compress-reused': 'Auto-save: canvas text unchanged since the last save; reused its file text without the separate process',
   'save-request': 'Auto-save: whole request inside the app process, including the disk write',
 });
 const RENDERER_KINDS = Object.freeze({

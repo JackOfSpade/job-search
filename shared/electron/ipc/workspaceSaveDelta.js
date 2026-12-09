@@ -214,6 +214,7 @@ export function createCanvasDeltaStore() {
   let session = null;
   let records = new Map();
   let previousReach = new Set();
+  let parts = new Set();
 
   function adopt(requestSession) {
     if (typeof requestSession !== 'string' || !requestSession) return false;
@@ -223,6 +224,7 @@ export function createCanvasDeltaStore() {
       session = requestSession;
       records = new Map();
       previousReach = new Set();
+      parts = new Set();
     }
     return true;
   }
@@ -313,8 +315,19 @@ export function createCanvasDeltaStore() {
         if (!reach.has(key) && !previousReach.has(key)) records.delete(key);
       }
       previousReach = reach;
+      // The big values of this canvas, the same objects from save to save
+      // while they do not change: what the save may keep as text.
+      parts = new Set();
+      for (const key of reach) {
+        for (const [, partKey] of records.get(key)?.refs?.parts ?? []) {
+          const value = records.get(partKey)?.value;
+          if (isObject(value)) parts.add(value);
+        }
+      }
       return data;
     },
+    /** The big values of the canvas the last resolve() returned. */
+    partValues: () => parts,
     size: () => records.size,
   };
 }
