@@ -185,7 +185,12 @@ export default [
         { success: true, blocked: true, patterns: [], reason: 'session-due', sessionDue: { count: 7, limit: 6 } },
         { success: false, error: 'handoff failed' },
         { success: true, blocked: false, patterns: [] },
+        // The AI-free early read: a due session stops Generate before the posting lookup.
+        { early: { success: true, due: true, sessionDue: { count: 7, limit: 6 } } },
+        // A failed early read decides nothing; the full gate still runs.
+        { early: { success: false, error: 'read failed' }, success: true, blocked: false, patterns: [] },
       ]) {
+        let prepareCalls = 0;
         const queue = createModuleRunQueue();
         const card = jobCard('card', null, { hubId: 'board', careerSnapshotId: 'approved-snapshot' });
         const board = { id: 'board', type: 'jobboard', data: {} };
@@ -201,7 +206,8 @@ export default [
           showBlockingNotice: notice => notices.push(notice),
           window: { electronAPI: {
             queueLocalApplication: async () => { queueCalls += 1; return { success: false }; },
-            prepareOfficialPostingForGeneration: async () => ({ success: true, resolutionId: 'prepared-source', preparedAt: new Date().toISOString(), listingCheck: { action: 'proceed' } }),
+            prepareOfficialPostingForGeneration: async () => { prepareCalls += 1; return { success: true, resolutionId: 'prepared-source', preparedAt: new Date().toISOString(), listingCheck: { action: 'proceed' } }; },
+            ...(gateResult.early ? { checkApplicationSessionDue: async () => gateResult.early } : {}),
             checkApplicationGenerationGate: async args => { gateCalls.push(args); return gateResult; },
             completeNonApiAiRun: async runId => { completed.push(runId); },
           } },
@@ -225,6 +231,14 @@ export default [
           acquireModuleRun: options => queue.acquireModuleRun(options),
         });
         await callback('resume');
+        if (gateResult.early?.due) {
+          assert(prepareCalls === 0 && gateCalls.length === 0 && queueCalls === 0, 'a due session stops before the posting lookup, the gate and the queue');
+          assert(toasts.length === 0 && notices.length === 1 && notices[0].title === 'Generation stopped: improvement session due'
+            && notices[0].message.includes('7 bundles') && notices[0].message.includes('the limit is 6'), 'the early refusal is the same must-dismiss notice');
+          assert(queue.getSnapshot().active === null && runStates.at(-1) === 'idle', 'the early refusal leaves the card idle with no lease');
+          continue;
+        }
+        assert(prepareCalls === 1, 'the posting lookup runs when no session is due');
         const label = gateResult.success ? `blocked=${gateResult.blocked}` : 'failed check';
         assert(gateCalls.length === 1 && gateCalls[0].nodeId === 'card' && gateCalls[0].manualAiRunId === 'application-gate:card:gate-run',
           `${label}: the gate runs once with the card's durable run id`);

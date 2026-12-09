@@ -1430,8 +1430,30 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
     let preparedAt = null;
     let preparedSourceKey = null;
 
+    const refuseForDueSession = (sessionDue, stage) => {
+      const jobName = (card => [card?.title, card?.company].filter(Boolean).join(' at '))(getLiveNode(idRef.current)?.data);
+      EventLogger.log('[JobCard] generation blocked by due improvement session' + stage + ' id=' + idRef.current + ' count=' + sessionDue?.count + ' limit=' + sessionDue?.limit);
+      showBlockingNotice({
+        title: 'Generation stopped: improvement session due',
+        detail: jobName,
+        message: 'Nothing was generated. ' + sessionDue?.count + ' bundles have been edited since the last application improvement session, and the limit is '
+          + sessionDue?.limit + '. New bundles stay blocked until a session is run from Claude Code.',
+      });
+    };
+
     setApplicationRun({ state: 'generating', position: null });
     try {
+      // A due session refuses every Generate, and knowing it costs no AI call.
+      // Ask before the official-posting lookup, which opens a browser and runs
+      // several AI calls per card. A failed early read decides nothing: the
+      // full gate below still runs and still fails closed.
+      const earlyDue = typeof window.electronAPI.checkApplicationSessionDue === 'function'
+        ? await Promise.resolve().then(() => window.electronAPI.checkApplicationSessionDue()).catch(() => null)
+        : null;
+      if (earlyDue?.success && earlyDue.due) {
+        refuseForDueSession(earlyDue.sessionDue, ' before the posting lookup');
+        return;
+      }
       if (typeof window.electronAPI.prepareOfficialPostingForGeneration !== 'function') {
         addToast({ title: 'Official posting lookup', description: 'Official posting lookup is unavailable. Restart the updated app, then retry Generate.', type: 'error' });
         return;
@@ -1652,13 +1674,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
         // check can take a while, and a toast that came and went leaves a
         // Generate button that silently does nothing.
         if (gate.reason === 'session-due') {
-          EventLogger.log('[JobCard] generation blocked by due improvement session id=' + idRef.current + ' count=' + gate.sessionDue?.count + ' limit=' + gate.sessionDue?.limit);
-          showBlockingNotice({
-            title: 'Generation stopped: improvement session due',
-            detail: jobName,
-            message: 'Nothing was generated. ' + gate.sessionDue?.count + ' bundles have been edited since the last application improvement session, and the limit is '
-              + gate.sessionDue?.limit + '. New bundles stay blocked until a session is run from Claude Code.',
-          });
+          refuseForDueSession(gate.sessionDue, '');
           return;
         }
         // Name the changes that reached the bar; fall back to all of them for

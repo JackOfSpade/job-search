@@ -21,6 +21,7 @@ import {
   APPLICATION_EDIT_RECURRENCE_TASK,
   buildEditRecurrencePrompt,
   evaluateApplicationGenerationGate,
+  readApplicationSessionDue,
   interpretEditRecurrence,
   registerApplicationGenerationGateHandlers,
 } from '../../apps/job-board/electron/ipc/applicationGenerationGate.js';
@@ -218,8 +219,23 @@ export default [{
       callText: async () => { throw new Error('not called'); },
       appInstance: { getPath: () => os.tmpdir() },
     });
-    assert.deepEqual(registered.map(row => row.channel), ['check-application-generation-gate']);
+    assert.deepEqual(registered.map(row => row.channel), ['check-application-generation-gate', 'check-application-session-due']);
     const read = file => fs.readFile(new URL(`../../${file}`, import.meta.url), 'utf8');
+    // The early read is the due-session half alone: the count and limit, no AI call and nothing written.
+    await withRoot(async root => {
+      assert.equal((await readApplicationSessionDue({ root })).due, false, 'an empty log is not due');
+      for (let index = 0; index < SESSION_DUE_COUNT; index += 1) {
+        await logBundleEditNotes({ root, workspaceDir: await addBundle(root, 700 + index, { edited: false }), editNotes: 'a reason', document: 'resume' });
+      }
+      assert.deepEqual(await readApplicationSessionDue({ root }), { due: true, sessionDue: { count: SESSION_DUE_COUNT, limit: SESSION_DUE_COUNT } });
+    });
+    assert((await read('shared/electron/preload.js')).includes("checkApplicationSessionDue: () => ipcRenderer.invoke('check-application-session-due'),"));
+    {
+      const cardSource = await read('apps/job-board/src/nodes/JobCardNode.jsx');
+      const early = cardSource.indexOf('window.electronAPI.checkApplicationSessionDue()');
+      assert(early > 0 && early < cardSource.indexOf('await window.electronAPI.prepareOfficialPostingForGeneration?.({'),
+        'the card asks whether a session is due before the official-posting lookup');
+    }
     const count = (text, needle) => text.split(needle).length - 1;
     for (const file of ['shared/electron/ipc/llm.js', 'shared/electron/ipc/nonApiAi.js']) {
       const text = await read(file);

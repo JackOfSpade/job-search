@@ -36,6 +36,10 @@ export { APPLICATION_EDIT_RECURRENCE_SCHEMA };
 
 export const APPLICATION_EDIT_RECURRENCE_TASK = 'application-edit-recurrence';
 export const APPLICATION_GENERATION_GATE_CHANNEL = 'check-application-generation-gate';
+// The due-session half of the gate alone: no AI call and nothing written, so a
+// card can ask it before it spends an official-posting lookup on a Generate
+// that the full gate would refuse anyway.
+export const APPLICATION_SESSION_DUE_CHANNEL = 'check-application-session-due';
 const SUMMARY_MAX = 200;
 
 export function buildEditRecurrencePrompt(editedPairs) {
@@ -102,6 +106,12 @@ function fromRecord(record, reason) {
   };
 }
 
+export async function readApplicationSessionDue({ root }) {
+  const { state, editedPairs } = await generationGateInputs(root);
+  const count = reviewableBundleCount(state, editedPairs);
+  return { due: count >= SESSION_DUE_COUNT, sessionDue: { count, limit: SESSION_DUE_COUNT } };
+}
+
 export async function evaluateApplicationGenerationGate({ root, callText, signal, now = () => new Date().toISOString() }) {
   const { state, editedPairs, gate } = await generationGateInputs(root);
   // A due improvement session also refuses generation: past the limit, edits
@@ -148,4 +158,6 @@ export async function evaluateApplicationGenerationGate({ root, callText, signal
 export function registerApplicationGenerationGateHandlers({ registerHandler = handleSafe, callText = callLLMText, appInstance = app } = {}) {
   registerHandler(APPLICATION_GENERATION_GATE_CHANNEL, async (_event, _args, signal) =>
     evaluateApplicationGenerationGate({ root: appInstance.getPath('userData'), callText, signal }));
+  registerHandler(APPLICATION_SESSION_DUE_CHANNEL, async () =>
+    readApplicationSessionDue({ root: appInstance.getPath('userData') }));
 }

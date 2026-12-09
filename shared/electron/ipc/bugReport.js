@@ -1298,7 +1298,9 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
         previewParts.push(d.kind === 'likelihood'
           ? `likelihood: ${d.label || '?'}`
           : `${d.kind}: label withheld`);
-        if (typeof d.count === 'number') previewParts.push(`count: ${d.count}`);
+        // `data.count` is the total when the tree was built. The badge on
+        // screen counts live cards, so a group with dismissed cards shows fewer.
+        if (typeof d.count === 'number') previewParts.push(`count when built: ${d.count}`);
         previewParts.push(`expanded: ${d.expanded ? 'true' : 'false'}`);
         if (Array.isArray(d.childIds)) previewParts.push(`children: ${d.childIds.length}`);
       }

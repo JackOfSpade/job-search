@@ -152,6 +152,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onOfficialPostingRefreshProgress: createListener('official-posting-refresh-progress'),
   // Pre-generation check: refuses a new bundle while hand edits recur across bundles.
   checkApplicationGenerationGate: (args) => ipcRenderer.invoke('check-application-generation-gate', args),
+  checkApplicationSessionDue: () => ipcRenderer.invoke('check-application-session-due'),
   // Application paste-back handoffs are app-owned and resumable. The local AI
   // only returns structured JSON; it never receives filesystem authority.
   getLocalApplicationHandoff: (args) => ipcRenderer.invoke('get-local-application-handoff', args),

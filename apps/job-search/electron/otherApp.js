@@ -5,7 +5,8 @@ import { registerOtherAppHandlers } from '../../../shared/electron/ipc/otherAppH
 addAppModule({
   name: 'job-board-refusals',
   register: () => registerOtherAppHandlers([
-    'append-jobs-history', 'bucket-jobs', 'check-application-generation-gate', 'claude-application:ensure',
+    'append-jobs-history', 'bucket-jobs', 'check-application-generation-gate', 'check-application-session-due',
+    'claude-application:ensure',
     'claude-application:retry', 'claude-application:status', 'delete-local-application-output',
     'discard-application', 'discard-local-application', 'discover-local-applications',
     'find-saved-application-links', 'get-local-application-handoff',

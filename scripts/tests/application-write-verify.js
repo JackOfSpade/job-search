@@ -1073,9 +1073,12 @@ export default [
       // Measured 2026-12-08: the maximum counts sub-bullets, and the line says so and prices a bullet's lost line room.
       assert.equal(roleHeavy.maxBullets, 10);
       assert.equal(writeVerifyLengthBudgetForStructure({ roles: 5, education: 1, skillsRows: 3, projects: 0 }).maxBullets, 8);
+      assert.ok(!writeVerifyPrompt({ stage: 'write', state: { ...initialWriteVerifyState(1), ordinal: 0 }, sourcePrompt: 'SOURCE', posting: '', hand: '', envelope: {}, documentScope: 'cover' }).includes('who else worked on it'), 'a letter-only prompt carries no résumé bullet rule');
       for (const scope of ['resume', null]) {
         const writerPrompt = writeVerifyPrompt({ stage: 'write', state: { ...initialWriteVerifyState(1), ordinal: 0 }, sourcePrompt: 'SOURCE', posting: '', hand: '', envelope: {}, documentScope: scope });
         assert.ok(writerPrompt.includes('A sub-bullet counts toward the bullet maximum in MEASURED RÉSUMÉ CAPACITY'), `writer prompt (${scope}) ties sub-bullets to the bullet maximum`);
+        // 2026-12-09 improvement session: a résumé bullet names no collaborator; the letter still writes we.
+        assert.ok(writerPrompt.includes('No bullet says who else worked on it (no "with another engineer", no "co-built").'), `writer prompt (${scope}) keeps collaborators out of résumé bullets`);
       }
       assert.ok(prompt.includes('up to 10 bullets') && prompt.includes('A sub-bullet counts as a bullet toward the maximum') && prompt.includes('about 150 characters of room'));
       // At most one Personal Projects entry, and only from unlinked projects.

@@ -8904,3 +8904,69 @@ Recorded cost so far: $0.515.
 
 Recorded cost so far: $9.731.
 <!-- /ai-test-run:2026-12-08T15-33-17-799Z-claude-effort-ladderrun-85181c -->
+
+<!-- ai-test-run:2026-12-09T09-34-02-054Z-claude-effort-ladderrun-224dcb -->
+### 2026-12-09 09:34 UTC · claude-effort-ladder run · write · opus:low
+
+- Status: **finished** (updated 2026-12-09 09:39:50 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-writer`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-writer-records.jsonl --configs opus:low --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-writer --concurrency 8`
+- Records: 81 from ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-writer-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| write opus:low | 81 | 81 | 0 | $20.83 |  |
+
+Recorded cost so far: $20.83.
+<!-- /ai-test-run:2026-12-09T09-34-02-054Z-claude-effort-ladderrun-224dcb -->
+
+<!-- ai-test-run:2026-12-09T09-39-57-544Z-claude-effort-ladderrun-b0b114 -->
+### 2026-12-09 09:39 UTC · claude-effort-ladder run · improvement-panel · sonnet:high
+
+- Status: **finished** (updated 2026-12-09 09:41:24 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-panel`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-panel-records.jsonl --configs sonnet:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-panel --concurrency 8`
+- Records: 96 from ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-panel-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel sonnet:high | 96 | 96 | 0 | $1.666 |  |
+
+Recorded cost so far: $1.666.
+<!-- /ai-test-run:2026-12-09T09-39-57-544Z-claude-effort-ladderrun-b0b114 -->
+
+<!-- ai-test-run:2026-12-09T09-39-57-557Z-claude-effort-ladderrun-adbb68 -->
+### 2026-12-09 09:39 UTC · claude-effort-ladder run · convert · sonnet:medium
+
+- Status: **finished** (updated 2026-12-09 09:44:05 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-convert`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-convert-records.jsonl --configs sonnet:medium --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-convert --concurrency 8`
+- Records: 81 from ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-convert-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| convert sonnet:medium | 81 | 81 | 0 | $11.04 |  |
+
+Recorded cost so far: $11.04.
+<!-- /ai-test-run:2026-12-09T09-39-57-557Z-claude-effort-ladderrun-adbb68 -->
+
+<!-- ai-test-run:2026-12-09T09-44-32-347Z-improvementsessionscoringpanel-scorepygatemjs-7bac6f -->
+### 2026-12-09 09:44 UTC · improvement session scoring (panel-score.py, gate.mjs) · write · 2026-12-09 improvement session
+
+- Status: **finished** (updated 2026-12-09 09:44:32 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| résumé A control | 18 | 18 | 0 | $4.100 | collaborator mentions 36 in 18 of 18; prompt-derived convert gate 18/18 |
+| résumé B collaborator sentence | 18 | 18 | 0 | $4.080 | collaborator mentions 0; gate 17/18 (one unrelated user-population finding); panel preferred 36/36, overall 78.8 vs 72.2 |
+| letter A control | 15 | 15 | 0 | $4.230 | letter grounding pass 3/15, 19 errors |
+| letter B quotes' nouns and verbs | 15 | 15 | 0 | $4.180 | grounding pass 4/15, 14 errors; panel preferred 7/30, overall 75.1 vs 79.5, stiff 19 vs 8 |
+| letter C words its quotes use | 15 | 15 | 0 | $4.230 | grounding pass 3/15, 24 errors; panel preferred 4/30, overall 73.2 vs 79.1, stiff 19 vs 4 |
+
+Recorded cost so far: $20.82.
+- Note: Résumé sentence ships. Neither letter wording ships: no gate gain and the panel prefers the control.
+<!-- /ai-test-run:2026-12-09T09-44-32-347Z-improvementsessionscoringpanel-scorepygatemjs-7bac6f -->
