@@ -54,6 +54,14 @@ export function noteMainRequest(channel, started) {
   const count = (activeChannels.get(channel) || 0) + (started ? 1 : -1);
   if (count > 0) activeChannels.set(channel, count);
   else activeChannels.delete(channel);
+  // Step marks belong to a running request. Once nothing runs, the last mark
+  // names a step that has ended: report 2026-12-09 blamed stalls hours later,
+  // during other requests or none, on a search's last step. Marks carry no
+  // owner, so they are dropped only when no request at all is still running,
+  // and only at the next tick: a stall is seen after it ends, and the reply is
+  // copied after this call, so the window holding the end keeps its last step.
+  if (started) stepsEnded = false;
+  else if (!activeChannels.size) stepsEnded = true;
 }
 
 function requestsInWindow() {
@@ -68,6 +76,8 @@ function requestsInWindow() {
 // inside a stall's window is where it was blocked: the earlier mark names it.
 const STEP_KEEP = 60;
 const stepMarks = [];
+// Set when the last running request ends; the next tick then drops the marks.
+let stepsEnded = false;
 
 /** A long request calls this as it enters a step. `label` is a fixed code word such as 'intake:save'. */
 export function noteMainStep(label, at = Date.now()) {
@@ -215,6 +225,8 @@ export function mainStallTick(now = Date.now()) {
   const stalled = !systemAsleep && late >= STALL_MINIMUM_MS;
   const stretch = stalled ? longestStepStretch(previousTick, now) : null;
   forgetStepsBeforeTick();
+  if (stepsEnded && !activeChannels.size) stepMarks.length = 0;
+  stepsEnded = false;
   if (!stalled) {
     // Also lets the profiler drop the samples it no longer needs.
     profileStall(null, now, 0);

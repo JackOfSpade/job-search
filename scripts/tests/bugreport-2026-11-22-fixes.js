@@ -9,7 +9,7 @@ import {
   readLastRunReceipt, recordManualScraperTelemetry, resetManualScraperTelemetry, startRun,
 } from '../test-dependencies.js';
 import {
-  SCORING_RECOVERY_SAVE_FAILURE_CAUSE, findScoringRecoverySaveFailure, formatReceiptTerminalCountReconciliation,
+  SCORING_RECOVERY_SAVE_FAILURE_CAUSE, findLiveRunSnapshotSaveFailure, findScoringRecoverySaveFailure, formatReceiptTerminalCountReconciliation,
 } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
 import { formatScrapePaceLine, notePacePanelWindowWait, resetScrapePace } from '../../shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js';
 import { finishedWithSavedSourceWarning } from '../../apps/job-search/electron/ipc/jobs/searchHandlers.js';
@@ -19,6 +19,25 @@ const repoFile = relative => fs.readFileSync(path.join(process.cwd(), relative),
 const digest = value => `#${crypto.createHash('sha256').update(value).digest('hex').slice(0, 10)}`;
 
 export default [
+  {
+    // Report 2026-12-09: a live Coordinator run whose own pause seal failed
+    // (artifact-too-large) read only "no terminal receipt to select one yet".
+    name: 'bugreport 2026-12-09: a live run\'s own failed snapshot save is found for the "not selected" snapshot line',
+    run: () => {
+      const row = { at: 5, operation: 'snapshot-save', result: 'failed', reason: 'artifact-too-large', owner: digest('hub-1'), run: digest('run-1') };
+      const scope = { ownerId: 'hub-1', runId: 'run-1' };
+      assert(findLiveRunSnapshotSaveFailure([row], scope) === row, 'the matching row is found');
+      assert(findLiveRunSnapshotSaveFailure([{ ...row, run: digest('run-0') }], scope) === null, 'another run is not this run');
+      assert(findLiveRunSnapshotSaveFailure([{ ...row, owner: digest('hub-2') }], scope) === null, 'another owner is not this run');
+      assert(findLiveRunSnapshotSaveFailure([{ ...row, result: 'saved' }], scope) === null, 'a successful save is not a failure');
+      assert(findLiveRunSnapshotSaveFailure([row], { ownerId: 'hub-1', runId: null }) === null, 'no live run id, no claim');
+      assert(findLiveRunSnapshotSaveFailure(null, scope) === null);
+      const source = repoFile('shared/electron/ipc/bugReport/jobsSnapshot.js');
+      assert(source.includes("(each is listed in Job Recovery Diagnostics)${liveRunSaveFailureNote()}"),
+        'the multiple-snapshots line carries the live run\'s failed save');
+      return { matched: true };
+    },
+  },
   {
     name: 'bugreport 2026-11-22 (a): a same-run failed oversize recovery save newer than the snapshot is the named cause',
     run: () => {

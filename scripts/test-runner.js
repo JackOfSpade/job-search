@@ -1,4 +1,5 @@
 import job_board_carry_view from './tests/job-board-carry-view.js';
+import settings_secret_warm from './tests/settings-secret-warm.js';
 import job_board_board_line_refill from './tests/job-board-board-line-refill.js';
 import application_bundle_links from './tests/application-bundle-links.js';
 import application_unit_patches from './tests/application-unit-patches.js';
@@ -105,6 +106,7 @@ import official_posting_ground_truth_fixes from './tests/official-posting-ground
 import official_posting_chat_engine from './tests/official-posting-chat-engine.js';
 import official_posting_eightfold from './tests/official-posting-eightfold.js';
 import official_posting_rendered_page from './tests/official-posting-rendered-page.js';
+import shared_browser_idle_release from './tests/shared-browser-idle-release.js';
 import official_posting_run_fixes from './tests/official-posting-run-fixes.js';
 import google_posted_date from './tests/google-posted-date.js';
 import job_source_health from './tests/job-source-health.js';
@@ -414,6 +416,7 @@ const testGroups = [
   ['job-source-country-scope.js', job_source_country_scope],
   ['job-collection-scope-caveats.js', job_collection_scope_caveats],
   ['platform-utils.js', platform_utils],
+  ['settings-secret-warm.js', settings_secret_warm],
   ['skill-opportunities.js', skill_opportunities],
   ['resume-download-bundle.js', resume_download_bundle],
   ['application-edit-log.js', application_edit_log],
@@ -468,6 +471,7 @@ const testGroups = [
   ['official-posting-chat-engine.js', official_posting_chat_engine],
   ['official-posting-eightfold.js', official_posting_eightfold],
   ['official-posting-rendered-page.js', official_posting_rendered_page],
+  ['shared-browser-idle-release.js', shared_browser_idle_release],
   ['official-posting-run-fixes.js', official_posting_run_fixes],
   ['job-source-health.js', job_source_health],
   ['google-posted-date.js', google_posted_date],

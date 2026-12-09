@@ -1,7 +1,7 @@
 import { isTimedRetrySourceWarning } from '../../shared/src/utils/jobSourceWarningPolicy.js';
 import { readJobsSource } from './jobsSourceFixture.mjs';
 import { assert, canAttemptJobSourceResolve, isDescriptionRecoveryWarningCode, isJobSourceWarningGating, isTerminalSourceStatus, reconcileTerminalJobSourceWarningProjection } from '../test-dependencies.js';
-import { isSolveIpcCancellation, isSolveIpcFailure, solveIpcFailureMessage } from '../../shared/src/utils/solveIpcFailure.js';
+import { SOLVE_UNAVAILABLE_REFUSALS, isSolveIpcCancellation, isSolveIpcFailure, solveIpcFailureMessage } from '../../shared/src/utils/solveIpcFailure.js';
 import { findJobContinuationAppliedReceipt } from '../../shared/src/utils/jobContinuationReceipt.js';
 import fs from 'node:fs';
 
@@ -85,9 +85,29 @@ export default [
       assert(/Finish with listings gathered/.test(message) && /Skip/.test(message) && !/try again/i.test(message),
         'the unsealed refusal names the Coordinator action that works');
       const card = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
-      const refusal = card.indexOf("if (refusal === 'parent-artifact-unsealed') {");
-      assert(refusal > 0 && card.slice(refusal, refusal + 700).includes('solveIpcFailureMessage(solveIpcResult)'),
+      const refusal = card.indexOf('if (SOLVE_UNAVAILABLE_REFUSALS.has(refusal)) {');
+      assert(refusal > 0 && card.slice(refusal, refusal + 900).includes('solveIpcFailureMessage(solveIpcResult)'),
         'the card shows that message for the begin refusal');
+      assert(card.slice(refusal, refusal + 900).includes("solveOutcome = 'solve-unavailable'"),
+        'the card ends the press as solve-unavailable so Auto-Solve parks it at once');
+    },
+  },
+  {
+    // Report 2026-12-09: a failed pause seal over an earlier run's seal was
+    // refused as parent-artifact-mismatch and the toast said "try again".
+    name: 'every parent-artifact refusal no retry can fix points to Finish or Skip, never "try again"',
+    run: () => {
+      assert(SOLVE_UNAVAILABLE_REFUSALS.has('parent-artifact-unsealed'));
+      for (const code of ['parent-artifact-mismatch', 'parent-artifact-superseded', 'parent-artifact-too-large', 'parent-artifact-invalid']) {
+        assert(SOLVE_UNAVAILABLE_REFUSALS.has(code), `${code} is permanent`);
+        const message = solveIpcFailureMessage({ success: false, error: code });
+        assert(/Finish with listings gathered/.test(message) && /Skip/.test(message) && !/try again/i.test(message), `${code}: ${message}`);
+      }
+      for (const code of ['parent-artifact-unavailable', 'parent-artifact-unstable', 'ipc-error']) {
+        assert(!SOLVE_UNAVAILABLE_REFUSALS.has(code), `${code} may clear on a retry`);
+      }
+      const card = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSourceCardNode.jsx', import.meta.url), 'utf8');
+      assert(card.includes('solveOutcomeExtra = { refusalCode: refusal };'), 'every begin refusal carries its code on the done event');
     },
   },
   {

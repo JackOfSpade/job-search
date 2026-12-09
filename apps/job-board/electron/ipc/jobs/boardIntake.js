@@ -235,12 +235,15 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
       if (elsewhere && elsewhere.streamId !== streamId) {
         if (elsewhere.mark === mark) { counts.unchanged += 1; position = record.next; continue; }
         // Another search's copy says something else: left for the next step.
+        // A record left for the next step is read then, so it is not counted
+        // now: the step would otherwise say it judged one more than it did.
+        counts.read -= 1;
         stoppedEarly = true;
         break;
       }
-      if (!candidates.has(key) && candidates.size >= budget) { stoppedEarly = true; break; }
+      if (!candidates.has(key) && candidates.size >= budget) { counts.read -= 1; stoppedEarly = true; break; }
       const adding = candidates.has(key) || limit === null ? 0 : JSON.stringify(job).length + BOARD_ROW_LINE_OVERHEAD;
-      if (adding > 0 && atLimit(adding)) { full = true; stoppedEarly = true; break; }
+      if (adding > 0 && atLimit(adding)) { counts.read -= 1; full = true; stoppedEarly = true; break; }
       pendingBytes += adding;
       const stored = state.rows.get(key);
       const entry = {

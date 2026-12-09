@@ -26,7 +26,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isJobWorkflowDeletionPending } from '../../../../../shared/src/utils/nodeDeletionLifecycle';
 import { isJobSourceWarningGating } from '../../../../../shared/src/utils/jobSourceWarningPolicy';
 import {
-  autoSolveAfterSolve, autoSolveHasPendingWork, autoSolveLaneForSource, autoSolveNextAction, autoSolvePressHistory,
+  AUTO_SOLVE_TERMINAL_STATES, autoSolveAfterSolve, autoSolveHasPendingWork, autoSolveLaneForSource, autoSolveNextAction,
+  autoSolvePressHistory,
 } from '../../../../../shared/src/utils/autoSolvePolicy';
 import { EventLogger } from '../../../../../shared/src/utils/EventLogger';
 import { requestSkip, requestSolve } from './useCoordinatorSolveAll';
@@ -282,6 +283,28 @@ export function useCoordinatorAutoSolve({
     const data = getNode(id)?.data || {};
     if (data.locked) return;
     const saved = data.autoSolve || null;
+    // The run paused but its listings could not be sealed for Solve, so every
+    // press (and every hand Solve) would be refused at begin. Do not press:
+    // leave each blocked source for the person at once, pointing at Finish
+    // with listings gathered or Skip (report 2026-12-09: ~27 minutes of
+    // refused presses ended as "stalled (no-progress)").
+    if (data.solveParentSeal?.sealed === false && data.solveParentSeal.runId === jobRunId) {
+      if (!hasBlocked || saved?.stopped) return;
+      const base = saved && saved.runId === jobRunId
+        ? saved
+        : { runId: jobRunId, startedAt: Date.now(), stopped: false, sources: {} };
+      const parked = {};
+      for (const warning of (scrapeWarningsRef.current || []).filter(isJobSourceWarningGating)) {
+        if (!warning?.sourceId || AUTO_SOLVE_TERMINAL_STATES.has(base.sources?.[warning.sourceId]?.state)) continue;
+        parked[warning.sourceId] = {
+          ...(base.sources?.[warning.sourceId] || {}), state: 'needs-you', reason: 'solve-unavailable', retryAt: null, updatedAt: Date.now(),
+        };
+      }
+      if (Object.keys(parked).length === 0) return;
+      updateGlobal(id, { autoSolve: { ...base, sources: { ...(base.sources || {}), ...parked } } });
+      EventLogger.log(`[JobCoordinator][${id}] Auto-Solve did not press Solve on run ${jobRunId}: its listings were not sealed (${data.solveParentSeal.reason || 'unknown'}); left ${Object.keys(parked).join(', ')} for you`);
+      return;
+    }
     if (!saved || saved.runId !== jobRunId) {
       if (!hasBlocked) return;
       updateGlobal(id, { autoSolve: { runId: jobRunId, startedAt: Date.now(), stopped: false, sources: {} } });

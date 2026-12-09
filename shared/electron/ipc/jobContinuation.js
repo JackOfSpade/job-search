@@ -514,14 +514,23 @@ async function validateStoredParentArtifact(canvasFilePath, record, intent) {
     .find(row => row?.digest === digest && permitted.some(update => update.digest === digest
       && sameAuthorityReceipt(row.receipt, update.receipt)));
   if (!bytes || !publication) {
-    return { ok: false, reason: 'parent-artifact-superseded' };
+    // `otherRun` is a fact for deriveParentArtifactUnderAuthority only: a
+    // checkpoint slot's file is keyed by the run, so no bytes there means this
+    // run never sealed a checkpoint. The reason code itself is unchanged.
+    const noRunCheckpoint = !bytes && intent.parentArtifactSlot !== 'current'
+      && (!read.reason || read.reason === 'parent-artifact-unavailable');
+    return { ok: false, reason: 'parent-artifact-superseded', ...(noRunCheckpoint ? { otherRun: true } : {}) };
   }
   try {
     const snapshot = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     const snapshotReceipt = jobAnalysisOperationAuthorityReceipt(snapshot?.operationAuthority ?? snapshot?.snapshotContext?.operationAuthority);
     if (snapshot?.nodeId !== intent.nodeId || snapshot?.sourceHubId !== intent.nodeId
       || snapshot?.runId !== intent.parentRunId || snapshot?.careerSnapshotId !== intent.careerSnapshotId
-      || !sameAuthorityReceipt(snapshotReceipt, publication.receipt)) return { ok: false, reason: 'parent-artifact-mismatch' };
+      || !sameAuthorityReceipt(snapshotReceipt, publication.receipt)) {
+      // A sealed artifact of an EARLIER run (left in place when this run's own
+      // seal failed) is flagged so begin can say this run is unsealed.
+      return { ok: false, reason: 'parent-artifact-mismatch', ...(snapshot?.runId !== intent.parentRunId ? { otherRun: true } : {}) };
+    }
   } catch { return { ok: false, reason: 'parent-artifact-invalid' }; }
   return { ok: true };
 }
@@ -533,6 +542,11 @@ async function deriveParentArtifactUnderAuthority(canvasFilePath, record, identi
   // parent artifact): that is not a supersession, and the card says so.
   if (candidates.length === 0) return { ok: false, reason: 'parent-artifact-unsealed' };
   const reasons = new Set();
+  // Whether any slot could hold THIS run's sealed listings. When none can (a
+  // pause seal that failed, e.g. artifact-too-large, leaves only earlier runs'
+  // artifacts in the slots), the run is unsealed: report that, not a
+  // "mismatch" the card treats as worth retrying (report 2026-12-09).
+  let thisRunSeen = false;
   for (const [slot, publication] of candidates) {
     const candidate = {
       ...identity,
@@ -545,8 +559,10 @@ async function deriveParentArtifactUnderAuthority(canvasFilePath, record, identi
     };
     const valid = await validateStoredParentArtifact(canvasFilePath, record, candidate);
     if (valid.ok) return { ok: true, slot, receipt: publication.receipt, digest: publication.digest };
+    if (valid.otherRun !== true) thisRunSeen = true;
     if (valid.reason && valid.reason !== 'parent-artifact-superseded') reasons.add(valid.reason);
   }
+  if (!thisRunSeen) return { ok: false, reason: 'parent-artifact-unsealed' };
   // Prefer a specific cause (too large, unstable, mismatch) over the generic one.
   return { ok: false, reason: [...reasons][0] || 'parent-artifact-superseded' };
 }

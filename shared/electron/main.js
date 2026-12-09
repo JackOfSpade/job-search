@@ -61,7 +61,7 @@ import { closeAllAuthWindows, closeStealthBrowser } from './ipc/stealthBrowser.j
 import { registerBugReportHandlers } from './ipc/bugReport.js';
 import { pruneSavedBugReports } from './ipc/bugReport/reportFile.js';
 import { registerNetworkHandlers } from './ipc/network.js';
-import { registerSettingsHandlers } from './ipc/settings.js';
+import { registerSettingsHandlers, warmSecretCache } from './ipc/settings.js';
 import { flushNonApiAiPersistence, hasPendingNonApiAiRequestsForSender, registerNonApiAiHandlers } from './ipc/nonApiAi.js';
 import { registerClipboardHandlers } from './ipc/clipboardText.js';
 import { registerClaudePauseHandlers, registerClaudeTaskActivityHandler, registerClaudeTaskStatusHandler, startClaudeTaskWorker, wakeClaudeTaskWorker } from './ipc/claudeTaskWorker.js';
@@ -1296,6 +1296,8 @@ if (!gotTheLock) {
     registerBugReportHandlers();
     registerNetworkHandlers();
     registerSettingsHandlers();
+    // Fetch the Keychain key off the main thread now, not inside the first search.
+    warmSecretCache().catch(() => {});
     registerNonApiAiHandlers();
     registerClipboardHandlers();
     // Every Claude call is recorded for offline re-measurement on a future model.

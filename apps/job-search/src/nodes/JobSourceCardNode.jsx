@@ -12,7 +12,9 @@ import { normalizeJobCollectionLimits } from '../../../../shared/src/utils/jobCo
 import { openExternalFailureMessage, openExternalUrl } from '../../../../shared/src/utils/openExternal';
 import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { useToast } from '../../../../shared/src/components/ToastProvider';
-import { isSolveIpcCancellation, isSolveIpcFailure, solveIpcFailureMessage, warningForSolveIpcFailure } from '../../../../shared/src/utils/solveIpcFailure';
+import {
+  SOLVE_UNAVAILABLE_REFUSALS, isSolveIpcCancellation, isSolveIpcFailure, solveIpcFailureMessage, warningForSolveIpcFailure,
+} from '../../../../shared/src/utils/solveIpcFailure';
 import { isJobWorkflowDeletionPending } from '../../../../shared/src/utils/nodeDeletionLifecycle';
 import { useUnmountEffect } from '../../../../shared/src/hooks/useUnmountEffect';
 import { moduleFingerprint } from '../../../../shared/src/nodes/jobboard/mergeJobs';
@@ -941,11 +943,16 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           const refusal = typeof begun?.reason === 'string' && /^[a-z0-9-]{1,64}$/.test(begun.reason)
             ? begun.reason
             : (typeof begun?.error === 'string' ? 'ipc-error' : 'unknown');
-          if (refusal === 'parent-artifact-unsealed') {
-            // The run paused without sealing its listings (begin found nothing
-            // sealed). Retrying cannot help: the toast and the card say what to
-            // do instead of "try again".
-            EventLogger.error(`[JobSource][${data.hubId}/${data.sourceId}] Solve refused: parent-artifact-unsealed`);
+          // The refusal code rides on the done event so Auto-Solve's history
+          // and the bug report can name why the press did not start.
+          solveOutcomeExtra = { refusalCode: refusal };
+          if (SOLVE_UNAVAILABLE_REFUSALS.has(refusal)) {
+            // The run's listings were never sealed for Solve (or what is sealed
+            // cannot be reopened for this run). Retrying cannot help: the toast
+            // and the card say what to do instead of "try again", and
+            // Auto-Solve leaves the source for the person at once.
+            EventLogger.error(`[JobSource][${data.hubId}/${data.sourceId}] Solve refused: ${refusal}`);
+            solveOutcome = 'solve-unavailable';
             const solveIpcResult = { success: false, error: refusal };
             throw Object.assign(new Error(solveIpcFailureMessage(solveIpcResult)), { solveIpcResult });
           }

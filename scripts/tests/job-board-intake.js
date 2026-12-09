@@ -17,7 +17,7 @@ import {
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
 import { boardCapacityReportLine } from '../../shared/electron/ipc/bugReport/boardCapacityLines.js';
 import { boardIntakeCapacity } from '../../shared/electron/ipc/jobs/telemetry.js';
-import { boardRowJudgedByOtherPlan, boardRowMatchedMembers, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
+import { BOARD_INTAKE_LISTINGS_PER_STEP, boardRowJudgedByOtherPlan, boardRowMatchedMembers, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
 import { addBoardDeletedJobKeys, jobAndVariantKeys } from '../../shared/src/utils/jobListingIdentity.js';
 import { markedSteps } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
 
@@ -450,6 +450,45 @@ export default [
         result = await b.step({ streamIds });
         assert.equal(result.done, true);
         assert.deepEqual(b.calls.score.at(-1).titles, ['Engineer 2', 'Engineer 3']);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: a step counts only the listings it judged, not the one it stopped at and left for the next step',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir);
+        const search = b.emitter();
+        await search.runStarted({ careerSnapshotId: CAREER });
+        await search.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: Array.from({ length: BOARD_INTAKE_LISTINGS_PER_STEP + 10 }, (_, n) => job(n + 1)) });
+        const outcomes = c => c.scored + c.filtered + c.waiting + c.unscored + c.seen + c.applied + c.deleted + c.language + c.role + c.settings;
+        // Stopped by the step's budget: the 121st listing is read next step, not counted now.
+        const first = await b.step();
+        assert.equal(first.done, false);
+        assert.equal(first.counts.read - first.counts.unchanged, BOARD_INTAKE_LISTINGS_PER_STEP);
+        assert.equal(outcomes(first.counts), BOARD_INTAKE_LISTINGS_PER_STEP);
+        const rest = await b.step();
+        assert.equal(rest.done, true);
+        assert.equal(rest.counts.read - rest.counts.unchanged, 10);
+
+        // Stopped by another search's different copy at its first new listing: that search read nothing this step.
+        const first2 = b.emitter('run-a', 'search-2');
+        const second2 = b.emitter('run-b', 'search-3');
+        await first2.runStarted({ careerSnapshotId: CAREER });
+        await second2.runStarted({ careerSnapshotId: CAREER });
+        await first2.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: [job(500)] });
+        await second2.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: [job(500, { snippet: `${LONG} Edited.` })] });
+        const split = await b.step({ streamIds: ['search-2', 'search-3'] });
+        assert.equal(split.done, false);
+        assert.deepEqual([split.counts.read, split.counts.unchanged, outcomes(split.counts)], [1, 0, 1]);
+
+        // Stopped by the step's budget at the next search's first listing: only the one judged is counted.
+        await first2.page({ sourceId: 'indeed', queryIndex: 0, page: 2, jobs: [job(501)] });
+        await second2.page({ sourceId: 'indeed', queryIndex: 0, page: 2, jobs: [job(502)] });
+        const capped = await b.step({ streamIds: ['search-2', 'search-3'], listingsPerStep: 1 });
+        assert.equal(capped.done, false);
+        assert.deepEqual([capped.counts.read - capped.counts.unchanged, outcomes(capped.counts)], [1, 1]);
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },

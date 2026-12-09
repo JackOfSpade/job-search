@@ -411,6 +411,44 @@ export default [
     },
   },
   {
+    name: 'claude task worker: an answer from a call begun before a usage limit keeps the pause and its code',
+    async run() {
+      let releaseA;
+      let bTries = 0;
+      const { worker, state } = harness({
+        concurrency: 2,
+        entries: [entry('a'), entry('b')],
+        runStage: ({ text }, st) => {
+          if (text === 'prompt a') return new Promise(resolve => { releaseA = () => resolve(answer); });
+          bTries += 1;
+          if (bTries > 1) return answer;
+          // The limit lands a little after call a began.
+          st.clock += 5;
+          throw Object.assign(new Error('CLAUDE_USAGE_LIMIT'), { code: 'CLAUDE_USAGE_LIMIT' });
+        },
+      });
+      worker.start();
+      await settle();
+      assert.equal(state.stages.length, 2, 'both calls started together');
+      assert.equal(worker.status().pauseCode, 'CLAUDE_USAGE_LIMIT');
+      releaseA();
+      await settle();
+      assert.equal(state.submits.some(submit => submit.requestId === 'a'), true, 'the earlier call\'s answer is still used');
+      assert.equal(worker.status().paused, true, 'the limit still holds the work');
+      assert.equal(worker.status().pauseCode, 'CLAUDE_USAGE_LIMIT', 'the reason is not lost');
+      assert.equal(claudeTaskStatusView(worker.status()).paused, true, 'the dock still shows the pause');
+      assert.equal(state.stages.length, 2, 'nothing new started during the pause');
+      // After the wait, an answer from a call begun after the pause ends it as before.
+      state.clock += 11 * 60_000;
+      state.timers.at(-1).fn();
+      await settle();
+      assert.equal(bTries, 2, 'b is asked again after the wait');
+      assert.equal(worker.status().paused, false);
+      assert.equal(worker.status().pauseCode, null);
+      assert.equal(claudeTaskStatusView(worker.status()).paused, false);
+    },
+  },
+  {
     name: 'claude task worker: a usage limit that switched accounts re-runs the request at once, without pausing',
     async run() {
       let tries = 0;

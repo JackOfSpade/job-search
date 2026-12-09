@@ -411,8 +411,16 @@ export function useCoordinatorRun({
       if (solveUnavailable) {
         EventLogger.error(`[JobCoordinator][${id}] Paused run ${runId} has no sealed listings for Solve: ${result.parentSealReason || 'unknown'}`);
       }
+      // Recorded per run so Auto-Solve does not press Solve on a run whose
+      // every Solve would be refused, and so the bug report can name the
+      // failed seal instead of showing it as a no-progress stall.
+      const sealReason = typeof result.parentSealReason === 'string' && /^[a-z0-9-]{1,64}$/.test(result.parentSealReason)
+        ? result.parentSealReason : 'unknown';
+      const solveParentSeal = result.parentSealed === true ? { runId, sealed: true }
+        : solveUnavailable ? { runId, sealed: false, reason: sealReason } : null;
       write({
         ...stagedWrite, hubState: 'sources-ready', pendingJobs: foundJobs, pendingCareerSnapshotId: careerSnapshotId,
+        solveParentSeal,
         ...(solveUnavailable ? { errorMessage: COORDINATOR_SOLVE_UNAVAILABLE_MESSAGE } : {}),
       });
       cards.ensureBlockedSourceCards(blocking, enabledSourceIds);

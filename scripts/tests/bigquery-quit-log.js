@@ -37,7 +37,8 @@ export default [{
       const report = bigQueryQuitLogMarkdown(file);
       assert.match(report, /## BigQuery Saves at Quit/);
       assert.match(report, /job-search · finished in 31500 ms · stores: 1 pushed, 1 failed/);
-      assert.match(report, /`folder:infinite-canvas-shared\/job-streams` · pushed · pushed 3 · deleted 2 · kept 0 · 1200 ms/);
+      assert.match(report, /`folder:infinite-canvas-shared\/job-streams` · pushed · pushed 3 row\(s\) · local files cleared 2 · local files kept 0 · 1200 ms/);
+      assert.match(report, /Nothing in BigQuery is deleted\./, 'the legend says what the counts mean');
       assert.match(report, /`records:ai-usage` · failed: load timed out · 30000 ms/);
       assert.match(report, /log .*pushed 3 rows/);
       assert.equal((fs.statSync(file).mode & 0o777), 0o600, 'private to the user');

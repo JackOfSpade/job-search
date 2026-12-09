@@ -19,6 +19,7 @@ import {
 import { cappedHandoff } from '../../../../shared/electron/ipc/officialPostingService.js';
 import { callLLMText } from '../../../../shared/electron/ipc/llm.js';
 import { withSharedProfileLock } from '../../../../shared/electron/ipc/sharedProfileLock.js';
+import { useSharedBrowser } from '../../../../shared/electron/ipc/sharedBrowserIdleRelease.js';
 import { provideReportSource } from '../../../../shared/electron/ipc/reportSources.js';
 
 const LISTING_PROBE_LOCK_WAIT_MS = 120_000;
@@ -126,12 +127,21 @@ async function pacedLinkedIn(signal, now = Date.now) {
   return abortable(task, signal);
 }
 
-async function singletonPageVisit(url, { signal, job, rules, guest = false }) {
-  const { getStealthBrowser } = await import('../../../../shared/electron/ipc/stealthBrowser.js');
+// Probe visits borrow the shared browser. A recheck that had to start it closes it again once idle
+// (sharedBrowserIdleRelease.js); before that, a Board recheck left a headless Chrome holding the shared profile all session.
+const loadStealth = () => import('../../../../shared/electron/ipc/stealthBrowser.js');
+async function borrowSharedBrowser(stealth, fn) {
+  return useSharedBrowser(stealth || await loadStealth(), fn, { label: 'listing rechecks' });
+}
+
+async function singletonPageVisit(url, { signal, job, rules, guest = false, stealth }) {
+  return borrowSharedBrowser(stealth, getBrowser => singletonPageRead(url, { signal, job, rules, guest, getBrowser }));
+}
+async function singletonPageRead(url, { signal, job, rules, guest, getBrowser }) {
   const { LINKEDIN_LOGIN_WALL_RE } = guest ? await import('../../../../shared/electron/extractors/linkedInPageRules.js') : {};
   let context; let page;
   try {
-    const browser = await abortable(getStealthBrowser(), signal);
+    const browser = await abortable(getBrowser(), signal);
     aborted(signal);
     context = guest ? await abortable(browser.createBrowserContext(), signal) : null;
     page = await abortable(guest ? context.newPage() : browser.newPage(), signal);
@@ -153,10 +163,12 @@ async function defaultLinkedInVisit(url, options) {
   return singletonPageVisit(url, { ...options, guest: true });
 }
 async function defaultZipRecruiterVisit(url, options) {
-  const { getStealthBrowser } = await import('../../../../shared/electron/ipc/stealthBrowser.js');
+  return borrowSharedBrowser(options.stealth, getBrowser => zipRecruiterRead(url, { ...options, getBrowser }));
+}
+async function zipRecruiterRead(url, options) {
   let context; let page;
   try {
-    const browser = await abortable(getStealthBrowser(), options.signal);
+    const browser = await abortable(options.getBrowser(), options.signal);
     context = await abortable(browser.createBrowserContext(), options.signal);
     page = await abortable(context.newPage(), options.signal);
     const response = await abortable(page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }), options.signal);
@@ -288,9 +300,10 @@ async function defaultIndeedVisit(url, { signal, job, rules }) {
   }
 }
 
-async function defaultHtmlFetch(url, options) {
-  const { fetchHtmlClean } = await import('../../../../shared/electron/ipc/stealthBrowser.js');
-  return fetchHtmlClean(url, options);
+async function defaultHtmlFetch(url, { stealth, ...options } = {}) {
+  const module = stealth || await loadStealth();
+  // fetchHtmlClean opens the browser itself; the borrow compares the generation around the whole fetch.
+  return borrowSharedBrowser(module, () => module.fetchHtmlClean(url, options));
 }
 const ruleKeyForHost = kind => GENERIC_HTML_HOSTS.has(kind) ? 'generic' : kind;
 
@@ -308,6 +321,8 @@ export function createListingLivenessProbe({
   paceLinkedIn = pacedLinkedIn,
   rulesFor = key => LISTING_LIVENESS_RULES[key], now = Date.now,
   lockWaitMs = LISTING_PROBE_LOCK_WAIT_MS, visitMs = LISTING_PROBE_VISIT_MS,
+  // The stealth browser module the default visits borrow; tests pass a stand-in.
+  stealth,
 } = {}) {
   if (!job || typeof job !== 'object') throw new TypeError('Listing probe requires a job.');
   async function probe(url, { signal } = {}) {
@@ -331,13 +346,13 @@ export function createListingLivenessProbe({
         try {
           const ruleKey = ruleKeyForHost(kind);
           const rules = rulesFor(ruleKey) || LISTING_LIVENESS_RULES[ruleKey];
-          const options = { signal: visit.signal, job, rules };
+          const options = { signal: visit.signal, job, rules, ...(stealth ? { stealth } : {}) };
           let raw;
           if (kind === 'linkedin') raw = await visitLinkedIn(url, options);
           else if (kind === 'indeed') raw = await visitIndeed(url, options);
           else if (kind === 'ziprecruiter') raw = await visitZipRecruiter(url, options);
           else raw = await abortable((kind === 'dice' ? fetchDiceHtml : fetchGenericHtml)(url,
-            { signal: visit.signal, timeoutMs: 55_000 }), visit.signal);
+            { signal: visit.signal, timeoutMs: 55_000, ...(stealth ? { stealth } : {}) }), visit.signal);
           aborted(visit.signal);
           if (raw?.unknown) return unknown(raw.unknown);
           if (kind === 'dice' || GENERIC_HTML_HOSTS.has(kind)) {

@@ -408,7 +408,7 @@ export default [
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   } },
   { name: 'renderer recovery: a crash offers one reload and respects cancellation, closing and quit', async run() {
-    for (const action of ['reload', 'cancel', 'close', 'quit', 'clean-exit']) {
+    for (const action of ['reload', 'cancel', 'close', 'quit', 'clean-exit', 'quit-killed', 'quit-crashed']) {
       const wc = new EventEmitter(); let destroyed = false; let quitting = false;
       const win = { webContents: wc, isDestroyed: () => destroyed };
       let resolveDialog; let dialogs = 0; let reloads = 0; let records = 0;
@@ -416,6 +416,17 @@ export default [
         isQuitting: () => quitting, record: () => records++, reload: async () => reloads++,
         showMessageBox: async () => { dialogs++; return new Promise(resolve => { resolveDialog = resolve; }); },
       });
+      if (action === 'quit-killed' || action === 'quit-crashed') {
+        // The app's own quit teardown kills the renderer (SIGTERM, exit 15):
+        // no crash receipt. A real crash during the quit is still recorded.
+        quitting = true;
+        wc.emit('render-process-gone', {}, { reason: action === 'quit-killed' ? 'killed' : 'crashed', exitCode: action === 'quit-killed' ? 15 : 11 });
+        await new Promise(resolve => setImmediate(resolve));
+        assert(dialogs === 0, 'quitting must not show the recovery dialog');
+        if (action === 'quit-killed') assert(records === 0 && !hasStoppedRenderer(win), 'a quit teardown kill is not a crash');
+        else assert(records === 1 && hasStoppedRenderer(win), 'a real crash during quit must still be recorded');
+        detach(); continue;
+      }
       wc.emit('render-process-gone', {}, { reason: action === 'clean-exit' ? 'clean-exit' : 'oom' });
       if (action === 'clean-exit') { assert(dialogs === 0 && records === 0); detach(); continue; }
       wc.emit('render-process-gone', {}, { reason: 'oom' });

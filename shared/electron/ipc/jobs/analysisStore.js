@@ -740,13 +740,89 @@ function jobAnalysisSnapshotWithDeduplicatedPreferenceAudits(persisted) {
   };
 }
 
+// A search snapshot keeps the score-ready rows in `jobs` and the whole
+// pre-evidence-filter universe in `descriptionRecoveryJobs` (Solve needs it).
+// The recovery pool is a superset of `jobs`, so on a large run nearly every
+// listing, full description included, is written twice: a 7,289-row Coordinator
+// pause seal reached ~104 MB per array and was refused at the 128 MiB limit,
+// leaving its paused sources with no sealed parent for Solve. The size ladder
+// may store a recovery row that is byte-identical to a `jobs` row as a pointer
+// to that row; every snapshot read restores the full row before any caller sees
+// it. The array keeps its length, so bounded readers that only count recovery
+// rows (report metadata, checkpoint metadata, bug reports) stay correct.
+const DESCRIPTION_RECOVERY_JOB_REF = 'sameAsJobsIndex';
+const DESCRIPTION_RECOVERY_JOBS_DEDUPLICATED_FLAG = 'descriptionRecoveryJobsDeduplicated';
+
+function isDescriptionRecoveryJobRef(row) {
+  return isPlainJsonObject(row)
+    && Object.keys(row).length === 1
+    && Object.hasOwn(row, DESCRIPTION_RECOVERY_JOB_REF);
+}
+
+function jobAnalysisSnapshotWithDeduplicatedDescriptionRecoveryJobs(persisted) {
+  const jobs = persisted?.jobs;
+  const recovery = persisted?.descriptionRecoveryJobs;
+  if (!Array.isArray(jobs) || jobs.length === 0 || !Array.isArray(recovery) || recovery.length === 0) return null;
+  if (Object.hasOwn(persisted, DESCRIPTION_RECOVERY_JOBS_DEDUPLICATED_FLAG)) return null;
+  // A stored row already shaped like a pointer would be misread on restore.
+  // No real listing has this shape; skip the step rather than guess.
+  if (recovery.some(isDescriptionRecoveryJobRef)) return null;
+  // Match on the exact serialized row, held only as a digest so this step
+  // never keeps a second ~100 MB copy of the pool in memory at once.
+  const digest = text => crypto.createHash('sha1').update(text, 'utf8').digest('base64');
+  const indexByDigest = new Map();
+  jobs.forEach((job, index) => {
+    if (!isPlainJsonObject(job)) return;
+    const key = digest(JSON.stringify(job));
+    if (!indexByDigest.has(key)) indexByDigest.set(key, index);
+  });
+  let deduplicated = 0;
+  const nextRecovery = recovery.map((row) => {
+    if (!isPlainJsonObject(row)) return row;
+    const text = JSON.stringify(row);
+    const index = indexByDigest.get(digest(text));
+    // Confirm byte equality rather than trusting the digest alone.
+    if (index === undefined || JSON.stringify(jobs[index]) !== text) return row;
+    deduplicated += 1;
+    return { [DESCRIPTION_RECOVERY_JOB_REF]: index };
+  });
+  if (deduplicated === 0) return null;
+  return {
+    ...persisted,
+    [DESCRIPTION_RECOVERY_JOBS_DEDUPLICATED_FLAG]: true,
+    descriptionRecoveryJobs: nextRecovery,
+  };
+}
+
+function restoreDeduplicatedDescriptionRecoveryJobs(snapshot) {
+  if (!Object.hasOwn(snapshot, DESCRIPTION_RECOVERY_JOBS_DEDUPLICATED_FLAG)) return snapshot;
+  const { [DESCRIPTION_RECOVERY_JOBS_DEDUPLICATED_FLAG]: flag, ...rest } = snapshot;
+  if (flag !== true || !Array.isArray(rest.jobs) || !Array.isArray(rest.descriptionRecoveryJobs)) {
+    throw new SyntaxError('Saved job analysis has an unreadable description recovery de-duplication record.');
+  }
+  const descriptionRecoveryJobs = rest.descriptionRecoveryJobs.map((row) => {
+    if (!isDescriptionRecoveryJobRef(row)) return row;
+    const ref = row[DESCRIPTION_RECOVERY_JOB_REF];
+    const job = Number.isSafeInteger(ref) && ref >= 0 && ref < rest.jobs.length ? rest.jobs[ref] : null;
+    if (!isPlainJsonObject(job)) throw new SyntaxError('Saved job analysis has a description recovery row that points at no saved job.');
+    // A deep copy: before the write the two arrays held independent rows, so
+    // a reader mutating a recovery row must not change the score-ready row.
+    return structuredClone(job);
+  });
+  return { ...rest, descriptionRecoveryJobs };
+}
+
 // Every reader of a written snapshot artifact (current, success generations,
 // description-recovery checkpoints) passes the parsed JSON through here, so a
 // de-duplicated file reads back exactly as the snapshot that was saved. A flag
 // with an unresolvable pointer means the file is malformed: fail like a parse
 // error rather than hand callers audits with missing assessments.
-export function restoreJobAnalysisSnapshotAfterRead(snapshot) {
-  if (!isPlainJsonObject(snapshot) || !Object.hasOwn(snapshot, PREFERENCE_AUDITS_DEDUPLICATED_FLAG)) return snapshot;
+export function restoreJobAnalysisSnapshotAfterRead(parsed) {
+  if (!isPlainJsonObject(parsed)) return parsed;
+  // Recovery rows first: the preference-audit restore below reads only `jobs`,
+  // which this step never changes, so the order is not load-bearing.
+  const snapshot = restoreDeduplicatedDescriptionRecoveryJobs(parsed);
+  if (!Object.hasOwn(snapshot, PREFERENCE_AUDITS_DEDUPLICATED_FLAG)) return snapshot;
   const { [PREFERENCE_AUDITS_DEDUPLICATED_FLAG]: flag, ...rest } = snapshot;
   const evaluation = rest.preferenceEvaluation;
   if (flag !== true || !Array.isArray(rest.jobs) || !isPlainJsonObject(evaluation) || !Array.isArray(evaluation.audits)) {
@@ -766,7 +842,8 @@ function parseJobAnalysisSnapshotText(text) {
 }
 
 // Size ladder, lossless steps first: pretty JSON, then compact JSON, then
-// compact JSON with the duplicated preference assessments stored once. Only
+// compact JSON with recovery rows that repeat a `jobs` row stored as pointers,
+// then also with the duplicated preference assessments stored once. Only
 // then the existing lossy step (omit preview batch jobs). Only throw when
 // none fits.
 function prepareJobAnalysisSnapshotForWrite(snapshot, { maxBytes = MAX_JOB_ANALYSIS_ARTIFACT_BYTES } = {}) {
@@ -781,7 +858,13 @@ function prepareJobAnalysisSnapshotForWrite(snapshot, { maxBytes = MAX_JOB_ANALY
   serialized = null;
   let smallest = { snapshot: persisted, serialized: serializeJobAnalysisSnapshotText(persisted, { compact: true }) };
   if (fits(smallest.serialized)) return smallest;
-  const deduplicated = jobAnalysisSnapshotWithDeduplicatedPreferenceAudits(persisted);
+  const recoveryDeduplicated = jobAnalysisSnapshotWithDeduplicatedDescriptionRecoveryJobs(persisted);
+  if (recoveryDeduplicated) {
+    smallest = null;
+    smallest = { snapshot: recoveryDeduplicated, serialized: serializeJobAnalysisSnapshotText(recoveryDeduplicated, { compact: true }) };
+    if (fits(smallest.serialized)) return smallest;
+  }
+  const deduplicated = jobAnalysisSnapshotWithDeduplicatedPreferenceAudits(smallest.snapshot);
   if (deduplicated) {
     smallest = null;
     smallest = { snapshot: deduplicated, serialized: serializeJobAnalysisSnapshotText(deduplicated, { compact: true }) };

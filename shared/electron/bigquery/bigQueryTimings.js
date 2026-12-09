@@ -84,9 +84,12 @@ const ms = value => (value === null || value === undefined ? '—' : `${value} m
 const mb = value => (value === null || value === undefined ? '' : ` · ${(value / 1e6).toFixed(2)} MB processed`);
 const clock = at => { try { return new Date(at).toISOString().slice(11, 19); } catch { return '—'; } };
 
-function quantile(sorted, q) {
-  if (!sorted.length) return null;
-  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+// A true median: with an even count it averages the two middle runs. Picking the upper middle
+// run instead made a 2-run tag show its slowest run as both "median" and "max", hiding the fast one.
+function median(sorted) {
+  const n = sorted.length;
+  if (!n) return null;
+  return n % 2 ? sorted[(n - 1) / 2] : Math.round((sorted[n / 2 - 1] + sorted[n / 2]) / 2);
 }
 
 /** The bug-report section. Empty when this process never waited on BigQuery. */
@@ -124,7 +127,7 @@ export function bigQueryTimingsMarkdown(snapshot = bigQueryTimings()) {
       lines.push(`- Queries (last ${runs.length}; each is a job create, a status read and a results read):`);
       for (const [tag, entry] of [...byTag].sort((a, b) => b[1].n - a[1].n)) {
         const sorted = [...entry.times].sort((a, b) => a - b);
-        lines.push(`    - ${tag}: ${entry.n}× · median ${ms(quantile(sorted, 0.5))} · max ${ms(sorted[sorted.length - 1] ?? null)}${mb(entry.bytes)}${entry.failed ? ` · ${entry.failed} failed` : ''}`);
+        lines.push(`    - ${tag}: ${entry.n}× · min ${ms(sorted[0] ?? null)} · median ${ms(median(sorted))} · max ${ms(sorted[sorted.length - 1] ?? null)}${mb(entry.bytes)}${entry.failed ? ` · ${entry.failed} failed` : ''}`);
       }
     }
     return `${lines.join('\n')}\n`;

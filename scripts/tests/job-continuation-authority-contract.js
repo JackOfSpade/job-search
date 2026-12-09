@@ -496,6 +496,20 @@ export async function runCoordinatorPauseSealContract() {
     // A second Solve on the same run begins against the updated parent.
     const again = await beginJobContinuation(canvasFilePath, { ...identity, sourceId: 'indeed', now: Date.now() + 2 });
     assert.equal(again.ok, true, `a later Solve on the same paused run begins: ${JSON.stringify(again)}`);
+
+    // Report 2026-12-09: a later run under the same authority whose own pause
+    // seal failed (artifact-too-large) left only the earlier run's sealed
+    // artifacts in the slots. Its Solve was refused as "parent-artifact-
+    // mismatch", which the card treats as worth retrying. It is unsealed.
+    const laterRunId = 'coordinator-run-2';
+    await startRun(canvasFilePath, {
+      runId: laterRunId, startedAt: Date.now(), nodeId, careerSnapshotId, profileFingerprint: 'c'.repeat(64),
+      sourceIds: ['linkedin', 'indeed'], operationAuthority,
+    });
+    const laterUnsealed = await beginJobContinuation(canvasFilePath, { ...identity, parentRunId: laterRunId, now: Date.now() + 3 });
+    assert.equal(laterUnsealed.ok, false);
+    assert.equal(laterUnsealed.reason, 'parent-artifact-unsealed',
+      `an unsealed run over an earlier run's seal is reported unsealed: ${JSON.stringify(laterUnsealed)}`);
   } finally {
     if (execution?.leaseToken) releaseJobContinuationExecution(execution.intent.intentId, execution.leaseToken, sender);
     await fs.rm(dir, { recursive: true, force: true });

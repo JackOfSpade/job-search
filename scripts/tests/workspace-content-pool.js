@@ -329,20 +329,48 @@ export default [
     noteMainStep('intake:evaluate', t + 750);
     noteMainStep('not a step/with path', t + 760);
     assert.equal(mainStallTick(t + 800), 500);
-    // A stall with no new mark: the step entered last is still the one running.
+    // A stall with no new mark: the step entered last is still the one running,
+    // even after another request starts and ends beside it.
+    noteMainRequest('save-workspace', true);
+    noteMainRequest('save-workspace', false);
     assert.equal(mainStallTick(t + 1_300), 400);
     noteMainRequest('board-intake-step', false);
     assert.equal(mainStallTick(t + 1_400), 0);
     const report = performanceDiagnosticsMarkdown();
     assert.ok(report.includes('500 ms · during: board-intake-step · longest stretch: 520 ms after step intake:save'), report);
-    assert.ok(report.includes('400 ms · during: board-intake-step · longest stretch: 500 ms after step intake:evaluate'), report);
+    assert.ok(report.includes('400 ms · during: board-intake-step, save-workspace · longest stretch: 500 ms after step intake:evaluate'), report);
     assert.match(report, /longest stretch most often after step: [^\n]*intake:evaluate 1[^\n]*intake:save 1/u);
     assert.ok(!/with path|not a step/u.test(report), 'only code step labels are recorded');
-    // A request that marks nothing is reported as before.
-    noteSystemSleep(false, t + 10_000);
+    // Report 2026-12-09: once the marking request ended, its last step was blamed for
+    // every later stall, hours later and in other requests. A request that marks
+    // nothing, and a stall with no request, name no step and add to no step's count.
+    assert.equal(mainStallTick(t + 1_500), 0);
     noteMainRequest('save-workspace', true);
-    assert.equal(mainStallTick(t + 10_700), 600);
+    assert.equal(mainStallTick(t + 2_200), 600);
     noteMainRequest('save-workspace', false);
-    assert.match(performanceDiagnosticsMarkdown(), /600 ms · during: save-workspace · heap \d+ MB\n/u, 'no step is claimed when none was marked');
+    assert.equal(mainStallTick(t + 2_300), 0);
+    assert.equal(mainStallTick(t + 2_700), 300);
+    const later = performanceDiagnosticsMarkdown();
+    assert.match(later, /600 ms · during: save-workspace · heap \d+ MB\n/u, 'no step is claimed when none was marked');
+    assert.match(later, /300 ms · during: no app request(?: · heap \d+ MB)?\n/u, 'a stall with nothing running names no step');
+    // Other test files record real stalls into the same counters in a full run,
+    // so check only that these two steps were not counted again.
+    const stepTotals = later.split('\n').find(l => l.includes('most often after step')) || '';
+    assert.match(stepTotals, /after step: [^\n]*\bintake:evaluate 1\b/u, stepTotals);
+    assert.match(stepTotals, /after step: [^\n]*\bintake:save 1\b/u, `later stalls do not raise the step totals: ${stepTotals}`);
+  } },
+  { name: 'PERF keeps the last step of a request that ended inside the stalled window', run() {
+    // A stall is seen at the next tick, after the request has already ended and while its
+    // reply is copied: that window still credits the request's last step; the next does not.
+    const t = 6_000_000_000;
+    noteSystemSleep(false, t);
+    noteMainRequest('board-intake-step', true);
+    noteMainStep('intake:reply', t + 20);
+    noteMainRequest('board-intake-step', false);
+    assert.equal(mainStallTick(t + 400), 300);
+    assert.equal(mainStallTick(t + 900), 400);
+    const report = performanceDiagnosticsMarkdown();
+    assert.match(report, /300 ms · during: board-intake-step · longest stretch: 380 ms after step intake:reply/u, report);
+    assert.match(report, /400 ms · during: no app request(?: · heap \d+ MB)?\n/u, 'the following stall names no step');
   } },
 ];

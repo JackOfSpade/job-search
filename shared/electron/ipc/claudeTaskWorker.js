@@ -476,6 +476,9 @@ export function createClaudeTaskWorker({
   }
 
   async function serve(entry, controller) {
+    // When this attempt began: an answer from a call that was already running when a pause began
+    // says nothing about whether the provider works now (see the success branch below).
+    const attemptStartedAt = now();
     const profile = profileFor(entry.task);
     // The profile's tools decide the search: Parallel's MCP tools, Claude's built-in web tools, or
     // neither. Only a Parallel web task waits on Parallel; the built-in-web task named in
@@ -543,8 +546,13 @@ export function createClaudeTaskWorker({
       : { at: new Date(now()).toISOString(), task: entry.task, model: reply.model, effort: profile.effort, usage: reply.usage, costUsd: reply.costUsd, provider });
     claudeAttempts.delete(entry.requestId);
     failures.delete(entry.requestId);
-    if (provider === 'claude' || pauseCode === OFFLOAD_CREDIT_CODE) {
-      // An answer proves its provider is usable again, which is what ends a pause notice.
+    if ((provider === 'claude' || pauseCode === OFFLOAD_CREDIT_CODE) && (pausedAt === null || attemptStartedAt > pausedAt)) {
+      // An answer proves its provider is usable again, which is what ends a pause notice. Only an
+      // attempt that started at or after the pause counts: with several calls at once, one begun
+      // before a usage limit can still answer after it, and clearing the code then left the worker
+      // holding work with no reason shown. Ending the pause clears pausedUntil too, as Resume does,
+      // so the code and the hold never disagree; pump() runs again when this call settles.
+      pausedUntil = 0;
       pauseCode = null;
       pausedAt = null;
       activity.setPause(false, null);

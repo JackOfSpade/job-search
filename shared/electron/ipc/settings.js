@@ -84,6 +84,36 @@ export function decryptSecret(stored) {
   return result;
 }
 
+// The FIRST decrypt in a process makes macOS read the "Safe Storage" key from
+// the Keychain. Through the sync decryptString above that read runs on the
+// main thread, and it was first reached inside the first search's gather
+// start: the whole app process froze for about 4 s while a run began (every
+// IPC reply waited). Decrypting the stored secrets once at startup through
+// the async API does that Keychain read off the main thread and fills
+// decryptCache, so the search's sync getters (getJobsSettings/getDiceApiKey)
+// only hit the cache. The sync path stays as the fallback for a cache miss.
+//
+// A failed async decrypt is deliberately NOT cached as '' (unlike the sync
+// path): the async encryptor can be unavailable where the sync one works, and
+// caching '' would hide a good credential for the rest of the session. A miss
+// just leaves the sync path to give the authoritative answer later.
+export async function warmSecretCache() {
+  if (typeof safeStorage?.decryptStringAsync !== 'function') return;
+  const jobs = tryGetStore()?.get('jobs') || {};
+  for (const key of JOBS_SECRET_KEYS) {
+    const stored = jobs[key];
+    if (typeof stored !== 'string' || !stored.startsWith(ENC_PREFIX) || decryptCache.has(stored)) continue;
+    try {
+      const out = await safeStorage.decryptStringAsync(Buffer.from(stored.slice(ENC_PREFIX.length), 'base64'));
+      // Electron resolves { shouldReEncrypt, result }, not a bare string.
+      const plain = typeof out === 'string' ? out : out?.result;
+      if (typeof plain === 'string' && !decryptCache.has(stored)) decryptCache.set(stored, plain);
+    } catch (err) {
+      logger.warn(`[Settings] Startup decrypt of ${key} failed; it will be decrypted on first use:`, err?.message || err);
+    }
+  }
+}
+
 function encryptSectionSecrets(keys, obj) {
   if (!obj || typeof obj !== 'object') return obj;
   const out = { ...obj };

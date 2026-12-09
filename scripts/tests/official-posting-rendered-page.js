@@ -332,6 +332,10 @@ export default [
       await read(inUse);
       assert.equal(await releaseOfficialPostingBrowserIfIdle(), false);
       assert.equal(inUse.state.closed, 0);
+      // A blocked release is still owed and goes through once the other work is done.
+      inUse.state.blocker = null;
+      assert.equal(await releaseOfficialPostingBrowserIfIdle(), true);
+      assert.equal(inUse.state.closed, 1);
       const replaced = fakeStealth();
       await read(replaced);
       replaced.state.generation += 1;

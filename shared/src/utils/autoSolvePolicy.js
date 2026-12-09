@@ -26,6 +26,10 @@
 //   counting as no-progress, but counts as a press that could not start; one
 //   awaiting a Resume parks as "Needs you". Legacy records saved as
 //   failed/recovery-not-ready are re-pressed, keeping their counters.
+// - A press the host refused before any work ran (the card's `refusalCode`)
+//   is a press that could not start, never a no-progress pass. A refusal no
+//   retry can fix (outcome `solve-unavailable`: the run's listings were not
+//   sealed for Solve) parks the source as "Needs you" at once (2026-12-09).
 import {
   AUTOMATIC_DESCRIPTION_SOLVE_CODES, AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS,
   canAttemptJobSourceResolve, hardBlockRetryWaitMs, isJobSourceWarningGating,
@@ -132,6 +136,20 @@ export function autoSolveAfterSolve({
   if (outcome === 'needs-person' || outcome === 'login-unverified' || outcome === 'login-failed' || outcome === 'login-unavailable') {
     return { ...base, state: 'needs-you', reason: outcome };
   }
+  // Every Solve on this run is refused the same way, by hand too: the person
+  // finishes with the listings gathered or skips the source.
+  if (outcome === 'solve-unavailable') return { ...base, state: 'needs-you', reason: 'solve-unavailable' };
+  if (outcome === 'failed' && typeof extra?.refusalCode === 'string' && extra.refusalCode) {
+    // The host refused the press before anything ran: it could not start, so
+    // it counts toward idle and keeps the no-progress streak as it was.
+    const noProgress = Number(sourceState?.noProgress) || 0;
+    const lastRemaining = Number.isFinite(sourceState?.lastRemaining) ? sourceState.lastRemaining : undefined;
+    return {
+      ...base, state: 'waiting', reason: 'repeat-wait', retryAt: now + autoSolveRepeatWaitMs(noProgress), noProgress,
+      idle: (Number(sourceState?.idle) || 0) + 1,
+      ...(lastRemaining !== undefined ? { lastRemaining } : {}),
+    };
+  }
   const guidance = extra?.recoveryGuidance || null;
   // The explicit recommendation wins over a stall flag raised in the same pass.
   if (guidance?.recommendation === 'skip') return { ...base, state: 'skipping', reason: 'recommended-skip', skip: true };
@@ -199,6 +217,9 @@ export function autoSolvePressHistory(previous, { outcome, detail = {}, after = 
     outcome: historyCode(outcome) || 'other',
     state: historyCode(after.state) || 'other',
     ...(historyCode(after.reason) ? { reason: after.reason } : {}),
+    // The host's begin refusal, so a report can tell a press that never
+    // started (and why) from one that ran and recovered nothing.
+    ...(historyCode(detail?.refusalCode) ? { refused: detail.refusalCode } : {}),
     ...(historyCount(detail?.remainingBlockedCount) != null ? { remaining: historyCount(detail.remainingBlockedCount) } : {}),
     ...(historyCount(detail?.solveProgress?.recovered) != null ? { recovered: historyCount(detail.solveProgress.recovered) } : {}),
     ...(guidance?.stalled === true ? { stalled: true } : {}),

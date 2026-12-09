@@ -226,6 +226,27 @@ const NEXT_ACTION_TEXT = {
  * recorded outcome, and what the driver will do next with the warnings as
  * saved. Answers "is it looping, and will it try again?" without the UI.
  */
+/**
+ * Whether the current run's listings were sealed for Solve when it paused.
+ * Not sealed means every Solve on the run is refused at begin, so a source
+ * left "needs you" or "stalled" there is not a platform that made no progress.
+ */
+export function solveParentSealLines(data) {
+  const seal = data?.solveParentSeal;
+  const runId = data?.jobRunId || null;
+  if (seal && typeof seal === 'object' && seal.runId && seal.runId === runId) {
+    return [seal.sealed === true
+      ? `  - Solve parent for run ${digest(runId)}: sealed (Solve can begin).`
+      : `  - Solve parent for run ${digest(runId)}: NOT sealed (\`${safeCode(seal.reason || 'unknown')}\`) — every Solve on this run is refused at begin, by hand too; Finish with listings gathered or Skip.`];
+  }
+  // Records saved before the seal was recorded: the paused card's error is
+  // the only trace (its text is not printed).
+  if (data?.hubState === 'sources-ready' && typeof data?.errorMessage === 'string' && data.errorMessage) {
+    return ['  - Solve parent: no seal record for this run · Coordinator error shown on card: yes.'];
+  }
+  return [];
+}
+
 export function autoSolveLines(data, now = Date.now()) {
   const record = data?.autoSolve;
   if (!record || typeof record !== 'object') return ['  - Auto-Solve: no record on this Coordinator.'];
@@ -242,11 +263,11 @@ export function autoSolveLines(data, now = Date.now()) {
     let next = { action: 'done' };
     try { next = record.stopped ? { action: 'done' } : autoSolveNextAction(warning, entry, now, { startedAt: record.startedAt }); } catch { next = { action: 'unknown' }; }
     const presses = Number.isFinite(entry.presses) ? entry.presses : 0;
-    lines.push(`    - \`${safeCode(sourceId)}\`: state ${safeCode(entry.state || 'none')}${entry.reason ? ` (${safeCode(entry.reason)})` : ''} · presses ${presses}${Number.isFinite(entry.noProgress) ? ` · no-progress streak ${entry.noProgress}` : ''}${Number.isFinite(entry.idle) && entry.idle > 0 ? ` · could-not-start streak ${entry.idle}` : ''}${Number.isFinite(entry.unmeasured) && entry.unmeasured > 0 ? ` · unmeasured streak ${entry.unmeasured}` : ''} · warning ${warning ? `\`${safeCode(warning.code)}\` gating` : 'none gating'} · updated ${timestamp(entry.updatedAt)}${Number.isFinite(entry.retryAt) ? ` · retry at ${timestamp(entry.retryAt)}` : ''} · next: ${record.stopped ? 'nothing (Auto-Solve stopped)' : (next.action === 'done' && warning ? 'nothing more: left for you on its card (Solve or Skip by hand)' : (NEXT_ACTION_TEXT[next.action] || safeCode(next.action)))}${next.reason ? ` (${safeCode(next.reason)})` : ''}.`);
+    lines.push(`    - \`${safeCode(sourceId)}\`: state ${safeCode(entry.state || 'none')}${entry.reason ? ` (${safeCode(entry.reason)})` : ''} · presses ${presses}${Number.isFinite(entry.noProgress) ? ` · no-progress streak ${entry.noProgress}` : ''}${Number.isFinite(entry.idle) && entry.idle > 0 ? ` · could-not-start streak ${entry.idle}` : ''}${Number.isFinite(entry.unmeasured) && entry.unmeasured > 0 ? ` · unmeasured streak ${entry.unmeasured}` : ''} · warning ${warning ? `\`${safeCode(warning.code)}\` gating` : 'none gating'} · updated ${timestamp(entry.updatedAt)}${Number.isFinite(entry.retryAt) ? ` · retry at ${timestamp(entry.retryAt)}` : ''} · next: ${record.stopped ? 'nothing (Auto-Solve stopped)' : (next.action === 'done' && warning ? (entry.reason === 'solve-unavailable' ? 'nothing more: Solve is refused on this run, by hand too; left for you to Finish with listings gathered or Skip' : 'nothing more: left for you on its card (Solve or Skip by hand)') : (NEXT_ACTION_TEXT[next.action] || safeCode(next.action)))}${next.reason ? ` (${safeCode(next.reason)})` : ''}.`);
     const history = Array.isArray(entry.history) ? entry.history.slice(-8) : [];
     if (history.length === 0 && presses > 0) lines.push('      - Per-press outcomes: not recorded (pressed before this was recorded).');
     for (const press of history) {
-      lines.push(`      - ${timestamp(press?.at)} · ${safeCode(press?.outcome)} → ${safeCode(press?.state)}${press?.reason ? ` (${safeCode(press.reason)})` : ''}${Number.isFinite(press?.remaining) ? ` · blocked queries left ${press.remaining}` : ''}${Number.isFinite(press?.recovered) ? ` · recovered ${press.recovered}` : ''}${press?.stalled === true ? ' · backend: no progress' : ''}${press?.recommendation ? ` · backend recommends ${safeCode(press.recommendation)}` : ''}`);
+      lines.push(`      - ${timestamp(press?.at)} · ${safeCode(press?.outcome)} → ${safeCode(press?.state)}${press?.reason ? ` (${safeCode(press.reason)})` : ''}${press?.refused ? ` · refused at begin \`${safeCode(press.refused)}\`` : ''}${Number.isFinite(press?.remaining) ? ` · blocked queries left ${press.remaining}` : ''}${Number.isFinite(press?.recovered) ? ` · recovered ${press.recovered}` : ''}${press?.stalled === true ? ' · backend: no progress' : ''}${press?.recommendation ? ` · backend recommends ${safeCode(press.recommendation)}` : ''}`);
     }
   }
   return lines;
@@ -292,6 +313,7 @@ export function buildJobCoordinatorReport(nodes, edges, evidence = null, { now =
       }
     }
     lines.push(...savingsLines(data.lastRunSavings));
+    lines.push(...solveParentSealLines(data));
     lines.push(...autoSolveLines(data, now));
     if (!run) {
       lines.push('  - Stream: evidence not collected for this report.');

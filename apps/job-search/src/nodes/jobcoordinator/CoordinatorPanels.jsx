@@ -78,6 +78,9 @@ function AutoSolveStatus({ autoSolve, warnings, now }) {
         const entry = record.sources?.[sourceId] || null;
         const state = entry?.state || (record.stopped ? null : 'pending');
         let label = state ? (AUTO_SOLVE_STATE_LABELS[state] || state) : 'left for you';
+        // Solve is refused on this run (its listings were not sealed): a
+        // press by hand fails the same way, so name what does work.
+        if (state === 'needs-you' && entry?.reason === 'solve-unavailable') label = 'cannot be solved on this run — Finish or Skip';
         if (state === 'waiting' && Number.isFinite(entry?.retryAt)) {
           const minutes = Math.max(1, Math.ceil((entry.retryAt - now) / 60_000));
           label = entry.reason === 'repeat-wait'

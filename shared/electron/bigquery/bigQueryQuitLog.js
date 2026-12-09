@@ -142,7 +142,7 @@ const iso = at => (Number.isFinite(at) ? new Date(at).toISOString() : '?');
 export function bigQueryQuitLogMarkdown(file, { quits: maxQuits = 5, linesPerQuit = 12 } = {}) {
   try {
     const groups = groupBigQueryQuits(readBigQueryQuitLog(file)).slice(-maxQuits).reverse();
-    const lines = ['', '## BigQuery Saves at Quit', `> The save to BigQuery that runs while the app quits, from \`${QUIT_LOG_FILE}\` in this app's data folder (the logger above does not outlive a quit). Newest quit first; at most ${QUIT_LOG_MAX_QUITS} quits are kept. A quit with no end line stopped before its save finished.`];
+    const lines = ['', '## BigQuery Saves at Quit', `> The save to BigQuery that runs while the app quits, from \`${QUIT_LOG_FILE}\` in this app's data folder (the logger above does not outlive a quit). Newest quit first; at most ${QUIT_LOG_MAX_QUITS} quits are kept. A quit with no end line stopped before its save finished. Per store: pushed = rows sent to BigQuery (deletion markers included); local files cleared = local copies removed after BigQuery confirmed it holds them (a store still in use reads them back at the next start); local files kept = local copies left in place, normally because the push or the match was not confirmed. Nothing in BigQuery is deleted.`];
     if (groups.length === 0) {
       lines.push('- No quit has been recorded yet (the record starts with this build).');
       return `${lines.join('\n')}\n`;
@@ -161,9 +161,11 @@ export function bigQueryQuitLogMarkdown(file, { quits: maxQuits = 5, linesPerQui
       const summary = Object.entries(counts).map(([name, count]) => `${count} ${name}`).join(', ') || 'no store finished';
       lines.push(`- ${iso(began)}${start?.app ? ` · ${start.app}` : ''} · ${ending} · stores: ${summary}${entries.some(entry => entry.kind === 'truncated') ? ' · ⚠️ record truncated at its line limit' : ''}`);
       for (const entry of stores) {
+        // The release result's `deleted` counts local files cleared after a confirmed push, never
+        // BigQuery rows; the bare word read as data loss on "unchanged" stores, so name it plainly.
         const detail = entry.error
           ? `failed: ${entry.error}`
-          : `${entry.outcome || 'unknown'} · pushed ${entry.pushed ?? 0} · deleted ${entry.deleted ?? 0} · kept ${entry.kept ?? 0}`;
+          : `${entry.outcome || 'unknown'} · pushed ${entry.pushed ?? 0} row(s) · local files cleared ${entry.deleted ?? 0} · local files kept ${entry.kept ?? 0}`;
         const tag = entry.scope ? bigQueryScopeTag(entry.scope) : null;
         lines.push(`    - \`${entry.store || '?'}\`${tag ? ` · Board ${tag}` : ''} · ${detail} · ${entry.ms ?? '?'} ms`);
       }

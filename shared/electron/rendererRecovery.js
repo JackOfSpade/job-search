@@ -218,6 +218,11 @@ export function attachRendererRecovery(win, {
   win.once?.('closed', onClosed);
   const onGone = async (_event, details) => {
     if (win.isDestroyed() || details?.reason === 'clean-exit') return;
+    // Quitting destroys every canvas window, and the renderer can report that
+    // teardown as 'killed' (SIGTERM, exit 15) before isDestroyed() turns true.
+    // That is our own quit, not a crash, so it must not leave a crash receipt.
+    // Real crashes or OOMs during the quit save are still recorded below.
+    if (details?.reason === 'killed' && isQuitting()) return;
     win.__rendererStopped = true;
     const rendererMemory = ring.length ? ring[ring.length - 1] : null;
     const rendererMemoryTrend = selectTrend(ring);

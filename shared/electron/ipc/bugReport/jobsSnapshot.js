@@ -8,7 +8,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { CAREER_CONVERGENCE_CATEGORIES, sanitizeCareerConvergenceRound, getJobsBoardTelemetryForReport, getJobsCareerCompilationForReport, getJobsResumeAttributionForReport, getJobsSourceRunHistoryForReport, getJobsTelemetryForReport, getJobsTelemetryHubCountForReport } from '../jobs/telemetry.js';
-import { getCurrentRequestJobAnalysisPaths, listDescriptionRecoveryCheckpointsSync } from '../jobs/analysisStore.js';
+import { getCurrentRequestJobAnalysisPaths, listDescriptionRecoveryCheckpointsSync, restoreJobAnalysisSnapshotAfterRead } from '../jobs/analysisStore.js';
 import { JOB_DESCRIPTION_EVIDENCE_MIN_CHARS } from '../jobs/sourceRules.js';
 import { getNonApiAiHandoffLifecycleSnapshot, SAFE_NON_API_AI_CANCEL_CAUSES, SAFE_NON_API_AI_LOG_ERROR_CODES, SAFE_VALIDATION_DIAGNOSTIC_REASONS } from '../nonApiAi.js';
 import { callReportSource } from '../reportSources.js';
@@ -1707,7 +1707,13 @@ function parseRecoverySnapshotJson(filePath) {
   const info = safeRecoveryFileInfo(filePath);
   if (info?.size > MAX_RECOVERY_SNAPSHOT_BYTES) return oversizedSnapshotMetadataParse(filePath);
   const parsed = parseRecoveryJson(filePath, MAX_RECOVERY_SNAPSHOT_BYTES);
-  return parsed.errorCode === 'TOO_LARGE' ? oversizedSnapshotMetadataParse(filePath) : parsed;
+  if (parsed.errorCode === 'TOO_LARGE') return oversizedSnapshotMetadataParse(filePath);
+  if (!Object.hasOwn(parsed, 'value')) return parsed;
+  // The size ladder can store recovery rows and preference audits as pointers
+  // into `jobs`; restore them so the field-quality audits below see real rows.
+  // A malformed pointer reads like any other unparseable file.
+  try { return { ...parsed, value: restoreJobAnalysisSnapshotAfterRead(parsed.value) }; }
+  catch { const { value: _unreadable, ...rest } = parsed; return { ...rest, parseError: true }; }
 }
 
 function oversizedSnapshotMetadata(text) {
@@ -3120,6 +3126,20 @@ export function findScoringRecoverySaveFailure(events, { ownerId, runId, receipt
     && Number.isSafeInteger(event.at) && event.at > savedSnapshotCreatedAtMs) || null;
 }
 
+// Returns the durable lifecycle row proving that THIS live run's own snapshot
+// save (its pause seal for Solve) failed, or null. Used only while the live run
+// has no terminal receipt, so "no snapshot selected" can name the failed save
+// instead of reading as an ordinary wait (report 2026-12-09).
+export function findLiveRunSnapshotSaveFailure(events, { ownerId, runId } = {}) {
+  if (!Array.isArray(events)) return null;
+  const digest = value => (typeof value === 'string' && value.trim() ? reportCorrelationDigest(value.trim(), null) : null);
+  const owner = digest(ownerId);
+  const run = digest(runId);
+  if (!owner || !run) return null;
+  return events.findLast(event => event?.operation === 'snapshot-save'
+    && event.result === 'failed' && event.owner === owner && event.run === run) || null;
+}
+
 export function buildJobCompletionAssessment(
   canvasFilePath,
   currentNodeIds = new Set(),
@@ -4137,6 +4157,21 @@ ${scoreReadyDiffLine}- Reanalysis scoring: ${completion ? `input ${completionInp
     : !receipt
       ? '- Terminal receipt: present but invalid.'
       : `- Terminal receipt: ${receiptCompleted ? 'completed' : receipt.terminal?.status || 'unknown'} · run \`${reportOpaqueIdentifier(receipt.runId)}\`${receiptScoreReady != null ? ` · terminal score-ready ${receiptScoreReady}` : ''}${receipt.funnel ? ` · initial funnel kept ${receipt.funnel.kept}` : ''}${receiptRecovery != null ? ` · recovery net ${receiptRecovery >= 0 ? '+' : '−'}${Math.abs(receiptRecovery)}` : ''} · cleanup ${receiptCleanupConfirmed ? 'confirmed' : 'not confirmed'}${postCompletionAppend ? ` · ℹ️ a late source appended ${scored - receiptScoreReady} job(s) after this receipt was written, so it understates the run by design` : ''}${receiptOwnerJoinedViaBoard ? ' · ℹ️ owner resolved via a connected Job Board\'s already-resolved source hub, not live telemetry' : ''}.`;
+  // A live run whose own snapshot save failed has nothing sealed for Solve;
+  // say so beside "no terminal receipt yet", which alone reads as a wait.
+  const liveRunSaveFailureNote = () => {
+    if (!receiptState?.liveOwnerWithoutTerminalReceipt || !canvasFilePath) return '';
+    try {
+      const journal = readJobAnalysisRecoveryLifecycle(path.join(app.getPath('userData'), 'job-search', 'analysis-recovery-lifecycle.json'), {
+        canvasFilePath,
+        ownerIds: hubIds,
+      });
+      const row = findLiveRunSnapshotSaveFailure(journal?.events, {
+        ownerId: receiptState.selectedOwnerId, runId: telemetry?.pipeline?.runId || null,
+      });
+      return row ? ` · ⚠️ this live run's own snapshot save failed (\`${receiptIdentifier(row.reason, 'unknown')}\`), so it has no listings sealed for Solve` : '';
+    } catch { return ''; /* lifecycle evidence is optional */ }
+  };
   const snapshotLine = snapshot.state === 'parseable'
     ? `- Saved score-ready snapshot: ${snapshot.jobs ?? '?'} job(s)${snapshot.candidatePoolJobs != null && snapshot.candidatePoolJobs !== snapshot.jobs ? ` · ${snapshot.candidatePoolJobs} retained for preference re-evaluation` : ''} · run \`${snapshotRunIdentifier(snapshot.runId)}\`${snapshot.canvasMatches === false ? ' · ⚠️ canvas differs' : ''}${snapshot.hubPresent === false ? ' · ⚠️ hub missing' : ''}.`
     : `- Saved score-ready snapshot: ${snapshot.state === 'unavailable'
@@ -4145,7 +4180,7 @@ ${scoreReadyDiffLine}- Reanalysis scoring: ${completion ? `input ${completionInp
       // run with no terminal receipt deliberately does not select a snapshot:
       // a mid-run snapshot would feed the gap checks with partial counts.
       : snapshot.state === 'multiple-owned-snapshots'
-        ? `not selected — ${snapshot.count ?? 'several'} current Job Search cards hold saved snapshots and ${receiptState?.liveOwnerWithoutTerminalReceipt ? 'the live run has no terminal receipt to select one yet' : 'no terminal receipt names one'} (each is listed in Job Recovery Diagnostics)`
+        ? `not selected — ${snapshot.count ?? 'several'} current Job Search cards hold saved snapshots and ${receiptState?.liveOwnerWithoutTerminalReceipt ? 'the live run has no terminal receipt to select one yet' : 'no terminal receipt names one'} (each is listed in Job Recovery Diagnostics)${liveRunSaveFailureNote()}`
         : snapshot.state === 'generation-unavailable'
           ? 'not selected — the terminal receipt does not name both its hub and its run'
           : snapshot.state}.`;

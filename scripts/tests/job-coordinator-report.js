@@ -368,4 +368,35 @@ export default [
       assert.match(buildJobCoordinatorReport([base], [], null, { now: T0 }), /Auto-Solve: no record on this Coordinator/);
     },
   },
+  {
+    // Report 2026-12-09: the run's pause seal failed (artifact-too-large), every
+    // Solve was refused at begin, and the report read like two platforms that
+    // made no progress.
+    name: 'coordinator report: names a run whose listings were not sealed for Solve and each press refused at begin',
+    run() {
+      const linkedin = { sourceId: 'linkedin', code: 'linkedin-rate-limited', severity: 'throttle' };
+      const base = { id: 'coord-9', type: 'jobcoordinator', data: { hubState: 'sources-ready', jobRunId: 'run-9', scrapeWarnings: [linkedin] } };
+      const unsealed = { ...base, data: { ...base.data, solveParentSeal: { runId: 'run-9', sealed: false, reason: 'artifact-too-large' }, autoSolve: {
+        runId: 'run-9', startedAt: T0, stopped: false, sources: {
+          linkedin: { state: 'needs-you', reason: 'solve-unavailable', presses: 1, updatedAt: T0, history: [
+            { at: T0 + 10, outcome: 'solve-unavailable', state: 'needs-you', reason: 'solve-unavailable', refused: 'parent-artifact-mismatch' },
+          ] },
+        },
+      } } };
+      const text = buildJobCoordinatorReport([unsealed], [], null, { now: T0 + HOUR });
+      assert.match(text, /Solve parent for run #[0-9a-f]{10}: NOT sealed \(`artifact-too-large`\) — every Solve on this run is refused at begin/);
+      assert.match(text, /solve-unavailable → needs-you \(solve-unavailable\) · refused at begin `parent-artifact-mismatch`/);
+      assert.match(text, /next: nothing more: Solve is refused on this run, by hand too; left for you to Finish with listings gathered or Skip/);
+      assert.ok(!text.includes('run-9'), 'raw ids stay out');
+
+      const sealed = { ...base, data: { ...base.data, solveParentSeal: { runId: 'run-9', sealed: true } } };
+      assert.match(buildJobCoordinatorReport([sealed], [], null, { now: T0 }), /Solve parent for run #[0-9a-f]{10}: sealed \(Solve can begin\)/);
+      const older = { ...base, data: { ...base.data, solveParentSeal: { runId: 'run-8', sealed: false, reason: 'artifact-too-large' } } };
+      assert.ok(!buildJobCoordinatorReport([older], [], null, { now: T0 }).includes('Solve parent'), 'an older run\'s seal is not this run\'s');
+      const legacy = { ...base, data: { ...base.data, errorMessage: 'some text' } };
+      const legacyText = buildJobCoordinatorReport([legacy], [], null, { now: T0 });
+      assert.match(legacyText, /Solve parent: no seal record for this run · Coordinator error shown on card: yes/);
+      assert.ok(!legacyText.includes('some text'), 'the error text itself is not printed');
+    },
+  },
 ];

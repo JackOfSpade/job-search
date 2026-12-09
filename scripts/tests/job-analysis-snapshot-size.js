@@ -95,6 +95,44 @@ function buildPreferenceSnapshot({ canvasFilePath = '/tmp/ic-size-ladder/canvas.
   };
 }
 
+// A Coordinator pause seal: no profile or preference evaluation, `jobs` holds
+// the score-ready rows and `descriptionRecoveryJobs` the whole pre-filter
+// universe (the same rows plus the ones still below the evidence threshold),
+// both with full descriptions. A real 7,289-row seal was refused at 128 MiB
+// because every listing was written twice.
+function buildCoordinatorSealSnapshot({ canvasFilePath = '/tmp/ic-size-ladder/seal-canvas.json', count = 40, deferred = 3 } = {}) {
+  const jobs = Array.from({ length: count }, (_, index) => ({
+    title: `Sealed role ${index}`,
+    company: `Employer ${index % 7}`,
+    source: index % 2 ? 'dice' : 'indeed',
+    url: `https://example.test/seal-size/${index}`,
+    description: `Full posting description ${index}. `.repeat(60),
+  }));
+  const deferredRows = Array.from({ length: deferred }, (_, index) => ({
+    title: `Deferred role ${index}`,
+    company: 'Thin employer',
+    source: 'linkedin',
+    url: `https://example.test/seal-deferred/${index}`,
+    description: 'Short.',
+  }));
+  // The recovery pool interleaves deferred rows and holds independent copies,
+  // as the seal's kept.slice() rows do after the snapshot builder runs.
+  const descriptionRecoveryJobs = [...jobs.slice(0, 5), ...deferredRows, ...jobs.slice(5)].map(job => structuredClone(job));
+  return {
+    version: 1,
+    createdAt: '2026-12-09T10:52:31.000Z',
+    nodeId: 'seal-size-hub',
+    sourceHubId: 'seal-size-hub',
+    runId: 'seal-size-run',
+    canvasFilePath,
+    profile: null,
+    gatheredJobCount: count,
+    jobs,
+    descriptionRecoveryJobs,
+    descriptionRecoveryState: { attempts: 0 },
+  };
+}
+
 const bytes = text => Buffer.byteLength(text, 'utf8');
 const prepareSizes = (snapshot) => {
   const pretty = __prepareJobAnalysisSnapshotForWriteForTests(snapshot).serialized;
@@ -308,6 +346,87 @@ export default [
         const store = fs.readFileSync(new URL('../../shared/electron/ipc/jobs/analysisStore.js', import.meta.url), 'utf8');
         assert.match(store, /recordOversizeSaveRefusal\(error, snapshot, snapshot\.nodeId, 'checkpoint-too-large'\)/);
         assert.match(store, /recordOversizeSaveRefusal\(error, snapshot, options\?\.nodeId, 'description-recovery-too-large'\)/);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'job-analysis snapshot write stores recovery-pool rows that repeat a jobs row as pointers, and every read restores them exactly',
+    run: async () => {
+      const snapshot = buildCoordinatorSealSnapshot();
+      const { pretty, compact, deduped } = prepareSizes(snapshot);
+      const repeated = snapshot.jobs.reduce((sum, job) => sum + bytes(JSON.stringify(job)), 0);
+      assert.ok(bytes(compact) - bytes(deduped) > repeated * 0.9, 'the de-duplicated form drops (nearly) every repeated recovery row');
+      // The case the seal hit: both arrays together are over the limit, one
+      // copy fits.
+      assert.ok(bytes(deduped) < bytes(compact) / 1.8, 'de-duplication roughly halves a seal snapshot');
+      const raw = JSON.parse(deduped);
+      assert.equal(raw.descriptionRecoveryJobsDeduplicated, true, 'the file carries the de-duplication flag');
+      assert.equal(raw.preferenceAuditAssessmentsDeduplicated, undefined, 'a profile-less seal needs no audit step');
+      assert.ok(deduped.startsWith('{"reportMetadata":{'), 'the envelope stays first');
+      assert.equal(raw.descriptionRecoveryJobs.length, snapshot.descriptionRecoveryJobs.length, 'the recovery pool keeps its length');
+      assert.equal(raw.reportMetadata.descriptionRecoveryJobCount, snapshot.descriptionRecoveryJobs.length, 'report metadata counts every recovery row');
+      assert.deepEqual(raw.descriptionRecoveryJobs[0], { sameAsJobsIndex: 0 });
+      assert.deepEqual(raw.descriptionRecoveryJobs[5], snapshot.descriptionRecoveryJobs[5], 'a deferred row is stored in full');
+      assert.deepEqual(raw.descriptionRecoveryJobs[8], { sameAsJobsIndex: 5 }, 'a row after the deferred ones points at its own jobs index');
+      assert.deepEqual(raw.jobs, JSON.parse(pretty).jobs, 'score-ready rows are untouched');
+
+      const expected = JSON.parse(pretty);
+      const restored = restoreJobAnalysisSnapshotAfterRead(JSON.parse(deduped));
+      assert.equal(JSON.stringify(restored), JSON.stringify(expected), 'the restored snapshot is identical, key order included');
+      restored.descriptionRecoveryJobs[0].title = 'mutated';
+      assert.equal(restored.jobs[0].title, 'Sealed role 0', 'a restored recovery row does not share objects with its jobs row');
+
+      const broken = JSON.parse(deduped);
+      broken.descriptionRecoveryJobs[0].sameAsJobsIndex = 9999;
+      assert.throws(() => restoreJobAnalysisSnapshotAfterRead(broken), SyntaxError, 'an unresolvable pointer reads as malformed');
+
+      // A row already shaped like a pointer would be ambiguous: the step is skipped.
+      const ambiguous = buildCoordinatorSealSnapshot();
+      ambiguous.descriptionRecoveryJobs.push({ sameAsJobsIndex: 0 });
+      const ambiguousPretty = __prepareJobAnalysisSnapshotForWriteForTests(ambiguous).serialized;
+      const ambiguousCompact = __prepareJobAnalysisSnapshotForWriteForTests(ambiguous, { maxBytes: bytes(ambiguousPretty) - 1 }).serialized;
+      assert.throws(
+        () => __prepareJobAnalysisSnapshotForWriteForTests(ambiguous, { maxBytes: bytes(ambiguousCompact) - 1 }),
+        error => error?.code === 'JOB_ANALYSIS_ARTIFACT_TOO_LARGE',
+        'no pointer step when a row could be misread',
+      );
+
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-size-ladder-seal-'));
+      try {
+        const file = path.join(dir, 'snapshot.json');
+        fs.writeFileSync(file, deduped, 'utf8');
+        const read = await readAnalysisArtifact(file);
+        assert.equal(read.state, 'present');
+        assert.equal(read.serialized, deduped, 'the exact written bytes are still returned for digests');
+        assert.equal(JSON.stringify(read.snapshot), JSON.stringify(expected), 'readAnalysisArtifact restores the recovery rows');
+        fs.writeFileSync(file, JSON.stringify(broken), 'utf8');
+        assert.equal((await readAnalysisArtifact(file)).state, 'invalid', 'a malformed pointer file is invalid, not partially read');
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'job-analysis snapshot save: a profile-less seal over the limit only because of the duplicated recovery pool saves and loads back identical',
+    run: async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-size-ladder-seal-save-'));
+      const canvas = path.join(dir, 'canvas.json');
+      try {
+        const snapshot = buildCoordinatorSealSnapshot({ canvasFilePath: canvas, count: 60 });
+        const { compact, deduped } = prepareSizes(snapshot);
+        const maxBytes = bytes(deduped) + 4096;
+        assert.ok(bytes(compact) > maxBytes + 4096, 'fixture leaves room between the ladder steps');
+        const saved = await __saveJobAnalysisSnapshotForTests(snapshot, { allowLegacyFixtureUpgrade: true, maxBytes });
+        assert.equal(saved.retired, undefined, `save was retired: ${saved.reason}`);
+        const onDisk = fs.readFileSync(saved.jsonPath, 'utf8');
+        assert.ok(bytes(onDisk) <= maxBytes, 'the written file fits the limit');
+        assert.equal(JSON.parse(onDisk).descriptionRecoveryJobsDeduplicated, true, 'the recovery-pool step was used');
+        const loaded = await __loadJobAnalysisSnapshotForTests(canvas, 'seal-size-hub', 'seal-size-run');
+        assert.equal(Object.hasOwn(loaded.snapshot, 'descriptionRecoveryJobsDeduplicated'), false, 'readers never see the flag');
+        assert.equal(JSON.stringify(loaded.snapshot.descriptionRecoveryJobs), JSON.stringify(snapshot.descriptionRecoveryJobs), 'recovery rows load back identical');
+        assert.equal(JSON.stringify(loaded.snapshot.jobs), JSON.stringify(snapshot.jobs), 'rows load back identical');
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }

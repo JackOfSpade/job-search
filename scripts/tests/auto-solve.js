@@ -31,7 +31,7 @@ const waitFor = async (predicate, label, ms = 4000) => {
  */
 const MAX_UNAPPLIED_UPDATES = 200;
 
-async function withAutoSolve({ warnings, sourceIds, record = undefined, cards, deferUpdates = false, skipBusy = 0 }, run) {
+async function withAutoSolve({ warnings, sourceIds, record = undefined, cards, deferUpdates = false, skipBusy = 0, hubData = {} }, run) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-auto-solve-test-'));
   const entry = path.join(directory, 'AutoSolveProbe.jsx');
   await fs.writeFile(entry, `import { useCoordinatorAutoSolve } from ${JSON.stringify(path.resolve('apps/job-search/src/nodes/jobcoordinator/useCoordinatorAutoSolve.js'))};
@@ -44,7 +44,7 @@ export function Probe(props) { const value = useCoordinatorAutoSolve(props); pro
       const root = createRoot(window.document.getElementById('root'));
       // Built at mount, after the bundle step, so a short wait is measured from here.
       const savedRecord = typeof record === 'function' ? record() : record;
-      const hub = { id: 'hub', data: { hubState: 'sources-ready', jobRunId: 'run-1', ...(savedRecord !== undefined ? { autoSolve: savedRecord } : {}) } };
+      const hub = { id: 'hub', data: { hubState: 'sources-ready', jobRunId: 'run-1', ...hubData, ...(savedRecord !== undefined ? { autoSolve: savedRecord } : {}) } };
       const scrapeWarningsRef = { current: (typeof warnings === 'function' ? warnings() : warnings).slice() };
       const events = { solves: [], skips: [], skipRequests: 0, stops: [], outstanding: new Set(), maxOutstanding: 0 };
       let busyAcksLeft = skipBusy;
@@ -151,6 +151,79 @@ export function Probe(props) { const value = useCoordinatorAutoSolve(props); pro
 const state = (hub, sourceId) => hub.data.autoSolve?.sources?.[sourceId]?.state;
 
 export default [
+  {
+    // Report 2026-12-09: every press on an unsealed run was refused at begin,
+    // and each refusal counted as a no-progress pass (4/8/15-minute waits,
+    // then "stalled (no-progress) · Solve or Skip by hand").
+    name: 'auto-solve policy: a refusal no retry can fix parks Needs you; a begin refusal is a could-not-start press, never no-progress',
+    run() {
+      assert.deepEqual(autoSolveAfterSolve({ outcome: 'solve-unavailable', extra: { refusalCode: 'parent-artifact-unsealed' }, sourceState: { presses: 1 } }),
+        { presses: 2, state: 'needs-you', reason: 'solve-unavailable' });
+      const refused = autoSolveAfterSolve({
+        outcome: 'failed', extra: { refusalCode: 'ipc-error' }, sourceState: { presses: 1, noProgress: 1, idle: 2, lastRemaining: 7 }, now: NOW,
+      });
+      assert.equal(refused.state, 'waiting');
+      assert.equal(refused.reason, 'repeat-wait');
+      assert.equal(refused.noProgress, 1, 'the no-progress streak is kept, not raised');
+      assert.equal(refused.idle, 3, 'it counts as a press that could not start');
+      assert.equal(refused.lastRemaining, 7);
+      assert.equal(refused.retryAt, NOW + autoSolveRepeatWaitMs(1));
+      const ran = autoSolveAfterSolve({ outcome: 'failed', sourceState: { noProgress: 1 }, now: NOW });
+      assert.equal(ran.noProgress, 2, 'a failed pass that ran (no refusal code) still counts as no progress');
+      const history = autoSolvePressHistory(undefined, {
+        outcome: 'solve-unavailable', at: NOW, detail: { refusalCode: 'parent-artifact-mismatch' }, after: { state: 'needs-you', reason: 'solve-unavailable' },
+      });
+      assert.deepEqual(history, [{ at: NOW, outcome: 'solve-unavailable', state: 'needs-you', reason: 'solve-unavailable', refused: 'parent-artifact-mismatch' }]);
+      assert.equal(autoSolvePressHistory(undefined, { outcome: 'failed', at: NOW, detail: { refusalCode: 'Free Text!' } })[0].refused, undefined,
+        'only a fixed code is recorded');
+    },
+  },
+  {
+    name: 'auto-solve driver: a run whose listings were not sealed is never pressed; every blocked source is left for the person at once',
+    run: () => withAutoSolve({
+      warnings: [captcha('indeed'), linkedinRateLimited],
+      sourceIds: ['indeed', 'linkedin'],
+      hubData: { solveParentSeal: { runId: 'run-1', sealed: false, reason: 'artifact-too-large' } },
+      cards: {
+        indeed: async () => ({ outcome: 'failed' }),
+        linkedin: async () => ({ outcome: 'failed' }),
+      },
+    }, async ({ hub, events }) => {
+      await waitFor(() => state(hub, 'indeed') === 'needs-you' && state(hub, 'linkedin') === 'needs-you', 'both parked');
+      assert.equal(hub.data.autoSolve.sources.indeed.reason, 'solve-unavailable');
+      assert.equal(hub.data.autoSolve.sources.linkedin.reason, 'solve-unavailable');
+      await new Promise(resolve => setTimeout(resolve, 50));
+      assert.deepEqual(events.solves, [], 'no Solve is pressed on an unsealed run');
+      assert.deepEqual(events.skips, [], 'nothing is skipped for the person');
+    }),
+  },
+  {
+    name: 'auto-solve driver: a seal record for an older run does not stop presses on the current run',
+    run: () => withAutoSolve({
+      warnings: [captcha('glassdoor')],
+      sourceIds: ['glassdoor'],
+      hubData: { solveParentSeal: { runId: 'run-0', sealed: false, reason: 'artifact-too-large' } },
+      cards: { glassdoor: async ({ removeWarning }) => { removeWarning('glassdoor'); return { outcome: 'resolved' }; } },
+    }, async ({ hub, events }) => {
+      await waitFor(() => state(hub, 'glassdoor') === 'resolved', 'glassdoor resolved');
+      assert.equal(events.solves.length, 1);
+    }),
+  },
+  {
+    name: 'auto-solve driver: a press refused as solve-unavailable parks the source after one press, with the refusal in its history',
+    run: () => withAutoSolve({
+      warnings: [linkedinRateLimited],
+      sourceIds: ['linkedin'],
+      cards: { linkedin: async () => ({ outcome: 'solve-unavailable', extra: { refusalCode: 'parent-artifact-unsealed' } }) },
+    }, async ({ hub, events }) => {
+      await waitFor(() => state(hub, 'linkedin') === 'needs-you', 'linkedin parked');
+      const entry = hub.data.autoSolve.sources.linkedin;
+      assert.equal(entry.reason, 'solve-unavailable');
+      assert.equal(entry.history.at(-1).refused, 'parent-artifact-unsealed');
+      await new Promise(resolve => setTimeout(resolve, 50));
+      assert.equal(events.solves.length, 1, 'pressed once, never again');
+    }),
+  },
   {
     name: 'auto-solve policy: a check that needs a person parks the source; a person action is never pressed',
     run() {

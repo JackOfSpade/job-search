@@ -57,8 +57,21 @@ export default [{
     const text = bigQueryTimingsMarkdown();
     assert.match(text, /## BigQuery Timings/);
     assert.match(text, /table setup \(ensureTables\): \d+ ms/);
-    assert.match(text, /files:versions: 1× · median \d+ ms · max \d+ ms · 1\.05 MB processed/);
+    assert.match(text, /files:versions: 1× · min \d+ ms · median \d+ ms · max \d+ ms · 1\.05 MB processed/);
     assert.match(text, /files:contents: 1× .* 1 failed/);
+  },
+}, {
+  name: 'bigquery timings: the median of an even count averages the two middle runs, and min shows the fastest',
+  async run() {
+    resetBigQueryTimings();
+    recordBigQueryTiming({ kind: 'query', tag: 'hot_records:rebuild', ms: 3000, ok: true });
+    recordBigQueryTiming({ kind: 'query', tag: 'hot_records:rebuild', ms: 1000, ok: true });
+    recordBigQueryTiming({ kind: 'query', tag: 'files:versions', ms: 50, ok: true });
+    recordBigQueryTiming({ kind: 'query', tag: 'files:versions', ms: 10, ok: true });
+    recordBigQueryTiming({ kind: 'query', tag: 'files:versions', ms: 20, ok: true });
+    const text = bigQueryTimingsMarkdown();
+    assert.match(text, /hot_records:rebuild: 2× · min 1000 ms · median 2000 ms · max 3000 ms/);
+    assert.match(text, /files:versions: 3× · min 10 ms · median 20 ms · max 50 ms/);
   },
 }, {
   name: 'bigquery timings: bounded, never throws, and empty when nothing waited on BigQuery',
