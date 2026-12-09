@@ -1813,6 +1813,9 @@ async function markSourceStatusRaw(canvasFilePath, sourceId, status, now, {
   // Cards the page title screen left unopened. Saved so a resumed run does not
   // judge a platform whose every card was off-target as silently empty.
   titleScreenSkipped = undefined,
+  // Cards an earlier blocked run read and this walk left unopened. Saved so a
+  // resumed run keeps every field check's denominator.
+  readEarlierSkipped = undefined,
 } = {}) {
   const located = await locateRun(canvasFilePath, nodeId);
   const { files } = located;
@@ -1831,6 +1834,10 @@ async function markSourceStatusRaw(canvasFilePath, sourceId, status, now, {
     if (titleScreenSkipped !== undefined) {
       if (Number.isSafeInteger(titleScreenSkipped) && titleScreenSkipped > 0) src.titleScreenSkipped = Math.min(titleScreenSkipped, 100_000);
       else delete src.titleScreenSkipped;
+    }
+    if (readEarlierSkipped !== undefined) {
+      if (Number.isSafeInteger(readEarlierSkipped) && readEarlierSkipped > 0) src.readEarlierSkipped = Math.min(readEarlierSkipped, 100_000);
+      else delete src.readEarlierSkipped;
     }
     if (status === 'done' || status === 'skipped') {
       delete src.recoveryDisposition;

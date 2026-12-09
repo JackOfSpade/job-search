@@ -223,10 +223,16 @@ function listingEvidenceText(job) {
   // Bound each field before joining. A scraper can supply an unexpectedly
   // large description, and joining it before a later slice defeats the size
   // bound for both the prompt and evidence validator.
+  // The Board's consumer rows carry one text as both snippet and description
+  // (officialPostingConsumerJobs), so the snippet is sent only when it adds
+  // something: a repeated copy used up to 4,000 characters of every listing
+  // and pushed the description's tail past the cap.
+  const description = cleanText(job?.description, 16000);
+  const snippet = cleanText(job?.snippet, 4000);
   return [
     cleanText(job?.title, 600), cleanText(job?.company || job?.employer, 600),
     cleanText(job?.location, 600), cleanText(job?.salary, 600),
-    cleanText(job?.snippet, 4000), cleanText(job?.description, 16000),
+    snippet && !description.startsWith(snippet) ? snippet : '', description,
   ].filter(Boolean).join('\n').slice(0, MAX_LISTING_EVIDENCE_CHARS);
 }
 // Late-source and saved-scrape append paths merge preference audits in the

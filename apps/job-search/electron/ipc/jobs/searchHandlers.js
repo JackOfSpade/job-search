@@ -416,6 +416,7 @@ export function registerSearchHandlers(ctx) {
     let resumedPageShapeFailures = {};
     let resumedWindowDropped = {};
     let resumedTitleScreenSkipped = {};
+    let resumedReadEarlierSkipped = {};
     // compare-and-clear token returned to the renderer (allocated above so
     // preflight source progress remains correlated).
     let resumeSourceIds = null;   // persisted source breadth; never take it from a changed UI selection
@@ -627,6 +628,12 @@ export function registerSearchHandlers(ctx) {
         resumedTitleScreenSkipped = Object.fromEntries(Object.entries(priorSources)
           .filter(([sid, source]) => ACTIVE_SOURCE_ID_SET.has(sid) && source?.status === 'done' && Number.isSafeInteger(source.titleScreenSkipped) && source.titleScreenSkipped > 0)
           .map(([sid, source]) => [sid, source.titleScreenSkipped]));
+        // A finished source's cards read by an earlier blocked run widen every
+        // field check's denominator; without them a resumed run judged the
+        // site on the opened cards alone.
+        resumedReadEarlierSkipped = Object.fromEntries(Object.entries(priorSources)
+          .filter(([sid, source]) => ACTIVE_SOURCE_ID_SET.has(sid) && source?.status === 'done' && Number.isSafeInteger(source.readEarlierSkipped) && source.readEarlierSkipped > 0)
+          .map(([sid, source]) => [sid, source.readEarlierSkipped]));
         resumeSourceIds = Object.keys(priorSources).filter(sourceId => ACTIVE_SOURCE_ID_SET.has(sourceId));
         recoveredStaged = prior.stagedJobs.map(s => ({ ...s.job, source: s.sourceId }));
         recoveredStagedRows = prior.stagedJobs;
@@ -1270,6 +1277,10 @@ export function registerSearchHandlers(ctx) {
       const result = sourceResults[sid] || (sourceResults[sid] = { jobs: [], errors: 0, warnings: [], pagesWalked: 0, stopReasons: new Set() });
       result.titleScreenSkipped = (result.titleScreenSkipped || 0) + skipped;
     }
+    for (const [sid, readEarlier] of Object.entries(resumedReadEarlierSkipped)) {
+      const result = sourceResults[sid] || (sourceResults[sid] = { jobs: [], errors: 0, warnings: [], pagesWalked: 0, stopReasons: new Set() });
+      result.readEarlierSkipped = (result.readEarlierSkipped || 0) + readEarlier;
+    }
 
     // Resume: seed the gathered set with jobs recovered from the prior run's
     // staging so 'done' sources aren't re-scraped and incomplete sources keep the
@@ -1708,6 +1719,8 @@ export function registerSearchHandlers(ctx) {
           truncated: r?.truncated === true,
           cap: r?.cap || null,
           ...(Number.isSafeInteger(r?.pageShapeFailures) && r.pageShapeFailures > 0 ? { pageShapeFailures: r.pageShapeFailures } : {}),
+          // Dated cards outside the posted window (see selectIndeedPageRows).
+          ...(Number.isSafeInteger(r?.windowDropped) && r.windowDropped >= 0 ? { windowDropped: r.windowDropped } : {}),
           ...(Number(r?.alreadyReadSkipped) > 0 ? { alreadyReadSkipped: r.alreadyReadSkipped, readEarlierSkipped: r.readEarlierSkipped || 0 } : {}),
           ...(Number(r?.officialPostingSkipped) > 0 ? { officialPostingSkipped: r.officialPostingSkipped } : {}),
         };
@@ -1808,6 +1821,25 @@ export function registerSearchHandlers(ctx) {
           }),
           pageShapeFailures: rows.reduce((sum, row) => sum + (Number.isSafeInteger(row?.pageShapeFailures) && row.pageShapeFailures > 0 ? row.pageShapeFailures : 0), 0),
           titleScreenSkipped: Math.max(0, Math.floor(Number(pageTitleScreen?.stats?.()?.[sourceId]?.mismatched) || 0)),
+          // Dated cards the walker dropped for being outside the window. Saved
+          // here, when the source finishes, because a segment paused after
+          // this point never reaches the post-gather status write, and every
+          // later segment reads this count back from the manifest only. Without
+          // it a resumed Google run measured only its mostly undated survivors
+          // and raised a false "posted date missing" alarm (2026-12-09).
+          // Rows that report no count (the jobs-shaped results) leave the saved
+          // value alone.
+          windowDropped: rows.some(row => row && Object.hasOwn(row, 'windowDropped'))
+            ? rows.reduce((sum, row) => sum + (Number.isSafeInteger(row?.windowDropped) && row.windowDropped > 0 ? row.windowDropped : 0), 0)
+            : undefined,
+          // Cards an earlier blocked run read and this walk left unopened.
+          // Saved for the same reason: a later segment restores it from the
+          // manifest, or the field checks lose that part of their denominator.
+          // Indeed omits the count when it is 0, so rows without it leave the
+          // saved value alone.
+          readEarlierSkipped: rows.some(row => row && Object.hasOwn(row, 'readEarlierSkipped'))
+            ? rows.reduce((sum, row) => sum + (Number.isSafeInteger(row?.readEarlierSkipped) && row.readEarlierSkipped > 0 ? row.readEarlierSkipped : 0), 0)
+            : undefined,
         },
       );
       await assertSearchCurrent();
@@ -2359,6 +2391,12 @@ export function registerSearchHandlers(ctx) {
       }
       if (res.truncated) sourceResults[res.sourceId].truncated = true;
       if (res.pageShapeFailures > 0) sourceResults[res.sourceId].pageShapeFailures = (sourceResults[res.sourceId].pageShapeFailures || 0) + res.pageShapeFailures;
+      // Indeed's dated cards outside the posted window: they had a date, so
+      // the posted check counts them (same as the browser walkers' count).
+      if (Number(res.windowDropped) > 0) {
+        sourceResults[res.sourceId].windowDropped =
+          (sourceResults[res.sourceId].windowDropped || 0) + Math.floor(Number(res.windowDropped));
+      }
       if (Number(res.alreadyReadSkipped) > 0) {
         sourceResults[res.sourceId].alreadyReadSkipped =
           (sourceResults[res.sourceId].alreadyReadSkipped || 0) + Math.floor(Number(res.alreadyReadSkipped));
@@ -2679,6 +2717,7 @@ export function registerSearchHandlers(ctx) {
             pageShapeFailures: data?.pageShapeFailures || 0,
             windowDropped: data?.windowDropped || 0,
             titleScreenSkipped: data?.titleScreenSkipped || 0,
+            readEarlierSkipped: data?.readEarlierSkipped || 0,
           },
         );
         await assertSearchCurrent();
@@ -3467,7 +3506,12 @@ export function registerSearchHandlers(ctx) {
     }).filter(item => !sourceHealthKnownStopped(item.source));
     for (const sid of new Set(sourceHealthFailures.map(item => item.source))) {
       const warning = sourceHealthWarning(sid, sourceHealthFailures);
-      logger.error(`[Jobs][${nodeId}] Scrape health failed for ${sid}: ${warning.evidence}`);
+      // What the check counted besides this run's rows, so a report can tell a
+      // site that changed from a denominator that lost its window drops.
+      const healthInputs = `counted besides kept rows: ${Math.max(0, Number(sourceResults[sid]?.windowDropped) || 0)} dated card(s) dropped by the walk window, `
+        + `${Math.max(0, Number(ageBySource[sid]?.dropped) || 0)} by the age filter, `
+        + `${Math.max(0, Number(sourceResults[sid]?.readEarlierSkipped) || 0)} read by an earlier blocked run`;
+      logger.error(`[Jobs][${nodeId}] Scrape health failed for ${sid}: ${warning.evidence} (${healthInputs})`);
       const result = sourceResults[sid] || (sourceResults[sid] = { jobs: [], warnings: [], errors: 0, pagesWalked: 0, stopReasons: new Set() });
       result.warnings = [...(result.warnings || []), warning];
       result.healthFailures = sourceHealthFailures.filter(item => item.source === sid).map(({ field, rows, missing }) => ({ field, rows, missing }));

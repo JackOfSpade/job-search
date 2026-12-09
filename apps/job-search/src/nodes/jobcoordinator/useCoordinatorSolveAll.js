@@ -16,6 +16,8 @@ import {
 import { EventLogger } from '../../../../../shared/src/utils/EventLogger';
 import { JOB_SOURCE_BY_ID } from '../../../../../shared/src/utils/constants';
 import { getJobAuthPreflightSourceIds } from '../../utils/jobAuthPreflight';
+import { solveRefusalSealPatch, solveRefusedForRun } from '../../../../../shared/src/utils/solveIpcFailure';
+import { COORDINATOR_SOLVE_UNAVAILABLE_MESSAGE } from './useCoordinatorRun';
 
 /** One request, one terminal reply, correlated by request id. Unanswered means no card was listening. */
 export function requestSolve(hubId, sourceId, { auto = false } = {}) {
@@ -93,6 +95,17 @@ export function useCoordinatorSolveAll({
   const drive = useCallback(async (automaticCodes = null) => {
     if (runningRef.current || isJobWorkflowDeletionPending(id)) return;
     if (getNode(id)?.data?.hubState !== 'sources-ready' || guard.active) return;
+    // Solve was already refused for this run: every source shares its sealed
+    // listings, so pressing again is refused the same way.
+    if (solveRefusedForRun(getNode(id)?.data)) {
+      if (!automaticCodes) addToast({
+        title: 'Solve Is Not Available',
+        description: 'This run\'s listings cannot be reopened for Solve. Use "Finish with listings gathered", or Skip the blocked sources.',
+        type: 'info',
+        dedupeKey: `job-solve-all-summary:${id}`,
+      });
+      return;
+    }
     // In the run's own source order, one entry per source.
     const blocked = [];
     for (const sourceId of sourceIds) {
@@ -145,23 +158,34 @@ export function useCoordinatorSolveAll({
         setProgress({ index, total: blocked.length, sourceId, stopping: false });
         if (isJobWorkflowDeletionPending(id)) break;
         if (getNode(id)?.data?.hubState !== 'sources-ready') break;
-        let { outcome } = await requestSolve(id, sourceId);
+        let { outcome, detail } = await requestSolve(id, sourceId);
         // A card spawned just above is in the store before its listener effect
         // has run: give React one turn and ask once more.
         if (outcome === 'not-delivered') {
           await new Promise(resolve => setTimeout(resolve, 0));
-          ({ outcome } = await requestSolve(id, sourceId));
+          ({ outcome, detail } = await requestSolve(id, sourceId));
         }
         // The owner can go busy between sources; wait for it rather than skip a
         // source that is still blocked.
         for (let retries = 0; outcome === 'busy' && retries < 20 && !abortRef.current; retries += 1) {
           await new Promise(resolve => setTimeout(resolve, 500));
-          ({ outcome } = await requestSolve(id, sourceId));
+          ({ outcome, detail } = await requestSolve(id, sourceId));
         }
         outcomes.push({ sourceId, outcome });
         EventLogger.log(`[JobCoordinator][${id}] Solve all: ${sourceId} -> ${outcome}`);
         // Ownership changed under us: stop rather than stack a toast per source.
         if (['board-owned', 'stale-run', 'hub-locked', 'cancelled'].includes(outcome)) break;
+        if (outcome === 'solve-unavailable') {
+          // Refused for the whole run, not this source: record it so the
+          // Coordinator stops offering Solve all and Auto-Solve leaves the
+          // sources for the person, and press no further source.
+          const patch = solveRefusalSealPatch(getNode(id)?.data, detail?.refusalCode, COORDINATOR_SOLVE_UNAVAILABLE_MESSAGE);
+          if (patch) {
+            updateGlobal?.(id, patch);
+            EventLogger.log(`[JobCoordinator][${id}] Solve refused for run ${patch.solveParentSeal.runId} (${patch.solveParentSeal.reason}); Solve all stopped`);
+          }
+          break;
+        }
       }
     } finally {
       runningRef.current = false;
@@ -171,19 +195,22 @@ export function useCoordinatorSolveAll({
       const resolved = outcomes.filter(entry => entry.outcome === 'resolved').length;
       const unresolved = outcomes.filter(entry => entry.outcome !== 'resolved');
       const unreached = blocked.length - outcomes.length;
+      const refused = outcomes.some(entry => entry.outcome === 'solve-unavailable');
       if (unresolved.length > 0 || unreached > 0) {
         addToast({
           title: `Solved ${resolved} of ${blocked.length} sources`,
           description: `Still needs attention: ${[
             ...unresolved.map(entry => `${entry.sourceId} (${entry.outcome})`),
             unreached > 0 ? `${unreached} not reached` : null,
-          ].filter(Boolean).join(', ')}. Solve or skip them individually, or finish with the listings gathered.`,
+          ].filter(Boolean).join(', ')}. ${refused
+            ? 'Solve is refused on this run, so pressing it again will not help: finish with the listings gathered, or skip the blocked sources.'
+            : 'Solve or skip them individually, or finish with the listings gathered.'}`,
           type: 'info',
           dedupeKey: `job-solve-all-summary:${id}`,
         });
       }
     }
-  }, [addToast, ensureBlockedSourceCards, getNode, guard, id, scrapeWarningsRef, sourceIds]);
+  }, [addToast, ensureBlockedSourceCards, getNode, guard, id, scrapeWarningsRef, sourceIds, updateGlobal]);
 
   // A button press always drives every blocked source.
   const solveAll = useCallback(() => drive(null), [drive]);

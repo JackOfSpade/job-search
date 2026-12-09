@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { readJobsSources } from './jobsSourceFixture.mjs';
 import {
@@ -12,6 +13,7 @@ import {
 } from '../../apps/job-search/electron/extractors/apiExtractors.js';
 import { extractIndeedJobsFromHtml } from '../../apps/job-search/electron/extractors/apiExtractors.js';
 import { assessSourceHealth } from '../../shared/electron/ipc/jobSourceHealth.js';
+import { selectIndeedPageRows } from '../../apps/job-search/electron/extractors/indeedBrowser.js';
 import { __fetchHttpSourcesForTests, __queryFanOutForTests } from '../../dev/electron/ipc/jobs.js';
 import { buildLinkedInQueryPlan } from '../../apps/job-search/electron/ipc/jobs/collection.js';
 import {
@@ -387,6 +389,81 @@ export default [
       assert(jobs.includes("source?.status === 'done' && Number.isSafeInteger(source.windowDropped) && source.windowDropped > 0")
         && jobs.includes('result.windowDropped = (result.windowDropped || 0) + dropped;'), 'resume restores the saved window drops for finished sources');
       assert(jobs.includes('windowDropped: data?.windowDropped || 0,'), 'the live source status write saves the window drops');
+      // 2026-12-09: Google finished in a segment that was then paused, so the
+      // post-gather write never ran and the count was lost. The write made the
+      // moment a source finishes must save it too, and leave it alone for rows
+      // that carry no count.
+      const terminal = jobs.slice(jobs.indexOf('const markGatheredSourceTerminal = async'), jobs.indexOf('if (marked !== true) throw new Error(`Could not durably record ${sourceId} completion.`);'));
+      assert(terminal.includes("windowDropped: rows.some(row => row && Object.hasOwn(row, 'windowDropped'))")
+        && terminal.includes('rows.reduce((sum, row) => sum + (Number.isSafeInteger(row?.windowDropped) && row.windowDropped > 0 ? row.windowDropped : 0), 0)')
+        && terminal.includes(': undefined,'), 'the terminal source write saves the window drops');
+    },
+  },
+  {
+    name: 'A finished source keeps its read-by-an-earlier-run count in the run manifest, so a resumed run keeps every field check denominator',
+    async run() {
+      const { markSourceStatus, readRunState, startRun } = await import('../test-dependencies.js');
+      const fsm = await import('node:fs'); const osm = await import('node:os'); const pathm = await import('node:path');
+      const root = await fsm.promises.mkdtemp(pathm.join(osm.tmpdir(), 'ic-read-earlier-manifest-'));
+      const canvasPath = pathm.join(root, 'workspace.json');
+      const runId = 'read-earlier-run'; const nodeId = 'read-earlier-hub';
+      let sources = {};
+      try {
+        await startRun(canvasPath, { runId, startedAt: 1_700_000_000_000, nodeId, profileFingerprint: 'c'.repeat(64), sourceIds: ['glassdoor', 'indeed', 'linkedin'] });
+        await markSourceStatus(canvasPath, 'glassdoor', 'done', 1_700_000_000_100, { expectedRunId: runId, nodeId, readEarlierSkipped: 50 });
+        await markSourceStatus(canvasPath, 'indeed', 'done', 1_700_000_000_150, { expectedRunId: runId, nodeId, readEarlierSkipped: 9 });
+        await markSourceStatus(canvasPath, 'indeed', 'done', 1_700_000_000_200, { expectedRunId: runId, nodeId, readEarlierSkipped: 0 });
+        await markSourceStatus(canvasPath, 'linkedin', 'done', 1_700_000_000_250, { expectedRunId: runId, nodeId, readEarlierSkipped: 7 });
+        await markSourceStatus(canvasPath, 'linkedin', 'done', 1_700_000_000_300, { expectedRunId: runId, nodeId });
+        sources = (await readRunState(canvasPath, 1_700_000_000_400, nodeId))?.manifest?.sources || {};
+        assert.equal(sources.glassdoor.readEarlierSkipped, 50);
+        assert.equal(Object.hasOwn(sources.indeed, 'readEarlierSkipped'), false, 'a zero clears the saved count');
+        assert.equal(sources.linkedin.readEarlierSkipped, 7, 'a write without the count leaves it alone');
+      } finally { await fsm.promises.rm(root, { recursive: true, force: true }); }
+
+      // 18 of 40 opened rows have no description (45%, over the 25% limit);
+      // with the 30 cards read earlier counted as complete rows it is 18 of 70
+      // (26%), still over it. 50 read earlier makes it 18 of 90 (20%): no alarm.
+      const rows = Array.from({ length: 40 }, (_, i) => ({
+        source: 'glassdoor', url: `https://www.glassdoor.ca/job-listing/x?jl=${i}`, company: `Co ${i}`,
+        title: `Engineer ${i}`, location: 'Toronto, ON', posted: '2026-12-08', salary: '$100,000',
+        ...(i < 22 ? { description: `Role ${i}. ${'Build and run reliable systems. '.repeat(15)}` } : {}),
+      }));
+      const lost = assessSourceHealth(rows).filter(f => f.source === 'glassdoor' && f.field === 'description');
+      assert.equal(lost.length, 1, 'without the saved count the opened rows alone raise the description alarm');
+      const restored = assessSourceHealth(rows, { measuredEarlierBySource: { glassdoor: sources.glassdoor.readEarlierSkipped } })
+        .filter(f => f.source === 'glassdoor' && f.field === 'description');
+      assert.deepEqual(restored, [], 'the restored count widens the denominator');
+
+      const jobs = readJobsSources('jobs', 'searchHandlers');
+      assert(jobs.includes("source?.status === 'done' && Number.isSafeInteger(source.readEarlierSkipped) && source.readEarlierSkipped > 0")
+        && jobs.includes('result.readEarlierSkipped = (result.readEarlierSkipped || 0) + readEarlier;'), 'resume restores the saved count for finished sources');
+      assert(jobs.includes('readEarlierSkipped: data?.readEarlierSkipped || 0,'), 'the post-gather source status write saves the count');
+      const terminal = jobs.slice(jobs.indexOf('const markGatheredSourceTerminal = async'), jobs.indexOf('if (marked !== true) throw new Error(`Could not durably record ${sourceId} completion.`);'));
+      assert(terminal.includes("readEarlierSkipped: rows.some(row => row && Object.hasOwn(row, 'readEarlierSkipped'))")
+        && terminal.includes('rows.reduce((sum, row) => sum + (Number.isSafeInteger(row?.readEarlierSkipped) && row.readEarlierSkipped > 0 ? row.readEarlierSkipped : 0), 0)'),
+        'the terminal source write saves the count, so a segment paused after the source finished keeps it');
+    },
+  },
+  {
+    name: 'Indeed counts the dated cards its posted window drops, and the search carries the count to the posted check',
+    run() {
+      const windowStart = Date.now() - 2 * 86400000;
+      const card = (jk, posted) => ({ source: 'indeed', title: jk, url: `https://ca.indeed.com/viewjob?jk=${jk}`, ...(posted ? { posted } : {}) });
+      const page = selectIndeedPageRows([card('old1', '20 days ago'), card('old2', '9 days ago'), card('new1', 'Today'), card('undated')], windowStart);
+      assert.deepEqual(page.open.map(job => job.title), ['new1', 'undated'], 'the window keeps undated cards and drops dated old ones');
+      assert.equal(page.windowDropped, 2);
+      assert.equal(selectIndeedPageRows([card('new1', 'Today')], windowStart).windowDropped, 0);
+
+      const extractor = fs.readFileSync('apps/job-search/electron/extractors/indeedBrowser.js', 'utf8');
+      assert(extractor.includes('windowDropped += alreadyRead.windowDropped;')
+        && extractor.includes('windowDropped += retainedJobs.length - inWindow.length;')
+        && /readEarlierSkipped,\s*windowDropped,\s*pagesFetched: pagesWalked,/.test(extractor), 'the Indeed walk sums and returns the count');
+      const jobs = readJobsSources('jobs', 'searchHandlers');
+      assert(jobs.includes('...(Number.isSafeInteger(r?.windowDropped) && r.windowDropped >= 0 ? { windowDropped: r.windowDropped } : {}),'),
+        'runIndeed keeps the count on its result');
+      assert(/if \(Number\(res\.windowDropped\) > 0\) \{\s*sourceResults\[res\.sourceId\]\.windowDropped =/.test(jobs),
+        'the provider-result merge adds it to the source totals the health check reads');
     },
   },
   {

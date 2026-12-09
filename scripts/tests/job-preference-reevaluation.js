@@ -225,6 +225,33 @@ export default [
     },
   },
   {
+    name: 'listing prompt: a text sent as both snippet and description appears once, and a distinct teaser is still sent',
+    run: async () => {
+      const promptFor = async job => {
+        const prompts = [];
+        await evaluateJobPreferences({
+          jobs: [job],
+          jobPreferences: 'Fixture brief.',
+          preferencePlan: plan([item('r1', 'Exclude agencies', 'company')]),
+          deferCompanyResearch: true,
+          callRaw: () => { throw new Error('this fixture needs no web research'); },
+          callText: async prompt => {
+            prompts.push(prompt);
+            return { assessments: [{ index: 0, matches: [verdict('r1', 'unverified')] }] };
+          },
+        });
+        return prompts.find(prompt => prompt.includes('Second, intermediaries:')) || '';
+      };
+      const body = 'Northwind Labs builds billing software for customers and hires a backend engineer to own its invoicing service.';
+      // The Board's consumer rows (officialPostingConsumerJobs) carry one text in both fields.
+      const same = await promptFor({ ...listing('Backend Engineer', body), snippet: body });
+      assert.equal(same.split('hires a backend engineer to own its invoicing service').length - 1, 1, 'the shared text is sent once');
+      const teaser = 'Remote role, invoicing team.';
+      const distinct = await promptFor({ ...listing('Backend Engineer', body), snippet: teaser });
+      assert.ok(distinct.includes(teaser) && distinct.includes('hires a backend engineer'), 'a teaser that differs from the description is still sent');
+    },
+  },
+  {
     name: 'an empty replacement keeps every card tied to an application',
     run: () => {
       const board = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');

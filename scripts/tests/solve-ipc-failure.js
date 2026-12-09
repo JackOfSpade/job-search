@@ -1,11 +1,45 @@
+import strictAssert from 'node:assert/strict';
 import { isTimedRetrySourceWarning } from '../../shared/src/utils/jobSourceWarningPolicy.js';
 import { readJobsSource } from './jobsSourceFixture.mjs';
 import { assert, canAttemptJobSourceResolve, isDescriptionRecoveryWarningCode, isJobSourceWarningGating, isTerminalSourceStatus, reconcileTerminalJobSourceWarningProjection } from '../test-dependencies.js';
-import { SOLVE_UNAVAILABLE_REFUSALS, isSolveIpcCancellation, isSolveIpcFailure, solveIpcFailureMessage } from '../../shared/src/utils/solveIpcFailure.js';
+import { SOLVE_UNAVAILABLE_REFUSALS, isSolveIpcCancellation, isSolveIpcFailure, solveIpcFailureMessage, solveRefusalSealPatch, solveRefusedForRun } from '../../shared/src/utils/solveIpcFailure.js';
 import { findJobContinuationAppliedReceipt } from '../../shared/src/utils/jobContinuationReceipt.js';
 import fs from 'node:fs';
 
 export default [
+  {
+    // Report 2026-12-09: a run paused by an older build had no seal record, so
+    // "Solve all" stayed on offer and three presses were refused six times.
+    name: 'a refused Solve is recorded once for the current run, and the Coordinator then stops offering Solve all',
+    run: () => {
+      const banner = 'Banner text.';
+      const data = { jobRunId: 'run-b', hubState: 'sources-ready' };
+      const patch = solveRefusalSealPatch(data, 'parent-artifact-unsealed', banner);
+      strictAssert.deepEqual(patch, { solveParentSeal: { runId: 'run-b', sealed: false, reason: 'parent-artifact-unsealed' }, errorMessage: banner });
+      strictAssert.equal(solveRefusedForRun({ ...data, ...patch }), true);
+      strictAssert.equal(solveRefusalSealPatch({ ...data, ...patch }, 'parent-artifact-unsealed', banner), null, 'recorded once');
+      // Another run's record does not count, and a stale record is replaced.
+      strictAssert.equal(solveRefusedForRun({ ...data, solveParentSeal: { runId: 'run-a', sealed: false } }), false);
+      strictAssert.equal(solveRefusalSealPatch({ ...data, solveParentSeal: { runId: 'run-a', sealed: false } }, 'parent-artifact-unsealed', banner).solveParentSeal.runId, 'run-b');
+      // Listings that exist but cannot be reopened are recorded without the "never saved" banner,
+      // and an existing banner is never replaced.
+      strictAssert.deepEqual(solveRefusalSealPatch(data, 'parent-artifact-mismatch', banner), { solveParentSeal: { runId: 'run-b', sealed: false, reason: 'parent-artifact-mismatch' } });
+      strictAssert.equal(Object.hasOwn(solveRefusalSealPatch({ ...data, errorMessage: 'other' }, 'parent-artifact-unsealed', banner), 'errorMessage'), false);
+      // A retryable or unknown refusal, or no run, records nothing.
+      strictAssert.equal(solveRefusalSealPatch(data, 'parent-artifact-unavailable', banner), null);
+      strictAssert.equal(solveRefusalSealPatch(data, undefined, banner), null);
+      strictAssert.equal(solveRefusalSealPatch({}, 'parent-artifact-unsealed', banner), null);
+
+      const hook = fs.readFileSync(new URL('../../apps/job-search/src/nodes/jobcoordinator/useCoordinatorSolveAll.js', import.meta.url), 'utf8');
+      const loopStart = hook.indexOf("if (outcome === 'solve-unavailable') {");
+      const loop = hook.slice(loopStart, hook.indexOf('} finally {', loopStart));
+      assert(loop.includes('solveRefusalSealPatch(getNode(id)?.data, detail?.refusalCode') && loop.includes('updateGlobal?.(id, patch)') && loop.includes('break;'),
+        'Solve all records the refusal and presses no further source');
+      assert(hook.includes('if (solveRefusedForRun(getNode(id)?.data)) {'), 'a refused run is not driven again');
+      const node = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobCoordinatorNode.jsx', import.meta.url), 'utf8');
+      assert(node.includes('solvableCount={solveRefusedForRun(data) ? 0 :'), 'the Solve all button is hidden for a refused run');
+    },
+  },
   {
     // Report 2026-11-29: a "still blocked" LinkedIn Solve left its terminal
     // result staged; every later press replayed it without `success: true` and

@@ -69,3 +69,30 @@ export function warningForSolveIpcFailure(warning, result) {
     suggestion: message,
   };
 }
+
+/**
+ * Whether Solve was refused for the Coordinator's current run. Every source of
+ * a run shares one sealed parent, so one refusal holds for all of them.
+ */
+export function solveRefusedForRun(data) {
+  const seal = data?.solveParentSeal;
+  return !!data?.jobRunId && seal?.sealed === false && seal.runId === data.jobRunId;
+}
+
+/**
+ * The Coordinator patch that records a Solve refused for good on its current
+ * run, or null when there is nothing new to record. Before this was recorded
+ * only at pause, so a run paused by an older build (or one whose seal was lost
+ * later) kept offering "Solve all", and each press was refused the same way
+ * (2026-12-09: three presses, six refusals). `message` is the Coordinator's
+ * banner text, shown only when the refusal means the listings were never saved.
+ */
+export function solveRefusalSealPatch(data, refusalCode, message = null) {
+  const runId = data?.jobRunId;
+  if (!runId || !SOLVE_UNAVAILABLE_REFUSALS.has(refusalCode) || solveRefusedForRun(data)) return null;
+  const neverSaved = refusalCode === 'parent-artifact-unsealed' || refusalCode === 'parent-artifact-too-large';
+  return {
+    solveParentSeal: { runId, sealed: false, reason: refusalCode },
+    ...(neverSaved && message && !data.errorMessage ? { errorMessage: message } : {}),
+  };
+}

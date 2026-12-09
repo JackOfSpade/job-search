@@ -5969,7 +5969,9 @@ export function buildNonApiAiHandoffLifecycleMarkdown(currentNodeIds, reportWind
     const otherRejections = Math.max(0, totalRejected - codeMismatches);
     if (otherRejections > 0) retries.push(`${otherRejections} paste rejection(s)`);
     if (boardDiagnosticValue(item, 'reissues')) retries.push(`${boardDiagnosticValue(item, 'reissues')} reissued`);
-    if (boardDiagnosticValue(item, 'replays')) retries.push(`${boardDiagnosticValue(item, 'replays')} delivered to the dock again`);
+    // Replays are the dock re-syncing its pending prompts when the window is
+    // focused, shown or reloaded; nothing is sent to the worker again.
+    if (boardDiagnosticValue(item, 'replays')) retries.push(`${boardDiagnosticValue(item, 'replays')} re-shown in the dock on window focus or reload (not re-sent to the worker)`);
     if (boardDiagnosticValue(item, 'escalated') === 'rejection_cap') {
       const after = boardDiagnosticNumber(boardDiagnosticValue(item, 'escalatedAfterRejections'));
       retries.push(`**returned to the person** (\`rejection_cap\`: one cause kept failing in the worker's answers${after != null ? `, after ${after} rejection(s)` : ''})`);

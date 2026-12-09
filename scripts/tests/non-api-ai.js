@@ -3334,7 +3334,7 @@ export default [
         && markdown.includes('"Sent to local dock" is renderer delivery only, not')
         && markdown.includes('1 paste rejection(s)')
         && markdown.includes('1 reissued')
-        && markdown.includes('1 delivered to the dock again')
+        && markdown.includes('1 re-shown in the dock on window focus or reload (not re-sent to the worker)')
         && markdown.includes('**partial-row recovery** from 24-item root batch')
         && markdown.includes('workflow run scope missing')
         && markdown.includes('**accepted** in')

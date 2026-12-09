@@ -33,6 +33,7 @@ import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
 import { DonePanel, MemberList, PreSearchPanel, ProcessingPanel, ResumePanel, RunButton, SavingsPanel, SourcesReadyPanel } from './jobcoordinator/CoordinatorPanels';
 import { preSearchMarkerHasPendingStep, readPreSearchMarker } from './jobcoordinator/preSearchMarker';
 import { savingsShouldShow } from './jobcoordinator/savingsView';
+import { solveRefusedForRun } from '../../../../shared/src/utils/solveIpcFailure';
 
 const STATE_LABELS = {
   queued: 'Waiting to run...',
@@ -253,7 +254,8 @@ function ActiveCoordinator({ id, data }) {
       {hubState === 'sources-ready' && (
         <SourcesReadyPanel
           blockedCount={new Set(blockedWarnings.map(warning => warning.sourceId)).size}
-          solvableCount={new Set(blockedWarnings.filter(warning => canAutomaticallyResolveJobSourceWarning(warning)).map(warning => warning.sourceId)).size}
+          // A run whose Solve was refused offers no Solve all: every press would be refused the same way.
+          solvableCount={solveRefusedForRun(data) ? 0 : new Set(blockedWarnings.filter(warning => canAutomaticallyResolveJobSourceWarning(warning)).map(warning => warning.sourceId)).size}
           jobsAvailable={Array.isArray(data.pendingJobs) ? data.pendingJobs.length : (data.jobCount || 0)}
           locked={!!data.locked}
           solveAll={solveAll}

@@ -965,7 +965,9 @@ export async function runIndeedReEnrichPass(page, { jobs, stage, label, waitUnti
  * kept whatever its date, here and in every later window check, so it is read
  * again when it turns up. Every other card must be inside the posted window.
  * Then cards an earlier run already read or showed are left out. A lookup that
- * throws treats the card as not owed.
+ * throws treats the card as not owed. `windowDropped` counts the dated cards the
+ * window removed: the window keeps undated cards, so without that count the
+ * posted-date health check measures a biased sample.
  */
 export function selectIndeedPageRows(rows, collectionStartTimestamp, isAlreadyRead = null, isOwed = null) {
   const list = Array.isArray(rows) ? rows : [];
@@ -974,7 +976,8 @@ export function selectIndeedPageRows(rows, collectionStartTimestamp, isAlreadyRe
       try { if (isOwed(job) === true) job.postedWindowExempt = true; } catch { /* treated as not owed */ }
     }
   }
-  return partitionAlreadyReadJobs(filterJobsByPostedSince(list, collectionStartTimestamp), isAlreadyRead);
+  const inWindow = filterJobsByPostedSince(list, collectionStartTimestamp);
+  return { ...partitionAlreadyReadJobs(inWindow, isAlreadyRead), windowDropped: list.length - inWindow.length };
 }
 
 export function indeedQueryPageEnd(startPage, pageBudget) {
@@ -1304,6 +1307,8 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
     // and the part of that count an earlier blocked Indeed run read.
     let alreadyReadSkipped = 0;
     let readEarlierSkipped = 0;
+    // Dated cards outside the posted window, summed over every page.
+    let windowDropped = 0;
     // Cards kept without opening them because the employer's own posting text
     // was already saved (prefillCards).
     let officialPostingSkipped = 0;
@@ -1592,6 +1597,7 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
         );
         alreadyReadSkipped += alreadyRead.readEarlier + alreadyRead.shownEarlier;
         readEarlierSkipped += alreadyRead.readEarlier;
+        windowDropped += alreadyRead.windowDropped;
         let pageJobs = alreadyRead.open.slice(0, Math.max(0, resultCap - queryCollected));
         // Start the page title screen now; the card loop skips a card only if
         // its verdict is already in, so Indeed's pace never waits on it.
@@ -1894,6 +1900,8 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
     const inWindow = collectionStartTimestamp != null
       ? filterJobsByPostedSince(retainedJobs, collectionStartTimestamp)
       : maxAgeDays ? filterJobsByAge(retainedJobs, maxAgeDays) : retainedJobs;
+    // Rows this last check removes were dated too (both filters keep undated rows).
+    windowDropped += retainedJobs.length - inWindow.length;
 
     let warning = null;
     if (manualChallenge) {
@@ -1968,6 +1976,7 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
       alreadyReadSkipped,
       officialPostingSkipped,
       readEarlierSkipped,
+      windowDropped,
       pagesFetched: pagesWalked,
       stopReasons: [
         ...(autoPageBudgetReached ? ['auto-page-budget'] : []),
