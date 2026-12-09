@@ -1,6 +1,6 @@
 # Job-stream tail appends: appending to a day only BigQuery holds
 
-Status: **design, waiting for the owner's agreement** (2026-12-09). Nothing here is built yet.
+Status: **built** (2026-12-09, option A, agreed by the owner). Code: `bigquery/resumableSha256.js`, the tail section of `bigquery/bigQueryFolderStore.js`, `bigquery/jobStreamFolderStore.js` hooks, and `ipc/jobListingStream.js`. Tests: `scripts/tests/bigquery-job-streams.js` (the `tails` and `resumable SHA-256` cases). Not yet run against live BigQuery.
 
 ## Problem
 
@@ -116,6 +116,8 @@ the other app at that moment. The base cache avoids any such race.
    tail with `O_EXCL` and return it.
 5. Otherwise, fetch the file as today (`ensureFolderFiles`) and return the full
    path. This is the fallback.
+
+A torn base has one more cost. The send index's last position sits before the torn line, inside the base, so the index update after the append reads the base. This happens only after a crash.
 
 Today the line-start guard reads the file's last byte. For an empty tail it uses
 `lastByte` of the base's saved state instead, so a torn line in the base still

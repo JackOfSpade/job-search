@@ -6,7 +6,13 @@
  *
  *   view(dir)              the stream's files BigQuery holds (name -> size) and
  *                          the ones removed since (pruned, not yet tombstoned)
- *   ensure(dir, name)      fetch that file if it is only in BigQuery
+ *   ensure(dir, name)      fetch that file if it is only in BigQuery (a day
+ *                          with a tail is not fetched: it reads as base + tail)
+ *   appendTarget(dir, name) where an append goes: the whole file, or a tail
+ *                          when only BigQuery holds the day
+ *                          (docs/job-stream-tail-append-design.md)
+ *   ensureBase(dir, name, tail) the path of the tail's base bytes, fetched once
+ *   removeTails(dir, name) remove a removed day's tail and base cache
  *   markRemoved(dir, names) / markStreamRemoved(dir)
  *                          record removals, so the release tombstones them
  *
@@ -15,7 +21,7 @@
  */
 import path from 'node:path';
 import { configureJobListingStreamStorage, jobListingStreamStorageRoot } from '../ipc/jobListingStream.js';
-import { ensureFolderFiles, lazyFolderView, markFolderFilesRemoved } from './bigQueryFolderStore.js';
+import { ensureFolderBase, ensureFolderFiles, folderAppendTarget, lazyFolderView, markFolderFilesRemoved, removeFolderTails } from './bigQueryFolderStore.js';
 
 const posix = rel => rel.split(path.sep).join('/');
 
@@ -37,6 +43,9 @@ export function createJobStreamStorage(spec, { client } = {}) {
       return { remote, removed };
     },
     ensure: (dir, name) => ensureFolderFiles(spec, [relOf(dir, name)], { client }),
+    appendTarget: (dir, name) => folderAppendTarget(spec, relOf(dir, name), { client }),
+    ensureBase: (dir, name, tail) => ensureFolderBase(spec, relOf(dir, name), tail, { client }),
+    removeTails: (dir, name) => removeFolderTails(spec, relOf(dir, name)),
     markRemoved: (dir, names) => markFolderFilesRemoved(spec, names.map(name => relOf(dir, name))),
     async markStreamRemoved(dir) {
       const prefix = prefixOf(dir);
