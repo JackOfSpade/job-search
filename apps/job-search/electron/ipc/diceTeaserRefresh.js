@@ -17,6 +17,27 @@ export function isDiceTeaserRow(job) {
   return rowTextLength(job) <= DICE_TEASER_MAX_CHARS;
 }
 
+/**
+ * True when a Dice row already holds more text than a list summary can: its
+ * detail page was read by an earlier pass, so reading it again gains nothing.
+ */
+export function hasDiceDetailText(job) {
+  return !!job && typeof job === 'object' && job.source === 'dice' && rowTextLength(job) > DICE_TEASER_MAX_CHARS;
+}
+
+/**
+ * Which kept Dice rows a search pass still has to read. `early` is what this
+ * run already read (`byUrl`) or found closed (`closedUrls`); a row holding its
+ * full text from an earlier attempt of the run is not read again, as for
+ * LinkedIn. A resumed run brings back every saved Dice row: on 2026-12-08 one
+ * Resume fetched 4,159 detail pages, 12 of which gave anything new.
+ */
+export function diceRowsToRead(rows, early = null) {
+  const unread = (Array.isArray(rows) ? rows : []).filter(job => !early?.byUrl?.has(job?.url) && !early?.closedUrls?.has(job?.url));
+  const toRead = unread.filter(job => !hasDiceDetailText(job));
+  return { toRead, alreadyFull: unread.length - toRead.length };
+}
+
 export async function refreshDiceTeaserRows(jobs, { enrich, signal } = {}) {
   const input = Array.isArray(jobs) ? jobs : [];
   const untouched = { jobs: [...input], attempted: 0, lengthened: 0 };

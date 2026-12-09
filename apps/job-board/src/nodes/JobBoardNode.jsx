@@ -2170,7 +2170,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         try {
           const deletedKeys = Array.isArray(getNode(id)?.data?.dismissedJobKeys) ? getNode(id).data.dismissedJobKeys : [];
           const recorded = await window.electronAPI?.recordBoardShownListings?.({ canvasFilePath, nodeId: id, shown, hiddenKeys, deletedKeys });
-          EventLogger.log(`[JobBoard] shown listings recorded as seen id=${id} sent=${shown.length} hidden=${hiddenKeys.length} written=${recorded?.written ?? '?'} refused=${recorded?.refused ?? '?'}`);
+          EventLogger.log(`[JobBoard] shown listings recorded as seen id=${id} sent=${shown.length} hidden=${hiddenKeys.length} alreadyRecorded=${recorded?.hiddenAlready ?? '?'} stamped=${recorded?.acknowledged ?? '?'} written=${recorded?.written ?? '?'} refused=${recorded?.refused ?? '?'}`);
         } catch (error) {
           EventLogger.error('[JobBoard] Shown listings could not be recorded as seen:', error);
         }
@@ -3063,7 +3063,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         // A Combine that ran meanwhile has already set its own baseline.
         if (!current || current.combineSignature !== savedSignature) return;
         updateGlobal(id, { combineSignature: sig, combineCardsSignature: cardsSig, stale: false, staleReason: null });
-        EventLogger.log(`[JobBoard] new listings below 70 recorded as seen without a rebuild id=${id} hidden=${hiddenKeys.length} written=${recorded?.written ?? '?'}`);
+        EventLogger.log(`[JobBoard] new listings below 70 recorded as seen without a rebuild id=${id} hidden=${hiddenKeys.length} alreadyRecorded=${recorded?.hiddenAlready ?? '?'} stamped=${recorded?.acknowledged ?? '?'} written=${recorded?.written ?? '?'}`);
       };
       if (hiddenKeys.length === 0 || !window.electronAPI?.recordBoardShownListings) {
         finish(null);
@@ -3093,7 +3093,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     hiddenSeenSignatureRef.current = liveSignature;
     const deletedKeys = Array.isArray(getNode(id)?.data?.dismissedJobKeys) ? getNode(id).data.dismissedJobKeys : [];
     window.electronAPI.recordBoardShownListings({ canvasFilePath, nodeId: id, shown: [], hiddenKeys, deletedKeys }).then((recorded) => {
-      EventLogger.log(`[JobBoard] listings below 70 recorded as seen without a Combine id=${id} hidden=${hiddenKeys.length} written=${recorded?.written ?? '?'} refused=${recorded?.refused ?? '?'}`);
+      EventLogger.log(`[JobBoard] listings below 70 recorded as seen without a Combine id=${id} hidden=${hiddenKeys.length} alreadyRecorded=${recorded?.hiddenAlready ?? '?'} stamped=${recorded?.acknowledged ?? '?'} written=${recorded?.written ?? '?'} refused=${recorded?.refused ?? '?'}`);
       if (recorded?.success === false) hiddenSeenSignatureRef.current = null;
     }, (error) => {
       hiddenSeenSignatureRef.current = null;

@@ -68,6 +68,15 @@ export const LISTING_LIVENESS_RULES = Object.freeze({
 });
 
 const bounded = (value, limit) => String(value ?? '').slice(0, limit);
+// A short piece cut out of a page is, to the engine, a pointer into that page:
+// while the piece is kept, the whole page stays in memory. Evidence is kept for
+// a whole run (listingLivenessStore.js), and one run kept 4,159 Dice pages alive
+// through their titles alone, about 2 GB. This returns the same text as a
+// string of its own.
+const ownText = (value) => {
+  const text = String(value ?? '');
+  return text ? Buffer.from(text, 'utf16le').toString('utf16le') : '';
+};
 const flatCase = value => flatPostingText(value).replace(/\p{Cf}/gu, '').toLocaleLowerCase();
 
 function hostClass(url) {
@@ -255,7 +264,7 @@ function jsonLdFromHtml(html) {
 
 function htmlElementText(html, tag) {
   const match = html.match(new RegExp(`<${tag}(?:\\s[^>]{0,1000})?>([\\s\\S]{0,12000}?)<\\/${tag}\\s*>`, 'iu'));
-  return bounded(stripHtmlToText(match?.[1] || '').trim(), 500);
+  return ownText(bounded(stripHtmlToText(match?.[1] || '').trim(), 500));
 }
 
 function htmlContainerText(html, selectors = []) {
@@ -353,9 +362,9 @@ export function evidenceFromHtml(html, options = {}) {
   const chromeStart = headingAt >= 0 ? headingAt : 0;
   return finalizeListingEvidence({
     ...options, board: options.board || ruleKey, ruleKey, title, h1,
-    chromeText: pageText.slice(chromeStart, chromeStart + MAX_CHROME_CHARS),
-    pageBody: pageText,
-    descriptionText: description, descriptionIsPage,
+    chromeText: ownText(pageText.slice(chromeStart, chromeStart + MAX_CHROME_CHARS)),
+    pageBody: ownText(pageText),
+    descriptionText: ownText(description), descriptionIsPage,
     closedHits: collectHits(pageText, descriptionIsPage ? '' : description, rules),
     openSignals: htmlOpenSignals(source, rules), jsonLd: { validThrough: json.validThrough, isListed: json.isListed },
     workdayPostingAvailable: options.workdayPostingAvailable ?? null,

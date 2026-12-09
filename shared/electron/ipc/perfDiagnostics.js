@@ -76,6 +76,11 @@ export function noteMainStep(label, at = Date.now()) {
   if (stepMarks.length > STEP_KEEP) stepMarks.shift();
 }
 
+/** The step most recently entered, `{ label, at }`, or null: what a run that then died was last doing. */
+export function latestMainStep() {
+  return stepMarks.length ? { ...stepMarks[stepMarks.length - 1] } : null;
+}
+
 /**
  * The longest stretch between marks inside [from, to]: `{ step, ms }`, or null
  * with no mark to go by. The last mark before `from` counts from `from` (its

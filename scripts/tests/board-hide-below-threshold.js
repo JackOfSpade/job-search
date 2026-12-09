@@ -322,6 +322,22 @@ export default [
         const seenNow = await seenView(split.canvasFilePath);
         assert.ok(seenNow.legacy.length === 2 && seenNow.v2.length === 3, 'solo rows (k1, k2) and Coordinator member rows (k3 for A and B, k4 for A) are both covered');
         assert.deepEqual(seenNow, await seenView(cards.canvasFilePath), 'identity rows from rows equal those from cards');
+        // The Board sends every hidden key again each time one changes. A listing already recorded is
+        // not written to the Board's file again (2026-12-09: 7,836 of them, 28 MB a call, 400 MB in all).
+        assert.equal(now.hiddenAlready, 0);
+        assert.equal(now.acknowledged, shown.length + 2);
+        const sizeAfterFirst = fs.statSync(split.storePath).size;
+        const again = await split.call('record-board-shown-listings', { shown, hiddenKeys: state.hiddenKeys.map(entry => entry.key) });
+        assert.deepEqual([again.refused, again.hidden, again.hiddenAlready, again.acknowledged, again.written], [0, 0, 2, 0, 0]);
+        assert.equal(fs.statSync(split.storePath).size, sizeAfterFirst, 'nothing was appended');
+        assert.deepEqual(await seenView(split.canvasFilePath), seenNow);
+        // Judged again from the stream, a hidden listing is new to the Board once more: it alone is recorded.
+        const k2 = (await loadBoardListingState(split.storePath)).rows.get('k2');
+        assert.ok(k2.boardCommittedAt > 0);
+        await split.append([{ ...soloRow('k2', 45), sourcePosition: { day: '2026-12-01', offset: 9 } }]);
+        assert.equal((await loadBoardListingState(split.storePath)).rows.get('k2').boardCommittedAt, undefined);
+        const rejudged = await split.call('record-board-shown-listings', { shown: [], hiddenKeys: state.hiddenKeys.map(entry => entry.key) });
+        assert.deepEqual([rejudged.hidden, rejudged.hiddenAlready, rejudged.acknowledged], [1, 1, 1]);
         // A hidden listing the user deleted is not recorded, as a deleted card is not.
         const deleted = canvas('deleted');
         await deleted.append([soloRow('k2', 40)]);

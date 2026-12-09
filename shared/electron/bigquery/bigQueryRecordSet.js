@@ -31,6 +31,9 @@
  * (`table`: the BigQuery table, default `hot_records`):
  *   codec.decode(text) -> [{ type, id, text }] in file order (throws on a file
  *                         it cannot read, which keeps the file)
+ *   codec.decodeFile(file) -> the same records read by the codec itself, or
+ *                         null when the file is absent (optional; for a file
+ *                         too large to hold as one text; used in place of decode)
  *   codec.encode(records) -> file text, or null for "no file"
  *   codec.merge(base, stray) -> records (G0.2; without it a stray file stops the open)
  *   codec.orderGroup(type) -> the group whose order the seq rule keeps (default
@@ -130,20 +133,73 @@ const withFileLock = (spec, fn) => {
 };
 const orderGroupOf = (spec, type) => (typeof spec.codec.orderGroup === 'function' ? spec.codec.orderGroup(type) : '');
 
-/** The local file decoded: { text, sha, records: [{ type, id, text }] } with one entry per id, or null when absent. */
-async function readLocal(spec) {
-  let text;
-  try { text = await fs.promises.readFile(spec.file, 'utf8'); } catch (error) {
+// Long loops over every record give the app's other work a turn.
+const YIELD_EVERY = 400;
+const turn = () => new Promise(resolve => setImmediate(resolve));
+
+/** SHA-256 of a file's bytes, read a piece at a time; null when it is absent. */
+async function fileSha256(file) {
+  let handle;
+  try { handle = await fs.promises.open(file, 'r'); } catch (error) {
     if (error?.code === 'ENOENT') return null;
     throw error;
   }
+  try {
+    const hash = crypto.createHash('sha256');
+    const chunk = Buffer.allocUnsafe(1024 * 1024);
+    for (;;) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (!bytesRead) break;
+      hash.update(chunk.subarray(0, bytesRead));
+    }
+    return hash.digest('hex');
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * What identifies the file's content now, to tell whether it changed since it
+ * was read; null when it is absent. A codec that reads its own file
+ * (`decodeFile`) is hashed from the bytes on disk, never from one string of
+ * the whole file: hashing a 400 MB Board file's text ended the app at quit.
+ */
+async function localSha(spec) {
+  if (typeof spec.codec.decodeFile === 'function') return fileSha256(spec.file);
+  try { return sha256(await fs.promises.readFile(spec.file, 'utf8')); } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+/**
+ * The local file decoded: { sha, records: [{ type, id, text }] } with one
+ * entry per id, or null when absent. `sha` (see localSha) is read only when
+ * asked for: a push that keeps the file never compares it.
+ */
+async function readLocal(spec, { sha: wantSha = true } = {}) {
+  let decoded;
+  let sha = null;
+  if (typeof spec.codec.decodeFile === 'function') {
+    decoded = await spec.codec.decodeFile(spec.file);
+    if (!decoded) return null;
+    if (wantSha) sha = await fileSha256(spec.file);
+  } else {
+    let text;
+    try { text = await fs.promises.readFile(spec.file, 'utf8'); } catch (error) {
+      if (error?.code === 'ENOENT') return null;
+      throw error;
+    }
+    decoded = spec.codec.decode(text);
+    if (wantSha) sha = sha256(text);
+  }
   // A Map keeps an id's first place and its last value, as the runtime's own Map does.
   const byId = new Map();
-  for (const record of spec.codec.decode(text)) {
+  for (const record of decoded) {
     if (!record || typeof record.type !== 'string' || !record.type || record.type.includes('\n') || typeof record.id !== 'string' || typeof record.text !== 'string') continue;
     byId.set(idKey(record.type, record.id), { type: record.type, id: record.id, text: record.text });
   }
-  return { text, sha: sha256(text), records: [...byId.values()] };
+  return { sha, records: [...byId.values()] };
 }
 
 async function writeLocal(spec, records) {
@@ -573,7 +629,7 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
           if (present?.has(entry.key)) { adopt(state.manifest, id, entry); delete candidates[id]; }
         }
       }
-      const local = removed ? { text: null, sha: null, records: [] } : await withFileLock(spec, () => readLocal(spec));
+      const local = removed ? { sha: null, records: [] } : await withFileLock(spec, () => readLocal(spec, { sha: !keep }));
       if (!local && keep) return outcome('unchanged');
       if (!local) {
         // The runtime never deletes the file, so an absent file is not taken as
@@ -600,7 +656,10 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
       const seen = new Set();
       // One `last` per order group; a type with no group keeps any seq it holds.
       const lastByGroup = new Map();
+      let compared = 0;
       for (const record of local.records) {
+        // Each record's text is hashed here; a Board holds tens of thousands.
+        if (++compared % YIELD_EVERY === 0) await turn();
         const group = orderGroupOf(spec, record.type);
         const last = group === null ? -Infinity : (lastByGroup.get(group) ?? -1);
         const id = idKey(record.type, record.id);
@@ -690,8 +749,8 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
       await writeState(file, state);
       let deleted = 0;
       await withFileLock(spec, async () => {
-        const now_ = await fs.promises.readFile(spec.file, 'utf8').catch(error => (error?.code === 'ENOENT' ? null : Promise.reject(error)));
-        if (now_ !== null && (removed || sha256(now_) === local.sha)) { await removeLocal(spec); deleted = 1; }
+        const now_ = await localSha(spec);
+        if (now_ !== null && (removed || now_ === local.sha)) { await removeLocal(spec); deleted = 1; }
       });
       delete state.deleting;
       // Written meanwhile: it stays, opens as 'disk' next start, and is pushed next quit.

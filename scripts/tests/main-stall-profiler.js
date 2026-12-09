@@ -48,7 +48,63 @@ function fakeSession({ failOn = null, connectThrows = false } = {}) {
   };
 }
 
+/** The inspector's console: records which named profile was opened and closed, in the same list as the session's calls. */
+function fakeConsole(calls) {
+  return { profile: name => calls.push(`profile ${name}`), profileEnd: name => calls.push(`profileEnd ${name}`) };
+}
+
 export default [
+  {
+    // Report 2026-12-09: the app process stalled for a third of a second on every
+    // minute, in this module: restarting the profiler with no profile open walks the whole heap.
+    name: 'stall profiler: a second profile is open while the main one is stopped and started, so the restart never rebuilds its code map',
+    async run() {
+      const session = fakeSession();
+      const profiler = createMainStallProfiler({ createSession: () => session, consoleApi: fakeConsole(session.calls), rotateMs: 60_000, minStallMs: 500, enabled: true });
+      await profiler.start(0);
+      session.calls.length = 0;
+      assert.equal(await profiler.tick(60_000, 0), null, 'the minute rolls over');
+      assert.deepEqual(session.calls, ['profile stall-profile-bridge', 'Profiler.stop', 'Profiler.start', 'profileEnd stall-profile-bridge']);
+      session.calls.length = 0;
+      assert.equal((await profiler.tick(61_000, 900)).ran[0].frame, 'slowStep (work.js:120)', 'a stall is still read from the main profile');
+      assert.deepEqual(session.calls, ['profile stall-profile-bridge', 'Profiler.stop', 'Profiler.start', 'profileEnd stall-profile-bridge']);
+      // A failed restart still closes the second profile, and the profiler stops.
+      session.calls.length = 0;
+      const post = session.post;
+      session.post = (method, params, callback) => (method === 'Profiler.start' ? (session.calls.push(method), callback(new Error('refused'))) : post.call(session, method, params, callback));
+      assert.equal(await profiler.tick(200_000, 0), null);
+      assert.deepEqual(session.calls.filter(call => call.startsWith('profile')), ['profile stall-profile-bridge', 'profileEnd stall-profile-bridge']);
+      assert.equal(profiler.state().code, 'start-failed');
+      // A console that cannot open a profile changes nothing else.
+      for (const consoleApi of [null, {}, { profile() { throw new Error('no console'); }, profileEnd() { throw new Error('must not be called'); } }]) {
+        const plain = fakeSession();
+        const without = createMainStallProfiler({ createSession: () => plain, consoleApi, enabled: true });
+        await without.start(0);
+        assert.equal((await without.tick(1_000, 900)).ran[0].frame, 'slowStep (work.js:120)');
+        assert.deepEqual(plain.calls.slice(4), ['Profiler.stop', 'Profiler.start']);
+      }
+    },
+  },
+  {
+    name: 'stall profiler: with the real inspector, a roll-over leaves the profiler running and the next stall is still named',
+    async run() {
+      const profiler = createMainStallProfiler({ enabled: true, minStallMs: 100, rotateMs: 1 });
+      if (!await profiler.start()) { assert.ok(['no-inspector', 'connect-failed', 'start-failed'].includes(profiler.state().code)); return; }
+      try {
+        await new Promise(resolve => setTimeout(resolve, 20));
+        assert.equal(await profiler.tick(Date.now(), 0), null, 'a roll-over with no stall');
+        assert.deepEqual(profiler.state(), { active: true, code: null });
+        await new Promise(resolve => setTimeout(resolve, 30));
+        const started = Date.now();
+        function blockAfterTheRollOver(ms) { const end = Date.now() + ms; let total = 0; while (Date.now() < end) total += Math.sqrt(total + 1); return total; }
+        blockAfterTheRollOver(300);
+        const summary = await profiler.tick(Date.now(), Date.now() - started);
+        assert.ok(summary && stallProfileText(summary).includes('blockAfterTheRollOver (main-stall-profiler.js:'), stallProfileText(summary || { samples: 0 }));
+      } finally {
+        profiler.stop();
+      }
+    },
+  },
   {
     name: 'stall profiler: the samples taken during a stall name the app function, what it was inside, and who called it',
     run() {

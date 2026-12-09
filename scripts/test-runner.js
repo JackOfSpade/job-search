@@ -42,6 +42,7 @@ import claude_pause_diagnostics from './tests/claude-pause-diagnostics.js';
 import claude_app_pause from './tests/claude-app-pause.js';
 import claude_task_worker_diagnostics from './tests/claude-task-worker-diagnostics.js';
 import main_stall_profiler from './tests/main-stall-profiler.js';
+import app_process_memory from './tests/app-process-memory.js';
 import job_taxonomy_insert from './tests/job-taxonomy-insert.js';
 import claude_accounts from './tests/claude-accounts.js';
 import job_extractors_auth from './tests/job-extractors-auth.js';
@@ -404,6 +405,7 @@ const testGroups = [
   ['claude-app-pause.js', claude_app_pause],
   ['claude-task-worker-diagnostics.js', claude_task_worker_diagnostics],
   ['main-stall-profiler.js', main_stall_profiler],
+  ['app-process-memory.js', app_process_memory],
   ['job-taxonomy-insert.js', job_taxonomy_insert],
   ['claude-accounts.js', claude_accounts],
   ['job-extractors-auth.js', job_extractors_auth],

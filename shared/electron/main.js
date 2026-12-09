@@ -2,6 +2,7 @@ import electronPkg from 'electron';
 const { app, BrowserWindow, Menu, protocol } = electronPkg;
 import path from 'path';
 import os from 'node:os';
+import v8 from 'node:v8';
 import { registerFilesystemHandlers } from './ipc/filesystem.js';
 import { appHas, appRole } from './appRole.js';
 import { addAppModule, appJobHandlerDefaults, appJobHandlerGroups, appModules, runAppModules } from './appModules.js';
@@ -47,11 +48,13 @@ import { installSessionLog } from './sessionLog.js';
 import { attachRendererRecovery, hasStoppedRenderer, recordRendererCrash } from './rendererRecovery.js';
 import { startMainStallMonitor } from './mainStallMonitor.js';
 import { startMainMemoryMonitor } from './mainMemoryMonitor.js';
+import { keepFatalSignalsFatal } from './fatalSignals.js';
+import { abnormalEndNotice, startRunRecord } from './runRecord.js';
 import { createMainStallProfiler } from './mainStallProfiler.js';
 import { configureAiRecording } from './ipc/aiReplaySamples.js';
 import { configureModelCalibration, registerModelCalibrationHandler } from './ipc/aiModelCalibration.js';
 import { recordClaudePauseEvent } from './ipc/claudePauseDiagnostics.js';
-import { noteMainMemory, noteSystemSleep, setMainStallProfiler } from './ipc/perfDiagnostics.js';
+import { latestMainStep, noteMainMemory, noteSystemSleep, setMainStallProfiler } from './ipc/perfDiagnostics.js';
 import { registerAccountsHandlers, schedulePlatformVerification, verifyAllPlatforms } from './ipc/accounts.js';
 import { closeAllPages } from './ipc/browserPool.js';
 import { closeAllAuthWindows, closeStealthBrowser } from './ipc/stealthBrowser.js';
@@ -217,6 +220,9 @@ async function materializePinnedLocalFile(pinnedFile, extension = '') {
 
 // In the Rollup CJS bundle, __dirname and __filename are CJS globals — no
 // declaration needed. This file is always built as CJS (see vite.config.js).
+
+// A fatal error (the heap is full) must end the app, not leave it spinning: see fatalSignals.js.
+keepFatalSignalsFatal();
 
 // ── Global Exception Handlers ────────────────────────────────────────────────
 // Prevents the main process from crashing unexpectedly in production due to 
@@ -904,9 +910,22 @@ app.on('web-contents-created', (_, contents) => {
   });
 });
 
+// This run's mark of being alive (runRecord.js). Null in a second instance, which must not replace the first one's.
+let runRecord = null;
+
 if (!gotTheLock) {
   app.quit();
 } else {
+  try {
+    runRecord = startRunRecord({
+      userData: app.getPath('userData'), appName: app.getName(), step: latestMainStep,
+      heapLimitBytes: v8.getHeapStatistics().heap_size_limit,
+    });
+    // Every way out that is a real exit passes here; a fatal stop, a force quit and a power loss do not.
+    process.on('exit', code => runRecord?.end(code));
+  } catch (error) {
+    logger.warn(`[Main] this run's record could not be started: ${error?.message || error}`);
+  }
   protocol.registerSchemesAsPrivileged([
     {
       scheme: 'local-file',
@@ -1007,6 +1026,8 @@ if (!gotTheLock) {
         logger.warn(`[SessionLog] could not install session log: ${err?.message || err}`);
       }
     }
+    // After the session log is installed, so the line lands in it.
+    if (runRecord?.previous) logger.warn(`[Main] the previous run did not quit normally. ${abnormalEndNotice(runRecord.previous, { appName: app.getName() }).text}`);
 
     protocol.handle('local-file', async (request) => {
       let pinnedFile = null;
@@ -1291,10 +1312,12 @@ if (!gotTheLock) {
     try {
       electronPkg.powerMonitor.on('suspend', () => {
         noteSystemSleep(true);
+        runRecord?.asleep(true);
         recordClaudePauseEvent({ kind: 'system-suspend' });
       });
       electronPkg.powerMonitor.on('resume', () => {
         noteSystemSleep(false);
+        runRecord?.asleep(false);
         try {
           recordClaudePauseEvent({ kind: 'system-resume' });
           recheckClaudeUsageAfterWake();
@@ -1386,6 +1409,7 @@ app.on('before-quit', async (event) => {
     // default termination suppressed until this owner calls app.exit().
     if (backgroundE2ECleanupInFlight) return;
     isQuitting = true;
+    runRecord?.quitting();
     backgroundE2ECleanupInFlight = runBackgroundE2EShutdownCleanup({
       closeAllAuthWindows,
       closeAllPages,
@@ -1458,6 +1482,7 @@ app.on('before-quit', async (event) => {
     if (!await quitAttempt.run()) return;
 
     isQuitting = true;
+    runRecord?.quitting();
     // All canvas windows have paused and saved. Destroy them before cleanup:
     // leaving an editable renderer alive here would allow new edits that the
     // final app.exit() could drop. The `isQuitting` close branch and reentrant

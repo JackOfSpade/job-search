@@ -184,6 +184,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onScrapeAlarmsChanged: createListener('scrape-alarms-changed'),
   getBigQueryCheckAlerts: () => ipcRenderer.invoke('get-bigquery-check-alerts'),
   dismissBigQueryCheckAlert: (id) => ipcRenderer.invoke('dismiss-bigquery-check-alert', id),
+  getAbnormalEndNotice: () => ipcRenderer.invoke('get-abnormal-end-notice'),
+  dismissAbnormalEndNotice: () => ipcRenderer.invoke('dismiss-abnormal-end-notice'),
   // Must match BIGQUERY_CHECKS_CHANGED_CHANNEL in shared/electron/ipc/bigQueryChecks.js (a test pins it).
   onBigQueryChecksChanged: createListener('bigquery-checks-changed'),
   resolveJobSource: (args) => ipcRenderer.invoke('resolve-job-source', args),

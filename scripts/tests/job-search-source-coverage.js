@@ -45,6 +45,9 @@ import {
 } from '../../shared/src/utils/jobSearchSourceCoverage.js';
 
 const localDate = (year, month, day, hour = 0, minute = 0) => new Date(year, month - 1, day, hour, minute);
+// A posted age that is before `at` on whatever day the tests run. A fixed "20 days ago"
+// against a fixed November date stopped being before it on 2026-12-09.
+const postedBefore = at => `${Math.ceil((Date.now() - at) / 86400000) + 20} days ago`;
 const expectedWindow = (anchorTimestamp, anchorSource, now, initialLookbackDays) => serializeJobSearchWindow(
   resolveJobSearchDateWindow(anchorTimestamp, now, initialLookbackDays),
   anchorSource,
@@ -998,8 +1001,8 @@ export default [
       // The scraper opens an owed card even when it is older than the window.
       const windowStart = run1;
       const cards = [
-        { source: 'google', title: 'Old owed', url: 'https://www.google.com/search?q=a#htidocid=u2', posted: '20 days ago' },
-        { source: 'google', title: 'Old other', url: 'https://www.google.com/search?q=a#htidocid=zz', posted: '20 days ago' },
+        { source: 'google', title: 'Old owed', url: 'https://www.google.com/search?q=a#htidocid=u2', posted: postedBefore(windowStart) },
+        { source: 'google', title: 'Old other', url: 'https://www.google.com/search?q=a#htidocid=zz', posted: postedBefore(windowStart) },
         { source: 'google', title: 'Undated', url: 'https://www.google.com/search?q=a#htidocid=yy', posted: '' },
       ];
       const stats = { windowDropped: 0 };
@@ -1020,8 +1023,8 @@ export default [
       const run1 = localDate(2026, 11, 18, 20).getTime();
       const entry = at => ({ coverageStartedAt: at, completedAt: at, runId: null });
       const card = (jk, posted) => ({ source: 'indeed', title: jk, company: 'Acme', url: `https://ca.indeed.com/viewjob?jk=${jk}`, posted });
-      // Far enough back to be before the fixed run date on whatever day this runs.
-      const owedCard = card('owedjk', '60 days ago');
+      // Before the fixed run date on whatever day this runs.
+      const owedCard = card('owedjk', postedBefore(run1));
       const staged = {
         runId: 'r1', collectionStartedAt: run1, collectionCompletedAt: run1 + 1000, completedSourceIds: [],
         participatingSourceIds: ['indeed'], walkCompleteSourceIds: [], locationKey: 'Canada', readContextKey: 'p',
@@ -1041,7 +1044,7 @@ export default [
 
       // Next scan: the posted window starts at run1, after the owed card's date.
       const owedSet = new Set(owedKeys);
-      const page = selectIndeedPageRows([{ ...owedCard }, card('stale', '60 days ago'), card('fresh', 'Today')], run1,
+      const page = selectIndeedPageRows([{ ...owedCard }, card('stale', postedBefore(run1)), card('fresh', 'Today')], run1,
         null, job => owedSet.has(sourceJobKey(job)));
       assert(page.open.map(job => job.title).join() === 'owedjk,fresh', `the owed card is opened, got ${page.open.map(job => job.title).join()}`);
       assert(filterJobsByAge(page.open, 1).length === 2, 'the age backstop keeps it too');

@@ -42,6 +42,20 @@ function slimTerm(slim) {
   return `; stub slimming: ${n(slim.eligible)} eligible, ${n(slim.fetched)} fetched, ${n(slim.slimmed)} slimmed, ${n(slim.remaining)} still to slim (missing ${n(slim.missing)}, not matching ${n(slim.notMatching)}, nothing to slim ${n(slim.nothingToSlim)}, changed ${n(slim.changed)})${failure}`;
 }
 
+/**
+ * The Board's file on disk beside what it needs to hold (numbers only), or
+ * nothing for an old record. A file several times its live size is listings
+ * written again and again between two clean-ups (report 2026-12-09: 420 MB on
+ * disk for 129 MB held, which nothing in the report showed).
+ */
+function fileTerm(capacity) {
+  const file = capacity.file;
+  if (!file || typeof file !== 'object' || !finite(file.bytes)) return [];
+  const lines = finite(file.lines) && finite(file.needed) ? ` in ${file.lines} line(s) for ${file.needed} kept` : '';
+  const heavy = capacity.liveBytes > 0 && file.bytes >= capacity.liveBytes * 3 ? ' ⚠️ over three times what it holds' : '';
+  return [`file on disk ${mb(file.bytes)}${lines}${heavy}`];
+}
+
 /** `  - Capacity: ...` for one Board's recorded capacity, or null when it is missing or invalid. */
 export function boardCapacityReportLine(capacity, { now = Date.now() } = {}) {
   if (!capacity || typeof capacity !== 'object' || !finite(capacity.liveBytes) || !finite(capacity.cap) || !finite(capacity.stopAt)) return null;
@@ -52,6 +66,8 @@ export function boardCapacityReportLine(capacity, { now = Date.now() } = {}) {
     capacity.stopped ? `⚠️ new listings waiting in the job stream since ${iso(capacity.stoppedSince)}` : 'reading new listings',
     `held by: shown cards ${mb(bytes.shownCards)}, hidden scored ${mb(bytes.hiddenScored)}, filtered ${mb(bytes.filtered)}, waiting for a description ${mb(bytes.waiting)}, unscored ${mb(bytes.unscored)}, deleted/dropped ${mb(bytes.dropped)}, stubs ${mb(bytes.stubbedRows)}, other ${mb(bytes.otherRows)}`,
     trimTerm(capacity.lastTrim, now),
+    ...fileTerm(capacity),
+    ...(finite(capacity.at) && now - capacity.at >= 60_000 ? [`measured ${Math.round((now - capacity.at) / 1000)}s ago`] : []),
   ];
   return `  - Capacity: ${parts.join(' · ')}`;
 }

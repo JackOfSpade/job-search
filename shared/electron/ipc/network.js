@@ -6,6 +6,7 @@ import electronPkg from 'electron';
 import { decodeHtmlEntities } from '../../src/utils/textEncoding.js';
 import { listScrapeAlarms } from './scrapeAlarms.js';
 import { dismissBigQueryCheckAlert, listBigQueryCheckAlerts } from './bigQueryChecks.js';
+import { currentAbnormalEndNotice, dismissAbnormalEndNotice } from '../runRecord.js';
 const { ipcMain } = electronPkg;
 
 /** Pre-compiled once at module level to avoid recompilation on every fetch. */
@@ -67,6 +68,9 @@ export function registerNetworkHandlers({ onNodeDeleted = null, ipcMainInstance 
   registerHandler('get-scrape-alarms', async () => ({ alarms: listScrapeAlarms() }));
   registerHandler('get-bigquery-check-alerts', async () => ({ alerts: listBigQueryCheckAlerts() }));
   registerHandler('dismiss-bigquery-check-alert', async (_event, id) => ({ dismissed: await dismissBigQueryCheckAlert(id) }));
+  // The run before this one ended without quitting (runRecord.js): shown once per start, until dismissed.
+  registerHandler('get-abnormal-end-notice', async () => ({ notice: currentAbnormalEndNotice() }));
+  registerHandler('dismiss-abnormal-end-notice', async () => ({ dismissed: dismissAbnormalEndNotice() }));
 
   registerHandler('fetch-url-title', async (event, url, signal) => {
     try {

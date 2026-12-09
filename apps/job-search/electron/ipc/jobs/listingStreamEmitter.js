@@ -160,7 +160,7 @@ function boundedText(value, max = 200) {
  */
 export function createListingStreamEmitter({
   root, streamId, runId, label = '', location = null, postedSinceFor = null, jobsPerPlatform = null, members = null, pairMembers = null,
-  now = () => Date.now(), append = appendJobListingStreamRecords,
+  now = () => Date.now(), append = appendJobListingStreamRecords, readIndex = readJobListingStreamIndex,
 } = {}) {
   const memberList = Array.isArray(members) && members.length > 0 ? members : null;
   const enabled = typeof root === 'string' && !!root && typeof streamId === 'string' && !!streamId;
@@ -201,6 +201,21 @@ export function createListingStreamEmitter({
       if (!admitted.has(key) && admitted.size < memberLimit.get(member.memberId)) admitted.add(key);
     }
   };
+  // What the stream already holds from this run (its send index), read once
+  // for a resumed run's saved rows. Null when there is no usable index: the
+  // saved rows are then all written, as they were before the index existed.
+  let heldRead = null;
+  const heldInStream = () => {
+    heldRead ||= (async () => {
+      if (!enabled) return null;
+      try {
+        const index = await readIndex(root, streamId);
+        const known = index?.runRecords?.(runId);
+        return known ? { marks: known.marks, sent: known.sent, withText: index.keysWithText || new Set() } : null;
+      } catch { return null; }
+    })();
+    return heldRead;
+  };
   const sentFor = (sourceId) => {
     let sent = sentKeysBySource.get(sourceId);
     if (!sent) { sent = new Map(); sentKeysBySource.set(sourceId, sent); }
@@ -228,10 +243,17 @@ export function createListingStreamEmitter({
      * `seedOnly` records rows as already sent without writing them (a resumed
      * run's earlier pages were written by the attempt that read them).
      * `final` marks the rows the run ended with.
+     * `saved` marks rows a resumed run read back from its own save. The stream
+     * usually holds them already (the attempt that read them wrote them), so a
+     * listing it holds from this run, saying the same, is not written again.
+     * A large run wrote all 10,000 of its listings (76 MB) on every Resume
+     * before this. A listing the stream does not hold, or holds saying less
+     * than the newest saved copy, is still written.
      */
-    async page({ sourceId, query = '', queryIndex = null, queryTotal = null, page = null, jobs = [], seedOnly = false, final = false } = {}) {
+    async page({ sourceId, query = '', queryIndex = null, queryTotal = null, page = null, jobs = [], seedOnly = false, final = false, saved = false } = {}) {
       const rows = cleaned(jobs);
       if (rows.length === 0) return [];
+      const held = saved ? await heldInStream() : null;
       const inCountry = memberList ? anyMemberKeepsCountry(memberList, rows) : filterProvablyOutsideCountryScope(rows, location).jobs;
       counts.outsideCountry += rows.length - inCountry.length;
       const since = typeof postedSinceFor === 'function' ? postedSinceFor(sourceId) : null;
@@ -239,11 +261,20 @@ export function createListingStreamEmitter({
       counts.beforeWindow += inCountry.length - inWindow.length;
       const sent = sentFor(sourceId);
       const records = [];
-      for (const job of inWindow) {
+      // Saved rows can hold several copies of one listing, oldest first (the page
+      // row, then the row with its description). Only the newest is compared
+      // with the stream, so an older copy is never written as a change.
+      const newestCopy = held ? new Map(inWindow.map((job, index) => [jobListingStreamKeyFor(job), index])) : null;
+      for (const [index, job] of inWindow.entries()) {
         const key = jobListingStreamKeyFor(job);
         if (!key) { counts.unreadable += 1; continue; }
         const mark = contentMark(job);
         if (memberList) trackMemberAllowance(job, key, sourceId, new Date(now()));
+        const heldMark = held?.sent.has(key) ? held.marks.get(key) : undefined;
+        // A withdrawn listing sent again is new to the reader, whose card is gone.
+        const inStream = typeof heldMark === 'string' && heldMark !== JOB_LISTING_WITHDRAWN_MARK;
+        if (inStream && held.withText.has(key)) withText.add(key);
+        const settled = inStream && (heldMark === mark || newestCopy.get(key) !== index || (held.withText.has(key) && !listingHasText(job)));
         if (sent.has(key)) {
           // The same listing read again. Unchanged: nothing to say. Changed (a
           // description that was owed has arrived): the reader gets an update.
@@ -252,6 +283,7 @@ export function createListingStreamEmitter({
           if (sent.get(key) === mark || seedOnly || (withText.has(key) && !listingHasText(job))) { counts.repeated += 1; continue; }
           if (listingHasText(job)) withText.add(key);
           sent.set(key, mark);
+          if (settled) { counts.repeated += 1; continue; }
           records.push({ type: 'update', key, runId, sourceId, ...membersField(job, sourceId), job: withoutPairProvenance(job) });
           continue;
         }
@@ -262,6 +294,12 @@ export function createListingStreamEmitter({
         sent.set(key, mark);
         if (listingHasText(job)) withText.add(key);
         if (seedOnly) continue;
+        if (settled) { counts.repeated += 1; continue; }
+        // The stream holds an older copy from this run: the reader has the listing, so this is a change to it.
+        if (inStream) {
+          records.push({ type: 'update', key, runId, sourceId, ...membersField(job, sourceId), job: withoutPairProvenance(job) });
+          continue;
+        }
         records.push({ type: 'listing', key, runId, sourceId, query: boundedText(query), queryIndex, page, ...membersField(job, sourceId), job: withoutPairProvenance(job) });
       }
       if (seedOnly) return [];

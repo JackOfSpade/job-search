@@ -587,18 +587,84 @@ async function fileSignature(filePath) {
   return stat ? `${stat.size}:${stat.mtimeMs}` : 'absent';
 }
 
+// Bytes read from the file at a time. Each read is a turn of the event loop,
+// so a large file is folded in many short steps and the app keeps answering.
+const FOLD_CHUNK_BYTES = 1024 * 1024;
+
+function foldLineBytes(state, bytes) {
+  // Each line becomes a string of its own. Read as one text, a 400 MB file was
+  // an 800 MB string that every kept listing pointed into (JSON.parse returns
+  // pieces of the text it is given), so the folded record held the whole file.
+  const line = bytes.toString('utf8');
+  if (!line.trim()) return;
+  try { applyRecord(state, JSON.parse(line), bytes.length + 1); } catch { /* a line torn by a crash */ }
+}
+
+/**
+ * Fold a Board file into `state` a piece at a time (newest record per key
+ * wins; a torn line is skipped), never holding the file as one string: on
+ * 2026-12-09 hashing a 400 MB file's text ended the app at quit. Resolves to
+ * false when there is no file.
+ */
+export async function foldBoardListingFile(storePath, state, { chunkBytes = FOLD_CHUNK_BYTES } = {}) {
+  let handle;
+  try { handle = await fs.promises.open(storePath, 'r'); } catch (error) {
+    if (error?.code === 'ENOENT') return false;
+    throw error;
+  }
+  try {
+    const chunk = Buffer.allocUnsafe(chunkBytes);
+    // The start of a line whose end is in a later read (copied: `chunk` is reused).
+    let carry = null;
+    for (;;) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (!bytesRead) break;
+      const view = chunk.subarray(0, bytesRead);
+      let start = 0;
+      for (;;) {
+        const end = view.indexOf(0x0a, start);
+        if (end === -1) break;
+        const piece = view.subarray(start, end);
+        foldLineBytes(state, carry ? Buffer.concat([carry, piece]) : piece);
+        carry = null;
+        start = end + 1;
+      }
+      if (start < bytesRead) carry = Buffer.concat(carry ? [carry, view.subarray(start)] : [view.subarray(start)]);
+    }
+    if (carry) foldLineBytes(state, carry);
+  } finally {
+    await handle.close();
+  }
+  return true;
+}
+
+// A fold under way, so two callers that find the same file unread share one read of it.
+const loading = new Map();
+
 /** The Board's current record, folded from its file (newest record per key wins). */
 export async function loadBoardListingState(storePath) {
   if (typeof storePath !== 'string' || !storePath) return emptyBoardListingState();
   const signature = await fileSignature(storePath);
   const cached = cache.get(storePath);
   if (cached?.signature === signature) return cached.state;
-  const state = emptyBoardListingState();
-  if (signature !== 'absent') {
-    foldBoardListingText(await fs.promises.readFile(storePath, 'utf8'), state);
-  }
-  cache.set(storePath, { signature, state });
-  return state;
+  const underWay = loading.get(storePath);
+  if (underWay?.signature === signature) return underWay.read;
+  const read = (async () => {
+    const state = emptyBoardListingState();
+    if (signature !== 'absent') await foldBoardListingFile(storePath, state);
+    cache.set(storePath, { signature, state });
+    return state;
+  })();
+  const entry = { signature, read };
+  loading.set(storePath, entry);
+  const done = () => { if (loading.get(storePath) === entry) loading.delete(storePath); };
+  read.then(done, done);
+  return read;
+}
+
+/** Tests: forget the folded copy of one Board, as a new app process would. */
+export function __dropBoardListingStateForTests(storePath) {
+  cache.delete(storePath);
 }
 
 const writeChains = new Map();
@@ -726,10 +792,15 @@ export function foldBoardListingText(text, state = emptyBoardListingState()) {
  */
 export function withBoardListingStoreFile(storePath, work) {
   return serialized(storePath, async () => {
-    try { return await work(); } finally { cache.delete(storePath); }
+    const before = await fileSignature(storePath);
+    try { return await work(); } finally {
+      // A push that only read the file leaves the folded copy good; dropping it made the next intake step fold the whole file again.
+      if (before === 'absent' || cache.get(storePath)?.signature !== before || await fileSignature(storePath).catch(() => null) !== before) cache.delete(storePath);
+    }
   });
 }
 
+const COMPACT_WRITE_LINES = 500;
 /** A file this large is compacted whatever its ratio, so it stays far under the 536,870,888-character limit of one string. */
 export const BOARD_COMPACT_FILE_BYTES = 400 * 1024 * 1024;
 /** A file at least this many times its live size is compacted (byte-based, so a few large re-judged rows count). */
@@ -758,7 +829,10 @@ export async function compactBoardListingStore(storePath, { now, minRecords = 20
     const tmp = `${storePath}.${process.pid}.compact.tmp`;
     const handle = await fs.promises.open(tmp, 'w', 0o600);
     try {
-      await handle.writeFile(lines.length ? `${lines.map(record => JSON.stringify(record)).join('\n')}\n` : '', 'utf8');
+      // In slices: the whole compacted file as one string is as large as everything the Board holds.
+      for (let index = 0; index < lines.length; index += COMPACT_WRITE_LINES) {
+        await handle.appendFile(`${lines.slice(index, index + COMPACT_WRITE_LINES).map(record => JSON.stringify(record)).join('\n')}\n`, 'utf8');
+      }
       await handle.sync();
     } finally {
       await handle.close();

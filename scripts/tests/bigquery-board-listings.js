@@ -14,14 +14,18 @@ import {
   openBigQueryRecordSet,
   readBigQueryRecordSet,
   recordSetStateFile,
+  releaseBigQueryRecordSet,
 } from '../../shared/electron/bigquery/bigQueryRecordSet.js';
 import { releaseBigQueryFolders } from '../../shared/electron/bigquery/bigQueryFolderStore.js';
 import { roleScreenVerdictRecordSetSpec } from '../../shared/electron/bigquery/roleScreenVerdictRecordSet.js';
 import {
+  __dropBoardListingStateForTests,
   appendBoardListingRecords,
   boardListingStorePath,
   compactBoardListingStore,
   compactedBoardListingRecords,
+  emptyBoardListingState,
+  foldBoardListingFile,
   foldBoardListingText,
   loadBoardListingState,
   removeBoardListingStore,
@@ -31,6 +35,7 @@ import {
   BOARD_JOB_RECORD_TYPE,
   boardListingCodec,
   boardListingRecordSetSpec,
+  checkpointBoardListingStore,
   ensureBoardListingStore,
   releaseRemovedBoardListingStore,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingRecordSet.js';
@@ -420,6 +425,70 @@ export default [{
       assert.equal(done[1].result, null);
       assert.ok(done[1].error, 'the second Board failed');
       assert.ok(done[1].scope, 'the failed Board is logged with its scope');
+    });
+  },
+}, {
+  // 2026-12-09: a Board's file reached 400 MB. Read as one text it was an 800 MB
+  // string the folded Board kept alive, and hashing that string at quit ended the app.
+  name: 'board record set: a Board file is read a piece at a time, to the same Board and the same records as one text',
+  async run() {
+    await withBoard(async ({ storePath }) => {
+      // Lines with characters of two, three and four bytes, a torn line, blank lines and no final newline.
+      const batches = boardTraffic();
+      batches.push([{ t: 'row', key: 'k6', streamId: 's1', runId: 'r1', state: 'scored', mark: 'm6', job: job(6, { title: 'Ingénieur·e – données 日本語 🚀', description: 'é'.repeat(300) }) }]);
+      await writeTraffic(storePath, batches);
+      fs.appendFileSync(storePath, '\n\n{"t":"row","key":"torn","state":"scor');
+      const text = fs.readFileSync(storePath, 'utf8');
+      const whole = foldBoardListingText(text);
+      // Every read size, so a line, a character and the newline itself each fall across two reads.
+      for (const chunkBytes of [1, 2, 3, 7, 64, 1000, 1 << 20]) {
+        const state = emptyBoardListingState();
+        assert.equal(await foldBoardListingFile(storePath, state, { chunkBytes }), true);
+        assert.ok(boardListingFoldsEqual(state, whole), `read ${chunkBytes} byte(s) at a time`);
+        assert.equal(state.records, whole.records);
+        assert.equal(state.liveBytes, whole.liveBytes, 'the live size counts the same bytes');
+        assert.equal(state.rows.get('k6').job.title, 'Ingénieur·e – données 日本語 🚀');
+      }
+      assert.equal(await foldBoardListingFile(`${storePath}.absent`, emptyBoardListingState()), false);
+      assert.deepEqual(await boardListingCodec.decodeFile(storePath), boardListingCodec.decode(text), 'the records a push sends');
+      assert.equal(await boardListingCodec.decodeFile(`${storePath}.absent`), null, 'no file is not an empty Board');
+    });
+  },
+}, {
+  name: 'board record set: a push during the session reads the Board already in memory, and leaves it there',
+  async run() {
+    await withBoard(async ({ storePath, client }) => {
+      await ensureBoardListingStore(storePath, { client });
+      await writeTraffic(storePath);
+      const held = await loadBoardListingState(storePath);
+      // Two callers that find the file unread share one read.
+      __dropBoardListingStateForTests(storePath);
+      const [first, second] = await Promise.all([loadBoardListingState(storePath), loadBoardListingState(storePath)]);
+      assert.equal(first, second);
+      assert.ok(boardListingFoldsEqual(first, held));
+      // The push reads no file text: the whole file is never one string.
+      const readFile = fs.promises.readFile;
+      const wholeReads = [];
+      fs.promises.readFile = function (file, ...rest) { if (file === storePath) wholeReads.push(file); return readFile.call(this, file, ...rest); };
+      let pushed;
+      try { pushed = await checkpointBoardListingStore(storePath, { client }); } finally { fs.promises.readFile = readFile; }
+      assert.equal(pushed.outcome, 'checkpointed');
+      assert.ok(pushed.pushed > 0);
+      assert.deepEqual(wholeReads, []);
+      assert.equal(await loadBoardListingState(storePath), first, 'the folded Board is kept: the next intake step does not read the file again');
+      assert.equal((await checkpointBoardListingStore(storePath, { client })).outcome, 'unchanged');
+      // A change to the file by anything else is still seen.
+      fs.appendFileSync(storePath, `${JSON.stringify({ t: 'row', key: 'k9', streamId: 's1', runId: 'r1', state: 'scored', mark: 'm9', job: job(9), at: 1700000099000 })}\n`);
+      const after = await loadBoardListingState(storePath);
+      assert.notEqual(after, first);
+      assert.equal(after.rows.has('k9'), true);
+      // The quit hashes the file from disk, pushes the new row and deletes the file it pushed.
+      const before = client.rows.length;
+      const released = await releaseBigQueryRecordSet(boardListingRecordSetSpec(storePath), { client });
+      assert.equal(released.outcome, 'pushed');
+      assert.equal(released.deleted, 1);
+      assert.ok(client.rows.length > before);
+      assert.equal(fs.existsSync(storePath), false);
     });
   },
 }];

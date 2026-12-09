@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { DICE_TEASER_MAX_CHARS, isDiceTeaserRow, refreshDiceTeaserRows } from '../../apps/job-search/electron/ipc/diceTeaserRefresh.js';
+import { DICE_TEASER_MAX_CHARS, diceRowsToRead, hasDiceDetailText, isDiceTeaserRow, refreshDiceTeaserRows } from '../../apps/job-search/electron/ipc/diceTeaserRefresh.js';
 
 const diceRow = (fields = {}) => ({ source: 'dice', url: 'https://dice.example.test/job/1', title: 'Engineer', ...fields });
 const teaser = (url = 'https://dice.example.test/job/1') => diceRow({ url, snippet: 's'.repeat(500) });
@@ -139,6 +139,32 @@ export default [
       assert.equal(nonArray.jobs.length, 0);
       assert.equal(nonArray.attempted, 0);
       assert.equal(calls, 0);
+    },
+  },
+  {
+    name: 'dice: a search pass reads only the rows that do not hold their full text yet',
+    run() {
+      const full = diceRow({ url: 'https://www.dice.com/job-detail/full', description: 'd'.repeat(3000), snippet: 'd'.repeat(3000) });
+      const teaser = diceRow({ url: 'https://www.dice.com/job-detail/teaser', snippet: 's'.repeat(500) });
+      const form = diceRow({ url: 'https://www.dice.com/direct-apply/form', snippet: 's'.repeat(500) });
+      const readThisRun = diceRow({ url: 'https://www.dice.com/job-detail/read', snippet: 's'.repeat(500) });
+      const closedThisRun = diceRow({ url: 'https://www.dice.com/job-detail/closed', snippet: 's'.repeat(500) });
+      const noLink = { source: 'dice', url: '', _diceId: 'abc', snippet: 's'.repeat(500) };
+      assert.equal(hasDiceDetailText(full), true);
+      assert.equal(hasDiceDetailText(teaser), false);
+      assert.equal(hasDiceDetailText(diceRow({ description: 'd'.repeat(DICE_TEASER_MAX_CHARS) })), false, 'a list summary can be this long');
+      assert.equal(hasDiceDetailText({ source: 'indeed', description: 'd'.repeat(3000) }), false);
+      assert.equal(hasDiceDetailText(null), false);
+      // A resumed run: nothing was read in this run, every saved row comes back.
+      const resumed = diceRowsToRead([full, teaser, form, noLink], null);
+      assert.deepEqual(resumed.toRead, [teaser, form, noLink]);
+      assert.equal(resumed.alreadyFull, 1);
+      // A collecting run: rows read or found closed earlier in the run are not counted either way.
+      const early = { byUrl: new Map([[readThisRun.url, readThisRun]]), closedUrls: new Set([closedThisRun.url]) };
+      const collecting = diceRowsToRead([full, teaser, readThisRun, closedThisRun], early);
+      assert.deepEqual(collecting.toRead, [teaser]);
+      assert.equal(collecting.alreadyFull, 1);
+      assert.deepEqual(diceRowsToRead(null, early), { toRead: [], alreadyFull: 0 });
     },
   },
 ];

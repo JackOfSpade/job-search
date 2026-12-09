@@ -12,6 +12,7 @@ import { getJobSourceCountryPolicy } from '../../../../../shared/src/utils/jobSo
 import { JOB_SEARCH_TEST_MODE } from '../../../../../shared/src/utils/jobSourceScope.js';
 import { normalizeJobsMarkup, repairJobsMojibake } from '../../../../../shared/src/utils/textEncoding.js';
 import { dicePostedBucket, enrichDiceDescriptions, jobRelevanceEvidence } from '../../extractors/apiExtractors.js';
+import { diceRowsToRead } from '../diceTeaserRefresh.js';
 import { fetchIndeedListingsBrowser as fetchIndeedListingsBrowserForRun, indeedHostForLocation } from '../../extractors/indeedBrowser.js';
 import { logger } from '../../../../../shared/electron/logger.js';
 import { ensurePlatformProfile, withProfileLock } from '../../../../../shared/electron/ipc/platformProfiles.js';
@@ -1509,10 +1510,11 @@ export function registerSearchHandlers(ctx) {
       // Coordinator runs: what the Board judges each member's listings by.
       members: memberRunInputs(memberCtx.members),
     });
-    // A resumed run sends the listings its earlier attempt saved. A reader that
-    // already has them sees the same identities again, which is harmless; one
-    // that never got them (the earlier attempt predates the stream, or its
-    // write did not land) gets them now.
+    // A resumed run sends the listings its earlier attempt saved that the stream
+    // does not already hold from this run (the earlier attempt predates the
+    // stream, or its write did not land). The rest are only counted as sent:
+    // writing them all again grew the stream by 76 MB on every Resume of a
+    // 10,000-listing run (`saved`, listingStreamEmitter.js).
     if (recoveredStagedRows.length > 0) {
       const recoveredBySource = new Map();
       for (const row of recoveredStagedRows) {
@@ -1523,7 +1525,7 @@ export function registerSearchHandlers(ctx) {
       }
       for (const [sourceId, jobs] of recoveredBySource) {
         readElsewhere.add(sourceId, jobs);
-        await listingStream.page({ sourceId, jobs });
+        await listingStream.page({ sourceId, jobs, saved: true });
       }
     }
     const stageOnPage = async ({ sourceId, query, queryIndex = null, page, jobs: pageJobs, terminal = false }) => {
@@ -3006,7 +3008,12 @@ export function registerSearchHandlers(ctx) {
       await assertSearchCurrent();
       const early = (await diceFullText) || { byUrl: new Map(), closedUrls: new Set() };
       await assertSearchCurrent();
-      const diceToRead = diceKept.filter(job => !early.byUrl.has(job.url) && !early.closedUrls.has(job.url));
+      // A row that already holds its full text is not read again (diceRowsToRead); it
+      // keeps the open/closed check of its first read.
+      const { toRead: diceToRead, alreadyFull: diceAlreadyFull } = diceRowsToRead(diceKept, early);
+      if (diceAlreadyFull > 0) {
+        logger.info(`[Jobs][${nodeId}] Dice: ${diceAlreadyFull} listing(s) already hold their full text and are not read again; ${diceToRead.length} to read`);
+      }
       const read = diceToRead.length > 0 ? await enrichDiceWithArchive(diceToRead) : [];
       const enriched = [...diceKept.filter(job => early.byUrl.has(job.url)).map(job => ({ ...job, ...early.byUrl.get(job.url) })), ...read];
       Object.defineProperty(enriched, 'structurallyDroppedUrls', { value: [...early.closedUrls, ...(read.structurallyDroppedUrls || [])] });

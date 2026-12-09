@@ -4087,6 +4087,25 @@ export function extractDiceSalaryBadge(html) {
 }
 
 /**
+ * The public page that carries a Dice listing's description.
+ *
+ * For a listing with Dice's own apply form the list API links the form
+ * (www.dice.com/direct-apply/{id}), a page with no description at all. The
+ * posting is at job-detail/{the same id}. Read from the form link, a quarter
+ * of Dice listings never got their text (1,461 of 5,896 saved rows on
+ * 2026-12-09) and were fetched again on every pass. The row keeps its own
+ * link; only the page read for its text changes.
+ */
+const DICE_APPLY_FORM_RE = /^https?:\/\/(?:www\.)?dice\.com\/direct-apply\/([0-9a-z][0-9a-z-]{7,})(?:[/?#]|$)/iu;
+export function diceDetailPageUrl(job) {
+  const url = String(job?.url || '').trim();
+  const form = DICE_APPLY_FORM_RE.exec(url);
+  if (form) return `https://www.dice.com/job-detail/${form[1]}`;
+  const id = String(job?._diceId || '').trim();
+  return url || (id ? `https://www.dice.com/job-detail/${id}` : '');
+}
+
+/**
  * Second-pass enrichment: fetch full job descriptions for each job in the
  * already-deduped Dice list.
  *
@@ -4152,7 +4171,7 @@ export async function enrichDiceDescriptions(jobs, signal) {
         // Fetch the public job-detail PAGE and harvest JSON-LD JobPosting.description
         // (the API has no per-job detail route — see function doc). `job.url` is the
         // detailsPageUrl; fall back to constructing it from the guid.
-        const url = job.url || (job._diceId ? `https://www.dice.com/job-detail/${job._diceId}` : '');
+        const url = diceDetailPageUrl(job);
         if (!url) { note('no-url', job.url); return job; }
         try {
           const r = await safeApiFetch(url, {

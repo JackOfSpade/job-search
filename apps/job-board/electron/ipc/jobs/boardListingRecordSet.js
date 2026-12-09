@@ -28,6 +28,7 @@
  * the Board is removed.
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { isBigQueryOutboxConfigured, bigQueryOutboxDir } from '../../../../../shared/electron/bigquery/bigQueryOutbox.js';
 import { bigQueryMirrorDisabledByEnv } from '../../../../../shared/electron/bigquery/bigQueryMirror.js';
@@ -44,7 +45,7 @@ import {
   releaseBigQueryRecordSet,
 } from '../../../../../shared/electron/bigquery/bigQueryRecordSet.js';
 import { defaultSharedAppDataRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
-import { compactedBoardListingRecords, emptyBoardListingState, foldBoardListingText, withBoardListingStoreFile } from './boardListingStore.js';
+import { compactedBoardListingRecords, emptyBoardListingState, foldBoardListingText, loadBoardListingState, withBoardListingStoreFile } from './boardListingStore.js';
 
 export const BOARD_JOB_RECORD_TYPE = 'job';
 const ORDERED_TYPES = new Set(['run', 'row', 'status', 'pos']);
@@ -99,6 +100,35 @@ function decode(text) {
   return boardListingStateRecords(foldBoardListingText(text));
 }
 
+const DECODE_YIELD_LINES = 200;
+const turn = () => new Promise(resolve => setImmediate(resolve));
+
+/**
+ * The file's records without reading it as one text (null when there is no
+ * file). The Board's folded record is the one the runtime already holds while
+ * the file is unchanged, so a push during the session reads nothing from disk;
+ * each job body is turned to text and hashed in short steps between which the
+ * app answers. Called inside withBoardListingStoreFile, so no write lands meanwhile.
+ */
+async function decodeFile(file) {
+  if (!fs.existsSync(file)) return null;
+  const state = await loadBoardListingState(file);
+  const records = [];
+  const jobs = new Set();
+  let lines = 0;
+  for (const line of compactedBoardListingRecords(state, 0)) {
+    if (++lines % DECODE_YIELD_LINES === 0) await turn();
+    for (const record of lineRecords(line)) {
+      if (record.type === BOARD_JOB_RECORD_TYPE) {
+        if (jobs.has(record.id)) continue;
+        jobs.add(record.id);
+      }
+      records.push(record);
+    }
+  }
+  return records;
+}
+
 function encode(records, { now = Date.now() } = {}) {
   const jobs = new Map();
   for (const record of records) if (record.type === BOARD_JOB_RECORD_TYPE) jobs.set(record.id, record.text);
@@ -131,7 +161,7 @@ function merge(base, stray) {
 
 const orderGroup = type => (ORDERED_TYPES.has(type) ? type : null);
 
-export const boardListingCodec = Object.freeze({ decode, encode, merge, orderGroup });
+export const boardListingCodec = Object.freeze({ decode, decodeFile, encode, merge, orderGroup });
 
 /** A Board's record-set spec (its store file names the canvas and the Board by hash, so the scope is unique). */
 export function boardListingRecordSetSpec(storePath) {

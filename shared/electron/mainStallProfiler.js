@@ -145,8 +145,13 @@ export function stallProfileText(summary) {
  *   state()  -> { active, code }   code is one of the fixed reasons when not active
  *   tick()   -> a promise of the stall's summary (null when there is none to give)
  */
+// The name of the short profile that is open while the main one is stopped and started again.
+const BRIDGE_PROFILE = 'stall-profile-bridge';
+
 export function createMainStallProfiler({
   createSession = () => new inspector.Session(),
+  // The inspector's own console (not the app's): its profile()/profileEnd() open a second, named profile.
+  consoleApi = inspector.console,
   sampleUs = STALL_PROFILE_SAMPLE_US,
   rotateMs = STALL_PROFILE_ROTATE_MS,
   minStallMs = STALL_PROFILE_MIN_STALL_MS,
@@ -175,6 +180,23 @@ export function createMainStallProfiler({
   const begin = async (now) => {
     await post('Profiler.start');
     startedAt = now;
+  };
+  // Starting the profiler when no profile is open makes V8 list every compiled
+  // function, a walk of the whole heap: measured 240 ms at a 330 MB heap, 450 ms
+  // at 650 MB, 1 s at 1.4 GB, with the process blocked throughout. Stopping and
+  // starting each minute was therefore itself a stall each minute (report
+  // 2026-12-09: 371 of 924 recorded stalls were in this file). With a second
+  // profile open across the stop and the start, V8 keeps what it has and the
+  // pair takes under a millisecond. Without the console the old cost remains.
+  const bridge = (open) => {
+    try {
+      const call = open ? consoleApi?.profile : consoleApi?.profileEnd;
+      if (typeof call !== 'function') return false;
+      call.call(consoleApi, BRIDGE_PROFILE);
+      return true;
+    } catch {
+      return false;
+    }
   };
   return Object.freeze({
     async start(now = Date.now()) {
@@ -210,6 +232,7 @@ export function createMainStallProfiler({
       const stalled = stallMs >= minStallMs;
       if (!stalled && now - startedAt < rotateMs) return null;
       busy = true;
+      const bridged = bridge(true);
       try {
         const stopped = await post('Profiler.stop');
         const summary = stalled ? stallProfileSummary(stopped?.profile, stallMs) : null;
@@ -219,6 +242,7 @@ export function createMainStallProfiler({
         if (!halted) fail('start-failed');
         return null;
       } finally {
+        if (bridged) bridge(false);
         busy = false;
       }
     },

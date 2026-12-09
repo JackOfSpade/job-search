@@ -734,6 +734,12 @@ export default [
       const trimText = ' · last text trim 821s ago: freed text of 0 listing(s) (0 as stubs; 0 checked, 0 confirmed in BigQuery)';
       // A receipt without `slim` renders as before.
       assert.equal(boardCapacityReportLine({ ...roomy, lastTrim: trimBase }, { now }), roomyHead + trimText);
+      // The file on disk beside what it holds (report 2026-12-09: 420 MB on disk for 129 MB held), and how old the measure is.
+      assert.equal(boardCapacityReportLine({ ...roomy, at: now - 5000, file: { bytes: 2.5 * MB, lines: 900, needed: 400 } }, { now }),
+        `${roomyHead} · no text trim in this process · file on disk 2.5 MB in 900 line(s) for 400 kept`);
+      assert.equal(boardCapacityReportLine({ ...roomy, at: now - 300000, file: { bytes: 3.2 * MB, lines: 9000, needed: 400 } }, { now }),
+        `${roomyHead} · no text trim in this process · file on disk 3.2 MB in 9000 line(s) for 400 kept ⚠️ over three times what it holds · measured 300s ago`);
+      assert.equal(boardCapacityReportLine({ ...roomy, file: { bytes: null } }, { now }), `${roomyHead} · no text trim in this process`);
       const slimCounts = { skipped: null, eligible: 13000, requested: 500, fetched: 480, missing: 20, notMatching: 3, nothingToSlim: 4, changed: 2, slimmed: 471, remaining: 12500, failure: null };
       assert.equal(boardCapacityReportLine({ ...roomy, lastTrim: { ...trimBase, slim: slimCounts } }, { now }),
         `${roomyHead}${trimText}; stub slimming: 13000 eligible, 480 fetched, 471 slimmed, 12500 still to slim (missing 20, not matching 3, nothing to slim 4, changed 2)`);

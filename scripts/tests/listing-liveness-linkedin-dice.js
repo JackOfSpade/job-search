@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
 import {
-  enrichDiceDescriptions, enrichLinkedInDescriptionsBrowser, LINKEDIN_LOGIN_WALL_RE, linkedInEnrichedRow, linkedInUndescribedRow,
+  diceDetailPageUrl, enrichDiceDescriptions, enrichLinkedInDescriptionsBrowser, LINKEDIN_LOGIN_WALL_RE, linkedInEnrichedRow, linkedInUndescribedRow,
 } from '../../apps/job-search/electron/extractors/apiExtractors.js';
 import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
 import { LISTING_LIVENESS_RULES } from '../../shared/electron/ipc/listingLiveness.js';
@@ -208,6 +208,42 @@ export default [
       assert.match(linkedin, /const LOGIN_WALL_RE = LINKEDIN_LOGIN_WALL_RE;/u);
       assert.equal(LINKEDIN_LOGIN_WALL_RE.test('https://www.linkedin.com/authwall?trk=guest'), true);
       assert.equal(LINKEDIN_LOGIN_WALL_RE.test('https://www.linkedin.com/jobs/view/authwall-engineer'), false);
+    },
+  },
+  {
+    name: 'Dice full text: a listing linked to its application form is read from its posting page and keeps its own link',
+    async run() {
+      const id = '0a1b2c3d-1111-2222-3333-444455556666';
+      assert.equal(diceDetailPageUrl({ url: `https://www.dice.com/direct-apply/${id}` }), `https://www.dice.com/job-detail/${id}`);
+      assert.equal(diceDetailPageUrl({ url: `https://dice.com/direct-apply/${id}?src=list`, _diceId: 'other' }), `https://www.dice.com/job-detail/${id}`);
+      assert.equal(diceDetailPageUrl({ url: diceUrl, _diceId: 'other' }), diceUrl, 'a posting link is read as it is');
+      assert.equal(diceDetailPageUrl({ url: '', _diceId: id }), `https://www.dice.com/job-detail/${id}`);
+      assert.equal(diceDetailPageUrl({ url: 'https://www.dice.com/direct-apply/' }), 'https://www.dice.com/direct-apply/', 'no id to go by');
+      assert.equal(diceDetailPageUrl({ url: `https://apply.example.test/direct-apply/${id}` }), `https://apply.example.test/direct-apply/${id}`);
+      assert.equal(diceDetailPageUrl({}), '');
+      const description = 'Synthetic platform duties and application instructions. '.repeat(20);
+      const posting = `<html><head><title>Platform Engineer</title><script type="application/ld+json">${JSON.stringify({
+        '@type': 'JobPosting', title: 'Platform Engineer', description,
+      })}</script></head><body><h1>Platform Engineer</h1><div id="jobDescription">${description}</div></body></html>`;
+      const form = '<html><head><title>Apply</title></head><body><form><input name="resume"></form></body></html>';
+      const requested = [];
+      const previous = globalThis.fetch;
+      globalThis.fetch = async (url) => {
+        requested.push(String(url?.url || url));
+        return new Response(/\/job-detail\//u.test(String(url?.url || url)) ? posting : form, { status: 200 });
+      };
+      try {
+        await __runWithIpcRequestContextForTests({ livenessEvidence: new Map() }, async () => {
+          const link = `https://www.dice.com/direct-apply/${id}`;
+          const [read] = await enrichDiceDescriptions([row({ jobkey: id, url: link, _diceId: id, snippet: 'Short summary.' })], null);
+          assert.deepEqual(requested, [`https://www.dice.com/job-detail/${id}`]);
+          assert.equal(read.url, link, 'the row keeps the link the list gave it');
+          assert.equal(read.description, description.trim());
+          assert.equal(read.snippet, description.trim());
+        });
+      } finally {
+        globalThis.fetch = previous;
+      }
     },
   },
 ];

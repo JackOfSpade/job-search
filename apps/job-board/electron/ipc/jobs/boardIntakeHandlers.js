@@ -6,6 +6,7 @@
  * saves each as it finishes (boardIntake.js), so the first cards appear while
  * a long scrape is still running and an interrupted step redoes little. Nothing here starts, pauses or steers a search.
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { filterAppliedListings } from '../../../../../shared/src/utils/applicationBundleIdentity.js';
 import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobListingIdentity.js';
@@ -452,6 +453,11 @@ export function markedSteps(deps, mark = noteMainStep) {
   return marked;
 }
 
+/** The size of a Board's file on disk in bytes, or null when it cannot be read. */
+async function fileBytesOf(storePath) {
+  try { return (await fs.promises.stat(storePath)).size; } catch { return null; }
+}
+
 export function registerBoardIntakeHandlers(ctx) {
   const { handleSafe, resolvePinnedScoringInputForHandler, runScoreBatch, runGapReview } = ctx;
   const bodySources = typeof ctx.boardBodySources === 'function' ? ctx.boardBodySources : defaultBoardBodySources;
@@ -723,7 +729,9 @@ export function registerBoardIntakeHandlers(ctx) {
       heldBodyTrimmed: summary.bodyTrimmed, heldBodyUnavailable: summary.bodyUnavailable });
     const newestStatusAt = streams => Math.max(0, ...Object.values(streams || {}).map(stream => Number(stream?.status?.at) || 0)) || null;
     const previous = telemetry.boardIntake;
-    const record = { ts: startedAt, startedAt, running: true, reevaluation: !!(reevaluate && REEVALUATION_SELECTORS[reevaluate]), ...held(summarizeBoardListingState(state)) };
+    const record = { ts: startedAt, startedAt, running: true, reevaluation: !!(reevaluate && REEVALUATION_SELECTORS[reevaluate]), ...held(summarizeBoardListingState(state)),
+      // A step still running, stopped or failed has no capacity of its own: the last one measured stays in the report, with its time.
+      ...(previous?.capacity ? { capacity: previous.capacity } : {}) };
     telemetry.boardIntake = record;
     let result;
     let rejudged = null;
@@ -805,6 +813,10 @@ export function registerBoardIntakeHandlers(ctx) {
       liveBytes: capacity.liveBytes, cap: capacity.cap, stopAt: capacity.stopAt, stopAtCap: capacity.stopAtCap,
       full: capacity.full, fullSince: episodes.fullSince, stopped: capacity.stopped, stoppedSince: episodes.stoppedSince,
       bytes: summarizeBoardLiveBytes(stateAfter), lastTrim: lastTrimByStore.get(storePath) || null,
+      // The file itself, beside what it needs to hold: a file many times its
+      // live size means listings are being written again and again.
+      at: capacityAt,
+      file: { bytes: await fileBytesOf(storePath), lines: stateAfter.records, needed: stateAfter.rows.size + stateAfter.positions.size + stateAfter.runs.size + stateAfter.statuses.size },
     };
     if (worked) {
       logger.info(`[BoardIntake][${nodeId}] step judged ${counts.read - counts.unchanged} listing(s) in ${record.durationMs}ms: ${counts.scored} scored, ${counts.filtered} filtered, ${counts.role} wrong role, ${counts.waiting} waiting, ${counts.unscored} unscored, ${counts.seen} already seen, ${counts.applied} applied, ${counts.deleted} deleted, ${counts.language} other language, ${counts.settings || 0} dropped by search settings; ${result.done ? 'caught up' : 'more to read'}`);
@@ -983,10 +995,17 @@ export function registerBoardIntakeHandlers(ctx) {
     }
     const isDeleted = createBoardDeletedMatcher(deletedKeys);
     let hiddenWritten = 0;
+    // Listings kept below 70 that an earlier call already recorded, as judged
+    // then. The Board sends every hidden key each time one changes, thousands
+    // of them: writing them all again added 28 MB to the Board's file per call
+    // (2026-12-09: 270 MB in five minutes; the 400 MB file ended the app at quit).
+    let hiddenAlready = 0;
     for (const key of new Set(Array.isArray(hiddenKeys) ? hiddenKeys.slice(0, 100000) : [])) {
       if (typeof key !== 'string' || shownKeys.has(key)) continue;
       const stored = state.rows.get(key);
       if (stored?.state !== 'scored' || !stored.job) { refused += 1; refusedHidden += 1; continue; }
+      // A listing judged again from the stream loses the stamp (applyRecord), so it is recorded once more.
+      if (stored.boardCommittedAt) { hiddenAlready += 1; continue; }
       if (isDeleted({ ...stored.job, listingStreamKey: key }, { copies: false })) continue;
       committedKeys.set(key, stored.mark);
       const job = stored.job;
@@ -1002,14 +1021,15 @@ export function registerBoardIntakeHandlers(ctx) {
       const at = Date.now();
       const saved = await appendBoardListingRecordsWith(storePath, current => [...committedKeys]
         .map(([key, mark]) => current.rows.get(key)?.mark === mark ? current.rows.get(key) : null)
-        .filter(row => row?.state === 'scored')
+        // Stamped once: a row that already carries the stamp is not written again.
+        .filter(row => row?.state === 'scored' && !row.boardCommittedAt)
         .map(row => boardRowRecord({ ...row, boardCommittedAt: at })), { now: at });
       acknowledged = saved.appended;
     }
     // The next intake step recomputes holds against both this receipt and the
     // live capacity state; do not release a full Board's unread-stream hold here.
     if (refused > 0) logger.warn(`[BoardIntake][${nodeId}] ${refused} listing(s) were not in this Board's record as scored (${refused - refusedHidden} shown, ${refusedHidden} kept below 70; usually withdrawn or re-judged since the Combine began) and were not marked seen`);
-    return { success: true, written: Number(result?.written) || 0, refused, hidden: hiddenWritten, acknowledged };
+    return { success: true, written: Number(result?.written) || 0, refused, hidden: hiddenWritten, hiddenAlready, acknowledged };
   });
 
   // The Board stopped reading a stream (its Search was disconnected), or the

@@ -163,6 +163,64 @@ export default [
     },
   },
   {
+    name: 'search emitter: a resumed run does not write again the saved listings the stream already holds',
+    async run() {
+      const root = tempRoot();
+      try {
+        const described = n => job(n, { description: `The full text of posting ${n}. `.repeat(20) });
+        const allRecords = async () => (await readJobListingStream(root, 'search-1', jobListingStreamStart())).records.filter(r => r.type !== 'status');
+        // The first attempt reads a page, then a description for listing 1; listing 3 is withdrawn by a Solve.
+        const first = createListingStreamEmitter({ root, streamId: 'search-1', runId: 'run-1', now: () => T0 });
+        await first.runStarted({});
+        await first.page({ sourceId: 'indeed', query: 'Engineer', queryIndex: 0, page: 1, jobs: [job(1), job(2), job(3)] });
+        await first.update([described(1)]);
+        await sendListingsToStream({ root, streamId: 'search-1', runId: 'run-1', jobs: [], withdrawKeys: [jobListingStreamKeyFor(job(3))], now: () => T0 + 1 });
+        const before = await allRecords();
+        assert.deepEqual(before.map(r => r.type), ['listing', 'listing', 'listing', 'update', 'withdraw']);
+
+        // Resume: the run's saved rows, oldest copy first. Listing 2 gained a
+        // description that never reached the stream; listing 4 was saved but its
+        // write did not land.
+        const saved = [job(1), job(2), job(3), described(1), described(2), job(4)];
+        const resumed = createListingStreamEmitter({ root, streamId: 'search-1', runId: 'run-1', now: () => T0 + 2 });
+        await resumed.runStarted({ resumed: true });
+        await resumed.page({ sourceId: 'indeed', jobs: saved, saved: true });
+        const added = (await allRecords()).slice(before.length);
+        assert.deepEqual(added.map(r => [r.type, r.job.title, Boolean(r.job.description)]), [
+          ['listing', 'Engineer 3', false],  // withdrawn earlier: new to the reader again
+          ['update', 'Engineer 2', true],    // the stream held it saying less
+          ['listing', 'Engineer 4', false],  // never reached the stream
+        ], 'only what the stream does not already hold is written; listing 1 is not written at all');
+        assert.equal(resumed.counts().repeated, 3, 'both copies of listing 1 and the older copy of listing 2 are counted as already sent');
+
+        // The run goes on as if it had written them: the same row again says nothing, a changed one is an update.
+        assert.deepEqual(await resumed.page({ sourceId: 'indeed', query: 'Engineer', queryIndex: 0, page: 2, jobs: [described(1), job(5)] }), [job(5)]);
+        await resumed.update([job(1, { description: 'A different text for posting 1. '.repeat(20) })]);
+        const later = (await allRecords()).slice(before.length + added.length);
+        assert.deepEqual(later.map(r => [r.type, r.job.title]), [['listing', 'Engineer 5'], ['update', 'Engineer 1']]);
+
+        // A second Resume writes nothing: the stream now holds everything the run saved.
+        const again = createListingStreamEmitter({ root, streamId: 'search-1', runId: 'run-1', now: () => T0 + 3 });
+        const size = (await allRecords()).length;
+        await again.page({ sourceId: 'indeed', jobs: [...saved, job(5)], saved: true });
+        assert.equal((await allRecords()).length, size + 1, 'only the changed listing 1 differs from the newest saved copy');
+
+        // Another run's records do not count as this run's: its saved rows are all written.
+        const other = createListingStreamEmitter({ root, streamId: 'search-1', runId: 'run-2', now: () => T0 + 4 });
+        const written = await other.page({ sourceId: 'indeed', jobs: [job(1), job(2)], saved: true });
+        assert.equal(written.length, 2);
+
+        // No usable index (or no stream yet): everything is written, as before.
+        const blind = createListingStreamEmitter({ root, streamId: 'search-1', runId: 'run-1', now: () => T0 + 5, readIndex: async () => { throw new Error('unreadable'); } });
+        const records = [];
+        const capture = createListingStreamEmitter({ root, streamId: 'search-1', runId: 'run-1', now: () => T0 + 5, readIndex: async () => null, append: async (_root, _id, rows) => { records.push(...rows); return { appended: rows.length, skipped: 0 }; } });
+        await capture.page({ sourceId: 'indeed', jobs: [job(1), job(2)], saved: true });
+        assert.deepEqual(records.filter(r => r.type === 'listing').length, 2);
+        assert.equal((await blind.page({ sourceId: 'indeed', jobs: [job(8)], saved: true })).length, 1);
+      } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    },
+  },
+  {
     name: 'search emitter: each page is written at once, with only the collecting rules applied',
     async run() {
       const root = tempRoot();
