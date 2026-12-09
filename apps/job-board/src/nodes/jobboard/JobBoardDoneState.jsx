@@ -57,7 +57,6 @@ export function JobBoardDoneState({
   // Actions
   onRecombine,
   reserveCount = 0,
-  onBringInReserve,
   // Why Re-combine cannot run right now (combining, recovery, stopping), or null.
   recombineBlockedReason = null,
   onClear,
@@ -283,20 +282,13 @@ export function JobBoardDoneState({
         )}
       </div>
 
-      {!locked && summaryCount(reserveCount) > 0 && typeof onBringInReserve === 'function' && (
-        <div className="mt-2 flex w-full items-center gap-1" data-summary="reserve">
-          <span className="flex-1 text-[10px] leading-snug text-emerald-300/90">
-            {summaryCount(reserveCount)} new job {summaryCount(reserveCount) === 1 ? 'card' : 'cards'} could not be added on {summaryCount(reserveCount) === 1 ? 'its' : 'their'} own
-          </span>
-          <button
-            onClick={onBringInReserve}
-            onPointerDown={(e) => e.stopPropagation()}
-            disabled={!!recombineBlocked}
-            className="nodrag rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-1 text-[10px] text-emerald-200 transition-colors hover:bg-emerald-500/25 disabled:opacity-50"
-            title={recombineBlocked ? recombineBlocked.title : 'New cards normally join the groups on screen by themselves. This Board\u2019s grouping could not be read, so these are waiting. Bringing them in rebuilds and regroups the board, so cards may move.'}
-          >
-            Bring in {summaryCount(reserveCount)}
-          </button>
+      {!locked && summaryCount(reserveCount) > 0 && typeof onRecombine === 'function' && (
+        <div
+          className="mt-2 w-full text-center text-[10px] leading-snug text-emerald-300/90"
+          data-summary="reserve"
+          title={'New cards normally join the groups on screen by themselves. This Board\u2019s grouping could not be read, so these are waiting. Re-combine rebuilds and regroups the board, so cards may move.'}
+        >
+          {summaryCount(reserveCount)} new job {summaryCount(reserveCount) === 1 ? 'card' : 'cards'} could not be added on {summaryCount(reserveCount) === 1 ? 'its' : 'their'} own. Re-combine to add {summaryCount(reserveCount) === 1 ? 'it' : 'them'}.
         </div>
       )}
 

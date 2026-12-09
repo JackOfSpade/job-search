@@ -1,10 +1,10 @@
-// Process-local ring of Claude usage-pause and system sleep/wake events. Fields
-// are projected to a closed vocabulary on entry: never prompts, answers, paths
-// or error text.
+// Process-local ring of Claude usage-pause, whole-app Pause & save and system
+// sleep/wake events. Fields are projected to a closed vocabulary on entry:
+// never prompts, answers, paths or error text.
 import { CLAUDE_LIMIT_TYPES } from './claudeLimitConstants.js';
 
 const MAX_ROWS = 40;
-const KINDS = new Set(['usage-limit', 'account-switch', 'resumed', 'system-suspend', 'system-resume', 'wake-recheck']);
+const KINDS = new Set(['usage-limit', 'account-switch', 'resumed', 'system-suspend', 'system-resume', 'wake-recheck', 'app-paused', 'app-resumed']);
 const RESUME_REASONS = new Set(['reset-timer', 'resume-now', 'wake-recheck', 'answer']);
 const RECHECK_OUTCOMES = new Set(['cleared', 'rearmed', 'not-limited']);
 const TASK_RE = /^[a-z0-9-]{1,80}$/u;
@@ -49,6 +49,8 @@ export function recordClaudePauseEvent(event) {
     if (!RESUME_REASONS.has(event.reason)) return;
     row.reason = event.reason;
     row.pausedMs = ms(event.pausedMs);
+  } else if (kind === 'app-resumed') {
+    row.pausedMs = ms(event.pausedMs);
   } else if (kind === 'wake-recheck') {
     if (!RECHECK_OUTCOMES.has(event.outcome)) return;
     row.outcome = event.outcome;
@@ -71,19 +73,22 @@ function describe(row) {
     case 'account-switch':
       return `${row.limitType || 'unknown'} · account ${row.fromIndex}/${countText(row)} -> ${row.toIndex}/${countText(row)}`;
     case 'resumed': return `reason ${row.reason} · paused ${row.pausedMs ?? 'unknown'} ms`;
+    case 'app-paused': return 'Pause & save: no new AI call starts anywhere in this app until Resume';
+    case 'app-resumed': return `Resume pressed · paused ${row.pausedMs ?? 'unknown'} ms`;
     case 'wake-recheck': return `outcome ${row.outcome} · remaining ${row.remainingMs ?? 0} ms`;
     default: return '';
   }
 }
 
-export function claudePauseDiagnosticsMarkdown({ now = Date.now(), current = null } = {}) {
+export function claudePauseDiagnosticsMarkdown({ now = Date.now(), current = null, appPaused = false } = {}) {
   const currentLine = current && Number.isFinite(current.resumeAt)
     ? `limited since ${iso(current.since) || 'unknown'}, resumes ${iso(current.resumeAt)}, resets ${iso(current.resetsAt) || 'unknown'} (checked ${iso(now) || 'unknown'})`
     : 'not limited';
   return '\n## Claude Usage Pauses (CLAUDEPAUSE)\n'
     + '> Process-local, newest first, at most 40 events. Fixed codes, times and durations only; no prompts, answers, paths or error text. Earlier processes cannot be reconstructed.\n'
     + `- Current: ${currentLine}\n`
+    + `- Pause & save: ${appPaused ? 'the whole app is paused; no new AI call starts until Resume' : 'not paused'}\n`
     + (rows.length
       ? [...rows].reverse().map(row => `- ${row.at} · ${row.kind}${describe(row) ? ` · ${describe(row)}` : ''}`).join('\n')
-      : '- No usage pause or sleep/wake event retained in this process.') + '\n';
+      : '- No usage pause, Pause & save or sleep/wake event retained in this process.') + '\n';
 }

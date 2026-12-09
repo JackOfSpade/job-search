@@ -308,6 +308,9 @@ export function getJobsBoardTelemetryForReport(boardIds, reportWindowId = null, 
         research: boardTelemetryStage(telemetry.boardResearch, BOARD_RESEARCH_COUNTS),
         intake: telemetry.boardIntake ? { ...boardTelemetryStage(telemetry.boardIntake, BOARD_INTAKE_COUNTS),
           running: telemetry.boardIntake.running === true, reevaluation: telemetry.boardIntake.reevaluation === true,
+          // Stopped from the app side (Pause & save, a quit, a removed Board): a fixed cause label, never a failure.
+          stopped: telemetry.boardIntake.stopped === true,
+          stopCause: /^[a-z][a-z0-9-]{0,39}$/u.test(telemetry.boardIntake.stopCause || '') ? telemetry.boardIntake.stopCause : null,
           caughtUp: typeof telemetry.boardIntake.caughtUp === 'boolean' ? telemetry.boardIntake.caughtUp : null,
           capacity: boardIntakeCapacity(telemetry.boardIntake.capacity) } : null,
         history: boardDisplay ? { boardDisplay } : null };

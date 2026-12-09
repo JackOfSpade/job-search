@@ -10,6 +10,7 @@ import { careerCompilationProgressForRequest, recordCareerCompilationProgress } 
 import { ClaudeProgress, ClaudeTaskProgress } from './ClaudeProgress';
 import { ClaudePauseControl, JobRunStatusDock, JobRunStatusSection } from './ClaudeRunStatus';
 import { claudeApplicationPauseKey, claudeNodePauseKey } from '../utils/claudePauseFlow';
+import { useAppPauseActive } from '../hooks/useAppPauseActive';
 import { getJobRunStatuses, partitionRunStatusesForHandoffs, pauseOwnerStatus, runStatusBelongsToHandoff, subscribeJobRunStatuses } from '../utils/jobRunStatusStore';
 import { ClaudePauseNotice } from './ClaudePauseNotice';
 import { isJobSearchPauseEligible } from '../utils/jobHubManualAiOwnership';
@@ -363,6 +364,8 @@ const ownerBadgeForNode = (nodeId) => {
  * rejects the matching request and cancels its owning job operation.
  */
 export function NonApiAiDialog() {
+  // A window reloaded while the app is paused shows the paused card, and Resume, again.
+  useAppPauseActive();
   const [requests, setRequests] = useState([]);
   const [careerProgressByRun, setCareerProgressByRun] = useState(() => new Map());
   useEffect(() => window.electronAPI?.onCareerCompileProgress?.(progress => {

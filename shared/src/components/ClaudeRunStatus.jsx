@@ -2,7 +2,7 @@ import React, { useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronUp, ClipboardCopy, PauseCircle, PlayCircle } from 'lucide-react';
 import { ClaudeProgressCard, ClaudeTaskProgress } from './ClaudeProgress';
-import { claudeNodePauseKey, getClaudePauseFlow, resumeClaude, startClaudePause, stopRunningClaude, subscribeClaudePauseFlows } from '../utils/claudePauseFlow';
+import { CLAUDE_PAUSE_ALL_KEY, claudeNodePauseKey, getClaudePauseFlow, isClaudePauseAppWide, resumeApp, resumeClaude, startAppPause, startClaudePause, stopRunningClaude, subscribeClaudePauseFlows } from '../utils/claudePauseFlow';
 import { getClaudeTaskActivity, subscribeClaudeTaskActivity } from '../utils/claudeTaskActivityStore';
 import { getJobRunStatus, getJobRunStatuses, groupRunStatusesByOwner, runStatusTimeLines, showsOwnPauseButton, subscribeJobRunStatuses } from '../utils/jobRunStatusStore';
 import { useProgressClock } from '../hooks/useProgressClock';
@@ -14,30 +14,39 @@ const NEUTRAL = `${BUTTON} border-white/15 text-white/70 hover:bg-white/10`;
 // The one Pause & save control. A held key survives a remount of this button: the
 // main process owns the hold, so the state comes back from the activity feed.
 export function ClaudePauseControl({ pauseKeys, onSave = null, disabledReason = '' }) {
-  const key = pauseKeys[0];
+  // In an app with one pause for everything (the Job Board), every button is
+  // that pause: whichever card it sits on, it stops the whole app and its
+  // Resume starts the whole app again.
+  const appWide = isClaudePauseAppWide();
+  const key = appWide ? CLAUDE_PAUSE_ALL_KEY : pauseKeys[0];
+  const keys = appWide ? [CLAUDE_PAUSE_ALL_KEY] : pauseKeys;
   const flow = useSyncExternalStore(subscribeClaudePauseFlows, () => getClaudePauseFlow(key), () => getClaudePauseFlow(key));
   const activity = useSyncExternalStore(subscribeClaudeTaskActivity, getClaudeTaskActivity, getClaudeTaskActivity);
   const held = (activity.held || []).includes(key);
   const phase = flow.phase !== 'idle' ? flow.phase : held ? 'paused' : 'idle';
+  const start = () => { void (appWide ? startAppPause() : startClaudePause(pauseKeys, onSave)); };
+  const idleTitle = appWide
+    ? 'Pause everything in this app: start no new AI calls, let running ones finish and save, stop every Job Board, and wait for Resume.'
+    : 'Start no new Claude calls, let running ones finish and save, then stop.';
   return (
     <div className="flex flex-wrap items-center justify-end gap-2" onPointerDown={event => event.stopPropagation()}>
       {flow.error && <p role="alert" className="min-w-0 flex-1 text-[11px] text-amber-100">{flow.error} Nothing new will start. Retry, or resume.</p>}
       {phase === 'idle' && (
-        <button type="button" className={AMBER} disabled={Boolean(disabledReason)} title={disabledReason || 'Start no new Claude calls, let running ones finish and save, then stop.'} onClick={() => { void startClaudePause(pauseKeys, onSave); }}>
+        <button type="button" className={AMBER} disabled={!appWide && Boolean(disabledReason)} title={(!appWide && disabledReason) || idleTitle} onClick={start}>
           <PauseCircle size={12} aria-hidden="true" />Pause &amp; save
         </button>
       )}
       {phase === 'finishing' && (
         <>
           <span role="status" className="text-[11px] text-amber-100">Finishing running calls, then saving…</span>
-          {key.startsWith('node:') && <button type="button" className={NEUTRAL} title="End running calls now. Their answers are lost and they are asked again on resume." onClick={() => stopRunningClaude(pauseKeys)}>Stop now</button>}
+          {(appWide || key.startsWith('node:')) && <button type="button" className={NEUTRAL} title="End running calls now. Their answers are lost and they are asked again on resume." onClick={() => stopRunningClaude(keys)}>Stop now</button>}
         </>
       )}
       {phase === 'saving' && <span role="status" className="text-[11px] text-amber-100">Saving…</span>}
       {phase === 'paused' && (
         <>
-          {onSave && flow.error && <button type="button" className={AMBER} onClick={() => { void startClaudePause(pauseKeys, onSave); }}>Retry save</button>}
-          <button type="button" className={AMBER} onClick={() => { void resumeClaude(pauseKeys); }}>
+          {(appWide || onSave) && flow.error && <button type="button" className={AMBER} onClick={start}>Retry save</button>}
+          <button type="button" className={AMBER} onClick={() => { void (appWide ? resumeApp() : resumeClaude(pauseKeys)); }}>
             <PlayCircle size={12} aria-hidden="true" />Resume
           </button>
         </>
@@ -161,7 +170,9 @@ export function JobRunStatusDock({ yieldsToModal = false, continuesHandoffs = fa
     if (controlled) { onExpandedChange(value); return; }
     minimized = !value; setOwnExpanded(value);
   };
-  const title = continuesHandoffs ? 'AI handoffs' : 'Modules running';
+  // Only the paused-app card is left: nothing is running.
+  const pausedOnly = statuses.every(entry => entry.withoutClock);
+  const title = continuesHandoffs ? 'AI handoffs' : pausedOnly ? 'Paused' : 'Modules running';
   return createPortal(
     <div className={`pointer-events-none fixed inset-0 ${yieldsToModal ? 'z-[9998]' : 'z-[11000]'}`} role="presentation">
       <div data-run-status-dock={isExpanded ? 'expanded' : 'collapsed'} className={`pointer-events-auto fixed bottom-[5.5rem] right-4 ${yieldsToModal ? 'z-[9999]' : 'z-[11001]'} w-[min(32rem,calc(100vw-2rem))]`}>
@@ -169,7 +180,7 @@ export function JobRunStatusDock({ yieldsToModal = false, continuesHandoffs = fa
           <button type="button" onClick={() => setExpanded(true)} aria-expanded="false" className="ml-auto flex max-w-full items-center gap-2 rounded-xl border border-violet-400/35 bg-neutral-900/95 px-3.5 py-2.5 text-left text-sm text-white shadow-2xl">
             <span className="min-w-0">
               <span className="block font-medium">{continuesHandoffs ? 'Pending AI handoffs' : title}</span>
-              <span className="block text-xs text-white/55">{continuesHandoffs ? 'Working on the next step' : statuses.map(entry => entry.label).join(', ')}</span>
+              <span className="block text-xs text-white/55">{pausedOnly ? 'Press Resume to continue' : continuesHandoffs ? 'Working on the next step' : statuses.map(entry => entry.label).join(', ')}</span>
             </span>
             <span className="ml-1 inline-flex items-center gap-1 text-xs font-medium text-violet-200">Expand <ChevronUp size={15} aria-hidden="true" /></span>
           </button>
@@ -179,7 +190,7 @@ export function JobRunStatusDock({ yieldsToModal = false, continuesHandoffs = fa
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-violet-400/25 bg-violet-500/15"><ClipboardCopy size={16} className="text-violet-300" aria-hidden="true" /></div>
               <div className="min-w-0 flex-1">
                 <h2 className="text-sm font-semibold text-white">{title}</h2>
-                {continuesHandoffs && <p role="status" className="mt-0.5 text-xs text-white/50">Working between steps. The next prompt opens here.</p>}
+                {continuesHandoffs && !pausedOnly && <p role="status" className="mt-0.5 text-xs text-white/50">Working between steps. The next prompt opens here.</p>}
               </div>
               <button type="button" onClick={() => setExpanded(false)} className={NEUTRAL}><ChevronDown size={13} aria-hidden="true" />Minimize</button>
             </header>

@@ -1,4 +1,6 @@
 import { usePublishJobRunStatus } from '../../../../shared/src/hooks/usePublishJobRunStatus';
+import { useAppPauseActive } from '../../../../shared/src/hooks/useAppPauseActive';
+import { isAppPauseActive, registerAppPauseSaver } from '../../../../shared/src/utils/claudePauseFlow';
 import { normalizeProgress } from './jobboard/jobBoardProgress';
 import { pauseBoardCombine } from './jobboard/boardRecoveryNotice';
 import { boardPauseRefusalMessage, boardPauseRestorePatch, classifyBoardPauseOutcome } from './jobboard/boardPauseRefusal';
@@ -358,6 +360,9 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // While Board preferences are on, the Board reads every saved listing, those below 70 included.
   const intakeOverrideActive = !!activeJobBoardPreferenceOverride(data);
   const [combining, setCombining] = useState(false);
+  // Pause & save pauses the whole app: from its press until Resume this Board
+  // starts nothing by itself (no listing intake, no rebuild).
+  const appPaused = useAppPauseActive();
   // True while Board preferences read the saved listings, before the build sets combining.
   const [preferenceListingsReading, setPreferenceListingsReading] = useState(false);
   // Board career override: live run id of this renderer's compile, if any.
@@ -1626,10 +1631,28 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     return { status: 'cancelled', cancelled: true };
   }, [addToast, cancelBoardTaskAndRetireManualAi, data, epoch, getNode, id, moduleRunQueue, persistBoardCancellationIntent, updateGlobal]);
 
-  const pauseBoardForQuit = useCallback(async ({ isQuitPauseCurrent = () => true } = {}) => {
+  // Stop this Board's work and keep it for later: when the app quits, and
+  // (cause 'user-paused-board') when the person presses Pause & save.
+  const pauseBoardForQuit = useCallback(async ({ isQuitPauseCurrent = () => true, cause = 'app-quit' } = {}) => {
     const live = getNode(id)?.data || data;
+    const byPerson = cause !== 'app-quit';
     if (!isQuitPauseCurrent()) return { success: false, status: 'stale', error: 'This search run is no longer current.' };
     if (!jobWorkflowNeedsQuitPause({ type: 'jobboard', data: live }) && !combineRunRef.current && !activeCombineManualAiRunRef.current) {
+      if (!byPerson) return { success: true, settled: true, idle: true };
+      // No build to save, but Pause & save still stops whatever else this Board
+      // runs in the app process: a listing intake step, a posting recheck.
+      let stopped = null;
+      try {
+        stopped = await window.electronAPI?.pauseJobRunAndCancel?.({ canvasFilePath, nodeId: id, cause });
+      } catch (error) {
+        EventLogger.log(`[JobBoard] pause not confirmed id=${id} run=none backend=failed reason=${String(error?.message || error).slice(0, 120)}`);
+        return { success: false, error: 'A Job Board could not be stopped. Retry Pause & save.' };
+      }
+      if (stopped?.settled !== true || stopped?.ok === false) {
+        EventLogger.log(`[JobBoard] pause not confirmed id=${id} run=none backend=not-settled reason=${stopped?.reason || 'none'}`);
+        return { success: false, error: 'A Job Board did not confirm that its work stopped. Retry Pause & save.' };
+      }
+      EventLogger.log(`[JobBoard] paused id=${id} run=none (no build was running; its other work was stopped)`);
       return { success: true, settled: true, idle: true };
     }
     const activeCombine = activeCombineManualAiRunRef.current;
@@ -1658,12 +1681,12 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       };
     });
     epoch.bump();
-    moduleRunQueue.cancelQueuedRunsOwnedByNode(id, 'App paused for quit');
+    moduleRunQueue.cancelQueuedRunsOwnedByNode(id, byPerson ? 'Paused by the person' : 'App paused for quit');
     let acknowledgement = null;
     let backendError = null;
     try {
       acknowledgement = await window.electronAPI?.pauseJobRunAndCancel?.({
-        canvasFilePath, nodeId: id, cause: 'app-quit',
+        canvasFilePath, nodeId: id, cause,
       });
     } catch (error) {
       backendError = error;
@@ -1674,7 +1697,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // written above would now show "paused" for work that was never proven
       // stopped, so take back this attempt's own marks. The epoch bump and the
       // cancelled queued runs cannot be undone.
-      const outcome = classifyBoardPauseOutcome({ acknowledgement, backendError, drainedBeforeAnswer: true });
+      // Only a quit drains this card's tasks before the app process answers.
+      const outcome = classifyBoardPauseOutcome({ acknowledgement, backendError, drainedBeforeAnswer: !byPerson });
       const mayRestore = outcome.restoreMarks && pauseCommitted && boardPauseAttemptRef.current === pauseAttempt;
       const marksRestored = mayRestore && !!boardPauseRestorePatch(getNode(id)?.data, appliedMarks);
       if (marksRestored) updateGlobal(id, node => boardPauseRestorePatch(node?.data, appliedMarks));
@@ -1697,8 +1721,14 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     const committed = getNode(id)?.data;
     if (!pauseCommitted
       || (committed?.manualAiResume && committed.manualAiResume.pausedByUser !== true)) throw new Error('The Job Board pause was not committed.');
+    if (byPerson) EventLogger.log(`[JobBoard] paused id=${id} run=${marker?.runId || 'none'} (build stopped and saved)`);
     return { success: true, settled: true };
   }, [canvasFilePath, data, epoch, getNode, id, moduleRunQueue, updateGlobal]);
+
+  // The app's one Pause & save asks every mounted Board to stop and save.
+  const pauseBoardForQuitRef = useRef(pauseBoardForQuit);
+  pauseBoardForQuitRef.current = pauseBoardForQuit;
+  useEffect(() => registerAppPauseSaver(id, () => pauseBoardForQuitRef.current({ cause: 'user-paused-board' })), [id]);
 
   useEffect(() => jobSearchCoordinator.registerBoardModule(id, async (options = {}) => {
     const result = await handleCancelRun({
@@ -1802,7 +1832,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   }, [combining]);
   useEffect(() => () => { intakeHoldReleaseRef.current?.(); intakeHoldReleaseRef.current = null; }, []);
   useEffect(() => {
-    if (!canvasFilePath || data.locked || !window.electronAPI?.boardIntakeStep) return undefined;
+    // Paused: no step starts. A step already running is stopped by the pause itself, and its answer is dropped here.
+    if (!canvasFilePath || data.locked || appPaused || !window.electronAPI?.boardIntakeStep) return undefined;
     const streamIds = intakeStreamKey ? intakeStreamKey.split('\n') : [];
     let stopped = false;
     let timer = null;
@@ -1937,7 +1968,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       stopped = true; if (timer) clearTimeout(timer); setIntakeBacklog(false); setIntakeChecking(false); setIntakeSiblingTextPending(false);
       if (intakeRefreshRef.current === poll) intakeRefreshRef.current = null;
     };
-  }, [boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, deletedNotHeldByCards, getNode, getNodes, id, intakeStreamKey, setIntakeCapacity]);
+  }, [appPaused, boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, deletedNotHeldByCards, getNode, getNodes, id, intakeStreamKey, setIntakeCapacity]);
   // While the Board reads nothing, its member boxes say their listings wait, not where the search is.
   const intakeStopped = intakeCapacity?.stopped === true;
   const streamStatusModules = useMemo(
@@ -1976,6 +2007,11 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   const handleCombine = useCallback(async (options = {}) => {
     if (officialPostingRefreshRunRef.current || getOfficialPostingPreparation(canvasFilePath, id)?.owner === 'board-refresh') return { status: 'busy' };
     if (isJobWorkflowDeletionPending(id)) return { status: 'cancelled' };
+    // Paused: nothing is built, whoever asks. The person resumes first.
+    if (isAppPauseActive()) {
+      if (!options?.fromListingStream) addToast({ title: 'Paused', description: 'Press Resume in the side panel, then try again.', type: 'info' });
+      return { status: 'busy' };
+    }
     const liveBoardDataAtAdmission = getNode(id)?.data || {};
     if (
       liveBoardDataAtAdmission.boardCancellation
@@ -2421,7 +2457,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           } else {
             // The shown grouping cannot be read, so nothing can be added to it
             // safely: the display stays as it is and the new listings wait
-            // until the person brings them in (a full Combine).
+            // until the person presses Re-combine (a full Combine).
             const split = splitBoardReserve(rows);
             reserveRows = split.reserveRows;
             if (reserveRows.length > 0) {
@@ -2941,7 +2977,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // is ready. Each listing reaches the Board as a card soon after it is scored:
   // added to the grouping on screen, or in a newly planned one on a Board with
   // no card in view. Only when the shown grouping cannot be read do new
-  // listings wait in the reserve count (Bring in).
+  // listings wait in the reserve count, for the person's Re-combine.
   const lastBuildEndedAtRef = useRef(0);
   const rebuildFailuresRef = useRef(0);
   const handleCombineRef = useRef(handleCombine);
@@ -2954,9 +2990,19 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   const autoFillBringIn = readyModules.length > 0 && jobBoardReserveComesIn({ reserve: data.reserveJobCount, refilling: !!data.autoFill, unreadable: data.reserveUnreadable === true });
   const [stoppedBuildSignature, setStoppedBuildSignature] = useState(null);
   const boardCanBuildNow = !!canvasFilePath && salaryCareerKey !== 'pending' && stoppedBuildSignature !== liveSignature && !combining && !data.locked && !data.boardCancellation
-    && !intakeSiblingTextPending
+    && !appPaused && !intakeSiblingTextPending
     && !officialPostingRefreshRunRef.current && !careerOverrideRunRef.current;
   const anyStreamActive = connectedModules.some(module => module.streamActive === true);
+  // Resume continues everything: a build the pause stopped is built again
+  // without waiting for a new listing, and without a failure's back-off.
+  const wasAppPausedRef = useRef(false);
+  useEffect(() => {
+    if (appPaused) { wasAppPausedRef.current = true; return; }
+    if (!wasAppPausedRef.current) return;
+    wasAppPausedRef.current = false;
+    rebuildFailuresRef.current = 0;
+    setStoppedBuildSignature(null);
+  }, [appPaused]);
   useEffect(() => {
     // Read again here: the flag is from the last intake tick, and the Combine that settled the keys may have just ended.
     const deletionsWait = deletionsAwaitCombine && readyModules.length > 0 && jobBoardDeletionsAwaitCombine({
@@ -3000,7 +3046,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // the Board's baseline moves on.
   const hiddenOnlyDoneSignatureRef = useRef(null);
   useEffect(() => {
-    if (!behindOnlyHidden || !canvasFilePath || readyModules.length === 0 || combining || data.locked || data.boardCancellation || salaryNeedsRefresh) return undefined;
+    if (!behindOnlyHidden || !canvasFilePath || readyModules.length === 0 || combining || data.locked || data.boardCancellation || salaryNeedsRefresh || appPaused) return undefined;
     if (hiddenOnlyDoneSignatureRef.current === liveSignature) return undefined;
     const savedSignature = data.combineSignature;
     const timer = setTimeout(() => {
@@ -3036,7 +3082,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     }, JOB_BOARD_REBUILD_SETTLE_MS);
     return () => clearTimeout(timer);
     // intakeVersion restarts the quiet period each time a listing arrives.
-  }, [behindOnlyHidden, canvasFilePath, combining, data.boardCancellation, data.combineSignature, data.locked, getEdges, getNode, getNodes, id, intakeVersion, liveCardsSignature, liveSignature, readyModules.length, salaryNeedsRefresh, updateGlobal]);
+  }, [appPaused, behindOnlyHidden, canvasFilePath, combining, data.boardCancellation, data.combineSignature, data.locked, getEdges, getNode, getNodes, id, intakeVersion, liveCardsSignature, liveSignature, readyModules.length, salaryNeedsRefresh, updateGlobal]);
 
   const hiddenSeenSignatureRef = useRef(null);
   useEffect(() => {
@@ -4016,11 +4062,12 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         modules={streamStatusModules}
         summary={intakeSnapshot.summary}
         // A build that stopped on a problem says so here; nothing else shows it now.
-        notice={intakeNotice || (combining ? null : recoveryError)}
+        // Paused: the one thing to say is how to continue.
+        notice={appPaused ? 'Paused. Press Resume in the side panel to continue.' : intakeNotice || (combining ? null : recoveryError)}
         checking={intakeChecking}
         building={combining}
         buildingLabel={boardProgress?.label || 'Updating the Board…'}
-        behind={boardBehindListings}
+        behind={boardBehindListings && !appPaused}
         // Stopping a build keeps the cards already on screen; the new set is not finished.
         onStopBuilding={combining && !finalizingCommittedCombine && !data.locked ? () => { void handleCancelRun(); } : null}
       />
@@ -4083,8 +4130,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           showReviewCards={data.showReviewCards !== false}
           setShowReviewCards={setShowReviewCards}
           onRecombine={() => handleCombine()}
-          reserveCount={Number(data.reserveJobCount) > 0 ? Number(data.reserveJobCount) : 0}
-          onBringInReserve={() => handleCombine()}
+          // A reserve that comes in on the next automatic rebuild needs no notice.
+          reserveCount={Number(data.reserveJobCount) > 0 && !autoFillBringIn ? Number(data.reserveJobCount) : 0}
           recombineBlockedReason={combining ? 'combining' : durableRecoveryActive ? 'recovery' : cancellationCleanupActive ? 'stopping' : null}
           onClear={handleClear}
           combining={combining}

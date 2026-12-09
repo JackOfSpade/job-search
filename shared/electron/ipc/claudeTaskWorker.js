@@ -24,7 +24,7 @@ import {
   removeClaudeAccount, subscribeClaudeAccounts,
 } from './claudeAccounts.js';
 import { CLAUDE_PROMPT_TOO_LONG } from './claudePromptLimit.js';
-import { claudeUsageLimit, claudeUsageWaitMs, clearClaudeUsageLimit, drainClaudeCalls, heldClaudeKeys, holdClaude, isClaudeHeld, isClaudePauseKey, releaseClaude, reportClaudeUsageLimit, subscribeClaudeHolds } from './claudePause.js';
+import { CLAUDE_PAUSE_ALL_KEY, claudeUsageLimit, claudeUsageWaitMs, clearClaudeUsageLimit, drainClaudeCalls, heldClaudeKeys, holdClaude, isClaudeHeld, isClaudePauseKey, releaseClaude, reportClaudeUsageLimit, subscribeClaudeHolds } from './claudePause.js';
 import { createClaudeTaskActivity, standaloneClaudeActivity, subscribeStandaloneClaudeActivity } from './claudeTaskActivity.js';
 import { BUILT_IN_WEB_TASKS, CLAUDE_TASK_IDS, claudeTaskProfile } from './claudeTaskProfiles.js';
 import {
@@ -199,11 +199,20 @@ export function registerClaudePauseHandlers({ ipcMain } = {}) {
     'claude-pause:release': ({ key }) => { releaseClaude(key); return { held: false }; },
     // Resolves once no call for this key is still running, its answer saved.
     'claude-pause:drain': async ({ key }) => {
+      if (key === CLAUDE_PAUSE_ALL_KEY) {
+        // The whole app: every worker call and every call outside the worker.
+        await Promise.all([current?.drainAll(), drainClaudeCalls(key)]);
+        return { drained: true };
+      }
       const nodeId = nodeOfPauseKey(key);
       await (nodeId ? current?.drain(nodeId) : drainClaudeCalls(key));
       return { drained: true };
     },
-    'claude-pause:stop-running': ({ key }) => { if (nodeOfPauseKey(key)) current?.stopRunning(nodeOfPauseKey(key)); return { stopped: true }; },
+    'claude-pause:stop-running': ({ key }) => {
+      if (key === CLAUDE_PAUSE_ALL_KEY) current?.stopRunningAll();
+      else if (nodeOfPauseKey(key)) current?.stopRunning(nodeOfPauseKey(key));
+      return { stopped: true };
+    },
   };
   // Try now instead of waiting for the reset. A limit that still stands simply reports itself again.
   ipcMain.removeHandler?.('claude-usage:resume-now');
@@ -593,7 +602,7 @@ export function createClaudeTaskWorker({
 
   function settleDrains() {
     for (const drain of [...drains]) {
-      if (!runningFor(drain.nodeId).length) { drains.delete(drain); drain.resolve(); }
+      if (drain.all ? running.size === 0 : !runningFor(drain.nodeId).length) { drains.delete(drain); drain.resolve(); }
     }
   }
 
@@ -661,7 +670,13 @@ export function createClaudeTaskWorker({
       drains.add({ nodeId, resolve });
       settleDrains();
     }),
+    // The whole app's pause: resolves when no call at all is still running.
+    drainAll: () => new Promise((resolve) => {
+      drains.add({ all: true, resolve });
+      settleDrains();
+    }),
     stopRunning(nodeId) { for (const run of runningFor(nodeId)) run.controller.abort(); },
+    stopRunningAll() { for (const run of running.values()) run.controller.abort(); },
     resumeNow() {
       pausedUntil = 0;
       pauseCode = null;

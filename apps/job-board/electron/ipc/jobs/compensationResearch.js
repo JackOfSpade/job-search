@@ -1150,7 +1150,9 @@ async function processCompensationCohortBatches(groups, { signal, nodeId, resear
     if (firstFailureForCohort) {
       metrics.failedCohorts++;
       if (metrics.failures.length < 5) metrics.failures.push({ cohort: group.key, reason: String(error?.message || error).slice(0, 300) });
-      logger.warn(`[Jobs][${nodeId}] Compensation research failed for ${group.role} / ${group.location.display}:`, error?.message || error);
+      // Stopped (Pause & save, Stop building, a quit) is not a failure of the research.
+      if (signal?.aborted) logger.info(`[Jobs][${nodeId}] Compensation research stopped for ${group.role} / ${group.location.display} (${error?.cancelCause || signal.reason?.cancelCause || 'cancelled'})`);
+      else logger.warn(`[Jobs][${nodeId}] Compensation research failed for ${group.role} / ${group.location.display}:`, error?.message || error);
     }
     for (const item of group.jobs) {
       item.job.compensationAssessment = signal?.aborted

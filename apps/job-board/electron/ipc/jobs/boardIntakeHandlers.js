@@ -767,7 +767,9 @@ export function registerBoardIntakeHandlers(ctx) {
       }
     }
     } catch (error) {
-      Object.assign(record, { ts: Date.now(), running: false, error: true, errorCode: error?.code || null });
+      // Stopped from the app side (Pause & save, a removed Board, a quit) is not a failed step.
+      if (signal?.aborted) Object.assign(record, { ts: Date.now(), running: false, stopped: true, stopCause: error?.cancelCause || signal.reason?.cancelCause || null });
+      else Object.assign(record, { ts: Date.now(), running: false, error: true, errorCode: error?.code || null });
       throw error;
     }
     noteMainStep('intake:compact');

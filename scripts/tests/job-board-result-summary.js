@@ -110,6 +110,26 @@ export default [
     },
   },
   {
+    name: 'Held new cards are announced beside Re-combine, with no button of their own',
+    async run() {
+      const notice = document => document.querySelector('[data-summary="reserve"]');
+      const labels = document => [...document.querySelectorAll('button')].map(button => button.textContent.trim());
+      await inspectSummary({ resultCount: 4, reserveCount: 3, onRecombine() {}, onClear() {} }, document => {
+        assert.match(notice(document).textContent, /^3 new job cards could not be added on their own\. Re-combine to add them\.$/u);
+        assert.match(notice(document).title, /Re-combine rebuilds and regroups the board, so cards may move/u);
+        assert.equal(notice(document).querySelector('button'), null);
+        assert(labels(document).includes('Re-combine') && !labels(document).some(label => label.startsWith('Bring in')));
+      });
+      await inspectSummary({ resultCount: 4, reserveCount: 1, onRecombine() {}, onClear() {} }, document => {
+        assert.match(notice(document).textContent, /^1 new job card could not be added on its own\. Re-combine to add it\.$/u);
+      });
+      // Nothing held, a locked Board, or no Re-combine to point at: no notice.
+      for (const props of [{ reserveCount: 0, onRecombine() {} }, { reserveCount: 3, onRecombine() {}, locked: true }, { reserveCount: 3 }]) {
+        await inspectSummary({ resultCount: 4, onClear() {}, ...props }, document => assert.equal(notice(document), null));
+      }
+    },
+  },
+  {
     name: 'Board card construction preserves the exact semantic lookup source and protected applications',
     run() {
       const source = { title: 'Synthetic Engineer', company: 'Synthetic Employer', location: 'Multiple locations',

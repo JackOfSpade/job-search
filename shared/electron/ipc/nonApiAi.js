@@ -124,6 +124,8 @@ export const SAFE_NON_API_AI_CANCEL_CAUSES = Object.freeze([
   'worker-unavailable', 'comparative-unavailable', 'official-posting-cancelled',
   'user-stopped', 'job-source-card-removed', 'user-reset', 'career-files-cleared',
   'reanalysis-cancelled', 'board-cleared', 'board-unmounted',
+  // The Job Board's Pause & save: its prompts are stopped, and asked again after Resume.
+  'user-paused-board',
   'unknown',
 ]);
 const SAFE_NON_API_AI_CANCEL_CAUSE_SET = new Set(SAFE_NON_API_AI_CANCEL_CAUSES);

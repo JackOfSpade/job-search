@@ -31,6 +31,8 @@ function age(now, at) {
 
 function heldLabel(key) {
   if (typeof key !== 'string') return null;
+  // The whole app's Pause & save: every call is held, whichever card it belongs to.
+  if (key === 'all') return 'everything in this app (Pause & save)';
   const at = key.indexOf(':');
   const kind = at > 0 ? key.slice(0, at) : '';
   if (!['node', 'application', 'interview'].includes(kind)) return null;
@@ -42,7 +44,7 @@ function taskRow(now, task, knownTasks, heldNodes) {
   const taskId = typeof task?.task === 'string' && knownTasks.has(task.task) ? task.task : 'other';
   const parts = [`task \`${taskId}\``];
   if (typeof task?.nodeId === 'string' && task.nodeId) {
-    parts.push(`node \`${reportCorrelationDigest(task.nodeId)}\`${heldNodes.has(task.nodeId) ? ' (held by Pause)' : ''}`);
+    parts.push(`node \`${reportCorrelationDigest(task.nodeId)}\`${heldNodes.has(task.nodeId) || heldNodes.has('*') ? ' (held by Pause)' : ''}`);
   }
   parts.push(`**${state}**${state === 'running' && PHASES.has(task?.phase) ? ` (${task.phase})` : ''}`);
   const model = word(task?.model);
@@ -105,6 +107,8 @@ export function claudeTaskWorkerDiagnosticsMarkdown({ now = Date.now(), snapshot
   }
   const heldKeys = Array.isArray(snapshot.held) ? snapshot.held : [];
   const heldNodes = new Set(heldKeys.filter(key => typeof key === 'string' && key.startsWith('node:')).map(key => key.slice('node:'.length)));
+  // `*` marks the whole-app hold for taskRow: every node's call is held.
+  if (heldKeys.includes('all')) heldNodes.add('*');
   const heldLabels = heldKeys.map(heldLabel).filter(Boolean);
   lines.push(`- Held by Pause (no new call starts for these until Resume): ${heldLabels.length ? heldLabels.slice(0, 20).join(', ') : 'none'}`
     + `${heldKeys.length > heldLabels.length || heldLabels.length > 20 ? ` · ${heldKeys.length} key(s) in all` : ''}.`);
@@ -149,6 +153,8 @@ export function claudeTaskWaitLogLines({ now = Date.now(), snapshot = null, memo
   const knownTasks = new Set(Array.isArray(snapshot.taskIds) ? snapshot.taskIds : []);
   const heldKeys = Array.isArray(snapshot.held) ? snapshot.held : [];
   const heldNodes = new Set(heldKeys.filter(key => typeof key === 'string' && key.startsWith('node:')).map(key => key.slice('node:'.length)));
+  // `*` marks the whole-app hold for taskRow: every node's call is held.
+  if (heldKeys.includes('all')) heldNodes.add('*');
   const tasks = snapshot.activity?.tasks && typeof snapshot.activity.tasks === 'object' ? snapshot.activity.tasks : {};
   const status = snapshot.status && typeof snapshot.status === 'object' ? snapshot.status : {};
   const worker = `worker ${count(status.running) ?? '?'}/${count(snapshot.concurrency) ?? '?'} running${status.paused === true ? `, paused (${code(status.pauseCode) || 'unlisted code'})` : ''}`;

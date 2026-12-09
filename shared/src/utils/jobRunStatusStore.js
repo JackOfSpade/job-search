@@ -10,7 +10,7 @@ const pausable = entry => Boolean(entry?.onPause || entry?.pauseWithoutSave);
 
 const statusKey = entry => JSON.stringify([
   entry.label, entry.headline, entry.lines, entry.pauseKeys, entry.pauseDisabledReason,
-  entry.claudeRequestId, entry.pauseWithoutSave, entry.relatedNodeIds,
+  entry.claudeRequestId, entry.pauseWithoutSave, entry.relatedNodeIds, entry.withoutClock,
 ]);
 
 function publishSnapshot() {
@@ -28,6 +28,8 @@ export function publishJobRunStatus(nodeId, entry, now = Date.now()) {
     claudeRequestId: entry.claudeRequestId || null,
     // The run pauses in place with no save step, so the card still holds a button.
     pauseWithoutSave: entry.pauseWithoutSave === true,
+    // Not a run (the paused-app card): it shows no elapsed time and never reads as stalled.
+    withoutClock: entry.withoutClock === true,
     // Other nodes whose handoffs this run is part of: a job card's generation
     // works through prompts its Board owns, and belongs in that Board's tab.
     relatedNodeIds: (entry.relatedNodeIds || []).filter(value => typeof value === 'string' && value),
@@ -62,7 +64,7 @@ export const getJobRunStatus = nodeId => entries.get(nodeId) || null;
 export function runStatusTimeLines(entry, now = Date.now()) {
   const startedAt = entry?.startedAt;
   const changedAt = entry?.changedAt;
-  if (!Number.isFinite(startedAt) || !Number.isFinite(changedAt) || !Number.isFinite(now)) return { lines: [], stale: false };
+  if (entry?.withoutClock || !Number.isFinite(startedAt) || !Number.isFinite(changedAt) || !Number.isFinite(now)) return { lines: [], stale: false };
   const elapsed = formatProgressDuration(now - startedAt);
   const lines = elapsed ? [`Running: ${elapsed}`] : [];
   const quiet = now - changedAt;
