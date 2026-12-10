@@ -68,6 +68,15 @@
  * the store's state file exists (G0.1). With no hooks (tests, BigQuery off)
  * the streams are plain local files.
  *
+ * Tails (docs/job-stream-tail-append-design.md): an append to a day only
+ * BigQuery holds does not fetch it. It goes to a local tail beside it,
+ * `<day>.jsonl.<baseSize>.<baseSha>.tail`, and the day reads as that base
+ * version followed by the tail. Every offset (reader positions, `next`, the
+ * send index's `through`) is an offset into that whole day, so it means the
+ * same bytes before and after the release pushes the tail. A read from before
+ * the tail fetches the base once into a cache beside it; the tail itself is
+ * only ever appended to.
+ *
  * No Electron imports: the root is always passed in, so this is testable in
  * the plain-node test runner and usable from either app.
  */
@@ -76,7 +85,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { sourceJobKey } from '../../src/utils/jobIdentity.js';
 import { listingContentText, listingHasText } from '../../src/utils/listingContent.js';
-import { folderStateFileIn, jobStreamsStore } from '../bigquery/bigQueryFolderPaths.js';
+import { folderStateFileIn, jobStreamsStore, parseFolderTail } from '../bigquery/bigQueryFolderPaths.js';
 
 export const JOB_LISTING_STREAM_VERSION = 1;
 export const JOB_LISTING_STREAM_RECORD_TYPES = Object.freeze(['listing', 'update', 'status', 'member-outcomes', 'withdraw']);
@@ -122,6 +131,23 @@ export function configureJobListingStreamStorage(hooks) {
 
 export function jobListingStreamStorageRoot() {
   return storage?.root ?? null;
+}
+
+/**
+ * The tail a day has while only BigQuery holds its start, or null:
+ * { file, baseSha, baseSize, size } (size: the tail's own bytes, now).
+ */
+async function dayTail(dir, day, view) {
+  if (!view?.hooks) return null;
+  let names;
+  try { names = await fs.promises.readdir(dir); } catch { return null; }
+  for (const name of names.sort()) {
+    const tail = parseFolderTail(name);
+    if (!tail || tail.name !== dayName(day)) continue;
+    const stat = await fs.promises.stat(path.join(dir, name)).catch(() => null);
+    if (stat?.isFile()) return { file: path.join(dir, name), baseSha: tail.baseSha, baseSize: tail.baseSize, size: stat.size };
+  }
+  return null;
 }
 
 const hooksFor = dir => (storage && typeof dir === 'string' && dir.startsWith(`${storage.root}${path.sep}`) ? storage : null);
@@ -220,10 +246,16 @@ export function jobListingStreamWriteState() {
   return { queued: queuedSteps, waitingSince };
 }
 
-async function ensureForWrite(hooks, dir, name) {
+// A write's wait on BigQuery (a fetch, or finding where a tail goes) shows in
+// jobListingStreamWriteState as waitingSince.
+async function whileWaitingForWrite(work) {
   const token = ensureTokens += 1;
   pendingEnsures.set(token, Date.now());
-  try { await hooks.ensure(dir, name); } finally { pendingEnsures.delete(token); }
+  try { return await work(); } finally { pendingEnsures.delete(token); }
+}
+
+function ensureForWrite(hooks, dir, name) {
+  return whileWaitingForWrite(() => hooks.ensure(dir, name));
 }
 
 function serialized(dir, work) {
@@ -381,23 +413,31 @@ export async function appendJobListingStreamRecords(root, streamId, records, { n
     const newestDay = (await streamDays(dir)).days.at(-1) || null;
     const ownDay = jobListingStreamDay(at);
     const writeDay = newestDay && newestDay > ownDay ? newestDay : ownDay;
-    // An append never starts a new file over one that is only in BigQuery.
-    if (hooks) for (const name of [META_FILE, dayName(writeDay), JOB_LISTING_STREAM_INDEX_FILE]) await ensureForWrite(hooks, dir, name);
+    // An append never starts a new file over one that is only in BigQuery:
+    // the day is fetched, or (with a saved hash of the version BigQuery holds)
+    // the append goes to a tail on that version without fetching it.
+    if (hooks) for (const name of [META_FILE, JOB_LISTING_STREAM_INDEX_FILE]) await ensureForWrite(hooks, dir, name);
+    // Hooks without appendTarget (an older store) fetch the day first.
+    if (hooks && typeof hooks.appendTarget !== 'function') await ensureForWrite(hooks, dir, dayName(writeDay));
+    const target = typeof hooks?.appendTarget === 'function'
+      ? await whileWaitingForWrite(() => hooks.appendTarget(dir, dayName(writeDay)))
+      : { path: path.join(dir, dayName(writeDay)) };
     // A fetch can take a minute; a removal asked meanwhile wins.
     if (removedSince()) return dropped();
     await ensureStreamMeta(dir, streamId, label, at);
-    const filePath = path.join(dir, `${writeDay}.jsonl`);
-    const handle = await fs.promises.open(filePath, 'a+', 0o600);
+    const handle = await fs.promises.open(target.path, 'a+', 0o600);
     try {
       // A crash can leave an unterminated last line. Start on a fresh line so
-      // that torn line swallows nothing of this append.
+      // that torn line swallows nothing of this append. An empty tail follows
+      // its base's last byte (from the base's saved hash; unknown: a newline,
+      // which readers pass over as an empty line).
       const { size } = await handle.stat();
       let separator = '';
       if (size > 0) {
         const last = Buffer.alloc(1);
         await handle.read(last, 0, 1, size - 1);
         if (last[0] !== 0x0a) separator = '\n';
-      }
+      } else if (target.tail && target.tail.baseSize > 0 && target.tail.lastByte !== 0x0a) separator = '\n';
       await handle.writeFile(`${separator}${good.map(record => JSON.stringify(record)).join('\n')}\n`, 'utf8');
       await handle.sync();
     } finally {
@@ -419,6 +459,11 @@ async function streamDays(dir) {
   const local = names.map(name => DAY_FILE.exec(name)?.[1]).filter(Boolean);
   const hooks = hooksFor(dir);
   if (!hooks) return { days: local.sort(), hooks: null, remote: null, removed: null };
+  // A day with a tail is kept, whatever BigQuery's manifest says.
+  for (const name of names) {
+    const day = DAY_FILE.exec(parseFolderTail(name)?.name || '')?.[1];
+    if (day) local.push(day);
+  }
   const view = await hooks.view(dir);
   const remote = new Map();
   for (const [name, size] of view.remote) { const day = DAY_FILE.exec(name)?.[1]; if (day) remote.set(day, size); }
@@ -428,48 +473,39 @@ async function streamDays(dir) {
 }
 
 /**
- * A day only BigQuery holds, read from `offset` at or past its end: nothing
- * new can be in it (an append makes the day local first), so a buffer of its
- * size stands in without a fetch. Null when the day must be read.
+ * A day read from `offset` at or past its end where that needs no read: a day
+ * only BigQuery holds (an append makes it local or starts a tail first), or a
+ * day with a tail, read at or past base + tail. A buffer of the day's size
+ * stands in without a fetch. Null when the day must be read.
  */
 async function remoteOnlyAtEnd(dir, day, view, offset) {
-  if (!view.hooks || !view.remote?.has(day) || offset < view.remote.get(day)) return null;
-  if (await fs.promises.stat(path.join(dir, dayName(day))).catch(() => null)) return null;
-  return { length: view.remote.get(day), indexOf: () => -1, toString: () => '' };
+  if (!view.hooks) return null;
+  const tail = await dayTail(dir, day, view);
+  const size = tail ? tail.baseSize + tail.size : view.remote?.get(day);
+  if (!Number.isSafeInteger(size) || offset < size) return null;
+  if (!tail && await fs.promises.stat(path.join(dir, dayName(day))).catch(() => null)) return null;
+  return { length: size, indexOf: () => -1, toString: () => '' };
 }
 
-/** A day's size: the local file's, else the one BigQuery holds; null when neither. */
+/** A day's size: the local file's, base + tail, else the one BigQuery holds; null when none. */
 async function daySize(dir, day, view) {
   const stat = await fs.promises.stat(path.join(dir, dayName(day))).catch(() => null);
   if (stat) return stat.size;
+  const tail = await dayTail(dir, day, view);
+  if (tail) return tail.baseSize + tail.size;
   return view.remote?.has(day) ? view.remote.get(day) : null;
 }
 
-/**
- * A day file's bytes from `offset`, fetched first when only BigQuery holds it.
- * A missing file reads as empty only when it is really gone: removed, or never
- * in BigQuery. One BigQuery holds but that could not be fetched throws, so a
- * reader never moves past listings nobody has read.
- */
-async function readDay(dir, day, view, offset = 0) {
-  if (view.hooks) await view.hooks.ensure(dir, dayName(day));
-  const gone = (error) => {
-    if (error?.code !== 'ENOENT') throw error;
-    if (view.hooks && view.remote?.has(day) && !view.removed?.has(day)) throw new Error(`Listing stream day ${day} is in BigQuery but could not be fetched.`);
-    return Buffer.alloc(0);
-  };
-  if (offset <= 0) {
-    try { return await fs.promises.readFile(path.join(dir, dayName(day))); } catch (error) { return gone(error); }
-  }
-  let handle;
-  try { handle = await fs.promises.open(path.join(dir, dayName(day)), 'r'); } catch (error) { return gone(error); }
+/** Bytes [from, end) of a local file (fewer when it is shorter). */
+async function readFileRange(file, from, end) {
+  const handle = await fs.promises.open(file, 'r');
   try {
     const { size } = await handle.stat();
-    const from = Math.min(Math.max(0, offset), size);
-    const buffer = Buffer.alloc(size - from);
+    const start = Math.min(Math.max(0, from), size);
+    const buffer = Buffer.alloc(Math.max(0, Math.min(size, end) - start));
     let read = 0;
     while (read < buffer.length) {
-      const { bytesRead } = await handle.read(buffer, read, buffer.length - read, from + read);
+      const { bytesRead } = await handle.read(buffer, read, buffer.length - read, start + read);
       if (!bytesRead) break;
       read += bytesRead;
     }
@@ -477,6 +513,55 @@ async function readDay(dir, day, view, offset = 0) {
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * Bytes of a day from `offset` (at most `length` of them), fetched first when
+ * only BigQuery holds them. Returns { buffer, start }: `start` is the day
+ * offset of buffer[0] (`offset`, or the day's end when that is before it). A
+ * day with a tail reads as its base followed by the tail; only a read from
+ * before the tail needs the base, which is fetched once into a cache.
+ * A missing file reads as empty only when it is really gone: removed, or never
+ * in BigQuery. One BigQuery holds but that could not be fetched throws, so a
+ * reader never moves past listings nobody has read.
+ */
+async function readDayRange(dir, day, view, offset = 0, length = Infinity, retried = false) {
+  const from = Math.max(0, offset);
+  const tail = await dayTail(dir, day, view);
+  if (tail) {
+    const size = tail.baseSize + tail.size;
+    const start = Math.min(from, size);
+    const end = Math.min(size, start + length);
+    const parts = [];
+    if (start < tail.baseSize) {
+      const base = await view.hooks.ensureBase(dir, dayName(day), { baseSha: tail.baseSha, baseSize: tail.baseSize });
+      parts.push(await readFileRange(base, start, Math.min(end, tail.baseSize)));
+    }
+    if (end > tail.baseSize) parts.push(await readFileRange(tail.file, Math.max(0, start - tail.baseSize), end - tail.baseSize));
+    return { buffer: parts.length === 1 ? parts[0] : Buffer.concat(parts), start };
+  }
+  if (view.hooks) await view.hooks.ensure(dir, dayName(day));
+  const gone = async (error) => {
+    if (error?.code !== 'ENOENT') throw error;
+    // An append started a tail while this read's fetch ran: the fetched bytes
+    // became the tail's base, and the day now reads as base + tail.
+    if (view.hooks && !retried && await dayTail(dir, day, view)) return readDayRange(dir, day, view, offset, length, true);
+    if (view.hooks && view.remote?.has(day) && !view.removed?.has(day)) throw new Error(`Listing stream day ${day} is in BigQuery but could not be fetched.`);
+    return { buffer: Buffer.alloc(0), start: 0 };
+  };
+  const file = path.join(dir, dayName(day));
+  if (from <= 0 && length === Infinity) {
+    try { return { buffer: await fs.promises.readFile(file), start: 0 }; } catch (error) { return gone(error); }
+  }
+  let size;
+  try { ({ size } = await fs.promises.stat(file)); } catch (error) { return gone(error); }
+  const start = Math.min(from, size);
+  try { return { buffer: await readFileRange(file, start, Math.min(size, start + length)), start }; } catch (error) { return gone(error); }
+}
+
+/** A day file's bytes from `offset` (see readDayRange). */
+async function readDay(dir, day, view, offset = 0) {
+  return (await readDayRange(dir, day, view, offset)).buffer;
 }
 
 /**
@@ -509,29 +594,32 @@ export async function readJobListingStream(root, streamId, position, { limit = J
     // Only a file that is really gone is passed over (readDay). Any other
     // failure must not move the position past listings nobody has read. A
     // position already at the end of a day only BigQuery holds needs no fetch.
-    const buffer = await remoteOnlyAtEnd(dir, day, view, current.offset) ?? await readDay(dir, day, view);
-    let offset = Math.min(current.offset, buffer.length);
+    // Only the bytes from the position are read: with a tail, a reader that
+    // was at the end of what BigQuery holds reads the tail alone.
+    const stub = await remoteOnlyAtEnd(dir, day, view, current.offset);
+    const { buffer, start } = stub ? { buffer: Buffer.alloc(0), start: Math.min(current.offset, stub.length) } : await readDayRange(dir, day, view, current.offset);
+    let at = 0;
     let fileDone = false;
     while (records.length < max) {
-      if (offset >= buffer.length) { fileDone = true; break; }
-      const end = buffer.indexOf(0x0a, offset);
+      if (at >= buffer.length) { fileDone = true; break; }
+      const end = buffer.indexOf(0x0a, at);
       if (end === -1) {
         // No newline yet. In the newest file the writer may still be writing
         // this line, so leave it for the next read. In an older file the
         // writer has moved on: the line was torn by a crash and is passed over.
-        if (!isNewest) offset = buffer.length;
+        if (!isNewest) at = buffer.length;
         fileDone = true;
         break;
       }
-      const line = buffer.toString('utf8', offset, end).trim();
-      offset = end + 1;
+      const line = buffer.toString('utf8', at, end).trim();
+      at = end + 1;
       if (!line) continue;
       let parsed = null;
       try { parsed = JSON.parse(line); } catch { parsed = null; }
       if (!parsed || !JOB_LISTING_STREAM_RECORD_TYPES.includes(parsed.type)) continue;
-      records.push({ ...parsed, next: { day, offset } });
+      records.push({ ...parsed, next: { day, offset: start + at } });
     }
-    current = { day, offset };
+    current = { day, offset: start + at };
     if (!fileDone) break; // the read limit was reached inside this file
     if (isNewest) { atEnd = true; break; }
     // The newest file stays the position so later appends to it are read;
@@ -564,17 +652,10 @@ export async function jobListingStreamTailPosition(root, streamId, { maxDays = 3
     if (chosen !== null && total + size > maxBytes) break;
     if (chosen === null && size > maxBytes) {
       // One oversized newest file: start at the first line start inside its last `maxBytes`.
-      if (view.hooks) await view.hooks.ensure(dir, dayName(days[i]));
-      const handle = await fs.promises.open(path.join(dir, `${days[i]}.jsonl`), 'r');
-      try {
-        const from = size - maxBytes;
-        const buffer = Buffer.alloc(Math.min(1024 * 1024, maxBytes));
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, from);
-        const newline = buffer.subarray(0, bytesRead).indexOf(0x0a);
-        return { position: { day: days[i], offset: newline === -1 ? size : from + newline + 1 }, complete: false };
-      } finally {
-        await handle.close();
-      }
+      const from = size - maxBytes;
+      const { buffer } = await readDayRange(dir, days[i], view, from, Math.min(1024 * 1024, maxBytes));
+      const newline = buffer.indexOf(0x0a);
+      return { position: { day: days[i], offset: newline === -1 ? size : from + newline + 1 }, complete: false };
     }
     total += size;
     chosen = i;
@@ -598,30 +679,27 @@ export async function readLatestJobListingStreamStatus(root, streamId) {
   for (const day of [...view.days].reverse()) {
     // A day only BigQuery holds is fetched as the search goes back; if it
     // cannot be, what the search is doing is not known (no older status is shown).
-    if (view.hooks) {
-      try { await view.hooks.ensure(dir, dayName(day)); } catch { return null; }
-    }
-    let handle;
-    try { handle = await fs.promises.open(path.join(dir, `${day}.jsonl`), 'r'); } catch { continue; }
-    let lines;
-    try {
-      const { size } = await handle.stat();
-      if (size === 0) continue;
-      const start = Math.max(0, size - STATUS_TAIL_BYTES);
-      const buffer = Buffer.alloc(size - start);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
-      const text = buffer.toString('utf8', 0, bytesRead);
-      // Only complete lines: the first may be cut by the window, the last may still be being written.
-      lines = text.slice(start > 0 ? text.indexOf('\n') + 1 : 0, text.lastIndexOf('\n') + 1).split('\n');
-    } finally {
-      await handle.close();
-    }
-    for (const line of lines.reverse()) {
-      if (!line.includes('"type":"status"')) continue;
-      try {
-        const { run: _run, ...status } = JSON.parse(line);
-        if (status.type === 'status' && typeof status.code === 'string' && status.code) return status;
-      } catch { /* not a whole record */ }
+    // A day with a tail is searched in its tail first: a run's first append is
+    // its status, so the base is fetched only when the tail names none.
+    const size = await daySize(dir, day, view);
+    if (!size) continue;
+    const windowStart = Math.max(0, size - STATUS_TAIL_BYTES);
+    const tail = await dayTail(dir, day, view);
+    const tries = tail && windowStart < tail.baseSize ? [tail.baseSize, windowStart] : [windowStart];
+    for (const start of tries) {
+      let buffer;
+      try { ({ buffer } = await readDayRange(dir, day, view, start, size - start)); } catch { return null; }
+      const text = buffer.toString('utf8');
+      // Only complete lines: the first may be cut by the window (the tail's start is a line start), the last may still be being written.
+      const cut = start > 0 && !(tail && start === tail.baseSize);
+      const lines = text.slice(cut ? text.indexOf('\n') + 1 : 0, text.lastIndexOf('\n') + 1).split('\n');
+      for (const line of lines.reverse()) {
+        if (!line.includes('"type":"status"')) continue;
+        try {
+          const { run: _run, ...status } = JSON.parse(line);
+          if (status.type === 'status' && typeof status.code === 'string' && status.code) return status;
+        } catch { /* not a whole record */ }
+      }
     }
   }
   return null;
@@ -1071,8 +1149,9 @@ async function removeDays(dir, days, view) {
   if (view.hooks) await view.hooks.markRemoved(dir, days.map(dayName));
   let removed = 0;
   for (const day of days) {
+    const tails = typeof view.hooks?.removeTails === 'function' ? await view.hooks.removeTails(dir, dayName(day)).catch(() => 0) : 0;
     try { await fs.promises.unlink(path.join(dir, dayName(day))); removed += 1; } catch {
-      if (view.remote?.has(day)) removed += 1; /* only in BigQuery, now removed */
+      if (view.remote?.has(day) || tails) removed += 1; /* only in BigQuery (or a tail on it), now removed */
     }
   }
   return removed;

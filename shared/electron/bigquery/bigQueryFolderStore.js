@@ -39,7 +39,8 @@ import crypto from 'node:crypto';
 import { withCrossProcessLock } from '../utils/crossProcessLock.js';
 import { bigQueryFlushCannotProceed, bigQueryOutboxDir, bigQueryOutboxHeadroom, buildBigQueryRow, enqueueBigQueryRows, flushBigQueryBuffer, flushBigQueryOutbox, readBigQueryOutboxRows } from './bigQueryOutbox.js';
 import { FILE_CHUNK_CHARS, fileRows } from './bigQueryMirror.js';
-import { folderStateFileIn, jobStreamsStore } from './bigQueryFolderPaths.js';
+import { FOLDER_BASE_CACHE, folderBaseCacheName, folderStateFileIn, folderTailName, jobStreamsStore, parseFolderTail } from './bigQueryFolderPaths.js';
+import { createSha256State, digestSha256, serializeSha256, sha256StateFor, updateSha256Async } from './resumableSha256.js';
 import { FOLDER_FILES_TABLE } from './bigQueryTables.js';
 import { forgetBigQueryRecordSet, openBigQueryRecordSet, openedBigQueryRecordSets, releaseBigQueryRecordSet } from './bigQueryRecordSet.js';
 import { roleScreenVerdictRecordSetSpec } from './roleScreenVerdictRecordSet.js';
@@ -48,8 +49,9 @@ import { recordBigQueryTiming } from './bigQueryTimings.js';
 
 const FOLDER_LOCK = { staleMs: 10 * 60 * 1000, timeoutMs: 10 * 60 * 1000 };
 export const TOMBSTONE_ENCODING = 'deleted';
-// Writers' own scratch files; never data.
+// Writers' own scratch files and fetched base caches of tails; never data.
 const SCRATCH = /(\.tmp|\.lock|\.partial)$|^\.DS_Store$/;
+const skipLocal = name => SCRATCH.test(name) || FOLDER_BASE_CACHE.test(name);
 
 const sha256 = data => crypto.createHash('sha256').update(data).digest('hex');
 const posix = rel => rel.split(path.sep).join('/');
@@ -182,7 +184,7 @@ async function listLocal(spec) {
     for (const entry of await fs.promises.readdir(current, { withFileTypes: true }).catch(() => [])) {
       const full = path.join(current, entry.name);
       if (entry.isDirectory()) await visit(full);
-      else if (entry.isFile() && !SCRATCH.test(entry.name)) out.set(posix(path.relative(spec.dir, full)), full);
+      else if (entry.isFile() && !skipLocal(entry.name)) out.set(posix(path.relative(spec.dir, full)), full);
     }
   };
   await visit(spec.dir);
@@ -884,14 +886,17 @@ function chunkText(body, size) {
  * first time, so a whole chain sits in one day partition and a fetch of it
  * scans that day only, however many days it was appended over.
  */
-export function appendSegmentRows(store, relPath, data, { base = null, offset = 0, epoch = 0, modifiedAt = null, recordedAt = modifiedAt, chunkChars = FILE_CHUNK_CHARS } = {}) {
-  const segment = base ? data.subarray(offset) : data;
+export function appendSegmentRows(store, relPath, data, { base = null, offset = 0, epoch = 0, modifiedAt = null, recordedAt = modifiedAt, chunkChars = FILE_CHUNK_CHARS, segment: given = null, fileSha: givenSha = null, fileSize: givenSize = null } = {}) {
+  // A tail's release passes only the appended bytes (`segment`) and the whole
+  // file's hash and size, computed from the base's saved hash state.
+  const segment = given ?? (base ? data.subarray(offset) : data);
   const asText = segment.toString('utf8');
   const utf8 = !segment.includes(0) && Buffer.from(asText, 'utf8').equals(segment);
   const body = utf8 ? asText : segment.toString('base64');
   const parts = chunkText(body, chunkChars);
   const segmentSha = sha256(segment);
-  const fileSha = sha256(data);
+  const fileSha = givenSha ?? sha256(data);
+  const fileSize = givenSize ?? data.length;
   return parts.map((content, index) => buildBigQueryRow(FOLDER_FILES_TABLE, {
     identity: { store, relPath, base, offset: base ? offset : 0, segment: segmentSha, epoch, index },
     recordedAt,
@@ -899,7 +904,7 @@ export function appendSegmentRows(store, relPath, data, { base = null, offset = 
       store,
       rel_path: relPath,
       content_sha256: fileSha,
-      size_bytes: data.length,
+      size_bytes: fileSize,
       modified_at: modifiedAt ? new Date(modifiedAt).toISOString() : null,
       encoding: utf8 ? 'utf8' : 'base64',
       chunk_index: index,
@@ -916,7 +921,7 @@ const lazyMeta = new Map();
 // A lazy folder's state as readers see it, re-read when the state file changes.
 const viewCache = new Map();
 
-/** { manifest, sizes, removed: Set } of a lazy folder (read-only; cached on the state file's mtime). */
+/** { manifest, sizes, removed: Set, hashes } of a lazy folder (read-only; cached on the state file's mtime). */
 export async function lazyFolderView(spec) {
   const { file } = statePaths(spec);
   const stat = await fs.promises.stat(file).catch(() => null);
@@ -924,7 +929,7 @@ export async function lazyFolderView(spec) {
   const cached = viewCache.get(spec.store);
   if (cached?.stamp === stamp) return cached.view;
   const state = await readState(file, spec);
-  const view = { manifest: state.manifest, sizes: state.sizes || {}, removed: new Set(Array.isArray(state.removed) ? state.removed : []) };
+  const view = { manifest: state.manifest, sizes: state.sizes || {}, removed: new Set(Array.isArray(state.removed) ? state.removed : []), hashes: state.hashes || {} };
   viewCache.set(spec.store, { stamp, view });
   return view;
 }
@@ -947,20 +952,155 @@ export async function markFolderFilesRemoved(spec, rels) {
 
 const fetching = new Map();
 
+const relFull = (spec, rel) => path.join(spec.dir, ...rel.split('/'));
+
+// ---------------------------------------------------------------- tails
+//
+// docs/job-stream-tail-append-design.md. An append to an append-only file that
+// only BigQuery holds goes to a local tail (<name>.<baseSize>.<baseSha>.tail)
+// instead of fetching the file first. The file then reads as that base
+// version followed by the tail; a reader that needs bytes of the base fetches
+// them into <name>.<baseSha>.base (immutable, never pushed). The release
+// pushes the tail as an append segment on the version BigQuery holds; the
+// whole-file hash the segment row records comes from the base's saved hash
+// state (state.hashes, keyed by version sha), never from its bytes.
+
+/** The saved hash state of version `sha` of `size` bytes, checked; null when there is none. */
+function savedHash(hashes, sha, size) {
+  return sha && Number.isSafeInteger(size) ? sha256StateFor(hashes?.[sha], sha, size) : null;
+}
+
+/** Keep the hash states still useful: versions named by the manifest, a pending push or a tail on disk. */
+function keepHashes(state, extra = []) {
+  const keep = new Set([...Object.values(state.manifest || {}), ...Object.values(state.pending?.manifest || {}), ...extra]);
+  state.hashes = Object.fromEntries(Object.entries(state.hashes || {}).filter(([sha]) => keep.has(sha)));
+}
+
+/** The hash state of `data` as a saved entry, hashed in steps that yield. */
+async function hashStateOf(data, base = null) {
+  return base ? updateSha256Async(base, data) : updateSha256Async(createSha256State(), data);
+}
+
+/**
+ * The tail of `rel`, or null: { full, baseSha, baseSize, size }. One file has
+ * at most one tail (only an append that finds none creates one, under the lock).
+ */
+export async function folderTailOf(spec, rel) {
+  const full = relFull(spec, rel);
+  const name = path.basename(full);
+  let names;
+  try { names = await fs.promises.readdir(path.dirname(full)); } catch { return null; }
+  for (const entry of names.sort()) {
+    const tail = parseFolderTail(entry);
+    if (!tail || tail.name !== name) continue;
+    const tailFull = path.join(path.dirname(full), entry);
+    const stat = await fs.promises.stat(tailFull).catch(() => null);
+    if (stat?.isFile()) return { full: tailFull, baseSha: tail.baseSha, baseSize: tail.baseSize, size: stat.size };
+  }
+  return null;
+}
+
+/** Remove the tails and base caches of `rel` (a removed file). */
+export async function removeFolderTails(spec, rel) {
+  const full = relFull(spec, rel);
+  const name = path.basename(full);
+  let names;
+  try { names = await fs.promises.readdir(path.dirname(full)); } catch { return 0; }
+  let removed = 0;
+  for (const entry of names) {
+    const isTail = parseFolderTail(entry)?.name === name;
+    const isBase = FOLDER_BASE_CACHE.test(entry) && entry.slice(0, -'.base'.length).replace(/\.[0-9a-f]{64}$/u, '') === name;
+    if (!isTail && !isBase) continue;
+    await fs.promises.rm(path.join(path.dirname(full), entry), { force: true });
+    if (isTail) removed += 1;
+  }
+  return removed;
+}
+
+/**
+ * Where an append to `rel` goes: { path } for the whole local file (local
+ * already, new, or fetched now), or { path, tail: { baseSha, baseSize,
+ * lastByte } } for a tail. A tail is started only when the version BigQuery
+ * holds has a saved hash state and every lease was taken by a build that knows
+ * tails; otherwise the file is fetched first, as before.
+ */
+export async function folderAppendTarget(spec, rel, { client } = {}) {
+  const full = relFull(spec, rel);
+  const { file, lock } = statePaths(spec);
+  const chosen = await withCrossProcessLock(lock, async () => {
+    if (fs.existsSync(full)) return { path: full };
+    const state = await readState(file, spec);
+    const tail = await folderTailOf(spec, rel);
+    if (tail) {
+      const base = savedHash(state.hashes, tail.baseSha, tail.baseSize);
+      return { path: tail.full, tail: { baseSha: tail.baseSha, baseSize: tail.baseSize, lastByte: base ? base.lastByte : undefined } };
+    }
+    const sha = state.manifest[rel];
+    const size = Number(state.sizes?.[rel]);
+    if (!sha || (Array.isArray(state.removed) && state.removed.includes(rel)) || !spec.appendOnly?.test(rel)) return { path: full };
+    const base = savedHash(state.hashes, sha, size);
+    if (!base || !state.leases.length || !state.leases.every(lease => lease?.tails === true)) return null;
+    const tailFull = path.join(path.dirname(full), folderTailName(path.basename(full), size, sha));
+    await fs.promises.mkdir(path.dirname(full), { recursive: true, mode: 0o700 });
+    await (await fs.promises.open(tailFull, 'wx', 0o600)).close();
+    return { path: tailFull, tail: { baseSha: sha, baseSize: size, lastByte: base.lastByte } };
+  }, FOLDER_LOCK);
+  if (chosen) return chosen;
+  await ensureFolderFiles(spec, [rel], { client });
+  return { path: full };
+}
+
+/** Save the hash state of version `sha` (when not saved yet), under the folder lock. */
+async function saveHashState(spec, sha, hashState) {
+  if (!hashState || digestSha256(hashState) !== sha) return;
+  const { file, lock } = statePaths(spec);
+  await withCrossProcessLock(lock, async () => {
+    const state = await readState(file, spec);
+    if (state.hashes?.[sha]) return;
+    state.hashes = { ...(state.hashes || {}), [sha]: serializeSha256(hashState) };
+    await writeState(file, state);
+  }, FOLDER_LOCK);
+  viewCache.delete(spec.store);
+}
+
+/**
+ * The fetched bytes of a tail's base version, as a local file: its path. The
+ * base cache is written once (partial, then rename) and never changed; any
+ * process may write it, and the tail is never touched.
+ */
+export async function ensureFolderBase(spec, rel, { baseSha, baseSize }, { client } = {}) {
+  const full = relFull(spec, rel);
+  const cache = path.join(path.dirname(full), folderBaseCacheName(path.basename(full), baseSha));
+  if (fs.existsSync(cache)) return cache;
+  if (!fetching.has(cache)) {
+    const job = (async () => {
+      const data = (await readBigQueryLazyFiles(spec, [[rel, baseSha]], { client, meta: lazyMeta.get(spec.store) })).get(rel);
+      if (!data || data.length !== baseSize) throw new Error(`BigQuery copy of ${spec.store}/${rel} is ${data?.length ?? 0} bytes, not the ${baseSize} its tail extends.`);
+      if (!fs.existsSync(cache)) await writeFileAtomic(cache, data);
+      if (!(await lazyFolderView(spec)).hashes?.[baseSha]) await saveHashState(spec, baseSha, await hashStateOf(data));
+    })().finally(() => fetching.delete(cache));
+    fetching.set(cache, job);
+  }
+  await fetching.get(cache);
+  return cache;
+}
+
 /**
  * Make the named files of a lazy folder local. A file already local, removed,
- * or not in BigQuery is left as it is. The download runs outside the folder
- * lock into `<file>.<random>.partial`; the lock is taken only to check that
- * the file is still wanted and not local, and to rename it into place.
+ * not in BigQuery, or represented by a tail (it is read as base + tail) is
+ * left as it is. The download runs outside the folder lock into
+ * `<file>.<random>.partial`; the lock is taken only to check that the file is
+ * still wanted and not local, and to rename it into place.
  */
 export async function ensureFolderFiles(spec, rels, { client } = {}) {
   const view = await lazyFolderView(spec);
   const work = [];
   for (const rel of rels) {
-    const full = path.join(spec.dir, ...rel.split('/'));
+    const full = relFull(spec, rel);
     if (fs.existsSync(full)) continue;
     const sha = view.manifest[rel];
     if (!sha || view.removed.has(rel)) continue;
+    if (spec.appendOnly?.test(rel) && await folderTailOf(spec, rel)) continue;
     if (!fetching.has(full)) {
       const job = fetchLazyFile(spec, rel, sha, full, client).finally(() => fetching.delete(full));
       fetching.set(full, job);
@@ -973,18 +1113,58 @@ export async function ensureFolderFiles(spec, rels, { client } = {}) {
 async function fetchLazyFile(spec, rel, sha, full, client) {
   const { file, lock } = statePaths(spec);
   const data = (await readBigQueryLazyFiles(spec, [[rel, sha]], { client, meta: lazyMeta.get(spec.store) })).get(rel);
+  // An append-only file's hash state is kept, so a later append can start a tail on it.
+  const hashState = spec.appendOnly?.test(rel) && !(await lazyFolderView(spec)).hashes?.[sha] ? await hashStateOf(data) : null;
   await fs.promises.mkdir(path.dirname(full), { recursive: true, mode: 0o700 });
   const partial = `${full}.${crypto.randomBytes(6).toString('hex')}.partial`;
   await fs.promises.writeFile(partial, data, { mode: 0o600 });
   try {
     await withCrossProcessLock(lock, async () => {
       const state = await readState(file, spec);
+      if (hashState && !state.hashes?.[sha] && digestSha256(hashState) === sha) {
+        state.hashes = { ...(state.hashes || {}), [sha]: serializeSha256(hashState) };
+        await writeState(file, state);
+      }
       if (fs.existsSync(full) || state.manifest[rel] !== sha || (state.removed || []).includes(rel)) return;
+      // An append started a tail while this was downloading: the file now
+      // reads as base + tail, and these bytes are that base when they match.
+      const tail = spec.appendOnly?.test(rel) ? await folderTailOf(spec, rel) : null;
+      if (tail) {
+        const cache = path.join(path.dirname(full), folderBaseCacheName(path.basename(full), tail.baseSha));
+        if (tail.baseSha === sha && !fs.existsSync(cache)) await fs.promises.rename(partial, cache);
+        return;
+      }
       await fs.promises.rename(partial, full);
     }, FOLDER_LOCK);
   } finally {
     await fs.promises.rm(partial, { force: true });
+    viewCache.delete(spec.store);
   }
+}
+
+/**
+ * How a tail (base state `baseState`, bytes `data`) stands against the version
+ * BigQuery holds (`heldSha`, `heldSize`): 'held' when that version already is
+ * base + tail, 'segment' when it is base + the first `from` bytes of the tail
+ * (push the rest on it), 'conflict' otherwise. Never needs the base's bytes.
+ */
+async function placeTail(baseState, baseSize, data, heldSha, heldSize) {
+  const fullState = await hashStateOf(data, baseState);
+  const fullSha = digestSha256(fullState);
+  const size = baseSize + data.length;
+  if (heldSha === fullSha && Number(heldSize) === size) return { kind: 'held', fullState, fullSha, size };
+  const from = Number(heldSize) - baseSize;
+  if (heldSha && Number.isSafeInteger(from) && from >= 0 && from < data.length) {
+    const prefix = from === 0 ? baseState : await hashStateOf(data.subarray(0, from), baseState);
+    if (digestSha256(prefix) === heldSha) return { kind: 'segment', from, fullState, fullSha, size };
+  }
+  return { kind: 'conflict', fullState, fullSha, size };
+}
+
+/** A tail's relPath -> { target (the file's relPath), baseSha, baseSize }, or null. */
+function tailOfRel(rel) {
+  const tail = parseFolderTail(rel);
+  return tail ? { target: tail.name, baseSha: tail.baseSha, baseSize: tail.baseSize } : null;
 }
 
 /** True when `data` extends version `sha` of `size` bytes. */
@@ -1008,7 +1188,13 @@ async function openLazyFolder(spec, { client, pid, isAlive, now, app, log }) {
       // A delete that crashed part way (G1.3): files that still match are in
       // BigQuery. A missing file is no loss in a lazy folder (it is fetched when needed).
       if (state.deleting) {
-        for (const [rel, item] of await hashLocal(await listLocal(spec))) if (state.manifest[rel] === item.sha) await removeRel(spec, rel);
+        for (const [rel, item] of await hashLocal(await listLocal(spec))) {
+          const tail = tailOfRel(rel);
+          if (!tail) { if (state.manifest[rel] === item.sha) await removeRel(spec, rel); continue; }
+          // A tail goes when BigQuery's version already is its base + its bytes.
+          const base = savedHash(state.hashes, tail.baseSha, tail.baseSize);
+          if (base && (await placeTail(base, tail.baseSize, item.data, state.manifest[tail.target], state.sizes?.[tail.target])).kind === 'held') await removeRel(spec, rel);
+        }
         delete state.deleting;
       }
       // Phase 1 only: what BigQuery holds, without content. The new columns
@@ -1034,6 +1220,7 @@ async function openLazyFolder(spec, { client, pid, isAlive, now, app, log }) {
       state.roots = roots;
       state.removed = (Array.isArray(state.removed) ? state.removed : []).filter(rel => manifest[rel]);
       const local = await listLocal(spec);
+      keepHashes(state, [...local.keys()].map(tailOfRel).filter(Boolean).map(tail => tail.baseSha));
       // G0.2: files written after the last holder pushed and deleted
       // everything, by a process that held no lease. A file BigQuery does not
       // hold, or one that only extends BigQuery's version, is taken as it is
@@ -1042,6 +1229,13 @@ async function openLazyFolder(spec, { client, pid, isAlive, now, app, log }) {
       if (stray && local.size) {
         const conflicts = [];
         for (const [rel, item] of await hashLocal(local)) {
+          const tail = tailOfRel(rel);
+          if (tail) {
+            // A tail contradicts BigQuery only when BigQuery's version is known not to be a prefix of base + tail.
+            const base = savedHash(state.hashes, tail.baseSha, tail.baseSize);
+            if (manifest[tail.target] && base && (await placeTail(base, tail.baseSize, item.data, manifest[tail.target], sizes[tail.target])).kind === 'conflict') conflicts.push(rel);
+            continue;
+          }
           if (!manifest[rel] || manifest[rel] === item.sha) continue;
           if (spec.appendOnly?.test(rel) && extendsVersion(item.data, manifest[rel], sizes[rel])) continue;
           conflicts.push(rel);
@@ -1067,7 +1261,8 @@ async function openLazyFolder(spec, { client, pid, isAlive, now, app, log }) {
     state.dir = spec.dir;
     state.schema = FOLDER_SCHEMA;
     if (app) state.openedBy = { ...(state.openedBy || {}), [app]: FOLDER_SCHEMA };
-    state.leases = [...others, { pid, at: now(), ...(app ? { app } : {}) }];
+    // `tails`: this build reads a tail as base + tail, so an append may start one.
+    state.leases = [...others, { pid, at: now(), ...(app ? { app } : {}), tails: true }];
     await writeState(file, state);
     return { store: spec.store, source, files: Object.keys(state.manifest).length };
   }, FOLDER_LOCK);
@@ -1151,12 +1346,16 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
         next.epochs[rel] = (Number(next.epochs[rel]) || 0) + 1;
       }
     }
-    // A removed file that is local again (a prune raced a fetch) goes too.
-    for (const rel of removed) await removeRel(spec, rel);
+    // A removed file that is local again (a prune raced a fetch) goes too, with its tail.
+    for (const rel of removed) { await removeRel(spec, rel); await removeFolderTails(spec, rel); }
     const local = await listLocal(spec);
     const seen = new Map();
+    const hashes = { ...(state.hashes || {}) };
+    const tails = [];
     let incomplete = false;
     for (const [rel, full] of local) {
+      const tailInfo = tailOfRel(rel);
+      if (tailInfo) { tails.push({ rel, full, ...tailInfo }); continue; }
       const stat = await fs.promises.stat(full).catch(() => null);
       const data = stat ? await fs.promises.readFile(full).catch(() => null) : null;
       if (!data) { incomplete = true; continue; }
@@ -1165,6 +1364,7 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
       if (next.manifest[rel] === sha) continue;
       const appendOnly = spec.appendOnly?.test(rel);
       const segment = appendOnly && extendsVersion(data, next.manifest[rel], next.sizes[rel]);
+      const base0 = { sha: next.manifest[rel], size: next.sizes[rel] };
       // A segment joins its chain's partition; a whole push starts a new chain at its mtime.
       const recordedAt = segment && Number.isFinite(next.roots[rel]) ? next.roots[rel] : stat.mtimeMs;
       const fileRowsOut = appendOnly
@@ -1181,8 +1381,65 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
       rows.push(...fileRowsOut);
       next.manifest[rel] = sha;
       next.sizes[rel] = data.length;
-      if (appendOnly) next.roots[rel] = recordedAt;
+      if (appendOnly) {
+        next.roots[rel] = recordedAt;
+        // The new version's hash state, so a later session can append to it as a tail.
+        const baseState = segment ? savedHash(hashes, base0.sha, base0.size) : null;
+        const hashState = await hashStateOf(baseState ? data.subarray(base0.size) : data, baseState);
+        if (digestSha256(hashState) === sha) hashes[sha] = serializeSha256(hashState);
+      }
     }
+    // Tails: each is pushed as a segment on the version BigQuery holds, its
+    // whole-file hash taken from the base's saved hash state.
+    for (const tail of tails) {
+      const stat = await fs.promises.stat(tail.full).catch(() => null);
+      const data = stat ? await fs.promises.readFile(tail.full).catch(() => null) : null;
+      if (!data) { incomplete = true; continue; }
+      seen.set(tail.rel, { size: stat.size, mtimeMs: stat.mtimeMs, sha: null, of: tail.target });
+      if (local.has(tail.target)) {
+        log(`[bigquery] ${spec.store}: ${tail.target} is both a whole local file and a tail; neither is pushed as the tail, which stays.`);
+        incomplete = true;
+        continue;
+      }
+      let baseState = savedHash(hashes, tail.baseSha, tail.baseSize);
+      if (!baseState) {
+        // No saved state (the state file was lost): the base is fetched once to rebuild it.
+        try {
+          const bytes = (await readBigQueryLazyFiles(spec, [[tail.target, tail.baseSha]], { client, meta: lazyMeta.get(spec.store) })).get(tail.target);
+          baseState = bytes && bytes.length === tail.baseSize ? await hashStateOf(bytes) : null;
+          log(`[bigquery] ${spec.store}: ${tail.target} had no saved hash for its tail's base; fetched it to push the tail.`);
+        } catch (error) {
+          log(`[bigquery] ${spec.store}: ${tail.target}: the tail's base could not be read (${error?.message || error}); the tail stays.`);
+        }
+        if (!baseState || digestSha256(baseState) !== tail.baseSha) { incomplete = true; continue; }
+        hashes[tail.baseSha] = serializeSha256(baseState);
+      }
+      const placed = await placeTail(baseState, tail.baseSize, data, next.manifest[tail.target], next.sizes[tail.target]);
+      seen.get(tail.rel).sha = placed.fullSha;
+      if (placed.kind === 'held') { hashes[placed.fullSha] = serializeSha256(placed.fullState); continue; }
+      if (placed.kind === 'conflict') {
+        log(`[bigquery] ${spec.store}: ${tail.target}: BigQuery holds ${String(next.manifest[tail.target] || 'nothing').slice(0, 12)}, which its tail on ${tail.baseSha.slice(0, 12)} does not extend; the tail stays and is not pushed.`);
+        incomplete = true;
+        continue;
+      }
+      const recordedAt = Number.isFinite(next.roots[tail.target]) ? next.roots[tail.target] : stat.mtimeMs;
+      const fileRowsOut = appendSegmentRows(spec.store, tail.target, null, {
+        base: next.manifest[tail.target], offset: next.sizes[tail.target], segment: data.subarray(placed.from),
+        fileSha: placed.fullSha, fileSize: placed.size,
+        epoch: Number(next.epochs[tail.target]) || 0, modifiedAt: stat.mtimeMs, recordedAt,
+      });
+      if (!(await outboxRoomFor(fileRowsOut, client, deadline))) { incomplete = true; continue; }
+      progress?.expect(fileRowsOut);
+      enqueueBigQueryRows(FOLDER_FILES_TABLE, fileRowsOut);
+      await flushBigQueryBuffer();
+      rows.push(...fileRowsOut);
+      next.manifest[tail.target] = placed.fullSha;
+      next.sizes[tail.target] = placed.size;
+      next.roots[tail.target] = recordedAt;
+      hashes[placed.fullSha] = serializeSha256(placed.fullState);
+    }
+    // Content-addressed, so kept whether or not this push is confirmed.
+    state.hashes = hashes;
     const keys = [...(carried?.keys || []), ...rows.map(row => row.dedup_key)];
     let outcome = 'unchanged';
     if (keys.length) {
@@ -1217,6 +1474,7 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
     state.epochs = next.epochs;
     state.roots = next.roots;
     state.removed = (Array.isArray(state.removed) ? state.removed : []).filter(rel => !removed.includes(rel) && next.manifest[rel]);
+    keepHashes(state, tails.map(tail => tail.baseSha));
     state.pushedAt = now();
     delete state.pending;
     delete state.cleared;
@@ -1243,7 +1501,7 @@ async function releaseLazyFolder(spec, { client, pid, isAlive, now, deadline, lo
       if (!same) break;
       const stat = await fs.promises.stat(full).catch(() => null);
       const before = seen.get(rel);
-      same = !!stat && !!before && stat.size === before.size && stat.mtimeMs === before.mtimeMs && state.manifest[rel] === before.sha;
+      same = !!stat && !!before && stat.size === before.size && stat.mtimeMs === before.mtimeMs && state.manifest[before.of ?? rel] === before.sha;
     }
     if (same) {
       for (const rel of after.keys()) { await removeRel(spec, rel); deleted += 1; }

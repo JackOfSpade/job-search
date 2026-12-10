@@ -4,6 +4,7 @@
 // tombstones for unfetched days, the day-listing and per-day fetch hooks, the
 // send index, the G0 guards, both apps open, crashes, and the migration.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,6 +42,7 @@ import {
 } from '../../shared/electron/ipc/jobListingStream.js';
 import { sendListingsToStream } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
 import { createQuitWorkGate } from '../../shared/electron/quitWorkGate.js';
+import { createSha256State, digestSha256, parseSha256, serializeSha256, sha256StateFor, updateSha256, updateSha256Async } from '../../shared/electron/bigquery/resumableSha256.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 10, 20, 12, 0, 0);
@@ -156,6 +158,26 @@ async function writeTwoDays(root, streamId = 'search-1') {
 const streamDir = (spec, streamId = 'search-1') => path.join(spec.dir, jobListingStreamKey(streamId));
 const day = at => new Date(at).toISOString().slice(0, 10);
 const jobListingStreamKeyForTest = n => jobListingStreamKeyFor(job(n));
+
+// ---- tails (docs/job-stream-tail-append-design.md)
+const sha256Hex = data => crypto.createHash('sha256').update(data).digest('hex');
+const contentsQueries = client => client.queries.filter(query => query.kind === '-- files:contents').length;
+const dayRelOf = at => `${jobListingStreamKey('search-1')}/${day(at)}.jsonl`;
+const tailsOf = spec => (fs.existsSync(streamDir(spec)) ? fs.readdirSync(streamDir(spec)).filter(name => name.endsWith('.tail')) : []);
+const fullDayFile = (spec, at) => path.join(spec.dir, ...dayRelOf(at).split('/'));
+const controlDayBytes = (control, at) => fs.readFileSync(path.join(control, jobListingStreamKey('search-1'), `${day(at)}.jsonl`));
+/** The same append to the store and to a plain local control stream (no hooks there). */
+async function appendBoth(spec, control, records, now) {
+  const one = await appendJobListingStreamRecords(spec.dir, 'search-1', records, { now });
+  await appendJobListingStreamRecords(control, 'search-1', records, { now });
+  return one;
+}
+function editState(spec, edit) {
+  const file = folderStateFile(spec);
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+  edit(state);
+  fs.writeFileSync(file, `${JSON.stringify(state)}\n`);
+}
 
 export default [{
   name: 'job streams: a lazy spec before seen history, shared, released after the other folders',
@@ -812,6 +834,8 @@ export default [{
       await releaseBigQueryFolder(spec, options);
       await openBigQueryFolder(spec, options);
       assert.deepEqual(jobListingStreamWriteState(), { queued: 0, waitingSince: null });
+      // Without a saved hash of the day BigQuery holds, an append cannot go to a tail.
+      editState(spec, state => { delete state.hashes; });
 
       // The day is only in BigQuery, so the next append fetches it first; hold that fetch.
       let release;
@@ -867,5 +891,267 @@ export default [{
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  },
+}, {
+  name: 'resumable SHA-256: matches node:crypto at every split, block edge and saved state, and a wrong state is refused',
+  async run() {
+    for (let n = 0; n <= 200; n += 1) {
+      const data = crypto.randomBytes(n);
+      for (const split of new Set([0, 1, 55, 56, 63, 64, 65, Math.floor(n / 2), n].filter(at => at <= n))) {
+        const head = updateSha256(createSha256State(), data.subarray(0, split));
+        const saved = JSON.parse(JSON.stringify(serializeSha256(head)));
+        const resumed = updateSha256(parseSha256(saved), data.subarray(split));
+        assert.equal(digestSha256(resumed), sha256Hex(data), `length ${n}, split ${split}`);
+        assert.equal(digestSha256(head), sha256Hex(data.subarray(0, split)), 'a digest does not change the state');
+        assert.equal(resumed.lastByte, n ? data[n - 1] : null);
+      }
+    }
+    const big = crypto.randomBytes(3 * 1024 * 1024 + 17);
+    assert.equal(digestSha256(await updateSha256Async(createSha256State(), big, { chunk: 1024 * 1024 })), sha256Hex(big));
+    const saved = serializeSha256(updateSha256(createSha256State(), big));
+    assert.ok(sha256StateFor(saved, sha256Hex(big), big.length));
+    assert.equal(sha256StateFor(saved, sha256Hex(big), big.length + 1), null, 'the size must match');
+    assert.equal(sha256StateFor(saved, sha256Hex(Buffer.from('x')), big.length), null, 'the digest must match');
+    assert.equal(sha256StateFor({ ...saved, pending: 'zz' }, sha256Hex(big), big.length), null, 'a malformed state is refused');
+  },
+}, {
+  name: 'job streams tails: the first append to a day only BigQuery holds fetches nothing; reads, release and reopen give exactly the bytes and offsets of a plain file',
+  async run() {
+    await withShared(async ({ dir, spec }) => {
+      const client = fakeFilesBigQuery();
+      const options = { client, pid: 51, isAlive };
+      const control = path.join(dir, 'control-streams');
+      await openBigQueryFolder(spec, options);
+      await writeTwoDays(spec.dir);
+      await writeTwoDays(control);
+      const end = (await readAll(spec.dir, 'search-1')).at(-1).next;
+      assert.equal((await releaseBigQueryFolder(spec, options)).outcome, 'pushed');
+      await openBigQueryFolder(spec, options);
+      client.queries.length = 0;
+
+      const at = T0 + DAY + 5000;
+      await appendBoth(spec, control, [{ type: 'status', code: 'run-started', runId: 'run-3', run: { q: 2 } }, listing(5, 'run-3'), listing(6, 'run-3')], at);
+      assert.equal(contentsQueries(client), 0, 'the append fetched nothing');
+      assert.equal(fs.existsSync(fullDayFile(spec, at)), false, 'the day stays in BigQuery');
+      assert.equal(tailsOf(spec).length, 1, 'the append went to a tail');
+
+      // A Board at the end of what BigQuery held reads the new records at the same offsets, from the tail alone.
+      const fresh = await readAll(spec.dir, 'search-1', end);
+      assert.equal(fresh.length, 3);
+      assert.deepEqual(fresh, await readAll(control, 'search-1', end));
+      assert.deepEqual(await readLatestJobListingStreamStatus(spec.dir, 'search-1'), await readLatestJobListingStreamStatus(control, 'search-1'), 'the status comes from the tail');
+      assert.deepEqual(await jobListingStreamTailPosition(spec.dir, 'search-1'), await jobListingStreamTailPosition(control, 'search-1'));
+      const index = await readJobListingStreamIndex(spec.dir, 'search-1');
+      assert.equal(index.runStart('run-3'), day(at), 'the send index took the tail in');
+      assert.deepEqual([...index.runRecords('run-3').sent].sort(), [5, 6].map(jobListingStreamKeyForTest).sort());
+      assert.equal(contentsQueries(client), 0, 'reading after the old end fetched nothing either');
+
+      // A reader from the start fetches the base once, into a cache beside the tail, never into the day file.
+      assert.deepEqual(await readAll(spec.dir, 'search-1'), await readAll(control, 'search-1'));
+      assert.ok(contentsQueries(client) >= 1);
+      assert.equal(fs.existsSync(fullDayFile(spec, at)), false, 'the tail is never merged in place');
+      await appendBoth(spec, control, [listing(7, 'run-3')], at + 1000);
+      assert.equal(tailsOf(spec).length, 1, 'later appends keep to the same tail');
+      assert.deepEqual(await readAll(spec.dir, 'search-1'), await readAll(control, 'search-1'));
+
+      // The release pushes the tail as a segment that names the whole file's hash.
+      const before = client.rows.length;
+      assert.equal((await releaseBigQueryFolder(spec, options)).outcome, 'pushed');
+      const bytes = controlDayBytes(control, at);
+      const pushed = client.rows.slice(before).filter(row => row.rel_path === dayRelOf(at));
+      assert.ok(pushed.length > 0 && pushed.every(row => row.base_sha256 && row.segment_offset > 0), 'a segment, not a whole push');
+      assert.equal(pushed[0].content_sha256, sha256Hex(bytes));
+      assert.equal(pushed[0].size_bytes, bytes.length);
+      assert.equal(fs.existsSync(spec.dir), false, 'tail and base cache are gone with the folder');
+
+      await openBigQueryFolder(spec, options);
+      assert.deepEqual(await readAll(spec.dir, 'search-1'), await readAll(control, 'search-1'));
+      assert.ok(fs.readFileSync(fullDayFile(spec, at)).equals(bytes), 'BigQuery rebuilds the day byte for byte');
+      const indexRel = `${jobListingStreamKey('search-1')}/${JOB_LISTING_STREAM_INDEX_FILE}`;
+      assert.equal(readTree(spec.dir)[indexRel], readTree(control)[indexRel], 'the send index is the one a plain file gives');
+    });
+  },
+}, {
+  name: 'job streams tails: a base ending in a torn line gets its newline; an older app\'s lease or a missing hash falls back to the fetch, then tails resume',
+  async run() {
+    await withShared(async ({ dir, spec }) => {
+      const client = fakeFilesBigQuery();
+      const options = { client, pid: 52, isAlive };
+      const control = path.join(dir, 'control-streams');
+      await openBigQueryFolder(spec, options);
+      await appendBoth(spec, control, [listing(1)], T0);
+      const torn = '{"v":1,"type":"listing","ke';
+      fs.appendFileSync(fullDayFile(spec, T0), torn);
+      fs.appendFileSync(path.join(control, jobListingStreamKey('search-1'), `${day(T0)}.jsonl`), torn);
+      await releaseBigQueryFolder(spec, options);
+      await openBigQueryFolder(spec, options);
+      client.queries.length = 0;
+      await appendBoth(spec, control, [listing(2)], T0 + 1000);
+      // (The send index's last position is before the torn line, inside the
+      // base, so bringing the index up to date reads the base: a crash-only case.)
+      const [tail] = tailsOf(spec);
+      assert.equal(fs.readFileSync(path.join(streamDir(spec), tail), 'utf8')[0], '\n', 'the tail starts on a fresh line, as a whole-file append would');
+      assert.deepEqual(await readAll(spec.dir, 'search-1'), await readAll(control, 'search-1'));
+      await releaseBigQueryFolder(spec, options);
+      await openBigQueryFolder(spec, options);
+      assert.deepEqual(await readAll(spec.dir, 'search-1'), await readAll(control, 'search-1'));
+      assert.ok(fs.readFileSync(fullDayFile(spec, T0)).equals(controlDayBytes(control, T0)));
+      await releaseBigQueryFolder(spec, options);
+
+      // A lease taken by a build that does not know tails: the day is fetched first, as before.
+      await openBigQueryFolder(spec, options);
+      editState(spec, state => { state.leases = state.leases.map(lease => ({ ...lease, tails: undefined })); });
+      client.queries.length = 0;
+      await appendBoth(spec, control, [listing(3)], T0 + 2000);
+      assert.ok(contentsQueries(client) >= 1);
+      assert.equal(tailsOf(spec).length, 0);
+      assert.ok(fs.existsSync(fullDayFile(spec, T0)));
+      await releaseBigQueryFolder(spec, options);
+
+      // No saved hash of the version BigQuery holds: fetched first too.
+      await openBigQueryFolder(spec, options);
+      editState(spec, state => { delete state.hashes; });
+      client.queries.length = 0;
+      await appendBoth(spec, control, [listing(4)], T0 + 3000);
+      assert.ok(contentsQueries(client) >= 1);
+      assert.equal(tailsOf(spec).length, 0);
+      await releaseBigQueryFolder(spec, options);
+
+      // That release saved the hash again: the next session's append fetches nothing.
+      await openBigQueryFolder(spec, options);
+      client.queries.length = 0;
+      await appendBoth(spec, control, [listing(5)], T0 + 4000);
+      assert.equal(contentsQueries(client), 0);
+      assert.equal(tailsOf(spec).length, 1);
+      await releaseBigQueryFolder(spec, options);
+      await openBigQueryFolder(spec, options);
+      await readAll(spec.dir, 'search-1');
+      assert.ok(fs.readFileSync(fullDayFile(spec, T0)).equals(controlDayBytes(control, T0)));
+      assert.deepEqual(await readAll(spec.dir, 'search-1'), await readAll(control, 'search-1'));
+    });
+  },
+}, {
+  name: 'job streams tails: an unconfirmed tail push then more appends pushes only the rest; a lost hash state fetches the base once at release',
+  async run() {
+    await withShared(async ({ dir, spec }) => {
+      const client = fakeFilesBigQuery();
+      const logs = [];
+      const options = { client, pid: 53, isAlive, log: line => logs.push(line) };
+      const control = path.join(dir, 'control-streams');
+      await openBigQueryFolder(spec, options);
+      await writeTwoDays(spec.dir);
+      await writeTwoDays(control);
+      await releaseBigQueryFolder(spec, options);
+      const at = T0 + DAY + 1000;
+      await openBigQueryFolder(spec, options);
+      await appendBoth(spec, control, [listing(5, 'run-2')], at);
+      client.failLoad = () => new Error('network down');
+      assert.equal((await releaseBigQueryFolder(spec, { ...options, deadline: Date.now() + 600 })).outcome, 'kept');
+      assert.equal(tailsOf(spec).length, 1, 'the tail stays');
+      client.failLoad = null;
+      assert.equal((await openBigQueryFolder(spec, options)).source, 'disk');
+      await appendBoth(spec, control, [listing(6, 'run-2')], at + 1000);
+      assert.equal(tailsOf(spec).length, 1, 'the same tail grows');
+      assert.equal((await releaseBigQueryFolder(spec, options)).outcome, 'pushed');
+      assert.equal(new Set(client.rows.map(row => row.dedup_key)).size, client.rows.length, 'nothing is stored twice');
+      const rel = dayRelOf(at);
+      const stored = client.rows.filter(row => row.rel_path === rel).reduce((total, row) => total + Buffer.byteLength(row.content, 'utf8'), 0);
+      assert.equal(stored, controlDayBytes(control, at).length, 'each byte of the day is stored once');
+      await openBigQueryFolder(spec, options);
+      await readAll(spec.dir, 'search-1');
+      assert.ok(fs.readFileSync(fullDayFile(spec, at)).equals(controlDayBytes(control, at)));
+      await releaseBigQueryFolder(spec, options);
+
+      // The saved hash states are lost while a tail waits: the release fetches the base to sign the segment.
+      await openBigQueryFolder(spec, options);
+      await appendBoth(spec, control, [listing(7, 'run-2')], at + 2000);
+      editState(spec, state => { delete state.hashes; });
+      client.queries.length = 0;
+      assert.equal((await releaseBigQueryFolder(spec, options)).outcome, 'pushed');
+      assert.ok(contentsQueries(client) >= 1);
+      assert.ok(logs.some(line => line.includes('no saved hash')));
+      await openBigQueryFolder(spec, options);
+      await readAll(spec.dir, 'search-1');
+      assert.ok(fs.readFileSync(fullDayFile(spec, at)).equals(controlDayBytes(control, at)));
+      assert.deepEqual(await readAll(spec.dir, 'search-1'), await readAll(control, 'search-1'));
+    });
+  },
+}, {
+  name: 'job streams tails: a fetch that lands after a tail started becomes its base; the reader reads base + tail; no whole day file appears',
+  async run() {
+    await withShared(async ({ dir, spec }) => {
+      const client = fakeFilesBigQuery();
+      const options = { client, pid: 54, isAlive };
+      const control = path.join(dir, 'control-streams');
+      await openBigQueryFolder(spec, options);
+      await writeTwoDays(spec.dir);
+      await writeTwoDays(control);
+      await releaseBigQueryFolder(spec, options);
+      await openBigQueryFolder(spec, options);
+      const at = T0 + DAY + 1000;
+      let open;
+      const gate = new Promise((resolve) => { open = resolve; });
+      const query = client.query;
+      let waiting = false;
+      client.query = async (options2) => {
+        if (options2.query.startsWith('-- files:contents')) { waiting = true; await gate; }
+        return query(options2);
+      };
+      const from = { day: day(at), offset: 0 };
+      const reading = readAll(spec.dir, 'search-1', from);
+      for (let i = 0; i < 200 && !waiting; i += 1) await new Promise(resolve => setTimeout(resolve, 5));
+      assert.ok(waiting, 'the reader is fetching the day');
+      await appendBoth(spec, control, [listing(5, 'run-2')], at);
+      assert.equal(tailsOf(spec).length, 1);
+      open();
+      assert.deepEqual(await reading, await readAll(control, 'search-1', from));
+      assert.equal(fs.existsSync(fullDayFile(spec, at)), false, 'the fetched bytes did not land as the day file');
+      assert.ok(fs.readdirSync(streamDir(spec)).some(name => name.endsWith('.base')), 'they became the tail\'s base');
+      assert.equal((await releaseBigQueryFolder(spec, options)).outcome, 'pushed');
+      await openBigQueryFolder(spec, options);
+      await readAll(spec.dir, 'search-1');
+      assert.ok(fs.readFileSync(fullDayFile(spec, at)).equals(controlDayBytes(control, at)));
+    });
+  },
+}, {
+  name: 'job streams tails: a pruned day with a tail is tombstoned and its tail removed; two apps share one tail and the last out pushes it',
+  async run() {
+    await withShared(async ({ dir, spec }) => {
+      const client = fakeFilesBigQuery();
+      const search = { client, pid: 55, isAlive };
+      const board = { client, pid: 56, isAlive };
+      const control = path.join(dir, 'control-streams');
+      await openBigQueryFolder(spec, search);
+      await writeTwoDays(spec.dir);
+      await writeTwoDays(control);
+      await releaseBigQueryFolder(spec, search);
+
+      await openBigQueryFolder(spec, search);
+      await openBigQueryFolder(spec, board);
+      const at = T0 + DAY + 1000;
+      await appendBoth(spec, control, [listing(5, 'run-2')], at);
+      assert.equal(tailsOf(spec).length, 1);
+      assert.equal((await releaseBigQueryFolder(spec, search)).outcome, 'in-use');
+      assert.equal(tailsOf(spec).length, 1, 'the tail stays while the Board holds the folder');
+      assert.deepEqual(await readAll(spec.dir, 'search-1'), await readAll(control, 'search-1'));
+      assert.equal((await releaseBigQueryFolder(spec, board)).outcome, 'pushed');
+      await openBigQueryFolder(spec, search);
+      await readAll(spec.dir, 'search-1');
+      assert.ok(fs.readFileSync(fullDayFile(spec, at)).equals(controlDayBytes(control, at)));
+      await releaseBigQueryFolder(spec, search);
+
+      await openBigQueryFolder(spec, search);
+      await appendBoth(spec, control, [listing(6, 'run-2')], at + 1000);
+      assert.equal(tailsOf(spec).length, 1);
+      assert.equal(await pruneJobListingStream(spec.dir, 'search-1', { now: T0 + 40 * DAY, holds: {} }), 2);
+      assert.equal(tailsOf(spec).length, 0, 'the tail went with its day');
+      const before = client.rows.length;
+      assert.equal((await releaseBigQueryFolder(spec, search)).outcome, 'pushed');
+      const added = client.rows.slice(before);
+      assert.deepEqual(added.filter(row => row.encoding === 'deleted').map(row => row.rel_path).sort(), [dayRelOf(T0), dayRelOf(at)].sort());
+      assert.equal(added.filter(row => row.rel_path === dayRelOf(at) && row.encoding !== 'deleted').length, 0, 'the tail was not pushed');
+      await openBigQueryFolder(spec, search);
+      assert.deepEqual(await readAll(spec.dir, 'search-1'), []);
+    });
   },
 }];
