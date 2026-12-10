@@ -9,7 +9,7 @@ import { sharedAppDataRoot } from './sharedAppData.js';
 import { atomicWriteFile } from '../utils/atomicWrite.js';
 import { withCrossProcessLock } from '../utils/crossProcessLock.js';
 import { wrapUntrustedText } from './promptSafety.js';
-import { COMPANY_RESEARCH_VERSION } from './companyResearchVersion.js';
+import { COMPANY_RESEARCH_VERSION, RESEARCH_CACHE_TTL_MS } from './companyResearchVersion.js';
 import { canonicalHttpUrl, sourcesPresentInGroundedResearch } from './jobCompensation.js';
 import {
   JOB_PREFERENCE_RESEARCH_ASSESSMENT_MAX_ITEMS,
@@ -77,7 +77,8 @@ const LISTING_EVAL_CONCURRENCY = HANDOFF_CONCURRENCY;
 // A researched company answer changes slowly, and each miss costs a manual
 // web-research handoff, so answers are kept for two weeks and saved to a file
 // the next run (and the other app) can read. The Map stays the hot copy.
-const RESEARCH_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+// RESEARCH_CACHE_TTL_MS lives in companyResearchVersion.js: a Board's saved
+// research removals expire on the same value.
 // An "unverified" answer is kept briefly: asking again right away rarely
 // changes it, but a short wait can.
 const RESEARCH_NEGATIVE_CACHE_TTL_MS = 3 * 24 * 60 * 60 * 1000;

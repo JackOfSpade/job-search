@@ -4,6 +4,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { buildSavingsView } from './savingsView';
+import { STOPPING_STATUS_TEXT } from './runStatusView';
 import { Layers, ShieldAlert, Square, Play, FastForward } from 'lucide-react';
 
 const stop = (event) => event.stopPropagation();
@@ -39,18 +40,20 @@ export function RunButton({ label, onClick, disabled, reason }) {
   );
 }
 
-export function ProcessingPanel({ stateLabel, detail, onStop }) {
+export function ProcessingPanel({ stateLabel, detail, onStop, stopping = false }) {
+  // A Stop on its way says so and cannot be pressed again; main may take a while to save.
   return (
     <div className="flex w-full flex-col items-center gap-1.5 px-3 py-3">
-      <p className="text-[11px] text-white/60" role="status" aria-live="polite">{stateLabel}</p>
-      {detail && <p className="text-center text-[10px] text-white/35">{detail}</p>}
+      <p className="text-[11px] text-white/60" role="status" aria-live="polite">{stopping ? STOPPING_STATUS_TEXT : stateLabel}</p>
+      {detail && !stopping && <p className="text-center text-[10px] text-white/35">{detail}</p>}
       <button
         type="button"
-        className="nodrag mt-1 flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[10px] text-white/60 hover:bg-white/10"
+        className="nodrag mt-1 flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[10px] text-white/60 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-45"
         onPointerDown={stop}
         onClick={(event) => { event.stopPropagation(); onStop(); }}
+        disabled={stopping}
       >
-        <Square size={10} />Stop
+        <Square size={10} />{stopping ? 'Stopping…' : 'Stop'}
       </button>
     </div>
   );
@@ -151,11 +154,13 @@ export function SourcesReadyPanel({
   );
 }
 
-export function DonePanel({ summary, resultText }) {
+// earlierRun: an unfinished newer run is on offer below, so this is the last finished one, not
+// the current result; it is labelled so and drops the green finished look.
+export function DonePanel({ summary, resultText, earlierRun = false }) {
   return (
     <div className="flex w-full flex-col items-center gap-1 px-3 py-2">
-      <Layers size={18} className="text-emerald-400/60" />
-      <p className="text-[11px] text-white/60">{resultText}</p>
+      <Layers size={18} className={earlierRun ? 'text-white/30' : 'text-emerald-400/60'} />
+      <p className="text-[11px] text-white/60">{earlierRun ? `Last finished run: ${resultText}` : resultText}</p>
       {summary && <p className="text-[10px] text-white/35">{summary}</p>}
     </div>
   );

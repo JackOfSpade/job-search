@@ -5,8 +5,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { appendJobListingStreamRecords, jobListingStreamKeyFor, readJobListingStream } from '../../shared/electron/ipc/jobListingStream.js';
-import { createListingStreamEmitter, sendListingsToStream } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
+import { appendJobListingStreamRecords, configureJobListingStreamStorage, drainJobListingStreamWrites, jobListingStreamKeyFor, readJobListingStream } from '../../shared/electron/ipc/jobListingStream.js';
+import { configureSharedAppDataRoot, jobListingStreamRoot } from '../../shared/electron/ipc/sharedAppData.js';
+import { claimJobAnalysisOperationAuthority } from '../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
+import { jobsTelemetry } from '../../shared/electron/ipc/jobs/state.js';
+import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs';
+import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity } from '../../apps/job-search/src/nodes/jobcoordinator/memberSnapshot.js';
+import { planMemberCooldowns } from '../../apps/job-search/src/nodes/jobcoordinator/cooldown.js';
+import { registerJobsHandlers } from '../../dev/electron/ipc/jobs.js';
+import { createListingStreamEmitter as createQueuedListingStreamEmitter, sendListingsToStream } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
 import { buildGeoTermSet, fetchLinkedInJobs, filterWholeFeedJobsByTitleRelevance } from '../../apps/job-search/electron/extractors/apiExtractors.js';
 import { sourceJobKey } from '../../shared/src/utils/jobIdentity.js';
 import { coordinatorSeenMatcher, memberHistoryKey } from '../../shared/electron/ipc/jobCoordinatorHistory.js';
@@ -22,6 +29,22 @@ import { MAX_COORDINATOR_PAIRS } from '../../shared/src/utils/jobCoordinatorPlan
 import { sanitizeCoordinatorMembers } from '../../shared/electron/ipc/jobRunStaging.js';
 import { ipcMain, readRunState, startRun } from '../test-dependencies.js';
 import { __registerJobsHandlersForTests } from '../../dev/electron/ipc/jobs.js';
+
+// The emitter queues its writes and returns without waiting for them to land
+// (listingStreamEmitter.js). These tests read the stream right after each call,
+// so each call here also waits for its write.
+const landing = emitter => new Proxy(emitter, {
+  get(target, prop) {
+    const value = Reflect.get(target, prop);
+    if (typeof value !== 'function' || !['runStarted', 'page', 'update', 'memberOutcomes', 'status'].includes(prop)) return value;
+    return async (...args) => {
+      const result = await value.apply(target, args);
+      await target.flush();
+      return result;
+    };
+  },
+});
+const createListingStreamEmitter = options => landing(createQueuedListingStreamEmitter(options));
 
 const T0 = Date.UTC(2026, 10, 23, 12, 0, 0);
 const SNAP_A = 'a'.repeat(64);
@@ -75,6 +98,97 @@ export default [
       const run = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js'), 'utf8');
       const pause = run.slice(run.indexOf('const solveUnavailable = result.parentSealed === false;'), run.indexOf('cards.ensureBlockedSourceCards(blocking'));
       assert.ok(pause.includes('errorMessage: COORDINATOR_SOLVE_UNAVAILABLE_MESSAGE'), 'an unsealed pause is shown on the Coordinator');
+    },
+  },
+  {
+    // Report 2026-12-09: the run-started stream write waited 84 s on a BigQuery
+    // fetch of the stream's newest day, the walk waited with it, and ten Stop
+    // presses settled only when the fetch did.
+    name: 'search-jobs: a stream write stuck behind a slow fetch holds neither the first dispatch nor a Pause',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coordinator-stuck-stream-'));
+      configureSharedAppDataRoot(path.join(dir, 'shared'));
+      let release;
+      const fetched = new Promise(resolve => { release = resolve; });
+      let ensures = 0;
+      configureJobListingStreamStorage({
+        root: jobListingStreamRoot(),
+        view: async () => ({ remote: new Map(), removed: new Set() }),
+        ensure: async () => { ensures += 1; await fetched; },
+        markRemoved: async () => {},
+        markStreamRemoved: async () => {},
+      });
+      const coordinatorId = 'coord-stuck';
+      let dispatched;
+      const firstDispatch = new Promise(resolve => { dispatched = resolve; });
+      try {
+        const { snapshotId } = await writeApprovedCareerSnapshotFixture();
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        fs.writeFileSync(canvasFilePath, '{}');
+        const now = new Date();
+        const data = {
+          type: 'jobhub', jobPreferences: 'data analyst roles', resumeFingerprint: 'c'.repeat(64), resumeProfile: { locations: ['Austin, TX'] },
+          careerSnapshotId: snapshotId, searchLocation: 'Austin, TX', preferredLocation: 'Austin, TX', enabledSourceIds: ['dice'],
+          collectionLimits: { jobsPerPlatform: 6, pagesPerPlatform: 1 },
+        };
+        const prep = { jobPreferences: 'data analyst roles', plan: { version: 1, titles: ['Data Analyst'] }, flatQueries: ['data analyst'], canonicalLocation: 'Austin, TX', canonicalCountry: 'US' };
+        const cooldown = await planMemberCooldowns([{ memberId: 'm1', data }], { now: () => now });
+        const built = buildMemberSnapshot({ memberId: 'm1', data, careerSnapshotId: snapshotId, prep, now, sourceIds: cooldown.dueByMember.m1 });
+        const payload = await buildCoordinatorSearchPayload({
+          coordinatorId, canvasFilePath, manualAiRunId: 'coordinator-run', identity: await coordinatorRunIdentity([built.snapshot]), operationAuthority: null,
+          snapshots: [built.snapshot], profileLocations: ['Austin, TX'], initialLookbackDays: built.local.lookbackDays || null, runOrigin: 'initial', carryOvers: [built.carry],
+        });
+        const authority = await claimJobAnalysisOperationAuthority({
+          canvasFilePath, hubId: coordinatorId, operationId: 'op-stuck',
+          semanticBase: { kind: 'search', careerSnapshotId: payload.careerSnapshotId, runId: null, fingerprint: 'stuck-stream', analysisRevisionId: null, continuationId: null, sourceArtifactFingerprint: null },
+        });
+        assert.equal(authority.admitted, true);
+        __registerJobsHandlersForTests({
+          resolveRequiredPinnedCareerInput: async () => ({ profile: {}, careerData: '', pinned: true }),
+          // The first platform's dispatch: it reads nothing and waits for the Stop.
+          fetchHttpSources: async (_queries, _sender, signal) => {
+            dispatched();
+            if (!signal?.aborted) await new Promise(resolve => signal?.addEventListener('abort', resolve, { once: true }));
+            return [];
+          },
+        });
+        const sender = { id: 71_950, isDestroyed: () => false, once() {}, on() {}, removeListener() {}, send() {} };
+        const search = Promise.resolve(ipcMain.__getInvokeHandler('search-jobs')({ sender }, {
+          ...payload, nodeId: coordinatorId, canvasFilePath, careerSnapshotId: payload.careerSnapshotId, operationAuthority: authority.receipt,
+        })).then(result => ({ result }), error => ({ error }));
+        const within = (promise, ms) => Promise.race([promise.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), ms))]);
+        assert.equal(await within(firstDispatch, 10_000), true, 'the first platform is dispatched while the stream write still waits');
+        // The append reaches the fetch after its own folder read; give it a moment.
+        for (let i = 0; i < 100 && ensures === 0; i += 1) await new Promise(resolve => setTimeout(resolve, 20));
+        assert.ok(ensures >= 1, 'the stream write is waiting on the fetch');
+        const steps = jobsTelemetry.pipeline?.startSteps || [];
+        assert.deepEqual(steps.map(step => step.name), ['manifest-searching', 'history-finalize', 'listing-stream-start', 'first-dispatch']);
+        assert.equal(steps.find(step => step.name === 'listing-stream-start').ms, null, 'the stream step is still waiting');
+        const { manifest } = await readRunState(canvasFilePath, Date.now(), { nodeId: coordinatorId });
+        const startedAt = Date.now();
+        const paused = await ipcMain.__getInvokeHandler('pause-job-run-and-cancel')({ sender }, {
+          canvasFilePath, nodeId: coordinatorId, runId: manifest.runId, cause: 'user-stopped', operationAuthority: authority.receipt,
+        });
+        assert.equal(paused.settled, true, JSON.stringify(paused));
+        assert.equal(paused.runId, manifest.runId);
+        assert.ok(Date.now() - startedAt < 10_000, 'the Pause did not wait for the fetch');
+        await search;
+        assert.equal((await readRunState(canvasFilePath, Date.now(), { nodeId: coordinatorId })).manifest.recoveryDisposition, 'manual');
+        assert.equal(jobsTelemetry.pipeline?.phase, 'paused-by-user');
+        assert.equal(jobsTelemetry.pipeline?.startSteps.find(step => step.name === 'listing-stream-start').outcome, 'abandoned-on-pause');
+        // Once the fetch returns, the queued lines land in order, the pause last.
+        release();
+        await drainJobListingStreamWrites();
+        const codes = (await readJobListingStream(jobListingStreamRoot(), coordinatorId, null)).records.map(record => record.code || record.type);
+        assert.deepEqual([codes[0], codes.at(-1)], ['run-started', 'run-paused']);
+      } finally {
+        release();
+        await drainJobListingStreamWrites();
+        configureJobListingStreamStorage(null);
+        registerJobsHandlers();
+        configureSharedAppDataRoot(null);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     },
   },
   {

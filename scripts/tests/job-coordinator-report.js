@@ -157,6 +157,36 @@ export default [
     },
   },
   {
+    // Report 2026-12-09: a Stop put the Coordinator back to `done` (an earlier run left a summary), so the
+    // section read as a finished run while the card offered Resume of the paused one.
+    name: 'coordinator report: a `done` Coordinator whose latest run paused says the saved run is paused and at which stage',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coordinator-report-'));
+      try {
+        const { nodes, edges } = canvas();
+        await appendJobListingStreamRecords(dir, 'coord-1', [
+          { type: 'status', code: 'run-started', runId: 'paused-run' },
+          { type: 'status', code: 'run-paused', runId: 'paused-run' },
+        ], { now: T0 });
+        const evidence = await collectJobCoordinatorStreamEvidence(nodes, edges, { root: dir });
+        assert.equal(evidence['coord-1'].status.pausedStage, 'searching');
+        const text = buildJobCoordinatorReport(nodes, edges, evidence, { now: T0 });
+        assert.match(text, /Coordinator `#[0-9a-f]+` · hubState `done` · latest run paused per its listing stream \(stage searching\) · members 2/);
+        // The card holds another run: the paused stream run is not this card's saved run.
+        const other = nodes.map(node => (node.id === 'coord-1' ? { ...node, data: { ...node.data, jobRunId: 'other-run' } } : node));
+        assert.ok(!buildJobCoordinatorReport(other, edges, evidence, { now: T0 }).includes('saved run paused'));
+        // A gathered-stage pause names its unfinished sources; a finished run says nothing.
+        const gathered = { 'coord-1': { ...evidence['coord-1'], status: { ...evidence['coord-1'].status, pausedStage: 'gathered' } } };
+        assert.match(buildJobCoordinatorReport(nodes, edges, gathered, { now: T0 }), /latest run paused per its listing stream \(stage gathered\)/);
+        await appendJobListingStreamRecords(dir, 'coord-1', [{ type: 'status', code: 'run-paused', runId: 'paused-run', unfinishedSourceIds: ['linkedin'] }], { now: T0 + 1000 });
+        assert.equal((await collectJobCoordinatorStreamEvidence(nodes, edges, { root: dir }))['coord-1'].status.pausedStage, 'gathered');
+        await appendJobListingStreamRecords(dir, 'coord-1', [{ type: 'status', code: 'run-finished', runId: 'paused-run' }], { now: T0 + 2000 });
+        const finished = await collectJobCoordinatorStreamEvidence(nodes, edges, { root: dir });
+        assert.ok(!buildJobCoordinatorReport(nodes, edges, finished, { now: T0 }).includes('saved run paused'));
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
     name: 'coordinator report: a bounded read that missed the run start labels its counts as read-window only',
     async run() {
       const { nodes, edges } = canvas();
@@ -365,6 +395,11 @@ export default [
 
       const old = { ...base, data: { ...base.data, autoSolve: { runId: 'run-8', startedAt: T0, sources: {} } } };
       assert.match(buildJobCoordinatorReport([old], [], null, { now: T0 }), /not the current run .*; ignored/);
+      // Report 2026-12-09: with no current run id the line read "not the current run not recorded; ignored".
+      const noRunId = { ...old, data: { ...old.data, jobRunId: null } };
+      const noRunIdText = buildJobCoordinatorReport([noRunId], [], null, { now: T0 });
+      assert.match(noRunIdText, /\(an earlier run; this Coordinator holds no current run id; ignored\)/);
+      assert.ok(!noRunIdText.includes('not the current run not recorded'));
       assert.match(buildJobCoordinatorReport([base], [], null, { now: T0 }), /Auto-Solve: no record on this Coordinator/);
     },
   },

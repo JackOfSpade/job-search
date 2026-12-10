@@ -128,8 +128,11 @@ export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, 
         if (drop) countBy(entry.drops, drop);
         if (role) countBy(entry.roleScreen, role);
       }
+      // A run-paused record names its stage by its shape: the gathered-stage pause (sources left to Solve) lists the
+      // unfinished sources; a pause while searching (Stop, quit) carries no detail.
+      const pausedStage = status?.code === 'run-paused' ? (Array.isArray(status.unfinishedSourceIds) ? 'gathered' : 'searching') : null;
       evidence[streamId] = {
-        status: status ? { code: safeCode(status.code), at: Number.isFinite(status.at) ? status.at : null, runId: statusRunId } : null,
+        status: status ? { code: safeCode(status.code), at: Number.isFinite(status.at) ? status.at : null, runId: statusRunId, ...(pausedStage ? { pausedStage } : {}) } : null,
         runId: latestRunId,
         runsInStream: runsInWindow,
         runStartInWindow,
@@ -251,7 +254,9 @@ export function autoSolveLines(data, now = Date.now()) {
   const record = data?.autoSolve;
   if (!record || typeof record !== 'object') return ['  - Auto-Solve: no record on this Coordinator.'];
   const current = record.runId && record.runId === (data.jobRunId || null);
-  const lines = [`  - Auto-Solve: record for run ${digest(record.runId)} (${current ? 'the current run' : `not the current run ${digest(data.jobRunId)}; ignored`}) · started ${timestamp(record.startedAt)}${record.stopped ? ` · stopped by you ${timestamp(record.stoppedAt)}` : ''} · Solve presses repeat with a wait between them, with no total limit, while each press leaves fewer listings or queries to recover than the fewest seen before; a source stops after ${AUTO_SOLVE_MAX_NO_PROGRESS} presses in a row that make no progress, ${AUTO_SOLVE_MAX_IDLE_PRESSES} presses in a row that could not start, or ${AUTO_SOLVE_MAX_UNMEASURED_PRESSES} presses in a row whose progress could not be measured.`];
+  // With no current run id the old wording read "not the current run not recorded; ignored".
+  const notCurrent = data.jobRunId ? `not the current run ${digest(data.jobRunId)}; ignored` : 'an earlier run; this Coordinator holds no current run id; ignored';
+  const lines = [`  - Auto-Solve: record for run ${digest(record.runId)} (${current ? 'the current run' : notCurrent}) · started ${timestamp(record.startedAt)}${record.stopped ? ` · stopped by you ${timestamp(record.stoppedAt)}` : ''} · Solve presses repeat with a wait between them, with no total limit, while each press leaves fewer listings or queries to recover than the fewest seen before; a source stops after ${AUTO_SOLVE_MAX_NO_PROGRESS} presses in a row that make no progress, ${AUTO_SOLVE_MAX_IDLE_PRESSES} presses in a row that could not start, or ${AUTO_SOLVE_MAX_UNMEASURED_PRESSES} presses in a row whose progress could not be measured.`];
   if (!current) return lines;
   const warnings = (Array.isArray(data.scrapeWarnings) ? data.scrapeWarnings : []).filter(warning => warning && isJobSourceWarningGating(warning));
   const sources = record.sources && typeof record.sources === 'object' ? record.sources : {};
@@ -289,8 +294,17 @@ export function buildJobCoordinatorReport(nodes, edges, evidence = null, { now =
     const data = node.data || {};
     const memberIds = getCoordinatorMembers(node.id, levelNodes, levelEdges).slice(0, MAX_MEMBERS);
     const byId = new Map(levelNodes.map(entry => [entry?.id, entry]));
-    lines.push(`- Coordinator \`${digest(node.id)}\` · hubState \`${safeCode(data.hubState || 'unknown')}\` · members ${memberIds.length} · locked ${data.locked ? 'yes' : 'no'}.`);
     const run = evidence?.[node.id] || null;
+    // A Stop puts the card back to `done` when an earlier run left a summary, so `done` alone reads as finished
+    // while the card shows the earlier run's results above the paused run's Resume. The stream's newest status
+    // says whether the latest run paused; a card that holds a different run id is not that run.
+    const pausedStatus = run && !run.error && run.status?.code === 'run-paused' && (!data.jobRunId || data.jobRunId === run.status.runId) ? run.status : null;
+    const pausedNote = pausedStatus && (data.hubState === 'done' || data.hubState === 'empty')
+      // From the stream only: the card's actual offer (Resume, or Solve/Skip for a run paused on unfinished
+      // sources) is renderer state this builder does not see.
+      ? ` · latest run paused per its listing stream (stage ${safeCode(pausedStatus.pausedStage || 'unknown')})`
+      : '';
+    lines.push(`- Coordinator \`${digest(node.id)}\` · hubState \`${safeCode(data.hubState || 'unknown')}\`${pausedNote} · members ${memberIds.length} · locked ${data.locked ? 'yes' : 'no'}.`);
     // A bounded read that never saw the latest run's start holds only the run's later records.
     const partialRun = Boolean(run && !run.error && run.truncated && run.runStartInWindow !== true);
     for (const memberId of memberIds) {

@@ -34,6 +34,7 @@ import { filterNonEnglishJobsInSlices } from '../../shared/src/utils/jobLanguage
 import { scoreSafeRowsWithBoardClosed } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
 import { createOfficialPostingRecoveryPassResolver } from '../../shared/electron/ipc/officialPostingService.js';
 import { COMPANY_RESEARCH_VERSION, evaluateJobPreferences, researchDeferredJobPreferences } from '../../shared/electron/ipc/jobPreferences.js';
+import { RESEARCH_CACHE_TTL_MS } from '../../shared/electron/ipc/companyResearchVersion.js';
 import { runBoundedJobTaxonomy } from '../../shared/electron/ipc/jobTaxonomy.js';
 import { confirmSimilarJobLocationPairs } from '../../apps/job-board/electron/ipc/jobLocationConsolidation.js';
 import { findSimilarLocationCandidates } from '../../shared/src/utils/jobLocationConsolidation.js';
@@ -696,7 +697,9 @@ export default [
       const finished = { level: 'L1', outcome: 'closed', employer: 'Synthetic Employer', sourceUrl: 'https://careers.example.test/gone',
         trail: ['closed', 'closure-page-read', 'semantic-match-v1'], semanticMatch: { version: 1, inputHash: 'a'.repeat(64), sourceHash: 'b'.repeat(64) } };
       const row = { ...rawRow('Staffing'), cardId: 'card', matchScore: RESEARCH_MIN_FIT_SCORE + 5, preferenceAssessment: pendingCompanyAssessment() };
-      const filtered = { ...pendingCompanyAssessment(), status: 'filtered', companyResearchPending: undefined, companyResearchVersion: COMPANY_RESEARCH_VERSION };
+      // Saved removals expire with the company-research cache, so the verdict is dated now.
+      const filtered = { ...pendingCompanyAssessment(), status: 'filtered', companyResearchPending: undefined, companyResearchVersion: COMPANY_RESEARCH_VERSION,
+        matches: [{ ...pendingCompanyMatch(), outcome: 'conflicts', source: 'web' }], evaluatedAt: new Date().toISOString() };
       const stage = async (job, removedLookups, settle, existingCards = []) => {
         let sent;
         const outcome = await runBoardResearchStage([job], { nodeId: 'board', manualAiRunId: 'run', removedLookups, existingCards,
@@ -718,11 +721,32 @@ export default [
         assert.deepEqual(second.sent.researchRemovals, [0]);
         assert.equal(second.outcome.removed, 1);
         assert.deepEqual([second.outcome.counts.preferenceReused, second.outcome.counts.preferenceRequests], [1, 0]);
+        // The report names the conflicting rule by id: a model-chosen id becomes an opaque digest, never its wording.
+        const [[ruleId, ruleCount]] = Object.entries(second.outcome.counts.preferenceByRule);
+        assert.match(ruleId, /^rule-[a-f0-9]{8}$/u);
+        assert.deepEqual(ruleCount, { category: 'perk', count: 1 });
+        assert.equal(second.outcome.counts.preferenceReusedOlder, 0);
         assert.equal(sent.some(item => item.channel === 'non-api-ai-request'), false);
         assert.deepEqual(second.outcome.removedLookups, saved, 'it is still remembered for the build after');
         // The host never drops a filtered row nobody named (a protected card, for example).
         const unnamed = await host({ jobs: [{ ...row, preferenceAssessment: filtered }], manualAiRunId: 'run' });
         assert.deepEqual(unnamed.dropped, []);
+        // An expired or undated removal is not reused by the host either.
+        const daysAgo = days => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+        for (const evaluatedAt of [daysAgo(15), undefined, 'not a date']) {
+          const stale = await host({ jobs: [{ ...row, preferenceAssessment: { ...filtered, evaluatedAt } }], researchRemovals: [0], manualAiRunId: 'run' });
+          assert.deepEqual([stale.dropped, stale.counts.preferenceReused], [[], 0], `expired removal ${evaluatedAt} is not reused`);
+        }
+        // Numbered ids are printed as they are; removals older than a week are counted.
+        const numbered = { ...filtered, evaluatedAt: daysAgo(10), matches: [
+          { ...pendingCompanyMatch(), preferenceId: 'strict-11', category: 'company', outcome: 'conflicts' },
+          { ...pendingCompanyMatch(), preferenceId: 'strict-11', category: 'company', outcome: 'conflicts' },
+          { ...pendingCompanyMatch(), preferenceId: 'strict-12', outcome: 'unverified' },
+          { ...pendingCompanyMatch(), preferenceId: 'soft-1', strict: false, outcome: 'conflicts' }] };
+        const ruled = await host({ jobs: [{ ...row, preferenceAssessment: numbered }, { ...row, cardId: 'card-2', preferenceAssessment: numbered }], researchRemovals: [0, 1], manualAiRunId: 'run' });
+        assert.equal(ruled.counts.preferenceReused, 2);
+        assert.deepEqual(ruled.counts.preferenceByRule, { 'strict-11': { category: 'company', count: 2 } }, 'each conflicting strict rule counts once per removed job');
+        assert.deepEqual([ruled.counts.preferenceReusedOlder, ruled.counts.preferenceReusedOlderThanDays], [2, 7]);
       } finally { registerJobsHandlers(); }
       const keep = args => ({ success: true, counts: {}, dropped: [], jobs: args.jobs });
       const edited = { ...row, preferenceAssessment: { ...row.preferenceAssessment, matches: row.preferenceAssessment.matches.map(match => ({ ...match, criterion: 'An edited rule' })) } };
@@ -731,6 +755,20 @@ export default [
       assert.equal((await stage(softened, saved, keep)).sent.researchRemovals, undefined, 'a rule that stopped being strict does not remove the job');
       const older = [{ ...saved[0], preferenceAssessment: { ...filtered, companyResearchVersion: COMPANY_RESEARCH_VERSION - 1 } }];
       assert.equal((await stage(row, older, keep)).sent.researchRemovals, undefined, 'older research is asked again');
+      // A saved removal lasts only as long as the company-research cache keeps an answer.
+      const aged = evaluatedAt => [{ ...saved[0], preferenceAssessment: { ...filtered, evaluatedAt } }];
+      const fresh = await stage(row, aged(new Date(Date.now() - (RESEARCH_CACHE_TTL_MS - 60_000)).toISOString()), keep);
+      assert.deepEqual(fresh.sent.researchRemovals, [0], 'a removal inside the cache age is reused');
+      for (const evaluatedAt of [new Date(Date.now() - RESEARCH_CACHE_TTL_MS - 60_000).toISOString(), undefined, 'not a date']) {
+        const expired = await stage(row, aged(evaluatedAt), keep);
+        assert.equal(expired.sent.researchRemovals, undefined, `an expired removal (${evaluatedAt}) is researched again`);
+        assert.equal(expired.sent.jobs[0].preferenceAssessment.companyResearchPending, true, 'it falls through to deferred company research');
+      }
+      // A removal whose verdict has expired is not saved again for the next build.
+      const staleVerdict = { ...filtered, evaluatedAt: new Date(Date.now() - RESEARCH_CACHE_TTL_MS - 60_000).toISOString() };
+      const resaved = await stage(row, aged(staleVerdict.evaluatedAt), args => ({ ...remove(args), jobs: args.jobs.map(job => ({ ...job, preferenceAssessment: staleVerdict })) }));
+      assert.equal(resaved.outcome.removedLookups.length, 1, 'the finished lookup itself is still remembered');
+      assert.equal(resaved.outcome.removedLookups[0].preferenceAssessment, undefined, 'the expired verdict is not');
       assert.equal((await stage(row, saved, keep, [{ id: 'live', type: 'jobcard', data: row }])).sent.researchRemovals, undefined, 'a live card outranks an old removal');
     },
   },

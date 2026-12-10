@@ -33,6 +33,7 @@ import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
 import { DonePanel, MemberList, PreSearchPanel, ProcessingPanel, ResumePanel, RunButton, SavingsPanel, SourcesReadyPanel } from './jobcoordinator/CoordinatorPanels';
 import { preSearchMarkerHasPendingStep, readPreSearchMarker } from './jobcoordinator/preSearchMarker';
 import { savingsShouldShow } from './jobcoordinator/savingsView';
+import { describeLaneWait, doneSummaryIsFromEarlierRun, laneWaitText } from './jobcoordinator/runStatusView';
 import { solveRefusedForRun } from '../../../../shared/src/utils/solveIpcFailure';
 
 const STATE_LABELS = {
@@ -222,13 +223,19 @@ function ActiveCoordinator({ id, data }) {
     ? `${coordinatorRun.prepStatus.label} (${coordinatorRun.prepStatus.index + 1} of ${coordinatorRun.prepStatus.total})`
     : (hubState === 'searching' && gatheredNow > 0 ? `${gatheredNow} listings read so far` : null);
   const blockedWarnings = (data.scrapeWarnings || []).filter(isJobSourceWarningGating);
+  // A queued run names what it waits for, from the live queue (never saved on the node).
+  const laneWait = hubState === 'queued' ? describeLaneWait({ snapshot: moduleRunQueue.snapshot, nodeId: id, getNode }) : null;
+  const stateLabel = hubState === 'queued' ? laneWaitText(laneWait, STATE_LABELS.queued) : STATE_LABELS[hubState];
+  // A Stop left a newer run unfinished: the summary shown is the earlier finished run's.
+  const earlierRunShown = doneSummaryIsFromEarlierRun({ hubState, resumeOfferRunId: resumeOffer?.runId, lastRunId: data.lastRunSummary?.runId });
   const doneSummary = data.lastRunSummary
     ? `${data.lastRunSummary.memberCount} Job Search${data.lastRunSummary.memberCount === 1 ? '' : 'es'}${data.listingsSent != null ? ` · ${data.listingsSent} sent to the Job Board` : ''}`
     : null;
 
   return (
     <HubContainer
-      hubState={hubState}
+      // The earlier run's summary is not this card's result, so it does not get the finished border.
+      hubState={earlierRunShown ? 'empty' : hubState}
       theme="blue"
       width={330}
       minHeight={140}
@@ -249,7 +256,7 @@ function ActiveCoordinator({ id, data }) {
       )}
       <MemberList members={members} preparing={coordinatorRun.prepStatus} />
       {isProcessing && (
-        <ProcessingPanel stateLabel={STATE_LABELS[hubState]} detail={processingDetail} onStop={coordinatorRun.stop} />
+        <ProcessingPanel stateLabel={stateLabel} detail={processingDetail} onStop={coordinatorRun.stop} stopping={coordinatorRun.stopping} />
       )}
       {hubState === 'sources-ready' && (
         <SourcesReadyPanel
@@ -270,9 +277,10 @@ function ActiveCoordinator({ id, data }) {
         <DonePanel
           resultText={`${data.scrapedCount ?? 0} listing${data.scrapedCount === 1 ? '' : 's'} gathered`}
           summary={doneSummary}
+          earlierRun={earlierRunShown}
         />
       )}
-      {savingsShouldShow({ hubState, savings: data.lastRunSavings, runId: data.lastRunSummary?.runId }) && (
+      {!earlierRunShown && savingsShouldShow({ hubState, savings: data.lastRunSavings, runId: data.lastRunSummary?.runId }) && (
         <SavingsPanel savings={data.lastRunSavings} memberLabels={memberLabels} />
       )}
       {preSearchVisible && (

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { JOB_CARD_USER_POSITION_KEY, buildJobTreeNodes, computeJobTreeView, emptiedJobTreeGroups, expandJobTreeDeletion, markJobCardsUserPositioned, markJobGroupsUserPositioned } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
-import { automaticRebuildGrouping, carryBoardFilters, carryBoardTreeView, insertedTaxonomy, keepShownTaxonomy, reuseLiveBoardCards, shownGroupingForInsert, splitBoardReserve } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
+import { DROPPED_CARD_REASONS, automaticRebuildGrouping, carryBoardFilters, droppedShownCardReasons, carryBoardTreeView, insertedTaxonomy, keepShownTaxonomy, reuseLiveBoardCards, shownGroupingForInsert, splitBoardReserve } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
 import { validateJobBoardTaxonomy } from '../../shared/src/utils/jobBoardAiProvider.js';
 import { countShowableBoardCards, isBoardCardShowable } from '../../shared/src/utils/jobCardFilters.js';
 import { jobBoardAutoFillStep } from '../../apps/job-board/src/utils/jobBoardStreamIntake.js';
@@ -453,6 +454,50 @@ export default [
       assert.deepEqual(automaticRebuildGrouping({ fromListingStream: true, liveCardCount: visibleCards }), { keepShown: false });
       // Counting every card node (the defect) kept the reserve held.
       assert.equal(jobBoardAutoFillStep({ visibleCards: 3, reserve: 3, now: 1000 }).bringIn, false);
+    },
+  },
+  {
+    name: 'Automatic Combine that drops shown cards: one fixed reason per card, logged as counts only',
+    run() {
+      const card = (n, extra = {}) => ({ id: `card-${n}`, type: 'jobcard', data: { ...job(n, 80), hubId: HUB, ...extra } });
+      const dropped = [
+        card(1), // re-sent with new content and re-scored below 70 (the reported case)
+        card(2), // deleted
+        card(3), // ruled out by preferences
+        card(4), // removed by Board research
+        card(5), // folded into another card
+        card(6), // no row at all in this Combine
+        card(7, { listingStreamKey: undefined }), // an older card matched by title, company and link
+      ];
+      const research = [job(4, 80), job(5, 80)];
+      const result = droppedShownCardReasons(dropped, {
+        deleted: [job(2, 80), 'key-99'],
+        belowThreshold: ['key-1'],
+        read: [job(3, 80, { preferenceAssessment: { status: 'filtered' } }), job(4, 80), job(5, 80), job(7, 50)],
+        passed: [job(4, 80), job(5, 80), job(7, 50, { listingStreamKey: undefined })],
+        researchIn: research,
+        researchOut: [job(5, 80)],
+      });
+      assert.equal(result.dropped, 7);
+      assert.deepEqual(result.counts, { deleted: 1, belowThreshold: 1, filtered: 1, researchRemoved: 1, merged: 2, notInRecord: 1 });
+      assert.deepEqual(Object.keys(result.counts), [...DROPPED_CARD_REASONS]);
+      // Nothing dropped, nothing counted.
+      assert.deepEqual(droppedShownCardReasons([], {}).counts, Object.fromEntries(DROPPED_CARD_REASONS.map(reason => [reason, 0])));
+      // A deleted listing that also sits below 70 counts once, as deleted.
+      assert.deepEqual(droppedShownCardReasons([card(8)], { deleted: ['key-8'], belowThreshold: ['key-8'] }).counts.deleted, 1);
+
+      // The Board logs it per automatic Combine that drops live cards, by fixed reason, with no listing text or card ids.
+      const board = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      const at = board.indexOf('[JobBoard] combine dropped ${dropped} shown card(s) id=${id}');
+      assert.ok(at > 0, 'the drop line is logged');
+      const line = board.slice(at, board.indexOf('`', at));
+      for (const field of ['belowThreshold=${counts.belowThreshold}', 'filtered=${counts.filtered}', 'withdrawnOrNotInRecord=${counts.notInRecord}', 'researchRemoved=${counts.researchRemoved}', 'deleted=${counts.deleted}', 'merged=${counts.merged}']) {
+        assert.ok(line.includes(field), field);
+      }
+      assert.ok(!/title|company|url|card\.id|listingStreamKey/.test(line), 'no listing text or card ids');
+      const guard = board.lastIndexOf('if (options?.fromListingStream) {', at);
+      assert.ok(guard > 0 && at - guard < 2000, 'only an automatic Combine logs it');
+      assert.ok(board.indexOf('replaceBoardDisplayChildren({', at) > at, 'logged before the cards are replaced');
     },
   },
 ];

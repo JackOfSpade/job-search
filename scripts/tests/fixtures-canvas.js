@@ -5345,11 +5345,13 @@ export default [
       assert(!jobsSource.includes('deleteJobBatchSidecar')
         && !jobsSource.includes('expectedBatchId'),
       'the Batch API sidecar/finalizer machinery must not linger now that there is no async batch transport to reconcile');
-      const finalAbortCheckAt = jobsSource.indexOf('await throwIfSearchAborted();', jobsSource.indexOf('const throwIfSearchAborted = async () =>'));
+      // The last abort check before the gathered stamp (earlier ones guard the pre-dispatch waits).
+      const finalAbortCheckAt = jobsSource.lastIndexOf('await throwIfSearchAborted();', jobsSource.indexOf('const gatheredStageUpdatedAt = Date.now();'));
       const finalAuthorityCheckAt = jobsSource.indexOf('await assertSearchCurrent();', finalAbortCheckAt);
       const gatheredTimestampAt = jobsSource.indexOf('const gatheredStageUpdatedAt = Date.now();', finalAuthorityCheckAt);
       assert(jobsSource.includes('const throwIfSearchAborted = async () =>')
-        && jobsSource.includes('if (shouldDiscardJobRunAfterAbort(reason) && activeRunId)')
+        && finalAbortCheckAt > jobsSource.indexOf('const throwIfSearchAborted = async () =>')
+        && jobsSource.includes('if (shouldDiscardJobRunAfterAbort(reason) && activeRunId && checkpointOwned)')
         && analysisStoreSource.includes("const CHECKPOINT_PRESERVING_ABORT_CAUSES = new Set([")
         && analysisStoreSource.includes("'job-source-card-removed'")
         && analysisStoreSource.includes('!CHECKPOINT_PRESERVING_ABORT_CAUSES.has(reason?.cancelCause)')

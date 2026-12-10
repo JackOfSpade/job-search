@@ -1,8 +1,9 @@
 /**
  * How long this process waited on BigQuery, for the bug report: the app-start
  * opens (folders and record sets, before the first window), table setup
- * (`ensureTables`), the run-start reads (archive snapshot, coverage) and every
- * query the client ran. In memory only and bounded; nothing here is data, and
+ * (`ensureTables`), the run's archive snapshot and coverage reads and every
+ * query the client ran (with the store it read and when it started, so the
+ * report can tie a slow query to the run-start step it held up). In memory only and bounded; nothing here is data, and
  * nothing is written to disk or BigQuery. Recording never throws.
  *
  * Free-tier report section 7 step 7 (docs/bigquery-free-tier-report.md): the
@@ -38,6 +39,7 @@ export function recordBigQueryTiming(entry = {}, { now = Date.now } = {}) {
     const item = {
       kind,
       at: num(entry.at) ?? now(),
+      ...(num(entry.startedAt) !== null ? { startedAt: num(entry.startedAt) } : {}),
       ms: num(entry.ms),
       ok: entry.ok !== false,
       ...(entry.skipped === true ? { skipped: true } : {}),
@@ -97,7 +99,9 @@ export function bigQueryTimingsMarkdown(snapshot = bigQueryTimings()) {
   try {
     const { events: list = [], queries: runs = [] } = snapshot || {};
     if (!list.length && !runs.length) return '';
-    const lines = ['', '## BigQuery Timings', '> How long this process waited on BigQuery (UTC times). App start: the first window waits for every folder and record set open. Run start: the archive snapshot (fail-open, 30 s limit) and coverage reads (fail-open, 10 s limit).'];
+    // The archive snapshot is started without a wait (searchHandlers starts it with `void`); only coverage reads hold
+    // a run's start. Saying both were run-start waits sent a reader looking for a stall in the wrong place.
+    const lines = ['', '## BigQuery Timings', '> How long this process waited on BigQuery (UTC times; a time is when the step ended unless it says started). App start: the first window waits for every folder and record set open. Coverage reads (fail-open, 10 s limit) are awaited before a run\'s sources start; the archive snapshot (fail-open, 30 s limit) runs in the background and does not hold the run\'s start.'];
     for (const item of list) {
       const flag = item.ok ? '' : ' · **failed**';
       if (item.kind === 'app-start') {
@@ -117,17 +121,22 @@ export function bigQueryTimingsMarkdown(snapshot = bigQueryTimings()) {
     if (runs.length) {
       const byTag = new Map();
       for (const run of runs) {
-        const entry = byTag.get(run.tag || 'query') || { n: 0, failed: 0, times: [], bytes: 0 };
+        const entry = byTag.get(run.tag || 'query') || { n: 0, failed: 0, times: [], bytes: 0, slowest: null };
         entry.n += 1;
         if (!run.ok) entry.failed += 1;
         if (run.ms !== null) entry.times.push(run.ms);
+        if (run.ms !== null && (!entry.slowest || run.ms > entry.slowest.ms)) entry.slowest = run;
         entry.bytes += run.bytes || 0;
         byTag.set(run.tag || 'query', entry);
       }
-      lines.push(`- Queries (last ${runs.length}; each is a job create, a status read and a results read):`);
+      // Below the cap nothing was dropped, so "last N" would wrongly suggest earlier queries are missing.
+      const scope = runs.length < BIGQUERY_QUERY_TIMINGS_MAX ? `all ${runs.length} queries this process ran` : `last ${runs.length}`;
+      lines.push(`- Queries (${scope}; each is a job create, a status read and a results read):`);
       for (const [tag, entry] of [...byTag].sort((a, b) => b[1].n - a[1].n)) {
         const sorted = [...entry.times].sort((a, b) => a - b);
-        lines.push(`    - ${tag}: ${entry.n}× · min ${ms(sorted[0] ?? null)} · median ${ms(median(sorted))} · max ${ms(sorted[sorted.length - 1] ?? null)}${mb(entry.bytes)}${entry.failed ? ` · ${entry.failed} failed` : ''}`);
+        const slow = entry.slowest;
+        const slowest = slow && slow.startedAt !== undefined ? ` · slowest started ${clock(slow.startedAt)}${slow.store ? ` on ${slow.store}` : ''}${slow.ok ? '' : ' (failed)'}` : '';
+        lines.push(`    - ${tag}: ${entry.n}× · min ${ms(sorted[0] ?? null)} · median ${ms(median(sorted))} · max ${ms(sorted[sorted.length - 1] ?? null)}${mb(entry.bytes)}${entry.failed ? ` · ${entry.failed} failed` : ''}${slowest}`);
       }
     }
     return `${lines.join('\n')}\n`;

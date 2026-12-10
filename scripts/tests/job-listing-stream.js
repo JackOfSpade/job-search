@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   JOB_LISTING_STREAM_RETENTION_MS,
   appendJobListingStreamRecords,
+  configureJobListingStreamStorage,
   jobListingStreamDay,
   jobListingStreamKey,
   jobListingStreamKeyFor,
@@ -15,7 +16,23 @@ import {
   readJobListingStream,
   removeJobListingStream,
 } from '../../shared/electron/ipc/jobListingStream.js';
-import { createListingStreamEmitter, sendListingsToStream } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
+import { createListingStreamEmitter as createQueuedListingStreamEmitter, sendListingsToStream } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
+
+// The emitter queues its writes and returns without waiting for them to land
+// (listingStreamEmitter.js). These tests read the stream right after each call,
+// so each call here also waits for its write.
+const landing = emitter => new Proxy(emitter, {
+  get(target, prop) {
+    const value = Reflect.get(target, prop);
+    if (typeof value !== 'function' || !['runStarted', 'page', 'update', 'memberOutcomes', 'status'].includes(prop)) return value;
+    return async (...args) => {
+      const result = await value.apply(target, args);
+      await target.flush();
+      return result;
+    };
+  },
+});
+const createListingStreamEmitter = options => landing(createQueuedListingStreamEmitter(options));
 
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 10, 23, 12, 0, 0);
@@ -332,6 +349,118 @@ export default [
     },
   },
   {
+    name: 'search emitter: a write waiting on a slow stream does not hold the run, and still lands in order',
+    async run() {
+      const root = tempRoot();
+      // The stream's newest day is only in BigQuery, so the first append waits
+      // for it to be fetched (one such fetch took 84 s and held the run).
+      let release;
+      const fetched = new Promise(resolve => { release = resolve; });
+      let ensures = 0;
+      configureJobListingStreamStorage({
+        root,
+        view: async () => ({ remote: new Map(), removed: new Set() }),
+        ensure: async () => { ensures += 1; await fetched; },
+        markRemoved: async () => {},
+        markStreamRemoved: async () => {},
+      });
+      try {
+        const emitter = createQueuedListingStreamEmitter({ root, streamId: 'search-1', runId: 'run-1', now: () => T0 });
+        const settledWithin = (promise, ms) => Promise.race([promise.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), ms))]);
+        assert.equal(await settledWithin(emitter.runStarted({}), 100), true, 'runStarted returns while its write waits');
+        const page1 = emitter.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: [job(1)] });
+        assert.equal(await settledWithin(page1, 100), true, 'a page returns while the writes before it wait');
+        assert.deepEqual((await page1).map(j => j.title), ['Engineer 1'], 'the page still returns the listings it decided to write');
+        assert.deepEqual((await emitter.page({ sourceId: 'indeed', queryIndex: 0, page: 2, jobs: [job(2)] })).map(j => j.title), ['Engineer 2']);
+        const flushed = emitter.flush();
+        assert.equal(await settledWithin(flushed, 100), false, 'flush waits for the queued writes');
+        assert.ok(ensures >= 1, 'the first append is waiting on the fetch');
+        release();
+        await flushed;
+        const read = await readJobListingStream(root, 'search-1', null);
+        assert.deepEqual(read.records.map(r => (r.type === 'status' ? r.code : `${r.type}:${r.job.title}`)),
+          ['run-started', 'listing:Engineer 1', 'source-progress', 'listing:Engineer 2', 'source-progress']);
+        assert.equal(emitter.failed, null);
+      } finally {
+        release();
+        configureJobListingStreamStorage(null);
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'search emitter: a failed write is kept for the run to see, never an unhandled rejection',
+    async run() {
+      const warnings = [];
+      const logger = { warn: message => warnings.push(message) };
+      const unhandled = [];
+      const onUnhandled = reason => unhandled.push(reason);
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        let fail = true;
+        const append = async (_root, _id, rows) => {
+          if (fail && rows.some(r => r.type === 'listing')) throw new Error('disk full');
+          return { appended: rows.length, skipped: 0 };
+        };
+        const emitter = createQueuedListingStreamEmitter({ root: '/streams', streamId: 'search-1', runId: 'run-1', now: () => T0, append, logger });
+        await emitter.runStarted({});
+        assert.deepEqual((await emitter.page({ sourceId: 'indeed', jobs: [job(1)] })).map(j => j.title), ['Engineer 1'], 'the page returns before its write fails');
+        await assert.rejects(emitter.flush(), /disk full/u);
+        assert.match(emitter.failed?.message || '', /disk full/u);
+        fail = false;
+        await emitter.page({ sourceId: 'indeed', jobs: [job(2)] });
+        await assert.rejects(emitter.flush(), /disk full/u, 'the first failure stays');
+        // A status line or a member-outcomes record that fails is only logged; it never fails the run.
+        const lines = createQueuedListingStreamEmitter({ root: '/streams', streamId: 'search-2', runId: 'run-2', now: () => T0, logger,
+          append: async (_root, _id, rows) => { if (rows.some(r => r.type === 'status' && r.code === 'run-paused')) throw new Error('slow store gave up'); return { appended: rows.length, skipped: 0 }; } });
+        await assert.rejects(lines.status('run-paused', {}), /slow store gave up/u, 'the status caller hears of its own failure');
+        await lines.flush();
+        assert.equal(lines.failed, null);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(unhandled, []);
+        assert.equal(warnings.filter(w => w.includes('disk full')).length, 1, 'the failure is logged once');
+      } finally { process.off('unhandledRejection', onUnhandled); }
+    },
+  },
+  {
+    name: 'search emitter: a resumed run whose saved rows must all be written again says why',
+    async run() {
+      for (const [readIndex, reason] of [
+        [async () => { throw new Error('unreadable'); }, 'threw'],
+        [async () => null, 'no-index'],
+        [async () => ({ keysWithText: new Set(), runRecords: () => null }), 'no-run-records'],
+      ]) {
+        const warnings = [];
+        const emitter = createQueuedListingStreamEmitter({ root: '/streams', streamId: 'search-1', runId: 'run-1', now: () => T0, readIndex,
+          append: async (_root, _id, rows) => ({ appended: rows.length, skipped: 0 }), logger: { warn: message => warnings.push(message) }, savedRowCount: 10352 });
+        await emitter.page({ sourceId: 'indeed', jobs: [job(1), job(2)], saved: true });
+        await emitter.page({ sourceId: 'glassdoor', jobs: [job(3, { source: 'glassdoor', url: 'https://www.glassdoor.com/job-listing/a.htm?jl=3' })], saved: true });
+        assert.equal(warnings.length, 1, `one line for the run (${reason})`);
+        assert.ok(warnings[0].includes(`(${reason})`) && warnings[0].includes('10352 saved listing(s)'), warnings[0]);
+      }
+    },
+  },
+  {
+    name: 'search emitter: a saved page still waiting on the send index writes nothing once the run ended',
+    async run() {
+      const written = [];
+      let releaseIndex;
+      const indexGate = new Promise(resolve => { releaseIndex = resolve; });
+      const emitter = createQueuedListingStreamEmitter({ root: '/streams', streamId: 'search-1', runId: 'run-1', now: () => T0,
+        append: async (_root, _id, rows) => { written.push(...rows); return { appended: rows.length, skipped: 0 }; },
+        readIndex: async () => { await indexGate; return null; } });
+      const replay = emitter.page({ sourceId: 'indeed', jobs: [job(1), job(2)], saved: true });
+      // A Pause abandons the replay and ends the run before the index is read.
+      await emitter.end('run-paused', {});
+      releaseIndex();
+      assert.deepEqual(await replay, [], 'the abandoned page writes nothing');
+      await emitter.flush();
+      assert.deepEqual(written.map(r => r.code || r.type), ['run-paused'], 'nothing lands after the run-paused line');
+      await emitter.end('run-failed', {});
+      assert.equal(written.length, 1, 'the last status line is written once');
+    },
+  },
+  {
     name: 'listing stream: appends made at the same time all land as whole lines',
     async run() {
       const root = tempRoot();
@@ -340,6 +469,76 @@ export default [
         const read = await readJobListingStream(root, 'search-1', null);
         assert.equal(read.records.length, 40);
         assert.equal(new Set(read.records.map(r => r.key)).size, 40);
+      } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'search emitter: a Dice list teaser never supersedes the full text of the same listing (Resume replay, updates, end-of-run sends)',
+    async run() {
+      const root = tempRoot();
+      try {
+        const id = '4bf81aff-be89-466b-9d59-446b3c62f78b';
+        const full = 'Design and validate electronics systems for field products. '.repeat(60);
+        // Dice's list API: the first 500 characters, plus the internal id only a detail read removes.
+        const teaser = () => ({ title: 'Engineer Product II', company: 'Epitec', location: 'Grovetown, GA', source: 'dice',
+          url: `https://www.dice.com/job-detail/${id}`, description: full.slice(0, 500), snippet: full.slice(0, 500), _diceId: id });
+        const described = () => { const { _diceId: _id, ...row } = teaser(); return { ...row, description: full, snippet: full }; };
+        const records = async () => (await readJobListingStream(root, 'coord-1', jobListingStreamStart())).records.filter(r => r.type !== 'status');
+
+        // The gather: the teaser row goes out without text and without the internal field; the early read brings the text.
+        const first = createListingStreamEmitter({ root, streamId: 'coord-1', runId: 'run-1', now: () => T0 });
+        assert.equal((await first.page({ sourceId: 'dice', jobs: [teaser()] })).length, 1);
+        await first.update([described()]);
+        // A late update that still holds the list row (a carried salary) says nothing new.
+        assert.equal(await first.update([{ ...teaser(), salary: '$52/hr' }]), 0, 'a teaser row is not an update of a described listing');
+        let held = await records();
+        assert.deepEqual(held.map(r => [r.type, r.job.description.length, '_diceId' in r.job]), [['listing', 0, false], ['update', full.length, false]]);
+
+        // Resume (2026-12-09): the saved rows are the gather's teaser row, then the described copy.
+        const resumed = createListingStreamEmitter({ root, streamId: 'coord-1', runId: 'run-1', now: () => T0 + 1 });
+        await resumed.page({ sourceId: 'dice', jobs: [teaser(), described()], saved: true });
+        assert.equal((await records()).length, held.length, 'nothing is written: the stream holds the full text');
+        // Dice gathered again after the text was saved: the newest saved copy is a teaser.
+        const again = createListingStreamEmitter({ root, streamId: 'coord-1', runId: 'run-1', now: () => T0 + 2 });
+        await again.page({ sourceId: 'dice', jobs: [teaser(), described(), teaser()], saved: true });
+        assert.equal((await records()).length, held.length);
+
+        // No usable send index: the replay writes the listing once, with its full text, not teaser-then-text.
+        const written = [];
+        const blind = createListingStreamEmitter({ root, streamId: 'coord-1', runId: 'run-1', now: () => T0 + 3, readIndex: async () => null,
+          append: async (_root, _id, rows) => { written.push(...rows); return { appended: rows.length, skipped: 0 }; } });
+        await blind.page({ sourceId: 'dice', jobs: [teaser(), described()], saved: true });
+        assert.deepEqual(written.filter(r => r.type !== 'status').map(r => [r.type, r.job.description.length]), [['listing', full.length]]);
+
+        // A run's end (or a Solve) sending the list row again changes nothing.
+        const sent = await sendListingsToStream({ root, streamId: 'coord-1', runId: 'run-1', jobs: [teaser()], now: () => T0 + 4 });
+        assert.equal(sent.listings + sent.updates, 0);
+        assert.equal((await records()).length, held.length);
+
+        // An unread row waits without text however long its list text is; the id never goes out.
+        const unread = createListingStreamEmitter({ root, streamId: 'coord-2', runId: 'run-9', now: () => T0 });
+        const [row] = await unread.page({ sourceId: 'dice', jobs: [{ ...described(), _diceId: id }] });
+        assert.equal(row.description, '');
+        assert.equal('_diceId' in row, false);
+      } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'search emitter: a real change to a Dice listing is still sent as an update',
+    async run() {
+      const root = tempRoot();
+      try {
+        const id = 'c215bb3f-a1e5-4d2d-99c8-2741f5498ebc';
+        const row = text => ({ title: 'Process Engineer', company: 'Talent Advantage', location: 'San Antonio, TX', source: 'dice',
+          url: `https://www.dice.com/job-detail/${id}`, description: text, snippet: text });
+        const emitter = createListingStreamEmitter({ root, streamId: 'coord-1', runId: 'run-1', now: () => T0 });
+        await emitter.page({ sourceId: 'dice', jobs: [{ ...row('x'.repeat(400)), _diceId: id }] });
+        await emitter.update([row('First posted text. '.repeat(80))]);
+        assert.equal(await emitter.update([row('The employer rewrote the posting. '.repeat(80))]), 1);
+        // A detail read that found nothing longer (no internal id left) still sends the text it has.
+        const other = createListingStreamEmitter({ root, streamId: 'coord-3', runId: 'run-1', now: () => T0 });
+        const [sent] = await other.page({ sourceId: 'dice', jobs: [row('Short but complete posting.')] });
+        assert.equal(sent.description, 'Short but complete posting.');
       } finally { fs.rmSync(root, { recursive: true, force: true }); }
     },
   },

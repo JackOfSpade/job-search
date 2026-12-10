@@ -15,7 +15,7 @@ import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { filterNonEnglishJobsInSlices } from '../../../../../shared/src/utils/jobLanguage.js';
 import { noteMainStep } from '../../../../../shared/electron/ipc/perfDiagnostics.js';
 import { logger } from '../../../../../shared/electron/logger.js';
-import { readJobListingStream, readJobListingStreamHolds, readLatestJobListingStreamStatus, setJobListingStreamHolds } from '../../../../../shared/electron/ipc/jobListingStream.js';
+import { measureJobListingStreamBacklog, readJobListingStream, readJobListingStreamHolds, readLatestJobListingStreamStatus, setJobListingStreamHolds } from '../../../../../shared/electron/ipc/jobListingStream.js';
 import { evaluateJobPreferences, screenJobRolesByTitle } from '../../../../../shared/electron/ipc/jobPreferences.js';
 import { needsRoleScreen } from '../../../../../shared/electron/ipc/jobs/pageTitleScreen.js';
 import { getJobRoleScreenVerdictStore } from '../../../../../shared/electron/ipc/jobRoleScreenVerdicts.js';
@@ -25,7 +25,7 @@ import { callLLMRaw, callLLMText } from '../../../../../shared/electron/ipc/llm.
 import { loadAppliedListingKeys } from '../../../../../shared/electron/ipc/savedApplicationReceipts.js';
 import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
 import { coordinatorIdsForStreams, readJobCoordinatorRegistry } from '../../../../../shared/electron/ipc/jobCoordinatorRegistry.js';
-import { BOARD_INTAKE_LISTINGS_PER_BATCH, BOARD_INTAKE_BATCHES_AT_ONCE, boardMemberRun, boardRowBestScore, boardRowJudgedByOtherPlan, boardRowMatchedMembers, boardRowShown, runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
+import { BOARD_INTAKE_LISTINGS_PER_BATCH, BOARD_INTAKE_BATCHES_AT_ONCE, emptyBoardIntakeInsights, mergeBoardIntakeInsights, boardMemberRun, boardRowBestScore, boardRowJudgedByOtherPlan, boardRowMatchedMembers, boardRowShown, runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
 import {
   appendBoardListingRecords, appendBoardListingRecordsWith, boardJobBodyTrimmed, boardListingStorePath, boardRowRecord, boardRowTakenAt, compactBoardListingStore,
   loadBoardListingState, removeBoardListingStore, summarizeBoardListingState, summarizeBoardLiveBytes,
@@ -453,6 +453,84 @@ export function markedSteps(deps, mark = noteMainStep) {
   return marked;
 }
 
+/** Finished steps that judged listings, kept on the intake telemetry for the report's read rate. */
+export const BOARD_INTAKE_HISTORY_MAX = 20;
+/** Strict preference ids kept per step and in the running total (largest counts first). */
+const BOARD_FILTERED_RULES_MAX = 40;
+
+/** `{ id: { category, count } }` kept to the `max` largest counts. */
+function topFilteredRules(byRule, max = BOARD_FILTERED_RULES_MAX) {
+  return Object.fromEntries(Object.entries(byRule || {}).sort(([a, x], [b, y]) => y.count - x.count || (a < b ? -1 : 1)).slice(0, max)
+    .map(([id, { category, count }]) => [id, { category, count }]));
+}
+
+/** The running total of filtered-by-rule counts with one step's added. */
+export function addFilteredRules(total, step) {
+  const out = Object.fromEntries(Object.entries(total || {}).map(([id, value]) => [id, { ...value }]));
+  for (const [id, { category, count }] of Object.entries(step || {})) {
+    const slot = out[id] ||= { category, count: 0 };
+    slot.count += count;
+    if (!slot.category && category) slot.category = category;
+  }
+  return topFilteredRules(out);
+}
+
+/** The history of finished steps with one more (only steps that judged listings), newest last. */
+export function boardIntakeHistoryWith(history, entry) {
+  const list = Array.isArray(history) ? history.slice() : [];
+  if (entry && entry.judged > 0) list.push(entry);
+  return list.slice(-BOARD_INTAKE_HISTORY_MAX);
+}
+
+/**
+ * Stream bytes a step's read moved past: the positions' offset difference on
+ * the same day file. Null when a stream moved to another day (not measured).
+ */
+export function boardStepStreamBytes(before, streams) {
+  let bytes = 0;
+  for (const [streamId, { position } = {}] of Object.entries(streams || {})) {
+    const from = before.get(streamId) || null;
+    const to = position || null;
+    if (JSON.stringify(from) === JSON.stringify(to)) continue;
+    if (!to || !from || from.day !== to.day || !Number.isSafeInteger(from.offset) || !Number.isSafeInteger(to.offset)) return null;
+    bytes += Math.max(0, to.offset - from.offset);
+  }
+  return bytes;
+}
+
+/**
+ * What is left to read in the streams a step read, from each stream's position:
+ * a stat per stream, nothing read or fetched. `unreadBytes` is null when a
+ * current day file is not on this computer (`notMeasured` counts them).
+ */
+export async function measureBoardStreamBacklog(streamIds, positionOf, measure = (streamId, position) => measureJobListingStreamBacklog(jobListingStreamRoot(), streamId, position)) {
+  const out = { at: Date.now(), streams: 0, unreadBytes: 0, notMeasured: 0, laterDays: 0, laterDaysBytes: 0 };
+  for (const streamId of streamIds) {
+    const found = await Promise.resolve().then(() => measure(streamId, positionOf(streamId))).catch(() => undefined);
+    out.streams += 1;
+    // A stream with no folder (never written) has nothing to read.
+    if (found === null) continue;
+    if (Number.isSafeInteger(found?.unreadBytes)) out.unreadBytes += found.unreadBytes;
+    else out.notMeasured += 1;
+    out.laterDays = out.laterDays !== null && Number.isSafeInteger(found?.laterDays) ? out.laterDays + found.laterDays : null;
+    if (out.laterDaysBytes !== null) out.laterDaysBytes = Number.isSafeInteger(found?.laterDaysBytes) ? out.laterDaysBytes + found.laterDaysBytes : null;
+  }
+  if (out.notMeasured > 0) out.unreadBytes = null;
+  return out;
+}
+
+/**
+ * Hidden keys the Board named that its record no longer holds as scored, by
+ * what became of them: expired (the 14-day expiry), withdrawn, other dropped,
+ * filtered, judged again (another state or content), or missing.
+ */
+export function classifyRefusedBoardRow(stored) {
+  if (!stored) return 'missing';
+  if (stored.state === 'dropped') return stored.reason === 'expired' ? 'expired' : stored.reason === 'withdrawn' ? 'withdrawn' : 'dropped';
+  if (stored.state === 'filtered') return 'filtered';
+  return 'rejudged';
+}
+
 /** The size of a Board's file on disk in bytes, or null when it cannot be read. */
 async function fileBytesOf(storePath) {
   try { return (await fs.promises.stat(storePath)).size; } catch { return null; }
@@ -511,7 +589,15 @@ export function registerBoardIntakeHandlers(ctx) {
         });
         if (pushed?.outcome === 'checkpointed' || pushed?.outcome === 'unchanged') {
           const again = await pass();
-          result = { ...again, trimmed: result.trimmed + again.trimmed, stubbed: (result.stubbed || 0) + (again.stubbed || 0), slimmed: (result.slimmed || 0) + (again.slimmed || 0),
+          // A listing text-trimmed in the first pass and made a stub in the second is one listing, counted once.
+          const written = new Set([...(result.trimmedKeys || []), ...(again.trimmedKeys || [])]);
+          const stubKeys = new Set([...(result.stubbedKeys || []), ...(again.stubbedKeys || [])]);
+          let stubbed = stubKeys.size;
+          if (stubKeys.size > 0) {
+            const after = await loadBoardListingState(storePath);
+            stubbed = [...stubKeys].filter(key => after.rows.get(key)?.job?.bodyTrim?.stub === true).length;
+          }
+          result = { ...again, trimmed: written.size, stubbed, trimmedKeys: [...written], stubbedKeys: [...stubKeys], slimmed: (result.slimmed || 0) + (again.slimmed || 0),
             hashed: (result.hashed || 0) + (again.hashed || 0), checkpoint: pushed };
         }
       }
@@ -729,9 +815,16 @@ export function registerBoardIntakeHandlers(ctx) {
       heldBodyTrimmed: summary.bodyTrimmed, heldBodyUnavailable: summary.bodyUnavailable });
     const newestStatusAt = streams => Math.max(0, ...Object.values(streams || {}).map(stream => Number(stream?.status?.at) || 0)) || null;
     const previous = telemetry.boardIntake;
-    const record = { ts: startedAt, startedAt, running: true, reevaluation: !!(reevaluate && REEVALUATION_SELECTORS[reevaluate]), ...held(summarizeBoardListingState(state)),
-      // A step still running, stopped or failed has no capacity of its own: the last one measured stays in the report, with its time.
-      ...(previous?.capacity ? { capacity: previous.capacity } : {}) };
+    // What a step still running, stopped or failed has not measured itself stays from the last one, with its time:
+    // capacity, the backlog and whether the last finished step caught up, the read history and the filtered-by-rule total.
+    const carried = previous ? {
+      ...(previous.capacity ? { capacity: previous.capacity } : {}),
+      ...(previous.backlog ? { backlog: previous.backlog } : {}),
+      ...(previous.lastFinished ? { lastFinished: previous.lastFinished } : {}),
+      ...(Array.isArray(previous.history) ? { history: previous.history } : {}),
+      ...(previous.filteredByRuleTotal ? { filteredByRuleTotal: previous.filteredByRuleTotal } : {}),
+    } : {};
+    const record = { ts: startedAt, startedAt, running: true, reevaluation: !!(reevaluate && REEVALUATION_SELECTORS[reevaluate]), ...held(summarizeBoardListingState(state)), ...carried };
     telemetry.boardIntake = record;
     let result;
     let rejudged = null;
@@ -766,6 +859,7 @@ export function registerBoardIntakeHandlers(ctx) {
           rejudged = again.counts;
           rejudgedLeft = again.remaining;
           for (const key of Object.keys(result.counts)) result.counts[key] += again.counts[key] || 0;
+          result.insights = mergeBoardIntakeInsights(result.insights || emptyBoardIntakeInsights(), again.insights);
           result.done = again.done;
         }
       } catch (error) {
@@ -798,14 +892,33 @@ export function registerBoardIntakeHandlers(ctx) {
     if (!reevaluate) await syncBoardStreamHolds({ storePath, nodeId, streamIds: readStreamIds, streams: result.streams, stopped: capacity.stopped || !!result.full, state: stateAfter });
     const summary = summarizeBoardListingState(stateAfter);
     const { counts } = result;
-    const worked = counts.read > counts.unchanged;
+    const insights = result.insights || emptyBoardIntakeInsights();
+    const judged = counts.read - counts.unchanged;
+    // A withdrawal changes the Board too: a step that only read withdrawals is not idle.
+    // Nor is one that kept fuller text against cut copies: the report says how many.
+    const worked = judged > 0 || counts.withdrawn > 0 || counts.truncated > 0;
+    const finishedAt = Date.now();
+    const stepRules = topFilteredRules(insights.filteredByRule);
     Object.assign(record, counts, held(summary), {
-      ts: Date.now(), durationMs: Date.now() - startedAt, running: false, caughtUp: result.done === true, newestStatusAt: newestStatusAt(result.streams),
+      ts: finishedAt, durationMs: finishedAt - startedAt, running: false, caughtUp: result.done === true, newestStatusAt: newestStatusAt(result.streams),
+      filteredByRule: stepRules, filteredNoRule: insights.filteredNoRule, shownRejudged: insights.shownRejudged, shownRejudgedLost: insights.shownRejudgedLost,
     });
     // An idle check says nothing new: the report keeps the latest step that did something.
     if (!worked && previous && !previous.running && !previous.error) {
       // Written into the record itself: a build that started meanwhile already holds it.
       Object.assign(record, previous, held(summary), { caughtUp: result.done === true, newestStatusAt: record.newestStatusAt ?? previous.newestStatusAt ?? null });
+    }
+    // This step's own, also on an idle one: whether it caught up (with its time), the read history, the running rule total.
+    record.lastFinished = { at: finishedAt, caughtUp: result.done === true, newestStatusAt: newestStatusAt(result.streams) ?? previous?.lastFinished?.newestStatusAt ?? null };
+    record.history = boardIntakeHistoryWith(carried.history, {
+      ts: finishedAt, judged, durationMs: finishedAt - startedAt, ...(reevaluate ? {} : { bytes: boardStepStreamBytes(state.positions, result.streams) }),
+    });
+    record.filteredByRuleTotal = addFilteredRules(carried.filteredByRuleTotal, stepRules);
+    // What is left to read: a stat per stream from its saved position (no read, no download).
+    if (!reevaluate && readStreamIds.length > 0) {
+      noteMainStep('intake:backlog');
+      record.backlog = await measureBoardStreamBacklog(readStreamIds, streamId => result.streams?.[streamId]?.position ?? stateAfter.positions.get(streamId) ?? null)
+        .catch(() => carried.backlog || null);
     }
     // Capacity is this step's own, also on an idle step (the copy of `previous` above must not replace it).
     const episodes = boardCapacityForWindow(capacity, capacityAt);
@@ -819,7 +932,8 @@ export function registerBoardIntakeHandlers(ctx) {
       file: { bytes: await fileBytesOf(storePath), lines: stateAfter.records, needed: stateAfter.rows.size + stateAfter.positions.size + stateAfter.runs.size + stateAfter.statuses.size },
     };
     if (worked) {
-      logger.info(`[BoardIntake][${nodeId}] step judged ${counts.read - counts.unchanged} listing(s) in ${record.durationMs}ms: ${counts.scored} scored, ${counts.filtered} filtered, ${counts.role} wrong role, ${counts.waiting} waiting, ${counts.unscored} unscored, ${counts.seen} already seen, ${counts.applied} applied, ${counts.deleted} deleted, ${counts.language} other language, ${counts.settings || 0} dropped by search settings; ${result.done ? 'caught up' : 'more to read'}`);
+      const rejudgedCards = insights.shownRejudged > 0 ? `, ${insights.shownRejudged} shown card(s) re-judged (${insights.shownRejudgedLost} now below 70 or filtered)` : '';
+      logger.info(`[BoardIntake][${nodeId}] step judged ${judged} listing(s) in ${finishedAt - startedAt}ms: ${counts.scored} scored, ${counts.filtered} filtered, ${counts.role} wrong role, ${counts.waiting} waiting, ${counts.unscored} unscored, ${counts.seen} already seen, ${counts.applied} applied, ${counts.deleted} deleted, ${counts.language} other language, ${counts.settings || 0} dropped by search settings, ${counts.withdrawn || 0} withdrawn${counts.truncated > 0 ? `, kept fuller text for ${counts.truncated} truncated copy(ies)` : ''}${rejudgedCards}; ${result.done ? 'caught up' : 'more to read'}`);
     }
     if (rejudged) logger.info(`[BoardIntake][${nodeId}] of those, ${rejudged.read} were judged again by their search's own preferences: ${rejudged.scored} scored, ${rejudged.filtered} filtered, ${rejudged.role} wrong role; ${rejudgedLeft} left`);
     // Caught up with nothing new, or near the cap: hidden rows whose text BigQuery holds may give it back (in the background).
@@ -972,6 +1086,9 @@ export function registerBoardIntakeHandlers(ctx) {
     // row the intake withdrew, expired or re-judged between the Combine's
     // snapshot and this call is expected to be refused, and is not an error.
     let refusedHidden = 0;
+    // What became of each refused listing (classifyRefusedBoardRow).
+    const refusedWhy = { shown: {}, hidden: {} };
+    const noteRefused = (list, stored) => { const why = classifyRefusedBoardRow(stored); refusedWhy[list][why] = (refusedWhy[list][why] || 0) + 1; };
     const recordRows = (stored, identityRows) => {
       for (const row of identityRows) {
         const next = { source: text(row?.source), company: text(row?.company), title: text(row?.title), location: text(row?.location), url: text(row?.url) };
@@ -987,8 +1104,8 @@ export function registerBoardIntakeHandlers(ctx) {
     const shownKeys = new Set();
     for (const entry of Array.isArray(shown) ? shown.slice(0, 10000) : []) {
       const stored = state.rows.get(entry?.key);
-      if (stored?.state !== 'scored') { refused += 1; continue; }
-      if (stored.sourcePosition && entry.mark !== stored.mark) { refused += 1; continue; }
+      if (stored?.state !== 'scored') { refused += 1; noteRefused('shown', stored); continue; }
+      if (stored.sourcePosition && entry.mark !== stored.mark) { refused += 1; noteRefused('shown', stored); continue; }
       shownKeys.add(entry.key);
       committedKeys.set(entry.key, stored.mark);
       recordRows(stored, Array.isArray(entry.rows) ? entry.rows.slice(0, 50) : []);
@@ -1003,7 +1120,7 @@ export function registerBoardIntakeHandlers(ctx) {
     for (const key of new Set(Array.isArray(hiddenKeys) ? hiddenKeys.slice(0, 100000) : [])) {
       if (typeof key !== 'string' || shownKeys.has(key)) continue;
       const stored = state.rows.get(key);
-      if (stored?.state !== 'scored' || !stored.job) { refused += 1; refusedHidden += 1; continue; }
+      if (stored?.state !== 'scored' || !stored.job) { refused += 1; refusedHidden += 1; noteRefused('hidden', stored); continue; }
       // A listing judged again from the stream loses the stamp (applyRecord), so it is recorded once more.
       if (stored.boardCommittedAt) { hiddenAlready += 1; continue; }
       if (isDeleted({ ...stored.job, listingStreamKey: key }, { copies: false })) continue;
@@ -1028,7 +1145,16 @@ export function registerBoardIntakeHandlers(ctx) {
     }
     // The next intake step recomputes holds against both this receipt and the
     // live capacity state; do not release a full Board's unread-stream hold here.
-    if (refused > 0) logger.warn(`[BoardIntake][${nodeId}] ${refused} listing(s) were not in this Board's record as scored (${refused - refusedHidden} shown, ${refusedHidden} kept below 70; usually withdrawn or re-judged since the Combine began) and were not marked seen`);
+    // Hidden listings the 14-day expiry dropped since the Board built its list are expected: an info line, not a warning.
+    const expiredHidden = refusedWhy.hidden.expired || 0;
+    if (expiredHidden > 0) logger.info(`[BoardIntake][${nodeId}] ${expiredHidden} hidden listing(s) expired (14 days) since the Board's list was built and were not marked seen`);
+    const unexpected = refused - expiredHidden;
+    if (unexpected > 0) {
+      const why = counts => ['expired', 'withdrawn', 'dropped', 'filtered', 'rejudged', 'missing'].filter(key => counts[key] > 0)
+        .map(key => `${counts[key]} ${{ expired: 'expired', withdrawn: 'withdrawn', dropped: 'dropped for another reason', filtered: 'filtered', rejudged: 're-judged', missing: 'missing' }[key]}`).join(', ') || 'none';
+      const { expired: _expired, ...hiddenOther } = refusedWhy.hidden;
+      logger.warn(`[BoardIntake][${nodeId}] ${unexpected} listing(s) were not in this Board's record as scored and were not marked seen: ${refused - refusedHidden} shown (${why(refusedWhy.shown)}), ${refusedHidden - expiredHidden} kept below 70 (${why(hiddenOther)})`);
+    }
     return { success: true, written: Number(result?.written) || 0, refused, hidden: hiddenWritten, hiddenAlready, acknowledged };
   });
 

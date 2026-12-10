@@ -759,6 +759,45 @@ export default [
     },
   },
   {
+    name: 'board body trim: a listing text-trimmed in the first pass and stubbed in the second (after a push) is counted once',
+    async run() {
+      const dir = tempDir();
+      try {
+        configureSharedAppDataRoot(dir);
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        const storePath = await store(dir, [soloRow(1, 'filtered'), soloRow(2, 'scored', 30), soloRow(3, 'scored', 90)]);
+        // The archive confirms both hidden rows in the first pass; nothing is pushed yet, so the handler pushes
+        // (the checkpoint holds every job as it is then, text-trimmed ones included) and runs a second pass that stubs them.
+        const pushed = new Map();
+        const sources = { ...confirmingArchive(), board: { store: 'board-listings', scopeOf: () => 'scope-1', confirmed: async () => new Map(pushed) } };
+        const handlers = new Map();
+        registerBoardIntakeHandlers({ handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null, boardBodySources: () => sources,
+          boardCheckpoint: async (target) => {
+            for (const row of (await loadBoardListingState(target)).rows.values()) if (row.job) pushed.set(sha256(JSON.stringify(row.job)), T0 + 1000);
+            return { outcome: 'checkpointed' };
+          },
+          boardCheckpointMinChars: 1, boardUnshownMaxAgeMs: null });
+        const logged = [];
+        const { logger } = await import('../../shared/electron/logger.js');
+        const info = logger.info;
+        logger.info = (line, ...rest) => { logged.push(String(line)); return info.call(logger, line, ...rest); };
+        let result;
+        try {
+          await handlers.get('board-intake-step')({}, { canvasFilePath, nodeId: 'board-1', streamIds: [], trim: { protectedKeys: [], overrideActive: false } });
+          result = await boardBodyTrimRunning(storePath);
+        } finally { logger.info = info; }
+        assert.ok(result.checkpoint, 'the second pass ran after the push');
+        const after = await loadBoardListingState(storePath);
+        assert.equal(after.rows.get('k1').job.bodyTrim.stub, true);
+        assert.equal(after.rows.get('k2').job.bodyTrim.stub, true);
+        assert.equal(result.trimmed, 2, 'two listings, not four writes');
+        assert.equal(result.stubbed, 2);
+        const line = logged.find(text => text.includes('hidden listing(s) only in BigQuery'));
+        assert.match(line, /kept 2 hidden listing\(s\) only in BigQuery \(2 as stubs;/u);
+      } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
     name: 'board body trim: a trimmed hidden row that becomes a location sibling of a newly shown card gets its text back, in the background',
     async run() {
       const dir = tempDir();

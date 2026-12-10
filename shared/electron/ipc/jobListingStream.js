@@ -199,14 +199,55 @@ export async function drainJobListingStreamWrites() {
   for (let round = 0; appendChains.size && round < 100; round += 1) await Promise.allSettled([...appendChains.values()]);
 }
 
+// How many serialized steps are waiting or running, and when each fetch an
+// append is blocked on began: a run whose stream writes wait behind a day
+// file only BigQuery holds (2026-12-09: 84 s for 195 MB) can say so in a
+// bug report instead of looking stuck (jobListingStreamWriteState).
+let queuedSteps = 0;
+const pendingEnsures = new Map();
+let ensureTokens = 0;
+
+/**
+ * What this process's stream writes are waiting on, cheap enough for a bug
+ * report: `queued` serialized steps (appends, index refreshes, removals,
+ * prunes) not yet settled, over every stream, and `waitingSince`, when the
+ * oldest fetch from BigQuery that an append is blocked on began (epoch ms;
+ * null when none is).
+ */
+export function jobListingStreamWriteState() {
+  let waitingSince = null;
+  for (const since of pendingEnsures.values()) if (waitingSince === null || since < waitingSince) waitingSince = since;
+  return { queued: queuedSteps, waitingSince };
+}
+
+async function ensureForWrite(hooks, dir, name) {
+  const token = ensureTokens += 1;
+  pendingEnsures.set(token, Date.now());
+  try { await hooks.ensure(dir, name); } finally { pendingEnsures.delete(token); }
+}
+
 function serialized(dir, work) {
   const previous = appendChains.get(dir) || Promise.resolve();
+  queuedSteps += 1;
   const next = previous.catch(() => {}).then(work);
   appendChains.set(dir, next);
-  const clear = () => { if (appendChains.get(dir) === next) appendChains.delete(dir); };
+  const clear = () => { queuedSteps -= 1; if (appendChains.get(dir) === next) appendChains.delete(dir); };
   next.then(clear, clear);
   return next;
 }
+
+// Each removal of a stream asked so far, by stream directory. An append takes
+// the count when it is queued; if a removal was asked after that, the append
+// is dropped when its turn comes instead of writing (or fetching from
+// BigQuery) into a stream that is about to go. The removal itself runs in the
+// same queue, after every step queued before it, so nothing queued earlier
+// can re-create the folder once it is gone. On plain disk an append queued
+// after the removal starts a new stream, as a first append always does. (With
+// the BigQuery hooks only the day names BigQuery already held are marked
+// removed until the folder's release; an append queued after the removal can
+// still write a new local day and stream.json. Nothing in the app removes a
+// stream today.)
+const removalsAsked = new Map();
 
 async function ensureStreamMeta(dir, streamId, label, at) {
   await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
@@ -311,7 +352,9 @@ function normalizeRecord(record, at) {
 
 /**
  * Append records to a stream and make them durable before returning.
- * Returns `{ appended, skipped }`. Records that are not well-formed are
+ * Returns `{ appended, skipped }`, or `{ appended: 0, skipped, removed: true }`
+ * when a removal asked after this append was queued dropped it (then `skipped`
+ * counts every record, well-formed or not). Records that are not well-formed are
  * skipped and counted, never written. `now` is the caller's timestamp.
  */
 export async function appendJobListingStreamRecords(root, streamId, records, { now, label = '' } = {}) {
@@ -324,7 +367,11 @@ export async function appendJobListingStreamRecords(root, streamId, records, { n
   const skipped = list.length - good.length;
   if (good.length === 0) return { appended: 0, skipped };
   if (refuseWrite(root)) throw new Error('The listing streams live in BigQuery and this process did not open them; not written.');
+  const removalsBefore = removalsAsked.get(dir) || 0;
+  const removedSince = () => (removalsAsked.get(dir) || 0) !== removalsBefore;
+  const dropped = () => ({ appended: 0, skipped: list.length, removed: true });
   return serialized(dir, async () => {
+    if (removedSince()) return dropped();
     const hooks = hooksFor(dir);
     // Readers and the send index take the day files oldest first, so a record
     // must never land in a day older than the newest one: a clock that stepped
@@ -335,7 +382,9 @@ export async function appendJobListingStreamRecords(root, streamId, records, { n
     const ownDay = jobListingStreamDay(at);
     const writeDay = newestDay && newestDay > ownDay ? newestDay : ownDay;
     // An append never starts a new file over one that is only in BigQuery.
-    if (hooks) for (const name of [META_FILE, dayName(writeDay), JOB_LISTING_STREAM_INDEX_FILE]) await hooks.ensure(dir, name);
+    if (hooks) for (const name of [META_FILE, dayName(writeDay), JOB_LISTING_STREAM_INDEX_FILE]) await ensureForWrite(hooks, dir, name);
+    // A fetch can take a minute; a removal asked meanwhile wins.
+    if (removedSince()) return dropped();
     await ensureStreamMeta(dir, streamId, label, at);
     const filePath = path.join(dir, `${writeDay}.jsonl`);
     const handle = await fs.promises.open(filePath, 'a+', 0o600);
@@ -1003,7 +1052,13 @@ export async function pruneJobListingStream(root, streamId, { now, maxAgeMs = JO
   if (heldFrom === null) return 0;
   // A day file is removed only once the whole day is older than the cutoff.
   const old = view.days.filter(day => day < cutoffDay && (heldFrom === undefined || day < heldFrom));
-  return removeDays(dir, old, view);
+  if (!old.length) return 0;
+  // In turn with the stream's appends, so a removal never runs while an
+  // append is between its fetch and its write.
+  return serialized(dir, async () => {
+    const current = await streamDays(dir);
+    return removeDays(dir, old.filter(day => current.days.includes(day)), current);
+  });
 }
 
 /**
@@ -1063,7 +1118,12 @@ export async function runJobListingStreamMaintenance(root, { now, maxAgeMs = JOB
     // Oldest first across all streams; the newest day of a stream stays.
     for (const file of files.filter(entry => !entry.newest).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : (a.dir < b.dir ? -1 : 1)))) {
       if (total <= limit) break;
-      if (await removeDays(file.dir, [file.day], file.view).catch(() => 0)) { total -= file.size; result.capRemoved += 1; }
+      // In turn with the stream's appends; a day that became the newest since it was listed stays.
+      const removed = await serialized(file.dir, async () => {
+        const current = await streamDays(file.dir);
+        return current.days.includes(file.day) && current.days.at(-1) !== file.day ? removeDays(file.dir, [file.day], current) : 0;
+      }).catch(() => 0);
+      if (removed) { total -= file.size; result.capRemoved += 1; }
     }
     result.bytesAfter = Math.max(0, total);
   } catch { /* maintenance is best effort */ }
@@ -1088,11 +1148,47 @@ export async function listJobListingStreams(root) {
   return streams.sort((a, b) => a.createdAt - b.createdAt || (a.streamId < b.streamId ? -1 : 1));
 }
 
-/** Remove a stream entirely (its Search module was deleted). */
+/**
+ * Remove a stream entirely (its Search module was deleted). Appends queued
+ * before this are dropped, not written, and the removal runs in their queue,
+ * so none of them re-creates the stream afterwards.
+ */
 export async function removeJobListingStream(root, streamId) {
   const dir = streamDir(root, streamId);
   if (!dir || refuseWrite(root)) return false;
-  await hooksFor(dir)?.markStreamRemoved(dir);
-  await fs.promises.rm(dir, { recursive: true, force: true });
-  return true;
+  removalsAsked.set(dir, (removalsAsked.get(dir) || 0) + 1);
+  return serialized(dir, async () => {
+    await hooksFor(dir)?.markStreamRemoved(dir);
+    await fs.promises.rm(dir, { recursive: true, force: true });
+    indexHeads.delete(dir);
+    return true;
+  });
+}
+
+/**
+ * What a reader at `position` has left to read, measured without reading or
+ * fetching anything: the current day file's size (a stat; null when only
+ * BigQuery holds it, so "not measured") less the position's offset, and the
+ * later days not started (their sizes from a stat or BigQuery's manifest; null
+ * when any is unknown). Null for an unknown stream.
+ */
+export async function measureJobListingStreamBacklog(root, streamId, position) {
+  const dir = streamDir(root, streamId);
+  if (!dir) return null;
+  const view = await streamDays(dir);
+  const { days } = view;
+  const current = normalizeJobListingStreamPosition(position);
+  const index = current.day ? days.findIndex(day => day >= current.day) : (days.length > 0 ? 0 : -1);
+  if (index === -1) return { currentDay: null, unreadBytes: 0, laterDays: 0, laterDaysBytes: 0 };
+  const day = days[index];
+  const offset = day === current.day ? current.offset : 0;
+  const stat = await fs.promises.stat(path.join(dir, dayName(day))).catch(() => null);
+  const later = days.slice(index + 1);
+  let laterDaysBytes = 0;
+  for (const name of later) {
+    const size = await daySize(dir, name, view);
+    if (size === null) { laterDaysBytes = null; break; }
+    laterDaysBytes += size;
+  }
+  return { currentDay: day, unreadBytes: stat ? Math.max(0, stat.size - offset) : null, laterDays: later.length, laterDaysBytes };
 }

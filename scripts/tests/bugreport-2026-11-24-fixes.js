@@ -58,7 +58,8 @@ export default [
   {
     name: 'bugreport 2026-11-24 (b): a paused search leaves the live stage on every exit, and only its own',
     run: () => {
-      assert(formatPipelineState({ active: false, phase: 'paused-by-user' }) === '⏸️ paused and saved');
+      assert(formatPipelineState({ active: false, phase: 'paused-by-user' }) === '⏸️ paused by you');
+      assert(formatPipelineState({ active: false, phase: 'paused-by-user', stoppedInPhase: 'searching' }) === '⏸️ paused by you (stopped during searching)');
       const src = repoFile('apps/job-search/electron/ipc/jobs/searchHandlers.js');
       const cleanup = src.slice(src.indexOf('const left = jobsTelemetry.pipeline;'), src.indexOf('exactExecution?.release?.();\n      recoveryLease.release();'));
       assert(/left\.startedAt === ownPipelineStartedAt/.test(cleanup), 'a newer search\'s stage is never retired');
@@ -93,10 +94,11 @@ export default [
       assert(start > 0 && end > start, 'stop callback located');
       const body = src.slice(start, end);
       const revoke = body.indexOf('operation.revoke();');
-      const stopped = body.indexOf("EventLogger.log(`[JobCoordinator][${id}] Stopped run=${jobRunIdRef.current || 'none'} cause=${cause}`)");
+      // 2026-12-09: the run id is the one main acknowledged pausing, then the card's, then 'not-yet-assigned'.
+      const stopped = body.indexOf("EventLogger.log(`[JobCoordinator][${id}] Stopped run=${acknowledgement?.runId || jobRunIdRef.current || 'not-yet-assigned'} cause=${cause}`)");
       assert(revoke > 0 && stopped > revoke, 'Stopped line comes after the pause is acknowledged');
       const catchAt = body.indexOf('} catch (error) {');
-      const failed = body.indexOf("EventLogger.error(`[JobCoordinator][${id}] Stop not acknowledged run=${jobRunIdRef.current || 'none'} cause=${cause}:`, error)");
+      const failed = body.indexOf("EventLogger.error(`[JobCoordinator][${id}] Stop not acknowledged run=${acknowledgement?.runId || jobRunIdRef.current || 'not-yet-assigned'} cause=${cause}:`, error)");
       assert(catchAt > 0 && failed > catchAt && failed < revoke, 'unacknowledged pause logs inside the catch, before revoke');
     },
   },

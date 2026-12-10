@@ -61,6 +61,34 @@ export default [{
     assert.match(text, /files:contents: 1× .* 1 failed/);
   },
 }, {
+  name: 'bigquery timings: a query records its store and start; the report names the slowest run and when it started',
+  async run() {
+    resetBigQueryTimings();
+    const client = createBigQueryClient({ bigquery: fakeBigQuery() });
+    const before = Date.now();
+    await client.query({ query: '-- files:contents\nSELECT 1', params: { store: 'job-listing-stream/2026-12-09' } });
+    await client.query({ query: '-- files:versions\nSELECT 1', params: { store: 42 } });
+    const [contents, versions] = bigQueryTimings().queries;
+    assert.equal(contents.store, 'job-listing-stream/2026-12-09');
+    assert.ok(contents.startedAt >= before && contents.startedAt <= Date.now(), 'startedAt is the wall clock at the start');
+    assert.equal(versions.store, undefined, 'a store param that is not a string is not recorded');
+    resetBigQueryTimings();
+    const start = Date.parse('2026-12-09T18:16:34.000Z');
+    recordBigQueryTiming({ kind: 'query', tag: 'files:contents', ms: 120, startedAt: start - 60000, store: 'other', ok: true });
+    recordBigQueryTiming({ kind: 'query', tag: 'files:contents', ms: 83978, startedAt: start, store: 'job-listing-stream/2026-12-09', ok: false });
+    recordBigQueryTiming({ kind: 'query', tag: 'files:versions', ms: 30 });
+    const text = bigQueryTimingsMarkdown();
+    assert.match(text, /files:contents: 2× .* max 83978 ms.* · 1 failed · slowest started 18:16:34 on job-listing-stream\/2026-12-09 \(failed\)/);
+    assert.match(text, /files:versions: 1× · min 30 ms · median 30 ms · max 30 ms( · [\d.]+ MB processed)?\n/, 'a run recorded without a start shows no slowest line');
+    assert.match(text, /Queries \(all 3 queries this process ran;/);
+    assert.match(text, /archive snapshot \(fail-open, 30 s limit\) runs in the background and does not hold the run's start/);
+    assert.doesNotMatch(text, /Run start: the archive snapshot/);
+    resetBigQueryTimings();
+    for (let n = 0; n < BIGQUERY_QUERY_TIMINGS_MAX + 1; n += 1) recordBigQueryTiming({ kind: 'query', tag: 'q', ms: n });
+    assert.match(bigQueryTimingsMarkdown(), new RegExp(`Queries \\(last ${BIGQUERY_QUERY_TIMINGS_MAX};`), 'at the cap, older queries were dropped');
+    resetBigQueryTimings();
+  },
+}, {
   name: 'bigquery timings: the median of an even count averages the two middle runs, and min shows the fastest',
   async run() {
     resetBigQueryTimings();

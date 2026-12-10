@@ -993,13 +993,15 @@ Return a JSON object with four arrays of search query strings:
     const acknowledgement = quitAcknowledgement || await abortNodeTasksAndWait(
       ownerNodeId, event.sender, nodeCancellationError(cause),
     );
-    logger.info(`[Jobs] saved_pause outcome=${acknowledgement?.settled === true ? 'saved' : 'not-settled'} checkpoint=${pauseReceipt?.paused === true ? 'manual' : 'absent'}`);
+    const pausedRunId = pauseReceipt?.runId || state?.manifest?.runId || null;
+    // The run id lets a report pair this line with the renderer's acknowledgement of the same Stop.
+    logger.info(`[Jobs] saved_pause outcome=${acknowledgement?.settled === true ? 'saved' : 'not-settled'} checkpoint=${pauseReceipt?.paused === true ? 'manual' : 'absent'} run=${pausedRunId || 'none'}`);
     return {
       ...acknowledgement,
       ok: acknowledgement?.settled === true,
       paused: pauseReceipt?.paused === true,
       absent: pauseReceipt?.absent === true,
-      runId: pauseReceipt?.runId || state?.manifest?.runId || null,
+      runId: pausedRunId,
       recoveryDisposition: pauseReceipt?.paused === true ? 'manual' : null,
       pausedContinuations: continuationPause?.paused || 0,
     };

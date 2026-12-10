@@ -61,6 +61,7 @@ import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ip
 import { __recordJobSourceDispatchForTests, __resetJobsTelemetryForTests } from '../../dev/electron/ipc/jobs.js';
 import { appendCareerConvergenceRound, sanitizeCareerConvergenceRound } from '../../dev/electron/ipc/jobs.js';
 import { renderCareerConvergenceLines } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
+import { listingStreamWriteStateLine, runStartStepLines } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
 
 const CONVERGENCE_FIXTURE_ROUND_1 = Object.freeze({
   round: 1,
@@ -15281,6 +15282,135 @@ export default [
     },
   },
   {
+    // Report 2026-12-09: a Coordinator run sat 87 s before dispatching any source and the user paused it.
+    // Every source read "queued behind another source", one selected source was silently absent, the
+    // live stage read "cancelled", and nothing said which run-start step held the run.
+    name: 'a run paused before any dispatch: run-start steps, paused state, stopped-before-dispatch and the unannounced source',
+    run: () => {
+      const telemetry = getJobsTelemetry();
+      const saved = {
+        nodeId: telemetry.nodeId, windowId: telemetry.windowId, sourceEvents: telemetry.sourceEvents,
+        sourceEventsT0: telemetry.sourceEventsT0, sourceRunHistory: telemetry.sourceRunHistory,
+        pipeline: telemetry.pipeline, searchIntent: telemetry.searchIntent, search: telemetry.search,
+      };
+      const nodeId = 'paused-before-dispatch';
+      const runId = 'paused-run-1';
+      try {
+        Object.assign(telemetry, {
+          nodeId, windowId: null, sourceEvents: {}, sourceEventsT0: Date.now(), sourceRunHistory: {}, search: null,
+          pipeline: { phase: 'searching', active: true, runId },
+          searchIntent: { ts: Date.now(), runId, nodeId, runOrigin: 'initial', selectedSourceIds: ['google', 'linkedin', 'indeed'] },
+        });
+        recordJobSourceProgress({ sourceId: 'google', jobRunId: runId, status: 'searching' });
+        recordJobSourceProgress({ sourceId: 'linkedin', jobRunId: runId, status: 'searching' });
+        const start = Date.parse('2026-12-09T18:16:34.000Z');
+        telemetry.pipeline = {
+          phase: 'paused-by-user', stoppedInPhase: 'searching', active: false, runId, ts: Date.now(),
+          startSteps: [
+            { name: 'manifest-searching', at: start, ms: 12, outcome: 'done' },
+            { name: 'listing-stream-start', at: start + 20, ms: 86000, outcome: 'abandoned-on-pause' },
+          ],
+        };
+        const report = buildJobsPipelineSnapshot(new Set([nodeId]), null, null);
+        assert(report.includes('- ⏸️ paused by you (stopped during searching) · phase: **paused-by-user**') && !report.includes('⏹️ cancelled'),
+          `a user pause is not a cancellation, got:\n${report.slice(0, 1500)}`);
+        assert(!report.includes('- Stopped during: **searching**'), 'the stopped-during stage is printed once, in the state label');
+        assert(report.includes('- Run-start steps (UTC start · duration): 18:16:34.000 manifest-searching 12 ms · 18:16:34.020 listing-stream-start 86000 ms (abandoned-on-pause)'),
+          `the run-start steps print with UTC start and duration, got:\n${report.slice(0, 1500)}`);
+        assert((report.match(/→ stopped before any source was dispatched \(run paused by you\)/g) || []).length === 2
+          && !report.includes('queued behind another source'),
+          `a run stopped before any dispatch does not blame a queue, got:\n${report}`);
+        assert(/run `#[a-f0-9]{10}`: selected but never announced \(no record\): `indeed`/.test(report),
+          'a selected source the run never announced is named, not silently missing');
+        // One dispatched source: the others are no longer "stopped before any dispatch".
+        assert(__recordJobSourceDispatchForTests('google', runId), 'google of the paused run is dispatched');
+        const dispatched = buildJobsPipelineSnapshot(new Set([nodeId]), null, null);
+        assert(!dispatched.includes('stopped before any source was dispatched') && dispatched.includes('not dispatched before the run stopped (paused by you)'),
+          'once any source of the stopped run was dispatched, an undispatched one says it was not dispatched before the stop');
+      } finally {
+        Object.assign(telemetry, saved);
+      }
+      return { ok: true };
+    },
+  },
+  {
+    name: 'run-start steps: a step still waiting shows its age, and a long step names the BigQuery queries that ran during it',
+    run: () => {
+      const start = Date.parse('2026-12-09T18:16:34.000Z');
+      const queries = [
+        { tag: 'files:contents', store: 'folder:infinite-canvas-shared/job-streams', startedAt: start + 1000, ms: 83978, ok: true },
+        { tag: 'files:versions', store: 'folder:infinite-canvas-shared/job-streams', startedAt: start - 5000, ms: 100, ok: true },
+        { tag: 'listing_archive', startedAt: start + 500, ms: 2000, ok: false },
+      ];
+      const lines = runStartStepLines([
+        { name: 'history-finalize', at: start - 100, ms: 40 },
+        { name: 'listing-stream-start', at: start, ms: null },
+        { name: 'bad name!', at: start, ms: 1 },
+      ], { now: start + 87000, queries });
+      assert(lines[0] === '- Run-start steps (UTC start · duration): 18:16:33.900 history-finalize 40 ms · ⏳ listing-stream-start still waiting since 18:16:34 (87 s at report time)', lines[0]);
+      assert(lines[1] === '  - During `listing-stream-start`: BigQuery files:contents on folder:infinite-canvas-shared/job-streams 83978 ms · BigQuery listing_archive 2000 ms (failed)',
+        'only queries overlapping the step window are named; a query that ended before it is not');
+      assert(lines.length === 2, 'a step of 1 s or less names no queries');
+      assert(JSON.stringify(runStartStepLines(null)) === JSON.stringify([]));
+      assert(JSON.stringify(runStartStepLines([{ name: 'first-dispatch', at: 'x', ms: 1 }])) === JSON.stringify([]), 'a step without a start time is dropped');
+      assert(JSON.stringify(listingStreamWriteStateLine(() => ({ queued: 3, waitingSince: start }))) === JSON.stringify(['- Listing stream writes: 3 queued · waiting on BigQuery since 18:16:34']));
+      assert(JSON.stringify(listingStreamWriteStateLine(() => ({ queued: 0, waitingSince: null }))) === JSON.stringify(['- Listing stream writes: 0 queued · not waiting on BigQuery']));
+      assert(JSON.stringify(listingStreamWriteStateLine(null)) === JSON.stringify([]), 'no getter, no line');
+      assert(JSON.stringify(listingStreamWriteStateLine(() => { throw new Error('x'); })) === JSON.stringify([]));
+      return { ok: true };
+    },
+  },
+  {
+    name: 'completion assessment: a run the user paused is PAUSED, and the hub\'s older receipt is not substituted for it',
+    run: () => {
+      const telemetry = getJobsTelemetry();
+      const saved = {
+        nodeId: telemetry.nodeId, windowId: telemetry.windowId, search: telemetry.search,
+        searchIntent: telemetry.searchIntent, resolves: telemetry.resolves, scoring: telemetry.scoring,
+        bucketing: telemetry.bucketing, pipeline: telemetry.pipeline, history: telemetry.history,
+      };
+      const dir = fs.mkdtempSync(path.join('/tmp', 'ic-paused-run-'));
+      const canvas = path.join(dir, 'canvas.json');
+      const hub = 'paused-hub';
+      const oldRun = `${hub}-1796685757785`;
+      const pausedRun = `${hub}-1796840194763`;
+      try {
+        fs.writeFileSync(canvas, '{}', 'utf8');
+        fs.writeFileSync(lastRunReceiptPathForCanvas(canvas, hub), JSON.stringify({
+          runId: oldRun, nodeId: hub,
+          terminal: { status: 'completed', outcome: 'collection-only', scoreReadyCount: 0 },
+          cleanup: { attempted: true, cleared: true },
+        }), 'utf8');
+        Object.assign(telemetry, {
+          nodeId: hub, search: null, searchIntent: null, resolves: {}, scoring: null, bucketing: null, history: null,
+          pipeline: { runId: pausedRun, phase: 'paused-by-user', stoppedInPhase: 'searching', active: false },
+        });
+        const paused = buildJobCompletionAssessment(canvas, new Set([hub]), [], 0);
+        assert(/⏸️ \*\*PAUSED\*\* — run `[^`]+` was paused by you at stage `searching` before it finished \(no terminal receipt yet; Resume is offered\)\./.test(paused)
+          && !paused.includes('INDETERMINATE') && !paused.includes('run tokens disagree'),
+          `a paused run is headlined as paused, not as disagreeing tokens, got:\n${paused}`);
+
+        // Stamped `aborted`, but the same hub kept this run's manifest as a manual pause: still a pause.
+        const scope = jobRunPathScopeForCanvas(canvas, hub);
+        const manifestPath = path.join(scope.dir, `${scope.base}.jobs-run.${scope.canvasHash}.${scope.ownerHash}.json`);
+        fs.writeFileSync(manifestPath, JSON.stringify({ runId: pausedRun, stage: 'searching', recoveryDisposition: 'manual', inputs: { nodeId: hub }, sources: {} }), 'utf8');
+        telemetry.pipeline = { runId: pausedRun, phase: 'aborted', active: false };
+        const abortedPause = buildJobCompletionAssessment(canvas, new Set([hub]), [], 0);
+        assert(abortedPause.includes('⏸️ **PAUSED**') && abortedPause.includes('at stage `searching`'),
+          `an aborted stamp with this run's manual-pause manifest reads as a pause, got:\n${abortedPause}`);
+        // An automatic (crash-recovery) manifest, or a discarded run with none, stays as before.
+        fs.writeFileSync(manifestPath, JSON.stringify({ runId: pausedRun, stage: 'searching', recoveryDisposition: 'automatic', inputs: { nodeId: hub }, sources: {} }), 'utf8');
+        const discarded = buildJobCompletionAssessment(canvas, new Set([hub]), [], 0);
+        assert(!discarded.includes('⏸️ **PAUSED**') && discarded.includes('INDETERMINATE'),
+          `an aborted run without a manual pause is not called paused, got:\n${discarded}`);
+      } finally {
+        Object.assign(telemetry, saved);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+      return { ok: true };
+    },
+  },
+  {
     name: 'source scheduling receipts reject stale dispatch and preserve first-attempt duration through a same-run Solve',
     run: () => {
       const telemetry = getJobsTelemetry();
@@ -16558,9 +16688,19 @@ export default [
         const unlimitedPipeline = buildJobsPipelineSnapshot(new Set([nodeId]), null, null);
         assert(unlimitedPipeline.includes('Collection limits: Auto jobs/platform: no limit; stops when results run out or leave the date window; Auto browser pages: no limit; stops when results run out or leave the date window'),
           `an active intent with blank controls must render the same Auto contract as a completed funnel, got:\n${unlimitedPipeline.slice(0, 1200)}`);
-        assert(pipeline.includes('Last stage error: `recorded`')
+        // A fixed cancel-cause label is app text and prints as it is (report 2026-12-09 showed only
+        // `recorded`, hiding whether the run was Reset or paused); free text stays withheld.
+        assert(pipeline.includes('Last stage error: `Cancelled by user — clicked Reset on this hub`')
           && !pipeline.includes('Node deleted'),
+          'a fixed cancel-cause label is printed verbatim and the shared sentinel never is');
+        telemetry.pipeline = { ...telemetry.pipeline, error: 'Provider said: System Architect in United States failed' };
+        const freeText = buildJobsPipelineSnapshot(new Set([nodeId]), null, null);
+        assert(freeText.includes('Last stage error: `recorded`') && !freeText.includes('Provider said'),
           'a provider/runtime failure is retained structurally without exporting its free-form text');
+        telemetry.pipeline = { ...telemetry.pipeline, error: 'Cancelled by user — clicked Reset on this hub (and more)' };
+        assert(buildJobsPipelineSnapshot(new Set([nodeId]), null, null).includes('Last stage error: `recorded`'),
+          'only an exact label match prints; a label inside other text stays withheld');
+        telemetry.pipeline = { ...telemetry.pipeline, error: 'Cancelled by user — clicked Reset on this hub' };
 
         // With no intent retained (e.g. scoring resumed from a captcha-resolve)
         // the original honest line is still the right answer. Keep a pipeline

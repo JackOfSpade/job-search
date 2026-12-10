@@ -32,8 +32,10 @@ import { planMemberCooldowns, describeCooldownPlan } from './cooldown';
 import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity, memberLabel, memberRunSettings, memberSearchWindows, unionSourceWindows } from './memberSnapshot';
 import { applyFrozenMemberWindows, buildPreSearchMarker, notePendingStep, preSearchProfileMismatch, readPreSearchMarker, resolvePreSearchRecovery, settlePendingStep } from './preSearchMarker';
 import { coordinatorStartupOfferFor } from './startupOffer';
+import { joinOrStart, laneHolderForLog } from './runStatusView';
 
 const outcome = (status, extra = {}) => ({ status, ...extra });
+const secondsSince = at => (at == null ? 0 : Math.round((Date.now() - at) / 1000));
 // Shown when search-jobs paused the run but could not seal its listings for Solve.
 export const COORDINATOR_SOLVE_UNAVAILABLE_MESSAGE = 'This search paused, but its listings could not be saved for Solve, so Solve will not work on its blocked sources. Use "Finish with listings gathered", or Skip the blocked sources.';
 
@@ -58,11 +60,43 @@ export function useCoordinatorRun({
   const preparingRef = useRef({ memberIds: [], manualAiRunId: null });
   // What the running run froze for its members before preparation, for the pre-search marker below.
   const frozenRunRef = useRef(null);
+  // The Stop on its way, so a second press joins it instead of starting another pause.
+  const stopInFlightRef = useRef(null);
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => () => { stopInFlightRef.current = null; }, []);
+  // When this Coordinator joined the lane's line, for the wait the log reports.
+  const queuedAtRef = useRef(null);
 
   const write = useCallback((patch) => {
     if (patch && typeof patch === 'object' && patch.hubState) hubStateRef.current = patch.hubState;
     updateGlobal(id, patch);
   }, [id, updateGlobal]);
+
+  // A queued run said only "Waiting to run…" and logged nothing, so a run stuck behind another
+  // one looked like nothing was happening. Name the holder once, and the wait when the turn comes.
+  const queueReporter = useCallback(label => ({ position }) => {
+    if (queuedAtRef.current == null) {
+      queuedAtRef.current = Date.now();
+      EventLogger.log(`[JobCoordinator][${id}] Queued behind ${laneHolderForLog(moduleRunQueue.getSnapshot?.(), id, getNode)} (position ${position})`);
+    }
+    write({ hubState: 'queued', queuedModuleRun: { label, position } });
+  }, [getNode, id, moduleRunQueue, write]);
+  const noteLaneGranted = useCallback(() => {
+    if (queuedAtRef.current == null) return;
+    EventLogger.log(`[JobCoordinator][${id}] Lane granted after ${secondsSince(queuedAtRef.current)}s`);
+    queuedAtRef.current = null;
+  }, [id]);
+  // A queued turn that was cancelled rejects with the cancel reason. "Node deleted" is also what
+  // an unmount (reload, canvas switch) or a Stop in the admission window reports; only a real
+  // deletion is logged elsewhere.
+  const noteQueueCancellation = useCallback((error) => {
+    const reason = error?.message;
+    const queueCancel = reason === 'Queued Job Search Coordinator cancelled'
+      || (reason === 'Node deleted' && !isJobWorkflowDeletionPending(id));
+    // Only a turn that actually waited in the queue; a Stop of a queued card already logged it.
+    if (queueCancel && queuedAtRef.current != null) EventLogger.log(`[JobCoordinator][${id}] Lane turn cancelled before start reason="${reason}" waited=${secondsSince(queuedAtRef.current)}s`);
+    queuedAtRef.current = null;
+  }, [id]);
 
   /** Everything this Coordinator ends up with reaches the stream, however it got there. */
   // A run that ends before every platform finished (Stop, or stopping a saved search) leaves the
@@ -460,13 +494,14 @@ export function useCoordinatorRun({
     let lease = null;
     let token = null;
     try {
-      const showQueue = ({ position }) => write({ hubState: 'queued', queuedModuleRun: { label: 'Job search', position } });
+      const showQueue = queueReporter('Job search');
       lease = await moduleRunQueue.acquireModuleRun({
         nodeId: id, kind: 'jobsearch', lane: 'job-search', label: 'Job search',
         onQueued: showQueue,
         onQueueUpdate: showQueue,
         onStart: () => { if (cancelled() || isJobWorkflowDeletionPending(id)) throw new Error('Node deleted'); },
       });
+      noteLaneGranted();
       write({ queuedModuleRun: null });
       const turn = getNode(id)?.data;
       if (!turn || turn.locked || isJobWorkflowDeletionPending(id)) {
@@ -671,6 +706,7 @@ export function useCoordinatorRun({
       }
       return await settleSearch({ result, careerSnapshotId: identity.careerSnapshotId, enabledSourceIds: payload.enabledSourceIds, cancelled });
     } catch (error) {
+      if (!lease) noteQueueCancellation(error);
       if (cancelled() || isNodeDeletedAbort(error)) return outcome('cancelled');
       EventLogger.error(`[JobCoordinator][${id}] Run failed:`, error);
       failRun(error?.message || 'The Coordinator run failed.', priorState);
@@ -686,7 +722,7 @@ export function useCoordinatorRun({
       // A run that ended unfinished (or was refused for a saved one) leaves a checkpoint to offer.
       void refreshResumeOffer();
     }
-  }, [addToast, canvasFilePath, cards, data, epoch, failRun, refreshResumeOffer, releaseTransientState, settleSearch, getEdges, getNode, getNodes, id, moduleRunQueue, operation, prepareMembers, updateGlobal, write, guard, jobRunIdRef]);
+  }, [addToast, canvasFilePath, cards, data, epoch, failRun, refreshResumeOffer, releaseTransientState, settleSearch, getEdges, getNode, getNodes, id, moduleRunQueue, operation, prepareMembers, updateGlobal, write, guard, jobRunIdRef, queueReporter, noteLaneGranted, noteQueueCancellation]);
 
   /**
    * Continue the saved run with the briefs it started with, or finish it with
@@ -725,13 +761,14 @@ export function useCoordinatorRun({
     let lease = null;
     let token = null;
     try {
-      const showQueue = ({ position }) => write({ hubState: 'queued', queuedModuleRun: { label: 'Resume job search', position } });
+      const showQueue = queueReporter('Resume job search');
       lease = await moduleRunQueue.acquireModuleRun({
         nodeId: id, kind: 'jobsearch', lane: 'job-search', label: 'Resume job search',
         onQueued: showQueue,
         onQueueUpdate: showQueue,
         onStart: () => { if (cancelled() || isJobWorkflowDeletionPending(id)) throw new Error('Node deleted'); },
       });
+      noteLaneGranted();
       write({ queuedModuleRun: null });
       // The offer can be replaced while this waits its turn; bind to the saved run as it is now.
       const offer = await window.electronAPI.peekJobRun({ canvasFilePath, nodeId: id });
@@ -839,6 +876,7 @@ export function useCoordinatorRun({
       if (finishReason === 'user-finished-partial' && !cancelled()) resetInFlightSourceCards();
       return settled;
     } catch (error) {
+      if (!lease) noteQueueCancellation(error);
       if (cancelled() || isNodeDeletedAbort(error)) return outcome('cancelled');
       EventLogger.error(`[JobCoordinator][${id}] Resume failed:`, error);
       failRun(error?.message || 'Resuming the saved search failed.', priorState);
@@ -850,7 +888,7 @@ export function useCoordinatorRun({
       releaseTransientState(priorState, cancelled);
       void refreshResumeOffer();
     }
-  }, [addToast, canvasFilePath, cards, data, epoch, failRun, getNode, guard, id, jobRunIdRef, moduleRunQueue, operation, refreshResumeOffer, releaseTransientState, resetInFlightSourceCards, resumeOffer, settleSearch, updateGlobal, write]);
+  }, [addToast, canvasFilePath, cards, data, epoch, failRun, getNode, guard, id, jobRunIdRef, moduleRunQueue, operation, refreshResumeOffer, releaseTransientState, resetInFlightSourceCards, resumeOffer, settleSearch, updateGlobal, write, queueReporter, noteLaneGranted, noteQueueCancellation]);
 
   /**
    * Stop a saved run that gathered no listings. There is nothing to finish with, so its checkpoint
@@ -884,44 +922,64 @@ export function useCoordinatorRun({
     }
   }, [addToast, canvasFilePath, id, refreshResumeOffer, resetInFlightSourceCards, resumeOffer]);
 
-  /** Stop: durable pause on the backend, then back to rest. The saved run stays on disk. */
-  const stop = useCallback(async ({ cause = 'user-stopped' } = {}) => {
-    const live = getNode(id)?.data || {};
-    epoch.bump();
-    if (moduleRunQueue.cancelQueuedRunsOwnedByNode?.(id, 'Queued Job Search Coordinator cancelled')) {
-      write({ queuedModuleRun: null, hubState: live.lastRunSummary ? 'done' : 'empty' });
+  /**
+   * Stop: durable pause on the backend, then back to rest. The saved run stays on disk.
+   * One Stop at a time: a press while one is pending joins it and starts nothing (no epoch
+   * bump, member cancel, authority or IPC), so pressing again while main is slow to answer
+   * does not queue up more pauses behind the first. The slot clears however the Stop ends,
+   * so Stop can be tried again after a refusal.
+   */
+  const stop = useCallback(({ cause = 'user-stopped' } = {}) => {
+    const { promise, joined } = joinOrStart(stopInFlightRef, async () => {
+      const live = getNode(id)?.data || {};
+      epoch.bump();
+      if (moduleRunQueue.cancelQueuedRunsOwnedByNode?.(id, 'Queued Job Search Coordinator cancelled')) {
+        EventLogger.log(`[JobCoordinator][${id}] Stopped while queued cause=${cause} waited=${secondsSince(queuedAtRef.current)}s`);
+        queuedAtRef.current = null;
+        write({ queuedModuleRun: null, hubState: live.lastRunSummary ? 'done' : 'empty' });
+        return { success: true };
+      }
+      // Member preparation runs under each member's own id, which the pause below
+      // does not reach: a manual hand-off there would stay open and hold the AI lane.
+      const preparing = preparingRef.current;
+      if (preparing.memberIds.length > 0 && window.electronAPI?.cancelNodeTaskAndWait) {
+        await Promise.allSettled(preparing.memberIds.map(memberId => (
+          window.electronAPI.cancelNodeTaskAndWait(memberId, cause, preparing.manualAiRunId ? [preparing.manualAiRunId] : [])
+        )));
+      }
+      const authority = operation.authorityFor();
+      let acknowledgement = null;
+      try {
+        acknowledgement = await window.electronAPI?.pauseJobRunAndCancel?.({
+          canvasFilePath, nodeId: id, runId: jobRunIdRef.current || null, cause, operationAuthority: authority,
+        });
+        if (acknowledgement?.settled !== true) throw new Error('The Coordinator did not confirm that its saved work had stopped. Try Stop again.');
+      } catch (error) {
+        EventLogger.error(`[JobCoordinator][${id}] Stop not acknowledged run=${acknowledgement?.runId || jobRunIdRef.current || 'not-yet-assigned'} cause=${cause}:`, error);
+        addToast({ title: 'Stop not confirmed', description: error?.message || 'Try Stop again.', type: 'error' });
+        return { success: false, error: error?.message };
+      }
+      operation.revoke();
+      // The run main paused, as it acknowledged it: a Stop before the run id reached this card still names it.
+      EventLogger.log(`[JobCoordinator][${id}] Stopped run=${acknowledgement?.runId || jobRunIdRef.current || 'not-yet-assigned'} cause=${cause}`);
+      setPrepStatus(null);
+      write({ hubState: live.lastRunSummary ? 'done' : 'empty', queuedModuleRun: null, errorMessage: null });
+      resetInFlightSourceCards();
+      // The stopped run is now a saved one: offer to continue it.
+      void refreshResumeOffer();
       return { success: true };
-    }
-    // Member preparation runs under each member's own id, which the pause below
-    // does not reach: a manual hand-off there would stay open and hold the AI lane.
-    const preparing = preparingRef.current;
-    if (preparing.memberIds.length > 0 && window.electronAPI?.cancelNodeTaskAndWait) {
-      await Promise.allSettled(preparing.memberIds.map(memberId => (
-        window.electronAPI.cancelNodeTaskAndWait(memberId, cause, preparing.manualAiRunId ? [preparing.manualAiRunId] : [])
-      )));
-    }
-    const authority = operation.authorityFor();
-    try {
-      const acknowledgement = await window.electronAPI?.pauseJobRunAndCancel?.({
-        canvasFilePath, nodeId: id, runId: jobRunIdRef.current || null, cause, operationAuthority: authority,
-      });
-      if (acknowledgement?.settled !== true) throw new Error('The Coordinator did not confirm that its saved work had stopped. Try Stop again.');
-    } catch (error) {
-      EventLogger.error(`[JobCoordinator][${id}] Stop not acknowledged run=${jobRunIdRef.current || 'none'} cause=${cause}:`, error);
-      addToast({ title: 'Stop not confirmed', description: error?.message || 'Try Stop again.', type: 'error' });
-      return { success: false, error: error?.message };
-    }
-    operation.revoke();
-    EventLogger.log(`[JobCoordinator][${id}] Stopped run=${jobRunIdRef.current || 'none'} cause=${cause}`);
-    setPrepStatus(null);
-    write({ hubState: live.lastRunSummary ? 'done' : 'empty', queuedModuleRun: null, errorMessage: null });
-    resetInFlightSourceCards();
-    // The stopped run is now a saved one: offer to continue it.
-    void refreshResumeOffer();
-    return { success: true };
+    }, () => { if (!stopInFlightRef.current) setStopping(false); });
+    if (joined) EventLogger.log(`[JobCoordinator][${id}] Stop already in progress; joined it cause=${cause}`);
+    else setStopping(true);
+    return promise;
   }, [addToast, canvasFilePath, epoch, getNode, id, moduleRunQueue, operation, refreshResumeOffer, resetInFlightSourceCards, write, jobRunIdRef]);
 
-  /** Quit: a Coordinator holding a run pauses it durably, like a Job Search card does. */
+  /**
+   * Quit: a Coordinator holding a run pauses it durably, like a Job Search card does.
+   * A quit during a user's Stop joins that same pause rather than racing a second one
+   * against it. If the joined Stop was not acknowledged, quit tries its own once, so a
+   * refused user Stop does not by itself fail the quit.
+   */
   const pauseForQuit = useCallback(async (options = {}) => {
     const disposition = coordinatorQuitDisposition({
       active: guard.active || admissionRef.current,
@@ -929,7 +987,9 @@ export function useCoordinatorRun({
       forceSavedRecovery: options?.forceSavedRecovery === true,
     });
     if (disposition === 'idle') return { success: true, idle: true };
-    const result = await stop({ cause: 'app-quit' });
+    const joined = stopInFlightRef.current != null;
+    let result = await stop({ cause: 'app-quit' });
+    if (joined && result?.success !== true) result = await stop({ cause: 'app-quit' });
     return result?.success === true ? { success: true } : { success: false, error: result?.error };
   }, [guard, stop]);
 
@@ -944,7 +1004,7 @@ export function useCoordinatorRun({
 
   return {
     syncRefsFromNode,
-    run, stop, resumeRun, discardEmptySavedRun, pauseForQuit, resumeOffer, startupOffer, refreshResumeOffer, finishRun, finishRunRef, guard, prepStatus,
+    run, stop, stopping, resumeRun, discardEmptySavedRun, pauseForQuit, resumeOffer, startupOffer, refreshResumeOffer, finishRun, finishRunRef, guard, prepStatus,
     refs: { scrapeWarningsRef, pendingJobsRef, gatheredCountRef, jobRunIdRef, hubStateRef, warningOverridesRef, skippedDuringSearchRef },
     sendListings,
   };

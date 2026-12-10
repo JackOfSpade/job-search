@@ -8,7 +8,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { CAREER_CONVERGENCE_CATEGORIES, sanitizeCareerConvergenceRound, getJobsBoardTelemetryForReport, getJobsCareerCompilationForReport, getJobsResumeAttributionForReport, getJobsSourceRunHistoryForReport, getJobsTelemetryForReport, getJobsTelemetryHubCountForReport } from '../jobs/telemetry.js';
-import { getCurrentRequestJobAnalysisPaths, listDescriptionRecoveryCheckpointsSync, restoreJobAnalysisSnapshotAfterRead } from '../jobs/analysisStore.js';
+import { CANCEL_CAUSE_LABELS, getCurrentRequestJobAnalysisPaths, listDescriptionRecoveryCheckpointsSync, restoreJobAnalysisSnapshotAfterRead } from '../jobs/analysisStore.js';
 import { JOB_DESCRIPTION_EVIDENCE_MIN_CHARS } from '../jobs/sourceRules.js';
 import { getNonApiAiHandoffLifecycleSnapshot, SAFE_NON_API_AI_CANCEL_CAUSES, SAFE_NON_API_AI_LOG_ERROR_CODES, SAFE_VALIDATION_DIAGNOSTIC_REASONS } from '../nonApiAi.js';
 import { callReportSource } from '../reportSources.js';
@@ -22,7 +22,10 @@ import { JOB_SEARCH_TEST_MODE } from '../../../src/utils/jobSourceScope.js';
 import { isGoogleJobsInternalUrl } from '../../../src/utils/jobListingUrl.js';
 import { ago, closeReportDiagnostic, modelTag, pipelineScope, formatAge, projectReportDiagnostic, reportCorrelationDigest, redactReportLocalPathsInText, redactReportOpaqueIds, redactReportPath, reportBrowserBuildLabel, redactReportUrl, redactReportUrlsInText } from './helpers.js';
 import { buildApplicationOutputMarkdown } from './applicationOutput.js';
+import * as jobListingStreamModule from '../jobListingStream.js';
+import { bigQueryTimings } from '../../bigquery/bigQueryTimings.js';
 import { boardCapacityReportLine } from './boardCapacityLines.js';
+import { boardIntakeBacklogTerm, boardIntakeExtraTerms } from './boardIntakeLines.js';
 import { classifyUnparseableSalary, hasMojibake, mojibakeExcerpt } from './jobQualityChecks.js';
 // The real annualizer the app buckets jobs with (JobSearchNode's Job Tree +
 // dev/electron/ipc/jobs.js both use it) — imported directly rather than
@@ -862,6 +865,21 @@ function readArtifactReceiptSnapshot(artifact) {
     return { exists: true, invalid: true, ownershipMismatch: true };
   }
   return receiptSnapshotFromRaw(parsed.value);
+}
+
+// The saved run of one hub, when it is exactly `runId` and the user paused it (Stop keeps the manifest with a
+// manual disposition for Resume). Used only to tell a user pause stamped `aborted` from a discarded run.
+function ownerManualPauseManifest(canvasFilePath, ownerId, runId) {
+  const owner = safeOwnerId(ownerId);
+  const run = recordedRunToken(runId);
+  if (!canvasFilePath || !owner || !run) return null;
+  const scope = jobRunPathScopeForCanvas(canvasFilePath, owner);
+  if (!scope?.ownerHash) return null;
+  const manifest = parseRecoveryJson(path.join(scope.dir, `${scope.base}.jobs-run.${scope.canvasHash}.${scope.ownerHash}.json`));
+  const value = manifest?.value;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (receiptIdentifier(value.inputs?.nodeId, '') !== owner || recordedRunToken(value.runId) !== run || value.recoveryDisposition !== 'manual') return null;
+  return { stage: receiptIdentifier(value.stage, 'unknown') };
 }
 
 function readReceiptForCurrentHubs(canvasFilePath, currentJobHubIds, preferredOwner = null, activePreferredOwner = false, preferredRunId = null) {
@@ -3175,6 +3193,15 @@ export function buildJobCompletionAssessment(
   // source hub get a chance to seed the same lookup — see
   // boardResolvedSourceHubId's comment for the incident this recovers.
   const boardResolvedOwner = telemetry?.nodeId ? null : boardResolvedSourceHubId(jobBoardStates);
+  // A run the user paused has no terminal receipt yet, so the hub's older receipt must not stand in for it
+  // (report 2026-12-09 headlined that substitution as "run tokens disagree"). A pause is stamped
+  // `paused-by-user`; one stamped `aborted` counts only when the same hub kept this run's manifest as a manual pause.
+  const livePhase = String(telemetry?.pipeline?.phase || '').toLowerCase();
+  const pausedManifest = livePhase === 'aborted' && telemetry?.nodeId && canvasFilePath
+    ? (() => { try { return ownerManualPauseManifest(canvasFilePath, telemetry.nodeId, telemetry?.pipeline?.runId); } catch { return null; } })()
+    : null;
+  const livePausedByUser = !!telemetry?.nodeId && !!recordedRunToken(telemetry?.pipeline?.runId)
+    && (livePhase === 'paused-by-user' || !!pausedManifest);
   const receiptState = canvasFilePath
     ? readReceiptForCurrentHubs(
       canvasFilePath,
@@ -3183,7 +3210,7 @@ export function buildJobCompletionAssessment(
       // A run paused for Login/Solve/Skip is stamped active:false but is not
       // terminal; it is still the live owner, so an older receipt from the same
       // hub must not stand in for it.
-      telemetry?.pipeline?.active === true || telemetry?.pipeline?.phase === 'sources-blocked',
+      telemetry?.pipeline?.active === true || telemetry?.pipeline?.phase === 'sources-blocked' || livePausedByUser,
       telemetry?.pipeline?.runId || null,
     )
     : { exists: false };
@@ -4041,6 +4068,15 @@ ${scoreReadyDiffLine}- Reanalysis scoring: ${completion ? `input ${completionInp
     // tokens must identify the same run before calling it VERIFIED.
     && runTokens.length >= 2 && distinctRunTokens.length === 1;
   const searchVerified = requiredFactsPresent && gaps.length === 0;
+  // A paused run is unfinished by design: its live stage and missing receipt are what a pause is, not doubts.
+  // Other gaps are still printed after the headline.
+  const pausedRun = livePausedByUser && !foreignLiveRun && !receiptCompleted;
+  const stoppedIn = typeof telemetry?.pipeline?.stoppedInPhase === 'string' && /^[a-z][a-z-]{0,39}$/u.test(telemetry.pipeline.stoppedInPhase)
+    ? telemetry.pipeline.stoppedInPhase : null;
+  const pausedRunStage = stoppedIn || pausedManifest?.stage || 'unknown';
+  const pausedOtherGaps = pausedRun
+    ? gaps.filter(gap => !gap.startsWith('live search stage is ') && gap !== 'the selected live run has not recorded a terminal receipt')
+    : [];
   // Everything downstream of the gather can reconcile perfectly while the
   // gather itself was partial, so the green verdict states which of the two it
   // actually proved rather than implying both.
@@ -4111,6 +4147,8 @@ ${scoreReadyDiffLine}- Reanalysis scoring: ${completion ? `input ${completionInp
       : `✅ **VERIFIED COMPLETE** — every reconciled stage agrees.${coverageQualifier}${historyQualifier}${boardClearQualifier}`
     : durableOutputOnly
       ? `✅ **DURABLE OUTPUT COMPLETE** — a cleanup-cleared terminal receipt and the same-run, same-canvas, current-hub saved score-ready snapshot agree.${snapshot?.metadataOnly ? ' The saved snapshot was verified from ownership/count metadata only; its job payload was not inspected.' : ''}${receiptScoring ? ' The receipt also retains matching final scoring counters.' : ''}${durableCollectionShortfallQualifier}${acceptedLimitationQualifier}${regionUnverifiedQualifier}${countrySkippedQualifier}${boardConsumptionQualifier}${boardClearQualifier} Live search/scoring telemetry ${foreignLiveRun ? 'for this run was replaced in-process when a later run started on another hub' : telemetryAmbiguity ? `is not attributable — ${telemetryAmbiguity}` : 'was not retained after restart'}; taxonomy and Job Board consumption are assessed separately below, and this does not verify gather coverage.`
+    : pausedRun
+      ? `⏸️ **PAUSED** — run \`${reportOpaqueIdentifier(telemetry.pipeline.runId)}\` was paused by you at stage \`${pausedRunStage}\` before it finished (no terminal receipt yet; Resume is offered).${pausedOtherGaps.length ? ` Not reconciled while paused: ${redactReportOpaqueIds(pausedOtherGaps.join('; '))}.` : ''}`
     : noRunToReconcile && gaps.length === 1 && !pipelinePhase && searchKept == null && scored == null && !taxonomy
       ? `ℹ️ **NO RUN TO RECONCILE** — no Job Search stage was recorded in this app process, and no saved score-ready snapshot file exists for any current Job Search card (cleared, replaced, or never kept; a card can still hold results of its own, see Node Diagnostics, and an unfinished run is listed under Job Recovery Diagnostics). The ${receiptState.count || 2} retained terminal receipts describe earlier runs; each is listed in Job Recovery Diagnostics. A Board search that ended without scraping is recorded in Event History, not here.`
     : `⚠️ **INDETERMINATE** — ${gaps.length ? redactReportOpaqueIds(gaps.join('; ')) : 'one or more completion facts were not retained'}.`;
@@ -5687,6 +5725,57 @@ export function formatSourceEvent(event) {
   return `${status}${code}@+${start}s${span}${repeats}${detail}`;
 }
 
+const CANCEL_CAUSE_LABEL_SET = new Set(Object.values(CANCEL_CAUSE_LABELS));
+
+const RUN_START_STEP_NAME = /^[a-z][a-z-]{0,39}$/u;
+const RUN_START_STEP_OUTCOMES = new Set(['done', 'abandoned-on-pause', 'failed']);
+const utcClock = (at, withMs = true) => {
+  try { return new Date(at).toISOString().slice(11, withMs ? 23 : 19); } catch { return '—'; }
+};
+
+/**
+ * The run-start steps main stamps on the live pipeline (`startSteps`): when each began and how long it took,
+ * so a run that sat before dispatching any source says which step held it. A step still waiting at report
+ * time says so with its age. A step over 1 s names the BigQuery queries that ran during it (the query
+ * timings carry their start and store), which is how a 84 s lazy day-file fetch behind the listing stream's
+ * first write shows up. Fixed codes, times and counts only.
+ */
+export function runStartStepLines(steps, { now = Date.now(), queries = null } = {}) {
+  const list = (Array.isArray(steps) ? steps : [])
+    .filter(step => step && typeof step.name === 'string' && RUN_START_STEP_NAME.test(step.name) && Number.isFinite(step.at) && step.at > 0)
+    .slice(0, 16);
+  if (list.length === 0) return [];
+  const runs = Array.isArray(queries) ? queries : (() => { try { return bigQueryTimings().queries; } catch { return []; } })();
+  const parts = [];
+  const overlaps = [];
+  for (const step of list) {
+    const ms = Number.isFinite(step.ms) ? Math.max(0, Math.round(step.ms)) : null;
+    const outcome = RUN_START_STEP_OUTCOMES.has(step.outcome) && step.outcome !== 'done' ? ` (${step.outcome})` : '';
+    parts.push(ms === null
+      ? `⏳ ${step.name} still waiting since ${utcClock(step.at, false)} (${Math.max(0, Math.round((now - step.at) / 1000))} s at report time)${outcome}`
+      : `${utcClock(step.at)} ${step.name} ${ms} ms${outcome}`);
+    const end = ms === null ? now : step.at + ms;
+    if (end - step.at <= 1000) continue;
+    const during = runs.filter(run => Number.isFinite(run?.startedAt) && Number.isFinite(run?.ms)
+      && run.startedAt < end && run.startedAt + run.ms > step.at);
+    if (during.length === 0) continue;
+    const named = during.slice(0, 6).map(run => `BigQuery ${run.tag || 'query'}${run.store ? ` on ${run.store}` : ''} ${run.ms} ms${run.ok === false ? ' (failed)' : ''}`);
+    overlaps.push(`  - During \`${step.name}\`: ${named.join(' · ')}${during.length > 6 ? ` · ${during.length - 6} more` : ''}`);
+  }
+  return [`- Run-start steps (UTC start · duration): ${parts.join(' · ')}`, ...overlaps];
+}
+
+/** What this process's listing-stream writes wait on now (jobListingStream.js), when that module can say. */
+export function listingStreamWriteStateLine(getState = jobListingStreamModule.jobListingStreamWriteState) {
+  if (typeof getState !== 'function') return [];
+  let state = null;
+  try { state = getState(); } catch { return []; }
+  const queued = Number.isFinite(state?.queued) ? Math.max(0, Math.round(state.queued)) : null;
+  if (queued === null) return [];
+  const since = Number.isFinite(state?.waitingSince) ? ` · waiting on BigQuery since ${utcClock(state.waitingSince, false)}` : ' · not waiting on BigQuery';
+  return [`- Listing stream writes: ${queued} queued${since}`];
+}
+
 export function formatPipelineState(pipeline = {}) {
   if (pipeline.active) return '🔄 active';
   const phase = String(pipeline.phase || '').toLowerCase();
@@ -5708,7 +5797,11 @@ export function formatPipelineState(pipeline = {}) {
     ].filter(Boolean);
     return notes.length > 0 ? `✅ complete (${notes.join('; ')})` : '✅ complete';
   }
-  if (phase === 'paused-by-user') return '⏸️ paused and saved';
+  if (phase === 'paused-by-user') {
+    // A user's Stop keeps the checkpoint for Resume; it is not a cancellation.
+    const stoppedIn = typeof pipeline.stoppedInPhase === 'string' && /^[a-z][a-z-]{0,39}$/u.test(pipeline.stoppedInPhase) ? pipeline.stoppedInPhase : null;
+    return `⏸️ paused by you${stoppedIn ? ` (stopped during ${stoppedIn})` : ''}`;
+  }
   if (phase === 'aborted' || phase === 'cancelled') return '⏹️ cancelled';
   if (phase.includes('fail') || phase === 'error') return '❌ failed';
   return '⚠️ stopped';
@@ -6477,9 +6570,13 @@ function boardWorkTelemetryLines(records, ownership = {}) {
       const trimmedTerm = nonnegativeCount(intake.heldBodyTrimmed) == null ? '' : `; ${count(intake.heldBodyTrimmed)} with their text kept only in BigQuery (${count(intake.heldBodyUnavailable)} of them could not be fetched back)`;
       const held = `held: ${count(intake.heldScored)} scored, ${count(intake.heldFiltered)} filtered, ${count(intake.heldWaiting)} waiting for a description, ${count(intake.heldUnscored)} unscored${trimmedTerm}`;
       const results = `read ${count(intake.read)} · unchanged ${count(intake.unchanged)} · scored ${count(intake.scored)} · filtered ${count(intake.filtered)} · wrong role ${count(intake.role)} · waiting ${count(intake.waiting)} · unscored ${count(intake.unscored)} · already seen ${count(intake.seen)} · applied ${count(intake.applied)} · deleted ${count(intake.deleted)} · other language ${count(intake.language)}${settingsTerm}`;
+      // Withdrawn, shown cards judged again and the strict preferences that filtered listings (ids only); older records leave them out.
+      const extra = intake.running || intake.stopped || intake.error ? '' : boardIntakeExtraTerms(intake).map(term => ` · ${term}`).join('');
+      // A step with no backlog answer of its own (running, stopped, failed) prints the last finished step's, with its age.
+      const backlog = boardIntakeBacklogTerm(intake);
       lines.push(intake.running
-        ? `  - Listing intake: a step has been running since ${at(intake.startedAt)}${intake.reevaluation ? ' (judging held listings again)' : ''}. ${held}.`
-        : `  - Listing intake${ago(intake.ts)}${intake.reevaluation ? ' (judging held listings again)' : ''}: ${intake.stopped ? `stopped before it finished (${intake.stopCause || 'cancelled'}); not a failure` : intake.error ? `failed (${intake.errorCode || 'OTHER'})` : `${results} · took ${count(intake.durationMs)} ms`} · ${intake.caughtUp == null ? 'backlog not recorded' : intake.caughtUp ? 'caught up with the saved listings' : '⚠️ more saved listings still to read'} · newest search status ${at(intake.newestStatusAt)}. ${held}.`);
+        ? `  - Listing intake: a step has been running since ${at(intake.startedAt)}${intake.reevaluation ? ' (judging held listings again)' : ''} · ${backlog}. ${held}.`
+        : `  - Listing intake${ago(intake.ts)}${intake.reevaluation ? ' (judging held listings again)' : ''}: ${intake.stopped ? `stopped before it finished (${intake.stopCause || 'cancelled'}); not a failure` : intake.error ? `failed (${intake.errorCode || 'OTHER'})` : `${results}${extra} · took ${count(intake.durationMs)} ms`} · ${backlog}. ${held}.`);
       // Older records have no capacity: nothing is printed for them.
       const capacityLine = boardCapacityReportLine(intake.capacity);
       if (capacityLine) lines.push(capacityLine);
@@ -6497,7 +6594,12 @@ function boardWorkTelemetryLines(records, ownership = {}) {
     if (compensation) lines.push(`  - Compensation${ago(compensation.ts)}: input ${count(compensation.scoredInput)} · eligible ${count(compensation.eligible)} · assessed ${count(compensation.assessed)} · researched cohorts ${count(compensation.researched)} · failed cohorts ${count(compensation.failedCohorts)}${compensationSkipDetail(compensation)}.`);
     if (compensation) lines.push(...boardCompensationDetailLines(compensation));
     const research = record.research;
-    if (research) lines.push(`  - Research gate${ago(research.ts)}: at or above ${count(research.minFitScore)}: ${count(research.eligible)} of ${count(research.total)} · skipped below fit ${count(research.skippedBelowFit)} · skipped unscored ${count(research.skippedUnscored)} · official lookups ${count(research.officialLookups)} · official duplicates removed ${count(research.officialDuplicatesDropped)} · closed removed ${count(research.closedDropped)} · below-fit closed removed ${count(research.belowFitClosedDropped)} · listings rechecked ${count(research.livenessRechecked)} of ${count(research.livenessVisited)} visited, ${count(research.livenessStillPending)} still pending · rescored ${count(research.rescoreAttempted)} (changed ${count(research.rescoreChanged)}, fell below ${count(research.rescoreFellBelow)}, failed ${count(research.rescoreFailed)}) · company research ${count(research.preferenceRequests)} request(s) for ${count(research.preferenceRows)} job(s), ${count(research.preferenceFiltered)} removed by preferences, ${count(research.preferenceReused)} still removed by earlier research, ${count(research.preferenceFailed)} failed${research.error ? ` · error ${research.errorCode || 'OTHER'}` : ''}`);
+    // Removals by the strict rule that conflicted: ids and categories only, never the rule's wording. Older records have none.
+    const researchRules = research?.preferenceByRule && typeof research.preferenceByRule === 'object' ? Object.entries(research.preferenceByRule)
+      .filter(([id, entry]) => /^(?:(?:strict|soft)-\d{1,3}(?:-\d{1,3})?|rule-[a-f0-9]{8})$/u.test(id) && Number.isSafeInteger(entry?.count) && entry.count > 0)
+      .sort(([a, x], [b, y]) => y.count - x.count || (a < b ? -1 : 1)).slice(0, 5)
+      .map(([id, entry]) => `${id} (${/^[a-z]{1,20}$/u.test(entry.category || '') ? entry.category : 'other'}) ${count(entry.count)}`).join(', ') : '';
+    if (research) lines.push(`  - Research gate${ago(research.ts)}: at or above ${count(research.minFitScore)}: ${count(research.eligible)} of ${count(research.total)} · skipped below fit ${count(research.skippedBelowFit)} · skipped unscored ${count(research.skippedUnscored)} · official lookups ${count(research.officialLookups)} · official duplicates removed ${count(research.officialDuplicatesDropped)} · closed removed ${count(research.closedDropped)} · below-fit closed removed ${count(research.belowFitClosedDropped)} · listings rechecked ${count(research.livenessRechecked)} of ${count(research.livenessVisited)} visited, ${count(research.livenessStillPending)} still pending · rescored ${count(research.rescoreAttempted)} (changed ${count(research.rescoreChanged)}, fell below ${count(research.rescoreFellBelow)}, failed ${count(research.rescoreFailed)}) · company research ${count(research.preferenceRequests)} request(s) for ${count(research.preferenceRows)} job(s), ${count(research.preferenceFiltered)} removed by preferences, ${count(research.preferenceReused)} still removed by earlier research${Number.isSafeInteger(research.preferenceReusedOlder) && research.preferenceReusedOlder > 0 ? ` (${count(research.preferenceReusedOlder)} older than ${count(research.preferenceReusedOlderThanDays)} days)` : ''}, ${count(research.preferenceFailed)} failed${researchRules ? ` · removed by rule: ${researchRules}` : ''}${research.error ? ` · error ${research.errorCode || 'OTHER'}` : ''}`);
     const history = record.history?.boardDisplay;
     if (history) lines.push(`  - Seen-history${ago(history.ts)}: ${history.error ? 'failed' : history.skipped ? 'deferred' : 'recorded'} · input ${count(history.input)} · eligible rows ${count(history.eligible)} · newly staged rows ${count(history.staged)} · committed rows ${count(history.written)}${seenHistoryGap(history)}. Staged rows remain unseen until source deletion or its next scrape.`);
   }
@@ -6794,8 +6896,13 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
       }[p.profileInputMode] || String(p.profileInputMode || 'career-input mode not recorded');
       lines.push(`- Trigger: **${runOriginLabel}** · ${profileInputLabel}`);
     }
-    if (typeof p.stoppedInPhase === 'string' && /^[a-z][a-z-]{0,39}$/u.test(p.stoppedInPhase)) lines.push(`- Stopped during: **${p.stoppedInPhase}**`);
-    if (p.error) lines.push(`- Last stage error: \`${closeReportDiagnostic(p.error, 'recorded')}\``);
+    lines.push(...runStartStepLines(p.startSteps));
+    lines.push(...listingStreamWriteStateLine());
+    // A user pause names its stopped-during stage in the state label above.
+    if (typeof p.stoppedInPhase === 'string' && /^[a-z][a-z-]{0,39}$/u.test(p.stoppedInPhase) && String(p.phase || '').toLowerCase() !== 'paused-by-user') lines.push(`- Stopped during: **${p.stoppedInPhase}**`);
+    // The fixed cancel-cause labels are app text, not error prose, so they print as they are; anything else
+    // (provider or runtime text) stays withheld. Exact equality only: a label inside other text is not one.
+    if (p.error) lines.push(`- Last stage error: \`${typeof p.error === 'string' && CANCEL_CAUSE_LABEL_SET.has(p.error) ? p.error : closeReportDiagnostic(p.error, 'recorded')}\``);
     if (Array.isArray(p.pendingSources) && p.pendingSources.length > 0) {
       lines.push(`- Pending source(s): ${p.pendingSources.map(sourceId => `\`${sourceId}\``).join(', ')}${p.lastSource ? ` · last progress from \`${p.lastSource}\`` : ''}`);
       lines.push('- Active source progress (status@+s from search start):');
@@ -6819,7 +6926,18 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
   if (hasSourceRunHistory) {
     lines.push('### Source Scheduling & Throttle History');
     lines.push('- Last 3 retained runs per source (current canvas hubs only); timing and terminal state describe the initial dispatched attempt, so a same-run Solve completion is not folded into runtime:');
+    // A run the user paused (or that was discarded) before any of its sources was dispatched: each of its
+    // sources has no dispatch because the run stopped, not because one source queued behind another
+    // (report 2026-12-09, a run held 87 s at start and then paused).
+    const stoppedPhase = String(t.pipeline?.phase || '').toLowerCase();
+    const stoppedRunId = t.pipeline && t.pipeline.active !== true && ['paused-by-user', 'aborted', 'cancelled'].includes(stoppedPhase)
+      ? String(t.pipeline.runId || '') || null
+      : null;
     for (const owner of sourceRunHistoryOwners) {
+      const ownerRecords = (owner.history || []).flatMap(entry => (Array.isArray(entry?.records) ? entry.records : []));
+      const stoppedBeforeDispatch = !!stoppedRunId
+        && ownerRecords.some(record => record?.runId === stoppedRunId)
+        && !ownerRecords.some(record => record?.runId === stoppedRunId && record?.dispatchedAt);
       for (const { sourceId, records } of owner.history || []) {
         const bounded = Array.isArray(records) ? records.slice(-3) : [];
         if (bounded.length === 0) continue;
@@ -6833,7 +6951,13 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
           // dispatch, so the line says what is recorded, not that it is idle.
           const terminal = record?.terminalStatus
             ? ` → ${record.terminalStatus}`
-            : (record?.dispatchedAt ? ' → active/unknown' : ' → no dispatch recorded (queued behind another source, or started on a path that records none)');
+            : record?.dispatchedAt
+              ? ' → active/unknown'
+              : stoppedRunId && record?.runId === stoppedRunId
+                ? (stoppedBeforeDispatch
+                  ? ` → stopped before any source was dispatched (run ${stoppedPhase === 'paused-by-user' ? 'paused by you' : stoppedPhase})`
+                  : ` → not dispatched before the run stopped (${stoppedPhase === 'paused-by-user' ? 'paused by you' : stoppedPhase})`)
+                : ' → no dispatch recorded (queued behind another source, or started on a path that records none)';
           const throttle = record?.throttle || record?.warning;
           const warningText = throttle
             ? ` · ⚠️ ${historyReportValue(throttle.code, 'warning', 80)}/${historyReportValue(throttle.severity, 'unknown', 32)}`
@@ -6875,6 +6999,19 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
           const unrecognised = boundedPasses.length - retained.length;
           lines.push(`    - Solve passes (run \`${reportCorrelationDigest(record?.runId || 'unknown')}\`): ${total} recorded · ${retained.length} rendered${olderTrimmed > 0 ? ` · oldest ${olderTrimmed} not retained` : ''}${unrecognised > 0 ? ` · ⚠️ ${unrecognised} carried an outcome this report does not recognise and ${unrecognised === 1 ? 'is' : 'are'} not rendered` : ''}${olderTrimmed === 0 && unrecognised === 0 ? ' (all retained)' : ''}.`);
           for (const pass of retained) lines.push(`      - ${pass}`);
+        }
+      }
+      // A selected source the run never announced has no record above, so the list silently came up one short
+      // (report 2026-12-09: 8 of 9, `indeed` absent because the run paused before reaching it). Name it.
+      const intent = t.searchIntent;
+      const intentRunId = typeof intent?.runId === 'string' ? intent.runId : null;
+      if (intentRunId && owner.nodeId === t.nodeId && intentRunId === String(t.pipeline?.runId || '') && Array.isArray(intent.selectedSourceIds)) {
+        const recorded = new Set((owner.history || []).filter(entry => (entry?.records || []).some(record => record?.runId === intentRunId)).map(entry => entry.sourceId));
+        const missing = intent.selectedSourceIds.filter(id => typeof id === 'string' && /^[a-z][a-z0-9-]{0,63}$/u.test(id) && !recorded.has(id)).slice(0, 12);
+        if (missing.length > 0) {
+          // A live run announces its queued sources later: only a stopped or ended run "never" announced them.
+          const never = t.pipeline?.active === true ? 'selected, not announced yet' : 'selected but never announced (no record)';
+          lines.push(`  - hub \`${reportCorrelationDigest(owner.nodeId)}\` run \`${reportCorrelationDigest(intentRunId)}\`: ${never}: ${missing.map(id => `\`${id}\``).join(', ')}`);
         }
       }
     }

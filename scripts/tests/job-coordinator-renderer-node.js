@@ -55,6 +55,10 @@ import { admitCoordinatorMembers } from '../../apps/job-search/src/nodes/jobcoor
 import {
   buildSavingsView, formatMinutes, savingsShouldShow, SAVINGS_HINT_TEXT,
 } from '../../apps/job-search/src/nodes/jobcoordinator/savingsView.js';
+import {
+  describeLaneWait, doneSummaryIsFromEarlierRun, joinOrStart, laneHolderForLog, laneWaitText,
+} from '../../apps/job-search/src/nodes/jobcoordinator/runStatusView.js';
+import { createModuleRunQueue } from '../../shared/src/utils/moduleRunQueue.js';
 
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
 const A = 'a'.repeat(64);
@@ -773,6 +777,111 @@ export default [
       const effect = node.slice(effectStart, effectEnd);
       assert.ok(effect.includes('clearRestingRunCards(getNode(id)?.data)') && effect.includes('}, COORDINATOR_CLEAN_CARD_DISMISS_GRACE_MS);') && effect.includes('return () => clearTimeout(timer);'),
         'the saved state is read again when the grace ends, and a state change cancels it');
+    },
+  },
+  // ───────── bug report 2026-12-09: Stop pressed ten times, a silent queued run, an old summary over a paused run ─────────
+  {
+    name: 'stop single-flight: presses while a Stop is pending join it and start nothing; the slot clears on success, refusal and throw',
+    async run() {
+      const ref = { current: null };
+      let starts = 0;
+      let settles = 0;
+      let release;
+      const start = () => { starts += 1; return new Promise((resolve) => { release = resolve; }); };
+      const first = joinOrStart(ref, start, () => { settles += 1; });
+      const presses = Array.from({ length: 9 }, () => joinOrStart(ref, start));
+      assert.equal(starts, 1, 'the work runs once');
+      assert.equal(first.joined, false);
+      assert.ok(presses.every(press => press.joined && press.promise === first.promise), 'every later press gets the same promise');
+      release({ success: true });
+      assert.deepEqual(await Promise.all(presses.map(press => press.promise)), Array(9).fill({ success: true }));
+      assert.equal(ref.current, null, 'cleared once settled');
+      assert.equal(settles, 1);
+      // A refused Stop (settled:false comes back as success:false) clears too, so Stop can be retried.
+      const refused = joinOrStart(ref, async () => ({ success: false }));
+      assert.deepEqual(await refused.promise, { success: false });
+      assert.equal(ref.current, null);
+      // A thrown start (sync or async) rejects every joined caller and still clears.
+      const thrown = joinOrStart(ref, () => { throw new Error('boom'); });
+      await assert.rejects(thrown.promise, /boom/);
+      assert.equal(ref.current, null);
+      const rejected = joinOrStart(ref, async () => { throw new Error('later'); });
+      const joined = joinOrStart(ref, start);
+      assert.equal(joined.promise, rejected.promise);
+      await assert.rejects(joined.promise, /later/);
+      assert.equal(ref.current, null);
+      const retry = joinOrStart(ref, async () => 'again');
+      assert.equal(retry.joined, false);
+      assert.equal(await retry.promise, 'again');
+    },
+  },
+  {
+    name: 'stop: the hook joins before any work and logs the acknowledged run id; pauseForQuit shares a pending Stop and retries once',
+    async run() {
+      const run = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js', 'utf8');
+      const stopFn = run.slice(run.indexOf('const stop = useCallback('), run.indexOf('const pauseForQuit = useCallback('));
+      const joinAt = stopFn.indexOf('joinOrStart(stopInFlightRef, async () => {');
+      assert.ok(joinAt > 0, 'stop goes through the single-flight slot');
+      for (const work of ['epoch.bump()', 'cancelQueuedRunsOwnedByNode', 'cancelNodeTaskAndWait', 'operation.authorityFor()', 'pauseJobRunAndCancel']) {
+        assert.ok(stopFn.indexOf(work) > joinAt, `${work} runs only inside the single-flight start`);
+      }
+      assert.ok(stopFn.includes('Stopped while queued cause=${cause} waited='));
+      const quit = run.slice(run.indexOf('const pauseForQuit = useCallback('), run.indexOf('const syncRefsFromNode'));
+      assert.ok(quit.includes('const joined = stopInFlightRef.current != null;'));
+      assert.ok(quit.includes("if (joined && result?.success !== true) result = await stop({ cause: 'app-quit' });"));
+    },
+  },
+  {
+    name: 'queued Coordinator: the card names the lane holder and position from the live queue, and the log names the holder',
+    async run() {
+      const queue = createModuleRunQueue();
+      const nodes = {
+        c1: { id: 'c1', type: 'jobcoordinator', data: { label: 'Toronto analysts' } },
+        c2: { id: 'c2', type: 'jobcoordinator', data: {} },
+        h1: { id: 'h1', type: 'jobhub', data: { resolvedRoles: ['Nurse'], preferredLocation: 'Ottawa' } },
+      };
+      const getNode = nodeId => nodes[nodeId];
+      const holder = await queue.acquireModuleRun({ nodeId: 'c1', kind: 'jobsearch', lane: 'job-search', label: 'Job search' });
+      const positions = [];
+      const waiting = queue.acquireModuleRun({ nodeId: 'c2', kind: 'jobsearch', lane: 'job-search', label: 'Job search', onQueued: ({ position }) => positions.push(position) });
+      assert.deepEqual(positions, [1]);
+      const wait = describeLaneWait({ snapshot: queue.getSnapshot(), nodeId: 'c2', getNode });
+      assert.deepEqual(wait, { position: 1, holderNodeId: 'c1', holderLabel: 'Toronto analysts' });
+      assert.equal(laneWaitText(wait), 'Waiting for Toronto analysts to finish · position 1');
+      assert.equal(laneHolderForLog(queue.getSnapshot(), 'c2', getNode), 'Toronto analysts (c1)');
+      assert.equal(describeLaneWait({ snapshot: queue.getSnapshot(), nodeId: 'c1', getNode }), null, 'the holder is not waiting');
+      assert.equal(laneWaitText(null), 'Waiting to run...');
+      assert.equal(laneWaitText({ position: 2, holderLabel: null }), 'Waiting to run · position 2');
+      // A Job Search holder is named by its brief; an unknown node by the queue entry's own label.
+      assert.equal(describeLaneWait({ snapshot: { lanes: { 'job-search': { active: { nodeId: 'h1', label: 'Scan' }, queued: [{ nodeId: 'c2', position: 3 }] } } }, nodeId: 'c2', getNode }).holderLabel, 'Nurse · Ottawa');
+      assert.equal(describeLaneWait({ snapshot: { lanes: { 'job-search': { active: { nodeId: 'gone', label: 'Scan Job Search' }, queued: [{ nodeId: 'c2', position: 1 }] } } }, nodeId: 'c2', getNode }).holderLabel, 'Scan Job Search');
+      // Stop while queued: the run is rejected with the cancel reason and the lane moves on.
+      assert.equal(queue.cancelQueuedRunsOwnedByNode('c2', 'Queued Job Search Coordinator cancelled'), 1);
+      await assert.rejects(waiting, /Queued Job Search Coordinator cancelled/);
+      assert.equal(describeLaneWait({ snapshot: queue.getSnapshot(), nodeId: 'c2', getNode }), null);
+      holder.release();
+      const run = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js', 'utf8');
+      assert.equal(run.split('noteLaneGranted();').length - 1, 2, 'run and resume both log the granted turn');
+      assert.equal(run.split('if (!lease) noteQueueCancellation(error);').length - 1, 2, 'run and resume both log a cancelled turn');
+      const node = fs.readFileSync('apps/job-search/src/nodes/JobCoordinatorNode.jsx', 'utf8');
+      assert.ok(node.includes('describeLaneWait({ snapshot: moduleRunQueue.snapshot, nodeId: id, getNode })'));
+      assert.ok(!/queuedModuleRun: \{[^}]*holder/.test(run), 'the holder is never saved on the node');
+    },
+  },
+  {
+    name: 'paused over done: the earlier finished run is relabelled only when the offer is a different run',
+    async run() {
+      assert.equal(doneSummaryIsFromEarlierRun({ hubState: 'done', resumeOfferRunId: 'r2', lastRunId: 'r1' }), true);
+      assert.equal(doneSummaryIsFromEarlierRun({ hubState: 'done', resumeOfferRunId: 'r1', lastRunId: 'r1' }), false, 'a partial finish of the same run keeps its summary');
+      assert.equal(doneSummaryIsFromEarlierRun({ hubState: 'done', resumeOfferRunId: null, lastRunId: 'r1' }), false);
+      assert.equal(doneSummaryIsFromEarlierRun({ hubState: 'empty', resumeOfferRunId: 'r2', lastRunId: 'r1' }), false);
+      assert.equal(doneSummaryIsFromEarlierRun({ hubState: 'done', resumeOfferRunId: 'r2', lastRunId: undefined }), true);
+      const node = fs.readFileSync('apps/job-search/src/nodes/JobCoordinatorNode.jsx', 'utf8');
+      assert.ok(node.includes('!earlierRunShown && savingsShouldShow('), 'the earlier run\'s savings are not shown as this one\'s');
+      assert.ok(node.includes('earlierRun={earlierRunShown}'));
+      const panels = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/CoordinatorPanels.jsx', 'utf8');
+      assert.ok(panels.includes('`Last finished run: ${resultText}`'));
+      assert.ok(panels.includes("{stopping ? 'Stopping…' : 'Stop'}") && panels.includes('disabled={stopping}'));
     },
   },
 ];

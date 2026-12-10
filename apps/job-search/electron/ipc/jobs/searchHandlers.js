@@ -183,6 +183,11 @@ export function registerSearchHandlers(ctx) {
       };
     }
     let flushHeldMemberOutcomes = null; // Coordinator outcomes held for the late dedups; see the finally.
+    // Writes the run's last listing-stream status once the stream exists; see the outer catch.
+    let endListingStream = null;
+    let listingStreamEnded = false;
+    // Closes the run-start steps still waiting when the call ends; see the finally.
+    let closeStartSteps = null;
     try {
     if (!await searchIsCurrent()) return searchSupersededResult();
     if (ACTIVE_SOURCE_IDS.length === 0) {
@@ -383,6 +388,124 @@ export function registerSearchHandlers(ctx) {
         retirePipeline('preflight-failed', `${label}: ${error?.message || error}`);
         throw error;
       }
+    };
+    // The internal signal stops/drains the sibling branch when a fatal shared
+    // durability failure occurs. It also guarantees a real AbortSignal when
+    // the caller did not provide one. Set up before any pre-dispatch wait, so a
+    // Pause during one is heard there (a stream write once held a run 87 s
+    // before its first platform, and Stop could not interrupt it).
+    const pipelineAbort = new AbortController();
+    const combinedSignal = AbortSignal.any([pipelineAbort.signal, signal].filter(s => s instanceof AbortSignal));
+    // Whether this run's checkpoint is on disk yet (a resume found one; a fresh
+    // run made one). Before that, an abort has no checkpoint of its own to
+    // pause or remove, and must not touch another run's.
+    let checkpointOwned = false;
+    // Resolves (to undefined) as soon as the run is aborted, whichever comes
+    // first. Only for side reads and writes the run can abandon: never an
+    // authority transaction. The caller checks throwIfSearchAborted() next.
+    let abortHeard = null;
+    const untilAborted = (promise) => {
+      Promise.resolve(promise).catch(() => {});
+      abortHeard ||= new Promise(resolve => {
+        if (combinedSignal.aborted) resolve();
+        else combinedSignal.addEventListener('abort', () => resolve(), { once: true });
+      });
+      return Promise.race([promise, abortHeard.then(() => undefined)]);
+    };
+    // What the run waited on before its first platform started, in order (the
+    // bug report shows it): fixed step codes, when each began, and how long it
+    // took (null while still waiting).
+    const startSteps = [];
+    const stampStartSteps = () => {
+      const pipeline = jobsTelemetry.pipeline;
+      // In place: the stamps that follow copy the pipeline forward, and the
+      // final stamp in the finally compares the object it read.
+      if (pipeline && ownPipelineStartedAt != null && pipeline.startedAt === ownPipelineStartedAt) {
+        pipeline.startSteps = startSteps.map(step => ({ ...step }));
+      }
+    };
+    const startStep = (name) => {
+      if (startSteps.length >= 16) return null;
+      const step = { name, at: Date.now(), ms: null };
+      startSteps.push(step);
+      stampStartSteps();
+      return step;
+    };
+    const endStep = (step, outcome = 'done') => {
+      if (!step || step.ms != null) return;
+      step.ms = Math.max(0, Date.now() - step.at);
+      step.outcome = outcome;
+      stampStartSteps();
+    };
+    const endOpenStartSteps = (outcome) => {
+      for (const step of startSteps) {
+        if (step.ms != null) continue;
+        step.ms = Math.max(0, Date.now() - step.at);
+        if (outcome) step.outcome = outcome;
+      }
+      stampStartSteps();
+    };
+    closeStartSteps = endOpenStartSteps;
+    const isCheckpointPreservingPause = reason => reason?.message === 'Node deleted'
+      && CHECKPOINT_PRESERVING_ABORT_CAUSES.has(reason?.cancelCause);
+    // A user's Stop keeps the checkpoint for Resume: it is a pause, not a
+    // cancellation, and says which phase it stopped. Reset and delete discard
+    // the run: 'aborted'.
+    const abortedPhaseStamp = (reason) => {
+      // Before this run's manifest exists nothing was kept to resume.
+      if (!isCheckpointPreservingPause(reason) || !checkpointOwned) return { phase: 'aborted' };
+      const previous = jobsTelemetry.pipeline || {};
+      return {
+        phase: 'paused-by-user',
+        stoppedInPhase: previous.phase === 'paused-by-user' ? previous.stoppedInPhase ?? null : previous.phase || null,
+      };
+    };
+    const throwIfSearchAborted = async () => {
+      if (!combinedSignal.aborted) return;
+      const reason = combinedSignal.reason instanceof Error
+        ? combinedSignal.reason
+        : Object.assign(new Error('Search aborted'), { name: 'AbortError' });
+      // Reset or hub deletion uses the explicit "Node deleted" sentinel. Those
+      // are intentional abandonment and remove only this run's sidecars. A
+      // user-stopped run is different: it deliberately retains its checkpoint
+      // for Resume, while a destroyed renderer/window also keeps crash
+      // recovery available on the next launch.
+      const checkpointPausedByUser = isCheckpointPreservingPause(reason);
+      endOpenStartSteps(checkpointPausedByUser ? 'abandoned-on-pause' : 'failed');
+      if (checkpointPausedByUser && activeRunId && checkpointOwned) {
+        // Commit the user's Stop before the acknowledged cancellation can
+        // settle. Otherwise closing/reopening in that small window would look
+        // indistinguishable from a crash and the new startup auto-resumer
+        // would immediately restart work the user explicitly paused.
+        await pauseRunForManualResume(canvasFilePath, {
+          expectedRunId: activeRunId,
+          nodeId,
+          expectedOperationAuthority: authorityReceipt,
+          now: Date.now(),
+        });
+      } else if (shouldDiscardJobRunAfterAbort(reason) && activeRunId && checkpointOwned) {
+        const abortCleanup = await clearRunWithResult(canvasFilePath, {
+          trashItem: (p) => shell.trashItem(p),
+          expectedRunId: activeRunId,
+          expectedNodeId: nodeId,
+        });
+        if (abortCleanup?.ok !== true || (
+          abortCleanup.cleared !== true
+          && abortCleanup.absent !== true
+        )) {
+          throw new Error('The cancelled Job Search recovery files could not be removed safely.');
+        }
+      }
+      jobsTelemetry.pipeline = {
+        ...(jobsTelemetry.pipeline || {}),
+        ...abortedPhaseStamp(reason),
+        ts: Date.now(), active: false, pendingSources: [],
+        // Prefer the renderer's stated cause. The sentinel's message is
+        // "Node deleted" for EVERY node-scoped cancel, so reporting it verbatim
+        // told a user who clicked Reset that their hub had been deleted.
+        error: CANCEL_CAUSE_LABELS[reason?.cancelCause] || String(reason.message || reason).slice(0, 240),
+      };
+      throw reason;
     };
     // Record every job-source-progress we send, then send it. The trail is what
     // lets the bug report explain a "blocked source lost its resolve card" — it
@@ -653,6 +776,7 @@ export function registerSearchHandlers(ctx) {
         }
         activeSourceIds = resumeSourceIds;
         activeRunId = priorRunId;
+        checkpointOwned = true;
         jobsTelemetry.pipeline = { ...(jobsTelemetry.pipeline || {}), runId: activeRunId, ts: Date.now() };
         priorRunStartedAt = prior.manifest.startedAt ?? null;
         const alreadyFinishedWithSavedListings = isRunCollectionFinishedWithSavedListings(prior.manifest);
@@ -995,12 +1119,17 @@ export function registerSearchHandlers(ctx) {
           // G2 too: a listing is left unopened only when every member's own history
           // (legacy rows plus its shown rows) has it, as each would alone. Judged
           // rows skip a card only when no member has an explicit cap (see the matcher).
-          const runHistory = await coordinatorRunHistory();
-          seenListing = await coordinatorSeenListingMatcher(memberCtx, canvasFilePath, { includeJudged: !anyMemberHasExplicitCap(memberCtx), history: runHistory });
-          shownElsewhere = coordinatorShownElsewhereMatcher(memberCtx, runHistory);
+          // A Pause during the lookup is heard at once (the lookup is only a
+          // read; an abandoned one that finishes later changes nothing used).
+          await untilAborted((async () => {
+            const runHistory = await coordinatorRunHistory();
+            seenListing = await coordinatorSeenListingMatcher(memberCtx, canvasFilePath, { includeJudged: !anyMemberHasExplicitCap(memberCtx), history: runHistory });
+            shownElsewhere = coordinatorShownElsewhereMatcher(memberCtx, runHistory);
+          })());
         } catch (error) {
           logger.warn(`[Jobs][${nodeId}] Seen-listing lookup unavailable; every listing will be opened: ${error?.message || error}`);
         }
+        await throwIfSearchAborted();
         await assertSearchCurrent();
       }
       const readKeysAllowed = !resume && !resumeStartPages && !recoveredPreSearchWindow
@@ -1122,7 +1251,8 @@ export function registerSearchHandlers(ctx) {
       logger,
     });
     const coveragePlanPromise = coverageRun.plan().catch(() => null);
-    const coveragePlan = coverageEnabled.size > 0 && coverageRun.considered.length > 0 ? await coveragePlanPromise : null;
+    const coveragePlan = coverageEnabled.size > 0 && coverageRun.considered.length > 0 ? (await untilAborted(coveragePlanPromise)) || null : null;
+    await throwIfSearchAborted();
     if (coveragePlan) {
       coverageWalk = { horizonBySource: coveragePlan.horizonBySource, postedSinceBySource: coveragePlan.postedSinceBySource };
       archiveRun.setWalkPlan({ horizonBySource: coveragePlan.horizonBySource, skipped: coveragePlan.skipped });
@@ -1319,6 +1449,7 @@ export function registerSearchHandlers(ctx) {
     // HTTP sources are flushed per-source after they finish (below).
     const runStartedAt = initialRunStartedAt;
     let stagingStarted = false;
+    const manifestStep = startStep('manifest-searching');
     if (resumeScope) {
       // Keep the recovered manifest/staging and its original run token intact.
       // A gathered-only recovery has no page work to record; changing its stage
@@ -1414,7 +1545,13 @@ export function registerSearchHandlers(ctx) {
       // saved analysis snapshot. It deliberately survives a missing/failed
       // crash-recovery manifest: diagnostics still need to distinguish this
       // search from the prior one even when staging is unavailable.
+      if (stagingStarted) checkpointOwned = true;
     }
+    endStep(manifestStep);
+    // The manifest transaction above is never abandoned midway; a Stop that
+    // arrived during it is acted on here, before anything else waits.
+    await throwIfSearchAborted();
+    const historyStep = startStep('history-finalize');
     // A fresh provider run closes the previous displayed generation. Resume
     // can retry a failed boundary write, but never marks its own displayed
     // rows seen. Re-scoring/combining saved jobs never enters this path.
@@ -1434,7 +1571,9 @@ export function registerSearchHandlers(ctx) {
       }
       return finalized;
     });
+    endStep(historyStep, historyAdmission.admitted ? 'done' : 'failed');
     if (!historyAdmission.admitted) return searchSupersededResult();
+    await throwIfSearchAborted();
     jobsTelemetry.pipeline = {
       ...(jobsTelemetry.pipeline || {}),
       runId: activeRunId,
@@ -1485,11 +1624,27 @@ export function registerSearchHandlers(ctx) {
       jobsPerPlatform: resolveJobsPerPlatform(normalizedCollectionLimits),
       members: memberCtx.members,
       pairMembers: memberCtx.pairMembers,
+      logger,
+      savedRowCount: recoveredStagedRows.length,
     });
     // A status line is for the reader's display only; failing to write one
     // must never fail the search.
     const listingStreamStatus = (code, detail) => listingStream.status(code, detail)
       .catch(error => logger.warn(`[Jobs][${nodeId}] listing stream status ${code} not written: ${error?.message || error}`));
+    // Stream writes run beside the walk (listingStreamEmitter.js): a listing
+    // write that failed fails the run at the next page, as it did when each
+    // write was awaited.
+    const throwIfListingStreamFailed = () => {
+      if (listingStream.failed) throw listingStream.failed;
+    };
+    // The run's last status line ('run-paused' or 'run-failed'), once. Never
+    // waited for: a Pause must not wait behind a slow stream write. It still
+    // lands after every earlier write of this run.
+    endListingStream = (code) => {
+      if (listingStreamEnded) return;
+      listingStreamEnded = true;
+      listingStream.end(code, {}).catch(error => logger.warn(`[Jobs][${nodeId}] listing stream ${code} not written: ${error?.message || error}`));
+    };
     // From here the call is a run: its telemetry row reads these parts as they stand when it ends.
     runTelemetry.attach({
       runId: () => activeRunId,
@@ -1504,6 +1659,7 @@ export function registerSearchHandlers(ctx) {
       coverage: () => coverageRun.summary(),
       stream: () => listingStream.counts(),
     });
+    const streamStartStep = startStep('listing-stream-start');
     await listingStream.runStarted({
       queries,
       sourceIds: activeSourceIds,
@@ -1521,6 +1677,10 @@ export function registerSearchHandlers(ctx) {
       // Coordinator runs: what the Board judges each member's listings by.
       members: memberRunInputs(memberCtx.members),
     });
+    // The run starts without waiting for this line to land; the step records
+    // how long it took (an append can wait on a BigQuery fetch of the stream's
+    // newest day).
+    listingStream.flush().then(() => endStep(streamStartStep), () => endStep(streamStartStep, 'failed'));
     // A resumed run sends the listings its earlier attempt saved that the stream
     // does not already hold from this run (the earlier attempt predates the
     // stream, or its write did not land). The rest are only counted as sent:
@@ -1534,10 +1694,18 @@ export function registerSearchHandlers(ctx) {
         rows.push({ ...row.job, source: row.sourceId });
         recoveredBySource.set(row.sourceId, rows);
       }
+      const replayStep = startStep('listing-stream-replay');
+      // The replay reads the stream's send index, so this run's earlier writes
+      // land first. A Pause stops the wait; whatever was queued still lands.
+      await untilAborted(listingStream.flush());
+      await throwIfSearchAborted();
       for (const [sourceId, jobs] of recoveredBySource) {
         readElsewhere.add(sourceId, jobs);
-        await listingStream.page({ sourceId, jobs, saved: true });
+        await untilAborted(listingStream.page({ sourceId, jobs, saved: true }));
+        await throwIfSearchAborted();
+        throwIfListingStreamFailed();
       }
+      endStep(replayStep);
     }
     const stageOnPage = async ({ sourceId, query, queryIndex = null, page, jobs: pageJobs, terminal = false }) => {
       // Step marks name the stretch an app-process stall fell in (bug report, PERF).
@@ -1570,6 +1738,8 @@ export function registerSearchHandlers(ctx) {
       // A job read here is not opened again on a later platform (G1): only after the save, so a row that never became durable is never skipped for.
       readElsewhere.add(sourceId, jobs);
       // Saved first, then sent: a listing the reader has is always one a resume can also recover.
+      // The write is queued, not waited for; a failed earlier write fails the run here.
+      throwIfListingStreamFailed();
       await listingStream.page({ sourceId, query, queryIndex, queryTotal: queries.length, page, jobs });
     };
 
@@ -1578,68 +1748,21 @@ export function registerSearchHandlers(ctx) {
     // repeat this fence because a browser can wait behind the shared profile
     // lock while another run changes the durable manifest.
     if (hasExactResumeToken) {
+      const ownershipStep = startStep('resume-ownership');
       const failure = await inspectExactResumeOwnership();
+      endStep(ownershipStep, failure ? 'failed' : 'done');
       if (failure) {
         retirePipeline('recovery-superseded', failure.error);
         return { success: false, ...failure };
       }
     }
+    await throwIfSearchAborted();
 
     // 1. Run browser collection (manual) and API sources concurrently.
     // Individual API source failures (e.g. Dice 500) are source-level errors —
     // they return 0 jobs with a warning and do NOT abort the pipeline.
-    // The internal signal stops/drains the sibling branch when a fatal shared
-    // durability failure occurs. It also guarantees a real AbortSignal when
-    // the caller did not provide one.
-    const pipelineAbort = new AbortController();
-    const combinedSignal = AbortSignal.any([pipelineAbort.signal, signal].filter(s => s instanceof AbortSignal));
+    // (The run's abort signal is set up near the top of this handler.)
     pageTitleScreenSignal = combinedSignal;
-    const throwIfSearchAborted = async () => {
-      if (!combinedSignal.aborted) return;
-      const reason = combinedSignal.reason instanceof Error
-        ? combinedSignal.reason
-        : Object.assign(new Error('Search aborted'), { name: 'AbortError' });
-      // Reset or hub deletion uses the explicit "Node deleted" sentinel. Those
-      // are intentional abandonment and remove only this run's sidecars. A
-      // user-stopped run is different: it deliberately retains its checkpoint
-      // for Resume, while a destroyed renderer/window also keeps crash
-      // recovery available on the next launch.
-      const checkpointPausedByUser = reason?.message === 'Node deleted'
-        && CHECKPOINT_PRESERVING_ABORT_CAUSES.has(reason?.cancelCause);
-      if (checkpointPausedByUser && activeRunId) {
-        // Commit the user's Stop before the acknowledged cancellation can
-        // settle. Otherwise closing/reopening in that small window would look
-        // indistinguishable from a crash and the new startup auto-resumer
-        // would immediately restart work the user explicitly paused.
-        await pauseRunForManualResume(canvasFilePath, {
-          expectedRunId: activeRunId,
-          nodeId,
-          expectedOperationAuthority: authorityReceipt,
-          now: Date.now(),
-        });
-      } else if (shouldDiscardJobRunAfterAbort(reason) && activeRunId) {
-        const abortCleanup = await clearRunWithResult(canvasFilePath, {
-          trashItem: (p) => shell.trashItem(p),
-          expectedRunId: activeRunId,
-          expectedNodeId: nodeId,
-        });
-        if (abortCleanup?.ok !== true || (
-          abortCleanup.cleared !== true
-          && abortCleanup.absent !== true
-        )) {
-          throw new Error('The cancelled Job Search recovery files could not be removed safely.');
-        }
-      }
-      jobsTelemetry.pipeline = {
-        ...(jobsTelemetry.pipeline || {}),
-        phase: 'aborted', ts: Date.now(), active: false, pendingSources: [],
-        // Prefer the renderer's stated cause. The sentinel's message is
-        // "Node deleted" for EVERY node-scoped cancel, so reporting it verbatim
-        // told a user who clicked Reset that their hub had been deleted.
-        error: CANCEL_CAUSE_LABELS[reason?.cancelCause] || String(reason.message || reason).slice(0, 240),
-      };
-      throw reason;
-    };
 
     // ── Browser sources: ONE-AT-A-TIME in BROWSER_SCRAPE_ORDER ──────────────────
     // Indeed first, then the manual trio (ZipRecruiter → Google → Glassdoor), all
@@ -1844,7 +1967,7 @@ export function registerSearchHandlers(ctx) {
       );
       await assertSearchCurrent();
       if (marked !== true) throw new Error(`Could not durably record ${sourceId} completion.`);
-      await listingStreamStatus(blocked ? 'source-stopped' : 'source-finished', { sourceId });
+      void listingStreamStatus(blocked ? 'source-stopped' : 'source-finished', { sourceId });
     };
 
     const runBrowserSourcesInOrder = async () => {
@@ -2048,7 +2171,10 @@ export function registerSearchHandlers(ctx) {
         const enriched = open.length > 0 ? await enrichDiceWithArchive(open) : [];
         found.closedUrls = new Set(enriched.structurallyDroppedUrls || []);
         for (const job of enriched) if (job?.url) found.byUrl.set(job.url, job);
-        if (!combinedSignal.aborted) await listingStream.update(enriched);
+        if (!combinedSignal.aborted) {
+          await listingStream.update(enriched);
+          throwIfListingStreamFailed();
+        }
         // Saved the moment they are read (S7), so a resume reuses the text instead of
         // reading it again, and a later platform's copy of the same job is not opened (G1).
         const described = filterJobsByDescriptionEvidence(enriched).jobs;
@@ -2084,9 +2210,11 @@ export function registerSearchHandlers(ctx) {
       if (canvasFilePath && saved !== true) throw new Error(`Could not durably checkpoint ${sourceId}.`);
       // Dice's list gives only a short teaser; its full text is fetched later. A
       // listing scored on a teaser would be scored twice, so it waits on the
-      // Board without text until the update brings it.
-      const written = await listingStream.page({ sourceId, jobs: sourceId === 'dice'
-        ? (Array.isArray(jobs) ? jobs : []).map(job => ({ ...job, description: '', snippet: '' })) : jobs });
+      // Board without text until the update brings it. The stream writer does
+      // that for every unread Dice row (streamableDiceRow), here and on a
+      // Resume's replay of these same saved rows.
+      const written = await listingStream.page({ sourceId, jobs });
+      throwIfListingStreamFailed();
       if (sourceId === 'dice' && listingStream.enabled && written.length > 0) {
         const keys = new Set(written.map(sourceJobKey));
         diceFullText = readDiceFullText(jobs.filter(job => keys.has(sourceJobKey(job))));
@@ -2122,6 +2250,11 @@ export function registerSearchHandlers(ctx) {
       // profile lock merely to reset diagnostics: a gathered recovery must
       // remain independent of an unrelated hub's browser lifetime.
       noteMainStep('search:gather-start');
+      // From the call's start to the first platform's dispatch, all the waits above included.
+      if (!skipProviderCollection && startSteps.length < 16) {
+        startSteps.push({ name: 'first-dispatch', at: initialRunStartedAt, ms: Math.max(0, Date.now() - initialRunStartedAt), outcome: 'done' });
+        stampStartSteps();
+      }
       if (skipProviderCollection) {
         [browserOut, httpResults] = [{ manualResults: [], indeedResult: null }, []];
       } else {
@@ -2155,7 +2288,7 @@ export function registerSearchHandlers(ctx) {
       // caller abort already owns its signal/reason; do not overwrite it.
       if (!signal?.aborted && !pipelineAbort.signal.aborted) pipelineAbort.abort(error);
       if (gatherBranches) await Promise.allSettled(gatherBranches);
-      await listingStreamStatus(signal?.aborted ? 'run-paused' : 'run-failed', {});
+      endListingStream(signal?.aborted ? 'run-paused' : 'run-failed');
       if (isJobOperationSupersededError(error)) {
         return searchSupersededResult();
       }
@@ -2170,7 +2303,7 @@ export function registerSearchHandlers(ctx) {
       }
       jobsTelemetry.pipeline = {
         ...(jobsTelemetry.pipeline || {}),
-        phase: combinedSignal.aborted ? 'aborted' : 'source-gather-failed',
+        ...(combinedSignal.aborted ? abortedPhaseStamp(combinedSignal.reason) : { phase: 'source-gather-failed' }),
         ts: Date.now(),
         active: false,
         pendingSources: [],
@@ -2533,7 +2666,7 @@ export function registerSearchHandlers(ctx) {
     }
     if (salaryCarriedRows.length > 0) {
       logger.info(`[Jobs][${nodeId}] Carried ${salaryCarriedRows.length} Glassdoor results-page salary(ies) onto the copy read on another platform`);
-      try { await listingStream.update(salaryCarriedRows); } catch (error) { logger.warn(`[Jobs][${nodeId}] Carried salaries not sent to the Board: ${error?.message || error}`); }
+      try { await listingStream.update(salaryCarriedRows, { fatal: false }); } catch (error) { logger.warn(`[Jobs][${nodeId}] Carried salaries not sent to the Board: ${error?.message || error}`); }
     }
     // A query whose screened titles were mostly a different kind of job: say
     // so on its source card, with an AI-suggested rewording for that site.
@@ -2722,7 +2855,7 @@ export function registerSearchHandlers(ctx) {
         );
         await assertSearchCurrent();
         if (marked !== true) return searchSupersededResult();
-        await listingStreamStatus(status === 'error' || retryablePartialProviderFailure ? 'source-stopped' : 'source-finished', {
+        void listingStreamStatus(status === 'error' || retryablePartialProviderFailure ? 'source-stopped' : 'source-finished', {
           sourceId,
           // A fixed code only; the wording a person reads belongs to the reader.
           reason: (effectiveWarnings || []).map(warning => warning?.code).find(code => typeof code === 'string' && code) || null,
@@ -3054,16 +3187,28 @@ export function registerSearchHandlers(ctx) {
         logger.info(`[Jobs][${nodeId}] Dice: ${diceAlreadyFull} listing(s) already hold their full text and are not read again; ${diceToRead.length} to read`);
       }
       const read = diceToRead.length > 0 ? await enrichDiceWithArchive(diceToRead) : [];
-      const enriched = [...diceKept.filter(job => early.byUrl.has(job.url)).map(job => ({ ...job, ...early.byUrl.get(job.url) })), ...read];
+      // The early read's row says what was read; the list row's internal `_diceId`
+      // (which marks a row never read, streamableDiceRow) does not survive the merge.
+      const enriched = [...diceKept.filter(job => early.byUrl.has(job.url)).map(job => { const merged = { ...job, ...early.byUrl.get(job.url) }; delete merged._diceId; return merged; }), ...read];
       Object.defineProperty(enriched, 'structurallyDroppedUrls', { value: [...early.closedUrls, ...(read.structurallyDroppedUrls || [])] });
       await assertSearchCurrent();
       const enrichedByUrl = new Map(enriched.map(j => [j.url, j]));
       // A Dice row confirmed closed on an ATS host is dropped, as LinkedIn does,
       // not restored from its unenriched copy.
       const diceClosedUrls = new Set(enriched.structurallyDroppedUrls || []);
+      // Every kept Dice row has now had its read: a row that was not read again
+      // (diceRowsToRead's "already full") is scored on the text it holds, so it
+      // loses the "never read" `_diceId` too, or streamableDiceRow would send it
+      // to the Board without text for good.
       kept = kept
         .filter(j => !(j.source === 'dice' && diceClosedUrls.has(j.url)))
-        .map(j => j.source === 'dice' && enrichedByUrl.has(j.url) ? enrichedByUrl.get(j.url) : j);
+        .map(j => {
+          if (j.source !== 'dice') return j;
+          if (enrichedByUrl.has(j.url)) return enrichedByUrl.get(j.url);
+          if (!Object.prototype.hasOwnProperty.call(j, '_diceId')) return j;
+          const { _diceId: _kept, ...rest } = j;
+          return rest;
+        });
 
       // Re-stage the enriched Dice rows. The page-level rows staged at gather
       // time carry only the ~500-char list teaser, so a crash AFTER this point —
@@ -3087,6 +3232,7 @@ export function registerSearchHandlers(ctx) {
         await assertSearchCurrent();
         if (saved !== true) return searchSupersededResult();
         await listingStream.update(diceEnrichedRows);
+        throwIfListingStreamFailed();
       }
     }
 
@@ -3422,6 +3568,7 @@ export function registerSearchHandlers(ctx) {
         await assertSearchCurrent();
         if (saved !== true) return searchSupersededResult();
         await listingStream.update(lkEnrichedRows);
+        throwIfListingStreamFailed();
       }
     }
 
@@ -4042,6 +4189,9 @@ export function registerSearchHandlers(ctx) {
     // Search (gather) phase done — mark the manifest so a crash during the
     // RENDERER-driven scoring/bucketing that follows resumes from scoring (the
     // gathered jobs are recovered from staging) rather than re-scraping.
+    // The stream writes queued during the walk land before the run's final
+    // rows; one that failed fails the run here. A Pause stops the wait.
+    await untilAborted(listingStream.flush());
     await throwIfSearchAborted();
     await assertSearchCurrent();
     // Per-source terminal states were first recorded immediately after the
@@ -4101,6 +4251,8 @@ export function registerSearchHandlers(ctx) {
         // stream does not have yet: every listing the run ends with is sent.
         await listingStream.page({ sourceId, jobs, final: true });
       }
+      // The final rows land before the manifest says gathered.
+      await untilAborted(listingStream.flush());
     }
     // This is the exact collection boundary: every selected platform has
     // settled and its score-safe rows are checkpointed. Downstream scoring and
@@ -4312,10 +4464,11 @@ export function registerSearchHandlers(ctx) {
         jobs: kept, descriptionRecoveryJobs, descriptionRecoveryState, sourceGatheredCount: allJobs.length,
       })
       : null;
-    await listingStreamStatus(finalGatingSourceIds.size > 0 ? 'run-paused' : 'run-finished', {
+    listingStreamEnded = true;
+    await untilAborted(listingStreamStatus(finalGatingSourceIds.size > 0 ? 'run-paused' : 'run-finished', {
       sent: listingStream.counts(),
       unfinishedSourceIds: [...finalGatingSourceIds],
-    });
+    }));
     return compactSearchResult({ jobs: kept,
       descriptionRecoveryJobs,
       descriptionRecoveryState,
@@ -4354,6 +4507,12 @@ export function registerSearchHandlers(ctx) {
       sourceWalkCompleteIds,
     }, { compact: compactResult === true, log: message => logger.info(`[Jobs][${nodeId}] ${message}`) });
     } catch (error) {
+      // A Stop outside the gather (before the first platform, or after it)
+      // still tells the reader the run paused, and a failure there (a stream
+      // write that failed is now often heard only at a collection-boundary
+      // flush) that it failed, as the gather catch does. Not waited for.
+      if (signal?.aborted) endListingStream?.('run-paused');
+      else if (!isJobOperationSupersededError(error)) endListingStream?.('run-failed');
       if (isJobOperationSupersededError(error)) return searchSupersededResult();
       pipelineFailure = error;
       throw error;
@@ -4369,6 +4528,7 @@ export function registerSearchHandlers(ctx) {
       // Nothing of this search runs after this point. A pause revokes its
       // authority first, so it leaves through the superseded exits, which
       // stamp nothing: without this the report kept a paused run "active".
+      closeStartSteps?.(signal?.reason?.message === 'Node deleted' && CHECKPOINT_PRESERVING_ABORT_CAUSES.has(signal?.reason?.cancelCause) ? 'abandoned-on-pause' : pipelineFailure ? 'failed' : null);
       const left = jobsTelemetry.pipeline;
       if (left?.active === true && ownPipelineStartedAt != null && left.startedAt === ownPipelineStartedAt) {
         // A pause saves the run as manual before it aborts this task, so the

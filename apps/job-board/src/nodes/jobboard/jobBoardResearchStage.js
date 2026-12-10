@@ -1,5 +1,5 @@
 import { isResearchEligible, RESEARCH_MIN_FIT_SCORE } from '../../../../../shared/electron/ipc/researchGate.js';
-import { COMPANY_RESEARCH_VERSION } from '../../../../../shared/electron/ipc/companyResearchVersion.js';
+import { COMPANY_RESEARCH_VERSION, companyResearchStillCurrent } from '../../../../../shared/electron/ipc/companyResearchVersion.js';
 import { normalizeListingLiveness, normalizeOfficialPosting, officialPostingExhausted, officialPostingResearchInconclusive } from '../../../../../shared/electron/ipc/officialPostingFields.js';
 import { officialPostingPreparationSourceKey, projectOfficialPostingGenerationJob } from '../../../../../shared/src/utils/officialPostingPreparation.js';
 import { refreshBoardOfficialPostingJobs } from '../../../../../shared/src/utils/jobBoardOfficialPostingRefresh.js';
@@ -28,20 +28,21 @@ const attemptedLookup = value => {
   return posting && officialPostingResearchInconclusive(posting) ? posting : null;
 };
 /** What a later Combine needs to skip or continue researching a row this Board removed, or null. */
-export async function removedLookupEntry(job) {
+export async function removedLookupEntry(job, now = Date.now()) {
   const posting = finishedLookup(job?.officialPosting);
   if (!posting) {
     const attempt = attemptedLookup(job?.officialPosting);
     return attempt ? { key: await sourceDigest(job), officialPosting: attempt, postedBy: job.postedBy } : null;
   }
-  return { key: await sourceDigest(job), officialPosting: posting, postedBy: job.postedBy, ...removedByResearch(job) };
+  return { key: await sourceDigest(job), officialPosting: posting, postedBy: job.postedBy, ...removedByResearch(job, now) };
 }
 // Finished company research that removed the job. Asked again, it can come back
-// unclear and bring back a job the strict rules already removed.
-function removedByResearch(job) {
+// unclear and bring back a job the strict rules already removed. It stands only as
+// long as the host's company-research cache keeps an answer (RESEARCH_CACHE_TTL_MS):
+// after that the job owes fresh research, and an expired one is not saved again.
+function removedByResearch(job, now) {
   const assessment = job?.preferenceAssessment;
-  return assessment?.status === 'filtered' && !assessment.companyResearchPending && assessment.companyResearchVersion === COMPANY_RESEARCH_VERSION
-    ? { preferenceAssessment: assessment } : {};
+  return assessment?.status === 'filtered' && companyResearchStillCurrent(assessment, now) ? { preferenceAssessment: assessment } : {};
 }
 const ruleKeys = assessment => (Array.isArray(assessment?.matches) ? assessment.matches : []).map(match => `${match?.preferenceId}\u0000${match?.criterion}\u0000${match?.strict === true}`).sort().join('\u0001');
 
@@ -103,7 +104,7 @@ export function carryBoardRescores(jobs, cards, now = Date.now()) {
  */
 export async function runBoardResearchStage(union, {
   nodeId, manualAiRunId, existingCards = [], protectedIds = new Set(), cancelled = () => false,
-  refresh, settle, onProgress = () => {}, removedLookups = null,
+  refresh, settle, onProgress = () => {}, removedLookups = null, now = Date.now(),
 }) {
   const rows = carryBoardRescores(union, existingCards);
   const eligibleIndexes = rows.flatMap((job, index) => (isResearchEligible(job) ? [index] : []));
@@ -121,7 +122,7 @@ export async function runBoardResearchStage(union, {
         if (attempt && !rows[index].officialPosting) rows[index] = { ...rows[index], officialPosting: attempt, postedBy: saved.postedBy };
         continue;
       }
-      const { preferenceAssessment } = removedByResearch(saved);
+      const { preferenceAssessment } = removedByResearch(saved, now);
       const sameRules = preferenceAssessment && rows[index].preferenceAssessment?.companyResearchPending
         && ruleKeys(preferenceAssessment) === ruleKeys(rows[index].preferenceAssessment);
       rows[index] = { ...rows[index], officialPosting: posting, postedBy: saved.postedBy, ...(sameRules ? { preferenceAssessment } : {}) };
@@ -153,7 +154,7 @@ export async function runBoardResearchStage(union, {
   const nextRemovedLookups = [];
   for (const index of removed) {
     if (!eligible.has(index) || nextRemovedLookups.length >= MAX_BOARD_REMOVED_LOOKUPS) continue;
-    const entry = await removedLookupEntry(settled.jobs[index]);
+    const entry = await removedLookupEntry(settled.jobs[index], now);
     // Keyed by the row as it entered: settling can change its source.
     if (entry) nextRemovedLookups.push({ ...entry, key: await sourceDigest(rows[index]) });
   }

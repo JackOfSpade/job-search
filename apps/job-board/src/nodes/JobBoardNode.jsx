@@ -48,7 +48,7 @@ import { JobBoardStreamStatus } from './jobboard/JobBoardStreamStatus.jsx';
 import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLinks.js';
 import { holdJobBoardIntake, jobBoardHiddenKeysWithoutCombine, jobBoardIntakeDeletedRowKeys, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeCandidates, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
 import { approvedJobBoardCareerOverrideSnapshotId as boardOwnCareerSnapshotId } from '../../../../shared/src/utils/jobBoardCareerOverride.js';
-import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, automaticRebuildGrouping, insertedTaxonomy, keepShownTaxonomy, reuseLiveBoardCards, shownGroupingForInsert, splitBoardReserve } from './jobboard/carryBoardView.js';
+import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, automaticRebuildGrouping, droppedShownCardReasons, insertedTaxonomy, keepShownTaxonomy, reuseLiveBoardCards, shownGroupingForInsert, splitBoardReserve } from './jobboard/carryBoardView.js';
 import { boardPreferenceBaseline, captureBoardPreferenceBaseline, forgetBoardPreferenceBaseline, planBoardPreferenceRestore, rememberBoardPreferenceBaseline } from './jobboard/boardPreferenceBaseline.js';
 import { getRunningApplicationDocument } from '../../../../shared/src/utils/applicationDocumentRuns.js';
 import { JOB_BOARD_REBUILD_SETTLE_MS, JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardAutoFillStep, jobBoardDeletionsAwaitCombine, jobBoardReserveComesIn, jobBoardFullModuleStatus, jobBoardBehindOnlyHidden, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs, stripHiddenFingerprintSuffix } from '../utils/jobBoardStreamIntake.js';
@@ -2323,6 +2323,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       union = carryBoardOfficialPostingResults(union, existingBoardCards);
       recordCombineStage('official-postings');
       const savedRemovals = getNode(id)?.data?.researchRemovedLookups;
+      // Kept to tell which shown cards Board research removed (a reference, not a copy).
+      const rowsBeforeResearch = union;
       const boardResearch = await runBoardResearchStage(union, {
         nodeId: id, manualAiRunId, existingCards: existingBoardCards,
         // A new Search run can change why a row left, so only the same runs reuse its lookup.
@@ -2765,6 +2767,22 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         liveNodes: getNodes(), newNodes: builtNodes, hubId: id, hubPosition: originalPos, filter: hubCardFilter(keptFilters),
       });
 
+      // An automatic rebuild that leaves out cards on screen says why, by fixed
+      // reason only (no listing text or card ids). Which cards are kept is not changed here.
+      if (options?.fromListingStream) {
+        const droppedShownCards = liveCardsAtFence.filter(card => !reusedCardIds.has(card.id));
+        if (droppedShownCards.length > 0) {
+          const { dropped, counts } = droppedShownCardReasons(droppedShownCards, {
+            deleted: [...deletedSplit.removed, ...officialDeletedSplit.removed, ...deletedDuringBuild.removed, ...droppedRowKeys],
+            belowThreshold: completedAtCombine.flatMap(module => module.hiddenKeys || []),
+            read: readyAtCombine.flatMap(module => [...(module.scoredJobs || []), ...(module.preferenceCandidatePool || [])]),
+            passed: jobArrays.flat().filter(job => job?.preferenceAssessment?.status !== 'filtered'),
+            researchIn: rowsBeforeResearch,
+            researchOut: boardResearch.jobs,
+          });
+          EventLogger.log(`[JobBoard] combine dropped ${dropped} shown card(s) id=${id} belowThreshold=${counts.belowThreshold} filtered=${counts.filtered} withdrawnOrNotInRecord=${counts.notInRecord} researchRemoved=${counts.researchRemoved} deleted=${counts.deleted} merged=${counts.merged}`);
+        }
+      }
       // Replace only after the complete cascade and its authority checks are
       // ready. Reused application card ids stay live while the older groups and
       // unprotected cards pass through the normal asynchronous deletion path.

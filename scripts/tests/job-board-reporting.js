@@ -31,6 +31,41 @@ function pipeline(boardIds = new Set([boardId])) {
 
 export default [
   {
+    name: 'Board report research gate: an older record without removals by rule prints nothing extra',
+    run() {
+      __resetJobsTelemetryForTests();
+      try {
+        recordBoard();
+        run(boardId, 'settle-board-research', () => {
+          getJobsTelemetry().boardResearch = { ts: Date.now(), minFitScore: 70, total: 81, eligible: 81, preferenceRows: 5, preferenceRequests: 1,
+            preferenceFiltered: 1, preferenceFailed: 0, preferenceReused: 76 };
+        });
+        const output = pipeline();
+        assert.match(output, /Research gate.*1 removed by preferences, 76 still removed by earlier research, 0 failed/);
+        assert.doesNotMatch(output, /removed by rule|older than/);
+      } finally { __resetJobsTelemetryForTests(); }
+    },
+  },
+  {
+    name: 'Board report research gate: removals by rule print ids and categories only, and the reused removals older than 7 days',
+    run() {
+      __resetJobsTelemetryForTests();
+      try {
+        recordBoard();
+        run(boardId, 'settle-board-research', () => {
+          getJobsTelemetry().boardResearch = { ts: Date.now(), minFitScore: 70, total: 81, eligible: 81, preferenceRows: 5, preferenceRequests: 1,
+            preferenceFiltered: 1, preferenceFailed: 0, preferenceReused: 76, preferenceReusedOlder: 3, preferenceReusedOlderThanDays: 7,
+            preferenceByRule: { 'strict-11': { category: 'company', count: 37 }, 'rule-0a1b2c3d': { category: 'secret wording', count: 2 },
+              no_defense_companies: { category: 'company', count: 9 } } };
+        });
+        const output = pipeline();
+        assert.match(output, /removed by rule: strict-11 \(company\) 37, rule-0a1b2c3d \(other\) 2/);
+        assert.match(output, /76 still removed by earlier research \(3 older than 7 days\)/);
+        assert.doesNotMatch(output, /no_defense_companies|secret wording/);
+      } finally { __resetJobsTelemetryForTests(); }
+    },
+  },
+  {
     name: 'Board report says why jobs were not assessed and warns when some displayed rows cannot become seen',
     run() {
       __resetJobsTelemetryForTests();

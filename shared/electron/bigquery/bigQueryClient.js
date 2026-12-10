@@ -315,15 +315,22 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
     return { ok: true, outputRows: Number(metadata?.statistics?.load?.outputRows) || 0, badRecords: Number(metadata?.statistics?.load?.badRecords) || 0 };
   }
 
-  /** Time one query for the bug report (bigQueryTimings.js); returns or throws what `run` does. */
-  async function timed(sql, run, rowsOf) {
+  /**
+   * Time one query for the bug report (bigQueryTimings.js); returns or throws what `run` does.
+   * The store (the folder or record set the query reads, when its params name one) and the wall
+   * clock at the start let the report tie a slow query to the run-start step it held up.
+   */
+  async function timed(sql, run, rowsOf, params) {
     const started = performance.now();
+    const startedAt = Date.now();
+    const store = typeof params?.store === 'string' && params.store ? params.store : null;
+    const base = { kind: 'query', tag: bigQueryQueryTag(sql), startedAt, ...(store ? { store } : {}) };
     try {
       const result = await run();
-      recordBigQueryTiming({ kind: 'query', tag: bigQueryQueryTag(sql), ms: performance.now() - started, bytes: result.bytesProcessed, rows: rowsOf(result) });
+      recordBigQueryTiming({ ...base, ms: performance.now() - started, bytes: result.bytesProcessed, rows: rowsOf(result) });
       return result;
     } catch (error) {
-      recordBigQueryTiming({ kind: 'query', tag: bigQueryQueryTag(sql), ms: performance.now() - started, ok: false });
+      recordBigQueryTiming({ ...base, ms: performance.now() - started, ok: false });
       throw error;
     }
   }
@@ -364,7 +371,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
       const [rows] = await job.getQueryResults();
       return { rows, bytesProcessed };
     };
-    return retryOnMissingSchema(() => (dryRun ? run() : timed(sql, run, result => result.rows?.length)));
+    return retryOnMissingSchema(() => (dryRun ? run() : timed(sql, run, result => result.rows?.length, params)));
   }
 
   /**
@@ -400,7 +407,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
       } while (pageToken);
       const [metadata] = await job.getMetadata();
       return { rows: count, bytesProcessed: Number(metadata?.statistics?.totalBytesProcessed) || 0 };
-    }, result => result.rows), () => delivered === 0);
+    }, result => result.rows, params), () => delivered === 0);
   }
 
   const tableRef = name => `\`${projectId}.${datasetId}.${name}\``;

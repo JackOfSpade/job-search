@@ -214,7 +214,8 @@ const rowSignature = row => JSON.stringify([row.state, row.reason, row.mark, row
  * gained a partition expiration), `archive.confirm(items, { since })` → Map
  * key → { recordId, scrapedAt } and `stream.confirm(rows)` → Map key → `from`.
  * A source that fails or runs out of time confirms nothing this pass.
- * Returns { candidates, confirmed, trimmed, stubbed, unconfirmedChars, failures }.
+ * Returns { candidates, confirmed, trimmed, stubbed, unconfirmedChars, failures }, and
+ * `trimmedKeys` / `stubbedKeys`: the listings this pass wrote and those now stubs.
  */
 export async function runBoardBodyTrimPass(options) {
   const result = await trimBoardBodies(options);
@@ -432,6 +433,8 @@ async function trimBoardBodies({
   if (confirmed.size === 0) return result;
 
   // Compare and set, inside the serialized append: only a row nothing changed since the snapshot.
+  // The keys this pass wrote (a caller that runs two passes counts each listing once).
+  let writtenKeys = [];
   const { appended } = await appendBoardListingRecordsWith(storePath, (current) => {
     const siblings = boardLocationSiblingKeys(current);
     const kept = new Set(protectedKeys);
@@ -452,12 +455,15 @@ async function trimBoardBodies({
         }));
       } else records.push(boardRowRecord({ ...row, job: boardTrimmedJob(row.job, bodyTrim) }));
     }
+    writtenKeys = records.map(record => record.key);
     return records;
   }, { now: at });
   result.trimmed = appended;
+  result.trimmedKeys = appended > 0 ? writtenKeys : [];
   if (appended > 0) {
     const after = await loadBoardListingState(storePath);
-    result.stubbed = [...stubShas.keys()].filter(key => after.rows.get(key)?.job?.bodyTrim?.stub === true).length;
+    result.stubbedKeys = [...stubShas.keys()].filter(key => after.rows.get(key)?.job?.bodyTrim?.stub === true);
+    result.stubbed = result.stubbedKeys.length;
   }
   return result;
 }

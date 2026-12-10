@@ -130,9 +130,29 @@ export async function sendListingsToStream({ root, streamId, runId, jobs = [], w
 // listing is first sent, so that cleanup is not mistaken for a changed listing.
 // Copies, because the run still holds the originals.
 function cleaned(jobs) {
-  const rows = (Array.isArray(jobs) ? jobs : []).filter(job => job && typeof job === 'object').map(job => structuredClone(job));
+  const rows = (Array.isArray(jobs) ? jobs : []).filter(job => job && typeof job === 'object').map(job => streamableDiceRow(structuredClone(job)));
   repairJobsMojibake(rows);
   return normalizeJobsMarkup(rows);
+}
+
+/**
+ * A Dice row straight from the list API still carries the internal `_diceId`,
+ * which every detail read (enrichDiceDescriptions, the listing archive) takes
+ * off. Its text is Dice's ~500-character teaser: a cut copy of the posting's
+ * full text, not a different listing. Sent as it was, it read as a changed
+ * listing and the Board scored it again on the teaser (2026-12-08/09: every
+ * Resume replayed the gather-time teaser rows it had saved, so cards at 70+
+ * fell to 50-58 and were combined away, then came back with the full text).
+ * Such a row is sent without text, as the gather always sent it (the reader
+ * holds it as waiting for its text, and a row without text never replaces one
+ * with text), and never with the internal field. A row that was read has no
+ * `_diceId` (the end-of-run merge with the early read drops it too), so its
+ * text, even a detail read that found nothing longer, still goes out.
+ */
+export function streamableDiceRow(job) {
+  if (!job || typeof job !== 'object' || !Object.prototype.hasOwnProperty.call(job, '_diceId')) return job;
+  const { _diceId: _unread, ...rest } = job;
+  return { ...rest, description: '', snippet: '' };
 }
 
 function boundedText(value, max = 200) {
@@ -157,10 +177,23 @@ function boundedText(value, max = 200) {
  *                                             have streamed
  * @param {function} [options.now]
  * @param {function} [options.append]          test seam; defaults to the durable stream append
+ * @param {object}   [options.logger]          warns when a write fails or a resumed run's saved rows must all be written again
+ * @param {number}   [options.savedRowCount]   a resumed run's saved rows, for that warning
+ *
+ * Writes do not hold the caller. Each method decides its records and hands
+ * them to the stream at once (so they land in call order) and returns without
+ * waiting for them to land: an append can wait a long time behind a BigQuery
+ * fetch of the stream's newest day, and the walk used to wait with it (87 s
+ * before the first platform started, with Pause unable to interrupt).
+ * `flush()` waits for every write so far and throws the first one that failed;
+ * `failed` is that failure (or null), for a caller that checks between pages.
+ * A status line or a member-outcomes record never sets `failed`: losing one
+ * never failed a run before either.
  */
 export function createListingStreamEmitter({
   root, streamId, runId, label = '', location = null, postedSinceFor = null, jobsPerPlatform = null, members = null, pairMembers = null,
   now = () => Date.now(), append = appendJobListingStreamRecords, readIndex = readJobListingStreamIndex,
+  logger = null, savedRowCount = null,
 } = {}) {
   const memberList = Array.isArray(members) && members.length > 0 ? members : null;
   const enabled = typeof root === 'string' && !!root && typeof streamId === 'string' && !!streamId;
@@ -169,9 +202,30 @@ export function createListingStreamEmitter({
   const withText = new Set();
   const counts = { listings: 0, updates: 0, outsideCountry: 0, beforeWindow: 0, repeated: 0, overLimit: 0, unreadable: 0 };
 
-  const write = async (records) => {
-    if (!enabled || records.length === 0) return { appended: 0, skipped: 0 };
-    return append(root, streamId, records, { now: now(), label });
+  // Every write so far, settled (never rejects), and the first fatal failure.
+  let pending = Promise.resolve();
+  let failed = null;
+  // Set once the run's last status line is queued. A saved page still waiting
+  // on the send index then writes nothing: its records would land after
+  // 'run-paused' and the reader would show the paused run as still reading.
+  let ended = false;
+  const warn = (message) => { try { logger?.warn?.(`[Jobs][${streamId}] ${message}`); } catch { /* a log line never fails a write */ } };
+  // Called synchronously by each method, so the append is queued in call order.
+  // Returns the landed promise, already handled: an unobserved failure is
+  // recorded here, never an unhandled rejection.
+  const write = (records, { fatal = true, what = 'listings' } = {}) => {
+    if (!enabled || records.length === 0) return Promise.resolve({ appended: 0, skipped: 0 });
+    let landed;
+    try { landed = Promise.resolve(append(root, streamId, records, { now: now(), label })); } catch (error) { landed = Promise.reject(error); }
+    const settled = landed.then(() => {}, (error) => {
+      // A status line's caller hears of its failure from the returned promise.
+      if (!fatal) { if (what) warn(`listing stream ${what} not written: ${error?.message || error}`); return; }
+      if (failed) return;
+      failed = error instanceof Error ? error : new Error(String(error));
+      warn(`listing stream write failed: ${failed.message}`);
+    });
+    pending = pending.then(() => settled);
+    return landed;
   };
   // Coordinator runs: each member's page screen and settings drop for the row.
   const membersField = (job, sourceId) => {
@@ -205,14 +259,24 @@ export function createListingStreamEmitter({
   // for a resumed run's saved rows. Null when there is no usable index: the
   // saved rows are then all written, as they were before the index existed.
   let heldRead = null;
-  const heldInStream = () => {
+  const heldInStream = (rowCount) => {
     heldRead ||= (async () => {
       if (!enabled) return null;
+      // The index is read after this run's own queued writes have landed.
+      await pending;
+      let reason = null;
+      let held = null;
       try {
         const index = await readIndex(root, streamId);
-        const known = index?.runRecords?.(runId);
-        return known ? { marks: known.marks, sent: known.sent, withText: index.keysWithText || new Set() } : null;
-      } catch { return null; }
+        const known = index ? index.runRecords?.(runId) : null;
+        if (!index) reason = 'no-index';
+        else if (!known) reason = 'no-run-records';
+        else held = { marks: known.marks, sent: known.sent, withText: index.keysWithText || new Set() };
+      } catch { reason = 'threw'; }
+      // Every saved row is then written again. A Resume that did this grew a
+      // day file to 195 MB, which the next run then had to fetch back.
+      if (reason) warn(`listing stream send index unusable (${reason}); ${Number.isSafeInteger(savedRowCount) ? savedRowCount : rowCount} saved listing(s) of run ${runId} will be written again`);
+      return held;
     })();
     return heldRead;
   };
@@ -226,6 +290,15 @@ export function createListingStreamEmitter({
     enabled,
     counts: () => ({ ...counts }),
 
+    /** The first write that failed, or null. */
+    get failed() { return failed; },
+
+    /** Waits for every write so far; throws the first that failed. */
+    async flush() {
+      await pending;
+      if (failed) throw failed;
+    },
+
     /** Coordinator runs: whether the member's own arrival-ordered allowance already admitted this listing. */
     admittedFor(memberId, job) {
       const key = job ? jobListingStreamKeyFor(job) : null;
@@ -235,7 +308,7 @@ export function createListingStreamEmitter({
 
     /** The run's inputs, so a reader can judge each listing by the search that found it. */
     async runStarted(run = {}) {
-      await write([{ type: 'status', code: 'run-started', runId, run }]);
+      write([{ type: 'status', code: 'run-started', runId, run }]);
     },
 
     /**
@@ -253,7 +326,10 @@ export function createListingStreamEmitter({
     async page({ sourceId, query = '', queryIndex = null, queryTotal = null, page = null, jobs = [], seedOnly = false, final = false, saved = false } = {}) {
       const rows = cleaned(jobs);
       if (rows.length === 0) return [];
-      const held = saved ? await heldInStream() : null;
+      // Only a saved page waits here; any other page decides and queues its
+      // records without yielding, so its write keeps its place in call order.
+      const held = saved ? await heldInStream(rows.length) : null;
+      if (ended) return [];
       const inCountry = memberList ? anyMemberKeepsCountry(memberList, rows) : filterProvablyOutsideCountryScope(rows, location).jobs;
       counts.outsideCountry += rows.length - inCountry.length;
       const since = typeof postedSinceFor === 'function' ? postedSinceFor(sourceId) : null;
@@ -263,18 +339,31 @@ export function createListingStreamEmitter({
       const records = [];
       // Saved rows can hold several copies of one listing, oldest first (the page
       // row, then the row with its description). Only the newest is compared
-      // with the stream, so an older copy is never written as a change.
-      const newestCopy = held ? new Map(inWindow.map((job, index) => [jobListingStreamKeyFor(job), index])) : null;
+      // with the stream or written, so an older copy is never written as a
+      // change, except that a copy without text never stands in for an earlier
+      // one with text (a later re-read that came back without it says less).
+      // Before this a replay with no usable send index wrote the older teaser
+      // as a listing and the described copy as an update right behind it.
+      const newestCopy = saved ? new Map() : null;
+      if (newestCopy) {
+        inWindow.forEach((job, index) => {
+          const key = jobListingStreamKeyFor(job);
+          if (!key) return;
+          const chosen = newestCopy.get(key);
+          if (chosen === undefined || listingHasText(job) || !listingHasText(inWindow[chosen])) newestCopy.set(key, index);
+        });
+      }
       for (const [index, job] of inWindow.entries()) {
         const key = jobListingStreamKeyFor(job);
         if (!key) { counts.unreadable += 1; continue; }
+        if (newestCopy && newestCopy.get(key) !== index) { counts.repeated += 1; continue; }
         const mark = contentMark(job);
         if (memberList) trackMemberAllowance(job, key, sourceId, new Date(now()));
         const heldMark = held?.sent.has(key) ? held.marks.get(key) : undefined;
         // A withdrawn listing sent again is new to the reader, whose card is gone.
         const inStream = typeof heldMark === 'string' && heldMark !== JOB_LISTING_WITHDRAWN_MARK;
         if (inStream && held.withText.has(key)) withText.add(key);
-        const settled = inStream && (heldMark === mark || newestCopy.get(key) !== index || (held.withText.has(key) && !listingHasText(job)));
+        const settled = inStream && (heldMark === mark || (held.withText.has(key) && !listingHasText(job)));
         if (sent.has(key)) {
           // The same listing read again. Unchanged: nothing to say. Changed (a
           // description that was owed has arrived): the reader gets an update.
@@ -311,7 +400,7 @@ export function createListingStreamEmitter({
           page: Number.isSafeInteger(page) ? page : null,
           sent: sent.size,
         };
-        await write([...records, progress]);
+        write([...records, progress]);
       }
       const listings = records.filter(record => record.type === 'listing');
       counts.listings += listings.length;
@@ -324,7 +413,7 @@ export function createListingStreamEmitter({
      * (a description fetched after the page was read). Rows never sent are
      * ignored: an update only ever describes a listing the reader has.
      */
-    async update(jobs = []) {
+    async update(jobs = [], { fatal = true } = {}) {
       const records = [];
       for (const job of cleaned(jobs)) {
         const key = jobListingStreamKeyFor(job);
@@ -337,7 +426,7 @@ export function createListingStreamEmitter({
         sent.set(key, mark);
         records.push({ type: 'update', key, runId, sourceId, ...membersField(job, sourceId), job: withoutPairProvenance(job) });
       }
-      await write(records);
+      write(records, { fatal, what: 'updates' });
       counts.updates += records.length;
       return records.length;
     },
@@ -361,16 +450,33 @@ export function createListingStreamEmitter({
         if (!entry.members || Object.keys(entry.members).length === 0) continue;
         records.push({ type: 'member-outcomes', key, runId, sourceId, members: entry.members });
       }
-      await write(records);
+      write(records, { fatal: false, what: 'member outcomes' });
       if (records.length > 0) counts.memberOutcomes = (counts.memberOutcomes || 0) + records.length;
       return records.length;
     },
 
-    /** What the Search side is doing, for the reader to show. Never a command. */
+    /**
+     * What the Search side is doing, for the reader to show. Never a command.
+     * Queued at once; the returned promise settles when the line has landed
+     * (and rejects if it did not), so a caller may wait for it or not.
+     */
+    /**
+     * The run's last status line ('run-paused' or 'run-failed'), once. Nothing
+     * the run still has waiting (a saved page behind the send index) is
+     * written after it.
+     */
+    async end(code, detail = {}) {
+      if (ended) return;
+      ended = true;
+      if (!LISTING_STREAM_STATUS_CODES.includes(code)) return;
+      const { type: _type, code: _code, ...rest } = detail && typeof detail === 'object' ? detail : {};
+      await write([{ type: 'status', code, runId, ...rest }], { fatal: false, what: null });
+    },
+
     async status(code, detail = {}) {
       if (!LISTING_STREAM_STATUS_CODES.includes(code)) return;
       const { type: _type, code: _code, ...rest } = detail && typeof detail === 'object' ? detail : {};
-      await write([{ type: 'status', code, runId, ...rest }]);
+      await write([{ type: 'status', code, runId, ...rest }], { fatal: false, what: null });
     },
   };
 }

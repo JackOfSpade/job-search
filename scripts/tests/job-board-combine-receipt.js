@@ -8,7 +8,7 @@ import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree
 import { carryBoardDeadSourceUrls } from '../../shared/src/utils/jobSourceLinks.js';
 import { replaceBoardDisplayChildren } from '../../apps/job-board/src/nodes/jobboard/replaceBoardDisplayChildren.js';
 import { claimRunningApplicationDocument, clearRunningApplicationDocument, getRunningApplicationDocument } from '../../shared/src/utils/applicationDocumentRuns.js';
-import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, reuseLiveBoardCards } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
+import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, droppedShownCardReasons, reuseLiveBoardCards } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
 import { hubCardFilter } from '../../shared/src/utils/jobCardFilters.js';
 import { combineCommitMismatchReason } from '../../apps/job-board/src/nodes/jobboard/boardRecoveryNotice.js';
 import { finalSourceCountsOf } from '../../apps/job-board/src/nodes/jobboard/boardStageRerun.js';
@@ -81,7 +81,7 @@ const bareLegacySource = () => ({
 // Execute the real post-provider Combine transaction with a delayed history IPC
 // and delayed React Flow deletion. The extraction keeps the regression on the
 // component's actual await/commit ordering, without live providers or React UI.
-async function startCombineCommitFixture({ unmatchedProtected = false } = {}) {
+async function startCombineCommitFixture({ unmatchedProtected = false, droppedBelowThreshold = false } = {}) {
   const source = readNodeSource();
   const start = source.indexOf('      // Prepare, but do not consume, the durable seen-history capability');
   const end = source.indexOf('\n    } catch (err) {', start);
@@ -92,9 +92,9 @@ async function startCombineCommitFixture({ unmatchedProtected = false } = {}) {
   const historyGate = new Promise(resolve => { releaseHistory = resolve; });
   let releaseDeletion;
   const deletionGate = new Promise(resolve => { releaseDeletion = resolve; });
-  const calls = { clear: [], appended: [], history: [], completed: [], toasts: [] };
+  const calls = { clear: [], appended: [], history: [], completed: [], toasts: [], logs: [] };
   const job = { ...scoredJob('Synthetic protected job', 80), source: 'example', reuseCardId: 'protected-card' };
-  const secondJob = { ...scoredJob('Synthetic current job', 70), source: 'example' };
+  const secondJob = { ...scoredJob('Synthetic current job', 70), source: 'example', ...(droppedBelowThreshold ? { listingStreamKey: 'key-current' } : {}) };
   const protectedCard = { id: 'protected-card', type: 'jobcard', position: { x: 200, y: 300 }, data: {
     hubId: 'board', ...job, localApplication: { status: 'running', authorityId: 'application-1' }, additionalNotes: 'initial notes',
   } };
@@ -117,15 +117,19 @@ async function startCombineCommitFixture({ unmatchedProtected = false } = {}) {
       return patch ? { ...node, data: { ...node.data, ...patch } } : node;
     });
   };
-  const attached = attachProtectedCards(unmatchedProtected ? [secondJob] : [job, secondJob], [protectedCard]);
+  // droppedBelowThreshold: an automatic Combine whose record now keeps the shown card's listing below 70.
+  const attached = attachProtectedCards(droppedBelowThreshold ? [job] : unmatchedProtected ? [secondJob] : [job, secondJob], [protectedCard]);
   const union = attached.jobs.concat(attached.unmatchedProtected);
   const env = {
-    id: 'board', canvasFilePath: '/tmp/synthetic-board.json', union, completedAtCombine: [{ ...module }],
+    id: 'board', canvasFilePath: '/tmp/synthetic-board.json', union, completedAtCombine: [{ ...module, hiddenKeys: droppedBelowThreshold ? ['key-current'] : [] }],
+    options: droppedBelowThreshold ? { fromListingStream: true } : {}, droppedShownCardReasons,
+    readyAtCombine: [{ ...module, scoredJobs: [job] }], jobArrays: [[job]], rowsBeforeResearch: union,
+    deletedSplit: { removed: [] }, officialDeletedSplit: { removed: [] }, droppedRowKeys: new Set(),
     protectedBoardCards: [protectedCard], sigAtCombine: inputSignature([module]), cardsSigAtCombine: 'cards:' + inputSignature([module]), expectedSourceRuns: null,
     exactSourceRunsAtCombine, sourceRunsAtCombine: exactSourceRunsAtCombine, dismissedJobKeysAtCombine: [], deletedOriginIdsAtCombine: [],
     boardDeletedJobKeys, dropDeletedFromBuild,
     manualAiRunId: 'board-manual-run', combineToken: Symbol('combine'), combineStartedAt: 1,
-    bucketTree: { roles: [{ name: 'Synthetic role', jobIndices: [0, 1] }] }, reserveRows: [], mergeStats: {}, perModule: [], locationStats: {},
+    bucketTree: { roles: [{ name: 'Synthetic role', jobIndices: union.map((_job, index) => index) }] }, reserveRows: [], mergeStats: {}, perModule: [], locationStats: {},
     carriedJobsAtCombine: () => 0,
     getNode: nodeId => nodes.find(node => node.id === nodeId), getNodes: () => nodes, getEdges: () => edges,
     setNodes: update => { nodes = typeof update === 'function' ? update(nodes) : update; }, updateGlobal,
@@ -145,7 +149,7 @@ async function startCombineCommitFixture({ unmatchedProtected = false } = {}) {
     // Seen recording (cards and the listings kept below 70) is the Board's own closure; board-hide-below-threshold.js tests it.
     recordBoardListingsSeen: async () => {},
     completeManualAiRun: async (runId, options) => { calls.completed.push({ runId, options }); },
-    addToast: toast => calls.toasts.push(toast), EventLogger: { log() {}, error() {} },
+    addToast: toast => calls.toasts.push(toast), EventLogger: { log: line => calls.logs.push(line), error() {} },
     document: { dispatchEvent() {} }, CustomEvent: class {}, requestAnimationFrame: callback => callback(),
     addElementsGlobally: (_id, addedNodes, addedEdges) => {
       calls.appended.push(addedNodes.map(node => node.id)); nodes = nodes.concat(addedNodes); edges = edges.concat(addedEdges);
@@ -166,7 +170,7 @@ async function startCombineCommitFixture({ unmatchedProtected = false } = {}) {
       },
     }),
     isUnscoredPlaceholderCard, isLegacyUnscoredPlaceholder,
-    boardResearch: { removed: 0 },
+    boardResearch: { removed: 0, jobs: union },
     researchRemovedLookups: null,
     window: { electronAPI: {
       prepareBoardJobsHistory: async () => { enteredHistory(); return historyGate; },
@@ -213,6 +217,24 @@ export default [
         assert.equal(fixture.calls.history.length, 0, `${label} cannot record undisplayed results as seen`);
         fixture.releaseDeletion();
       }
+    },
+  },
+  {
+    name: 'An automatic Combine that drops a shown card logs how many and why, by fixed reason',
+    async run() {
+      const fixture = await startCombineCommitFixture({ droppedBelowThreshold: true });
+      fixture.releaseHistory();
+      assert.equal((await fixture.execution).status, 'completed');
+      fixture.releaseDeletion();
+      const lines = fixture.calls.logs.filter(line => line.startsWith('[JobBoard] combine dropped'));
+      assert.deepEqual(lines, ['[JobBoard] combine dropped 1 shown card(s) id=board belowThreshold=1 filtered=0 withdrawnOrNotInRecord=0 researchRemoved=0 deleted=0 merged=0']);
+      assert(!lines[0].includes('Synthetic') && !lines[0].includes('old-card') && !lines[0].includes('key-current'), 'no listing text or card ids');
+      // A rebuild the person pressed, or one that keeps every shown card, adds no such line.
+      const kept = await startCombineCommitFixture();
+      kept.releaseHistory();
+      assert.equal((await kept.execution).status, 'completed');
+      kept.releaseDeletion();
+      assert(!kept.calls.logs.some(line => line.startsWith('[JobBoard] combine dropped')));
     },
   },
   {

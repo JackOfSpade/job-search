@@ -35,6 +35,7 @@ import {
   readJobListingStream,
   readJobListingStreamIndex,
   readLatestJobListingStreamStatus,
+  jobListingStreamWriteState,
   removeJobListingStream,
   runJobListingStreamMaintenance,
 } from '../../shared/electron/ipc/jobListingStream.js';
@@ -799,5 +800,72 @@ export default [{
       assert.equal(last.sendingRows, 0, 'nothing is shown as still on the way once the store is done');
       assert.ok(fs.existsSync(streamDir(spec)), 'the local copy stays for the next start');
     });
+  },
+}, {
+  name: 'job streams: an append waiting on a BigQuery fetch shows in the write state; a removal asked meanwhile drops it and nothing re-creates the stream',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      const options = { client, pid: 81, isAlive };
+      await openBigQueryFolder(spec, options);
+      await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(1)], { now: T0 });
+      await releaseBigQueryFolder(spec, options);
+      await openBigQueryFolder(spec, options);
+      assert.deepEqual(jobListingStreamWriteState(), { queued: 0, waitingSince: null });
+
+      // The day is only in BigQuery, so the next append fetches it first; hold that fetch.
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      let fetching = false;
+      const query = client.query;
+      client.query = async (options2) => {
+        if (options2.query.startsWith('-- files:contents')) { fetching = true; await gate; }
+        return query(options2);
+      };
+      const before = Date.now();
+      const first = appendJobListingStreamRecords(spec.dir, 'search-1', [listing(2)], { now: T0 + 1000 });
+      for (let i = 0; i < 1000 && !fetching; i += 1) await new Promise(resolve => setImmediate(resolve));
+      assert.equal(fetching, true, 'the append is fetching its day');
+      const second = appendJobListingStreamRecords(spec.dir, 'search-1', [listing(3)], { now: T0 + 2000 });
+      const waiting = jobListingStreamWriteState();
+      assert.equal(waiting.queued, 2);
+      assert.ok(Number.isFinite(waiting.waitingSince) && waiting.waitingSince >= before && waiting.waitingSince <= Date.now());
+
+      const removal = removeJobListingStream(spec.dir, 'search-1');
+      assert.equal(jobListingStreamWriteState().queued, 3, 'the removal waits its turn');
+      release();
+      assert.deepEqual(await first, { appended: 0, skipped: 1, removed: true }, 'the fetched append is dropped, not written');
+      assert.deepEqual(await second, { appended: 0, skipped: 1, removed: true }, 'a queued append never fetches');
+      assert.equal(await removal, true);
+      assert.equal(fs.existsSync(streamDir(spec)), false, 'nothing queued before the removal re-created the stream');
+      assert.deepEqual(jobListingStreamWriteState(), { queued: 0, waitingSince: null });
+    });
+  },
+}, {
+  name: 'job streams: on plain disk an append queued before a removal is dropped, and pruning waits for the appends before it',
+  async run() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'job-stream-remove-'));
+    try {
+      await appendJobListingStreamRecords(root, 'search-1', [listing(1)], { now: T0 });
+      const queued = appendJobListingStreamRecords(root, 'search-1', [listing(2)], { now: T0 + DAY });
+      const removed = removeJobListingStream(root, 'search-1');
+      assert.deepEqual(await queued, { appended: 0, skipped: 1, removed: true });
+      assert.equal(await removed, true);
+      assert.equal(fs.existsSync(path.join(root, jobListingStreamKey('search-1'))), false);
+      // An append asked after the removal starts a new stream.
+      await appendJobListingStreamRecords(root, 'search-1', [listing(5)], { now: T0 });
+      assert.deepEqual((await readAll(root, 'search-1')).map(record => record.job.title), ['Engineer 5']);
+      await removeJobListingStream(root, 'search-1');
+
+      // Age pruning runs in the appends' queue: the append asked first lands first, and its day is kept.
+      await appendJobListingStreamRecords(root, 'search-1', [listing(3)], { now: T0 });
+      const later = appendJobListingStreamRecords(root, 'search-1', [listing(4)], { now: T0 + 40 * DAY });
+      const pruned = pruneJobListingStream(root, 'search-1', { now: T0 + 40 * DAY, holds: {} });
+      await later;
+      assert.equal(await pruned, 1);
+      assert.deepEqual((await readAll(root, 'search-1')).map(record => record.job.title), ['Engineer 4']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   },
 }];

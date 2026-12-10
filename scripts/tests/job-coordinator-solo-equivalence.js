@@ -752,6 +752,8 @@ export default [
         for (const [index, page] of pages.entries()) {
           await emitter.page({ sourceId: 'indeed', query: 'analyst', queryIndex: 0, queryTotal: 1, page: index + 1, jobs: page.map(job => ({ ...job, pairIndexes: [0] })) });
         }
+        // The emitter queues its writes; they have all landed once flush() settles.
+        await emitter.flush();
         const { records } = await readJobListingStream(dir, streamId, null, { limit: 5000 });
         const delivered = records.filter(record => record.type === 'listing').filter(record => !record.members?.[NODE]?.drop).map(record => jobContent(record.job));
         // Frozen from the solo emitter: the foreign and the old row are out, the repeat folded, the platform limit of 3 reached.

@@ -46,6 +46,59 @@ export function reuseLiveBoardCards(rows, liveCards) {
   return result;
 }
 
+// The fixed reasons a rebuild left out a card that was on screen, in the order they are tried.
+export const DROPPED_CARD_REASONS = Object.freeze(['deleted', 'belowThreshold', 'filtered', 'researchRemoved', 'merged', 'notInRecord']);
+
+// A listing's two identities, as reuseLiveBoardCards matches them. A bare string is a listing key.
+function identitiesOf(entry) {
+  if (typeof entry === 'string') return entry ? [`k:${entry}`] : [];
+  const data = entry || {};
+  const ids = [];
+  if (nonempty(data.listingStreamKey)) ids.push(`k:${data.listingStreamKey}`);
+  if (nonempty(data.title) && (nonempty(data.url) || nonempty(data.googleCardUrl))) ids.push(`t:${jobTitleCompanyUrlKey(data)}`);
+  return ids;
+}
+function identitySet(entries) {
+  const set = new Set();
+  for (const entry of entries || []) for (const id of identitiesOf(entry)) set.add(id);
+  return set;
+}
+
+/**
+ * Why a rebuild left out each card that was on screen, from the rows the
+ * Combine already read (rows, or listing keys as strings). One reason per
+ * card, the first that fits:
+ * - deleted: the person deleted its listing (on this Board or while the build ran).
+ * - belowThreshold: the Board's record now keeps it below 70 (re-scored).
+ * - filtered: read by this Combine but ruled out by preferences.
+ * - researchRemoved: Board research removed it.
+ * - merged: passed every check but was folded into another card (dedup or locations).
+ * - notInRecord: this Combine read no row for it (withdrawn, ruled out or
+ *   expired in the app's record: the window is not told which).
+ * Returns { dropped, counts } with a count for every reason.
+ */
+export function droppedShownCardReasons(droppedCards, {
+  deleted = [], belowThreshold = [], read = [], passed = [], researchIn = [], researchOut = [],
+} = {}) {
+  const sets = {
+    deleted: identitySet(deleted), belowThreshold: identitySet(belowThreshold), read: identitySet(read),
+    passed: identitySet(passed), researchIn: identitySet(researchIn), researchOut: identitySet(researchOut),
+  };
+  const any = (ids, set) => ids.some(id => set.has(id));
+  const reasonOf = (ids) => {
+    if (any(ids, sets.deleted)) return 'deleted';
+    if (any(ids, sets.belowThreshold)) return 'belowThreshold';
+    if (any(ids, sets.read) && !any(ids, sets.passed)) return 'filtered';
+    if (any(ids, sets.researchIn) && !any(ids, sets.researchOut)) return 'researchRemoved';
+    if (any(ids, sets.passed)) return 'merged';
+    return 'notInRecord';
+  };
+  const counts = Object.fromEntries(DROPPED_CARD_REASONS.map(reason => [reason, 0]));
+  const cards = Array.isArray(droppedCards) ? droppedCards : [];
+  for (const card of cards) counts[reasonOf(identitiesOf(card?.data || {}))] += 1;
+  return { dropped: cards.length, counts };
+}
+
 /**
  * Split rows (with `reuseCardId` set by reuseLiveBoardCards) into the ones a
  * live card already shows and new ones held in reserve. Order is kept;

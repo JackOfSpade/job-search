@@ -13,7 +13,7 @@ import { jobAnalysisOperationAuthorityReceipt, withCurrentJobAnalysisOperationAu
 import { buildScoredJob } from '../../../../../shared/electron/ipc/jobBatchReconcile.js';
 import { JOB_GAP_REVIEW_BATCH_SIZE, JOB_GAP_REVIEW_SCHEMA, JOB_GAP_REVIEW_TASK } from '../../../../../shared/electron/ipc/jobGapReview.js';
 import { confirmSimilarJobLocationPairs, createLocationPairMemo } from '../jobLocationConsolidation.js';
-import { COMPANY_RESEARCH_VERSION } from '../../../../../shared/electron/ipc/companyResearchVersion.js';
+import { companyResearchStillCurrent } from '../../../../../shared/electron/ipc/companyResearchVersion.js';
 import { researchDeferredJobPreferences } from '../../../../../shared/electron/ipc/jobPreferences.js';
 import { SOURCE_HEALTH_WARNING_CODE } from '../../../../../shared/electron/ipc/jobSourceHealth.js';
 import { dedupAgainstHistory, stageDisplayedJobsHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
@@ -286,6 +286,28 @@ export const __boardHistoryAuthorityForTests = {
 
 const locationPairMemo = createLocationPairMemo();
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+// The report says how many reused research removals were older than this.
+const REUSED_REMOVAL_REPORT_DAYS = 7;
+const REMOVAL_RULE_CATEGORIES = new Set(['role', 'company', 'perk', 'location', 'employment', 'compensation', 'other']);
+// A plan's ids are model-chosen and could spell out the rule, so only the plain
+// numbered form (strict-11) is kept; any other id becomes a short opaque digest.
+const removalRuleId = id => (/^(?:strict|soft)-\d{1,3}(?:-\d{1,3})?$/u.test(id) ? id : `rule-${crypto.createHash('sha256').update(id).digest('hex').slice(0, 8)}`);
+// Board research removals counted by the strict preference that conflicted, so the
+// report can name the rule doing the removing. Ids and categories only, never the
+// criterion wording; each rule counts once per removed job.
+function countRemovalRules(byRule, assessment) {
+  const seen = new Set();
+  for (const match of Array.isArray(assessment?.matches) ? assessment.matches : []) {
+    if (!match?.strict || match.outcome !== 'conflicts' || typeof match.preferenceId !== 'string' || !match.preferenceId) continue;
+    const id = removalRuleId(match.preferenceId);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const entry = byRule[id] || (byRule[id] = { category: REMOVAL_RULE_CATEGORIES.has(match.category) ? match.category : 'other', count: 0 });
+    entry.count += 1;
+  }
+}
+
 export function registerBoardHandlers(ctx) {
   const { dependencies, handleSafe, resolvePinnedScoringInputForHandler, runScoreBatch, runGapReview, runBoardTaxonomy, runBoardTaxonomyInsert, resolveBoardCompensationCareerInputs, callListingLiveness, listingLivenessCalibrationStore, settleBoardClosedRowsForHandler } = ctx;
   // ── Jobs history (60-day rolling CSV next to the canvas JSON) ─────────────
@@ -368,20 +390,25 @@ export function registerBoardHandlers(ctx) {
     const counts = { ...summarizeResearchEligibility(rows), officialLookups: Math.max(0, Number(officialLookups) || 0),
       livenessVisited: 0, livenessRechecked: 0, livenessStillPending: 0, officialDuplicatesDropped: 0, closedDropped: 0,
       belowFitClosedDropped: 0, rescoreAttempted: 0, rescoreChanged: 0, rescoreFellBelow: 0, rescoreFailed: 0,
-      preferenceRows: 0, preferenceRequests: 0, preferenceFiltered: 0, preferenceFailed: 0, preferenceReused: 0 };
+      preferenceRows: 0, preferenceRequests: 0, preferenceFiltered: 0, preferenceFailed: 0, preferenceReused: 0,
+      preferenceReusedOlderThanDays: REUSED_REMOVAL_REPORT_DAYS, preferenceReusedOlder: 0, preferenceByRule: {} };
     telemetry.boardResearch = { ts: Date.now(), ...counts };
+    const now = Date.now();
     const dropped = new Map();
     try {
     const eligibleIndexes = () => rows.flatMap((job, index) => (!dropped.has(index) && isResearchEligible(job) ? [index] : []));
 
     // Company research already removed this job in an earlier build of the same
-    // listings: it owes no further check.
+    // listings: it owes no further check while that research is still current
+    // (the company-research cache's age limit). An expired one is researched again.
     const removedEarlier = new Set(Array.isArray(researchRemovals) ? researchRemovals : []);
     for (const index of eligibleIndexes()) {
       const assessment = removedEarlier.has(index) ? rows[index]?.preferenceAssessment : null;
-      if (assessment?.status !== 'filtered' || assessment.companyResearchPending || assessment.companyResearchVersion !== COMPANY_RESEARCH_VERSION) continue;
+      if (assessment?.status !== 'filtered' || !companyResearchStillCurrent(assessment, now)) continue;
       dropped.set(index, 'preference-filtered');
       counts.preferenceReused += 1;
+      if (now - Date.parse(assessment.evaluatedAt) > REUSED_REMOVAL_REPORT_DAYS * DAY_MS) counts.preferenceReusedOlder += 1;
+      countRemovalRules(counts.preferenceByRule, assessment);
     }
 
     if (eligibleIndexes().some(index => normalizeListingLiveness(rows[index]?.listingLiveness)?.verdict === 'pending')) {
@@ -455,6 +482,7 @@ export function registerBoardHandlers(ctx) {
           if (rows[index].preferenceAssessment.status === 'filtered') {
             dropped.set(index, 'preference-filtered');
             counts.preferenceFiltered += 1;
+            countRemovalRules(counts.preferenceByRule, rows[index].preferenceAssessment);
           }
         });
       } catch (error) {

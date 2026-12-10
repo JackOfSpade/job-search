@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { appendJobListingStreamRecords, readJobListingStream, readLatestJobListingStreamStatus } from '../../shared/electron/ipc/jobListingStream.js';
-import { createListingStreamEmitter } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
+import { appendJobListingStreamRecords, measureJobListingStreamBacklog, readJobListingStream, readLatestJobListingStreamStatus } from '../../shared/electron/ipc/jobListingStream.js';
+import { createListingStreamEmitter as createQueuedListingStreamEmitter } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
 import {
   appendBoardListingRecords,
   boardListingMark,
@@ -16,10 +16,32 @@ import {
   continuedBoardRun,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
 import { boardCapacityReportLine } from '../../shared/electron/ipc/bugReport/boardCapacityLines.js';
-import { boardIntakeCapacity } from '../../shared/electron/ipc/jobs/telemetry.js';
-import { BOARD_INTAKE_LISTINGS_PER_STEP, boardRowJudgedByOtherPlan, boardRowMatchedMembers, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
+import { boardIntakeCapacity, boardIntakeProgress } from '../../shared/electron/ipc/jobs/telemetry.js';
+import { boardIntakeBacklogTerm, boardIntakeExtraTerms, boardIntakeReadRate } from '../../shared/electron/ipc/bugReport/boardIntakeLines.js';
+import { configureSharedAppDataRoot } from '../../shared/electron/ipc/sharedAppData.js';
+import { getScopedJobsTelemetry } from '../../shared/electron/ipc/jobs/state.js';
+import { logger } from '../../shared/electron/logger.js';
+import { BOARD_INTAKE_LISTINGS_PER_STEP, boardFailedStrictPreferences, boardTruncatedListingCopy, boardRowJudgedByOtherPlan, boardRowMatchedMembers, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
 import { addBoardDeletedJobKeys, jobAndVariantKeys } from '../../shared/src/utils/jobListingIdentity.js';
-import { markedSteps } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
+import {
+  addFilteredRules, boardIntakeHistoryWith, boardStepStreamBytes, classifyRefusedBoardRow, markedSteps, measureBoardStreamBacklog, registerBoardIntakeHandlers,
+} from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
+
+// The emitter queues its writes and returns without waiting for them to land
+// (listingStreamEmitter.js). These tests read the stream right after each call,
+// so each call here also waits for its write.
+const landing = emitter => new Proxy(emitter, {
+  get(target, prop) {
+    const value = Reflect.get(target, prop);
+    if (typeof value !== 'function' || !['runStarted', 'page', 'update', 'memberOutcomes', 'status'].includes(prop)) return value;
+    return async (...args) => {
+      const result = await value.apply(target, args);
+      await target.flush();
+      return result;
+    };
+  },
+});
+const createListingStreamEmitter = options => landing(createQueuedListingStreamEmitter(options));
 
 const T0 = Date.UTC(2026, 10, 23, 12, 0, 0);
 const CAREER = 'c'.repeat(64);
@@ -560,6 +582,103 @@ export default [
   },
 
   {
+    name: 'board intake: a cut copy of held text keeps the fuller row unscored again; a genuinely different shorter text is judged',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir);
+        const search = b.emitter();
+        await search.runStarted({ careerSnapshotId: CAREER });
+        const full = `${LONG}  Responsibilities:\n\n Ship   features.`.repeat(3);
+        // A list page's teaser: the first 500 characters, its spacing differently, cut mid-word with an ellipsis.
+        const teaser = `${full.replace(/\s+/gu, ' ').slice(0, 497)}...`;
+        await search.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: [job(1, { description: full, snippet: full.slice(0, 300) })] });
+        await b.drain();
+        assert.equal(b.calls.score.length, 1);
+        const before = (await loadBoardListingState(b.storePath)).rows;
+        const [key, heldRow] = [...before.entries()][0];
+        // The teaser arrives (description and snippet both cut; the list page's salary in its own form).
+        await search.update([job(1, { description: teaser, snippet: teaser.slice(0, 200), salary: '65' })]);
+        let result = await b.drain();
+        assert.deepEqual({ truncated: result.counts.truncated, unchanged: result.counts.unchanged, scored: result.counts.scored }, { truncated: 1, unchanged: 1, scored: 0 });
+        assert.equal(b.calls.score.length, 1, 'a cut copy is not scored again');
+        const kept = (await loadBoardListingState(b.storePath)).rows.get(key);
+        assert.deepEqual({ mark: kept.mark, state: kept.state, description: kept.job.description, score: kept.job.matchScore },
+          { mark: heldRow.mark, state: 'scored', description: full, score: 80 }, 'the fuller row, its mark and score stay as they were');
+        // The full copy again: the held mark, so nothing to do.
+        await search.update([job(1, { description: full, snippet: full.slice(0, 300) })]);
+        result = await b.drain();
+        assert.deepEqual({ truncated: result.counts.truncated, unchanged: result.counts.unchanged }, { truncated: 0, unchanged: 1 });
+        assert.equal(b.calls.score.length, 1);
+        // Teaser then full in one step: only what the full copy says reaches the Board (nothing, it is unchanged).
+        await search.update([job(1, { description: teaser, snippet: '' })]);
+        await search.update([job(1, { description: full, snippet: full.slice(0, 300) })]);
+        result = await b.drain();
+        assert.equal(b.calls.score.length, 1);
+        // A shorter text that is not a cut copy (it says something else) is a real change: judged again.
+        const rewritten = `${LONG.slice(0, 400)} Now fully remote.`;
+        await search.update([job(1, { description: rewritten, snippet: rewritten })]);
+        result = await b.drain();
+        assert.deepEqual({ truncated: result.counts.truncated, scored: result.counts.scored }, { truncated: 0, scored: 1 });
+        assert.equal(b.calls.score.length, 2, 'a real change is scored again');
+        assert.equal((await loadBoardListingState(b.storePath)).rows.get(key).job.description, rewritten);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: a truncated copy is recognised only for the same role with its text in memory',
+    run() {
+      const held = job(1, { description: LONG, snippet: LONG.slice(0, 120) });
+      const cut = `${LONG.slice(0, 200)}…`;
+      assert.equal(boardTruncatedListingCopy(job(1, { description: cut, snippet: '' }), held), true);
+      assert.equal(boardTruncatedListingCopy(job(1, { description: '', snippet: cut }), held), true, 'a snippet-only teaser');
+      assert.equal(boardTruncatedListingCopy(job(1, { description: LONG, snippet: LONG }), held), false, 'not shorter than the held text');
+      assert.equal(boardTruncatedListingCopy(job(1, { description: LONG.slice(0, Math.ceil(LONG.length * 0.8)), snippet: '' }), held), false, 'an edit that drops the closing section is a real change');
+      assert.equal(boardTruncatedListingCopy(job(1, { description: `${LONG.slice(0, 200)} Remote.` }), held), false, 'a different text');
+      assert.equal(boardTruncatedListingCopy(job(1, { description: '', snippet: '' }), held), false, 'no text is the without-text rule, not this one');
+      assert.equal(boardTruncatedListingCopy(job(1, { title: 'Staff Engineer', description: cut }), held), false, 'another title');
+      assert.equal(boardTruncatedListingCopy(job(1, { description: cut, boardClosed: true }), held), false, 'a closure is a change');
+      // A trimmed or stub row keeps its text only in BigQuery: no match, so the copy is judged as before.
+      const { description: _d, snippet: _s, ...rest } = held;
+      assert.equal(boardTruncatedListingCopy(job(1, { description: cut }), { ...rest, bodyTrim: { v: 1, stub: true, mark: 'm', chars: LONG.length } }), false);
+      assert.deepEqual(boardIntakeExtraTerms({ truncated: 3 }), ['kept fuller text for 3 truncated copy(ies)']);
+      assert.deepEqual(boardIntakeExtraTerms({ truncated: 0 }), []);
+    },
+  },
+  {
+    name: 'board intake: a Coordinator cut copy keeps the members\' verdicts on the fuller text',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir);
+        const run = { careerSnapshotId: CAREER, members: {
+          A: { jobPreferences: 'a', jobPreferencePlan: { titles: ['Engineer'] }, careerSnapshotId: CAREER },
+        } };
+        const full = LONG.repeat(2);
+        const teaser = full.slice(0, 500);
+        await appendJobListingStreamRecords(b.streamRoot, 'coord-1', [
+          { type: 'status', code: 'run-started', runId: 'run-c', run },
+          { type: 'listing', runId: 'run-c', sourceId: 'dice', job: job(1, { description: full }), members: { A: {} } },
+        ], { now: T0 });
+        const stepC = async () => runBoardIntakeStep({ streamIds: ['coord-1'], state: await loadBoardListingState(b.storePath), deps: b.deps });
+        await stepC();
+        assert.equal(b.calls.score.length, 1);
+        const held = [...(await loadBoardListingState(b.storePath)).rows.values()][0];
+        await appendJobListingStreamRecords(b.streamRoot, 'coord-1', [
+          { type: 'listing', runId: 'run-c', sourceId: 'dice', job: job(1, { description: teaser, _diceId: 'x' }), members: { A: {} } },
+          { type: 'listing', runId: 'run-c', sourceId: 'dice', job: job(1, { description: full }), members: { A: {} } },
+          { type: 'listing', runId: 'run-c', sourceId: 'dice', job: job(1, { description: teaser, _diceId: 'x' }), members: { A: {} } },
+        ], { now: T0 + 10 });
+        const result = await stepC();
+        assert.deepEqual({ truncated: result.counts.truncated, unchanged: result.counts.unchanged, scored: result.counts.scored }, { truncated: 2, unchanged: 3, scored: 0 });
+        assert.equal(b.calls.score.length, 1, 'switching between the teaser and the full text scores nothing');
+        const after = [...(await loadBoardListingState(b.storePath)).rows.values()][0];
+        assert.deepEqual({ mark: after.mark, verdictMark: after.verdicts.A.mark, state: after.state }, { mark: held.mark, verdictMark: held.verdicts.A.mark, state: held.state });
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+
+  {
     name: 'board intake: a Coordinator listing is judged once per member brief group and scored once per career snapshot',
     async run() {
       const dir = tempDir();
@@ -821,6 +940,210 @@ export default [
         'intake:save', 'intake:save:done', 'intake:language', 'intake:language:done',
         'intake:evaluate', 'intake:evaluate:done', 'intake:score', 'intake:score:done',
       ]);
+    },
+  },  {
+    name: 'board intake: a step counts the strict preferences that filtered listings, withdrawals, and shown cards judged again',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir, { filteredTitles: ['Engineer 2', 'Engineer 3', 'Engineer 4'] });
+        // Ids and categories only: the criterion wording is never counted or printed.
+        const rulesFor = { 'Engineer 2': ['strict-3'], 'Engineer 3': ['strict-3', 'strict-7'], 'Engineer 4': [] };
+        const evaluate = b.deps.evaluate;
+        b.deps.evaluate = async (args) => {
+          const out = await evaluate(args);
+          for (const item of out.filtered) {
+            item.job.preferenceAssessment.matches = [
+              ...(rulesFor[item.job.title] || []).map(id => ({ preferenceId: id, category: id === 'strict-3' ? 'role' : 'company', strict: true, outcome: 'conflicts', criterion: 'secret wording' })),
+              { preferenceId: 'soft-1', category: 'role', strict: false, outcome: 'conflicts' },
+              { preferenceId: 'strict-9', category: 'role', strict: true, outcome: 'confirmed' },
+            ];
+          }
+          return out;
+        };
+        const search = b.emitter();
+        await search.runStarted({ careerSnapshotId: CAREER, jobPreferences: 'product roles' });
+        await search.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: [job(1), job(2), job(3), job(4)] });
+        const first = await b.drain();
+        assert.deepEqual(first.insights.filteredByRule, { 'strict-3': { category: 'role', count: 2 }, 'strict-7': { category: 'company', count: 1 } });
+        assert.equal(first.insights.filteredNoRule, 1);
+        assert.equal(first.insights.shownRejudged, 0);
+        // Engineer 1 is a card the Board put on screen; then its listing changes and is now ruled out.
+        const state = await loadBoardListingState(b.storePath);
+        const shown = [...state.rows.values()].find(row => row.job?.title === 'Engineer 1');
+        await appendBoardListingRecords(b.storePath, [{ ...shown, t: 'row', boardCommittedAt: T0 + 5 }], { now: T0 + 5 });
+        rulesFor['Engineer 1'] = ['strict-3'];
+        b.deps.evaluate = async (args) => {
+          const out = await evaluate(args);
+          // Now filtered: move Engineer 1 from accepted to filtered.
+          const moved = out.accepted.filter(item => item.job.title === 'Engineer 1');
+          out.accepted = out.accepted.filter(item => item.job.title !== 'Engineer 1');
+          for (const item of moved) out.filtered.push({ index: item.index, job: { ...item.job, preferenceAssessment: { status: 'filtered', matches: [{ preferenceId: 'strict-3', category: 'role', strict: true, outcome: 'conflicts' }] } } });
+          return out;
+        };
+        await search.page({ sourceId: 'indeed', queryIndex: 0, page: 2, jobs: [job(1, { snippet: `${LONG} Now on site.` })] });
+        const second = await b.drain();
+        assert.deepEqual({ shown: second.insights.shownRejudged, lost: second.insights.shownRejudgedLost }, { shown: 1, lost: 1 });
+        assert.deepEqual(second.insights.filteredByRule, { 'strict-3': { category: 'role', count: 1 } });
+        // The running total keeps the largest counts.
+        assert.deepEqual(addFilteredRules(first.insights.filteredByRule, second.insights.filteredByRule),
+          { 'strict-3': { category: 'role', count: 3 }, 'strict-7': { category: 'company', count: 1 } });
+        // A worded id (AI-chosen, may spell out the rule) becomes an opaque digest; an unknown category becomes 'other'.
+        const worded = boardFailedStrictPreferences({ preferenceAssessment: { matches: [
+          { preferenceId: 'no_defense_companies', category: 'company', strict: true, outcome: 'conflicts' },
+          { preferenceId: 'strict-12', category: 'secret wording', strict: true, outcome: 'conflicts' },
+        ] } });
+        assert.match(worded[0].id, /^rule-[a-f0-9]{8}$/u);
+        assert.equal(worded[0].category, 'company');
+        assert.deepEqual(worded[1], { id: 'strict-12', category: 'other' });
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: what is left to read is measured from the stream position with a stat, never a read',
+    async run() {
+      const dir = tempDir();
+      try {
+        const root = path.join(dir, 'streams');
+        const DAY = 24 * 60 * 60 * 1000;
+        let now = T0;
+        const search = createListingStreamEmitter({ root, streamId: 'search-1', runId: 'run-1', location: 'United States', now: () => now });
+        await search.runStarted({ careerSnapshotId: CAREER, jobPreferences: 'x' });
+        await search.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: [job(1), job(2)] });
+        now = T0 + DAY;
+        await search.page({ sourceId: 'indeed', queryIndex: 0, page: 2, jobs: [job(3)] });
+        const dirOf = fs.readdirSync(root).map(name => path.join(root, name)).find(item => fs.statSync(item).isDirectory());
+        const sizes = fs.readdirSync(dirOf).filter(name => name.endsWith('.jsonl')).sort().map(name => fs.statSync(path.join(dirOf, name)).size);
+        const start = await measureJobListingStreamBacklog(root, 'search-1', null);
+        assert.deepEqual(start, { currentDay: '2026-11-23', unreadBytes: sizes[0], laterDays: 1, laterDaysBytes: sizes[1] });
+        const partway = await measureJobListingStreamBacklog(root, 'search-1', { day: '2026-11-23', offset: 100 });
+        assert.equal(partway.unreadBytes, sizes[0] - 100);
+        const read = await readJobListingStream(root, 'search-1', null, { limit: 1000 });
+        assert.deepEqual(await measureJobListingStreamBacklog(root, 'search-1', read.position), { currentDay: '2026-11-24', unreadBytes: 0, laterDays: 0, laterDaysBytes: 0 });
+        assert.equal(await measureJobListingStreamBacklog(root, 'never-written', null).then(value => value?.unreadBytes ?? 0), 0);
+        // Summed over streams; a current day file not on this computer is "not measured", never fetched.
+        const summed = await measureBoardStreamBacklog(['a', 'b'], () => null, async id => (id === 'a' ? { unreadBytes: 1000, laterDays: 2, laterDaysBytes: 5000 } : { unreadBytes: 300, laterDays: 0, laterDaysBytes: 0 }));
+        assert.deepEqual({ ...summed, at: 0 }, { at: 0, streams: 2, unreadBytes: 1300, notMeasured: 0, laterDays: 2, laterDaysBytes: 5000 });
+        const remote = await measureBoardStreamBacklog(['a', 'b'], () => null, async id => (id === 'a' ? { unreadBytes: null, laterDays: 1, laterDaysBytes: null } : { unreadBytes: 300, laterDays: 0, laterDaysBytes: 0 }));
+        assert.deepEqual({ unread: remote.unreadBytes, notMeasured: remote.notMeasured, laterDaysBytes: remote.laterDaysBytes }, { unread: null, notMeasured: 1, laterDaysBytes: null });
+        // Bytes a step moved past: same day only.
+        const before = new Map([['a', { day: '2026-11-23', offset: 100 }], ['b', { day: '2026-11-23', offset: 0 }]]);
+        assert.equal(boardStepStreamBytes(before, { a: { position: { day: '2026-11-23', offset: 600 } }, b: { position: { day: '2026-11-23', offset: 0 } } }), 500);
+        assert.equal(boardStepStreamBytes(before, { a: { position: { day: '2026-11-24', offset: 10 } } }), null);
+        // The history keeps the last 20 steps that judged listings.
+        let history = [];
+        for (let i = 0; i < 25; i += 1) history = boardIntakeHistoryWith(history, { ts: i, judged: i % 2, durationMs: 1 });
+        assert.equal(history.length, 12);
+        for (let i = 0; i < 25; i += 1) history = boardIntakeHistoryWith(history, { ts: 100 + i, judged: 1, durationMs: 1 });
+        assert.equal(history.length, 20);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake report: a paused step prints the last finished step\'s backlog with its age, what is left, the read rate and an estimate; rule ids only',
+    run() {
+      const MB = 1048576;
+      const now = T0 + 4 * 3600000;
+      // Four hours at about 1,450 listings an hour, 2,000 bytes of stream per listing judged.
+      const history = Array.from({ length: 20 }, (_, i) => ({ ts: T0 + (i + 1) * 720000, judged: 290, durationMs: 700000, bytes: 580000 }));
+      const rate = boardIntakeReadRate(history);
+      assert.equal(Math.round(rate.perHour), 1452);
+      assert.equal(rate.bytesPerListing, 2000);
+      const intake = {
+        running: false, stopped: true, caughtUp: null, newestStatusAt: null,
+        lastFinished: { at: now - 300000, caughtUp: false, newestStatusAt: T0 },
+        backlog: { at: now - 300000, streams: 2, unreadBytes: 4 * MB, notMeasured: 0, laterDays: 1, laterDaysBytes: 2 * MB },
+        history,
+      };
+      assert.equal(boardIntakeBacklogTerm(intake, { now }),
+        'last finished step 5 min ago: ⚠️ more saved listings still to read · newest search status 2026-11-23T12:00:00.000Z'
+        + ' · left to read: 4.0 MB unread in the current day file(s), 1 later day(s) not started (2.0 MB), measured 5 min ago'
+        + ' · read rate 1452 listing(s)/hour over the last 20 step(s) (4.0 h)'
+        + ' · about 3146 listing(s) left, about 2.2 h to catch up (estimate; new listings keep arriving)');
+      // A day file not on this computer: not measured, and no estimate.
+      assert.equal(boardIntakeBacklogTerm({ ...intake, caughtUp: true, newestStatusAt: T0, backlog: { ...intake.backlog, at: now, unreadBytes: null, notMeasured: 1, laterDays: 0, laterDaysBytes: 0 } }, { now }),
+        'caught up with the saved listings · newest search status 2026-11-23T12:00:00.000Z · left to read: unread bytes not measured (1 current day file(s) not on this computer), 0 later day(s) not started'
+        + ' · read rate 1452 listing(s)/hour over the last 20 step(s) (4.0 h)');
+      // An older record with none of it.
+      assert.equal(boardIntakeBacklogTerm({ caughtUp: null }, { now }), 'backlog not recorded · newest search status not recorded');
+      // Through the telemetry projection: ids that are not plain ids (criterion text) are dropped.
+      const projected = boardIntakeProgress({
+        ...intake, filteredByRule: { 'strict-3': { category: 'role', count: 4 } },
+        filteredByRuleTotal: { 'strict-3': { category: 'role', count: 812 }, 'strict-11': { category: 'company', count: 40 }, 'no remote work please': { category: 'role', count: 9 }, no_defense_companies: { category: 'company', count: 8 } },
+      });
+      assert.deepEqual(Object.keys(projected.filteredByRuleTotal), ['strict-3', 'strict-11']);
+      assert.deepEqual(projected.lastFinished, { at: now - 300000, newestStatusAt: T0, caughtUp: false });
+      assert.deepEqual(boardIntakeExtraTerms({ withdrawn: 3, shownRejudged: 5, shownRejudgedLost: 2, filteredNoRule: 1, ...projected }), [
+        'withdrawn 3', '5 shown card(s) re-judged (2 now below 70 or filtered)',
+        'filtered by rule (this process): strict-3 (role) 812, strict-11 (company) 40', 'filtered by rule (this step): strict-3 (role) 4',
+        '1 filtered with no failing strict preference named',
+      ]);
+      assert.deepEqual(boardIntakeExtraTerms({}), [], 'older records print none of these terms');
+    },
+  },
+  {
+    name: 'board intake: a step that stops carries the last finished step\'s backlog answer; expired hidden keys are an info line, not a warning',
+    async run() {
+      const dir = tempDir();
+      const lines = { info: [], warn: [] };
+      const { info, warn } = logger;
+      logger.info = (line, ...rest) => { lines.info.push(String(line)); return info.call(logger, line, ...rest); };
+      logger.warn = (line, ...rest) => { lines.warn.push(String(line)); return warn.call(logger, line, ...rest); };
+      try {
+        configureSharedAppDataRoot(dir);
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        const storePath = boardListingStorePath(canvasFilePath, 'board-1');
+        const row = (n, state, extra = {}) => ({ t: 'row', key: `k${n}`, streamId: 'search-1', runId: 'r1', state, mark: boardListingMark(job(n)), ...(state === 'dropped' ? {} : { job: { ...job(n), matchScore: 40, careerSnapshotId: CAREER } }), ...extra });
+        await appendBoardListingRecords(storePath, [row(1, 'scored'), row(2, 'dropped', { reason: 'expired' }), row(3, 'dropped', { reason: 'expired' }), row(4, 'dropped', { reason: 'withdrawn' }), row(5, 'filtered')], { now: T0 });
+        const handlers = new Map();
+        let failLimits = false;
+        registerBoardIntakeHandlers({ handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null,
+          boardBodySources: () => null, boardUnshownMaxAgeMs: null,
+          boardLiveLimits: () => { if (failLimits) throw new Error('stopped'); return { cap: 1e9, stopAt: 1e9, ceiling: 1e9 }; } });
+        const call = (channel, args = {}) => handlers.get(channel)({}, { canvasFilePath, nodeId: 'board-1', ...args });
+        const done = await call('board-intake-step', { streamIds: [] });
+        assert.equal(done.success, true);
+        const finished = getScopedJobsTelemetry().boardIntake;
+        assert.equal(finished.lastFinished.caughtUp, true);
+        failLimits = true;
+        await assert.rejects(call('board-intake-step', { streamIds: [] }));
+        const stopped = getScopedJobsTelemetry().boardIntake;
+        assert.equal(stopped.running, true);
+        assert.equal(stopped.caughtUp, undefined);
+        assert.deepEqual(stopped.lastFinished, finished.lastFinished, 'the last finished step\'s answer, with its time');
+        assert.match(boardIntakeBacklogTerm(boardIntakeProgress(stopped)), /^last finished step \d+s ago: caught up with the saved listings/u);
+        failLimits = false;
+
+        // A step that only reads a withdrawal is not idle: its log line counts it, and what is left is measured.
+        await appendJobListingStreamRecords(path.join(dir, 'job-streams'), 'search-1', [{ type: 'withdraw', key: 'k1', runId: 'r1', sourceId: 'indeed' }], { now: T0 + 10 });
+        lines.info.length = 0;
+        const withdrew = await call('board-intake-step', { streamIds: ['search-1'] });
+        assert.equal(withdrew.counts.withdrawn, 1);
+        assert.ok(lines.info.some(line => /step judged 0 listing\(s\) in \d+ms: .*, 1 withdrawn; caught up/u.test(line)), lines.info.join('\n'));
+        const after = getScopedJobsTelemetry().boardIntake;
+        assert.equal(after.withdrawn, 1);
+        assert.deepEqual({ streams: after.backlog.streams, unreadBytes: after.backlog.unreadBytes, laterDays: after.backlog.laterDays }, { streams: 1, unreadBytes: 0, laterDays: 0 });
+        assert.equal(after.history.length, finished.history.length, 'a step that judged nothing adds nothing to the read rate');
+
+        // Hidden keys the 14-day expiry dropped since the Board built its list: an info line. The rest stay a warning, with why.
+        assert.deepEqual([undefined, { state: 'dropped', reason: 'expired' }, { state: 'dropped', reason: 'withdrawn' }, { state: 'dropped', reason: 'seen' }, { state: 'filtered' }, { state: 'unscored' }].map(classifyRefusedBoardRow),
+          ['missing', 'expired', 'withdrawn', 'dropped', 'filtered', 'rejudged']);
+        lines.info.length = 0; lines.warn.length = 0;
+        const expiredOnly = await call('record-board-shown-listings', { hiddenKeys: ['k2', 'k3'] });
+        assert.equal(expiredOnly.refused, 2);
+        assert.ok(lines.info.some(line => line.includes('2 hidden listing(s) expired (14 days) since the Board\'s list was built')), lines.info.join('\n'));
+        assert.equal(lines.warn.filter(line => line.includes('not marked seen')).length, 0, 'no warning for expired listings');
+        lines.info.length = 0; lines.warn.length = 0;
+        await call('record-board-shown-listings', { hiddenKeys: ['k2', 'k4', 'k5', 'k9'] });
+        const warned = lines.warn.find(line => line.includes('not marked seen'));
+        assert.ok(warned, lines.warn.join('\n'));
+        assert.match(warned, /3 listing\(s\) were not in this Board's record as scored and were not marked seen: 0 shown \(none\), 3 kept below 70 \(1 withdrawn, 1 filtered, 1 missing\)/u);
+        assert.ok(lines.info.some(line => line.includes('1 hidden listing(s) expired (14 days)')));
+      } finally {
+        logger.info = info; logger.warn = warn;
+        configureSharedAppDataRoot(null);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     },
   },
 ];

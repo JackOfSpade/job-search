@@ -73,6 +73,7 @@ async function judgeInBatches({ entries, listingsPerBatch, batchesAtOnce, save, 
       try {
         const rows = await judgeListings({ ...shared, entries: batch, streamId: batch[0].streamId });
         await save(rows);
+        if (shared.insights) noteJudgedRows(shared.insights, batch, rows);
         // Remembered only once the batch's rows are saved: a step cut off before that judges the listing again.
         if (rows.judged?.length > 0 && shared.deps?.recordJudged) await Promise.resolve().then(() => shared.deps.recordJudged(rows.judged)).catch(() => {});
       } catch (error) {
@@ -84,8 +85,128 @@ async function judgeInBatches({ entries, listingsPerBatch, batchesAtOnce, save, 
   if (failure) throw failure.error;
 }
 
+/**
+ * What a step's judged rows say beyond the counts (for the bug report; ids and
+ * counts only, never criterion wording): which strict preferences ruled
+ * listings out, and how many cards already on screen were judged again and how
+ * many of those are no longer cards.
+ */
+export function emptyBoardIntakeInsights() {
+  return { filteredByRule: {}, filteredNoRule: 0, shownRejudged: 0, shownRejudgedLost: 0 };
+}
+
+// Preference ids are chosen by the plan's AI and may spell out the rule (e.g.
+// "no_defense_companies"), so a report keeps only the plain numbered form
+// (strict-11, soft-2); any other id becomes a short opaque digest. Categories are
+// the plan's fixed list, anything else 'other'.
+const BOARD_REPORT_RULE_CATEGORIES = new Set(['role', 'company', 'perk', 'location', 'employment', 'compensation', 'other']);
+export const BOARD_REPORT_RULE_ID = /^(?:(?:strict|soft)-\d{1,3}(?:-\d{1,3})?|rule-[a-f0-9]{8})$/u;
+export function boardReportRuleId(id) {
+  return /^(?:strict|soft)-\d{1,3}(?:-\d{1,3})?$/u.test(id) ? id : `rule-${crypto.createHash('sha256').update(String(id)).digest('hex').slice(0, 8)}`;
+}
+export const boardReportRuleCategory = category => (BOARD_REPORT_RULE_CATEGORIES.has(category) ? category : 'other');
+
+/** The strict preferences a filtered job failed: [{ id, category }] (report-safe ids), each id once. */
+export function boardFailedStrictPreferences(job) {
+  const matches = Array.isArray(job?.preferenceAssessment?.matches) ? job.preferenceAssessment.matches : [];
+  const out = new Map();
+  for (const match of matches) {
+    if (!match || match.strict !== true || match.outcome !== 'conflicts') continue;
+    const raw = typeof match.preferenceId === 'string' ? match.preferenceId.trim() : '';
+    if (!raw) continue;
+    const id = boardReportRuleId(raw);
+    if (out.has(id)) continue;
+    out.set(id, { id, category: boardReportRuleCategory(match.category) });
+  }
+  return [...out.values()];
+}
+
+function noteJudgedRows(insights, entries, rows) {
+  const byKey = new Map(entries.map(entry => [entry.key, entry]));
+  for (const row of rows) {
+    if (row?.state === 'filtered') {
+      const failed = boardFailedStrictPreferences(row.job);
+      if (failed.length === 0) insights.filteredNoRule += 1;
+      for (const { id, category } of failed) {
+        const slot = insights.filteredByRule[id] ||= { category, count: 0 };
+        slot.count += 1;
+      }
+    }
+    if (byKey.get(row?.key)?.wasCard) {
+      insights.shownRejudged += 1;
+      if (!boardRowIsShown(row)) insights.shownRejudgedLost += 1;
+    }
+  }
+}
+
+/** Adds `more` into `into` (both from emptyBoardIntakeInsights). */
+export function mergeBoardIntakeInsights(into, more) {
+  if (!into || !more) return into;
+  for (const [id, { category, count }] of Object.entries(more.filteredByRule || {})) {
+    const slot = into.filteredByRule[id] ||= { category, count: 0 };
+    slot.count += count;
+  }
+  into.filteredNoRule += more.filteredNoRule || 0;
+  into.shownRejudged += more.shownRejudged || 0;
+  into.shownRejudgedLost += more.shownRejudgedLost || 0;
+  return into;
+}
+
+// A card the Board put on screen (a scored row at or above 70 that the Board acknowledged) before this step.
+const boardRowWasCard = row => boardRowIsShown(row) && !!row?.boardCommittedAt;
+
 function emptyCounts() {
-  return { read: 0, unchanged: 0, scored: 0, filtered: 0, waiting: 0, unscored: 0, seen: 0, applied: 0, deleted: 0, language: 0, role: 0, settings: 0, withdrawn: 0 };
+  return { read: 0, unchanged: 0, scored: 0, filtered: 0, waiting: 0, unscored: 0, seen: 0, applied: 0, deleted: 0, language: 0, role: 0, settings: 0, withdrawn: 0, truncated: 0 };
+}
+
+const normalizedText = value => (typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '');
+// A cut copy often ends mid-word with an ellipsis or a dangling punctuation mark.
+const withoutCutMark = value => value.replace(/(?:\s|\.|…|,|;|:|!|\?|-|–|—)+$/u, '');
+
+/**
+ * True when `incoming` is a cut copy of the listing `held` already carries: the
+ * same role (title, company and, when given, location) with no closure or
+ * official-posting change, whose every text field (description, snippet),
+ * whitespace-normalized and without a trailing ellipsis or punctuation, is
+ * non-empty only as a prefix of one of the held text fields, and whose longest
+ * text is at most half as long as the held one's. A list-page teaser (2026-12-08:
+ * Dice's 500-character list summary of a listing whose detail page gave the
+ * Board 3.7k-6.4k characters) changes the mark but says nothing new; judging it
+ * would score a cut description and take a card below 70. Any other change of
+ * text (not a prefix) is a real change and is judged as before.
+ *
+ * Salary, employment type and links are not compared: a list page gives them
+ * in its own, often poorer, form (Dice: "65" beside the detail page's
+ * "$65/hr"). A real change of those alone, arriving in a cut copy, is judged
+ * once a full copy brings it (its mark then differs from the held one).
+ *
+ * A held job without its text in memory (trimmed or a stub: BigQuery holds the
+ * text, boardBodyTrim.js) is never matched here, so its copy is judged as
+ * before: the text is not downloaded per record on the hot path, and its
+ * stored length alone cannot tell a cut copy from a shorter real change.
+ */
+export function boardTruncatedListingCopy(incoming, held) {
+  if (!incoming || !held || typeof incoming !== 'object' || typeof held !== 'object') return false;
+  if (boardJobBodyTrimmed(held)) return false;
+  for (const field of ['title', 'company']) if (normalizedText(incoming[field]) !== normalizedText(held[field])) return false;
+  const location = normalizedText(incoming.location);
+  if (location && location !== normalizedText(held.location)) return false;
+  if (normalizedText(incoming.officialPosting?.contentHash) !== normalizedText(held.officialPosting?.contentHash)) return false;
+  if (!!incoming.boardClosed !== !!held.boardClosed) return false;
+  if (normalizedText(incoming.listingLiveness?.verdict) !== normalizedText(held.listingLiveness?.verdict)) return false;
+  const heldTexts = [normalizedText(held.description), normalizedText(held.snippet)].filter(Boolean);
+  if (heldTexts.length === 0) return false;
+  const incomingTexts = [normalizedText(incoming.description), normalizedText(incoming.snippet)].filter(Boolean);
+  if (incomingTexts.length === 0) return false;
+  for (const text of incomingTexts) {
+    const cut = withoutCutMark(text);
+    if (!cut || !heldTexts.some(heldText => heldText.startsWith(cut))) return false;
+  }
+  // At most half the held text: a list teaser is a small slice of the posting
+  // (Dice: 500 of 3.7k-6.4k characters), while an employer who edits the
+  // posting by dropping its closing section (a cut that is also a prefix) is a
+  // real change and is judged again.
+  return Math.max(...incomingTexts.map(text => text.length)) * 2 <= Math.max(...heldTexts.map(text => text.length));
 }
 
 // The connected-member set of a Coordinator stream is kept as a pseudo position
@@ -123,6 +244,7 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
   listingsPerStep = BOARD_INTAKE_LISTINGS_PER_STEP, listingsPerBatch = BOARD_INTAKE_LISTINGS_PER_BATCH,
   batchesAtOnce = BOARD_INTAKE_BATCHES_AT_ONCE, recordsPerStep = BOARD_INTAKE_RECORDS_PER_STEP, liveBytesLimit = null }) {
   const counts = emptyCounts();
+  const insights = emptyBoardIntakeInsights();
   const limit = Number.isFinite(liveBytesLimit) ? Math.max(0, liveBytesLimit) : null;
   // What the listings taken so far will add once saved (their job's length, about a row line each).
   let pendingBytes = 0;
@@ -231,6 +353,20 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
         position = record.next;
         continue;
       }
+      // A cut copy of the text the Board already holds (taken in this step or
+      // stored) keeps the fuller row as it is: its job, verdicts and scores, so
+      // the full copy read again later is unchanged too. A Coordinator record
+      // is kept only when every member it names was judged on the held text.
+      const heldKnown = known?.job && known.mark !== mark && boardTruncatedListingCopy(job, known.job);
+      const fullerCovers = heldKnown && (!memberOutcomes ? !known.memberOrder
+        : taken.has(key) ? Array.isArray(known.memberOrder) && Object.keys(memberOutcomes).every(memberId => known.memberOrder.includes(memberId))
+          : Object.keys(memberOutcomes).every(memberId => verdictSettled(storedVerdicts?.[memberId], known.mark, record.runId)));
+      if (fullerCovers) {
+        counts.unchanged += 1;
+        counts.truncated += 1;
+        position = record.next;
+        continue;
+      }
       const elsewhere = taken.get(key);
       if (elsewhere && elsewhere.streamId !== streamId) {
         if (elsewhere.mark === mark) { counts.unchanged += 1; position = record.next; continue; }
@@ -247,7 +383,7 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
       pendingBytes += adding;
       const stored = state.rows.get(key);
       const entry = {
-        key, job, mark, streamId, sourcePosition: record.next, runId: typeof record.runId === 'string' ? record.runId : null, wasShown: stored?.state === 'scored',
+        key, job, mark, streamId, sourcePosition: record.next, runId: typeof record.runId === 'string' ? record.runId : null, wasShown: stored?.state === 'scored', wasCard: boardRowWasCard(stored),
         ...(memberOutcomes ? {
           // A row the Board already holds is updated, not seen for the first time: only what was shown can hide it.
           heldRow: !!stored,
@@ -310,7 +446,7 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
   }
 
   await judgeInBatches({
-    entries: [...taken.values()], listingsPerBatch, batchesAtOnce, save: deps.save, counts, isDeleted, careerSnapshotId, deps,
+    entries: [...taken.values()], listingsPerBatch, batchesAtOnce, save: deps.save, counts, insights, isDeleted, careerSnapshotId, deps,
     runFor: (runId, streamId) => newRuns.get(runKey(streamId, runId)) || state.runs.get(runKey(streamId, runId)) || {},
     seenLoader: () => (seen ||= deps.loadSeen()),
   });
@@ -326,7 +462,7 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
     streams[streamId] = { position, atEnd, status: latestStatus || state.statuses.get(streamId) || null };
   }
   if (readFailure) throw readFailure.error;
-  return { counts, streams, done, ...(full ? { full: { liveBytes: Number(state.liveBytes) || 0, limit } } : {}) };
+  return { counts, insights, streams, done, ...(full ? { full: { liveBytes: Number(state.liveBytes) || 0, limit } } : {}) };
 }
 
 /**
@@ -919,6 +1055,7 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
   listingsPerStep = BOARD_INTAKE_LISTINGS_PER_STEP, listingsPerBatch = BOARD_INTAKE_LISTINGS_PER_BATCH,
   batchesAtOnce = BOARD_INTAKE_BATCHES_AT_ONCE }) {
   const counts = emptyCounts();
+  const insights = emptyBoardIntakeInsights();
   const runOf = row => state.runs.get(runKey(row.streamId || '', row.runId)) || {};
   // Only members this Board is still connected to are judged again or decide a card's origin.
   const connected = connectedMembers ? new Set([...connectedMembers].filter(id => typeof id === 'string' && id)) : null;
@@ -941,7 +1078,7 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
   // Longest-waiting first, so listings that keep failing cannot hold back the rest.
   const chosen = picked.sort((a, b) => a.row.at - b.row.at);
   let batch = chosen.slice(0, Math.max(1, Math.floor(listingsPerStep)));
-  if (batch.length === 0) return { counts, remaining: 0, done: true };
+  if (batch.length === 0) return { counts, insights, remaining: 0, done: true };
   // Trimmed text comes back from BigQuery in one batched fetch, held in memory
   // for this step only. When the fetch fails (BigQuery off, offline, timed
   // out), the step judges the picked rows that hold their text and leaves the
@@ -995,7 +1132,7 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
       const detail = details.get(held.key);
       const row = detail ? { ...held, verdicts: detail.verdicts, scores: detail.scores } : held;
       return members ? {
-      key: row.key, job: jobOf(row), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored',
+      key: row.key, job: jobOf(row), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored', wasCard: boardRowWasCard(row),
       // Held by the Board already: its own earlier history is not a reason to drop it.
       held: true,
       members,
@@ -1007,16 +1144,16 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
       priorScores: row.scores || null,
       keepScores: keepScores ? Object.fromEntries(members.filter(memberId => row.verdicts[memberId]?.state === 'scored').map(memberId => [memberId, true])) : null,
     } : {
-      key: row.key, job: stripJudgement(jobOf(row)), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored',
+      key: row.key, job: stripJudgement(jobOf(row)), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored', wasCard: boardRowWasCard(row),
       ...(keepScores && row.state === 'scored' ? { keepScore: jobOf(row) } : {}) };
     }),
-    listingsPerBatch, batchesAtOnce, save, counts, isDeleted: createBoardDeletedMatcher(deletedKeys), careerSnapshotId, deps,
+    listingsPerBatch, batchesAtOnce, save, counts, insights, isDeleted: createBoardDeletedMatcher(deletedKeys), careerSnapshotId, deps,
     runFor: (runId, streamId) => state.runs.get(runKey(streamId, runId)) || {},
     seenLoader: () => (seen ||= deps.loadSeen()),
   });
   counts.read = batch.length;
   const left = deferred ?? chosen.length - Math.min(chosen.length, Math.max(1, Math.floor(listingsPerStep)));
-  return { counts, remaining: left, done: left === 0 };
+  return { counts, insights, remaining: left, done: left === 0 };
 }
 
 /**

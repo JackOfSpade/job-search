@@ -196,11 +196,41 @@ export const BOARD_COMPENSATION_COUNTS = ['ts', 'scoredInput', 'eligible', 'preR
 export const BOARD_RESEARCH_COUNTS = ['ts', 'minFitScore', 'total', 'eligible', 'skippedBelowFit', 'skippedUnscored', 'officialLookups',
   'livenessVisited', 'livenessRechecked', 'livenessStillPending', 'officialDuplicatesDropped', 'closedDropped', 'belowFitClosedDropped',
   'rescoreAttempted', 'rescoreChanged', 'rescoreFellBelow', 'rescoreFailed',
-  'preferenceRows', 'preferenceRequests', 'preferenceFiltered', 'preferenceFailed', 'preferenceReused'];
+  'preferenceRows', 'preferenceRequests', 'preferenceFiltered', 'preferenceFailed', 'preferenceReused',
+  'preferenceReusedOlderThanDays', 'preferenceReusedOlder'];
 
 // Counts and timings of the Board's latest intake step that had listings to judge.
 export const BOARD_INTAKE_COUNTS = ['ts', 'startedAt', 'durationMs', 'read', 'unchanged', 'scored', 'filtered', 'waiting', 'unscored', 'seen', 'applied',
-  'deleted', 'language', 'role', 'settings', 'remaining', 'heldScored', 'heldFiltered', 'heldWaiting', 'heldUnscored', 'heldBodyTrimmed', 'heldBodyUnavailable', 'newestStatusAt'];
+  'deleted', 'language', 'role', 'settings', 'remaining', 'heldScored', 'heldFiltered', 'heldWaiting', 'heldUnscored', 'heldBodyTrimmed', 'heldBodyUnavailable', 'newestStatusAt',
+  'withdrawn', 'truncated', 'filteredNoRule', 'shownRejudged', 'shownRejudgedLost'];
+
+// Plan preference ids are AI-chosen and can spell out a rule ("no_defense_companies"):
+// only the numbered form (strict-11) or the opaque digest the Board writes (rule-1a2b3c4d) passes.
+const BOARD_RULE_ID = /^(?:(?:strict|soft)-\d{1,3}(?:-\d{1,3})?|rule-[a-f0-9]{8})$/u;
+const BOARD_RULE_CATEGORIES = new Set(['role', 'company', 'perk', 'location', 'employment', 'compensation', 'other']);
+
+/** Strict preference ids with their category and count (ids and fixed category labels only, never criterion wording), largest first. */
+function boardFilteredRules(value, max = 40) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const kept = Object.entries(value)
+    .filter(([id, entry]) => BOARD_RULE_ID.test(id) && Number.isSafeInteger(entry?.count) && entry.count > 0)
+    .sort(([a, x], [b, y]) => y.count - x.count || (a < b ? -1 : 1))
+    .slice(0, max);
+  return Object.fromEntries(kept.map(([id, entry]) => [id, { category: BOARD_RULE_CATEGORIES.has(entry.category) ? entry.category : 'other', count: entry.count }]));
+}
+
+/** The intake's backlog, last finished step and read history: counts and times only. */
+export function boardIntakeProgress(intake) {
+  const backlog = intake?.backlog && typeof intake.backlog === 'object' ? intake.backlog : null;
+  const last = intake?.lastFinished && typeof intake.lastFinished === 'object' ? intake.lastFinished : null;
+  return {
+    backlog: backlog ? { ...boardTelemetryCounts(backlog, ['at', 'streams', 'unreadBytes', 'notMeasured', 'laterDays', 'laterDaysBytes']) } : null,
+    lastFinished: last ? { ...boardTelemetryCounts(last, ['at', 'newestStatusAt']), caughtUp: typeof last.caughtUp === 'boolean' ? last.caughtUp : null } : null,
+    history: Array.isArray(intake?.history) ? intake.history.slice(-20).map(entry => boardTelemetryCounts(entry, ['ts', 'judged', 'durationMs', 'bytes'])) : [],
+    filteredByRule: boardFilteredRules(intake?.filteredByRule),
+    filteredByRuleTotal: boardFilteredRules(intake?.filteredByRuleTotal),
+  };
+}
 
 export const BOARD_LOCATION_COUNTS = ['postings', 'jobs', 'handoffs', 'cacheHit', 'overflowPostings', 'noIdentityJobs',
   'resolved', 'foundUnresolved', 'rejected', 'notFound', 'failed', 'interrupted'];
@@ -305,13 +335,15 @@ export function getJobsBoardTelemetryForReport(boardIds, reportWindowId = null, 
           skips: boardTelemetryCounts(displayed.skips, ['noKey', 'url', 'titleCompany', 'inBatch']), error: Boolean(displayed.error) }
         : null;
       return { boardNodeId, windowId: telemetry.windowId, bucketing, compensation,
-        research: boardTelemetryStage(telemetry.boardResearch, BOARD_RESEARCH_COUNTS),
+        research: telemetry.boardResearch ? { ...boardTelemetryStage(telemetry.boardResearch, BOARD_RESEARCH_COUNTS),
+          preferenceByRule: boardFilteredRules(telemetry.boardResearch.preferenceByRule, 24) } : null,
         intake: telemetry.boardIntake ? { ...boardTelemetryStage(telemetry.boardIntake, BOARD_INTAKE_COUNTS),
           running: telemetry.boardIntake.running === true, reevaluation: telemetry.boardIntake.reevaluation === true,
           // Stopped from the app side (Pause & save, a quit, a removed Board): a fixed cause label, never a failure.
           stopped: telemetry.boardIntake.stopped === true,
           stopCause: /^[a-z][a-z0-9-]{0,39}$/u.test(telemetry.boardIntake.stopCause || '') ? telemetry.boardIntake.stopCause : null,
           caughtUp: typeof telemetry.boardIntake.caughtUp === 'boolean' ? telemetry.boardIntake.caughtUp : null,
+          ...boardIntakeProgress(telemetry.boardIntake),
           capacity: boardIntakeCapacity(telemetry.boardIntake.capacity) } : null,
         history: boardDisplay ? { boardDisplay } : null };
     });
