@@ -417,11 +417,6 @@ try {
     if (message.type() === 'error') rendererErrors.push(`console: ${message.text()}`);
   });
   await page.waitForLoadState('domcontentloaded');
-  step('dismiss onboarding');
-  await expectVisible(page, 'Welcome to Infinite Canvas');
-  await page.getByText('Skip', { exact: true }).click();
-  await page.getByText('Welcome to Infinite Canvas', { exact: true }).waitFor({ state: 'hidden' });
-
   assert.equal(await nodeCount(page), 0, 'new isolated canvas should start empty');
   assert.ok(
     await page.evaluate(() => Object.keys(window.electronAPI || {}).length > 80),

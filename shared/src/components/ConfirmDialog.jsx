@@ -99,7 +99,6 @@ export function ConfirmDialog({ title, message, confirmLabel = 'Confirm', cancel
             onClick={() => resolveOnce(onAbort)}
             disabled={isResolving}
             className="absolute top-2.5 left-2.5 text-white/30 hover:text-white/70 transition-colors p-1 rounded hover:bg-white/5"
-            title="Cancel and undo (restores anything this dialog was about to act on)"
             aria-label="Cancel and undo"
           >
             <X size={14} />

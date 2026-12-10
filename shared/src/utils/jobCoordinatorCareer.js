@@ -243,21 +243,18 @@ export function planCoordinatorCareer({ coordinatorId, coordinatorData, members,
   return plan;
 }
 
-/** The note the Coordinator card shows after it replaced career data; empty when nothing was replaced. */
+/**
+ * The note the Coordinator card shows after it replaced a member's own career data; empty when
+ * nothing was. A drop replacing the Coordinator's earlier career data is what the owner just did,
+ * so it gets no note (the record stays in `careerReplaced` for the bug report).
+ */
 export function careerReplacedNote(replaced, labelOf = id => id) {
   if (!Array.isArray(replaced) || replaced.length === 0) return '';
-  const fileList = entries => [...new Set(entries.flatMap(entry => entry.replacedFileNames || []))].join(', ') || 'not recorded';
   const members = replaced.filter(entry => entry?.reason !== 'replaced-by-drop');
-  const drops = replaced.filter(entry => entry?.reason === 'replaced-by-drop');
-  const parts = [];
-  if (members.length > 0) {
-    const names = [...new Set(members.map(entry => labelOf(entry.memberId)))];
-    parts.push(`This Coordinator's career data now applies to ${names.join(', ')}; ${names.length === 1 ? 'its' : 'their'} own different career data was replaced (files: ${fileList(members)}). Drop those files here instead if they were the ones you meant.`);
-  }
-  if (drops.length > 0) {
-    parts.push(`Your new drop replaced the earlier career data (files: ${fileList(drops)}). Its compiled snapshot is kept; drop those files again to use it.`);
-  }
-  return parts.join(' ');
+  if (members.length === 0) return '';
+  const fileList = [...new Set(members.flatMap(entry => entry.replacedFileNames || []))].join(', ') || 'not recorded';
+  const names = [...new Set(members.map(entry => labelOf(entry.memberId)))];
+  return `Replaced ${names.join(', ')}'s own career data (files: ${fileList}).`;
 }
 
 /** The record of career data a new drop replaced. Its snapshot stays in the career store. */
@@ -318,7 +315,7 @@ export function ownCareerMembers(coordinatorId, nodes, edges) {
 export function careerChangeRefusal({ data, isRunning, hasSavedRun }) {
   if (data?.locked) return 'Unlock this Coordinator to change its career data.';
   if (isRunning || data?.hubState === 'sources-ready') return 'Finish or stop this Coordinator\'s search before changing its career data.';
-  if (hasSavedRun) return 'Resume or stop the saved search before changing career data: it belongs to the current career data.';
+  if (hasSavedRun) return 'Resume or stop the saved search before changing career data.';
   return null;
 }
 
@@ -393,12 +390,12 @@ export function careerSourceNote(career) {
   const notes = [];
   if (career?.pendingReplacement) {
     const count = Array.isArray(career.pendingReplacement.filePaths) ? career.pendingReplacement.filePaths.length : 0;
-    notes.push(`Your new career files (${fileCountText(count)}) will replace this career data when this Coordinator's search is finished or stopped.`);
+    notes.push(`New career files (${fileCountText(count)}) replace this career data when the search ends.`);
   } else if (career?.pendingChange) {
-    notes.push('Career files changed. They will be recompiled when this Coordinator\'s search is finished or stopped.');
+    notes.push('Career files changed; recompiled when the search ends.');
   }
   if (career?.sourcesMissing) {
-    notes.push('This career data needs a source: every career file is missing or was removed from the canvas. Drop career files on this Coordinator. Runs are refused until then.');
+    notes.push('This career data needs a source: every career file is missing or was removed from the canvas. Runs are refused until then.');
   } else if (Array.isArray(career?.removedSources) && career.removedSources.length > 0) {
     const names = career.removedSources.map(entry => entry?.name).filter(Boolean);
     notes.push(`Recompiled without ${names.join(', ') || 'a removed file'}: ${names.length === 1 ? 'it was' : 'they were'} deleted or removed from the canvas.`);

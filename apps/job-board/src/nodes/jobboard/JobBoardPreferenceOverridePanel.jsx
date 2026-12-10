@@ -14,15 +14,12 @@ export function JobBoardPreferenceOverridePanel({ view, busy = false, applying =
   return (
     <div className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-2 mt-2" onPointerDown={(e) => e.stopPropagation()}>
       <p className="text-[10px] font-semibold text-white/70">Preferences for these jobs</p>
-      <p className="text-[9px] leading-snug text-white/30">
-        Replaces each connected search&apos;s rules for this Board, including jobs from later scans. Nothing is scraped again, and existing scores stay. AI checks your saved jobs when the rules change. Empty the box and apply to go back to each search&apos;s rules.
-      </p>
       <textarea
         data-native-undo="true"
         aria-label="Preferences for these jobs"
         value={text}
         onChange={(e) => setDraft(e.target.value)}
-        placeholder="None set. Each search's own rules are in use."
+        placeholder="None set"
         rows={3}
         maxLength={JOB_BOARD_PREFERENCE_BRIEF_MAX_LENGTH}
         disabled={busy}
@@ -31,15 +28,15 @@ export function JobBoardPreferenceOverridePanel({ view, busy = false, applying =
       {view?.state === 'pending' && trimmed === saved.trim() && (
         <p className="mt-1 text-[9px] leading-snug text-amber-300/70">
           {applying
-            ? 'Applying these preferences. The Board is checking its saved jobs; this can take a few minutes.'
-            : 'These preferences were saved but did not finish applying. Press Apply to Board to try again.'}
+            ? 'Applying. Checking saved jobs.'
+            : 'Saved, but did not finish applying.'}
         </p>
       )}
       {trimmed !== saved.trim() && (
         <p className="mt-1 text-[9px] leading-snug text-amber-300/70">
           {saved
-            ? `Draft not applied. The saved Board preferences (${saved.length} characters) remain active until you apply this draft.`
-            : 'Not applied yet. Until you press Apply to Board, each search’s own rules stay in use.'}
+            ? `Draft not applied. Saved preferences (${saved.length} characters) stay active.`
+            : 'Not applied yet.'}
         </p>
       )}
       {view?.state === 'applied' && counts && (

@@ -1137,7 +1137,8 @@ export default [
         await call('record-board-shown-listings', { hiddenKeys: ['k2', 'k4', 'k5', 'k9'] });
         const warned = lines.warn.find(line => line.includes('not marked seen'));
         assert.ok(warned, lines.warn.join('\n'));
-        assert.match(warned, /3 listing\(s\) were not in this Board's record as scored and were not marked seen: 0 shown \(none\), 3 kept below 70 \(1 withdrawn, 1 filtered, 1 missing\)/u);
+        assert.match(warned, /2 listing\(s\) were not in this Board's record as scored and were not marked seen: 0 shown \(none\), 2 kept below 70 \(1 withdrawn, 1 missing\)/u);
+        assert.ok(lines.info.some(line => line.includes('1 hidden listing(s) were filtered since the Board\'s list was built')), lines.info.join('\n'));
         assert.ok(lines.info.some(line => line.includes('1 hidden listing(s) expired (14 days)')));
       } finally {
         logger.info = info; logger.warn = warn;

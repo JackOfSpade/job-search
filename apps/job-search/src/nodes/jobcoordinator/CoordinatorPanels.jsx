@@ -13,7 +13,7 @@ const stop = (event) => event.stopPropagation();
 
 export function MemberList({ members, preparing }) {
   if (members.length === 0) {
-    return <p className="px-3 py-2 text-center text-[10px] leading-snug text-white/40">Connect Job Searches to this Coordinator with an edge. It runs them as one search.</p>;
+    return <p className="px-3 py-2 text-center text-[10px] leading-snug text-white/40">No Job Searches connected.</p>;
   }
   return (
     <ul className="w-full space-y-1 px-3 py-2" aria-label="Member Job Searches">
@@ -119,11 +119,6 @@ export function SourcesReadyPanel({
       <p className="text-center text-[11px] leading-snug text-white/50">
         {jobsAvailable > 0 ? `${jobsAvailable} listing${jobsAvailable === 1 ? '' : 's'} gathered so far.` : 'No listings gathered yet.'}
       </p>
-      <p className="px-2 text-center text-[10px] leading-snug text-white/30">
-        {autoSolve?.record
-          ? 'Listings already gathered are on the Job Board. Auto-Solve works through the blocked sources; any marked "needs you" waits for you on its card.'
-          : 'Resolve or skip each source card, or finish with what was gathered. The Job Board judges the listings.'}
-      </p>
       <AutoSolveStatus autoSolve={autoSolve} warnings={warnings} now={now} />
       {autoRunning ? (
         <button type="button" onClick={autoSolve.stop} onPointerDown={stop}
@@ -137,7 +132,7 @@ export function SourcesReadyPanel({
             <Square size={10} />{solveAll.progress?.stopping ? 'Stopping…' : 'Stop solving'}
           </button>
           <p className="px-2 text-center text-[10px] text-white/35" role="status" aria-live="polite">
-            {`Solving ${solveAll.progress.sourceId}, source ${Math.min(solveAll.progress.index + 1, solveAll.progress.total)} of ${solveAll.progress.total}. Stay on the browser window and clear each challenge.`}
+            {`Solving ${solveAll.progress.sourceId}, source ${Math.min(solveAll.progress.index + 1, solveAll.progress.total)} of ${solveAll.progress.total}.`}
           </p>
         </>
       ) : !locked && solvableCount > 0 && (
@@ -209,7 +204,7 @@ export function PreSearchPanel({ locked, onContinue, onDiscard }) {
   return (
     <div className="flex w-full flex-col items-center gap-1.5 px-3 py-3" role="status">
       <p className="text-center text-[11px] leading-snug text-white/60">
-        A paused AI step was saved before this search started. Continue picks it up with the original search window.
+        A paused AI step was saved before this search started.
       </p>
       {!locked && (
         <button type="button" onClick={onContinue} onPointerDown={stop}
@@ -266,7 +261,7 @@ export function CareerPanel({ nodeId = null, career, locked, changeRefusal, repl
   const canChange = !locked && !changeRefusal;
   // Choosing files works like a drop: it replaces the career data, or waits for a running search to end.
   const chooseFiles = (label, className) => (
-    <label className={`nodrag cursor-pointer rounded-full border border-blue-500/20 bg-blue-500/10 text-blue-200 hover:bg-blue-500/20 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-45 ${className}`} onPointerDown={stop} title="Choose every career file at once: they become the whole career data">
+    <label className={`nodrag cursor-pointer rounded-full border border-blue-500/20 bg-blue-500/10 text-blue-200 hover:bg-blue-500/20 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-45 ${className}`} onPointerDown={stop}>
       {label}
       <input
         type="file"
@@ -288,7 +283,7 @@ export function CareerPanel({ nodeId = null, career, locked, changeRefusal, repl
       onPointerDown={stop}
       onClick={(event) => { event.stopPropagation(); if (armed) { setArmed(false); onClear(); } else setArmed(true); }}
       disabled={!canChange}
-      title={changeRefusal || 'Clear this career data from the Coordinator and its Job Searches; search settings and scan history are kept'}
+      title={changeRefusal || undefined}
     >
       {armed ? 'Click again to clear career data' : 'Clear career data'}
     </button>
@@ -298,7 +293,6 @@ export function CareerPanel({ nodeId = null, career, locked, changeRefusal, repl
       {career.state === 'none' && (
         <div className="flex flex-col items-center gap-1 text-center">
           <p className="text-white/60">Drop your career files here</p>
-          <p className="text-white/30">.txt or .md résumé, portfolio and project notes, from Finder or from documents on this canvas. Drop them all together: one drop is the whole career data, and a later drop replaces it. Every connected Job Search uses them, and they are recompiled when the files change.</p>
           {chooseFiles('Choose files from Mac', 'mt-0.5 px-3 py-0.5')}
         </div>
       )}

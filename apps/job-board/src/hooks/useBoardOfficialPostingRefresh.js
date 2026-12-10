@@ -114,8 +114,8 @@ export function useBoardOfficialPostingRefresh(options) {
       }
       if (!snapshots.length) {
         addToast(onlyIncomplete
-          ? { title: 'No incomplete lookups', description: 'Every available card already has a finished official posting check.', type: 'info' }
-          : { title: 'No available job cards', description: `Only unlocked cards with a fit score of ${RESEARCH_MIN_FIT_SCORE} or above are refreshed. Use a card's own lookup for any other job.`, type: 'info' });
+          ? { title: 'No incomplete lookups', description: 'All checks finished.', type: 'info' }
+          : { title: 'No available job cards', description: `Only unlocked cards at fit ${RESEARCH_MIN_FIT_SCORE}+ are refreshed.`, type: 'info' });
         return;
       }
       if (mounted.current) setProgress({ completed: 0, total: snapshots.length });
@@ -155,7 +155,7 @@ export function useBoardOfficialPostingRefresh(options) {
         .filter(([count]) => count).map(([count, label]) => `${count} ${label}`).join(', ');
       EventLogger.log(`[JobBoard] official-posting refresh finished mode=${onlyIncomplete ? 'incomplete' : 'all'} checked=${summary.checked} verified=${summary.verified} notFound=${summary.notFound} ambiguous=${summary.ambiguous} closed=${summary.closed} exhausted=${summary.exhausted} recheckFailed=${summary.recheckFailed} retryable=${summary.retryable}`);
       addToast({ title: summary.retryable ? 'Official posting checks incomplete' : 'Official postings checked',
-        description: `${summary.checked} check${summary.checked === 1 ? '' : 's'} finished: ${outcomes}. ${summary.retryable ? 'Retry incomplete lookups. ' : ''}Changed or unavailable cards kept their current results.${onlyIncomplete && summary.verified ? ' Re-combine to apply any score or duplicate changes from newly verified postings.' : ''}`,
+        description: `${summary.checked} check${summary.checked === 1 ? '' : 's'} finished: ${outcomes}.${summary.retryable ? ' Retry incomplete lookups.' : ''}${onlyIncomplete && summary.verified ? ' Re-combine to apply score changes.' : ''}`,
         type: summary.retryable ? 'info' : 'success' });
     } catch (error) {
       if (active() && error?.code !== 'JOB_OFFICIAL_REFRESH_CANCELLED') {

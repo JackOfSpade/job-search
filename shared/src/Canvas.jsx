@@ -31,7 +31,6 @@ import { CanvasToolbar } from './components/CanvasToolbar';
 import { CanvasCursors } from './components/CanvasCursors';
 import { CustomMiniMap } from './components/CustomMiniMap';
 import { SearchBar } from './components/SearchBar';
-import { OnboardingOverlay } from './components/OnboardingOverlay';
 import { DrawingLayer } from './components/DrawingLayer';
 import { EmptyCanvasHint } from './components/EmptyCanvasHint';
 import { StatusBar } from './components/StatusBar';
@@ -480,7 +479,7 @@ export function Canvas() {
       setCurrentFile(newPath);
       updateSetting?.('lastOpenedWorkspace', newPath);
       const name = basenameOf(newPath);
-      addToast({ title: 'Canvas file renamed', description: `Now saving to “${name}”.`, type: 'info' });
+      addToast({ title: `Canvas renamed to “${name}”`, type: 'info' });
     });
     const unlistenFailure = window.electronAPI.onCanvasFileRenameRecoveryFailed?.(() => {
       if (quitGateRef.current.frozen) return;
@@ -1061,8 +1060,6 @@ export function Canvas() {
             onClose={closeMenu}
           />
         )}
-
-        <OnboardingOverlay />
 
         <SettingsPanel
           isOpen={isSettingsOpen}

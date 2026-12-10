@@ -133,6 +133,6 @@ export default [{
     const store = fs.readFileSync(path.resolve('shared/electron/bigquery/bigQueryFolderStore.js'), 'utf8');
     assert.match(store, /onStoreDone\?\.\(\{ store: spec\.store, scope: spec\.scope \|\| null, result, ms: Date\.now\(\) - startedAt, error: failure \}\)/);
     const report = fs.readFileSync(path.resolve('shared/electron/ipc/bugReport.js'), 'utf8');
-    assert.ok(report.includes("${bigQueryTimingsMarkdown()}${bigQueryQuitLogMarkdown(bigQueryQuitLogPath(app.getPath('userData')))}"));
+    assert.ok(report.includes("${bigQueryTimingsMarkdown()}${bigQueryOutboxMarkdown(options?.bigQueryOutboxEvidence || null)}${bigQueryQuitLogMarkdown(bigQueryQuitLogPath(app.getPath('userData')))}"));
   },
 }];

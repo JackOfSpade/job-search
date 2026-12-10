@@ -601,7 +601,7 @@ export default [
           try {
             await render(jobBoardPreferenceOverrideView({}));
             assert.equal(box().value, '', 'a Search brief must not fill the box by itself');
-            assert.match(box().placeholder, /own rules are in use/);
+            assert.match(box().placeholder, /None set/);
             assert.equal(button('Apply to Board').disabled, true, 'an empty box has nothing to apply');
             assert.doesNotMatch(window.document.body.textContent, /Not applied yet/);
             assert.equal(window.document.querySelectorAll('button').length, 1, 'Apply to Board is the only action, so nothing can overwrite the box');
@@ -611,7 +611,7 @@ export default [
               box().dispatchEvent(new window.InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'Remote only' }));
             });
             assert.equal(applied.length, 0, 'typing applies nothing');
-            assert.match(window.document.body.textContent, /Not applied yet.*own rules/);
+            assert.match(window.document.body.textContent, /Not applied yet/);
             await click('Apply to Board');
             assert.deepEqual(applied, ['Remote only']);
 
@@ -623,12 +623,12 @@ export default [
             assert.equal(pending.state, 'pending');
             const renderPending = extra => act(async () => { rootNode.render(React.createElement(Panel, { ...props, view: pending, ...extra })); await Promise.resolve(); });
             await renderPending({ applying: true, busy: true });
-            assert.match(window.document.body.textContent, /Applying these preferences/);
+            assert.match(window.document.body.textContent, /Applying\. Checking saved jobs/);
             assert.doesNotMatch(window.document.body.textContent, /did not finish applying/);
             assert.equal(box().disabled, true, 'the box is locked while the apply runs');
             await renderPending({ applying: false, busy: false });
             assert.match(window.document.body.textContent, /did not finish applying/);
-            assert.doesNotMatch(window.document.body.textContent, /Applying these preferences/);
+            assert.doesNotMatch(window.document.body.textContent, /Applying\. Checking saved jobs/);
             assert.equal(button('Apply to Board').disabled, false, 'a stopped apply can be retried');
           } finally { await act(async () => rootNode.unmount()); }
         });

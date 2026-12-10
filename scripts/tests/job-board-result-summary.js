@@ -96,7 +96,7 @@ export default [
           combining: mode === 'combine', officialPostingRefreshing: mode === 'lookup',
           officialPostingProgress: { completed: 1, total: 2 } }, document => {
           const action = [...document.querySelectorAll('button')].find(button => button.textContent === label);
-          const clear = [...document.querySelectorAll('button')].find(button => button.title.startsWith('Clear the cards and categories on this board'));
+          const clear = [...document.querySelectorAll('button')].find(button => button.textContent === '' && button.querySelector('svg') && button !== action);
           assert(action && clear);
           assert.equal(action.disabled, mode !== 'idle');
           assert.equal(clear.disabled, mode !== 'idle');
@@ -117,7 +117,7 @@ export default [
       const cases = [
         ['recovery', 'Finishing stopped build…', /finishing a build that was stopped/u],
         ['stopping', 'Stopping build…', /stopping its build/u],
-        [null, 'Re-combine', /rebuild the board/u],
+        [null, 'Re-combine', null],
       ];
       for (const [reason, label, title] of cases) {
         let recombines = 0;
@@ -126,7 +126,7 @@ export default [
           const action = buttons.find(button => button.textContent === label);
           assert(action, `button labelled ${label}`);
           assert.equal(action.disabled, reason !== null);
-          assert.match(action.title, title);
+          if (title) assert.match(action.title, title);
           for (const other of ['Already combining…', 'Finishing stopped build…', 'Stopping build…', 'Re-combine']) {
             if (other !== label) assert(!buttons.some(button => button.textContent === other), `${other} must not also show`);
           }
@@ -143,7 +143,6 @@ export default [
       const labels = document => [...document.querySelectorAll('button')].map(button => button.textContent.trim());
       await inspectSummary({ resultCount: 4, reserveCount: 3, onRecombine() {}, onClear() {} }, document => {
         assert.match(notice(document).textContent, /^3 new job cards could not be added on their own\. Re-combine to add them\.$/u);
-        assert.match(notice(document).title, /Re-combine rebuilds and regroups the board, so cards may move/u);
         assert.equal(notice(document).querySelector('button'), null);
         assert(labels(document).includes('Re-combine') && !labels(document).some(label => label.startsWith('Bring in')));
       });

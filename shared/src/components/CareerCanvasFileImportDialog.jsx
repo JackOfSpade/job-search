@@ -20,8 +20,8 @@ export function CareerCanvasFileImportDialog({
   onImport,
   importDisabled = false,
   title = 'Import from canvas files',
-  description = 'Select the career files already shown on this canvas.',
-  emptyMessage = 'No compatible file cards are on this canvas level. Add or open a document file here, then try again.',
+  description = '',
+  emptyMessage = 'No compatible file cards are on this canvas level.',
   importLabel = null,
   errorMessage = null,
 }) {
@@ -51,7 +51,7 @@ export function CareerCanvasFileImportDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={descriptionId}
+        aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
         className="w-[420px] max-w-full overflow-hidden rounded-2xl border border-white/10 bg-neutral-900/95 shadow-2xl"
         onKeyDown={trapFocus}
@@ -59,9 +59,11 @@ export function CareerCanvasFileImportDialog({
       >
         <div className="border-b border-white/10 px-5 py-4">
           <h3 id={titleId} className="text-sm font-semibold text-white">{title}</h3>
-          <p id={descriptionId} className="mt-1 text-xs leading-relaxed text-white/55">
-            {description}
-          </p>
+          {description && (
+            <p id={descriptionId} className="mt-1 text-xs leading-relaxed text-white/55">
+              {description}
+            </p>
+          )}
         </div>
 
         <div className="max-h-72 overflow-y-auto px-5 py-3">

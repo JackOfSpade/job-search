@@ -101,7 +101,7 @@ export function useCoordinatorSolveAll({
     if (solveRefusedForRun(getNode(id)?.data)) {
       if (!automaticCodes) addToast({
         title: 'Solve Is Not Available',
-        description: 'This run\'s listings cannot be reopened for Solve. Use "Finish with listings gathered", or Skip the blocked sources.',
+        description: 'This run\'s listings cannot be reopened for Solve.',
         type: 'info',
         dedupeKey: `job-solve-all-summary:${id}`,
       });
@@ -121,7 +121,7 @@ export function useCoordinatorSolveAll({
       if (automaticCodes) return;
       addToast({
         title: 'Nothing to Solve',
-        description: 'No blocked source has a recoverable action. Skip the remaining warnings or finish with the listings gathered.',
+        description: 'No blocked source has a recoverable action.',
         type: 'info',
       });
       return;
@@ -139,7 +139,7 @@ export function useCoordinatorSolveAll({
     if (notLoggedIn.length > 0) {
       if (!automaticCodes) addToast({
         title: 'Log In Before Solve All',
-        description: `Sign in to ${notLoggedIn.join(', ')} in Settings → Job Platform Logins, then try again. No sources were started.`,
+        description: `Sign in to ${notLoggedIn.join(', ')} in Settings → Job Platform Logins. No sources were started.`,
         type: 'warning',
       });
       return;
@@ -203,9 +203,7 @@ export function useCoordinatorSolveAll({
           description: `Still needs attention: ${[
             ...unresolved.map(entry => `${entry.sourceId} (${entry.outcome})`),
             unreached > 0 ? `${unreached} not reached` : null,
-          ].filter(Boolean).join(', ')}. ${refused
-            ? 'Solve is refused on this run, so pressing it again will not help: finish with the listings gathered, or skip the blocked sources.'
-            : 'Solve or skip them individually, or finish with the listings gathered.'}`,
+          ].filter(Boolean).join(', ')}. ${refused ? 'Solve is refused on this run.' : ''}`,
           type: 'info',
           dedupeKey: `job-solve-all-summary:${id}`,
         });

@@ -2564,8 +2564,7 @@ export default [
         && search.includes('return acceptCareerFiles(\n      droppedFiles.map(file => file.filePath),'),
       'a document-node career-file drop must take the same verification-time import path as a native drop');
       assert(hubRender.includes('dropsBlocked={inputDropsBlocked || controlsLocked}')
-        && !hubRender.includes('dropsBlocked={platformsVerifying ||')
-        && hubRender.includes('Add résumé, portfolio, or project files while connections finish checking.'),
+        && !hubRender.includes('dropsBlocked={platformsVerifying ||'),
       'the empty hub must keep its career-file invitation and pointer drop target visible during connection checks');
       return { nativeIngressOpen: true, documentNodeIngressOpen: true, v5SnapshotCompiled: true };
     },

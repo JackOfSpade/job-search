@@ -190,7 +190,6 @@ export function JobRunStatusDock({ yieldsToModal = false, continuesHandoffs = fa
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-violet-400/25 bg-violet-500/15"><ClipboardCopy size={16} className="text-violet-300" aria-hidden="true" /></div>
               <div className="min-w-0 flex-1">
                 <h2 className="text-sm font-semibold text-white">{title}</h2>
-                {continuesHandoffs && !pausedOnly && <p role="status" className="mt-0.5 text-xs text-white/50">Working between steps. The next prompt opens here.</p>}
               </div>
               <button type="button" onClick={() => setExpanded(false)} className={NEUTRAL}><ChevronDown size={13} aria-hidden="true" />Minimize</button>
             </header>

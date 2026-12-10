@@ -1178,12 +1178,16 @@ export function registerBoardIntakeHandlers(ctx) {
     // Hidden listings the 14-day expiry dropped since the Board built its list are expected: an info line, not a warning.
     const expiredHidden = refusedWhy.hidden.expired || 0;
     if (expiredHidden > 0) logger.info(`[BoardIntake][${nodeId}] ${expiredHidden} hidden listing(s) expired (14 days) since the Board's list was built and were not marked seen`);
-    const unexpected = refused - expiredHidden;
+    // So are hidden ones filtered since (company research or a re-judge removed them): a filtered
+    // listing is never marked seen, and the Board drops it at its next step (2026-12-10 report).
+    const filteredHidden = refusedWhy.hidden.filtered || 0;
+    if (filteredHidden > 0) logger.info(`[BoardIntake][${nodeId}] ${filteredHidden} hidden listing(s) were filtered since the Board's list was built and were not marked seen`);
+    const unexpected = refused - expiredHidden - filteredHidden;
     if (unexpected > 0) {
       const why = counts => ['expired', 'withdrawn', 'dropped', 'filtered', 'rejudged', 'missing'].filter(key => counts[key] > 0)
         .map(key => `${counts[key]} ${{ expired: 'expired', withdrawn: 'withdrawn', dropped: 'dropped for another reason', filtered: 'filtered', rejudged: 're-judged', missing: 'missing' }[key]}`).join(', ') || 'none';
-      const { expired: _expired, ...hiddenOther } = refusedWhy.hidden;
-      logger.warn(`[BoardIntake][${nodeId}] ${unexpected} listing(s) were not in this Board's record as scored and were not marked seen: ${refused - refusedHidden} shown (${why(refusedWhy.shown)}), ${refusedHidden - expiredHidden} kept below 70 (${why(hiddenOther)})`);
+      const { expired: _expired, filtered: _filtered, ...hiddenOther } = refusedWhy.hidden;
+      logger.warn(`[BoardIntake][${nodeId}] ${unexpected} listing(s) were not in this Board's record as scored and were not marked seen: ${refused - refusedHidden} shown (${why(refusedWhy.shown)}), ${refusedHidden - expiredHidden - filteredHidden} kept below 70 (${why(hiddenOther)})`);
     }
     return { success: true, written: Number(result?.written) || 0, refused, hidden: hiddenWritten, hiddenAlready, acknowledged };
   });

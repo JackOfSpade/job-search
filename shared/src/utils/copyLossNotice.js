@@ -30,7 +30,7 @@ export function copyLossNotice(originals, copies, oldIdToNewId = new Map()) {
   if (parts.length === 0) return null;
   return {
     title: 'The copy is not complete',
-    description: `${parts.join(' ')} To move modules with everything they hold, use Cut (⌘X) and Paste.`,
+    description: parts.join(' '),
     type: 'info',
   };
 }

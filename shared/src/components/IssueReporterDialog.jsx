@@ -108,14 +108,13 @@ export function IssueReporterDialog({ isOpen, onClose, onSubmit }) {
         {/* ── Description ─────────────────────────────────────────────────── */}
         <div className="flex flex-col gap-1">
           <label className="text-xs font-medium text-white/60 uppercase tracking-wider">
-            What went wrong? <span className="text-white/30 font-normal normal-case tracking-normal">(optional)</span>
+            What went wrong?
           </label>
           <textarea
             autoFocus
             className="w-full h-28 bg-black/40 border border-white/10 rounded-md p-3 text-sm
                        text-white placeholder-white/40 focus:border-blue-500/60 focus:outline-none
                        resize-none transition-colors"
-            placeholder="Optional: describe the bug and steps to reproduce…"
             value={description}
             onChange={e => setDescription(e.target.value)}
           />
@@ -129,7 +128,6 @@ export function IssueReporterDialog({ isOpen, onClose, onSubmit }) {
           <label className="text-xs font-medium text-white/60 uppercase tracking-wider flex items-center gap-1.5">
             <Sparkles size={11} className="text-violet-400" />
             AI Filter Code
-            <span className="text-white/30 font-normal normal-case tracking-normal">(optional)</span>
           </label>
 
           {/* Copy AI prompt — embeds the user's description so the AI can pick
@@ -145,9 +143,6 @@ export function IssueReporterDialog({ isOpen, onClose, onSubmit }) {
             <Copy size={11} />
             {promptCopied ? 'Copied — paste it to any AI assistant' : 'Copy AI Prompt to Clipboard'}
           </button>
-          <p className="text-[11px] text-white/35 px-0.5 leading-snug">
-            Optionally describe the bug above, copy this prompt to any AI assistant, then paste the code it replies with below.
-          </p>
 
           {/* ── Code input ────────────────────────────────────────────────── */}
           <div className="relative">
@@ -158,7 +153,7 @@ export function IssueReporterDialog({ isOpen, onClose, onSubmit }) {
                          ${codeIsClean   ? 'border-violet-500/50 focus:border-violet-400' :
                            codeIsPartial ? 'border-amber-500/50  focus:border-amber-400'  :
                            'border-white/10 focus:border-white/30'}`}
-              placeholder="Paste the code the AI gives you"
+              placeholder="Filter code"
               value={filterCode}
               onChange={e => setFilterCode(e.target.value.toUpperCase())}
               spellCheck={false}
@@ -215,11 +210,6 @@ export function IssueReporterDialog({ isOpen, onClose, onSubmit }) {
             </div>
           )}
 
-          {!hasValidCode && (
-            <p className="text-xs text-white/30 px-0.5">
-              No code? The full report will be included. Ask AI for a code to keep it focused.
-            </p>
-          )}
         </div>
 
         {/* ── Actions ──────────────────────────────────────────────────────── */}
@@ -251,7 +241,6 @@ export function IssueReporterDialog({ isOpen, onClose, onSubmit }) {
           <button
             type="submit"
             disabled={!descriptionValidation.ok || isSubmitting}
-            title="Saves the full report to a file and copies its file path — not the report text — to your clipboard."
             className="flex items-center gap-1.5 px-4 py-2 text-sm
                        bg-blue-600 hover:bg-blue-500 disabled:opacity-50
                        text-white rounded-md transition-colors"

@@ -108,7 +108,7 @@ body {
   background: rgba(255, 255, 255, 0.4); 
 }
 
-/* ======== Onboarding Overlay ======== */
+/* ======== Panel entrance (Settings, Confirm) ======== */
 
 .onboarding-panel {
   animation: onboardingFadeIn 0.4s ease-out;
@@ -117,63 +117,6 @@ body {
 @keyframes onboardingFadeIn {
   from { opacity: 0; transform: scale(0.95) translateY(10px); }
   to   { opacity: 1; transform: scale(1) translateY(0); }
-}
-
-.onboarding-slide-in-right {
-  animation: slideInRight 0.35s ease-out;
-}
-
-@keyframes slideInRight {
-  from { opacity: 0; transform: translateX(30px); }
-  to   { opacity: 1; transform: translateX(0); }
-}
-
-.onboarding-slide-in-left {
-  animation: slideInLeft 0.35s ease-out;
-}
-
-@keyframes slideInLeft {
-  from { opacity: 0; transform: translateX(-30px); }
-  to   { opacity: 1; transform: translateX(0); }
-}
-
-.onboarding-glow {
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.25) 0%, rgba(99, 102, 241, 0.05) 60%, transparent 80%);
-  animation: glowPulse 3s ease-in-out infinite;
-}
-
-@keyframes glowPulse {
-  0%, 100% { box-shadow: 0 0 20px rgba(99, 102, 241, 0.15); }
-  50% { box-shadow: 0 0 40px rgba(99, 102, 241, 0.3), 0 0 60px rgba(139, 92, 246, 0.1); }
-}
-
-.onboarding-card {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  transition: border-color 0.3s, transform 0.3s;
-}
-
-.onboarding-card:hover {
-  border-color: rgba(255, 255, 255, 0.15);
-  transform: translateY(-1px);
-}
-
-.onboarding-arrow {
-  animation: arrowBounce 1.5s ease-in-out infinite;
-}
-
-@keyframes arrowBounce {
-  0%, 100% { transform: translateX(0); opacity: 0.3; }
-  50% { transform: translateX(4px); opacity: 0.6; }
-}
-
-.onboarding-bounce {
-  animation: gentleBounce 2s ease-in-out infinite;
-}
-
-@keyframes gentleBounce {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-4px); }
 }
 
 /* ======== Enhanced Glass & Polish ======== */

@@ -88,6 +88,7 @@ import { scrapeAlarmsMarkdown } from './scrapeAlarms.js';
 import { bigQueryChecksMarkdown } from './bigQueryChecks.js';
 import { bigQueryTimingsMarkdown } from '../bigquery/bigQueryTimings.js';
 import { bigQueryQuitLogMarkdown, bigQueryQuitLogPath } from '../bigquery/bigQueryQuitLog.js';
+import { bigQueryOutboxMarkdown, readBigQueryOutboxEvidence } from '../bigquery/bigQueryOutboxReport.js';
 
 // Captured at module load: the moment this code first ran in the main process.
 // Used to detect when a user edits a source file but forgets to restart
@@ -2878,12 +2879,14 @@ Not applicable: this app runs no searches. Its Boards read saved listing streams
 
   let baseMarkdown = `At the end of your debug, assess whether a new bug-report filter code is needed. This occurs when even if the user used the "FULL" filter code, it would not have been enough reporting data to debug this issue smoothly. Every new diagnostic filter code must be included by FULL; a narrow code may still select just its relevant section.
 
+Always check the saves to BigQuery, whatever the issue: BigQuery Saves During the Session (loads, errors, backoff, rejected batches, rows still waiting), BigQuery Saves at Quit (every store finished, nothing kept locally without a reason) and the pushes in BigQuery Timings. Report any save that failed, stalled or is falling behind as a bug.
+
 # Bug Report
 
 ## Issue Description
 ${description}
 ${filterSummaryMarkdown}
-${scrapeAlarmsMarkdown(undefined, jobSourceHealth)}${bigQueryChecksMarkdown()}${bigQueryTimingsMarkdown()}${bigQueryQuitLogMarkdown(bigQueryQuitLogPath(app.getPath('userData')))}
+${scrapeAlarmsMarkdown(undefined, jobSourceHealth)}${bigQueryChecksMarkdown()}${bigQueryTimingsMarkdown()}${bigQueryOutboxMarkdown(options?.bigQueryOutboxEvidence || null)}${bigQueryQuitLogMarkdown(bigQueryQuitLogPath(app.getPath('userData')))}
 ## Application State Summary
 - Nodes: ${sectionOmitted('nodes') ? '*(omitted by filter code)*' : (nodes ? nodes.length : 0)}
 - Edges: ${sectionOmitted('edges') ? '*(omitted by filter code)*' : (edges ? edges.length : 0)}
@@ -2931,9 +2934,14 @@ ${buildRendererCrashMarkdown(app.getPath('userData'))}${(isFullReport || reportC
 // ── IPC handlers ──────────────────────────────────────────────────────────────
 /** The Coordinator stream facts a report prints, read here in the main process and never taken from the renderer. */
 async function coordinatorEvidenceOptions(payload) {
-  try {
-    return { jobCoordinatorEvidence: await collectJobCoordinatorStreamEvidence(payload?.nodes, payload?.edges, { root: jobListingStreamRoot() }) };
-  } catch { return {}; }
+  const [coordinator, outbox] = await Promise.all([
+    Promise.resolve().then(() => collectJobCoordinatorStreamEvidence(payload?.nodes, payload?.edges, { root: jobListingStreamRoot() })).catch(() => undefined),
+    readBigQueryOutboxEvidence().catch(() => null),
+  ]);
+  return {
+    ...(coordinator !== undefined ? { jobCoordinatorEvidence: coordinator } : {}),
+    ...(outbox ? { bigQueryOutboxEvidence: outbox } : {}),
+  };
 }
 
 export function registerBugReportHandlers() {

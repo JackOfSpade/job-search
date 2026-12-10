@@ -1,5 +1,6 @@
 /**
- * Match tabs: small coloured tabs down a node's right edge, near the top-right.
+ * Match tabs: small coloured tabs that stick out past a node's right edge, near
+ * the top-right, like bookmark tabs.
  * A Job Board card shows one per Coordinator member brief it passed (at most
  * MATCH_TAB_LIMIT, then a "+N" tab whose hover lists them all); a Job Search
  * module in a Coordinator shows its own one, the same shape, as the legend.
@@ -9,16 +10,16 @@ import React from 'react';
 
 // A dark inner edge and a light outer edge, so each colour reads on light and dark cards alike.
 const TAB_EDGE = 'inset 0 0 0 1px rgba(0,0,0,0.35), 0 0 0 1px rgba(255,255,255,0.35)';
-const TAB_CLASS = 'block w-[7px] h-4 rounded-l-sm';
+const TAB_CLASS = 'block w-[9px] h-4 rounded-r-sm';
 
 export function MatchTab({ hex, testId = 'match-tab' }) {
   return <span data-testid={testId} data-color={hex} aria-hidden="true" className={TAB_CLASS} style={{ backgroundColor: hex, boxShadow: TAB_EDGE }} />;
 }
 
-/** The tab column itself, placed in a `relative` parent. */
+/** The tab column itself, placed in a `relative` parent that does not clip; it sits just outside the right edge. */
 export function MatchTabColumn({ children, testId = 'match-tabs' }) {
   return (
-    <div data-testid={testId} className="pointer-events-none absolute right-0 top-10 z-30 flex flex-col items-end gap-1">
+    <div data-testid={testId} className="pointer-events-none absolute left-full top-10 z-30 flex flex-col items-start gap-1">
       {children}
     </div>
   );
@@ -35,14 +36,14 @@ export function CardMatchTabs({ tabs }) {
           data-testid="match-tab-more"
           tabIndex={0}
           aria-label={`${tabs.overflow.length} more matched searches`}
-          className="group/more pointer-events-auto relative flex h-4 items-center rounded-l-sm bg-neutral-200 px-1 text-[9px] font-semibold leading-none text-neutral-900 focus-visible:outline-none"
+          className="group/more pointer-events-auto relative flex h-4 items-center rounded-r-sm bg-neutral-200 px-1 text-[9px] font-semibold leading-none text-neutral-900 focus-visible:outline-none"
           style={{ boxShadow: TAB_EDGE }}
         >
           +{tabs.overflow.length}
           <span
             data-testid="match-tab-more-list"
             role="tooltip"
-            className="absolute right-full top-0 mr-1 hidden min-w-[9rem] max-w-[14rem] flex-col gap-1 rounded-lg border border-white/10 bg-neutral-950/95 px-2 py-1.5 text-[11px] font-normal text-white/85 shadow-lg group-hover/more:flex group-focus-visible/more:flex"
+            className="absolute left-full top-0 ml-1 hidden min-w-[9rem] max-w-[14rem] flex-col gap-1 rounded-lg border border-white/10 bg-neutral-950/95 px-2 py-1.5 text-[11px] font-normal text-white/85 shadow-lg group-hover/more:flex group-focus-visible/more:flex"
           >
             {tabs.all.map(tab => (
               <span key={tab.memberId} className="flex items-center gap-1.5">

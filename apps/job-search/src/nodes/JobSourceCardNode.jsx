@@ -52,7 +52,7 @@ function shouldReplayTerminalResult(hubData, intent, findReceipt) {
 // — so the walk can never outlive its own queue.
 const SOLVE_WALK_MAX_PASSES = 24;
 // What a source card says when its run was started by a Job Search on its own.
-const ORPHAN_SOLO_SOLVE_NOTE = 'This search was started by the Job Search card on its own. Searches now start from a Job Search Coordinator, so this source cannot be solved. Skip it to go on with the listings already saved; to search again, connect a Coordinator.';
+const ORPHAN_SOLO_SOLVE_NOTE = 'This search was started by the Job Search card on its own, not a Job Search Coordinator, so this source cannot be solved. Skip it to go on with the listings already saved.';
 
 function hasBlockingJobSearchCleanup(data) {
   return data?.manualAiResume?.retirementPending === true
@@ -633,7 +633,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       if (!platformId || !window.electronAPI?.openLoginWindow) {
         addToast({
           title: 'Login unavailable',
-          description: 'Open Settings → Job Platform Logins to sign in. The next run reads what this run missed.',
+          description: 'Open Settings → Job Platform Logins to sign in.',
           type: 'error',
           dedupeKey: `job-source-login-unavailable:${id}`,
         });
@@ -646,8 +646,8 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         addToast({
           title: result?.connected ? 'Login verified' : 'Login not verified',
           description: result?.connected
-            ? 'Signed in. This run cannot read this site again: Skip this card, or finish with the listings gathered, and the next run reads what it missed.'
-            : (result?.reason || 'Complete sign-in in the login window, then press Log in again.'),
+            ? 'Signed in. This run cannot read this site again; Skip this card.'
+            : (result?.reason || 'Sign-in not completed.'),
           type: result?.connected ? 'success' : 'error',
           dedupeKey: `job-source-login:${id}`,
         });
@@ -736,7 +736,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
     if ((hubDataAtClick.jobRunId || null) !== jobRunId && !providerBoundaryMatches) {
       addToast({
         title: 'Search Updated',
-        description: 'This source card belongs to an older search run. Wait for the current source status.',
+        description: 'This source card belongs to an older search run.',
         type: 'info',
       });
       finishSolveRequest('stale-run');
@@ -2205,7 +2205,6 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
               onClick={(e) => { e.stopPropagation(); skipButtonRef.current?.click(); }}
               onPointerDown={(e) => e.stopPropagation()}
               className="nodrag px-1.5 py-0.5 text-[9px] font-medium text-white/70 hover:text-white bg-white/10 hover:bg-white/20 rounded transition-colors"
-              title="Stop auto-solving and skip this source, scoring what was gathered"
             >
               Skip
             </button>
@@ -2228,7 +2227,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           aria-valuemax={progressDisplay.total}
           aria-valuenow={progressDisplay.completed}
           aria-valuetext={`${progressDisplay.countLabel} processed`}
-          title={`${progressDisplay.label}: ${progressDisplay.countLabel}. This is source activity, not total Job Search completion.`}
+          title={`${progressDisplay.label}: ${progressDisplay.countLabel}`}
         >
           <div
             className="h-full rounded-full transition-[width] duration-500 ease-out"
@@ -2281,13 +2280,13 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
                 : orphanSoloRunFence
                   ? ORPHAN_SOLO_SOLVE_NOTE
                 : resolverBusy
-                  ? 'Source recovery is waiting for the active Job Search. Wait for processing, or Resume the search to prepare recovery.'
+                  ? 'Source recovery is waiting for the active Job Search.'
                 : progress?.warning?.retryLabel
                   // Say what the wait is for: a hard block has no control to
                   // act on, and retrying it immediately is what looped before.
                   ? (progress?.warning?.refusedSolvedChecks === true
-                    ? 'This site would not let its check be passed (it served the check again after it was solved, or kept reloading it with nothing to solve). Retrying before the wait ends is refused again and restarts the wait. Skip continues now with the listings already collected.'
-                    : 'This source is still inside its hard-block wait — there is nothing to solve yet. Retrying too soon usually gets blocked again. Skip continues without this source.')
+                    ? 'This site would not let its check be passed. Retrying before the wait ends restarts it.'
+                    : 'Still inside the hard-block wait; nothing to solve yet.')
                 : progress?.warning?.actionTitle
                   ? progress.warning.actionTitle
                   : progress?.warning?.resumeState?.mode === 'native-challenge'
@@ -2329,7 +2328,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
                 stopWalkRef.current = true;
                 addToast({
                   title: 'Stopping after this query',
-                  description: 'The blocked search query already open will finish, then Solve stops. Remaining queries stay available.',
+                  description: 'The open query finishes, then Solve stops.',
                   type: 'info',
                   dedupeKey: `job-solve-walk-stop:${id}`,
                 });
@@ -2346,7 +2345,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
               if ((hubDataAtSkip.jobRunId || null) !== sourceJobRunId) {
                 addToast({
                   title: 'Search Updated',
-                  description: 'This source card belongs to an older search run. Wait for the current source status.',
+                  description: 'This source card belongs to an older search run.',
                   type: 'info',
                 });
                 return;
@@ -2360,7 +2359,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
                 employerReadRunRef.current = sourceJobRunId;
                 addToast({
                   title: 'Reading Employer Postings',
-                  description: 'Looking up the unread listings on the employers\u2019 own sites before skipping. This can take several minutes.',
+                  description: 'Looking up unread listings on employer sites before skipping.',
                   type: 'info',
                   dedupeKey: `job-source-employer-read:${id}`,
                 });
@@ -2412,12 +2411,12 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
             disabled={sourceActionDisabled && !canStopSolveWalk}
             className="nodrag flex-1 flex items-center justify-center gap-1 px-2 py-1 text-[9px] font-medium text-white/60 hover:text-white bg-white/[0.03] hover:bg-white/10 transition-colors disabled:opacity-50 disabled:cursor-default"
             title={canStopSolveWalk
-              ? 'Stop after the blocked search query currently open. The rest stay available to Solve later.'
+              ? 'Stop after the open blocked query'
               : hubLocked
               ? 'Hub is locked'
               : warningBlocksScoring
-                ? 'Skip the unresolved remainder of this source. Once every blocked source is resolved or skipped, scoring and any waiting Job Board continue automatically.'
-                : 'Dismiss this warning. It did not pause scoring and does not remove jobs already collected from this source.'}
+                ? 'Skip the unresolved remainder of this source'
+                : 'Dismiss this warning'}
           >
             <SkipForward size={9} />
             {canStopSolveWalk ? 'Stop' : warningBlocksScoring ? 'Skip' : 'Dismiss'}

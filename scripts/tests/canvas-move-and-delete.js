@@ -71,7 +71,6 @@ export default [
       const lost = copyLossNotice([link, board], [{ ...board, id: 'copy', data: { hubState: 'empty' } }], ids);
       assert.match(lost.description, /none of the job cards/u);
       assert.match(lost.description, /not connected to the other app/u);
-      assert.match(lost.description, /Cut/u);
       assert.ok(copyLossNotice([sub()], [], ids));
       const inner = withoutModuleLinks([link, sub()])[0].data.canvasData;
       assert.ok(!inner.nodes.some(node => node.id === 'search-1') && inner.edges.every(edge => edge.id !== 'e1'), 'no dead box inside a copied canvas');

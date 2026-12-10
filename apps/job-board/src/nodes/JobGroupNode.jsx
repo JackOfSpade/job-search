@@ -190,9 +190,7 @@ export const JobGroupNode = React.memo(function JobGroupNode({ id, data }) {
         hubLocked ? 'cursor-default' : 'cursor-pointer hover:brightness-110'
       }`}
       style={{ borderColor: accent.border }}
-      title={hubLocked
-        ? 'Hub is locked'
-        : (expanded ? `Click to collapse ${data.label}` : `Click to expand ${data.label}`)}
+      title={hubLocked ? 'Hub is locked' : undefined}
     >
       <NodeHandles className="!w-2 !h-2 !bg-white/30 !border-white/10" />
       <div className="flex items-center gap-2 px-3 py-2">

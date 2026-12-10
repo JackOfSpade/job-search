@@ -118,16 +118,12 @@ export function JobSearchProcessingState({
           <Terminal size={13} />
           <span className="text-[11px] font-semibold">Open Chrome for Indeed</span>
         </div>
-        <p className="text-white/50 text-[10px] leading-snug">
-          Paste this in Terminal. A separate Chrome window will open — <strong className="text-white/70">log into Indeed</strong> and we'll connect automatically. Your login is saved for next time.
-        </p>
         <button
           type="button"
           className="nodrag bg-black/40 border border-white/10 rounded px-2 py-1.5 cursor-pointer hover:border-amber-400/40 transition-colors group/cmd"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={handleCopy}
           aria-label="Copy the Chrome launch command"
-          title="Copy the Chrome launch command"
         >
           <span className="block text-[9px] text-white/30 mb-0.5 group-hover/cmd:text-amber-400/60 transition-colors">
             Copy command

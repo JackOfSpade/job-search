@@ -74,11 +74,6 @@ export function ScrapeWarningsPanel({
           )}
         </div>
       ))}
-      {resultMode && (
-        <p className="text-[9px] leading-snug text-amber-100/65">
-          Recorded during this completed search. Search again from the Job Board to try the affected source again.
-        </p>
-      )}
       <button
         onClick={handleCopyAll}
         className="nodrag w-full flex items-center justify-center gap-1 px-2 py-1 rounded text-[10px] font-medium border"
@@ -110,7 +105,6 @@ export function ScrapeWarningsPanel({
         onPointerDown={(e) => e.stopPropagation()}
         className="nodrag w-full flex items-center gap-1.5 px-2 py-1 text-[10px] font-semibold"
         style={{ color: accent }}
-        title="Anti-bot / throttle signals detected during scrape"
       >
         <ShieldAlert size={11} />
         <span className="flex-1 text-left">

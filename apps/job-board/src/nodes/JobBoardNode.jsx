@@ -991,7 +991,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       clearProvenance: null,
     });
     EventLogger.log(`[JobBoard] confirmed empty replacement id=${id} modules=${liveInputs.completed.length}`);
-    addToast({ title: 'Board updated', description: 'The completed searches have no current jobs; old results were cleared. Undo restores them.', type: 'info' });
+    addToast({ title: 'Board updated', description: 'No current jobs; old results cleared.', type: 'info' });
   }, [addToast, clearBoardChildren, getEdges, getNode, getNodes, id, updateGlobal]);
 
   const persistBoardCancellationIntent = useCallback(async (reason) => {
@@ -1535,7 +1535,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       if (!suppressToast) {
         addToast({
           title: 'Board already updated',
-          description: 'The new results were already committed and are finishing cleanup.',
+          description: 'Finishing cleanup.',
           type: 'info',
         });
       }
@@ -1579,7 +1579,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       setRecoveryError('The Board could not stop what it was building. Try Stop again.');
       addToast({
         title: 'Cancellation not finished',
-        description: 'The Board kept its recovery receipt so you can retry safely.',
+        description: 'Recovery receipt kept; retry.',
         type: 'error',
       });
       if (cancellationInFlightRef.current === cancellationToken) cancellationInFlightRef.current = null;
@@ -1615,7 +1615,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       if (!suppressToast) {
         addToast({
           title: 'Board cleanup finished',
-          description: 'The updated board and completed search results were kept.',
+          description: 'Updated board kept.',
           type: 'info',
         });
       }
@@ -1625,7 +1625,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     if (!suppressToast) {
       addToast({
         title: 'Stopped',
-        description: 'The cards already shown were kept. New listings are added on the next build.',
+        description: 'Shown cards kept.',
         type: 'info',
       });
     }
@@ -2016,7 +2016,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     if (isJobWorkflowDeletionPending(id)) return { status: 'cancelled' };
     // Paused: nothing is built, whoever asks. The person resumes first.
     if (isAppPauseActive()) {
-      if (!options?.fromListingStream) addToast({ title: 'Paused', description: 'Press Resume in the side panel, then try again.', type: 'info' });
+      if (!options?.fromListingStream) addToast({ title: 'Paused', description: 'Resume first.', type: 'info' });
       return { status: 'busy' };
     }
     const liveBoardDataAtAdmission = getNode(id)?.data || {};
@@ -2040,14 +2040,14 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       } else {
         addToast({
           title: 'Board already current',
-          description: 'The connected searches have no jobs and this board already reflects that result.',
+          description: 'No jobs; board already reflects that.',
           type: 'info',
         });
       }
       return { status: 'not-ready' };
     }
     if (!preferencesJustApplied && readyModules.length === 0) {
-      addToast({ title: 'Nothing to combine', description: 'Connect Job Search Modules that have finished scoring, then try again.', type: 'error' });
+      addToast({ title: 'Nothing to combine', description: 'No finished, scored Job Searches connected.', type: 'error' });
       return { status: 'not-ready' };
     }
     const manualAiRunId = createManualAiRunId(id);
@@ -2188,7 +2188,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         searchModules: getNodes().filter(node => isJobSearchModuleNode(node) && salarySources.has(node.id)),
       });
       if (salaryCareerAtCombine.blocked) {
-        return { status: 'not-ready', error: 'Finish or discard the Job Board career-data import before salary analysis.' };
+        return { status: 'not-ready', error: 'Finish or discard the career-data import first.' };
       }
       if (inputsAtCombine.all.some(module => isJobWorkflowDeletionPending(module.id))) {
         return { status: 'cancelled' };
@@ -2197,7 +2197,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // The same without the listings kept below 70, so a later change in those alone is told from a change in cards.
       const cardsSigAtCombine = boardInputSignature(completedAtCombine, inputsAtCombine.all, { cards: true });
       if (readyAtCombine.length === 0) {
-        addToast({ title: 'No current jobs to combine', description: 'Connected Job Search results changed while this board was queued.', type: 'info' });
+        addToast({ title: 'No current jobs to combine', description: 'Job Search results changed while queued.', type: 'info' });
         return { status: 'superseded' };
       }
       const exactSourceRunsAtCombine = completedAtCombine.map(combineSourceRunEntry);
@@ -2702,7 +2702,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           .map((expected, index) => `#${index + 1}=${describeReceiptMismatch(liveById.get(expected.sourceId), expected) || 'match'}`)
           .join(',');
         EventLogger.log(`[JobBoard] combine superseded before commit id=${id} signature=${sigAtCombine} reason=${mismatchReason} receipts=${receiptDetail}`);
-        addToast({ title: 'Combine discarded', description: 'Connected Job Search results changed while Combine was running, so this build was dropped. The Board builds again on its own.', type: 'info' });
+        addToast({ title: 'Combine discarded', description: 'Job Search results changed during Combine; build dropped.', type: 'info' });
         return { status: 'superseded' };
       }
 
@@ -2742,7 +2742,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         autoResumedManualAiRunRef.current = null;
         await completeManualAiRun(manualAiRunId);
         EventLogger.log(`[JobBoard] combine superseded before commit id=${id} reason=protected-cards-changed`);
-        addToast({ title: 'Combine paused', description: 'Application cards changed while Combine was running. The Board builds again on its own with their current application state.', type: 'info' });
+        addToast({ title: 'Combine paused', description: 'Application cards changed during Combine.', type: 'info' });
         return { status: 'superseded' };
       }
 
@@ -3206,7 +3206,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       searchModules: nodes.filter(node => isJobSearchModuleNode(node) && salarySources.has(node.id)),
     });
     if (salaryCareer.blocked) {
-      addToast({ title: 'Career data import pending', description: 'Finish or discard the Job Board career-data import before salary analysis.', type: 'info' });
+      addToast({ title: 'Career data import pending', description: 'Finish or discard the career-data import first.', type: 'info' });
       return;
     }
     const { rows, matched } = compensationRowsFromCards(cards, liveCombineInputs(id, nodes, edges).all);
@@ -3244,7 +3244,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     EventLogger.log(`[JobBoard] salary rerun finished id=${id} cards=${cards.length} researched=${researched} sourceRows=${matched} locked=${lockedCount}`);
     requestAnimationFrame(() => addToast({
       title: skipped ? 'Salary analysis partly updated' : 'Salary analysis updated',
-      description: `${researched} card${researched === 1 ? '' : 's'} at fit ${RESEARCH_MIN_FIT_SCORE} or above were researched again; nothing else on the board was redone.`
+      description: `${researched} card${researched === 1 ? '' : 's'} researched again.`
         + (skipped ? ` ${skipped} card${skipped === 1 ? ' was' : 's were'} locked or changed meanwhile and kept the old result, so the board still shows salary as out of date.` : '')
         + (matched < cards.length ? ` ${cards.length - matched} card${cards.length - matched === 1 ? '' : 's'} no longer had a saved search row, so their salary context came from the card itself.` : ''),
       type: skipped ? 'info' : 'success',
@@ -3274,7 +3274,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       throw new Error('A card’s fit, role or pay changed while sorting. Run the grouping step again.');
     }
     stageRebuildTree(cards.map(card => ({ cardId: card.id })), bucketTree);
-    addToast({ title: 'Board re-sorted', description: `${cards.length} card${cards.length === 1 ? '' : 's'} regrouped by hiring fit, salary and role. Card contents were not changed.`, type: 'success' });
+    addToast({ title: 'Board re-sorted', description: `${cards.length} card${cards.length === 1 ? '' : 's'} regrouped.`, type: 'success' });
   };
 
   const runListingStage = async ({ manualAiRunId, current, stillOwned, setProgress }) => {
@@ -3768,7 +3768,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       manualAiRunId = record?.pending?.manualAiRunId || null;
     }
     if (!record || !manualAiRunId) {
-      addToast({ title: 'Career data is busy', description: 'Finish or discard the current career compilation first.', type: 'info' });
+      addToast({ title: 'Career data is busy', description: 'Finish or discard the current compilation first.', type: 'info' });
       return;
     }
     updateGlobal(id, { jobBoardCareerOverride: record });
@@ -3911,7 +3911,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       return { jobBoardCareerOverride: clearJobBoardCareerOverride(base) };
     });
     void retireCareerOverrideRuns();
-    addToast({ title: 'Career data for applications cleared', description: 'Job cards go back to the career data of their Job Search.', type: 'info' });
+    addToast({ title: 'Career data for applications cleared', description: 'Cards use their Job Search career data.', type: 'info' });
   }, [addToast, data.locked, id, retireCareerOverrideRuns, updateGlobal]);
 
   // Clearing Board preferences puts back the Board kept when they were first applied (boardPreferenceBaseline.js):
@@ -3991,7 +3991,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   }, [canvasFilePath, getNode, getNodes, handleCombine, id, updateGlobal]);
   const handlePreferenceOverrideClear = useCallback(async () => {
     updateGlobal(id, { jobBoardPreferenceOverride: null });
-    addToast({ title: 'Board preferences cleared', description: 'This Board goes back to each search’s own rules.', type: 'info' });
+    addToast({ title: 'Board preferences cleared', description: 'Using each search’s own rules.', type: 'info' });
     await waitForRendererCommitFrame();
     const live = liveCombineInputs(id, getNodes(), getEdges());
     if (live.completed.length === 0) return { status: 'not-ready' };
@@ -4018,14 +4018,14 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     await waitForRendererCommitFrame();
     const live = liveCombineInputs(id, getNodes(), getEdges());
     if (live.completed.length > 0 && restorePreferenceBaseline()) {
-      addToast({ title: 'Preferences cleared', description: 'The Board was restored without its dismissed cards.', type: 'info' });
+      addToast({ title: 'Preferences cleared', description: 'Board restored without dismissed cards.', type: 'info' });
       return { status: 'completed' };
     }
     // A baseline exists only for the current app session. After a restart,
     // clearing the override keeps the exact current card set instead of doing
     // a fallback rebuild that could change what is on screen.
     EventLogger.log(`[JobBoard] preference check cancelled; current Board kept id=${id} completedSources=${live.completed.length}`);
-    addToast({ title: 'Preferences cleared', description: 'The preference check stopped. The cards already on the Board were kept.', type: 'info' });
+    addToast({ title: 'Preferences cleared', description: 'Check stopped; Board cards kept.', type: 'info' });
     return { status: 'completed' };
   }, [addToast, getEdges, getNodes, handleCancelRun, id, restorePreferenceBaseline, updateGlobal]);
 
@@ -4088,7 +4088,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         summary={intakeSnapshot.summary}
         // A build that stopped on a problem says so here; nothing else shows it now.
         // Paused: the one thing to say is how to continue.
-        notice={appPaused ? 'Paused. Press Resume in the side panel to continue.' : intakeNotice || (combining ? null : recoveryError)}
+        notice={appPaused ? 'Paused.' : intakeNotice || (combining ? null : recoveryError)}
         checking={intakeChecking}
         building={combining}
         buildingLabel={boardProgress?.label || 'Updating the Board…'}

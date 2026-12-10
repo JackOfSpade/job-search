@@ -49,9 +49,6 @@ export function JobPlatformSelectionControl({
       disabled={disabled}
     >
       <legend className="px-1 text-[9px] text-white/30">Job platforms</legend>
-      <p className="mb-1 text-[8px] leading-snug text-white/25">
-        {disabled ? 'Platforms are locked for this search.' : 'Platforms for the next search.'}
-      </p>
       <div className="grid grid-cols-2 gap-x-2 gap-y-1">
         {available.map((sourceId) => {
           const source = JOB_SOURCE_BY_ID[sourceId];

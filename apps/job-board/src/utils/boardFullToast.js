@@ -29,8 +29,8 @@ export function boardFullToastContent({ overrideActive = false } = {}) {
   return {
     title: 'Board is full',
     description: overrideActive
-      ? 'This Board holds as many listings as memory safely allows. Your Board preferences read every saved listing in full, so their text is kept on this computer: clear the Board preferences to make room. New listings wait in the job stream and are added, oldest first, once there is space.'
-      : 'This Board holds as many listings as memory safely allows. Delete cards to make room. New listings wait in the job stream and are added, oldest first, once there is space.',
+      ? 'Board is at its memory limit. Clear the Board preferences to make room. New listings wait in the job stream.'
+      : 'Board is at its memory limit. Delete cards to make room. New listings wait in the job stream.',
     type: 'warning',
   };
 }

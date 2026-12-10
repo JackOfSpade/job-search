@@ -177,7 +177,6 @@ export function JobBoardDoneState({
           onPointerDown={event => event.stopPropagation()}
           disabled={actionsBusy}
           className="nodrag mt-2 w-full rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-1 text-[10px] text-amber-200/90 hover:bg-amber-500/25 disabled:opacity-50"
-          title="Check only the cards whose official posting lookup is unfinished, in place. Keeps finished lookups, applications, notes and scores, and does not rebuild the board. Re-combine applies any score or duplicate changes afterwards. A job with no conclusion after two full lookups is finished and no longer counts here; Recheck all or the card's Check again tries it anyway."
         >
           Retry {retryableLookups} incomplete lookup{retryableLookups === 1 ? '' : 's'}
         </button>
@@ -190,7 +189,6 @@ export function JobBoardDoneState({
             onPointerDown={event => event.stopPropagation()}
             disabled={actionsBusy}
             className="nodrag flex-1 rounded-full border border-sky-500/20 bg-sky-500/10 px-2 py-1 text-[10px] text-sky-200/90 hover:bg-sky-500/20 disabled:opacity-50"
-            title="Research every eligible card's official posting again, including finished lookups, jobs with no confirmed posting and collapsed cards. Keeps applications, notes and scores."
           >
             {officialPostingRefreshing
               ? officialPostingProgress?.recovering ? 'Lookup needs cancellation'
@@ -296,7 +294,6 @@ export function JobBoardDoneState({
         <div
           className="mt-2 w-full text-center text-[10px] leading-snug text-emerald-300/90"
           data-summary="reserve"
-          title={'New cards normally join the groups on screen by themselves. This Board\u2019s grouping could not be read, so these are waiting. Re-combine rebuilds and regroups the board, so cards may move.'}
         >
           {summaryCount(reserveCount)} new job {summaryCount(reserveCount) === 1 ? 'card' : 'cards'} could not be added on {summaryCount(reserveCount) === 1 ? 'its' : 'their'} own. Re-combine to add {summaryCount(reserveCount) === 1 ? 'it' : 'them'}.
         </div>
@@ -314,9 +311,7 @@ export function JobBoardDoneState({
                   ? 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 border-amber-500/30'
                   : 'bg-indigo-500/15 text-indigo-300/90 hover:bg-indigo-500/25 border-indigo-500/15'
               }`}
-              title={recombineBlocked ? recombineBlocked.title : (canReplaceWithEmpty
-                ? 'Replace the hidden previous results with the completed searches’ empty result'
-                : 'Reuse saved scored searches, recheck outdated official postings, refresh salary research, and rebuild the board without another job-board search or scoring pass')}
+              title={recombineBlocked ? recombineBlocked.title : undefined}
             >
               <RefreshCw size={9} className={combining ? 'animate-spin' : ''} />
               {recombineBlocked ? recombineBlocked.label : (canReplaceWithEmpty ? 'Clear stale results' : 'Re-combine')}
@@ -327,7 +322,6 @@ export function JobBoardDoneState({
             onPointerDown={(e) => e.stopPropagation()}
             disabled={actionsBusy}
             className="nodrag flex items-center justify-center gap-1 px-2 py-1 rounded-full bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/70 disabled:opacity-50 text-[10px] transition-colors"
-            title="Clear the cards and categories on this board. Jobs the connected searches finish from now on still appear here, grouped into categories."
           >
             <Trash2 size={9} />
           </button>
@@ -383,7 +377,6 @@ export function JobBoardDoneState({
               card carry a number that does not mean "assessed and found low". */}
           <label
             className="flex items-start gap-1.5 text-[10px] text-white/50 cursor-pointer"
-            title="Keep two kinds of card visible even below the minimum: jobs the AI never returned a usable score for (shown as Unscored), and jobs whose AI-assigned score was at or above the minimum before the evidence-gap rule lowered it below (shown as Capped). Both carry a badge on the card."
           >
             <input
               type="checkbox"

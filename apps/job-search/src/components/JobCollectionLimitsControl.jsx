@@ -1,12 +1,10 @@
 import React, { useId } from 'react';
-import { JOB_COLLECTION_AUTO_LABEL, JOB_COLLECTION_LIMITS_MAX, normalizeJobCollectionLimits } from '../../../../shared/src/utils/jobCollectionLimits';
+import { JOB_COLLECTION_LIMITS_MAX, normalizeJobCollectionLimits } from '../../../../shared/src/utils/jobCollectionLimits';
 
 /** Compact, node-safe controls for the breadth of the next job search. */
 export function JobCollectionLimitsControl({ collectionLimits, setCollectionLimits, disabled = false }) {
   const limits = normalizeJobCollectionLimits(collectionLimits);
   const idPrefix = useId();
-  const jobsHelpId = `${idPrefix}-jobs-help`;
-  const pagesHelpId = `${idPrefix}-pages-help`;
   const change = (key, value) => setCollectionLimits?.({ ...limits, [key]: value });
 
   return (
@@ -21,7 +19,6 @@ export function JobCollectionLimitsControl({ collectionLimits, setCollectionLimi
           <span className="block truncate">Jobs / platform</span>
           <input
             aria-label="Jobs per platform"
-            aria-describedby={jobsHelpId}
             type="number"
             inputMode="numeric"
             data-native-undo="true"
@@ -37,7 +34,6 @@ export function JobCollectionLimitsControl({ collectionLimits, setCollectionLimi
           <span className="block truncate">Browser pages / search</span>
           <input
             aria-label="Browser pages per search"
-            aria-describedby={pagesHelpId}
             type="number"
             inputMode="numeric"
             data-native-undo="true"
@@ -50,8 +46,6 @@ export function JobCollectionLimitsControl({ collectionLimits, setCollectionLimi
           />
         </label>
       </div>
-      <p id={jobsHelpId} className="mt-1 text-[8px] leading-snug text-white/25">Blank = Auto ({JOB_COLLECTION_AUTO_LABEL}).</p>
-      <p id={pagesHelpId} className="text-[8px] leading-snug text-white/25">Browser boards only. Blank = Auto ({JOB_COLLECTION_AUTO_LABEL}).</p>
     </fieldset>
   );
 }

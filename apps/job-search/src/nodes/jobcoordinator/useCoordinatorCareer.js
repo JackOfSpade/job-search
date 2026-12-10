@@ -90,7 +90,7 @@ export function useCoordinatorCareer({
       const names = [...new Set(plan.replaced.map(entry => memberLabelOf(entry.memberId)))];
       addToast({
         title: 'Career data replaced',
-        description: `${names.join(', ')} now ${names.length === 1 ? 'uses' : 'use'} this Coordinator's career data. ${names.length === 1 ? 'Its' : 'Their'} own career data was different and was replaced; the Coordinator card names the files.`,
+        description: `${names.join(', ')}: own career data replaced by this Coordinator's.`,
         type: 'info',
         duration: 0,
         dedupeKey: `coordinator-career-replaced:${id}:${plan.replaced.map(entry => entry.memberId).join(',')}`,
@@ -151,8 +151,8 @@ export function useCoordinatorCareer({
         EventLogger.log(`[JobCoordinator][${id}] Career compile hand-off cleanup failed: ${error?.message || error}`);
       });
       addToast(profileUnchanged
-        ? { title: 'Career files recompiled', description: 'The career profile is unchanged, so the Job Searches and their scores are kept as they are.', type: 'info' }
-        : { title: 'Career files ready', description: 'Every Job Search connected to this Coordinator now uses this career data.', type: 'info' });
+        ? { title: 'Career files recompiled', description: 'Profile unchanged; scores kept.', type: 'info' }
+        : { title: 'Career files ready', type: 'info' });
     } catch (error) {
       if (stale()) return;
       const message = error?.message || 'Failed to parse career files';
@@ -209,7 +209,7 @@ export function useCoordinatorCareer({
       // A search holds the career data: the drop waits on the card and applies when the search ends.
       updateGlobal(id, node => holdCareerReplacementPatch(node?.data, plan.replacement));
       EventLogger.log(`[JobCoordinator][${id}] Career drop held until the search ends: ${plan.replacement.filePaths.length} file(s)`);
-      addToast({ title: 'Career files saved for later', description: 'They will replace this Coordinator\'s career data when its search is finished or stopped.', type: 'info' });
+      addToast({ title: 'Career files saved for later', description: 'Applies when the search ends.', type: 'info' });
       return true;
     }
     applyReplacement(plan.replacement, 'drop');

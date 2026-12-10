@@ -27,7 +27,7 @@ export const StatusBar = React.memo(function StatusBar() {
           role="status"
         >
           <Loader2 size={12} className="animate-spin text-emerald-400" />
-          <span className="text-[10px] text-white/70">Saving… the canvas may pause for a moment</span>
+          <span className="text-[10px] text-white/70">Saving…</span>
         </div>
       )}
     </div>

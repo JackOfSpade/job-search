@@ -239,7 +239,7 @@ export function useCoordinatorRun({
             EventLogger.error(`[JobCoordinator][${id}] Scan date did not move run=${runId} reason=${reason}: ${stalledDetail(unexpected)}`);
             addToast({
               title: `Scan date did not move: ${names.join(', ')}`,
-              description: `${names.length === 1 ? 'This platform' : 'These platforms'} did not finish for ${unexpected.length === 1 ? 'a Job Search' : 'some Job Searches'}, so the next scan reads the same days again. Send a bug report so the cause can be fixed.`,
+              description: `${names.length === 1 ? 'This platform' : 'These platforms'} did not finish for ${unexpected.length === 1 ? 'a Job Search' : 'some Job Searches'}, so the next scan reads the same days again.`,
               type: 'error',
               duration: 0,
               dedupeKey: `job-scan-date-stalled:${id}:${runId}`,
@@ -363,6 +363,8 @@ export function useCoordinatorRun({
       return own;
     } catch (error) {
       EventLogger.error(`[JobCoordinator][${id}] Could not inspect the saved run:`, error);
+      // Not left unchecked: that would hold career changes until the next peek.
+      setResumeOfferChecked(true);
       return null;
     }
   }, [canvasFilePath, id]);
@@ -1009,6 +1011,10 @@ export function useCoordinatorRun({
       // shows its Solve/Finish panel (the saved-workflow quit patch keeps it too).
       // A person's Stop ends it as before.
       const keepPausedRun = cause === 'app-quit' && wasSourcesReady;
+      // The pause just saved a run, but the resume offer is only re-read below. Until that
+      // answers, count a saved run as possible, so a career drop held during the search is
+      // not applied under the saved run in that gap (2026-12-10 report).
+      setResumeOfferChecked(false);
       write(keepPausedRun
         ? { queuedModuleRun: null, errorMessage: null }
         : { hubState: live.lastRunSummary ? 'done' : 'empty', queuedModuleRun: null, errorMessage: null });

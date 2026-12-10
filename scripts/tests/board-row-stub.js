@@ -20,7 +20,7 @@ import { appendJobListingStreamRecords, readJobListingStream } from '../../share
 import {
   appendBoardListingRecords, appendBoardListingRecordsWith, boardJobBodyTrimmed, boardJobStubbed, boardListingMark, boardListingStorePath, boardRowShown,
   compactBoardListingStore, foldBoardListingText, loadBoardListingState, summarizeBoardListingState,
-  boardRestoredStubRowDetail, boardRowRecord, boardSlimStubRowDetail, boardStubJob, boardCriterionHash, boardStubRowWithHashedCriteria, boardTrimmedJob,
+  boardRestoredStubRowDetail, boardRowRecord, boardSlimStubRowDetail, boardStubJob, boardCriterionHash, boardStubRowWithHashedCriteria, boardStubRowPlanKeyed, boardTrimmedJob,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
 import {
   __resetBoardListingRecordSetsForTests, boardJobSha, boardListingConfirmedJobs, boardListingRecordSetSpec, checkpointBoardListingStore, ensureBoardListingStore,
@@ -186,6 +186,40 @@ const coordinatorRow = (n, whole, extra = {}) => ({
 });
 const stubBodyTrim = (whole, extra = {}) => ({ mark: boardListingMark(whole), stub: true, from: { kind: 'board', store: 'x', scope: 'board.jsonl', jobSha: sha256(JSON.stringify(whole)), pushedAt: T0 }, ...extra });
 const slimTests = [
+  {
+    name: 'board row stub: a plan-keyed row keeps no criteria in its stub (job or slim verdict); old stubs lose theirs; restore is exact',
+    async run() {
+      const whole = wholeCoordinatorJob(1);
+      const base = coordinatorRow(1, whole);
+      const row = { ...base, verdicts: Object.fromEntries(Object.entries(base.verdicts).map(([id, verdict]) => [id, { ...verdict, planKey: 'plan-1' }])) };
+      assert.equal(boardStubRowPlanKeyed(row), true);
+      assert.equal(boardStubRowPlanKeyed(base), false, 'a verdict without its plan key keeps the criteria');
+      const slim = boardSlimStubRowDetail(row, whole);
+      assert.deepEqual(slim.verdicts.m1.preferenceAssessment, { status: 'filtered' }, 'no criteria in the slim verdict');
+      const job = boardStubJob(whole, { ...stubBodyTrim(whole), rowDetail: slim.rowDetail }, { planKeyed: true });
+      assert.equal(job.preferenceAssessment, undefined, 'no criteria in the stub job');
+      const stub = boardRowRecord({ ...row, verdicts: slim.verdicts, scores: slim.scores, job });
+      const text = JSON.stringify(whole);
+      const client = { tableRef: table => table, ensureTables: async () => {}, query: async () => ({ rows: [{ record_id: sha256(text), text }] }) };
+      const back = await restoreBoardRowBodies([stub], { client });
+      assert.deepEqual(back.restored.get('k1'), whole);
+      assert.deepEqual(back.details.get('k1'), { verdicts: row.verdicts, scores: row.scores });
+      // A stub written with hashed criteria loses them on the next pass and still restores exactly.
+      const old = boardRowRecord({ ...row, verdicts: { ...slim.verdicts, m1: { ...slim.verdicts.m1, preferenceAssessment: boardSlimStubRowDetail(base, whole).verdicts.m1.preferenceAssessment } }, scores: slim.scores, job: boardStubJob(whole, { ...stubBodyTrim(whole), rowDetail: slim.rowDetail }) });
+      assert.ok(Array.isArray(old.job.preferenceAssessment.matches) && Array.isArray(old.verdicts.m1.preferenceAssessment.matches));
+      const compacted = boardStubRowWithHashedCriteria(old);
+      assert.equal(compacted.job.preferenceAssessment, undefined);
+      assert.deepEqual(compacted.verdicts.m1.preferenceAssessment, { status: 'filtered' });
+      assert.equal(JSON.stringify(compacted.verdicts.m2), JSON.stringify(old.verdicts.m2), 'a whole assessment is not touched');
+      assert.equal(boardStubRowWithHashedCriteria(compacted), null, 'nothing left to drop');
+      assert.ok(JSON.stringify(compacted).length < JSON.stringify(old).length);
+      const compactedBack = await restoreBoardRowBodies([compacted], { client });
+      assert.deepEqual(compactedBack.details.get('k1'), { verdicts: row.verdicts, scores: row.scores });
+      // The other-plan selector never picks a plan-keyed verdict, criteria or not.
+      const memberRow = { ...compacted, state: 'filtered', runId: 'r1', planKey: 'plan-1', job: { ...compacted.job, preferenceAssessment: compacted.verdicts.m1.preferenceAssessment } };
+      assert.equal(boardRowJudgedByOtherPlan(memberRow, { jobPreferencePlan: { softPreferences: [{ criterion: 'other' }] } }), false);
+    },
+  },
   {
     name: 'board row stub: a Coordinator row slims its origin verdict and score to the whole job; others stay whole; restore rebuilds them',
     async run() {

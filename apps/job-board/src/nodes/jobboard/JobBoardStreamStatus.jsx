@@ -9,7 +9,7 @@ export function JobBoardStreamStatus({ modules = [], summary = null, notice = nu
   if (!Array.isArray(modules) || modules.length === 0) {
     return (
       <p className="px-3 pb-2 text-center text-[10px] leading-snug text-white/35" data-testid="job-board-stream-status">
-        Connect a Job Search. Its listings appear here as it reads them.
+        No Job Search connected.
       </p>
     );
   }
@@ -45,7 +45,6 @@ export function JobBoardStreamStatus({ modules = [], summary = null, notice = nu
               type="button"
               onClick={onStopBuilding}
               className="nodrag shrink-0 rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-white/60 hover:bg-white/10"
-              title="Stop this Board update for now. The cards already shown stay."
             >Stop</button>
           )}
         </div>

@@ -39,7 +39,7 @@ function ImportControls({ disabled, onDropFiles, onPickFiles, onOpenCanvasFiles 
         onDragOver={handleDragOver}
         onDrop={handleDrop}
       >
-        Drop .txt or .md career files here
+        Drop career files
       </div>
       <div className="flex flex-wrap justify-center gap-1.5">
         <label className={`${BUTTON_CLASS} ${disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}>
@@ -84,9 +84,6 @@ export function JobBoardCareerOverridePanel({
       onPointerDown={(e) => e.stopPropagation()}
     >
       <p className="text-[10px] font-semibold text-white/70">Career data for applications and salary guidance</p>
-      <p className="text-[9px] leading-snug text-white/30">
-        Used for this board&apos;s applications and salary guidance. When empty, both use the most recently imported career data from a connected Job Search. Re-combine to refresh salary guidance after changing career data.
-      </p>
 
       {approved && (
         <div className="mt-1.5">
@@ -98,7 +95,6 @@ export function JobBoardCareerOverridePanel({
               <TwoStepConfirmButton
                 label="Clear"
                 confirmLabel="Click again to clear"
-                title="Applications and salary guidance fall back to the latest career data from a connected Job Search"
                 onConfirm={onClear}
                 disabled={!view?.canClear || busy}
                 className={BUTTON_CLASS}

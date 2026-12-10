@@ -288,14 +288,29 @@ export function boardCriterionKnown(match, known) {
 }
 
 /**
- * The stub of a hidden row's job. The other-plan selector reads only the
- * criteria its preference check matched, so those stay (by hash).
+ * True when every judgement on a row carries its plan's key: the row's own (a
+ * solo row) or each member verdict's (a Coordinator row). The other-plan
+ * selector (boardRowJudgedByOtherPlan) never reads the criteria of such a row,
+ * so its stub keeps none (2026-12-10: the criteria lists, kept twice per stub,
+ * were 28 MB of a Board's 92 MB of stubs, and every stub was plan-keyed).
  */
-export function boardStubJob(job, bodyTrim) {
+export function boardStubRowPlanKeyed(row) {
+  if (isPlainObject(row?.verdicts) && Object.keys(row.verdicts).length > 0) {
+    return Object.values(row.verdicts).every(verdict => typeof verdict?.planKey === 'string' && verdict.planKey);
+  }
+  return typeof row?.planKey === 'string' && !!row.planKey;
+}
+
+/**
+ * The stub of a hidden row's job. The other-plan selector reads only the
+ * criteria its preference check matched, so those stay (by hash), unless the
+ * row is plan-keyed (`planKeyed`, boardStubRowPlanKeyed): then none stay.
+ */
+export function boardStubJob(job, bodyTrim, { planKeyed = false } = {}) {
   const stub = pickScalars(job, BOARD_STUB_JOB_FIELDS);
   if (Array.isArray(job?.postingVariants)) stub.postingVariants = job.postingVariants.slice(0, 50).map(variant => pickScalars(variant, STUB_VARIANT_FIELDS));
   const matches = job?.preferenceAssessment?.matches;
-  if (Array.isArray(matches) && matches.length > 0) stub.preferenceAssessment = { matches: boardStubCriteria(matches) };
+  if (!planKeyed && Array.isArray(matches) && matches.length > 0) stub.preferenceAssessment = { matches: boardStubCriteria(matches) };
   return { ...stub, bodyTrim };
 }
 
@@ -312,8 +327,15 @@ function slimAssessmentWith(assessment, criteria) {
   return out;
 }
 
-/** The slim form of a preference assessment a stub row keeps: its status, short scalars and the criteria by hash. */
-export function slimStubAssessment(assessment) {
+/**
+ * The slim form of a preference assessment a stub row keeps: its status, short scalars and the criteria by hash;
+ * without the criteria (`planKeyed`) when its verdict carries its plan's key, as nothing reads them then.
+ */
+export function slimStubAssessment(assessment, { planKeyed = false } = {}) {
+  if (planKeyed) {
+    const { matches: _matches, ...rest } = slimAssessmentWith(assessment, () => undefined);
+    return rest;
+  }
   return slimAssessmentWith(assessment, boardStubCriteria);
 }
 
@@ -326,7 +348,8 @@ function namedSlimStubAssessment(assessment) {
 /** True when `slim` is the slim form of `full`, in either the hashed or the earlier named form. */
 export function boardSlimAssessmentOf(slim, full) {
   if (!isPlainObject(slim) || !isPlainObject(full)) return false;
-  return sameJson(slim, slimStubAssessment(full)) || sameJson(slim, namedSlimStubAssessment(full));
+  return sameJson(slim, slimStubAssessment(full)) || sameJson(slim, slimStubAssessment(full, { planKeyed: true }))
+    || sameJson(slim, namedSlimStubAssessment(full));
 }
 
 /**
@@ -339,19 +362,35 @@ export function boardStubRowWithHashedCriteria(row) {
   if (!boardJobStubbed(row?.job)) return null;
   let changed = false;
   let job = row.job;
-  if (boardCriteriaNamed(job.preferenceAssessment?.matches)) {
+  // A plan-keyed row's stub keeps no criteria at all (boardStubJob).
+  if (boardStubRowPlanKeyed(row) && job.preferenceAssessment !== undefined) {
+    const { preferenceAssessment: _dropped, ...rest } = job;
+    job = rest;
+    changed = true;
+  } else if (boardCriteriaNamed(job.preferenceAssessment?.matches)) {
     job = { ...job, preferenceAssessment: { ...job.preferenceAssessment, matches: boardStubCriteria(job.preferenceAssessment.matches) } };
     changed = true;
   }
   let verdicts = row.verdicts;
   const slimmed = Array.isArray(job.bodyTrim.rowDetail?.assessments) ? job.bodyTrim.rowDetail.assessments : [];
   for (const memberId of slimmed) {
-    const assessment = verdicts?.[memberId]?.preferenceAssessment;
-    if (!isPlainObject(assessment) || !boardCriteriaNamed(assessment.matches)) continue;
-    // Only a slim form (criterion names alone) is rewritten: a full assessment keeps every field.
-    if (!assessment.matches.every(match => isPlainObject(match) && Object.keys(match).length === 1 && Object.hasOwn(match, 'criterion'))) continue;
+    const verdict = verdicts?.[memberId];
+    const assessment = verdict?.preferenceAssessment;
+    if (!isPlainObject(assessment) || !Array.isArray(assessment.matches)) continue;
+    // Only a slim form (criteria by name or hash alone) is rewritten: a full assessment keeps every field.
+    const slimForm = assessment.matches.every(match => isPlainObject(match) && Object.keys(match).length === 1
+      && (Object.hasOwn(match, 'criterion') || Object.hasOwn(match, 'ch')));
+    if (!slimForm) continue;
+    let next = null;
+    if (typeof verdict.planKey === 'string' && verdict.planKey) {
+      const { matches: _matches, ...rest } = assessment;
+      next = rest;
+    } else if (boardCriteriaNamed(assessment.matches)) {
+      next = { ...assessment, matches: boardStubCriteria(assessment.matches) };
+    }
+    if (!next) continue;
     if (verdicts === row.verdicts) verdicts = { ...row.verdicts };
-    verdicts[memberId] = { ...verdicts[memberId], preferenceAssessment: { ...assessment, matches: boardStubCriteria(assessment.matches) } };
+    verdicts[memberId] = { ...verdict, preferenceAssessment: next };
     changed = true;
   }
   return changed ? { ...row, job, verdicts } : null;
@@ -378,7 +417,7 @@ export function boardSlimStubRowDetail(row, wholeJob) {
       if (!isPlainObject(verdict) || !isPlainObject(verdict.preferenceAssessment) || !sameJson(verdict.preferenceAssessment, wholeJob.preferenceAssessment)) continue;
       // A tiny assessment is not worth listing in rowDetail.
       if (JSON.stringify(verdict.preferenceAssessment).length <= SLIM_FIELD_CHARS) continue;
-      verdicts[memberId] = { ...verdict, preferenceAssessment: slimStubAssessment(verdict.preferenceAssessment) };
+      verdicts[memberId] = { ...verdict, preferenceAssessment: slimStubAssessment(verdict.preferenceAssessment, { planKeyed: !!verdict.planKey }) };
       rowDetail.assessments.push(memberId);
     }
   }

@@ -1,5 +1,5 @@
 import { CopyBriefButton } from './CopyBriefButton';
-import React, { useId, useState } from 'react';
+import React, { useState } from 'react';
 import { LiveCareerCompilationProgress } from '../../../../../shared/src/components/CareerCompilationProgress';
 import { LayoutGrid } from 'lucide-react';
 import { useToast } from '../../../../../shared/src/components/ToastProvider';
@@ -226,7 +226,6 @@ export function JobSearchDoneState({
   catchUpText = null,
 }) {
   const { addToast } = useToast();
-  const preferencesHelpId = useId();
   // The settings are frozen once a resolution has run. resolvedRolesMeta is written
   // exactly when one did, so it is the sentinel: an empty resolvedRoles list is a
   // valid locked result and cannot tell a locked hub from one that never locked.
@@ -367,13 +366,12 @@ export function JobSearchDoneState({
           <p className="font-medium text-indigo-200/85">{careerCompiling || careerCompileFailed || careerCompileUnstarted ? 'Career compilation' : 'Career data cleared'}</p>
           {careerCompiling ? <div className="mt-1.5 space-y-1">
             <LiveCareerCompilationProgress nodeId={careerNodeId} runId={careerRunId} />
-            <p>Saved jobs are kept.</p>
           </div> : <p className="mt-0.5">
             {careerCompileFailed
                 ? `Career compilation failed${careerCompileError ? `: ${careerCompileError}` : ''}.`
                 : careerCompileUnstarted
-                  ? 'Career files retained. Compile them when you are ready; saved jobs are kept.'
-                : `Drop new career files. ${savedJobCount} saved job${savedJobCount === 1 ? ' is' : 's are'} kept, and re-scored only when the career data changed by 10% or more.`}
+                  ? 'Career files retained.'
+                : `Drop new career files. ${savedJobCount} saved job${savedJobCount === 1 ? '' : 's'} kept.`}
           </p>}
           {!careerCompiling && (careerCompileFailed || careerCompileUnstarted) && onRetryCareerCompile && (
             <button
@@ -398,9 +396,7 @@ export function JobSearchDoneState({
         <div className="flex items-start gap-1.5 mt-1 px-1 text-left w-full">
           <LayoutGrid size={11} className="text-indigo-300/60 shrink-0 mt-0.5" />
           <p className="text-indigo-200/60 text-[9px] leading-snug">
-            {connectedToJobBoard
-                  ? 'The connected Job Board scores these listings and shows them as they arrive.'
-                  : 'Connect a Job Board to score and review these listings.'}
+            {connectedToJobBoard ? 'Job Board connected' : 'No Job Board connected'}
           </p>
         </div>
       )}
@@ -455,7 +451,6 @@ export function JobSearchDoneState({
               label="Clear Career Data"
               confirmLabel="Click again to clear career data"
               onConfirm={onClearCareerFiles}
-              title="Remove career data; saved jobs and scan history are kept"
               className="flex-1 flex items-center justify-center px-2 py-1.5 rounded-full bg-amber-500/15 text-amber-100 hover:bg-amber-500/25 hover:text-amber-50 text-[10px] font-medium transition-colors border border-amber-400/40"
               armedClassName="flex-1 flex items-center justify-center px-2 py-1.5 rounded-full bg-amber-500/35 text-amber-50 hover:bg-amber-500/45 text-[10px] font-medium transition-colors border border-amber-300/60"
             />
@@ -477,7 +472,7 @@ export function JobSearchDoneState({
           <div className="mt-1.5 flex flex-col items-stretch gap-1.5">
           <label className="flex flex-col gap-1 text-[10px] text-white/40">
             <span className="flex items-center justify-between gap-2">
-              <span>Search Brief <span className="text-white/25">(optional)</span></span>
+              <span>Search Brief</span>
               <CopyBriefButton brief={jobPreferences} />
             </span>
             <textarea
@@ -486,15 +481,8 @@ export function JobSearchDoneState({
               onChange={(e) => setJobPreferences?.(e.target.value)}
               rows={3}
               maxLength={4000}
-              placeholder="E.g. Senior Product Manager roles — or: help me pivot away from web development; large established companies only."
-              aria-describedby={preferencesHelpId}
               className="w-full resize-y px-2 bg-white/5 border border-white/10 rounded text-white/70 text-[10px] py-1 focus:outline-none focus:border-purple-400/50 placeholder:text-white/25 leading-snug disabled:cursor-not-allowed disabled:opacity-50"
             />
-            <span id={preferencesHelpId} className="text-[9px] leading-snug text-white/25">
-              {settingsFrozen
-                ? 'You can revise this brief, then connect a Job Board to re-evaluate the saved jobs without scraping again. Other search settings stay fixed so every search is comparable.'
-                : 'Describe roles, priorities, and deal-breakers. Use “must”, “only”, and “no” for strict requirements.'}
-            </span>
             {/* A role list is refreshed when saved jobs are re-evaluated. An
                 empty brief intentionally produces no search titles. */}
             {settingsFrozen && (
@@ -508,7 +496,7 @@ export function JobSearchDoneState({
             {normalizedTitleOperatorWarnings.length > 0 && (
               <div className="rounded-md border border-white/10 bg-white/[0.025] px-2 py-1.5 text-[9px] leading-snug text-white/45">
                 <p className="font-medium text-white/60">Saved search-title note</p>
-                <p className="mt-1">Some saved titles contain terms job boards may treat literally: {normalizedTitleOperatorWarnings.join(', ')}.</p>
+                <p className="mt-1">Operator terms in saved titles: {normalizedTitleOperatorWarnings.join(', ')}.</p>
               </div>
             )}
           </label>

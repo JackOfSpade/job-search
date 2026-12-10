@@ -5163,11 +5163,10 @@ export default [
       // Both empty-state branches hide their actions while controlsLocked, so both
       // must say so instead of naming buttons that aren't rendered or inviting a
       // drop that handleDrop silently refuses.
-      assert(emptyState.includes('Unlock this module to search or change its files'),
+      assert(emptyState.includes("'Module locked'"),
         'a locked retained-files hub tells the user to unlock before searching or clearing, since the clear button is hidden behind !controlsLocked');
-      assert(emptyState.includes('Module locked')
-        && emptyState.includes('Unlock it to drop career files'),
-      'a locked virgin hub falls through to the drop copy and invites a drop that handleDrop refuses without a word');
+      assert(emptyState.includes('Module locked') && !emptyState.includes('Unlock it to drop career files'),
+      'a locked virgin hub says it is locked and does not invite a drop that handleDrop refuses');
 
       // Completion history survives Clear career files. The empty state must
       // render a valid saved timestamp even when the clear patch removed every
@@ -5181,7 +5180,6 @@ export default [
       'a valid persisted completion timestamp renders on a virgin/cleared empty hub without a career-identity gate');
       assert(emptyState.includes('canChooseInitialLookback')
         && emptyState.includes('First scan lookback')
-        && emptyState.includes('Later scans continue from the completed scan date.')
         && emptyState.includes('initialLookbackDays: normalizeJobSearchInitialLookbackDays(event.target.value)')
         && emptyState.includes('min="1"')
         && emptyState.includes('max="180"')
@@ -5276,7 +5274,7 @@ export default [
       const sourcesReadyEnd = source.indexOf("hubState === 'done'", sourcesReadyStart);
       const sourcesReadyWiring = source.slice(sourcesReadyStart, sourcesReadyEnd);
       assert(sourcesReadyWiring.includes('onClearCareerFiles={handleClearCareerFiles}')
-        && sourcesReadyState.includes('Clear career data')
+        && sourcesReadyState.includes('Clear Career Data')
         && /!locked && onClearCareerFiles/.test(sourcesReadyState),
       'an unlocked paused search exposes the wired Clear career data action, while locked and durable-Board-reserved cards render no dead control');
 

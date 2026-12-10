@@ -354,12 +354,12 @@ export default [
       const on = boardFullToastContent(capacity);
       assert.deepEqual(on, {
         title: 'Board is full', type: 'warning',
-        description: 'This Board holds as many listings as memory safely allows. Delete cards to make room. New listings wait in the job stream and are added, oldest first, once there is space.',
+        description: 'Board is at its memory limit. Delete cards to make room. New listings wait in the job stream.',
       });
       assert.deepEqual(boardFullToastContent({ ...capacity, stopAtCap: false }), on);
       // With Board preferences on, their pool's text is what holds the room: the toast says to clear them.
       const withPreferences = boardFullToastContent({ overrideActive: true });
-      assert.match(withPreferences.description, /clear the Board preferences to make room/);
+      assert.match(withPreferences.description, /Clear the Board preferences to make room/);
       assert.doesNotMatch(withPreferences.description, /Delete cards/);
       // While full the renderer ticks slowly, and the member boxes are not "caught up".
       assert.equal(nextJobBoardIntakeDelayMs({ done: false, full: true }), 15_000);

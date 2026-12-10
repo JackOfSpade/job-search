@@ -71,9 +71,6 @@ try {
   await page.waitForLoadState('load');
   await page.waitForFunction(() => typeof window.electronAPI?.loadWorkspace === 'function');
   await page.locator('.react-flow').waitFor();
-  // The welcome overlay mounts after canvas hydration. Seed only this scratch
-  // profile before navigation so its animation cannot race a fixture click.
-  await page.evaluate(() => localStorage.setItem('onboardingComplete', 'true'));
   const rendererUrl = new URL(page.url());
 
   async function showFixture(name, fixture) {

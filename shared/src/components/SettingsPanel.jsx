@@ -119,7 +119,6 @@ function LoginStatusPill({ pending, connected, sessionNoun, onClick }) {
     <button
       onClick={onClick}
       className="flex items-center gap-1 text-[10px] px-2 py-1 rounded border transition-colors bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20"
-      title={`Re-open login window to refresh this ${sessionNoun} session`}
     >
       <Check size={10} />
       Re-login
@@ -128,7 +127,6 @@ function LoginStatusPill({ pending, connected, sessionNoun, onClick }) {
     <button
       onClick={onClick}
       className="flex items-center gap-1 text-[10px] px-2 py-1 rounded border transition-colors bg-blue-500/10 border-blue-500/30 text-blue-300 hover:bg-blue-500/20"
-      title={`Open a window to log into this ${sessionNoun}`}
     >
       <LogIn size={10} />
       Log in
@@ -152,7 +150,7 @@ async function runLoginWindowFlow({ platformId, niceName, setAuthByPlatform, set
     const connected = !!res?.connected;
     setAuthByPlatform(prev => ({ ...prev, [platformId]: connected }));
     if (connected) {
-      addToast({ title: `${niceName}: logged in`, description: res?.reason || 'Session verified.', type: 'success' });
+      addToast({ title: `${niceName}: logged in`, description: res?.reason, type: 'success' });
     } else {
       addToast({ title: `${niceName}: login not verified`, description: res?.reason || 'Closed the login window without completing sign-in. Try again.', type: 'error' });
     }
@@ -208,8 +206,7 @@ function JobPlatformLoginsSection() {
       setAuthByPlatform(prev => ({ ...prev, [platformId]: false }));
       addToast({
         title: 'Indeed session reset',
-        description: 'Indeed cookies and saved site data were cleared. Other platform sessions were left unchanged; log in to Indeed again before searching.',
-        type: 'success',
+                type: 'success',
       });
     } catch (err) {
       addToast({
@@ -234,7 +231,6 @@ function JobPlatformLoginsSection() {
                 onClick={() => setResetTarget(platform.id)}
                 disabled={!!pendingByPlatform[platform.id]}
                 className="flex items-center gap-1 text-[10px] px-2 py-1 rounded border transition-colors bg-white/[0.03] border-white/10 text-white/40 hover:bg-white/[0.08] hover:text-white/70 disabled:opacity-40"
-                title="Sign out of Indeed and clear only Indeed cookies and saved site data"
               >
                 <RotateCcw size={10} />
                 Reset site
@@ -252,7 +248,7 @@ function JobPlatformLoginsSection() {
       {resetTarget && (
         <ConfirmDialog
           title="Reset Indeed session?"
-          message="This signs you out of Indeed and clears cookies and saved site data for indeed.com only. Google and LinkedIn sessions are unchanged. Close any open Indeed login or verification window first."
+          message="Signs out of Indeed and clears indeed.com cookies and site data. Close any open Indeed login window first."
           confirmLabel="Reset Indeed"
           cancelLabel="Keep session"
           variant="warning"
@@ -394,9 +390,6 @@ export function SettingsPanel({ isOpen, onClose, settings, updateSetting, update
                 Job Sources
               </span>
             </div>
-            <div className="text-white/40 text-[11px] mb-3 leading-relaxed">
-              Some job boards require an API key. Paste your credentials here to enable that source — keys are stored locally and persist between sessions.
-            </div>
             {jobsSettings ? (
               <div className="space-y-4">
                 {/* USAJobs */}
@@ -416,7 +409,6 @@ export function SettingsPanel({ isOpen, onClose, settings, updateSetting, update
                     <div className="text-white/50 text-[11px] mb-1">API Key</div>
                     <input
                       type="password"
-                      placeholder="Authorization-Key"
                       value={jobsSettings.usajobsApiKey || ''}
                       onChange={(e) => updateJobsSetting('usajobsApiKey', e.target.value)}
                       className="w-full bg-black/40 border border-white/10 rounded-md px-2 py-1.5 text-xs text-white/80 focus:outline-none focus:border-blue-500/50"
@@ -426,14 +418,10 @@ export function SettingsPanel({ isOpen, onClose, settings, updateSetting, update
                     <div className="text-white/50 text-[11px] mb-1">Email</div>
                     <input
                       type="email"
-                      placeholder="you@example.com"
                       value={jobsSettings.usajobsEmail || ''}
                       onChange={(e) => updateJobsSetting('usajobsEmail', e.target.value)}
                       className="w-full bg-black/40 border border-white/10 rounded-md px-2 py-1.5 text-xs text-white/80 focus:outline-none focus:border-blue-500/50"
                     />
-                  </div>
-                  <div className="text-white/30 text-[10px] leading-snug">
-                    USAJobs requires both your API key and the email address it was issued to.
                   </div>
                 </div>
 
@@ -453,9 +441,6 @@ export function SettingsPanel({ isOpen, onClose, settings, updateSetting, update
                 Job Platform Logins
               </span>
             </div>
-            <div className="text-white/40 text-[11px] mb-3 leading-relaxed">
-              Log in to enable full results. Most sources require login to page past the first page; Google for Jobs works without login but a session reduces bot-detection risk.
-            </div>
             <JobPlatformLoginsSection />
           </div>
 
@@ -465,9 +450,6 @@ export function SettingsPanel({ isOpen, onClose, settings, updateSetting, update
           <div>
             <div className="text-white/30 text-[10px] font-semibold uppercase tracking-wider mb-3">
               Animation Speed
-            </div>
-            <div className="text-white/40 text-[11px] mb-3">
-              Controls nested canvas dive-in / dive-out speed.
             </div>
             <div className="space-y-1.5">
               {SPEED_OPTIONS.map(opt => {
@@ -574,10 +556,6 @@ export function SettingsPanel({ isOpen, onClose, settings, updateSetting, update
               </button>
             </div>
 
-            <div className="text-white/30 text-[11px] mb-3">
-              Click a shortcut key to rebind it. Press the new key combination to save.
-            </div>
-
             {/* Customizable shortcuts */}
             <div className="space-y-0.5 mb-4">
               {Object.keys(DEFAULT_SHORTCUTS).map(id => (
@@ -626,10 +604,6 @@ export function SettingsPanel({ isOpen, onClose, settings, updateSetting, update
           <ClaudeAccountsPanel />
         </div>
 
-        {/* Footer */}
-        <div className="px-6 py-3 border-t border-white/10 flex items-center justify-center shrink-0">
-          <span className="text-white/20 text-[10px]">Settings are saved automatically</span>
-        </div>
       </div>
     </div>,
     document.body

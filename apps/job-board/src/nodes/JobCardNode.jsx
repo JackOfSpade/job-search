@@ -1944,6 +1944,9 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
   }, [getLiveNode, updateGlobal, generateApplication]);
 
   return (
+    // The card clips its own content; the match tabs stick out past its right edge, so they live outside it.
+    <div className="relative w-fit">
+    <CardMatchTabs tabs={matchTabs} />
     <div
       className={`${hasExpandedDisclosure ? 'w-[420px]' : 'w-[280px]'} relative rounded-2xl bg-neutral-900/95 border-2 shadow-lg overflow-hidden group`}
       style={{
@@ -1975,7 +1978,6 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
         </svg>
       )}
       <NodeHandles className="w-2 h-2" style={handleStyle} />
-      <CardMatchTabs tabs={matchTabs} />
 
       {/* A same-role (reposted listing) bundle exists, but this listing has no
           saved bundle of its own, so there is no red X. The pill sits in its own
@@ -2771,6 +2773,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
           </button>
         )}
       </div>
+    </div>
     </div>
   );
 });

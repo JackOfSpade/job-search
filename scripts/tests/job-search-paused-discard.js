@@ -29,9 +29,6 @@ export default [
         'the banner renders a TwoStepConfirmButton labelled Discard with its confirm label');
       assert(banner.slice(discardAt).includes('onConfirm={handleDiscardManualAiRecovery}'),
         'the Discard button is wired to the discard handler');
-      assert(banner.slice(discardAt).includes(
-        'title="Discard this paused search. Career files, scan dates and saved jobs are kept."',
-      ), 'the Discard button states that career files, scan dates and saved jobs are kept');
       assert(banner.slice(discardAt - 400, discardAt).includes('<TwoStepConfirmButton'),
         'Discard reuses the existing TwoStepConfirmButton component');
       // The old row was hidden entirely while a Board owned recovery actions;
@@ -84,7 +81,7 @@ export default [
       assert(handler.includes('EventLogger.log(`[JobSearch][${id}] User discarded paused manual-AI handoff run=${runId}`);'),
         'Discard logs the discarded run id');
       assert(handler.includes("title: 'Paused search discarded',")
-        && handler.includes("description: 'Career files and scan history were kept.',"),
+        && handler.includes("description: 'Career files and scan history kept.',"),
         'Discard confirms that career files and scan history were kept');
       assert(handler.includes('EventLogger.error(`[JobSearch][${id}] Could not discard paused manual-AI handoff:`, error);'),
         'a failed discard is logged through EventLogger.error');

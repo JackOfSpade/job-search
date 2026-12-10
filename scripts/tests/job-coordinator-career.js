@@ -396,10 +396,10 @@ export default [
       const legacy = { ...coordinatorCareer(C), filePaths: ['/x/b.md'] };
       const baseline = decideCareerSourceChange({ career: legacy, resolved: resolveCareerSources(legacy, []), fingerprint: { inputFingerprint: 'f1', missing: [] } });
       assert.equal(baseline.action, 'baseline');
-      assert.match(careerSourceNote({ pendingChange: { at: 1 } }), /recompiled when this Coordinator's search is finished or stopped/);
+      assert.match(careerSourceNote({ pendingChange: { at: 1 } }), /recompiled when the search ends/);
       assert.match(careerSourceNote({ sourcesMissing: { at: 1 } }), /needs a source.*Runs are refused until then/);
       assert.match(careerSourceNote({ removedSources: [{ name: 'projects.md' }] }), /Recompiled without projects\.md/);
-      assert.match(careerSourceNote({ pendingReplacement: { filePaths: ['/a.md', '/b.md'] }, pendingChange: { at: 1 } }), /new career files \(2 files\) will replace/);
+      assert.match(careerSourceNote({ pendingReplacement: { filePaths: ['/a.md', '/b.md'] }, pendingChange: { at: 1 } }), /new career files \(2 files\) replace/i);
       assert.equal(careerSourceNote({}), '');
     },
   },
@@ -488,7 +488,7 @@ export default [
         at: 20, memberId: null, reason: 'replaced-by-drop', replacedSnapshotId: C, replacedStatus: 'approved',
         replacedFileNames: ['resume.md', 'projects.md', 'notes.txt'], keptSnapshotId: null,
       });
-      assert.match(careerReplacedNote(second.careerReplaced), /Your new drop replaced the earlier career data \(files: resume\.md, projects\.md, notes\.txt\)\. Its compiled snapshot is kept/);
+      assert.equal(careerReplacedNote(second.careerReplaced), '', 'a drop replacing the earlier career data gets no note');
 
       // One non-text file refuses the whole drop; the career data is not touched.
       const mixed = planCoordinatorCareerDrop({ data, paths: ['/y/a.md', '/y/photo.png'] });
@@ -523,7 +523,7 @@ export default [
       });
       // Saved with the canvas as plain data, so a restart shows the same note.
       const restored = JSON.parse(JSON.stringify(held.career));
-      assert.match(careerSourceNote(restored), /Your new career files \(2 files\) will replace this career data when this Coordinator's search is finished or stopped/);
+      assert.match(careerSourceNote(restored), /New career files \(2 files\) replace this career data when the search ends/);
       assert.equal(coordinatorCareerRefusal({ career: restored }), null, 'a held drop does not stop the current search');
 
       const hook = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/useCoordinatorCareer.js', 'utf8');

@@ -1940,9 +1940,6 @@ export function NonApiAiDialog() {
           // not the one on screen. Each run keeps its own Pause & save.
           <div ref={panelBodyRef} className="min-h-0 flex-1 overflow-y-auto p-5 flex flex-col gap-4 custom-scrollbar">
             <JobRunStatusSection only={entry => unrelatedStatusNodeIds.has(entry.nodeId)} />
-            <p className="text-xs leading-relaxed text-white/45">
-              These runs continue on their own. Pick a numbered tab to return to a handoff.
-            </p>
           </div>
         ) : (
         <form ref={panelBodyRef} onSubmit={submit} className="min-h-0 flex-1 overflow-y-auto p-5 flex flex-col gap-4 custom-scrollbar">
@@ -2170,11 +2167,9 @@ export function NonApiAiDialog() {
                   </div>
                 </div>
               )}
-              <p className="text-sm leading-relaxed text-white/70">
-                {isCorrection
-                  ? 'The previous answer did not validate. Copy this correction prompt into the same AI chat, then replace the response below with the complete regenerated answer.'
-                  : 'Copy this prompt into your AI chat, then paste its complete response below.'}
-              </p>
+              {isCorrection && (
+                <p className="text-sm leading-relaxed text-white/70">The previous answer did not validate.</p>
+              )}
               {workerReturnLine && (
                 <p className="text-xs leading-relaxed text-amber-100/80">
                   {workerReturnLine} It is kept here for you to answer.
@@ -2187,7 +2182,6 @@ export function NonApiAiDialog() {
                     <Paperclip size={14} aria-hidden="true" />
                     <h3 id="non-api-ai-attachments-title" className="text-xs font-semibold uppercase tracking-wider">Attachments required</h3>
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-amber-100/70">Attach {activeRequest.attachments.length === 1 ? 'this file' : 'these files'} to your AI chat before sending the prompt.</p>
                   <ul className="mt-2 space-y-2">
                     {activeRequest.attachments.map((filePath) => (
                       <li key={filePath} className="flex items-center gap-2 rounded-md border border-white/10 bg-black/20 p-2">
@@ -2291,7 +2285,6 @@ export function NonApiAiDialog() {
                   value={activeResponse}
                   onChange={(event) => setActiveResponse(event.target.value)}
                   disabled={isSubmitting || isSteppingBack || isCancelling || isDiscarding || isAccepted || !!cancelConfirmTarget}
-                  placeholder="Paste the full response here…"
                   className="h-44 w-full resize-y rounded-lg border border-white/15 bg-black/45 p-3 font-mono text-xs leading-relaxed text-white placeholder:text-white/30 outline-none focus:border-violet-400/60 disabled:opacity-60"
                   aria-describedby={effectiveError || (correctionGuidance && !isApplicationRequest) ? 'non-api-ai-validation-error' : undefined}
                   spellCheck={false}
@@ -2362,7 +2355,6 @@ export function NonApiAiDialog() {
                       onClick={stepBack}
                       disabled={isSubmitting || isSteppingBack || isCancelling || isAccepted || !!cancelConfirmTarget}
                       className="inline-flex items-center gap-1.5 rounded-md border border-white/20 px-3 py-2 text-sm font-medium text-white/75 transition-colors hover:border-violet-300/40 hover:bg-violet-500/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                      title="Return to the previous AI prompt and edit its accepted response"
                     >
                       {isSteppingBack ? <LoaderCircle size={15} className="animate-spin" aria-hidden="true" /> : <ArrowLeft size={15} aria-hidden="true" />}
                       {isSteppingBack ? 'Going back…' : (activeRequest.stepBackLabel || 'Back one step')}
@@ -2374,7 +2366,6 @@ export function NonApiAiDialog() {
                       onClick={requestApplicationDiscardConfirm}
                       disabled={isSubmitting || isDiscarding || isAccepted || !!cancelConfirmTarget}
                       className="rounded-md border border-red-400/30 px-3 py-2 text-sm font-medium text-red-200 transition-colors hover:bg-red-500/15 disabled:cursor-not-allowed disabled:opacity-50"
-                      title="Delete this application bundle and its private job folder"
                     >
                       {isDiscarding ? 'Discarding…' : 'Discard bundle'}
                     </button>
@@ -2384,7 +2375,6 @@ export function NonApiAiDialog() {
                       onClick={requestCancelConfirm}
                       disabled={isSubmitting || isSteppingBack || isCancelling || isAccepted || !!cancelConfirmTarget}
                       className="rounded-md border border-red-400/30 px-3 py-2 text-sm font-medium text-red-200 transition-colors hover:bg-red-500/15 disabled:cursor-not-allowed disabled:opacity-50"
-                      title="Cancel the job operation waiting for this AI response"
                     >
                       {isCancelling ? 'Cancelling…' : 'Cancel task'}
                     </button>

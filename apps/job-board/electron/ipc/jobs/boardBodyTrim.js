@@ -48,7 +48,7 @@ import crypto from 'node:crypto';
 import { jobTitleCompanyLocationKey, sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { normalizeText } from '../../../../../shared/src/utils/jobLocationConsolidation.js';
 import {
-  BOARD_BODY_FIELDS, appendBoardListingRecordsWith, boardJobBodyOf, boardJobBodyTrimmed, boardJobNestedTrimmed, boardListingMark, boardStubFetchedMark, boardStubRowWithHashedCriteria, boardRestoredJob,
+  BOARD_BODY_FIELDS, appendBoardListingRecordsWith, boardJobBodyOf, boardJobBodyTrimmed, boardJobNestedTrimmed, boardListingMark, boardStubFetchedMark, boardStubRowWithHashedCriteria, boardStubRowPlanKeyed, boardRestoredJob,
   boardJobStubbed, boardRowRecord, boardRowShown, boardSameBody, boardSlimStubRowDetail, boardStubJob, boardTrimmedJob, loadBoardListingState,
 } from './boardListingStore.js';
 import { boardMemberRun, boardRowJudgedByOtherPlan, memberVerdictRow } from './boardIntake.js';
@@ -332,7 +332,7 @@ async function slimFatStubs({
         || JSON.stringify(row.verdicts) !== was.verdicts || JSON.stringify(row.scores) !== was.scores) continue;
       if (!eligible(row, current) || currentKept.has(key) || currentSiblings.has(key)) continue;
       const { verdicts, scores, rowDetail } = was.slim;
-      records.push(boardRowRecord({ ...row, verdicts, scores, job: boardStubJob(row.job, { ...row.job.bodyTrim, rowDetail }) }));
+      records.push(boardRowRecord({ ...row, verdicts, scores, job: boardStubJob(row.job, { ...row.job.bodyTrim, rowDetail }, { planKeyed: boardStubRowPlanKeyed(row) }) }));
     }
     return records;
   }, { now: at });
@@ -451,7 +451,7 @@ async function trimBoardBodies({
         const slim = boardSlimStubRowDetail(row, row.job);
         records.push(boardRowRecord({
           ...row, ...(slim ? { verdicts: slim.verdicts, scores: slim.scores } : {}),
-          job: boardStubJob(row.job, slim ? { ...bodyTrim, rowDetail: slim.rowDetail } : bodyTrim),
+          job: boardStubJob(row.job, slim ? { ...bodyTrim, rowDetail: slim.rowDetail } : bodyTrim, { planKeyed: boardStubRowPlanKeyed(row) }),
         }));
       } else records.push(boardRowRecord({ ...row, job: boardTrimmedJob(row.job, bodyTrim) }));
     }

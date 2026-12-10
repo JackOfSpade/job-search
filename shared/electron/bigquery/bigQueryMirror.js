@@ -6,6 +6,7 @@
  * network. With the mirror not started (tests, the canvas app, the switch
  * INFINITE_CANVAS_BIGQUERY=0) every hook is a no-op.
  */
+import { recordBigQueryFlush } from './bigQueryOutboxReport.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -67,10 +68,13 @@ export async function startBigQueryMirror({ root, app, loader = null, intervalMs
   if (flushTimer) clearInterval(flushTimer);
   if (firstFlushTimer) clearTimeout(firstFlushTimer);
   const tick = async ({ force = false } = {}) => {
+    const startedAt = Date.now();
     try {
       const result = await flushBigQueryOutbox({ loader: activeLoader, force });
+      recordBigQueryFlush({ ms: Date.now() - startedAt, result, force });
       if (result?.error) warn(`[bigquery] flush will retry: ${result.error}`);
     } catch (error) {
+      recordBigQueryFlush({ ms: Date.now() - startedAt, error, force });
       warn(`[bigquery] flush failed: ${error?.message || error}`);
     }
   };

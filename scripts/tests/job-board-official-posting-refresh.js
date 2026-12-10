@@ -164,7 +164,7 @@ export default [
         assert.deepEqual(done.data, untouched);
         assert.equal(incomplete.data.officialPosting.outcome, 'found');
         assert.equal(incomplete.data.notes, 'Synthetic live note 1', 'a retry keeps the card');
-        assert.match(probe.toasts.at(-1).description, /Re-combine to apply any score or duplicate changes/u);
+        assert.match(probe.toasts.at(-1).description, /Re-combine to apply score changes/u);
       });
     },
   },
@@ -305,7 +305,7 @@ export default [
         assert.equal(probe.retired.length, 1); assert.equal(probe.leases[0].released, true);
         assert.equal(probe.probePreparation('/synthetic/workspace.canvas', 'board'), null);
         assert.deepEqual(probe.toasts.at(-1), { title: 'Official postings checked', type: 'success',
-          description: '6 checks finished: 6 verified. Changed or unavailable cards kept their current results.' });
+          description: '6 checks finished: 6 verified.' });
       });
     },
   },
@@ -330,8 +330,8 @@ export default [
             title: incomplete ? 'Official posting checks incomplete' : 'Official postings checked',
             type: incomplete ? 'info' : 'success',
             description: incomplete
-              ? '6 checks finished: 1 verified, 1 no exact match, 1 ambiguous, 1 closed, 2 incomplete. Retry incomplete lookups. Changed or unavailable cards kept their current results.'
-              : '6 checks finished: 3 verified, 1 no exact match, 1 ambiguous, 1 closed. Changed or unavailable cards kept their current results.',
+              ? '6 checks finished: 1 verified, 1 no exact match, 1 ambiguous, 1 closed, 2 incomplete. Retry incomplete lookups.'
+              : '6 checks finished: 3 verified, 1 no exact match, 1 ambiguous, 1 closed.',
           });
           const summary = probe.getLogs().findLast(line => line.includes('[JobBoard] official-posting refresh finished'));
           assert.ok(summary);

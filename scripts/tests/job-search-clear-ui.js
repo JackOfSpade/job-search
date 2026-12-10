@@ -117,9 +117,8 @@ export default [
       assert(src.includes('{careerCleared && (!locked || careerCompiling) && ('), 'passive progress remains visible while active compilation locks actions');
       assert(src.includes("? 'Career compilation' : 'Career data cleared'"), 'panel heading');
       assert(src.includes('<LiveCareerCompilationProgress nodeId={careerNodeId} runId={careerRunId} />'), 'compiling body uses the current host action for the exact run');
-      assert(src.includes('<p>Saved jobs are kept.</p>'), 'retained jobs remain explained while career processing runs');
       assert(src.includes("`Career compilation failed${careerCompileError ? `: ${careerCompileError}` : ''}.`"), 'failed body');
-      assert(src.includes("`Drop new career files. ${savedJobCount} saved job${savedJobCount === 1 ? ' is' : 's are'} kept, and re-scored only when the career data changed by 10% or more.`"), 'default body');
+      assert(src.includes("`Drop new career files. ${savedJobCount} saved job${savedJobCount === 1 ? '' : 's'} kept.`"), 'default body');
       assert(src.includes('{!careerCompiling && (careerCompileFailed || careerCompileUnstarted) && onRetryCareerCompile && ('), 'retry gate');
       assert(src.includes('Retry Career Compilation'), 'retry label');
       assert(src.includes('{!careerCompiling && !careerCompileFailed && !careerCompileUnstarted && careerImportControls}'), 'import controls gate');

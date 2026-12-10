@@ -450,11 +450,7 @@ function titleOperatorAdvisory(hits, locked = false) {
       <p className={`font-medium mb-1 ${locked ? 'text-white/60' : 'text-amber-200/85'}`}>
         {locked ? 'Saved search-title note' : 'Title may not search as typed'}
       </p>
-      <p>
-        Boolean/operator syntax ({hits.join(', ')}) in a resolved title is sent to job boards
-        as literal words, not honored as a search operator — measured behavior is boards ignore it,
-        return zero rows, or invert the intent.
-      </p>
+      <p>Operator syntax ({hits.join(', ')}) is sent to boards as literal words.</p>
     </div>
   );
 }
@@ -6196,15 +6192,13 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       } else if (mode === 'career') {
         addToast({
           title: 'Career Data Cleared',
-          description: `${clearedJobCount} saved job${clearedJobCount === 1 ? ' was' : 's were'} kept. Drop new career files: ${clearedJobCount === 1 ? 'it is' : 'they are'} re-scored only when the career data changed by 10% or more.`,
+          description: `${clearedJobCount} saved job${clearedJobCount === 1 ? '' : 's'} kept.`,
           type: 'info',
         });
       } else {
         addToast({
           title: 'Career Files Cleared',
-          description: retainedLastScanDate
-            ? 'Search settings and the last scan date were kept — the next scan will continue from that date after you add fresh career files.'
-            : 'Search settings were kept — choose the first scan lookback, then drop fresh career files.',
+          description: retainedLastScanDate ? 'Settings and last scan date kept.' : 'Settings kept.',
           type: 'info',
         });
       }
@@ -7194,7 +7188,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       EventLogger.log(`[JobSearch][${id}] User discarded paused manual-AI handoff run=${runId}`);
       addToast({
         title: 'Paused search discarded',
-        description: 'Career files and scan history were kept.',
+        description: 'Career files and scan history kept.',
         type: 'info',
       });
     } catch (error) {
@@ -7645,7 +7639,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
             onPointerDown={(e) => e.stopPropagation()}
             onClick={handleOpenSavedPrompt}
             type="button"
-            title="Open the saved AI scoring prompt"
           >
             Open prompt
           </button>
@@ -7687,7 +7680,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           onClick={handleOpenSavedPrompt}
           type="button"
           disabled={!savedAnalysisMeta.promptPath}
-          title={savedAnalysisMeta.promptPath ? 'Open the saved AI scoring prompt' : 'No verified prompt file is available for this recovered snapshot'}
+          title={savedAnalysisMeta.promptPath ? undefined : 'No prompt file available'}
         >
           Open prompt
         </button>
@@ -7712,7 +7705,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           label="Discard interrupted run"
           confirmLabel="Click again to discard"
           onConfirm={handleDiscardOrphanRun}
-          title="Remove this checkpoint. Career files, scan dates and saved jobs are kept."
           className="px-2 py-0.5 rounded text-[10px] border border-amber-500/40 text-amber-200 disabled:cursor-default disabled:opacity-50"
           armedClassName="px-2 py-0.5 rounded text-[10px] border border-amber-400/70 bg-amber-500/25 text-amber-100 disabled:cursor-default disabled:opacity-50"
           disabled={controlsLocked || orphanDiscardBusy || !canvasFilePath}
@@ -7772,7 +7764,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
               label="Clear career data"
               confirmLabel="Click again to clear"
               onConfirm={handleClearCareerFromSavedCompilation}
-              title="Cancel this compilation and remove these career files so you can add different ones. Search settings, scan dates and saved jobs are kept."
               className="nodrag px-2 py-0.5 rounded text-[10px] border border-amber-500/40 text-amber-200 disabled:cursor-default disabled:opacity-50"
               armedClassName="nodrag px-2 py-0.5 rounded text-[10px] border border-amber-400/70 bg-amber-500/25 text-amber-100 disabled:cursor-default disabled:opacity-50"
               disabled={baseControlsLocked || manualAiRecoveryActionBusy || restartCareerCompilationBusy || clearCareerFromCompilationBusy || !canvasFilePath}
@@ -7793,7 +7784,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
               label="Discard"
               confirmLabel="Click again to discard"
               onConfirm={handleDiscardManualAiRecovery}
-              title="Discard this paused search. Career files, scan dates and saved jobs are kept."
               className="px-2 py-0.5 rounded text-[10px] border border-amber-500/40 text-amber-200 disabled:cursor-default disabled:opacity-50"
               armedClassName="px-2 py-0.5 rounded text-[10px] border border-amber-400/70 bg-amber-500/25 text-amber-100 disabled:cursor-default disabled:opacity-50"
               disabled={baseControlsLocked || manualAiDiscardBusy || !canvasFilePath}
@@ -7864,8 +7854,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       {data.terminalFinalizationRecovery && !data.errorMessage ? (
         <div className="m-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-2" role="status" onPointerDown={(e) => e.stopPropagation()}>
           <div className="text-[11px] font-medium text-amber-200">Scored jobs saved · cleanup pending</div>
-          <p className="mt-1 text-[10px] text-amber-200/70">Your scored results are kept. Retry final cleanup to make this completed search ready.</p>
-          <button type="button" className="nodrag mt-1 rounded border border-amber-400/30 px-2 py-1 text-[10px] text-amber-100" onClick={handleRetryFailed} disabled={errorControlsLocked}>Retry final cleanup</button>
+                    <button type="button" className="nodrag mt-1 rounded border border-amber-400/30 px-2 py-1 text-[10px] text-amber-100" onClick={handleRetryFailed} disabled={errorControlsLocked}>Retry final cleanup</button>
         </div>
       ) : (data.errorMessage || visibleCareerCompilationError) ? (
         <HubErrorBanner
@@ -7896,9 +7885,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         onPointerDown={(event) => event.stopPropagation()}
         onClick={openCanvasFileImport}
         disabled={inputDropsBlocked || controlsLocked}
-        title={inputDropsBlocked || controlsLocked
-          ? 'This Job Search is not accepting career files right now'
-          : 'Select .txt or .md files already on this canvas'}
       >
         Import from canvas files
       </button>
@@ -7975,19 +7961,17 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                   {/* Both actions below are hidden while data.locked, so the
                       subtitle must not name them — it would describe buttons
                       that aren't there. */}
-                  <p className="text-white/25 text-[10px] mt-1 text-center">{controlsLocked
-                    ? (data.locked ? 'Unlock this module to search or change its files'
-                      : data.queuedModuleRun ? 'Queued work will start automatically'
-                      : 'Continue the saved handoff above when ready')
-                    : platformsVerifying
-                      ? 'Career files are ready. Search waits for the selected platform connections to finish checking.'
-                    : careerCompilationFailed
-                      ? 'Career compilation failed. Retry compilation before a search can start, or clear these files.'
-                    : !approvedCareerCompilation
-                      ? 'Career compilation must finish and publish an approved snapshot before a search can start.'
-                    : coordinatorOwnsCareer
-                      ? 'Career data is ready. Change it on the Coordinator; it applies to every Job Search connected there.'
-                    : 'Career files are ready. Searches start from a Job Search Coordinator, or clear these files to choose different ones'}</p>
+                  {(controlsLocked || platformsVerifying || careerCompilationFailed || !approvedCareerCompilation) && (
+                    <p className="text-white/25 text-[10px] mt-1 text-center">{controlsLocked
+                      ? (data.locked ? 'Module locked'
+                        : data.queuedModuleRun ? 'Queued'
+                        : 'Continue the saved handoff above')
+                      : platformsVerifying
+                        ? 'Waiting for platform connections to finish checking'
+                      : careerCompilationFailed
+                        ? 'Career compilation failed'
+                      : 'Career compilation not yet approved'}</p>
+                  )}
                   {(careerCompilationFailed || careerCompilationUnstarted) && !controlsLocked && !resumeOffer?.incomplete && (
                     <button
                       type="button"
@@ -8008,9 +7992,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                       label={coordinatorOwnsCareer ? 'Reset Roles' : 'Clear Career Data'}
                       confirmLabel={coordinatorOwnsCareer ? 'Click again to reset roles' : 'Click again to clear career data'}
                       onConfirm={handleClearCareerFiles}
-                      title={coordinatorOwnsCareer
-                        ? 'Unlock this search\'s roles and settings. The Coordinator\'s career data is copied back straight away.'
-                        : 'Clear these career files — search settings and scan history are kept'}
                       className="mt-1.5 px-3 py-1 rounded-full bg-white/5 text-white/45 hover:bg-white/10 hover:text-white/70 text-[10px] border border-white/10 transition-colors"
                       armedClassName="mt-1.5 px-3 py-1 rounded-full bg-amber-500/25 text-amber-100 hover:bg-amber-500/35 text-[10px] border border-amber-400/40 transition-colors"
                     />
@@ -8021,13 +8002,9 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                 {/* A LOCKED virgin hub lands here (nothing retained to describe),
                     and its drops are silently refused — don't invite one. */}
                   <p className="text-white/40 text-sm font-medium">{controlsLocked ? (data.locked ? 'Module locked' : 'Search queued') : coordinatorOwnsCareer ? 'Career data comes from the Coordinator' : 'Drop your career files'}</p>
-                  <p className="text-white/25 text-[10px] mt-1 text-center">{controlsLocked
-                    ? (data.locked ? 'Unlock it to drop career files' : 'Wait for the queued work to start')
-                    : coordinatorOwnsCareer
-                      ? `Drop career files on ${attachedCoordinatorLabel}. Every Job Search connected to it uses them.`
-                    : platformsVerifying
-                      ? 'Add résumé, portfolio, or project files while connections finish checking.'
-                      : 'Résumé, portfolio, project notes — any number of files'}</p>
+                  {coordinatorOwnsCareer && !controlsLocked && (
+                    <p className="text-white/25 text-[10px] mt-1 text-center">{`Drop career files on ${attachedCoordinatorLabel}`}</p>
+                  )}
                 </>
               )}
               {!hasCareerIdentity && !coordinatorOwnsCareer && careerFilePickerControls}
@@ -8045,7 +8022,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
               >
                 <label className="flex flex-col gap-1">
                   <span className="flex items-center justify-between gap-2">
-                    <span>Search Brief <span className="text-white/25">(optional)</span></span>
+                    <span>Search Brief</span>
                     <CopyBriefButton brief={jobPreferences} />
                   </span>
                   <textarea
@@ -8054,8 +8031,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                     onChange={(e) => setJobPreferences(e.target.value)}
                     rows={3}
                     maxLength={4000}
-                    placeholder="E.g. Senior Product Manager roles — or: help me pivot away from web development; large established companies only."
-                    aria-describedby={jobPreferencesHelpId}
+                    aria-describedby={settingsFrozen ? jobPreferencesHelpId : undefined}
                     // settingsFrozen is PERMANENT (roles locked on the first run,
                     // taking every setting below with them) — distinct from
                     // controlsLocked's transient "busy right now". Reusing the
@@ -8067,11 +8043,11 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                   {/* One explanation for the whole frozen settings group, not a
                       per-control repeat: every setting below shares the same
                       lock and the same unlock path. */}
-                  <span id={jobPreferencesHelpId} className="text-[9px] leading-snug text-white/25">
-                    {settingsFrozen
-                      ? 'All settings — brief, location, look-back window, search depth, and platforms — are locked after your first search, so every re-scan is reproducible. Clear career data to unlock them and start over.'
-                      : 'AI turns this brief into roles and fit criteria. “Must,” “only,” and “no” are strict.'}
-                  </span>
+                  {settingsFrozen && (
+                    <span id={jobPreferencesHelpId} className="text-[9px] leading-snug text-white/25">
+                      Settings locked after the first search. Clear career data to unlock.
+                    </span>
+                  )}
                   {/* Trusting one AI decision for every future scan deserves to
                       be visible, not just implied by the disabled textarea. */}
                   {settingsFrozen && (
@@ -8106,7 +8082,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                   <label className="flex items-center justify-between gap-2 text-[9px] leading-snug text-white/40">
                     <span>
                       First scan lookback
-                      <span className="block text-white/25">Choose how far back to look. Later scans continue from the completed scan date.</span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1 text-white/55">
                       <input

@@ -77,7 +77,7 @@ export function useBoardStageRerun(options) {
     const run = { stage, nodeId, canvasFilePath, manualAiRunId, cancelled: false };
     const boardClaim = beginOfficialPostingPreparation({ canvasFilePath, nodeId, purpose: 'lookup', owner: 'board-refresh', stage, cancel });
     if (!boardClaim) {
-      addToast({ title: 'Board is busy', description: 'Finish or cancel the running board work first.', type: 'info' });
+      addToast({ title: 'Board is busy', description: 'Board work is running.', type: 'info' });
       return;
     }
     runRef.current = run;

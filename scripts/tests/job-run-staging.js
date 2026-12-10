@@ -3349,9 +3349,8 @@ export default [
         fs.promises.readFile(path.resolve('shared/src/components/HubErrorBanner.jsx'), 'utf8'),
       ]);
       assert(!processing.includes('resumeSummary'), 'the running status panel must not show skills or years of experience');
-      assert(search.includes('Search Brief <span className="text-white/25">(optional)</span>')
-        && search.includes('AI turns this brief into roles and fit criteria.')
-        && search.includes('aria-describedby={jobPreferencesHelpId}')
+      assert(search.includes('<span>Search Brief</span>')
+        && search.includes('aria-describedby={settingsFrozen ? jobPreferencesHelpId : undefined}')
         && search.includes('maxLength={4000}')
         && search.includes('const cleanupRetirementPending = hasPendingManualAiRetirement(data);')
         && search.includes('const baseControlsLocked = !!data.locked || !!data.queuedModuleRun || cleanupRetirementPending;')
@@ -3370,11 +3369,9 @@ export default [
         && done.includes("jobsLabel(count, 'job')")
         && done.includes("jobsLabel(count, 'new job', 'new jobs')")
         && done.includes('ready to score')
-        && done.includes('aria-describedby={preferencesHelpId}')
         && done.includes('maxLength={4000}')
         && done.includes('const [setupOpen, setSetupOpen] = useState(() => !settingsFrozen);')
-        && done.includes('open={setupOpen}')
-        && done.includes('Describe roles, priorities, and deal-breakers.'),
+        && done.includes('open={setupOpen}'),
       'completed result labels must pluralize every job count and retain a labeled, 4,000-character editable Search Brief inside an initially closed setup disclosure');
 
       // A zero-title role resolution is still a real frozen plan. Both draft
@@ -3411,7 +3408,7 @@ export default [
       // remains elsewhere as the feature/concept name — in hub-state status
       // copy, EventLogger lines, and error messages — none of which this
       // task renamed; only the box's own label changed.
-      const searchBriefLabel = '<span>Search Brief <span className="text-white/25">(optional)</span></span>';
+      const searchBriefLabel = '<span>Search Brief</span>';
       const targetRoleLabel = '<span>Target role <span className="text-white/25">(optional)</span></span>';
       const jobPreferencesLabel = '<span>Job Preferences <span className="text-white/25">(optional)</span></span>';
       assert(errorBanner.includes('role="alert"') && errorBanner.includes('aria-label="Dismiss error"')
@@ -3449,7 +3446,7 @@ export default [
       // hidden outright, not merely disabled, while controlsLocked — see the
       // `!controlsLocked &&` guards below — so their own disabled prop only
       // ever needs settingsFrozen).
-      assert(search.includes('placeholder="E.g. Senior Product Manager roles — or: help me pivot away from web development; large established companies only."\n                    aria-describedby={jobPreferencesHelpId}'
+      assert(search.includes('aria-describedby={settingsFrozen ? jobPreferencesHelpId : undefined}'
         + '\n                    // settingsFrozen is PERMANENT (roles locked on the first run,\n                    // taking every setting below with them) — distinct from\n                    // controlsLocked\'s transient "busy right now". Reusing the\n                    // same disabled styling here is deliberate: it reads as\n                    // intentionally locked, not merely temporarily busy.\n                    disabled={controlsLocked || settingsFrozen}'),
       '[setting 1/6 — Search Brief] JobSearchNode.jsx textarea must disable on controlsLocked || settingsFrozen');
       assert(search.includes('remoteResidences={remoteResidences}\n                  setRemoteResidence={setRemoteResidence}\n                  disabled={controlsLocked || settingsFrozen}'),

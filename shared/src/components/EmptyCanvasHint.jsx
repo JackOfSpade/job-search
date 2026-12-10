@@ -14,9 +14,6 @@ export const EmptyCanvasHint = React.memo(function EmptyCanvasHint({ nodeCount, 
         <MousePointerClick size={36} className="text-white/40" />
         <div className="text-center space-y-1.5">
           <p className="text-white/50 text-sm font-medium">Your canvas is empty</p>
-          <p className="text-white/30 text-xs max-w-xs leading-relaxed">
-            Double-click to add text · Right-click for menu · Drop files from Finder
-          </p>
         </div>
         <div className="flex gap-6 mt-2">
           {[

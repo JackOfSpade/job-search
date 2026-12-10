@@ -14,7 +14,7 @@ function LocationInputs({ value, onChange, fixedCountry = null, countryPlacehold
         data-native-undo="true"
         value={value?.city || ''}
         onChange={(e) => update('city', e.target.value)}
-        placeholder={residence ? 'Your city (optional)' : 'City (optional)'}
+        placeholder={residence ? 'Your city' : 'City'}
         aria-label={cityLabel}
         disabled={disabled}
         className={`${inputClass} disabled:cursor-not-allowed disabled:opacity-50`}
@@ -24,7 +24,7 @@ function LocationInputs({ value, onChange, fixedCountry = null, countryPlacehold
         data-native-undo="true"
         value={value?.subdivision || ''}
         onChange={(e) => update('subdivision', e.target.value)}
-        placeholder={residence ? 'Your state / province' : 'State / province (optional)'}
+        placeholder={residence ? 'Your state / province' : 'State / province'}
         aria-label={subdivisionLabel}
         disabled={disabled}
         className={`${inputClass} disabled:cursor-not-allowed disabled:opacity-50`}
@@ -60,8 +60,7 @@ export function JobSearchLocationFields({
       <LocationInputs value={searchLocation} onChange={setSearchLocation} disabled={disabled} />
 
       <div className="pt-1 border-t border-white/5">
-        <p className="text-[10px] text-blue-200/60 font-medium mb-1">Remote salary location <span className="text-white/25">(optional)</span></p>
-        <p className="text-[9px] text-white/35 mb-1">Where you will live while working remotely; used only for salary comparison.</p>
+        <p className="text-[10px] text-blue-200/60 font-medium mb-1">Remote salary location</p>
         <div className="flex flex-col gap-1.5">
           <div>
             <p className="text-[9px] text-white/35 mb-0.5">U.S. employer</p>

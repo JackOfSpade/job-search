@@ -9592,7 +9592,6 @@ export default [
         && fields.includes('U.S. employer')
         && fields.includes('Canadian employer')
         && fields.includes('Other / worldwide employer')
-        && fields.includes('Where you will live while working remotely')
         && fields.includes('Your city while working remotely')
         && !fields.includes('Remote role scope:'),
       'remote salary fields must compactly distinguish the employer location buckets from the worker residence');

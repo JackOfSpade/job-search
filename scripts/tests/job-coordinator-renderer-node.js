@@ -860,6 +860,8 @@ export default [
           window: { electronAPI: { pauseJobRunAndCancel: async (payload) => { state.pauses.push(payload); return { settled: true, runId: 'run-b' }; } } },
           write: (patch) => { state.writes.push(patch); state.live = { ...state.live, ...patch }; },
           setPrepStatus() {}, resetInFlightSourceCards: () => { state.resets += 1; }, refreshResumeOffer: async () => {},
+          // A stopped run counts as a possible saved run until the peek answers (2026-12-10: a held career drop slipped into that gap).
+          setResumeOfferChecked: (value) => { state.offerChecked = value; state.offerCheckedBeforeWrite = state.writes.length === 0; },
           addToast() {}, secondsSince: () => 0,
           EventLogger: { log: line => state.logs.push(line), error: line => state.logs.push(line) },
         });
@@ -887,6 +889,8 @@ export default [
       assert.deepEqual(await state.stop(), { success: true });
       assert.equal(state.pauses.length, 1);
       assert.equal(state.live.hubState, 'done', 'a user Stop ends the paused run as before');
+      assert.equal(state.offerChecked, false, 'until the peek answers, the stopped run counts as saved');
+      assert.equal(state.offerCheckedBeforeWrite, true, 'set before hubState leaves the running states');
       await bSolve.catch(() => {});
       aSolve.release();
 

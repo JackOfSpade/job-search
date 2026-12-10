@@ -53,11 +53,6 @@ export function JobSearchSourcesReadyState({
           ? `${jobsAvailable} job${jobsAvailable === 1 ? '' : 's'} ready to score.`
           : 'No jobs are ready to score yet.'}
       </p>
-      <p className="text-white/30 text-[10px] text-center px-2 leading-snug mt-1">
-        {canScoreCurrent
-          ? 'Resolve or skip each source card to continue. Or score the ready jobs now. Board runs continue automatically.'
-          : 'Resolve or skip each source card to continue. Board runs continue automatically.'}
-      </p>
 
       {solveAllRunning ? (
         <>
@@ -66,14 +61,13 @@ export function JobSearchSourcesReadyState({
             onClick={onStopSolveAll}
             onPointerDown={(e) => e.stopPropagation()}
             className="nodrag mt-3 w-full flex items-center justify-center gap-1 px-2 py-1.5 rounded-full bg-white/5 text-white/60 hover:bg-white/10 hover:text-white/80 text-[11px] font-medium transition-colors border border-white/10"
-            title="Stop after the blocked search query currently open. Everything already recovered is kept."
           >
             <Square size={10} />
             {solveAllProgress?.stopping ? 'Stopping…' : 'Stop solving'}
           </button>
           <p className="text-white/35 text-[10px] text-center px-2 leading-snug mt-1" role="status" aria-live="polite">
             {solveAllProgress
-              ? `Solving ${solveAllProgress.sourceId} — source ${Math.min(solveAllProgress.index + 1, solveAllProgress.total)} of ${solveAllProgress.total}. Stay on the browser window and clear each challenge as it appears.`
+              ? `Solving ${solveAllProgress.sourceId} — source ${Math.min(solveAllProgress.index + 1, solveAllProgress.total)} of ${solveAllProgress.total}`
               : 'Solving blocked sources…'}
           </p>
         </>
@@ -83,7 +77,6 @@ export function JobSearchSourcesReadyState({
           onClick={onSolveAll}
           onPointerDown={(e) => e.stopPropagation()}
           className="nodrag mt-3 w-full flex items-center justify-center gap-1 px-2 py-1.5 rounded-full bg-violet-500/20 text-violet-200 hover:bg-violet-500/30 text-[11px] font-medium transition-colors border border-violet-400/25"
-          title="Work through every blocked source, and every blocked search query within each one, in sequence. A browser window opens for each; clear the challenge and it moves on by itself."
         >
           <Play size={11} />
           {`Solve all blocked sources (${solvableCount})`}
@@ -96,7 +89,6 @@ export function JobSearchSourcesReadyState({
           onClick={onRetryRemaining}
           onPointerDown={(e) => e.stopPropagation()}
           className="nodrag mt-2 w-full flex items-center justify-center gap-1 px-2 py-1.5 rounded-full bg-blue-500/15 text-blue-200 hover:bg-blue-500/25 text-[11px] font-medium transition-colors border border-blue-400/25"
-          title="After signing in, retry only the sources still unfinished in this saved search. Completed and staged work stays intact."
         >
           <Play size={11} />
           Retry remaining sources
@@ -113,7 +105,6 @@ export function JobSearchSourcesReadyState({
           onClick={onScoreCurrent}
           onPointerDown={(e) => e.stopPropagation()}
           className="nodrag mt-3 w-full flex items-center justify-center gap-1 px-2 py-1.5 rounded-full bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 text-[11px] font-medium transition-colors border border-amber-500/20"
-          title="Skip every remaining blocked source and score the partial results we already have."
         >
           <FastForward size={11} />
           Score current results
@@ -126,7 +117,6 @@ export function JobSearchSourcesReadyState({
           onConfirm={onClearCareerFiles}
           className="mt-1 w-full px-2 py-1.5 rounded-full bg-white/5 text-white/45 hover:bg-white/10 hover:text-white/70 text-[11px] font-medium transition-colors border border-white/10"
           armedClassName="mt-1 w-full px-2 py-1.5 rounded-full bg-amber-500/25 text-amber-100 hover:bg-amber-500/35 text-[11px] font-medium transition-colors border border-amber-400/40"
-          title="Clear career data and remove this paused search."
         />
       )}
     </div>
