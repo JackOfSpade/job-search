@@ -38,7 +38,6 @@ async function rewindableGroundedHandoff({ research, extract }) {
 // 'callLLMRaw is the deliberate exception' test above.)
 const MANUAL_HANDOFF_TASKS = [
   'job-scoring',
-  'job-query-generation',
   'job-preference-evaluation',
   'job-compensation-research-batch',
 ];
@@ -1215,20 +1214,15 @@ export default [
     name: 'non-API AI: displayed task prompts replace legacy pseudo-JSON without changing durable source bytes',
     run: () => {
       const scoringSource = `Score these jobs.\n\nReturn JSON of the form { "scores": [ ... one object per job in the array I send next ... ] }:\n{\n  "priority": "required|important|preferred|contextual"\n}\n\nIMPORTANT SCORING RULES:\nUse evidence.`;
-      const querySource = `Build searches.\n\nReturn a JSON object with four arrays of search query strings:\n\n{\n  "canonicalLocation": {} // STRUCTURED, per the rules above\n}\n\nBe creative with suggestedRoleQueries while remaining relevant.`;
-
       const hardened = [
         hardenStructuredTaskPrompt('job-scoring', scoringSource),
-        hardenStructuredTaskPrompt('job-query-generation', querySource),
       ];
       for (const value of hardened) {
         assert(!value.includes(' ... ')
-          && !value.includes('required|important')
-          && !value.includes('// STRUCTURED'),
-        'the displayed form removes ellipses, pipe unions, and comments that are invalid as JSON');
+          && !value.includes('required|important'),
+        'the displayed form removes ellipses and pipe unions that are invalid as JSON');
       }
-      assert(hardened[0].includes('IMPORTANT SCORING RULES:')
-        && hardened[1].includes('Be creative with suggestedRoleQueries'),
+      assert(hardened[0].includes('IMPORTANT SCORING RULES:'),
       'task guidance surrounding each replaced legacy example is retained');
 
       const scoringMarker = 'Return JSON of the form { "scores": [ ... one object per job in the array I send next ... ] }:';

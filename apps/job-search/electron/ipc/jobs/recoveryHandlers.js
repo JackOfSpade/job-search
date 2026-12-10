@@ -338,7 +338,7 @@ export function registerRecoveryHandlers(ctx) {
             // Without it, `jobPreferencePlan` is undefined here, so the
             // rebuilt snapshot's role/resolvedRoleTitles would be blank,
             // discarding the real AI-determined title list on every LinkedIn
-            // description-recovery pass over a Search-Brief run.
+            // description-recovery pass over a Search-Preferences run.
             jobPreferences: snapshot.jobPreferences || '',
             jobPreferencePlan: snapshot.jobPreferencePlan || null,
             snapshotContext: {

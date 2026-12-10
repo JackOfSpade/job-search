@@ -1,5 +1,5 @@
-// Regression coverage for the Search-Brief role-lock design, now SINGLE MODE:
-// the AI always determines `preferencePlan.titles` (even when the brief
+// Regression coverage for the Search-Preferences role-lock design, now SINGLE MODE:
+// the AI always determines `preferencePlan.titles` (even when the preferences
 // names explicit titles), `titleSource` is deleted everywhere, and the old
 // deterministic post-search title gate is replaced by a separate title-only
 // AI role screen (screenJobRolesByTitle) that FAILS OPEN. See the project
@@ -126,9 +126,9 @@ export default [
       assert(jobs.every(job => !('roleScreen' in job)), 'screenJobRolesByTitle must never mutate the input job objects');
 
       // Cost guarantee: zero AI calls when there is nothing legitimate to
-      // screen (see the function's own comment -- a non-empty brief always
+      // screen (see the function's own comment -- non-empty preferences always
       // resolves to at least one title, so an empty `titles` here means the
-      // brief itself was empty, and rubber-stamping that must never cost a
+      // preferences themselves were empty, and rubber-stamping that must never cost a
       // handoff).
       const throwingCallText = async () => { throw new Error('must not be called'); };
       const emptyTitlesResult = await screenJobRolesByTitle({ jobs, titles: [], callText: throwingCallText });
@@ -476,11 +476,11 @@ export default [
     name: 'REGRESSION (MAX_TITLES=20 truncation, bug #3): user-authored titles are ordered FIRST so a 20-title coverage audit cannot silently evict them via the cap; they survive a normalizeJobPreferencePlan round-trip too',
     run: async () => {
       const userTitles = ['Data Analyst', 'Business Analyst', 'Financial Analyst'];
-      const brief = `Looking for ${userTitles[0]}, ${userTitles[1]}, or ${userTitles[2]} roles, ideally hybrid.`;
+      const preferences = `Looking for ${userTitles[0]}, ${userTitles[1]}, or ${userTitles[2]} roles, ideally hybrid.`;
       const coverageAdditions = Array.from({ length: 20 }, (_, i) => `Coverage Role ${i + 1}`);
 
       const { plan } = await resolveSearchRoles({
-        jobPreferences: brief,
+        jobPreferences: preferences,
         profile: {}, careerData: '',
         callText: async (_prompt, options) => {
           if (options.task === 'job-preference-interpretation') return rawPlan(userTitles);
@@ -561,15 +561,14 @@ export default [
       const titles = ['Software Engineer, AI Features', ...Array.from({ length: 13 }, (_, index) => `Synthetic Engineering Role ${index + 1}`)];
       const preferencePlan = { titles };
       const activeSearchTitles = deriveSearchTitles(preferencePlan);
-      // The one preparation every scrape uses now: a Coordinator member's brief -> roles -> location -> queries.
+      // The one preparation every scrape uses now: a Coordinator member's Search Preferences -> roles -> location -> queries.
       let locationCalls = 0;
       const prepared = await prepareMemberRun({
-        data: {}, nodeId: 'synthetic-title-hub', careerSnapshotId: 'a'.repeat(64), profile: {}, careerData: '',
+        data: { jobPreferences: 'Synthetic engineering roles.' }, nodeId: 'synthetic-title-hub', careerSnapshotId: 'a'.repeat(64), profile: {}, careerData: '',
         resumeFingerprint: 'b'.repeat(64), preferredLocation: '', manualAiRunId: 'synthetic-run',
         api: {
           resolveSearchRoles: async () => ({ success: true, plan: preferencePlan }),
           resolveJobSearchLocation: async () => { locationCalls++; return { success: true, canonicalLocation: 'Synthetic Region' }; },
-          generateJobQueries: async () => { throw new Error('structured titles must not trigger query generation'); },
         },
       });
       assert(activeSearchTitles.length === 14);
@@ -628,7 +627,6 @@ export default [
           api: {
             resolveSearchRoles: async () => ({ success: true, plan: laneTurnData.searchBriefPlan }),
             resolveJobSearchLocation: async () => { locationCalls++; return { success: true, canonicalLocation: activePreferredLocation }; },
-            generateJobQueries: async () => { throw new Error('pinned titles must build their queries locally'); },
           },
         });
         return { canReuseQueries: prepared.reusedQueries, allQueries: prepared.flatQueries };
@@ -650,7 +648,7 @@ export default [
     // FIX2: the lock-existence sentinel must be keyed on resolvedRolesMeta
     // (written iff a resolution actually ran), NOT resolvedRoles.length > 0
     // (which cannot distinguish a legitimate zero-title resolution from
-    // "never locked"). Before this fix, a hub whose brief resolved to zero
+    // "never locked"). Before this fix, a hub whose preferences resolved to zero
     // titles would report `hasLockedRoles === false` forever, re-paying the
     // two-pass resolution handoff on every future scan and never freezing
     // settings. JobSearchDoneState.jsx was just fixed to duplicate this exact
@@ -669,7 +667,7 @@ export default [
       // The exact failure mode: a resolution ran and legitimately produced
       // zero titles (resolvedRoles: [] is a VALID outcome -- see
       // resolveSearchRoles for when interpretJobPreferences short-circuits
-      // on a genuinely empty brief), but resolvedRolesMeta was still
+      // on genuinely empty preferences), but resolvedRolesMeta was still
       // written because the resolution DID run. Shape mirrors the real
       // freshRoleLockPatch in JobSearchNode.jsx: { derivedAt, roleAudit }.
       assert(hasResolvedRoleLock({ resolvedRoles: [], resolvedRolesMeta: { derivedAt: 't', roleAudit: null } }) === true,
@@ -705,32 +703,32 @@ export default [
     // has no titleSource to gate on, and the guarantee moved from a
     // reject-on-audit-response check to a REPAIR performed by
     // resolveSearchRoles itself, AFTER pass 2, deterministically: any draft
-    // title the user actually wrote in the brief (matched NFC/NFD-blind --
+    // title the user actually wrote in the preferences (matched NFC/NFD-blind --
     // career text is routinely PDF/OCR-derived and yields NFD) that the
     // pass-2 audit dropped is restored, and the repair is recorded in
     // roleAudit.restoredUserTitles. This is asserted alongside its control: a
-    // title the MODEL added (never present in the brief) that the audit
+    // title the MODEL added (never present in the preferences) that the audit
     // legitimately removed must stay removed and must never be resurrected
     // into restoredUserTitles -- the repair protects only the user's own
     // words, never the model's own retracted draft.
-    name: 'REGRESSION FIX6: resolveSearchRoles repairs a SILENTLY dropped user-written title (NFC/NFD- and punctuation-blind), respects a DECLARED compliance removal, and never reinstates a title the brief excluded',
+    name: 'REGRESSION FIX6: resolveSearchRoles repairs a SILENTLY dropped user-written title (NFC/NFD- and punctuation-blind), respects a DECLARED compliance removal, and never reinstates a title the preferences excluded',
     run: async () => {
       // NFC (precomposed, single codepoint U+00E9) vs NFD ("e" + combining
       // acute accent U+0301) spellings of the same word -- visually
       // identical, byte-distinct.
       const titleNFC = 'Café Manager';
       const modelAddedTitle = 'Staff Café Manager';
-      const briefNFD = `Please only search for the ${titleNFC.normalize('NFD')} role, nothing else.`;
+      const preferencesNFD = `Please only search for the ${titleNFC.normalize('NFD')} role, nothing else.`;
 
       // Prove the fixture actually exercises the encoding mismatch -- a test
       // built from two literals that happened to already match would catch
       // nothing.
       assert(titleNFC.normalize('NFD') !== titleNFC, 'fixture bug: titleNFC must be NFC-encoded, so its NFD form must differ from itself');
-      assert(briefNFD.normalize('NFC') !== briefNFD, 'fixture bug: briefNFD must actually contain a decomposed (NFD) sequence -- its NFC-normalized form must differ from itself');
+      assert(preferencesNFD.normalize('NFC') !== preferencesNFD, 'fixture bug: preferencesNFD must actually contain a decomposed (NFD) sequence -- its NFC-normalized form must differ from itself');
 
       let auditCalled = false;
       const { plan, roleAudit } = await resolveSearchRoles({
-        jobPreferences: briefNFD,
+        jobPreferences: preferencesNFD,
         profile: {}, careerData: '',
         callText: async (_prompt, options) => {
           if (options.task === 'job-preference-interpretation') return rawPlan([titleNFC, modelAddedTitle]);
@@ -744,7 +742,7 @@ export default [
             return {
               titles: ['Café Operations Manager'],
               added: ['Café Operations Manager'], addedReason: 'broader coverage',
-              removed: [modelAddedTitle], removedReason: 'violates the brief\'s level constraint',
+              removed: [modelAddedTitle], removedReason: 'violates the preferences\'s level constraint',
               rationale: 'test fixture',
             };
           }
@@ -768,14 +766,14 @@ export default [
 
       // A DECLARED removal is a deliberate, auditable compliance decision and
       // must NOT be reversed by the repair -- otherwise an exclusion clause
-      // defeats itself. Naming a title in the brief is not proof the user
+      // defeats itself. Naming a title in the preferences is not proof the user
       // wants it: "NOT interested in Staff Engineer" contains "Staff Engineer"
       // verbatim, so every containment test reads it as user-authored. This is
       // the audit prompt's own worked example, so it is the likeliest case.
       const excludedTitle = 'Staff Engineer';
-      const exclusionBrief = `Individual contributor roles: Software Engineer. I am NOT interested in ${excludedTitle} positions.`;
+      const exclusionPreferences = `Individual contributor roles: Software Engineer. I am NOT interested in ${excludedTitle} positions.`;
       const excluded = await resolveSearchRoles({
-        jobPreferences: exclusionBrief,
+        jobPreferences: exclusionPreferences,
         profile: {}, careerData: '',
         callText: async (_prompt, options) => {
           if (options.task === 'job-preference-interpretation') return rawPlan(['Software Engineer', excludedTitle]);
@@ -783,7 +781,7 @@ export default [
             return {
               titles: ['Software Engineer'],
               added: [], addedReason: '',
-              removed: [excludedTitle], removedReason: 'the brief explicitly excludes this level',
+              removed: [excludedTitle], removedReason: 'the preferences explicitly exclude this level',
               rationale: 'test fixture',
             };
           }
@@ -791,9 +789,9 @@ export default [
         },
       });
       assert(!excluded.plan.titles.includes(excludedTitle),
-        `a title the brief EXCLUDED must never be reinstated by the repair, got titles=${JSON.stringify(excluded.plan.titles)}`);
+        `a title the preferences EXCLUDED must never be reinstated by the repair, got titles=${JSON.stringify(excluded.plan.titles)}`);
       assert(Array.isArray(excluded.roleAudit.auditRemovedUserTitles) && excluded.roleAudit.auditRemovedUserTitles.includes(excludedTitle),
-        'a declared removal of a brief-named title must still be RECORDED, not silently accepted');
+        'a declared removal of preferences-named title must still be RECORDED, not silently accepted');
 
       // Punctuation drift: pass 1 is asked to copy verbatim but routinely
       // re-spaces delimiters. The repair must still recognize its own title.
@@ -817,15 +815,15 @@ export default [
   {
     // FIX7 (unchanged behavior): resolveSearchRoles must not silently return
     // a zero-title plan as if it were a final, legitimate answer for a
-    // NON-empty brief -- that used to lock an empty resolvedRoles forever,
+    // NON-empty preferences -- that used to lock an empty resolvedRoles forever,
     // discarding the paid-for interpretation handoff's result. It must still
-    // treat a genuinely EMPTY brief's short-circuit (aiSkipped) as
+    // treat genuinely EMPTY preferences' short-circuit (aiSkipped) as
     // legitimate, so this test asserts BOTH directions from real callText
     // fixtures, exactly mirroring the two branches resolveSearchRoles
     // actually has. Single mode does not change either branch: the "no
-    // titles for a non-empty brief" throw and the aiSkipped short-circuit
+    // titles for non-empty preferences" throw and the aiSkipped short-circuit
     // both predate and survive the titleSource removal.
-    name: 'REGRESSION FIX7: resolveSearchRoles throws when a non-empty brief resolves to zero titles, but not for a genuinely empty brief',
+    name: 'REGRESSION FIX7: resolveSearchRoles throws when non-empty preferences resolve to zero titles, but not for genuinely empty preferences',
     run: async () => {
       let thrown = null;
       try {
@@ -839,23 +837,23 @@ export default [
         });
       } catch (err) { thrown = err; }
       assert(thrown instanceof Error && /no titles/i.test(thrown.message),
-        `a non-empty brief resolving to zero titles must throw a clear error, got: ${thrown ? thrown.message : '(no throw -- silently returned an empty plan)'}`);
+        `non-empty preferences resolving to zero titles must throw a clear error, got: ${thrown ? thrown.message : '(no throw -- silently returned an empty plan)'}`);
 
-      // Contrast case: a genuinely EMPTY brief is interpretJobPreferences's
+      // Contrast case: genuinely EMPTY preferences are interpretJobPreferences's
       // own short-circuit (aiSkipped) -- zero titles here IS the legitimate,
       // final answer, and callText must never even be invoked. A fix that
       // over-corrected FIX7 into "throw on ANY zero-title result" would fail
       // this half.
-      let calledForEmptyBrief = false;
+      let calledForEmptyPreferences = false;
       const emptyResult = await resolveSearchRoles({
         jobPreferences: '',
         profile: {}, careerData: '',
-        callText: async () => { calledForEmptyBrief = true; throw new Error('must not be called for a genuinely empty brief'); },
+        callText: async () => { calledForEmptyPreferences = true; throw new Error('must not be called for genuinely empty preferences'); },
       });
-      assert(!calledForEmptyBrief && emptyResult.plan.titles.length === 0 && emptyResult.roleAudit === null,
-        'a genuinely empty brief must resolve to zero titles as a legitimate no-op, with no AI call at all');
+      assert(!calledForEmptyPreferences && emptyResult.plan.titles.length === 0 && emptyResult.roleAudit === null,
+        'genuinely empty preferences must resolve to zero titles as a legitimate no-op, with no AI call at all');
 
-      return { nonEmptyBriefThrows: true, emptyBriefLegitimate: true };
+      return { nonEmptyPreferencesThrows: true, emptyPreferencesLegitimate: true };
     },
   },
   {
@@ -863,13 +861,13 @@ export default [
     // compliance audit) was SKIPPED whenever titleSource='brief' -- the
     // user's own words were trusted through untouched, so there was nothing
     // to audit. Single mode always runs pass 1 AND pass 2 for a non-empty
-    // brief, even when the brief names the titles itself, because the
+    // preferences, even when the preferences name the titles itself, because the
     // model's OWN additions around those titles can still miss a role family
     // or violate a stated exclusion. This must hold in both directions: pass
-    // 2 genuinely runs (spends the handoff) for a non-empty brief, and is
-    // genuinely never invoked (zero handoffs) for a brief that is truly
+    // 2 genuinely runs (spends the handoff) for non-empty preferences, and is
+    // genuinely never invoked (zero handoffs) for preferences that are truly
     // empty.
-    name: 'REGRESSION: resolveSearchRoles always runs pass 2 (job-role-audit) for a non-empty brief -- even one whose titles are the user\'s own verbatim words -- and never for a genuinely empty one',
+    name: 'REGRESSION: resolveSearchRoles always runs pass 2 (job-role-audit) for non-empty preferences -- even one whose titles are the user\'s own verbatim words -- and never for a genuinely empty one',
     run: async () => {
       const tasksInvoked = [];
       let auditInvoked = false;
@@ -881,25 +879,25 @@ export default [
           if (options.task === 'job-preference-interpretation') return rawPlan(['Product Manager']);
           if (options.task === 'job-role-audit') {
             auditInvoked = true;
-            return { titles: ['Product Manager'], added: [], addedReason: '', removed: [], removedReason: '', rationale: 'draft already covers the brief' };
+            return { titles: ['Product Manager'], added: [], addedReason: '', removed: [], removedReason: '', rationale: 'draft already covers the preferences' };
           }
           throw new Error(`unexpected task '${options.task}'`);
         },
       });
-      assert(auditInvoked, 'pass 2 (job-role-audit) must run for a non-empty brief, even when the brief named the title itself -- the old titleSource="brief" design skipped it here');
+      assert(auditInvoked, 'pass 2 (job-role-audit) must run for non-empty preferences, even when the preferences named the title itself -- the old titleSource="brief" design skipped it here');
       assert(JSON.stringify(tasksInvoked) === JSON.stringify(['job-preference-interpretation', 'job-role-audit']),
         `exactly the two expected handoffs must run, in order; got ${JSON.stringify(tasksInvoked)}`);
 
-      let handoffsForEmptyBrief = 0;
+      let handoffsForEmptyPreferences = 0;
       const emptyResult = await resolveSearchRoles({
         jobPreferences: '',
         profile: {}, careerData: '',
-        callText: async () => { handoffsForEmptyBrief += 1; throw new Error('must not be called for a genuinely empty brief'); },
+        callText: async () => { handoffsForEmptyPreferences += 1; throw new Error('must not be called for genuinely empty preferences'); },
       });
-      assert(handoffsForEmptyBrief === 0 && emptyResult.roleAudit === null && emptyResult.plan.titles.length === 0,
-        'a genuinely empty brief must cost zero AI handoffs and resolve to a legitimate empty role set');
+      assert(handoffsForEmptyPreferences === 0 && emptyResult.roleAudit === null && emptyResult.plan.titles.length === 0,
+        'genuinely empty preferences must cost zero AI handoffs and resolve to a legitimate empty role set');
 
-      return { pass2AlwaysRunsForNonEmptyBrief: true, emptyBriefZeroHandoffs: true };
+      return { pass2AlwaysRunsForNonEmptyPreferences: true, emptyPreferencesZeroHandoffs: true };
     },
   },
   {
@@ -930,7 +928,7 @@ export default [
       assert(JSON.stringify(sanitizedLegacy.titles) === JSON.stringify(['Data Analyst']), 'titles must still round-trip even when the input carries a stray legacy titleSource');
 
       // The `meaningful` predicate: a plan with resolved titles but nothing
-      // else must survive (this is exactly the shape a Search-Brief-only
+      // else must survive (this is exactly the shape a Search-Preferences-only
       // interpretation produces -- before this fix, it was silently
       // dropped, and resuming the run then looked like it had never resolved
       // a plan at all).
@@ -958,7 +956,7 @@ export default [
     // output, not merely that SOME redaction ran. Unaffected by the
     // titleSource removal -- the log line's wording and the redaction regex
     // are both unchanged.
-    name: 'REGRESSION FIX10: redactReportEventHistoryLine strips the resolved Search-Brief titles from the "skipping query generation" log line',
+    name: 'REGRESSION FIX10: redactReportEventHistoryLine strips the resolved Search-Preferences titles from the "skipping query generation" log line',
     run: () => {
       const line = '[JobSearch][node-42] Job Preferences produced 2 title(s) -- skipping query generation and searching them directly: Senior Director of Confidential Restructuring, VP of Secret Layoffs';
       const redacted = redactReportEventHistoryLine(line);
@@ -975,7 +973,7 @@ export default [
   {
     // FIX11 (unchanged behavior): once a hub's role lock is engaged
     // (resolvedRolesMeta present), Undo must not be able to revert any of the
-    // now-frozen Search Brief settings back to their pre-lock value -- that
+    // now-frozen Search Preferences settings back to their pre-lock value -- that
     // would desync the visible settings from the still-locked resolvedRoles/
     // searchBriefPlan. An UNLOCKED hub must be completely unaffected: its
     // settings remain ordinarily undo-restorable. Both directions are
@@ -993,7 +991,7 @@ export default [
             resolvedRoles: ['Product Manager'],
             resolvedRolesMeta: { derivedAt: 't', roleAudit: null },
             searchBriefPlan: rawPlan(['Product Manager']),
-            jobPreferences: 'LIVE locked brief text',
+            jobPreferences: 'LIVE locked preferences text',
             searchLocation: 'LIVE location',
             locked: false,
           },
@@ -1005,7 +1003,7 @@ export default [
             resolvedRoles: [],
             resolvedRolesMeta: null,
             searchBriefPlan: null,
-            jobPreferences: 'LIVE unlocked brief text',
+            jobPreferences: 'LIVE unlocked preferences text',
             searchLocation: 'LIVE unlocked location',
             locked: false,
           },
@@ -1021,7 +1019,7 @@ export default [
           type: 'jobhub',
           data: {
             resolvedRoles: [], resolvedRolesMeta: null, searchBriefPlan: null,
-            jobPreferences: 'OLD pre-lock brief text',
+            jobPreferences: 'OLD pre-lock preferences text',
             searchLocation: 'OLD pre-lock location',
             locked: true,
           },
@@ -1031,7 +1029,7 @@ export default [
           type: 'jobhub',
           data: {
             resolvedRoles: [], resolvedRolesMeta: null, searchBriefPlan: null,
-            jobPreferences: 'OLD unlocked brief text',
+            jobPreferences: 'OLD unlocked preferences text',
             searchLocation: 'OLD unlocked location',
             locked: true,
           },
@@ -1042,12 +1040,12 @@ export default [
       const mergedLocked = merged.find(n => n.id === 'hub-locked');
       const mergedUnlocked = merged.find(n => n.id === 'hub-unlocked');
 
-      assert(mergedLocked.data.jobPreferences === 'LIVE locked brief text' && mergedLocked.data.searchLocation === 'LIVE location',
+      assert(mergedLocked.data.jobPreferences === 'LIVE locked preferences text' && mergedLocked.data.searchLocation === 'LIVE location',
         `a frozen setting on a role-locked hub must NOT be reverted by Undo, got jobPreferences=${JSON.stringify(mergedLocked.data.jobPreferences)} searchLocation=${JSON.stringify(mergedLocked.data.searchLocation)}`);
       assert(mergedLocked.data.locked === true,
         "the unrelated canvas Lock Node toggle ('locked') must remain undo-restorable even while the hub's role lock is engaged");
 
-      assert(mergedUnlocked.data.jobPreferences === 'OLD unlocked brief text' && mergedUnlocked.data.searchLocation === 'OLD unlocked location',
+      assert(mergedUnlocked.data.jobPreferences === 'OLD unlocked preferences text' && mergedUnlocked.data.searchLocation === 'OLD unlocked location',
         'settings on an UNLOCKED hub must remain ordinarily undo-restorable -- FIX11 must not have frozen every jobhub, only role-locked ones');
 
       return { lockedFrozen: true, unlockedStillUndoable: true };
@@ -1137,7 +1135,7 @@ export default [
           if (options.task === 'job-preference-interpretation') return rawPlan(['Product Manager']);
           if (options.task === 'job-role-audit') {
             auditPrompt = prompt;
-            return auditWithRationale('draft already covers the brief');
+            return auditWithRationale('draft already covers the preferences');
           }
           throw new Error(`unexpected task '${options.task}'`);
         },

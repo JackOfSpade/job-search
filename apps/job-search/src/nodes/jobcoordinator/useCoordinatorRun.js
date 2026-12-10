@@ -30,7 +30,7 @@ import { applySourceSkipToPendingCoverage } from '../../../../../shared/src/util
 import { createRunOwnershipGuard } from '../../utils/runOwnership';
 import { nextPendingWithdraws, withdrawsToSend } from '../../utils/jobSourceResolveMerge';
 import { admitCoordinatorMembers } from './admission';
-import { buildResumePayload, changedBriefMemberIds, COORDINATOR_BRIEF_CHANGED_NOTE, coordinatorQuitDisposition, frozenResumeMembers, isOwnIncompleteOffer } from './recovery';
+import { buildResumePayload, changedPreferencesMemberIds, COORDINATOR_PREFERENCES_CHANGED_NOTE, coordinatorQuitDisposition, frozenResumeMembers, isOwnIncompleteOffer } from './recovery';
 import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource, isScanDateStallUnexpected, splitStalledSources, stalledMemberSources } from './coverage';
 import { planMemberCooldowns, describeCooldownPlan } from './cooldown';
 import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity, memberLabel, memberRunSettings, memberSearchWindows, unionSourceWindows } from './memberSnapshot';
@@ -754,7 +754,7 @@ export function useCoordinatorRun({
   }, [addToast, canvasFilePath, cards, data, epoch, failRun, refreshResumeOffer, releaseTransientState, settleSearch, getEdges, getNode, getNodes, id, moduleRunQueue, operation, prepareMembers, updateGlobal, write, guard, jobRunIdRef, queueReporter, noteLaneGranted, noteQueueCancellation, releaseLaneForScrape]);
 
   /**
-   * Continue the saved run with the briefs it started with, or finish it with
+   * Continue the saved run with the preferences it started with, or finish it with
    * the listings already saved. Members come from the manifest's frozen set,
    * never from the member nodes as they are now.
    */
@@ -845,7 +845,7 @@ export function useCoordinatorRun({
       }
       if (cancelled()) return outcome('cancelled');
       const payload = { ...base, operationAuthority: operation.authorityFor(capability) };
-      const changed = changedBriefMemberIds(snapshots, memberId => getNode(memberId)?.data);
+      const changed = changedPreferencesMemberIds(snapshots, memberId => getNode(memberId)?.data);
       onVerified?.(offer.runId);
       const finishReason = finishWithSavedListings || offer.collectionDisposition === 'user-finished-partial' ? 'user-finished-partial' : 'collected';
       const unfinished = new Set(offer.unfinishedSourceIds || []);
@@ -878,7 +878,7 @@ export function useCoordinatorRun({
           enabledSourceIds: payload.enabledSourceIds,
           collectionLimits: payload.collectionLimits,
           searchWindow: payload.searchWindow,
-          briefsFrozenNote: changed.length > 0 ? COORDINATOR_BRIEF_CHANGED_NOTE : null,
+          briefsFrozenNote: changed.length > 0 ? COORDINATOR_PREFERENCES_CHANGED_NOTE : null,
           ...(showsEarlierRun ? { jobRunId: null } : {}),
         };
       });

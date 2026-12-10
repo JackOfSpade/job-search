@@ -349,7 +349,7 @@ export default [
       const renderer = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       // Every scrape prepares its member through one function now (shared with the Coordinator).
       const prep = readFileSync(new URL('../../shared/src/utils/jobSearchRunPrep.js', import.meta.url), 'utf8');
-      assert(prep.includes('roleLockMatchesBrief(data, careerSnapshotId)')
+      assert(prep.includes('roleLockMatchesPreferences(lockSource, careerSnapshotId)')
         && prep.includes('queryCareerSnapshotId: careerSnapshotId')
         && prep.includes('careerDerivedSnapshotId: careerSnapshotId'),
       'the shared run preparation must persist exact snapshot metadata for reusable role and query/location artifacts');

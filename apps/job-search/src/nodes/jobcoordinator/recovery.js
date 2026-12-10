@@ -1,12 +1,12 @@
 /**
  * Recovery of a Coordinator run, as pure functions: whether a saved run is
  * the Coordinator's own and still open, which frozen members it resumes with,
- * whether a member's brief has moved since, and what a quit does to the card.
+ * whether a member's Search Preferences have changed since, and what a quit does to the card.
  * The React side lives in useCoordinatorRun.js.
  */
 import { coordinatorRunIdentity, buildCoordinatorSearchPayload } from './memberSnapshot.js';
 
-export const COORDINATOR_BRIEF_CHANGED_NOTE = 'Resumed with the briefs from when this run started.';
+export const COORDINATOR_PREFERENCES_CHANGED_NOTE = 'Resumed with the Search Preferences from when this run started.';
 
 /** A peek result that is this Coordinator's own unfinished run. */
 export function isOwnIncompleteOffer(offer, coordinatorId) {
@@ -24,8 +24,8 @@ export function frozenResumeMembers(offer, node) {
   return Array.isArray(node?.memberSnapshots) ? node.memberSnapshots : [];
 }
 
-/** Members whose brief now differs from the one the run froze (or that are gone). */
-export function changedBriefMemberIds(snapshots, getMemberData) {
+/** Members whose Search Preferences now differ from those the run froze (or that are gone). */
+export function changedPreferencesMemberIds(snapshots, getMemberData) {
   const changed = [];
   for (const snapshot of Array.isArray(snapshots) ? snapshots : []) {
     const live = getMemberData(snapshot.memberId);

@@ -8,7 +8,7 @@
 //   (a) PAYLOAD   the search payload a one-member Coordinator builds equals the frozen payload.
 //   (b) MAIN      the search handler over a stubbed network: listings delivered, drops, and the
 //                 seen-history the run leaves for the next one.
-//   (c) LATER     a second run (different clock, cooldown, edited brief) on the history the first left.
+//   (c) LATER     a second run (different clock, cooldown, edited preferences) on the history the first left.
 //   (d) BOARD     the stream feeds the real Board intake: cards, scores, verdicts, member box.
 //
 // Seams (what is real, what is stubbed):
@@ -318,7 +318,7 @@ const RUNS = [
     queries: ['data analyst', 'business analyst'],
     data: (snapshotId) => nodeData(snapshotId, { jobPreferences: 'data and business analyst roles', enabledSourceIds: ['dice', 'remoteok', 'linkedin'], searchLocation: PLACE, preferredLocation: PLACE }),
   },
-  { // the second run: due again for LinkedIn only, the brief edited
+  { // the second run: due again for LinkedIn only, the preferences edited
     brief: 'business analyst roles, no senior',
     titles: ['Business Analyst'],
     queries: ['business analyst'],
@@ -417,7 +417,7 @@ async function runSearch(world, route, runNumber) {
 }
 
 // The Board: the real state machine over the real stream, with the AI steps replaced by functions
-// that read exactly what the production steps read (the run's brief and plan). The seen-history
+// that read exactly what the production steps read (the run's preferences and plan). The seen-history
 // loaders are the real ones (boardSeenLoaders); only recordJudged is mirrored (see the pinned fragment).
 function boardDeps(world, route) {
   const { canvasFilePath } = world.routes[route];
@@ -644,12 +644,12 @@ export default [
     },
   },
   {
-    name: 'solo equivalence (a): second run with cooldown, carried-over state and an unchanged brief',
+    name: 'solo equivalence (a): second run with cooldown, carried-over state and unchanged preferences',
     async run() {
       const snapshot = 'a'.repeat(64);
       const data = nodeData(snapshot, second());
-      const { payload } = await assertPayloadGolden('second run, same brief', data, prepFor(data), 'payload-second-run-same-brief');
-      // The platform finished 2 hours ago is out of the run; what blocked runs left is carried; reads survive the same brief.
+      const { payload } = await assertPayloadGolden('second run, same preferences', data, prepFor(data), 'payload-second-run-same-brief');
+      // The platform finished 2 hours ago is out of the run; what blocked runs left is carried; reads survive the same preferences.
       assert.equal(payload.enabledSourceIds.includes('remoteok'), false);
       assert.deepEqual(payload.sourceOwedKeys.google, ['google:7']);
       assert.deepEqual(payload.sourceReadKeys.dice, ['dice:9', 'dice:10']);
@@ -657,12 +657,12 @@ export default [
     },
   },
   {
-    name: 'solo equivalence (a): second run after the brief is edited drops the reads judged under the old brief',
+    name: 'solo equivalence (a): second run after the preferences are edited drops the reads judged under the old preferences',
     async run() {
       const snapshot = 'a'.repeat(64);
       const data = nodeData(snapshot, { ...second(), jobPreferences: 'business analyst roles, no senior' });
-      const { payload } = await assertPayloadGolden('second run, edited brief', data, prepFor(data, { plan: { version: 1, titles: ['Business Analyst'] }, flatQueries: ['business analyst'] }), 'payload-second-run-edited-brief');
-      assert.equal(payload.sourceReadKeys.dice, undefined, 'reads are reused only under the brief that judged them');
+      const { payload } = await assertPayloadGolden('second run, edited preferences', data, prepFor(data, { plan: { version: 1, titles: ['Business Analyst'] }, flatQueries: ['business analyst'] }), 'payload-second-run-edited-brief');
+      assert.equal(payload.sourceReadKeys.dice, undefined, 'reads are reused only under the preferences that judged them');
       assert.equal(payload.sourceReadKeys.indeed, undefined);
     },
   },
@@ -722,7 +722,7 @@ export default [
         const cards = new Map(readGolden(`world-run-${RUNS.length}`).board);
         const stateOf = state => [...cards].filter(([, card]) => card.state === state).map(([key]) => key.split('/').pop()).sort();
         assert.deepEqual(stateOf('scored'), ['101', '105', '106', '107', '108', '109', '111', '114', 'd1', 'd3', 'd5', 'r1', 'r2', 'r5'].sort());
-        assert.deepEqual(stateOf('filtered'), ['110'], 'the second brief rules out the senior role');
+        assert.deepEqual(stateOf('filtered'), ['110'], 'the second preferences rules out the senior role');
         assert.deepEqual(stateOf('dropped'), ['102'], 'the wrong role');
       } finally { await world.cleanup(); }
     },

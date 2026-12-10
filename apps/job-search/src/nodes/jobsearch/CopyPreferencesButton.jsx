@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { copyText } from '../../../../../shared/src/utils/copyText.js';
 
-export function CopyBriefButton({ brief }) {
+export function CopyPreferencesButton({ text: value }) {
   const [state, setState] = useState('idle');
   const resetTimerRef = useRef(null);
   useEffect(() => () => clearTimeout(resetTimerRef.current), []);
-  const text = typeof brief === 'string' ? brief.trim() : '';
+  const text = typeof value === 'string' ? value.trim() : '';
   if (!text) return null;
   const copy = async (event) => {
     event.preventDefault();

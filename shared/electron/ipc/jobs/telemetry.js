@@ -779,7 +779,7 @@ export function recordJobSourceProgress(payload = {}, { updatePipeline = true, e
   if (expectedNodeId && jobsTelemetry.nodeId && expectedNodeId !== jobsTelemetry.nodeId) return false;
   // Source-card actions may finish after Reset starts a replacement pipeline.
   // A run-tagged event is never allowed to mutate that replacement's report,
-  // including the brief preparing state before it has received a run token.
+  // including the preferences preparing state before it has received a run token.
   if (payload.jobRunId && payload.jobRunId !== jobsTelemetry.pipeline?.runId) return false;
 
   if (!jobsTelemetry.sourceEventsT0) jobsTelemetry.sourceEventsT0 = Date.now();

@@ -1,7 +1,7 @@
 /**
  * Match tabs: small coloured tabs that stick out past a node's right edge, near
  * the top-right, like bookmark tabs.
- * A Job Board card shows one per Coordinator member brief it passed (at most
+ * A Job Board card shows one per Coordinator member it passed (at most
  * MATCH_TAB_LIMIT, then a "+N" tab whose hover lists them all); a Job Search
  * module in a Coordinator shows its own one, the same shape, as the legend.
  * Only the "+N" tab has a hover. See shared/src/utils/matchTabs.js.

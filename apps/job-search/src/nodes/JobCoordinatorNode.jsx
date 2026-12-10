@@ -1,7 +1,7 @@
 /**
  * Job Search Coordinator: runs the Job Searches connected to it as one search.
  * One lane turn, one scrape of the union of their queries, platforms and
- * windows, and the Job Board judges each listing by every member's own brief.
+ * windows, and the Job Board judges each listing by every member's own preferences.
  * It owns the run (source cards, staging, stream, recovery) under its own id and
  * exposes the same owner fields a Job Search card does, so the source cards work
  * unchanged. See docs/job-search-coordinator-design.md.

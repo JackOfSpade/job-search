@@ -1,4 +1,5 @@
-import { CopyBriefButton } from './CopyBriefButton';
+import { AiWrittenMark } from './AiWrittenMark';
+import { CopyPreferencesButton } from './CopyPreferencesButton';
 import React, { useState } from 'react';
 import { LiveCareerCompilationProgress } from '../../../../../shared/src/components/CareerCompilationProgress';
 import { LayoutGrid } from 'lucide-react';
@@ -28,10 +29,10 @@ const SETTING_CONTROL_LABELS = {
   enabledSourceIds: 'Job platforms',
 };
 
-// Renders the locked Search Brief plan's advisory fields — `settingConflicts`
-// (brief prose that restates structured/automatic behavior, e.g.
+// Renders the locked Search Preferences plan's advisory fields — `settingConflicts`
+// (preferences prose that restates structured/automatic behavior, e.g.
 // "LOCATION: Toronto only" while the structured Search location says Denver)
-// and `warnings` (ambiguity/self-contradiction within the brief itself).
+// and `warnings` (ambiguity/self-contradiction within the preferences themselves).
 // Both are pure advisory: they never block, cancel, or retry a search, which
 // is why this is styled as a neutral amber advisory rather than HubErrorBanner's
 // red "alert" — a failed run is a different, more urgent thing than "you may
@@ -41,7 +42,7 @@ const SETTING_CONTROL_LABELS = {
 // empty/draft state) share one implementation instead of two copies that can
 // drift — these advisories matter MOST before the first run, since every
 // setting they'd help you catch freezes the moment that run starts.
-export function SearchBriefAdvisories({ searchBriefPlan, completedLocked = false }) {
+export function SearchPreferencesAdvisories({ searchBriefPlan, completedLocked = false }) {
   const settingConflicts = Array.isArray(searchBriefPlan?.settingConflicts)
     ? searchBriefPlan.settingConflicts
     : [];
@@ -51,7 +52,7 @@ export function SearchBriefAdvisories({ searchBriefPlan, completedLocked = false
   if (completedLocked) {
     return (
       <div className="rounded-md border border-white/10 bg-white/[0.025] px-2 py-1.5 text-[9px] leading-snug text-white/45">
-        <p className="font-medium text-white/60">Original brief notes</p>
+        <p className="font-medium text-white/60">Original preferences notes</p>
         <ul className="mt-1 space-y-1">
           {settingConflicts.map((conflict, index) => (
             <li key={`${conflict.setting}-${index}`}>
@@ -78,7 +79,7 @@ export function SearchBriefAdvisories({ searchBriefPlan, completedLocked = false
           className="rounded-md border border-amber-400/25 bg-amber-400/5 px-2 py-1.5 text-[9px] leading-snug text-amber-100/80"
         >
           <p className="font-medium text-amber-200/85 mb-1">
-            Brief may conflict with search behavior
+            Search Preferences may conflict with search behavior
           </p>
           <ul className="space-y-1">
             {settingConflicts.map((conflict, index) => (
@@ -98,7 +99,7 @@ export function SearchBriefAdvisories({ searchBriefPlan, completedLocked = false
           </ul>
         </div>
       )}
-      {/* Warnings are ambiguity observed WITHIN the brief, not tied to any
+      {/* Warnings are ambiguity observed WITHIN the preferences, not tied to any
           control — kept visually secondary (dimmer, no bold header, grouped
           under the conflicts) since it's the less actionable of the two. */}
       {warnings.length > 0 && (
@@ -170,16 +171,18 @@ export function JobSearchDoneState({
   setSearchLocation,
   remoteResidences,
   setRemoteResidence,
-  // Search Brief — free text the AI reads to determine which roles to
+  // Search Preferences — free text the AI reads to determine which roles to
   // search plus directions, preferences, and deal-breakers. Field/prop name
   // stays `jobPreferences` (wire-compatible with the backend and IPC arg);
   // only the user-facing label changed. Surfaces on the done state so the
   // user can tweak it before re-running without going back to empty state.
   jobPreferences = '',
   setJobPreferences,
+  // True while the box holds the AI's untouched Search Preferences.
+  preferencesAiWritten = false,
   // SETTINGS LOCKING: the durable, once-ever resolved role list (data.resolvedRoles
-  // on the hub). Non-empty means the brief has been resolved and EVERY
-  // user-configurable setting on this hub — brief, location, remote
+  // on the hub). Non-empty means the preferences have been resolved and EVERY
+  // user-configurable setting on this hub — preferences, location, remote
   // residences, depth, and platforms — is now PERMANENTLY
   // read-only, so a re-scan reproduces the exact same search. This is
   // distinct from `locked` above, which is the hub's transient "busy right
@@ -467,13 +470,13 @@ export function JobSearchDoneState({
           onPointerDown={(e) => e.stopPropagation()}
         >
           <summary className="cursor-pointer text-[9px] text-white/45">
-            Search setup{settingsFrozen ? ' · brief editable' : ''}
+            Search setup{settingsFrozen ? ' · preferences editable' : ''}
           </summary>
           <div className="mt-1.5 flex flex-col items-stretch gap-1.5">
           <label className="flex flex-col gap-1 text-[10px] text-white/40">
             <span className="flex items-center justify-between gap-2">
-              <span>Search Brief</span>
-              <CopyBriefButton brief={jobPreferences} />
+              <span className="flex items-center gap-1.5">Search Preferences<AiWrittenMark show={preferencesAiWritten} /></span>
+              <CopyPreferencesButton text={jobPreferences} />
             </span>
             <textarea
               data-native-undo="true"
@@ -484,7 +487,7 @@ export function JobSearchDoneState({
               className="w-full resize-y px-2 bg-white/5 border border-white/10 rounded text-white/70 text-[10px] py-1 focus:outline-none focus:border-purple-400/50 placeholder:text-white/25 leading-snug disabled:cursor-not-allowed disabled:opacity-50"
             />
             {/* A role list is refreshed when saved jobs are re-evaluated. An
-                empty brief intentionally produces no search titles. */}
+                empty preferences intentionally produces no search titles. */}
             {settingsFrozen && (
               <p className="text-[9px] leading-snug text-emerald-300/55">
                 {resolvedRoles.length > 0
@@ -492,7 +495,7 @@ export function JobSearchDoneState({
                   : 'No specific roles are saved, so searches are not narrowed to a role list.'}
               </p>
             )}
-            <SearchBriefAdvisories searchBriefPlan={searchBriefPlan} completedLocked={settingsFrozen} />
+            <SearchPreferencesAdvisories searchBriefPlan={searchBriefPlan} completedLocked={settingsFrozen} />
             {normalizedTitleOperatorWarnings.length > 0 && (
               <div className="rounded-md border border-white/10 bg-white/[0.025] px-2 py-1.5 text-[9px] leading-snug text-white/45">
                 <p className="font-medium text-white/60">Saved search-title note</p>

@@ -1,6 +1,6 @@
 /**
  * Pure planning helpers for a Job Search Coordinator run: one scrape for
- * several member Job Searches, each judged by its own brief.
+ * several member Job Searches, each judged by its own Search Preferences.
  * See docs/job-search-coordinator-design.md and docs/job-search-coordinator-contract.md.
  *
  * Used by the renderer (to build the run) and the main process (to check it),
@@ -147,7 +147,7 @@ export function memberRunInputs(members) {
     out[member.memberId] = {
       jobPreferences: typeof member.jobPreferences === 'string' ? member.jobPreferences : '',
       // A solo run's run-started record always carries a plan object (normalizeJobPreferencePlan), so the Board
-      // never interprets the brief again; a valid empty plan reaches the Board as an empty plan, never as null.
+      // never interprets the preferences again; a valid empty plan reaches the Board as an empty plan, never as null.
       jobPreferencePlan: planObject(member.jobPreferencePlan) || planObject(member.jobPreferencesInterpretation) || emptyMemberPlan(),
       careerSnapshotId: typeof member.careerSnapshotId === 'string' ? member.careerSnapshotId : null,
       canonicalLocation: typeof member.canonicalLocation === 'string' ? member.canonicalLocation : '',

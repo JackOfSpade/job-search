@@ -8,9 +8,11 @@ import {
   deriveSearchTitles,
   hasResolvedRoleLock,
   initialJobSearchLookbackDays,
+  needsAiSearchPreferences,
   normalizeResumeProfileFingerprint,
   prepareMemberRun,
-  roleLockMatchesBrief,
+  roleLockMatchesPreferences,
+  searchPreferencesAuthor,
   terminalFinalizationError,
   terminalResultDisposition,
 } from '../../shared/src/utils/jobSearchRunPrep.js';
@@ -32,8 +34,8 @@ import {
 } from '../../apps/job-search/src/nodes/jobcoordinator/coverage.js';
 import {
   buildResumePayload,
-  changedBriefMemberIds,
-  COORDINATOR_BRIEF_CHANGED_NOTE,
+  changedPreferencesMemberIds,
+  COORDINATOR_PREFERENCES_CHANGED_NOTE,
   coordinatorQuitDisposition,
   frozenResumeMembers,
   isOwnIncompleteOffer,
@@ -77,7 +79,7 @@ function fakeApi(overrides = {}) {
     calls,
     resolveSearchRoles: async (args) => { calls.push(['resolveSearchRoles', args]); return { success: true, plan: { titles: ['Data Analyst', 'BI Analyst'] }, roleAudit: { ok: 1 } }; },
     resolveJobSearchLocation: async (args) => { calls.push(['resolveJobSearchLocation', args]); return { success: true, canonicalLocation: 'Toronto, ON', canonicalCountry: 'Canada' }; },
-    generateJobQueries: async (args) => { calls.push(['generateJobQueries', args]); return { success: true, queries: { targetRoleQueries: ['Analyst'] }, queryModel: { m: 1 }, canonicalLocation: 'Toronto, ON', canonicalCountry: 'Canada' }; },
+    draftSearchPreferences: async (args) => { calls.push(['draftSearchPreferences', args]); return { success: true, jobPreferences: 'Senior data analyst roles in healthcare.' }; },
     ...overrides,
   };
   return api;
@@ -113,9 +115,9 @@ export default [
       assert.equal(hasResolvedRoleLock({ resolvedRolesMeta: {} }), true);
       assert.equal(hasResolvedRoleLock({ resolvedRoles: [] }), false);
       const locked = { jobPreferences: ' brief ', resolvedRolesMeta: { briefFingerprint: 'brief', careerSnapshotId: A } };
-      assert.equal(roleLockMatchesBrief(locked, A), true);
-      assert.equal(roleLockMatchesBrief(locked, B), false);
-      assert.equal(roleLockMatchesBrief({ ...locked, jobPreferences: 'other' }, A), false);
+      assert.equal(roleLockMatchesPreferences(locked, A), true);
+      assert.equal(roleLockMatchesPreferences(locked, B), false);
+      assert.equal(roleLockMatchesPreferences({ ...locked, jobPreferences: 'other' }, A), false);
       assert.equal(careerDerivedStateMatches({ careerDerivedSnapshotId: A }, A), true);
       assert.equal(normalizeResumeProfileFingerprint(` ${FP} `), FP);
       assert.equal(normalizeResumeProfileFingerprint('short'), '');
@@ -132,7 +134,7 @@ export default [
     async run() {
       const source = fs.readFileSync('apps/job-search/src/nodes/JobSearchNode.jsx', 'utf8');
       assert.ok(source.includes("shared/src/utils/jobSearchRunPrep'"));
-      for (const name of ['deriveSearchTitles', 'roleLockMatchesBrief', 'careerDerivedStateMatches', 'hasResolvedRoleLock',
+      for (const name of ['deriveSearchTitles', 'roleLockMatchesPreferences', 'careerDerivedStateMatches', 'hasResolvedRoleLock',
         'initialJobSearchLookbackDays', 'nextJobSearchWindow', 'createManualAiRunId', 'normalizeResumeProfileFingerprint',
         'terminalFinalizationError', 'terminalResultDisposition']) {
         assert.ok(!source.includes(`function ${name}(`), `${name} must live in jobSearchRunPrep.js`);
@@ -140,7 +142,7 @@ export default [
     },
   },
   {
-    name: 'member prep: an unlocked brief resolves roles under the MEMBER id, then searches the titles with no query-generation call',
+    name: 'member prep: an unlocked preferences resolve roles under the MEMBER id, then searches the titles with no query-generation call',
     async run() {
       const api = fakeApi();
       const out = await prepareMemberRun(prepArgs(memberData(), api));
@@ -176,17 +178,65 @@ export default [
     },
   },
   {
-    name: 'member prep: a plan with no titles generates queries, and cancellation or a replaced snapshot stops it',
+    name: 'member prep: a plan with no titles fails loudly, and cancellation or a replaced snapshot stops it',
     async run() {
       const api = fakeApi({ resolveSearchRoles: async () => ({ success: true, plan: { titles: [] }, roleAudit: null }) });
-      const out = await prepareMemberRun(prepArgs(memberData(), api));
-      assert.equal(out.titles.length, 0);
-      assert.deepEqual(out.flatQueries, ['Analyst']);
+      await assert.rejects(prepareMemberRun(prepArgs(memberData(), api)), /No roles were resolved/);
+      assert.ok(!api.calls.some(([name]) => name === 'generateJobQueries'), 'there is no exploratory query call');
       const cancelled = await prepareMemberRun(prepArgs(memberData(), fakeApi(), { isCancelled: () => true }));
       assert.deepEqual(cancelled, { cancelled: true });
       const superseded = await prepareMemberRun(prepArgs(memberData(), fakeApi(), { isCurrent: () => false }));
       assert.deepEqual(superseded, { superseded: true });
       await assert.rejects(prepareMemberRun(prepArgs(memberData(), fakeApi({ resolveSearchRoles: async () => ({ success: false, error: 'nope' }) }))), /nope/);
+    },
+  },
+  {
+    name: 'member prep: empty Search Preferences are written by the AI, put in the box, and resolved as AI-written',
+    async run() {
+      const api = fakeApi();
+      const out = await prepareMemberRun(prepArgs(memberData({ jobPreferences: '' }), api));
+      const names = api.calls.map(([name]) => name);
+      assert.ok(names.indexOf('draftSearchPreferences') >= 0 && names.indexOf('draftSearchPreferences') < names.indexOf('resolveSearchRoles'));
+      const resolveArgs = api.calls.find(([name]) => name === 'resolveSearchRoles')[1];
+      assert.equal(resolveArgs.jobPreferences, 'Senior data analyst roles in healthcare.');
+      assert.equal(resolveArgs.preferencesAuthor, 'ai');
+      assert.equal(out.memberPatch.jobPreferences, 'Senior data analyst roles in healthcare.');
+      assert.deepEqual(
+        { text: out.memberPatch.aiSearchPreferences.text, careerSnapshotId: out.memberPatch.aiSearchPreferences.careerSnapshotId },
+        { text: 'Senior data analyst roles in healthcare.', careerSnapshotId: A },
+      );
+      assert.equal(out.memberPatch.resolvedRolesMeta.briefFingerprint, 'Senior data analyst roles in healthcare.');
+      assert.equal(searchPreferencesAuthor(out.memberPatch), 'ai');
+      assert.deepEqual(out.titles, ['Data Analyst', 'BI Analyst']);
+
+      // Typed preferences never call the writer and resolve as the user's.
+      const typed = fakeApi();
+      await prepareMemberRun(prepArgs(memberData(), typed));
+      assert.ok(!typed.calls.some(([name]) => name === 'draftSearchPreferences'));
+      assert.equal(typed.calls.find(([name]) => name === 'resolveSearchRoles')[1].preferencesAuthor, 'user');
+
+      await assert.rejects(prepareMemberRun(prepArgs(memberData({ jobPreferences: '' }), fakeApi({ draftSearchPreferences: undefined }))), /Restart the app/);
+      await assert.rejects(prepareMemberRun(prepArgs(memberData({ jobPreferences: '' }), fakeApi({ draftSearchPreferences: async () => ({ success: false, error: 'draft failed' }) }))), /draft failed/);
+    },
+  },
+  {
+    name: 'AI-written Search Preferences: an edit makes them the user\'s; untouched text is rewritten for new career data',
+    async run() {
+      const ai = { jobPreferences: 'Data roles.', aiSearchPreferences: { text: 'Data roles.', careerSnapshotId: A } };
+      assert.equal(searchPreferencesAuthor(ai), 'ai');
+      assert.equal(searchPreferencesAuthor({ ...ai, jobPreferences: '  Data roles.  ' }), 'ai', 'surrounding whitespace is not an edit');
+      assert.equal(searchPreferencesAuthor({ ...ai, jobPreferences: 'Data roles. Remote.' }), 'user');
+      assert.equal(searchPreferencesAuthor({ jobPreferences: 'Data roles.' }), 'user');
+      assert.equal(searchPreferencesAuthor({ ...ai, jobPreferences: '' }), 'user');
+      assert.equal(needsAiSearchPreferences({ jobPreferences: '' }, A), true);
+      assert.equal(needsAiSearchPreferences(ai, A), false);
+      assert.equal(needsAiSearchPreferences(ai, B), true, 'untouched AI text from older career data is rewritten');
+      assert.equal(needsAiSearchPreferences({ ...ai, jobPreferences: 'Data roles. Remote.' }, B), false, 'edited text is never replaced');
+
+      const api = fakeApi();
+      const out = await prepareMemberRun(prepArgs(memberData({ ...ai, careerSnapshotId: B }), api, { careerSnapshotId: B }));
+      assert.ok(api.calls.some(([name]) => name === 'draftSearchPreferences'));
+      assert.equal(out.memberPatch.aiSearchPreferences.careerSnapshotId, B);
     },
   },
   {
@@ -394,13 +444,13 @@ export default [
     },
   },
   {
-    name: 'recovery: a member brief that moved since the run began is reported, and the note text is the design\'s',
+    name: 'recovery: a member whose Search Preferences changed since the run began is reported, and the note text is the design\'s',
     async run() {
       const snapshots = [{ memberId: 'm1', jobPreferences: 'data roles' }, { memberId: 'm2', jobPreferences: 'nurse' }, { memberId: 'm3', jobPreferences: '' }];
       const live = { m1: { jobPreferences: ' data roles ' }, m2: { jobPreferences: 'nurse, night shift' }, m3: { jobPreferences: undefined } };
-      assert.deepEqual(changedBriefMemberIds(snapshots, id => live[id]), ['m2']);
-      assert.deepEqual(changedBriefMemberIds([{ memberId: 'gone', jobPreferences: 'x' }], () => undefined), ['gone']);
-      assert.equal(COORDINATOR_BRIEF_CHANGED_NOTE, 'Resumed with the briefs from when this run started.');
+      assert.deepEqual(changedPreferencesMemberIds(snapshots, id => live[id]), ['m2']);
+      assert.deepEqual(changedPreferencesMemberIds([{ memberId: 'gone', jobPreferences: 'x' }], () => undefined), ['gone']);
+      assert.equal(COORDINATOR_PREFERENCES_CHANGED_NOTE, 'Resumed with the Search Preferences from when this run started.');
     },
   },
   {
@@ -503,8 +553,8 @@ export default [
       assert.equal(view.totalLine, 'Total: ≈ 50 min saved');
       assert.deepEqual(view.extraDetailLines, ['Glassdoor: 5 extra detail panels ≈ 3 min']);
       assert.equal(view.extraAiLine, 'Up to 12 extra title checks');
-      assert.deepEqual(view.extraCoverageLines, ["Analyst · Toronto: 3 extra matches from the other briefs' queries"]);
-      assert.equal(view.overlapLine, '25% of matched listings matched two or more briefs');
+      assert.deepEqual(view.extraCoverageLines, ["Analyst · Toronto: 3 extra matches from the other searches' queries"]);
+      assert.equal(view.overlapLine, '25% of matched listings matched two or more searches');
       assert.equal(view.hint, SAVINGS_HINT_TEXT);
       assert.deepEqual(view.caveats, ['Estimate only.']);
       const net = buildSavingsView({ platforms: { indeed: { resultsPagesActual: 0, resultsPagesSolo: 0, detailActual: 10, detailSolo: 0, secondsPerDetail: 60 } } });
@@ -937,7 +987,7 @@ export default [
       assert.equal(describeLaneWait({ snapshot: queue.getSnapshot(), nodeId: 'c1', getNode }), null, 'the holder is not waiting');
       assert.equal(laneWaitText(null), 'Waiting to run...');
       assert.equal(laneWaitText({ position: 2, holderLabel: null }), 'Waiting to run · position 2');
-      // A Job Search holder is named by its brief; an unknown node by the queue entry's own label.
+      // A Job Search holder is named by its preferences; an unknown node by the queue entry's own label.
       const jobSearchHolder = describeLaneWait({ snapshot: { lanes: { 'job-search': { active: { nodeId: 'h1', label: 'Scan' }, queued: [{ nodeId: 'c2', position: 3 }] } } }, nodeId: 'c2', getNode });
       assert.equal(jobSearchHolder.holderLabel, 'Nurse · Ottawa');
       assert.equal(jobSearchHolder.holderIsCoordinator, false);

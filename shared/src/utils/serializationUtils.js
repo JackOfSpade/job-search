@@ -348,23 +348,23 @@ export function migrateRetiredBatchScoringState(nodes) {
 }
 
 /**
- * Fold a saved `targetRole` into the search brief (v8).
+ * Fold a saved `targetRole` into the search preferences (v8).
  *
  * Phase B merges the Job Search module's two free-text inputs into one: the
  * standalone "Target role" box is deleted outright, and the "Job
- * Preferences" textarea — renamed "Search Brief" — becomes the SOLE input
+ * Preferences" textarea — renamed "Search Preferences" — becomes the SOLE input
  * the AI reads to decide which roles to search. An old canvas can still
  * carry `data.targetRole` from before the merge. Simply dropping it on load
  * would silently stop searching the role the user had explicitly pinned, so
- * instead it is folded INTO the brief as a clearly-labelled "Target role:"
- * line. That phrasing matters, not just the value: the brief interpreter
+ * instead it is folded INTO the preferences as a clearly-labelled "Target role:"
+ * line. That phrasing matters, not just the value: the preferences interpreter
  * (and the post-search pinned-title gate downstream) reads an explicitly
- * named title from the brief the same way it would read one the user typed
+ * named title from the preferences the same way it would read one the user typed
  * directly, so the migrated search keeps searching exactly that role rather
  * than treating it as loose direction the AI might reinterpret. Any existing
- * brief text is preserved beneath it, on its own paragraph — never replaced.
+ * preferences text is preserved beneath it, on its own paragraph — never replaced.
  */
-export function migrateMergedTargetRoleIntoBrief(nodes) {
+export function migrateMergedTargetRoleIntoPreferences(nodes) {
   if (!Array.isArray(nodes)) return nodes;
   let changed = false;
   const out = nodes.map(n => {
@@ -378,9 +378,9 @@ export function migrateMergedTargetRoleIntoBrief(nodes) {
     if (!role) return n;
     changed = true;
     const { targetRole: _retired, ...rest } = d;
-    const existingBrief = typeof rest.jobPreferences === 'string' ? rest.jobPreferences.trim() : '';
-    rest.jobPreferences = existingBrief
-      ? `Target role: ${role}\n\n${existingBrief}`
+    const existingPreferences = typeof rest.jobPreferences === 'string' ? rest.jobPreferences.trim() : '';
+    rest.jobPreferences = existingPreferences
+      ? `Target role: ${role}\n\n${existingPreferences}`
       : `Target role: ${role}`;
     return { ...n, data: rest };
   });
@@ -393,7 +393,7 @@ export function migrateMergedTargetRoleIntoBrief(nodes) {
  * created under the old 'brief' mode (v9).
  *
  * Phase C deletes the two-mode design entirely: the AI always determines the
- * roles now, even when the brief names explicit titles (it keeps them
+ * roles now, even when the preferences name explicit titles (it keeps them
  * verbatim within its own list and expands around them — see
  * jobPreferences.js / aiSchemas.js). `titleSource` ('brief' vs 'generated')
  * no longer means anything and must not linger on a saved plan. It can be
@@ -481,7 +481,7 @@ export function migrateJobHubTitleSourceSingleMode(nodes) {
       // this migration a no-op in practice:
       //
       //  - `queries`/`queryCacheKey` are the QUERY BUNDLE built from the old
-      //    narrow titles, and buildQueryCacheKey is keyed on the raw brief text
+      //    narrow titles, and buildQueryCacheKey is keyed on the raw preferences text
       //    + résumé fingerprint + location — none of which this migration
       //    changes. So the re-resolution would run, lock a correctly expanded
       //    role list, display it, and then the run would reuse the stale
@@ -489,7 +489,7 @@ export function migrateJobHubTitleSourceSingleMode(nodes) {
       //    the outcome the migration exists to prevent.
       //  - `searchBriefPlan` seeds `jobPreferencesInterpretation` BEFORE the
       //    lock is consulted (JobSearchNode.jsx ~3943), and leaves
-      //    SearchBriefAdvisories rendering advisories from a dead resolution.
+      //    SearchPreferencesAdvisories rendering advisories from a dead resolution.
       //  - the `pending*` plan mirrors are read UNCONDITIONALLY (no lock check)
       //    when a hub paused in `sources-ready` is resumed via Solve/Skip, and
       //    those fields deliberately survive a save in that state — so a paused
@@ -649,7 +649,7 @@ const MIGRATIONS = [
   { version: 5, name: 'jobhub-stranded-input-lock', migrate: migrateStaleJobHubInputLock, selfRecursive: false },
   { version: 6, name: 'jobhub-interrupted-results→done', migrate: migrateInterruptedJobHubResults, selfRecursive: false },
   { version: 7, name: 'jobhub-retired-batch-scoring',    migrate: migrateRetiredBatchScoringState, selfRecursive: false },
-  { version: 8, name: 'targetRole→search-brief',         migrate: migrateMergedTargetRoleIntoBrief, selfRecursive: false },
+  { version: 8, name: 'targetRole→search-brief',         migrate: migrateMergedTargetRoleIntoPreferences, selfRecursive: false },
   { version: 9, name: 'jobhub-titlesource→single-mode',  migrate: migrateJobHubTitleSourceSingleMode, selfRecursive: false },
   { version: 10, name: 'jobboard-location-consolidation', migrate: migrateConsolidateBoardLocations, selfRecursive: false },
   { version: 11, name: 'jobcard-unscored-placeholder-status', migrate: migrateUnscoredPlaceholderStatus, selfRecursive: false },

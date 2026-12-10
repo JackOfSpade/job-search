@@ -75,7 +75,7 @@ function findJobHubs(value, hubId, found = [], seen = new WeakSet()) {
   return found;
 }
 
-function normalizedBrief(data) {
+function normalizedPreferences(data) {
   const candidates = [data?.jobPreferences, data?.activeJobPreferences];
   return candidates.find(value => typeof value === 'string' && value.trim()) || '';
 }
@@ -123,7 +123,7 @@ function jobSidecarRecommendations(canvasPath, hubId) {
 }
 
 function clearTransientAccidentalRunUi(data) {
-  // Keep durable corpus, profile, brief, prior result metadata, and all
+  // Keep durable corpus, profile, preferences, prior result metadata, and all
   // collection evidence. These are renderer-only in-flight affordances that
   // would otherwise make a restored copy look as though the accidental scrape
   // were still active.
@@ -163,8 +163,8 @@ export function buildPausedReanalysisRestore(canvas, {
     || Object.keys(data.resumeProfile).length === 0) {
     throw new Error('The matching jobhub has no usable saved resumeProfile.');
   }
-  if (!normalizedBrief(data)) {
-    throw new Error('The matching jobhub has no saved Search Brief (jobPreferences or activeJobPreferences).');
+  if (!normalizedPreferences(data)) {
+    throw new Error('The matching jobhub has no saved Search Preferences (jobPreferences or activeJobPreferences).');
   }
   if (data.manualAiResume && !data.manualAiResume.retirementPending) {
     throw new Error('The matching jobhub already has a saved manual-AI recovery marker; refusing to replace it.');
@@ -179,7 +179,7 @@ export function buildPausedReanalysisRestore(canvas, {
   clearTransientAccidentalRunUi(data);
   data.hubState = 'done';
   // The retained pool is the complete downstream universe, while this
-  // particular paused run was filtered by its new brief before any score rows
+  // particular paused run was filtered by its new preferences before any score rows
   // could be emitted.  Restore that terminal presentation coherently: callers
   // should see a saved, preference-filtered result rather than an ambiguous
   // empty hub that could invite a fresh scrape.

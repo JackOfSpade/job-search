@@ -16,8 +16,8 @@
  *      role → dropped, ruled out → filtered;
  *   6. scored against the career data.
  *
- * A record from a Job Search Coordinator names its member briefs (`members`).
- * Steps 1-4 are shared; steps 5-6 run once per member brief, grouped so
+ * A record from a Job Search Coordinator names its members (`members`), each judged by its own Search Preferences.
+ * Steps 1-4 are shared; steps 5-6 run once per member, grouped so
  * members with the same titles, plan and career data are judged once, and each
  * distinct career snapshot scores a listing once. The row keeps every member's
  * verdict and takes the most useful state among them.
@@ -221,7 +221,7 @@ function connectedMembersMark(connected) {
 /**
  * @param {object}   args
  * @param {string[]} args.streamIds       the streams this Board reads (its connected Job Searches)
- * @param {string[]} [args.connectedMembers] the member briefs this Board is connected to; a Coordinator record is judged only for these. Null judges every member a record names.
+ * @param {string[]} [args.connectedMembers] the members this Board is connected to; a Coordinator record is judged only for these. Null judges every member a record names.
  * @param {object}   args.state           the Board's current record (loadBoardListingState)
  * @param {string[]} [args.deletedKeys]   listing keys the user deleted from this Board
  * @param {string}   [args.careerSnapshotId] the Board's own career data, when it has some; otherwise each
@@ -477,7 +477,7 @@ async function judgeListings(args) {
   const memberEntries = args.entries.filter(entry => Array.isArray(entry.members));
   const legacyEntries = args.entries.filter(entry => !Array.isArray(entry.members));
   const rows = [];
-  if (legacyEntries.length > 0) rows.push(...await judgeSingleBriefListings({ ...args, entries: legacyEntries }));
+  if (legacyEntries.length > 0) rows.push(...await judgeSingleSearchListings({ ...args, entries: legacyEntries }));
   if (memberEntries.length > 0) {
     const judgedRows = await judgeMemberListings({ ...args, entries: memberEntries });
     rows.push(...judgedRows);
@@ -486,7 +486,7 @@ async function judgeListings(args) {
   return rows;
 }
 
-async function judgeSingleBriefListings({ entries, streamId, counts, isDeleted, careerSnapshotId, deps, runFor, seenLoader }) {
+async function judgeSingleSearchListings({ entries, streamId, counts, isDeleted, careerSnapshotId, deps, runFor, seenLoader }) {
   const pending = entries.map(entry => ({ ...entry, state: null, reason: null }));
   const decide = (entry, nextState, reason = null) => {
     entry.state = nextState;
@@ -591,7 +591,7 @@ async function judgeSingleBriefListings({ entries, streamId, counts, isDeleted, 
 
 const MEMBER_DROP_REASONS = new Set(['country', 'window', 'platform', 'cap', 'read']);
 
-/** The member briefs a stream record names, or null for a single Job Search. */
+/** The members a stream record names, or null for a single Job Search. */
 function recordMemberOutcomes(record) {
   const members = record?.members;
   if (!members || typeof members !== 'object' || Array.isArray(members)) return null;
@@ -603,7 +603,7 @@ function recordMemberOutcomes(record) {
 }
 
 /**
- * The member briefs a Coordinator record covers. The search leaves out a member
+ * The members a Coordinator record covers. The search leaves out a member
  * that had nothing to say about a listing (and the whole field when none had),
  * so with the run's member list every member counts, named or not: an unnamed
  * one is judged by the Board. Without one the record's own list stands.
@@ -629,7 +629,7 @@ function verdictSettled(verdict, mark, runId = null) {
   return verdict.mark === mark;
 }
 
-/** The inputs one member brief is judged by. */
+/** The inputs one member's listings are judged by. */
 export function boardMemberRun(run, memberId) {
   const member = run?.members && typeof run.members === 'object' ? run.members[memberId] : null;
   return member && typeof member === 'object' ? member : (run || {});
@@ -663,8 +663,8 @@ function withoutJudgement(job) {
 }
 
 /**
- * Judge listings that name member briefs. Shared steps run once per listing;
- * the brief-dependent steps once per group of members that would get the
+ * Judge listings that name Coordinator members. Shared steps run once per listing;
+ * the preference-dependent steps once per group of members that would get the
  * same answer; scores once per distinct career snapshot.
  */
 async function judgeMemberListings({ entries, streamId, counts, isDeleted, careerSnapshotId: boardCareer, deps, runFor, seenLoader }) {
@@ -709,8 +709,8 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
     };
   };
 
-  // Group the brief-dependent work: same run, titles, plan, preferences and career data.
-  // Per-brief seen history: a member that already showed or judged this
+  // Group the preference-dependent work: same run, titles, plan, preferences and career data.
+  // Per-member seen history: a member that already showed or judged this
   // listing is not asked again (a legacy brief-less row was already applied above).
   const memberSeen = deps.loadMemberSeen ? await deps.loadMemberSeen() : null;
   const memberSnapshot = (memberId, memberRun) => ({ memberId, ...memberRun });
@@ -747,9 +747,9 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
       }
       if (unseen && !unseen.has(memberId)) {
         const seenVerdict = { ...verdictBase(item, memberRun), state: 'dropped', reason: 'seen' };
-        // Another brief has not seen the listing, so it is judged anyway: this brief is
-        // checked again too, so the card shows every brief it passes (its match tabs).
-        // A brief checked again never makes a card on its own (see the rows below).
+        // Another member has not seen the listing, so it is judged anyway: this member is
+        // checked again too, so the card shows every member it passes (its match tabs).
+        // A member checked again never makes a card on its own (see the rows below).
         if (unseen.size === 0) {
           item.verdicts[memberId] = seenVerdict;
           continue;
@@ -819,7 +819,7 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
     });
   }
 
-  // What depends on the listing itself is remembered per brief, so a later run
+  // What depends on the listing itself is remembered per member, so a later run
   // need not open it again for that member: a wrong role. A preference rule-out
   // is not: the listing may be edited, and solo never hides it either. The
   // caller records these once the batch's rows are saved.
@@ -872,9 +872,9 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
 }
 
 /**
- * Briefs that had already seen a listing are checked again only to show which
- * briefs a card passes. They never decide whether the listing becomes a card:
- * unless the briefs that had not seen it keep it (scored, or kept unscored),
+ * Members that had already seen a listing are checked again only to show which
+ * members a card passes. They never decide whether the listing becomes a card:
+ * unless the members that had not seen it keep it (scored, or kept unscored),
  * each goes back to `dropped: seen`, as it was before.
  */
 function restoreSeenRechecks(item) {
@@ -971,7 +971,7 @@ function applyMemberOutcomes({ row, outcomes, connected, runId = null }) {
   let changed = false;
   for (const [memberId, outcome] of Object.entries(connected ? connectedOutcomes(outcomes, connected) : outcomes)) {
     const prior = verdicts[memberId];
-    // Gone for good (seen, applied, deleted, language) before any brief was consulted, or expired with its text gone.
+    // Gone for good (seen, applied, deleted, language) before any member was consulted, or expired with its text gone.
     if (prior?.state === 'dropped' && ['seen', 'applied', 'deleted', 'language', 'expired'].includes(prior.reason)) continue;
     const mismatch = outcome?.roleScreen?.outcome === 'mismatch';
     const dropped = MEMBER_DROP_REASONS.has(outcome?.drop) ? 'settings' : (mismatch ? 'role' : null);
@@ -1038,14 +1038,14 @@ export function boardMemberStubRestoredJob(row, whole) {
 }
 
 /**
- * Whether a member's verdict passed its brief's preferences: scored, or kept
+ * Whether a member's verdict passed its Search Preferences: scored, or kept
  * but not scored because scoring failed. Each such member is a match tab on the card.
  */
 export function boardVerdictMatched(verdict) {
   return verdict?.state === 'scored' || (verdict?.state === 'unscored' && verdict.reason === 'scoring-failed');
 }
 
-/** Members whose briefs a row passed (its card's match tabs), in the verdicts' order. */
+/** Members a row passed (its card's match tabs), in the verdicts' order. */
 export function boardRowMatchedMembers(row) {
   return Object.entries(rowVerdicts(row)).filter(([, verdict]) => boardVerdictMatched(verdict)).map(([memberId]) => memberId);
 }

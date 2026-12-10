@@ -82,7 +82,7 @@ try {
   const restoredHub = restored.nodes[0].data.nested.nodes[0];
   assert.deepEqual(restoredHub.data.preferenceCandidatePool, candidatePool, 'candidate rows must be preserved verbatim');
   assert.deepEqual(restoredHub.data.resumeProfile, fixture.nodes[0].data.nested.nodes[0].data.resumeProfile, 'profile must be preserved');
-  assert.equal(restoredHub.data.jobPreferences, fixture.nodes[0].data.nested.nodes[0].data.jobPreferences, 'brief must be preserved');
+  assert.equal(restoredHub.data.jobPreferences, fixture.nodes[0].data.nested.nodes[0].data.jobPreferences, 'preferences must be preserved');
   assert.equal(restoredHub.data.gatheredCount, 42, 'collection facts must be preserved');
   assert.deepEqual(restoredHub.data.collectionScopeCaveats, [{ code: 'provider-cap' }], 'collection metadata must be preserved');
   assert.equal(restoredHub.data.hubState, 'done');
@@ -106,7 +106,7 @@ try {
         hubState: 'empty',
         scoredJobs: [{ title: 'Saved scored listing', company: 'Example', url: 'https://example.test/scored' }],
         resumeProfile: { summary: 'Saved profile' },
-        activeJobPreferences: 'Saved brief',
+        activeJobPreferences: 'Saved preferences',
         resultCount: 1,
       },
     }],

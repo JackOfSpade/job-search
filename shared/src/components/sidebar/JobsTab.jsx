@@ -23,7 +23,7 @@ export const JobsTab = React.memo(function JobsTab({ handleModuleDragStart }) {
         icon={<Layers size={22} className="text-sky-400/50" />}
         moduleName="Job Search Coordinator Module"
         instructions="Connect Job Searches to run them together as one search"
-        subInstructions="Shared queries are read once; each Job Search keeps its own brief and results"
+        subInstructions="Shared queries are read once; each Job Search keeps its own preferences and results"
         hoverBorderClass="hover:border-sky-500/30"
         hoverBgClass="hover:bg-sky-500/5"
         handleModuleDragStart={handleModuleDragStart}

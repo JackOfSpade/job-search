@@ -116,6 +116,7 @@ import scrape_health_official from './tests/scrape-health-official.js';
 import scrape_health_liveness from './tests/scrape-health-liveness.js';
 import scrape_health_job_sources from './tests/scrape-health-job-sources.js';
 import official_posting_closed_visibility from './tests/official-posting-closed-visibility.js';
+import official_closed_card_removal from './tests/official-closed-card-removal.js';
 import official_posting_handoff_context from './tests/official-posting-handoff-context.js';
 import official_posting_resilience from './tests/official-posting-resilience.js';
 import official_posting_r1_parsing from './tests/official-posting-r1-parsing.js';
@@ -489,6 +490,7 @@ const testGroups = [
   ['scrape-health-liveness.js', scrape_health_liveness],
   ['scrape-health-job-sources.js', scrape_health_job_sources],
   ['official-posting-closed-visibility.js', official_posting_closed_visibility],
+  ['official-closed-card-removal.js', official_closed_card_removal],
   ['official-posting-handoff-context.js', official_posting_handoff_context],
   ['official-posting-resilience.js', official_posting_resilience],
   ['official-posting-r1-parsing.js', official_posting_r1_parsing],

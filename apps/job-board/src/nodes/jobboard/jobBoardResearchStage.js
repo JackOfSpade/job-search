@@ -57,7 +57,7 @@ function recentlyOpen(job, now) {
 /**
  * Accepted Board work on a card for this exact source: a rescore of the same
  * official text on the same career record, and finished company research on the
- * same rules from the current research version. An edited brief owes its new
+ * same rules from the current research version. Edited preferences owe their new
  * company rules their own research, and older research is asked again.
  */
 export function carryBoardRescores(jobs, cards, now = Date.now()) {

@@ -27,7 +27,7 @@
  *            arrived later, for example). The reader re-evaluates that card.
  *   member-outcomes { key, runId, sourceId, members }
  *            Coordinator runs only. What the post-gather screen decided for
- *            each member brief about a listing already written (or dropped
+ *            each member about a listing already written (or dropped
  *            from the run). It has no `job`; a reader that expects one skips it.
  *   withdraw { key, runId, sourceId, reason? }
  *            The run takes back a listing it wrote: a later Solve replaced
@@ -335,7 +335,7 @@ const MAX_RECORD_MEMBERS = 64;
 const MEMBER_OUTCOME_DROPS = new Set(['country', 'window', 'platform', 'cap', 'read']);
 
 /**
- * A Coordinator record names each member brief and what the search already
+ * A Coordinator record names each member and what the search already
  * decided for it (its page title screen, a settings drop). Anything else in
  * the field is not kept, and the field stays small.
  */

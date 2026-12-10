@@ -239,7 +239,7 @@ export function redactReportEventHistoryLine(value) {
     .replace(/(\bsearching\s+exactly\s*)"[^\r\n]*"/gi, '$1"[redacted target role]"')
     .replace(/(\bshow\s+more\s+in\s+role\s*)"[^\r\n]*"/gi, '$1"[redacted role]"')
     .replace(/(\b(?:expanded|collapsed)\s+(?:role|salary|category|bucket|branch)\s*)"[^\r\n]*"/gi, '$1"[redacted taxonomy label]"')
-    // FIX 10: JobSearchNode's Search-Brief-driven title resolution logs
+    // FIX 10: JobSearchNode's Search-Preferences-driven title resolution logs
     // "...skipping query generation and searching them directly: <titles>"
     // with the resolved titles UNQUOTED and comma-joined, running to end of
     // line (see the EventLogger.log call in apps/job-search/src/nodes/JobSearchNode.jsx).

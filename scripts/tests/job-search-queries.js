@@ -83,7 +83,7 @@ export default [
     },
   },
   {
-    // buildPinnedTitleQueryBundle (the Search-Brief-resolved-titles path) runs
+    // buildPinnedTitleQueryBundle (the Search-Preferences-resolved-titles path) runs
     // its OWN dedup loop, separate from flattenJobSearchQueries' — both must
     // agree on what counts as "the same query" since they share
     // normalizeJobSearchQuery, but this proves the bundle's own loop actually

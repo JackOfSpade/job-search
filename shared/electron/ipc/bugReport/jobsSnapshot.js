@@ -4819,12 +4819,12 @@ function boardDiagnosticValue(value, key) {
   catch { return undefined; }
 }
 
-// Whether the Board's rules are its own or each Search's. The brief itself is withheld.
+// Whether the Board's rules are its own or each Search's. The preferences text itself is withheld.
 function boardPreferenceSummary(data) {
   const view = jobBoardPreferenceOverrideView({ jobBoardPreferenceOverride: boardDiagnosticValue(data, 'jobBoardPreferenceOverride') });
   if (view.state === 'empty') return 'none applied (each search\'s own rules are in use)';
   const count = key => nonnegativeCount(boardDiagnosticValue(view.counts, key)) ?? 'not retained';
-  return `${view.state} · brief-chars=${view.brief.length} · checked=${count('checked')} · passed=${count('passed')} · removed=${count('removed')}`;
+  return `${view.state} · preferences-chars=${view.brief.length} · checked=${count('checked')} · passed=${count('passed')} · removed=${count('removed')}`;
 }
 
 // Numeric report fields must be actual finite numbers. Coercing with Number()

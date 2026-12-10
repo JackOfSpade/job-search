@@ -10937,11 +10937,11 @@ export default [
       assert(search.includes("val.slice(0, 4000)")
         && (search.match(/maxLength=\{4000\}/g) || []).length >= 1
         && (doneState.match(/maxLength=\{4000\}/g) || []).length >= 1
-        && search.includes('Search Brief')
-        && doneState.includes('Search Brief')
+        && search.includes('Search Preferences')
+        && doneState.includes('Search Preferences')
         && doneState.includes('jobPreferences')
         && doneState.includes('setJobPreferences'),
-      'the Search Brief keeps the backend jobPreferences wiring and 4,000-character limit in both renderer states');
+      'the Search Preferences box keeps the backend jobPreferences wiring and 4,000-character limit in both renderer states');
 
       // The saved cards are the scoring input. A re-analysis must never call a
       // search endpoint or the board-owned seen-history writer; otherwise the
@@ -11071,7 +11071,7 @@ export default [
     },
   },
 {
-    name: 'Job Search: saved-job re-evaluation persists a raw candidate snapshot for restart-safe brief re-evaluation',
+    name: 'Job Search: saved-job re-evaluation persists a raw candidate snapshot for restart-safe preferences re-evaluation',
     run: () => {
       const search = fs.readFileSync(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       const reanalysisStart = search.indexOf('const handleReanalyze = useCallback');

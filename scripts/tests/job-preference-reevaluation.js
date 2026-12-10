@@ -15,7 +15,7 @@ import { carryBoardRescores } from '../../apps/job-board/src/nodes/jobboard/jobB
 import { __resetJobRunStatusForTests, clearJobRunStatus, getJobRunStatus, groupRunStatusesByOwner, partitionRunStatusesForHandoffs, pauseOwnerStatus, publishJobRunStatus, runStatusBelongsToHandoff, runStatusTimeLines, showsOwnPauseButton, subscribeJobRunStatuses } from '../../shared/src/utils/jobRunStatusStore.js';
 import { unverifiedCompanyPreferences } from '../../shared/electron/ipc/researchGate.js';
 import { runBoardPreferenceOverrideStage } from '../../apps/job-board/src/nodes/jobboard/jobBoardPreferenceOverrideStage.js';
-import { activeJobBoardPreferenceOverride, applyJobBoardPreferenceBrief, jobBoardPreferenceOverrideView } from '../../shared/src/utils/jobBoardPreferenceOverride.js';
+import { activeJobBoardPreferenceOverride, applyJobBoardPreferences, jobBoardPreferenceOverrideView } from '../../shared/src/utils/jobBoardPreferenceOverride.js';
 
 const SNAPSHOT = 'a'.repeat(64);
 const OTHER_SNAPSHOT = 'b'.repeat(64);
@@ -50,7 +50,7 @@ const listing = (title, description = 'Northwind Labs builds billing software fo
 async function evaluate(strictRequirements, matches, { deferCompanyResearch = true } = {}) {
   const jobs = [listing('Backend Engineer')];
   return evaluateJobPreferences({
-    jobs, jobPreferences: 'Fixture brief.', preferencePlan: plan(strictRequirements), deferCompanyResearch,
+    jobs, jobPreferences: 'Fixture preferences.', preferencePlan: plan(strictRequirements), deferCompanyResearch,
     callRaw: () => { throw new Error('this fixture needs no web research'); },
     callText: async () => ({ assessments: [{ index: 0, matches }] }),
   });
@@ -128,7 +128,7 @@ export default [
     },
   },
   {
-    name: 'stored verdicts: results for another plan are never re-applied, as after a paused brief edit',
+    name: 'stored verdicts: results for another plan are never re-applied, as after a paused preferences edit',
     run: () => {
       const job = { ...listing('Saved'), preferenceAssessment: { matches: [{ preferenceId: 'r1', criterion: 'Old rule', category: 'role', strict: true, outcome: 'confirmed' }] } };
       assert.equal(hasStoredPreferenceVerdicts([job], plan([item('r1', 'Old rule', 'role')])), true);
@@ -139,7 +139,7 @@ export default [
     },
   },
   {
-    name: 'carried company research: an edited brief owes its new company rule fresh research',
+    name: 'carried company research: edited preferences owe their new company rule fresh research',
     run: () => {
       const url = 'https://jobs.example.test/saved';
       const assessment = (criterion, pending) => ({ status: 'accepted', ...(pending ? { companyResearchPending: true } : {}), matches: [{ preferenceId: 'r8', criterion, category: 'company', strict: true, outcome: pending ? 'unverified' : 'confirmed' }] });
@@ -210,7 +210,7 @@ export default [
       const prompts = [];
       await evaluateJobPreferences({
         jobs: [listing('Backend Engineer')],
-        jobPreferences: 'Fixture brief.',
+        jobPreferences: 'Fixture preferences.',
         preferencePlan: plan([item('r1', 'Exclude agencies', 'company')]),
         deferCompanyResearch: true,
         callRaw: () => { throw new Error('this fixture needs no web research'); },
@@ -231,7 +231,7 @@ export default [
         const prompts = [];
         await evaluateJobPreferences({
           jobs: [job],
-          jobPreferences: 'Fixture brief.',
+          jobPreferences: 'Fixture preferences.',
           preferencePlan: plan([item('r1', 'Exclude agencies', 'company')]),
           deferCompanyResearch: true,
           callRaw: () => { throw new Error('this fixture needs no web research'); },
@@ -290,16 +290,16 @@ export default [
   {
     name: 'Board preferences: an edit keeps scores and re-asks only the rule checks, and an empty box applies nothing',
     run: () => {
-      const first = applyJobBoardPreferenceBrief({}, '  No agencies  ', { now: 1 });
+      const first = applyJobBoardPreferences({}, '  No agencies  ', { now: 1 });
       assert.equal(first.brief, 'No agencies');
       assert.equal(activeJobBoardPreferenceOverride({ jobBoardPreferenceOverride: first }), first);
-      assert.equal(applyJobBoardPreferenceBrief({}, '   '), null);
+      assert.equal(applyJobBoardPreferences({}, '   '), null);
       const withResults = { ...first, plan: plan([]), results: { hub: { careerSnapshotId: SNAPSHOT, assessments: { a: { status: 'accepted' } }, scored: { a: { matchScore: 80 } } } } };
-      const edited = applyJobBoardPreferenceBrief({ jobBoardPreferenceOverride: withResults }, 'No staffing firms', { now: 2 });
+      const edited = applyJobBoardPreferences({ jobBoardPreferenceOverride: withResults }, 'No staffing firms', { now: 2 });
       assert.equal(edited.plan, null);
       assert.deepEqual(edited.results.hub.assessments, {});
       assert.deepEqual(edited.results.hub.scored, { a: { matchScore: 80 } });
-      const same = applyJobBoardPreferenceBrief({ jobBoardPreferenceOverride: withResults }, 'No agencies', { now: 3 });
+      const same = applyJobBoardPreferences({ jobBoardPreferenceOverride: withResults }, 'No agencies', { now: 3 });
       assert.deepEqual(same.results.hub.assessments, { a: { status: 'accepted' } });
       assert.equal(same.combinedAt, null);
       assert.equal(jobBoardPreferenceOverrideView({}).state, 'empty');
@@ -313,7 +313,7 @@ export default [
       const rule = item('r1', 'Exclude internal tools', 'role');
       const rulePlan = plan([rule]);
       const assessment = (status, criterion = rule.criterion) => ({ status, matches: [{ preferenceId: 'r1', criterion, category: 'role', strict: true, outcome: status === 'filtered' ? 'conflicts' : 'confirmed' }] });
-      const source = { id: 'hub', careerSnapshotId: SNAPSHOT, jobPreferences: 'Old brief', searchBriefPlan: plan([item('o1', 'Old rule', 'role')]),
+      const source = { id: 'hub', careerSnapshotId: SNAPSHOT, jobPreferences: 'Old preferences', searchBriefPlan: plan([item('o1', 'Old rule', 'role')]),
         preferenceCandidatePool: [{ ...listing('Kept score'), preferenceAssessment: assessment('filtered', 'Old rule') }, listing('Was filtered'), listing('Now removed')],
         scoredJobs: [{ ...listing('Kept score'), matchScore: 81, reasoning: 'Kept', careerSnapshotId: SNAPSHOT }] };
       const harness = () => {
@@ -332,7 +332,7 @@ export default [
       const before = JSON.stringify(source);
       const first = harness();
       const saved = [];
-      const result = await runBoardPreferenceOverrideStage([source], { ...first.options, override: applyJobBoardPreferenceBrief({}, 'New brief', { now: 1 }), persist: record => saved.push(record) });
+      const result = await runBoardPreferenceOverrideStage([source], { ...first.options, override: applyJobBoardPreferences({}, 'New preferences', { now: 1 }), persist: record => saved.push(record) });
       assert.equal(JSON.stringify(source), before, 'Search data is only read');
       assert.equal(first.calls.interpret, 1);
       assert.deepEqual(first.calls.evaluated.sort(), ['Kept score', 'Now removed', 'Was filtered']);
@@ -360,11 +360,11 @@ export default [
       const rule = item('r1', 'Exclude internal tools', 'role');
       const stored = { status: 'accepted', matches: [{ preferenceId: 'r1', criterion: rule.criterion, category: 'role', strict: true, outcome: 'unverified' }] };
       const hubPlan = plan([rule]);
-      const source = { id: 'hub', careerSnapshotId: SNAPSHOT, jobPreferences: 'Same brief', searchBriefPlan: hubPlan, scoredJobs: [],
+      const source = { id: 'hub', careerSnapshotId: SNAPSHOT, jobPreferences: 'Same preferences', searchBriefPlan: hubPlan, scoredJobs: [],
         preferenceCandidatePool: [{ ...listing('Stored'), preferenceAssessment: stored }] };
       let reapplied = 0; let scoreCalls = 0; const persisted = [];
-      const options = { override: applyJobBoardPreferenceBrief({}, 'Same brief'), nodeId: 'board', manualAiRunId: 'run', persist: record => persisted.push(record),
-        interpret: async () => { throw new Error('the same brief needs no AI'); },
+      const options = { override: applyJobBoardPreferences({}, 'Same preferences'), nodeId: 'board', manualAiRunId: 'run', persist: record => persisted.push(record),
+        interpret: async () => { throw new Error('the same preferences need no AI'); },
         evaluate: async () => { throw new Error('stored answers need no AI'); },
         reapply: async ({ jobs }) => { reapplied += jobs.length; return { success: true, candidatePool: reapplyStoredJobPreferences({ jobs, preferencePlan: hubPlan }).candidatePool }; },
         score: async ({ jobs }) => { scoreCalls += 1; return { success: true, scoredJobs: jobs.map(job => ({ ...job, matchScore: 50, scoreStatus: 'unscored-batch' })) }; },
@@ -381,9 +381,9 @@ export default [
     name: 'Board preferences stage: a check reply without a candidate pool reports the unanswered jobs by count',
     run: async () => {
       const rule = item('r1', 'Exclude internal tools', 'role');
-      const source = { id: 'hub', careerSnapshotId: SNAPSHOT, jobPreferences: 'Old brief', scoredJobs: [],
+      const source = { id: 'hub', careerSnapshotId: SNAPSHOT, jobPreferences: 'Old preferences', scoredJobs: [],
         preferenceCandidatePool: [listing('Unanswered')] };
-      const options = { override: { ...applyJobBoardPreferenceBrief({}, 'New brief'), plan: plan([rule]) }, nodeId: 'board', manualAiRunId: 'run',
+      const options = { override: { ...applyJobBoardPreferences({}, 'New preferences'), plan: plan([rule]) }, nodeId: 'board', manualAiRunId: 'run',
         interpret: async () => { throw new Error('the plan is already saved'); },
         reapply: async () => { throw new Error('no stored answers'); },
         evaluate: async () => ({ success: true }),
@@ -399,7 +399,7 @@ export default [
       const accepted = { status: 'accepted', matches: [{ preferenceId: 'r1', criterion: rule.criterion, category: 'role', strict: true, outcome: 'confirmed' }] };
       const shared = listing('Shared job');
       const asked = []; const scored = [];
-      const options = { override: { ...applyJobBoardPreferenceBrief({}, 'New brief'), plan: plan([rule]) }, nodeId: 'board', manualAiRunId: 'run',
+      const options = { override: { ...applyJobBoardPreferences({}, 'New preferences'), plan: plan([rule]) }, nodeId: 'board', manualAiRunId: 'run',
         interpret: async () => { throw new Error('the plan is known'); }, reapply: async () => { throw new Error('nothing is stored'); },
         evaluate: async ({ jobs }) => { asked.push(...jobs.map(job => job.title)); return { success: true, candidatePool: jobs.map(job => ({ ...job, preferenceAssessment: accepted })) }; },
         score: async ({ jobs }) => { scored.push(...jobs.map(job => job.title)); return { success: true, scoredJobs: jobs.map(job => ({ ...job, matchScore: 80 })) }; } };
@@ -564,12 +564,12 @@ export default [
     },
   },
   {
-    name: 'Job Search and Board wiring: the brief is copyable, and an all-removed Board keeps application cards',
+    name: 'Job Search and Board wiring: the preferences are copyable, and an all-removed Board keeps application cards',
     run: () => {
       const done = fs.readFileSync(new URL('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
-      assert.match(done, /<CopyBriefButton brief=\{jobPreferences\} \/>/);
+      assert.match(done, /<CopyPreferencesButton text=\{jobPreferences\} \/>/);
       const search = fs.readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
-      assert.match(search, /<CopyBriefButton brief=\{jobPreferences\} \/>/);
+      assert.match(search, /<CopyPreferencesButton text=\{jobPreferences\} \/>/);
       assert.doesNotMatch(search, /onReanalyze=/);
       const board = fs.readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
       assert.match(board, /if \(union\.length > 0 \|\| protectedBoardCards\.length > 0\)/);
@@ -592,7 +592,7 @@ export default [
           bundle = await withTimeout(bundleComponent(entry, { signal: controller.signal }), 8000);
           const { React, act, createRoot, JobBoardPreferenceOverridePanel: Panel } = bundle.module;
           const applied = [];
-          const props = { hasSavedJobs: true, onApply: brief => applied.push(brief), onClear: () => {} };
+          const props = { hasSavedJobs: true, onApply: preferences => applied.push(preferences), onClear: () => {} };
           const rootNode = createRoot(window.document.getElementById('root'));
           const render = view => act(async () => { rootNode.render(React.createElement(Panel, { ...props, view })); await Promise.resolve(); });
           const box = () => window.document.querySelector('textarea');
@@ -600,7 +600,7 @@ export default [
           const click = label => act(async () => { button(label).dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
           try {
             await render(jobBoardPreferenceOverrideView({}));
-            assert.equal(box().value, '', 'a Search brief must not fill the box by itself');
+            assert.equal(box().value, '', 'Search Preferences must not fill the box by itself');
             assert.match(box().placeholder, /None set/);
             assert.equal(button('Apply to Board').disabled, true, 'an empty box has nothing to apply');
             assert.doesNotMatch(window.document.body.textContent, /Not applied yet/);
@@ -640,14 +640,14 @@ export default [
     },
   },
   {
-    name: 'Board preferences in the bug report: states which rules are in use and withholds the brief',
+    name: 'Board preferences in the bug report: states which rules are in use and withholds the preferences',
     run() {
       const report = override => buildJobBoardDiagnostics([{ id: 'board', type: 'jobboard', data: { hubState: 'done', jobBoardPreferenceOverride: override } }], []);
       assert.match(report(undefined), /Board preferences: none applied \(each search's own rules are in use\)\./);
       const applied = report({ version: 1, brief: 'Secret brief', combinedAt: 5, counts: { checked: 10, passed: 7, removed: 3 } });
-      assert.match(applied, /Board preferences: applied · brief-chars=12 · checked=10 · passed=7 · removed=3\./);
+      assert.match(applied, /Board preferences: applied · preferences-chars=12 · checked=10 · passed=7 · removed=3\./);
       assert.doesNotMatch(applied, /Secret brief/);
-      assert.match(report({ version: 1, brief: 'Secret brief', combinedAt: null, counts: null }), /Board preferences: pending · brief-chars=12 · checked=not retained/);
+      assert.match(report({ version: 1, brief: 'Secret brief', combinedAt: null, counts: null }), /Board preferences: pending · preferences-chars=12 · checked=not retained/);
     },
   },
   {

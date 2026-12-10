@@ -16,7 +16,7 @@ const planRules = plan => [
 /**
  * True when every saved job holds rule-by-rule results for exactly this plan, so
  * no AI has to read it again. A paused edit can commit a new plan beside results
- * for the old one, so the rules themselves are compared, not just the brief.
+ * for the old one, so the rules themselves are compared, not just the preferences.
  */
 export function hasStoredPreferenceVerdicts(jobs, plan) {
   const rules = planRules(plan);

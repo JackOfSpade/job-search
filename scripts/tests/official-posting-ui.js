@@ -19,7 +19,7 @@ import {
 } from '../../shared/src/utils/localAiApplicationLifecycle.js';
 import { resolveApplicationCareerSnapshotId } from '../../shared/src/utils/jobBoardCareerOverride.js';
 import { getConnectedJobSearchIds } from '../../shared/src/utils/jobBoardSearchSelection.js';
-import { jobCardClosedAtMostOfficialSource } from '../../shared/src/utils/jobCardFilters.js';
+import { jobCardClosedAtMostOfficialSource, jobCardOfficialPostingClosed } from '../../shared/src/utils/jobCardFilters.js';
 import { APPLICATION_HANDOFF_LIMIT, countActiveApplicationHandoffs } from '../../shared/src/utils/applicationHandoffDock.js';
 import { cardOfficialPostingHubMarkerCleanup, isCardOfficialPostingRunId, isJobSearchPauseEligible } from '../../shared/src/utils/jobHubManualAiOwnership.js';
 import { registerOfficialPostingRefreshHandler } from '../../apps/job-board/electron/ipc/officialPostingRefresh.js';
@@ -72,7 +72,7 @@ function harness({ prepare, data = row(), queueResult = { success: false }, abse
     id: 'card', idRef: { current: 'card' }, data, additionalNotes: '',
     nav: { getCurrentFile: () => '/project/canvas.json', enumerateAllNodes: () => [card, board, search].filter(Boolean),
       enumerateAllEdges: () => [{ id: 'connection', source: 'board', target: 'search' }] },
-    resolveApplicationCareerSnapshotId, getConnectedJobSearchIds, jobCardClosedAtMostOfficialSource,
+    resolveApplicationCareerSnapshotId, getConnectedJobSearchIds, jobCardClosedAtMostOfficialSource, jobCardOfficialPostingClosed,
     showBlockingNotice: notice => notices.push(notice),
     getNodes: () => [], getEdges: () => [], getLiveNode: id => id === 'card' ? card : id === 'board' ? board : null,
     setApplicationRun: state => states.push(state), updateGlobal: (_id, change) => {
@@ -666,8 +666,13 @@ export default [
         assert.equal(discoveries, 2); assert.equal(test.calls.some(call => call.kind === 'queue'), false);
         assert.equal(test.leases, 1); assert.equal(test.queue.getSnapshot().active, null);
         assert.equal(test.context.applicationSubmissionRef.current, false);
-        assert.ok(test.toasts.length > 0);
-        if (refresh.listingCheck) assert.equal(test.card.data.listingGenerationNotice.basis, 'official-closed');
+        if (refresh.listingCheck) {
+          assert.equal(test.card.data.listingGenerationNotice.basis, 'official-closed');
+          // A confirmed close: the Board removes the card and its toast names the job, so the card adds none.
+          assert.equal(jobCardOfficialPostingClosed(test.card.data), true);
+          assert.equal(test.toasts.length, 0);
+          assert.equal(test.notices.length, 0);
+        } else assert.ok(test.toasts.length > 0);
       }
     },
   },

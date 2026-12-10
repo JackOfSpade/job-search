@@ -940,25 +940,25 @@ try {
   await waitForCheckbox(indeedPlatform, true, 'toggling Indeed on should restore the hub allow-list');
 
   // Phase B deleted the standalone Target role box and merged it into one
-  // free-text "Search Brief" box (still wired to data.jobPreferences on the
+  // free-text "Search Preferences" box (still wired to data.jobPreferences on the
   // wire — only the visible label changed). The Boolean-operator advisory
   // was specific to the old literal single-role gate (a typed "NOT"/"-term"
   // there was broadcast to boards verbatim as a doomed search operator); it
   // was deleted along with the box, so there is nothing left to smoke-test
   // for it. What replaces that guarantee is structural: the merged box must
   // actually be present, under its new name, with the old box gone.
-  step('Job Search input is a single merged Search Brief box; the old Target role box is gone');
-  const briefInput = jobHub.getByRole('textbox', { name: /^Search Brief/i });
-  await briefInput.waitFor();
+  step('Job Search input is a single merged Search Preferences box; the old Target role box is gone');
+  const preferencesInput = jobHub.getByRole('textbox', { name: /^Search Preferences/i });
+  await preferencesInput.waitFor();
   assert.equal(
     await jobHub.getByRole('textbox', { name: /^Target role/i }).count(), 0,
-    'the standalone Target role box must not exist alongside the merged Search Brief box',
+    'the standalone Target role box must not exist alongside the merged Search Preferences box',
   );
 
-  await briefInput.fill('Senior Product Manager roles at large established companies.');
+  await preferencesInput.fill('Senior Product Manager roles at large established companies.');
   assert.equal(
-    await briefInput.inputValue(), 'Senior Product Manager roles at large established companies.',
-    'the typed brief is written through to the hub',
+    await preferencesInput.inputValue(), 'Senior Product Manager roles at large established companies.',
+    'the typed preferences are written through to the hub',
   );
 
   await page.getByText('Job Board Module', { exact: true }).locator('..').dragTo(

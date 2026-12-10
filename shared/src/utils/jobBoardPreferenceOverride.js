@@ -1,26 +1,26 @@
-// Pure model of a Board's post-scrape preferences. The Search keeps its own brief
+// Pure model of a Board's post-scrape preferences. The Search keeps its own preferences
 // and results untouched; the override replaces their rules for this Board until
 // cleared, and later scans are checked against it at Combine.
 import { dedupJobsAcrossSources, sourceJobKey } from './jobIdentity.js';
 
 const JOB_BOARD_PREFERENCE_OVERRIDE_VERSION = 1;
-export const JOB_BOARD_PREFERENCE_BRIEF_MAX_LENGTH = 4000;
+export const JOB_BOARD_PREFERENCES_MAX_LENGTH = 4000;
 
-const cleanBrief = value => (typeof value === 'string' ? value.trim().slice(0, JOB_BOARD_PREFERENCE_BRIEF_MAX_LENGTH) : '');
+const cleanPreferences = value => (typeof value === 'string' ? value.trim().slice(0, JOB_BOARD_PREFERENCES_MAX_LENGTH) : '');
 
 export function activeJobBoardPreferenceOverride(data) {
   const record = data?.jobBoardPreferenceOverride;
-  return record?.version === JOB_BOARD_PREFERENCE_OVERRIDE_VERSION && cleanBrief(record.brief) ? record : null;
+  return record?.version === JOB_BOARD_PREFERENCE_OVERRIDE_VERSION && cleanPreferences(record.brief) ? record : null;
 }
 
 /** A score does not read preferences, so an edit keeps scores and re-asks only the rule checks. */
-export function applyJobBoardPreferenceBrief(data, brief, { now = Date.now() } = {}) {
-  const nextBrief = cleanBrief(brief);
-  if (!nextBrief) return null;
+export function applyJobBoardPreferences(data, preferences, { now = Date.now() } = {}) {
+  const nextPreferences = cleanPreferences(preferences);
+  if (!nextPreferences) return null;
   const prior = activeJobBoardPreferenceOverride(data);
-  if (prior && cleanBrief(prior.brief) === nextBrief) return { ...prior, appliedAt: now, combinedAt: null };
+  if (prior && cleanPreferences(prior.brief) === nextPreferences) return { ...prior, appliedAt: now, combinedAt: null };
   const results = Object.fromEntries(Object.entries(prior?.results || {}).map(([hubId, result]) => [hubId, { careerSnapshotId: result?.careerSnapshotId || null, assessments: {}, scored: result?.scored || {} }]));
-  return { version: JOB_BOARD_PREFERENCE_OVERRIDE_VERSION, brief: nextBrief, plan: null, appliedAt: now, combinedAt: null, counts: null, results };
+  return { version: JOB_BOARD_PREFERENCE_OVERRIDE_VERSION, brief: nextPreferences, plan: null, appliedAt: now, combinedAt: null, counts: null, results };
 }
 
 /** Every saved listing a Search holds, including those its own rules filtered out. */

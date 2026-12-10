@@ -41,7 +41,8 @@ import { isTerminalSourceStatus } from '../../../../shared/src/utils/sourceProgr
 import { detectQueryOperators } from '../utils/jobTitleMatch';
 
 import { JobSearchProcessingState } from './jobsearch/JobSearchProcessingState';
-import { JobSearchDoneState, SearchBriefAdvisories } from './jobsearch/JobSearchDoneState';
+import { JobSearchDoneState, SearchPreferencesAdvisories } from './jobsearch/JobSearchDoneState';
+import { AiWrittenMark } from './jobsearch/AiWrittenMark';
 import { JobSearchCoordinatorSlot } from './jobsearch/JobSearchCoordinatorSlot';
 import { JobSearchSourcesReadyState } from './jobsearch/JobSearchSourcesReadyState';
 import { TwoStepConfirmButton } from '../../../../shared/src/nodes/jobsearch/TwoStepConfirmButton';
@@ -77,7 +78,7 @@ import {
 } from '../../../../shared/src/utils/nodeDeletionLifecycle';
 import { isJobBoardUserCancellation } from '../../../../shared/src/utils/jobBoardAiProvider';
 import { hasStoredPreferenceVerdicts, mergeScoredJobs, splitKeptScores } from '../../../../shared/src/utils/jobSearchPreferenceReevaluation';
-import { CopyBriefButton } from './jobsearch/CopyBriefButton';
+import { CopyPreferencesButton } from './jobsearch/CopyPreferencesButton';
 import {
   isManualAiRunOwnedByOtherNode,
   normalizeManualAiCleanupReceipts,
@@ -123,7 +124,7 @@ import { assignCoordinatorRibbonColors, matchTabColor } from '../../../../shared
 import { MatchTab, MatchTabColumn } from '../../../../shared/src/components/MatchTabs';
 import { isOrphanSoloManifest, orphanSoloManifestMessage } from '../../../../shared/src/utils/jobOrphanSoloManifest';
 import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
-import { createManualAiRunId, deriveSearchTitles, hasResolvedRoleLock, initialJobSearchLookbackDays, nextJobSearchWindow, normalizeResumeProfileFingerprint, roleLockMatchesBrief, terminalFinalizationError, terminalResultDisposition } from '../../../../shared/src/utils/jobSearchRunPrep';
+import { createManualAiRunId, deriveSearchTitles, ensureSearchPreferences, hasResolvedRoleLock, searchPreferencesAuthor, initialJobSearchLookbackDays, nextJobSearchWindow, normalizeResumeProfileFingerprint, roleLockMatchesPreferences, terminalFinalizationError, terminalResultDisposition } from '../../../../shared/src/utils/jobSearchRunPrep';
 import {
   canvasCareerImportCandidates,
   careerCanvasImportAdmissionSucceeded,
@@ -242,10 +243,10 @@ function reanalysisRestorePatch(data) {
     careerDerivedSnapshotId: data?.careerDerivedSnapshotId,
     preferenceCareerSnapshotId: data?.preferenceCareerSnapshotId,
     scoringCareerSnapshotId: data?.scoringCareerSnapshotId,
-    // Re-evaluation may refresh the brief's role plan before it reaches the
+    // Re-evaluation may refresh the preferences' role plan before it reaches the
     // scorer. These fields are part of the completed result's meaning too:
     // if the new evaluation is cancelled or fails, restore the prior plan
-    // along with the prior cards rather than leaving a new brief paired with
+    // along with the prior cards rather than leaving new preferences paired with
     // old assessments.
     activeJobPreferences: data?.activeJobPreferences,
     jobPreferencePlan: data?.jobPreferencePlan,
@@ -290,7 +291,7 @@ function reanalysisInputFingerprint(data) {
     careerDerivedSnapshotId: source.careerDerivedSnapshotId || null,
     preferenceCareerSnapshotId: source.preferenceCareerSnapshotId || null,
     scoringCareerSnapshotId: source.scoringCareerSnapshotId || null,
-    // jobPreferences is the Search Brief field.
+    // jobPreferences is the Search Preferences field.
     jobPreferences: source.jobPreferences || '',
     locationSnapshot: source.locationSnapshot || null,
     searchLocation: source.searchLocation || null,
@@ -2108,7 +2109,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   // to filter.)
 
   // Phase B merged the old standalone Target role box into this one Search
-  // Brief field — the AI now determines the roles to search from whatever is
+  // Preferences field — the AI now determines the roles to search from whatever is
   // written here (explicit titles, a general direction, or nothing about
   // roles at all). The data/IPC field name stays `jobPreferences`; only the
   // user-facing label changed, so nothing downstream that keys off this field
@@ -2145,6 +2146,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     setLastStoreRemoteResidences(storeRemoteResidencesKey);
     setRemoteResidencesDraft(storeRemoteResidences);
   }
+  const preferencesAiWritten = searchPreferencesAuthor({ jobPreferences, aiSearchPreferences: data.aiSearchPreferences }) === 'ai';
   const setJobPreferences = useCallback((val) => {
     const v = typeof val === 'string' ? val.slice(0, 4000) : '';
     setJobPreferencesDraft(v);
@@ -4674,7 +4676,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
             }),
             // A re-analysis always restores its completed owner state, even
             // when that state legitimately has zero scored rows but retains a
-            // large preference candidate pool for a revised Search Brief.
+            // large preference candidate pool for a revised Search Preferences.
             ...(pausedReanalysis ? { hubState: 'done', queuedModuleRun: null } : {}),
             // Quitting keeps the paused universe exactly as the person left
             // it, so a restart reopens the same Solve web instead of an empty
@@ -5441,7 +5443,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         }),
         remoteResidences: normalizeRemoteResidences(runData.remoteResidences),
       };
-      const activeJobPreferences = String(runData.jobPreferences || '').trim();
+      let activeJobPreferences = String(runData.jobPreferences || '').trim();
+      let preferencesPatch = null;
       admittedReanalysisCareerSnapshotId = normalizedJobCareerSnapshotId(runData.careerSnapshotId);
       const reanalysisSnapshotStillCurrent = () => careerSnapshotBindingMatches(
         { careerSnapshotId: getNode(currentId)?.data?.careerSnapshotId },
@@ -5451,17 +5454,17 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         return searchRunOutcome('superseded', { error: 'The approved career snapshot changed before saved jobs could be re-evaluated.' });
       }
       // This is intentionally different from a normal re-scan: the user can
-      // edit their completed Search Brief, then use saved listings as the
+      // edit their completed Search Preferences, then use saved listings as the
       // input to a fresh downstream pass. Always regenerate the role plan so
-      // future re-scans use the new brief too, but never invoke a provider or
+      // future re-scans use the new preferences too, but never invoke a provider or
       // touch seen-history here. resolveSearchRoles also handles an empty
-      // brief without an AI call, producing the correct empty role list.
-      // With the brief unchanged, each job's stored rule-by-rule results still
+      // preferences without an AI call, producing the correct empty role list.
+      // With the preferences unchanged, each job's stored rule-by-rule results still
       // answer the same questions, so only the removal rule runs again.
       const savedRolePlan = runData.searchBriefPlan || runData.jobPreferencePlan || runData.jobPreferencesInterpretation || null;
       const reuseStoredVerdicts = keepCurrentScores
         && !!savedRolePlan
-        && roleLockMatchesBrief(runData, admittedReanalysisCareerSnapshotId)
+        && roleLockMatchesPreferences(runData, admittedReanalysisCareerSnapshotId)
         && careerSnapshotBindingMatches({ careerSnapshotId: runData.preferenceCareerSnapshotId }, admittedReanalysisCareerSnapshotId)
         && hasStoredPreferenceVerdicts(jobsWithStoredVerdicts, savedRolePlan)
         && typeof window.electronAPI?.reapplyJobPreferences === 'function';
@@ -5472,7 +5475,24 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         // selection and its saved preference decisions for a controlled comparison.
       } else if (window.electronAPI?.resolveSearchRoles) {
         updateGlobal(currentId, () => cancelled() ? null : { hubState: 'interpreting-preferences' });
+        // Empty Search Preferences are written by the AI first, as on a search.
+        const ensured = await ensureSearchPreferences({
+          data: runData,
+          careerSnapshotId: admittedReanalysisCareerSnapshotId,
+          profile: runData.resumeProfile,
+          careerData: runData.careerData,
+          nodeId: currentId,
+          manualAiRunId,
+          api: window.electronAPI,
+          isCancelled: cancelled,
+          isCurrent: reanalysisSnapshotStillCurrent,
+        });
+        if (ensured.cancelled) return searchRunOutcome('cancelled');
+        if (ensured.superseded) return searchRunOutcome('superseded');
+        activeJobPreferences = ensured.jobPreferences;
+        preferencesPatch = ensured.patch;
         const resolveResult = await window.electronAPI.resolveSearchRoles({
+          preferencesAuthor: ensured.preferencesAuthor,
           profile: runData.resumeProfile,
           careerData: runData.careerData,
           careerSnapshotId: runData.careerSnapshotId || null,
@@ -5485,7 +5505,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         });
         if (cancelled()) return searchRunOutcome('cancelled');
         if (!reanalysisSnapshotStillCurrent()) return searchRunOutcome('superseded');
-        if (resolveResult?.success === false) throw new Error(resolveResult.error || 'Failed to regenerate the Search Brief role list');
+        if (resolveResult?.success === false) throw new Error(resolveResult.error || 'Failed to regenerate the Search Preferences role list');
         jobPreferencesInterpretation = resolveResult?.plan
           ?? resolveResult?.preferencePlan
           ?? null;
@@ -5541,13 +5561,14 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           pinnedTitles: deriveSearchTitles(jobPreferencesInterpretation),
         };
       } else if (activeJobPreferences) {
-        throw new Error('Search Brief role generation is unavailable. Restart the app and try again.');
+        throw new Error('Search Preferences role generation is unavailable. Restart the app and try again.');
       }
       let reanalysisRolePlanCommitAccepted = false;
       updateGlobal(currentId, (node) => {
         if (cancelled() || !canCommitAnalysisOperation(reanalysisOperation) || !careerSnapshotBindingMatches({ careerSnapshotId: node?.data?.careerSnapshotId }, admittedReanalysisCareerSnapshotId)) return null;
         reanalysisRolePlanCommitAccepted = true;
         return {
+          ...(preferencesPatch || {}),
           activeJobPreferences,
           jobPreferencePlan: jobPreferencesInterpretation,
           jobPreferencesInterpretation,
@@ -5586,9 +5607,9 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       };
       if (jobsToScore.length === 0) {
         // Every completed re-analysis deserves a recovery generation, even
-        // when the revised brief leaves nothing to score. Save
+        // when the revised preferences leave nothing to score. Save
         // the evaluated candidate pool without manufacturing a score handoff;
-        // otherwise this useful new brief/evaluation would be absent from the
+        // otherwise this useful new preferences/evaluation would be absent from the
         // three-generation backup rotation.
         const snapshotResult = await window.electronAPI.saveJobAnalysisSnapshot({
           // The pool is persisted separately by the snapshot builder. Keep
@@ -5697,7 +5718,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           // durable analysis snapshot. Keep it correlated to the completed
           // scrape instead of replacing that snapshot with a tokenless copy.
           runId: reanalysisRunId,
-          // A fresh saved-job brief keeps its original scrape runId, so carry
+          // Fresh saved-job preferences keep their original scrape runId, so carry
           // this opaque manual-AI revision separately. It lets durable backup
           // rotation distinguish a new re-analysis from a resumed handoff.
           analysisRevisionId: manualAiRunId,
@@ -6109,7 +6130,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         retryOperationFor: null,
         dragHover: null,
         // Same ROLE LOCKING rule as the full clear: the role list was derived
-        // from the old career data, so the brief reopens with it. The kept
+        // from the old career data, so the preferences reopen with it. The kept
         // jobs, their run token, and scan history are untouched.
         ...buildJobHubCareerOnlyClearPatch({ jobAnalysisClearedAt, jobAnalysisClearedRunId }),
         // Bookmarks keep the career data they were searched with, so new
@@ -6135,7 +6156,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       pendingSourceCoverage: null,
       partialCollectionRunId: null,
       // Date history is module history, not career-derived data. Replacement
-      // files or a changed Search Brief continue from this retained boundary.
+      // files or a changed Search Preferences continue from this retained boundary.
       ...materializedSearchHistory,
       searchWindow: null,
       jobCount: null, scoreRangeMin: null, scoreRangeMax: null,
@@ -6143,9 +6164,9 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       resultDisposition: null,
       pinnedTitles: null,
       // ROLE LOCKING: Clear career data is the canonical unlock — the whole
-      // reason the brief is safe to freeze read-only (see the Search Brief
+      // reason the preferences are safe to freeze read-only (see the Search Preferences
       // render in both states) is that clearing career data is the one
-      // guaranteed way back to an editable brief. Must ship in the SAME
+      // guaranteed way back to editable preferences. Must ship in the SAME
       // update as the career-data wipe above, never separately.
       searchBriefPlan: null, resolvedRoles: null, resolvedRolesMeta: null,
       pendingJobs: null, scrapeWarnings: [], dragHover: null,
@@ -6237,7 +6258,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     || (controlsLocked ? 'Busy' : null);
   const errorControlsLocked = !!data.locked || !!data.queuedModuleRun || manualAiRecoveryAdmissionLocked;
   // SETTINGS LOCKING: PERMANENT freeze of every user-configurable setting
-  // (Search Brief, location, remote residences, jobs/pages depth, and enabled
+  // (Search Preferences, location, remote residences, jobs/pages depth, and enabled
   // platforms) once roles have been resolved — distinct
   // from controlsLocked/errorControlsLocked above (those mean "busy right
   // now": a queued run, a hub lock, cleanup pending — and clear on their
@@ -6250,7 +6271,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   const resolvedRoles = Array.isArray(data.resolvedRoles) ? data.resolvedRoles : [];
   // FIX 2: hasResolvedRoleLock (resolvedRolesMeta), not resolvedRoles.length —
   // a legitimate zero-title resolution still locked this hub and must freeze
-  // settings, or a hub whose brief genuinely resolves to no titles would leave
+  // settings, or a hub whose preferences genuinely resolve to no titles would leave
   // every setting editable forever and re-run the resolver on every scan.
   const settingsFrozen = hasResolvedRoleLock(data)
     && careerSnapshotBindingMatches(data.resolvedRolesMeta, normalizedJobCareerSnapshotId(data.careerSnapshotId));
@@ -7619,7 +7640,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   // Jobs” action. Do not put a second, ambiguously named snapshot re-score
   // beside it; this compact panel is audit-only (prompt and/or warning).
   const hasCompactSavedRunTool = !!savedAnalysisMeta?.promptPath || !!savedAnalysisWarning;
-  // FIX 4: the resolved Search Brief titles (folded into meta by the
+  // FIX 4: the resolved Search Preferences titles (folded into meta by the
   // getLastJobAnalysisSnapshot effect above — see savedAnalysisRoleTitles).
   const savedAnalysisRoleLabel = Array.isArray(savedAnalysisMeta?.resolvedRoleTitles)
     ? savedAnalysisMeta.resolvedRoleTitles.join(', ')
@@ -7737,7 +7758,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         {careerResumeExplanation
           ? `${careerResumeExplanation.body} Restart career compilation re-reads your career files and starts fresh AI compilation and audits. Clear career data cancels this compilation so you can add different files. Your saved jobs are kept.`
           : savedReanalysisManualAiRecovery
-          ? `Your saved listings and revised Search Brief are retained. ${manualAiRecoveryNextStep}`
+          ? `Your saved listings and revised Search Preferences are retained. ${manualAiRecoveryNextStep}`
           : pausedManualAiRecovery
           ? `This job search was paused. Everything it gathered and its original date window are kept. ${manualAiRecoveryNextStep}`
           : savedScrapeManualAiRecovery
@@ -8022,8 +8043,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
               >
                 <label className="flex flex-col gap-1">
                   <span className="flex items-center justify-between gap-2">
-                    <span>Search Brief</span>
-                    <CopyBriefButton brief={jobPreferences} />
+                    <span className="flex items-center gap-1.5">Search Preferences<AiWrittenMark show={preferencesAiWritten} /></span>
+                    <CopyPreferencesButton text={jobPreferences} />
                   </span>
                   <textarea
                     data-native-undo="true"
@@ -8057,13 +8078,13 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                         : 'No specific roles were saved, so searches are not narrowed to a role list.'}
                     </p>
                   )}
-                  <SearchBriefAdvisories
+                  <SearchPreferencesAdvisories
                     searchBriefPlan={data.searchBriefPlan || null}
                     completedLocked={settingsFrozen}
                   />
                   {/* FIX 5: see titleOperatorAdvisory's header comment — the
                       resolved titles are what actually gets sent to job
-                      boards verbatim, so this checks THEM, not the raw brief
+                      boards verbatim, so this checks THEM, not the raw preferences
                       text (which the AI may have transformed away from any
                       literal operator syntax it happened to contain). */}
                   {titleOperatorAdvisory(resolvedTitleOperatorHits, settingsFrozen)}
@@ -8224,6 +8245,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
               setRemoteResidence={setRemoteResidence}
               jobPreferences={jobPreferences}
               setJobPreferences={setJobPreferences}
+              preferencesAiWritten={preferencesAiWritten}
               resolvedRoles={resolvedRoles}
               // FIX 2: pass the lock sentinel itself, not just the displayed
               // list — see hasResolvedRoleLock above. Omitting this prop

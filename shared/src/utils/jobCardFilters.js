@@ -78,6 +78,17 @@ export function jobCardClosedOfficially(jobData = {}) {
   return jobData.officialPosting?.outcome === 'closed' && !jobData.localApplication && officialPostingStatesClosed(jobData.officialPosting);
 }
 
+// The Board removes a card whose official posting is confirmed closed: a confirmed official posting that says closed,
+// or a Generate check that concluded so (`official-closed` is stamped only from that confirmed state) and no later
+// lookup verified the posting open. A failed or blocked lookup, an uncertain match, no exact posting found or a
+// board-only closed marker is not a confirmation. A card holding a generated application is never removed.
+export function jobCardOfficialPostingClosed(jobData = {}) {
+  if (!jobData || typeof jobData !== 'object' || jobData.localApplication) return false;
+  const source = mostOfficialSource(jobData);
+  if (source.kind === 'official') return source.closed;
+  return jobData.listingGenerationNotice?.basis === 'official-closed';
+}
+
 // A card leaves view when its most official source is closed. It only leaves view: its data stays, so a later lookup that
 // finds the posting open brings it back. A card holding a generated application stays reachable.
 export function jobCardClosedAtMostOfficialSource(jobData = {}) {

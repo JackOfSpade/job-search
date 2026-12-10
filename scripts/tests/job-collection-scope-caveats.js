@@ -179,7 +179,7 @@ export default [
     run: () => {
       const done = readFileSync(new URL('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
       const scrapePanel = readFileSync(new URL('../../shared/src/components/ScrapeWarningsPanel.jsx', import.meta.url), 'utf8');
-      const advisoryStart = done.indexOf('export function SearchBriefAdvisories');
+      const advisoryStart = done.indexOf('export function SearchPreferencesAdvisories');
       const advisoryEnd = done.indexOf('export function JobSearchDoneState', advisoryStart);
       const advisories = done.slice(advisoryStart, advisoryEnd);
       const titleNoteStart = done.indexOf('normalizedTitleOperatorWarnings.length > 0');
@@ -189,7 +189,7 @@ export default [
       assert(advisoryStart >= 0 && advisoryEnd > advisoryStart
         && !advisories.includes('role="status"')
         && !advisories.includes('Clear career files to change this setup.'),
-      'locked Brief advisories are static saved-plan context without an action prompt');
+      'locked Preferences advisories are static saved-plan context without an action prompt');
       assert(titleNoteStart >= 0 && titleNoteEnd > titleNoteStart
         && titleNote.includes('Saved search-title note')
         && !titleNote.includes('role="status"')
@@ -202,7 +202,7 @@ export default [
     },
   },
   {
-    name: 'SearchBriefAdvisories: settingConflicts and warnings render in both JobSearchNode.jsx and JobSearchDoneState.jsx, and NOTHING when both are empty',
+    name: 'SearchPreferencesAdvisories: settingConflicts and warnings render in both JobSearchNode.jsx and JobSearchDoneState.jsx, and NOTHING when both are empty',
     run: () => {
       const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
       const done = readFileSync(new URL('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
@@ -211,19 +211,19 @@ export default [
       // empty-case and both-fields assertions below are anchored to the
       // actual implementation, not a substring that happens to appear
       // elsewhere in the file.
-      const componentStart = done.indexOf('export function SearchBriefAdvisories');
+      const componentStart = done.indexOf('export function SearchPreferencesAdvisories');
       const componentEnd = done.indexOf('export function JobSearchDoneState', componentStart);
       assert(componentStart >= 0 && componentEnd > componentStart,
-        'SearchBriefAdvisories must be defined (and be followed by JobSearchDoneState) in JobSearchDoneState.jsx');
+        'SearchPreferencesAdvisories must be defined (and be followed by JobSearchDoneState) in JobSearchDoneState.jsx');
       const component = done.slice(componentStart, componentEnd);
 
       // The likely bug this test guards against: an always-visible empty
       // container (e.g. a wrapping <div> with no early return) that shows a
-      // blank amber/neutral box on every ordinary brief with no advisories.
+      // blank amber/neutral box on every ordinary preferences with no advisories.
       // Assert the explicit early-return-null guard exists, keyed on BOTH
       // fields being empty — not just one of them.
       assert(component.includes('if (settingConflicts.length === 0 && warnings.length === 0) return null;'),
-        'SearchBriefAdvisories must return null (render nothing) when both settingConflicts and warnings are empty, not an empty container');
+        'SearchPreferencesAdvisories must return null (render nothing) when both settingConflicts and warnings are empty, not an empty container');
 
       // Both fields must actually be read and mapped, not just one of the
       // two the task calls out (a common half-finished-feature bug).
@@ -236,22 +236,22 @@ export default [
       // the component directly in its own pre-run/draft state (where a
       // settingConflict is still actionable, before settings freeze), and
       // separately hands searchBriefPlan to JobSearchDoneState, which
-      // renders its OWN internal <SearchBriefAdvisories> for the completed
+      // renders its OWN internal <SearchPreferencesAdvisories> for the completed
       // state. Both usages must exist — this is a shared component, not two
       // independent copies that could silently drift.
-      assert(/<SearchBriefAdvisories\s+searchBriefPlan=\{data\.searchBriefPlan \|\| null\}\s+completedLocked=\{settingsFrozen\}\s*\/>/.test(search),
-        'JobSearchNode.jsx must render SearchBriefAdvisories directly in its draft/empty state and identify a reset-retained locked plan');
+      assert(/<SearchPreferencesAdvisories\s+searchBriefPlan=\{data\.searchBriefPlan \|\| null\}\s+completedLocked=\{settingsFrozen\}\s*\/>/.test(search),
+        'JobSearchNode.jsx must render SearchPreferencesAdvisories directly in its draft/empty state and identify a reset-retained locked plan');
       assert(search.includes('searchBriefPlan={data.searchBriefPlan || null}')
         && search.includes('<JobSearchDoneState'),
       'JobSearchNode.jsx must pass searchBriefPlan through to JobSearchDoneState');
-      assert(/<SearchBriefAdvisories\s+searchBriefPlan=\{searchBriefPlan\}\s+completedLocked=\{settingsFrozen\}\s*\/>/.test(done),
-        'JobSearchDoneState.jsx must render SearchBriefAdvisories internally in locked-plan mode');
+      assert(/<SearchPreferencesAdvisories\s+searchBriefPlan=\{searchBriefPlan\}\s+completedLocked=\{settingsFrozen\}\s*\/>/.test(done),
+        'JobSearchDoneState.jsx must render SearchPreferencesAdvisories internally in locked-plan mode');
 
       return { componentFound: true, bothFieldsWired: true, bothCallSitesWired: true };
     },
   },
   {
-    name: 'SearchBriefAdvisories is structurally distinct from HubErrorBanner: read-only status, never routed through the error/alert path',
+    name: 'SearchPreferencesAdvisories is structurally distinct from HubErrorBanner: read-only status, never routed through the error/alert path',
     run: () => {
       const done = readFileSync(new URL('../../apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', import.meta.url), 'utf8');
       const search = readFileSync(new URL('../../apps/job-search/src/nodes/JobSearchNode.jsx', import.meta.url), 'utf8');
@@ -263,7 +263,7 @@ export default [
       assert(errorBanner.includes('role="alert"') && errorBanner.includes('bg-red-500/10') && errorBanner.includes('border-red-500/30'),
         'HubErrorBanner must remain the red role="alert" failure affordance this test contrasts against');
 
-      const componentStart = done.indexOf('export function SearchBriefAdvisories');
+      const componentStart = done.indexOf('export function SearchPreferencesAdvisories');
       const componentEnd = done.indexOf('export function JobSearchDoneState', componentStart);
       const component = done.slice(componentStart, componentEnd);
 
@@ -272,16 +272,16 @@ export default [
       // path's semantics (role, color) or its retry/dismiss affordances,
       // since it never gates, cancels, or retries a search.
       assert(!component.includes('role="alert"'),
-        'SearchBriefAdvisories must not use role="alert" — that is HubErrorBanner\'s failure semantics, not an advisory\'s');
+        'SearchPreferencesAdvisories must not use role="alert" — that is HubErrorBanner\'s failure semantics, not an advisory\'s');
       assert(!component.includes('bg-red') && !component.includes('border-red'),
-        'SearchBriefAdvisories must not use HubErrorBanner\'s red failure styling');
+        'SearchPreferencesAdvisories must not use HubErrorBanner\'s red failure styling');
       assert(!component.includes('onRetry') && !component.includes('onDismiss') && !component.includes('errorMessage'),
-        'SearchBriefAdvisories must not accept error-path props (onRetry/onDismiss/errorMessage) — it is read-only display with no gating');
+        'SearchPreferencesAdvisories must not accept error-path props (onRetry/onDismiss/errorMessage) — it is read-only display with no gating');
       assert(!component.includes('role="status"'),
-        'static Search Brief advisories must not misuse a live-status announcement role');
+        'static Search Preferences advisories must not misuse a live-status announcement role');
 
       // JobSearchNode.jsx's `banner` block is exactly the HubErrorBanner /
-      // queued-run / test-mode-note conditional group. SearchBriefAdvisories
+      // queued-run / test-mode-note conditional group. SearchPreferencesAdvisories
       // must render OUTSIDE it (in the settings form, not the error strip) —
       // proving it is never gated behind, or rendered as part of, the error
       // path.
@@ -290,8 +290,8 @@ export default [
       assert(bannerStart >= 0 && bannerEnd > bannerStart,
         'JobSearchNode.jsx must still define the banner block this test isolates');
       const banner = search.slice(bannerStart, bannerEnd);
-      assert(!banner.includes('SearchBriefAdvisories'),
-        'SearchBriefAdvisories must never be rendered inside the HubErrorBanner/queued-run banner block');
+      assert(!banner.includes('SearchPreferencesAdvisories'),
+        'SearchPreferencesAdvisories must never be rendered inside the HubErrorBanner/queued-run banner block');
 
       return { distinctFromErrorBanner: true, outsideBannerBlock: true };
     },

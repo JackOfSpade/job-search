@@ -53,8 +53,8 @@ const taskRegistrySenders = new WeakSet();
 const quitPausedSenders = new WeakSet();
 const QUIT_PAUSE_WORK_CHANNELS = new Set([
   'claim-job-analysis-operation', 'begin-job-continuation', 'claim-job-continuation',
-  'parse-career-data', 'resolve-job-search-location', 'interpret-job-preferences', 'resolve-search-roles',
-  'evaluate-job-preferences', 'generate-job-queries', 'search-jobs', 'score-jobs',
+  'parse-career-data', 'resolve-job-search-location', 'interpret-job-preferences', 'resolve-search-roles', 'draft-search-preferences',
+  'evaluate-job-preferences', 'search-jobs', 'score-jobs',
   'research-job-compensation', 'score-board-preference-jobs', 'board-intake-step', 'settle-board-research', 'confirm-job-location-consolidations', 'bucket-jobs', 'resolve-job-source', 'resume-job-source',
   'queue-local-application', 'prepare-official-posting-for-generation', 'refresh-official-postings', 'check-application-generation-gate', 'import-local-application', 'save-application',
   'analyze-photos',

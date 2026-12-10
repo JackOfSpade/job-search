@@ -628,44 +628,6 @@ export const JOB_LOCATION_RESOLUTION_SCHEMA = {
   },
 };
 
-export const JOB_QUERY_GENERATION_SCHEMA = {
-  type: 'object',
-  required: ['titleQueries', 'suggestedRoleQueries', 'skillsOnlyQueries', 'targetRoleQueries', 'canonicalLocation'],
-  properties: {
-    // maxItems on all four arrays is a malformed-response tripwire, not a
-    // target: never instruct the model to aim for a specific count. Every
-    // query here is broadcast to up to 9 job boards, so an uncapped array
-    // lets a malformed response fan out arbitrarily wide (see the matching
-    // cap + rationale on JOB_PREFERENCE_PLAN_SCHEMA.titles above).
-    titleQueries:         { type: 'array', maxItems: 20, items: { type: 'string' }, description: 'Search queries derived from the resolved titles. This cap is only a sanity bound against a malformed response, not a target.' },
-    suggestedRoleQueries: { type: 'array', maxItems: 20, items: { type: 'string' }, description: 'Search queries for suggested/adjacent roles. This cap is only a sanity bound against a malformed response, not a target.' },
-    skillsOnlyQueries:    { type: 'array', maxItems: 20, items: { type: 'string' }, description: 'Search queries built from skills alone (no title). This cap is only a sanity bound against a malformed response, not a target.' },
-    targetRoleQueries:    { type: 'array', maxItems: 20, items: { type: 'string' }, description: 'Search queries for the explicit target role. This cap is only a sanity bound against a malformed response, not a target.' },
-    // The user's free-form preferred location, parsed + typo-corrected into a
-    // STRUCTURED object. Job boards reject free-form prose in their location
-    // field (USAJobs LocationName, Dice location, Indeed `l=`, ZipRecruiter
-    // `location=`, Glassdoor `locKeyword=`, LinkedIn `location=`), so the model
-    // MUST split the input into discrete fields plus one clean `display` string
-    // that is safe to send verbatim as a location filter. Role/keyword queries
-    // stay free-form (boards don't enforce a structure there) — only LOCATION is
-    // structured. All keys are required; an absent/unresolvable location returns
-    // the all-empty object (display: "").
-    canonicalLocation: {
-      type: 'object',
-      description: 'Preferred search location parsed into a structured, board-ready form (NOT prose). Typos corrected, abbreviations expanded.',
-      required: ['city', 'stateCode', 'region', 'country', 'isRemote', 'display'],
-      properties: {
-        city:      { type: 'string', description: 'Corrected city name ONLY (no state), e.g. "Denver" from "denvr". Empty if remote-only, a bare state/region, or unresolvable.' },
-        stateCode: { type: 'string', description: 'State/province subdivision for the city: the 2-letter code for a US state/territory (e.g. "CO"); the full province/region NAME for non-US (e.g. "Ontario"). Empty if none/unknown.' },
-        region:    { type: 'string', description: 'Broader area when no single city applies, e.g. "Midwest", "Bay Area", "Colorado". Empty when a city resolves.' },
-        country:   { type: 'string', description: 'Country name, e.g. "United States" or "Canada". Always set it when any place resolves (it decides US vs non-US formatting). Empty only if truly unknown.' },
-        isRemote:  { type: 'boolean', description: 'true if the user asked for remote / work-from-anywhere.' },
-        display:   { type: 'string', description: 'The full board-ready place string passed VERBATIM to a job board filter: "City, ST" for a US city (e.g. "Denver, CO"); "City, Province, Country" for non-US (e.g. "Whitby, Ontario, Canada"); else the region/country; "" for remote-only (do NOT put "Remote"). Strictly a place, never a sentence.' },
-      },
-    },
-  },
-};
-
 // ── Job Preferences: user direction and post-search screening ─────────────
 // The user-authored preference text is deliberately interpreted before any job
 // listings are supplied.  This prevents untrusted listing text from changing
@@ -709,12 +671,12 @@ export const JOB_PREFERENCE_PLAN_SCHEMA = {
     },
     softPreferences: { type: 'array', maxItems: 24, items: JOB_PREFERENCE_ITEM_SCHEMA },
     strictRequirements: { type: 'array', maxItems: 24, items: JOB_PREFERENCE_ITEM_SCHEMA },
-    warnings: { type: 'array', maxItems: 6, items: { type: 'string', minLength: 1, maxLength: 300, pattern: NON_BLANK_TEXT_PATTERN }, description: 'Genuine ambiguity or self-contradiction WITHIN the brief itself (e.g. it both requires and excludes the same thing, or gives two irreconcilable instructions). State only what was observed in the text, never an asserted cause or a guess at which reading is "right". Do NOT use this for brief text that restates structured or automatic search behavior — that goes in settingConflicts instead. Empty is the normal case.' },
-    // Brief-vs-setting reconciliation. The Search Brief is free text, but five
+    warnings: { type: 'array', maxItems: 6, items: { type: 'string', minLength: 1, maxLength: 300, pattern: NON_BLANK_TEXT_PATTERN }, description: 'Genuine ambiguity or self-contradiction WITHIN the preferences themselves (e.g. it both requires and excludes the same thing, or gives two irreconcilable instructions). State only what was observed in the text, never an asserted cause or a guess at which reading is "right". Do NOT use this for preferences text that restates structured or automatic search behavior — that goes in settingConflicts instead. Empty is the normal case.' },
+    // Preferences-vs-setting reconciliation. The Search Preferences are free text, but five
     // pieces of search behavior are governed elsewhere by structured controls
     // or an automatic policy (search location, remote salary residences, the
     // first/subsequent date-window policy, collection depth, enabled job platforms) and are never read from
-    // the brief. If the user nonetheless writes brief prose that restates one of
+    // the preferences. If the user nonetheless writes preferences prose that restates one of
     // those — e.g. "LOCATION: Toronto only" while the Search Location control
     // says Denver — the search silently runs against the STRUCTURED setting
     // (Denver) while a strict Toronto criterion the interpreter also derived
@@ -726,57 +688,57 @@ export const JOB_PREFERENCE_PLAN_SCHEMA = {
     settingConflicts: {
       type: 'array',
       maxItems: 6,
-      description: 'Brief prose that restates search behavior governed by a structured control or automatic policy, so the user can fix the brief before settings freeze. Empty array is the normal, expected case — only report a genuine restatement of one of the five listed behaviors, never a false positive (see the boundary rules in the prompt).',
+      description: 'Preferences prose that restates search behavior governed by a structured control or automatic policy, so the user can fix the preferences before settings freeze. Empty array is the normal, expected case — only report a genuine restatement of one of the five listed behaviors, never a false positive (see the boundary rules in the prompt).',
       items: {
         type: 'object',
         required: ['wrote', 'setting', 'resolution'],
         properties: {
-          wrote: { type: 'string', description: 'Short verbatim (or near-verbatim) quote of the offending brief text.' },
+          wrote: { type: 'string', description: 'Short verbatim (or near-verbatim) quote of the offending preferences text.' },
           setting: {
             type: 'string',
             enum: ['searchLocation', 'remoteResidences', 'searchWindow', 'collectionLimits', 'enabledSourceIds'],
             description: 'Which structured or automatic behavior actually governs this: searchLocation = the structured Search location box; remoteResidences = Remote salary residences; searchWindow = the first-scan Look back control, then the automatic prior-successful-scan-through-now window; collectionLimits = Jobs/platform or Browser pages/search (result-volume/depth bounds); enabledSourceIds = the Job platforms checkboxes.',
           },
-          resolution: { type: 'string', description: 'One sentence telling the user what to do instead, e.g. "Set Search location to Toronto instead of writing it in the brief."' },
+          resolution: { type: 'string', description: 'One sentence telling the user what to do instead, e.g. "Set Search location to Toronto instead of writing it in the preferences."' },
         },
       },
     },
-    // Phase A: the free-text brief DECIDES the searched roles (the profile no
+    // Phase A: the free-text preferences DECIDE the searched roles (the profile no
     // longer does). SINGLE MODE: the model always determines this list, even
-    // when the brief names titles outright — there is no 'copy the user's
+    // when the preferences name titles outright — there is no 'copy the user's
     // words through untouched' path and no `titleSource` discriminator any
     // more. Titles the user DID write are kept verbatim and expanded around
     // (see the prompt's keep-and-expand rule in jobPreferences.js), so naming
     // a title still guarantees it is searched; it just no longer suppresses
-    // the model's judgement about what ELSE that brief implies.
+    // the model's judgement about what ELSE those preferences imply.
     // maxItems is a malformed-response tripwire, not a target: never instruct
     // the model to aim for a specific count.
     titles: {
       type: 'array',
       maxItems: 20,
       items: { type: 'string', minLength: 1, maxLength: JOB_PREFERENCE_TITLE_MAX_LENGTH, pattern: NON_BLANK_TEXT_PATTERN },
-      description: 'The job titles to search, determined by you from the brief plus career data. Any job title the user wrote in the brief MUST appear in this list verbatim; add the equivalent and adjacent titles that brief implies alongside them. Generate as many as the brief genuinely requires — this cap is only a sanity bound against a malformed response, not a target.',
+      description: 'The job titles to search, determined by you from the preferences plus career data. Any job title the user wrote in the preferences MUST appear in this list verbatim; add the equivalent and adjacent titles those preferences imply alongside them. Generate as many as the preferences genuinely require — this cap is only a sanity bound against a malformed response, not a target.',
     },
     // Phase B: the separate "Target role" box is gone, so there is nothing
     // left for a role to conflict WITH — targetRoleConflict/Reason (Phase A)
     // existed solely to flag that box contradicting Job Preferences text and
-    // are deleted along with it. The single Search Brief box is now the only
+    // are deleted along with it. The single Search Preferences box is now the only
     // source of role intent, so no cross-check is possible or needed.
   },
 };
 
 // ── Job Preferences: pass-2 role-resolution audit (coverage + compliance) ──
 // Locked-role resolution (jobPreferences.js's resolveSearchRoles) runs this
-// Runs for EVERY non-empty brief. It used to be skipped whenever the user
+// Runs for ALL non-empty preferences. It used to be skipped whenever the user
 // had written the titles themselves, because that path copied their words
 // through untouched and left nothing to audit; under the single mode the AI
 // determines the list every time, so there is always a draft worth checking.
-// (A genuinely empty brief still short-circuits before pass 1 ever runs, so
+// (Genuinely empty preferences still short-circuit before pass 1 ever runs, so
 // it reaches neither pass.) Because the result is LOCKED and reused verbatim
 // by every future scan, this second pass checks
 // the pass-1 draft against two separate, independently-auditable failure
 // modes: an omitted role family (coverage) and a draft title that violates
-// an explicit brief exclusion/level constraint (compliance). added/removed
+// an explicit preferences exclusion/level constraint (compliance). added/removed
 // are kept as their OWN fields (not folded into a single free-text diff) so
 // a bug report can show exactly what the audit changed and why, without
 // re-deriving it by diffing two title arrays.
@@ -801,13 +763,33 @@ export const JOB_ROLE_AUDIT_SCHEMA = {
       minItems: 1,
       maxItems: 20,
       items: { type: 'string', minLength: 1, maxLength: JOB_PREFERENCE_TITLE_MAX_LENGTH, pattern: NON_BLANK_TEXT_PATTERN },
-      description: 'The FINAL locked title list: the pass-1 draft, plus coverage additions, minus compliance removals. Not a target count — as many as the brief genuinely requires.',
+      description: 'The FINAL locked title list: the pass-1 draft, plus coverage additions, minus compliance removals. Not a target count — as many as the preferences genuinely require.',
     },
     added: { type: 'array', maxItems: 20, items: { type: 'string', minLength: 1, maxLength: JOB_PREFERENCE_TITLE_MAX_LENGTH, pattern: NON_BLANK_TEXT_PATTERN }, description: 'Draft titles that were ADDED for coverage (an obvious role family the draft was missing). Empty if nothing was added.' },
-    addedReason: { type: 'string', maxLength: 500, description: 'Why the added roles were missing from the draft, and why the brief implies them. Empty if `added` is empty.' },
-    removed: { type: 'array', maxItems: 20, items: { type: 'string', minLength: 1, maxLength: JOB_PREFERENCE_TITLE_MAX_LENGTH, pattern: NON_BLANK_TEXT_PATTERN }, description: 'Draft titles that were REMOVED for violating an explicit exclusion or level constraint in the brief. Empty if nothing was removed.' },
-    removedReason: { type: 'string', maxLength: 500, description: 'Which brief exclusion/constraint each removed title violated. Empty if `removed` is empty.' },
+    addedReason: { type: 'string', maxLength: 500, description: 'Why the added roles were missing from the draft, and why the preferences imply them. Empty if `added` is empty.' },
+    removed: { type: 'array', maxItems: 20, items: { type: 'string', minLength: 1, maxLength: JOB_PREFERENCE_TITLE_MAX_LENGTH, pattern: NON_BLANK_TEXT_PATTERN }, description: 'Draft titles that were REMOVED for violating an explicit exclusion or level constraint in the preferences. Empty if nothing was removed.' },
+    removedReason: { type: 'string', maxLength: 500, description: 'Which preferences exclusion/constraint each removed title violated. Empty if `removed` is empty.' },
     rationale: { type: 'string', maxLength: JOB_ROLE_AUDIT_RATIONALE_MAX_LENGTH, description: 'One short paragraph summarizing the audit decision.' },
+  },
+};
+
+// ── Search Preferences drafted by AI (empty Search Preferences only) ──
+// When the user leaves Search Preferences empty, one call reads the career
+// data and writes the preferences text that the role resolution above then
+// reads exactly as if the user had typed it. The text is shown in the box, so
+// it is bounded by the box's own 4000-character limit.
+export const SEARCH_PREFERENCES_DRAFT_MAX_LENGTH = 4000;
+export const SEARCH_PREFERENCES_DRAFT_SCHEMA = {
+  type: 'object',
+  required: ['preferences'],
+  properties: {
+    preferences: {
+      type: 'string',
+      minLength: 1,
+      maxLength: SEARCH_PREFERENCES_DRAFT_MAX_LENGTH,
+      pattern: NON_BLANK_TEXT_PATTERN,
+      description: 'The Search Preferences text, written as the candidate would write it.',
+    },
   },
 };
 

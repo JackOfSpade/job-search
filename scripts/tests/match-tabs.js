@@ -1,4 +1,4 @@
-// Match tabs on Job Board cards: which Coordinator member briefs a card passed.
+// Match tabs on Job Board cards: which Coordinator members a card passed.
 // Pins the seen-gap re-check, the matched-set rule, palette assignment and
 // persistence, migration v15, the context-menu recolour, the cross-app colour
 // publish (registry → board-intake-state → Board node), the 5 + "+N" rendering,
@@ -117,7 +117,7 @@ async function loadRenderer(tmp) {
 
 export default [
   {
-    name: 'match tabs: a brief that already saw the listing is checked again when another brief has not, so its tab is not missing',
+    name: 'match tabs: a member that already saw the listing is checked again when another member has not, so its tab is not missing',
     async run() {
       const dir = tempDir();
       try {
@@ -135,7 +135,7 @@ export default [
     },
   },
   {
-    name: 'match tabs: a brief checked again never makes a card on its own, and a listing every brief saw is not judged',
+    name: 'match tabs: a member checked again never makes a card on its own, and a listing every member saw is not judged',
     async run() {
       const dir = tempDir();
       try {
@@ -159,7 +159,7 @@ export default [
           ]);
           await all.step();
           assert.deepEqual(verdictSummary(await all.row(2)), { A: 'dropped:seen', B: 'dropped:seen' });
-          assert.equal(all.calls.evaluate.length, 0, 'nothing is judged when every brief saw it');
+          assert.equal(all.calls.evaluate.length, 0, 'nothing is judged when every member saw it');
         } finally { fs.rmSync(path.dirname(all.storePath), { recursive: true, force: true }); }
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
@@ -176,7 +176,7 @@ export default [
         A: { state: 'filtered' }, B: { state: 'unscored', reason: 'scoring-failed' }, C: { state: 'scored' }, D: { state: 'dropped', reason: 'seen' },
       } };
       assert.deepEqual(boardRowMatchedMembers(row), ['B', 'C'], 'in the verdicts\' order');
-      // End to end: scoring fails, so both briefs are matched as unscored.
+      // End to end: scoring fails, so both members are matched as unscored.
       const dir = tempDir();
       try {
         const b = board(dir, { failScoring: true });
@@ -192,7 +192,7 @@ export default [
     },
   },
   {
-    name: 'match tabs: after a brief\'s preferences change and the Board re-evaluates, its tab follows the new verdict, and a reused card loses it',
+    name: 'match tabs: after a member\'s preferences change and the Board re-evaluates, its tab follows the new verdict, and a reused card loses it',
     async run() {
       const dir = tempDir();
       try {
@@ -207,7 +207,7 @@ export default [
         await runBoardReevaluationStep({ state: await b.load(), select: row => row.state === 'scored', careerSnapshotId: CAREER, deps: b.deps });
         const after = await b.row(1);
         assert.equal(after.state, 'scored', 'A still passes, so the card stays');
-        assert.deepEqual(boardRowMatchedMembers(after), ['A'], 'no tab is kept for a brief the card no longer passes');
+        assert.deepEqual(boardRowMatchedMembers(after), ['A'], 'no tab is kept for a member the card no longer passes');
         // The card is rebuilt from the latest row in place: the reused card takes the new list, its position kept.
         const bucketTree = {
           roles: [{ name: 'Engineering', jobIndices: [0] }],

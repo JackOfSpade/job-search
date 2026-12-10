@@ -44,7 +44,7 @@ The only IPC entry that scrapes is `search-jobs`. After R1 a call without `membe
 - Buttons: Run Search, Search Again, Resume, Finish-with-saved-listings, SourcesReady "retry remaining".
 - The career-drop `onCompiled` call into `startProcessingWithProfile` (map: 7382). A drop ends at "Career files ready". The `platformsVerifying` branch already behaves that way.
 
-**Kept in JobSearchNode:** the brief and settings UI, career compile, and the score-only paths (`handleReanalyze`, `handleResumeSavedScrape`, `continueSavedJobsRescore`). None of them contact a provider.
+**Kept in JobSearchNode:** the Search Preferences and settings UI, career compile, and the score-only paths (`handleReanalyze`, `handleResumeSavedScrape`, `continueSavedJobsRescore`). None of them contact a provider.
 
 **Main, `searchHandlers.js`.** Make `members` mandatory and delete every `!memberCtx` branch and `memberCtx ? A : B` arm (all from the map):
 
@@ -297,8 +297,8 @@ Measured 2026-11-26. These figures now size BigQuery, not local caps.
 | Unique listings in the staged run | 9,540 (18,412 staged lines, 1.93 lines per listing) |
 | Raw per listing, text plus card | about 5.27 KB (about 2.2 KB gzipped) |
 | First backfill | about 50 MB raw |
-| Steady state, one brief | about 380 new listings per day (estimate), about 730 MB per year raw |
-| 3 to 5 briefs | about 1.1 to 2.2 GB per year raw (estimate) |
+| Steady state, one Job Search | about 380 new listings per day (estimate), about 730 MB per year raw |
+| 3 to 5 Job Searches | about 1.1 to 2.2 GB per year raw (estimate) |
 
 At these rates the 10 GB of free BigQuery storage lasts several years, and nothing is deleted.
 

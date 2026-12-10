@@ -30,8 +30,8 @@ export async function runBoardPreferenceOverrideStage(modules, {
     try { log(`[JobBoard] preferences ${label} id=${nodeId} ms=${Date.now() - startedAt}${detail ? ` ${detail}` : ''}`); } catch { /* logging never stops the stage */ }
   };
   if (!record.plan) {
-    const sameBrief = modules.find(module => module.searchBriefPlan && String(module.jobPreferences || '').trim() === record.brief);
-    let plan = sameBrief?.searchBriefPlan || null;
+    const samePreferences = modules.find(module => module.searchBriefPlan && String(module.jobPreferences || '').trim() === record.brief);
+    let plan = samePreferences?.searchBriefPlan || null;
     if (!plan) {
       onProgress({ label: 'Reading your Board preferences' });
       const interpretStartedAt = Date.now();

@@ -690,7 +690,7 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
   // one, while the market a board serves still has to be pinned. Falls back to
   // the filter's own country when both are present.
   const country = String(countryScope || '').trim();
-  // Where a query searches. Single-brief runs have one answer; a Coordinator
+  // Where a query searches. Single-search runs have one answer; a Coordinator
   // run has one per pair (its own location, country and Glassdoor host).
   const buildWhere = (placeLoc, placeCountry) => {
     const placeGlassdoorCountry = normalizeLocationInput(placeLoc || placeCountry).countryCode;

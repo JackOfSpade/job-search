@@ -1,4 +1,4 @@
-import { CANVAS_ZOOM_LIMITS, CURRENT_SCHEMA_VERSION, migrateRetiredBatchScoringState, FILE_CATEGORIES, GLASSDOOR_EXTRACTOR, GOOGLE_JOBS_EXTRACTOR, JOB_AUTH_PREFLIGHT_SOURCE_IDS, JOB_COLLECTION_LIMITS_DEFAULT, JOB_COLLECTION_PAGE_CEILING, JOBBOARD_TRANSIENT_KEYS, JSDOM, TRANSIENT_PROCESSING_HUB_STATES, applyBugReportCode, applyFinalJobTitleRelevanceGate, assert, buildCustomizationDialogData, buildFilterSummaryMarkdown, buildGeoTermSet, buildJobTasks, canHubAcceptInitialDrop, clearMissingPreviewRelinkCache, clearMissingPreviewRelinkDiagnostics, clearMissingPreviewSearchRoots, cloneNode, codeIncludesFull, computeTidiedNodes, createJobSearchTestMode, createModuleRunQueue, decodeLocalFileRequestPath, describeJobCollectionLimits, distToSegment, edgeZoneForRadius, enqueueUniqueSourceResolve, extractIndeedJobsFromHtml, filesToDropPayloads, filterJobsByAge, filterNodeCustomizationUpdates, filterWholeFeedJobsByTitleRelevance, findExactFilenameBelow, findNonOverlappingPlacement, fingerprint, fitViewDuration, fs, getFileCategoryInfo, getHubDropRejectLabel, getHubFileDropMode, getJobAuthPreflightSourceIds, getJobSearchTransientKeysForSave, getLocalFilePath, getMissingPreviewRelinkDiagnostics, glassdoorPostedBucket, gridSpacing, hasActiveExternalRunState, isPlaceholderIndeedJobKey, isProductImageExtension, isUnlimitedPages, jobRelevanceEvidence, jobRelevanceMatch, jobRelevanceRejection, jobScoringBatchSize, matchesQuery, matchesRedoShortcut, mergeNonRestorableEdgesFromLive, mergeNonRestorableNodeDataFromLive, migrateGroupNodes, migrateInterruptedJobHubResults, migrateJobHubPageCeiling, migrateJobHubTitleSourceSingleMode, migrateLegacyJobHubResults, migrateMergedTargetRoleIntoBrief, REMOVED_MARKETPLACE_NODE_TYPES, migrateStaleJobHubInputLock, nextSearchMatchIndex, nodeSupportsCustomization, normalizeJobCollectionLimits, os, panDuration, parseJobSearchEnvBoolean, parsePostedDate, path, persistenceContentFingerprint, pixelEraseStroke, previewBugReportCode, radialRadius, reassignCanvasDataIDs, refreshManualSourceUrlIndex, rememberMissingPreviewSearchRoot, resolveManualSourceStopReason, browserClosedWarning, resolveMissingPreviewPath, resolvePageCeiling, resolvePendingApplicationWorkspaceForOwner, resolvePortableFilePaths, resolvePortableImagePath, runNodeMigrations, runZeroResultFixtureTest, sanitizeEdgesForSave, sanitizeNodesForSave, segmentCircleIntersections, shouldUseNativeTextUndo, spiralStep, summarizeFileExtensions, syncUncontrolledTextValue, toLocalFileUrl, viewportForZoomAtScreenPoint, sourceJobKey } from '../test-dependencies.js';
+import { CANVAS_ZOOM_LIMITS, CURRENT_SCHEMA_VERSION, migrateRetiredBatchScoringState, FILE_CATEGORIES, GLASSDOOR_EXTRACTOR, GOOGLE_JOBS_EXTRACTOR, JOB_AUTH_PREFLIGHT_SOURCE_IDS, JOB_COLLECTION_LIMITS_DEFAULT, JOB_COLLECTION_PAGE_CEILING, JOBBOARD_TRANSIENT_KEYS, JSDOM, TRANSIENT_PROCESSING_HUB_STATES, applyBugReportCode, applyFinalJobTitleRelevanceGate, assert, buildCustomizationDialogData, buildFilterSummaryMarkdown, buildGeoTermSet, buildJobTasks, canHubAcceptInitialDrop, clearMissingPreviewRelinkCache, clearMissingPreviewRelinkDiagnostics, clearMissingPreviewSearchRoots, cloneNode, codeIncludesFull, computeTidiedNodes, createJobSearchTestMode, createModuleRunQueue, decodeLocalFileRequestPath, describeJobCollectionLimits, distToSegment, edgeZoneForRadius, enqueueUniqueSourceResolve, extractIndeedJobsFromHtml, filesToDropPayloads, filterJobsByAge, filterNodeCustomizationUpdates, filterWholeFeedJobsByTitleRelevance, findExactFilenameBelow, findNonOverlappingPlacement, fingerprint, fitViewDuration, fs, getFileCategoryInfo, getHubDropRejectLabel, getHubFileDropMode, getJobAuthPreflightSourceIds, getJobSearchTransientKeysForSave, getLocalFilePath, getMissingPreviewRelinkDiagnostics, glassdoorPostedBucket, gridSpacing, hasActiveExternalRunState, isPlaceholderIndeedJobKey, isProductImageExtension, isUnlimitedPages, jobRelevanceEvidence, jobRelevanceMatch, jobRelevanceRejection, jobScoringBatchSize, matchesQuery, matchesRedoShortcut, mergeNonRestorableEdgesFromLive, mergeNonRestorableNodeDataFromLive, migrateGroupNodes, migrateInterruptedJobHubResults, migrateJobHubPageCeiling, migrateJobHubTitleSourceSingleMode, migrateLegacyJobHubResults, migrateMergedTargetRoleIntoPreferences, REMOVED_MARKETPLACE_NODE_TYPES, migrateStaleJobHubInputLock, nextSearchMatchIndex, nodeSupportsCustomization, normalizeJobCollectionLimits, os, panDuration, parseJobSearchEnvBoolean, parsePostedDate, path, persistenceContentFingerprint, pixelEraseStroke, previewBugReportCode, radialRadius, reassignCanvasDataIDs, refreshManualSourceUrlIndex, rememberMissingPreviewSearchRoot, resolveManualSourceStopReason, browserClosedWarning, resolveMissingPreviewPath, resolvePageCeiling, resolvePendingApplicationWorkspaceForOwner, resolvePortableFilePaths, resolvePortableImagePath, runNodeMigrations, runZeroResultFixtureTest, sanitizeEdgesForSave, sanitizeNodesForSave, segmentCircleIntersections, shouldUseNativeTextUndo, spiralStep, summarizeFileExtensions, syncUncontrolledTextValue, toLocalFileUrl, viewportForZoomAtScreenPoint, sourceJobKey } from '../test-dependencies.js';
 import { readJobsSource, readJobsSources } from './jobsSourceFixture.mjs';
 import { readManualScraperSources } from './manualScraperSourceFixture.mjs';
 import { getRecentLogs } from '../../shared/electron/logger.js';
@@ -2308,13 +2308,13 @@ export default [
     },
   },
   {
-    name: 'migrateMergedTargetRoleIntoBrief (v8): a saved targetRole folds into the search brief',
+    name: 'migrateMergedTargetRoleIntoPreferences (v8): a saved targetRole folds into the search preferences',
     run: () => {
       // Phase B deleted the standalone "Target role" box — the "Job Preferences"
-      // textarea (renamed "Search Brief") is now the only input. A canvas saved
+      // textarea (renamed "Search Preferences") is now the only input. A canvas saved
       // before the merge can still carry data.targetRole; this migration folds
-      // it into the brief as a named title line rather than dropping it.
-      const roleAndBrief = { id: 'h1', type: 'jobhub', position: { x: 0, y: 0 }, data: { targetRole: 'Staff Engineer', jobPreferences: 'Prefer remote-friendly teams.' } };
+      // it into the preferences as a named title line rather than dropping it.
+      const roleAndPreferences = { id: 'h1', type: 'jobhub', position: { x: 0, y: 0 }, data: { targetRole: 'Staff Engineer', jobPreferences: 'Prefer remote-friendly teams.' } };
       const roleOnly = { id: 'h2', type: 'jobhub', position: { x: 0, y: 0 }, data: { targetRole: 'Product Manager', jobPreferences: '' } };
       // Blank/whitespace-only targetRole is treated as absent — nothing to fold.
       const blankRole = { id: 'h3', type: 'jobhub', position: { x: 0, y: 0 }, data: { targetRole: '   ', jobPreferences: 'Looking at fintech.' } };
@@ -2323,16 +2323,16 @@ export default [
         { id: 'inner', type: 'jobhub', position: { x: 0, y: 0 }, data: { targetRole: 'Data Scientist', jobPreferences: '' } },
       ], edges: [], drawings: [] } } };
 
-      const direct = migrateMergedTargetRoleIntoBrief([roleAndBrief, roleOnly, blankRole, noRole]);
+      const direct = migrateMergedTargetRoleIntoPreferences([roleAndPreferences, roleOnly, blankRole, noRole]);
 
       const healed1 = direct.find(n => n.id === 'h1');
       assert(!('targetRole' in healed1.data), 'v8 deletes data.targetRole once folded in');
       assert(healed1.data.jobPreferences === 'Target role: Staff Engineer\n\nPrefer remote-friendly teams.',
-        'v8 prepends a named title line above the existing brief, never replacing it');
+        'v8 prepends a named title line above the existing preferences, never replacing it');
 
       const healed2 = direct.find(n => n.id === 'h2');
       assert(healed2.data.jobPreferences === 'Target role: Product Manager',
-        'v8 with an empty brief produces just the title line, no dangling separator');
+        'v8 with empty preferences produces just the title line, no dangling separator');
 
       assert(direct.find(n => n.id === 'h3') === blankRole,
         'v8 treats a whitespace-only targetRole as absent and returns the node by reference');
@@ -2346,7 +2346,7 @@ export default [
       // Idempotency is the real safety net: an unversioned legacy file runs
       // every migration in order, so a second pass (targetRole now gone) must
       // not re-fold or duplicate the title line.
-      assert(migrateMergedTargetRoleIntoBrief(direct) === direct,
+      assert(migrateMergedTargetRoleIntoPreferences(direct) === direct,
         'v8 is idempotent — a second pass is a same-ref no-op');
       assert(CURRENT_SCHEMA_VERSION >= 8
         && runNodeMigrations(viaRunner, CURRENT_SCHEMA_VERSION) === viaRunner,
@@ -2355,7 +2355,7 @@ export default [
     },
   },
   {
-    name: 'migrateJobHubTitleSourceSingleMode (v9): retired titleSource strips, a brief-mode lock invalidates',
+    name: 'migrateJobHubTitleSourceSingleMode (v9): retired titleSource strips, preferences-mode lock invalidates',
     run: () => {
       // Phase C deleted the two-mode design — the AI always determines the
       // roles now, so the 'brief' vs 'generated' titleSource discriminator no
@@ -2366,7 +2366,7 @@ export default [
       // fields (searchBriefPlan, resolvedRoles, resolvedRolesMeta) are the
       // same three fields the two legitimate unlock paths clear, atomically.
       // A 'generated' lock is still a valid answer and survives untouched.
-      const briefLock = {
+      const preferencesLock = {
         id: 'h1', type: 'jobhub', position: { x: 0, y: 0 },
         data: {
           resolvedRoles: ['Software Engineer'],
@@ -2409,13 +2409,13 @@ export default [
         { id: 'inner', type: 'jobhub', position: { x: 0, y: 0 }, data: { jobPreferencePlan: { titleSource: 'generated', roles: ['Analyst'] } } },
       ], edges: [], drawings: [] } } };
 
-      const direct = migrateJobHubTitleSourceSingleMode([briefLock, generatedLock, allPlanSlots, untouched, lockNoTitleSource]);
+      const direct = migrateJobHubTitleSourceSingleMode([preferencesLock, generatedLock, allPlanSlots, untouched, lockNoTitleSource]);
 
-      const healedBrief = direct.find(n => n.id === 'h1');
-      assert(!('searchBriefPlan' in healedBrief.data), 'v9: a brief-mode lock deletes searchBriefPlan atomically with the lock');
-      assert(!('resolvedRoles' in healedBrief.data), 'v9: a brief-mode lock deletes resolvedRoles atomically with searchBriefPlan');
-      assert(!('resolvedRolesMeta' in healedBrief.data), 'v9: a brief-mode lock deletes resolvedRolesMeta atomically with searchBriefPlan');
-      assert(healedBrief.data.jobPreferences === 'Software Engineer roles only.', 'v9: unrelated fields on a brief-mode hub survive the clear');
+      const healedPreferences = direct.find(n => n.id === 'h1');
+      assert(!('searchBriefPlan' in healedPreferences.data), 'v9: preferences-mode lock deletes searchBriefPlan atomically with the lock');
+      assert(!('resolvedRoles' in healedPreferences.data), 'v9: preferences-mode lock deletes resolvedRoles atomically with searchBriefPlan');
+      assert(!('resolvedRolesMeta' in healedPreferences.data), 'v9: preferences-mode lock deletes resolvedRolesMeta atomically with searchBriefPlan');
+      assert(healedPreferences.data.jobPreferences === 'Software Engineer roles only.', 'v9: unrelated fields on preferences-mode hub survive the clear');
 
       const healedGenerated = direct.find(n => n.id === 'h2');
       assert(healedGenerated.data.resolvedRoles.length === 2 && healedGenerated.data.resolvedRoles[0] === 'Product Manager',
@@ -2446,7 +2446,7 @@ export default [
 
       // Idempotency is the real safety net: an unversioned legacy file runs
       // every migration in order, so a second pass (titleSource already gone,
-      // brief lock already cleared) must not re-strip or re-invalidate anything.
+      // preferences lock already cleared) must not re-strip or re-invalidate anything.
       assert(migrateJobHubTitleSourceSingleMode(direct) === direct,
         'v9 is idempotent — a second pass over already-migrated nodes is a same-ref no-op');
 
@@ -2469,7 +2469,7 @@ export default [
     // forced re-resolution it triggers would run, produce a correctly
     // expanded role list, and lock it -- but the run itself reads its query
     // bundle from `queries`/`queryCacheKey`, which is keyed only on the raw
-    // brief text + résumé fingerprint + location (none of which this
+    // preferences text + résumé fingerprint + location (none of which this
     // migration changes), so it would silently reuse the STALE cached bundle
     // and scrape the OLD narrow titles anyway. The `pending*` plan mirrors
     // are read unconditionally (no lock check) when a hub paused in
@@ -2479,7 +2479,7 @@ export default [
     // scoredJobs) are deliberately NOT cleared -- they are history, not a
     // stale cache -- in either the invalidated ('brief') or untouched
     // ('generated') case.
-    name: 'migrateJobHubTitleSourceSingleMode (v9) FIX: invalidating a stale brief-mode lock also clears the stale cached query bundle and pending/interpreted plan mirrors, not just the three lock fields',
+    name: 'migrateJobHubTitleSourceSingleMode (v9) FIX: invalidating a stale preferences-mode lock also clears the stale cached query bundle and pending/interpreted plan mirrors, not just the three lock fields',
     run: () => {
       const staleQueryFields = {
         queries: ['software engineer'],
@@ -2491,7 +2491,7 @@ export default [
         pendingJobPreferencePlan: { titleSource: 'brief', roles: ['Software Engineer'] },
         pendingJobPreferencesInterpretation: { titleSource: 'brief', roles: ['Software Engineer'] },
       };
-      const briefLock = {
+      const preferencesLock = {
         id: 'h1', type: 'jobhub', position: { x: 0, y: 0 },
         data: {
           resolvedRoles: ['Software Engineer'],
@@ -2522,27 +2522,27 @@ export default [
         },
       };
 
-      const healed = migrateJobHubTitleSourceSingleMode([briefLock, generatedLock]);
+      const healed = migrateJobHubTitleSourceSingleMode([preferencesLock, generatedLock]);
 
-      const healedBrief = healed.find(n => n.id === 'h1');
+      const healedPreferences = healed.find(n => n.id === 'h1');
       for (const key of Object.keys(staleQueryFields)) {
-        assert(!(key in healedBrief.data),
-          `FIX: an invalidated brief-mode lock must also delete data.${key} -- otherwise the forced re-resolution's own new role list is silently discarded in favor of the stale cached query bundle / pending plan mirror`);
+        assert(!(key in healedPreferences.data),
+          `FIX: an invalidated preferences-mode lock must also delete data.${key} -- otherwise the forced re-resolution's own new role list is silently discarded in favor of the stale cached query bundle / pending plan mirror`);
       }
-      assert(!('searchBriefPlan' in healedBrief.data) && !('resolvedRoles' in healedBrief.data) && !('resolvedRolesMeta' in healedBrief.data),
+      assert(!('searchBriefPlan' in healedPreferences.data) && !('resolvedRoles' in healedPreferences.data) && !('resolvedRolesMeta' in healedPreferences.data),
         'FIX: the original three lock fields must still be cleared too');
-      assert(healedBrief.data.jobPreferences === 'Software Engineer roles only.',
-        'FIX: the raw brief text itself must survive the clear -- it is what the forced re-resolution reads');
-      assert(healedBrief.data.preferenceEvaluation?.verdict === 'ok'
-        && JSON.stringify(healedBrief.data.scoredJobs) === JSON.stringify([{ title: 'Software Engineer', company: 'Acme' }]),
+      assert(healedPreferences.data.jobPreferences === 'Software Engineer roles only.',
+        'FIX: the raw preferences text itself must survive the clear -- it is what the forced re-resolution reads');
+      assert(healedPreferences.data.preferenceEvaluation?.verdict === 'ok'
+        && JSON.stringify(healedPreferences.data.scoredJobs) === JSON.stringify([{ title: 'Software Engineer', company: 'Acme' }]),
         'FIX: past run RESULTS (preferenceEvaluation, scoredJobs) are history and must not be cleared by a lock invalidation');
 
-      // A valid 'generated' lock is untouched by the brief-only invalidation
+      // A valid 'generated' lock is untouched by the preferences-only invalidation
       // path -- its own cached query bundle survives because nothing forces
       // a re-resolution.
       const healedGenerated = healed.find(n => n.id === 'h2');
       for (const key of [...Object.keys(staleQueryFields), 'resolvedRoles', 'resolvedRolesMeta', 'searchBriefPlan', 'scoredJobs', 'preferenceEvaluation']) {
-        assert(key in healedGenerated.data, `FIX: a valid 'generated' lock must not have data.${key} deleted by the brief-only invalidation path`);
+        assert(key in healedGenerated.data, `FIX: a valid 'generated' lock must not have data.${key} deleted by the preferences-only invalidation path`);
       }
       assert(healedGenerated.data.queryCacheKey === 'valid-cache-key',
         "FIX: a generated-mode lock's own cached query bundle survives untouched -- its lock is still valid, nothing forces a re-resolution");

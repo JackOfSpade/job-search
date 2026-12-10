@@ -5,7 +5,7 @@
  * only be answered with the Coordinator's own facts: who its members are, what
  * each member dropped and how its role screen judged, which platforms were
  * inside their 24-hour cooldown, the saved last-run savings record and where the
- * listing stream stands. Counts, fixed codes and one-way digests only: no brief
+ * listing stream stands. Counts, fixed codes and one-way digests only: no preferences
  * text, query text, listing titles, links or companies.
  *
  * The stream half is read asynchronously by the report handlers

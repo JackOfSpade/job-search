@@ -15,7 +15,6 @@ const mkApi = () => {
     calls,
     resolveSearchRoles: async () => ({ success: true, plan: { titles: ['Data Analyst'] }, roleAudit: null }),
     resolveJobSearchLocation: async (args) => { calls.push(args); return { success: true, canonicalLocation: 'Toronto, ON', canonicalCountry: 'Canada' }; },
-    generateJobQueries: async () => ({ success: true, queries: {} }),
   };
 };
 const prep = (data, api, preferredLocation = 'Toronto') => prepareMemberRun({

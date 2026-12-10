@@ -1,6 +1,6 @@
-// Exploratory bundles (no brief-resolved titles) come from the query-generation
+// Exploratory bundles (no preferences-resolved titles) come from the query-generation
 // model. Keep every distinct query it produced; the one safe omission is a
-// normalized duplicate already present in the same bundle. Brief-resolved
+// normalized duplicate already present in the same bundle. Preferences-resolved
 // titles instead use buildPinnedTitleQueryBundle and never enter model
 // variation generation.
 const QUERY_GROUP_KEYS = [
@@ -22,13 +22,11 @@ function appendDistinctQuery(seen, out, raw) {
 
 /**
  * A Job Preferences plan that produced `titles` (always worked out by the AI
- * from the brief + career profile, with any title the user wrote in the brief
+ * from the preferences + career profile, with any title the user wrote in the preferences
  * preserved verbatim inside that list — see jobPreferences.js) searches those
- * titles verbatim: "one query per role, no model variation". Building
- * this bundle locally — instead of a second generateJobQueries model call —
- * is the whole point: every AI call in this app is a human copy/paste
- * handoff, so a plan that already named its roles must not pay for another
- * one just to re-derive them.
+ * titles verbatim: "one query per role, no model variation". The bundle is
+ * built locally: a plan that already named its roles must not pay for
+ * another model call just to re-derive them.
  */
 export function buildPinnedTitleQueryBundle(titles) {
   const seen = new Set();
@@ -71,9 +69,8 @@ function normalizeJobSearchQuery(value) {
   return typeof value === 'string' ? value.normalize('NFC').replace(/\s+/gu, ' ').trim() : '';
 }
 
-// Dedup-key audit (query-generation is now uncapped at up to 20 per group —
-// see JOB_QUERY_GENERATION_SCHEMA — so near-dupe merging matters more than
-// before). The identity below is `normalizeJobSearchQuery(value).toLowerCase()`.
+// Dedup-key audit (a role list carries up to 20 titles, so near-dupe merging
+// matters). The identity below is `normalizeJobSearchQuery(value).toLowerCase()`.
 // What that ALREADY merges, and why each is safe (encoding noise, zero
 // search-meaning, cannot lose coverage):
 //   - internal run-of-whitespace ("Product  Engineer" / tabs / newlines) → collapsed to one space

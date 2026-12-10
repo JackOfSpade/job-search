@@ -18,7 +18,7 @@ import { computeJobTreeView, isCompensationRecommendationCurrent, JOB_TREE_LAYOU
 import { salaryCurrencyChipLabel } from '../../../../shared/src/utils/salaryCurrency';
 import { summarizeJobListingUrl } from '../../../../shared/src/utils/jobListingUrl';
 import { brokenLocalAiJobDriveState, LOCAL_AI_CARD_POLL_IDLE_STATUSES, LOCAL_AI_RESULT_SETTLE_MS, LOCAL_AI_STATUS_ERROR_STREAK_LIMIT, registerMountedJobCard, unregisterMountedJobCard } from '../../../../shared/src/utils/localAiFallback';
-import { hubCardFilter, isUnscoredPlaceholderCard, jobCardClosedAtMostOfficialSource } from '../../../../shared/src/utils/jobCardFilters';
+import { hubCardFilter, isUnscoredPlaceholderCard, jobCardClosedAtMostOfficialSource, jobCardOfficialPostingClosed } from '../../../../shared/src/utils/jobCardFilters';
 import { showBlockingNotice } from '../../../../shared/src/utils/blockingNotices';
 import { BOTH_APPLICATION_DOCUMENTS, applicationDocumentButtonState, applicationDocumentMustWait, canRegenerateLocalApplication, canSaveImportedLocalApplication, hasLinkedLocalApplicationOutput, localApplicationAfterDiscard, localApplicationBlocksOfficialPostingLookup, queuedLocalApplicationSettlement, queuedLocalApplicationStartDecision, replacedLocalApplicationForCleanup, savedApplicationDocuments, savedApplicationPointer } from '../../../../shared/src/utils/localAiApplicationLifecycle';
 import { claimApplicationDocumentWaiter, claimRunningApplicationDocument, clearRunningApplicationDocument, getRunningApplicationDocument, releaseApplicationDocumentWaiter, subscribeApplicationDocumentRuns } from '../../../../shared/src/utils/applicationDocumentRuns';
@@ -1368,9 +1368,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
         postedBy: typeof entry.postedBy === 'string' ? entry.postedBy : current.data.postedBy,
         ...(clearNotice ? { listingGenerationNotice: null, listingHold: false } : {}),
       });
-      if (lookup.state === 'closed' && !current.data.localApplication) {
-        addToast({ title: 'Official posting closed', description: 'This job is no longer accepting applications, so its card is hidden from the Board.', type: 'info' });
-      }
+      // A confirmed closed posting: the Board removes this card and says so.
       EventLogger.log('[JobCard] official-posting lookup finished');
     } catch (error) {
       if (!cancelled && error?.code !== 'APP_QUIT_PAUSED' && error?.message !== 'App paused for quit' && isMountedRef.current) {
@@ -1541,10 +1539,14 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
           // A closed job's card is hidden by the Board. Say so in a popup that
           // must be dismissed: the check can take minutes, and a card that
           // is simply gone on return looks like lost data.
-          const hidesCard = jobCardClosedAtMostOfficialSource({ ...preparedCard.data, ...listingPatch });
-          EventLogger.log(`[JobCard] listing check stopped generation action=${listingGenerationNotice.action} verdict=${listingGenerationNotice.verdict} basis=${listingGenerationNotice.basis} cardHidden=${hidesCard ? 'yes' : 'no'}`);
+          // A confirmed closed official posting: the Board removes the card and shows its own notice.
+          const removesCard = jobCardOfficialPostingClosed({ ...preparedCard.data, ...listingPatch });
+          const hidesCard = !removesCard && jobCardClosedAtMostOfficialSource({ ...preparedCard.data, ...listingPatch });
+          EventLogger.log(`[JobCard] listing check stopped generation action=${listingGenerationNotice.action} verdict=${listingGenerationNotice.verdict} basis=${listingGenerationNotice.basis} cardHidden=${hidesCard ? 'yes' : 'no'} cardRemoved=${removesCard ? 'yes' : 'no'}`);
           const hiddenJobName = [preparedCard.data?.title, preparedCard.data?.company].filter(Boolean).join(' at ');
-          if (hidesCard) {
+          if (removesCard) {
+            // The Board's removal toast names the job.
+          } else if (hidesCard) {
             showBlockingNotice({
               title: 'Job closed, card hidden',
               detail: hiddenJobName,

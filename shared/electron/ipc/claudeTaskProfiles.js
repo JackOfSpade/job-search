@@ -53,9 +53,15 @@ export const CLAUDE_TASK_PROFILES = Object.freeze({
   'career-profile-audit-conflicts': profile('haiku', 'medium'),
   'career-profile-repair': profile('sonnet', 'low'),
   // 2026-11-10: On 4 real audits x 2 runs Haiku high matched a Sonnet medium rerun on final titles, removals
-  // and additions at about 1/10 the cost; Haiku low and Sonnet low removed brief-allowed Senior titles, which a
+  // and additions at about 1/10 the cost; Haiku low and Sonnet low removed preferences-allowed Senior titles, which a
   // blind judge ruled a clear rule violation (docs/ai-model-selection.md).
   'job-role-audit': profile('haiku', 'high'),
+  // Placeholder chosen by reasoning 2026-12-10, not yet tested (no prompt is stored yet): it writes the Search
+  // Preferences for an empty box by judging, from the whole career file, which roles and level the candidate is
+  // most likely to be hired for. Every later search reuses the roles it leads to, and it runs once per career
+  // snapshot, so the strongest setting short of xhigh; test with Sonnet medium and Haiku high as the cheaper arms
+  // (docs/ai-model-selection.md).
+  'job-search-preferences-draft': profile('opus', 'high'),
   // Routed to DeepSeek Flash, reasoning off since 2026-11-20 (aiCallProviders.js); this Haiku medium analogy profile is
   // what it ran on before and what a re-test compares with (docs/ai-model-selection.md).
   'job-taxonomy-classify-batch': profile('haiku', 'medium'),
@@ -110,18 +116,12 @@ export const CLAUDE_TASK_PROFILES = Object.freeze({
   // entities and has never run in production. A constructed test (2026-12-08) found Sonnet low equal
   // to xhigh on small inputs; xhigh stays until a real prompt is tested (docs/ai-model-selection.md).
   'career-profile-active-context-scan': profile('opus', 'xhigh'),
-  // Placeholder chosen by reasoning 2026-11-21, not yet tested (a blank-brief search is rare and no prompt is stored): it
-  // turns the profile into title, adjacent-role and skill queries plus a structured location, a judgement over many brief
-  // details like preference interpretation, where Haiku medium was judged best (8/10), Haiku low lost a brief item (7/10),
-  // Sonnet medium was worse at 7x the cost and DeepSeek failed; its output cap already allows for reasoning
-  // (docs/ai-model-selection.md).
-  'job-query-generation': profile('haiku', 'medium'),
   // Rewords a search query whose page title screen found it mostly off-target (pageTitleScreen.js). Routed to
   // DeepSeek Flash low since 2026-11-28 (aiCallProviders.js); this profile records the Claude setting it ran on before.
   'job-query-rewording': profile('haiku', 'medium'),
-  // Its own id since 2026-11-20 (it ran under job-query-generation with a different prompt and schema). Placeholder chosen
+  // Its own id since 2026-11-20 (it ran under the since-removed job-query-generation with a different prompt and schema). Placeholder chosen
   // by reasoning 2026-11-21, not yet tested (it calls the model only when a typed location does not resolve locally): it
-  // corrects a typo and fills a six-field place object, general knowledge with no judgement over the brief, so the
+  // corrects a typo and fills a six-field place object, general knowledge with no judgement over the preferences, so the
   // cheapest Claude setting; DeepSeek is not chosen untested because a wrong country silently narrows every board
   // search and a routed call has no fallback (docs/ai-model-selection.md).
   'job-search-location': profile('haiku', 'low'),

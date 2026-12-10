@@ -6,7 +6,7 @@
 //
 // The run-level `careerSnapshotId` of a Coordinator run is the id of its members' snapshot set, so the
 // authority receipt a test claims must carry that id (soloSetId), and soloAsMember sets it on the payload.
-// The brief, location and limits move from the run level into the member, as the Coordinator sends them.
+// The preferences, location and limits move from the run level into the member, as the Coordinator sends them.
 import crypto from 'node:crypto';
 import { coordinatorSnapshotSetId } from '../../shared/src/utils/jobCoordinatorPlan.js';
 

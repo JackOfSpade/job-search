@@ -1,7 +1,7 @@
 // Recovery for a Job Search Coordinator run (design phase 5).
 //
 // A Coordinator run scrapes once for several member Job Searches, so the
-// filters that a single brief applies as drops (country, history, cap) become
+// filters that a single search applies as drops (country, history, cap) become
 // per-member verdicts here: a row leaves only when every member that asked for
 // it drops it, and each row carries `members` so the stream write records each
 // member's own verdict. A manifest with no members is an orphan of a single Job Search and is refused.
@@ -91,7 +91,7 @@ function memberCap(member) {
  * Apply every member's filters to recovered rows as verdicts instead of drops.
  *
  * - country: each member's own location, through the same conservative backstop
- *   a single brief uses;
+ *   a single search uses;
  * - history: `memberHistoryDrop(row, member)`, the named hook for per-brief seen
  *   history. It is not wired yet, and a brief-less history drop would hide a row
  *   from a member that has never seen it, so the default drops nothing;

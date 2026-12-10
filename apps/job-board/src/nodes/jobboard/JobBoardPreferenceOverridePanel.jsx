@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { JOB_BOARD_PREFERENCE_BRIEF_MAX_LENGTH } from '../../../../../shared/src/utils/jobBoardPreferenceOverride';
+import { JOB_BOARD_PREFERENCES_MAX_LENGTH } from '../../../../../shared/src/utils/jobBoardPreferenceOverride';
 import { BUTTON_CLASS } from './overridePanelClasses';
 
 export function JobBoardPreferenceOverridePanel({ view, busy = false, applying = false, cancellable = false, hasSavedJobs = false, onApply, onClear, onCancel }) {
@@ -21,7 +21,7 @@ export function JobBoardPreferenceOverridePanel({ view, busy = false, applying =
         onChange={(e) => setDraft(e.target.value)}
         placeholder="None set"
         rows={3}
-        maxLength={JOB_BOARD_PREFERENCE_BRIEF_MAX_LENGTH}
+        maxLength={JOB_BOARD_PREFERENCES_MAX_LENGTH}
         disabled={busy}
         className="nodrag nowheel mt-1.5 w-full resize-y rounded border border-white/10 bg-white/5 px-2 py-1 text-[10px] leading-snug text-white/70 placeholder:text-white/25 focus:border-blue-400/50 focus:outline-none disabled:opacity-50"
       />

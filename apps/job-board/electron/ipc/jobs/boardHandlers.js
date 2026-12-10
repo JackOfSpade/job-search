@@ -5,7 +5,7 @@ import { isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard } from '../../..
 import { JOB_SCORING_CONTRACT } from '../../../../../shared/src/utils/jobScoringContract.js';
 import { JOB_SEARCH_TEST_MODE } from '../../../../../shared/src/utils/jobSourceScope.js';
 import { logger } from '../../../../../shared/electron/logger.js';
-import { JOB_COMPENSATION_EVIDENCE_BATCH_SCHEMA, JOB_LOCATION_RESOLUTION_SCHEMA, JOB_QUERY_GENERATION_SCHEMA, JOB_SCORING_SCHEMA, ROLE_FAMILY_EXPERIENCE_BANDS_BATCH_SCHEMA } from '../../../../../shared/electron/ipc/aiSchemas.js';
+import { JOB_COMPENSATION_EVIDENCE_BATCH_SCHEMA, JOB_LOCATION_RESOLUTION_SCHEMA, JOB_SCORING_SCHEMA, ROLE_FAMILY_EXPERIENCE_BANDS_BATCH_SCHEMA } from '../../../../../shared/electron/ipc/aiSchemas.js';
 import { CAREER_TRANSCRIPTION_POLICY_DIGEST } from '../../../../../shared/electron/ipc/careerSnapshot.js';
 import { nodeCancellationError } from '../../../../../shared/electron/ipc/ipcUtils.js';
 import { MAX_JOB_ANALYSIS_ARTIFACT_BYTES } from '../../../../../shared/electron/ipc/jobAnalysisArtifactLimits.js';

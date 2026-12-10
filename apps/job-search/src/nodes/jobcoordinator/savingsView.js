@@ -4,7 +4,7 @@
  * turns it into the plain sentences the Savings panel shows. Estimates only.
  */
 
-export const SAVINGS_HINT_TEXT = 'These briefs barely overlap. Running them separately may cost the same or less, because each brief\'s extra matches cost page loads.';
+export const SAVINGS_HINT_TEXT = 'These Job Searches barely overlap. Running them separately may cost the same or less, because each search\'s extra matches cost page loads.';
 
 const PLATFORM_NAMES = {
   indeed: 'Indeed',
@@ -100,12 +100,12 @@ export function buildSavingsView(savings, memberLabels = {}) {
 
   const extraCoverageLines = Object.entries(savings.extraCoverage || {})
     .filter(([, count]) => num(count) > 0)
-    .map(([memberId, count]) => `${memberLabels[memberId] || 'Job Search'}: ${num(count)} extra ${plural(num(count), 'match', 'matches')} from the other briefs' queries`);
+    .map(([memberId, count]) => `${memberLabels[memberId] || 'Job Search'}: ${num(count)} extra ${plural(num(count), 'match', 'matches')} from the other searches' queries`);
 
   const overlap = savings.overlap || {};
   const passed = num(overlap.passedListings);
   const overlapLine = passed > 0
-    ? `${Math.round((num(overlap.multiMember) / passed) * 100)}% of matched listings matched two or more briefs`
+    ? `${Math.round((num(overlap.multiMember) / passed) * 100)}% of matched listings matched two or more searches`
     : null;
 
   return {

@@ -169,7 +169,7 @@ export const BIGQUERY_TABLES = Object.freeze({
   },
   // One compact row per scrape run (one search-jobs call; a resume is its own
   // row), written once at its end by runTelemetry.js. Counts, durations and
-  // fixed codes only: no listing text, briefs, queries or URLs
+  // fixed codes only: no listing text, preferences, queries or URLs
   // (docs/bigquery-free-tier-report.md 4.5). A few KB per run.
   run_telemetry: {
     description: 'Per-run scrape telemetry: counts per run (platforms, pages, details, archive, coverage, AI, drops, warnings).',

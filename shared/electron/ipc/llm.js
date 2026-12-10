@@ -52,11 +52,9 @@ const TASK_MAX_TOKENS = {
   'career-profile-repair': CAREER_SNAPSHOT_TASK_OUTPUT_TOKEN_LIMITS['career-profile-repair'],
   // Reasoning can consume the same cap as visible output on some models —
   // real-world: thoughts=979, visible=31 at cap=1024 truncated the JSON
-  // mid-output. 4096 gives ~3000 headroom over
-  // typical use (3 short query arrays ≈ 500 tokens visible + ~1000 thinking).
-  'job-query-generation':      4096,  // 3 query arrays — small JSON, thinking-heavy
+  // mid-output, so even these small JSON replies get 4096.
   'job-query-rewording':       4096,  // a few short suggestions — small JSON
-  // One canonicalLocation object; sized like query generation, whose prompt it was split from.
+  // One canonicalLocation object.
   'job-search-location':       4096,
   // Whole-record scoring needs room for the complete professional-gap audit.
   // Four fresh jobs reserve 1,600 + 4*2,800 = 12,800 tokens. A one-job evidence
@@ -134,6 +132,11 @@ const TASK_MAX_TOKENS = {
   // reasoning-heavy model auditing two separate checks (coverage/compliance)
   // can spend materially more thinking tokens than the visible JSON implies.
   'job-role-audit': 4096,
+  // Writes Search Preferences when the user left them empty (jobPreferences.js's
+  // draftSearchPreferences): visible JSON is one short paragraph of up to 4000
+  // characters, but it is a judgement over the whole career file, so the same
+  // room for reasoning as the role audit.
+  'job-search-preferences-draft': 4096,
   // The ONLY high-row-count task here. `job-role-screen-batch` prompts pack
   // as many rows as fit the shared BATCH_OUTPUT_TOKEN_BUDGET. The reply lists
   // only removed and unsure indexes (a few tokens each, kept rows cost

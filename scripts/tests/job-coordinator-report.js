@@ -17,7 +17,7 @@ const read = relative => fs.readFileSync(new URL(`../../${relative}`, import.met
 const T0 = Date.UTC(2026, 10, 25, 12, 0, 0);
 const HOUR = 3600000;
 
-const SECRET_BRIEF = 'zebra-wrangler brief that must never print';
+const SECRET_PREFERENCES = 'zebra-wrangler preferences that must never print';
 const canvas = () => ({
   nodes: [
     { id: 'coord-1', type: 'jobcoordinator', data: {
@@ -25,7 +25,7 @@ const canvas = () => ({
       lastRunSavings: { complete: true, runId: 'run-abc', platforms: { glassdoor: { resultsPagesActual: 4, resultsPagesSolo: 9, detailActual: 30, detailSolo: 60 } }, overlap: { passedListings: 40, multiMember: 12, share: 0.3 } },
     } },
     { id: 'm-a', type: 'jobhub', data: {
-      hubState: 'done', jobPreferences: SECRET_BRIEF, searchLocation: 'United States', enabledSourceIds: ['linkedin', 'remoteok'],
+      hubState: 'done', jobPreferences: SECRET_PREFERENCES, searchLocation: 'United States', enabledSourceIds: ['linkedin', 'remoteok'],
       sourceCoverage: { remoteok: { coverageStartedAt: T0 - 3 * HOUR, completedAt: T0 - 2 * HOUR, runId: 'r1' } },
     } },
     { id: 'm-b', type: 'jobhub', data: { hubState: 'empty', searchLocation: 'United States', enabledSourceIds: ['linkedin'] } },
@@ -36,7 +36,7 @@ const canvas = () => ({
 
 export default [
   {
-    name: 'coordinator report: members, per-member cooldown plan, drop and verdict counts, savings and stream status, with no brief text',
+    name: 'coordinator report: members, per-member cooldown plan, drop and verdict counts, savings and stream status, with no preferences text',
     async run() {
       const { nodes, edges } = canvas();
       const evidence = { 'coord-1': {
@@ -55,7 +55,7 @@ export default [
       assert.match(text, /newest status `run-finished`/);
       assert.match(text, /Coordinator `#[0-9a-f]{10}`/, 'a module id prints as one #-prefixed digest');
       assert.ok(!text.includes('`##') && !text.includes('#not recorded'), 'no doubled digest prefix');
-      assert.ok(!text.includes(SECRET_BRIEF) && !text.includes('run-abc') && !text.includes('coord-1') && !text.includes('m-a'), 'briefs and raw ids stay out');
+      assert.ok(!text.includes(SECRET_PREFERENCES) && !text.includes('run-abc') && !text.includes('coord-1') && !text.includes('m-a'), 'preferences and raw ids stay out');
     },
   },
   {

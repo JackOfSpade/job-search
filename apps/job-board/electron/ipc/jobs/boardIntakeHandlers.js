@@ -390,7 +390,7 @@ function normalizedIds(value) {
 /**
  * The Board's seen-history loaders, shared by the handlers and the solo-equivalence test.
  * `loadSeen` is one load per step: what was already shown on a Board, and what was applied to.
- * `loadMemberSeen` is for Coordinator listings only: which member briefs have not seen a listing yet.
+ * `loadMemberSeen` is for Coordinator listings only: which members have not seen a listing yet.
  */
 export function boardSeenLoaders({ canvasFilePath, nodeId = null }) {
   return {
@@ -1123,7 +1123,7 @@ export function registerBoardIntakeHandlers(ctx) {
       for (const row of identityRows) {
         const next = { source: text(row?.source), company: text(row?.company), title: text(row?.title), location: text(row?.location), url: text(row?.url) };
         if (!next.title && !next.url) continue;
-        // A Coordinator listing is shown for the briefs that matched it, not for
+        // A Coordinator listing is shown for the members that matched it, not for
         // every brief: a brief-less row would hide it from the others for good.
         if (stored.verdicts) {
           const run = state.runs.get(`${stored.streamId || ''}\n${stored.runId}`) || {};

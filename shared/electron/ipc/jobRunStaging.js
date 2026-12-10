@@ -1090,11 +1090,8 @@ export function sanitizeJobPreferencePlan(value) {
     strictRequirements: sanitizeManifestPreferenceRows(value.strictRequirements, true),
     warnings: manifestTextList(value.warnings, { maxItems: 10, maxItemLength: 500 }),
     // FIX 9: `titles` must survive the manifest round-trip. This is the
-    // AI-determined role list generate-job-queries's ladder rung 2 (see
-    // jobs.js) uses to reproduce the exact same board queries on a resumed
-    // run — omitting it here (as this function previously did) silently fell
-    // a resume through to ladder rung 3's exploratory profile-driven query
-    // generation instead, which is not the same search. Bounds mirror
+    // AI-determined role list a resumed run searches to reproduce the exact
+    // same board queries; omitting it would resume a different search. Bounds mirror
     // normalizeJobPreferencePlan's (<=20 items, <=180 chars/item) so a
     // recovered manifest can never carry a larger titles list than a
     // freshly-interpreted plan could produce.
@@ -1275,7 +1272,7 @@ function manifestMemberLimits(value) {
 
 /**
  * The frozen member snapshots of a Coordinator run, bounded for the manifest:
- * at most 16 members, each field capped like the single-brief equivalents.
+ * at most 16 members, each field capped like the single-search equivalents.
  * Anything that is not a plain object with a member id is left out.
  */
 export function sanitizeCoordinatorMembers(value) {
@@ -1326,7 +1323,7 @@ function sanitizeManifestPairMembers(value) {
 
 /**
  * The extra manifest inputs a Coordinator run records. Empty for every other
- * run, so a single-brief manifest is exactly what it was.
+ * run, so a single-search manifest is exactly what it was.
  */
 function coordinatorManifestInputs({ members, queryLocations, queryCountries, queryMembers, memberSnapshotIds }) {
   const cleaned = sanitizeCoordinatorMembers(members);

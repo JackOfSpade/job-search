@@ -898,7 +898,7 @@ export function jobAnalysisArtifactDigest(serialized) {
 function isAllFilteredSavedJobReanalysisSnapshot(snapshot) {
   // An all-filtered saved-job re-analysis intentionally has no score-ready
   // rows or prompt batches, but its retained candidate pool is still the only
-  // durable input for a revised brief. Keep this exception extremely narrow:
+  // durable input for revised preferences. Keep this exception extremely narrow:
   // ordinary empty runs, malformed snapshots, and incomplete score attempts
   // must never enter the successful-generation fallback chain.
   return snapshot?.snapshotContext?.recoveryMode === REANALYZE_SAVED_JOBS_RECOVERY_MODE
@@ -935,7 +935,7 @@ function successfulSnapshotIdentity(snapshot, serialized) {
   // description-recovery update) must refresh generation 1 rather than burn
   // through all three recovery slots. Saved-job re-analysis deliberately
   // retains that source run token, so its manual-AI revision is part
-  // of the identity: a new brief rotates, while resume/retry of that exact
+  // of the identity: new preferences rotate, while resume/retry of that exact
   // revision overwrites generation 1. Version-2 report metadata carries the
   // raw revision for bounded ownership correlation; report rendering digests it.
   if (owner && recoveryMode === REANALYZE_SAVED_JOBS_RECOVERY_MODE && analysisRevisionId) {

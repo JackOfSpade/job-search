@@ -161,7 +161,7 @@ export default [
             }
           }
         }
-        // The cases the reuse must keep apart: the same member under an edited brief, and the same members asked differently.
+        // The cases the reuse must keep apart: the same member under edited preferences, and the same members asked differently.
         assert.deepEqual(lookup(judged, [a], { judgedKinds: ['role'] }), []);
         assert.deepEqual(lookup(judged, [aEdited], { judgedKinds: ['role'] }), ['A']);
         assert.deepEqual(lookup(judged, [a, b], { shownOnly: true }).sort(), ['A', 'B']);
@@ -172,7 +172,7 @@ export default [
   },
 
   {
-    name: 'coordinator history: a member\'s shown rows count whatever its brief says now; judged rows stay brief-keyed; a solo run of that node reads the shown rows',
+    name: 'coordinator history: a member\'s shown rows count whatever its preferences say now; judged rows stay brief-keyed; a solo run of that node reads the shown rows',
     async run() {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coord-history-solo-'));
       const canvas = path.join(dir, 'canvas.json');
@@ -186,7 +186,7 @@ export default [
         await recordCoordinatorJudged(canvas, [{ job: judged, member: a, kind: 'role' }]);
         const history = await loadCoordinatorHistory(canvas);
         const aEdited = { ...a, jobPreferences: 'a, now different', jobPreferencePlan: { titles: ['Data Analyst', 'Analyst'], summary: 'new' } };
-        assert.equal(coordinatorSeenMatcher([aEdited], history)(shown).seen, true, 'a brief edit does not re-show it');
+        assert.equal(coordinatorSeenMatcher([aEdited], history)(shown).seen, true, 'a preferences edit does not re-show it');
         assert.equal(coordinatorSeenMatcher([aEdited], history)(judged).seen, false, 'a judged row follows its key');
         assert.equal(coordinatorSeenMatcher([a], history)(judged).seen, true);
         assert.equal(coordinatorSeenMatcher([aEdited, b], history)(shown).seen, false, 'still new to the other member');

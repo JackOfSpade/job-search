@@ -679,7 +679,7 @@ export default [
   },
 
   {
-    name: 'board intake: a Coordinator listing is judged once per member brief group and scored once per career snapshot',
+    name: 'board intake: a Coordinator listing is judged once per member group and scored once per career snapshot',
     async run() {
       const dir = tempDir();
       try {

@@ -109,8 +109,8 @@ const JOB_SEARCH_UNDOABLE_SETTING_FIELDS = [
   'locked',
 ];
 
-// Once the two-pass role resolver has locked a Search Brief hub,
-// JobSearchNode.jsx freezes every Search setup field (brief, location, remote
+// Once the two-pass role resolver has locked a hub's Search Preferences,
+// JobSearchNode.jsx freezes every Search setup field (preferences, location, remote
 // residences, first-scan lookback, the two collection limits, and platforms).
 // 'locked' is a different, unrelated field: the canvas-wide "Lock Node" toggle
 // (see useCanvasContextMenu.js), which stays undo-restorable regardless of

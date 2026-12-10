@@ -123,13 +123,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   sendSaveResponse: (success, requestId) => ipcRenderer.send('save-response', { success, requestId }),
 
   // ── Jobs Module ─────────────────────────────────────────────────────────
-  generateJobQueries: (args) => ipcRenderer.invoke('generate-job-queries', args),
   interpretJobPreferences: (args) => ipcRenderer.invoke('interpret-job-preferences', args),
   // ROLE LOCKING: one-time two-pass role resolution (jobPreferences.js's
   // resolveSearchRoles). Returns { success, plan, roleAudit, model } — the
   // renderer locks `plan` (and persists `roleAudit` as diagnostic evidence)
   // on the hub node and never calls this again until career data is cleared.
   resolveSearchRoles: (args) => ipcRenderer.invoke('resolve-search-roles', args),
+  // Empty Search Preferences: the AI writes them. Returns { success, jobPreferences, model }.
+  draftSearchPreferences: (args) => ipcRenderer.invoke('draft-search-preferences', args),
   evaluateJobPreferences: (args) => ipcRenderer.invoke('evaluate-job-preferences', args),
   reapplyJobPreferences: (args) => ipcRenderer.invoke('reapply-job-preferences', args),
   resolveJobSearchLocation: (args) => ipcRenderer.invoke('resolve-job-search-location', args),

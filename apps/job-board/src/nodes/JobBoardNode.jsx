@@ -2,6 +2,7 @@ import { usePublishJobRunStatus } from '../../../../shared/src/hooks/usePublishJ
 import { useAppPauseActive } from '../../../../shared/src/hooks/useAppPauseActive';
 import { isAppPauseActive, registerAppPauseSaver } from '../../../../shared/src/utils/claudePauseFlow';
 import { normalizeProgress } from './jobboard/jobBoardProgress';
+import { addOfficialClosedRemovals, officialClosedCardsToRemove, officialClosedRemovalToast } from './jobboard/officialClosedCardRemoval';
 import { pauseBoardCombine } from './jobboard/boardRecoveryNotice';
 import { boardPauseRefusalMessage, boardPauseRestorePatch, classifyBoardPauseOutcome } from './jobboard/boardPauseRefusal';
 import { settlePreFenceCanvasBatches } from '../../../../shared/src/utils/quitCommitSettle';
@@ -63,7 +64,7 @@ import { JobBoardDoneState } from './jobboard/JobBoardDoneState';
 import { JobBoardCareerOverridePanel } from './jobboard/JobBoardCareerOverridePanel';
 import { JobBoardPreferenceOverridePanel } from './jobboard/JobBoardPreferenceOverridePanel';
 import { runBoardPreferenceOverrideStage } from './jobboard/jobBoardPreferenceOverrideStage';
-import { activeJobBoardPreferenceOverride, applyJobBoardPreferenceBrief, jobBoardPreferenceOverrideView } from '../../../../shared/src/utils/jobBoardPreferenceOverride';
+import { activeJobBoardPreferenceOverride, applyJobBoardPreferences, jobBoardPreferenceOverrideView } from '../../../../shared/src/utils/jobBoardPreferenceOverride';
 import { CareerCanvasFileImportDialog } from '../../../../shared/src/components/CareerCanvasFileImportDialog';
 import { canvasCareerImportCandidates, reconcileCareerCanvasFileSelections, selectedCareerCanvasFiles, toggleCareerCanvasFileSelection } from '../../../../shared/src/utils/careerCanvasFileImport';
 import { filesToDropPayloads } from '../../../../shared/src/utils/fileDropUtils';
@@ -164,7 +165,7 @@ function waitForBoardRendererCommitFrame() {
 
 
 // Human label for a connected Job Search Module, from its search params.
-// Phase B removed the standalone Target role box — the Search Brief (still
+// Phase B removed the standalone Target role box — the Search Preferences (still
 // `jobPreferences` on the wire) now carries whatever role signal exists.
 // Prefer `resolvedRoles` — the DURABLE, once-locked title list (see ROLE
 // LOCKING in JobSearchNode.jsx) — over `pinnedTitles`, which is a PER-RUN
@@ -3372,6 +3373,42 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     stages: { compensation: runSalaryStage, listings: runListingStage, regroup: runRegroupStage },
   });
 
+  // A card whose official posting is confirmed closed leaves the Board, by the
+  // same deletion a person's delete uses: its listing keys join
+  // dismissedJobKeys, so a refill or Combine does not bring it back. Every
+  // path that writes a lookup result (Generate, a card's Check again, the
+  // Board's refresh) lands here. Waits while a build or stage rerun owns the cards.
+  const officialClosedCardIds = useStore(useCallback(store => officialClosedCardsToRemove(store.nodes, id)
+    .map(node => node.id).join('\n'), [id]));
+  const officialClosedRemovalPendingRef = useRef(new Set());
+  useEffect(() => {
+    if (!officialClosedCardIds || combining || stageRerunning || data.locked) return;
+    const pending = officialClosedRemovalPendingRef.current;
+    const cards = officialClosedCardsToRemove(getNodes(), id).filter(card => !pending.has(card.id));
+    if (!cards.length) return;
+    cards.forEach(card => {
+      pending.add(card.id);
+      EventLogger.noteJobCardDismissalSource(card.id, 'official-posting-closed');
+    });
+    void (async () => {
+      let removed = [];
+      try {
+        const result = await deleteElements({ nodes: cards.map(card => ({ id: card.id })) });
+        const deletedIds = new Set((result?.deletedNodes || []).map(node => node?.id));
+        removed = cards.filter(card => deletedIds.has(card.id));
+      } catch (error) {
+        EventLogger.error(`[JobBoard] closed-posting card removal failed id=${id}:`, error);
+      } finally {
+        cards.forEach(card => pending.delete(card.id));
+      }
+      EventLogger.log(`[JobBoard] removed ${removed.length}/${cards.length} card(s) with a closed official posting id=${id}`);
+      if (!removed.length) return;
+      updateGlobal(id, node => ({ officialClosedRemovals: addOfficialClosedRemovals(node?.data?.officialClosedRemovals, removed) }));
+      const toast = officialClosedRemovalToast(removed);
+      if (toast) addToast({ ...toast, type: 'info' });
+    })();
+  }, [addToast, combining, data.locked, deleteElements, getNodes, id, officialClosedCardIds, stageRerunning, updateGlobal]);
+
   useEffect(() => {
     let pausing = false;
     const onPause = (event) => {
@@ -3975,7 +4012,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     && (preferenceListingsReading
       || (combining && combineTrace?.phase === 'board-preferences')
       || (preferenceOverrideView.state === 'pending' && durableRecoveryActive));
-  const handlePreferenceOverrideApply = useCallback(async (brief) => {
+  const handlePreferenceOverrideApply = useCallback(async (preferences) => {
     // The first preferences keep a copy of the Board as the searches built it, so clearing them puts it back fast.
     const boardData = getNode(id)?.data;
     if (!activeJobBoardPreferenceOverride(boardData)) {
@@ -3985,7 +4022,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         EventLogger.log(`[JobBoard] preferences kept the Board before them id=${id} cards=${baseline.nodes.filter(node => node.type === 'jobcard').length}`);
       } else forgetBoardPreferenceBaseline(canvasFilePath, id);
     }
-    updateGlobal(id, node => ({ jobBoardPreferenceOverride: applyJobBoardPreferenceBrief(node?.data, brief) }));
+    updateGlobal(id, node => ({ jobBoardPreferenceOverride: applyJobBoardPreferences(node?.data, preferences) }));
     await waitForRendererCommitFrame();
     return handleCombine({ preferencesJustApplied: true });
   }, [canvasFilePath, getNode, getNodes, handleCombine, id, updateGlobal]);

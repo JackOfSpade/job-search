@@ -62,7 +62,7 @@ export function buildJobCareerQueryCacheKey({
     resumeFingerprint: String(resumeFingerprint || ''),
     jobPreferences: String(jobPreferences || '').trim(),
     preferredLocation: String(preferredLocation || '').trim(),
-    // Re-analysis can change the resolved plan while the source and brief
+    // Re-analysis can change the resolved plan while the source and preferences
     // stay identical. Preserve the exact title order used by this scan.
     titles: Array.isArray(titles) ? titles : [],
   });

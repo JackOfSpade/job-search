@@ -1,6 +1,6 @@
 /**
  * Coordinator runs on the main side: one `search-jobs` call that scrapes for
- * several member Job Searches and judges each listing by every member's brief.
+ * several member Job Searches and judges each listing by every member's Search Preferences.
  * The contract is docs/job-search-coordinator-contract.md (section 2 and 4);
  * the reasons are in docs/job-search-coordinator-design.md.
  *
@@ -42,7 +42,7 @@ export function memberTitles(member) {
 
 /**
  * Members that share a title list screen once. Only members with titles
- * appear: a title-less member screens nothing, as a single brief does.
+ * appear: a title-less member screens nothing, as a single search does.
  * Returns [{ key, titles, memberIds }] in first-member order.
  */
 export function titleGroupsOf(members) {
@@ -115,7 +115,7 @@ export function buildCoordinatorContext({ members, queries, queryLocations, quer
  * The request checks for `members`, in one call. A request without `members` is refused as `coordinator-required`. Returns
  * `{ refusal }` or `{ ctx, overrides }`: the overrides are the run-level values
  * a Coordinator run takes (each pair carries its own location and country, and
- * each brief value is per member), destructured over the request's own.
+ * each preferences-derived value is per member), destructured over the request's own.
  */
 export function admitCoordinatorRequest(request) {
   if (request?.members == null) return { refusal: { success: false, error: 'coordinator-required', jobs: [] } };

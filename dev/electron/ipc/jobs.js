@@ -11,7 +11,7 @@ import {
   JOB_GAP_REVIEW_BATCH_SIZE, JOB_GAP_REVIEW_SCHEMA, JOB_GAP_REVIEW_TASK,
 } from '../../../shared/electron/ipc/jobGapReview.js';
 export { planRoleFamilyResearchBatches, planRoleFamilyAssessmentBatches, packCompensationAssessmentBatches, packCompensationResearchBatches } from '../../../apps/job-board/electron/ipc/jobCompensationPlanning.js';
-import { JOB_SCORING_SCHEMA, JOB_COMPENSATION_EVIDENCE_BATCH_SCHEMA, ROLE_FAMILY_EXPERIENCE_BANDS_BATCH_SCHEMA, JOB_QUERY_GENERATION_SCHEMA, JOB_LOCATION_RESOLUTION_SCHEMA } from '../../../shared/electron/ipc/aiSchemas.js';
+import { JOB_SCORING_SCHEMA, JOB_COMPENSATION_EVIDENCE_BATCH_SCHEMA, ROLE_FAMILY_EXPERIENCE_BANDS_BATCH_SCHEMA, JOB_LOCATION_RESOLUTION_SCHEMA } from '../../../shared/electron/ipc/aiSchemas.js';
 import { GOOGLE_APPLY_LINKS_RATE_LIMITED_CODE } from '../../../apps/job-search/electron/ipc/browser/manualScraper.js';
 import { JOB_SCORE_CAP, RESEARCH_MIN_FIT_SCORE, MAX_COMPENSATION_ROWS_PER_ASSESSMENT_COHORT } from '../../../shared/electron/ipc/resultCaps.js';
 import { JOB_BOARD_TELEMETRY_CAP, RECENT_INDEED_LOGIN_MS } from '../../../shared/electron/ipc/jobs/state.js';

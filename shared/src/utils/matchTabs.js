@@ -1,5 +1,5 @@
 /**
- * Match tabs: which Job Search Coordinator member briefs a Job Board card passed.
+ * Match tabs: which Job Search Coordinator members a Job Board card passed.
  *
  * Each Coordinator member (a `jobhub` joined to a `jobcoordinator`) keeps a
  * colour in `data.ribbonColor`, a key of MATCH_TAB_PALETTE. A member gets the

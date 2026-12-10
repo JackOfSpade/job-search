@@ -1273,7 +1273,7 @@ export default [
         await fs.promises.mkdir(dir, { recursive: true });
         // This is the exact durable boundary used before preference filtering:
         // score-ready results can be empty, but the raw candidate universe is
-        // still the only valid input for a later brief edit.
+        // still the only valid input for a later preferences edit.
         await __saveJobAnalysisSnapshotForTests({
           version: 2,
           canvasFilePath: canvas,
@@ -1480,16 +1480,16 @@ export default [
         const allFilteredPaths = getJobAnalysisPaths(allFilteredCanvas, fallback, hubA);
         const allFilteredSnapshot = (revision, index) => {
           const { snapshot: built } = buildJobAnalysisSnapshot({
-            // A strict new brief can reject every saved row. Its score-ready
+            // Strict new preferences can reject every saved row. Its score-ready
             // input must stay empty while the retained pool remains available
-            // for the next brief; no fake scoring prompt may be written.
+            // for the next preferences; no fake scoring prompt may be written.
             jobs: [],
             preferenceCandidatePool: [{ title: `Retained ${revision}`, company: 'Example' }],
             preferenceEvaluation: { counts: { accepted: 0, filtered: 1 } },
             profile: { summary: 'Saved profile' },
             careerData: 'Saved career evidence',
             nodeId: hubA,
-            jobPreferences: `Brief ${revision}`,
+            jobPreferences: `Preferences ${revision}`,
             snapshotContext: {
               sourceHubId: hubA,
               runId: 'shared-source-run',
@@ -2090,7 +2090,7 @@ export default [
           createdAt: '2026-09-13T08:02:00.000Z',
           gatheredJobCount: 2,
           jobs: [{ title: 'Reanalyzed saved job A' }, { title: 'Reanalyzed saved job B' }],
-          snapshotContext: { recoveryMode: 'reanalyze-saved-jobs', analysisRevisionId: 'saved-brief-revision-2' },
+          snapshotContext: { recoveryMode: 'reanalyze-saved-jobs', analysisRevisionId: 'saved-preferences-revision-2' },
           marker: 'saved-job-reanalysis',
         };
         await __saveJobAnalysisSnapshotForTests(reanalysis);
@@ -2100,7 +2100,7 @@ export default [
           && reanalysisStored.reportMetadata?.schemaVersion === 2
           && reanalysisStored.reportMetadata?.runId === null
           && reanalysisStored.reportMetadata?.recoveryMode === 'reanalyze-saved-jobs'
-          && reanalysisStored.reportMetadata?.analysisRevisionId === 'saved-brief-revision-2'
+          && reanalysisStored.reportMetadata?.analysisRevisionId === 'saved-preferences-revision-2'
           && reanalysisStored.reportMetadata?.candidatePoolJobCount === 2,
         'a saved-job reanalysis with no source run writes the strictly-scoped v2 metadata envelope physically first');
         const invalidRunToken = { ...reanalysis, runId: 42, marker: 'invalid-run-token' };

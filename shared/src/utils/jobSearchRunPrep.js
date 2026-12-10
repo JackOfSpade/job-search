@@ -1,7 +1,7 @@
 /**
  * Pure run-preparation helpers shared by a Job Search card and a Job Search
  * Coordinator. The first group was moved here unchanged from
- * apps/job-search/src/nodes/JobSearchNode.jsx so both nodes read a brief, a
+ * apps/job-search/src/nodes/JobSearchNode.jsx so both nodes read preferences, a
  * role lock and a search window the same way; the second group
  * (prepareMemberRun) is the Coordinator's per-member preparation.
  * Nothing here touches React, the DOM or Electron: the IPC surface is injected.
@@ -41,11 +41,11 @@ export function createManualAiRunId(nodeId) {
 
 // --- Title derivation: one AI-determined list, one consumer ---------------
 //
-// `preferencePlan.titles` is the AI's role determination for this brief (see
-// jobPreferences.js): if the free-text brief itself names job titles, the AI
+// `preferencePlan.titles` is the AI's role determination for these preferences (see
+// jobPreferences.js): if the free-text preferences themselves name job titles, the AI
 // keeps them verbatim inside this list and expands around them (adjacent/
-// related titles worth searching too); if the brief names no titles at all,
-// the AI works out suitable titles from the brief plus the career profile.
+// related titles worth searching too); if the preferences name no titles at all,
+// the AI works out suitable titles from the preferences plus the career profile.
 // Either way there is exactly one resolved list, and it drives exactly one
 // thing — the search QUERIES. There is no deterministic post-search title
 // filter anymore (the old two-mode 'brief'-verbatim-gate/'generated'-gate-off
@@ -82,15 +82,71 @@ export function hasResolvedRoleLock(source) {
     && source.resolvedRolesMeta && typeof source.resolvedRolesMeta === 'object');
 }
 
-// A role lock is reusable only for the exact normalized brief that produced
-// it. The sentinel above still controls the UI's non-brief setting freeze;
-// this separate check lets an edited completed brief invalidate just its role
+// A role lock is reusable only for the exact normalized preferences that produced
+// it. The sentinel above still controls the UI's non-preferences setting freeze;
+// this separate check lets an edited completed preferences invalidate just its role
 // plan for a direct re-scan.
-export function roleLockMatchesBrief(source, careerSnapshotId) {
+export function roleLockMatchesPreferences(source, careerSnapshotId) {
   return hasResolvedRoleLock(source)
     && careerSnapshotBindingMatches(source.resolvedRolesMeta, careerSnapshotId)
     && typeof source.resolvedRolesMeta?.briefFingerprint === 'string'
     && source.resolvedRolesMeta.briefFingerprint === String(source.jobPreferences || '').trim();
+}
+
+// ── AI-written Search Preferences ──────────────────────────────────────────
+// An empty Search Preferences box is filled by the AI before roles resolve
+// (ensureSearchPreferences below), and the text then takes the one path typed
+// preferences take. `aiSearchPreferences` records exactly what the AI wrote
+// and for which career snapshot. The text counts as AI-written only while the
+// box still holds exactly that text: the first manual edit makes it the
+// user's, which also hides the box's AI-written marker.
+export function searchPreferencesAuthor(source) {
+  const text = String(source?.jobPreferences || '').trim();
+  const draft = source?.aiSearchPreferences;
+  return !!text && typeof draft?.text === 'string' && draft.text.trim() === text ? 'ai' : 'user';
+}
+
+// The AI writes Search Preferences when the box is empty, and writes them again
+// when the box still holds its untouched text from an older career snapshot.
+// Preferences the user wrote or edited are never replaced.
+export function needsAiSearchPreferences(source, careerSnapshotId) {
+  const text = String(source?.jobPreferences || '').trim();
+  if (!text) return true;
+  return searchPreferencesAuthor(source) === 'ai'
+    && !careerSnapshotBindingMatches({ careerSnapshotId: source.aiSearchPreferences.careerSnapshotId }, careerSnapshotId);
+}
+
+/**
+ * Returns the Search Preferences a run resolves roles from, asking the AI to
+ * write them first when needsAiSearchPreferences says so. `patch` (null when
+ * nothing was written) puts the text in the box and records it as AI-written;
+ * the caller commits it with the rest of its run state.
+ */
+export async function ensureSearchPreferences({
+  data, careerSnapshotId, profile, careerData, nodeId, manualAiRunId = null, api,
+  isCancelled = () => false, isCurrent = () => true,
+}) {
+  const current = String(data?.jobPreferences || '').trim();
+  if (!needsAiSearchPreferences(data, careerSnapshotId)) {
+    return { jobPreferences: current, preferencesAuthor: searchPreferencesAuthor(data), patch: null };
+  }
+  if (typeof api?.draftSearchPreferences !== 'function') {
+    throw new Error('Writing Search Preferences is unavailable. Restart the app and try again.');
+  }
+  const result = await api.draftSearchPreferences({ profile, careerData, careerSnapshotId, nodeId, manualAiRunId });
+  if (isCancelled()) return { cancelled: true };
+  if (!isCurrent()) return { superseded: true };
+  if (result?.success === false) throw new Error(result.error || 'Failed to write Search Preferences');
+  const text = String(result?.jobPreferences || '').trim();
+  if (!text) throw new Error('The AI returned empty Search Preferences.');
+  return {
+    jobPreferences: text,
+    preferencesAuthor: 'ai',
+    patch: {
+      jobPreferences: text,
+      aiSearchPreferences: { text, careerSnapshotId, draftedAt: new Date().toISOString() },
+    },
+  };
 }
 
 export function careerDerivedStateMatches(source, careerSnapshotId) {
@@ -131,7 +187,7 @@ export function terminalResultDisposition(terminalOutcome) {
 
 // ─── Location resolution cache ──────────────────────────────────────────────
 // The resolver is a small AI call whose answer depends only on the location
-// text (or, with no text, on the career profile the snapshot pins), so a brief
+// text (or, with no text, on the career profile the snapshot pins), so preferences
 // edit that leaves both alone must not pay for it again. The cache lives on the
 // node as `locationResolution` and is committed by the same patch that stores
 // the canonical location.
@@ -168,7 +224,7 @@ export function buildLocationResolutionRecord(key, locationResult, now = Date.no
 }
 
 // ─── Per-member preparation for a Coordinator run ───────────────────────────
-// The same brief → role lock → location → queries sequence a Job Search card
+// The same preferences → role lock → location → queries sequence a Job Search card
 // runs at its lane turn, as a function of the member's data. It writes nothing:
 // the caller commits `memberPatch` onto the MEMBER node, so the member's own
 // card reads exactly what a solo run would have left behind. `api` is the IPC
@@ -195,15 +251,25 @@ export async function prepareMemberRun({
   isCurrent = () => true,
   log = () => {},
 }) {
-  const activeJobPreferences = String(data?.jobPreferences || '').trim();
-  // A role lock is reused verbatim for the exact brief that produced it, so a
-  // member that already ran solo spends no interpretation call here.
-  const hasLockedRoles = roleLockMatchesBrief(data, careerSnapshotId);
+  // Empty Search Preferences are written by the AI first; from here on they
+  // are resolved exactly as typed preferences are.
+  const ensured = await ensureSearchPreferences({
+    data, careerSnapshotId, profile, careerData, nodeId, manualAiRunId, api, isCancelled, isCurrent,
+  });
+  if (ensured.cancelled) return { cancelled: true };
+  if (ensured.superseded) return { superseded: true };
+  const activeJobPreferences = ensured.jobPreferences;
+  const preferencesPatch = ensured.patch;
+  const lockSource = preferencesPatch ? { ...data, ...preferencesPatch } : data;
+  // A role lock is reused verbatim for the exact preferences that produced
+  // it, so a member that already ran solo spends no interpretation call here.
+  const hasLockedRoles = roleLockMatchesPreferences(lockSource, careerSnapshotId);
   let plan = hasLockedRoles ? (data.searchBriefPlan ?? null) : null;
   let freshRoleLockPatch = null;
   if (!hasLockedRoles && api?.resolveSearchRoles) {
     const resolveResult = await api.resolveSearchRoles({
       jobPreferences: activeJobPreferences,
+      preferencesAuthor: ensured.preferencesAuthor,
       profile,
       careerData,
       careerSnapshotId,
@@ -248,8 +314,11 @@ export async function prepareMemberRun({
   if (reusedQueries) {
     queriesResult = { success: true, queries: data.queries, queryModel: data.queryModel || null };
     log(`[JobSearch][${nodeId}] Coordinator run: query inputs unchanged — reusing stored search queries`);
-  } else if (titles.length > 0) {
-    // Titles are searched directly, so only the location needs resolving.
+  } else {
+    // Preferences are never empty here (ensureSearchPreferences), and non-empty
+    // preferences always resolve to at least one title, so the titles are
+    // searched directly and only the location needs resolving.
+    if (titles.length === 0) throw new Error('No roles were resolved from Search Preferences; run the search again.');
     const locationKey = buildLocationResolutionKey({ preferredLocation, careerSnapshotId });
     const cachedLocation = readLocationResolutionCache(data, locationKey);
     const locationResult = cachedLocation || await api.resolveJobSearchLocation({
@@ -267,17 +336,6 @@ export async function prepareMemberRun({
       canonicalLocation: locationResult.canonicalLocation,
       canonicalCountry: locationResult.canonicalCountry || '',
     };
-  } else {
-    queriesResult = await api.generateJobQueries({
-      profile, nodeId, preferredLocation, careerData, careerSnapshotId,
-      jobPreferences: activeJobPreferences,
-      preferencePlan: plan,
-      jobPreferencesInterpretation: plan,
-      manualAiRunId,
-    });
-    if (isCancelled()) return { cancelled: true };
-    if (!isCurrent()) return { superseded: true };
-    if (!queriesResult?.success) throw new Error(queriesResult?.error || 'Failed to generate queries');
   }
   const flatQueries = flattenJobSearchQueries(queriesResult.queries);
   const queryModel = queriesResult.queryModel || null;
@@ -286,6 +344,7 @@ export async function prepareMemberRun({
   // country is admissible only together with the same snapshot-bound cache.
   const canonicalCountry = reusedQueries ? (data.canonicalCountry || '') : (queriesResult.canonicalCountry || '');
   const memberPatch = {
+    ...(preferencesPatch || {}),
     activeJobPreferences,
     jobPreferencePlan: plan,
     jobPreferencesInterpretation: plan,

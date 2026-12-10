@@ -12,7 +12,7 @@ import { CURRENT_SCHEMA_VERSION } from '../test-dependencies.js';
 // ROLE LOCKING (two-pass role resolution + task registration): own line for
 // the same reason as the imports above — these are new to this file and the
 // shared bundle import at the top stays untouched.
-import { getKnownTaskIds, resolveSearchRoles, taskMaxTokensFor } from '../test-dependencies.js';
+import { draftSearchPreferences, getKnownTaskIds, resolveSearchRoles, taskMaxTokensFor } from '../test-dependencies.js';
 import { screenJobRolesByTitle } from '../test-dependencies.js';
 import { interpretJobPreferences } from '../test-dependencies.js';
 import { JOB_SEARCH_MAX_PROVIDER_LOOKBACK_DAYS } from '../test-dependencies.js';
@@ -761,10 +761,10 @@ export default [
       assert(bannerStart >= 0 && bannerEnd > bannerStart
         && banner.includes('const savedReanalysisManualAiRecovery = isSavedJobReanalysisManualAiResume(savedManualAiRecovery);')
         && banner.includes("savedReanalysisManualAiRecovery ? 'Saved-job re-analysis paused'")
-        && banner.includes('Your saved listings and revised Search Brief are retained. ${manualAiRecoveryNextStep}')
+        && banner.includes('Your saved listings and revised Search Preferences are retained. ${manualAiRecoveryNextStep}')
         && banner.indexOf("savedReanalysisManualAiRecovery ? 'Saved-job re-analysis paused'")
           < banner.indexOf("pausedManualAiRecovery ? 'Job search paused'"),
-      'a paused re-analysis must visibly preserve its saved listings/brief and must not be described as a pre-scrape search pause');
+      'a paused re-analysis must visibly preserve its saved listings/preferences and must not be described as a pre-scrape search pause');
       return { scoreOnlyPauseLabel: true };
     },
   },
@@ -2916,9 +2916,7 @@ export default [
     run: async () => {
       // FIX 9's own guarantee (see jobRunStaging.js's inline comment on
       // `titles` above): the AI-determined role list must survive a manifest
-      // round-trip so a resumed run reproduces generate-job-queries' ladder
-      // rung 2 exactly, instead of silently falling through to rung 3's
-      // exploratory query generation. SINGLE MODE additionally deleted
+      // round-trip so a resumed run searches exactly the same titles. SINGLE MODE additionally deleted
       // `titleSource` outright — there is no more "which mode produced these
       // titles" distinction to persist, so a sanitized plan must never carry
       // that key at all, even when a stale in-flight model response (or an
@@ -3009,18 +3007,17 @@ export default [
         assert(jobs.includes(`handleSafe('${channel}'`),
           `jobs backend must register ${channel}`);
       }
-      const queryHandlerStart = jobs.indexOf("handleSafe('generate-job-queries'");
-      const queryHandlerEnd = jobs.indexOf("handleSafe('get-last-job-analysis-snapshot'", queryHandlerStart);
-      const queryHandler = jobs.slice(queryHandlerStart, queryHandlerEnd);
-      assert(queryHandler.includes('{ profile, careerData, preferredLocation')
-        && queryHandler.includes('jobPreferences, profile, careerData, signal')
-        && (await fs.promises.readFile(path.resolve('shared/src/utils/jobSearchRunPrep.js'), 'utf8')).includes('profile, nodeId, preferredLocation, careerData, careerSnapshotId,'),
-      'the raw-preferences query IPC fallback receives the same career context as the normal interpreter, while passing only the resulting role direction to query generation');
-      return { interpreter: true, evaluator: true, queryFallbackCareerContext: true };
+      // Empty Search Preferences are written by the AI and then resolved like
+      // typed ones, so the old exploratory query prompt and its channel are gone.
+      assert(preload.includes("draftSearchPreferences: (args) => ipcRenderer.invoke('draft-search-preferences', args)")
+        && jobs.includes("handleSafe('draft-search-preferences'")
+        && !preload.includes('generate-job-queries') && !jobs.includes("handleSafe('generate-job-queries'"),
+      'preload and backend expose the Search Preferences writer, and the exploratory query channel stays removed');
+      return { interpreter: true, evaluator: true, preferencesWriter: true };
     },
   },
   {
-    name: 'job preferences: a Search-Brief-resolved title list drives query construction ahead of the generation fallback, and all-filtered completion is described as preferences',
+    name: 'job preferences: a Search-Preferences-resolved title list drives query construction ahead of the generation fallback, and all-filtered completion is described as preferences',
     run: async () => {
       const [search, done] = await Promise.all([
         fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
@@ -3038,37 +3035,103 @@ export default [
       // gone, rather than re-testing a throw that no longer exists.
       assert(!pipeline.includes('targetRoleConflict') && !search.includes('Your Target role conflicts with your Job Preferences'),
         'the retired target-role-conflict guard and its copy must not reappear in query construction');
-      // Its replacement guarantee: a brief-resolved title-query bundle is
-      // built locally (buildPinnedTitleQueryBundle) and that branch is tried
-      // BEFORE falling through to the exploratory generateJobQueries call, so
-      // a brief that already named titles never pays for a second model call.
+      // Its replacement guarantee: the resolved title-query bundle is built
+      // locally (buildPinnedTitleQueryBundle), and there is no exploratory
+      // query call left: empty Search Preferences are written by the AI
+      // before roles resolve, so every search has titles.
       // SINGLE MODE collapsed the old query/gate split (deriveQueryTitles +
       // deriveGatePinnedTitles) into one deriveSearchTitles — there is no more
       // deterministic post-search gate for a "generated" plan's titles to be
       // exempted from, so the same activeSearchTitles list feeds both query
       // construction here and (via `pinnedTitles` in node data) display.
-      const pinnedBranchAt = pipeline.indexOf('titles.length > 0');
-      const generateAt = pipeline.indexOf('api.generateJobQueries');
-      assert(pinnedBranchAt >= 0 && generateAt >= 0 && pinnedBranchAt < generateAt
-        && pipeline.includes('buildPinnedTitleQueryBundle(titles)'),
-      'a Search-Brief-resolved title list must be tried before the exploratory query-generation fallback');
+      assert(!pipeline.includes('generateJobQueries')
+        && pipeline.includes('buildPinnedTitleQueryBundle(titles)')
+        && pipeline.includes('titles.length === 0'),
+      'resolved titles build the queries locally, with no exploratory query-generation fallback');
       assert(done.includes("resultDisposition === 'preference-filtered'")
         && done.includes("${jobsLabel(count, 'job')} matched your preferences")
         && done.includes('Match details')
         && done.includes("jobsLabel(filteredPreferenceCount, 'job')} filtered"),
       'an all-filtered terminal state must explain that Job Preferences filtered the results, not imply a zero-result scrape');
-      return { conflictGuardRemoved: true, pinnedTitlesPrecedeGeneration: true, allFilteredCopy: true };
+      return { conflictGuardRemoved: true, pinnedTitlesOnly: true, allFilteredCopy: true };
     },
   },
   {
-    name: 'resolveSearchRoles (ROLE LOCKING two-pass): the coverage/compliance audit ALWAYS runs for a non-empty brief, and is SKIPPED only for a genuinely empty one',
+    name: 'AI-written Search Preferences: one drafting call aimed at hire likelihood, and the audit may drop any title it drafted',
+    run: async () => {
+      let draftPrompt = '';
+      let draftOptions = null;
+      const drafted = await draftSearchPreferences({
+        profile: { name: 'x' }, careerData: 'Five years as a data analyst in hospitals.',
+        callText: async (prompt, options) => {
+          draftPrompt = prompt;
+          draftOptions = options;
+          return { preferences: '  Senior Data Analyst roles in healthcare.  ' };
+        },
+      });
+      assert(drafted.jobPreferences === 'Senior Data Analyst roles in healthcare.', 'the drafted text is trimmed and returned');
+      assert(draftOptions.task === 'job-search-preferences-draft' && draftOptions.responseSchema?.required?.includes('preferences'),
+        'the draft uses its own task id and schema');
+      assert(draftPrompt.includes('most likely to be hired for') && draftPrompt.includes('Past job titles are one signal'),
+        'the prompt states the hire-likelihood goal without prescribing past titles');
+      assert(draftPrompt.includes('Leave out the search location'), 'the prompt keeps settings out of the preferences');
+      let rejected = false;
+      try {
+        await draftSearchPreferences({ profile: {}, careerData: '', callText: async (_p, options) => options.responseValidator({ preferences: '   ' }) });
+      } catch { rejected = true; }
+      assert(rejected, 'blank drafted preferences are rejected');
+
+      const rawPlan = (titles) => ({
+        version: 1, summary: 'Draft interpretation.',
+        direction: { summary: '', roleDirections: [], avoidDirections: [], explorationEnabled: false },
+        softPreferences: [], strictRequirements: [], warnings: [], titles,
+      });
+      const resolveWith = async (preferencesAuthor) => {
+        const prompts = {};
+        const result = await resolveSearchRoles({
+          jobPreferences: 'Senior Data Analyst or Data Scientist roles in healthcare.',
+          preferencesAuthor, profile: {}, careerData: '',
+          callText: async (prompt, options) => {
+            prompts[options.task] = prompt;
+            if (options.task === 'job-preference-interpretation') return rawPlan(['Senior Data Analyst', 'Data Scientist']);
+            if (options.task === 'job-role-audit') {
+              return {
+                titles: ['Senior Data Analyst'], added: [], addedReason: '', removed: [], removedReason: '',
+                rationale: 'Data Scientist is not supported by the career data.',
+              };
+            }
+            throw new Error(`unexpected task ${options.task}`);
+          },
+        });
+        return { result, prompts };
+      };
+      // The audit dropped "Data Scientist" without declaring it. For typed
+      // preferences that title is the user's own and is restored; for
+      // AI-written preferences nothing is the user's, so the drop stands.
+      const user = await resolveWith('user');
+      assert(user.result.plan.titles.includes('Data Scientist') && user.result.roleAudit.restoredUserTitles.includes('Data Scientist'),
+        'a title the user wrote is restored when the audit silently drops it');
+      const ai = await resolveWith('ai');
+      assert(JSON.stringify(ai.result.plan.titles) === JSON.stringify(['Senior Data Analyst'])
+        && ai.result.roleAudit.restoredUserTitles.length === 0,
+        `an AI-drafted title the audit drops stays dropped, got ${JSON.stringify(ai.result.plan.titles)}`);
+      assert(ai.prompts['job-role-audit'].includes('the user did not write them') && !ai.prompts['job-role-audit'].includes('USER SEARCH PREFERENCES')
+        && ai.prompts['job-preference-interpretation'].includes('written by an earlier AI step'),
+        'both passes are told the preferences were written by AI');
+      assert(user.prompts['job-role-audit'].includes('NEVER remove a title the user wrote themselves'),
+        'typed preferences keep the never-remove rule');
+      return { drafted: true, aiTitlesRemovable: true };
+    },
+  },
+  {
+    name: 'resolveSearchRoles (ROLE LOCKING two-pass): the coverage/compliance audit ALWAYS runs for non-empty preferences, and is SKIPPED only for a genuinely empty one',
     run: async () => {
       // Pass-1 raw wire shape a manual-AI response must satisfy — see
       // hasValidRawPlanShape / JOB_PREFERENCE_PLAN_SCHEMA. Kept minimal (empty
       // direction/preferences) since only `titles` matters here. SINGLE MODE
       // deleted titleSource entirely — there is no longer a "the user already
       // wrote these verbatim, skip the audit" branch to distinguish; the
-      // audit's cost/skip now turns on the brief text alone (empty or not),
+      // audit's cost/skip now turns on the preferences text alone (empty or not),
       // never on where the draft's titles came from.
       const rawPlan = (titles) => ({
         version: 1, summary: 'Draft interpretation.',
@@ -3080,7 +3143,7 @@ export default [
         rationale: 'Draft already fully satisfies coverage and compliance.',
       });
 
-      // Case A: the brief names NO titles at all, so pass 1 invents them from
+      // Case A: the preferences name NO titles at all, so pass 1 invents them from
       // career data. This is exactly the case a coverage/compliance audit
       // always existed for — it MUST spend the audit handoff.
       const inventedCalls = [];
@@ -3100,7 +3163,7 @@ export default [
         && inventedResult.roleAudit !== null,
         'a fully-invented draft locks the audited titles and returns the raw audit as diagnostic evidence');
 
-      // Case B (THE INVERSION): the brief itself NAMES a title verbatim
+      // Case B (THE INVERSION): the preferences themselves NAMES a title verbatim
       // ("Product Manager roles"). The old two-mode design skipped pass 2
       // here entirely (titleSource='brief' short-circuit). SINGLE MODE runs
       // it regardless — the model's OWN additions around a user-named title
@@ -3108,9 +3171,9 @@ export default [
       // coverage/compliance are worth auditing even when the draft also
       // carried the user's own words forward verbatim.
       const namedCalls = [];
-      const namedBriefText = 'I only want Product Manager roles.';
+      const namedPreferencesText = 'I only want Product Manager roles.';
       const namedResult = await resolveSearchRoles({
-        jobPreferences: namedBriefText,
+        jobPreferences: namedPreferencesText,
         profile: {}, careerData: '',
         callText: async (_prompt, options) => {
           namedCalls.push(options.task);
@@ -3123,11 +3186,11 @@ export default [
         `a draft carrying a user-named title must STILL spend the audit handoff — SINGLE MODE has no titleSource='brief' skip anymore — got ${JSON.stringify(namedCalls)}`);
       assert(namedResult.plan.titles.length === 1 && namedResult.plan.titles[0] === 'Product Manager'
         && namedResult.roleAudit !== null,
-        "a user-named-title draft's plan is still the audited final list, with roleAudit populated (never null) for any non-empty brief");
+        "a user-named-title draft's plan is still the audited final list, with roleAudit populated (never null) for any non-empty preferences");
 
-      // Case C: a genuinely EMPTY brief is the ONLY path that skips pass 2 —
+      // Case C: genuinely EMPTY preferences are the ONLY path that skips pass 2 —
       // interpretJobPreferences' own aiSkipped short-circuit means there is no
-      // brief text to audit a draft against, so resolveSearchRoles must spend
+      // preferences text to audit a draft against, so resolveSearchRoles must spend
       // ZERO calls total, not merely skip the second one.
       const emptyCalls = [];
       const emptyResult = await resolveSearchRoles({
@@ -3135,12 +3198,12 @@ export default [
         profile: {}, careerData: '',
         callText: async (_prompt, options) => {
           emptyCalls.push(options.task);
-          throw new Error(`resolveSearchRoles must not call the AI at all for a genuinely empty brief, got task '${options.task}'`);
+          throw new Error(`resolveSearchRoles must not call the AI at all for genuinely empty preferences, got task '${options.task}'`);
         },
       });
-      assert(emptyCalls.length === 0, `a genuinely empty brief must spend zero AI calls, got ${JSON.stringify(emptyCalls)}`);
+      assert(emptyCalls.length === 0, `genuinely empty preferences must spend zero AI calls, got ${JSON.stringify(emptyCalls)}`);
       assert(emptyResult.plan.titles.length === 0 && emptyResult.roleAudit === null,
-        'a genuinely empty brief resolves to zero titles with roleAudit null, since pass 2 never ran');
+        'genuinely empty preferences resolve to zero titles with roleAudit null, since pass 2 never ran');
 
       return { inventedCallCount: inventedCalls.length, namedCallCount: namedCalls.length, emptyCallCount: emptyCalls.length };
     },
@@ -3157,7 +3220,7 @@ export default [
         profile: {}, careerData: '',
         callText: async (_prompt, options) => {
           if (options.task === 'job-preference-interpretation') {
-            // Pass 1's own draft violates the brief's own exclusion — exactly
+            // Pass 1's own draft violates the preferences' own exclusion — exactly
             // the failure mode pass 2's COMPLIANCE check exists to catch.
             return rawPlan(['Staff Engineer', 'Software Engineer']);
           }
@@ -3165,9 +3228,9 @@ export default [
             return {
               titles: ['Software Engineer', 'Senior Software Engineer'],
               added: ['Senior Software Engineer'],
-              addedReason: 'The brief implies senior individual-contributor roles beyond the entry-level draft.',
+              addedReason: 'The preferences imply senior individual-contributor roles beyond the entry-level draft.',
               removed: ['Staff Engineer'],
-              removedReason: 'The brief explicitly excludes the staff level.',
+              removedReason: 'The preferences explicitly exclude the staff level.',
               rationale: 'Added a missing seniority tier and removed an excluded level.',
             };
           }
@@ -3175,7 +3238,7 @@ export default [
         },
       });
       assert(!result.plan.titles.includes('Staff Engineer'),
-        `a draft title violating an explicit brief exclusion must not survive into the locked plan, got ${JSON.stringify(result.plan.titles)}`);
+        `a draft title violating an explicit preferences exclusion must not survive into the locked plan, got ${JSON.stringify(result.plan.titles)}`);
       assert(result.plan.titles.includes('Senior Software Engineer'),
         'a coverage addition must also survive into the locked plan');
       assert(result.roleAudit.removed.includes('Staff Engineer') && result.roleAudit.removedReason.includes('staff')
@@ -3219,27 +3282,27 @@ export default [
     },
   },
   {
-    name: 'ROLE LOCKING: a re-scan reuses roles only while its Search Brief fingerprint still matches, then regenerates roles after an edit',
+    name: 'ROLE LOCKING: a re-scan reuses roles only while its Search Preferences fingerprint still matches, then regenerates roles after an edit',
     run: async () => {
       const search = await fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8');
       // The role-lock resolution is the one shared preparation every scrape uses (a Coordinator member's).
       const prepFile = await fs.promises.readFile(path.resolve('shared/src/utils/jobSearchRunPrep.js'), 'utf8');
-      const lockStart = prepFile.indexOf('const hasLockedRoles = roleLockMatchesBrief(data, careerSnapshotId);');
+      const lockStart = prepFile.indexOf('const hasLockedRoles = roleLockMatchesPreferences(lockSource, careerSnapshotId);');
       const lockEnd = prepFile.indexOf('const titles = deriveSearchTitles(plan);', lockStart);
       assert(lockStart >= 0 && lockEnd > lockStart, 'the ROLE LOCKING resolution block must exist in the shared run preparation');
       const lockBlock = prepFile.slice(lockStart, lockEnd);
-      // Reuse remains free for an unchanged brief, but a brief edit must
+      // Reuse remains free for unchanged preferences, but preferences edit must
       // invalidate its old roles without unlocking locations/limits/sources.
       const guardAt = lockBlock.indexOf('if (!hasLockedRoles && api?.resolveSearchRoles) {');
       const callAt = lockBlock.indexOf('api.resolveSearchRoles({');
       assert(guardAt >= 0 && callAt > guardAt,
-        'resolveSearchRoles must be called when the role plan is absent or its persisted brief fingerprint no longer matches');
+        'resolveSearchRoles must be called when the role plan is absent or its persisted preferences fingerprint no longer matches');
       // The lock and its titles are written together, atomically, from the
       // SAME resolved plan, so the two fields can never diverge.
       assert(lockBlock.includes('searchBriefPlan: plan,')
         && lockBlock.includes('resolvedRoles: deriveSearchTitles(plan),')
         && lockBlock.includes('briefFingerprint: activeJobPreferences,'),
-        'the freshly-established role plan must persist its titles, plan, and exact brief fingerprint atomically');
+        'the freshly-established role plan must persist its titles, plan, and exact preferences fingerprint atomically');
       assert(prepFile.includes('const titles = deriveSearchTitles(plan);'),
         'the search titles must be derived from the locked searchBriefPlan on a reused-lock run');
       const runPrep = await fs.promises.readFile(path.resolve('shared/src/utils/jobSearchRunPrep.js'), 'utf8');
@@ -3289,7 +3352,7 @@ export default [
     },
   },
   {
-    name: 'SETTINGS LOCKING FREEZE: completed searches keep their search controls fixed but leave the Search Brief editable for saved-job re-evaluation',
+    name: 'SETTINGS LOCKING FREEZE: completed searches keep their search controls fixed but leave the Search Preferences editable for saved-job re-evaluation',
     run: async () => {
       const [search, done] = await Promise.all([
         fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
@@ -3304,30 +3367,30 @@ export default [
       assert(search.includes("const resolvedRoles = Array.isArray(data.resolvedRoles) ? data.resolvedRoles : [];")
         && search.includes('const settingsFrozen = hasResolvedRoleLock(data)')
         && search.includes('disabled={controlsLocked || settingsFrozen}'),
-      'JobSearchNode.jsx must derive settingsFrozen from hasResolvedRoleLock(data) and disable the Search Brief textarea once it is populated');
+      'JobSearchNode.jsx must derive settingsFrozen from hasResolvedRoleLock(data) and disable the Search Preferences textarea once it is populated');
       // Every other empty-state setting must also freeze, not just the brief:
       // location/remote-residence fields, jobs/pages depth, and platform
       // selection all take the same disabled prop.
       assert(search.includes('disabled={controlsLocked || settingsFrozen}\n                />')
         && search.includes('setCollectionLimits={setCollectionLimits}\n                    disabled={settingsFrozen}')
         && search.includes('searchLocation={searchLocation}\n                    disabled={settingsFrozen}'),
-      'JobSearchNode.jsx must disable location, collection-limits, and platform-selection controls once settingsFrozen, not only the Search Brief');
+      'JobSearchNode.jsx must disable location, collection-limits, and platform-selection controls once settingsFrozen, not only the Search Preferences');
       // Done state keeps location, limits, and sources fixed, but deliberately
-      // leaves the brief editable: saved-job re-evaluation regenerates roles
+      // leaves the preferences editable: saved-job re-evaluation regenerates roles
       // and fit results without scraping again.
-      const doneBriefStart = done.indexOf('<textarea');
-      const doneBriefEnd = done.indexOf('/>', doneBriefStart);
+      const donePreferencesStart = done.indexOf('<textarea');
+      const donePreferencesEnd = done.indexOf('/>', donePreferencesStart);
       assert(done.includes('resolvedRoles = [],')
         && done.includes('resolvedRolesMeta = null,')
         && done.includes('const settingsFrozen = !!(resolvedRolesMeta && typeof resolvedRolesMeta === \'object\');')
-        && doneBriefStart >= 0 && doneBriefEnd > doneBriefStart
-        && !done.slice(doneBriefStart, doneBriefEnd).includes('disabled='),
-      'JobSearchDoneState.jsx must accept resolvedRoles/resolvedRolesMeta while leaving its completed-state Search Brief editable');
-      // The non-brief settings remain frozen for re-scan consistency.
+        && donePreferencesStart >= 0 && donePreferencesEnd > donePreferencesStart
+        && !done.slice(donePreferencesStart, donePreferencesEnd).includes('disabled='),
+      'JobSearchDoneState.jsx must accept resolvedRoles/resolvedRolesMeta while leaving its completed-state Search Preferences editable');
+      // The non-preferences settings remain frozen for re-scan consistency.
       assert(done.includes('remoteResidences={remoteResidences}\n            setRemoteResidence={setRemoteResidence}\n            compact\n            disabled={settingsFrozen}')
         && done.includes('setCollectionLimits={setCollectionLimits}\n            disabled={settingsFrozen}')
         && done.includes('searchLocation={searchLocation}\n            disabled={settingsFrozen}'),
-      'JobSearchDoneState.jsx must disable location, collection-limits, and platform-selection controls once settingsFrozen, not only the Search Brief');
+      'JobSearchDoneState.jsx must disable location, collection-limits, and platform-selection controls once settingsFrozen, not only the Search Preferences');
       // The empty-state component must actually be the one supplying both
       // props — otherwise the done-state freeze could silently read undefined
       // forever regardless of what got locked. resolvedRolesMeta is the real
@@ -3335,7 +3398,7 @@ export default [
       assert(search.includes('resolvedRoles={resolvedRoles}')
         && search.includes('resolvedRolesMeta={data.resolvedRolesMeta || null}'),
       'JobSearchNode.jsx must pass its own resolvedRoles and data.resolvedRolesMeta through to JobSearchDoneState');
-      return { emptyStateFrozen: true, doneBriefEditable: true, propWired: true };
+      return { emptyStateFrozen: true, donePreferencesEditable: true, propWired: true };
     },
   },
   {
@@ -3349,7 +3412,7 @@ export default [
         fs.promises.readFile(path.resolve('shared/src/components/HubErrorBanner.jsx'), 'utf8'),
       ]);
       assert(!processing.includes('resumeSummary'), 'the running status panel must not show skills or years of experience');
-      assert(search.includes('<span>Search Brief</span>')
+      assert(search.includes('Search Preferences<AiWrittenMark show={preferencesAiWritten} />')
         && search.includes('aria-describedby={settingsFrozen ? jobPreferencesHelpId : undefined}')
         && search.includes('maxLength={4000}')
         && search.includes('const cleanupRetirementPending = hasPendingManualAiRetirement(data);')
@@ -3361,7 +3424,7 @@ export default [
         // the SETTINGS LOCKING FREEZE test above for the full inventory).
         && search.includes('disabled={controlsLocked || settingsFrozen}\n                />')
         && search.includes('locked={errorControlsLocked}'),
-      'the merged empty-state Search Brief control must be named, explain what AI derives from it, describe its help, and disable every editable setting while locked, queued, finishing cancellation cleanup, or awaiting a saved manual-AI recovery decision without hiding the cleanup retry action');
+      'the merged empty-state Search Preferences control must be named, mark AI-written text, explain what AI derives from it, describe its help, and disable every editable setting while locked, queued, finishing cancellation cleanup, or awaiting a saved manual-AI recovery decision without hiding the cleanup retry action');
       assert(locations.includes('disabled = false')
         && locations.includes('disabled={disabled}'),
       'structured location inputs must honor the parent locked state rather than remaining editable');
@@ -3372,7 +3435,7 @@ export default [
         && done.includes('maxLength={4000}')
         && done.includes('const [setupOpen, setSetupOpen] = useState(() => !settingsFrozen);')
         && done.includes('open={setupOpen}'),
-      'completed result labels must pluralize every job count and retain a labeled, 4,000-character editable Search Brief inside an initially closed setup disclosure');
+      'completed result labels must pluralize every job count and retain a labeled, 4,000-character editable Search Preferences inside an initially closed setup disclosure');
 
       // A zero-title role resolution is still a real frozen plan. Both draft
       // and completed views must therefore use an explicit fallback rather
@@ -3400,22 +3463,23 @@ export default [
         && !processing.includes('onClick={handleCopy}\n          title="Click to copy"'),
       'processing controls must be keyboard-operable and communicate the compact phase/source through one atomic live region without making detail, counts, scoring, or résumé text live');
       // NAMING LOCK (inverted for Phase B): the merged box's visible name is
-      // now Search Brief, not Job Preferences — assert the actual label
-      // markup in BOTH input components reads "Search Brief" and that
+      // now Search Preferences, not Job Preferences — assert the actual label
+      // markup in BOTH input components reads "Search Preferences" and that
       // neither the old "Target role" label nor the old "Job Preferences"
       // label survives. Scoped to the literal label markup (not a blanket
       // scan of the whole file) because "Job Preferences" legitimately
       // remains elsewhere as the feature/concept name — in hub-state status
       // copy, EventLogger lines, and error messages — none of which this
       // task renamed; only the box's own label changed.
-      const searchBriefLabel = '<span>Search Brief</span>';
+      const searchPreferencesLabel = 'Search Preferences<AiWrittenMark show={preferencesAiWritten} /></span>';
       const targetRoleLabel = '<span>Target role <span className="text-white/25">(optional)</span></span>';
       const jobPreferencesLabel = '<span>Job Preferences <span className="text-white/25">(optional)</span></span>';
       assert(errorBanner.includes('role="alert"') && errorBanner.includes('aria-label="Dismiss error"')
-        && search.includes(searchBriefLabel) && done.includes(searchBriefLabel)
+        && search.includes(searchPreferencesLabel) && done.includes(searchPreferencesLabel)
+        && !search.includes('<span>Search Preferences</span>') && !done.includes('<span>Search Preferences</span>')
         && !search.includes(targetRoleLabel) && !done.includes(targetRoleLabel)
         && !search.includes(jobPreferencesLabel) && !done.includes(jobPreferencesLabel),
-      'errors must announce themselves, and the merged input box must be visibly named Search Brief in both input components, with neither the old Target role label nor the old Job Preferences label surviving');
+      'errors must announce themselves, and the merged input box must be visibly named Search Preferences, with its AI-written mark, in both input components, with none of the old Search Preferences, Target role or Job Preferences labels surviving');
       return { labels: true, locked: true, counts: true, status: true };
     },
   },
@@ -3448,7 +3512,7 @@ export default [
       // ever needs settingsFrozen).
       assert(search.includes('aria-describedby={settingsFrozen ? jobPreferencesHelpId : undefined}'
         + '\n                    // settingsFrozen is PERMANENT (roles locked on the first run,\n                    // taking every setting below with them) — distinct from\n                    // controlsLocked\'s transient "busy right now". Reusing the\n                    // same disabled styling here is deliberate: it reads as\n                    // intentionally locked, not merely temporarily busy.\n                    disabled={controlsLocked || settingsFrozen}'),
-      '[setting 1/6 — Search Brief] JobSearchNode.jsx textarea must disable on controlsLocked || settingsFrozen');
+      '[setting 1/6 — Search Preferences] JobSearchNode.jsx textarea must disable on controlsLocked || settingsFrozen');
       assert(search.includes('remoteResidences={remoteResidences}\n                  setRemoteResidence={setRemoteResidence}\n                  disabled={controlsLocked || settingsFrozen}'),
       '[settings 2+3/6 — Search location + Remote salary residences, one <JobSearchLocationFields> instance] JobSearchNode.jsx must disable it on controlsLocked || settingsFrozen');
       assert(search.includes('setCollectionLimits={setCollectionLimits}\n                    disabled={settingsFrozen}'),
@@ -3456,13 +3520,13 @@ export default [
       assert(search.includes('searchLocation={searchLocation}\n                    disabled={settingsFrozen}\n                  />\n                )}'),
       '[setting 6/6 — Job platforms] JobSearchNode.jsx <JobPlatformSelectionControl> must disable on settingsFrozen');
 
-      // JobSearchDoneState.jsx (the re-run screen) keeps the saved brief
+      // JobSearchDoneState.jsx (the re-run screen) keeps the saved preferences
       // editable; only the remaining search controls freeze.
-      const doneBriefStart = done.indexOf('<textarea');
-      const doneBriefEnd = done.indexOf('/>', doneBriefStart);
-      assert(doneBriefStart >= 0 && doneBriefEnd > doneBriefStart
-        && !done.slice(doneBriefStart, doneBriefEnd).includes('disabled='),
-      '[setting 1/6 — Search Brief] JobSearchDoneState.jsx textarea stays editable for saved-job re-evaluation');
+      const donePreferencesStart = done.indexOf('<textarea');
+      const donePreferencesEnd = done.indexOf('/>', donePreferencesStart);
+      assert(donePreferencesStart >= 0 && donePreferencesEnd > donePreferencesStart
+        && !done.slice(donePreferencesStart, donePreferencesEnd).includes('disabled='),
+      '[setting 1/6 — Search Preferences] JobSearchDoneState.jsx textarea stays editable for saved-job re-evaluation');
       assert(done.includes('remoteResidences={remoteResidences}\n            setRemoteResidence={setRemoteResidence}\n            compact\n            disabled={settingsFrozen}'),
       '[settings 2+3/6 — Search location + Remote salary residences, one <JobSearchLocationFields> instance] JobSearchDoneState.jsx must disable it on settingsFrozen');
       assert(done.includes('setCollectionLimits={setCollectionLimits}\n            disabled={settingsFrozen}'),
@@ -3474,7 +3538,7 @@ export default [
         && done.slice(donePlatformControlStart, donePlatformControlEnd).includes('disabled={settingsFrozen}'),
       '[setting 6/6 — Job platforms] JobSearchDoneState.jsx <JobPlatformSelectionControl> must disable on settingsFrozen');
 
-      return { perControlAsserted: 8, doneBriefEditable: true };
+      return { perControlAsserted: 8, donePreferencesEditable: true };
     },
   },
   {
@@ -3519,7 +3583,7 @@ export default [
   {
     // The three actions that stay reachable through a permanently-frozen hub
     // (re-run with the same locked settings, re-evaluate saved jobs against
-    // the same locked brief, or clear career data) must never themselves be
+    // the same locked preferences, or clear career data) must never themselves be
     // disabled by
     // settingsFrozen — only the SETTINGS should freeze, not the ability to
     // act on them or escape the freeze. Each assertion below is scoped to that
@@ -5247,7 +5311,7 @@ export default [
     name: 'search-jobs: the bulk AI role screen merges unstamped rows positionally without cross-source id collisions',
     run: () => {
       // On a RESUME, `deduped` is seeded from the crashed run's staged rows, which already carry a
-      // role verdict from the interrupted attempt; they must never be judged again. The single-brief bulk
+      // role verdict from the interrupted attempt; they must never be judged again. The single-search bulk
       // screen is gone: the per-member screen (screenRowsByTitleGroup) sends only the rows that lack a
       // verdict for a member of the group, and the positional merge below is the helper that keeps a
       // previously-screened row untouched.
@@ -5502,7 +5566,7 @@ export default [
 
       // SINGLE MODE deleted titleSource entirely — the two-mode 'brief'-
       // verbatim-gate/'generated'-gate-off split, and with it the
-      // deterministic brief-traceability check that used to run inside
+      // deterministic preferences-traceability check that used to run inside
       // validateJobPreferencePlanSubmission, are both gone. A blank plan must
       // carry no trace of the retired field at all, not merely a default
       // value for it.
@@ -5524,7 +5588,7 @@ export default [
       assert(Array.isArray(blank.settingConflicts) && blank.settingConflicts.length === 0,
         `blankJobPreferencePlan must carry an empty settingConflicts array, got ${JSON.stringify(blank.settingConflicts)}`);
 
-      const validEntry = { wrote: 'LOCATION: Toronto only', setting: 'searchLocation', resolution: 'Set Search location to Toronto instead of writing it in the brief.' };
+      const validEntry = { wrote: 'LOCATION: Toronto only', setting: 'searchLocation', resolution: 'Set Search location to Toronto instead of writing it in the preferences.' };
       const normalizedValid = normalizeJobPreferencePlan({ ...blank, settingConflicts: [validEntry] });
       assert(normalizedValid.settingConflicts.length === 1
         && normalizedValid.settingConflicts[0].wrote === validEntry.wrote
@@ -5537,12 +5601,12 @@ export default [
       // exactly the first 6, in order — never 7 or 8, and never silently
       // reordered.
       const eightEntries = Array.from({ length: 8 }, (_, i) => ({
-        wrote: `brief text ${i}`, setting: 'searchLocation', resolution: `resolution ${i}`,
+        wrote: `preferences text ${i}`, setting: 'searchLocation', resolution: `resolution ${i}`,
       }));
       const cappedAt6 = normalizeJobPreferencePlan({ ...blank, settingConflicts: eightEntries });
       assert(cappedAt6.settingConflicts.length === 6
-        && cappedAt6.settingConflicts[0].wrote === 'brief text 0'
-        && cappedAt6.settingConflicts[5].wrote === 'brief text 5',
+        && cappedAt6.settingConflicts[0].wrote === 'preferences text 0'
+        && cappedAt6.settingConflicts[5].wrote === 'preferences text 5',
       `settingConflicts must cap at 6 and keep the first 6 in order, got ${JSON.stringify(cappedAt6.settingConflicts.map(c => c.wrote))}`);
 
       // A malformed entry (unrecognized `setting` enum value, or a missing
@@ -5621,7 +5685,7 @@ export default [
       };
       const validPlan = {
         ...base,
-        settingConflicts: [{ wrote: 'REMOTE: must pay Bay Area rate', setting: 'remoteResidences', resolution: 'Set Remote salary residences instead of writing it in the brief.' }],
+        settingConflicts: [{ wrote: 'REMOTE: must pay Bay Area rate', setting: 'remoteResidences', resolution: 'Set Remote salary residences instead of writing it in the preferences.' }],
       };
       const validated = validateJobPreferencePlanSubmission(validPlan);
       assert(validated.settingConflicts.length === 1 && validated.settingConflicts[0].setting === 'remoteResidences',
@@ -5644,122 +5708,28 @@ export default [
     },
   },
   {
-    name: 'generate-job-queries ladder: a brief-resolved title list searches those titles directly, with no exploratory model call',
+    name: 'REGRESSION: buildJobAnalysisSnapshot trusts a validly-shaped plan via the one-argument isValidJobPreferencePlanSubmission, rather than nulling or re-interpreting it',
     run: async () => {
-      registerJobsHandlers();
-      const generateJobQueries = ipcMain.__getInvokeHandler('generate-job-queries');
-      const { snapshotId: careerSnapshotId } = await writeApprovedCareerSnapshotFixture();
-      const sender = {
-        id: 66_010,
-        isDestroyed: () => false,
-        once: () => {},
-        on: () => {},
-        removeListener: () => {},
-        send: () => {},
-      };
-      // 'Toronto, ON' resolves its country code deterministically inside
-      // resolveJobSearchLocation without a model call (a recognized Canadian
-      // subdivision), so this test never depends on the manual-AI handoff.
-      // generate-job-queries takes no injectable callText/callRaw of its own
-      // (it calls the real nonApiAi module directly) — every plan below is
-      // therefore built to be independently VALID so the handler's own
-      // isValidJobPreferencePlanSubmission check never falls through to a
-      // real interpretation/exploration call, rather than relying on a mock
-      // that would throw if reached.
-
-      // RUNG 1: the Job Preferences plan already
-      // resolved `titles`. A duplicate-by-case entry proves the ladder's own
-      // flattenJobSearchQueries dedup pass actually ran, not just a raw
-      // pass-through. (No blank entry here: hasValidRawPlanShape requires
-      // every submitted title to be a non-empty bounded string, so a validly-
-      // shaped plan reaching this rung can never contain one — blank-stripping
-      // is jobPreferences.js's normalizeJobPreferencePlan/cleanArray job, at
-      // the interpretation boundary, not this handler's.)
-      const titlesPlan = {
-        version: 1, summary: '', direction: { summary: '', roleDirections: [], avoidDirections: [], explorationEnabled: false },
-        softPreferences: [], strictRequirements: [], warnings: [],
-        titles: ['Software Engineer', '  software engineer  ', 'Data Scientist'],
-      };
-      const rung2 = await generateJobQueries({ sender }, {
-        profile: {}, careerData: '', careerSnapshotId, preferredLocation: 'Toronto, ON',
-        jobPreferences: '', preferencePlan: titlesPlan,
-      }, undefined);
-      assert(rung2.success === true, `rung 1 must succeed, got ${JSON.stringify(rung2)}`);
-      assert(rung2.queryModel === null, 'a brief-resolved title list must not spend a model call generating query variations');
-      assert(JSON.stringify(rung2.queries.targetRoleQueries) === JSON.stringify(['Software Engineer', 'Data Scientist']),
-        `titles must be searched verbatim (case-insensitive deduped, blanks dropped), got ${JSON.stringify(rung2.queries)}`);
-      assert(rung2.queries.titleQueries.length === 0 && rung2.queries.suggestedRoleQueries.length === 0 && rung2.queries.skillsOnlyQueries.length === 0,
-        'a titles-driven bundle carries no exploratory query groups');
-      // A recognized-subdivision location (e.g. "Toronto, ON") resolves its
-      // countryCode deterministically inside resolveJobSearchLocation without
-      // a model call, returning only canonicalLocation (no canonicalCountry —
-      // that field is populated only by the model-resolved branch). Asserting
-      // canonicalLocation here still proves location resolution ran for a
-      // titles-driven bundle.
-      assert(rung2.canonicalLocation === 'Toronto, Ontario, Canada' && rung2.canonicalCountry === '',
-        `location resolution still runs for a titles-driven bundle, got ${JSON.stringify({ canonicalLocation: rung2.canonicalLocation, canonicalCountry: rung2.canonicalCountry })}`);
-
-      return { rung2NoModelCall: true };
-    },
-  },
-  {
-    name: 'REGRESSION: generate-job-queries and buildJobAnalysisSnapshot both trust a validly-shaped plan via the one-argument isValidJobPreferencePlanSubmission, rather than nulling or re-interpreting it',
-    run: async () => {
-      // SINGLE MODE deleted the old titleSource='brief' verbatim-traceability
-      // check outright, and with it the second `briefText` argument
-      // isValidJobPreferencePlanSubmission/validateJobPreferencePlanSubmission
-      // used to take (see jobPreferences.js) — validation is plan-shape-only
-      // now. The original bug this test pinned (three dev/electron/ipc/jobs.js
-      // call sites omitting that second argument, which made every
-      // brief-sourced plan look invalid and triggered an unwanted
-      // re-interpretation or a nulled-out persisted plan) cannot recur now
-      // that the argument itself no longer exists. What remains worth
-      // guarding: both call sites below must still TRUST a validly-shaped
-      // plan outright — never silently re-interpret or null it out.
-      registerJobsHandlers();
-      const generateJobQueries = ipcMain.__getInvokeHandler('generate-job-queries');
-      const { snapshotId: careerSnapshotId } = await writeApprovedCareerSnapshotFixture();
-      const sender = {
-        id: 66_030,
-        isDestroyed: () => false,
-        once: () => {},
-        on: () => {},
-        removeListener: () => {},
-        send: () => {},
-      };
-      const briefText = 'I am looking for a Software Engineer role at a large company.';
+      // Validation is plan-shape-only: a validly-shaped plan must be trusted
+      // outright, never silently re-interpreted or nulled out.
+      const preferencesText = 'I am looking for a Software Engineer role at a large company.';
       const validPlan = {
         version: 1, summary: '', direction: { summary: '', roleDirections: [], avoidDirections: [], explorationEnabled: false },
         softPreferences: [], strictRequirements: [], warnings: [],
         titles: ['Software Engineer'],
       };
-      // generate-job-queries has no injectable callText/callRaw of its own
-      // (see the Phase A ladder test above) — if the handler wrongly treated
-      // this plan as invalid and fell through to a real re-interpretation or
-      // exploratory call, it would reach the real (unmocked) manual-AI
-      // transport, which this test never provides an answer for. A hang/
-      // rejection there is itself part of the regression signal, on top of
-      // the explicit assertions below.
-      const result = await generateJobQueries({ sender }, {
-        profile: {}, careerData: '', careerSnapshotId, preferredLocation: 'Toronto, ON',
-        jobPreferences: briefText, preferencePlan: validPlan,
-      }, undefined);
-      assert(result.success === true, `a validly-shaped plan must resolve without error, got ${JSON.stringify(result)}`);
-      assert(result.queryModel === null, 'a validated title list must not spend a model call re-interpreting the brief');
-      assert(JSON.stringify(result.queries.targetRoleQueries) === JSON.stringify(['Software Engineer']),
-        `the plan's own titles must be searched verbatim, got ${JSON.stringify(result.queries)}`);
 
       // buildJobAnalysisSnapshot's own independent isValidJobPreferencePlanSubmission
       // check (a separate call site) must likewise trust — and durably
       // persist — a valid plan rather than nulling it out as "interpret again".
       const { snapshot } = buildJobAnalysisSnapshot({
-        jobs: [], profile: {}, careerData: '', jobPreferences: briefText, jobPreferencePlan: validPlan,
+        jobs: [], profile: {}, careerData: '', jobPreferences: preferencesText, jobPreferencePlan: validPlan,
       });
       assert(snapshot.jobPreferencePlan !== null
         && JSON.stringify(snapshot.jobPreferencePlan.titles) === JSON.stringify(['Software Engineer']),
       `buildJobAnalysisSnapshot must persist a valid plan rather than nulling it, got ${JSON.stringify(snapshot.jobPreferencePlan)}`);
 
-      return { queryHandlerTrustsValidPlan: true, snapshotPersistsValidPlan: true };
+      return { snapshotPersistsValidPlan: true };
     },
   },
   {
@@ -5772,7 +5742,7 @@ export default [
       // two things that ARE exported/visible: the derived
       // CURRENT_SCHEMA_VERSION, and — scoped to the MIGRATIONS array literal
       // specifically, not a loose whole-file scan — that both the v8 entry
-      // (migrateMergedTargetRoleIntoBrief, untouched by the titleSource
+      // (migrateMergedTargetRoleIntoPreferences, untouched by the titleSource
       // deletion) and the v9 entry (migrateJobHubTitleSourceSingleMode, the
       // migration THIS round of changes added) are actually present there,
       // not merely defined-but-unregistered.
@@ -5784,8 +5754,8 @@ export default [
       const migrationsEnd = source.indexOf('\n];', migrationsStart);
       assert(migrationsStart >= 0 && migrationsEnd > migrationsStart, 'the MIGRATIONS array literal must exist with its documented declaration');
       const migrationsBlock = source.slice(migrationsStart, migrationsEnd);
-      assert(migrationsBlock.includes('{ version: 8,') && migrationsBlock.includes('migrate: migrateMergedTargetRoleIntoBrief'),
-        'the v8 step must remain registered in MIGRATIONS, wired to migrateMergedTargetRoleIntoBrief, not merely exist as an unregistered function');
+      assert(migrationsBlock.includes('{ version: 8,') && migrationsBlock.includes('migrate: migrateMergedTargetRoleIntoPreferences'),
+        'the v8 step must remain registered in MIGRATIONS, wired to migrateMergedTargetRoleIntoPreferences, not merely exist as an unregistered function');
       assert(migrationsBlock.includes('{ version: 9,') && migrationsBlock.includes('migrate: migrateJobHubTitleSourceSingleMode'),
         'the v9 step must be registered in MIGRATIONS, wired to migrateJobHubTitleSourceSingleMode, not merely exist as an unregistered function');
       assert(migrationsBlock.includes('{ version: 10,') && migrationsBlock.includes('migrate: migrateConsolidateBoardLocations'),

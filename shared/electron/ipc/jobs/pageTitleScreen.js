@@ -266,7 +266,7 @@ export function partitionByPageTitleScreen(rows, handle) {
       skipped.push(job);
       skippedIndexes.add(index);
     } else if (handle?.memberVerdictsAt?.(index)) {
-      // Coordinator runs: one stamp per member brief, not one for the row. A
+      // Coordinator runs: one stamp per member, not one for the row. A
       // member whose own screen did not answer 'match' carries its verdict
       // (or none), so its later screen still judges it.
       const verdicts = handle.memberVerdictsAt(index);

@@ -804,8 +804,8 @@ export function buildJobAnalysisSnapshot({ jobs, descriptionRecoveryJobs, descri
     ? snapshotContext.recoveryMode.trim().slice(0, 80)
     : null;
   // A saved-job re-analysis has the same source scrape run on every new
-  // brief. Persist the manual-AI revision so rotation can distinguish a fresh
-  // brief from a resumed/retried handoff. Version-2 report metadata carries it
+  // preferences. Persist the manual-AI revision so rotation can distinguish a fresh
+  // preferences from a resumed/retried handoff. Version-2 report metadata carries it
   // for bounded correlation; user-facing diagnostics render only its digest.
   const analysisRevisionId = recoveryMode === REANALYZE_SAVED_JOBS_RECOVERY_MODE
     ? normalizeJobAnalysisIdentifier(snapshotContext?.analysisRevisionId)
@@ -824,7 +824,7 @@ export function buildJobAnalysisSnapshot({ jobs, descriptionRecoveryJobs, descri
   // the authoritative raw preferences again".
   // SINGLE MODE: the AI always determines `titles` itself now (see
   // jobPreferences.js), so isValidJobPreferencePlanSubmission no longer needs
-  // the raw brief text to check a titleSource='brief' submission's verbatim
+  // the raw preferences text to check a titleSource='brief' submission's verbatim
   // traceability — that mode, and the check, are gone. The validator takes
   // only the plan itself.
   const persistedJobPreferencePlan = isValidJobPreferencePlanSubmission(jobPreferencePlan)

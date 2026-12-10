@@ -1671,7 +1671,7 @@ per scrape run, so scraper health, savings and AI spend become a time series.
   nothing is added on disk. `lastRunSavings` on the Coordinator card is
   unchanged.
 - **Columns.** Counts, durations, fixed codes and ids only (no listing text,
-  briefs, query strings, URLs or warning evidence): members, queries,
+  Search Preferences, query strings, URLs or warning evidence): members, queries,
   platforms (all / completed / unfinished), results pages and detail loads
   (from the savings recorder), archive snapshot rows, lookups, hits, served,
   audits, audit mismatches and records written, coverage pairs, claims,

@@ -291,7 +291,7 @@ export default [
           { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(2), members: { B: { roleScreen: { outcome: 'match' } } } },
         ]);
         await b.step({ connectedMembers: ['A'] });
-        assert.deepEqual(verdictSummary(await b.row(1)), { A: 'scored' }, 'no members field: judged by the member brief, not the run level');
+        assert.deepEqual(verdictSummary(await b.row(1)), { A: 'scored' }, 'no members field: judged by the member\'s Search Preferences, not the run level');
         assert.deepEqual(verdictSummary(await b.row(2)), { A: 'scored' }, 'a record naming only B still judges A');
         assert.ok(b.calls.evaluate.every(c => c.plan === 'a'));
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -442,7 +442,7 @@ export default [
         const evaluate = b.deps.evaluate;
         b.deps.evaluate = async (args) => {
           const out = await evaluate(args);
-          // Member B's brief finds Engineer 2 the wrong role.
+          // Member B's preferences find Engineer 2 the wrong role.
           if (args.run.jobPreferences === 'b') return { ...out, accepted: out.accepted.filter(e => e.job.title !== 'Engineer 2'), wrongRole: [out.accepted.find(e => e.job.title === 'Engineer 2')?.index].filter(i => i != null) };
           return out;
         };

@@ -1775,13 +1775,6 @@ export function hardenStructuredTaskPrompt(task, value) {
       '\n\nIMPORTANT SCORING RULES:',
       'Return exactly one indexed score object for every job in the array sent below, inside the top-level "scores" array required by the appended response schema. Choose one actual value from every schema enum; never copy a list of alternatives as a string.',
     );
-  } else if (task === 'job-query-generation') {
-    prompt = replacePromptSection(
-      prompt,
-      'Return a JSON object with four arrays of search query strings:\n\n{',
-      '\n\nBe creative with suggestedRoleQueries',
-      'Return the four query arrays and canonicalLocation required by the appended response schema. titleQueries needs 2-3 exact-title queries; suggestedRoleQueries needs 3-5 adjacent, stretch, or pivot-role queries; skillsOnlyQueries needs 2-3 broad skill-and-experience queries with no job title; targetRoleQueries must be empty here. Follow the structured location rules above exactly.',
-    );
   }
   return prompt;
 }
@@ -3264,11 +3257,11 @@ export const WORKER_RELEASE_ONE_TASKS = Object.freeze([
   'job-compensation-assessment-batch', 'job-experience-band-assessment',
   'job-compensation-research-batch', 'job-preference-evaluation',
   'job-preference-interpretation',
-  'job-preference-research-batch', 'job-preference-research-batch-assessment', 'job-query-generation', 'job-search-location',
+  'job-preference-research-batch', 'job-preference-research-batch-assessment', 'job-search-location',
   'career-profile-compile', 'career-profile-compile-edit', 'career-profile-active-context-scan', 'career-profile-clean', 'career-profile-audit-completeness', 'career-profile-audit-grounding',
   'career-profile-audit-attribution', 'career-profile-audit-metrics', 'career-profile-audit-skills',
   'career-profile-audit-conflicts', 'career-profile-repair',
-  'job-location-consolidation-confirmation', 'job-role-audit', 'job-role-screen-batch', 'job-role-screen-page', 'job-role-snippet-screen-batch', 'job-query-rewording', 'job-scoring', 'job-gap-review', 'application-edit-recurrence',
+  'job-location-consolidation-confirmation', 'job-role-audit', 'job-search-preferences-draft', 'job-role-screen-batch', 'job-role-screen-page', 'job-role-snippet-screen-batch', 'job-query-rewording', 'job-scoring', 'job-gap-review', 'application-edit-recurrence',
   'job-taxonomy-classify-batch', 'job-taxonomy-plan',
 ]);
 const workerReleaseOneTasks = new Set(WORKER_RELEASE_ONE_TASKS);

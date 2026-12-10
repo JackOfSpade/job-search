@@ -2,7 +2,7 @@
  * One compact telemetry row per scrape run for the permanent BigQuery copy
  * (docs/bigquery-free-tier-report.md 4.5; docs/bigquery-storage-design.md,
  * "Run telemetry"). Counts, durations, fixed codes and ids only: never listing
- * text, a brief, a query string, a URL or warning evidence.
+ * text, preferences, a query string, a URL or warning evidence.
  *
  * A run is one search-jobs call: a fresh run and each resume of it are their
  * own rows (same run_id, `resume` true on the resume). The row is queued once,
