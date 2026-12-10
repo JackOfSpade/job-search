@@ -155,11 +155,35 @@ export async function readVerifiedSavedApplicationBundles(canvas) {
   });
   const bundles = [];
   let unavailable = 0;
+  let otherCanvas = 0;
+  const receiptsRoot = path.resolve(root);
+  // Sibling canvases share this folder's receipts. Resolve each distinct
+  // canvas path once; null means it is not a sibling (missing, elsewhere, link).
+  const ownerCache = new Map();
+  const resolveSiblingOwner = (canvasFilePath) => {
+    if (!ownerCache.has(canvasFilePath)) {
+      ownerCache.set(canvasFilePath, resolveCanvasProject(canvasFilePath)
+        .then(owner => (owner.canvasRoot === canvas.canvasRoot ? owner.canonicalCanvasFilePath : null), () => null));
+    }
+    return ownerCache.get(canvasFilePath);
+  };
   for (const entry of entries) {
     const jobId = entry.name.slice(0, -5);
     if (!entry.isFile() || !entry.name.endsWith('.json') || !JOB_ID_RE.test(jobId)) continue;
     try {
-      const receipt = await readLocalAiTerminalReceipt(canvas.canvasRoot, canvas.canonicalCanvasFilePath, jobId);
+      let recorded;
+      try { recorded = JSON.parse(await readOwnedFile(receiptsRoot, path.join(receiptsRoot, entry.name), { maxBytes: 64_000 }))?.canvasFilePath; }
+      catch (error) {
+        if (error instanceof SyntaxError || error?.code === 'ENOENT') continue;
+        throw error;
+      }
+      if (typeof recorded !== 'string' || !recorded || !path.isAbsolute(recorded)) continue;
+      let ownerCanvasFilePath = canvas.canonicalCanvasFilePath;
+      if (path.resolve(recorded) !== path.resolve(canvas.canonicalCanvasFilePath)) {
+        ownerCanvasFilePath = await resolveSiblingOwner(recorded);
+        if (!ownerCanvasFilePath) continue;
+      }
+      const receipt = await readLocalAiTerminalReceipt(canvas.canvasRoot, ownerCanvasFilePath, jobId);
       if (!receipt || receipt.version !== 2) continue;
       const dir = await resolveTrustedSavedApplicationOutputDirectory(canvas, receipt);
       let listingKeys = receipt.listingKeys;
@@ -199,13 +223,14 @@ export async function readVerifiedSavedApplicationBundles(canvas) {
         role: { company: str(auditJob.company), title: str(auditJob.title), location: str(auditJob.location) },
         listingUrl: listingKeys.find(key => typeof key === 'string' && /^https:\/\//i.test(key)) || '',
         localApplication: {
-        id: jobId, status: 'saved', canvasFilePath: canvas.canonicalCanvasFilePath,
+        id: jobId, status: 'saved', canvasFilePath: ownerCanvasFilePath,
         savedDir: dir, receipt, message: 'Application bundle restored from its saved receipt.',
         ...(await readSavedApplicationDocuments(canvas, receipt).then(savedDocuments => savedDocuments ? { savedDocuments } : {})),
       } });
+      if (ownerCanvasFilePath !== canvas.canonicalCanvasFilePath) otherCanvas++;
     } catch { unavailable++; }
   }
-  return { bundles, unavailable };
+  return { bundles, unavailable, otherCanvas };
 }
 
 export async function loadAppliedListingKeys(canvasFilePath) {

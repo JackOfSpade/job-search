@@ -18144,7 +18144,7 @@ let applicationLinkDiagnostics = null;
 export function savedApplicationLinkDiagnosticsMarkdown() {
   const d = applicationLinkDiagnostics;
   return '\n## Saved Application Links (APPLINK)\n'
-    + (d ? `- Last lookup: ${d.at} · cards=${d.cards} · verified bundles=${d.bundles} · matched=${d.matched} · role matches=${d.roleMatched} · unavailable=${d.unavailable}\n`
+    + (d ? `- Last lookup: ${d.at} · cards=${d.cards} · verified bundles=${d.bundles} (from other canvases in this folder=${d.otherCanvas}) · matched=${d.matched} · role matches=${d.roleMatched} · unavailable=${d.unavailable}\n`
       : '- No saved-bundle lookup recorded in this process.\n');
 }
 
@@ -18152,7 +18152,7 @@ export function savedApplicationLinkDiagnosticsMarkdown() {
 export async function findSavedApplicationLinks({ canvasFilePath, jobs = [] } = {}) {
   const canvas = await resolveCanvasProject(canvasFilePath);
   if (!Array.isArray(jobs) || jobs.length > 10000) throw new Error('Invalid application link lookup.');
-  const { bundles, unavailable } = await readVerifiedSavedApplicationBundles(canvas);
+  const { bundles, unavailable, otherCanvas } = await readVerifiedSavedApplicationBundles(canvas);
   const exact = new Set();
   const links = jobs.flatMap(job => {
     const localApplication = selectSavedApplicationBundle(job, bundles);
@@ -18164,8 +18164,8 @@ export async function findSavedApplicationLinks({ canvasFilePath, jobs = [] } = 
     const prior = selectPriorRoleApplication(job, bundles);
     return prior ? [{ nodeId: job.nodeId, priorRoleApplication: prior }] : [];
   });
-  applicationLinkDiagnostics = { at: new Date().toISOString(), cards: jobs.length, bundles: bundles.length, matched: links.length, roleMatched: roleMatches.length, unavailable };
-  logger.info(`[ApplicationLinks] lookup cards=${jobs.length} verified-bundles=${bundles.length} matched=${links.length} role-matches=${roleMatches.length} unavailable=${unavailable}`);
+  applicationLinkDiagnostics = { at: new Date().toISOString(), cards: jobs.length, bundles: bundles.length, otherCanvas, matched: links.length, roleMatched: roleMatches.length, unavailable };
+  logger.info(`[ApplicationLinks] lookup cards=${jobs.length} verified-bundles=${bundles.length} (from other canvases in this folder=${otherCanvas}) matched=${links.length} role-matches=${roleMatches.length} unavailable=${unavailable}`);
   return { links, roleMatches };
 }
 

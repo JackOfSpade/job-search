@@ -16,7 +16,8 @@ import { moduleFingerprint, unionScoredJobs } from '../../shared/src/nodes/jobbo
 import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 import { planJobCardDeletionCleanup } from '../../shared/src/utils/jobCardDeletionCleanup.js';
 import { deepRemoveNodes, filterEdgesForRemovedNodes, removeNodesFromActiveLevel, removeNodesFromStack } from '../../shared/src/utils/navigationUtils.js';
-import { findSavedApplicationLinks, loadAppliedListingKeys } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { findSavedApplicationLinks, loadAppliedListingKeys, savedApplicationLinkDiagnosticsMarkdown } from '../../apps/job-board/electron/ipc/localAiApplication.js';
+import { readVerifiedSavedApplicationBundles, resolveCanvasProject } from '../../shared/electron/ipc/savedApplicationReceipts.js';
 import {
   appliedCheckTime, applicationListingKeys, applicationRoleKey, earliestAppliedCheckAt, foldAppliedCheckInto, filterAppliedListings, selectSavedApplicationBundle,
 } from '../../shared/src/utils/applicationBundleIdentity.js';
@@ -88,10 +89,13 @@ export default [
       assert.equal(result.links[0].localApplication.savedDir, out);
       assert.equal(result.links[0].localApplication.status, 'saved');
       assert.equal((await findSavedApplicationLinks({ canvasFilePath, jobs: [{ nodeId: 'other', url: 'https://example.test/jobs/new' }] })).links.length, 0);
-      // Sibling canvases do not own this receipt.
+      // Sibling canvases in the same folder see the bundle, owned by the canvas that saved it.
       const otherCanvas = path.join(root, 'other.json');
       await fs.writeFile(otherCanvas, '{}');
-      assert.equal((await findSavedApplicationLinks({ canvasFilePath: otherCanvas, jobs })).links.length, 0);
+      const siblingLinks = (await findSavedApplicationLinks({ canvasFilePath: otherCanvas, jobs })).links;
+      assert.equal(siblingLinks.length, 1);
+      assert.equal(siblingLinks[0].localApplication.canvasFilePath, await fs.realpath(canvasFilePath));
+      assert.equal(siblingLinks[0].localApplication.savedDir, out);
       await fs.writeFile(path.join(out, 'Original Job Listing.md'), listing + '\nmodified');
       assert.equal((await findSavedApplicationLinks({ canvasFilePath, jobs })).links.length, 0);
       await fs.writeFile(path.join(out, 'Original Job Listing.md'), listing);
@@ -158,6 +162,54 @@ export default [
       assert.equal(prior.location, FIXTURE_JOB.location);
       assert.equal(prior.listingUrl, 'https://example.test/jobs/acme-1');
       assert.equal(prior.id, '123e4567-e89b-42d3-a456-426614174888');
+    });
+  } },
+  { name: 'receipts naming a canvas in another folder are not used by a sibling lookup', async run() {
+    await withReceiptFixture(async ({ root, canvasFilePath }) => {
+      const elsewhere = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ic-elsewhere-')));
+      try {
+        const foreign = path.join(elsewhere, 'canvas.json');
+        await fs.writeFile(foreign, '{}');
+        const receiptPath = path.join(root, '.local-ai', 'handoff-receipts', '123e4567-e89b-42d3-a456-426614174888.json');
+        const receipt = JSON.parse(await fs.readFile(receiptPath, 'utf8'));
+        await fs.writeFile(receiptPath, JSON.stringify({ ...receipt, canvasFilePath: foreign }));
+        const asking = path.join(root, 'other.json');
+        await fs.writeFile(asking, '{}');
+        const jobs = [{ nodeId: 'exact', url: 'https://example.test/jobs/acme-1', ...FIXTURE_JOB }];
+        assert.equal((await findSavedApplicationLinks({ canvasFilePath: asking, jobs })).links.length, 0);
+        assert.equal((await findSavedApplicationLinks({ canvasFilePath, jobs })).links.length, 0);
+        const key = applicationListingKeys({ url: 'https://example.test/jobs/acme-1' })[0];
+        assert.ok(!(await loadAppliedListingKeys(asking)).has(key));
+      } finally { await fs.rm(elsewhere, { recursive: true, force: true }); }
+    });
+  } },
+  { name: 'a receipt naming a missing sibling canvas is skipped without counting as unavailable', async run() {
+    await withReceiptFixture(async ({ root, canvasFilePath }) => {
+      const receiptPath = path.join(root, '.local-ai', 'handoff-receipts', '123e4567-e89b-42d3-a456-426614174888.json');
+      const receipt = JSON.parse(await fs.readFile(receiptPath, 'utf8'));
+      await fs.writeFile(receiptPath, JSON.stringify({ ...receipt, canvasFilePath: path.join(root, 'gone.json') }));
+      const result = await readVerifiedSavedApplicationBundles(await resolveCanvasProject(canvasFilePath));
+      assert.deepEqual([result.bundles.length, result.unavailable, result.otherCanvas], [0, 0, 0]);
+      await fs.writeFile(receiptPath, JSON.stringify({ ...receipt, canvasFilePath: 'relative/canvas.json' }));
+      const relative = await readVerifiedSavedApplicationBundles(await resolveCanvasProject(canvasFilePath));
+      assert.deepEqual([relative.bundles.length, relative.unavailable, relative.otherCanvas], [0, 0, 0]);
+    });
+  } },
+  { name: 'sibling canvases share applied keys, role matches and the APPLINK count', async run() {
+    await withReceiptFixture(async ({ root, canvasFilePath, out }) => {
+      const asking = path.join(root, 'job-board.json');
+      await fs.writeFile(asking, '{}');
+      const key = applicationListingKeys({ url: 'https://example.test/jobs/acme-1' })[0];
+      assert.ok((await loadAppliedListingKeys(asking)).has(key));
+      const repost = { nodeId: 'repost', url: 'https://example.test/jobs/acme-NEW', company: 'ACME  corp.', title: ' senior   ENGINEER ', location: 'Elsewhere' };
+      const result = await findSavedApplicationLinks({ canvasFilePath: asking, jobs: [repost] });
+      assert.equal(result.links.length, 0);
+      assert.equal(result.roleMatches.length, 1);
+      assert.equal(result.roleMatches[0].priorRoleApplication.canvasFilePath, await fs.realpath(canvasFilePath));
+      assert.equal(result.roleMatches[0].priorRoleApplication.savedDir, out);
+      assert.ok(savedApplicationLinkDiagnosticsMarkdown().includes('verified bundles=1 (from other canvases in this folder=1)'));
+      await findSavedApplicationLinks({ canvasFilePath, jobs: [repost] });
+      assert.ok(savedApplicationLinkDiagnosticsMarkdown().includes('verified bundles=1 (from other canvases in this folder=0)'));
     });
   } },
   { name: 'a verified employer posting identifies the job across boards, and nothing weaker does', run() {
