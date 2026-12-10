@@ -24,6 +24,7 @@ import { noteResolvedClaudeModel } from './aiModelCalibration.js';
 import { applyClaudeAccountEnv } from './claudeAccounts.js';
 import { claudeResetTimeMs, clipText, describeClaudeSdkMessage } from './claudeTaskActivity.js';
 import { CLAUDE_PROMPT_TOKEN_BUDGET, CLAUDE_PROMPT_TOO_LONG, claudePromptTooLongMessage, estimateClaudePromptTokens } from './claudePromptLimit.js';
+import { checkWebFetchUrl, webFetchGuardHooks } from './webFetchGuard.js';
 
 function stagePrompt(text, pageImages, sessionId) {
   if (!Array.isArray(pageImages) || pageImages.length === 0) return String(text ?? '');
@@ -87,6 +88,8 @@ export async function runClaudeSdkStage({
   // which is how a web research task stops when Parallel is out of usage. The
   // result text is handed over for that decision only and is never logged here.
   onToolResult = null,
+  // The URL check behind the WebFetch guard (webFetchGuard.js); injectable for tests.
+  webFetchCheck = checkWebFetchUrl,
   setTimeoutImpl = globalThis.setTimeout,
   clearTimeoutImpl = globalThis.clearTimeout,
 } = {}) {
@@ -225,6 +228,9 @@ export async function runClaudeSdkStage({
         settings: ultracode === true ? { ...CLAUDE_ULTRACODE_SETTINGS } : {},
         strictMcpConfig: true,
         mcpServers: servers,
+        // WebFetch runs on the user's machine and reads pages that strangers
+        // wrote, so a stage that offers it refuses local and private addresses.
+        ...(offeredTools.includes('WebFetch') ? { hooks: webFetchGuardHooks({ check: webFetchCheck }) } : {}),
         settingSources: [],
         persistSession,
         maxTurns,

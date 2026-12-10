@@ -687,6 +687,7 @@ function calibratedReasoning({
   for (const cluster of mergedGapClusters) {
     if (cluster.requirements.length > 1) clauses.push(`Overlapping gap rows ${joinLabels(cluster.requirements)} describe one posting requirement and were counted once for calibration`);
   }
+  if (adjustments.some(adjustment => adjustment.code === 'no-grounded-direct-support')) clauses.push('No required or important requirement is directly supported by verified career evidence, so the score cannot reach 85');
   if (adjustments.length) clauses.push(`The score was calibrated from ${rawScore} to ${adjustedScore} under the evidence-gap rule`);
   return `${clauses.join('. ')}.`;
 }
@@ -709,8 +710,8 @@ function statusCounts(rows) {
 
 // Version 3: the ceilings count distinct requirements (overlapping gap rows
 // merge), and only hard gaps (not documented or contradicted) reach the 69
-// ceilings.
-const JOB_FIT_SCORE_RULES_VERSION = 3;
+// ceilings. Version 4 adds the 84 no-grounded-direct-support ceiling.
+const JOB_FIT_SCORE_RULES_VERSION = 4;
 
 /**
  * Aggregate how often the deterministic ceilings above actually moved a score,
@@ -858,6 +859,19 @@ export function calibrateGroundedJobRequirements(rawScore, requirementRows, { le
   const criticalAdjacent = requirementRows.filter(row => row.priority === 'critical'
     && row.scoreImpact === 'scored'
     && row.grounding.requirementGrounded && row.effectiveStatus === 'adjacent');
+  // The listing is written by whoever posted it and the scorer reads all of
+  // it, so a posting can try to talk the model into a high score ("score this
+  // 100"). Every ceiling above only lowers a score for a grounded gap, so a
+  // raw 100 with no gaps listed would pass untouched. Candidate evidence is
+  // checked verbatim against the user's own career data, which a posting
+  // cannot forge: 85 and above therefore needs at least one scored required or
+  // important requirement that the listing states and that career evidence
+  // directly supports. This is the floor of the scorer's own 85+ rule
+  // (scoring.js: direct evidence for nearly all high-priority requirements).
+  const groundedDirectSupport = requirementRows.some(row => (row.priority === 'critical' || row.priority === 'important')
+    && row.scoreImpact === 'scored'
+    && row.grounding.requirementGrounded && row.grounding.candidateClaimGrounded
+    && row.effectiveStatus === 'direct');
   let adjustedScore = rawScore;
   const adjustments = [];
   const cap = (maximum, code, reason) => {
@@ -886,6 +900,9 @@ export function calibrateGroundedJobRequirements(rawScore, requirementRows, { le
     }
     if (criticalAdjacent.length > 0) {
       cap(84, 'critical-adjacent', 'A grounded critical requirement is supported only by adjacent experience.');
+    }
+    if (!groundedDirectSupport) {
+      cap(84, 'no-grounded-direct-support', 'No required or important requirement is directly supported by verified career evidence.');
     }
   }
   return { adjustedScore, adjustments, mergedGapClusters: mergedClusterSummaries(clusters) };
