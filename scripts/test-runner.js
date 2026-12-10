@@ -223,6 +223,10 @@ import bugreport_2026_11_22_fixes from './tests/bugreport-2026-11-22-fixes.js';
 import bugreport_2026_11_24_fixes from './tests/bugreport-2026-11-24-fixes.js';
 import browser_tab_restore from './tests/browser-tab-restore.js';
 import platform_profiles from './tests/platform-profiles.js';
+import scrape_slots from './tests/scrape-slots.js';
+import scrape_slot_report from './tests/scrape-slot-report.js';
+import coordinator_parallel_dispatch from './tests/coordinator-parallel-dispatch.js';
+import site_folder_logins from './tests/site-folder-logins.js';
 import indeed_own_profile from './tests/indeed-own-profile.js';
 import schema_validation from './tests/schema-validation.js';
 import validation_failure from './tests/validation-failure.js';
@@ -264,6 +268,8 @@ import gs_ai_caches from './tests/gs-ai-caches.js';
 import gs_location_cache from './tests/gs-location-cache.js';
 import gs_page_screen from './tests/gs-page-screen.js';
 import job_coordinator_board from './tests/job-coordinator-board.js';
+import job_coordinator_career from './tests/job-coordinator-career.js';
+import match_tabs from './tests/match-tabs.js';
 import job_coordinator_gate_shared from './tests/job-coordinator-gate-shared.js';
 import job_coordinator_gaps from './tests/job-coordinator-gaps.js';
 import job_coordinator_history from './tests/job-coordinator-history.js';
@@ -594,6 +600,10 @@ const testGroups = [
   ['bugreport-2026-11-24-fixes.js', bugreport_2026_11_24_fixes],
   ['browser-tab-restore.js', browser_tab_restore],
   ['platform-profiles.js', platform_profiles],
+  ['scrape-slots.js', scrape_slots],
+  ['scrape-slot-report.js', scrape_slot_report],
+  ['coordinator-parallel-dispatch.js', coordinator_parallel_dispatch],
+  ['site-folder-logins.js', site_folder_logins],
   ['indeed-own-profile.js', indeed_own_profile],
   ['schema-validation.js', schema_validation],
   ['validation-failure.js', validation_failure],
@@ -635,6 +645,8 @@ const testGroups = [
   ['gs-location-cache.js', gs_location_cache],
   ['gs-page-screen.js', gs_page_screen],
   ['job-coordinator-board.js', job_coordinator_board],
+  ['job-coordinator-career.js', job_coordinator_career],
+  ['match-tabs.js', match_tabs],
   ['job-coordinator-gate-shared.js', job_coordinator_gate_shared],
   ['job-coordinator-gaps.js', job_coordinator_gaps],
   ['job-coordinator-history.js', job_coordinator_history],

@@ -84,6 +84,7 @@ function harness(queue = createModuleRunQueue()) {
       initialDropAcceptedRef: { current: false }, dropLockReason: null,
       lastDroppedPathsRef: { current: null }, addToast() {},
       isAppBundlePathOrName: () => false, isCareerTextFileName: () => true,
+      getMemberCoordinatorId: () => null, getNodes: () => [...nodes.values()], getEdges: () => [],
       isCareerClearedWithSavedJobs: () => savedJobs,
       compileCareerFilesRef: { current: compile },
       continueSavedJobsRescore: continueRescore,

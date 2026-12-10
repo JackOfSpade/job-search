@@ -1,5 +1,6 @@
 import { jobTitleCompanyLocationKey, jobTitleCompanyUrlKey } from '../../utils/jobIdentity.js';
 import { withMergedAppliedCheck } from '../../utils/applicationBundleIdentity.js';
+import { boardSliderScores } from '../../utils/jobCardFilters.js';
 
 // A running Search temporarily drops out of the Board's terminal input
 // signature. Keep this canonical list beside the snapshot policy so the Board
@@ -590,13 +591,12 @@ export function deriveBoardCardStats(nodes, hubId, currentData = {}) {
     node?.type === 'jobcard' && node.data?.hubId === hubId
   );
   const finalSourceCounts = {};
-  const scores = [];
   for (const card of cards) {
     const source = String(card.data?.source || '').trim();
     if (source) finalSourceCounts[source] = (finalSourceCounts[source] || 0) + 1;
-    const score = Number(card.data?.matchScore);
-    if (Number.isFinite(score)) scores.push(score);
   }
+  // The slider ranges over the cards the Board can show (below 70 is hidden whatever it says).
+  const scores = boardSliderScores(cards.map(card => card.data || {}));
   const scoreRangeMin = scores.length ? Math.min(...scores) : 0;
   const scoreRangeMax = scores.length ? Math.max(...scores) : 100;
   const previousThreshold = Number(currentData.scoreThreshold);

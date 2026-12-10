@@ -1146,4 +1146,45 @@ export default [
       }
     },
   },
+  {
+    name: 'board intake handlers: two steps for one Board at once run one after the other, so each listing is read once and the step history keeps both',
+    async run() {
+      const dir = tempDir();
+      try {
+        configureSharedAppDataRoot(dir);
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        const storePath = boardListingStorePath(canvasFilePath, 'board-1');
+        await appendJobListingStreamRecords(path.join(dir, 'job-streams'), 'search-1', [
+          { type: 'status', code: 'run-started', runId: 'r1', run: {} },
+          ...[1, 2, 3, 4, 5].map(n => ({ type: 'listing', runId: 'r1', sourceId: 'indeed', job: job(n) })),
+        ], { now: T0 });
+        const handlers = new Map();
+        registerBoardIntakeHandlers({ handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null,
+          boardBodySources: () => null, boardUnshownMaxAgeMs: null, boardLiveLimits: () => ({ cap: 1e9, stopAt: 1e9, ceiling: 1e9 }) });
+        const step = (signal = undefined) => handlers.get('board-intake-step')({}, { canvasFilePath, nodeId: 'board-1', streamIds: ['search-1'] }, signal);
+        const historyBefore = getScopedJobsTelemetry().boardIntake?.history?.length || 0;
+        // The Board's intake effect ran again while its first step was still going (a career-override approval).
+        const [first, second] = await Promise.all([step(), step()]);
+        assert.equal(first.success, true);
+        assert.equal(second.success, true);
+        assert.equal(first.counts.read, 5, 'the first step reads the stream');
+        assert.equal(second.counts.read, 0, 'the second starts from the position the first saved: nothing is judged twice');
+        assert.equal(first.streams['search-1'].position.offset, second.streams['search-1'].position.offset);
+        assert.equal(getScopedJobsTelemetry().boardIntake.history.length, historyBefore + 1, 'the step that judged listings stays in the history');
+
+        // A step queued behind one whose Board has gone away does not start.
+        await appendJobListingStreamRecords(path.join(dir, 'job-streams'), 'search-1', [{ type: 'listing', runId: 'r1', sourceId: 'indeed', job: job(6) }], { now: T0 + 10 });
+        const ac = new AbortController();
+        const running = step();
+        const waiting = step(ac.signal);
+        ac.abort(Object.assign(new Error('Node deleted'), { name: 'AbortError' }));
+        await assert.rejects(waiting, /Node deleted/u);
+        assert.equal((await running).counts.read, 1);
+        assert.equal((await loadBoardListingState(storePath)).rows.size, 6);
+      } finally {
+        configureSharedAppDataRoot(null);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
 ];

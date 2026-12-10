@@ -33,6 +33,8 @@ const JOB_COORDINATOR_RUN_FIELDS = [
   'members',
   'memberSnapshots',
   'runMembers',
+  // Compiled by its own lane turn; Undo must not revive a cleared or replaced career snapshot.
+  'career',
 ];
 
 const JOB_SOURCE_RUN_FIELDS = [

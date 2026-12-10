@@ -1,6 +1,7 @@
 import { isCareerTextFileName } from './careerTextFiles.js';
 import { getHubDropRejectLabel } from './hubDropEligibility.js';
 import { jobBoardCareerDropVerdict } from './jobBoardCareerOverride.js';
+import { coordinatorCareerDropVerdict, MEMBER_CAREER_DROP_REJECT_LABEL } from './jobCoordinatorCareer.js';
 
 export function filePayloadFromDraggedNodes(nodes) {
   return (nodes || [])
@@ -29,16 +30,21 @@ export function fileSupportedByHub(hubType, file) {
   const names = [file?.filename, file?.filePath].filter(value => typeof value === 'string');
   // Career data is plain text only: the real path must be .txt or .md.
   // A Job Board's career override uses the identical career-text rule.
-  if (hubType === 'jobhub' || hubType === 'jobboard' || hubType === 'interviewhelper') {
+  if (hubType === 'jobhub' || hubType === 'jobboard' || hubType === 'interviewhelper' || hubType === 'jobcoordinator') {
     return !names.some(isAppBundlePathOrName) && isCareerTextFileName(file?.filePath);
   }
   return false;
 }
 
-export function buildHubHoverState(targetHub, dragSet) {
+export function buildHubHoverState(targetHub, dragSet, { memberOfCoordinator = false } = {}) {
   if (!targetHub) return null;
   if (targetHub.data?.locked) {
     return { kind: 'reject', label: 'Locked' };
+  }
+  // A Job Search joined to a Coordinator takes no career files of its own: it says
+  // where they go, exactly as its Finder-drop cue does.
+  if (targetHub.type === 'jobhub' && memberOfCoordinator && filePayloadFromDraggedNodes(dragSet).length > 0) {
+    return { kind: 'reject', label: MEMBER_CAREER_DROP_REJECT_LABEL };
   }
 
   const filePayload = filePayloadFromDraggedNodes(dragSet);
@@ -60,6 +66,15 @@ export function buildHubHoverState(targetHub, dragSet) {
       return { kind: 'reject', label: 'Text files only (.txt, .md)' };
     }
     return jobBoardCareerDropVerdict(targetHub.data);
+  }
+  // A Job Search Coordinator takes canvas career files as its one career data, by
+  // the Job Search's text rule for the whole selection. One drop is the whole
+  // career data; a later drop replaces it (held until a running search ends).
+  if (targetHub.type === 'jobcoordinator') {
+    if (acceptedFiles.length !== filePayload.length) {
+      return { kind: 'reject', label: 'Text files only (.txt, .md)' };
+    }
+    return coordinatorCareerDropVerdict(targetHub.data, filePayload.length);
   }
   // An Interview Helper takes canvas career files (text only, never .app) as
   // its career data; the whole selection must be text, so a mixed drop cannot

@@ -708,6 +708,29 @@ export function filterJobsByDescriptionEvidence(jobs, shortThreshold = JOB_DESCR
   };
 }
 
+/**
+ * Same result as filterJobsByDescriptionEvidence, checked in slices with a
+ * yield between them, so a batch of thousands of rows (one Dice detail read)
+ * never holds the main process in one stretch.
+ */
+export async function filterJobsByDescriptionEvidenceInSlices(jobs, shortThreshold = JOB_DESCRIPTION_EVIDENCE_MIN_CHARS, sliceSize = 250) {
+  const rows = Array.isArray(jobs) ? jobs : [];
+  const retained = [];
+  const dropped = [];
+  for (let from = 0; from < rows.length; from += sliceSize) {
+    if (from > 0) await new Promise(resolve => setImmediate(resolve));
+    for (const job of rows.slice(from, from + sliceSize)) {
+      if (meetsDescriptionEvidence(job, shortThreshold)) retained.push(job);
+      else dropped.push(job);
+    }
+  }
+  return {
+    jobs: retained,
+    dropped,
+    quality: summarizeScoringInputQuality(dropped, shortThreshold),
+  };
+}
+
 // The `descriptionDeferredReason` values that mean the LISTING ITSELF is gone,
 // as opposed to "this pass could not read its description". Rows saved by an
 // earlier version carry them, when the detail page itself said the posting no
@@ -1369,6 +1392,103 @@ export function selectTopAcrossSources(jobs, n) {
     }
   }
   return picked;
+}
+
+const objectOrNull = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
+
+/**
+ * What a run carries in from earlier blocked runs: queries a platform already
+ * finished (skipped), listings already read (not opened again), listings still
+ * owed (opened whatever their date), and, for Coordinator runs, each member's
+ * earlier reads.
+ *
+ * A fresh run takes them from the window (`incoming`) and returns `toSave`,
+ * the part it applied, for its manifest. The staging ledger only knows the
+ * pages this run walked, never the work it chose to skip, so a Resume of the
+ * same run (`resumeStartPages` set) applies the copy its first launch saved
+ * (`savedCarry`) on top of the ledger's own plan: a carried finished query is
+ * marked terminal in that plan. A Resume of a run saved without a copy carries
+ * nothing but the owed list the window sent, as before.
+ * `carryBlocked` (a manual AI pre-search recovery) turns off the finished
+ * queries and read listings; owed listings still apply.
+ */
+export function planRunCarryOver({
+  queries = [], activeSourceIds = [], fresh = false, resumeStartPages = null, savedCarry = null,
+  carryBlocked = false, skipProviderCollection = false, incoming = {},
+} = {}) {
+  const queryList = Array.isArray(queries) ? queries : [];
+  const saved = objectOrNull(savedCarry);
+  const fromSaved = !!objectOrNull(resumeStartPages) && !!saved;
+  const allowed = (fresh || fromSaved) && !carryBlocked;
+  const carried = fromSaved ? saved : (objectOrNull(incoming) || {});
+  const toSave = {};
+  const carriedQueriesBySource = {};
+  let carriedQueryPlans = null;
+  let plans = resumeStartPages;
+  const skippedQueryCounts = {};
+  const finishedIn = objectOrNull(carried.sourceFinishedQueries);
+  if (allowed && !skipProviderCollection && finishedIn) {
+    for (const sourceId of activeSourceIds) {
+      if (sourceId !== 'linkedin' && !BROWSER_SCRAPE_ORDER.includes(sourceId)) continue;
+      if (!Object.hasOwn(finishedIn, sourceId) || !Array.isArray(finishedIn[sourceId])) continue;
+      // A resumed platform that already finished needs no plan.
+      if (fromSaved && !Array.isArray(plans?.[sourceId])) continue;
+      const finished = new Set(finishedIn[sourceId].filter(query => typeof query === 'string' && query));
+      const remaining = queryList.filter(query => !finished.has(query));
+      // Nothing to skip, or nothing left to run: walk every query as usual.
+      if (remaining.length === 0 || remaining.length === queryList.length) continue;
+      (toSave.sourceFinishedQueries ||= {})[sourceId] = [...finished];
+      if (sourceId === 'linkedin') carriedQueriesBySource.linkedin = remaining;
+      else {
+        (carriedQueryPlans ||= {})[sourceId] = queryList.map(query => ({
+          startPage: 1, durable: false, terminal: finished.has(query),
+        }));
+      }
+      if (fromSaved) {
+        // The ledger's plan keeps its own cursors; a carried finished query is
+        // skipped as it was on the first launch.
+        plans = { ...plans, [sourceId]: plans[sourceId].map((plan, index) => (
+          finished.has(queryList[index]) ? { ...plan, terminal: true } : plan
+        )) };
+      }
+      skippedQueryCounts[sourceId] = queryList.length - remaining.length;
+    }
+  }
+  const readKeysBySource = {};
+  const readIn = objectOrNull(carried.sourceReadKeys);
+  if (allowed && !skipProviderCollection && readIn) {
+    for (const sourceId of activeSourceIds) {
+      if (!BROWSER_SCRAPE_ORDER.includes(sourceId) || !Array.isArray(readIn[sourceId])) continue;
+      const keys = new Set(readIn[sourceId].filter(key => typeof key === 'string' && key));
+      if (keys.size === 0) continue;
+      readKeysBySource[sourceId] = keys;
+      (toSave.sourceReadKeys ||= {})[sourceId] = [...keys];
+    }
+  }
+  const memberReadKeys = allowed && !skipProviderCollection ? objectOrNull(carried.memberReadKeys) : null;
+  if (memberReadKeys) toSave.memberReadKeys = memberReadKeys;
+  // The window sends no owed list on a Resume today; the saved copy stands in,
+  // joined with any list the window does send so neither is lost.
+  const owedSaved = fromSaved ? objectOrNull(carried.sourceOwedKeys) : null;
+  const owedSent = objectOrNull(objectOrNull(incoming)?.sourceOwedKeys);
+  const owedKeysBySource = {};
+  if (!skipProviderCollection && (owedSaved || owedSent)) {
+    for (const sourceId of activeSourceIds) {
+      if (!BROWSER_SCRAPE_ORDER.includes(sourceId)) continue;
+      const lists = [owedSaved, owedSent].filter(owed => owed && Object.hasOwn(owed, sourceId));
+      if (lists.length === 0) continue;
+      const keys = new Set(lists.flatMap(owed => (Array.isArray(owed[sourceId]) ? owed[sourceId] : []))
+        .filter(key => typeof key === 'string' && key));
+      if (keys.size === 0) continue;
+      owedKeysBySource[sourceId] = keys;
+      (toSave.sourceOwedKeys ||= {})[sourceId] = [...keys];
+    }
+  }
+  return {
+    fromSaved, savedTruncated: fromSaved && saved.truncated === true,
+    carriedQueriesBySource, carriedQueryPlans, resumeStartPages: plans,
+    skippedQueryCounts, readKeysBySource, memberReadKeys, owedKeysBySource, toSave,
+  };
 }
 
 /**

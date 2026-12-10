@@ -7,8 +7,9 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 
-import { handleSafe, snapshotActiveNodeTasks } from './ipcUtils.js';
-import { getJobLoginPlatforms, getSharedProfileReservationInfo, getStealthBrowserInfo, getBrowserProfileDiagnostics, platformProfileDirPath } from './stealthBrowser.js';
+import { getCurrentIpcRequestContext, handleSafe, snapshotActiveNodeTasks } from './ipcUtils.js';
+import { getJobLoginPlatforms, getSharedProfileReservationInfo, getStealthBrowserInfo, getBrowserProfileDiagnostics, platformProfileDirPath, listOnDiskProfileIds } from './stealthBrowser.js';
+import { PLATFORM_PROFILE_IDS, profileIdFromFolderName } from './platformProfileIds.js';
 import { getManualScraperTelemetry } from './browser/manualScraper/scrapeTelemetry.js';
 import { getLaunchCollisions } from './browserLaunchTelemetry.js';
 import { browserTabRestoreDiagnosticsMarkdown } from './browser/tabRestoreState.js';
@@ -16,11 +17,15 @@ import { getStatusCacheSync, getVerifyTimingSummary } from './accounts.js';
 import { getRecentLogs } from '../logger.js';
 import { getJobsTelemetry, getJobsTelemetryForReport, SOURCE_RUN_RESUME_MODES } from './jobs/telemetry.js';
 import { getSharedProfileLockSnapshot } from './sharedProfileLock.js';
+import { getScrapeSlotSnapshot } from './scrapeSlots.js';
+import { getPlatformProfileDiagnostics } from './platformProfiles.js';
+import { scrapeLivenessForNode, scrapeSlotsMarkdown, slotWaitActivityText, slotWaitsByNode } from './bugReport/scrapeSlotLines.js';
+import { jobsTelemetryRegistry } from './jobs/state.js';
 import { getBudgetSnapshot } from './scrapeBudget.js';
 import { getRateLimiterSnapshot } from './rateLimiter.js';
 import { getKnownTaskIds, taskModelRoutingSnapshot } from './llm.js';
 import { getNonApiAiHandoffLifecycle } from './nonApiAi.js';
-import { buildWindowSizeLine, clipReportText, closeReportDiagnostic, projectReportDiagnostic, reportCorrelationDigest, redactReportLogSecrets, redactReportPath, reportBrowserBuildLabel, reportBrowserProfileLabel, redactReportLocalPathsInText, redactReportOpaqueIds, redactReportUrl, redactReportUrlsInText, redactReportEventHistoryLine, renderSessionRows, renderSessionTraceBlocks } from './bugReport/helpers.js';
+import { buildWindowSizeLine, clipReportText, closeReportDiagnostic, projectReportDiagnostic, reportCorrelationDigest, redactReportLogSecrets, redactReportPath, reportBrowserBuildLabel, reportBrowserProfileLabel, redactReportLocalPathsInText, digestReportOpaqueIds, redactReportUrl, redactReportUrlsInText, redactReportEventHistoryLine, renderSessionRows, renderSessionTraceBlocks } from './bugReport/helpers.js';
 import { buildMainProcessLogsMarkdown, buildReverseChronologicalLogBlock, eventHistoryHeading, enforceClipboardMarkdownCap } from './bugReport/clipboardCap.js';
 import { buildFilterSummaryMarkdown, codeIncludesFull } from './bugReport/filterSummary.js';
 import { codeIncludesApplicationOutput } from './bugReport/applicationOutput.js';
@@ -280,7 +285,7 @@ export function formatAuthHistoryTruncationNote(selection, label = 'record(s)') 
 // window used without printing the path.
 function knownBrowserProfileDirs() {
   const dirs = {};
-  for (const id of ['shared', 'indeed']) {
+  for (const id of new Set([...PLATFORM_PROFILE_IDS, ...listOnDiskProfileIds()])) {
     try { dirs[id] = platformProfileDirPath(id); } catch { /* unknown in this build */ }
   }
   return dirs;
@@ -1658,6 +1663,28 @@ function buildActiveTasksMarkdown(reportWindowId) {
       const HUNG_HINT_MS = 180_000; // 3 min with no signal of any kind = suspect
       const fmtAge = (ms) => (ms == null ? '—' : `${Math.round(ms / 1000)}s`);
       const jobsTel = getJobsTelemetry();
+      // Each Coordinator has its own telemetry record (per window and node);
+      // `jobsTel` is only the one that wrote last. Read the node's own record
+      // so a second Coordinator's stage/progress emits count for it too.
+      const reportSender = getCurrentIpcRequestContext()?.sender || null;
+      const telemetryForNode = (nodeId) => {
+        try {
+          const own = reportSender ? jobsTelemetryRegistry.bySender.get(reportSender)?.get(nodeId) : null;
+          if (own?.nodeId === nodeId) return own;
+        } catch { /* fall back to the latest record */ }
+        return jobsTel?.nodeId === nodeId ? jobsTel : null;
+      };
+      // Browser-scrape beat and pause, read once and looked up per node
+      // (scrapeLivenessForNode): with several Coordinators scraping, the flat
+      // beat and pause flag belong to whichever run wrote last.
+      let scrapeTelemetry = null;
+      try { scrapeTelemetry = getManualScraperTelemetry?.() || null; } catch { scrapeTelemetry = null; }
+      const scrapeLiveness = (nodeId) => scrapeLivenessForNode(scrapeTelemetry, nodeId, jobsTel?.nodeId || null);
+      // Nodes queued behind a site slot another run holds. A queued caller is
+      // silent by design until its turn (onWait fires once), so it is shown as
+      // waiting, never "possibly hung".
+      let slotWaits = new Map();
+      try { slotWaits = slotWaitsByNode(getScrapeSlotSnapshot() || []); } catch { slotWaits = new Map(); }
       const lastActivityForNode = (nodeId) => {
         const signals = [];
         let latestLog = 0;
@@ -1665,26 +1692,25 @@ function buildActiveTasksMarkdown(reportWindowId) {
           if (l.ts > latestLog && typeof l.message === 'string' && l.message.includes(nodeId)) latestLog = l.ts;
         }
         if (latestLog) signals.push({ ts: latestLog, label: 'node-tagged log' });
-        if (jobsTel?.nodeId === nodeId && jobsTel?.pipeline?.ts) {
+        const nodeTel = telemetryForNode(nodeId);
+        if (nodeTel?.pipeline?.ts) {
           // `pipeline.ts` moves on stage transitions and on every source-progress
           // emit — NOT on a timer. Naming it a "heartbeat" invited the reading
           // that a stale value proves a stall, which is wrong for any source that
           // simply has nothing to emit between its start and its finish.
-          signals.push({ ts: jobsTel.pipeline.ts, label: 'search stage/progress emit' });
+          signals.push({ ts: nodeTel.pipeline.ts, label: 'search stage/progress emit' });
         }
         // The browser scraper's activity beat is the one signal that ticks
         // continuously during a browser walk (every overlay paint: per card, per
         // page, per pagination step). Without it, a healthy multi-minute
         // Glassdoor description walk trips the hung flag every single time,
         // because its per-card loop emits telemetry only on failure.
-        if (jobsTel?.nodeId === nodeId) {
-          try {
-            const beatTs = getManualScraperTelemetry?.()?.beat?.ts;
-            if (Number.isFinite(beatTs)) signals.push({ ts: beatTs, label: 'browser scrape activity beat' });
-          } catch { /* ignore */ }
-        }
-        if (jobsTel?.nodeId === nodeId && jobsTel?.scoringHeartbeat?.active && jobsTel.scoringHeartbeat?.ts) {
-          signals.push({ ts: jobsTel.scoringHeartbeat.ts, label: 'scoring stream heartbeat' });
+        // Only this node's own beat counts: another Coordinator's walk is no
+        // sign of life for this one.
+        const { beatTs } = scrapeLiveness(nodeId);
+        if (Number.isFinite(beatTs)) signals.push({ ts: beatTs, label: 'browser scrape activity beat' });
+        if (nodeTel?.scoringHeartbeat?.active && nodeTel.scoringHeartbeat?.ts) {
+          signals.push({ ts: nodeTel.scoringHeartbeat.ts, label: 'scoring stream heartbeat' });
         }
         if (signals.length === 0) return null;
         const newest = signals.reduce((a, b) => (b.ts > a.ts ? b : a));
@@ -1704,16 +1730,24 @@ function buildActiveTasksMarkdown(reportWindowId) {
           // A scrape the user deliberately paused is silent BY REQUEST. Flagging
           // it "possibly hung" sends a reader hunting for a deadlock that does
           // not exist, so the pause state overrides the staleness heuristic.
-          let scrapePaused = false;
-          try { scrapePaused = getManualScraperTelemetry?.()?.paused === true && jobsTel?.nodeId === t.nodeId; } catch { /* ignore */ }
-          const suspect = !scrapePaused && !manualWait && (last == null ? t.oldestAgeMs : last.ms) > HUNG_HINT_MS;
+          // The node's OWN pause: another Coordinator's paused walk must not
+          // mark this one paused, nor hide this one's hang.
+          const scrapePaused = scrapeLiveness(t.nodeId).paused === true;
+          const slotWait = slotWaits.get(String(t.nodeId)) || null;
+          // Queued and running nothing else: silent by design. A node that also
+          // HOLDS a site slot has a branch that is scraping and must keep
+          // beating, so its silence still counts (a stuck branch is not hidden
+          // behind its queued sibling).
+          const queuedOnly = !!slotWait && slotWait.holdsSlot !== true;
+          const suspect = !scrapePaused && !manualWait && !queuedOnly && (last == null ? t.oldestAgeMs : last.ms) > HUNG_HINT_MS;
           const handoffTasks = [...new Set(matchingHandoffs.map(item => String(item.task || 'unknown').replace(/[|`]/g, "'")))].join(', ');
           const newestHandoffIssuedAt = matchingHandoffs.reduce((latest, item) => Math.max(latest, Number(item?.issuedAt) || 0), 0);
           const handoffAge = newestHandoffIssuedAt ? fmtAge(Math.max(0, Date.now() - newestHandoffIssuedAt)) : 'unknown age';
           const activity = last == null ? 'no node activity recorded' : `${fmtAge(last.ms)} ago (${last.label})`;
-          const lastCell = manualWait
+          let lastCell = manualWait
             ? `${activity} · ⏳ awaiting handoff response: ${handoffTasks} (${handoffAge})`
             : activity;
+          if (slotWait) lastCell += ` · ${slotWaitActivityText(slotWait)}`;
           const flag = scrapePaused ? ' ⏸️ paused by user' : suspect ? ' ⚠️ possibly hung' : '';
           const chans = t.channels?.length ? t.channels.join(', ') : '—';
           return `| \`${reportCorrelationDigest(t.nodeId)}\` | ${t.taskCount} | ${fmtAge(t.oldestAgeMs)} | ${lastCell}${flag} | ${chans} |`;
@@ -1730,7 +1764,9 @@ function buildActiveTasksMarkdown(reportWindowId) {
 > most scraper log lines carry no nodeId, so logs alone understate activity).
 > A matching pending Non-API AI handoff on the same node and IPC channel is
 > reported as **awaiting a handoff response**, not hung; see its redacted receipt
-> below for delivery and Board-progress context.
+> below for delivery and Board-progress context. A node queued behind a site
+> slot another run holds is reported as **waiting for site slot**, not hung
+> (one scrape per site; see the SCRAPESLOTS section for the holder).
 > A large age + stale activity (⚠️ possibly hung, >3m of silence) is the
 > signature of a stuck task — e.g. a request hanging on a network call that
 > never returns.${foreignCount > 0 ? ` (${foreignCount} task(s) from other canvas windows omitted.)` : ''}
@@ -1747,6 +1783,23 @@ ${lookupRows ? `\n- Official posting lookup rows in progress: ${lookupRows} (par
 `;
     }
   return activeTasksMarkdown;
+}
+
+// Every busy site slot and every browser folder (scrapeSlotLines.js). Ids the
+// report knows of (its Job Search modules) are printed as digests in labels.
+function buildScrapeSlotsSectionMarkdown(reportNodeIds = new Set()) {
+  let slots = [];
+  try { slots = getScrapeSlotSnapshot() || []; } catch { slots = []; }
+  let folders = null;
+  try { folders = getPlatformProfileDiagnostics(); } catch { folders = null; }
+  return scrapeSlotsMarkdown({
+    slots,
+    folders,
+    indeedHostsShareSlot: process.env.INFINITE_CANVAS_INDEED_HOSTS_SEPARATE_SLOTS !== '1',
+    glassdoorHostsShareSlot: process.env.INFINITE_CANVAS_GLASSDOOR_HOSTS_SEPARATE_SLOTS !== '1',
+    sequentialSources: process.env.INFINITE_CANVAS_SEQUENTIAL_BROWSER_SOURCES === '1',
+    knownIds: [...(reportNodeIds || [])],
+  });
 }
 
 function buildSessionPersistenceMarkdown() {
@@ -1973,15 +2026,32 @@ function buildAuthWindowMarkdown() {
         // lock free" on that basis was affirmatively wrong during every manual
         // scrape; report the scraper's own process instead of inferring.
         const ms = getManualScraperTelemetry?.() || {};
-        const scrapeChrome = ms.browser?.running ? ms.browser : null;
+        // Every running scrape Chrome (one per site and run now), with the
+        // browser folder it runs on. Only one on the shared folder holds the
+        // shared profile; one on a platform folder says nothing about it.
+        const runningScrapeChromes = [];
+        for (const browser of [ms.browser, ...Object.values(ms.bySource || {}).map(slot => slot?.browser)]) {
+          if (!browser?.running) continue;
+          if (runningScrapeChromes.some(seen => seen.pid === browser.pid && seen.launchedAt === browser.launchedAt)) continue;
+          const folderName = browser.profileDir ? path.basename(String(browser.profileDir)) : null;
+          runningScrapeChromes.push({ ...browser, folder: folderName ? (profileIdFromFolderName(folderName) || 'unknown') : 'unknown' });
+        }
+        const sharedScrapeChrome = runningScrapeChromes.find(browser => browser.folder === 'shared' || browser.folder === 'unknown') || null;
+        const folderScrapeChromes = runningScrapeChromes.filter(browser => browser !== sharedScrapeChrome && browser.folder !== 'shared' && browser.folder !== 'unknown');
+        const scrapeChrome = sharedScrapeChrome;
         const profileLock = getSharedProfileLockSnapshot?.() || {};
         const activeProfileWorkflow = profileLock.active || null;
         const fifoNote = activeProfileWorkflow
           ? ` · app FIFO active: \`${clipReportText(String(activeProfileWorkflow.label || 'unnamed workflow').replace(/`/g, "'"), 120)}\` for ${Number.isFinite(activeProfileWorkflow.since) ? `${Math.max(0, Math.round((Date.now() - activeProfileWorkflow.since) / 1000))}s` : 'an unknown duration'}${Number.isFinite(profileLock.queueDepth) ? ` (queue depth ${profileLock.queueDepth})` : ''}`
           : '';
+        const folderChromesNote = folderScrapeChromes.length
+          ? ` · ${folderScrapeChromes.length} scrape Chrome(s) running on their own site folders (${[...new Set(folderScrapeChromes.map(browser => `\`${browser.folder}\``))].join(', ')}), which do not hold the shared profile (see Scrape Slots and Browser Folders)`
+          : '';
         const lockNote = scrapeChrome
-          ? `⚪ singleton not running — but the job scraper's OWN Chrome is 🟢 running (pid ${scrapeChrome.pid ?? '—'}, launched ${secondsAgo(scrapeChrome.launchedAt) === null ? '—' : `${secondsAgo(scrapeChrome.launchedAt)}s ago`}) on the shared profile, so the profile lock is **held**${fifoNote}`
-          : activeProfileWorkflow
+          ? `⚪ singleton not running — but the job scraper's OWN Chrome is 🟢 running (pid ${scrapeChrome.pid ?? '—'}, launched ${secondsAgo(scrapeChrome.launchedAt) === null ? '—' : `${secondsAgo(scrapeChrome.launchedAt)}s ago`}) on the shared profile${scrapeChrome.folder === 'unknown' ? ' (its folder was not recorded, so the shared one is assumed)' : ''}, so the profile lock is **held**${fifoNote}${folderChromesNote}`
+          : folderScrapeChromes.length
+            ? `⚪ no scrape Chrome on the shared profile${folderChromesNote}${fifoNote}`
+            : activeProfileWorkflow
             ? `⚪ no owned Chrome process is currently reported; app FIFO ownership is active${fifoNote}`
             : '⚪ no owned Chrome process is currently reported (profile availability not independently verified)';
         stealthLine = `\n- Scrape/stealth browser: ${sb.connected ? `🟢 alive (generation #${sb.generation}, launched ${sbAge}) — holds the shared userDataDir; a window stuck \`launching\` above points at a profile-lock conflict` : lockNote}\n`;
@@ -2087,7 +2157,7 @@ function buildRecentMainProcessLogLines({ filter } = {}) {
         // Logger messages can contain redirect/challenge URLs with OAuth,
         // Cloudflare, or tracking tokens. The path is useful diagnostic
         // evidence; query and fragment values are not safe to export.
-        const raw = redactReportOpaqueIds(redactReportLogSecrets(redactReportLocalPathsInText(redactReportUrlsInText(l.message || '')).replace(/\r?\n/g, ' ⏎ ')));
+        const raw = digestReportOpaqueIds(redactReportLogSecrets(redactReportLocalPathsInText(redactReportUrlsInText(l.message || '')).replace(/\r?\n/g, ' ⏎ ')));
         const cap = /SITE_CHANGED|\[diag |\[timeout-state |\[PageTitleScreen\] off-target query| failed: .* stack: at /i.test(raw) ? 1400 : 500;
         const msg = clipReportText(raw, cap);
         return `[${t}] ${lvl} ${msg}`;
@@ -2533,6 +2603,14 @@ export function generateMarkdown(payload, reportWindowId = null, options = {}) {
   // because the receipt used to ride inside the Job Search Pipeline section,
   // and a JOBS report must not silently lose it in the move. TAXONOMY also
   // needs the receipt because its plan/classify steps use this manual handoff.
+  // Site slots and browser folders (one scrape per site, a folder per site).
+  // Small, so it rides with every job lens; SCRAPESLOTS selects it alone.
+  let scrapeSlotsSectionMarkdown = '';
+  if (isFullReport || reportCodes.has('SCRAPESLOTS') || reportCodes.has('COORDINATOR') || reportCodes.has('JOBS')) {
+    try { scrapeSlotsSectionMarkdown = buildScrapeSlotsSectionMarkdown(currentJobHubIds); }
+    catch (err) { scrapeSlotsSectionMarkdown = diagnosticRenderFailureMarkdown('Scrape Slots and Browser Folders', err); }
+  }
+
   let nonApiHandoffMarkdown = '';
   if (isFullReport || reportCodes.has('AIHANDOFF') || reportCodes.has('JOBHANDOFF') || reportCodes.has('JOBS') || reportCodes.has('TAXONOMY')) {
     try { nonApiHandoffMarkdown = buildNonApiAiHandoffLifecycleMarkdown(currentNodeIds, reportWindowId, nodes); }
@@ -2821,7 +2899,7 @@ ${viewportBlock}
 - Report generated: ${systemInfo.generatedAt} · timezone ${systemInfo.timezone} · UTC offset ${systemInfo.utcOffsetMinutes >= 0 ? '+' : ''}${systemInfo.utcOffsetMinutes} min
 ${reportBuildMarkdown}
 ${buildAbnormalEndsMarkdown(app.getPath('userData'))}
-${buildRendererCrashMarkdown(app.getPath('userData'))}${(isFullReport || reportCodes.has('WSIO') || reportCodes.has('SAVE')) ? workspaceIoDiagnosticsMarkdown() : ''}${(isFullReport || reportCodes.has('PERF')) ? performanceDiagnosticsMarkdown(payload.perf) : ''}${buildFreshnessMarkdown}${pointerProbeMarkdown}${persistedWorkspaceMarkdown}${missingPreviewRelinkMarkdown}${activeTasksMarkdown}${aiConfigMarkdown}${jobsConfigMarkdown}${jobCompletionAssessmentMarkdown}${jobBoardDiagnosticsMarkdown}${jobCompensationMarkdown}${officialPostingMarkdown}${officialPostingDiscoveryMarkdown}${nonApiHandoffMarkdown}${(isFullReport || reportCodes.has('CLAUDEPAUSE')) ? claudePauseDiagnosticsMarkdown({ current: claudeUsageLimit(), appPaused: isAllClaudeHeld() }) : ''}${(isFullReport || reportCodes.has('CLAUDEWORK')) ? claudeTaskWorkerDiagnosticsMarkdown({ snapshot: claudeTaskWorkerDiagnostics() }) : ''}${pasteHandoffMarkdown}${applicationCitationsMarkdown}${applicationCorrectionsMarkdown}${applicationRejectionTextMarkdown}${pasteRejectionTraceMarkdown}${applicationOutputMarkdown}${(isFullReport || reportCodes.has('APPLINK')) ? callReportSource('application', 'savedApplicationLinkDiagnosticsMarkdown') || '' : ''}${jobLinkMarkdown}${jobSearchDateHistoryMarkdown}${jobCoordinatorMarkdown}${jobRecoveryOfferMarkdown}${jobRecoveryMarkdown}${issueReporterDraftMarkdown}${jobsPipelineMarkdown}${sessionPersistenceMarkdown}${jobSessionsMarkdown}${verifyTimingMarkdown}${authWindowMarkdown}${(isFullReport || reportCodes.has('BTABS')) ? browserTabRestoreDiagnosticsMarkdown() : ''}${scraperAdaptationMarkdown}${activeEditableMarkdown}${lastSaveErrorMarkdown}${nodeDiagMarkdown}${mediaMarkdown}${imageMarkdown}
+${buildRendererCrashMarkdown(app.getPath('userData'))}${(isFullReport || reportCodes.has('WSIO') || reportCodes.has('SAVE')) ? workspaceIoDiagnosticsMarkdown() : ''}${(isFullReport || reportCodes.has('PERF')) ? performanceDiagnosticsMarkdown(payload.perf) : ''}${buildFreshnessMarkdown}${pointerProbeMarkdown}${persistedWorkspaceMarkdown}${missingPreviewRelinkMarkdown}${activeTasksMarkdown}${aiConfigMarkdown}${jobsConfigMarkdown}${jobCompletionAssessmentMarkdown}${jobBoardDiagnosticsMarkdown}${jobCompensationMarkdown}${officialPostingMarkdown}${officialPostingDiscoveryMarkdown}${nonApiHandoffMarkdown}${(isFullReport || reportCodes.has('CLAUDEPAUSE')) ? claudePauseDiagnosticsMarkdown({ current: claudeUsageLimit(), appPaused: isAllClaudeHeld() }) : ''}${(isFullReport || reportCodes.has('CLAUDEWORK')) ? claudeTaskWorkerDiagnosticsMarkdown({ snapshot: claudeTaskWorkerDiagnostics() }) : ''}${pasteHandoffMarkdown}${applicationCitationsMarkdown}${applicationCorrectionsMarkdown}${applicationRejectionTextMarkdown}${pasteRejectionTraceMarkdown}${applicationOutputMarkdown}${(isFullReport || reportCodes.has('APPLINK')) ? callReportSource('application', 'savedApplicationLinkDiagnosticsMarkdown') || '' : ''}${jobLinkMarkdown}${jobSearchDateHistoryMarkdown}${jobCoordinatorMarkdown}${jobRecoveryOfferMarkdown}${jobRecoveryMarkdown}${issueReporterDraftMarkdown}${jobsPipelineMarkdown}${scrapeSlotsSectionMarkdown}${sessionPersistenceMarkdown}${jobSessionsMarkdown}${verifyTimingMarkdown}${authWindowMarkdown}${(isFullReport || reportCodes.has('BTABS')) ? browserTabRestoreDiagnosticsMarkdown() : ''}${scraperAdaptationMarkdown}${activeEditableMarkdown}${lastSaveErrorMarkdown}${nodeDiagMarkdown}${mediaMarkdown}${imageMarkdown}
 `;
 
   const events = payload.eventLogs || [];

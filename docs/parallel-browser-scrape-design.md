@@ -108,6 +108,8 @@ What phase 2 involves:
 
 Repeat phase 2 for ZipRecruiter, Glassdoor and Google, then dispatch all four concurrently, each under its own lock.
 
+Folders, locks, reservations and seeding for every platform (and every regional host) are built; see "Build status" in `docs/coordinator-parallel-scrape-design.md`. Callers and dispatch are not switched yet.
+
 Phase 3 also has to handle these:
 
 - **Multi-lock acquisition order.** Locks are acquired shared first, then platforms in `BROWSER_SCRAPE_ORDER`, and only through one `acquireAll(ids)` helper. `clearBrowserSession` and the startup verify must hold every profile. The reentrancy guard is per lock instance (`asyncMutex.js:47`).

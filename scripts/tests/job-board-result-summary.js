@@ -23,6 +23,33 @@ async function inspectSummary(props, inspect) {
 
 export default [
   {
+    name: 'Board headline counts only the cards it shows: closed and below-70 cards are listed as hidden',
+    async run() {
+      // The 2026-12-09 Board: 7 card nodes, 5 of them scored below 70.
+      await inspectSummary({ resultCount: 7, belowFloorCardCount: 5, totalIncoming: 176, researchRemoved: 77,
+        locationPostingsCollapsed: 89, locationVariantGroups: 9 }, document => {
+        assert.equal(document.querySelector('.text-2xl').textContent, '2');
+        assert(document.body.textContent.includes('job cards'));
+        assert.equal(document.querySelector('[data-summary="below-floor"]').textContent, '5 jobs below 70 fit hidden');
+      });
+      await inspectSummary({ resultCount: 4, closedCardCount: 1, belowFloorCardCount: 2 }, document => {
+        assert.equal(document.querySelector('.text-2xl').textContent, '1');
+        assert(document.body.textContent.includes('job card') && !document.body.textContent.includes('job cards'));
+        assert(document.body.textContent.includes('1 closed job hidden'));
+        assert.equal(document.querySelector('[data-summary="below-floor"]').textContent, '2 jobs below 70 fit hidden');
+      });
+      // Counts that disagree never show a negative headline.
+      await inspectSummary({ resultCount: 2, closedCardCount: 1, belowFloorCardCount: 5 }, document => {
+        assert.equal(document.querySelector('.text-2xl').textContent, '0');
+        assert.equal(document.querySelector('[data-summary="below-floor"]').textContent, '1 job below 70 fit hidden');
+      });
+      await inspectSummary({ resultCount: 3 }, document => {
+        assert.equal(document.querySelector('.text-2xl').textContent, '3');
+        assert(!document.querySelector('[data-summary="below-floor"]'));
+      });
+    },
+  },
+  {
     name: 'Board official posting refresh is available without rebuilding and remains cancellable while checking',
     async run() {
       await inspectSummary({ resultCount: 2, onRefreshOfficialPostings() {} }, document => {

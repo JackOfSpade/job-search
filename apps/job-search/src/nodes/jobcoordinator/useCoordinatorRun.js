@@ -1,12 +1,16 @@
 /**
- * The Coordinator's run: one lane turn, every member prepared under it, one
- * search-jobs call for the union, and a collection-only end (the Board does the
- * judging). See docs/job-search-coordinator-design.md and the contract.
+ * The Coordinator's run: one lane turn for preparation, every member prepared
+ * under it, one search-jobs call for the union outside the lane, and a
+ * collection-only end (the Board does the judging). See
+ * docs/job-search-coordinator-design.md, docs/coordinator-parallel-scrape-design.md
+ * and the contract.
  *
  *   gate -> admit members -> lane lease -> re-admit at the turn -> claim
- *   authority -> prepare members one at a time -> merge -> source cards ->
- *   search-jobs -> stage coverage -> (blocked? pause in sources-ready) ->
- *   finishRun: send listings, complete the run, commit each member's coverage.
+ *   authority -> prepare members one at a time -> merge -> commit 'searching'
+ *   -> release the lane -> source cards -> search-jobs (other Coordinators run
+ *   at the same time; main allows one scrape per site) -> stage coverage ->
+ *   (blocked? pause in sources-ready) -> finishRun: send listings, complete the
+ *   run, commit each member's coverage.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { waitForJobRendererCommit } from '../../utils/jobRendererCommit';
@@ -47,6 +51,8 @@ export function useCoordinatorRun({
   const finishingRef = useRef(false);
   const [prepStatus, setPrepStatus] = useState(null);
   const [resumeOffer, setResumeOffer] = useState(null);
+  // Whether the saved-run peek has answered once: until then a saved run may exist unseen.
+  const [resumeOfferChecked, setResumeOfferChecked] = useState(false);
   // Synchronous sources of truth for a Solve or Skip that lands before React commits.
   const scrapeWarningsRef = useRef([]);
   const pendingJobsRef = useRef(null);
@@ -74,10 +80,11 @@ export function useCoordinatorRun({
 
   // A queued run said only "Waiting to run…" and logged nothing, so a run stuck behind another
   // one looked like nothing was happening. Name the holder once, and the wait when the turn comes.
+  // The turn is the preparation turn only; the scrape never waits here for another Coordinator.
   const queueReporter = useCallback(label => ({ position }) => {
     if (queuedAtRef.current == null) {
       queuedAtRef.current = Date.now();
-      EventLogger.log(`[JobCoordinator][${id}] Queued behind ${laneHolderForLog(moduleRunQueue.getSnapshot?.(), id, getNode)} (position ${position})`);
+      EventLogger.log(`[JobCoordinator][${id}] Queued for the preparation turn behind ${laneHolderForLog(moduleRunQueue.getSnapshot?.(), id, getNode)} (position ${position})`);
     }
     write({ hubState: 'queued', queuedModuleRun: { label, position } });
   }, [getNode, id, moduleRunQueue, write]);
@@ -85,6 +92,22 @@ export function useCoordinatorRun({
     if (queuedAtRef.current == null) return;
     EventLogger.log(`[JobCoordinator][${id}] Lane granted after ${secondsSince(queuedAtRef.current)}s`);
     queuedAtRef.current = null;
+  }, [id]);
+  // Coordinators run at the same time (owner rule 2026-12-10). The shared
+  // 'job-search' lane covers only admission, the cooldown plan, the sign-in
+  // check and member preparation: preparation may open a manual AI hand-off,
+  // and those stay one at a time; it also keeps two Coordinators that share a
+  // Job Search from preparing that member at once. The lane is released once
+  // 'searching' is committed, before search-jobs, so the scrape itself runs
+  // outside it. The main process allows one scrape per site at a time
+  // (shared/electron/ipc/scrapeSlots.js). This Coordinator still cannot run
+  // twice: admissionRef and the run guard stay set until the run's finally.
+  // The finally releases the lease again, which is safe (the queue ignores a
+  // second release).
+  const releaseLaneForScrape = useCallback((lease, what) => {
+    if (!lease) return;
+    lease.release?.();
+    EventLogger.log(`[JobCoordinator][${id}] Lane released for the scrape (${what}); other Coordinators may prepare and scrape now`);
   }, [id]);
   // A queued turn that was cancelled rejects with the cancel reason. "Node deleted" is also what
   // an unmount (reload, canvas switch) or a Stop in the admission window reports; only a real
@@ -285,7 +308,7 @@ export function useCoordinatorRun({
   }, [write]);
 
   /** Prepare each member in turn: a member's AI step may be a manual hand-off, one at a time. */
-  const prepareMembers = useCallback(async (admitted, { manualAiRunId, cancelled }) => {
+  const prepareMembers = useCallback(async (admitted, { manualAiRunId, cancelled, career = null }) => {
     const prepared = [];
     preparingRef.current = { memberIds: admitted.map(member => member.memberId), manualAiRunId };
     for (let index = 0; index < admitted.length; index += 1) {
@@ -297,9 +320,10 @@ export function useCoordinatorRun({
         data: live,
         nodeId: member.memberId,
         careerSnapshotId: member.careerSnapshotId,
-        profile: live.resumeProfile,
-        careerData: live.careerData || '',
-        resumeFingerprint: live.resumeFingerprint || '',
+        // The Coordinator's one career data, for every member (admission proved each member carries it).
+        profile: career ? career.profile : live.resumeProfile,
+        careerData: career ? (career.careerData || '') : (live.careerData || ''),
+        resumeFingerprint: career ? (career.fingerprint || '') : (live.resumeFingerprint || ''),
         preferredLocation: member.preferredLocation,
         manualAiRunId,
         api: window.electronAPI,
@@ -330,11 +354,12 @@ export function useCoordinatorRun({
 
   /** The Coordinator's own unfinished saved run, if any. Null when there is none or it is not ours. */
   const refreshResumeOffer = useCallback(async () => {
-    if (!canvasFilePath || !window.electronAPI?.peekJobRun) { setResumeOffer(null); return null; }
+    if (!canvasFilePath || !window.electronAPI?.peekJobRun) { setResumeOffer(null); setResumeOfferChecked(true); return null; }
     try {
       const info = await window.electronAPI.peekJobRun({ canvasFilePath, nodeId: id });
       const own = isOwnIncompleteOffer(info, id) ? info : null;
       setResumeOffer(own);
+      setResumeOfferChecked(true);
       return own;
     } catch (error) {
       EventLogger.error(`[JobCoordinator][${id}] Could not inspect the saved run:`, error);
@@ -483,7 +508,7 @@ export function useCoordinatorRun({
     if (guard.active || admissionRef.current) return outcome('busy', { error: 'This Coordinator is already running.' });
     if (!canvasFilePath) return outcome('not-ready', { error: 'Save the canvas before running a Coordinator.' });
     const priorState = live.hubState === 'done' ? 'done' : 'empty';
-    const early = admitCoordinatorMembers(getCoordinatorMembers(id, getNodes(), getEdges()), getNode);
+    const early = admitCoordinatorMembers(getCoordinatorMembers(id, getNodes(), getEdges()), getNode, { coordinatorData: live });
     if (!early.ok) {
       failRun(early.error, priorState);
       return outcome('not-ready', { error: early.error, memberId: early.memberId });
@@ -509,7 +534,7 @@ export function useCoordinatorRun({
         return outcome('not-ready');
       }
       // Members are frozen here, at the turn, and every one is checked again.
-      const admission = admitCoordinatorMembers(getCoordinatorMembers(id, getNodes(), getEdges()), getNode);
+      const admission = admitCoordinatorMembers(getCoordinatorMembers(id, getNodes(), getEdges()), getNode, { coordinatorData: turn });
       if (!admission.ok) {
         failRun(admission.error, priorState);
         return outcome('not-ready', { error: admission.error, memberId: admission.memberId });
@@ -633,7 +658,7 @@ export function useCoordinatorRun({
       };
       const prepared = await prepareMembers(
         admitted.map(member => ({ ...member, preferredLocation: memberRunSettings(member.data).locationText })),
-        { manualAiRunId, cancelled },
+        { manualAiRunId, cancelled, career: admission.career || null },
       );
       if (prepared.cancelled || cancelled()) return outcome('cancelled');
       if (prepared.superseded) {
@@ -694,6 +719,8 @@ export function useCoordinatorRun({
         waitForFrame: waitForRendererCommitFrame,
       })) return outcome('superseded');
 
+      // Preparation is over: let the next Coordinator prepare while this one scrapes.
+      releaseLaneForScrape(lease, 'run');
       cards.ensureSourceCards({ sourceIds: payload.enabledSourceIds, frameSourceCards: true });
       const result = await window.electronAPI.searchJobs({ ...payload, compactResult: true });
       if (cancelled()) return outcome('cancelled', { runId: jobRunIdRef.current });
@@ -722,7 +749,7 @@ export function useCoordinatorRun({
       // A run that ended unfinished (or was refused for a saved one) leaves a checkpoint to offer.
       void refreshResumeOffer();
     }
-  }, [addToast, canvasFilePath, cards, data, epoch, failRun, refreshResumeOffer, releaseTransientState, settleSearch, getEdges, getNode, getNodes, id, moduleRunQueue, operation, prepareMembers, updateGlobal, write, guard, jobRunIdRef, queueReporter, noteLaneGranted, noteQueueCancellation]);
+  }, [addToast, canvasFilePath, cards, data, epoch, failRun, refreshResumeOffer, releaseTransientState, settleSearch, getEdges, getNode, getNodes, id, moduleRunQueue, operation, prepareMembers, updateGlobal, write, guard, jobRunIdRef, queueReporter, noteLaneGranted, noteQueueCancellation, releaseLaneForScrape]);
 
   /**
    * Continue the saved run with the briefs it started with, or finish it with
@@ -859,6 +886,8 @@ export function useCoordinatorRun({
         isCommitted: () => searchingCommitted && getNode(id)?.data?.hubState === 'searching',
         waitForFrame: waitForRendererCommitFrame,
       })) return outcome('superseded', { runId: offer.runId });
+      // A resume prepares nothing with AI: the lane is only its admission turn.
+      releaseLaneForScrape(lease, 'resume');
       if (finishReason !== 'user-finished-partial') cards.ensureSourceCards({ sourceIds: payload.enabledSourceIds, frameSourceCards: false });
       const result = await window.electronAPI.searchJobs({ ...payload, compactResult: true });
       if (cancelled()) return outcome('cancelled', { runId: offer.runId });
@@ -888,7 +917,7 @@ export function useCoordinatorRun({
       releaseTransientState(priorState, cancelled);
       void refreshResumeOffer();
     }
-  }, [addToast, canvasFilePath, cards, data, epoch, failRun, getNode, guard, id, jobRunIdRef, moduleRunQueue, operation, refreshResumeOffer, releaseTransientState, resetInFlightSourceCards, resumeOffer, settleSearch, updateGlobal, write, queueReporter, noteLaneGranted, noteQueueCancellation]);
+  }, [addToast, canvasFilePath, cards, data, epoch, failRun, getNode, guard, id, jobRunIdRef, moduleRunQueue, operation, refreshResumeOffer, releaseTransientState, resetInFlightSourceCards, resumeOffer, settleSearch, updateGlobal, write, queueReporter, noteLaneGranted, noteQueueCancellation, releaseLaneForScrape]);
 
   /**
    * Stop a saved run that gathered no listings. There is nothing to finish with, so its checkpoint
@@ -932,15 +961,28 @@ export function useCoordinatorRun({
   const stop = useCallback(({ cause = 'user-stopped' } = {}) => {
     const { promise, joined } = joinOrStart(stopInFlightRef, async () => {
       const live = getNode(id)?.data || {};
+      // Read before anything below changes it: a quit keeps a paused run's state.
+      const wasSourcesReady = live.hubState === 'sources-ready' || hubStateRef.current === 'sources-ready';
+      // Whether the queue entry under this id is the Coordinator's OWN run turn.
+      // Its source cards' Solves also wait under this id (in their per-site
+      // lanes), so cancelling something here does not by itself mean the run
+      // never started: a paused (sources-ready) run with a waiting Solve must
+      // still be paused durably below, not overwritten as "stopped while queued".
+      const ownTurnQueued = live.hubState === 'queued' || hubStateRef.current === 'queued' || queuedAtRef.current != null;
       epoch.bump();
-      if (moduleRunQueue.cancelQueuedRunsOwnedByNode?.(id, 'Queued Job Search Coordinator cancelled')) {
+      const cancelledQueued = moduleRunQueue.cancelQueuedRunsOwnedByNode?.(id, 'Queued Job Search Coordinator cancelled') || 0;
+      if (cancelledQueued && ownTurnQueued) {
         EventLogger.log(`[JobCoordinator][${id}] Stopped while queued cause=${cause} waited=${secondsSince(queuedAtRef.current)}s`);
         queuedAtRef.current = null;
         write({ queuedModuleRun: null, hubState: live.lastRunSummary ? 'done' : 'empty' });
         return { success: true };
       }
+      if (cancelledQueued) EventLogger.log(`[JobCoordinator][${id}] Stop cancelled ${cancelledQueued} waiting Solve(s) cause=${cause}; pausing the run`);
       // Member preparation runs under each member's own id, which the pause below
       // does not reach: a manual hand-off there would stay open and hold the AI lane.
+      // A run past preparation holds no lane at all (search-jobs runs outside it),
+      // so the pause below is what stops it; quit reaches every Coordinator the
+      // same way, through pauseForQuit, whether or not it holds the lane.
       const preparing = preparingRef.current;
       if (preparing.memberIds.length > 0 && window.electronAPI?.cancelNodeTaskAndWait) {
         await Promise.allSettled(preparing.memberIds.map(memberId => (
@@ -963,7 +1005,13 @@ export function useCoordinatorRun({
       // The run main paused, as it acknowledged it: a Stop before the run id reached this card still names it.
       EventLogger.log(`[JobCoordinator][${id}] Stopped run=${acknowledgement?.runId || jobRunIdRef.current || 'not-yet-assigned'} cause=${cause}`);
       setPrepStatus(null);
-      write({ hubState: live.lastRunSummary ? 'done' : 'empty', queuedModuleRun: null, errorMessage: null });
+      // A quit pauses a sources-ready run as it was, so after restart it still
+      // shows its Solve/Finish panel (the saved-workflow quit patch keeps it too).
+      // A person's Stop ends it as before.
+      const keepPausedRun = cause === 'app-quit' && wasSourcesReady;
+      write(keepPausedRun
+        ? { queuedModuleRun: null, errorMessage: null }
+        : { hubState: live.lastRunSummary ? 'done' : 'empty', queuedModuleRun: null, errorMessage: null });
       resetInFlightSourceCards();
       // The stopped run is now a saved one: offer to continue it.
       void refreshResumeOffer();
@@ -1004,7 +1052,7 @@ export function useCoordinatorRun({
 
   return {
     syncRefsFromNode,
-    run, stop, stopping, resumeRun, discardEmptySavedRun, pauseForQuit, resumeOffer, startupOffer, refreshResumeOffer, finishRun, finishRunRef, guard, prepStatus,
+    run, stop, stopping, resumeRun, discardEmptySavedRun, pauseForQuit, resumeOffer, resumeOfferChecked, startupOffer, refreshResumeOffer, finishRun, finishRunRef, guard, prepStatus,
     refs: { scrapeWarningsRef, pendingJobsRef, gatheredCountRef, jobRunIdRef, hubStateRef, warningOverridesRef, skippedDuringSearchRef },
     sendListings,
   };

@@ -1,7 +1,7 @@
 /**
  * Side-panel / card-click description walk (Google, Glassdoor and other panel sources).
  */
-import { manualScraperTelemetry } from '../../../../../../shared/electron/ipc/browser/manualScraper/scrapeState.js';
+import { currentScrapeCall, manualScraperTelemetry } from '../../../../../../shared/electron/ipc/browser/manualScraper/scrapeState.js';
 import {
   DESC_CHANGE_POLL_MS,
   DESC_CHANGE_TIMEOUT_MS,
@@ -939,8 +939,15 @@ export async function expandDescriptionsByPanel(page, jobs, sourceId, overlayBas
         const applyCandidates = await googleApplyRedirects.resolve(applyPanel.candidates, signal);
         const applyResult = { ...applyPanel, candidates: applyCandidates, url: selectGoogleApplyUrl(applyCandidates, job.applySource) };
         const applyOptions = normalizeGoogleApplyOptions(applyCandidates);
-        manualScraperTelemetry.googleApplyCapture = addGoogleApplyCapture(manualScraperTelemetry.googleApplyCapture, {
-          ...applyResult, counts: applyResult.url ? null : await page.evaluate(readGoogleApplyCaptureCounts).catch(() => null) });
+        const applyCaptureRead = { ...applyResult, counts: applyResult.url ? null : await page.evaluate(readGoogleApplyCaptureCounts).catch(() => null) };
+        // A job run's capture belongs to its own scrape call, so a second
+        // Coordinator's Google walk never adds to (or resets) this run's counts.
+        // The flat field stays the newest capture for direct callers and tests.
+        const captureCall = currentScrapeCall();
+        if (captureCall?.runId) captureCall.googleApplyCapture = addGoogleApplyCapture(captureCall.googleApplyCapture || null, applyCaptureRead);
+        manualScraperTelemetry.googleApplyCapture = captureCall?.runId
+          ? captureCall.googleApplyCapture
+          : addGoogleApplyCapture(manualScraperTelemetry.googleApplyCapture, applyCaptureRead);
         // Google stopped the reader, so this row keeps only its Google card URL.
         // Park the redirects it never got to read on the row: Retry follows those
         // exact links instead of re-scraping the source, and Skip simply keeps the

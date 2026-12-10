@@ -2,7 +2,7 @@ import { createJobAnalysisOperationLedger, jobAnalysisOperationMatches } from '.
 import { __resolvePinnedScoringInputForTests, __createDescriptionRecoveryCheckpointForTests, __saveJobAnalysisSnapshotForTests, registerJobsHandlers } from '../../dev/electron/ipc/jobs.js';
 import { beginJobContinuation, listJobContinuations } from '../../shared/electron/ipc/jobContinuation.js';
 import { getJobDescriptionRecoveryCheckpointPath } from '../../shared/electron/ipc/jobAnalysisPaths.js';
-import { startRun, readRunState } from '../../shared/electron/ipc/jobRunStaging.js';
+import { startRun, readRunState, readRunManifest, recordSourcePage } from '../../shared/electron/ipc/jobRunStaging.js';
 import electronPkg from 'electron';
 import { runInNewContext } from 'node:vm';
 import { handleSafe } from '../../shared/electron/ipc/ipcUtils.js';
@@ -79,6 +79,53 @@ export default [
           'obsolete sealed source receipts must be retained, while their revoked authority cannot block stopping current scoring');
       } finally {
         electronPkg.ipcMain.removeHandler('saved-pause-test-worker');
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'Pause and save reads only the run manifest, never the staging ledger',
+    run: async () => {
+      // 2026-12-09 report: Pause parsed a 75 MB staging ledger into row
+      // objects (622 ms main-process stall) only to read the manifest.
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-pause-manifest-only-'));
+      const canvas = path.join(directory, 'canvas.json');
+      const owner = { canvasFilePath: canvas, hubId: 'hub' };
+      const sender = { id: 98226, isDestroyed: () => false, on() {}, once() {}, removeListener() {}, send() {} };
+      const originalReadFile = fs.promises.readFile;
+      const stagingReads = [];
+      try {
+        fs.writeFileSync(canvas, '{}');
+        registerJobsHandlers();
+        const first = await claimJobAnalysisOperationAuthority({ ...owner, operationId: 'manifest-only', semanticBase: base('search') });
+        await startRun(canvas, { runId: 'run-1', startedAt: 1, nodeId: 'hub', careerSnapshotId: pin, operationAuthority: first.receipt });
+        assert(await recordSourcePage(canvas, {
+          sourceId: 'indeed', query: 'example', queryIndex: 0, page: 1,
+          jobs: [{ title: 'One' }, { title: 'Two' }], now: 2, nodeId: 'hub', expectedRunId: 'run-1',
+          expectedOperationAuthority: first.receipt,
+        }) === true, 'fixture must stage two rows');
+        const full = await readRunState(canvas, 5, { nodeId: 'hub' });
+        fs.promises.readFile = async (...args) => {
+          if (/\.jobs-staging\./.test(String(args[0]))) stagingReads.push(String(args[0]));
+          return originalReadFile(...args);
+        };
+        const manifestOnly = await readRunManifest(canvas, 5, { nodeId: 'hub' });
+        assert(manifestOnly && !Object.hasOwn(manifestOnly, 'stagedJobs')
+          && manifestOnly.manifest.runId === full.manifest.runId
+          && manifestOnly.ageMs === full.ageMs && manifestOnly.resumable === full.resumable
+          && manifestOnly.incomplete === full.incomplete && manifestOnly.legacy === full.legacy,
+        'readRunManifest must keep the readRunState shape without stagedJobs');
+        assert(await readRunManifest(canvas, 5, { nodeId: 'other-hub' }) === null, 'another hub reads no manifest');
+        const pause = electronPkg.ipcMain.__getInvokeHandler('pause-job-run-and-cancel');
+        const saved = await pause({ sender }, { canvasFilePath: canvas, nodeId: 'hub', runId: 'run-1', operationAuthority: first.receipt });
+        assert(saved.ok && saved.paused, `the pause must still save the run, got ${JSON.stringify(saved)}`);
+        assert(stagingReads.length === 0, `manifest-only reads and Pause must not open the staging ledger, read ${stagingReads.length} time(s)`);
+        fs.promises.readFile = originalReadFile;
+        const after = await readRunState(canvas, Date.now(), { nodeId: 'hub' });
+        assert(after.manifest.recoveryDisposition === 'manual' && after.stagedJobs.length === 2,
+          'the paused run keeps its staged rows');
+      } finally {
+        fs.promises.readFile = originalReadFile;
         fs.rmSync(directory, { recursive: true, force: true });
       }
     },

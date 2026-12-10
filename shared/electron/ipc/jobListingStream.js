@@ -232,38 +232,70 @@ export async function drainJobListingStreamWrites() {
 let queuedSteps = 0;
 const pendingEnsures = new Map();
 let ensureTokens = 0;
+// The same counts per stream directory, so a report of several Coordinators
+// writing at once can say which one's stream is blocked.
+const queuedByDir = new Map();
+
+// A stream folder is named by the first 32 hex characters of the SHA-256 of
+// its stream id (jobListingStreamKey), and a Coordinator's stream id is its
+// node id. The report labels a node '#' + the first 10 of the same digest, so
+// the folder name's first 10 characters give that label without the id.
+function streamReportTag(dir) {
+  const name = typeof dir === 'string' ? path.basename(dir) : '';
+  return /^[a-f0-9]{32}$/u.test(name) ? `#${name.slice(0, 10)}` : null;
+}
 
 /**
  * What this process's stream writes are waiting on, cheap enough for a bug
  * report: `queued` serialized steps (appends, index refreshes, removals,
  * prunes) not yet settled, over every stream, and `waitingSince`, when the
  * oldest fetch from BigQuery that an append is blocked on began (epoch ms;
- * null when none is).
+ * null when none is). `byStream` splits both by stream: `stream` is the
+ * report label of the stream's module ('#0123456789'), or null for a step
+ * that is not one stream's (a prune of the whole root).
  */
 export function jobListingStreamWriteState() {
   let waitingSince = null;
-  for (const since of pendingEnsures.values()) if (waitingSince === null || since < waitingSince) waitingSince = since;
-  return { queued: queuedSteps, waitingSince };
+  const byDir = new Map();
+  const entryFor = (dir) => {
+    if (!byDir.has(dir)) byDir.set(dir, { stream: streamReportTag(dir), queued: 0, waitingSince: null });
+    return byDir.get(dir);
+  };
+  for (const [dir, count] of queuedByDir) if (count > 0) entryFor(dir).queued = count;
+  for (const { since, dir } of pendingEnsures.values()) {
+    if (waitingSince === null || since < waitingSince) waitingSince = since;
+    const entry = entryFor(dir);
+    if (entry.waitingSince === null || since < entry.waitingSince) entry.waitingSince = since;
+  }
+  const byStream = [...byDir.values()].sort((a, b) => (a.waitingSince ?? Infinity) - (b.waitingSince ?? Infinity) || b.queued - a.queued);
+  return { queued: queuedSteps, waitingSince, byStream };
 }
 
 // A write's wait on BigQuery (a fetch, or finding where a tail goes) shows in
 // jobListingStreamWriteState as waitingSince.
-async function whileWaitingForWrite(work) {
+async function whileWaitingForWrite(work, dir = null) {
   const token = ensureTokens += 1;
-  pendingEnsures.set(token, Date.now());
+  pendingEnsures.set(token, { since: Date.now(), dir });
   try { return await work(); } finally { pendingEnsures.delete(token); }
 }
 
 function ensureForWrite(hooks, dir, name) {
-  return whileWaitingForWrite(() => hooks.ensure(dir, name));
+  return whileWaitingForWrite(() => hooks.ensure(dir, name), dir);
 }
 
 function serialized(dir, work) {
   const previous = appendChains.get(dir) || Promise.resolve();
   queuedSteps += 1;
+  queuedByDir.set(dir, (queuedByDir.get(dir) || 0) + 1);
   const next = previous.catch(() => {}).then(work);
   appendChains.set(dir, next);
-  const clear = () => { queuedSteps -= 1; if (appendChains.get(dir) === next) appendChains.delete(dir); };
+  const clear = () => {
+    queuedSteps -= 1;
+    const left = (queuedByDir.get(dir) || 1) - 1;
+    if (left > 0) queuedByDir.set(dir, left);
+    else queuedByDir.delete(dir);
+    if (appendChains.get(dir) === next) appendChains.delete(dir);
+  };
   next.then(clear, clear);
   return next;
 }
@@ -420,7 +452,7 @@ export async function appendJobListingStreamRecords(root, streamId, records, { n
     // Hooks without appendTarget (an older store) fetch the day first.
     if (hooks && typeof hooks.appendTarget !== 'function') await ensureForWrite(hooks, dir, dayName(writeDay));
     const target = typeof hooks?.appendTarget === 'function'
-      ? await whileWaitingForWrite(() => hooks.appendTarget(dir, dayName(writeDay)))
+      ? await whileWaitingForWrite(() => hooks.appendTarget(dir, dayName(writeDay)), dir)
       : { path: path.join(dir, dayName(writeDay)) };
     // A fetch can take a minute; a removal asked meanwhile wins.
     if (removedSince()) return dropped();

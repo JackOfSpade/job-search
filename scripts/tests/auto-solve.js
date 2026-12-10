@@ -272,7 +272,7 @@ export default [
     },
   },
   {
-    name: 'auto-solve policy: presses are capped, restart resumes an open press or Skip, and lanes follow the folders',
+    name: 'auto-solve policy: presses are capped, restart resumes an open press or Skip, and lanes follow the job sites',
     run() {
       assert.equal(autoSolveNextAction(captcha('google'), { state: 'pending', presses: 40 }, NOW).action, 'solve', 'presses alone never cap a source');
       assert.equal(autoSolveNextAction(captcha('google'), { state: 'pending', presses: 5, idle: AUTO_SOLVE_MAX_IDLE_PRESSES }, NOW).action, 'park');
@@ -281,8 +281,15 @@ export default [
       const rated = { sourceId: 'google', code: 'description-rate-limited', severity: 'block', action: 'resolve' };
       assert.equal(autoSolveNextAction(rated, null, NOW, { startedAt: NOW - 1000 }).action, 'wait', 'a refusal gets its rest before the first press');
       assert.equal(autoSolveNextAction(rated, null, NOW, { startedAt: NOW - 200_000 }).action, 'solve');
-      assert.equal(autoSolveLaneForSource('indeed'), 'indeed');
-      assert.equal(autoSolveLaneForSource('glassdoor'), 'shared');
+      // One lane per job site: each platform's own, and a regional host is its
+      // own site, except Indeed, whose country sites share one slot and folder
+      // in main by default and so one lane here.
+      assert.equal(autoSolveLaneForSource('indeed'), 'indeed@*');
+      assert.equal(autoSolveLaneForSource('indeed', 'https://ca.indeed.com/jobs?q=x'), 'indeed@*');
+      // Glassdoor's country sites share one lane, as main shares one slot.
+      assert.equal(autoSolveLaneForSource('glassdoor', 'https://www.glassdoor.ca/Job/x'), 'glassdoor@*');
+      assert.equal(autoSolveLaneForSource('glassdoor'), 'glassdoor@*');
+      assert.notEqual(autoSolveLaneForSource('google'), autoSolveLaneForSource('glassdoor'));
       const record = { runId: 'r', stopped: false, sources: { google: { state: 'needs-you' } } };
       assert.equal(autoSolveHasPendingWork(record, [captcha('google')], NOW), false);
       assert.equal(autoSolveHasPendingWork(record, [captcha('google'), captcha('glassdoor')], NOW), true);
@@ -434,7 +441,7 @@ export default [
     }),
   },
   {
-    name: 'auto-solve driver: an Indeed Solve and a shared-folder Solve run at the same time',
+    name: 'auto-solve driver: an Indeed Solve and a Google Solve (different sites) run at the same time',
     run: () => {
       let release;
       const gate = new Promise(resolve => { release = resolve; });
@@ -463,10 +470,11 @@ export default [
         sourceIds: ['google', 'glassdoor'],
         cards: {
           google: async () => { await gate; return { outcome: 'still-blocked' }; },
-          glassdoor: async () => ({ outcome: 'resolved' }),
+          // Its own site lane: pressed beside Google, then it sleeps on its repeat-wait.
+          glassdoor: async () => ({ outcome: 'still-blocked' }),
         },
       }, async ({ hub, events, latest }) => {
-        await waitFor(() => events.solves.length === 1, 'first press open');
+        await waitFor(() => events.solves.length === 2 && state(hub, 'glassdoor') === 'waiting', 'both site lanes pressed; Glassdoor waits');
         latest().stop();
         assert.equal(hub.data.autoSolve.stopped, true);
         assert.equal(events.stops.length, 1, 'the scoped job-source-solve-stop was sent');
@@ -475,7 +483,27 @@ export default [
         await waitFor(() => state(hub, 'google') === 'pending', 'the open pass ended');
         assert.equal(hub.data.autoSolve.sources.google.reason, 'stopped');
         await new Promise(resolve => setTimeout(resolve, 200));
-        assert.deepEqual(events.solves.map(entry => entry.sourceId), ['google'], 'no source is pressed after Stop');
+        assert.deepEqual(events.solves.map(entry => entry.sourceId).sort(), ['glassdoor', 'google'], 'no source is pressed after Stop, not even the waiting one Stop woke');
+      });
+    },
+  },
+  {
+    name: 'auto-solve driver: each job site is its own lane, so two shared-folder platforms are pressed at the same time',
+    run: () => {
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      return withAutoSolve({
+        warnings: [captcha('google'), captcha('glassdoor')],
+        sourceIds: ['google', 'glassdoor'],
+        cards: {
+          google: async ({ removeWarning }) => { await gate; removeWarning('google'); return { outcome: 'resolved' }; },
+          glassdoor: async ({ removeWarning }) => { await gate; removeWarning('glassdoor'); return { outcome: 'resolved' }; },
+        },
+      }, async ({ hub, events }) => {
+        await waitFor(() => events.outstanding.size === 2, 'both site lanes pressed');
+        assert.equal(events.maxOutstanding, 2);
+        release();
+        await waitFor(() => state(hub, 'google') === 'resolved' && state(hub, 'glassdoor') === 'resolved', 'both resolved');
       });
     },
   },
@@ -839,7 +867,15 @@ export default [
       const shortcut = source.indexOf("Auto-Solve found Indeed signed in (session cookie present)");
       const park = source.indexOf('Auto-Solve left Indeed for the person');
       assert.ok(shortcut > 0 && park > shortcut, 'the session-cookie check runs before the park');
-      assert.ok(source.includes("readPlatformAuthCookieState('indeed')"), 'it reads Indeed\'s own folder');
+      assert.ok(source.includes("readPlatformAuthCookieState('indeed', { profileId: indeedContinueSite.profileId, host: indeedContinueSite.host })"),
+        'it reads the folder of the Indeed site the Continue belongs to, and that site\'s host');
+      // The read takes the folder lock only when free, so it never pre-empts a
+      // walk that holds the folder and never waits behind one (review 2026-12-09).
+      const read = source.indexOf('const cookie = await readFolderWhenFree({');
+      assert.ok(read > 0 && read < shortcut, 'the cookie read goes through readFolderWhenFree');
+      assert.ok(source.slice(read, shortcut).includes('withFolderLock: withProfileLock')
+        && source.slice(read, shortcut).includes('getLockSnapshot: getPlatformProfileLockSnapshot'),
+        'it uses the folder lock and its snapshot');
     },
   },
 ];

@@ -932,6 +932,32 @@ export async function __assertCareerInputDescriptorsStillMatchForTests(paths, de
  * a profile produced from different parser input. JSON keeps boundaries
  * unambiguous even for unusual filenames.
  */
+/**
+ * Read-only: the content fingerprint of a set of career files, hashed exactly
+ * as compilation stages them, and which paths are missing. A Job Search
+ * Coordinator compares it with the fingerprint saved at its last compile to
+ * decide whether its career sources changed. Asks no AI and writes nothing
+ * durable (the private staging copy is removed).
+ */
+export async function careerInputsFingerprint(paths, stageOptions = {}) {
+  const requested = (Array.isArray(paths) ? paths : []).filter(value => typeof value === 'string' && value);
+  const missing = [];
+  const present = [];
+  for (const filePath of requested) {
+    try {
+      const stat = await fs.promises.stat(filePath);
+      if (stat.isFile()) present.push(filePath); else missing.push(filePath);
+    } catch { missing.push(filePath); }
+  }
+  if (present.length === 0) return { inputFingerprint: null, missing, present };
+  const stagedInput = await stageCareerInputFiles(present, stageOptions);
+  try {
+    return { inputFingerprint: careerInputFingerprint(stagedInput.descriptors), missing, present };
+  } finally {
+    await stagedInput.cleanup();
+  }
+}
+
 export function careerInputFingerprint(fileDescriptors) {
   const sequence = (Array.isArray(fileDescriptors) ? fileDescriptors : []).map(({ name, contentHash }) => ({
     name: String(name || ''),
@@ -955,6 +981,16 @@ export function careerProfileFingerprint(profile, careerData) {
   } catch {
     return null;
   }
+}
+
+// The same identity without the snapshot id the legacy profile carries: equal
+// only when the profile and every source's text are identical. A Coordinator
+// recompile that ends equal keeps its binding, since nothing a reader sees moved.
+export function careerProfileContentFingerprint(profile, careerData) {
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return null;
+  const { careerSnapshotId: _id, ...content } = profile;
+  void _id;
+  return careerProfileFingerprint(content, careerData);
 }
 
 /**

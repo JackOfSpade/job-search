@@ -19,8 +19,147 @@ import { discardDeletedJobAnalysisSnapshots, discardDeletedJobRuns } from '../..
 import { __canPerformJobSourceActionForTests, __canWriteJobResolveTelemetryForTests, __consumeRecoveryBlockedUrlForTests, __getJobsTelemetryForReportForTests, __recordResumeAttemptForTests, __resetJobsTelemetryForTests, __restoreJobsTelemetryIfCurrentRunForTests, getJobsTelemetry, nativeChallengeTerminalDisposition, orderedBlockedManualSourceUrls, recordLinkedinResolveAttempt, recordResolveMergeOutcome } from '../test-dependencies.js';
 import { formatJobAnalysisRecoveryLifecycleMarkdown, readJobAnalysisRecoveryLifecycle, recordJobAnalysisRecoveryLifecycle } from '../../shared/electron/ipc/jobAnalysisRecoveryLifecycle.js';
 import { CODE_DEFINITIONS } from '../../shared/src/utils/bugReportCodes.js';
+import strictAssert from 'node:assert/strict';
+import { filterJobsByDescriptionEvidenceInSlices, planRunCarryOver } from '../../shared/electron/ipc/jobs/sourceRules.js';
+import { latestMainStep, noteMainStep } from '../../shared/electron/ipc/perfDiagnostics.js';
+import { computeResumeStartPagesByQuery, readRunManifest, sanitizeCarriedRunInputs } from '../../shared/electron/ipc/jobRunStaging.js';
 
 export default [
+  {
+    name: 'description evidence in slices: the same kept and dropped rows as the one-pass filter, with a yield between slices',
+    run: async () => {
+      const long = 'Responsibilities include building data pipelines and reports for the team. '.repeat(6);
+      const rows = Array.from({ length: 700 }, (_, i) => ({
+        title: `Role ${i}`, company: 'Acme', source: 'dice', url: `https://www.dice.com/job-detail/x${i}`,
+        description: i % 3 === 0 ? '' : long, snippet: i % 3 === 0 ? 'short' : long,
+      }));
+      let yielded = false;
+      setImmediate(() => { yielded = true; });
+      const sliced = await filterJobsByDescriptionEvidenceInSlices(rows);
+      const whole = filterJobsByDescriptionEvidence(rows);
+      strictAssert.equal(yielded, true);
+      strictAssert.deepEqual(sliced.jobs, whole.jobs);
+      strictAssert.deepEqual(sliced.dropped, whole.dropped);
+      strictAssert.deepEqual(sliced.quality, whole.quality);
+      // The Dice and LinkedIn step marks are valid PERF step labels.
+      for (const label of ['search:dice-enrich', 'search:dice-stage', 'search:linkedin-enrich']) {
+        noteMainStep(label, 1);
+        strictAssert.equal(latestMainStep()?.label, label);
+      }
+    },
+  },
+  {
+    // 2026-12-09 report: a run launched with work carried from an earlier
+    // blocked run (Indeed 2 of 8 queries finished, 2,408 listings already
+    // read) was paused before any page, and its Resume walked all 8 queries
+    // again and pre-skipped none of those listings: the ledger only knows the
+    // pages the run walked, and the window sends no carry on a Resume.
+    name: 'resume: a paused run re-applies the finished queries, read, owed and member-read listings its first launch carried',
+    run: async () => {
+      const queries = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8'];
+      const activeSourceIds = ['indeed', 'linkedin', 'glassdoor', 'ziprecruiter', 'dice'];
+      const incoming = {
+        sourceFinishedQueries: { indeed: ['q1', 'q2'], linkedin: ['q3'], dice: ['q1'] },
+        sourceReadKeys: { indeed: ['indeed:a', 'indeed:b'], glassdoor: ['glassdoor:c'], dice: ['dice:x'] },
+        sourceOwedKeys: { ziprecruiter: ['ziprecruiter:z'] },
+        memberReadKeys: { m1: { indeed: ['indeed:a'] } },
+      };
+      const fresh = planRunCarryOver({ queries, activeSourceIds, fresh: true, incoming });
+      strictAssert.deepEqual(fresh.skippedQueryCounts, { indeed: 2, linkedin: 1 }, 'an HTTP-only source (dice) carries no finished queries');
+      strictAssert.deepEqual(fresh.carriedQueryPlans.indeed.map(plan => plan.terminal), [true, true, false, false, false, false, false, false]);
+      strictAssert.deepEqual(fresh.carriedQueriesBySource.linkedin, ['q1', 'q2', 'q4', 'q5', 'q6', 'q7', 'q8']);
+      strictAssert.deepEqual(Object.keys(fresh.readKeysBySource).sort(), ['glassdoor', 'indeed']);
+      strictAssert.deepEqual([...fresh.owedKeysBySource.ziprecruiter], ['ziprecruiter:z']);
+
+      // The fresh launch saves what it applied with its manifest.
+      const directory = fs.mkdtempSync(path.join('/tmp', 'ic-carry-resume-'));
+      const canvas = path.join(directory, 'canvas.json');
+      let saved;
+      try {
+        fs.writeFileSync(canvas, '{}');
+        await startRun(canvas, {
+          runId: 'carry-run', startedAt: 1, queries, nodeId: 'hub', sourceIds: activeSourceIds,
+          carriedInputs: fresh.toSave, __testOnlyAllowUnpinned: true,
+        });
+        saved = (await readRunManifest(canvas, 2, { nodeId: 'hub' })).manifest;
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+      strictAssert.deepEqual(saved.inputs.carriedInputs, {
+        sourceFinishedQueries: { indeed: ['q1', 'q2'], linkedin: ['q3'] },
+        sourceReadKeys: { indeed: ['indeed:a', 'indeed:b'], glassdoor: ['glassdoor:c'] },
+        sourceOwedKeys: { ziprecruiter: ['ziprecruiter:z'] },
+        memberReadKeys: { m1: { indeed: ['indeed:a'] } },
+      });
+
+      // Paused before any page; Indeed's query 3 alone had a durable page.
+      // Glassdoor finished before the pause, so it gets no plan.
+      const ledgers = { indeed: { queries: { '#2': { lastPage: 1 } } }, linkedin: { queries: {} }, ziprecruiter: { queries: {} } };
+      const resumeStartPages = Object.fromEntries(Object.entries(ledgers)
+        .map(([sourceId, ledger]) => [sourceId, computeResumeStartPagesByQuery(ledger, queries)]));
+      const resumed = planRunCarryOver({
+        queries, activeSourceIds, fresh: false, resumeStartPages, savedCarry: saved.inputs.carriedInputs,
+        incoming: { sourceFinishedQueries: null, sourceReadKeys: null, sourceOwedKeys: null, memberReadKeys: null },
+      });
+      strictAssert.equal(resumed.fromSaved, true);
+      strictAssert.deepEqual(resumed.skippedQueryCounts, fresh.skippedQueryCounts, 'the same queries are skipped as on the first launch');
+      strictAssert.deepEqual(resumed.resumeStartPages.indeed.map(plan => plan.terminal), [true, true, false, false, false, false, false, false]);
+      strictAssert.equal(resumed.resumeStartPages.indeed[2].startPage, 2, 'the ledger keeps its own cursor');
+      strictAssert.equal(resumed.resumeStartPages.linkedin[2].terminal, true);
+      strictAssert.deepEqual(resumed.carriedQueriesBySource.linkedin, fresh.carriedQueriesBySource.linkedin);
+      strictAssert.equal(resumeStartPages.indeed[0].terminal, false, 'the ledger plan passed in is not changed in place');
+      strictAssert.deepEqual(Object.fromEntries(Object.entries(resumed.readKeysBySource).map(([id, keys]) => [id, [...keys]])),
+        Object.fromEntries(Object.entries(fresh.readKeysBySource).map(([id, keys]) => [id, [...keys]])), 'the same listings are pre-read');
+      strictAssert.deepEqual([...resumed.owedKeysBySource.ziprecruiter], ['ziprecruiter:z'], 'owed listings are applied again');
+      strictAssert.deepEqual(resumed.memberReadKeys, incoming.memberReadKeys);
+
+      // A run saved before the carry was kept resumes as it did: nothing carried.
+      const legacy = planRunCarryOver({ queries, activeSourceIds, fresh: false, resumeStartPages, savedCarry: null, incoming: {} });
+      strictAssert.equal(legacy.fromSaved, false);
+      strictAssert.deepEqual(legacy.skippedQueryCounts, {});
+      strictAssert.deepEqual(legacy.readKeysBySource, {});
+      strictAssert.equal(legacy.resumeStartPages, resumeStartPages);
+      // A manual AI pre-search recovery carries no finished queries or reads; owed listings still apply.
+      const blocked = planRunCarryOver({ queries, activeSourceIds, fresh: true, carryBlocked: true, incoming });
+      strictAssert.deepEqual(blocked.skippedQueryCounts, {});
+      strictAssert.deepEqual(blocked.readKeysBySource, {});
+      strictAssert.equal(blocked.memberReadKeys, null);
+      strictAssert.ok(blocked.owedKeysBySource.ziprecruiter.has('ziprecruiter:z'));
+      // The manifest copy is bounded and drops anything that is not a text list.
+      strictAssert.equal(sanitizeCarriedRunInputs({}), null);
+      strictAssert.deepEqual(sanitizeCarriedRunInputs({ sourceReadKeys: { indeed: ['a', 7, '', 'a'], bad: 'x' } }), { sourceReadKeys: { indeed: ['a'] } });
+      // A Coordinator's member read lists cannot grow the manifest past what the
+      // page save, the peek poll and the bug report (512 KB) read: the total is
+      // budgeted, owed listings and finished queries first, newest items kept.
+      const key = (prefix, index) => `${prefix}:${String(index).padStart(60, '0')}`;
+      const big = sanitizeCarriedRunInputs({
+        sourceFinishedQueries: { indeed: ['q1'] },
+        sourceOwedKeys: { indeed: ['indeed:owed'] },
+        sourceReadKeys: { indeed: Array.from({ length: 2000 }, (_, index) => key('indeed', index)) },
+        memberReadKeys: Object.fromEntries(Array.from({ length: 6 }, (_, member) => [`m${member}`, {
+          indeed: Array.from({ length: 2000 }, (_, index) => key(`indeed-m${member}`, index)),
+          glassdoor: Array.from({ length: 2000 }, (_, index) => key(`glassdoor-m${member}`, index)),
+        }])),
+      });
+      strictAssert.ok(JSON.stringify(big).length < 300 * 1024, `saved carry stays bounded, got ${JSON.stringify(big).length}`);
+      strictAssert.equal(big.truncated, true);
+      strictAssert.deepEqual(big.sourceFinishedQueries, { indeed: ['q1'] });
+      strictAssert.deepEqual(big.sourceOwedKeys, { indeed: ['indeed:owed'] });
+      strictAssert.equal(big.sourceReadKeys.indeed.length, 2000, 'the shared read list fits before the member lists');
+      const firstMember = big.memberReadKeys.m0.indeed;
+      strictAssert.equal(firstMember.at(-1), key('indeed-m0', 1999), 'a cut list keeps its newest keys');
+      strictAssert.equal(sanitizeCarriedRunInputs({ sourceReadKeys: { indeed: ['a'] } }).truncated, undefined);
+      const truncatedResume = planRunCarryOver({ queries, activeSourceIds, fresh: false, resumeStartPages, savedCarry: big, incoming: {} });
+      strictAssert.equal(truncatedResume.savedTruncated, true);
+      // A Resume joins the saved owed list with any the window sends.
+      const owedJoined = planRunCarryOver({
+        queries, activeSourceIds, fresh: false, resumeStartPages, savedCarry: saved.inputs.carriedInputs,
+        incoming: { sourceOwedKeys: { ziprecruiter: ['ziprecruiter:y'], indeed: ['indeed:o'] } },
+      });
+      strictAssert.deepEqual([...owedJoined.owedKeysBySource.ziprecruiter].sort(), ['ziprecruiter:y', 'ziprecruiter:z']);
+      strictAssert.deepEqual([...owedJoined.owedKeysBySource.indeed], ['indeed:o']);
+    },
+  },
   {
     name: 'career imports share verified incremental state across modules and forced recompilation bypasses all baselines',
     run: async () => {
@@ -105,6 +244,69 @@ export default [
           'forceRecompile bypasses both exact cache and historical baseline lookup');
         await fs.promises.writeFile(careerImportLogFile(userData), historyBytes);
         return { sharedHistoricalBaseline: true, newStatePublished: true, missingReceiptFallback: true, forcedBypass: true };
+      } finally {
+        configureCareerSnapshotDataRoot(null);
+        electronPkg.app.getPath = originalGetPath;
+        registerJobsHandlers();
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'career imports: a caller-named current snapshot is the incremental baseline, and the reuse counts come back',
+    run: async () => {
+      const directory = fs.realpathSync(fs.mkdtempSync(path.join('/tmp', 'ic-career-caller-baseline-')));
+      const originalGetPath = electronPkg.app.getPath;
+      const userData = path.join(directory, 'user-data');
+      electronPkg.app.getPath = name => name === 'userData' ? userData : originalGetPath(name);
+      try {
+        await fs.promises.mkdir(userData);
+        const originalText = 'Synthetic Candidate\n';
+        const editedText = 'Synthetic Candidate Revised\n';
+        const original = await compileSyntheticCareerSnapshot(originalText);
+        const edited = await compileSyntheticCareerSnapshot(editedText);
+        const sharedRoot = path.join(directory, 'shared');
+        await fs.promises.mkdir(sharedRoot);
+        configureCareerSnapshotDataRoot(sharedRoot);
+        const snapshotRoot = careerSnapshotStorageRoot(sharedRoot);
+        await writeCareerSnapshotAtomically(snapshotRoot, original.snapshot);
+        await writeCareerIncrementalState(snapshotRoot, original.snapshot, original.reuseState);
+        for (const compiled of [original, edited]) {
+          const catalog = approvedCareerEvidenceCatalog(compiled.snapshot);
+          await writeCareerCleanLayer(snapshotRoot, buildCareerCleanLayer(compiled.snapshotId, catalog, [{
+            items: catalog.map(item => ({ id: item.id, clean: item.quote })),
+          }]));
+        }
+        // Never imported before: the import history has no lineage for this path.
+        const folder = path.join(directory, 'never-imported');
+        await fs.promises.mkdir(folder);
+        const sourceFile = path.join(folder, 'Career.txt');
+        await fs.promises.writeFile(sourceFile, editedText);
+        const sender = { id: 98_225, __canvasPath: path.join(directory, 'workspace.canvas'),
+          isDestroyed: () => false, once: () => {}, on: () => {}, removeListener: () => {}, send: () => {} };
+        let previous = 'not called';
+        __registerJobsHandlersForTests({ compileCareerSnapshot: async input => { previous = input.previousCompilation; return edited; } });
+        const result = await ipcMain.__getInvokeHandler('parse-career-data')({ sender }, {
+          filePaths: [sourceFile], nodeId: 'coordinator-1', importModule: 'job-search', previousSnapshotId: original.snapshotId,
+        });
+        assert(result.success === true && result.careerSnapshotId === edited.snapshotId, `the recompile should succeed: ${JSON.stringify(result)}`);
+        assert(previous?.snapshot?.snapshotId === original.snapshotId && previous.state.snapshotId === original.snapshotId,
+          'the caller-named snapshot and its page state are the baseline');
+        assert(result.reuse && typeof result.reuse.recompiledPages === 'number' && typeof result.reuse.reusedPages === 'number',
+          `the reuse counts are returned: ${JSON.stringify(result.reuse)}`);
+        assert(/^[a-f0-9]{64}$/u.test(result.profileContentFingerprint || '') && result.profileContentFingerprint !== result.fingerprint,
+          'the content fingerprint (profile without its snapshot id, plus career text) is returned beside the scoring fingerprint');
+
+        // Different source names: the named snapshot cannot be a baseline, and the compile is a full one.
+        const renamed = path.join(folder, 'Other.txt');
+        await fs.promises.writeFile(renamed, 'Synthetic Candidate Elsewhere\n');
+        previous = 'not called';
+        __registerJobsHandlersForTests({ compileCareerSnapshot: async input => { previous = input.previousCompilation; throw new Error('full compile reached'); } });
+        const mismatch = await ipcMain.__getInvokeHandler('parse-career-data')({ sender }, {
+          filePaths: [renamed], nodeId: 'coordinator-1', importModule: 'job-search', previousSnapshotId: original.snapshotId,
+        });
+        assert(previous === null && /full compile reached/u.test(mismatch.error), 'a renamed source set compiles in full');
+        return { callerBaseline: true, renamedFull: true };
       } finally {
         configureCareerSnapshotDataRoot(null);
         electronPkg.app.getPath = originalGetPath;
@@ -702,7 +904,7 @@ export default [
       // exactly when a crash leaves finished sources looking unstarted.
       assert(source.includes('const markGatheredSourceTerminal = async (sourceId, results)')
         && source.includes('await markGatheredSourceTerminal(sid, r);')
-        && source.includes("await markGatheredSourceTerminal('indeed', indeedResult ? [indeedResult] : []);")
+        && source.includes("await markGatheredSourceTerminal('indeed', [indeedResult]);")
         && source.includes('await markGatheredSourceTerminal(sourceId, [{ jobs, warning, retryablePartial }]);'),
       'every source records its terminal manifest status as it finishes, so resume after a mid-gather crash reuses staged rows instead of re-scraping them');
       assert(source.includes("if (combinedSignal.aborted || rows.some(row => row?.cancelled === true || row?.stopReason === 'aborted')) return;")
@@ -2348,7 +2550,10 @@ export default [
       }
       const source = readJobsSource('recoveryHandlers');
       const snapshotReport = fs.readFileSync(path.resolve('shared/electron/ipc/bugReport/jobsSnapshot.js'), 'utf8');
-      assert(readJobsSource('searchHandlers').includes('const blockedUrls = orderedBlockedManualSourceUrls(')
+      // A source split per site (stage 2) collects the blocked URLs of every
+      // blocked site group, each in the same q1→q2→q3 order.
+      assert(readJobsSource('searchHandlers').includes('const blockedUrls = list')
+        && readJobsSource('searchHandlers').includes('.flatMap(entry => orderedBlockedManualSourceUrls(')
         && source.includes('loadDescriptionRecoveryCheckpoint(canvasFilePath, nodeId, jobRunId)')
         && source.includes('return withDescriptionRecoveryLock({ canvasFilePath, nodeId, jobRunId, signal }, runGenericResolve);')
         && source.includes('checkpointRemainingUrls = consumedQueue.remaining')

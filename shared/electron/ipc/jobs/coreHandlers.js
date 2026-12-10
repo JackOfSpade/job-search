@@ -4,7 +4,7 @@ import electronPkg from 'electron';
 import { JOB_QUERY_GENERATION_SCHEMA } from '../aiSchemas.js';
 import { abortNodeTasksAndWait, drainNodeTasksForQuit, getCurrentIpcRequestContext, nodeCancellationError } from '../ipcUtils.js';
 import { appendCareerConvergenceRound, buildJobRunCompletionReceipt, recordRunCompletedWithUnfinishedSources } from './telemetry.js';
-import { approvedSnapshotMatchesCareerDescriptors, assertCareerInputDescriptorsStillMatch, bindCareerCompileRun, careerCompileResumeStatus, careerInputFingerprint, careerProfileFingerprint, careerSnapshotRoot, ensureCareerCleanLayer, extractCareerFileSections, legacyProfileFromApprovedSnapshot, readOwnedStagedCareerAttachment, resolvePinnedScoringInput, stageCareerInputFiles } from './careerInput.js';
+import { approvedSnapshotMatchesCareerDescriptors, assertCareerInputDescriptorsStillMatch, bindCareerCompileRun, careerCompileResumeStatus, careerInputFingerprint, careerInputsFingerprint, careerProfileContentFingerprint, careerProfileFingerprint, careerSnapshotRoot, ensureCareerCleanLayer, extractCareerFileSections, legacyProfileFromApprovedSnapshot, readOwnedStagedCareerAttachment, resolvePinnedScoringInput, stageCareerInputFiles } from './careerInput.js';
 import { discardJobAnalysisSnapshot, discardOwnedJobRun, discardUnknownOwnerJobRun, listDescriptionRecoveryCheckpoints, loadJobAnalysisSnapshot, mutatePersistedRunContinuations, normalizeCareerSnapshotIdentifier, pruneSupersededDescriptionRecoveryCheckpoints, removeDescriptionRecoveryCheckpoint, requireSavedJobRecoveryCanvas, sameJobAnalysisOperationAuthority, saveDescriptionRecoveryCheckpoint, saveJobAnalysisSnapshot, unsavedAnalysisScopeForCurrentRequest } from './analysisStore.js';
 import { beginJobContinuation, claimJobContinuation, completeJobContinuation, discardLegacySoloContinuations, listJobContinuations, pauseJobContinuations, readJobContinuationResult, releaseJobContinuationExecution, retireTerminalJobContinuations } from '../jobContinuation.js';
 import { blankJobPreferencePlan, evaluateJobPreferences, interpretJobPreferences, isValidJobPreferencePlanSubmission, normalizeJobPreferencePlan, reapplyStoredJobPreferences, resolveSearchRoles, screenJobRolesByTitle } from '../jobPreferences.js';
@@ -14,8 +14,8 @@ import { careerDataFromCareerSnapshot, careerSnapshotId, careerSnapshotInputFing
 import { careerTextDifference } from '../../../src/utils/careerTextDifference.js';
 import { claimJobAnalysisOperationAuthority, clearJobAnalysisOperationAuthority, currentJobAnalysisOperationAuthority, jobAnalysisOperationAuthorityReceipt, jobRunResumeOperationAuthority, revokeJobAnalysisOperationAuthority, withCurrentJobAnalysisOperationAuthority } from '../jobAnalysisOperationAuthorityStore.js';
 import { clearAllSessionStatusCache, getActiveLoginFlowInfo, invalidatePlatformSessionStatus } from '../accounts.js';
-import { clearBrowserSession, getBrowserSessionResetBlocker, getProfileReservationInfo, resetPlatformSession } from '../stealthBrowser.js';
-import { completeRunWithReceipt, isJobRunAutomaticRecoveryEligible, normalizeJobRunProfileFingerprint, pauseRunForManualResume, providerGatheredAtForManifest, readLastRunReceipt, readRunState, readRunSummary, rebindRunOperationAuthority } from '../jobRunStaging.js';
+import { clearBrowserSession, getBrowserSessionResetBlocker, getProfileReservationBlocker, listIndeedProfileIds, resetPlatformSession } from '../stealthBrowser.js';
+import { completeRunWithReceipt, isJobRunAutomaticRecoveryEligible, normalizeJobRunProfileFingerprint, pauseRunForManualResume, providerGatheredAtForManifest, readLastRunReceipt, readRunManifest, readRunSummary, rebindRunOperationAuthority } from '../jobRunStaging.js';
 import { deriveLocationParam, normalizeLocationInput } from '../../../src/utils/jobLocation.js';
 import { durableRunHasAnyTask } from '../nonApiAi.js';
 import { flattenJobSearchQueries } from '../../../src/utils/jobSearchQueries.js';
@@ -28,7 +28,8 @@ import { mapAutomaticHandoffs } from '../../../src/utils/handoffScheduler.js';
 import { readCareerIncrementalState, writeCareerIncrementalState } from '../careerIncrementalStore.js';
 import { resolveJobSearchLocation } from './searchLocation.js';
 import { withCanvasRecoveryOwner } from '../canvasRecoveryPaths.js';
-import { withProfileLock, withAllProfileLocks } from '../platformProfiles.js';
+import { withProfileLocks, withAllProfileLocks } from '../platformProfiles.js';
+import { clearFolderLoginStatus } from '../folderLoginStatus.js';
 import { wrapUntrustedText } from '../promptSafety.js';
 
 const { app, shell } = electronPkg;
@@ -87,7 +88,7 @@ export function registerCoreHandlers(ctx) {
     let stagedContinuation = ['crash-resume', 'resolved-source-continuation'].includes(kind)
       && args.semanticBase?.runId;
     const state = stagedContinuation || (kind === 'resume-saved-scrape' && args.semanticBase?.runId)
-      ? await readRunState(args.canvasFilePath, Date.now(), { nodeId: args.hubId })
+      ? await readRunManifest(args.canvasFilePath, Date.now(), { nodeId: args.hubId })
       : null;
     if (kind === 'resume-saved-scrape' && args.semanticBase?.runId) {
       // Completed saved scrapes have no provider ledger. An unfinished one
@@ -129,7 +130,7 @@ export function registerCoreHandlers(ctx) {
   // snapshot. Querying/scraping cannot begin until the snapshot is atomically
   // published. Legacy `profile` and `careerData` projections remain for the
   // established downstream interfaces, but are derived from that snapshot.
-  handleSafe('parse-career-data', async (event, { filePaths, nodeId, forceRecompile = false, importModule }, signal) => {
+  handleSafe('parse-career-data', async (event, { filePaths, nodeId, forceRecompile = false, importModule, previousSnapshotId = null }, signal) => {
     const paths = Array.isArray(filePaths) ? filePaths.filter(Boolean) : [];
     if (paths.length === 0) throw new Error('No files provided to parse.');
     logger.info(`[Jobs][${nodeId}] Parsing ${paths.length} career file(s)`);
@@ -213,6 +214,8 @@ export function registerCoreHandlers(ctx) {
         profile,
         careerData,
         fingerprint: outputFingerprint,
+        profileContentFingerprint: careerProfileContentFingerprint(profile, careerData),
+        reuse: { cached: true },
       };
     }
 
@@ -253,7 +256,23 @@ export function registerCoreHandlers(ctx) {
     }));
     let previousCompilation = null;
     let previousSnapshot = null;
-    if (forceRecompile !== true) {
+    if (forceRecompile !== true && typeof previousSnapshotId === 'string' && /^[a-f0-9]{64}$/u.test(previousSnapshotId)) {
+      // The caller's own current compilation (a Coordinator recompiling after a
+      // source edit): with the same source count, names and order, its
+      // unchanged pages are reused and only edited pages are compiled again.
+      const named = await readCareerSnapshot(careerSnapshotRoot(), previousSnapshotId).catch(() => null);
+      const sameOrderedNames = named?.status === 'approved' && Array.isArray(named.sources)
+        && named.sources.length === fileDescriptors.length
+        && named.sources.every((source, index) => source?.name === fileDescriptors[index]?.name && typeof source?.text === 'string');
+      const namedState = sameOrderedNames ? await readCareerIncrementalState(careerSnapshotRoot(), named).catch(() => null) : null;
+      if (namedState) {
+        previousSnapshot = named;
+        previousCompilation = { snapshot: named, state: namedState };
+        cacheTelemetry.previousSnapshot = named.snapshotId.slice(0, 12);
+        cacheTelemetry.previousSnapshotSource = 'caller';
+      }
+    }
+    if (forceRecompile !== true && !previousCompilation) {
       previousSnapshot = await readPreviousCareerImportSnapshot({
         ...importContext, snapshotRoot: careerSnapshotRoot(), sourceDescriptors: fileDescriptors,
       });
@@ -328,7 +347,17 @@ export function registerCoreHandlers(ctx) {
     await recordProcessedImport(approved);
 
     logger.info(`[Jobs][${nodeId}] Approved career snapshot published (${paths.length} file(s), ${approvedCareerData.length} chars): ${profile.titles?.join(', ')}`);
-    return { careerSnapshotId: compiled.snapshotId, profile, careerData: approvedCareerData, fingerprint: outputFingerprint };
+    const reuse = compiled.reuse && typeof compiled.reuse === 'object' ? {
+      incremental: !!compiled.reuse.baselineSnapshotId,
+      baselineSnapshotId: compiled.reuse.baselineSnapshotId || null,
+      reusedPages: Number(compiled.reuse.reusedPages) || 0,
+      recompiledPages: (Number(compiled.reuse.updatedPages) || 0) + (Number(compiled.reuse.compiledPages) || 0),
+    } : null;
+    if (reuse) cacheTelemetry.reuse = reuse;
+    return {
+      careerSnapshotId: compiled.snapshotId, profile, careerData: approvedCareerData, fingerprint: outputFingerprint,
+      profileContentFingerprint: careerProfileContentFingerprint(profile, approvedCareerData), reuse,
+    };
     } finally {
       await stagedInput.cleanup();
     }
@@ -346,6 +375,9 @@ export function registerCoreHandlers(ctx) {
   // (see careerCompileResumeStatus).  It stages and removes a private copy to
   // hash the files exactly as compilation would; it asks no questions and
   // changes no durable state.
+  // Read-only: a Coordinator's career-source change check (see careerInputsFingerprint).
+  handleSafe('fingerprint-career-inputs', async (_event, { filePaths } = {}) => careerInputsFingerprint(filePaths));
+
   handleSafe('inspect-career-compile-resume', async (_event, { filePaths, manualAiRunId } = {}) => {
     const paths = Array.isArray(filePaths) ? filePaths.filter(Boolean) : [];
     if (paths.length === 0) throw new Error('No career files to inspect.');
@@ -808,7 +840,7 @@ Return a JSON object with four arrays of search query strings:
   } = {}) => {
     const authority = jobAnalysisOperationAuthorityReceipt(operationAuthority);
     if (!authority) return { ok: false, paused: false, operationAuthorityMissing: true };
-    const state = await readRunState(canvasFilePath, Date.now(), { nodeId });
+    const state = await readRunManifest(canvasFilePath, Date.now(), { nodeId });
     if (!state?.manifest || state.manifest.runId !== runId
       || !sameJobAnalysisOperationAuthority(state.manifest.inputs?.operationAuthority, authority)) {
       return { ok: false, paused: false, operationAuthorityMismatch: true };
@@ -899,7 +931,7 @@ Return a JSON object with four arrays of search query strings:
     }
 
     const state = canvasFilePath
-      ? await readRunState(canvasFilePath, Date.now(), { nodeId: ownerNodeId })
+      ? await readRunManifest(canvasFilePath, Date.now(), { nodeId: ownerNodeId })
       : null;
     let pauseReceipt = { ok: true, paused: false, absent: true, reason: 'run-absent' };
     if (state?.manifest) {
@@ -1030,7 +1062,7 @@ Return a JSON object with four arrays of search query strings:
     // Terminal cleanup deletes the only durable recovery record.  Bind it to
     // the same immutable career snapshot that was admitted at run creation,
     // before constructing a receipt or touching checkpoints/continuations.
-    const state = await readRunState(canvasFilePath, Date.now(), { nodeId });
+    const state = await readRunManifest(canvasFilePath, Date.now(), { nodeId });
     const manifest = state?.manifest;
     if (manifest && (manifest.runId !== runId || manifest.inputs?.nodeId !== nodeId)) {
       return { ok: false, cleared: false, receipt: null, tokenMismatch: true };
@@ -1188,19 +1220,16 @@ Return a JSON object with four arrays of search query strings:
     return await getBrowserSessionResetBlocker();
   };
 
-  // The Indeed reset only touches Indeed's own folder, so it must not wait on
-  // (or be blocked by) a busy shared-folder slot: it checks the active login
-  // flow and the Indeed reservation slot only.
+  // The Indeed reset only touches Indeed's own folders (the default one and any
+  // regional ones), so it must not wait on (or be blocked by) a busy
+  // shared-folder slot: it checks the active login flow and the Indeed folders'
+  // reservation slots only.
   const indeedResetBlocker = async () => {
     const login = getActiveLoginFlowInfo();
     if (login) {
       return `Finish the active login flow for ${login.platformIds.join(', ')} before resetting browser session data.`;
     }
-    const reservation = getProfileReservationInfo('indeed');
-    if (reservation) {
-      return `Close the Indeed browser window (${reservation.reason}) before resetting browser session data.`;
-    }
-    return null;
+    return getProfileReservationBlocker(listIndeedProfileIds());
   };
 
   // Targeted recovery path. Keep the allowlist in the main process: the
@@ -1216,8 +1245,11 @@ Return a JSON object with four arrays of search query strings:
     // Indeed browser work uses the Indeed lock for its complete Chrome
     // lifetime. Taking it here prevents an Indeed scrape from overlapping reset;
     // browser reservations and launch/close transitions are rechecked once the
-    // queued turn begins.
-    return await withProfileLock('indeed', async () => {
+    // queued turn begins. The reset also deletes the regional Indeed folders
+    // (browser-data-indeed-<host>), so each of their locks is held too, in the
+    // one lock order: a regional scrape that holds its folder's lock but has
+    // not reserved it yet must not have the folder deleted under it.
+    return await withProfileLocks(listIndeedProfileIds(), async () => {
       const blocker = await indeedResetBlocker();
       if (blocker) return { success: false, code: 'browser-busy', reason: blocker };
       const result = await resetPlatformSession('indeed');
@@ -1227,6 +1259,8 @@ Return a JSON object with four arrays of search query strings:
         // "Log in" click must open a real window instead of deduping against
         // them. See forgetIndeedLoginConfirmation.
         forgetIndeedLoginConfirmation('the Indeed session was reset from Settings');
+        // The regional Indeed folders were deleted with it.
+        clearFolderLoginStatus({ platformId: 'indeed' });
       }
       return result;
     }, signal, 'job reset Indeed session');
@@ -1248,6 +1282,7 @@ Return a JSON object with four arrays of search query strings:
         // Same reason as the targeted reset above: this wiped the very profile
         // the recent-login stamp describes.
         forgetIndeedLoginConfirmation('all browser sessions were cleared');
+        clearFolderLoginStatus();
         return { success: true, reason: 'All browser sessions and their cached connection statuses were cleared.' };
       } catch (error) {
         return { success: false, code: error?.code || 'reset-failed', reason: error?.message || String(error) };

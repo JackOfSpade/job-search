@@ -30,11 +30,14 @@ import { coordinatorRunIsFinished, restingRunCardIds } from './jobcoordinator/fi
 import { useCoordinatorSourceEvents } from './jobcoordinator/useCoordinatorSourceEvents';
 import { useCoordinatorMembers, useCoordinatorMembershipPublisher } from './jobcoordinator/useCoordinatorMembership';
 import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
-import { DonePanel, MemberList, PreSearchPanel, ProcessingPanel, ResumePanel, RunButton, SavingsPanel, SourcesReadyPanel } from './jobcoordinator/CoordinatorPanels';
+import { CareerPanel, DonePanel, MemberList, PreSearchPanel, ProcessingPanel, ResumePanel, RunButton, SavingsPanel, SourcesReadyPanel } from './jobcoordinator/CoordinatorPanels';
 import { preSearchMarkerHasPendingStep, readPreSearchMarker } from './jobcoordinator/preSearchMarker';
 import { savingsShouldShow } from './jobcoordinator/savingsView';
-import { describeLaneWait, doneSummaryIsFromEarlierRun, laneWaitText } from './jobcoordinator/runStatusView';
+import { describeLaneWait, doneSummaryIsFromEarlierRun, laneWaitText, siteWaitText } from './jobcoordinator/runStatusView';
 import { solveRefusedForRun } from '../../../../shared/src/utils/solveIpcFailure';
+import { filesToDropPayloads, summarizeFileExtensions } from '../../../../shared/src/utils/fileDropUtils';
+import { careerChangeRefusal, careerReplacedNote, careerSourceNote } from '../../../../shared/src/utils/jobCoordinatorCareer';
+import { useCoordinatorCareer } from './jobcoordinator/useCoordinatorCareer';
 
 const STATE_LABELS = {
   queued: 'Waiting to run...',
@@ -150,9 +153,55 @@ function ActiveCoordinator({ id, data }) {
     moduleRunQueue.cancelQueuedRunsForNode(id);
   });
 
+  // The one career data every member uses: dropped here, never on a member.
+  const memberLabelOf = useCallback(memberId => memberLabels[memberId] || 'a Job Search', [memberLabels]);
+  // A saved run (or a saved pre-search step) belongs to the current career data, so it holds
+  // career changes; until the first peek answers, a saved run may exist unseen.
+  const hasSavedRun = !!coordinatorRun.resumeOffer || !!data.manualAiPreSearch || !coordinatorRun.resumeOfferChecked;
+  const career = useCoordinatorCareer({
+    id, data, getNode, getNodes, getEdges, updateGlobal, moduleRunQueue, addToast,
+    isRunning: isProcessing, hasSavedRun, memberLabelOf,
+  });
+  const careerRefusal = careerChangeRefusal({ data, isRunning: isProcessing, hasSavedRun });
+  const replacedSinceDismiss = (Array.isArray(data.careerReplaced) ? data.careerReplaced : [])
+    .filter(entry => !(Number(data.careerNoteDismissedAt) >= Number(entry?.at)));
+  const replacedNote = careerReplacedNote(replacedSinceDismiss, memberLabelOf);
+  const { acceptCareerFiles } = career;
+  const handleCareerDrop = useCallback((event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const files = Array.from(event.dataTransfer?.files || []);
+    EventLogger.log(`[JobCoordinator][${id}] Career drop ingress: ${files.length} file(s) ext=[${summarizeFileExtensions(files).join(', ') || 'none'}]`);
+    if (files.length === 0) return;
+    const payloads = filesToDropPayloads(files);
+    acceptCareerFiles(payloads.map(file => file.path), payloads.map(file => file.name));
+  }, [acceptCareerFiles, id]);
+  const handleChooseCareerFiles = useCallback((list) => {
+    const payloads = filesToDropPayloads(list);
+    acceptCareerFiles(payloads.map(file => file.path), payloads.map(file => file.name));
+  }, [acceptCareerFiles]);
+  // A canvas document dragged onto this card: the same drop path a Job Search used (useDragCorrections
+  // resolves the target and cue, then dispatches this event), into the same career-file admission.
+  useEffect(() => {
+    const onDocuments = (event) => {
+      if (event.detail?.hubId !== id || event.detail?.hubType !== 'jobcoordinator') return;
+      const files = (event.detail.files || []).filter(file => file?.filePath);
+      EventLogger.log(`[JobCoordinator][${id}] Document-node drop ingress: ${files.length} file(s)`);
+      if (files.length === 0) return;
+      acceptCareerFiles(files.map(file => file.filePath), files.map(file => file.filename), { sourceNodeIds: files.map(file => file.nodeId || null) });
+    };
+    document.addEventListener('canvas-file-nodes-dropped-on-hub', onDocuments);
+    return () => document.removeEventListener('canvas-file-nodes-dropped-on-hub', onDocuments);
+  }, [acceptCareerFiles, id]);
+  // One drop is the whole career data and a later drop replaces it; during a search it is held until the search ends.
+  const careerDropsBlocked = !!data.locked;
+
   const runBlockedReason = data.locked ? 'Unlock this Coordinator to run it.'
     : members.length === 0 ? 'Connect at least one Job Search first.'
-      : !canvasFilePath ? 'Save the canvas before running.' : null;
+      : career.state === 'compiling' ? 'Wait for the career files to finish compiling.'
+        : career.state !== 'approved' ? 'Drop career files on this Coordinator first.'
+          : data.career?.sourcesMissing ? 'This career data needs a source: drop career files on this Coordinator.'
+          : !canvasFilePath ? 'Save the canvas before running.' : null;
   const handleRun = useCallback(() => { void coordinatorRun.run(); }, [coordinatorRun]);
   const handleFinish = useCallback(() => { void coordinatorRun.finishRun({ reason: 'user-finished-partial' }); }, [coordinatorRun]);
   const { resumeRun, resumeOffer, startupOffer } = coordinatorRun;
@@ -219,9 +268,13 @@ function ActiveCoordinator({ id, data }) {
   const dismissError = useCallback(() => updateGlobal(id, { errorMessage: null }), [id, updateGlobal]);
 
   const gatheredNow = Object.values(sourceProgress || {}).reduce((total, entry) => total + (Number(entry?.count) || 0), 0);
+  // A source waiting for a site another Coordinator is scraping is named here; it is a wait, not a stall.
+  const waitingForSites = hubState === 'searching' ? siteWaitText(sourceProgress) : null;
   const processingDetail = coordinatorRun.prepStatus
     ? `${coordinatorRun.prepStatus.label} (${coordinatorRun.prepStatus.index + 1} of ${coordinatorRun.prepStatus.total})`
-    : (hubState === 'searching' && gatheredNow > 0 ? `${gatheredNow} listings read so far` : null);
+    : (hubState === 'searching'
+      ? [gatheredNow > 0 ? `${gatheredNow} listings read so far` : null, waitingForSites].filter(Boolean).join(' · ') || null
+      : null);
   const blockedWarnings = (data.scrapeWarnings || []).filter(isJobSourceWarningGating);
   // A queued run names what it waits for, from the live queue (never saved on the node).
   const laneWait = hubState === 'queued' ? describeLaneWait({ snapshot: moduleRunQueue.snapshot, nodeId: id, getNode }) : null;
@@ -239,8 +292,11 @@ function ActiveCoordinator({ id, data }) {
       theme="blue"
       width={330}
       minHeight={140}
-      dropsBlocked
-      dropBlockedLabel="Connect Job Searches by edge"
+      onDrop={handleCareerDrop}
+      dropsBlocked={careerDropsBlocked}
+      // The cue a canvas document drag paints (only drags carrying files target this card).
+      dragHover={data.dragHover || null}
+      dropBlockedLabel="Locked"
     >
       <div className="flex items-center gap-2 px-3 pt-3 text-sm font-medium text-white/70">
         <Layers size={14} className="text-blue-400/60" />
@@ -254,6 +310,18 @@ function ActiveCoordinator({ id, data }) {
       {data.briefsFrozenNote && (
         <p className="px-3 text-center text-[10px] leading-snug text-amber-200/70" role="status">{data.briefsFrozenNote}</p>
       )}
+      <CareerPanel
+        nodeId={id}
+        career={career}
+        locked={!!data.locked}
+        changeRefusal={careerRefusal}
+        replacedNote={replacedNote}
+        sourceNote={careerSourceNote(data.career)}
+        onChooseFiles={handleChooseCareerFiles}
+        onRetry={career.retryCompile}
+        onClear={career.clearCareer}
+        onDismissNote={career.dismissReplacedNote}
+      />
       <MemberList members={members} preparing={coordinatorRun.prepStatus} />
       {isProcessing && (
         <ProcessingPanel stateLabel={stateLabel} detail={processingDetail} onStop={coordinatorRun.stop} stopping={coordinatorRun.stopping} />

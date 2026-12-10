@@ -28,6 +28,16 @@ import { saveDiceApiKey } from './settings.js';
 import { reportScrapeHealth } from './scrapeAlarms.js';
 import { diceKeyHarvestReport } from './jobSourcePageShape.js';
 import { isProfileLockCollision, recordLaunchCollision } from './browserLaunchTelemetry.js';
+import {
+  PLATFORM_PROFILE_IDS,
+  normalizeProfileId,
+  parseProfileId,
+  profileFolderName,
+  profileIdFromFolderName,
+  isProfileSeedingTempFolderName,
+  profileLabel,
+  sortProfileIdsForLocking,
+} from './platformProfileIds.js';
 import { isBackgroundE2E } from '../utils/backgroundE2e.js';
 import { runRollingWorkers } from '../../src/utils/handoffScheduler.js';
 
@@ -60,17 +70,45 @@ export async function getUserDataDir() {
 }
 
 /**
- * Folder path for a platform profile, synchronously (no mkdir, no seeding).
+ * Folder path for a browser profile, synchronously (no mkdir, no seeding).
  *
- * 'shared' is the one folder every platform except Indeed still uses; 'indeed'
- * is its own folder, so Indeed's Chrome and the shared singleton can run at the
- * same time. platformProfiles.js layers seeding and locking on top of this and
- * is the module callers should normally go through.
+ * 'shared' is browser-data, used by everything that is not a platform scrape.
+ * Each platform has its own folder (browser-data-<id>) and each non-default host
+ * of a platform its own too (browser-data-indeed-ca.indeed.com), so their
+ * Chromes can run at the same time. Ids are described in platformProfileIds.js.
+ * platformProfiles.js layers seeding and locking on top of this and is the
+ * module callers should normally go through.
  */
 export function platformProfileDirPath(profileId) {
-  if (profileId === 'shared') return browserDataDirPath();
-  if (profileId === 'indeed') return path.join(path.dirname(browserDataDirPath()), 'browser-data-indeed');
-  throw new Error(`Unknown browser profile id: ${profileId}`);
+  const folderName = profileFolderName(profileId);
+  if (folderName === 'browser-data') return browserDataDirPath();
+  return path.join(path.dirname(browserDataDirPath()), folderName);
+}
+
+/**
+ * Profile ids whose folders exist on disk right now, read synchronously from
+ * the app's userData folder. Seeding temp folders are not profiles and are not
+ * listed. An unreadable folder lists nothing rather than guessing.
+ */
+export function listOnDiskProfileIds(baseDir = path.dirname(browserDataDirPath())) {
+  let names = [];
+  try {
+    names = fs.readdirSync(baseDir);
+  } catch {
+    return [];
+  }
+  return sortProfileIdsForLocking(names.map(profileIdFromFolderName).filter(Boolean));
+}
+
+/** Seeding temp folders (an interrupted copy) under the app's userData folder. */
+function listOnDiskSeedingTempDirs(baseDir = path.dirname(browserDataDirPath())) {
+  let names = [];
+  try {
+    names = fs.readdirSync(baseDir);
+  } catch {
+    return [];
+  }
+  return names.filter(isProfileSeedingTempFolderName).map(name => path.join(baseDir, name));
 }
 
 // Launch switch that turns Chrome's own browser-level sign-in off. Every Chrome
@@ -94,13 +132,25 @@ export function withBrowserSigninOffArgs(args) {
     : [...list, ...BROWSER_SIGNIN_OFF_ARGS];
 }
 
-// Which app-owned folder a launch targets. Both app folders are recognised so
-// tab-restore cleanup also runs for the Indeed folder; any other path stays
-// "not owned by this app" and is never modified.
+// The profile id of an app-owned folder path, or null for any other path. A
+// folder is app-owned when it sits in the app's userData folder under the exact
+// name platformProfileIds.js gives that id.
+export function ownedProfileIdForDir(dir) {
+  if (!dir) return null;
+  const resolved = path.resolve(dir);
+  if (path.dirname(resolved) !== path.dirname(path.resolve(browserDataDirPath()))) return null;
+  return profileIdFromFolderName(path.basename(resolved));
+}
+
+// Which app-owned folder a launch targets. Every app folder (shared, each
+// platform, each regional host) is recognised so tab-restore cleanup runs for
+// the folder the launch really uses; any other path stays "not owned by this
+// app" and is never modified (the shared folder is passed instead, which the
+// cleanup then refuses to touch for a foreign launch path).
 async function ownedProfileDirFor(launchUserDataDir) {
   if (!launchUserDataDir) return getUserDataDir();
-  const resolved = path.resolve(launchUserDataDir);
-  if (resolved === path.resolve(platformProfileDirPath('indeed'))) return resolved;
+  const ownedId = ownedProfileIdForDir(launchUserDataDir);
+  if (ownedId && ownedId !== 'shared') return path.resolve(launchUserDataDir);
   return getUserDataDir();
 }
 
@@ -221,11 +271,11 @@ let browserExecutablePath = null;
 // browserLaunchPromise already gives launches, now given to closes.
 let browserClosePromise = null;
 
-// One reservation slot per profile folder (see reserveProfile below). The
-// 'shared' slot is the historical sharedProfileReservation, unchanged in
-// behaviour; 'indeed' is its own folder and its own slot.
+// One reservation slot per profile folder (see reserveProfile below), keyed by
+// the normalized profile id and created on demand. The 'shared' slot is the
+// historical sharedProfileReservation, unchanged in behaviour; every platform
+// and regional folder has its own slot.
 const _profileReservations = new Map();
-const PROFILE_RESERVATION_LABELS = Object.freeze({ shared: 'Shared', indeed: 'Indeed' });
 
 // ── Singleton activity snapshot ─────────────────────────────────────────────
 // What made the profile-lock incident hard to diagnose after the fact wasn't
@@ -322,13 +372,14 @@ export function reserveSharedProfile(reason = 'visible-window') {
 }
 
 /**
- * Reserve one profile folder for a visible window. `profileId` is 'shared' or
- * 'indeed'; each has its own slot, so a window on one folder never blocks the
- * other. Returns the token-checked release closure.
+ * Reserve one profile folder for a visible window or a Chrome's lifetime.
+ * `profileId` is any profile id (platformProfileIds.js); each folder has its own
+ * slot, so a window on one folder never blocks another. Returns the
+ * token-checked release closure.
  */
-export function reserveProfile(profileId, reason = 'visible-window') {
-  const label = PROFILE_RESERVATION_LABELS[profileId];
-  if (!label) throw new Error(`Unknown browser profile id: ${profileId}`);
+export function reserveProfile(rawProfileId, reason = 'visible-window') {
+  const profileId = normalizeProfileId(rawProfileId);
+  const label = profileLabel(profileId);
   // Only one visible window can hold a profile's userDataDir at a time (OS-level
   // profile lock), so a second reservation while one is already held must not
   // silently overwrite it — the earlier holder (e.g. a job-side captcha-resolve
@@ -362,8 +413,10 @@ export function reserveProfile(profileId, reason = 'visible-window') {
   };
 }
 
-/** Reservation state for one profile folder, or null when it is free. */
-export function getProfileReservationInfo(profileId) {
+/** Reservation state for one profile folder, or null when it is free (or the id is not a profile). */
+export function getProfileReservationInfo(rawProfileId) {
+  const profileId = parseProfileId(rawProfileId)?.profileId;
+  if (!profileId) return null;
   const reservation = _profileReservations.get(profileId) || null;
   if (!reservation) return null;
   return {
@@ -374,6 +427,35 @@ export function getProfileReservationInfo(profileId) {
 
 export function getSharedProfileReservationInfo() {
   return getProfileReservationInfo('shared');
+}
+
+/** Ids of every folder that is reserved right now, in lock order. */
+export function listReservedProfileIds() {
+  return sortProfileIdsForLocking([..._profileReservations.keys()]);
+}
+
+/**
+ * The first reservation among `profileIds` as a "close that window" message, or
+ * null when none of them is reserved. Used by resets that must not run while a
+ * Chrome is open on a folder they would change.
+ */
+export function getProfileReservationBlocker(profileIds) {
+  for (const profileId of sortProfileIdsForLocking(profileIds)) {
+    const reservation = _profileReservations.get(profileId);
+    if (reservation) {
+      return `Close the ${profileLabel(profileId)} browser window (${reservation.reason}) before resetting browser session data.`;
+    }
+  }
+  return null;
+}
+
+/** Every Indeed folder: the default one plus each regional one on disk or reserved. */
+export function listIndeedProfileIds() {
+  return sortProfileIdsForLocking([
+    'indeed',
+    ...listOnDiskProfileIds(),
+    ...listReservedProfileIds(),
+  ].filter(id => parseProfileId(id)?.platformId === 'indeed'));
 }
 
 function assertSharedProfileAvailable(context) {
@@ -483,9 +565,10 @@ export function getBrowserProfileDiagnostics(profileId = 'shared') {
   // Indeed logs in and scrapes in its own folder, so the report reads each
   // profile by id. Never ensurePlatformProfile here: that creates and seeds the
   // folder, and a missing Indeed folder must show as missing.
-  const userDataDir = profileId === 'shared'
+  const normalizedId = normalizeProfileId(profileId);
+  const userDataDir = normalizedId === 'shared'
     ? (_userDataDir || browserDataDirPath())
-    : platformProfileDirPath(profileId);
+    : platformProfileDirPath(normalizedId);
   const snapshotFile = (filePath) => {
     try {
       const stat = fs.statSync(filePath);
@@ -1074,10 +1157,13 @@ export async function fetchHtmlAuthed(url, { timeoutMs = 25000, signal } = {}) {
  * The scraper path keeps the blocking because it saves real bandwidth at
  * scale; one-off verify calls don't need it.
  */
-export async function fetchHtmlClean(url, { timeoutMs = 25000, signal, waitForRenderMs = 0 } = {}) {
+// `browser`: read through this browser instead of the shared singleton (a
+// platform folder's login check opens a short-lived Chrome on that folder and
+// passes it here; see withProfileFolderBrowser in browser/authWindows.js).
+export async function fetchHtmlClean(url, { timeoutMs = 25000, signal, waitForRenderMs = 0, browser: folderBrowser = null } = {}) {
   let page = null;
   try {
-    const browser = await getStealthBrowser();
+    const browser = folderBrowser || await getStealthBrowser();
     page = await browser.newPage();
     // Match createStealthPage's headers so cookies + UA are consistent; just
     // skip request interception entirely.
@@ -1171,28 +1257,45 @@ export async function clearBrowserSession() {
     error.code = 'browser-busy';
     throw error;
   }
-  // A full clear wipes both folders, so both reservations are held for the
-  // duration — shared first, then indeed (the documented lock order).
+  // A full clear wipes every folder, so every folder's reservation is held for
+  // the duration, taken in the documented lock order (shared, then platforms,
+  // then regional folders). Folders that exist on disk or are reserved right
+  // now are all covered; a reserved one refuses the clear as busy.
   const releaseProfileReservation = reserveSharedProfile('clear-browser-session');
-  let releaseIndeedReservation = null;
+  const releaseOtherReservations = [];
   try {
-    try {
-      releaseIndeedReservation = reserveProfile('indeed', 'clear-browser-session');
-    } catch (error) {
-      const busy = new Error(error?.message || String(error));
-      busy.code = 'browser-busy';
-      throw busy;
+    // The fixed platform folders always take part, even before they exist on
+    // disk, so a launch cannot create one halfway through the clear.
+    const otherIds = sortProfileIdsForLocking([
+      ...PLATFORM_PROFILE_IDS,
+      ...listOnDiskProfileIds(),
+      ...listReservedProfileIds(),
+    ]).filter(id => id !== 'shared');
+    for (const profileId of otherIds) {
+      try {
+        releaseOtherReservations.push(reserveProfile(profileId, 'clear-browser-session'));
+      } catch (error) {
+        const busy = new Error(error?.message || String(error));
+        busy.code = 'browser-busy';
+        throw busy;
+      }
     }
     await closeStealthBrowser(false);
     const dir = await getUserDataDir();
     await fs.promises.rm(dir, { recursive: true, force: true });
     _userDataDir = null; // reset cache so next launch recreates the dir
-    // Indeed's login lives in its own folder now; a cleared browser session
-    // must not leave Indeed signed in. Its seed marker goes with it, so the
-    // next ensurePlatformProfile re-seeds from the fresh shared folder.
-    await fs.promises.rm(platformProfileDirPath('indeed'), { recursive: true, force: true });
+    // Platform logins live in their own folders; a cleared browser session must
+    // not leave any of them signed in. Seed markers go with them, so the next
+    // ensurePlatformProfile re-seeds from the fresh shared folder. Interrupted
+    // seeding copies hold a session copy too, so they go as well.
+    for (const profileId of otherIds) {
+      await fs.promises.rm(platformProfileDirPath(profileId), { recursive: true, force: true });
+    }
+    for (const tempDir of listOnDiskSeedingTempDirs()) {
+      await fs.promises.rm(tempDir, { recursive: true, force: true });
+    }
   } finally {
-    if (releaseIndeedReservation) releaseIndeedReservation();
+    for (const release of releaseOtherReservations.reverse()) release();
     releaseProfileReservation();
   }
 }
@@ -1245,11 +1348,22 @@ export async function resetPlatformSession(platformId) {
     };
   }
 
+  // Regional Indeed folders (browser-data-indeed-<host>) are copies of this
+  // one. Rather than open a Chrome on each, they are deleted after the reset and
+  // re-seeded from the reset folder on next use. A reserved one blocks the reset.
+  const regionalIndeedIds = listIndeedProfileIds().filter(id => id !== 'indeed');
+  const regionalBlocker = getProfileReservationBlocker(regionalIndeedIds);
+  if (regionalBlocker) return { success: false, code: 'browser-busy', reason: regionalBlocker };
+
   let browser = null;
   let page = null;
   let cdp = null;
   const releaseProfileReservation = reserveProfile('indeed', 'platform-session-reset:indeed');
+  const releaseRegionalReservations = [];
   try {
+    for (const profileId of regionalIndeedIds) {
+      releaseRegionalReservations.push(reserveProfile(profileId, 'platform-session-reset:indeed'));
+    }
     // A dedicated Chrome is started on the Indeed folder for this maintenance
     // run. The reservation keeps other Indeed launches out for the handoff; the
     // shared profile's retained singleton is left running.
@@ -1288,7 +1402,10 @@ export async function resetPlatformSession(platformId) {
       await cdp.send('Storage.clearDataForOrigin', { origin, storageTypes });
     }
 
-    logger.info(`[StealthBrowser] Reset Indeed session data (${ownedCookies.length} Indeed cookie(s), ${getIndeedSessionResetOrigins().length} origins)`);
+    for (const profileId of regionalIndeedIds) {
+      await fs.promises.rm(platformProfileDirPath(profileId), { recursive: true, force: true });
+    }
+    logger.info(`[StealthBrowser] Reset Indeed session data (${ownedCookies.length} Indeed cookie(s), ${getIndeedSessionResetOrigins().length} origins, ${regionalIndeedIds.length} regional Indeed folder(s) removed)`);
     return {
       success: true,
       platformId: 'indeed',
@@ -1304,6 +1421,7 @@ export async function resetPlatformSession(platformId) {
     if (cdp) await cdp.detach().catch(() => {});
     if (page) await page.close().catch(() => {});
     await closeOwnedBrowserProcess(browser, { label: 'Session-reset browser' });
+    for (const release of releaseRegionalReservations.reverse()) release();
     releaseProfileReservation();
   }
 }
@@ -1315,6 +1433,8 @@ export {
   getLoginAutoCloseWaitReason,
   hasPlatformAuthCookie,
   readPlatformAuthCookieState,
+  readAuthCookieStateThrough,
+  withProfileFolderBrowser,
   isNativeLoginSuccess,
   closeAllAuthWindows,
 } from './browser/authWindows.js';

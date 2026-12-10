@@ -3,7 +3,7 @@ import { ACTIVE_SOURCE_IDS, acceptProviderSearchResults, buildResolvedDescriptio
 import { GOOGLE_APPLY_LINKS_RATE_LIMITED_CODE, buildPhysicalCardWalkPlan, enrichResolvedJobDescriptions, googleApplyLinksRateLimitedWarning, normalizeGoogleApplyOptions, preloadResolvedJobList, selectGoogleApplyUrl, withoutGlassdoorJobPageUrl } from '../browser/manualScraper.js';
 import { JOB_SEARCH_TEST_MODE } from '../../../../../shared/src/utils/jobSourceScope.js';
 import { applyMemberVerdicts, carryUnrunGroups, groupResumeByLocation, indeedGroupEndsResume, memberVerdictStamps, mergeIndeedGroupResults, orphanSoloRunRefusal, readCoordinatorRecoveryState, restampMemberVerdicts } from './coordinatorRecovery.js';
-import { RECENT_INDEED_LOGIN_MS, clearLinkedInCeiling, indeedLoginStamp, jobsTelemetry, linkedInSameIpRetryDecision, linkedinCeiling, rememberLinkedInCeiling } from '../../../../../shared/electron/ipc/jobs/state.js';
+import { RECENT_INDEED_LOGIN_MS, clearLinkedInCeiling, indeedLoginConfirmedAt, jobsTelemetry, linkedInSameIpRetryDecision, linkedinCeiling, rememberLinkedInCeiling, stampIndeedLoginConfirmed } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { admitContinuationProviderWork, assessDescriptionRecoveryCheckpoint, checkpointContinuationBeforeReply, descriptionRecoveryNotReadyWarning, descriptionRecoveryPersistenceWarning, loadDescriptionRecoveryCheckpoint, loadJobAnalysisSnapshot, requireDescriptionRecoveryCheckpointPersisted, requireSavedJobRecoveryCanvas, saveDescriptionRecoverySnapshotIfCurrent, withDescriptionRecoveryLock } from '../../../../../shared/electron/ipc/jobs/analysisStore.js';
 import { boardClosedRetirement, scoreSafeRowsWithBoardClosed } from '../../../../../shared/electron/ipc/officialPostingBoardClosed.js';
 import { canReadFromEmployerPostings, readListingsFromEmployerPostings } from './employerPostingRead.js';
@@ -11,11 +11,11 @@ import { buildJobAnalysisSnapshot } from '../../../../../shared/electron/ipc/job
 import { canPerformJobSourceAction, canWriteJobResolveTelemetry, jobSourceActionAuthorization, nativeChallengeTerminalDisposition, nextResolvePassTrail, recordJobSourceProgress, recordJobSourceResolvePass, recordJobSourceResumeAttempt, recordLinkedinEnrichPass, recordLinkedinResolveAttempt, recordResolveMergeOutcome, recordResumeAttemptTelemetry, recordSourceResolvedAfterGather, summarizeIndeedResumeEnrichment, syncIndeedSessionStatusFromScrape } from '../../../../../shared/electron/ipc/jobs/telemetry.js';
 import { createOfficialPostingRecoveryPassResolver } from '../../../../../shared/electron/ipc/officialPostingService.js';
 import { dedupAgainstHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
-import { effectiveJobSearchWindow, getEgressIp, indeedNativeLoginResumeStateFromManifest, runCooldownProbe } from './collection.js';
+import { effectiveJobSearchWindow, getEgressIp, indeedNativeLoginResumeStateFromManifest, runCooldownProbe, withLinkedInEnrichmentLocks } from './collection.js';
 import { enrichLinkedInDescriptionsBrowser, fetchLinkedInJobs } from '../../extractors/apiExtractors.js';
 import { appendNewSourceRows, linkedInWalkResumePlan, runLinkedInWalkResume } from './linkedInWalkResume.js';
 import { stampPairProvenance } from './coordinatorRun.js';
-import { fetchIndeedListingsBrowser } from '../../extractors/indeedBrowser.js';
+import { fetchIndeedListingsBrowser, indeedHostForLocation } from '../../extractors/indeedBrowser.js';
 import { filterAppliedListings } from '../../../../../shared/src/utils/applicationBundleIdentity.js';
 import { filterJobsByPostedSince } from '../../../../../shared/electron/ipc/jobDateFilter.js';
 import { filterNonEnglishJobsInSlices } from '../../../../../shared/src/utils/jobLanguage.js';
@@ -34,7 +34,36 @@ import { reconcileGlassdoorSalaryFromDescription } from '../../../src/utils/jobS
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { loadCoordinatorHistory, loadSoloSeenHistory, partitionCoordinatorSeen } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
 import { withSharedProfileLock } from '../../../../../shared/electron/ipc/sharedProfileLock.js';
-import { withProfileLock } from '../../../../../shared/electron/ipc/platformProfiles.js';
+import { ensurePlatformProfileWaiting, getPlatformProfileLockSnapshot, withProfileLock } from '../../../../../shared/electron/ipc/platformProfiles.js';
+import { siteWaitProgress } from '../../../../../shared/electron/ipc/scrapeSlots.js';
+import { runInScrapeCall } from '../../../../../shared/electron/ipc/browser/manualScraper/scrapeState.js';
+import { holdManualScraperRun } from '../../../../../shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js';
+import { createSolveSiteRunner, groupRowsBySite, mergeDescriptionRetryResults, readFolderWhenFree, solveSiteFor } from './solveSiteFolder.js';
+
+/**
+ * The site runner of one Solve/Continue request (solveSiteFolder.js): waits for
+ * the site's scrape slot, prepares the site's folder and holds its lock. Its
+ * card beats ("Waiting for <site>", then 'searching') go to the requesting
+ * window and the source trail, never to the pipeline.
+ */
+function solveSiteRunner(event, { nodeId, jobRunId, signal }) {
+  return createSolveSiteRunner({
+    signal,
+    nodeId,
+    jobRunId,
+    emitProgress: (payload) => {
+      const correlated = jobRunId && !payload.jobRunId ? { ...payload, jobRunId } : payload;
+      recordJobSourceProgress(correlated, { updatePipeline: false, expectedNodeId: nodeId });
+      if (!event.sender?.isDestroyed?.()) event.sender?.send?.('job-source-progress', correlated);
+    },
+    prepareFolder: ensurePlatformProfileWaiting,
+    withFolderLock: withProfileLock,
+    // A Solve walks while its Coordinator's browser phase is over: hold the
+    // run so another Coordinator starting does not reset this walk's telemetry.
+    holdRun: holdManualScraperRun,
+    logger,
+  });
+}
 
 /**
  * Mark a source 'done' in the run ledger after a Solve walked every planned
@@ -192,7 +221,16 @@ export function registerRecoveryHandlers(ctx) {
       // A durable Solve from another canvas must not inherit or overwrite the
       // process-local cooldown diagnostics owned by the current canvas.
       const canWriteTelemetry = () => canWriteJobResolveTelemetry(nodeId, jobRunId);
-      return withDescriptionRecoveryLock({ canvasFilePath, nodeId, jobRunId, signal }, () => withSharedProfileLock(async () => {
+      // The Solve walks www.linkedin.com the way the search does, so it holds
+      // LinkedIn's site slot first, then the shared folder (the one lock order):
+      // it never overlaps another Coordinator's LinkedIn walk or enrichment.
+      const linkedInSolveSite = 'www.linkedin.com';
+      const sendSolveSiteBeat = (payload) => {
+        const correlated = jobRunId && !payload.jobRunId ? { ...payload, jobRunId } : payload;
+        recordJobSourceProgress(correlated, { updatePipeline: false, expectedNodeId: nodeId });
+        if (!event.sender?.isDestroyed?.()) event.sender?.send?.('job-source-progress', correlated);
+      };
+      return withDescriptionRecoveryLock({ canvasFilePath, nodeId, jobRunId, signal }, () => withLinkedInEnrichmentLocks(async () => {
       // Pass-start ≈ when the user clicked Solve. Stamped on the enrichment trail
       // so the idle gap before this pass (the cooldown wait) excludes the pass's
       // own multi-minute duration on a clean finish.
@@ -686,7 +724,12 @@ export function registerRecoveryHandlers(ctx) {
       }
 
       return { resolved: false, items: [], nextBlockedUrl: null };
-      }, signal, `job LinkedIn description recovery:${nodeId}`));
+      }, signal, {
+        label: `job LinkedIn description recovery:${nodeId}`,
+        slotOwner: { nodeId, runId: jobRunId, kind: 'coordinator' },
+        onSlotWait: ({ holderOwner }) => sendSolveSiteBeat(siteWaitProgress({ nodeId, sourceId: 'linkedin', host: linkedInSolveSite, holderOwner })),
+        onSlotGranted: () => sendSolveSiteBeat({ nodeId, sourceId: 'linkedin', status: 'searching' }),
+      }));
     }
 
     // Use the source's ordinary list extractor in the visible window.  In
@@ -825,11 +868,14 @@ export function registerRecoveryHandlers(ctx) {
       : [];
     if (pendingApplyRedirectRows.length > 0) {
       const pendingRedirects = pendingApplyRedirectRows.flatMap(row => row.pendingApplyRedirects);
-      const retried = await withSharedProfileLock(
-        () => retryGoogleApplyLinks(pendingRedirects),
-        signal,
-        'Google apply-link retry',
-      );
+      // The reader follows www.google.com redirects in a scrape browser, so it
+      // runs on Google's own folder under Google's site slot and folder lock,
+      // like the Google scrape. Stopped while waiting: nothing was read.
+      const googleSite = solveSiteFor('google', url);
+      const retried = await solveSiteRunner(event, { nodeId, jobRunId, signal })(
+        { sourceId: 'google', host: googleSite.host, label: 'Google apply-link retry' },
+        ({ profileId, userDataDir }) => retryGoogleApplyLinks(pendingRedirects, { signal, profileId, userDataDir }),
+      ) || { links: [], rateLimited: false, read: 0 };
       const resolvedHrefByHref = new Map();
       for (const link of Array.isArray(retried?.links) ? retried.links : []) {
         if (link?.from && link?.to && link.from !== link.to) resolvedHrefByHref.set(link.from, link.to);
@@ -1214,17 +1260,41 @@ export function registerRecoveryHandlers(ctx) {
     let result;
     if (readsEmployerPostings) result = await readRecoveryRowsFromEmployerPostings();
     else try {
-      result = await withSharedProfileLock(() => openCaptchaResolveWindow(
-        url,
-        event.sender,
-        signal,
-        inlineExtractorJS,
-        secondTabUrl || null,
-        inlineItemsPostprocessor,
-        // Auto-Solve: close the window on a check only a person can pass
-        // (which also releases the folder's reservation) instead of waiting.
-        autoSolve === true ? { parkOnHumanCheck: true } : {},
-      ), signal, `job source resolve:${sourceId}`);
+      // The window opens the folder of the site it shows (Glassdoor's,
+      // ZipRecruiter's, Google's own folder; www.glassdoor.ca shares Glassdoor's
+      // unless INFINITE_CANVAS_GLASSDOOR_HOSTS_SEPARATE_SLOTS=1) and reads that site's listings like a scrape does,
+      // so it holds the site's scrape slot, then the folder's lock. A source
+      // without its own folder keeps the shared folder and lock, as before.
+      const resolveSite = solveSiteFor(sourceId, url);
+      // Auto-Solve: close the window on a check only a person can pass
+      // (which also releases the folder's reservation) instead of waiting.
+      const resolveWindowOptions = autoSolve === true ? { parkOnHumanCheck: true } : {};
+      if (resolveSite.profileId === 'shared') {
+        result = await withSharedProfileLock(() => openCaptchaResolveWindow(
+          url,
+          event.sender,
+          signal,
+          inlineExtractorJS,
+          secondTabUrl || null,
+          inlineItemsPostprocessor,
+          resolveWindowOptions,
+        ), signal, `job source resolve:${sourceId}`);
+      } else {
+        result = await solveSiteRunner(event, { nodeId, jobRunId, signal })(
+          { sourceId, host: resolveSite.host, url, label: `job source resolve:${sourceId}` },
+          ({ profileId, userDataDir }) => openCaptchaResolveWindow(
+            url,
+            event.sender,
+            signal,
+            inlineExtractorJS,
+            secondTabUrl || null,
+            inlineItemsPostprocessor,
+            { ...resolveWindowOptions, profileId, userDataDir },
+          ),
+        );
+        // Stopped while waiting for the site: no window was opened.
+        if (!result) return { resolved: false, items: [], nextBlockedUrl: null };
+      }
     } catch (error) {
       // `handleSafe` intentionally preserves this throw as the IPC failure.
       // Still retain the terminal Solve state in the compact source/run receipt:
@@ -1654,7 +1724,22 @@ export function registerRecoveryHandlers(ctx) {
         return { resolved: false, items: [] };
       }
       logger.info(`[Jobs][${nodeId}] Retrying ${retryRows.length} exact Indeed description(s)`);
-      const retried = await withProfileLock('indeed', () => retryIndeedDescriptions(retryRows, signal), signal, 'job Indeed description retry');
+      // Each listing is re-read on its own Indeed site (the host its location
+      // maps to, exactly as the retry builds its URL), so the rows are split by
+      // site: each group holds that site's scrape slot, then its folder's lock,
+      // and opens that folder. A site stopped while waiting gives its rows back
+      // unread.
+      const retryGroups = groupRowsBySite(retryRows, row => indeedHostForLocation(row?.location || ''));
+      const runOnIndeedSite = solveSiteRunner(event, { nodeId, jobRunId, signal });
+      const retryResults = [];
+      for (const group of retryGroups) {
+        if (signal?.aborted) { retryResults.push(null); continue; }
+        retryResults.push(await runOnIndeedSite(
+          { sourceId: 'indeed', host: group.host, label: 'job Indeed description retry' },
+          ({ profileId, userDataDir }) => retryIndeedDescriptions(group.rows, signal, userDataDir, { profileId }),
+        ));
+      }
+      const retried = mergeDescriptionRetryResults(retryGroups, retryResults);
       const retriedItems = Array.isArray(retried.jobs) ? retried.jobs : retryRows;
       repairJobsMojibake(retriedItems);
       normalizeJobsMarkup(retriedItems);
@@ -1749,6 +1834,29 @@ export function registerRecoveryHandlers(ctx) {
     // browser's mock-keychain profile could never read back a login done any
     // other way) and only falls through to the resume once that login is
     // confirmed connected.
+    // The Indeed site (and so the browser folder) this Continue's login or
+    // check belongs to: the challenge page's own site, else the site of the
+    // first location group still owed (the walk that stopped first). With
+    // several sites owed, the login opens that first site's folder; another
+    // site's folder that also has no session shows its own needs-login after
+    // the resume reaches it.
+    // A challenge on a sign-in host (secure.indeed.com) names no site, so the
+    // owed walk's site decides then: a ca.indeed.com walk that was sent to
+    // secure.indeed.com must still sign in to ca.indeed.com's folder.
+    const indeedContinueSite = (() => {
+      const challengeAt = String(effectiveResumeState.challengeUrl || '');
+      const owed = Array.isArray(effectiveResumeState.remainingQueries) ? effectiveResumeState.remainingQueries : [];
+      let owedHost = null;
+      if (owed.length > 0) {
+        const owedIndexes = Array.isArray(effectiveResumeState.queryIndexes) && effectiveResumeState.queryIndexes.length === owed.length
+          ? effectiveResumeState.queryIndexes
+          : owed.map((_query, index) => index);
+        const [firstGroup] = groupResumeByLocation({ queries: owed, startPages: owed.map(() => 0), pageBudgets: null, queryIndexes: owedIndexes }, coordinatorRun.queryLocations);
+        owedHost = indeedHostForLocation(firstGroup?.location || '');
+      }
+      // The first candidate that is one of Indeed's search sites wins.
+      return solveSiteFor('indeed', challengeAt || null, owedHost);
+    })();
     if (effectiveResumeState.mode === 'native-login') {
       // withSharedProfileLock is FIFO, so a second card's "Log in" click queues
       // BEHIND the first one's whole window lifetime — by the time it runs,
@@ -1767,8 +1875,11 @@ export function registerRecoveryHandlers(ctx) {
       // second native login window seconds after the user finished signing in.
       // The trail entry below stays fenced — inside recordResumeAttemptTelemetry,
       // which is the correct layer for it.
-      if (Date.now() - indeedLoginStamp.confirmedAt < RECENT_INDEED_LOGIN_MS) {
-        logger.info(`[Jobs][${nodeId}] Indeed login already completed ${Math.round((Date.now() - indeedLoginStamp.confirmedAt) / 1000)}s ago — resuming without opening a second window`);
+      // Per folder: a login in www.indeed.com's folder says nothing about the
+      // ca.indeed.com copy.
+      const folderLoginAt = indeedLoginConfirmedAt(indeedContinueSite.profileId);
+      if (Date.now() - folderLoginAt < RECENT_INDEED_LOGIN_MS) {
+        logger.info(`[Jobs][${nodeId}] Indeed login already completed ${Math.round((Date.now() - folderLoginAt) / 1000)}s ago — resuming without opening a second window`);
         recordResumeAttempt(sourceId, attemptMode, 'logged-in', 'reused the login completed moments earlier');
         effectiveResumeState = { ...effectiveResumeState, mode: null };
       }
@@ -1779,7 +1890,24 @@ export function registerRecoveryHandlers(ctx) {
     // preflight uses, and a dead one only brings the needs-login card back,
     // which the no-progress rule bounds. A manual press still opens the window.
     if (autoSolve === true && effectiveResumeState.mode === 'native-login') {
-      const cookie = await readPlatformAuthCookieState('indeed').catch(() => ({ known: false, present: false }));
+      // The read opens a Chrome on the folder, so it takes the folder lock: a
+      // walk that holds the lock (another Coordinator's scrape, a Solve) must
+      // not lose its folder to this read before it reserves it. It never waits
+      // for that lock: a held or queued folder reads as not known, and the card
+      // stays parked for the person. The walk's own host is read too (a
+      // ca.indeed.com walk on the shared 'indeed' folder checks ca.indeed.com,
+      // as its scrape preflight does).
+      const cookie = await readFolderWhenFree({
+        profileId: indeedContinueSite.profileId,
+        read: () => readPlatformAuthCookieState('indeed', { profileId: indeedContinueSite.profileId, host: indeedContinueSite.host }),
+        getLockSnapshot: getPlatformProfileLockSnapshot,
+        withFolderLock: withProfileLock,
+        signal,
+        label: 'job Indeed auto-solve cookie read',
+      });
+      if (cookie?.folderBusy) {
+        logger.info(`[Jobs][${nodeId}] Auto-Solve skipped the Indeed session-cookie check: the ${indeedContinueSite.profileId} browser folder is in use by another walk`);
+      }
       if (cookie?.known && cookie.present) {
         logger.info(`[Jobs][${nodeId}] Auto-Solve found Indeed signed in (session cookie present) — resuming without a login window`);
         recordResumeAttempt(sourceId, attemptMode, 'logged-in', 'auto-solve: Indeed session cookie present');
@@ -1802,7 +1930,7 @@ export function registerRecoveryHandlers(ctx) {
         // login adopt this promise while it waits; wrapping it here would hide
         // that entry until after the first window closes and open a redundant
         // sequential login window.
-        loginResult = await runPlatformLoginFlow('indeed', event.sender, { signal });
+        loginResult = await runPlatformLoginFlow('indeed', event.sender, { signal, host: indeedContinueSite.host });
       } catch (error) {
         recordResumeAttempt(sourceId, attemptMode, 'error', error?.message || String(error));
         return {
@@ -1847,7 +1975,7 @@ export function registerRecoveryHandlers(ctx) {
       recordResumeAttempt(sourceId, attemptMode, 'logged-in', loginResult?.reason || 'native login confirmed connected');
       // Unfenced for the same reason as the read above: a shared-profile fact,
       // not telemetry. Do not reintroduce a run fence here.
-      indeedLoginStamp.confirmedAt = Date.now();
+      stampIndeedLoginConfirmed(indeedContinueSite.profileId);
       nativeWindowSettled = true;
       effectiveResumeState = { ...effectiveResumeState, mode: null };
     }
@@ -1862,7 +1990,12 @@ export function registerRecoveryHandlers(ctx) {
       try {
         // Keep the Indeed browser queue exclusive while real Chrome owns
         // Indeed's own profile folder; the helper itself transfers/resolves the reservation.
-        nativeResult = await withProfileLock('indeed', () => openNativeIndeedChallengeWindow(challengeUrl, event.sender, { challengeObserved: true, signal }), signal, 'job Indeed native challenge');
+        // The check is a person's, not a scrape, so it takes no site slot (the
+        // resume scrape below does). It holds the challenged site's folder lock;
+        // the window adds its app bundle's native-window lock.
+        const challengeFolderId = indeedContinueSite.profileId;
+        await ensurePlatformProfileWaiting(challengeFolderId, signal, 'job Indeed native challenge folder seed');
+        nativeResult = await withProfileLock(challengeFolderId, () => openNativeIndeedChallengeWindow(challengeUrl, event.sender, { challengeObserved: true, signal, profileId: challengeFolderId }), signal, 'job Indeed native challenge');
       } catch (error) {
         recordResumeAttempt(sourceId, attemptMode, 'error', error?.message || String(error), { nativeResult: 'launch-error' });
         return {
@@ -1980,39 +2113,54 @@ export function registerRecoveryHandlers(ctx) {
     logger.info(`[Jobs][${nodeId}] Resuming Indeed: ${remainingQueries.length} remaining queries from pages [${resumeStartPages.map(page => page + 1).join(', ')}] (location=${location || 'per pair'})`);
     // Pairs each row's group could have come from, for the member cap and stamps.
     const rowPairs = new Map();
-    // Indeed's own profile lock — a "Continue" click could land while a full
-    // search is still scraping Indeed; serialize this Indeed browser against
-    // it. Indeed no longer queues behind the other sources' shared lock.
-    const result = await withProfileLock('indeed', async () => {
-        const groups = groupResumeByLocation({
-          queries: remainingQueries, startPages: resumeStartPages, pageBudgets: resumePageBudgets, queryIndexes: resumeQueryIndexes,
-        }, coordinatorRun.queryLocations);
-        const results = [];
-        for (let g = 0; g < groups.length; g++) {
-          const group = groups[g];
-          const groupResult = await fetchIndeedListingsBrowser(
-            group.queries, signal, ageDays, null, null, group.startPages, null, group.location,
-            normalizedCollectionLimits, group.pageBudgets, true, group.queryIndexes, activeSearchWindow.startTimestamp,
-          );
-          for (const item of Array.isArray(groupResult?.items) ? groupResult.items : []) {
-            // A listing several location groups return belongs to every group's pairs.
-            const pairKey = sourceJobKey({ ...item, source: sourceId });
-            rowPairs.set(pairKey, [...new Set([...(rowPairs.get(pairKey) || []), ...group.queryIndexes])]);
-          }
-          if (indeedGroupEndsResume(groupResult) && g < groups.length - 1) {
-            results.push({ ...groupResult, warning: carryUnrunGroups(groupResult.warning, groups.slice(g + 1)) });
-            break;
-          }
-          results.push(groupResult);
-        }
-        return mergeIndeedGroupResults(results);
-      }, signal, 'job Indeed resume scrape');
-    // Observation of the session this resumed scrape actually ran with (see
-    // BUG 3/4), plus BUG 5's cache truth check — a warning proving the
-    // session is dead must downgrade the cached "connected" status.
-    await syncIndeedSessionStatusFromScrape(result?.sessionDiagnostics, result?.warning, {
-      telemetryOwnership: { nodeId, jobRunId },
-    });
+    // Each location group walks its own Indeed site (the host its location
+    // maps to), so it holds that site's scrape slot, then that site's browser
+    // folder lock, and scrapes in that folder: a "Continue" never overlaps
+    // another Coordinator's scrape of the same site, and never walks
+    // ca.indeed.com in www.indeed.com's folder. Groups run one after another;
+    // a group is released before the next one waits, so no slot is nested.
+    const runOnIndeedSite = solveSiteRunner(event, { nodeId, jobRunId, signal });
+    const groups = groupResumeByLocation({
+      queries: remainingQueries, startPages: resumeStartPages, pageBudgets: resumePageBudgets, queryIndexes: resumeQueryIndexes,
+    }, coordinatorRun.queryLocations);
+    const results = [];
+    for (let g = 0; g < groups.length; g++) {
+      const group = groups[g];
+      const groupSite = solveSiteFor('indeed', indeedHostForLocation(group.location || ''));
+      const groupResult = await runOnIndeedSite({ sourceId: 'indeed', host: groupSite.host, label: 'job Indeed resume scrape' }, async ({ profileId, userDataDir }) => {
+        const walked = await runInScrapeCall({
+          runId: jobRunId, nodeId, sourceId: 'indeed', hostKey: `indeed@${groupSite.host}`, visitedSourceIds: ['indeed'],
+        }, () => fetchIndeedListingsBrowser(
+          group.queries, signal, ageDays, userDataDir, null, group.startPages, null, group.location,
+          normalizedCollectionLimits, group.pageBudgets, true, group.queryIndexes, activeSearchWindow.startTimestamp,
+          null, null, null, null, null, null, profileId,
+        ));
+        // Observation of the session this resumed scrape actually ran with (see
+        // BUG 3/4), plus BUG 5's cache truth check — a warning proving the
+        // session is dead must downgrade the cached "connected" status. Kept
+        // per folder: a regional folder's verdict stays on that folder.
+        await syncIndeedSessionStatusFromScrape(walked?.sessionDiagnostics, walked?.warning, {
+          telemetryOwnership: { nodeId, jobRunId },
+          profileId,
+        });
+        return walked;
+      });
+      // Stopped while waiting for the site: the remaining groups are not walked.
+      if (!groupResult) break;
+      for (const item of Array.isArray(groupResult?.items) ? groupResult.items : []) {
+        // A listing several location groups return belongs to every group's pairs.
+        const pairKey = sourceJobKey({ ...item, source: sourceId });
+        rowPairs.set(pairKey, [...new Set([...(rowPairs.get(pairKey) || []), ...group.queryIndexes])]);
+      }
+      if (indeedGroupEndsResume(groupResult) && g < groups.length - 1) {
+        results.push({ ...groupResult, warning: carryUnrunGroups(groupResult.warning, groups.slice(g + 1)) });
+        break;
+      }
+      results.push(groupResult);
+    }
+    const result = mergeIndeedGroupResults(results);
+    // Stopped before any site was granted: nothing was walked, nothing to report.
+    if (!result && signal?.aborted) return { resolved: false, items: [] };
     const extracted = Array.isArray(result?.items) ? result.items.map(j => ({ ...j, source: sourceId })) : [];
     // Raw source-returned rows stay distinct from the subset that clears the
     // history/description gates below. This value is also returned to the

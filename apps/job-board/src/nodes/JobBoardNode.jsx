@@ -31,7 +31,7 @@ import { beginOfficialPostingPreparation, getOfficialPostingPreparation } from '
 import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { logJobTreeRelayout } from '../../../../shared/src/utils/jobTreeRelayoutLog';
 import { JOB_COMPENSATION_METHOD_VERSION, jobBoardSalaryNeedsRefresh } from '../../../../shared/src/utils/jobCompensationVersion';
-import { countShowableBoardCards, hubCardFilter, isBoardCardShowable, isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard, jobCardClosedAtMostOfficialSource } from '../../../../shared/src/utils/jobCardFilters';
+import { countBoardCardsBelowFloor, countShowableBoardCards, hubCardFilter, isBoardCardShowable, isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard, jobCardClosedAtMostOfficialSource } from '../../../../shared/src/utils/jobCardFilters';
 import { buildJobTreeNodes, computeJobTreeView } from '../../../../shared/src/nodes/jobsearch/buildJobTree';
 import {
   createPrefixedManualAiRunId,
@@ -520,6 +520,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     .filter(node => node.type === 'jobcard' && node.data?.hubId === id && jobCardClosedAtMostOfficialSource(node.data))
     .map(node => `${node.id}\t${node.data?.source || ''}`).join('\n'), [id]));
   const closedCardCount = closedCardIds ? closedCardIds.split('\n').length : 0;
+  const belowFloorCardCount = useStore(useCallback(store => countBoardCardsBelowFloor(store.nodes, id), [id]));
   const connectedSig = useStore(
     useCallback((s) => {
       const ids = new Set();
@@ -1848,6 +1849,12 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // An answer overtaken by a newer one is dropped.
       if (stopped || !state?.success || order < applied) return;
       applied = order;
+      // Coordinator members' match-tab colours, kept on the Board so its cards
+      // read them and a restart shows the same tabs before the first answer.
+      if (state.matchTabMembers && typeof state.matchTabMembers === 'object') {
+        const nextTabs = JSON.stringify(state.matchTabMembers);
+        if (JSON.stringify(getNode(id)?.data?.matchTabMembers || {}) !== nextTabs) updateGlobal(id, { matchTabMembers: state.matchTabMembers });
+      }
       setIntakeCapacity(state.capacity);
       setIntakeSiblingTextPending(state.siblingTextPending === true);
       if (!state.unchanged) {
@@ -1968,7 +1975,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       stopped = true; if (timer) clearTimeout(timer); setIntakeBacklog(false); setIntakeChecking(false); setIntakeSiblingTextPending(false);
       if (intakeRefreshRef.current === poll) intakeRefreshRef.current = null;
     };
-  }, [appPaused, boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, deletedNotHeldByCards, getNode, getNodes, id, intakeStreamKey, setIntakeCapacity]);
+  }, [appPaused, boardCareerSnapshotIdForIntake, canvasFilePath, data.locked, deletedNotHeldByCards, getNode, getNodes, id, intakeStreamKey, setIntakeCapacity, updateGlobal]);
   // While the Board reads nothing, its member boxes say their listings wait, not where the search is.
   const intakeStopped = intakeCapacity?.stopped === true;
   const streamStatusModules = useMemo(
@@ -4125,6 +4132,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           brokenSourceNotices={brokenSourceNotices ? brokenSourceNotices.split('\n') : []}
           resultCount={data.resultCount}
           closedCardCount={closedCardCount}
+          belowFloorCardCount={belowFloorCardCount}
           moduleCount={data.moduleCount}
           totalIncoming={data.mergeStats?.totalIncoming || 0}
           duplicatesRemoved={data.mergeStats?.duplicatesRemoved || 0}

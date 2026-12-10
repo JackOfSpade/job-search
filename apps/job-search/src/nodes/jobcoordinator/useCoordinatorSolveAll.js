@@ -4,8 +4,9 @@
  * the DOM ack/done protocol and waiting for the card to report back.
  *
  * Copied from the Job Search card's driver. It deliberately owns NO lane lease:
- * each card takes the shared 'job-search' lane for its own Solve, and a lane has
- * one holder, so a lease held across these awaits would deadlock on the first card.
+ * each card takes its own Solve lane (for a Coordinator's card, the lane of its
+ * job site, 'job-source:<sourceId>@<host>'; see jobSourceSolveLane), and a lane
+ * has one holder, so a lease held across these awaits could deadlock on a card.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isJobWorkflowDeletionPending } from '../../../../../shared/src/utils/nodeDeletionLifecycle';

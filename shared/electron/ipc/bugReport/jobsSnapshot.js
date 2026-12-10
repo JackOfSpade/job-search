@@ -25,6 +25,7 @@ import { buildApplicationOutputMarkdown } from './applicationOutput.js';
 import * as jobListingStreamModule from '../jobListingStream.js';
 import { bigQueryTimings } from '../../bigquery/bigQueryTimings.js';
 import { boardCapacityReportLine } from './boardCapacityLines.js';
+import { scopeBrowserScrapeToReport } from './scrapeSlotLines.js';
 import { boardIntakeBacklogTerm, boardIntakeExtraTerms } from './boardIntakeLines.js';
 import { classifyUnparseableSalary, hasMojibake, mojibakeExcerpt } from './jobQualityChecks.js';
 // The real annualizer the app buckets jobs with (JobSearchNode's Job Tree +
@@ -5773,7 +5774,18 @@ export function listingStreamWriteStateLine(getState = jobListingStreamModule.jo
   const queued = Number.isFinite(state?.queued) ? Math.max(0, Math.round(state.queued)) : null;
   if (queued === null) return [];
   const since = Number.isFinite(state?.waitingSince) ? ` · waiting on BigQuery since ${utcClock(state.waitingSince, false)}` : ' · not waiting on BigQuery';
-  return [`- Listing stream writes: ${queued} queued${since}`];
+  // Per stream, so with several Coordinators writing at once the blocked one
+  // is named (by its module's digest; a step of no one stream says so).
+  const streams = (Array.isArray(state?.byStream) ? state.byStream : [])
+    .filter(entry => entry && (Number(entry.queued) > 0 || Number.isFinite(entry.waitingSince)))
+    .slice(0, 8)
+    .map((entry) => {
+      const who = typeof entry.stream === 'string' && /^#[0-9a-f]{10}$/u.test(entry.stream) ? `stream of module ${entry.stream}` : 'not one stream (whole-root step)';
+      const count = Number.isFinite(entry.queued) ? Math.max(0, Math.round(entry.queued)) : 0;
+      const wait = Number.isFinite(entry.waitingSince) ? ` · waiting on BigQuery since ${utcClock(entry.waitingSince, false)}` : '';
+      return `  - ${who}: ${count} queued${wait}`;
+    });
+  return [`- Listing stream writes: ${queued} queued${since}`, ...streams];
 }
 
 export function formatPipelineState(pipeline = {}) {
@@ -5870,6 +5882,11 @@ export function manualAiBoardProgressForNode(nodes, nodeId) {
     return bits.join(' · ');
   }).join(' | ');
 }
+
+// IPC channels whose handlers never receive a workflow run id. The Board's
+// intake step passes no manualAiRunId (its pause is app-wide, cause
+// user-paused-board), so its receipts cannot have a run scope to miss.
+const RUN_SCOPE_NOT_APPLICABLE_CHANNELS = new Set(['board-intake-step']);
 
 /**
  * Bounded process-local receipt for manual job-AI work. It deliberately names
@@ -6037,10 +6054,15 @@ export function buildNonApiAiHandoffLifecycleMarkdown(currentNodeIds, reportWind
     // when this handoff retained its exact workflow run scope. Report that
     // boolean fact, never the opaque run identifier itself, so a report can
     // distinguish a missing IPC propagation from a stale/mismatched owner.
+    // Channels listed in RUN_SCOPE_NOT_APPLICABLE_CHANNELS never carry a run
+    // id (the Board's intake pauses app-wide), so "missing" there would read
+    // as a propagation defect the report cannot back up.
     const workflowRunScope = typeof boardDiagnosticValue(item, 'runId') === 'string'
       && boardDiagnosticValue(item, 'runId').trim()
       ? 'present'
-      : 'missing';
+      : RUN_SCOPE_NOT_APPLICABLE_CHANNELS.has(channel)
+        ? 'not applicable (this channel never carries a run id; the Board pauses app-wide)'
+        : 'missing';
     const workflowScope = ` · workflow run scope ${workflowRunScope}`;
     const boardProgress = manualAiBoardProgressForNode(nodes, nodeId);
     const orchestration = boardProgress ? ` · ${boardProgress}` : '';
@@ -6666,6 +6688,15 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
   if (!t) t = {};
   let browserScrape = null;
   try { browserScrape = getManualScraperTelemetry(); } catch { /* scraper may not be loaded */ }
+  // Several Coordinators can scrape at once: keep only the reported hub's runs
+  // (or, with several hubs in the report, only this report's hubs), so this
+  // section never shows another Coordinator's walk, pause or console rows.
+  try {
+    browserScrape = scopeBrowserScrapeToReport(browserScrape, {
+      hubNodeId: typeof t?.nodeId === 'string' && t.nodeId ? t.nodeId : null,
+      reportNodeIds: telemetryOwners instanceof Set ? [...telemetryOwners] : (Array.isArray(telemetryOwners) ? telemetryOwners : []),
+    });
+  } catch { /* keep the unscoped snapshot */ }
   // recordManualScraperTelemetry writes an ORIGIN_PHASES row to BOTH the 30-slot
   // `events` recency ring and the longer-lived `origins` ring. The three sections
   // below filtered `events` only, so a long walk evicted them and the sections
@@ -6793,10 +6824,19 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
       if (nodeId) lines.push(`- Career compilation owner: \`${reportCorrelationDigest(nodeId)}\``);
       lines.push(`- ${outcomes[cache.outcome] || cache.outcome || 'unknown'} · ${cache.fileCount || 0} file(s) · fingerprint \`${cache.fingerprint || 'unknown'}\`${ago(cache.ts)}`);
       const progress = cache.progress;
+      // A hit or a publish is stamped (cache.ts) only after its last stage
+      // returned, so a stage recorded no later than that stamp is known to have
+      // finished. Say so instead of leaving it to read as a compile that may be
+      // stuck in that stage.
+      const stageFinished = ['hit', 'published'].includes(cache.outcome)
+        && Number.isFinite(Number(cache.ts)) && Number.isFinite(Number(progress?.updatedAt))
+        && !(Number(progress.updatedAt) > Number(cache.ts));
       if (['reading', 'compiling', 'auditing', 'repairing', 'saving', 'cleaning'].includes(progress?.phase)) {
         const counts = Number.isFinite(progress.completed) && Number.isFinite(progress.total)
           ? ` · ${progress.completed}/${progress.total} phase work items returned` : '';
-        lines.push(`- Last reported compilation stage: ${progress.phase}${counts}${Number.isFinite(progress.round) ? ` · round ${progress.round}` : ''}${ago(progress.updatedAt)} (stage observation, not proof of a live task).`);
+        lines.push(stageFinished
+          ? `- Final compilation stage: ${progress.phase}${counts}${Number.isFinite(progress.round) ? ` · round ${progress.round}` : ''} — finished (${cache.outcome}).`
+          : `- Last reported compilation stage: ${progress.phase}${counts}${Number.isFinite(progress.round) ? ` · round ${progress.round}` : ''}${ago(progress.updatedAt)} (stage observation, not proof of a live task).`);
       }
       // Only present on a parse that actually ran pass 1 (a cache hit never sets
       // them), which is why this reads the counts rather than assuming a split.
@@ -6949,14 +6989,21 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
           // No terminal status and no dispatch time is usually a source queued
           // behind another one. A few paths start a source without recording a
           // dispatch, so the line says what is recorded, not that it is idle.
+          // A dispatched source of a run that has since stopped is not active:
+          // say what is recorded (dispatched, no terminal status) and that the
+          // run stopped, without claiming why the source never finished.
+          const stoppedLabel = stoppedPhase === 'paused-by-user' ? 'paused by you' : stoppedPhase;
+          const ofStoppedRun = !!stoppedRunId && record?.runId === stoppedRunId;
           const terminal = record?.terminalStatus
             ? ` → ${record.terminalStatus}`
             : record?.dispatchedAt
-              ? ' → active/unknown'
-              : stoppedRunId && record?.runId === stoppedRunId
+              ? (ofStoppedRun
+                ? ` → dispatched; no terminal status recorded before the run stopped (${stoppedLabel})`
+                : ' → active/unknown')
+              : ofStoppedRun
                 ? (stoppedBeforeDispatch
-                  ? ` → stopped before any source was dispatched (run ${stoppedPhase === 'paused-by-user' ? 'paused by you' : stoppedPhase})`
-                  : ` → not dispatched before the run stopped (${stoppedPhase === 'paused-by-user' ? 'paused by you' : stoppedPhase})`)
+                  ? ` → stopped before any source was dispatched (run ${stoppedLabel})`
+                  : ` → not dispatched before the run stopped (${stoppedLabel})`)
                 : ' → no dispatch recorded (queued behind another source, or started on a path that records none)';
           const throttle = record?.throttle || record?.warning;
           const warningText = throttle
@@ -8482,6 +8529,10 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
 
   if (hasBrowserScrape) {
     lines.push('\n### Active Browser Scrape');
+    const omittedRuns = Math.max(0, Math.floor(Number(browserScrape.omittedRuns) || 0));
+    if (omittedRuns > 0) {
+      lines.push(`- ${omittedRuns} other job run${omittedRuns === 1 ? '' : 's'} (another Coordinator or Job Search, not this report's) also wrote browser-scrape telemetry; ${omittedRuns === 1 ? 'its' : 'their'} rows are left out below. Busy sites and who holds them: Scrape Slots and Browser Folders.`);
+    }
     if (browserScrape.beat?.tabLayout === 'results-and-details') {
       lines.push('- Tab roles: one collector · results tab parked · job-detail tab active · detail requests run one at a time. Open site pages may still make their own background requests.');
     }
@@ -8606,7 +8657,9 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
     // The lines above describe the SHARED flat record, which can only name one
     // platform at a time. When two platforms scrape at once, name each one: its
     // own Chrome, its own beat and its own pause state, so a paused Indeed walk
-    // is not read as a hung ZipRecruiter (or vice versa).
+    // is not read as a hung ZipRecruiter (or vice versa). With several
+    // Coordinators in one report, there is one line per active run and site,
+    // named by the site's host and the run's digests.
     {
       const INACTIVE_PHASES = new Set(['idle', 'finished', 'aborted', 'disabled']);
       const bySource = browserScrape?.bySource && typeof browserScrape.bySource === 'object' ? browserScrape.bySource : {};
@@ -8617,7 +8670,17 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
       if (concurrent.length >= 2) {
         for (const [sourceId, slot] of concurrent) {
           const srcBrowser = slot.browser;
-          const label = slot.beat?.srcName || slot.active?.srcName || sourceId;
+          // A job run's slot is keyed '<runId>|<source>@<host>': name it by its
+          // site and the run's digests, never the raw key.
+          // The snapshot's slots carry no sourceId field, so a run's platform
+          // comes from the key's '<source>@<host>' part.
+          const keySource = String(sourceId).split('|').pop().split('@')[0];
+          const name = slot.beat?.srcName || slot.active?.srcName || (slot.runId ? (/^[a-z][a-z0-9-]{0,39}$/u.test(keySource) ? keySource : 'source') : sourceId);
+          const site = typeof slot.host === 'string' && /^[a-z0-9.-]{1,253}$/u.test(slot.host) ? ` (${slot.host})` : '';
+          const run = slot.runId
+            ? ` · module ${reportCorrelationDigest(String(slot.nodeId || ''), 'not recorded')} run ${reportCorrelationDigest(String(slot.runId))}`
+            : '';
+          const label = `${name}${site}${run}`;
           const browserBits = [
             srcBrowser ? (srcBrowser.running ? 'running' : 'closed') : 'no Chrome recorded',
             srcBrowser ? 'Chrome' : null,
@@ -8629,6 +8692,13 @@ export function buildJobsPipelineSnapshot(currentNodeIds, reportWindowId, canvas
           const bits = [browserBits, `beat ${beatAge}`, slot.paused === true ? 'paused' : 'not paused'];
           if (slot.inFlight) {
             bits.push(`awaiting an operation for ${compactElapsedDuration(Math.max(0, Date.now() - (slot.inFlight.since || Date.now())))}`);
+          }
+          if (typeof slot.active?.phase === 'string' && /^[a-z][a-z0-9-]{0,47}$/u.test(slot.active.phase)) {
+            const where = [
+              slot.active.queryIndex && slot.active.queryTotal ? `query ${slot.active.queryIndex}/${slot.active.queryTotal}` : null,
+              slot.active.pageNum ? `page ${slot.active.pageNum}` : null,
+            ].filter(Boolean).join(' ');
+            bits.push(`phase ${slot.active.phase}${where ? ` (${where})` : ''}`);
           }
           lines.push(`- Platform ${label}: ${bits.join(' · ')}`);
         }

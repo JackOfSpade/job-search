@@ -103,14 +103,41 @@ export default [
     },
   },
   {
-    name: 'indeed own profile: the browser-source phase runs Indeed beside the other sources under its own lock',
+    name: 'indeed own profile: a description retry named for a regional Indeed folder launches there',
+    run: () => withTempRoot(async (root) => {
+      __setPlatformProfileBaseDirForTests(root);
+      const sharedDir = path.join(root, 'browser-data');
+      const indeedDir = path.join(root, 'browser-data-indeed');
+      const caDir = path.join(root, 'browser-data-indeed-ca.indeed.com');
+      await fs.mkdir(sharedDir, { recursive: true });
+      await fs.writeFile(path.join(sharedDir, 'Local State'), '{}');
+      await seedPlatformProfileDir({ sourceDir: sharedDir, targetDir: indeedDir });
+      await seedPlatformProfileDir({ sourceDir: indeedDir, targetDir: caDir });
+      const { runtime, launches } = retryRuntime({ profileId: 'indeed@ca.indeed.com' });
+      await retryIndeedJobDescriptions([retryRow()], null, null, runtime);
+      assert.equal(launches.length, 1);
+      assert.equal(launches[0].userDataDir, caDir, 'the regional folder is the one launched');
+    }),
+  },
+  {
+    name: 'indeed own profile: the browser-source phase runs every site group through the site-group runner',
     run: async () => {
       const source = await fs.readFile(new URL('apps/job-search/electron/ipc/jobs/searchHandlers.js', REPO_ROOT), 'utf8');
       const phase = browserSourcesSlice(source);
       for (const needle of [
-        "withProfileLock('indeed'", 'Promise.allSettled(', 'INFINITE_CANVAS_SEQUENTIAL_BROWSER_SOURCES',
-        "ensurePlatformProfile('indeed', { sharedLockHeld: true })", 'pipelineAbort.abort(',
+        'createSiteGroupRunner({', 'withSiteSlotAndFolder(', 'prepareFolder: ensurePlatformProfileWaiting',
+        'withFolderLock: withProfileLock', 'sequential: sequentialBrowserSources',
+        'groupIndeedPlanByHost(plan, indeedHostOfQuery)', 'groupTasksByHost(sid, sourceTasks)', 'runIndeed(group.plan,',
+        'INFINITE_CANVAS_SEQUENTIAL_BROWSER_SOURCES', 'pipelineAbort.abort(',
+        'resetManualSolveTracking(activeRunId)',
       ]) assert.ok(phase.includes(needle), `the browser-source phase contains ${needle}`);
+      // The slot-then-folder order and sibling abort are exercised by
+      // scripts/tests/coordinator-parallel-dispatch.js against the real slots.
+      // No run holds the shared folder around its whole browser phase any more,
+      // and Indeed no longer seeds under a shared hold it does not have.
+      assert.ok(!phase.includes('sharedLockHeld: true'), 'no seeding under an outer shared hold');
+      assert.ok(!phase.includes('withSharedProfileLock'), 'the browser phase takes no shared-folder lock');
+      assert.ok(!phase.includes('resetManualScraperDiagnostics'), 'no process-wide diagnostics reset at a run start');
       assert.ok(!phase.includes('for (let i = 0; i < browserOrder.length; i++)'), 'the single sequential loop over every browser source is gone');
     },
   },

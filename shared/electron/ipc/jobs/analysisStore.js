@@ -4,7 +4,7 @@ import crypto from 'crypto';
 import { MAX_JOB_ANALYSIS_ARTIFACT_BYTES, assertJobAnalysisArtifactSize } from '../jobAnalysisArtifactLimits.js';
 import { checkpointJobContinuationResult, clearJobContinuations, listJobContinuations, pauseJobContinuations, publishJobContinuationParentUpdate, validateJobContinuationAuthority } from '../jobContinuation.js';
 import { claimJobAnalysisOperationAuthority, currentJobAnalysisOperationAuthority, jobAnalysisOperationAuthorityReceipt, publishedJobAnalysisOperationAuthority, retireJobAnalysisOperationPublication, withCurrentJobAnalysisOperationAuthority } from '../jobAnalysisOperationAuthorityStore.js';
-import { clearRunWithResult, readRunState, sanitizeJobRunCollectionDiagnostics } from '../jobRunStaging.js';
+import { clearRunWithResult, readRunManifest, sanitizeJobRunCollectionDiagnostics } from '../jobRunStaging.js';
 import { getCurrentIpcRequestContext, isAppQuitPauseReason } from '../ipcUtils.js';
 import { getJobAnalysisPaths, getJobDescriptionRecoveryCheckpointPath, getJobDescriptionRecoveryCheckpointPrefix, snapshotOwnedByCanvas } from '../jobAnalysisPaths.js';
 import { recordJobAnalysisRecoveryLifecycle } from '../jobAnalysisRecoveryLifecycle.js';
@@ -1116,7 +1116,7 @@ async function attachCollectionEvidence(snapshot, jsonPath) {
   if (!snapshot?.runId || !snapshot.canvasFilePath) return snapshot;
   let manifest = null;
   try {
-    manifest = (await readRunState(snapshot.canvasFilePath, Date.now(), { nodeId: jobAnalysisSnapshotOwner(snapshot) }))?.manifest || null;
+    manifest = (await readRunManifest(snapshot.canvasFilePath, Date.now(), { nodeId: jobAnalysisSnapshotOwner(snapshot) }))?.manifest || null;
   } catch { /* a missing or foreign manifest supplies nothing */ }
   let evidence = collectionEvidenceForSnapshot(snapshot, manifest);
   if (!evidence) {
@@ -2927,7 +2927,7 @@ export async function assessDescriptionRecoveryCheckpoint({ snapshot, origin, no
   // Production Solve always binds to the exact manifest pin + host receipt.
   // There is no legacy fallback here: an old parseable checkpoint is not an
   // authority to resume live enrichment after a career/operation change.
-  const state = await readRunState(canvasFilePath, Date.now(), { nodeId });
+  const state = await readRunManifest(canvasFilePath, Date.now(), { nodeId });
   const careerSnapshotId = normalizeCareerSnapshotIdentifier(state?.manifest?.inputs?.careerSnapshotId);
   const operationAuthority = jobAnalysisOperationAuthorityReceipt(state?.manifest?.inputs?.operationAuthority);
   if (!careerSnapshotId || !operationAuthority) return { ok: false, reason: 'manifest-operation-authority-missing' };

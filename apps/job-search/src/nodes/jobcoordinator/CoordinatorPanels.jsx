@@ -6,6 +6,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { buildSavingsView } from './savingsView';
 import { STOPPING_STATUS_TEXT } from './runStatusView';
 import { Layers, ShieldAlert, Square, Play, FastForward } from 'lucide-react';
+import { LiveCareerCompilationProgress } from '../../../../../shared/src/components/CareerCompilationProgress';
+import { careerChangeReasonText, careerLastCompileText } from '../../../../../shared/src/utils/jobCoordinatorCareer';
 
 const stop = (event) => event.stopPropagation();
 
@@ -244,5 +246,107 @@ export function SavingsPanel({ savings, memberLabels }) {
         </ul>
       )}
     </section>
+  );
+}
+
+/**
+ * The Coordinator's one career-data input: what it holds, and the drop / choose /
+ * clear controls. Every connected Job Search uses this career data.
+ */
+export function CareerPanel({ nodeId = null, career, locked, changeRefusal, replacedNote, sourceNote = '', onChooseFiles, onRetry, onClear, onDismissNote }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return undefined;
+    const timer = setTimeout(() => setArmed(false), 4000);
+    return () => clearTimeout(timer);
+  }, [armed]);
+  const record = career.record;
+  const files = Array.isArray(record?.fileNames) ? record.fileNames : [];
+  const filesText = files.length > 0 ? `${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}` : '';
+  const canChange = !locked && !changeRefusal;
+  // Choosing files works like a drop: it replaces the career data, or waits for a running search to end.
+  const chooseFiles = (label, className) => (
+    <label className={`nodrag cursor-pointer rounded-full border border-blue-500/20 bg-blue-500/10 text-blue-200 hover:bg-blue-500/20 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-45 ${className}`} onPointerDown={stop} title="Choose every career file at once: they become the whole career data">
+      {label}
+      <input
+        type="file"
+        multiple
+        accept=".txt,.md,text/plain,text/markdown"
+        className="sr-only"
+        disabled={locked}
+        onChange={(event) => { const list = event.target.files; onChooseFiles(list); event.target.value = ''; }}
+      />
+    </label>
+  );
+  const lastChange = record?.lastChange?.reasons ? careerChangeReasonText(record.lastChange.reasons) : '';
+  const reuseText = careerLastCompileText(record?.lastCompile);
+  const compileRunId = record?.compilation?.manualAiRunId || null;
+  const clearButton = (
+    <button
+      type="button"
+      className={`nodrag rounded-full border px-2.5 py-0.5 text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${armed ? 'border-amber-400/40 bg-amber-500/25 text-amber-100' : 'border-white/10 bg-white/5 text-white/45 hover:bg-white/10'}`}
+      onPointerDown={stop}
+      onClick={(event) => { event.stopPropagation(); if (armed) { setArmed(false); onClear(); } else setArmed(true); }}
+      disabled={!canChange}
+      title={changeRefusal || 'Clear this career data from the Coordinator and its Job Searches; search settings and scan history are kept'}
+    >
+      {armed ? 'Click again to clear career data' : 'Clear career data'}
+    </button>
+  );
+  return (
+    <div className="mx-3 mt-2 rounded border border-white/10 bg-white/[0.03] px-2 py-1.5 text-[10px] text-white/55" aria-label="Career data">
+      {career.state === 'none' && (
+        <div className="flex flex-col items-center gap-1 text-center">
+          <p className="text-white/60">Drop your career files here</p>
+          <p className="text-white/30">.txt or .md résumé, portfolio and project notes, from Finder or from documents on this canvas. Drop them all together: one drop is the whole career data, and a later drop replaces it. Every connected Job Search uses them, and they are recompiled when the files change.</p>
+          {chooseFiles('Choose files from Mac', 'mt-0.5 px-3 py-0.5')}
+        </div>
+      )}
+      {career.state === 'compiling' && (
+        <div className="flex flex-col items-center gap-1 text-center">
+          <p role="status">{career.interrupted ? 'Compiling stopped when the app closed' : lastChange ? `Recompiling career files (${lastChange})…` : 'Compiling career files…'}</p>
+          {filesText && <p className="text-white/30">{filesText}</p>}
+          {!career.interrupted && nodeId && compileRunId && (
+            <div className="w-full text-left"><LiveCareerCompilationProgress nodeId={nodeId} runId={compileRunId} /></div>
+          )}
+          <div className="flex gap-1.5">
+            {career.interrupted && (
+              <button type="button" className="nodrag rounded-full border border-blue-500/20 bg-blue-500/10 px-2.5 py-0.5 text-blue-200 hover:bg-blue-500/20 disabled:opacity-45" onPointerDown={stop} onClick={(event) => { event.stopPropagation(); onRetry(); }} disabled={locked}>Continue compiling</button>
+            )}
+            {clearButton}
+          </div>
+        </div>
+      )}
+      {career.state === 'failed' && (
+        <div className="flex flex-col items-center gap-1 text-center">
+          <p className="text-red-300/70">Career compilation failed{record?.error ? `: ${record.error}` : '.'}</p>
+          <div className="flex gap-1.5">
+            <button type="button" className="nodrag rounded-full border border-blue-500/20 bg-blue-500/10 px-2.5 py-0.5 text-blue-200 hover:bg-blue-500/20 disabled:opacity-45" onPointerDown={stop} onClick={(event) => { event.stopPropagation(); onRetry(); }} disabled={locked}>Retry</button>
+            {clearButton}
+          </div>
+        </div>
+      )}
+      {career.state === 'approved' && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 truncate" title={files.join(', ')}>
+            Career data{record?.source === 'member' ? ' (from a Job Search)' : ''}: {filesText || `snapshot ${String(record?.snapshotId || '').slice(0, 8)}`}
+          </span>
+          <div className="flex shrink-0 gap-1.5">
+            {chooseFiles('Replace…', 'px-2.5 py-0.5')}
+            {clearButton}
+          </div>
+        </div>
+      )}
+      {career.state === 'approved' && (lastChange || reuseText) && (
+        <p className="mt-0.5 text-white/35">{lastChange ? `Recompiled: ${lastChange}` : 'Compiled'}{reuseText ? ` · ${reuseText}` : ''}</p>
+      )}
+      {sourceNote && <p className="mt-1 leading-snug text-amber-200/70" role="status">{sourceNote}</p>}
+      {replacedNote && (
+        <div className="mt-1 flex items-start gap-1 text-amber-200/70" role="status">
+          <span className="flex-1 leading-snug">{replacedNote}</span>
+          <button type="button" className="nodrag shrink-0 text-white/40 hover:text-white/70" onPointerDown={stop} onClick={(event) => { event.stopPropagation(); onDismissNote(); }} aria-label="Dismiss">×</button>
+        </div>
+      )}
+    </div>
   );
 }

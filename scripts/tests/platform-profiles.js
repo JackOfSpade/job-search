@@ -1,23 +1,43 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { assert } from './testHelpers.js';
+import { assert, indeedSitesSeparateFor } from './testHelpers.js';
 import {
   PLATFORM_PROFILE_IDS,
+  PLATFORM_FOLDER_ORDER,
   profileIdForPlatform,
+  profileIdForSite,
+  normalizeProfileId,
   seedPlatformProfileDir,
   ensurePlatformProfile,
+  chooseSeedSourceProfileId,
   withProfileLock,
+  withProfileLocks,
   withAllProfileLocks,
+  listKnownProfileIds,
+  getPlatformProfileLockSnapshot,
   getPlatformProfileDiagnostics,
   __setPlatformProfileBaseDirForTests,
   PLATFORM_PROFILE_SEED_MARKER,
 } from '../../shared/electron/ipc/platformProfiles.js';
 import {
+  profileFolderName,
+  profileIdFromFolderName,
+  isProfileSeedingTempFolderName,
+  sortProfileIdsForLocking,
+  profileLabel,
+} from '../../shared/electron/ipc/platformProfileIds.js';
+import {
   reserveProfile,
   getProfileReservationInfo,
+  getProfileReservationBlocker,
   platformProfileDirPath,
+  listOnDiskProfileIds,
+  ownedProfileIdForDir,
+  clearBrowserSession,
 } from '../../shared/electron/ipc/stealthBrowser.js';
+import { BROWSER_SCRAPE_ORDER } from '../../shared/electron/ipc/jobs/sourceRules.js';
+import { reportBrowserProfileLabel } from '../../shared/electron/ipc/bugReport/helpers.js';
 import {
   readPlatformAuthCookieState,
   __setIndeedCookieReadLauncherForTests,
@@ -424,33 +444,353 @@ const lifecycleTests = [
       assert(getProfileReservationInfo('indeed') === null, 'a failed read must still release the indeed slot');
     }),
   },
+];
+
+// Hold a lock until the returned release() is called; resolves once it is held.
+async function holdLock(profileId, label = 'platform-profiles-test holder') {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let acquired;
+  const held = new Promise(resolve => { acquired = resolve; });
+  const task = withProfileLock(profileId, async () => { acquired(); await gate; }, null, label);
+  await held;
+  return async () => { release(); await task; };
+}
+
+const siteFolderTests = [
   {
-    name: 'platform profiles: profile ids are frozen and only indeed is separate',
+    name: 'platform profiles: fixed ids, folder names and the platform mapping callers still use',
     run: async () => {
       assert(
-        JSON.stringify(PLATFORM_PROFILE_IDS) === JSON.stringify(['shared', 'indeed']),
+        JSON.stringify(PLATFORM_PROFILE_IDS) === JSON.stringify(['shared', 'indeed', 'ziprecruiter', 'google', 'glassdoor']),
         `unexpected profile ids: ${JSON.stringify(PLATFORM_PROFILE_IDS)}`,
       );
       assert(Object.isFrozen(PLATFORM_PROFILE_IDS), 'PLATFORM_PROFILE_IDS must be frozen');
-      assert(profileIdForPlatform('indeed') === 'indeed', 'indeed should map to the indeed profile');
-      for (const other of ['google', 'ziprecruiter', 'glassdoor', 'linkedin', undefined, null, '']) {
+      assert(
+        JSON.stringify(PLATFORM_FOLDER_ORDER) === JSON.stringify(BROWSER_SCRAPE_ORDER),
+        `platform folder lock order must match BROWSER_SCRAPE_ORDER, got ${JSON.stringify(PLATFORM_FOLDER_ORDER)}`,
+      );
+      // Stage 3: logins, login checks, cookie reads and Solve windows open the
+      // folder the site's scrape uses. Without a host, the platform's default site.
+      for (const platform of ['indeed', 'ziprecruiter', 'google', 'glassdoor']) {
+        assert(profileIdForPlatform(platform) === platform, `${platform} should map to its own folder, got ${profileIdForPlatform(platform)}`);
+      }
+      for (const other of ['linkedin', 'dice', 'facebook', undefined, null, '']) {
         assert(
           profileIdForPlatform(other) === 'shared',
-          `${String(other)} should map to the shared profile, got ${profileIdForPlatform(other)}`,
+          `${String(other)} should stay on the shared profile, got ${profileIdForPlatform(other)}`,
         );
       }
+      // A regional host names its regional folder; the default host (with or
+      // without www.) is the plain folder.
+      assert(profileIdForPlatform('indeed', 'ca.indeed.com') === 'indeed@ca.indeed.com', 'ca.indeed.com has its own Indeed folder');
+      assert(profileIdForPlatform('indeed', 'https://www.indeed.com/jobs?q=x') === 'indeed', 'www.indeed.com is the default Indeed folder');
+      assert(profileIdForPlatform('glassdoor', 'www.glassdoor.ca') === 'glassdoor@www.glassdoor.ca', 'www.glassdoor.ca has its own Glassdoor folder');
+      assert(profileIdForPlatform('linkedin', 'www.linkedin.com') === 'shared', 'LinkedIn stays on shared whatever the host');
       assert(
         path.basename(platformProfileDirPath('indeed')) === 'browser-data-indeed',
         `unexpected indeed folder: ${platformProfileDirPath('indeed')}`,
       );
-      assert(
-        platformProfileDirPath('shared') === path.join(path.dirname(platformProfileDirPath('shared')), path.basename(platformProfileDirPath('shared'))),
-        'the shared folder path should be an absolute path',
-      );
+      for (const id of ['google', 'ziprecruiter', 'glassdoor']) {
+        assert(path.basename(platformProfileDirPath(id)) === `browser-data-${id}`, `unexpected ${id} folder: ${platformProfileDirPath(id)}`);
+        assert(path.dirname(platformProfileDirPath(id)) === path.dirname(platformProfileDirPath('shared')), `${id} folder must sit beside browser-data`);
+      }
+      assert(path.basename(platformProfileDirPath('shared')) === 'browser-data', 'the shared folder stays browser-data');
+      assert(path.isAbsolute(platformProfileDirPath('shared')), 'the shared folder path should be absolute');
       const threw = await expectThrow(() => platformProfileDirPath('nope'), 'an unknown profile id should throw');
       assert(/unknown browser profile/i.test(threw.message), `unexpected error: ${threw.message}`);
     },
   },
+  {
+    name: 'platform profiles: regional site ids, their folders and the default-host fold',
+    run: async () => {
+      const cases = [
+        [['indeed', 'https://ca.indeed.com/jobs?q=x'], 'indeed@ca.indeed.com'],
+        [['indeed', 'ca.indeed.com'], 'indeed@ca.indeed.com'],
+        [['indeed', 'https://www.indeed.com/jobs'], 'indeed'],
+        [['indeed', 'indeed.com'], 'indeed'],
+        [['indeed', null], 'indeed'],
+        [['glassdoor', 'https://www.glassdoor.ca/Job/x.htm'], 'glassdoor@www.glassdoor.ca'],
+        [['glassdoor', 'www.glassdoor.com'], 'glassdoor'],
+        [['google', 'https://www.google.com/search?q=x'], 'google'],
+        [['ziprecruiter', 'https://www.ziprecruiter.com/jobs-search'], 'ziprecruiter'],
+        // A platform without its own folder, or a host of another platform.
+        [['linkedin', 'https://www.linkedin.com/jobs'], 'shared'],
+        [['dice', null], 'shared'],
+        [['indeed', 'https://www.glassdoor.ca/'], 'indeed'],
+        [['indeed', 'not a host'], 'indeed'],
+      ];
+      for (const [[sourceId, host], expected] of cases) {
+        const got = profileIdForSite(sourceId, host);
+        assert(got === expected, `profileIdForSite(${sourceId}, ${host}) = ${got}, expected ${expected}`);
+      }
+      assert(normalizeProfileId('indeed@www.indeed.com') === 'indeed', 'the default host is the plain id');
+      assert(normalizeProfileId('INDEED@CA.Indeed.com:443') === 'indeed@ca.indeed.com', 'ids are lower case with no port');
+      for (const bad of ['indeed@evil.example', 'indeed@../x', 'indeed@', 'linkedin', 'linkedin@www.linkedin.com', 'shared@x.com', '']) {
+        await expectThrow(() => normalizeProfileId(bad), `${bad} should not be a valid profile id`);
+      }
+      assert(profileFolderName('indeed@ca.indeed.com') === 'browser-data-indeed-ca.indeed.com', profileFolderName('indeed@ca.indeed.com'));
+      assert(profileFolderName('glassdoor@www.glassdoor.ca') === 'browser-data-glassdoor-www.glassdoor.ca', profileFolderName('glassdoor@www.glassdoor.ca'));
+      assert(
+        path.basename(platformProfileDirPath('indeed@ca.indeed.com')) === 'browser-data-indeed-ca.indeed.com',
+        `unexpected regional folder: ${platformProfileDirPath('indeed@ca.indeed.com')}`,
+      );
+      // Folder names map back to ids; anything else is not an app folder.
+      for (const id of ['shared', 'indeed', 'google', 'indeed@ca.indeed.com', 'glassdoor@www.glassdoor.ca']) {
+        assert(profileIdFromFolderName(profileFolderName(id)) === id, `${id} should round-trip through its folder name`);
+      }
+      for (const name of ['browser-data-other', 'browser-data-indeed-www.indeed.com', 'browser-data-indeed-evil.example', 'browser-data-indeed.seeding-1-2', 'Cookies']) {
+        assert(profileIdFromFolderName(name) === null, `${name} must not be read as an app profile folder`);
+      }
+      assert(isProfileSeedingTempFolderName('browser-data-indeed-ca.indeed.com.seeding-123-456'), 'a regional seeding temp folder is recognised');
+      assert(!isProfileSeedingTempFolderName('browser-data-other.seeding-123-456'), 'a foreign folder is never a seeding temp folder');
+      assert(profileLabel('indeed@ca.indeed.com') === 'Indeed (ca.indeed.com)', profileLabel('indeed@ca.indeed.com'));
+      assert(
+        reportBrowserProfileLabel(platformProfileDirPath('indeed@ca.indeed.com'), { 'indeed@ca.indeed.com': platformProfileDirPath('indeed@ca.indeed.com') }) === 'Indeed (ca.indeed.com) profile',
+        'the bug report names a regional folder by label',
+      );
+      assert(ownedProfileIdForDir(platformProfileDirPath('glassdoor@www.glassdoor.ca')) === 'glassdoor@www.glassdoor.ca', 'a regional folder is app-owned');
+      assert(ownedProfileIdForDir(path.join(os.tmpdir(), 'browser-data-indeed')) === null, 'a same-named folder elsewhere is not app-owned');
+    },
+  },
+  {
+    name: 'platform profiles: lock order is shared, platforms in scrape order, then regional folders sorted',
+    run: async () => {
+      const sorted = sortProfileIdsForLocking([
+        'indeed@uk.indeed.com', 'glassdoor', 'glassdoor@www.glassdoor.ca', 'indeed@ca.indeed.com',
+        'google', 'shared', 'indeed', 'ziprecruiter', 'indeed@www.indeed.com', 'bogus',
+      ]);
+      assert(
+        JSON.stringify(sorted) === JSON.stringify([
+          'shared', 'indeed', 'ziprecruiter', 'google', 'glassdoor',
+          'glassdoor@www.glassdoor.ca', 'indeed@ca.indeed.com', 'indeed@uk.indeed.com',
+        ]),
+        `unexpected lock order: ${JSON.stringify(sorted)}`,
+      );
+
+      // withProfileLocks takes locks in that order whatever order it is given:
+      // with glassdoor held elsewhere it holds shared and indeed, and has not
+      // yet taken the regional one that sorts after glassdoor.
+      const releaseGlassdoor = await holdLock('glassdoor');
+      let ran = false;
+      const multi = withProfileLocks(['indeed@ca.indeed.com', 'glassdoor', 'indeed', 'shared', 'indeed@www.indeed.com'], async () => { ran = true; }, null, 'multi-lock test');
+      await sleep(30);
+      assert(!ran, 'the multi-lock call must wait for glassdoor');
+      assert(getPlatformProfileLockSnapshot('shared').active?.label === 'multi-lock test', 'shared should be held while waiting for glassdoor');
+      assert(getPlatformProfileLockSnapshot('indeed').active?.label === 'multi-lock test', 'indeed should be held while waiting for glassdoor');
+      assert(getPlatformProfileLockSnapshot('indeed@ca.indeed.com').active === null, 'the regional lock must not be taken before glassdoor');
+      await releaseGlassdoor();
+      await multi;
+      assert(ran, 'the multi-lock call ran once glassdoor was free');
+      for (const id of ['shared', 'indeed', 'glassdoor', 'indeed@ca.indeed.com']) {
+        assert(getPlatformProfileLockSnapshot(id).active === null, `${id} must be released after the multi-lock call`);
+      }
+
+      // withAllProfileLocks covers every fixed folder and every regional folder
+      // that has a lock, so a regional holder makes it wait.
+      assert(listKnownProfileIds().includes('indeed@ca.indeed.com'), 'a regional folder with a lock is known');
+      const releaseRegional = await holdLock('indeed@ca.indeed.com');
+      let allRan = false;
+      const all = withAllProfileLocks(async () => { allRan = true; }, null, 'all-locks test');
+      await sleep(30);
+      assert(!allRan, 'withAllProfileLocks must wait for a held regional folder');
+      for (const id of PLATFORM_PROFILE_IDS) {
+        assert(getPlatformProfileLockSnapshot(id).active?.label === 'all-locks test', `${id} should already be held by the all-locks call`);
+      }
+      await releaseRegional();
+      await all;
+      assert(allRan, 'withAllProfileLocks ran once the regional folder was free');
+    },
+  },
+  {
+    name: 'platform profiles: each site folder has its own lock and reservation slot',
+    run: async () => {
+      const releaseIndeed = await holdLock('indeed');
+      const releaseGoogle = await holdLock('google');
+      // Different folders never wait on each other.
+      const order = [];
+      await Promise.all([
+        withProfileLock('indeed@ca.indeed.com', async () => { order.push('ca'); }, null, 'independence test'),
+        withProfileLock('glassdoor@www.glassdoor.ca', async () => { order.push('gd-ca'); }, null, 'independence test'),
+        withProfileLock('ziprecruiter', async () => { order.push('zip'); }, null, 'independence test'),
+        withProfileLock('shared', async () => { order.push('shared'); }, null, 'independence test'),
+      ]);
+      assert(order.length === 4, `every other folder should run while indeed and google are held, got ${order.join(',')}`);
+      // The default-host spelling is the same folder, so it waits.
+      let defaultHostRan = false;
+      const sameFolder = withProfileLock('indeed@www.indeed.com', async () => { defaultHostRan = true; }, null, 'same folder test');
+      await sleep(30);
+      assert(!defaultHostRan, 'indeed@www.indeed.com is the indeed folder and must wait for its holder');
+      await releaseIndeed();
+      await sameFolder;
+      await releaseGoogle();
+
+      const releaseCa = reserveProfile('indeed@ca.indeed.com', 'regional-window');
+      try {
+        assert(getProfileReservationInfo('indeed@ca.indeed.com')?.reason === 'regional-window', 'the regional slot should be reserved');
+        assert(getProfileReservationInfo('indeed') === null, 'a regional reservation must not reserve the default folder');
+        const refusal = await expectThrow(() => reserveProfile('INDEED@ca.indeed.com', 'second'), 'a second reservation of the same folder should be refused');
+        assert(/Indeed \(ca\.indeed\.com\) browser profile is already reserved/.test(refusal.message), `unexpected refusal: ${refusal.message}`);
+        const releaseGlassdoor = reserveProfile('glassdoor', 'glassdoor-window');
+        releaseGlassdoor();
+        assert(
+          /Indeed \(ca\.indeed\.com\) browser window \(regional-window\)/.test(getProfileReservationBlocker(['indeed', 'indeed@ca.indeed.com']) || ''),
+          'the reset blocker names the reserved regional folder',
+        );
+        assert(getProfileReservationBlocker(['indeed', 'google']) === null, 'free folders give no blocker');
+      } finally {
+        releaseCa();
+      }
+      assert(getProfileReservationInfo('indeed@ca.indeed.com') === null, 'the regional slot releases');
+      assert(getProfileReservationInfo('not-a-profile') === null, 'an unknown id reads as free, not as an error');
+    },
+  },
+  {
+    name: 'platform profiles: a platform folder seeds from browser-data, a regional one from its platform folder when seeded',
+    run: () => withTempRoot(async root => {
+      __setPlatformProfileBaseDirForTests(root);
+      await writeFiles(path.join(root, 'browser-data'), { Cookies: 'from-shared' });
+
+      // The Indeed folder is not seeded yet, so a regional Indeed folder falls
+      // back to browser-data.
+      assert(await chooseSeedSourceProfileId('indeed@ca.indeed.com') === 'shared', 'an unseeded platform folder is not a seed source');
+      assert(await chooseSeedSourceProfileId('google') === 'shared', 'a platform folder seeds from shared');
+      assert(await chooseSeedSourceProfileId('shared') === null, 'shared has no seed source');
+
+      const googleDir = await ensurePlatformProfile('google');
+      assert(googleDir === path.join(root, 'browser-data-google'), `google seeded at ${googleDir}`);
+      assert((await readJson(path.join(googleDir, PLATFORM_PROFILE_SEED_MARKER))).from === 'browser-data', 'google records browser-data as its source');
+
+      const indeedDir = await ensurePlatformProfile('indeed');
+      await writeFiles(indeedDir, { Cookies: 'from-indeed' });
+      assert(await chooseSeedSourceProfileId('indeed@ca.indeed.com') === 'indeed', 'a seeded Indeed folder is the regional seed source');
+      const caDir = await ensurePlatformProfile('indeed@ca.indeed.com');
+      assert(caDir === path.join(root, 'browser-data-indeed-ca.indeed.com'), `regional folder at ${caDir}`);
+      assert(await fs.readFile(path.join(caDir, 'Cookies'), 'utf8') === 'from-indeed', 'the regional folder copies the Indeed folder');
+      const marker = await readJson(path.join(caDir, PLATFORM_PROFILE_SEED_MARKER));
+      assert(marker.from === 'browser-data-indeed', `the regional marker should name its source, got ${marker.from}`);
+
+      // A glassdoor.ca folder before glassdoor.com is seeded comes from browser-data.
+      const gdCaDir = await ensurePlatformProfile('glassdoor@www.glassdoor.ca');
+      assert(await fs.readFile(path.join(gdCaDir, 'Cookies'), 'utf8') === 'from-shared', 'an unseeded platform folder falls back to browser-data');
+
+      assert(
+        JSON.stringify(listOnDiskProfileIds(root)) === JSON.stringify(['shared', 'indeed', 'google', 'glassdoor@www.glassdoor.ca', 'indeed@ca.indeed.com']),
+        `unexpected on-disk ids: ${JSON.stringify(listOnDiskProfileIds(root))}`,
+      );
+      const diagnostics = getPlatformProfileDiagnostics();
+      assert(diagnostics['indeed@ca.indeed.com']?.seeded === true && diagnostics['indeed@ca.indeed.com'].exists === true,
+        `diagnostics should list the seeded regional folder, got ${JSON.stringify(diagnostics['indeed@ca.indeed.com'])}`);
+      assert(diagnostics.ziprecruiter?.exists === false && diagnostics.ziprecruiter.seeded === false,
+        `a fixed folder not yet created is reported as missing, got ${JSON.stringify(diagnostics.ziprecruiter)}`);
+      assert(diagnostics.shared?.seeded === null, 'the shared folder is never seeded');
+    }),
+  },
+  {
+    name: 'platform profiles: a regional seed takes only its source folder lock, briefly',
+    run: () => withTempRoot(async root => {
+      __setPlatformProfileBaseDirForTests(root);
+      await writeFiles(path.join(root, 'browser-data'), { Cookies: 'from-shared' });
+      await ensurePlatformProfile('indeed');
+
+      // Holding the shared lock does not block a regional Indeed seed: its
+      // source is the Indeed folder.
+      const releaseShared = await holdLock('shared');
+      try {
+        const dir = await withProfileLock('indeed@ca.indeed.com', () => ensurePlatformProfile('indeed@ca.indeed.com'), null, 'regional scrape');
+        assert(dir === path.join(root, 'browser-data-indeed-ca.indeed.com'), `regional seed returned ${dir}`);
+      } finally {
+        await releaseShared();
+      }
+
+      // Another holder of the Indeed folder makes a regional seed answer busy
+      // after a bounded wait, and nothing is copied.
+      const releaseIndeed = await holdLock('indeed', 'other Coordinator Indeed scrape');
+      const startedAt = Date.now();
+      let code = null;
+      try {
+        await ensurePlatformProfile('indeed@uk.indeed.com');
+      } catch (error) {
+        code = error?.code;
+      } finally {
+        await releaseIndeed();
+      }
+      assert(code === 'profile-seed-busy', `expected profile-seed-busy while the Indeed folder was held, got ${code}`);
+      assert(Date.now() - startedAt < 15_000, 'the busy answer must come after a bounded wait');
+      assert(!(await exists(path.join(root, 'browser-data-indeed-uk.indeed.com', PLATFORM_PROFILE_SEED_MARKER))), 'no seed while the source is held');
+
+      // A reserved source folder (an open Indeed window) is busy too.
+      const releaseWindow = reserveProfile('indeed', 'indeed-visible-window');
+      try {
+        const error = await expectThrow(() => ensurePlatformProfile('indeed@uk.indeed.com'), 'a reserved source must refuse the seed');
+        assert(error.code === 'profile-seed-busy' && /indeed-visible-window/.test(error.message), `unexpected error: ${error.code} ${error.message}`);
+      } finally {
+        releaseWindow();
+      }
+
+      // A caller that already holds the source lock says so and seeds inline.
+      const dir = await withProfileLock('indeed', () => ensurePlatformProfile('indeed@uk.indeed.com', { sourceLockHeld: true }), null, 'indeed holder');
+      assert(await exists(path.join(dir, PLATFORM_PROFILE_SEED_MARKER)), 'seeding with sourceLockHeld must work inside the source lock');
+
+      // The source is picked before its lock is granted. If the Indeed folder is
+      // cleared while the seed waits, the seed answers busy instead of copying
+      // a missing folder and marking the copy as done.
+      const releaseForClear = await holdLock('indeed', 'clear browser session');
+      const pending = ensurePlatformProfile('indeed@au.indeed.com').then(() => null, error => error);
+      await sleep(50);
+      await fs.rm(path.join(root, 'browser-data-indeed'), { recursive: true, force: true });
+      await releaseForClear();
+      const changed = await pending;
+      assert(changed?.code === 'profile-seed-busy' && /changed while waiting/.test(changed.message),
+        `a source cleared while waiting must give busy, got ${changed?.code} ${changed?.message}`);
+      assert(!(await exists(path.join(root, 'browser-data-indeed-au.indeed.com', PLATFORM_PROFILE_SEED_MARKER))), 'no seed from a cleared source');
+
+      // Reset Indeed session deletes the regional Indeed folders, so its handler
+      // holds every Indeed folder's lock, not only the default one.
+      const coreSource = await fs.readFile(new URL('../../shared/electron/ipc/jobs/coreHandlers.js', import.meta.url), 'utf8');
+      const resetHandler = coreSource.slice(coreSource.indexOf("handleSafe('reset-platform-session'"), coreSource.indexOf("handleSafe('clear-browser-session'"));
+      assert(resetHandler.includes('withProfileLocks(listIndeedProfileIds(), async () => {'),
+        'the Indeed reset must lock every Indeed folder it may delete');
+    }),
+  },
+  {
+    name: 'platform profiles: clearing the browser session deletes every app folder and leaves others',
+    run: async () => {
+      const base = path.dirname(platformProfileDirPath('shared'));
+      const appFolders = ['browser-data', 'browser-data-indeed', 'browser-data-google', 'browser-data-indeed-ca.indeed.com', 'browser-data-glassdoor-www.glassdoor.ca', 'browser-data-indeed-uk.indeed.com.seeding-1-2'];
+      const otherFolders = ['browser-data-other', 'keep-me'];
+      try {
+        for (const name of [...appFolders, ...otherFolders]) await writeFiles(path.join(base, name), { Cookies: name });
+
+        // A reserved regional folder refuses the clear and nothing is deleted.
+        const release = reserveProfile('indeed@ca.indeed.com', 'regional-window');
+        let busy = null;
+        try {
+          await clearBrowserSession();
+        } catch (error) {
+          busy = error;
+        } finally {
+          release();
+        }
+        assert(busy?.code === 'browser-busy', `a reserved regional folder should make the clear busy, got ${busy?.code}`);
+        for (const name of appFolders) assert(await exists(path.join(base, name)), `${name} must survive a refused clear`);
+        for (const id of ['shared', 'indeed', 'google', 'glassdoor', 'indeed@ca.indeed.com']) {
+          assert(getProfileReservationInfo(id) === null, `a refused clear must release ${id}`);
+        }
+
+        await clearBrowserSession();
+        for (const name of appFolders) assert(!(await exists(path.join(base, name))), `${name} should be deleted by the clear`);
+        for (const name of otherFolders) assert(await exists(path.join(base, name)), `${name} is not an app folder and must stay`);
+        assert(listOnDiskProfileIds().length === 0, `no app folder should be left, got ${listOnDiskProfileIds().join(',')}`);
+      } finally {
+        for (const name of [...appFolders, ...otherFolders]) await fs.rm(path.join(base, name), { recursive: true, force: true });
+      }
+    },
+  },
 ];
 
-export default [...seedTests, ...lifecycleTests];
+// These check the per-country Indeed folders, which need the split setting.
+export default indeedSitesSeparateFor([...seedTests, ...lifecycleTests, ...siteFolderTests], [
+    "platform profiles: fixed ids, folder names and the platform mapping callers still use",
+    "platform profiles: regional site ids, their folders and the default-host fold"
+  ]);

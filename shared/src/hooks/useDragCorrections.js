@@ -6,6 +6,7 @@ import { ResizeCorrection, ResizeActive, TitleZoneCorrection, TitleZoneActive } 
 import { findNonOverlappingPlacement } from '../utils/layoutUtils';
 import { getHubDropRejectLabel, getHubFileDropMode } from '../utils/hubDropEligibility';
 import { buildHubHoverState, filePayloadFromDraggedNodes, fileSupportedByHub } from '../utils/hubNodeDrop';
+import { getMemberCoordinatorId } from '../utils/jobCoordinatorTopology';
 import { collectAbsorptionClosure, partitionEdgesForMove, buildGroupHoverState } from '../utils/nestedCanvasAbsorption';
 import { markJobWorkflowRelocationPending, settleJobWorkflowRelocation } from '../utils/nodeDeletionLifecycle';
 import { markJobTreeLayoutUserArranged } from '../nodes/jobsearch/buildJobTree';
@@ -39,7 +40,7 @@ function findHubDropTarget(dragSet, getIntersectingNodes) {
   if (filePayloadFromDraggedNodes(dragSet).length > 0) {
     for (const dragged of dragSet) {
       const targetBoard = getIntersectingNodes(dragged).find(n =>
-        (n.type === 'jobboard' || n.type === 'interviewhelper') && n.id !== dragged.id
+        (n.type === 'jobboard' || n.type === 'interviewhelper' || n.type === 'jobcoordinator') && n.id !== dragged.id
       );
       if (targetBoard) return targetBoard;
     }
@@ -242,7 +243,10 @@ export function useDragCorrections({ setNodes, setEdges, getNodes, getEdges, get
       ? null
       : findHubDropTarget(dragSet, getIntersectingNodes);
     const newHubId = targetHub?.id || null;
-    const hubHoverState = targetHub ? buildHubHoverState(targetHub, dragSet) : null;
+    const hubHoverState = targetHub ? buildHubHoverState(targetHub, dragSet, {
+      memberOfCoordinator: targetHub.type === 'jobhub'
+        && !!getMemberCoordinatorId(targetHub.id, dragCanvasRef.current.nodes, dragCanvasRef.current.edges),
+    }) : null;
     if (newHubId !== targetHubIdRef.current) {
       // TRANSITION-ONLY — see the sub-canvas branch above for why the
       // stationary-frame refresh below stays silent.
@@ -383,6 +387,34 @@ export function useDragCorrections({ setNodes, setEdges, getNodes, getEdges, get
         }));
         restoreDragStartPositions(draggedIds);
         EventLogger.log(`Dropped ${acceptedFiles.length}/${filePayload.length} document node(s) onto ${targetHub.type} ${targetHub.id} mode=${dropMode}`);
+        return;
+      }
+
+      // A Job Search joined to a Coordinator refuses career files, as its Finder drop does
+      // (the cue already said "Drop on the Coordinator"); the document snaps back.
+      if (targetHub && targetHub.type === 'jobhub' && filePayload.length > 0 && getEdges
+        && getMemberCoordinatorId(targetHub.id, getNodes ? getNodes() : [], getEdges())) {
+        restoreDragStartPositions(dragSet.map(n => n.id));
+        EventLogger.log(`Rejected ${filePayload.length} document node(s) for jobhub ${targetHub.id}: its career data comes from its Coordinator; restored drag position`);
+        return;
+      }
+
+      // A Job Search Coordinator takes text career files as its one career data, through the
+      // same accept/reject cue and event as the Interview Helper branch below.
+      if (targetHub && targetHub.type === 'jobcoordinator' && filePayload.length > 0) {
+        const draggedIds = dragSet.map(n => n.id);
+        const verdict = buildHubHoverState(targetHub, dragSet);
+        if (!verdict || verdict.kind !== 'accept') {
+          restoreDragStartPositions(draggedIds);
+          EventLogger.log(`Rejected ${filePayload.length} document node(s) for jobcoordinator (${verdict?.label || 'Not accepting drops'}); restored drag position`);
+          return;
+        }
+        const acceptedFiles = filePayload.filter(file => fileSupportedByHub('jobcoordinator', file));
+        document.dispatchEvent(new CustomEvent('canvas-file-nodes-dropped-on-hub', {
+          detail: { hubId: targetHub.id, hubType: targetHub.type, files: acceptedFiles, mode: 'career-files' },
+        }));
+        restoreDragStartPositions(draggedIds);
+        EventLogger.log(`Dropped ${acceptedFiles.length}/${filePayload.length} document node(s) onto ${targetHub.type} ${targetHub.id} mode=career-files`);
         return;
       }
 

@@ -101,6 +101,36 @@ async function compile(lines, { previous = null, transport = recordingTransport(
 
 export default [
   {
+    name: 'career incremental compilation: editing one of two sources recompiles only that source\'s pages and reuses the other source\'s',
+    run: async () => {
+      const twoSources = (resumeLines, projectLines) => [
+        { name: 'Resume.md', text: resumeLines.map(line => `${line}\n`).join(''), transcriptionAudit: verbatimCareerTranscriptionAuditReceipt() },
+        { name: 'Projects.md', text: projectLines.map(line => `${line}\n`).join(''), transcriptionAudit: verbatimCareerTranscriptionAuditReceipt() },
+      ].map(file => ({ ...file, legacyText: file.text }));
+      const run = async (sourceFiles, previous = null) => {
+        const transport = recordingTransport();
+        const result = await compileAuditedCareerSnapshot({ sourceFiles, pageMaxSegments: 1, callText: transport.callText, ...previousOptions(previous) });
+        assert.equal(validateCurrentCareerSnapshot(result.snapshot).valid, true);
+        return { result, transport };
+      };
+      const baseline = await run(twoSources([NOTES[0], NOTES[1]], [NOTES[2]]));
+      assert.equal(laneCalls(baseline.transport, 'career-profile-compile').length, 3);
+      const editedProject = 'Coordinated customer release meetings across three regions.';
+      const update = await run(twoSources([NOTES[0], NOTES[1]], [editedProject]), baseline.result);
+      const compiles = laneCalls(update.transport, 'career-profile-compile');
+      assert.deepEqual(compiles.map(call => call.pageIndex), [2], 'only the edited source\'s page is compiled again');
+      assert.equal(update.result.reuse.baselineSnapshotId, baseline.result.snapshotId);
+      assert.equal(update.result.reuse.reusedPages, 2, 'the unchanged source\'s pages are reused');
+      assert.equal(update.result.reuse.updatedPages + update.result.reuse.compiledPages, 1);
+      assert.deepEqual(update.result.profile.achievements.map(row => row.claim), [NOTES[0], NOTES[1], editedProject]);
+      // A deleted source changes the count: no baseline, a full compile.
+      const removed = await run(twoSources([NOTES[0], NOTES[1]], []).slice(0, 1), baseline.result);
+      assert.equal(removed.result.reuse.baselineSnapshotId, null);
+      assert.equal(laneCalls(removed.transport, 'career-profile-compile').length, 2);
+      return { recompiled: 1, reused: 2 };
+    },
+  },
+  {
     name: 'career incremental compilation: a literal edit reprocesses one page while reusing the other approved pages',
     run: async () => {
       const baseline = await compile(NOTES);

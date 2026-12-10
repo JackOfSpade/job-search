@@ -317,8 +317,10 @@ export default [
       const jobs = readJobsSource('recoveryHandlers');
       const mutex = fs.readFileSync(new URL('../../shared/electron/ipc/asyncMutex.js', import.meta.url), 'utf8');
       const authWindows = fs.readFileSync(new URL('../../shared/electron/ipc/browser/authWindows.js', import.meta.url), 'utf8');
-      assert(accounts.includes("withSharedProfileLock(runFlow, signal, `accounts login:${platformId}`)"),
-        'external Accounts login registers a shared-profile-locked single flight');
+      assert(accounts.includes("withSharedProfileLock(runFlow, signal, `accounts login:${platformId}`)")
+        && accounts.includes("withProfileLock(profileId, runFlow, signal, `accounts login:${platformId}`)")
+        && accounts.includes('const profileId = profileIdForPlatform(platformId, host);'),
+        'external Accounts login registers a single flight locked on the folder it signs in to (shared, or the site folder)');
       assert(accounts.includes('accounts startup verify:${platformId}'),
         'startup verification holds the profile during its browser read');
       assert(accounts.includes('verifyAbort.abort(new Error(timeoutReason))')
@@ -327,13 +329,13 @@ export default [
       assert(accounts.includes("handleSafe('open-login-window', async (event, { platformId }, signal)")
         && accounts.includes("handleSafe('check-and-login', async (event, { platformId }, signal)"),
       'Accounts login entrypoints pass sender cancellation into the shared single-flight');
-      assert(accounts.includes('openLoginWindow(platformId, sender, signal)')
-        && accounts.includes('completeLoginWindowVerification(platformId, result, { signal })')
-        && authWindows.includes('openLoginWindow(platformId, sender = null, signal = null)')
-        && authWindows.includes("openNativeLoginWindow({ platformId, url, executablePath, sender, signal })")
+      assert(accounts.includes('openLoginWindow(platformId, sender, signal, { host })')
+        && accounts.includes('completeLoginWindowVerification(platformId, result, { signal, host })')
+        && authWindows.includes('openLoginWindow(platformId, sender = null, signal = null, { host = null } = {})')
+        && authWindows.includes("openNativeLoginWindow({ platformId, url, executablePath, sender, signal, userDataDir })")
         && authWindows.includes("signal.addEventListener('abort', onAbort, { once: true })"),
       'post-acquisition cancellation reaches both Puppeteer and native login window lifecycles');
-      assert(jobs.includes("runPlatformLoginFlow('indeed', event.sender, { signal })")
+      assert(jobs.includes("runPlatformLoginFlow('indeed', event.sender, { signal, host: indeedContinueSite.host })")
         && !jobs.includes('profileLockHeld'),
       'Jobs native-login lets Accounts register single-flight before waiting on the lock');
       assert(jobs.includes("'job Indeed native challenge'")

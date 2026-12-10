@@ -27,6 +27,9 @@ export const LISTING_STREAM_STATUS_CODES = Object.freeze([
   'run-started', 'source-progress', 'source-finished', 'source-stopped', 'run-gathered', 'run-paused', 'run-finished', 'run-failed',
 ]);
 
+// update() cleans and marks rows in slices of this size, yielding between them.
+const UPDATE_SLICE = 250;
+
 // What a listing said when it was last written, so a row that comes round
 // again unchanged is not written twice and a changed one becomes an update.
 function contentMark(job) {
@@ -285,6 +288,16 @@ export function createListingStreamEmitter({
     if (!sent) { sent = new Map(); sentKeysBySource.set(sourceId, sent); }
     return sent;
   };
+  // When each sent listing last changed, in call order (a counter, not a time).
+  // update() yields while it cleans a large batch; a change made by a later call
+  // in that gap is newer than the batch's copy (see update()).
+  let sentChangeSeq = 0;
+  const sentChangedAtBySource = new Map();
+  const noteSentChange = (sourceId, key) => {
+    let changedAt = sentChangedAtBySource.get(sourceId);
+    if (!changedAt) { changedAt = new Map(); sentChangedAtBySource.set(sourceId, changedAt); }
+    changedAt.set(key, ++sentChangeSeq);
+  };
 
   return {
     enabled,
@@ -372,6 +385,7 @@ export function createListingStreamEmitter({
           if (sent.get(key) === mark || seedOnly || (withText.has(key) && !listingHasText(job))) { counts.repeated += 1; continue; }
           if (listingHasText(job)) withText.add(key);
           sent.set(key, mark);
+          noteSentChange(sourceId, key);
           if (settled) { counts.repeated += 1; continue; }
           records.push({ type: 'update', key, runId, sourceId, ...membersField(job, sourceId), job: withoutPairProvenance(job) });
           continue;
@@ -381,6 +395,7 @@ export function createListingStreamEmitter({
         // single search would have streamed it.
         if (!final && sent.size >= limit && !(memberList && memberList.some(member => admittedByMember.get(member.memberId)?.get(sourceId)?.has(key)))) { counts.overLimit += 1; continue; }
         sent.set(key, mark);
+        noteSentChange(sourceId, key);
         if (listingHasText(job)) withText.add(key);
         if (seedOnly) continue;
         if (settled) { counts.repeated += 1; continue; }
@@ -414,16 +429,39 @@ export function createListingStreamEmitter({
      * ignored: an update only ever describes a listing the reader has.
      */
     async update(jobs = [], { fatal = true } = {}) {
+      // Clean and mark the rows in slices with a yield between them: one Dice
+      // detail read hands over thousands of rows, and cleaning plus hashing
+      // them in one stretch held the main process for about 1 s (2026-12-09).
+      const input = Array.isArray(jobs) ? jobs : [];
+      const changeSeqAtCall = sentChangeSeq;
+      const candidates = [];
+      for (let from = 0; from < input.length; from += UPDATE_SLICE) {
+        if (from > 0) await new Promise(resolve => setImmediate(resolve));
+        for (const job of cleaned(input.slice(from, from + UPDATE_SLICE))) {
+          const key = jobListingStreamKeyFor(job);
+          const sourceId = typeof job?.source === 'string' ? job.source : null;
+          if (!key || !sourceId || !sentKeysBySource.get(sourceId)?.has(key)) continue;
+          candidates.push({ job, key, sourceId, mark: contentMark(job), hasText: listingHasText(job) });
+        }
+      }
+      // Decide and queue in one step with no yield; nothing is written after the
+      // run's last status line.
+      if (ended) return 0;
       const records = [];
-      for (const job of cleaned(jobs)) {
-        const key = jobListingStreamKeyFor(job);
-        const sourceId = typeof job?.source === 'string' ? job.source : null;
-        const sent = sourceId ? sentKeysBySource.get(sourceId) : null;
-        if (!key || !sent?.has(key)) continue;
-        const mark = contentMark(job);
-        if (sent.get(key) === mark || (withText.has(key) && !listingHasText(job))) continue; // nothing new to say
-        if (listingHasText(job)) withText.add(key);
+      const writtenHere = new Set();
+      for (const { job, key, sourceId, mark, hasText } of candidates) {
+        const sent = sentKeysBySource.get(sourceId);
+        if (!sent?.has(key)) continue;
+        if (sent.get(key) === mark || (withText.has(key) && !hasText)) continue; // nothing new to say
+        // A later call wrote this listing while the slices above yielded: its
+        // copy is the newer one, so this older copy is not written over it,
+        // unless this copy has the text and the later one did not.
+        const changedLater = (sentChangedAtBySource.get(sourceId)?.get(key) ?? 0) > changeSeqAtCall;
+        if (!writtenHere.has(key) && changedLater && (!hasText || withText.has(key))) continue;
+        if (hasText) withText.add(key);
         sent.set(key, mark);
+        noteSentChange(sourceId, key);
+        writtenHere.add(key);
         records.push({ type: 'update', key, runId, sourceId, ...membersField(job, sourceId), job: withoutPairProvenance(job) });
       }
       write(records, { fatal, what: 'updates' });

@@ -12,6 +12,8 @@ import { collapseConsecutiveIdentical, postPipelineRecoveryAttemptCount } from '
 import { __createDescriptionRecoveryCheckpointForTests, __loadDescriptionRecoveryCheckpointForTests, __loadJobAnalysisSnapshotForTests, __saveJobAnalysisSnapshotForTests, ipcMain, registerBugReportHandlers } from '../test-dependencies.js';
 import { buildMainProcessLogsMarkdown, newestFirstLogLines, timestampedLogLines } from '../test-dependencies.js';
 import { formatEventLogEntry, localIsoTimestampWithOffset } from '../../shared/src/utils/EventLogger.js';
+import { runInScrapeCall } from '../../shared/electron/ipc/browser/manualScraper/scrapeState.js';
+import { __resetManualScraperRunsForTests, beginManualScraperRun, holdManualScraperRun, notePaceListPage, resetScrapePace } from '../../shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js';
 import { descriptionPanelFailureAttribution, selectManualSourcePageJobs } from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
 // Imported directly rather than through test-dependencies.js (a file this task
 // must not touch): clipboardCap.js has zero electron/module dependencies, so
@@ -47,7 +49,7 @@ import { reconcileTitleRelevanceFunnel, recordIssuedManualQuery } from '../test-
 import { assertResponseMatchesSchema, buildJobAnalysisSnapshot, JOB_DESCRIPTION_EVIDENCE_MIN_CHARS, JOB_SCORING_SCHEMA, mergeDescriptionRecoverySourceJobs, snapshotDescriptionRecoveryJobs } from '../test-dependencies.js';
 import { buildLoginVerificationTimingMarkdown, formatLoginVerificationTimingResult } from '../../shared/electron/ipc/bugReport.js';
 import { buildJobBoardDiagnostics, buildJobLinkSnapshot, buildJobRecoveryOfferSnapshot, handoffElapsed, manualAiBoardProgressForNode, receiptElapsed } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
-import { closeReportDiagnostic, projectReportDiagnostic, redactReportLocalPathsInText, redactReportLogSecrets, redactReportOpaqueIds, redactReportPath, redactReportUrl, redactReportUrlsInText, renderSessionRows, renderSessionTraceBlocks } from '../../shared/electron/ipc/bugReport/helpers.js';
+import { closeReportDiagnostic, digestReportOpaqueIds, projectReportDiagnostic, reportCorrelationDigest, redactReportLocalPathsInText, redactReportLogSecrets, redactReportOpaqueIds, redactReportPath, redactReportUrl, redactReportUrlsInText, renderSessionRows, renderSessionTraceBlocks } from '../../shared/electron/ipc/bugReport/helpers.js';
 import { __listDescriptionRecoveryCheckpointsForTests, __withLockedLinkedInEnrichmentForTests, authenticatedIndeedScrapeStatus, capPlatformJobsAfterWindow, indeedWarningRequiresManualVerification, registerJobsHandlers, withFreshManualScraperTelemetry } from '../../dev/electron/ipc/jobs.js';
 import { logger } from '../../shared/electron/logger.js';
 import { GLASSDOOR_EXTRACTOR, recordActivityBeat, setActivitySink, scrapeManualSources } from '../test-dependencies.js';
@@ -5189,10 +5191,10 @@ export default [
         nodes: [], edges: [], drawings: [], frontEndState: {},
         nodeInternals: [], nodeComponentStates: [], eventLogs: teardownBurst,
       }).markdown;
-      assert(teardownBurst.map(redactReportOpaqueIds).every((line) => savedToFile.includes(line))
+      assert(teardownBurst.map(digestReportOpaqueIds).every((line) => savedToFile.includes(line))
         && !savedToFile.includes(teardownStamp)
         && !FOLD_SIGNATURE.test(savedToFile),
-      'Save to file keeps every node-removal event with opaque IDs redacted; burst folding must never reach the uncapped export');
+      'Save to file keeps every node-removal event with opaque IDs digested; burst folding must never reach the uncapped export');
 
       const roomyBurst = enforceClipboardMarkdownCap('# Bug Report\nbody\n', teardownBurst, logs, 1_000_000);
       assert(!roomyBurst.truncated && teardownBurst.every((line) => roomyBurst.markdown.includes(line))
@@ -5987,6 +5989,14 @@ export default [
         && projectReportDiagnostic(opaqueDiagnostic).includes('status=failed')
         && !projectReportDiagnostic(opaqueDiagnostic).includes(opaqueId),
       'opaque internal identifiers must be removed from direct report diagnostics without losing structural status');
+      // Log and Event History rows keep a one-way #digest per id, the same label the
+      // Board and node sections print, so two Boards' rows can be told apart.
+      const boardA = '1D06A255-0000-4000-8000-0000000000aa';
+      const boardB = '1cbfab19-0000-4000-8000-0000000000bb';
+      const digested = digestReportOpaqueIds(`[BoardIntake][${boardA}] step · [IPC] node ${boardB}`);
+      assert(digested === `[BoardIntake][${reportCorrelationDigest(boardA.toLowerCase())}] step · [IPC] node ${reportCorrelationDigest(boardB)}`
+        && !digested.includes(boardA) && !digested.includes(boardB) && !digested.includes('<opaque-id>'),
+      `log rows carry the report's #digest for each id, never the raw id, got: ${digested}`);
       const secrets = redactReportLogSecrets('password: "Ada Lovelace 555-0116" | token: [Marisol Quenby 555-0117] | "apiKey":"example.com-555-0118" | Authorization-Key: example.com-555-0119 | Bearer eyJabcdefghijklmnopqrstuvwxyz.abcdefghijklmnopqrstuvwxyz.abcdefghijklmnopqrstuvwxyz');
       const escapedSecrets = redactReportLogSecrets(String.raw`{"password":"before \"Ada Lovelace 555-0121"} | token='before \'Marisol Quenby 555-0122'`);
       const bearerSecrets = redactReportLogSecrets('Authorization: Bearer "Ada Lovelace 555-0123" | Authorization: Bearer [Marisol Quenby 555-0124]');
@@ -8991,6 +9001,20 @@ export default [
         const compileOnly = buildJobsPipelineSnapshot(new Set(['rerun-provenance-diagnostics']), null, null);
         assert(compileOnly.includes('Last reported compilation stage: auditing · 3/6 phase work items returned · round 2'),
           'a pre-provider career compilation must keep stage diagnostics visible without a search pipeline');
+        // A finished hit leaves 'cleaning' as its last stage; stamped no later than the
+        // hit, it is reported as finished, not as a stage the compile may be stuck in.
+        const hitAt = Date.now();
+        telemetry.careerSnapshotCache.ts = hitAt;
+        telemetry.careerSnapshotCache.progress = { phase: 'cleaning', cached: true, updatedAt: hitAt - 1 };
+        const finishedHit = buildJobsPipelineSnapshot(new Set(['rerun-provenance-diagnostics']), null, null);
+        assert(!finishedHit.includes('Last reported compilation stage: cleaning')
+          && finishedHit.includes('- Final compilation stage: cleaning — finished (hit).'),
+        `a completed hit does not read as a compile left in cleaning, got:\n${finishedHit}`);
+        // A stage recorded after the hit (a later compile started) is still a live observation.
+        telemetry.careerSnapshotCache.progress = { phase: 'compiling', updatedAt: hitAt + 5 };
+        const laterCompile = buildJobsPipelineSnapshot(new Set(['rerun-provenance-diagnostics']), null, null);
+        assert(laterCompile.includes('Last reported compilation stage: compiling') && !laterCompile.includes('Final compilation stage'),
+          'a stage recorded after the hit keeps the live-stage wording');
       } finally {
         Object.assign(telemetry, saved);
       }
@@ -10575,8 +10599,10 @@ export default [
         && sourceCard.includes('providerGatheredRunId'),
       'an actionable searching card rechecks the exact hub-scoped provider-gathered receipt and never enables from a stale run');
       assert(sourceCard.includes('const providerBoundaryMatches = providerGatheredRunId === jobRunId;')
-        && sourceCard.includes("detail: `Waiting to resolve (${position})…`"),
-      'a provider-boundary Solve retains the click behind the shared job-workflow lane while downstream handoffs finish, rather than rejecting it as a stale pre-return run');
+        && sourceCard.includes(": `Waiting to resolve (${position})…`;")
+        && sourceCard.includes("? `Waiting for ${solveLane.site} — another Solve is using it (${position})…`")
+        && sourceCard.includes("setProgress(prev => prev ? { ...prev, status: 'searching', detail } : prev);"),
+      'a provider-boundary Solve retains the click in its queue lane (the shared job-workflow lane for a Job Search card, its site lane for a Coordinator) while earlier work finishes, rather than rejecting it as a stale pre-return run');
       const jobsIpc = [readJobsSource('jobs'), readJobsSource('searchHandlers'), readJobsSource('recoveryHandlers')].join('\n');
       assert(jobsIpc.includes("if (canvasFilePath && !providerPhaseOnly) {")
         && jobsIpc.includes('const providerGathered = await markProviderGathered(canvasFilePath, Date.now(), {')
@@ -11776,7 +11802,8 @@ export default [
       assert(lsRange.data.label === 'Unspecified', 'hierarchy: no-salary job should land in Unspecified');
       // Role leaves hold the cards.
       assert(roles.every(r => (r.data.childIds || []).every(cid => cards.some(c => c.id === cid))), 'hierarchy: role children should be cards');
-      assert(result.scoreRangeMin === 30 && result.scoreRangeMax === 92, 'hierarchy: score range from displayed jobs');
+      // The 30 is below the Board's fixed floor of 70: hidden whatever the slider says, so it is not in the slider's range.
+      assert(result.scoreRangeMin === 88 && result.scoreRangeMax === 92, 'hierarchy: score range from the cards the Board can show');
       // Cards carry a string reference to their ORIGIN search module (for
       // "Generate Résumé" career-data lookup), never a profile deep copy.
       const brandLead = cards.find(c => c.data.title === 'Brand Lead');
@@ -12437,39 +12464,100 @@ export default [
   },
 },
 {
-    name: 'manualScraper telemetry: a queued job run cannot reset the shared browser owner',
+    name: 'manualScraper telemetry: run B starting never erases run A while both run',
     run: async () => {
+      __resetManualScraperRunsForTests();
       let releaseFirst;
-      let firstOwnsLock;
-      const firstEntered = new Promise((resolve) => { firstOwnsLock = resolve; });
+      let firstStarted;
+      const firstEntered = new Promise((resolve) => { firstStarted = resolve; });
       const firstCanFinish = new Promise((resolve) => { releaseFirst = resolve; });
+      const callA = { runId: 'run-a', nodeId: 'coord-a', sourceId: 'google', hostKey: 'google@www.google.com', visitedSourceIds: ['google'] };
+      const callB = { runId: 'run-b', nodeId: 'coord-b', sourceId: 'google', hostKey: 'google@www.google.com', visitedSourceIds: ['google'] };
 
       const firstRun = withFreshManualScraperTelemetry(async () => {
-        recordManualScraperTelemetry({
-          phase: 'page-extract', sourceId: 'google', srcName: 'Google for Jobs', count: 41,
+        runInScrapeCall(callA, () => {
+          recordManualScraperTelemetry({ phase: 'page-extract', sourceId: 'google', srcName: 'Google for Jobs', count: 41 });
+          resetScrapePace('google', { srcName: 'Google for Jobs', queryTotal: 2 });
+          notePaceListPage('google', { srcName: 'Google for Jobs' });
         });
-        firstOwnsLock();
+        firstStarted();
         await firstCanFinish;
-      });
+      }, null, { runId: 'run-a', nodeId: 'coord-a' });
       await firstEntered;
 
-      // This represents another hub that has started but is waiting on the
-      // shared Chrome profile. Its fresh-generation reset must stay queued too.
-      const secondRun = withFreshManualScraperTelemetry(() => undefined);
-      await Promise.resolve();
-      const whileQueued = getManualScraperTelemetry();
-      assert(whileQueued.active?.sourceId === 'google'
-        && whileQueued.active?.phase === 'page-extract'
-        && whileQueued.events.length === 1,
-      `queued run erased the lock owner's diagnostics: ${JSON.stringify(whileQueued)}`);
+      // Run B (another Coordinator) starts its browser phase while A scrapes.
+      // Coordinators no longer wait for each other here, so B's start runs at
+      // once and must clear only B's own entries.
+      let secondSawA = null;
+      await withFreshManualScraperTelemetry(async () => {
+        secondSawA = getManualScraperTelemetry();
+        runInScrapeCall(callB, () => {
+          recordManualScraperTelemetry({ phase: 'page-extract', sourceId: 'google', srcName: 'Google for Jobs', count: 3 });
+          resetScrapePace('google', { srcName: 'Google for Jobs', queryTotal: 1 });
+        });
+      }, null, { runId: 'run-b', nodeId: 'coord-b' });
+
+      assert(secondSawA.events.length === 1 && secondSawA.events[0].runId === 'run-a',
+        `run B's start erased run A's trail: ${JSON.stringify(secondSawA.events)}`);
+      assert(secondSawA.bySource.google?.active?.count === 41 && secondSawA.bySource.google?.runId === 'run-a',
+        'run A\'s Google slot survives run B\'s start');
+      assert(secondSawA.pace.google?.listPages === 1, 'run A\'s pace survives run B\'s start');
+      const both = getManualScraperTelemetry();
+      const googleSlots = Object.values(both.bySource).filter(slot => slot.runId);
+      assert(googleSlots.length === 2 && new Set(googleSlots.map(slot => slot.runId)).size === 2,
+        `each run keeps its own Google slot: ${JSON.stringify(Object.keys(both.bySource))}`);
+      assert(Object.values(both.pace).filter(pace => pace.sourceId === 'google').length === 2,
+        'each run keeps its own Google pace record');
+      assert(Object.values(both.pace).find(pace => pace.runId === 'run-a')?.listPages === 1,
+        'run B resetting its own pace left run A\'s counts alone');
 
       releaseFirst();
       await firstRun;
-      await secondRun;
-      const afterSecondOwns = getManualScraperTelemetry();
-      assert(afterSecondOwns.active === null && afterSecondOwns.events.length === 0,
-        'the next run must reset diagnostics once it actually owns the profile lock');
-      return { ownerSource: whileQueued.active.sourceId };
+      // With no other run going on, the next run's start is the old full reset.
+      await withFreshManualScraperTelemetry(() => undefined, null, { runId: 'run-c', nodeId: 'coord-a' });
+      const afterSequential = getManualScraperTelemetry();
+      assert(afterSequential.active === null && afterSequential.events.length === 0 && Object.keys(afterSequential.bySource).length === 0,
+        'a run that starts while no other run is live starts from a clean trail');
+      __resetManualScraperRunsForTests();
+      return { ownerRun: secondSawA.events[0].runId };
+  },
+},
+{
+    name: 'manualScraper telemetry: a Solve walking a paused run is not wiped by another run starting or by later run ends',
+    run: async () => {
+      __resetManualScraperRunsForTests();
+      // Run A's browser phase is over (paused in sources-ready); its Indeed
+      // Solve now walks and writes run-scoped telemetry under a hold.
+      beginManualScraperRun({ runId: 'solve-a', nodeId: 'coord-a' })();
+      const release = holdManualScraperRun('solve-a');
+      const callA = { runId: 'solve-a', nodeId: 'coord-a', sourceId: 'indeed', hostKey: 'indeed@www.indeed.com', visitedSourceIds: ['indeed'] };
+      runInScrapeCall(callA, () => {
+        recordManualScraperTelemetry({ phase: 'page-extract', sourceId: 'indeed', srcName: 'Indeed', count: 7 });
+        resetScrapePace('indeed', { srcName: 'Indeed', queryTotal: 1 });
+        notePaceListPage('indeed', { srcName: 'Indeed' });
+      });
+      // Coordinator B starts: no live run, but A's Solve is held, so B clears
+      // only its own entries rather than the whole trail.
+      beginManualScraperRun({ runId: 'run-b', nodeId: 'coord-b' })();
+      let seen = getManualScraperTelemetry();
+      assert(seen.events.some(e => e.runId === 'solve-a'), `B's start wiped the Solve's trail: ${JSON.stringify(seen.events)}`);
+      assert(Object.values(seen.pace).find(p => p.runId === 'solve-a')?.listPages === 1, 'the Solve\'s pace record survives B\'s start');
+      // Several more runs end: the held run is never evicted while it walks.
+      for (const id of ['r1', 'r2', 'r3', 'r4', 'r5', 'r6']) beginManualScraperRun({ runId: id, nodeId: id })();
+      seen = getManualScraperTelemetry();
+      assert(Object.values(seen.pace).find(p => p.runId === 'solve-a')?.listPages === 1, 'a held run is not evicted by later run ends');
+      // Hold ended: the run joins the ended runs and is evicted in turn.
+      release();
+      release(); // idempotent
+      for (const id of ['r7', 'r8', 'r9', 'r10', 'r11']) beginManualScraperRun({ runId: id, nodeId: id })();
+      seen = getManualScraperTelemetry();
+      assert(!Object.values(seen.pace).some(p => p.runId === 'solve-a'), 'once released, the run is evicted like any ended run');
+      // No hold and no live run: the next start is the old full reset.
+      beginManualScraperRun({ runId: 'r12', nodeId: 'r12' })();
+      assert(getManualScraperTelemetry().events.length === 0, 'without a hold, a start is the full reset');
+      assert(typeof holdManualScraperRun(null) === 'function', 'no runId: a no-op release');
+      __resetManualScraperRunsForTests();
+      return { ok: true };
   },
 },
 {
@@ -13896,6 +13984,15 @@ export default [
       assert(afterDismiss.scoreRangeMin === 82 && afterDismiss.scoreRangeMax === 82, 'board stats: score range follows live cards');
       assert(afterDismiss.scoreThreshold === 82, 'board stats: out-of-range active threshold clamps to remaining score');
       assert(afterDismiss.sourceFilter === null, 'board stats: dismissed active source filter clears');
+      // Cards below 70 stay out of the slider's range; a card holding an application shows whatever its score, so it counts.
+      const floored = deriveBoardCardStats([
+        ...nodes,
+        { id: 'low', type: 'jobcard', data: { hubId: 'board', source: 'indeed', matchScore: 56 } },
+        { id: 'applied', type: 'jobcard', data: { hubId: 'board', source: 'indeed', matchScore: 64, localApplication: { id: 'x' } } },
+      ], 'board', {});
+      assert(floored.resultCount === 4 && floored.scoreRangeMin === 64 && floored.scoreRangeMax === 90, `board stats: slider range skips hidden below-70 cards (${floored.scoreRangeMin}–${floored.scoreRangeMax})`);
+      const allLow = deriveBoardCardStats([{ id: 'low', type: 'jobcard', data: { hubId: 'board', matchScore: 56 } }], 'board', {});
+      assert(allLow.scoreRangeMin === 56 && allLow.scoreRangeMax === 56, 'board stats: with no showable card the range falls back to every score');
       const empty = deriveBoardCardStats([], 'board', { scoreThreshold: 80, sourceFilter: 'indeed' });
       assert(empty.resultCount === 0 && empty.scoreRangeMin === 0 && empty.scoreRangeMax === 100 && empty.scoreThreshold === 0,
         'board stats: empty board returns stable default score bounds');
@@ -15327,6 +15424,10 @@ export default [
         const dispatched = buildJobsPipelineSnapshot(new Set([nodeId]), null, null);
         assert(!dispatched.includes('stopped before any source was dispatched') && dispatched.includes('not dispatched before the run stopped (paused by you)'),
           'once any source of the stopped run was dispatched, an undispatched one says it was not dispatched before the stop');
+        // The dispatched source of the stopped run is not "active": nothing is running.
+        assert(dispatched.includes('→ dispatched; no terminal status recorded before the run stopped (paused by you)')
+          && !dispatched.includes('active/unknown'),
+          `a dispatched source of a paused run does not read active/unknown, got:\n${dispatched}`);
       } finally {
         Object.assign(telemetry, saved);
       }
@@ -15542,7 +15643,9 @@ export default [
           && visibleWindowFailure?.warning?.code === 'description-detail-error'
           && visibleWindowFailure?.checkpoint === 'unchanged'
           && !JSON.stringify(visibleWindowFailure).includes(secret)
-          && jobsSource.includes('let result;\n    if (readsEmployerPostings) result = await readRecoveryRowsFromEmployerPostings();\n    else try {\n      result = await withSharedProfileLock(() => openCaptchaResolveWindow(')
+          && jobsSource.includes('let result;\n    if (readsEmployerPostings) result = await readRecoveryRowsFromEmployerPostings();\n    else try {\n')
+          && jobsSource.includes('result = await withSharedProfileLock(() => openCaptchaResolveWindow(')
+          && jobsSource.includes('result = await solveSiteRunner(event, { nodeId, jobRunId, signal })(')
           && jobsSource.includes("warning: { code: 'description-detail-error', severity: 'block' }")
           && jobsSource.includes('if (!signal?.aborted) {\n        recordJobSourceResolvePass(sourceId,'),
         'a thrown visible Solve window retains only a fixed failed-state code before its original IPC error is rethrown');

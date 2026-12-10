@@ -1,5 +1,6 @@
 import { launchScrapePlatformBrowser } from '../../../../../../shared/electron/ipc/browser/manualScraper/scrapeBrowser.js';
-import { getUserDataDir, findSharedProfileChromePath } from '../../../../../../shared/electron/ipc/stealthBrowser.js';
+import { getUserDataDir, findSharedProfileChromePath, reserveProfile } from '../../../../../../shared/electron/ipc/stealthBrowser.js';
+import { ensurePlatformProfile } from '../../../../../../shared/electron/ipc/platformProfiles.js';
 import { createBackgroundScrapePage } from '../../../../../../shared/electron/ipc/browser/backgroundScrapeBrowser.js';
 import { HARD_BLOCK_RETRY_WAIT_MS } from '../../../../../../shared/src/utils/jobSourceWarningPolicy.js';
 
@@ -254,7 +255,9 @@ export function googleApplyLinksRateLimitedWarning({
  * scrape pass uses (the caller holds the shared-profile lane), and reports
  * whether Google throttled the reader again so the caller can restart the wait.
  */
-export async function followGoogleApplyRedirects(pending, { signal = null } = {}) {
+// `profileId`/`userDataDir`: the browser folder to read in (Google's own folder,
+// whose lock the caller holds); without them the shared folder, as before.
+export async function followGoogleApplyRedirects(pending, { signal = null, profileId = null, userDataDir: folderDir = null } = {}) {
   const candidates = [];
   const seen = new Set();
   for (const entry of Array.isArray(pending) ? pending : []) {
@@ -266,11 +269,21 @@ export async function followGoogleApplyRedirects(pending, { signal = null } = {}
   }
   const result = { links: [], rateLimited: false, rateLimitedAt: null, read: 0 };
   if (candidates.length === 0) return result;
-  const userDataDir = await getUserDataDir();
-  const executablePath = await findSharedProfileChromePath();
-  const sandboxArgs = process.platform === 'darwin' ? [] : ['--no-sandbox', '--disable-setuid-sandbox'];
-  const platform = await launchScrapePlatformBrowser({ userDataDir, executablePath, sandboxArgs, onCrash: () => {} });
-  const resolver = createGoogleApplyRedirectResolver(() => createBackgroundScrapePage(platform.browser));
+  const folderId = profileId && profileId !== 'shared' ? profileId : null;
+  // A platform folder is reserved for the reader's Chrome lifetime, like a scrape.
+  const releaseReservation = folderId ? reserveProfile(folderId, 'google-apply-link-retry') : null;
+  let platform;
+  let resolver;
+  try {
+    const userDataDir = folderId ? (folderDir || await ensurePlatformProfile(folderId)) : await getUserDataDir();
+    const executablePath = await findSharedProfileChromePath();
+    const sandboxArgs = process.platform === 'darwin' ? [] : ['--no-sandbox', '--disable-setuid-sandbox'];
+    platform = await launchScrapePlatformBrowser({ userDataDir, executablePath, sandboxArgs, onCrash: () => {} });
+  } catch (error) {
+    releaseReservation?.();
+    throw error;
+  }
+  resolver = createGoogleApplyRedirectResolver(() => createBackgroundScrapePage(platform.browser));
   try {
     const resolved = await resolver.resolve(candidates, signal);
     // Paired positionally: the resolver answers in the order it was asked, so an
@@ -286,6 +299,7 @@ export async function followGoogleApplyRedirects(pending, { signal = null } = {}
     result.read = resolver.followed;
     await resolver.close().catch(() => {});
     await platform.teardown().catch(() => {});
+    releaseReservation?.();
   }
   return result;
 }

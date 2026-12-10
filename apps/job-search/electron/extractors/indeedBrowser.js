@@ -759,7 +759,10 @@ export async function retryIndeedJobDescriptions(jobs, signal = null, profileDir
     return { jobs: rows, attempted: 0, recovered: 0, remaining: 0, unavailable: [], challengeReason: null };
   }
 
-  const existingReservation = (runtime?.getSharedProfileReservationInfo || (() => getProfileReservationInfo('indeed')))();
+  // The folder the retry opens: Indeed's default folder unless the caller names
+  // a regional one (runtime.profileId). Its callers hold that folder's lock.
+  const retryFolderId = runtime?.profileId || 'indeed';
+  const existingReservation = (runtime?.getSharedProfileReservationInfo || (() => getProfileReservationInfo(retryFolderId)))();
   if (existingReservation) {
     logger.warn(`[Indeed/Browser] Description retry deferred — Indeed profile is reserved for ${existingReservation.reason}`);
     return { jobs: rows, attempted: 0, recovered: 0, remaining: targets.length, unavailable: [], challengeReason: 'shared-profile-reserved' };
@@ -767,7 +770,7 @@ export async function retryIndeedJobDescriptions(jobs, signal = null, profileDir
 
   let userDataDir;
   try {
-    userDataDir = profileDir || await ensurePlatformProfile('indeed');
+    userDataDir = profileDir || await ensurePlatformProfile(retryFolderId);
   } catch (error) {
     logger.warn(`[Indeed/Browser] Description retry could not prepare Indeed browser profile (${error?.code || 'unknown'}): ${error?.message || error}`);
     return { jobs: rows, attempted: 0, recovered: 0, remaining: targets.length, unavailable: [], challengeReason: 'profile-unavailable' };
@@ -787,7 +790,7 @@ export async function retryIndeedJobDescriptions(jobs, signal = null, profileDir
 
   let releaseProfileReservation;
   try {
-    releaseProfileReservation = (runtime?.reserveSharedProfile || (reason => reserveProfile('indeed', reason)))('indeed-description-retry');
+    releaseProfileReservation = (runtime?.reserveSharedProfile || (reason => reserveProfile(retryFolderId, reason)))('indeed-description-retry');
   } catch (error) {
     logger.warn(`[Indeed/Browser] Description retry could not reserve Indeed profile: ${error?.message || error}`);
     return { jobs: rows, attempted: 0, recovered: 0, remaining: targets.length, unavailable: [], challengeReason: 'shared-profile-reserved' };
@@ -1027,9 +1030,14 @@ export function resolveIndeedPageBudgets(queryCount, collectionLimits, resumePag
  * @param {Function|null} [isOwed] — true for a card still owed from before Indeed's date moved
  * @param {Function|null} [screenTitles] — the run's page title screen for Indeed (pageTitleScreen.js)
  * @param {string[]|null} [queryLocations] — Coordinator runs: each ORIGINAL query position's own location (and so its own Indeed host); null uses `location` for every query
+ * @param {string} [profileId] — the Indeed browser folder this walk uses and reserves:
+ *   'indeed' (www.indeed.com, the default) or a regional folder such as
+ *   'indeed@ca.indeed.com'. A job run passes the folder of the one host its
+ *   queries go to, so two Indeed hosts can scrape at once in their own Chromes.
  * @returns {Promise<{ items: object[], warning: object|null, gathered: number }>}
  */
-export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeDays = null, profileDir = null, onProgress = null, startPage = 0, onPageJobs = null, location = '', collectionLimits = null, resumePageBudgets = null, isResume = false, originalQueryIndexes = null, collectionStartTimestamp = null, isAlreadyRead = null, isOwed = null, screenTitles = null, queryLocations = null, onSightings = null, prefillCards = null) {
+export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeDays = null, profileDir = null, onProgress = null, startPage = 0, onPageJobs = null, location = '', collectionLimits = null, resumePageBudgets = null, isResume = false, originalQueryIndexes = null, collectionStartTimestamp = null, isAlreadyRead = null, isOwed = null, screenTitles = null, queryLocations = null, onSightings = null, prefillCards = null, profileId = 'indeed') {
+  const folderId = profileId || 'indeed';
   if (isBackgroundE2E()) {
     const disabled = backgroundE2EDisabledError('Indeed browser extraction');
     return {
@@ -1056,7 +1064,7 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
   const queryIndexes = Array.isArray(originalQueryIndexes) && originalQueryIndexes.length === queryList.length
     ? originalQueryIndexes
     : queryList.map((_query, index) => index);
-  const reservation = getProfileReservationInfo('indeed');
+  const reservation = getProfileReservationInfo(folderId);
   if (reservation) {
     return {
       items: [],
@@ -1073,7 +1081,7 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
   }
   let userDataDir;
   try {
-    userDataDir = profileDir || await ensurePlatformProfile('indeed');
+    userDataDir = profileDir || await ensurePlatformProfile(folderId);
   } catch (error) {
     return {
       items: [],
@@ -1096,7 +1104,16 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
   // searches its own: a Canada search on www.indeed.com came back with jobs in
   // Haysi VA, Honaker VA and Williamson WV — all 3 of the run's Indeed results
   // were US, because `l=Canada` on the US site is just an unmatched place name.
-  const host         = indeedHostForLocation(location);
+  // When every query carries its own location and they all go to one Indeed
+  // site (a job run calls this once per site), that site is the walk's host:
+  // the re-read pass and the session diagnostics must not open or name the
+  // run location's site, which may be another site another run is scraping.
+  const queryHosts = Array.isArray(queryLocations)
+    ? [...new Set(queryIndexes.map(index => (typeof queryLocations[index] === 'string'
+      ? indeedHostForLocation(queryLocations[index].trim())
+      : indeedHostForLocation(location))))]
+    : [];
+  const host         = queryHosts.length === 1 ? queryHosts[0] : indeedHostForLocation(location);
   const resultCap    = resolveJobsPerPlatform(limits);
   // Auto's aggregate platform budget is allocated deterministically among the
   // query list. An explicit Pages value deliberately remains per-query.
@@ -1135,7 +1152,7 @@ export async function fetchIndeedListingsBrowser(queries, signal = null, maxAgeD
 
   let releaseProfileReservation;
   try {
-    releaseProfileReservation = reserveProfile('indeed', 'indeed-browser-scrape');
+    releaseProfileReservation = reserveProfile(folderId, 'indeed-browser-scrape');
   } catch (error) {
     return {
       items: [],

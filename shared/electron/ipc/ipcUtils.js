@@ -5,7 +5,7 @@ import electronPkg from 'electron';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logger } from '../logger.js';
 import { ensureListingLivenessRules } from './listingLivenessCalibration.js';
-import { noteMainRequest } from './perfDiagnostics.js';
+import { noteMainRequest, setMainStepNodeReader } from './perfDiagnostics.js';
 const { ipcMain } = electronPkg;
 
 // AI handoffs can be reached several async layers below an IPC handler. Keep
@@ -17,6 +17,13 @@ const ipcRequestContext = new AsyncLocalStorage();
 export function getCurrentIpcRequestContext() {
   return ipcRequestContext.getStore() || null;
 }
+
+// Step marks in the performance report name the node whose request entered
+// the step (as a digest), so concurrent Coordinator runs can be told apart.
+setMainStepNodeReader(() => {
+  const nodeId = ipcRequestContext.getStore()?.nodeId;
+  return typeof nodeId === 'string' && nodeId ? nodeId : null;
+});
 
 // Test seam for exercising main-process helpers that rely on the same request
 // context as handleSafe, without registering a real Electron IPC handler.

@@ -12,6 +12,7 @@
  */
 import { foldVerificationSample, orderByVerification, verificationScore } from '../../src/utils/scrapeOrder.js';
 import { lazyStore } from '../utils/lazyStore.js';
+import { currentScrapeCall } from './browser/manualScraper/scrapeState.js';
 
 const store = lazyStore('scrape-verification');
 
@@ -23,10 +24,35 @@ function allStats() { return store.get('verification') || {}; }
 // browser phase and RECORDS each source's outcome after it finishes. Indeed does
 // not wait inside its initial driver, but a returned native-challenge handoff is
 // marked by the orchestrator before that run's single outcome is recorded.
-let manualSolveThisRun = new Set();
-export function resetManualSolveTracking() { manualSolveThisRun = new Set(); }
-export function markManualSolveRequired(sourceId) { if (sourceId) manualSolveThisRun.add(sourceId); }
-export function wasManualSolveRequired(sourceId) { return manualSolveThisRun.has(sourceId); }
+//
+// Several Coordinators run at once, so the marks are kept per job run: run B's
+// start never clears run A's marks, and A's Glassdoor mark never counts for B.
+// A driver inside a scrape call marks its call's run (the call store carries the
+// runId); a caller outside one passes the runId. Marks made with no run at all
+// (direct callers and tests) live under the null key, as before.
+const manualSolveByRun = new Map();
+// Runs are dropped oldest first; a run needs its marks only until its browser
+// phase has recorded each source's outcome.
+const MAX_TRACKED_RUNS = 16;
+const runKey = (runId) => (runId === undefined ? (currentScrapeCall()?.runId || null) : (runId || null));
+export function resetManualSolveTracking(runId = null) {
+  if (!runId) {
+    manualSolveByRun.clear();
+    return;
+  }
+  manualSolveByRun.delete(runId);
+  manualSolveByRun.set(runId, new Set());
+  while (manualSolveByRun.size > MAX_TRACKED_RUNS) manualSolveByRun.delete(manualSolveByRun.keys().next().value);
+}
+export function markManualSolveRequired(sourceId, runId = undefined) {
+  if (!sourceId) return;
+  const key = runKey(runId);
+  if (!manualSolveByRun.has(key)) manualSolveByRun.set(key, new Set());
+  manualSolveByRun.get(key).add(sourceId);
+}
+export function wasManualSolveRequired(sourceId, runId = undefined) {
+  return manualSolveByRun.get(runKey(runId))?.has(sourceId) === true;
+}
 
 // Fold one run's outcome for a source into its EMA. `neededManual` = did this run
 // make the user manually solve a challenge for this source.

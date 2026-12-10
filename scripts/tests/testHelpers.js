@@ -42,3 +42,33 @@ export function runZeroResultFixtureTest({ name, file, extractor }) {
   });
   return { count };
 }
+
+/**
+ * Run a test with INFINITE_CANVAS_INDEED_HOSTS_SEPARATE_SLOTS=1 and
+ * INFINITE_CANVAS_GLASSDOOR_HOSTS_SEPARATE_SLOTS=1, so each Indeed and each
+ * Glassdoor country site has its own scrape slot and browser folder (the
+ * default shares one per platform), and restore the prior values afterwards.
+ */
+export async function withIndeedSitesSeparate(fn) {
+  const keys = ['INFINITE_CANVAS_INDEED_HOSTS_SEPARATE_SLOTS', 'INFINITE_CANVAS_GLASSDOOR_HOSTS_SEPARATE_SLOTS'];
+  const prior = keys.map(key => process.env[key]);
+  for (const key of keys) process.env[key] = '1';
+  try {
+    return await fn();
+  } finally {
+    keys.forEach((key, index) => {
+      if (prior[index] === undefined) delete process.env[key];
+      else process.env[key] = prior[index];
+    });
+  }
+}
+
+/** Wrap the named tests of a list so they run with Indeed and Glassdoor country sites separate. */
+export function indeedSitesSeparateFor(tests, names) {
+  const wanted = new Set(names);
+  const missing = [...wanted].filter(name => !tests.some(test => test.name === name));
+  if (missing.length) throw new Error(`indeedSitesSeparateFor: no test named ${missing.join(', ')}`);
+  return tests.map(test => (wanted.has(test.name)
+    ? { ...test, run: (...args) => withIndeedSitesSeparate(() => test.run(...args)) }
+    : test));
+}

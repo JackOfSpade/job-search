@@ -301,8 +301,34 @@ export function __resetJobsTelemetryForTests() {
 // accounts.js disk cache, whose stale connected:true is the failure mode the
 // whole native-login path exists to recover from. Used solely to stop a second
 // queued "Log in" click from opening a redundant window; see its one reader.
-export const indeedLoginStamp = { confirmedAt: 0 };
+// Kept per browser folder (stage 3 of docs/coordinator-parallel-scrape-design.md):
+// `confirmedAt` is the default folder's (www.indeed.com), `byFolder` holds
+// regional folders ('indeed@ca.indeed.com'). A login in one folder says nothing
+// about another folder's copy of the session.
+export const indeedLoginStamp = { confirmedAt: 0, byFolder: {} };
 export const RECENT_INDEED_LOGIN_MS = 60_000;
+
+function indeedStampFolder(profileId) {
+  const id = String(profileId || 'indeed').toLowerCase();
+  return id === 'indeed' || id === 'indeed@www.indeed.com' || id === 'indeed@indeed.com' ? 'indeed' : id;
+}
+
+/** When a native Indeed login last completed in `profileId`'s folder (0 if never). */
+export function indeedLoginConfirmedAt(profileId = 'indeed') {
+  const folder = indeedStampFolder(profileId);
+  if (folder === 'indeed') return indeedLoginStamp.confirmedAt;
+  return Number(indeedLoginStamp.byFolder?.[folder]) || 0;
+}
+
+/** Record a native Indeed login this process watched finish in `profileId`'s folder. */
+export function stampIndeedLoginConfirmed(profileId = 'indeed', now = Date.now()) {
+  const folder = indeedStampFolder(profileId);
+  if (folder === 'indeed') indeedLoginStamp.confirmedAt = now;
+  else {
+    if (!indeedLoginStamp.byFolder) indeedLoginStamp.byFolder = {};
+    indeedLoginStamp.byFolder[folder] = now;
+  }
+}
 
 /**
  * Forget the stamp above the moment this process learns the Indeed session it
@@ -319,8 +345,20 @@ export const RECENT_INDEED_LOGIN_MS = 60_000;
  * freshly wiped profile and returned needs-login, and the diagnostics beside it
  * asserted a login that had just been erased.
  */
-export function forgetIndeedLoginConfirmation(reason) {
-  if (indeedLoginStamp.confirmedAt === 0) return;
+// `profileId` names one folder; without it every folder's stamp is cleared
+// (a reset or a full clear removes every copy of the session).
+export function forgetIndeedLoginConfirmation(reason, profileId = null) {
+  if (profileId != null) {
+    const folder = indeedStampFolder(profileId);
+    if (indeedLoginConfirmedAt(folder) === 0) return;
+    if (folder === 'indeed') indeedLoginStamp.confirmedAt = 0;
+    else delete indeedLoginStamp.byFolder[folder];
+    logger.info(`[Jobs] Cleared the recent-Indeed-login dedupe stamp for ${folder}: ${reason}`);
+    return;
+  }
+  const hadRegional = Object.keys(indeedLoginStamp.byFolder || {}).length > 0;
+  if (indeedLoginStamp.confirmedAt === 0 && !hadRegional) return;
   indeedLoginStamp.confirmedAt = 0;
+  indeedLoginStamp.byFolder = {};
   logger.info(`[Jobs] Cleared the recent-Indeed-login dedupe stamp: ${reason}`);
 }

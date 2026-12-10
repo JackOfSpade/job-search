@@ -1,4 +1,4 @@
-import { manualScraperTelemetry, effectiveSourceId, sourceSlot } from './scrapeState.js';
+import { manualScraperTelemetry, currentScrapeCall, effectiveSourceId, runInScrapeCall, scrapeScopeKey, sourceSlot } from './scrapeState.js';
 import { recordActivityBeat, isIgnorableManualBrowserTelemetry } from './scrapeTelemetry.js';
 import { buildOverlayScript, updateOverlay as paintOverlay, overlayControlPage, overlayTabLayout } from '../scraperOverlay.js';
 import { closeOwnedBrowserProcess, launchWithProfileLockRetry } from '../../stealthBrowser.js';
@@ -165,24 +165,59 @@ export async function applyStealthMask(page) {
 const CONSOLE_LOG_CAP = 60;
 const NETWORK_ERROR_CAP = 30;
 
-function pushBrowserConsoleLog(sourceId, entry) {
-  const row = { ...entry, sourceId: sourceId || null };
+// `scope` is captured when the handlers are attached (see pageDiagnosticsHandlers):
+// page events fire outside the scrape call's async chain, so the call's run and
+// site could not be read when a row arrives. Rows carry the run and node ids so
+// a report of two Coordinators can tell their rows apart.
+function scopedRow(sourceId, scope, entry) {
+  return {
+    ...entry,
+    sourceId: sourceId || null,
+    ...(scope?.runId ? { runId: scope.runId, nodeId: scope.nodeId || null } : {}),
+  };
+}
+
+function scopeSlot(sourceId, scope) {
+  if (!sourceId) return null;
+  if (!scope?.key) return sourceSlot(sourceId);
+  // The slot may have been dropped by a reset meanwhile; recreate it in the
+  // captured scope rather than in whatever call is current now.
+  const existing = manualScraperTelemetry.sources[scope.key];
+  if (existing) return existing;
+  return runInScrapeCall(scope.call, () => sourceSlot(sourceId));
+}
+
+function pushBrowserConsoleLog(sourceId, entry, scope = null) {
+  const row = scopedRow(sourceId, scope, entry);
   manualScraperTelemetry.consoleLogs.push(row);
   if (manualScraperTelemetry.consoleLogs.length > CONSOLE_LOG_CAP) manualScraperTelemetry.consoleLogs.shift();
-  const slot = sourceSlot(sourceId);
+  const slot = scopeSlot(sourceId, scope);
   if (!slot) return;
   slot.consoleLogs.push(row);
   if (slot.consoleLogs.length > CONSOLE_LOG_CAP) slot.consoleLogs.shift();
 }
 
-function pushBrowserNetworkError(sourceId, entry) {
-  const row = { ...entry, sourceId: sourceId || null };
+function pushBrowserNetworkError(sourceId, entry, scope = null) {
+  const row = scopedRow(sourceId, scope, entry);
   manualScraperTelemetry.networkErrors.push(row);
   if (manualScraperTelemetry.networkErrors.length > NETWORK_ERROR_CAP) manualScraperTelemetry.networkErrors.shift();
-  const slot = sourceSlot(sourceId);
+  const slot = scopeSlot(sourceId, scope);
   if (!slot) return;
   slot.networkErrors.push(row);
   if (slot.networkErrors.length > NETWORK_ERROR_CAP) slot.networkErrors.shift();
+}
+
+// The run and site the handlers belong to, read once while still inside the
+// scrape call that attaches them. Null outside a job run (plain per-source keys).
+function captureDiagnosticsScope(sourceId) {
+  const call = currentScrapeCall();
+  if (!sourceId || !call?.runId) return null;
+  return {
+    key: scrapeScopeKey(sourceId, call),
+    runId: call.runId,
+    nodeId: call.nodeId || null,
+    call: { runId: call.runId, nodeId: call.nodeId || null, hostKey: call.hostKey || null, sourceId },
+  };
 }
 
 /**
@@ -214,6 +249,7 @@ export function attachPageDiagnostics(page, { sourceId = null, navStatusRef = nu
  * main-frame status feed to its own page object.
  */
 export function pageDiagnosticsHandlers({ sourceId = null, page = null, navStatusRef = null } = {}) {
+  const scope = captureDiagnosticsScope(sourceId);
   return {
     // Capture browser-side console errors/warnings for the bug report. Fires for
     // all frames (challenge-page + Turnstile frames included). error/warning only.
@@ -228,7 +264,7 @@ export function pageDiagnosticsHandlers({ sourceId = null, page = null, navStatu
         text: msg.text().slice(0, 300),
         url: (loc?.url || '').slice(0, 120),
         line: loc?.lineNumber ?? null,
-      });
+      }, scope);
     },
 
     // Capture hard network failures (DNS, TCP, TLS, COEP, etc.)
@@ -241,7 +277,7 @@ export function pageDiagnosticsHandlers({ sourceId = null, page = null, navStatu
         url: url.slice(0, 200),
         status: null,
         errorText: req.failure()?.errorText || 'unknown',
-      });
+      }, scope);
     },
 
     response: res => {
@@ -260,7 +296,7 @@ export function pageDiagnosticsHandlers({ sourceId = null, page = null, navStatu
         url: url.slice(0, 200),
         status,
         errorText: null,
-      });
+      }, scope);
     },
   };
 }

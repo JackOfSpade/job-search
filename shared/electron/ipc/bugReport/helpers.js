@@ -1,4 +1,5 @@
 import { sha256Hex } from '../../utils/sha256Hex.js';
+import { profileLabel } from '../platformProfileIds.js';
 
 // Shared utilities for bug-report markdown generation. Each is used by more
 // than one snapshot builder (jobs, persisted-workspace), so
@@ -79,14 +80,20 @@ export function reportBrowserBuildLabel(value, fallback = '(unavailable)') {
 // Which browser profile folder a window used, as a fixed label. Indeed has its
 // own folder, and a fully redacted path makes it look the same as the shared
 // one. `knownDirs` maps a profile id to its folder; no path is kept.
-const PROFILE_LABELS = Object.freeze({ shared: 'shared profile', indeed: 'Indeed profile' });
+// A fixed label per profile id, never a path: 'shared profile', 'Indeed profile',
+// 'Indeed (ca.indeed.com) profile'.
+function reportProfileIdLabel(id) {
+  if (id === 'shared') return 'shared profile';
+  const label = profileLabel(id);
+  return label ? `${label} profile` : null;
+}
 const normalizeProfileDir = (value) => String(value).trim().replace(/\\/g, '/').replace(/\/+$/u, '');
 export function reportBrowserProfileLabel(value, knownDirs = {}, fallback = '(unavailable)') {
   if (typeof value !== 'string' || !value.trim()) return fallback;
   const target = normalizeProfileDir(value);
   for (const [id, dir] of Object.entries(knownDirs || {})) {
     if (typeof dir === 'string' && dir.trim() && normalizeProfileDir(dir) === target) {
-      return PROFILE_LABELS[id] || 'other profile';
+      return reportProfileIdLabel(id) || 'other profile';
     }
   }
   return 'other profile';
@@ -104,6 +111,19 @@ export function redactReportOpaqueIds(value) {
   return String(value ?? '').replace(
     /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
     '<opaque-id>',
+  );
+}
+
+// The log and Event History rows use this instead: each UUID becomes the same
+// one-way `#digest` label the Board, node and run sections print, so a row can
+// be tied to the Board it belongs to (two Boards on one canvas otherwise read
+// as the same `<opaque-id>`). The digest cannot be joined back to local state,
+// so nothing is published that those sections do not already show. Lowercased
+// so it matches the digest of the stored (lowercase) id.
+export function digestReportOpaqueIds(value) {
+  return String(value ?? '').replace(
+    /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+    match => reportCorrelationDigest(match.toLowerCase()),
   );
 }
 
@@ -205,7 +225,7 @@ export function redactReportEventHistoryLine(value) {
   // Match the old event export's String(value) coercion exactly; malformed
   // mocked/legacy rows remain visible as "null"/"undefined" rather than
   // silently disappearing from a timeline.
-  let text = redactReportOpaqueIds(redactReportLocalPathsInText(redactReportUrlsInText(String(value))));
+  let text = digestReportOpaqueIds(redactReportLocalPathsInText(redactReportUrlsInText(String(value))));
 
   // These are the prose forms emitted by JobSearchNode / JobGroupNode. Match
   // only an explicit sensitive cue and quoted value; ordinary quoted event

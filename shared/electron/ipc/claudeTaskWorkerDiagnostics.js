@@ -92,8 +92,12 @@ export function claudeTaskWorkerDiagnosticsMarkdown({ now = Date.now(), snapshot
   const knownTasks = new Set(Array.isArray(snapshot.taskIds) ? snapshot.taskIds : []);
   const status = snapshot.status && typeof snapshot.status === 'object' ? snapshot.status : {};
   const pauseCode = code(status.pauseCode);
+  // status.paused is only the usage-limit back-off; the person's Pause & save
+  // hold lives in snapshot.held, so the Worker line names both separately.
+  const heldKeys = Array.isArray(snapshot.held) ? snapshot.held : [];
   lines.push(`- Worker: ${count(status.running) ?? '?'} call(s) running of ${count(snapshot.concurrency) ?? '?'} at once · ${count(status.retrying) ?? '?'} request(s) with a failed attempt · `
-    + `${status.paused === true ? `paused (${pauseCode || 'unlisted code'})` : `not paused${pauseCode ? ` (last pause code ${pauseCode}, cleared by the next answer)` : ''}`}.`);
+    + `${status.paused === true ? `paused by a usage limit (${pauseCode || 'unlisted code'})` : `not paused by a usage limit${pauseCode ? ` (last pause code ${pauseCode}, cleared by the next answer)` : ''}`}`
+    + `${heldKeys.includes('all') ? ' · held by Pause & save (whole app)' : ''}.`);
   const queue = snapshot.queue && typeof snapshot.queue === 'object' ? snapshot.queue : null;
   if (queue) {
     const excluded = queue.excluded && typeof queue.excluded === 'object' ? queue.excluded : {};
@@ -105,7 +109,6 @@ export function claudeTaskWorkerDiagnosticsMarkdown({ now = Date.now(), snapshot
   } else {
     lines.push('- Handoffs: the pending list could not be read.');
   }
-  const heldKeys = Array.isArray(snapshot.held) ? snapshot.held : [];
   const heldNodes = new Set(heldKeys.filter(key => typeof key === 'string' && key.startsWith('node:')).map(key => key.slice('node:'.length)));
   // `*` marks the whole-app hold for taskRow: every node's call is held.
   if (heldKeys.includes('all')) heldNodes.add('*');

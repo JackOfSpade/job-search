@@ -11,6 +11,7 @@ import {
 import { NAV_SETTLE_MS, CONTENT_POLL_MS, CONTENT_TIMEOUT_MS, CONTENT_SELECTORS } from './walkRules.js';
 import { challengeInputVerdict, createChallengeInputProbe, describeChallengeInput } from '../challengeInputProbe.js';
 import { markManualSolveRequired } from '../../scrapeVerification.js';
+import { scrapeScopeKey } from './scrapeState.js';
 import { logger } from '../../../logger.js';
 import { humanDelay } from '../../../utils/humanDelay.js';
 import { overlayTabLayout } from '../scraperOverlay.js';
@@ -66,21 +67,35 @@ export const CHALLENGE_SELF_RELOAD_MAX = 5;
 // an hour and is renewed by every further attempt.
 export const CHALLENGE_LOOP_MEMORY_MS = 60 * 60_000;
 
+// Keyed by scrapeScopeKey: the plain sourceId outside a job run, and the run and
+// site inside one, so Coordinator B starting its Glassdoor never clears the
+// refusal Coordinator A's Glassdoor is still honouring, and www.indeed.com's
+// memory is not ca.indeed.com's. Every function below takes the sourceId and
+// resolves the key in the current scrape call.
 const challengeLoopSeenAt = new Map();
+// Run-scoped keys accumulate one entry per run and site; keep only the newest.
+const CHALLENGE_LOOP_MEMORY_MAX_KEYS = 64;
+const loopKey = (sourceId) => scrapeScopeKey(sourceId) ?? sourceId;
 export function resetChallengeLoopMemory(sourceId = null) {
   if (sourceId === null) challengeLoopSeenAt.clear();
-  else challengeLoopSeenAt.delete(sourceId);
+  else challengeLoopSeenAt.delete(loopKey(sourceId));
 }
 function challengeLoopRemembered(sourceId, now = Date.now()) {
-  const at = challengeLoopSeenAt.get(sourceId)?.at;
+  const key = loopKey(sourceId);
+  const at = challengeLoopSeenAt.get(key)?.at;
   if (!Number.isFinite(at)) return false;
   if (now - at < CHALLENGE_LOOP_MEMORY_MS) return true;
-  challengeLoopSeenAt.delete(sourceId);
+  challengeLoopSeenAt.delete(key);
   return false;
 }
 /** For a wait outside waitForReady that reached the same refusal count. */
 export function noteSourceRefusedSolvedChecks(sourceId, now = Date.now(), cause = 'refused-after-input') {
-  challengeLoopSeenAt.set(sourceId, { at: now, cause });
+  const key = loopKey(sourceId);
+  challengeLoopSeenAt.delete(key);
+  challengeLoopSeenAt.set(key, { at: now, cause });
+  while (challengeLoopSeenAt.size > CHALLENGE_LOOP_MEMORY_MAX_KEYS) {
+    challengeLoopSeenAt.delete(challengeLoopSeenAt.keys().next().value);
+  }
 }
 /**
  * What the site did, as a clause that follows the source's name. Two cases:
@@ -88,7 +103,7 @@ export function noteSourceRefusedSolvedChecks(sourceId, now = Date.now(), cause 
  * reloading by itself and never offered anything to solve.
  */
 export function describeRefusedChecks(sourceId) {
-  return challengeLoopSeenAt.get(sourceId)?.cause === 'reloading-without-a-check'
+  return challengeLoopSeenAt.get(loopKey(sourceId))?.cause === 'reloading-without-a-check'
     ? `kept reloading its verification page by itself (${CHALLENGE_SELF_RELOAD_MAX} times in a row) and never offered a check to solve`
     : `served its verification check again after ${CHALLENGE_LOOP_MAX_ATTEMPTS} solved attempts`;
 }
@@ -100,7 +115,7 @@ export function describeRefusedChecks(sourceId) {
  * tell the two apart under the one 'session-blocked' code.
  */
 export function refusedCheckCause(sourceId) {
-  return challengeLoopRemembered(sourceId) ? (challengeLoopSeenAt.get(sourceId)?.cause || null) : null;
+  return challengeLoopRemembered(sourceId) ? (challengeLoopSeenAt.get(loopKey(sourceId))?.cause || null) : null;
 }
 /** True when this source's last check wait ended because the site kept refusing solved checks. */
 export function sourceRefusedSolvedChecks(sourceId) {
@@ -1128,7 +1143,7 @@ export async function waitForReady(page, sourceId, overlayBase, signal, resumeUr
         clearedAfter, input: challengeInputVerdict(inputSummary), inputCounts: inputSummary,
       });
       notePaceChallengeEnd(sourceId, { srcName: overlayBase.srcName, input: challengeInputVerdict(inputSummary) });
-      challengeLoopSeenAt.delete(sourceId);
+      challengeLoopSeenAt.delete(loopKey(sourceId));
       logger.info(`[BrowserScraper] ${overlayBase.srcName}: challenge resolved after ${clearedAfter} — resuming; ${describeChallengeInput(inputSummary)}`);
       // 'recovered' signals that a home-landing recovery fired — caller is on the
       // base search URL (page 1), not the paginated URL that triggered the challenge.

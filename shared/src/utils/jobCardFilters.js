@@ -135,6 +135,32 @@ export function countShowableBoardCards(nodes, hubId) {
   return count;
 }
 
+/**
+ * How many of a Board's job card nodes the fixed floor hides (scored below 70).
+ * A closed card is left out: the Board already counts it as closed.
+ */
+export function countBoardCardsBelowFloor(nodes, hubId) {
+  if (!Array.isArray(nodes) || !hubId) return 0;
+  let count = 0;
+  for (const node of nodes) {
+    if (node?.type !== 'jobcard' || node.data?.hubId !== hubId) continue;
+    if (!jobCardClosedAtMostOfficialSource(node.data) && isBelowBoardCardFloor(node.data, BOARD_CARD_MIN_SCORE)) count += 1;
+  }
+  return count;
+}
+
+/**
+ * The scores the Board's slider ranges over: those of cards the Board can show.
+ * The floor hides the others whatever the slider says, so counting them made
+ * a slider whose low end moved nothing. With no showable card, every score.
+ */
+export function boardSliderScores(jobs, scoreOf = job => job?.matchScore) {
+  const list = Array.isArray(jobs) ? jobs : [];
+  const pick = items => items.map(scoreOf).map(Number).filter(Number.isFinite);
+  const showable = pick(list.filter(job => isBoardCardShowable(job)));
+  return showable.length ? showable : pick(list);
+}
+
 export function isJobCardVisible(jobData = {}, {
   sourceFilter = null,
   scoreThreshold = 0,

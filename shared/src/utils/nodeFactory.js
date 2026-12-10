@@ -98,6 +98,8 @@ function createJobCoordinatorNode(position, extra = {}) {
     data: {
       hubState: 'empty',
       collectionLimits: { ...JOB_COLLECTION_LIMITS_DEFAULT },
+      // The Coordinator's one career data (see jobCoordinatorCareer.js); none until files are dropped on it.
+      career: null,
       ...extra,
     },
   };
@@ -207,6 +209,11 @@ function sanitizeJobCoordinatorClone(data) {
     delete data[key];
   }
   delete data.inputLocked;
+  // An approved career snapshot is immutable and can be shared by the copy; a compile in flight
+  // (or a failed one) belongs to the original card's own attempt.
+  if (data.career && data.career.status !== 'approved') data.career = null;
+  delete data.careerReplaced;
+  delete data.careerNoteDismissedAt;
 }
 
 /**

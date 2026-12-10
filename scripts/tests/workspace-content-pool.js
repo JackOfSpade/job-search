@@ -359,6 +359,20 @@ export default [
     assert.match(stepTotals, /after step: [^\n]*\bintake:evaluate 1\b/u, stepTotals);
     assert.match(stepTotals, /after step: [^\n]*\bintake:save 1\b/u, `later stalls do not raise the step totals: ${stepTotals}`);
   } },
+  { name: 'PERF lists stalls recorded in the same millisecond newest first, so a burst never hides the latest', run() {
+    const t = 7_000_000_000;
+    noteSystemSleep(false, t);
+    for (let i = 0; i < 12; i += 1) assert.equal(mainStallTick(t + (i + 1) * 300), 200);
+    noteMainRequest('save-workspace', true);
+    assert.equal(mainStallTick(t + 12 * 300 + 410), 310);
+    noteMainRequest('save-workspace', false);
+    // One quiet tick so the ended request leaves the window for the next test.
+    assert.equal(mainStallTick(t + 12 * 300 + 510), 0);
+    const report = performanceDiagnosticsMarkdown();
+    const section = report.slice(Math.max(0, report.indexOf('App process could not respond')));
+    const shown = section.split('\n').filter(line => / ms · during: /u.test(line) && !line.includes('worst:'));
+    assert.match(shown[0] || '', /310 ms · during: save-workspace/u, `the newest stall is listed first: ${shown.slice(0, 3).join(' | ')}`);
+  } },
   { name: 'PERF keeps the last step of a request that ended inside the stalled window', run() {
     // A stall is seen at the next tick, after the request has already ended and while its
     // reply is copied: that window still credits the request's last step; the next does not.

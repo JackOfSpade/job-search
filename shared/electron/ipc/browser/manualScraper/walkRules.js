@@ -621,6 +621,11 @@ export function panelWindowWaitMs(sourceId, requestTimes, now = Date.now()) {
 }
 
 // Panel requests each source made recently, shared by every run of this process.
+// Deliberately keyed by sourceId only, not by run or host: with Coordinators
+// running at once, Glassdoor's www.glassdoor.com and www.glassdoor.ca walks (and
+// any two runs) still draw from ONE panel budget. The limit was measured from one
+// IP and account, and nothing has measured whether the .ca site has its own, so
+// the shared budget stays until a live test shows otherwise.
 const recentPanelRequestsBySource = new Map();
 export function recentPanelRequests(sourceId) {
   if (!recentPanelRequestsBySource.has(sourceId)) recentPanelRequestsBySource.set(sourceId, []);
@@ -875,10 +880,18 @@ export function zipRecruiterSearchPageNumber(value) {
 }
 
 /**
- * ZipRecruiter can stop rendering its Next link after page 20 even while a
- * direct /jobs-search/21 request serves new rows. Probe that hidden tail only
- * when the board itself says more results exist and the hub's page limit still
- * permits another page. Other sources must retain their verified controls.
+ * ZipRecruiter can stop rendering its Next link (seen after page 10 and after
+ * page 20) even while a direct /jobs-search/N+1 request serves new rows. Probe
+ * that hidden tail only when the board itself says more results exist and the
+ * hub's page limit still permits another page. Other sources must retain their
+ * verified controls.
+ *
+ * Judged per query, on every run (not only single-query runs): `claimedTotal`
+ * is the total the board advertised on THIS query's first page, and
+ * `collected` is the number of distinct listings THIS query's pages have shown
+ * so far, counted before the title screen and before cross-query dedup. The
+ * source-wide kept-row count must not be used here — it mixes every query and
+ * drops screened rows, so it is not comparable with one query's total.
  */
 export function shouldTryZipRecruiterDirectContinuation({
   sourceId,
@@ -895,6 +908,66 @@ export function shouldTryZipRecruiterDirectContinuation({
     && Number.isInteger(maxPages)
     && pageNum < maxPages
     && hasNextUrl === true;
+}
+
+/**
+ * True when ZipRecruiter advertised more results for this query than its pages
+ * have shown, but the walk is about to stop at a missing Next link without
+ * having checked the next page directly (for example the task has no direct
+ * page URL). The query must not then be saved as fully read: nothing showed
+ * that the results ran out. A walk stopped by the hub's own page limit is not
+ * this case — that limit is the user's choice.
+ */
+export function zipRecruiterHiddenTailUnverified({
+  sourceId,
+  claimedTotal,
+  collected,
+  pageNum,
+  maxPages,
+} = {}) {
+  return sourceId === 'ziprecruiter'
+    && Number.isFinite(Number(claimedTotal))
+    && claimedTotal != null
+    && Number(claimedTotal) > Number(collected || 0)
+    && !(Number.isInteger(pageNum) && Number.isInteger(maxPages) && pageNum >= maxPages);
+}
+
+/**
+ * Why one query's walk ended at a page with no working Next control, for the
+ * retained query-finished row (rendered as `ended=<reason>`). The report only
+ * prints lowercase letters and hyphens, so every value here must match
+ * /^[a-z][a-z-]{0,39}$/ — no digits.
+ */
+export function noNextPageQueryEndReason({
+  unhandled = false,
+  directProbeFailed = false,
+  hiddenTailUnverified = false,
+} = {}) {
+  if (unhandled) return 'pagination-unhandled';
+  if (directProbeFailed) return 'direct-page-stopped';
+  if (hiddenTailUnverified) return 'pager-hidden-tail-unverified';
+  return 'no-next-page';
+}
+
+/**
+ * The one log line that sums up a page's description pass. A pass cut short by
+ * the run being stopped says so: a bare "0/N expanded (sel: …)" is the
+ * signature of extractor drift and would send the next investigation to the
+ * selectors when nothing was wrong with them.
+ */
+export function describeDescriptionPass({
+  srcName,
+  queryNumber,
+  expandedCount,
+  total,
+  aborted = false,
+  strategy,
+  selector,
+} = {}) {
+  const head = `[BrowserScraper] ${srcName} q${queryNumber} descriptions:`;
+  const done = Math.max(0, Number(expandedCount) || 0);
+  if (aborted) return `${head} detail pass cancelled after ${done}/${total} (run stopped)`;
+  return `${head} ${done}/${total} expanded (${strategy}: ${selector ?? 'none'})`;
 }
 
 /**

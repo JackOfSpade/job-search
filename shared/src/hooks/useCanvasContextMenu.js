@@ -4,6 +4,7 @@ import { EventLogger } from '../utils/EventLogger';
 import { NODE_FACTORIES } from '../utils/nodeFactory';
 import { computeTidiedNodes } from '../utils/layoutUtils';
 import { nodeSupportsCustomization } from '../utils/nodeCustomization';
+import { matchTabColorByHex, matchTabMenuSwatches, recolorMatchTabNode } from '../utils/matchTabs';
 
 const JOB_CARD_MARK_COLORS = [
   { value: '#ef4444', label: 'Red' },
@@ -209,6 +210,21 @@ export function useCanvasContextMenu({
     setMenu(null);
   }, [menu, setNodes, takeSnapshot, reactFlow, isAnimatingRef]);
 
+  // A Coordinator member's match-tab colour. Only the clicked Job Search
+  // changes; its tab here and every card tab of it recolour at once (the
+  // Coordinator publishes the new colour to the Job Board).
+  const setMatchTabColor = useCallback((hex) => {
+    if (isAnimatingRef?.current) return;
+    if (!menu?.node) return;
+    const color = matchTabColorByHex(hex);
+    if (!color) return;
+    takeSnapshot();
+    const nodeId = menu.node.id;
+    setNodes(nds => recolorMatchTabNode(nds, nodeId, hex));
+    EventLogger.log(`[JobSearch] match tab colour ${color.key} for ${nodeId}`);
+    setMenu(null);
+  }, [menu, setNodes, takeSnapshot, isAnimatingRef]);
+
   const closeMenu = useCallback(() => setMenu(null), []);
 
   // useMemo: computes a value (items array) for the current menu state.
@@ -286,6 +302,12 @@ export function useCanvasContextMenu({
         });
       }
 
+      const matchTabMenu = menu.node.type === 'jobhub' ? matchTabMenuSwatches(menu.node.id, reactFlow.getNodes(), reactFlow.getEdges()) : null;
+      if (matchTabMenu) {
+        items.push({ divider: true });
+        items.push({ label: 'Match tab colour', ...matchTabMenu, onSelect: setMatchTabColor });
+      }
+
       if (isText) {
         items.push({ divider: true });
         items.push({ label: menu.node.data?.isSticky ? 'Remove Sticky Style' : 'Make Sticky Note', onClick: toggleStickyNote, disabled: isLocked });
@@ -304,7 +326,7 @@ export function useCanvasContextMenu({
       return items;
     }
     return [];
-  }, [menu, spawnNode, duplicateNode, bringToFront, sendToBack, deleteSelectedNode, toggleLockNode, clearCanvas, tidyNodes, toggleStickyNote, setJobCardMarkColor, closeMenu, reactFlow]);
+  }, [menu, spawnNode, duplicateNode, bringToFront, sendToBack, deleteSelectedNode, toggleLockNode, clearCanvas, tidyNodes, toggleStickyNote, setJobCardMarkColor, setMatchTabColor, closeMenu, reactFlow]);
   /* eslint-enable react-hooks/refs */
 
   return {

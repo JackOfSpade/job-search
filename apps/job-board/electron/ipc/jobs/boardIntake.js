@@ -746,8 +746,15 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
         continue;
       }
       if (unseen && !unseen.has(memberId)) {
-        item.verdicts[memberId] = { ...verdictBase(item, memberRun), state: 'dropped', reason: 'seen' };
-        continue;
+        const seenVerdict = { ...verdictBase(item, memberRun), state: 'dropped', reason: 'seen' };
+        // Another brief has not seen the listing, so it is judged anyway: this brief is
+        // checked again too, so the card shows every brief it passes (its match tabs).
+        // A brief checked again never makes a card on its own (see the rows below).
+        if (unseen.size === 0) {
+          item.verdicts[memberId] = seenVerdict;
+          continue;
+        }
+        (item.rechecked ||= new Map()).set(memberId, seenVerdict);
       }
       if (MEMBER_DROP_REASONS.has(outcome.drop)) {
         item.verdicts[memberId] = { ...verdictBase(item, memberRun), state: 'dropped', reason: 'settings', settingsKey: outcome.drop };
@@ -843,6 +850,7 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
   }
 
   const rows = work.map((item) => {
+    restoreSeenRechecks(item);
     // A card already on the Board is not taken away by a second look that came to no answer.
     for (const memberId of item.members) {
       const prior = item.priorVerdicts?.[memberId];
@@ -861,6 +869,19 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
   });
   if (judgedEntries.length > 0) rows.judged = judgedEntries;
   return rows;
+}
+
+/**
+ * Briefs that had already seen a listing are checked again only to show which
+ * briefs a card passes. They never decide whether the listing becomes a card:
+ * unless the briefs that had not seen it keep it (scored, or kept unscored),
+ * each goes back to `dropped: seen`, as it was before.
+ */
+function restoreSeenRechecks(item) {
+  if (!(item.rechecked?.size > 0)) return;
+  const firstLook = Object.fromEntries(Object.entries(item.verdicts).filter(([memberId]) => !item.rechecked.has(memberId)));
+  if (['scored', 'unscored'].includes(derivedBoardRowState(firstLook))) return;
+  for (const [memberId, seenVerdict] of item.rechecked) item.verdicts[memberId] = seenVerdict;
 }
 
 /**
@@ -1016,9 +1037,17 @@ export function boardMemberStubRestoredJob(row, whole) {
   return { ...restored, ...overlay };
 }
 
-/** Members whose verdict on a row is a match (shown as a card). */
+/**
+ * Whether a member's verdict passed its brief's preferences: scored, or kept
+ * but not scored because scoring failed. Each such member is a match tab on the card.
+ */
+export function boardVerdictMatched(verdict) {
+  return verdict?.state === 'scored' || (verdict?.state === 'unscored' && verdict.reason === 'scoring-failed');
+}
+
+/** Members whose briefs a row passed (its card's match tabs), in the verdicts' order. */
 export function boardRowMatchedMembers(row) {
-  return Object.entries(rowVerdicts(row)).filter(([, verdict]) => verdict?.state === 'scored').map(([memberId]) => memberId);
+  return Object.entries(rowVerdicts(row)).filter(([, verdict]) => boardVerdictMatched(verdict)).map(([memberId]) => memberId);
 }
 
 

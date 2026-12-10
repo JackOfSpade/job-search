@@ -529,7 +529,8 @@ export function useCanvasPersistence({
         // migration is recoverable by not saving.
         const fileVersion = res.data.schemaVersion ?? 0;
         const inputNodes = Array.isArray(res.data.nodes) ? res.data.nodes : [];
-        const relocatedNodes = runNodeMigrations(inputNodes, fileVersion);
+        // Edges go in too: a step may read membership (the Coordinator career input step does).
+        const relocatedNodes = runNodeMigrations(inputNodes, fileVersion, Array.isArray(res.data.edges) ? res.data.edges : []);
         if (relocatedNodes !== inputNodes) {
           EventLogger.log(`[Migration] Healed canvas from schemaVersion ${fileVersion} → ${CURRENT_SCHEMA_VERSION}`);
         }

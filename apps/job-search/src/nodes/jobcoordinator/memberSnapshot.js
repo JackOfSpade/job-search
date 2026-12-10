@@ -216,7 +216,8 @@ export function buildCoordinatorSearchPayload({
 }) {
   const pairs = mergeCoordinatorQueries(snapshots);
   // A fresh run carries what its members' earlier blocked runs left; a resume
-  // replays its saved ledger instead and passes none.
+  // passes none: the main process saved the fresh launch's carry with the run
+  // (manifest carriedInputs) and applies it again on top of the saved ledger.
   const carried = Array.isArray(carryOvers)
     ? mergeCoordinatorCarryOvers(snapshots, carryOvers, pairs)
     : { sourceOwedKeys: null, sourceReadKeys: null, sourceFinishedQueries: null, memberReadKeys: null };

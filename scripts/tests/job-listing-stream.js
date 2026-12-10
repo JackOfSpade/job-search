@@ -238,6 +238,50 @@ export default [
     },
   },
   {
+    // 2026-12-09 report: one Dice detail read updated 5,341 rows, and cleaning
+    // plus hashing them in one stretch held the main process for about 1 s.
+    name: 'search emitter: a large update yields between slices and writes the same records in order',
+    async run() {
+      const root = tempRoot();
+      try {
+        const emitter = createListingStreamEmitter({ root, streamId: 'search-big', runId: 'run-1', now: () => T0 });
+        const rows = Array.from({ length: 1000 }, (_, i) => job(i + 1));
+        await emitter.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: rows });
+        const described = rows.map(row => ({ ...row, snippet: `Full text for ${row.title}. `.repeat(10) }));
+        let yielded = false;
+        setImmediate(() => { yielded = true; });
+        assert.equal(await emitter.update([...described, described[0]]), 1000, 'a repeated row in the same batch is not sent twice');
+        assert.equal(yielded, true, 'the main process was let go between slices');
+        const read = await readJobListingStream(root, 'search-big', null, { limit: 100_000 });
+        const updates = read.records.filter(record => record.type === 'update');
+        assert.deepEqual(updates.map(record => record.job.title), described.map(row => row.title), 'updates keep the input order');
+        assert.equal(await emitter.update(described), 0, 'an unchanged listing is not sent again');
+        // Nothing is written after the run's last status line, even when the
+        // run ends while an update is between slices.
+        const late = emitter.update(rows.map(row => ({ ...row, snippet: 'Changed again. '.repeat(10) })));
+        await emitter.end('run-paused');
+        assert.equal(await late, 0);
+        const after = await readJobListingStream(root, 'search-big', null, { limit: 100_000 });
+        assert.equal(after.records.at(-1).code, 'run-paused');
+
+        // A small update that starts while a large one is between slices is the
+        // newer word on its listing: the large one must not write its older copy over it.
+        const racing = createListingStreamEmitter({ root, streamId: 'search-race', runId: 'run-2', now: () => T0 });
+        await racing.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: rows });
+        const older = rows.map(row => ({ ...row, snippet: `Older text for ${row.title}. `.repeat(10) }));
+        const newer = { ...rows[999], snippet: 'Newer text. '.repeat(10) };
+        const big = racing.update(older);
+        assert.equal(await racing.update([newer]), 1);
+        assert.equal(await big, 999, 'the row a later call already updated is left alone');
+        const raced = await readJobListingStream(root, 'search-race', null, { limit: 100_000 });
+        const lastFor = raced.records.filter(record => record.type === 'update' && record.job.title === rows[999].title).at(-1);
+        assert.match(lastFor.job.snippet, /^Newer text/);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  },
+  {
     name: 'search emitter: each page is written at once, with only the collecting rules applied',
     async run() {
       const root = tempRoot();

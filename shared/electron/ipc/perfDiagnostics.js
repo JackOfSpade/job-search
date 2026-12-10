@@ -1,6 +1,9 @@
 // Process-local timing receipts for "the app feels slow" reports. Numbers and
-// fixed labels only: no canvas content, ids, paths or text are retained.
+// fixed labels only: no canvas content, ids, paths or text are retained. A
+// step mark carries the node it ran for only as a one-way digest (the report's
+// own "#0123456789" label), so concurrent runs' steps can be told apart.
 import { STALL_FRAME_RE, STALL_PROFILE_MIN_STALL_MS, stallProfileText } from '../mainStallProfiler.js';
+import { sha256Hex } from '../utils/sha256Hex.js';
 
 const MAIN_KINDS = Object.freeze({
   'main-stall': 'App process could not respond (delays every button that asks the app for something)',
@@ -80,10 +83,38 @@ const stepMarks = [];
 // Set when the last running request ends; the next tick then drops the marks.
 let stepsEnded = false;
 
-/** A long request calls this as it enters a step. `label` is a fixed code word such as 'intake:save'. */
-export function noteMainStep(label, at = Date.now()) {
+// Several Coordinators run their searches at once, so two runs' steps
+// interleave in the one ring. Each mark is tagged with the node it ran for:
+// ipcUtils installs a reader of the current request's nodeId (this module
+// cannot import ipcUtils, which imports it). Only a digest is kept.
+const NODE_TAG_RE = /^#[0-9a-f]{10}$/u;
+let stepNodeReader = null;
+
+/** ipcUtils calls this once with a function that returns the current request's nodeId (or null). */
+export function setMainStepNodeReader(reader) {
+  stepNodeReader = typeof reader === 'function' ? reader : null;
+}
+
+/** The report digest of a node id ('#' + 10 hex), or null. */
+export function mainStepNodeTag(nodeId) {
+  return typeof nodeId === 'string' && nodeId ? `#${sha256Hex(nodeId).slice(0, 10)}` : null;
+}
+
+function currentStepNodeTag(explicitNodeId) {
+  if (typeof explicitNodeId === 'string' && explicitNodeId) return mainStepNodeTag(explicitNodeId);
+  if (!stepNodeReader) return null;
+  try { return mainStepNodeTag(stepNodeReader()); } catch { return null; }
+}
+
+/**
+ * A long request calls this as it enters a step. `label` is a fixed code word
+ * such as 'intake:save'. The node is read from the request context; a caller
+ * outside one may pass `{ nodeId }`.
+ */
+export function noteMainStep(label, at = Date.now(), { nodeId = null } = {}) {
   if (typeof label !== 'string' || !CHANNEL_RE.test(label) || !Number.isFinite(at)) return;
-  stepMarks.push({ label, at });
+  const node = currentStepNodeTag(nodeId);
+  stepMarks.push({ label, at, ...(node ? { node } : {}) });
   if (stepMarks.length > STEP_KEEP) stepMarks.shift();
 }
 
@@ -104,11 +135,11 @@ function longestStepStretch(from, to) {
     if (mark.at < from) before = mark;
     else if (mark.at <= to) inside.push(mark);
   }
-  const marks = before ? [{ label: before.label, at: from }, ...inside] : inside;
+  const marks = before ? [{ label: before.label, at: from, ...(before.node ? { node: before.node } : {}) }, ...inside] : inside;
   let longest = null;
   marks.forEach((mark, index) => {
     const ms = (index + 1 < marks.length ? marks[index + 1].at : to) - mark.at;
-    if (!longest || ms > longest.ms) longest = { step: mark.label, ms };
+    if (!longest || ms > longest.ms) longest = { step: mark.label, ms, ...(mark.node ? { node: mark.node } : {}) };
   });
   return longest;
 }
@@ -135,11 +166,18 @@ export function recordMainPerf(kind, ms, megabytes = null, reason = null, during
     ...(code ? { reason: code } : {}),
     ...(Array.isArray(during) ? { during: during.filter(name => CHANNEL_RE.test(name)) } : {}),
     ...(stretch && CHANNEL_RE.test(stretch.step) && Number.isFinite(stretch.ms) && stretch.ms >= 0
-      ? { step: stretch.step, stepMs: Math.round(stretch.ms) } : {}),
+      ? { step: stretch.step, stepMs: Math.round(stretch.ms), ...(NODE_TAG_RE.test(stretch.node || '') ? { stepNode: stretch.node } : {}) } : {}),
   };
   if (entry.step) {
     total.steps ??= {};
     total.steps[entry.step] = (total.steps[entry.step] || 0) + 1;
+    // Which nodes' runs those steps belonged to, so a stall blamed on
+    // 'search:browser-phase' while two Coordinators ran can be attributed.
+    if (entry.stepNode) {
+      total.stepNodes ??= {};
+      const key = `${entry.step} ${entry.stepNode}`;
+      total.stepNodes[key] = (total.stepNodes[key] || 0) + 1;
+    }
   }
   if (Array.isArray(entry.during)) {
     total.during ??= {};
@@ -296,15 +334,26 @@ function duringTotals(counts) {
 // Where inside the request the process was blocked, when the request marked its steps.
 function stepSummary(record) {
   if (typeof record?.step !== 'string' || !CHANNEL_RE.test(record.step) || !Number.isFinite(record?.stepMs)) return '';
-  return ` · longest stretch: ${Math.round(record.stepMs)} ms after step ${record.step}`;
+  const node = NODE_TAG_RE.test(record.stepNode || '') ? ` (node ${record.stepNode})` : '';
+  return ` · longest stretch: ${Math.round(record.stepMs)} ms after step ${record.step}${node}`;
 }
 
-function stepTotals(counts) {
+function stepTotals(counts, nodeCounts = null) {
   if (!counts || typeof counts !== 'object') return '';
   const top = Object.entries(counts)
     .filter(([name, n]) => CHANNEL_RE.test(name) && Number.isInteger(n) && n > 0)
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 6);
-  return top.length ? ` · longest stretch most often after step: ${top.map(([name, n]) => `${name} ${n}`).join(', ')}` : '';
+  if (!top.length) return '';
+  // Per step, the nodes it ran for when more than one did (concurrent runs).
+  const nodesOf = (name) => {
+    if (!nodeCounts || typeof nodeCounts !== 'object') return '';
+    const nodes = Object.entries(nodeCounts)
+      .map(([key, n]) => [key.split(' '), n])
+      .filter(([[step, node], n]) => step === name && NODE_TAG_RE.test(node || '') && Number.isInteger(n) && n > 0)
+      .sort((a, b) => b[1] - a[1] || a[0][1].localeCompare(b[0][1]));
+    return nodes.length > 1 ? ` (${nodes.slice(0, 4).map(([[, node], n]) => `node ${node} ${n}`).join(', ')})` : '';
+  };
+  return ` · longest stretch most often after step: ${top.map(([name, n]) => `${name} ${n}${nodesOf(name)}`).join(', ')}`;
 }
 
 // The functions the app process was in, for a stall long enough to be profiled.
@@ -369,8 +418,12 @@ function cleanRecord(record) {
 }
 
 function kindLines(label, total, records, endedNote = '') {
-  const rows = (Array.isArray(records) ? records : []).map(cleanRecord).filter(Boolean)
-    .sort((a, b) => b.at - a.at).slice(0, SHOWN_PER_KIND);
+  // Records come oldest first. Several recorded in the same millisecond (a
+  // burst of stalls) must still list newest first, so a tie goes to the later
+  // record; a plain time sort kept them oldest first and cut the newest off.
+  const rows = (Array.isArray(records) ? records : [])
+    .map((record, index) => { const row = cleanRecord(record); return row && { ...row, index }; }).filter(Boolean)
+    .sort((a, b) => b.at - a.at || b.index - a.index).slice(0, SHOWN_PER_KIND);
   const count = Number.isInteger(total?.count) && total.count >= 0 ? total.count : rows.length;
   const worst = Number.isFinite(total?.worstMs) ? Math.round(total.worstMs) : 0;
   if (!count) return [`- **${label}:** none recorded.`];
@@ -378,7 +431,7 @@ function kindLines(label, total, records, endedNote = '') {
   // after newer small entries have evicted it from the ring.
   const worstRow = cleanRecord(total?.worst);
   const worstLine = worstRow ? [`  - worst: ${worstRow.text}`] : [];
-  return [`- **${label}:** ${count} recorded · worst ${worst} ms${reasonSummary(total?.reasons)}${duringTotals(total?.during)}${stepTotals(total?.steps)}${ranTotals(total?.ran)} · newest first${endedNote}:`, ...worstLine, ...rows.map(row => `  - ${row.text}`)];
+  return [`- **${label}:** ${count} recorded · worst ${worst} ms${reasonSummary(total?.reasons)}${duringTotals(total?.during)}${stepTotals(total?.steps, total?.stepNodes)}${ranTotals(total?.ran)} · newest first${endedNote}:`, ...worstLine, ...rows.map(row => `  - ${row.text}`)];
 }
 
 const minutes = ms => (Number.isFinite(ms) && ms >= 0 ? `${Math.round(ms / 60000)} min` : 'unknown time');
@@ -386,7 +439,7 @@ const minutes = ms => (Number.isFinite(ms) && ms >= 0 ? `${Math.round(ms / 60000
 /** `rendererPerf` is the window's own snapshot; only numbers are read from it. */
 export function performanceDiagnosticsMarkdown(rendererPerf = null) {
   const lines = ['', '## Performance (PERF)',
-    '> Timings, memory sizes and code locations only, this app run only; no canvas content, ids or paths. A window stall of a few hundred ms is a visible hitch. Stalls under 150 ms (window) or 200 ms (app process) and undo steps under 30 ms are not recorded. Each kind keeps its newest 30 and shows 8; the count and worst cover the whole run.',
+    '> Timings, memory sizes and code locations only, this app run only; no canvas content, ids or paths (a step names the node it ran for only as a one-way digest). A window stall of a few hundred ms is a visible hitch. Stalls under 150 ms (window) or 200 ms (app process) and undo steps under 30 ms are not recorded. Each kind keeps its newest 30 and shows 8; the count and worst cover the whole run.',
     `- Window observed for ${minutes(Number(rendererPerf?.observedForMs))} · stall detection: ${['active', 'unsupported', 'unavailable'].includes(rendererPerf?.stallObserver) ? rendererPerf.stallObserver : 'not reported'}.`];
   for (const [kind, label] of Object.entries(RENDERER_KINDS)) {
     const entry = rendererPerf?.kinds?.[kind];

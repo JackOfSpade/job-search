@@ -735,12 +735,17 @@ export function createListingArchiveRun({
    * After a live HTTP detail read: remember which rows it really read (the text changed and is long enough; a
    * fallback to the list teaser is not a read), when, and whether it recovered the salary. Settles the shadow audit
    * of the rows that were read live instead of served; an audited row the read did not give text for counts as unreadable.
+   * Yields between chunks of ARCHIVE_WRITE_CHUNK rows, so a large read (5,341 Dice rows on 2026-12-09) never holds the
+   * main process in one stretch; a batch of one chunk or less finishes before the first yield.
    */
-  const noteHttpRead = (sourceId, input, output) => {
+  const noteHttpRead = async (sourceId, input, output) => {
     try {
       const at = now();
       const before = new Map((Array.isArray(input) ? input : []).filter(row => row?.url).map(row => [row.url, row]));
+      let seen = 0;
       for (const row of Array.isArray(output) ? output : []) {
+        if (seen > 0 && seen % ARCHIVE_WRITE_CHUNK === 0) await new Promise(resolve => setImmediate(resolve));
+        seen += 1;
         const prev = row?.url ? before.get(row.url) : null;
         if (!prev) continue;
         const key = archiveListingKey(row, sourceId);
@@ -753,7 +758,10 @@ export function createListingArchiveRun({
         if (readAtByKey.size < ARCHIVE_MAX_READ_TIMES || readAtByKey.has(key)) readAtByKey.set(key, at);
         noteReuseRow(sourceId, key, row);
       }
+      seen = 0;
       for (const row of before.values()) {
+        if (seen > 0 && seen % ARCHIVE_WRITE_CHUNK === 0) await new Promise(resolve => setImmediate(resolve));
+        seen += 1;
         const key = archiveListingKey(row, sourceId);
         const pending = key ? auditPending.get(key) : null;
         if (pending) { statsFor(pending.sourceId).auditUnreadable += 1; auditPending.delete(key); }

@@ -15,6 +15,8 @@ export const BIGQUERY_TIMING_KINDS = Object.freeze(['app-start', 'record-set-ope
 export const BIGQUERY_TIMINGS_MAX = 120;
 // Queries are kept apart, so a long session's queries never push out the start.
 export const BIGQUERY_QUERY_TIMINGS_MAX = 200;
+// An open's wait for its folder's lock is named in the report from this long on.
+export const LOCK_WAIT_SHOWN_MS = 500;
 
 const events = [];
 const queries = [];
@@ -50,7 +52,7 @@ export function recordBigQueryTiming(entry = {}, { now = Date.now } = {}) {
       ...(num(entry.bytes) !== null ? { bytes: num(entry.bytes) } : {}),
       ...(num(entry.rows) !== null ? { rows: num(entry.rows) } : {}),
       ...(num(entry.count) !== null ? { count: num(entry.count) } : {}),
-      ...(Array.isArray(entry.parts) ? { parts: entry.parts.slice(0, 20).map(part => ({ store: text(part?.store, 200), ms: num(part?.ms), source: text(part?.source, 40), ok: part?.ok !== false })) } : {}),
+      ...(Array.isArray(entry.parts) ? { parts: entry.parts.slice(0, 20).map(part => ({ store: text(part?.store, 200), ms: num(part?.ms), source: text(part?.source, 40), ...(num(part?.lockWaitMs) !== null ? { lockWaitMs: num(part?.lockWaitMs) } : {}), ok: part?.ok !== false })) } : {}),
     };
     const list = kind === 'query' ? queries : events;
     list.push(item);
@@ -101,12 +103,15 @@ export function bigQueryTimingsMarkdown(snapshot = bigQueryTimings()) {
     if (!list.length && !runs.length) return '';
     // The archive snapshot is started without a wait (searchHandlers starts it with `void`); only coverage reads hold
     // a run's start. Saying both were run-start waits sent a reader looking for a stall in the wrong place.
-    const lines = ['', '## BigQuery Timings', '> How long this process waited on BigQuery (UTC times; a time is when the step ended unless it says started). App start: the first window waits for every folder and record set open. Coverage reads (fail-open, 10 s limit) are awaited before a run\'s sources start; the archive snapshot (fail-open, 30 s limit) runs in the background and does not hold the run\'s start.'];
+    const lines = ['', '## BigQuery Timings', '> How long this process waited on BigQuery (UTC times; a time is when the step ended unless it says started). App start: the first window waits for every folder and record set open; "shared" means another running app already holds that store, so this open read nothing from BigQuery, and "waiting for its lock" is time this open spent before it started, while another app or step held the store\'s lock (time that other work took, not this open\'s own reads). Coverage reads (fail-open, 10 s limit) are awaited before a run\'s sources start; the archive snapshot (fail-open, 30 s limit) runs in the background and does not hold the run\'s start.'];
     for (const item of list) {
       const flag = item.ok ? '' : ' · **failed**';
       if (item.kind === 'app-start') {
         lines.push(`- ${clock(item.at)} app start opens: ${ms(item.ms)}${flag}`);
-        for (const part of item.parts || []) lines.push(`    - ${part.store || '?'}: ${ms(part.ms)}${part.source ? ` (${part.source})` : ''}${part.ok ? '' : ' · failed'}`);
+        for (const part of item.parts || []) {
+          const notes = [part.source, part.lockWaitMs >= LOCK_WAIT_SHOWN_MS ? `${ms(part.lockWaitMs)} of it waiting for its lock` : null].filter(Boolean);
+          lines.push(`    - ${part.store || '?'}: ${ms(part.ms)}${notes.length ? ` (${notes.join('; ')})` : ''}${part.ok ? '' : ' · failed'}`);
+        }
       } else if (item.kind === 'ensure-tables') {
         lines.push(`- ${clock(item.at)} table setup (ensureTables): ${ms(item.ms)}${item.skipped ? ' (skipped: schema version stored)' : ''}${flag}`);
       } else if (item.kind === 'record-set-open') {

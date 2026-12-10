@@ -42,7 +42,7 @@ export default [
     run() {
       const report = claudeTaskWorkerDiagnosticsMarkdown({ now: NOW, snapshot: snapshot() });
       assert.ok(report.includes(HEADING));
-      assert.ok(report.includes('- Worker: 2 call(s) running of 4 at once · 1 request(s) with a failed attempt · not paused.'), report);
+      assert.ok(report.includes('- Worker: 2 call(s) running of 4 at once · 1 request(s) with a failed attempt · not paused by a usage limit.'), report);
       assert.ok(report.includes('- Handoffs: 4 pending in this process · 3 offered to the worker · not offered: person_editing=1.'), report);
       assert.ok(report.includes('- Held by Pause (no new call starts for these until Resume): none.'), report);
       const rows = report.split('\n').filter(line => line.startsWith('  - task'));
@@ -61,6 +61,16 @@ export default [
     },
   },
   {
+    name: 'claude worker diagnostics: the Worker line names the Pause & save hold apart from the usage-limit pause',
+    run() {
+      const report = claudeTaskWorkerDiagnosticsMarkdown({ now: NOW, snapshot: snapshot({ held: ['all'] }) });
+      const worker = report.split('\n').find(line => line.startsWith('- Worker:'));
+      // The app the person paused must not read as plain "not paused".
+      assert.ok(worker.endsWith('· not paused by a usage limit · held by Pause & save (whole app).'), worker);
+      assert.ok(report.includes('everything in this app (Pause & save)'), report);
+    },
+  },
+  {
     name: 'claude worker diagnostics: a Pause hold, a worker pause and a call nothing was heard from are named',
     run() {
       const held = claudeTaskWorkerDiagnosticsMarkdown({ now: NOW, snapshot: snapshot({
@@ -70,7 +80,8 @@ export default [
         activity: { tasks: { a: { state: 'queued', task: 'job-scoring', nodeId: BOARD, firstStartedAt: NOW - 600_000, phaseStartedAt: NOW - 600_000 } } },
       }) });
       const digest = reportCorrelationDigest(BOARD);
-      assert.ok(held.includes('paused (CLAUDE_USAGE_LIMIT)'), held);
+      assert.ok(held.includes('paused by a usage limit (CLAUDE_USAGE_LIMIT)'), held);
+      assert.ok(!held.includes('held by Pause & save (whole app)'), 'a node hold is not the whole-app hold');
       assert.ok(held.includes(`node \`${digest}\`, application \``) && held.includes('3 key(s) in all'), held);
       assert.ok(held.includes(`node \`${digest}\` (held by Pause) · **queued**`), held);
       assert.ok(held.includes('not offered: none · earliest cooldown ends in 42s.'), held);

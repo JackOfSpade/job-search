@@ -5,7 +5,8 @@
 import { computeResumeStartPagesByQuery, sanitizeJobSearchSourceWindows, sanitizeJobSearchWindow } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { normalizeJobSearchInitialLookbackDays, providerLookbackDaysForStart, resolveJobSearchDateWindow, startOfLocalDay } from '../../../../../shared/src/utils/jobSearchDateWindow.js';
 import { withSharedProfileLock } from '../../../../../shared/electron/ipc/sharedProfileLock.js';
-import { resetManualScraperTelemetry } from '../browser/manualScraper.js';
+import { beginManualScraperRun } from '../browser/manualScraper.js';
+import { HTTP_SOURCE_SITE_HOSTS, httpSourceSlotKey, siteWaitProgress, withScrapeSlot } from '../../../../../shared/electron/ipc/scrapeSlots.js';
 import { buildGeoTermSet, enrichLinkedInDescriptionsBrowser, fetchDiceListings, fetchLinkedInJobs, fetchRemoteOKJobs, fetchUSAJobs, fetchWeWorkRemotelyJobs, warmDiceApiKey } from '../../extractors/apiExtractors.js';
 import { jobsTelemetry } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { logger } from '../../../../../shared/electron/logger.js';
@@ -277,17 +278,25 @@ export function abortableDelay(ms, signal) {
 }
 
 /**
- * Start a job run's browser-diagnostic generation only after it owns the
- * shared Chrome profile. The telemetry object is process-global because there
- * is one shared browser, so resetting it before this FIFO lock is acquired
- * lets a queued hub erase the hub currently scraping. Keep the reset and the
- * entire browser phase in one lock ownership window.
+ * Run a job run's browser phase with its own fresh browser-diagnostic
+ * generation. Coordinators run at the same time, so this no longer holds any
+ * browser-folder lock (each site's scrape takes its own slot and folder lock,
+ * see runBrowserSourcesInOrder) and it resets only this run's telemetry while
+ * another run's browser phase is going on (beginManualScraperRun). With no
+ * other run live it is the old full reset. `runId`/`nodeId` name the run.
  */
-export function withFreshManualScraperTelemetry(fn, signal = null) {
-  return withSharedProfileLock(async () => {
-    resetManualScraperTelemetry();
-    return fn();
-  }, signal, 'job browser-source phase');
+export async function withFreshManualScraperTelemetry(fn, signal = null, { runId = null, nodeId = null } = {}) {
+  if (signal?.aborted) {
+    const error = new Error('Aborted before the browser phase started');
+    error.name = 'AbortError';
+    throw error;
+  }
+  const endRun = beginManualScraperRun({ runId, nodeId });
+  try {
+    return await fn();
+  } finally {
+    endRun();
+  }
 }
 
 // LinkedIn description enrichment uses the same long-lived stealth browser and
@@ -295,11 +304,39 @@ export function withFreshManualScraperTelemetry(fn, signal = null) {
 // phase, so it cannot rely on that phase's lock still being held.  Keep the
 // lock around each actual browser pass (rather than a cooldown wait) so another
 // canvas can use Chrome while this run is idling between probes.
+// It reads www.linkedin.com, so it also takes LinkedIn's site slot first (site
+// slot, then the shared folder: the one lock order) and never overlaps another
+// Coordinator's LinkedIn walk. `slotOwner` ({ nodeId, runId, kind }) and
+// `onSlotWait` (called once when the slot is busy) are for the wait display.
+// `onSlotGranted` is called once the slot is granted after such a wait.
 export async function enrichLinkedInDescriptionsLocked(jobs, signal, options = {}) {
-  return withSharedProfileLock(
-    () => enrichLinkedInDescriptionsBrowser(jobs, signal, options),
+  const { slotOwner = null, onSlotWait = null, onSlotGranted = null, ...enrichOptions } = options || {};
+  return withLinkedInEnrichmentLocks(
+    () => enrichLinkedInDescriptionsBrowser(jobs, signal, enrichOptions),
     signal,
-    'job LinkedIn description enrichment',
+    { slotOwner, onSlotWait, onSlotGranted, label: 'job LinkedIn description enrichment' },
+  );
+}
+
+// LinkedIn's site slot, then the shared folder lock (the one lock order).
+// Exported for LinkedIn's Solve, which reads the same site the same way.
+export function withLinkedInEnrichmentLocks(fn, signal, { slotOwner = null, onSlotWait = null, onSlotGranted = null, label } = {}) {
+  let waited = false;
+  return withScrapeSlot(
+    httpSourceSlotKey('linkedin'),
+    () => {
+      if (waited) { try { onSlotGranted?.(); } catch { /* display only */ } }
+      return withSharedProfileLock(fn, signal, label);
+    },
+    {
+      signal,
+      label,
+      owner: slotOwner,
+      onWait: (info) => {
+        waited = true;
+        onSlotWait?.(info);
+      },
+    },
   );
 }
 
@@ -367,8 +404,8 @@ export function walkerAlreadyReadTest(hook) {
 // Focused concurrency seam: callers run their browser pass under the exact
 // lock used by production LinkedIn enrichment. Kept small so the unit suite
 // can prove cross-window exclusion without launching Chromium.
-export function __withLockedLinkedInEnrichmentForTests(fn, signal = null) {
-  return withSharedProfileLock(fn, signal, 'job LinkedIn enrichment test seam');
+export function __withLockedLinkedInEnrichmentForTests(fn, signal = null, slotOptions = {}) {
+  return withLinkedInEnrichmentLocks(fn, signal, { ...slotOptions, label: 'job LinkedIn enrichment test seam' });
 }
 
 // Automated cooldown probe: idle escalating waits on the SAME IP/browser,
@@ -1185,6 +1222,8 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
   // Coordinator runs only: a card a later LinkedIn query returned again, which
   // the cross-query dedup drops, so pair provenance credits that query too.
   onSightings = null,
+  // Who this run is, for the site slot each source takes ({ nodeId, runId, kind }).
+  slotOwner = null,
 } = {}) {
   // Route progress through the caller's recorder (emitProgress) so the five
   // pure-HTTP sources appear in jobsTelemetry.sourceEvents — without this they
@@ -1330,18 +1369,44 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
     send({ nodeId, sourceId, status: 'searching', count: 0, completed: 0, total: queryTotal });
   }
 
+  // One request stream per site across the whole app: each source fetches while
+  // holding its site's slot, so two Coordinators never walk LinkedIn guest or
+  // Dice at the same time (both limit by request rate from one IP). While
+  // another run holds the site the card says so, and the next beat after the
+  // grant ends that wait.
+  const fetchHoldingSiteSlot = (sourceId, fn) => {
+    const key = httpSourceSlotKey(sourceId);
+    if (!key) return fn();
+    let waited = false;
+    return withScrapeSlot(key, async () => {
+      if (waited && !signal?.aborted) send({ nodeId, sourceId, status: 'searching', count: 0, completed: 0, total: queryTotal });
+      return fn();
+    }, {
+      signal,
+      label: `job ${sourceId} fetch`,
+      owner: slotOwner,
+      onWait: ({ holderOwner }) => {
+        waited = true;
+        send(siteWaitProgress({ nodeId, sourceId, host: HTTP_SOURCE_SITE_HOSTS[sourceId], holderOwner }));
+      },
+    });
+  };
+
   return Promise.all(apiTasks.map(async ({ sourceId, fn }) => {
     try {
       if (signal?.aborted) throw new Error('Aborted');
-      // An exact recovery token is a capability for one durable manifest, not
-      // a permission to continue after another run has replaced it. Keep this
-      // immediately adjacent to the provider call: browser sources make the
-      // same check in their sequential dispatch loop below.
-      if (typeof beforeSourceDispatch === 'function') await beforeSourceDispatch(sourceId);
-      recordJobSourceDispatch(sourceId);
       // Each API fetcher now returns { items, warning } so blocks/throttles
       // can surface in the UI instead of silently producing an empty array.
-      const result = await fn(signal);
+      const result = await fetchHoldingSiteSlot(sourceId, async () => {
+        // An exact recovery token is a capability for one durable manifest, not
+        // a permission to continue after another run has replaced it. Keep this
+        // immediately adjacent to the provider call (after any wait for the
+        // site): browser sources make the same check in their own dispatch.
+        if (signal?.aborted) throw new Error('Aborted');
+        if (typeof beforeSourceDispatch === 'function') await beforeSourceDispatch(sourceId);
+        recordJobSourceDispatch(sourceId);
+        return fn(signal);
+      });
       // Provider completion is another authority boundary. In particular, a
       // late S1 result must not emit a terminal card, checkpoint its rows, or
       // be collapsed into a successful empty source after S2 owns the hub.

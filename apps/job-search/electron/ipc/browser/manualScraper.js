@@ -45,6 +45,9 @@ export {
   setActivitySink,
   resetManualScraperDiagnostics,
   resetManualScraperTelemetry,
+  beginManualScraperRun,
+  endManualScraperRun,
+  clearManualScraperRun,
   notePaceDetailOpened,
   notePaceSpacingWait,
   recordActivityBeat,
@@ -83,6 +86,9 @@ import {
   zipRecruiterSignInWallWarning,
   zipRecruiterSearchPageNumber,
   shouldTryZipRecruiterDirectContinuation,
+  zipRecruiterHiddenTailUnverified,
+  noNextPageQueryEndReason,
+  describeDescriptionPass,
   zipRecruiterProviderShortfallRecoveryOutcome,
   providerTotalShortfallRecoveryReceipt,
   zipRecruiterProviderTotalShortfallWarning,
@@ -284,8 +290,10 @@ export {
   noteGlassdoorJobPageRateLimit,
 } from './manualScraper/glassdoorJobPage.js';
 import {
-  closeStealthBrowser, getUserDataDir, findSharedProfileChromePath,
+  closeStealthBrowser, getUserDataDir, findSharedProfileChromePath, reserveProfile,
 } from '../../../../../shared/electron/ipc/stealthBrowser.js';
+import { normalizeProfileId } from '../../../../../shared/electron/ipc/platformProfileIds.js';
+import { ensurePlatformProfile } from '../../../../../shared/electron/ipc/platformProfiles.js';
 import { logger } from '../../../../../shared/electron/logger.js';
 import { partitionByPageTitleScreen } from '../../../../../shared/electron/ipc/jobs/pageTitleScreen.js';
 import { isProfileLockCollision } from '../../../../../shared/electron/ipc/browserLaunchTelemetry.js';
@@ -472,12 +480,24 @@ export function detachedListRecoveryUrl({
  * @param {AbortSignal|null}   signal
  * @returns {Promise<Array>}
  *
- * `opts`: { resetDiagnostics=true, sourceIndexBase=0, sourceTotal=null, onActivity=null }
- * — for per-source dispatch the orchestrator passes resetDiagnostics:false (it
- * cleared once up front) and the real index/total so the "Starting X/Y" log stays
+ * `opts`: { resetDiagnostics=false, sourceIndexBase=0, sourceTotal=null, onActivity=null,
+ *           runId=null, nodeId=null, hostKey=null, profileId=null, userDataDir=null }
+ * — the orchestrator passes the real index/total so the "Starting X/Y" log stays
  * correct. `onActivity` receives the mid-walk liveness beat (see updateOverlay);
  * it is the ONLY channel this module has to the renderer, and it is optional so
  * direct callers and tests need not supply one.
+ *
+ * `resetDiagnostics: true` wipes the whole process's scrape telemetry, every
+ * other run's included, so it is off by default: a job run starts its own
+ * telemetry with beginManualScraperRun instead.
+ *
+ * `runId`/`nodeId`/`hostKey` ('<sourceId>@<host>') put everything this call
+ * writes under its run and site (see runInScrapeCall). `profileId` names the
+ * browser folder the caller prepared and holds the lock of (a platform folder
+ * such as 'glassdoor' or 'glassdoor@www.glassdoor.ca'); `userDataDir` is that
+ * folder's path. A platform folder is reserved for the call, and the shared
+ * stealth singleton is closed only when the call scrapes the shared folder
+ * (no profileId, or 'shared'), because only then can the two collide.
  */
 export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = null, opts = {}) {
   // The whole run lives in its own scrape-call context. That context carries the
@@ -486,7 +506,29 @@ export async function scrapeManualSources(tasks, onResult, signal, onPageJobs = 
   // in-flight marker, browser record or console/network buffers — and one call
   // finishing can never clear the other's sink (see scrapeState.js).
   const onActivity = typeof opts?.onActivity === 'function' ? opts.onActivity : null;
-  return runInScrapeCall({ sink: onActivity }, () => scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs, opts));
+  return runInScrapeCall({
+    sink: onActivity,
+    runId: opts?.runId || null,
+    nodeId: opts?.nodeId || null,
+    hostKey: opts?.hostKey || null,
+  }, () => scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs, opts));
+}
+
+// The result of a source that never launched because its browser folder is in
+// use by an open window (or could not be prepared). Same retryable shape as a
+// profile-lock collision.
+export function manualSourceProfileBusyResult(sourceId, evidence) {
+  const srcName = SOURCE_LABELS[sourceId] || sourceId;
+  return {
+    id: `${sourceId}-0`, sourceId, success: false,
+    data: [], pagesWalked: 0, stopReason: 'browser-launch-failed',
+    warning: {
+      code: 'browser-profile-locked', severity: 'block',
+      evidence: String(evidence || '').slice(0, 500),
+      actionTitle: `Retry ${srcName} after its Chrome profile is free`,
+      suggestion: 'Close any open login or verification window, then click Solve to retry this source.',
+    },
+  };
 }
 
 async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = null, opts = {}) {
@@ -494,12 +536,15 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
     clearManualScraperTelemetry('disabled');
     throw backgroundE2EDisabledError('Manual browser scraping');
   }
-  const { resetDiagnostics = true, sourceIndexBase = 0, sourceTotal = null } = opts;
-  // Direct callers start a complete browser-scrape run here. The jobs
-  // orchestrator dispatches one source at a time and has already performed the
-  // equivalent reset at its overall run boundary, so it passes false to retain
-  // the preceding sibling sources' evidence.
+  const { resetDiagnostics = false, sourceIndexBase = 0, sourceTotal = null } = opts;
+  // Off by default: this reset is process-wide and would erase another
+  // Coordinator's live scrape. A job run starts its own generation with
+  // beginManualScraperRun; only a caller that knows nothing else runs asks.
   if (resetDiagnostics) resetManualScraperTelemetry();
+  // The folder this call scrapes in. 'shared' (or none named) is browser-data,
+  // which the stealth singleton also uses.
+  const profileId = opts?.profileId ? normalizeProfileId(opts.profileId) : 'shared';
+  const ownFolder = profileId !== 'shared';
 
   if (!Array.isArray(tasks) || tasks.length === 0) {
     clearManualScraperTelemetry('idle');
@@ -522,7 +567,31 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
   // entries have no country metadata to validate.
   const resolvedGlassdoorLocations = new Map();
 
-  await closeStealthBrowser();
+  // A platform folder is held for this call by a reservation, so a login or
+  // verification window cannot open on it mid-walk (the caller holds the
+  // folder's lock as well). A folder already reserved by an open window is a
+  // retryable block for every source of this call, like a profile collision.
+  let releaseProfileReservation = null;
+  if (ownFolder) {
+    try {
+      releaseProfileReservation = reserveProfile(profileId, 'manual-browser-scrape');
+    } catch (error) {
+      const evidence = String(error?.message || error);
+      logger.warn(`[BrowserScraper] ${profileId} browser folder is busy; marking ${[...bySource.keys()].join(', ')} retryable: ${evidence}`);
+      const busy = [];
+      for (const [sourceId] of bySource) {
+        const result = manualSourceProfileBusyResult(sourceId, evidence);
+        busy.push(result);
+        onResult?.(result);
+      }
+      clearManualScraperTelemetry('idle');
+      return busy;
+    }
+  } else {
+    // Only the shared folder has an app-wide stealth singleton that could hold
+    // it; a platform folder's Chrome lives only inside its own reservation.
+    await closeStealthBrowser();
+  }
 
   // ── Per-platform fresh browser ──────────────────────────────────────────────
   // Each browser-based source gets its OWN Chrome process, launched at the top of
@@ -531,13 +600,22 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
   // anti-bot signal across platforms — e.g. Google, scraped last, no longer inherits
   // the "warmth" of indeed→ziprecruiter→glassdoor. The persistent userDataDir is
   // shared, so logins persist; only the process/session resets.
-  const userDataDir    = await getUserDataDir();
-  const executablePath = await findSharedProfileChromePath();
+  // A platform folder is prepared (seeded) by the caller under its lock; a
+  // direct caller that names one without a path gets it prepared here.
+  let userDataDir;
+  let executablePath;
+  try {
+    userDataDir    = ownFolder
+      ? (opts?.userDataDir || await ensurePlatformProfile(profileId))
+      : await getUserDataDir();
+    executablePath = await findSharedProfileChromePath();
+  } catch (error) {
+    releaseProfileReservation?.();
+    throw error;
+  }
   const sandboxArgs    = process.platform === 'darwin'
     ? []
     : ['--no-sandbox', '--disable-setuid-sandbox'];
-
-  manualScraperTelemetry.paused = false;
 
   let earlyExit = false;
   let detailEnrichmentFailed = false;
@@ -557,9 +635,8 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
       // browser record, console/network rows — belongs to THIS source, and the
       // activity sink in the call context belongs to this call.
       setScrapeCallSource(sourceId);
-      // This source starts unpaused. The flat flag mirrors it so a single
-      // sequential run reads exactly as before.
-      manualScraperTelemetry.paused = false;
+      // This source starts unpaused. Only its own slot is reset: the flat flag
+      // may be another Coordinator's paused walk (waitIfPaused keeps it current).
       const startingSlot = sourceSlot(sourceId);
       if (startingSlot) startingSlot.paused = false;
       const srcName  = SOURCE_LABELS[sourceId] || sourceId;
@@ -1276,6 +1353,14 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
         let pagesExtracted       = 0;
         let paginationRecoveries = 0; // times recoverFromChallengeHomeLanding fired on a paginated page
         let queryEndReason       = null; // why this one query's walk ended, for the retained query-finished row
+        // The total ZipRecruiter advertised on THIS query's first page, and the
+        // distinct listings THIS query's pages have shown (before the title
+        // screen and cross-query dedup). Together they decide whether a missing
+        // Next link is the real end or a hidden tail worth one direct probe —
+        // on every run, not only single-query ones.
+        let queryClaimedTotal     = null;
+        let queryClaimedTotalRead = false;
+        const queryProviderSeen   = new Set();
         let evalErrStreak        = 0; // consecutive non-SITE_CHANGED runExtractor throws — see runExtractor's doc comment
 
         while (!earlyExit && !sourceSkipped && !signal?.aborted) {
@@ -1306,6 +1391,7 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
               logger.info(`[BrowserScraper] ${srcName} q${qi + 1} hit browser pages/query (${maxPages}) — stopping pagination`);
             }
             hitPageCap = true;
+            queryEndReason = 'page-cap';
             if (onPageJobs) await onPageJobs({ sourceId, query: task.query || '', queryIndex: task.queryIndex ?? qi, page: Math.max(1, pageNum - 1), jobs: [], terminal: true });
             break;
           }
@@ -1545,17 +1631,27 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
           // query and then cross-source deduped, so comparing them on a
           // multi-query run yields nonsense like "900 of ~520". A pinned target
           // role issues exactly one query, which is where this applies.
-          if (pageNum === 1 && !claimedTotalRecorded && sourceTasks.length === 1) {
-            claimedTotalRecorded = true;
+          //
+          // Every query still reads its own total for the hidden-tail check at
+          // the Next-link step below; that per-query number never feeds the
+          // source-level completeness report.
+          if (pageNum === 1 && !queryClaimedTotalRead) {
+            queryClaimedTotalRead = true;
             const claimed = await readClaimedResultTotal(page, sourceId);
-            if (claimed != null) {
-              sourceClaimedTotal = claimed;
-              recordManualScraperTelemetry({
-                phase: 'claimed-total', sourceId, srcName,
-                queryIndex: qi + 1, queryTotal: sourceTasks.length,
-                claimedTotal: claimed,
-              }, { updateActive: false });
-              logger.info(`[BrowserScraper] ${srcName} advertises ~${claimed} result(s) for this query`);
+            if (claimed != null) queryClaimedTotal = claimed;
+            if (!claimedTotalRecorded && sourceTasks.length === 1) {
+              claimedTotalRecorded = true;
+              if (claimed != null) {
+                sourceClaimedTotal = claimed;
+                recordManualScraperTelemetry({
+                  phase: 'claimed-total', sourceId, srcName,
+                  queryIndex: qi + 1, queryTotal: sourceTasks.length,
+                  claimedTotal: claimed,
+                }, { updateActive: false });
+                logger.info(`[BrowserScraper] ${srcName} advertises ~${claimed} result(s) for this query`);
+              }
+            } else if (claimed != null) {
+              logger.info(`[BrowserScraper] ${srcName} q${qi + 1} advertises ~${claimed} result(s) (used only to check for pages behind a missing Next link)`);
             }
           }
 
@@ -1719,6 +1815,15 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
                 recovery: providerTotalShortfallRecovery?.status || 'not-attempted',
               }, { updateActive: false });
             }
+            // A ZipRecruiter page that served nothing while this query's own
+            // advertised total was still ahead is worth one line: it is the
+            // evidence for (or against) a hidden tail behind the missing Next link.
+            if (!incompleteZipShortfall && zipRecruiterHiddenTailUnverified({
+              sourceId, claimedTotal: queryClaimedTotal, collected: queryProviderSeen.size,
+            })) {
+              logger.info(`[BrowserScraper] ${srcName} q${qi + 1} page ${pageNum} served no rows after ${queryProviderSeen.size}/${queryClaimedTotal} advertised rows for this query — treating it as the end of results`);
+            }
+            queryEndReason = incompleteZipShortfall ? 'provider-total-shortfall' : 'empty-page';
             hitEmptyPage = true;
             break;
           }
@@ -1751,6 +1856,7 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
             // query in `q`/the fragment, so raw URL equality misses an exact
             // duplicate; sourceJobKey preserves its stable htidocid instead.
             const key = sourceJobKey(job);
+            queryProviderSeen.add(key);
             if (providerSeen.has(key)) continue;
             providerSeen.add(key);
             newProviderRows++;
@@ -2095,7 +2201,17 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
                 descCfg?.nextDataField && `nd(${descCfg.nextDataField.split('.').slice(-1)[0]})`,
                 'sel',
               ].filter(Boolean).join('+');
-              logger.info(`[BrowserScraper] ${srcName} q${qi + 1} descriptions: ${expandedCount}/${jobsToExpand.length} expanded (${strategy}: ${descCfg?.panelSelector?.slice(0, 40) ?? 'none'})`);
+              // A Stop mid-pass returns whatever was counted (often 0); it says
+              // "cancelled", never the drift-looking "0/N expanded (sel: …)".
+              logger.info(describeDescriptionPass({
+                srcName,
+                queryNumber: qi + 1,
+                expandedCount,
+                total: jobsToExpand.length,
+                aborted: Boolean(signal?.aborted),
+                strategy,
+                selector: descCfg?.panelSelector?.slice(0, 40),
+              }));
             }
           }
 
@@ -2228,6 +2344,7 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
               logger.info(`[BrowserScraper] ${srcName} hit jobsPerPlatform (${jobsPerPlatform}) — stopping source`);
             }
             hitPerSourceCap = true;
+            queryEndReason = 'source-cap';
             break;
           }
 
@@ -2305,10 +2422,11 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
             ? await clickLoadMore(page, loadMoreSelector)
             : await clickNextPage(page, sourceId);
           let directAdvance = null;
+          let directProbeFailed = false;
           if (!nextPage.clicked && !nextPage.unhandled && shouldTryZipRecruiterDirectContinuation({
             sourceId,
-            claimedTotal: sourceClaimedTotal,
-            collected: allJobs.length,
+            claimedTotal: queryClaimedTotal,
+            collected: queryProviderSeen.size,
             pageNum,
             maxPages,
             hasNextUrl: typeof task.options?.nextUrl === 'function',
@@ -2319,7 +2437,7 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
             catch { /* invalid task wiring falls through to the normal stop */ }
             if (directUrl) {
               directContinuationFromPage ??= expectedPage;
-              logger.info(`[BrowserScraper] ${srcName} page ${pageNum} exposed no Next link with ${allJobs.length}/${sourceClaimedTotal} advertised rows collected — probing direct page ${expectedPage}`);
+              logger.info(`[BrowserScraper] ${srcName} q${qi + 1} page ${pageNum} exposed no Next link with ${queryProviderSeen.size}/${queryClaimedTotal} advertised rows seen for this query — probing direct page ${expectedPage}`);
               recordManualScraperTelemetry({
                 phase: 'direct-page-probe', sourceId, srcName,
                 queryIndex: qi + 1, queryTotal: sourceTasks.length,
@@ -2338,6 +2456,7 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
                 nextPage = { clicked: true, unhandled: null };
               } else {
                 directContinuationStop = 'navigation-failed';
+                directProbeFailed = true;
                 hitPageTurnStalled = true;
               }
             }
@@ -2369,8 +2488,25 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
               });
             }
             // No pagination control is a verified natural end. An unhandled
-            // enabled control remains incomplete and must be replayed.
-            if (!nextPage.unhandled && !directAdvance && !hitProviderTotalShortfall && !hitPageTurnStalled && onPageJobs) {
+            // enabled control remains incomplete and must be replayed. So does a
+            // ZipRecruiter query whose own advertised total is still ahead when
+            // its hidden tail could not be checked: nothing showed the results
+            // ran out, so it must not be saved as fully read.
+            const hiddenTailUnverified = !nextPage.unhandled && !directProbeFailed
+              && zipRecruiterHiddenTailUnverified({
+                sourceId, claimedTotal: queryClaimedTotal, collected: queryProviderSeen.size, pageNum, maxPages,
+              });
+            queryEndReason = noNextPageQueryEndReason({
+              unhandled: Boolean(nextPage.unhandled), directProbeFailed, hiddenTailUnverified,
+            });
+            if (hiddenTailUnverified) {
+              logger.warn(`[BrowserScraper] ${srcName} q${qi + 1} page ${pageNum}: no Next link with ${queryProviderSeen.size}/${queryClaimedTotal} advertised rows seen, and the next page could not be checked directly — query left unfinished`);
+            } else if (directProbeFailed) {
+              logger.warn(`[BrowserScraper] ${srcName} q${qi + 1} page ${pageNum}: the direct page probe could not be issued — query left unfinished`);
+            } else if (!nextPage.unhandled) {
+              logger.info(`[BrowserScraper] ${srcName} q${qi + 1} page ${pageNum}: no Next control — query ended (${queryProviderSeen.size} rows seen this query, ${allJobs.length} kept for the source)`);
+            }
+            if (!nextPage.unhandled && !directAdvance && !hitProviderTotalShortfall && !hitPageTurnStalled && !hiddenTailUnverified && onPageJobs) {
               await onPageJobs({ sourceId, query: task.query || '', queryIndex: task.queryIndex ?? qi, page: pageNum, jobs: [], terminal: true });
             }
             break;
@@ -2400,7 +2536,9 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
               // terminal checkpoint: the query is unfinished and stays due.
               const evidence = `${srcName} answered the "show more" list request with HTTP ${listBlockedStatus} after ${loadMorePrevCount} rows on q${qi + 1}; later results and queries were not read.`;
               logger.warn(`[BrowserScraper] ${evidence}`);
-              queryEndReason = `list-request-http-${listBlockedStatus}`;
+              // The report prints only lowercase letters and hyphens as the
+              // query's end reason; the HTTP status is in the warning above.
+              queryEndReason = 'list-request-refused';
               if (!sourceSiteChangedWarning || sourceSiteChangedWarning.severity !== 'block') {
                 sourceSiteChangedWarning = {
                   code:       'anti-bot-block',
@@ -2415,6 +2553,7 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
             }
             if (grown <= loadMorePrevCount) {
               logger.info(`[BrowserScraper] ${srcName} q${qi + 1}: "show more" added no further jobs after ${loadMorePrevCount} — end of results`);
+              queryEndReason = 'load-more-exhausted';
               hitEmptyPage = true;
               if (onPageJobs) await onPageJobs({ sourceId, query: task.query || '', queryIndex: task.queryIndex ?? qi, page: pageNum, jobs: [], terminal: true });
               break;
@@ -2445,6 +2584,7 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
                 count: allJobs.length, url: beforeUrl,
               });
               hitPageTurnStalled = true;
+              queryEndReason = 'page-turn-stalled';
               if (directAdvance) {
                 directContinuationStop = 'navigation-stalled';
               }
@@ -2553,6 +2693,7 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
             if (landedPage !== directAdvance.expectedPage) {
               directContinuationStop = landedPage == null ? 'redirected-off-results' : `clamped-to-page-${landedPage}`;
               hitProviderResultWindow = true;
+              queryEndReason = 'provider-result-window';
               logger.info(`[BrowserScraper] ${srcName} direct page ${directAdvance.expectedPage} landed on ${landedPage == null ? safePageUrl(page) || 'an unknown route' : `page ${landedPage}`} — provider result window reached`);
               recordManualScraperTelemetry({
                 phase: 'direct-page-rejected', sourceId, srcName,
@@ -2795,7 +2936,14 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
         preCapRelevanceDropped: 0,
         relevanceRejected: [],
         revealOutcomes: revealOutcomes.slice(0, 20),
-        ...(sourceId === 'google' && manualScraperTelemetry.googleApplyCapture ? { googleApplyCapture: { ...manualScraperTelemetry.googleApplyCapture } } : {}),
+        // A job run reads its own call's capture (expandByPanel), never the
+        // flat field another Coordinator's Google walk may have written.
+        ...(() => {
+          if (sourceId !== 'google') return {};
+          const call = currentScrapeCall();
+          const capture = call?.runId ? call.googleApplyCapture : manualScraperTelemetry.googleApplyCapture;
+          return capture ? { googleApplyCapture: { ...capture } } : {};
+        })(),
         // Glassdoor accepts a nation-tier locId while leaving rows scoped to
         // browser egress. Keep this safe source-level fact independent from the
         // warning slot, which must remain available for genuine scrape errors.
@@ -2832,6 +2980,7 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
     }
   } finally {
     await teardownCurrent();
+    releaseProfileReservation?.();
     clearManualScraperTelemetry(signal?.aborted ? 'aborted' : 'finished');
     // The renderer sink lived in this call's scrape-call context and goes away
     // with it, so a concurrent run's sink cannot be cleared by this one. An

@@ -84,7 +84,61 @@ Today:
 - `search-jobs` refuses the run unless that id equals the request's id and the pinned snapshot resolves (`searchHandlers.js:76-86`).
 - The renderer refuses to search without an approved immutable snapshot (`JobSearchNode.jsx:3988-3994`).
 
-The Coordinator holds no career data of its own. So:
+**One career data per Coordinator (built 2026-12-10).** Career files are dropped on the Coordinator, not on its members. The Coordinator compiles them once (`parse-career-data` under its own node id) and saves the result as `data.career`. It then copies that career data onto every member (`careerFromCoordinatorId` marks the copy), so member preparation, admission and coverage read the same fields as before. Run admission refuses a run unless the Coordinator's career data is approved and every member carries it. Drops and Clear are refused while a run is active, paused or saved for resume. The copy rule is in `shared/src/utils/jobCoordinatorCareer.js`, and it is shared by the v14 load migration and the live reconcile:
+- A Coordinator with no career data takes the snapshot most members hold, with ties broken by canvas edge order.
+- Members that held a different snapshot are replaced. Each replacement is recorded in `data.careerReplaced`, shown on the card and named in the bug report.
+
+A standalone Job Search keeps its own career-file input. When it is connected to a Coordinator that has no career data, its career data is taken.
+
+**Canvas document drops, replacing drops and source changes (built 2026-12-10, owner decisions).**
+
+- **One drop is the whole career data.** The career data is exactly the files in one drop gesture: multi-selected canvas documents, several Finder files, or several files from "Choose files". A later drop replaces the whole set. Nothing adds to it. Clear career data still empties the Coordinator, but it is no longer needed before a new drop. The pure rule lives in `shared/src/utils/jobCoordinatorCareerDrop.js` (`planCoordinatorCareerDrop`, `buildCareerReplacementPatch`, `holdCareerReplacementPatch`).
+- **Drag from the canvas.** A document node dragged onto a Coordinator takes the same path as a drag onto a Job Search: `findHubDropTarget` and `buildHubHoverState` in `shared/src/utils/hubNodeDrop.js`, the drop in `shared/src/hooks/useDragCorrections.js`, and the `canvas-file-nodes-dropped-on-hub` event. Every source is saved as `career.sources: [{ filePath, nodeId }]`.
+- **Cue labels.**
+  - Empty Coordinator: "Use as career data", or "Use N files as career data".
+  - Coordinator with career data: "Replace career data", or "Replace career data (N files)".
+  - During a search: "Replace career data after this search".
+  - The text-only rule covers the whole selection. One non-text item refuses the drop and leaves the sources untouched.
+  - A locked Coordinator says "Locked".
+- **Replaced career data is kept.** Its snapshot stays in the career store, since nothing deletes snapshots. The replacement is listed in `data.careerReplaced` with reason `replaced-by-drop`, the old snapshot id and its file names. The card shows it in a dismissible note, and the bug report shows it with a digest only.
+- **Members refuse drops.** A canvas document or a Finder file dropped on a member of a Coordinator is refused, with the cue "Drop on the Coordinator". A canvas document snaps back. A standalone Job Search still accepts drops.
+- **Change detection.** This is new: the Job Search module had none. It lives in `useCoordinatorCareer.js`.
+  - The main process takes a content fingerprint of the files at compile time (`fingerprint-career-inputs`, `careerInputsFingerprint`).
+  - The fingerprint is checked again:
+    - when a watched file changes, 1.5 s after the last change (`CAREER_SOURCE_CHECK_DEBOUNCE_MS`). A canvas document's edits autosave to its file, so typing in a document node produces this file change too.
+    - when a source document node is deleted or pointed at another file
+    - when the canvas opens, when the window gets focus, and when the Coordinator is unlocked
+  - An unchanged fingerprint starts no compile.
+- **Incremental recompile.**
+  - A recompile after a source change passes the Coordinator's current snapshot to `parse-career-data` as `previousSnapshotId`. The main process loads that snapshot and its page state as `previousCompilation`. It does this only when the source count, names and order match. Unchanged pages are reused, and only edited pages are compiled again.
+  - When a source is deleted or a drop replaces the sources, the compile runs in full.
+  - The card shows live progress with the existing reuse counts. After the compile, the card and the bug report show the cause and the reuse, for example "Recompiled: source edited · 2 of 14 pages recompiled".
+- **Deleted sources.**
+  - The remaining sources are recompiled, and the card names each removed document ("Recompiled without projects.md …").
+  - If no source remains, the card says the career data needs a source, and runs are refused (`coordinatorCareerRefusal`) until a new drop.
+- **Changes during a run.** Career data never changes while a run is active, paused, saved for Resume, or holding a saved pre-search step. It also stays unchanged until the first resume check has answered.
+  - An edit or deletion in that time is saved as `career.pendingChange`.
+  - A drop in that time is saved as `career.pendingReplacement`, with its files and sources.
+  - Both are shown on the card and survive restart. They are applied when the run ends, and are never dropped.
+  - A held drop takes precedence over edits to the sources it replaces.
+- **Only the latest edit is compiled.**
+  - While this session compiles, the sources stay watched.
+  - A newer version, checked after the 1.5 s debounce against the fingerprint the compile in flight reads, aborts that compile. The abort goes through its signal: `cancelNodeTask` with cause `career-source-superseded` and its hand-off run id.
+  - Nothing from the aborted compile is stored, because its token is dropped first.
+  - One compile then starts from the latest content, with a new hand-off run id, so the card's progress starts clean.
+  - `career.supersededCompiles` counts these, and the bug report shows the count.
+  - A change held during a run already compiles only the latest content when the run ends.
+- **An unchanged profile changes nothing downstream.**
+  - Today a new snapshot is copied to every member with the full career clear patch. That patch drops their queries, preference plans and achievements, so they re-prepare.
+  - About a dozen consumers compare the snapshot id alone and never the fingerprint: role lock, query reuse, preference verdicts, saved-score rebind, coverage cooldown, carried results, the Board's kept scores, per-career scores and salary refresh. Repointing to a new id would rerun all of them.
+  - `careerProfileFingerprint` cannot detect "unchanged": the legacy profile carries the snapshot id, so it differs for every new snapshot.
+  - So `parse-career-data` also returns `profileContentFingerprint` (`careerProfileContentFingerprint`): the profile without its id, plus the career text. The career text is every source's full text, so this fingerprint is equal only when every source reads exactly as before. That happens when only bytes the reader drops changed.
+  - On equal content, the Coordinator keeps its binding (snapshot id, generation, receipt) and records the new id as `lastCompile.equivalentSnapshotId`. No edit is hidden from evidence readers such as application generation: the kept snapshot's sources, segments and evidence quotes are the current text.
+  - Any change of wording changes the career text, so it is copied to members as a new snapshot, as before.
+  - The card and the bug report say "career profile unchanged, scores kept".
+  - The rule is in `approvedCareerAfterCompile` and `careerBindingBeforeRecompile`.
+
+With one career data, the snapshot set below normally has one element. Before this change, the Coordinator held no career data of its own. So:
 - **Snapshot-set id.** The Coordinator's receipt and request carry a snapshot-set id: a deterministic 64-hex digest of the sorted, distinct member snapshot ids. The manifest records the full list.
 - **Admission.** `search-jobs` admission and the run-start approved-snapshot check resolve every member's pinned snapshot. If any one is missing, the run is refused and that member is named. Replacing or deleting any member snapshot supersedes the run.
 - **Resume.** `jobRunResumeOperationAuthority` and recovery recompute the snapshot-set id from the manifest and compare it with the receipt.

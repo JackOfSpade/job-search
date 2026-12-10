@@ -56,9 +56,15 @@ import {
   buildSavingsView, formatMinutes, savingsShouldShow, SAVINGS_HINT_TEXT,
 } from '../../apps/job-search/src/nodes/jobcoordinator/savingsView.js';
 import {
-  describeLaneWait, doneSummaryIsFromEarlierRun, joinOrStart, laneHolderForLog, laneWaitText,
+  COORDINATOR_LANE, describeLaneWait, doneSummaryIsFromEarlierRun, joinOrStart, laneHolderForLog, laneWaitText, siteWaitText,
 } from '../../apps/job-search/src/nodes/jobcoordinator/runStatusView.js';
 import { createModuleRunQueue } from '../../shared/src/utils/moduleRunQueue.js';
+import {
+  JOB_SOURCE_DEFAULT_SITE_HOSTS, jobSourceSiteHost, jobSourceSiteKey, jobSourceSiteWait, jobSourceSolveLane,
+} from '../../shared/src/utils/jobSourceSite.js';
+import { mergeSourceProgress } from '../../shared/src/utils/sourceProgress.js';
+import { createJobSearchCoordinatorRegistry } from '../../shared/src/utils/jobSearchCoordinatorRegistry.js';
+import { createQuitWorkflowPauseCoordinator } from '../../shared/src/utils/quitWorkflowPause.js';
 
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
 const A = 'a'.repeat(64);
@@ -459,7 +465,7 @@ export default [
       const stopFn = run.slice(run.indexOf('const stop = useCallback('), run.indexOf('const pauseForQuit = useCallback('));
       assert.ok(stopFn.includes('resetInFlightSourceCards();'), 'Stop clears platforms left on Searching');
       const card = fs.readFileSync('apps/job-search/src/nodes/JobSourceCardNode.jsx', 'utf8');
-      assert.ok(card.includes("if (event.detail?.onlyInFlight === true && !['searching', 'pending'].includes(progressRef.current?.status)) return;"));
+      assert.ok(card.includes("if (event.detail?.onlyInFlight === true && !['searching', 'pending', 'queued'].includes(progressRef.current?.status)) return;"));
       assert.ok(node.includes('data.briefsFrozenNote'));
       // The paused run's Try again finishes it; Run cannot wipe it.
       assert.ok(node.includes("coordinatorRun.finishRun({ reason: 'all-blocks-resolved' })"));
@@ -832,6 +838,79 @@ export default [
     },
   },
   {
+    name: 'stop: a waiting Solve under the Coordinator id is not its own queued run; quit keeps a paused sources-ready run (review finding 6)',
+    async run() {
+      const source = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js', 'utf8');
+      const stopFn = source.slice(source.indexOf('const stop = useCallback('), source.indexOf('const pauseForQuit = useCallback('));
+      const head = 'joinOrStart(stopInFlightRef, async () => {';
+      const start = stopFn.indexOf(head) + head.length - '() => {'.length - 'async '.length;
+      const end = stopFn.indexOf('}, () => { if (!stopInFlightRef.current) setStopping(false); });') + 1;
+      assert.ok(start > 0 && end > start, 'the Stop body is found');
+      const body = stopFn.slice(start, end);
+      const ref = current => ({ current });
+      const build = ({ live, hubState = live.hubState, queue, cause = 'app-quit' }) => {
+        const state = { live, writes: [], pauses: [], revokes: 0, resets: 0, logs: [] };
+        state.stop = new Function('scope', `with (scope) { return (${body}); }`)({
+          id: 'B', cause, canvasFilePath: '/c.canvas',
+          getNode: () => ({ data: state.live }),
+          hubStateRef: ref(hubState), queuedAtRef: ref(null), jobRunIdRef: ref('run-b'),
+          preparingRef: ref({ memberIds: [], manualAiRunId: null }),
+          epoch: { bump() {} }, moduleRunQueue: queue,
+          operation: { authorityFor: () => 'auth', revoke: () => { state.revokes += 1; } },
+          window: { electronAPI: { pauseJobRunAndCancel: async (payload) => { state.pauses.push(payload); return { settled: true, runId: 'run-b' }; } } },
+          write: (patch) => { state.writes.push(patch); state.live = { ...state.live, ...patch }; },
+          setPrepStatus() {}, resetInFlightSourceCards: () => { state.resets += 1; }, refreshResumeOffer: async () => {},
+          addToast() {}, secondsSince: () => 0,
+          EventLogger: { log: line => state.logs.push(line), error: line => state.logs.push(line) },
+        });
+        return state;
+      };
+      const sourcesReady = { hubState: 'sources-ready', jobRunId: 'run-b', pendingJobs: [{ id: 'j' }], lastRunSummary: { runId: 'old' } };
+
+      // A's Glassdoor Solve holds the site lane; B's Solve waits behind it under B's id.
+      let queue = createModuleRunQueue();
+      const aSolve = await queue.acquireModuleRun({ nodeId: 'A', kind: 'job-source-resolve', lane: 'job-source:glassdoor@www.glassdoor.com' });
+      let bSolve = queue.acquireModuleRun({ nodeId: 'B', kind: 'job-source-resolve', lane: 'job-source:glassdoor@www.glassdoor.com' });
+      let state = build({ live: { ...sourcesReady }, queue });
+      assert.deepEqual(await state.stop(), { success: true });
+      await assert.rejects(bSolve, /Queued Job Search Coordinator cancelled/, 'the waiting Solve is cancelled');
+      assert.equal(state.pauses.length, 1, 'the paused run is still paused durably in main (its other Solves stop too)');
+      assert.equal(state.pauses[0].cause, 'app-quit');
+      assert.equal(state.revokes, 1);
+      assert.equal(state.live.hubState, 'sources-ready', 'quit keeps the paused run as it was');
+      assert.equal(state.live.pendingJobs.length, 1);
+      assert.ok(!state.logs.some(line => line.includes('Stopped while queued')));
+
+      // A person's Stop of the same paused run still ends it, through the durable pause.
+      bSolve = queue.acquireModuleRun({ nodeId: 'B', kind: 'job-source-resolve', lane: 'job-source:glassdoor@www.glassdoor.com' });
+      state = build({ live: { ...sourcesReady }, queue, cause: 'user-stopped' });
+      assert.deepEqual(await state.stop(), { success: true });
+      assert.equal(state.pauses.length, 1);
+      assert.equal(state.live.hubState, 'done', 'a user Stop ends the paused run as before');
+      await bSolve.catch(() => {});
+      aSolve.release();
+
+      // Quit of a sources-ready run with nothing queued: also kept as it was.
+      queue = createModuleRunQueue();
+      state = build({ live: { ...sourcesReady }, queue });
+      assert.deepEqual(await state.stop(), { success: true });
+      assert.equal(state.pauses.length, 1);
+      assert.equal(state.live.hubState, 'sources-ready');
+
+      // The Coordinator's own queued run turn keeps the old shortcut: cancelled, no pause call.
+      queue = createModuleRunQueue();
+      const holder = await queue.acquireModuleRun({ nodeId: 'A', kind: 'jobsearch', lane: 'job-search' });
+      const ownTurn = queue.acquireModuleRun({ nodeId: 'B', kind: 'jobsearch', lane: 'job-search' });
+      state = build({ live: { hubState: 'queued', lastRunSummary: null }, queue });
+      assert.deepEqual(await state.stop(), { success: true });
+      await assert.rejects(ownTurn, /Queued Job Search Coordinator cancelled/);
+      assert.equal(state.pauses.length, 0, 'a run that never started needs no pause');
+      assert.equal(state.live.hubState, 'empty');
+      assert.ok(state.logs.some(line => line.includes('Stopped while queued cause=app-quit')));
+      holder.release();
+    },
+  },
+  {
     name: 'queued Coordinator: the card names the lane holder and position from the live queue, and the log names the holder',
     async run() {
       const queue = createModuleRunQueue();
@@ -846,14 +925,19 @@ export default [
       const waiting = queue.acquireModuleRun({ nodeId: 'c2', kind: 'jobsearch', lane: 'job-search', label: 'Job search', onQueued: ({ position }) => positions.push(position) });
       assert.deepEqual(positions, [1]);
       const wait = describeLaneWait({ snapshot: queue.getSnapshot(), nodeId: 'c2', getNode });
-      assert.deepEqual(wait, { position: 1, holderNodeId: 'c1', holderLabel: 'Toronto analysts' });
-      assert.equal(laneWaitText(wait), 'Waiting for Toronto analysts to finish · position 1');
+      assert.deepEqual(wait, { position: 1, holderNodeId: 'c1', holderLabel: 'Toronto analysts', holderIsCoordinator: true });
+      // Another Coordinator holds the lane only while it prepares, never through its scrape.
+      assert.equal(laneWaitText(wait), 'Waiting for Toronto analysts to finish preparing · position 1');
+      assert.equal(laneWaitText({ ...wait, holderIsCoordinator: false }), 'Waiting for Toronto analysts to finish · position 1');
       assert.equal(laneHolderForLog(queue.getSnapshot(), 'c2', getNode), 'Toronto analysts (c1)');
       assert.equal(describeLaneWait({ snapshot: queue.getSnapshot(), nodeId: 'c1', getNode }), null, 'the holder is not waiting');
       assert.equal(laneWaitText(null), 'Waiting to run...');
       assert.equal(laneWaitText({ position: 2, holderLabel: null }), 'Waiting to run · position 2');
       // A Job Search holder is named by its brief; an unknown node by the queue entry's own label.
-      assert.equal(describeLaneWait({ snapshot: { lanes: { 'job-search': { active: { nodeId: 'h1', label: 'Scan' }, queued: [{ nodeId: 'c2', position: 3 }] } } }, nodeId: 'c2', getNode }).holderLabel, 'Nurse · Ottawa');
+      const jobSearchHolder = describeLaneWait({ snapshot: { lanes: { 'job-search': { active: { nodeId: 'h1', label: 'Scan' }, queued: [{ nodeId: 'c2', position: 3 }] } } }, nodeId: 'c2', getNode });
+      assert.equal(jobSearchHolder.holderLabel, 'Nurse · Ottawa');
+      assert.equal(jobSearchHolder.holderIsCoordinator, false);
+      assert.equal(laneWaitText(jobSearchHolder), 'Waiting for Nurse · Ottawa to finish · position 3');
       assert.equal(describeLaneWait({ snapshot: { lanes: { 'job-search': { active: { nodeId: 'gone', label: 'Scan Job Search' }, queued: [{ nodeId: 'c2', position: 1 }] } } }, nodeId: 'c2', getNode }).holderLabel, 'Scan Job Search');
       // Stop while queued: the run is rejected with the cancel reason and the lane moves on.
       assert.equal(queue.cancelQueuedRunsOwnedByNode('c2', 'Queued Job Search Coordinator cancelled'), 1);
@@ -882,6 +966,172 @@ export default [
       const panels = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/CoordinatorPanels.jsx', 'utf8');
       assert.ok(panels.includes('`Last finished run: ${resultText}`'));
       assert.ok(panels.includes("{stopping ? 'Stopping…' : 'Stop'}") && panels.includes('disabled={stopping}'));
+    },
+  },
+  {
+    name: 'parallel Coordinators: the lane covers preparation only and is released after the searching commit, before search-jobs',
+    async run() {
+      const run = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js', 'utf8');
+      assert.equal(COORDINATOR_LANE, 'job-search');
+      const runFn = run.slice(run.indexOf('const run = useCallback('), run.indexOf('const resumeRun = useCallback('));
+      const resumeFn = run.slice(run.indexOf('const resumeRun = useCallback('), run.indexOf('const discardEmptySavedRun = useCallback('));
+      for (const [label, fn, tag] of [['run', runFn, "'run'"], ['resume', resumeFn, "'resume'"]]) {
+        const acquire = fn.indexOf("lane: 'job-search'");
+        const committed = fn.indexOf("getNode(id)?.data?.hubState === 'searching'");
+        const release = fn.indexOf(`releaseLaneForScrape(lease, ${tag});`);
+        const search = fn.indexOf('window.electronAPI.searchJobs(');
+        const finallyRelease = fn.lastIndexOf('lease?.release?.();');
+        assert.ok(acquire > 0 && committed > acquire && release > committed && search > release,
+          `${label}: lane taken, searching committed, lane released, then search-jobs`);
+        assert.ok(finallyRelease > search, `${label}: the finally still releases (a second release is a no-op)`);
+        // The same Coordinator can never run twice: admission stays set until the finally.
+        assert.ok(fn.includes('admissionRef.current = true;') && fn.lastIndexOf('admissionRef.current = false;') > search);
+      }
+      // Preparation happens before the release, inside the lane: two Coordinators that share a
+      // Job Search can never prepare it at the same time.
+      assert.ok(runFn.indexOf('await prepareMembers(') < runFn.indexOf("releaseLaneForScrape(lease, 'run');"));
+      assert.ok(runFn.indexOf("if (guard.active || admissionRef.current) return outcome('busy'") < runFn.indexOf('acquireModuleRun('));
+      assert.ok(resumeFn.indexOf("if (guard.active || admissionRef.current) return outcome('busy'") < resumeFn.indexOf('acquireModuleRun('));
+    },
+  },
+  {
+    name: 'parallel Coordinators: a second Coordinator waits only for the first one\'s preparation; a shared member is prepared by one at a time',
+    async run() {
+      const queue = createModuleRunQueue();
+      const events = [];
+      const prepare = async (coordinator, member, until) => {
+        const lease = await queue.acquireModuleRun({ nodeId: coordinator, kind: 'jobsearch', lane: COORDINATOR_LANE, label: 'Job search' });
+        events.push(`${coordinator}:prepare-start:${member}`);
+        await until;
+        events.push(`${coordinator}:prepare-end:${member}`);
+        // The searching commit, then the release before search-jobs.
+        lease.release();
+        events.push(`${coordinator}:scrape-start`);
+        return lease;
+      };
+      let finishA;
+      const aPrepared = new Promise(resolve => { finishA = resolve; });
+      const a = prepare('c1', 'shared-member', aPrepared);
+      const b = prepare('c2', 'shared-member', Promise.resolve());
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(events, ['c1:prepare-start:shared-member'], 'B waits while A prepares the shared member');
+      finishA();
+      const [leaseA] = await Promise.all([a, b]);
+      assert.deepEqual(events, [
+        'c1:prepare-start:shared-member', 'c1:prepare-end:shared-member', 'c1:scrape-start',
+        'c2:prepare-start:shared-member', 'c2:prepare-end:shared-member', 'c2:scrape-start',
+      ], 'B prepares after A has prepared, and both scrape at once: A never holds the lane through its scrape');
+      leaseA.release();
+      assert.equal(queue.getSnapshot().lanes?.[COORDINATOR_LANE]?.active || null, null, 'releasing twice is safe and frees nothing extra');
+    },
+  },
+  {
+    name: 'parallel Coordinators: quit pauses every Coordinator that is scraping, though none holds a lane',
+    async run() {
+      const queue = createModuleRunQueue();
+      const registry = createJobSearchCoordinatorRegistry();
+      const paused = [];
+      for (const nodeId of ['c1', 'c2']) {
+        registry.registerSearchModule(nodeId, async () => { paused.push(nodeId); return { success: true }; });
+      }
+      const nodes = [
+        { id: 'c1', type: 'jobcoordinator', data: { hubState: 'searching' } },
+        { id: 'c2', type: 'jobcoordinator', data: { hubState: 'searching' } },
+      ];
+      const quit = createQuitWorkflowPauseCoordinator({
+        enumerateNodes: () => nodes, updateNode() {}, currentFile: () => null, queue, registry, api: {}, waitForCommit: async () => {},
+      });
+      assert.equal((queue.getSnapshot().activeRuns || []).length, 0, 'both scrapes run outside the lane');
+      const result = await quit.pause();
+      assert.equal(result.success, true);
+      assert.deepEqual(paused.sort(), ['c1', 'c2'], 'each scraping Coordinator is asked to pause');
+      quit.release();
+    },
+  },
+  {
+    name: 'site lanes: a Coordinator Solve waits only behind Solves of the same site (all Indeed hosts are one); a Job Search card keeps its lanes',
+    async run() {
+      assert.equal(JOB_SOURCE_DEFAULT_SITE_HOSTS.indeed, 'www.indeed.com');
+      assert.equal(jobSourceSiteHost('indeed', 'https://ca.indeed.com/jobs?q=nurse'), 'ca.indeed.com');
+      assert.equal(jobSourceSiteHost('indeed', null), 'www.indeed.com', 'no URL: the platform default');
+      assert.equal(jobSourceSiteHost('indeed', 'https://indeed.com/jobs'), 'www.indeed.com', 'the bare domain is the www site');
+      assert.equal(jobSourceSiteHost('indeed', 'https://accounts.google.com/x'), 'www.indeed.com', 'a URL on another site never decides it');
+      assert.equal(jobSourceSiteHost('glassdoor', 'https://www.glassdoor.ca/Job/x'), 'www.glassdoor.ca');
+      // A sign-in, mobile or tracking host of the platform is not a search site:
+      // a blocked Indeed login (secure.indeed.com) still waits in the www lane.
+      for (const host of ['https://secure.indeed.com/auth', 'https://m.indeed.com/x', 'https://t.indeed.com/x', 'https://itad.indeed.com/x']) {
+        assert.equal(jobSourceSiteHost('indeed', host), 'www.indeed.com', host);
+      }
+      assert.equal(jobSourceSiteHost('google', 'https://accounts.google.com/signin'), 'www.google.com');
+      assert.equal(jobSourceSiteHost('indeed', 'https://secure.indeed.com/auth', 'https://ca.indeed.com/jobs'), 'ca.indeed.com', 'a later search URL still decides it');
+      assert.equal(jobSourceSiteHost('indeed', 'uk.indeed.com'), 'uk.indeed.com', 'a bare host works too');
+      // Indeed: main shares one slot ('indeed@*') and one folder for every
+      // country site by default, so the renderer key and lane are shared too
+      // (review finding 7: www and ca Solves used to start together and wait
+      // unexplained in main).
+      assert.equal(jobSourceSiteKey('indeed', 'https://ca.indeed.com/x'), 'indeed@*');
+      assert.equal(jobSourceSiteKey('indeed'), 'indeed@*');
+      // Glassdoor .com and .ca share one lane too (owner 2026-12-10: a Canadian
+      // connection is redirected from .com to .ca, so main shares one slot).
+      assert.equal(jobSourceSiteKey('glassdoor', 'https://www.glassdoor.ca/Job/x'), 'glassdoor@*');
+      assert.equal(jobSourceSiteKey('glassdoor', 'https://www.glassdoor.com/Job/x'), 'glassdoor@*');
+      assert.equal(jobSourceSiteKey('ziprecruiter', 'https://www.ziprecruiter.com/jobs'), 'ziprecruiter@www.ziprecruiter.com', 'other platforms stay per host');
+      assert.deepEqual(jobSourceSolveLane({ sourceId: 'indeed', hubType: 'jobcoordinator', urls: ['https://ca.indeed.com/jobs'] }),
+        { lane: 'job-source:indeed@*', site: 'Indeed' });
+      assert.deepEqual(jobSourceSolveLane({ sourceId: 'indeed', hubType: 'jobcoordinator', urls: ['https://www.indeed.com/jobs'] }),
+        { lane: 'job-source:indeed@*', site: 'Indeed' });
+      assert.deepEqual(jobSourceSolveLane({ sourceId: 'glassdoor', hubType: 'jobcoordinator', urls: ['https://www.glassdoor.ca/Job/x'] }),
+        { lane: 'job-source:glassdoor@*', site: 'Glassdoor' });
+      assert.deepEqual(jobSourceSolveLane({ sourceId: 'google', hubType: 'jobcoordinator', urls: [undefined] }),
+        { lane: 'job-source:google@www.google.com', site: 'www.google.com' });
+      // A plain Job Search card's Solve can continue into AI scoring: it keeps the shared lanes.
+      assert.deepEqual(jobSourceSolveLane({ sourceId: 'google', hubType: 'jobhub' }), { lane: 'job-search', site: null });
+      assert.deepEqual(jobSourceSolveLane({ sourceId: 'indeed', hubType: 'jobhub' }), { lane: 'job-search-indeed', site: null });
+      // Two Coordinators: www.indeed.com and ca.indeed.com Solves take turns in
+      // the renderer (one Indeed lane), and the waiter is told why; Solves of
+      // different platforms run together.
+      const queue = createModuleRunQueue();
+      const www = jobSourceSolveLane({ sourceId: 'indeed', hubType: 'jobcoordinator', urls: ['https://www.indeed.com/jobs'] }).lane;
+      const ca = jobSourceSolveLane({ sourceId: 'indeed', hubType: 'jobcoordinator', urls: ['https://ca.indeed.com/jobs'] }).lane;
+      const glassdoor = jobSourceSolveLane({ sourceId: 'glassdoor', hubType: 'jobcoordinator', urls: [] }).lane;
+      const first = await queue.acquireModuleRun({ nodeId: 'c1', kind: 'job-source-resolve', lane: www });
+      const other = await queue.acquireModuleRun({ nodeId: 'c2', kind: 'job-source-resolve', lane: glassdoor });
+      const queued = [];
+      const second = queue.acquireModuleRun({ nodeId: 'c2', kind: 'job-source-resolve', lane: ca, onQueued: ({ position }) => queued.push(position) });
+      assert.deepEqual(queued, [1], 'the ca Indeed Solve waits behind the www one');
+      first.release();
+      (await second).release();
+      other.release();
+      const card = fs.readFileSync('apps/job-search/src/nodes/JobSourceCardNode.jsx', 'utf8');
+      assert.ok(card.includes('lane: solveLane.lane,') && card.includes('const solveLane = jobSourceSolveLane({'));
+      assert.ok(card.includes("hubType: getNode(data.hubId)?.type || null,"));
+    },
+  },
+  {
+    name: 'site wait: a source waiting for a site another Coordinator scrapes shows it, as a wait and never an error',
+    async run() {
+      const beat = mergeSourceProgress({ status: 'searching', count: 4 }, {
+        status: 'queued', detail: 'Waiting for www.indeed.com — in use by another Coordinator', siteWait: { site: 'www.indeed.com' },
+      });
+      assert.equal(beat.count, 4, 'the count stays');
+      assert.deepEqual(jobSourceSiteWait(beat), { site: 'www.indeed.com', text: 'Waiting for www.indeed.com — in use by another Coordinator' });
+      assert.deepEqual(jobSourceSiteWait({ status: 'queued', detail: 'Waiting for ca.indeed.com — in use by another Coordinator' }).site, 'ca.indeed.com');
+      const after = mergeSourceProgress(beat, { status: 'searching', detail: 'page 1' });
+      assert.equal(after.siteWait, undefined, 'the wait is not sticky');
+      assert.equal(jobSourceSiteWait(after), null);
+      assert.equal(jobSourceSiteWait({ status: 'error', detail: 'Waiting for x' }), null);
+      // A stale siteWait carried by a renderer-side spread never outlives the source's end.
+      for (const status of ['done', 'error', 'skipped']) {
+        assert.equal(jobSourceSiteWait({ ...beat, status }), null, status);
+      }
+      assert.equal(siteWaitText({ indeed: beat, google: { status: 'searching' } }), 'Waiting for www.indeed.com — in use by another Coordinator');
+      assert.equal(siteWaitText({ google: { status: 'searching' } }), null);
+      const card = fs.readFileSync('apps/job-search/src/nodes/JobSourceCardNode.jsx', 'utf8');
+      assert.ok(card.includes('const siteWait = jobSourceSiteWait(liveProgress);'));
+      assert.ok(card.includes("const isSearching = status === 'searching' || !!siteWait;"), 'a waiting source spins like a searching one');
+      assert.ok(card.includes("['searching', 'pending', 'queued'].includes(progressRef.current?.status)"), 'Stop clears a waiting card too');
+      const node = fs.readFileSync('apps/job-search/src/nodes/JobCoordinatorNode.jsx', 'utf8');
+      assert.ok(node.includes("hubState === 'searching' ? siteWaitText(sourceProgress) : null"));
     },
   },
 ];

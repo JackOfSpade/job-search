@@ -11,6 +11,7 @@ import { getCoordinatorMembers } from '../../../../../shared/src/utils/jobCoordi
 import { isJobWorkflowDeletionPending, isJobWorkflowRelocationPending } from '../../../../../shared/src/utils/nodeDeletionLifecycle';
 import { useUnmountEffect } from '../../../../../shared/src/hooks/useUnmountEffect';
 import { memberLabel } from './memberSnapshot';
+import { matchTabColor } from '../../../../../shared/src/utils/matchTabs';
 
 const PUBLISH_DEBOUNCE_MS = 400;
 const FIELD = '\u0001';
@@ -31,14 +32,23 @@ export function useCoordinatorMembers(id) {
 
 export function useCoordinatorMembershipPublisher(id, memberIds) {
   const key = memberIds.join('\n');
+  // Each member's match-tab colour and label go with the list, so a Board's cards follow a recolour.
+  const tabsKey = useStore((state) => (key ? key.split('\n') : []).map((memberId) => {
+    const data = state.nodes.find(candidate => candidate.id === memberId)?.data;
+    return matchTabColor(data?.ribbonColor) ? [memberId, data.ribbonColor, memberLabel(data)].join(FIELD) : null;
+  }).filter(Boolean).join(ROW));
   useEffect(() => {
     if (!window.electronAPI?.publishJobCoordinator) return undefined;
     const timer = setTimeout(() => {
-      Promise.resolve(window.electronAPI.publishJobCoordinator({ coordinatorId: id, members: key ? key.split('\n') : [] }))
+      const tabs = Object.fromEntries((tabsKey ? tabsKey.split(ROW) : []).map((row) => {
+        const [memberId, color, label] = row.split(FIELD);
+        return [memberId, { color, label }];
+      }));
+      Promise.resolve(window.electronAPI.publishJobCoordinator({ coordinatorId: id, members: key ? key.split('\n') : [], tabs }))
         .catch(() => {});
     }, PUBLISH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [id, key]);
+  }, [id, key, tabsKey]);
 
   useUnmountEffect(() => {
     if (!isJobWorkflowDeletionPending(id) || isJobWorkflowRelocationPending(id)) return;

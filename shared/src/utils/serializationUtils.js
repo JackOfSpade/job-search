@@ -11,6 +11,8 @@ import { isLegacyUnscoredPlaceholder, UNSCORED_SCORE_STATUS } from './jobCardFil
 import { cyrb53 } from './cyrb53.js';
 import { isJobSearchRunOwnerType } from './jobRunOwner.js';
 import { OFFICIAL_POSTING_ROW_FIELDS } from '../../electron/ipc/officialPostingFields.js';
+import { migrateCoordinatorCareerInput } from './jobCoordinatorCareer.js';
+import { migrateCoordinatorRibbonColors } from './matchTabs.js';
 
 // 53-bit string hash (cyrb53). A node's undo signature can run to tens of
 // kilobytes; the fingerprint keeps this digest plus the length instead.
@@ -653,6 +655,10 @@ const MIGRATIONS = [
   { version: 11, name: 'jobcard-unscored-placeholder-status', migrate: migrateUnscoredPlaceholderStatus, selfRecursive: false },
   { version: 12, name: 'interviewhelper-moved-to-own-app', migrate: migrateRemoveInterviewHelperNodes, selfRecursive: false },
   { version: 13, name: 'marketplace-moved-to-own-app', migrate: migrateRemoveMarketplaceNodes, selfRecursive: false },
+  // Needs the level's edges (Coordinator membership is an edge): applyStepRecursive passes them.
+  { version: 14, name: 'jobcoordinator-one-career-input', migrate: migrateCoordinatorCareerInput, selfRecursive: false },
+  // Each Coordinator member gets its match-tab colour once (membership is an edge, so this one reads them too).
+  { version: 15, name: 'jobcoordinator-member-ribbon-colors', migrate: migrateCoordinatorRibbonColors, selfRecursive: false },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.length ? MIGRATIONS[MIGRATIONS.length - 1].version : 0;
@@ -662,13 +668,14 @@ export const CURRENT_SCHEMA_VERSION = MIGRATIONS.length ? MIGRATIONS[MIGRATIONS.
  * recursively into each group node's nested `canvasData.nodes`. Returns the same
  * array reference when nothing changed (so clean files pay nothing downstream).
  */
-function applyStepRecursive(nodes, migrate) {
+function applyStepRecursive(nodes, migrate, edges = []) {
   if (!Array.isArray(nodes)) return nodes;
-  const atLevel = migrate(nodes);
+  // A step reads the edges of its own level only; steps that ignore them are unaffected.
+  const atLevel = migrate(nodes, Array.isArray(edges) ? edges : []);
   let changed = atLevel !== nodes;
   const out = atLevel.map(n => {
     if (n.type === 'group' && Array.isArray(n.data?.canvasData?.nodes)) {
-      const inner = applyStepRecursive(n.data.canvasData.nodes, migrate);
+      const inner = applyStepRecursive(n.data.canvasData.nodes, migrate, n.data.canvasData.edges);
       if (inner !== n.data.canvasData.nodes) {
         changed = true;
         return { ...n, data: { ...n.data, canvasData: { ...n.data.canvasData, nodes: inner } } };
@@ -683,12 +690,12 @@ function applyStepRecursive(nodes, migrate) {
  * Run all migrations newer than `fromVersion` (the loaded file's schemaVersion;
  * absent ⇒ 0) over `nodes`, in order. Returns the same ref when nothing changed.
  */
-export function runNodeMigrations(nodes, fromVersion = 0) {
+export function runNodeMigrations(nodes, fromVersion = 0, edges = []) {
   if (!Array.isArray(nodes)) return nodes;
   let out = nodes;
   for (const m of MIGRATIONS) {
     if (m.version <= fromVersion) continue;
-    out = m.selfRecursive ? m.migrate(out) : applyStepRecursive(out, m.migrate);
+    out = m.selfRecursive ? m.migrate(out) : applyStepRecursive(out, m.migrate, edges);
   }
   return out;
 }

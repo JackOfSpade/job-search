@@ -87,6 +87,12 @@ export function useWorkspaceStartupRecovery({ canvasFilePath, rootNodes, hydrate
                 authority: operationAuthority,
               },
             }));
+            // This stays on the shared 'job-search' lane rather than a site lane:
+            // an Indeed description retry picks its host per listing, so one
+            // batch can span www.indeed.com and ca.indeed.com, and no single
+            // site lane fits it. The lane no longer covers any Coordinator's
+            // scrape (only preparation turns), and the main process still
+            // allows one scrape per site.
             lease = await moduleRunQueue.acquireModuleRun({
               nodeId: entry.nodeId,
               kind: 'jobsearch',

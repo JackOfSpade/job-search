@@ -31,6 +31,8 @@ function summaryCount(value) {
 export function JobBoardDoneState({
   resultCount = 0,
   closedCardCount = 0,
+  // Cards scored below 70: kept with their score, never shown (the Board's fixed floor).
+  belowFloorCardCount = 0,
   moduleCount = 0,
   totalIncoming = 0,
   duplicatesRemoved = 0,
@@ -97,6 +99,11 @@ export function JobBoardDoneState({
   const groupedPostings = Math.min(summaryCount(locationPostingsCollapsed), distinctPostings);
   const locationGroups = Math.min(summaryCount(locationVariantGroups), distinctPostings);
 
+  const allCards = summaryCount(resultCount);
+  const closedCards = Math.min(summaryCount(closedCardCount), allCards);
+  const belowFloorCards = Math.min(summaryCount(belowFloorCardCount), allCards - closedCards);
+  const shownCards = allCards - closedCards - belowFloorCards;
+
   const sliderUsable = scoreRangeMax > scoreRangeMin;
   const sliderActive = sliderUsable && scoreThreshold > scoreRangeMin;
   const reviewCardsHidden = showReviewCards === false;
@@ -122,11 +129,14 @@ export function JobBoardDoneState({
         </>
       ) : (
         <>
-          {/* One card can retain several distinct posting targets. */}
-          <div className="text-emerald-400 text-2xl font-bold">{Math.max(0, (resultCount || 0) - closedCardCount)}</div>
-          <p className="text-white/40 text-xs">job cards</p>
-          {closedCardCount > 0 && (
-            <p className="text-white/25 text-[10px] mt-0.5">{closedCardCount} closed {closedCardCount === 1 ? 'job' : 'jobs'} hidden</p>
+          {/* One card can retain several distinct posting targets. The number counts only cards the Board shows. */}
+          <div className="text-emerald-400 text-2xl font-bold">{shownCards}</div>
+          <p className="text-white/40 text-xs">job {shownCards === 1 ? 'card' : 'cards'}</p>
+          {closedCards > 0 && (
+            <p className="text-white/25 text-[10px] mt-0.5">{closedCards} closed {closedCards === 1 ? 'job' : 'jobs'} hidden</p>
+          )}
+          {belowFloorCards > 0 && (
+            <p className="text-white/25 text-[10px] mt-0.5" data-summary="below-floor">{belowFloorCards} {belowFloorCards === 1 ? 'job' : 'jobs'} below 70 fit hidden</p>
           )}
 
           {moduleCount > 0 && (

@@ -61,7 +61,7 @@ export default [
       const manualSource = fs.readFileSync(path.resolve('apps/job-search/electron/ipc/browser/manualScraper.js'), 'utf8');
       assert(indeedSource.includes('value >= 0 && value <= 1_000')
         && indeedSource.includes('filter(entry => entry.startPage < entry.maxPages)')
-        && indeedSource.indexOf('const queryList = Array.isArray(queries)') < indeedSource.indexOf("const reservation = getProfileReservationInfo('indeed')")
+        && indeedSource.indexOf('const queryList = Array.isArray(queries)') < indeedSource.indexOf('const reservation = getProfileReservationInfo(folderId)')
         && indeedSource.includes('resumeState: { remainingQueries: queryList, startPage: startPages[0] || 0, startPages, pageBudgets, queryIndexes }'),
       'Indeed Continue must preserve zero allocations and serialize the per-query cursor and resolved policy vector before retryable profile-reservation returns');
       const zeroBudgetGuard = manualSource.indexOf('const taskPageBudget = task.options?.maxPages ?? resolvePageCeiling(null);');

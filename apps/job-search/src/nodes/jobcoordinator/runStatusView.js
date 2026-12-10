@@ -1,11 +1,18 @@
 /**
  * Pure helpers for what the Coordinator card says about its run's status: a
  * Stop that is already on its way, the lane turn a queued run is waiting for,
- * and a finished run that an unfinished newer one has since replaced.
+ * the job sites its scrape is waiting for, and a finished run that an
+ * unfinished newer one has since replaced.
  * Nothing here is saved on the node; the card derives it at render time.
  */
 import { coordinatorLabel, memberLabel } from './memberSnapshot.js';
+import { jobSourceSiteWait } from '../../../../../shared/src/utils/jobSourceSite.js';
 
+// The app-wide lane a Coordinator takes for its preparation turn only:
+// admission, the cooldown plan, the sign-in check and member preparation
+// (which may open a manual AI hand-off; those stay one at a time). The lane is
+// released before search-jobs, so Coordinators scrape at the same time; the
+// main process then allows one scrape per job site (scrapeSlots.js).
 export const COORDINATOR_LANE = 'job-search';
 export const STOPPING_STATUS_TEXT = 'Stopping — saving progress…';
 
@@ -42,7 +49,9 @@ export function laneHolderLabel(entry, getNode) {
 
 /**
  * Where this node waits in the Coordinator lane: what holds the lane and its
- * place in line. Null when it is not waiting there.
+ * place in line. Null when it is not waiting there. `holderIsCoordinator` says
+ * the holder is another Coordinator, which holds the lane only while it
+ * prepares (never through its scrape).
  */
 export function describeLaneWait({ snapshot, nodeId, getNode, lane = COORDINATOR_LANE }) {
   const state = snapshot?.lanes?.[lane];
@@ -50,21 +59,50 @@ export function describeLaneWait({ snapshot, nodeId, getNode, lane = COORDINATOR
   const mine = (Array.isArray(state.queued) ? state.queued : []).find(entry => entry?.nodeId === nodeId);
   if (!mine) return null;
   const holder = state.active && state.active.nodeId !== nodeId ? state.active : null;
+  const holderNode = holder?.nodeId && typeof getNode === 'function' ? getNode(holder.nodeId) : null;
   return {
     position: Number(mine.position) || null,
     holderNodeId: holder?.nodeId || null,
     holderLabel: laneHolderLabel(holder, getNode),
+    holderIsCoordinator: holderNode?.type === 'jobcoordinator',
   };
 }
 
-/** The queued card's line. Falls back to the plain text when nothing is known. */
+/**
+ * The queued card's line. Falls back to the plain text when nothing is known.
+ * Another Coordinator is waited for only until it has prepared its members.
+ */
 export function laneWaitText(wait, fallback = 'Waiting to run...') {
   if (!wait) return fallback;
   const position = wait.position ? ` · position ${wait.position}` : '';
-  return wait.holderLabel ? `Waiting for ${wait.holderLabel} to finish${position}` : `${fallback.replace(/\.+$/, '')}${position}`;
+  if (!wait.holderLabel) return `${fallback.replace(/\.+$/, '')}${position}`;
+  return wait.holderIsCoordinator
+    ? `Waiting for ${wait.holderLabel} to finish preparing${position}`
+    : `Waiting for ${wait.holderLabel} to finish${position}`;
 }
 
-/** The log line's name for a lane holder: its label, or its kind and id. */
+/**
+ * While searching, the sources of this run that wait because another
+ * Coordinator is scraping the same site, as one line ("Waiting for
+ * www.indeed.com — in use by another Coordinator"). Null when none waits. A
+ * wait is not an error or a stall: the scrape starts as soon as the site frees.
+ */
+export function siteWaitText(sourceProgress) {
+  const sites = [];
+  for (const entry of Object.values(sourceProgress || {})) {
+    const wait = jobSourceSiteWait(entry);
+    if (!wait) continue;
+    const site = wait.site || 'a job site';
+    if (!sites.includes(site)) sites.push(site);
+  }
+  if (sites.length === 0) return null;
+  return `Waiting for ${sites.join(', ')} — in use by another Coordinator`;
+}
+
+/**
+ * The log line's name for whatever holds the Coordinator lane: its label, or
+ * its kind and id. A Coordinator holder is in its preparation turn.
+ */
 export function laneHolderForLog(snapshot, nodeId, getNode, lane = COORDINATOR_LANE) {
   const active = snapshot?.lanes?.[lane]?.active || null;
   if (!active || active.nodeId === nodeId) return snapshot?.admissionsSuspended ? 'nothing (admissions held)' : 'nothing active';

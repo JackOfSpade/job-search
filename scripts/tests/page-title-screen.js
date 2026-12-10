@@ -157,7 +157,7 @@ export default [
       assert.match(search, /titleTask: 'job-role-screen-page',\s+snippetPass: false,/u);
       assert.match(search, /result\.preCapRelevanceDropped = \(Number\(result\.preCapRelevanceDropped\) \|\| 0\) \+ mismatched;/u,
         'skipped cards stay in the funnel as relevance drops');
-      assert.match(search, /titleScreenBySource\.indeed \|\| null,\s*memberCtx\.locations,\s*recordSightings,\s*prefillBySource\.indeed \|\| null\);/u);
+      assert.match(search, /titleScreenBySource\.indeed \|\| null,\s*memberCtx\.locations,\s*recordSightings,\s*prefillBySource\.indeed \|\| null,\s*profileId\)\);/u);
     },
   },
   {

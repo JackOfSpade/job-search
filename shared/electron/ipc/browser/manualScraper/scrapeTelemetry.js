@@ -7,9 +7,12 @@ import {
   activitySinkState,
   currentScrapeCall,
   effectiveSourceId,
+  scrapeScopeIdentity,
+  scrapeScopeKey,
   sourceSlot,
 } from './scrapeState.js';
 import { logger } from '../../../logger.js';
+import { PLATFORM_DEFAULT_HOSTS } from '../../platformProfileIds.js';
 
 // Sizes of the recency windows kept in the telemetry below.
 const EVENT_RING_MAX = 30;
@@ -21,7 +24,9 @@ const ORIGIN_RING_MAX = 72;
 // source-start and the first row of each location-* phase. Per-query rows
 // (query-start, reveal-finished) and source-finished can be evicted on a long
 // run; pinned rows only when every retained row is pinned. Keys are
-// `${sourceId}\u0000${phase}`, reset with the rest of the run telemetry.
+// `${scope key}\u0000${phase}` (scrapeScopeKey: the run and site inside a job
+// run), so a second Coordinator's run of the same platform pins its own rows.
+// Reset with the rest of the run telemetry.
 const pinnedOriginKeys = new Set();
 const pinnedOriginEntries = new WeakSet();
 
@@ -32,7 +37,7 @@ function isPinnableOriginPhase(phase) {
 function pushOriginRow(entry) {
   const origins = manualScraperTelemetry.origins;
   if (isPinnableOriginPhase(entry.phase)) {
-    const key = `${String(entry.sourceId || 'unknown')}\u0000${entry.phase}`;
+    const key = `${scrapeScopeKey(entry.sourceId || effectiveSourceId() || 'unknown')}\u0000${entry.phase}`;
     if (!pinnedOriginKeys.has(key)) {
       pinnedOriginKeys.add(key);
       pinnedOriginEntries.add(entry);
@@ -58,12 +63,18 @@ const PACE_BETWEEN_CHALLENGES_LIMIT = 20;
 
 const PACE_DETAIL_PAGE_LOG_EVERY = 10;
 
+// A pace record is kept per run and site (scrapeScopeKey), so two Coordinators,
+// or www.indeed.com and ca.indeed.com, never add to one another's counts.
 function paceRecordFor(sourceId, meta = {}) {
-  const key = String(sourceId || 'unknown');
+  const id = String(sourceId || 'unknown');
+  const key = scrapeScopeKey(id);
   let pace = manualScraperTelemetry.pace[key];
   if (!pace) {
+    const identity = scrapeScopeIdentity(id);
     pace = {
-      sourceId: key,
+      sourceId: id,
+      ...(identity.runId ? { runId: identity.runId, nodeId: identity.nodeId } : {}),
+      ...(identity.host ? { host: identity.host } : {}),
       srcName: null,
       startedAt: Date.now(),
       queryIndex: 1,
@@ -138,7 +149,7 @@ function logScrapePaceSummary(pace) {
 // source cannot inherit an earlier attempt's counts.
 export function resetScrapePace(sourceId, meta = {}) {
   try {
-    delete manualScraperTelemetry.pace[String(sourceId || 'unknown')];
+    delete manualScraperTelemetry.pace[scrapeScopeKey(String(sourceId || 'unknown'))];
   } catch {
     // ignore — the record is rebuilt below regardless
   }
@@ -391,7 +402,16 @@ export function formatScrapePaceLine(pace, now = Date.now()) {
     `page loads ${duration(loadMs)}`,
     `${duration(perDetailMs)} per detail page`,
   ];
-  return `${pace.srcName || pace.sourceId || 'source'} pace: ${bits.join(' · ')}`;
+  return `${paceSourceLabel(pace)} pace: ${bits.join(' · ')}`;
+}
+
+// The pace line's name: the platform, plus its host when the scrape ran on a
+// regional site (so www.indeed.com and ca.indeed.com read apart).
+function paceSourceLabel(pace) {
+  const name = pace.srcName || pace.sourceId || 'source';
+  const host = typeof pace.host === 'string' ? pace.host : '';
+  if (!host || PLATFORM_DEFAULT_HOSTS[pace.sourceId] === host) return name;
+  return `${name} (${host})`;
 }
 
 // Overlay paints are cheap and frequent (every scroll tick in preloadContent);
@@ -534,10 +554,22 @@ const ACTIVE_CONTEXT_RESET_PHASES = new Set(['source-start', 'query-start', 'pag
 // report time.
 // Exported for unit testing.
 export function recordManualScraperTelemetry(event, { updateActive = true } = {}) {
+  const call = currentScrapeCall();
   const entry = {
     ts: Date.now(),
     ...event,
   };
+  // Inside a scrape call, a row that names no source belongs to the call's own
+  // source (the Indeed driver writes rows without one), and a job run's rows say
+  // which run and Coordinator they came from, so a report of two runs can tell
+  // them apart and a run's start can drop only its own rows.
+  if (call) {
+    if (!entry.sourceId && call.sourceId) entry.sourceId = call.sourceId;
+    if (call.runId) {
+      entry.runId = call.runId;
+      entry.nodeId = call.nodeId || null;
+    }
+  }
   if (!collapseRepeatedCardWalk(manualScraperTelemetry.events, entry)) {
     manualScraperTelemetry.events.push(entry);
     if (manualScraperTelemetry.events.length > EVENT_RING_MAX) manualScraperTelemetry.events.shift();
@@ -546,8 +578,9 @@ export function recordManualScraperTelemetry(event, { updateActive = true } = {}
   // every subsequent write belongs to; this is the fallback that lets the beat
   // below carry a sourceId without threading one through ~30 call sites. Inside
   // a call, the call's own sourceId wins (see effectiveSourceId), so two
-  // platforms scraping at once cannot reassign each other's writes.
-  if (entry.sourceId) manualScraperTelemetry.currentSourceId = entry.sourceId;
+  // platforms scraping at once cannot reassign each other's writes; a write
+  // inside a call therefore never moves the fallback either.
+  if (entry.sourceId && !call) manualScraperTelemetry.currentSourceId = entry.sourceId;
   if (ORIGIN_PHASES.has(entry.phase)) pushOriginRow(entry);
   // The 30-slot `events` ring is a recency window: after a source-wide detail
   // block, every later page emits two rows, so 18 pages of skip chatter evicted
@@ -640,9 +673,11 @@ export function clearManualScraperTelemetry(status = 'idle') {
     return;
   }
   // Inside a call, finish the sources THIS call visited and leave a concurrent
-  // call's slots alone.
+  // call's slots alone (another run's slot of the same platform included).
+  const ownKeys = new Set();
   for (const id of call.visitedSourceIds) {
     const slot = sourceSlot(id);
+    ownKeys.add(scrapeScopeKey(id, call));
     if (slot && slot.active) slot.active = { ...ended };
   }
   // A call that never named a source owns nothing a concurrent run could hold
@@ -654,8 +689,8 @@ export function clearManualScraperTelemetry(status = 'idle') {
   }
   // The flat phase is shared, so it may only move when no OTHER source still
   // holds a live phase.
-  const otherSourceLive = Object.entries(manualScraperTelemetry.sources || {}).some(([id, slot]) => (
-    id !== call.sourceId && slot.active && !TERMINAL_ACTIVE_PHASES.has(slot.active.phase)
+  const otherSourceLive = Object.entries(manualScraperTelemetry.sources || {}).some(([key, slot]) => (
+    !ownKeys.has(key) && slot.active && !TERMINAL_ACTIVE_PHASES.has(slot.active.phase)
   ));
   if (!otherSourceLive) finishFlat();
 }
@@ -701,24 +736,33 @@ export function getManualScraperTelemetry() {
       return manualScraperTelemetry.browser ? { ...manualScraperTelemetry.browser } : null;
     })(),
     // Per-source view of the same fields. Defensive copies: a caller must not be
-    // able to mutate the live slots the scrape loop writes into.
-    bySource: Object.fromEntries(Object.entries(manualScraperTelemetry.sources || {}).map(([id, slot]) => [id, {
-      active: slot.active ? { ...slot.active } : null,
-      paused: slot.paused === true,
-      beat: slot.beat ? { ...slot.beat } : null,
-      inFlight: slot.inFlight ? { ...slot.inFlight } : null,
-      browser: slot.browser ? { ...slot.browser } : null,
-      consoleLogs: slot.consoleLogs.map(e => ({ ...e })),
-      networkErrors: slot.networkErrors.map(e => ({ ...e })),
-    }])),
+    // able to mutate the live slots the scrape loop writes into. Keyed by
+    // sourceId when only one slot of that platform exists (a single run reads
+    // exactly as before); when two runs, or two hosts, have a slot of the same
+    // platform, each is keyed by its own scope key so neither hides the other.
+    bySource: Object.fromEntries(Object.entries(manualScraperTelemetry.sources || {}).map(([key, slot]) => [
+      readableScopeKey(key, slot, manualScraperTelemetry.sources),
+      {
+        ...(slot.runId ? { runId: slot.runId, nodeId: slot.nodeId || null } : {}),
+        ...(slot.host ? { host: slot.host } : {}),
+        active: slot.active ? { ...slot.active } : null,
+        paused: slot.paused === true,
+        beat: slot.beat ? { ...slot.beat } : null,
+        inFlight: slot.inFlight ? { ...slot.inFlight } : null,
+        browser: slot.browser ? { ...slot.browser } : null,
+        consoleLogs: slot.consoleLogs.map(e => ({ ...e })),
+        networkErrors: slot.networkErrors.map(e => ({ ...e })),
+      },
+    ])),
     // Defensive copies here too: the report and any caller must not be able to
     // mutate the live rings the next pace hook writes into.
     // A pace record also holds nested counters (checkInput, panelInterrupts,
     // openChallenge, listCheckStop, descriptionRoute), so it is deep-copied.
+    // Keyed like bySource.
     pace: Object.fromEntries(Object.entries(manualScraperTelemetry.pace || {}).map(([key, pace]) => {
       const copy = structuredClone(pace ?? {});
       return [
-        key,
+        readableScopeKey(key, pace, manualScraperTelemetry.pace),
         {
           ...copy,
           challenges: copy.challenges || {},
@@ -726,7 +770,17 @@ export function getManualScraperTelemetry() {
         },
       ];
     })),
+    // Job runs whose browser phase is going on now (ids only).
+    liveRuns: [...liveScraperRuns.entries()].map(([runId, run]) => ({ runId, nodeId: run.nodeId, startedAt: run.startedAt })),
   };
+}
+
+// The key a snapshot reader sees for a slot or pace record: its sourceId when it
+// is the only one of that platform, else its full scope key.
+function readableScopeKey(key, record, all) {
+  const sourceId = record?.sourceId || key;
+  const sameSource = Object.entries(all || {}).filter(([, other]) => (other?.sourceId || null) === (record?.sourceId || null));
+  return record?.sourceId && sameSource.length === 1 ? sourceId : key;
 }
 
 /**
@@ -741,6 +795,7 @@ export function recordActivityBeat(state) {
   const beat = {
     ts:         Date.now(),
     sourceId,
+    ...(call?.runId ? { runId: call.runId, nodeId: call.nodeId || null } : {}),
     srcName:    state?.srcName ?? null,
     status:     state?.status ?? null,
     // By default every different overlay message is a meaningful progress
@@ -824,9 +879,8 @@ export async function withInFlight(label, detail, run) {
 }
 
 // Clears the per-run browser diagnostic buffers (console/network) so a bug report
-// shows only THIS run. Exposed so the orchestrator can reset ONCE when it calls
-// scrapeManualSources per-source (data-driven order) — otherwise each per-source
-// call would wipe the earlier sources' diagnostics.
+// shows only THIS run. Process-wide: a job run uses beginManualScraperRun, which
+// clears only its own entries while another Coordinator's run is going on.
 export function resetManualScraperDiagnostics() {
   manualScraperTelemetry.consoleLogs = [];
   manualScraperTelemetry.networkErrors = [];
@@ -869,4 +923,144 @@ export function resetManualScraperTelemetry() {
   // but a NEW run must not display the previous run's process as its own.
   manualScraperTelemetry.browser = null;
   resetManualScraperDiagnostics();
+}
+
+// ── Run-scoped reset (several Coordinators at once) ──────────────────────────
+// Job runs whose browser phase is going on now, by runId.
+const liveScraperRuns = new Map();
+// Runs that ended, oldest first. Their entries stay readable for a later bug
+// report until MAX_RETAINED_ENDED_RUNS newer runs have ended.
+const endedScraperRuns = [];
+const MAX_RETAINED_ENDED_RUNS = 4;
+// Runs whose Solve/Continue walk is writing telemetry now, by runId -> number
+// of holds. A Solve of a paused Coordinator scrapes outside that run's browser
+// phase (the run is not live), so without a hold a second Coordinator starting
+// its run would do the full reset, or a later run end would evict it, and the
+// Solve would lose its slot, pace record and console/network evidence mid-walk.
+const heldScraperRuns = new Map();
+
+/**
+ * Drop the oldest ended runs beyond MAX_RETAINED_ENDED_RUNS. A run that is live
+ * again or held by a Solve is skipped and kept in the list (it is cleared once
+ * its hold ends and it is among the oldest).
+ */
+function trimEndedScraperRuns() {
+  let index = 0;
+  while (endedScraperRuns.length > MAX_RETAINED_ENDED_RUNS && index < endedScraperRuns.length) {
+    const runId = endedScraperRuns[index];
+    if (liveScraperRuns.has(runId)) {
+      endedScraperRuns.splice(index, 1);
+      continue;
+    }
+    if (heldScraperRuns.has(runId)) {
+      index++;
+      continue;
+    }
+    endedScraperRuns.splice(index, 1);
+    clearManualScraperRun(runId);
+  }
+}
+
+const belongsToRun = (runId) => (record) => record?.runId === runId;
+
+function dropRows(list, predicate) {
+  return Array.isArray(list) ? list.filter(row => !predicate(row)) : [];
+}
+
+/**
+ * Remove everything one job run wrote: its slots, pace records, pinned origins,
+ * rows in the shared rings, and the flat fields when they are still its own.
+ * Nothing another run wrote is touched.
+ */
+export function clearManualScraperRun(runId) {
+  if (!runId) return;
+  const own = belongsToRun(runId);
+  for (const [key, slot] of Object.entries(manualScraperTelemetry.sources || {})) {
+    if (own(slot)) delete manualScraperTelemetry.sources[key];
+  }
+  for (const [key, pace] of Object.entries(manualScraperTelemetry.pace || {})) {
+    if (own(pace)) delete manualScraperTelemetry.pace[key];
+  }
+  const prefix = `${runId}|`;
+  for (const key of [...pinnedOriginKeys]) {
+    if (key.startsWith(prefix)) pinnedOriginKeys.delete(key);
+  }
+  manualScraperTelemetry.events = dropRows(manualScraperTelemetry.events, own);
+  manualScraperTelemetry.origins = dropRows(manualScraperTelemetry.origins, own);
+  manualScraperTelemetry.fieldAnomalies = dropRows(manualScraperTelemetry.fieldAnomalies, own);
+  manualScraperTelemetry.consoleLogs = dropRows(manualScraperTelemetry.consoleLogs, own);
+  manualScraperTelemetry.networkErrors = dropRows(manualScraperTelemetry.networkErrors, own);
+  if (own(manualScraperTelemetry.active)) manualScraperTelemetry.active = null;
+  if (own(manualScraperTelemetry.beat)) manualScraperTelemetry.beat = null;
+}
+
+/**
+ * Start a job run's browser telemetry. When no other run's browser phase is
+ * going on, this is the old full reset (a run never shows the previous run's
+ * scrape as its own). While another Coordinator is scraping, it clears only this
+ * run's own entries (a resume reuses its runId), so it can never erase the other
+ * run's slots, pace, pause state or console/network evidence.
+ * Returns a function that ends the run (idempotent).
+ */
+export function beginManualScraperRun({ runId = null, nodeId = null } = {}) {
+  if (!runId) {
+    resetManualScraperTelemetry();
+    return () => {};
+  }
+  const otherRunLive = [...liveScraperRuns.keys(), ...heldScraperRuns.keys()].some(id => id !== runId);
+  if (otherRunLive) clearManualScraperRun(runId);
+  else resetManualScraperTelemetry();
+  const startedAt = Date.now();
+  liveScraperRuns.set(runId, { nodeId: nodeId || null, startedAt });
+  const endedAt = endedScraperRuns.indexOf(runId);
+  if (endedAt !== -1) endedScraperRuns.splice(endedAt, 1);
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    endManualScraperRun(runId, startedAt);
+  };
+}
+
+/** A run's browser phase is over. Its entries are kept for a few more runs. */
+export function endManualScraperRun(runId, startedAt = null) {
+  const live = liveScraperRuns.get(runId);
+  // A newer begin of the same run (a resume) owns the entry now.
+  if (!live || (startedAt != null && live.startedAt !== startedAt)) return;
+  liveScraperRuns.delete(runId);
+  endedScraperRuns.push(runId);
+  trimEndedScraperRuns();
+}
+
+/**
+ * A Solve or Continue of run `runId` is scraping (outside the run's own
+ * browser phase). Until the returned release is called, that run counts as
+ * scraping: another run's begin does not do the full reset, and the run's
+ * entries are not evicted when other runs end. Nothing is reset or cleared
+ * here. Holds nest (one per walk); release is idempotent. Once the last hold
+ * ends, the run joins the ended runs (unless live) so it is evicted in turn.
+ */
+export function holdManualScraperRun(runId) {
+  if (!runId) return () => {};
+  heldScraperRuns.set(runId, (heldScraperRuns.get(runId) || 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const left = (heldScraperRuns.get(runId) || 1) - 1;
+    if (left > 0) {
+      heldScraperRuns.set(runId, left);
+      return;
+    }
+    heldScraperRuns.delete(runId);
+    if (!liveScraperRuns.has(runId) && !endedScraperRuns.includes(runId)) endedScraperRuns.push(runId);
+    trimEndedScraperRuns();
+  };
+}
+
+/** Test seam: forget every run (the telemetry itself is left alone). */
+export function __resetManualScraperRunsForTests() {
+  liveScraperRuns.clear();
+  heldScraperRuns.clear();
+  endedScraperRuns.length = 0;
 }

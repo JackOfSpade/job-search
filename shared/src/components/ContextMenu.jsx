@@ -10,7 +10,8 @@ import { useEscapeToClose } from '../hooks/useEscapeToClose';
  *   x, y        — viewport coordinates to render at
  *   items       — array of { label, onClick?, icon?, divider?: boolean, danger?: boolean }
  *                 or a swatch row { label?, swatches: [{ value, label }], selected, onSelect(value) }
- *                 (a swatch with value null renders as a "clear" chip)
+ *                 (a swatch with value null renders as a "clear" chip; one with `used: true`
+ *                 carries a dot, e.g. a colour another member of the Coordinator has)
  *   onClose     — called when menu should close
  */
 export function ContextMenu({ x, y, items, onClose }) {
@@ -78,7 +79,7 @@ export function ContextMenu({ x, y, items, onClose }) {
                         aria-pressed={isSelected}
                         className={`w-5 h-5 rounded-full border transition-transform hover:scale-110 ${
                           isSelected ? 'ring-2 ring-white/80 ring-offset-1 ring-offset-[#1a1a1a]' : ''
-                        } ${swatch.value ? 'border-white/20' : 'border-white/40 text-white/60 text-[11px] leading-none flex items-center justify-center'}`}
+                        } ${swatch.value ? 'border-white/20 flex items-center justify-center' : 'border-white/40 text-white/60 text-[11px] leading-none flex items-center justify-center'}`}
                         style={swatch.value ? { backgroundColor: swatch.value } : undefined}
                         onPointerDown={(e) => {
                           e.stopPropagation();
@@ -88,6 +89,9 @@ export function ContextMenu({ x, y, items, onClose }) {
                         }}
                       >
                         {!swatch.value && '×'}
+                        {swatch.value && swatch.used && (
+                          <span data-testid="swatch-used" aria-hidden="true" className="block w-1.5 h-1.5 rounded-full bg-black/70 ring-1 ring-white/80" />
+                        )}
                       </button>
                     );
                   })}

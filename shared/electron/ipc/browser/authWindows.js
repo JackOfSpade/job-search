@@ -1,6 +1,7 @@
 import { logger } from '../../logger.js';
 import { closeOwnedBrowserProcess, isBrowserProcessExited, waitForBrowserProcessExit, getStealthBrowser, closeStealthBrowser, getUserDataDir, findSharedProfileChromePath, launchWithProfileLockRetry, reserveSharedProfile, reserveProfile, getProfileReservationInfo, prepareSharedBrowserProfileForLaunch, BROWSER_SIGNIN_OFF_ARGS, withBrowserSigninOffArgs } from '../stealthBrowser.js';
-import { profileIdForPlatform, ensurePlatformProfile } from '../platformProfiles.js';
+import { profileIdForPlatform, ensurePlatformProfile, profileLabel, parseProfileId } from '../platformProfiles.js';
+import { createFifoLock } from '../asyncMutex.js';
 import { pauseBrowserPool } from '../browserPool.js';
 import { READINESS } from '../scrapeBudget.js';
 import { matchesNoResultsSentinel } from '../antiBotDetector.js';
@@ -1016,14 +1017,17 @@ export function normalizeNativeTabQueryError(rawMessage, { echoedScript = '', ma
   return message;
 }
 
-async function getNativeChromeTabs(appTarget = 'Google Chrome') {
+async function getNativeChromeTabs(appTarget = 'Google Chrome', { onlyIfRunning = false } = {}) {
   if (process.platform !== 'darwin') return [];
   // `id of tab` is Chrome's own stable per-tab identifier. Window/tab INDEXES
   // are front-to-back positions that renumber whenever the user focuses another
   // Chrome window, so they cannot identify a tab across time on their own; the
   // id is read inside a `try` so a Chrome build without it degrades to indexes
   // instead of failing the whole inventory.
-  const script = `
+  // `onlyIfRunning`: a read taken BEFORE a native window launches must never
+  // start the bundle itself (a tell to a stopped app launches it on its default
+  // profile), so it answers nothing when the bundle is not running.
+  const body = `
 tell application "${appTarget}"
   set output to ""
   repeat with wi from 1 to (count of windows)
@@ -1039,6 +1043,12 @@ tell application "${appTarget}"
   end repeat
   return output
 end tell`;
+  const script = onlyIfRunning
+    ? `if application "${appTarget}" is running then${body}
+else
+  return ""
+end if`
+    : body;
   try {
     const { stdout } = await execFile('/usr/bin/osascript', ['-e', script], {
       timeout: NATIVE_TAB_QUERY_TIMEOUT_MS,
@@ -1070,6 +1080,78 @@ end tell`;
       : null;
     return [{ url: '', title: '', error: reason || killedNote || 'osascript failed without a message' }];
   }
+}
+
+// ── Native (AppleScript) windows: one at a time per app bundle ───────────────
+// AppleScript addresses a Chrome APP BUNDLE, not a process: `tell application
+// "<bundle>"` reaches one running instance of that bundle and reads every tab
+// of it. With several Coordinators at once, two native flows on one bundle (an
+// Indeed challenge for www.indeed.com and one for ca.indeed.com, or a Google
+// login while another native window is up) would each read the other's tabs and
+// could close on the other's page. So every native window flow holds this lock
+// for its bundle from launch to exit. It is taken AFTER the site slot and the
+// folder lock (the innermost lock), and nothing else is ever taken inside it.
+//
+// Scrapes do not take it: they are driven over CDP, never through AppleScript.
+// Their tabs can still show up in the inventory when they run on the same
+// bundle, so a native flow also ignores every tab that was already open before
+// its own window launched (excludeBaselineNativeTabs). Remaining risk: a scrape
+// tab OPENED while a native window is up, on the same bundle and the same site,
+// is indistinguishable from the native window's own tab. The Indeed challenge
+// selector only accepts the exact requested host and path, which keeps that
+// narrow; the bug report shows the selected tab's URL.
+const nativeWindowLocks = new Map();
+
+function nativeWindowLockFor(appTarget) {
+  const key = String(appTarget || 'Google Chrome');
+  let lock = nativeWindowLocks.get(key);
+  if (!lock) {
+    lock = createFifoLock({ name: `native window ${key}`, supportsAbort: true });
+    nativeWindowLocks.set(key, lock);
+  }
+  return lock;
+}
+
+/** Run `fn` holding the native-window lock of one app bundle (see above). */
+export function withNativeWindowLock(appTarget, fn, signal = null, label = 'native window') {
+  return nativeWindowLockFor(appTarget).withLock(fn, signal, { label });
+}
+
+/** Bug-report view: every bundle whose native-window lock is held or queued. */
+export function getNativeWindowLockSnapshot() {
+  const out = [];
+  for (const [appTarget, lock] of nativeWindowLocks) {
+    const snapshot = lock.getSnapshot();
+    if (snapshot.queueDepth > 0) out.push({ appTarget, ...snapshot });
+  }
+  return out;
+}
+
+/**
+ * The ids of the tabs already open in a bundle before a native window launches.
+ * Null when they could not be read (no exclusion is then possible), so the
+ * caller keeps today's behaviour rather than guessing.
+ */
+export function nativeTabBaselineIds(tabs) {
+  const list = Array.isArray(tabs) ? tabs : [];
+  if (list.some(tab => tab?.error)) return null;
+  return new Set(list.map(tab => String(tab?.tabId || '').trim()).filter(Boolean));
+}
+
+/**
+ * Drop the tabs that were already open before this native window launched: they
+ * belong to the person's own Chrome or to another folder's scrape on the same
+ * bundle, never to this window. A tab without an id (an old Chrome build) and an
+ * inventory error entry are kept, because they cannot be told apart.
+ */
+export function excludeBaselineNativeTabs(tabs, baselineIds) {
+  const list = Array.isArray(tabs) ? tabs : [];
+  if (!(baselineIds instanceof Set) || baselineIds.size === 0) return list;
+  return list.filter(tab => {
+    if (tab?.error) return true;
+    const id = String(tab?.tabId || '').trim();
+    return !id || !baselineIds.has(id);
+  });
 }
 
 // Domains whose native-Chrome tabs belong to this platform's login flow: the
@@ -1215,8 +1297,8 @@ export function cookieListHasAuth(cookies, names) {
 // signal for SPA platforms whose logged-in DOM is client-rendered, so a
 // body-text verify races the client auth swap. Returns false on any error — never
 // a false "logged in".
-export async function hasPlatformAuthCookie(platformId) {
-  return (await readPlatformAuthCookieState(platformId)).present;
+export async function hasPlatformAuthCookie(platformId, options = {}) {
+  return (await readPlatformAuthCookieState(platformId, options)).present;
 }
 
 /**
@@ -1232,61 +1314,134 @@ export async function hasPlatformAuthCookie(platformId) {
  * good cookie already on disk. `known:false` marks exactly that case so the
  * caller can decline to draw a conclusion instead of drawing the wrong one.
  */
-// Indeed reads the cookies of its OWN browser folder, through a short-lived
-// Chrome, never through the shared singleton: the singleton holds `browser-data`
-// and says nothing about whether the Indeed profile is signed in. Tests inject a
-// fake launcher because a real Chrome cannot start in the unit-test runner.
-let _indeedCookieReadLauncher = null;
-export function __setIndeedCookieReadLauncherForTests(fn = null) {
-  _indeedCookieReadLauncher = typeof fn === 'function' ? fn : null;
+// A platform with its own browser folder (Indeed, ZipRecruiter, Google,
+// Glassdoor, and their regional copies) reads the cookies of THAT folder,
+// through a short-lived Chrome, never through the shared singleton: the
+// singleton holds `browser-data` and says nothing about whether the platform's
+// folder is signed in. Tests inject a fake launcher because a real Chrome cannot
+// start in the unit-test runner.
+let _profileCookieReadLauncher = null;
+export function __setProfileCookieReadLauncherForTests(fn = null) {
+  _profileCookieReadLauncher = typeof fn === 'function' ? fn : null;
 }
+// The older name, kept for the Indeed tests.
+export const __setIndeedCookieReadLauncherForTests = __setProfileCookieReadLauncherForTests;
 
 /**
- * `{ known, present }` for the Indeed profile's own browser folder.
- *
- * The read takes the Indeed slot for its lifetime only (the profile LOCK is the
- * caller's business — some callers already hold it, and taking it here would
- * deadlock them). While another Indeed window holds the folder, the cookie store
- * belongs to that Chrome, so the answer is `known:false` rather than a guess.
+ * Run `fn(browser)` on a short-lived headless Chrome opened on one platform
+ * folder, holding that folder's reservation for the Chrome's lifetime. The
+ * folder LOCK is the caller's business (some callers already hold it). Returns
+ * `{ busy: true }` without launching anything while another window holds the
+ * folder: its cookie store then belongs to that Chrome.
  */
-async function readIndeedProfileAuthCookieState(platformId, names, domains) {
-  if (getProfileReservationInfo('indeed')) return { known: false, present: false };
-  const releaseProfileReservation = reserveProfile('indeed', `auth-cookie-read:${platformId}`);
-  const launch = _indeedCookieReadLauncher
-    || (options => launchWithProfileLockRetry(options, 'indeed-auth-cookie-read'));
+export async function withProfileFolderBrowser(profileId, reason, fn) {
+  if (getProfileReservationInfo(profileId)) return { busy: true };
+  const releaseProfileReservation = reserveProfile(profileId, reason);
+  const launch = _profileCookieReadLauncher
+    || (options => launchWithProfileLockRetry(options, 'profile-folder-read'));
   let browser = null;
-  let page;
   try {
     browser = await launch({
       headless: 'new',
       // Resolved only for a real launch: the injected test launcher ignores it,
       // and the lookup is pointless (and can fail) with no Chrome on the box.
-      executablePath: _indeedCookieReadLauncher ? null : await findSharedProfileChromePath(),
-      userDataDir: await ensurePlatformProfile('indeed'),
+      executablePath: _profileCookieReadLauncher ? null : await findSharedProfileChromePath(),
+      userDataDir: await ensurePlatformProfile(profileId),
       ignoreDefaultArgs: ['--enable-automation'],
       args: withBrowserSigninOffArgs(['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled']),
     });
-    page = await browser.newPage();
-    const urls = domains.map(d => `https://${d.replace(/^\./, '')}`);
-    const cookies = await page.cookies(...urls);
-    return { known: true, present: cookieListHasAuth(cookies, names) };
-  } catch (error) {
-    logger.warn(`[StealthBrowser] Indeed auth-cookie read could not run: ${error?.message || error}`);
-    return { known: false, present: false };
+    return { busy: false, value: await fn(browser) };
   } finally {
-    if (page) await page.close().catch(() => {});
     if (browser) {
-      await closeOwnedBrowserProcess(browser, { label: 'Indeed auth-cookie read', gracefulMs: 3_500 }).catch(() => {});
+      await closeOwnedBrowserProcess(browser, { label: `${profileLabel(profileId) || profileId} folder read`, gracefulMs: 3_500 }).catch(() => {});
     }
     releaseProfileReservation();
   }
 }
 
-export async function readPlatformAuthCookieState(platformId) {
+/**
+ * `{ known, present }` read through a browser the caller already holds open (a
+ * login check reading its own folder). Never launches anything.
+ */
+export async function readAuthCookieStateThrough(browser, platformId) {
+  const names = PLATFORM_AUTH_COOKIES[platformId];
+  const domains = PLATFORM_COOKIE_DOMAINS[platformId];
+  if (!browser || !names?.length || !domains?.length) return { known: false, present: false };
+  let page;
+  try {
+    page = await browser.newPage();
+    const cookies = await page.cookies(...domains.map(d => `https://${d.replace(/^\./, '')}`));
+    return { known: true, present: cookieListHasAuth(cookies, names) };
+  } catch (error) {
+    logger.warn(`[StealthBrowser] Auth-cookie read for ${platformId} could not run: ${error?.message || error}`);
+    return { known: false, present: false };
+  } finally {
+    if (page) await page.close().catch(() => {});
+  }
+}
+
+/**
+ * `{ known, present }` for one platform folder (see withProfileFolderBrowser).
+ * While another window holds the folder the answer is `known:false` rather than
+ * a guess.
+ */
+async function readProfileFolderAuthCookieState(profileId, platformId, names, domains) {
+  try {
+    const outcome = await withProfileFolderBrowser(profileId, `auth-cookie-read:${platformId}`, async (browser) => {
+      let page;
+      try {
+        page = await browser.newPage();
+        const urls = domains.map(d => `https://${d.replace(/^\./, '')}`);
+        const cookies = await page.cookies(...urls);
+        return { known: true, present: cookieListHasAuth(cookies, names) };
+      } finally {
+        if (page) await page.close().catch(() => {});
+      }
+    });
+    return outcome.busy ? { known: false, present: false } : outcome.value;
+  } catch (error) {
+    logger.warn(`[StealthBrowser] ${profileLabel(profileId) || profileId} auth-cookie read could not run: ${error?.message || error}`);
+    return { known: false, present: false };
+  }
+}
+
+/**
+ * The cookie hosts to read for one folder: the platform's list, plus a regional
+ * folder's own host (ca.indeed.com), where that site's scrape preflight looks,
+ * plus the site `host` the caller reads for. A host-only cookie set on
+ * ca.indeed.com is not returned for indeed.com, so a read without that host
+ * could call a signed-in copy logged out. By default every Indeed country site
+ * shares the one 'indeed' folder (not regional), so the site host must come from
+ * the caller: a ca.indeed.com walk's check then reads ca.indeed.com, the host its
+ * scrape preflight reads. A host that is not one of the platform's (a typo, another
+ * site) is ignored.
+ */
+export function folderCookieDomains(profileId, domains, host = null) {
+  const parsed = parseProfileId(profileId);
+  const bare = domains.map(d => d.replace(/^\./, ''));
+  const belongs = (h) => typeof h === 'string' && h !== '' && bare.some(d => h === d || h.endsWith(`.${d}`));
+  const extra = [];
+  if (parsed?.regional && parsed.host) extra.push(parsed.host);
+  const siteHost = typeof host === 'string' ? host.trim().toLowerCase() : null;
+  if (belongs(siteHost)) extra.push(siteHost);
+  const out = [...domains];
+  for (const h of extra) {
+    if (!bare.includes(h) && !out.includes(h)) out.push(h);
+  }
+  return out;
+}
+
+/**
+ * `host` picks the site's folder (ca.indeed.com -> its regional copy) and is
+ * read as well; `profileId` names the folder outright. Both: that folder, read
+ * for that site's host too. Neither: the platform's default site.
+ */
+export async function readPlatformAuthCookieState(platformId, { host = null, profileId = null } = {}) {
   const names = PLATFORM_AUTH_COOKIES[platformId];
   const domains = PLATFORM_COOKIE_DOMAINS[platformId];
   if (!names?.length || !domains?.length) return { known: false, present: false };
-  if (profileIdForPlatform(platformId) === 'indeed') return readIndeedProfileAuthCookieState(platformId, names, domains);
+  const folderId = profileId || profileIdForPlatform(platformId, host);
+  if (folderId !== 'shared') return readProfileFolderAuthCookieState(folderId, platformId, names, folderCookieDomains(folderId, domains, host));
   let page;
   try {
     const browser = await getStealthBrowser();
@@ -1358,7 +1513,7 @@ async function closeLoginBrowserSafely(browser, label, { loginConfirmed = false 
  * Hardening: Monitors the IPC sender; if the sender is destroyed (e.g. window closed),
  * the login browser is closed immediately to prevent process leaks.
  */
-export async function openLoginWindow(platformId, sender = null, signal = null) {
+export async function openLoginWindow(platformId, sender = null, signal = null, { host = null } = {}) {
   if (isBackgroundE2E()) throw backgroundE2EDisabledError('Login window');
   throwIfSignalAborted(signal, 'Login window cancelled');
   const url = PLATFORM_LOGIN_URLS[platformId];
@@ -1372,10 +1527,11 @@ export async function openLoginWindow(platformId, sender = null, signal = null) 
   let releaseProfileReservation = null;
   let loginBrowser = null;
 
-  // Indeed's login window opens on Indeed's OWN folder under Indeed's own
-  // reservation; every other platform keeps the shared folder and its
-  // reservation exactly as before.
-  const profileId = profileIdForPlatform(platformId);
+  // A platform with its own browser folder (Indeed, ZipRecruiter, Google,
+  // Glassdoor) signs in in THAT folder, the one its scrape of the site uses,
+  // under that folder's reservation; `host` picks a regional copy
+  // (ca.indeed.com). Every other platform keeps the shared folder.
+  const profileId = profileIdForPlatform(platformId, host);
   try {
     // Reservation itself can throw. Keep it inside this diagnostic/cleanup
     // boundary so a failed handoff never becomes an invisible leaked state.
@@ -1390,21 +1546,20 @@ export async function openLoginWindow(platformId, sender = null, signal = null) 
     // (launch login → then close singleton) produced a window that looked
     // logged-out even after a successful prior login, and post-login cookies
     // didn't always reach disk in time for verifyPlatformLogin.
-    // The Indeed folder is not the singleton's folder, so a login on it leaves
+    // A platform folder is not the singleton's folder, so a login on it leaves
     // the shared singleton running.
-    if (profileId !== 'indeed') await closeStealthBrowser();
-    // Seeded on demand so the very first Indeed login already sees the shared
-    // profile's cookies (that is what makes the copy worth doing).
-    const userDataDir = profileId === 'indeed'
-      ? await ensurePlatformProfile('indeed')
-      : await getUserDataDir();
+    if (profileId === 'shared') await closeStealthBrowser();
+    // Seeded on demand so the very first login in a platform folder already
+    // sees the session it is copied from (that is what makes the copy worth doing).
+    const userDataDir = profileId === 'shared'
+      ? await getUserDataDir()
+      : await ensurePlatformProfile(profileId);
     throwIfSignalAborted(signal, 'Login window cancelled before launch');
 
     if (NATIVE_LOGIN_PLATFORMS.has(platformId)) {
-      // The native window resolves the same profile folder it announces in its
-      // diagnostics (Indeed's own folder for Indeed, the shared folder
-      // otherwise); it never assumes the shared folder.
-      return await openNativeLoginWindow({ platformId, url, executablePath, sender, signal });
+      // The native window opens the folder reserved above and announces it in
+      // its diagnostics; it never assumes the shared folder.
+      return await openNativeLoginWindow({ platformId, url, executablePath, sender, signal, userDataDir });
     }
 
   // Launch a SEPARATE visible browser for login (now has exclusive access to userDataDir).
@@ -1783,13 +1938,21 @@ export async function openLoginWindow(platformId, sender = null, signal = null) 
 
 async function openNativeLoginWindow({ platformId, url, executablePath, sender = null, signal = null, userDataDir = null }) {
   throwIfSignalAborted(signal, 'Native login window cancelled');
-  // Indeed's own folder, the shared folder for everyone else. The caller may
-  // pass the folder it reserved; when it does not, resolve the same way so this
-  // window never assumes the shared profile.
-  userDataDir = userDataDir || (profileIdForPlatform(platformId) === 'indeed'
-    ? await ensurePlatformProfile('indeed')
-    : await getUserDataDir());
+  // The platform's own folder, the shared folder for everyone else. The caller
+  // passes the folder it reserved; when it does not, resolve the same way so
+  // this window never assumes the shared profile.
+  if (!userDataDir) {
+    const folderId = profileIdForPlatform(platformId);
+    userDataDir = folderId === 'shared' ? await getUserDataDir() : await ensurePlatformProfile(folderId);
+  }
   const appleScriptTarget = nativeLoginAppleScriptTarget(executablePath);
+  // One native window per app bundle at a time (see withNativeWindowLock). Held
+  // until the window's promise settles; the folder lock is already the caller's.
+  return withNativeWindowLock(appleScriptTarget, () => runNativeLoginWindow({ platformId, url, executablePath, sender, signal, userDataDir, appleScriptTarget }), signal, `native login:${platformId}`);
+}
+
+async function runNativeLoginWindow({ platformId, url, executablePath, sender, signal, userDataDir, appleScriptTarget }) {
+  throwIfSignalAborted(signal, 'Native login window cancelled');
   logger.info(`[StealthBrowser] Opening native Chrome login window for ${platformId} (no CDP automation, executable: ${executablePath}, profile: ${userDataDir})`);
   updateAuthWindowDiagnostic(platformId, {
     mode: 'native-chrome',
@@ -1802,6 +1965,9 @@ async function openNativeLoginWindow({ platformId, url, executablePath, sender =
   const chromeArgs = nativeChromeLaunchArgs(userDataDir, url);
   updateAuthWindowDiagnostic(platformId, { chromeArgs });
 
+  // Tabs already open in this bundle belong to someone else (the person's own
+  // Chrome, another folder's scrape); this window's tab is a new one.
+  const baselineTabIds = nativeTabBaselineIds(await getNativeChromeTabs(appleScriptTarget, { onlyIfRunning: true }));
   let child;
   try {
     throwIfSignalAborted(signal, 'Native login window cancelled before launch');
@@ -1897,7 +2063,7 @@ async function openNativeLoginWindow({ platformId, url, executablePath, sender =
 
     const runNativePoll = createNonOverlappingRunner(async () => {
       if (settled) return;
-      const tabs = await getNativeChromeTabs(appleScriptTarget);
+      const tabs = excludeBaselineNativeTabs(await getNativeChromeTabs(appleScriptTarget), baselineTabIds);
       // Match the tab for THIS platform's flow by domain — the platform's own
       // site plus Google (flows that delegate to Google SSO). Was hardcoded to
       // indeed/google; derived now so each native platform finds its tab.
@@ -2216,20 +2382,36 @@ export function nativeIndeedChallengeExitDisposition({ cleanObservationAtExit = 
  * /jobs is public, but it is a valid destination after a captcha has cleared.
  * The caller must release its Puppeteer profile reservation before invoking it.
  */
-export async function openNativeIndeedChallengeWindow(url, sender = null, { challengeObserved = false, signal = null } = {}) {
+export async function openNativeIndeedChallengeWindow(url, sender = null, { challengeObserved = false, signal = null, profileId = null } = {}) {
   if (isBackgroundE2E()) throw backgroundE2EDisabledError('Native Indeed challenge window');
   if (!isStrictIndeedHttpsUrl(url)) {
     throw new Error('Native Indeed challenge handoff requires an https Indeed URL.');
   }
-  // The challenge handoff runs on Indeed's OWN folder under Indeed's own
-  // reservation. The shared singleton is not holding that folder, so it is left
+  // The challenge handoff runs on the folder of the Indeed site it was raised
+  // on (browser-data-indeed for www.indeed.com, a regional copy for
+  // ca.indeed.com), under that folder's reservation. The caller holds that
+  // folder's lock. The shared singleton is not holding it, so it is left
   // running (closing it would only abort unrelated shared-profile work).
-  const releaseProfileReservation = reserveProfile('indeed', 'indeed-native-challenge');
+  // Without a named folder: Indeed's default folder (the URL's host is not
+  // trusted to name one: a sign-in host like secure.indeed.com is no site).
+  const folderId = profileId || 'indeed';
+  const releaseProfileReservation = reserveProfile(folderId, 'indeed-native-challenge');
   try {
-    const userDataDir = await ensurePlatformProfile('indeed');
-    const cookieStoreBaseline = readProfileCookieStoreStamp(userDataDir);
+    const userDataDir = await ensurePlatformProfile(folderId);
     const executablePath = await findSharedProfileChromePath();
     const appleScriptTarget = nativeLoginAppleScriptTarget(executablePath);
+    // One native window per app bundle at a time (see withNativeWindowLock).
+    return await withNativeWindowLock(appleScriptTarget, () => runNativeIndeedChallengeWindow({
+      url, sender, challengeObserved, signal, userDataDir, executablePath, appleScriptTarget,
+    }), signal, 'native Indeed challenge');
+  } finally {
+    releaseProfileReservation();
+  }
+}
+
+async function runNativeIndeedChallengeWindow({ url, sender, challengeObserved, signal, userDataDir, executablePath, appleScriptTarget }) {
+  {
+    const cookieStoreBaseline = readProfileCookieStoreStamp(userDataDir);
     const chromeArgs = nativeChromeLaunchArgs(userDataDir, url);
     logger.info(`[StealthBrowser] Opening native Chrome challenge handoff for Indeed (no CDP, executable: ${executablePath}, profile: ${userDataDir}): ${url}`);
     const diagnosticPlatformId = 'indeed-native-challenge';
@@ -2252,6 +2434,9 @@ export async function openNativeIndeedChallengeWindow(url, sender = null, { chal
       mode: 'native-chrome', loginUrl: url, currentUrl: url, executable: executablePath, userDataDir, chromeArgs,
       nativeChallenge: { ...initialNativeChallenge },
     });
+    // Tabs open in this bundle before the window launches are never this
+    // handoff's tab (the person's own Chrome, another folder's scrape).
+    const baselineTabIds = nativeTabBaselineIds(await getNativeChromeTabs(appleScriptTarget, { onlyIfRunning: true }));
     let child;
     try {
       await prepareSharedBrowserProfileForLaunch(userDataDir);
@@ -2435,7 +2620,7 @@ export async function openNativeIndeedChallengeWindow(url, sender = null, { chal
       let lastNoTabHeartbeatAt = 0;
       const runPoll = createNonOverlappingRunner(async () => {
         if (settled || childExitObserved) return;
-        const tabs = await getNativeChromeTabs(appleScriptTarget);
+        const tabs = excludeBaselineNativeTabs(await getNativeChromeTabs(appleScriptTarget), baselineTabIds);
         if (settled || childExitObserved) return;
         const pollError = tabs.find(tab => tab?.error)?.error || null;
         // Arm the relaxation gate BEFORE selecting, so a poll that is the first
@@ -2610,8 +2795,6 @@ export async function openNativeIndeedChallengeWindow(url, sender = null, { chal
         else signal.addEventListener('abort', onAbort, { once: true });
       }
     });
-  } finally {
-    releaseProfileReservation();
   }
 }
 
@@ -2671,6 +2854,10 @@ export function autoSolveWindowCloseDecision({ challengeVisibleSince = null, saw
 
 export async function openCaptchaResolveWindow(url, sender = null, signal = null, inlineExtractorJS = null, secondTabUrl = null, inlineItemsPostprocessor = null, options = {}) {
   const parkOnHumanCheck = options?.parkOnHumanCheck === true;
+  // The browser folder the window opens: options.profileId when the caller
+  // names one (the Solve of a ZipRecruiter, Google or Glassdoor site opens that
+  // site's own folder, under its lock), else the shared folder as before.
+  const folderId = options?.profileId || 'shared';
   if (isBackgroundE2E()) throw backgroundE2EDisabledError('Captcha resolve window');
   const validUrl = validateVisibleWindowUrl(url);
   if (!validUrl.ok) throw new Error(`openCaptchaResolveWindow requires an http(s) url: ${validUrl.error}`);
@@ -2695,21 +2882,34 @@ export async function openCaptchaResolveWindow(url, sender = null, signal = null
     // Keep both resource reservations within the try. Either helper may throw
     // before Chrome launches; previously that bypassed diagnostics and leaked
     // whichever reservation had already succeeded.
-    releaseProfileReservation = reserveSharedProfile(`captcha-resolve:${diagKey}`);
-    releaseBrowserPoolPause = pauseBrowserPool(`captcha-resolve:${diagKey}`);
-    executablePath = await findSharedProfileChromePath();
-    logger.info(`[StealthBrowser] Opening captcha-resolve window for ${url} (executable: ${executablePath})`);
-    logger.info('[StealthBrowser] Captcha window: closing stealth browser to release the profile lock…');
-    // Stamp the handoff BEFORE the close so a concurrent scrape that loses its
-    // pages to this close can attribute the detach (see getLastCaptchaHandoffAt).
-    _lastCaptchaHandoffAt = Date.now();
-    await closeStealthBrowser();
-    logger.info('[StealthBrowser] Captcha window: stealth browser closed — launching visible window');
+    let userDataDir;
+    if (folderId === 'shared') {
+      releaseProfileReservation = reserveSharedProfile(`captcha-resolve:${diagKey}`);
+      releaseBrowserPoolPause = pauseBrowserPool(`captcha-resolve:${diagKey}`);
+      executablePath = await findSharedProfileChromePath();
+      logger.info(`[StealthBrowser] Opening captcha-resolve window for ${url} (executable: ${executablePath})`);
+      logger.info('[StealthBrowser] Captcha window: closing stealth browser to release the profile lock…');
+      // Stamp the handoff BEFORE the close so a concurrent scrape that loses its
+      // pages to this close can attribute the detach (see getLastCaptchaHandoffAt).
+      // Only here: a window on a platform folder never closes the singleton.
+      _lastCaptchaHandoffAt = Date.now();
+      await closeStealthBrowser();
+      logger.info('[StealthBrowser] Captcha window: stealth browser closed — launching visible window');
+      userDataDir = await getUserDataDir();
+    } else {
+      // A platform folder belongs to no retained browser, and no other run can
+      // be scraping it (the caller holds its lock), so nothing is closed or paused.
+      releaseProfileReservation = reserveProfile(folderId, `captcha-resolve:${diagKey}`);
+      userDataDir = options?.userDataDir || await ensurePlatformProfile(folderId);
+      executablePath = await findSharedProfileChromePath();
+      logger.info(`[StealthBrowser] Opening captcha-resolve window for ${url} in the ${profileLabel(folderId) || folderId} folder (executable: ${executablePath})`);
+    }
+    updateAuthWindowDiagnostic(diagKey, { profileId: folderId });
 
     captchaBrowser = await launchVisibleWindow('Captcha-resolve window', url, visibleAuthWindowLaunchOptions({
       signal,
       executablePath,
-      userDataDir: await getUserDataDir(),
+      userDataDir,
     }), 'captcha-resolve-window');
   } catch (err) {
     releaseProfileReservation?.();

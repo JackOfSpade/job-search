@@ -262,6 +262,36 @@ export default [{
       segment.content = original.replace('Engineer', 'EngineeR');
       await assert.rejects(readBigQueryLazyFiles(spec, [[rel, JSON.parse(fs.readFileSync(folderStateFile(spec), 'utf8')).manifest[rel]]], { client }), /does not match its hash/);
       segment.content = original;
+
+      // Every piece of the chain is checked with the running hash: the whole
+      // base, the middle segment and the last one each fail the read when changed.
+      const head = JSON.parse(fs.readFileSync(folderStateFile(spec), 'utf8')).manifest[rel];
+      const ordered = dayRows.slice().sort((a, b) => (Number(a.segment_offset) || 0) - (Number(b.segment_offset) || 0));
+      for (const row of [ordered[0], ordered[2], ordered[ordered.length - 1]]) {
+        const kept = row.content;
+        row.content = kept.replace('Engineer', 'EngineeR');
+        await assert.rejects(readBigQueryLazyFiles(spec, [[rel, head]], { client }), /does not match its hash/);
+        row.content = kept;
+      }
+      const whole = await readBigQueryLazyFiles(spec, [[rel, head]], { client });
+      assert.equal(crypto.createHash('sha256').update(whole.get(rel)).digest('hex'), head, 'the rebuilt chain is the version named');
+      assert.equal(whole.get(rel).length, fs.statSync(path.join(spec.dir, ...rel.split('/'))).size);
+    });
+  },
+}, {
+  name: 'job streams: an open that waits for the folder\'s lock reports that wait apart from the open',
+  async run() {
+    await withShared(async ({ spec }) => {
+      const client = fakeFilesBigQuery();
+      const free = await openBigQueryFolder(spec, { client, pid: 31, isAlive });
+      assert.ok(Number.isFinite(free.lockWaitMs) && free.lockWaitMs < 500, 'an open that found the lock free waited (almost) nothing for it');
+      // Another app holds the folder's lock (its own open); this open waits for it, then finds that app's lease.
+      const lock = `${folderStateFile(spec)}.lock`;
+      fs.writeFileSync(lock, JSON.stringify({ pid: process.ppid, t: Date.now(), token: 'held' }));
+      setTimeout(() => fs.rmSync(lock, { force: true }), 700);
+      const shared = await openBigQueryFolder(spec, { client, pid: 32, isAlive });
+      assert.equal(shared.source, 'shared');
+      assert.ok(shared.lockWaitMs >= 600, `waited ${shared.lockWaitMs} ms for the lock`);
     });
   },
 }, {
@@ -833,7 +863,7 @@ export default [{
       await appendJobListingStreamRecords(spec.dir, 'search-1', [listing(1)], { now: T0 });
       await releaseBigQueryFolder(spec, options);
       await openBigQueryFolder(spec, options);
-      assert.deepEqual(jobListingStreamWriteState(), { queued: 0, waitingSince: null });
+      assert.deepEqual(jobListingStreamWriteState(), { queued: 0, waitingSince: null, byStream: [] });
       // Without a saved hash of the day BigQuery holds, an append cannot go to a tail.
       editState(spec, state => { delete state.hashes; });
 
@@ -854,6 +884,10 @@ export default [{
       const waiting = jobListingStreamWriteState();
       assert.equal(waiting.queued, 2);
       assert.ok(Number.isFinite(waiting.waitingSince) && waiting.waitingSince >= before && waiting.waitingSince <= Date.now());
+      // Per stream: the one stream is named by the report digest of its id
+      // (the first 10 hex of the folder name), with both steps and the wait.
+      const streamTag = `#${crypto.createHash('sha256').update('search-1', 'utf8').digest('hex').slice(0, 10)}`;
+      assert.deepEqual(waiting.byStream, [{ stream: streamTag, queued: 2, waitingSince: waiting.waitingSince }]);
 
       const removal = removeJobListingStream(spec.dir, 'search-1');
       assert.equal(jobListingStreamWriteState().queued, 3, 'the removal waits its turn');
@@ -862,7 +896,7 @@ export default [{
       assert.deepEqual(await second, { appended: 0, skipped: 1, removed: true }, 'a queued append never fetches');
       assert.equal(await removal, true);
       assert.equal(fs.existsSync(streamDir(spec)), false, 'nothing queued before the removal re-created the stream');
-      assert.deepEqual(jobListingStreamWriteState(), { queued: 0, waitingSince: null });
+      assert.deepEqual(jobListingStreamWriteState(), { queued: 0, waitingSince: null, byStream: [] });
     });
   },
 }, {

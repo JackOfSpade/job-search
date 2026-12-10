@@ -24,7 +24,8 @@ import { coordinatorSeenLookup, loadCoordinatorHistory, recordCoordinatorJudged,
 import { callLLMRaw, callLLMText } from '../../../../../shared/electron/ipc/llm.js';
 import { loadAppliedListingKeys } from '../../../../../shared/electron/ipc/savedApplicationReceipts.js';
 import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
-import { coordinatorIdsForStreams, readJobCoordinatorRegistry } from '../../../../../shared/electron/ipc/jobCoordinatorRegistry.js';
+import { coordinatorIdsForStreams, readJobCoordinatorRegistry, readJobCoordinatorRegistryCached } from '../../../../../shared/electron/ipc/jobCoordinatorRegistry.js';
+import { matchTabMembersFromRegistry } from '../../../../../shared/src/utils/matchTabs.js';
 import { BOARD_INTAKE_LISTINGS_PER_BATCH, BOARD_INTAKE_BATCHES_AT_ONCE, emptyBoardIntakeInsights, mergeBoardIntakeInsights, boardMemberRun, boardRowBestScore, boardRowJudgedByOtherPlan, boardRowMatchedMembers, boardRowShown, runBoardIntakeStep, runBoardReevaluationStep } from './boardIntake.js';
 import {
   appendBoardListingRecords, appendBoardListingRecordsWith, boardJobBodyTrimmed, boardListingStorePath, boardRowRecord, boardRowTakenAt, compactBoardListingStore,
@@ -75,6 +76,12 @@ function rememberBoardCandidateSnapshot(snapshot) {
 }
 
 const rejudgeNotBefore = new Map();
+// One `board-intake-step` at a time per Board record. The Board's intake effect can run again while a step is
+// still going (a career-override approval changes its career snapshot, for one), and the step it left running is
+// not stopped. Two steps at once each load the same saved stream positions, so they read and judge the same
+// listings twice (AI spend doubled) and each overwrites the report's step history with its own start-time copy.
+// A second call waits for the one running and then starts from the positions it saved.
+const intakeStepRunning = new Map();
 // 14-day expiry of listings that never became cards (boardExpiredRowRecords): at most one pass per Board every 30 minutes.
 const expiryNotBefore = new Map();
 
@@ -775,9 +782,28 @@ export function registerBoardIntakeHandlers(ctx) {
 
   // Take the next batch from the Board's streams (or judge again listings it
   // already holds, when `reevaluate` names which).
-  handleSafe('board-intake-step', async (_event, { canvasFilePath, nodeId, streamIds, deletedKeys = [], deletedSettledKeys = [], careerSnapshotId = null, reevaluate = null, trim = null } = {}, signal) => {
-    const storePath = boardListingStorePath(canvasFilePath, nodeId);
+  handleSafe('board-intake-step', async (_event, args = {}, signal) => {
+    const storePath = boardListingStorePath(args?.canvasFilePath, args?.nodeId);
     if (!storePath) return { success: false, error: 'Save this canvas before the Job Board can take listings.' };
+    const before = intakeStepRunning.get(storePath);
+    const run = (async () => {
+      if (before) {
+        logger.info(`[BoardIntake][${args?.nodeId}] a step is still running for this Board: this one waits for it`);
+        await before.catch(() => {});
+        // The Board that asked has gone away (paused, removed, its effect torn down by a pause): no step starts.
+        signal?.throwIfAborted?.();
+      }
+      return intakeStep(storePath, args || {}, signal);
+    })();
+    intakeStepRunning.set(storePath, run);
+    try {
+      return await run;
+    } finally {
+      if (intakeStepRunning.get(storePath) === run) intakeStepRunning.delete(storePath);
+    }
+  }, { logTaskRegistration: false });
+
+  async function intakeStep(storePath, { canvasFilePath, nodeId, streamIds, deletedKeys = [], deletedSettledKeys = [], careerSnapshotId = null, reevaluate = null, trim = null }, signal) {
     await ensureBoardListingStore(storePath);
     const deps = intakeDeps({ canvasFilePath, storePath, nodeId, signal });
     // Cards deleted through a whole Combine give their space back first (compare and set, in the serialized append).
@@ -947,7 +973,7 @@ export function registerBoardIntakeHandlers(ctx) {
       success: true, ...rest, summary, capacity: boardCapacityForWindow(capacity, capacityAt),
       ...(result.full ? { full: { liveBytes: capacity.liveBytes, cap: capacity.stopAt } } : {}),
     };
-  }, { logTaskRegistration: false });
+  }
 
   // What the Board holds now: the scored listings its cards are built from
   // (best score at least 70, and their location siblings), the keys of those
@@ -957,7 +983,10 @@ export function registerBoardIntakeHandlers(ctx) {
   // override is on.
   handleSafe('board-intake-state', async (_event, { canvasFilePath, nodeId, includeRows = false, known = null, overrideActive = false } = {}) => {
     const storePath = boardListingStorePath(canvasFilePath, nodeId);
-    if (!storePath) return { success: true, summary: summarizeBoardListingState(null), statuses: {}, rows: [], filtered: [], hiddenKeys: [] };
+    // Every Coordinator member's match-tab colour and label, sent on every answer (unchanged rows too),
+    // so a colour changed in a Job Search recolours the cards at once.
+    const matchTabMembers = matchTabMembersFromRegistry(await readJobCoordinatorRegistryCached().catch(() => null));
+    if (!storePath) return { success: true, summary: summarizeBoardListingState(null), statuses: {}, rows: [], filtered: [], hiddenKeys: [], matchTabMembers };
     await ensureBoardListingStore(storePath);
     const state = await loadBoardListingState(storePath);
     // Copying every listing to the window for nothing freezes it for a moment each time.
@@ -973,7 +1002,7 @@ export function registerBoardIntakeHandlers(ctx) {
     const pendingDisplayKeys = [...state.rows.values()]
       .filter(row => row.state === 'scored' && row.job && row.sourcePosition && !row.boardCommittedAt)
       .slice(0, 10000).map(row => ({ key: row.key, mark: row.mark }));
-    if (known?.id === revision.id && known.all === revision.all) return { success: true, unchanged: true, revision, capacity, siblingTextPending, pendingDisplayKeys };
+    if (known?.id === revision.id && known.all === revision.all) return { success: true, unchanged: true, revision, capacity, siblingTextPending, pendingDisplayKeys, matchTabMembers };
     // A Coordinator's stream status is its members' status: the Board shows it on each member box.
     const statuses = Object.fromEntries(state.statuses);
     if (state.statuses.size > 0) {
@@ -1003,6 +1032,7 @@ export function registerBoardIntakeHandlers(ctx) {
       deletedRowKeys,
       capacity,
       siblingTextPending,
+      matchTabMembers,
     };
   }, { logTaskRegistration: false });
 

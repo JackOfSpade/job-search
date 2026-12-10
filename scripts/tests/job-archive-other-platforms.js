@@ -310,13 +310,37 @@ export default [
     },
   },
   {
+    // 2026-12-09 report: noting one 5,341-row Dice read held the main process
+    // with the rest of the Dice finish for about 1 s.
+    name: 'http detail reads: a large read is noted in chunks with a yield between them, with the same result',
+    async run() {
+      const cards = Array.from({ length: 1000 }, (_, i) => card('dice', 5000 + i));
+      const lives = cards.map(c => liveRowFor('dice', c));
+      const { run, appended } = makeRun([]);
+      run.noteRead('dice', cards);
+      let yielded = false;
+      setImmediate(() => { yielded = true; });
+      await run.noteHttpRead('dice', cards, lives);
+      assert.equal(yielded, true, 'the main process was let go between chunks');
+      await run.writeSettled({ rows: lives.map(row => ({ ...row, pairIndexes: [0] })) });
+      assert.equal(appended.filter(record => record.platform === 'dice' && record.kind === 'detail').length, 1000,
+        'every row the read gave text for is still a detail record');
+    },
+  },
+  {
     name: 'other platforms: wiring pins (Dice both reads and LinkedIn go through the archive, mergeExpandedJobDetail marks recovered salary)',
     run() {
       const handler = read('apps/job-search/electron/ipc/jobs/searchHandlers.js');
       assert.equal(handler.match(/await enrichDiceWithArchive\(/g).length, 2, 'both Dice reads');
       assert.match(handler, /archiveRun\.serveHttpRows\(linkedinNeedingText, 'linkedin'\)/);
-      assert.match(handler, /archiveRun\.noteHttpRead\('linkedin', linkedinToRead, enriched\)/);
-      assert.match(handler, /archiveRun\.noteHttpRead\('dice', rest, read\)/);
+      // Awaited: the read is noted in chunks with a yield between them.
+      assert.match(handler, /await archiveRun\.noteHttpRead\('linkedin', linkedinToRead, enriched\)/);
+      assert.match(handler, /await archiveRun\.noteHttpRead\('dice', rest, read\)/);
+      // PERF step marks: Dice runs beside the browser walk, so a stall in its
+      // finish must not be reported after the last browser page save.
+      assert.match(handler, /noteMainStep\('search:dice-enrich'\);\s*await archiveRun\.noteHttpRead\('dice'/);
+      assert.match(handler, /await enrichDiceWithArchive\(open\) : \[\];\s*noteMainStep\('search:dice-stage'\)/);
+      assert.match(handler, /noteMainStep\('search:linkedin-enrich'\);\s*await archiveRun\.noteHttpRead\('linkedin'/);
       const detail = read('shared/electron/ipc/browser/manualScraper/detailParsing.js');
       assert.ok(detail.includes('salaryRecoveredByDetail: true } : {}),'), 'the merge marks a recovered salary');
     },

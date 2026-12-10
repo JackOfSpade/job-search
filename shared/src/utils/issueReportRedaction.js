@@ -134,11 +134,36 @@ function redactNode(node, depth) {
 
   // A Coordinator holds the run's gathered listings while a search is paused; they are listings, not diagnostics.
   if (node.type === 'jobcoordinator') {
-    const { pendingJobs, scoredJobs, ...restData } = node.data;
+    const { pendingJobs, scoredJobs, career, careerReplaced, ...restData } = node.data;
     return redactNestedCanvas({
       ...node,
       data: {
         ...restData,
+        // The career data itself (profile, text, file names) never enters a report: only what it is and where it came from.
+        ...(career && typeof career === 'object' ? { career: {
+          status: career.status || null, snapshotId: career.snapshotId || null, source: career.source || null,
+          sourceMemberId: career.sourceMemberId || null, fileCount: Array.isArray(career.filePaths) ? career.filePaths.length : 0,
+          // Why it was last recompiled, and how much was reused: reasons and counts, never file names.
+          lastChange: career.lastChange && typeof career.lastChange === 'object' ? {
+            at: career.lastChange.at ?? null, trigger: career.lastChange.trigger || null,
+            reasons: Array.isArray(career.lastChange.reasons) ? career.lastChange.reasons.slice(0, 8) : [],
+          } : null,
+          lastCompileReuse: career.lastCompile?.reuse && typeof career.lastCompile.reuse === 'object' ? {
+            cached: career.lastCompile.reuse.cached === true, incremental: career.lastCompile.reuse.incremental === true,
+            reusedPages: Number(career.lastCompile.reuse.reusedPages) || 0, recompiledPages: Number(career.lastCompile.reuse.recompiledPages) || 0,
+          } : null,
+          lastCompileProfileUnchanged: career.lastCompile?.profileUnchanged === true,
+          supersededCompiles: Number(career.supersededCompiles) || 0,
+          pendingChange: career.pendingChange ? { at: career.pendingChange.at ?? null, reasons: Array.isArray(career.pendingChange.reasons) ? career.pendingChange.reasons.slice(0, 8) : [] } : null,
+          pendingReplacementFileCount: Array.isArray(career.pendingReplacement?.filePaths) ? career.pendingReplacement.filePaths.length : null,
+          sourcesMissing: !!career.sourcesMissing,
+          removedSourceCount: Array.isArray(career.removedSources) ? career.removedSources.length : 0,
+        } } : (career === null ? { career: null } : {})),
+        ...(Array.isArray(careerReplaced) ? { careerReplaced: careerReplaced.map(entry => ({
+          at: entry?.at ?? null, memberId: entry?.memberId || null, reason: entry?.reason || null,
+          replacedSnapshotId: entry?.replacedSnapshotId || null, keptSnapshotId: entry?.keptSnapshotId || null, replacedStatus: entry?.replacedStatus || null,
+          replacedFileCount: Array.isArray(entry?.replacedFileNames) ? entry.replacedFileNames.length : 0,
+        })) } : {}),
         ...(Array.isArray(pendingJobs) ? { pendingJobsCount: pendingJobs.length } : {}),
         ...(Array.isArray(scoredJobs) ? { scoredJobsCount: scoredJobs.length } : {}),
       },

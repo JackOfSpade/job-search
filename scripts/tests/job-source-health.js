@@ -557,7 +557,7 @@ export default [
       assert.deepEqual(selectIndeedPageRows(fresh(), windowStart, null, () => { throw new Error('x'); }).open.map(job => job.title), ['new1']);
 
       const search = fs.readFileSync('apps/job-search/electron/ipc/jobs/searchHandlers.js', 'utf8');
-      assert.match(search, /fetchIndeedListingsBrowser\(indeedPlan\.queries,[\s\S]{0,800}alreadyReadBySource\.indeed \|\| null,[\s\S]{0,200}owedBySource\.indeed \|\| null,[\s\S]{0,80}titleScreenBySource\.indeed \|\| null,\s*memberCtx\.locations,\s*recordSightings,\s*prefillBySource\.indeed \|\| null\);/,
+      assert.match(search, /fetchIndeedListingsBrowser\(indeedPlan\.queries,[\s\S]{0,800}alreadyReadBySource\.indeed \|\| null,[\s\S]{0,200}owedBySource\.indeed \|\| null,[\s\S]{0,80}titleScreenBySource\.indeed \|\| null,\s*memberCtx\.locations,\s*recordSightings,\s*prefillBySource\.indeed \|\| null,\s*profileId\)\);/,
         'runIndeed passes the owed hook');
       assert.doesNotMatch(search, /readsCards && sourceId !== 'indeed'/, 'Indeed can be recorded as fully walked like any card-reading platform');
       const extractor = fs.readFileSync('apps/job-search/electron/extractors/indeedBrowser.js', 'utf8');

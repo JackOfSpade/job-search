@@ -5779,8 +5779,9 @@ export default [
       // deletion) and the v9 entry (migrateJobHubTitleSourceSingleMode, the
       // migration THIS round of changes added) are actually present there,
       // not merely defined-but-unregistered.
-      assert(CURRENT_SCHEMA_VERSION === 13,
-        `CURRENT_SCHEMA_VERSION must be 13 after the marketplace node removal migration lands, got ${CURRENT_SCHEMA_VERSION}`);
+      // Later migrations may follow the v14 Coordinator career input step.
+      assert(CURRENT_SCHEMA_VERSION >= 14,
+        `CURRENT_SCHEMA_VERSION must be at least 14 after the Coordinator career input migration lands, got ${CURRENT_SCHEMA_VERSION}`);
       const source = await fs.promises.readFile(path.resolve('shared/src/utils/serializationUtils.js'), 'utf8');
       const migrationsStart = source.indexOf('const MIGRATIONS = [');
       const migrationsEnd = source.indexOf('\n];', migrationsStart);
@@ -5798,12 +5799,13 @@ export default [
         'the v12 step must be registered in MIGRATIONS and wired to migrateRemoveInterviewHelperNodes');
       assert(migrationsBlock.includes('{ version: 13,') && migrationsBlock.includes('migrate: migrateRemoveMarketplaceNodes'),
         'the v13 step must be registered in MIGRATIONS and wired to migrateRemoveMarketplaceNodes');
-      // v13 must be the LAST entry — CURRENT_SCHEMA_VERSION is derived
-      // from MIGRATIONS[last].version, so a v13 entry registered anywhere
-      // other than last would silently desync the two.
+      assert(migrationsBlock.includes('{ version: 14,') && migrationsBlock.includes('migrate: migrateCoordinatorCareerInput'),
+        'the v14 step must be registered in MIGRATIONS and wired to migrateCoordinatorCareerInput');
+      // CURRENT_SCHEMA_VERSION is derived from MIGRATIONS[last].version, so
+      // the last registered entry must carry exactly that version.
       const lastEntryAt = migrationsBlock.lastIndexOf('{ version:');
-      assert(migrationsBlock.slice(lastEntryAt, lastEntryAt + '{ version: 13,'.length) === '{ version: 13,',
-        'the v13 step must be the LAST entry in MIGRATIONS so CURRENT_SCHEMA_VERSION stays derived correctly');
+      assert(migrationsBlock.slice(lastEntryAt, lastEntryAt + `{ version: ${CURRENT_SCHEMA_VERSION},`.length) === `{ version: ${CURRENT_SCHEMA_VERSION},`,
+        'the last MIGRATIONS entry must carry CURRENT_SCHEMA_VERSION so the two stay in step');
       return { schemaVersion: CURRENT_SCHEMA_VERSION, v8Registered: true, v9Registered: true, v10Registered: true, v11Registered: true };
     },
   },

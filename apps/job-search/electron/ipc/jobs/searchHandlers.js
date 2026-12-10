@@ -15,10 +15,13 @@ import { dicePostedBucket, enrichDiceDescriptions, jobRelevanceEvidence } from '
 import { diceRowsToRead } from '../diceTeaserRefresh.js';
 import { fetchIndeedListingsBrowser as fetchIndeedListingsBrowserForRun, indeedHostForLocation } from '../../extractors/indeedBrowser.js';
 import { logger } from '../../../../../shared/electron/logger.js';
-import { ensurePlatformProfile, withProfileLock } from '../../../../../shared/electron/ipc/platformProfiles.js';
+import { ensurePlatformProfileWaiting, profileLabel, withProfileLock } from '../../../../../shared/electron/ipc/platformProfiles.js';
+import { httpSourceSlotKey, siteWaitProgress, withScrapeSlot } from '../../../../../shared/electron/ipc/scrapeSlots.js';
+import { runInScrapeCall } from '../../../../../shared/electron/ipc/browser/manualScraper/scrapeState.js';
+import { createSiteGroupRunner, groupIndeedPlanByHost, groupTasksByHost, mergeIndeedHostResults } from './browserSiteGroups.js';
 import { sealCoordinatorPausedRunParent } from './coordinatorPauseSeal.js';
 import { invalidatePlatformSessionStatus, readStatusCache, waitForPendingPlatformVerification } from '../../../../../shared/electron/ipc/accounts.js';
-import { resetManualScraperDiagnostics, scrapeManualSources } from '../browser/manualScraper.js';
+import { manualSourceProfileBusyResult, scrapeManualSources } from '../browser/manualScraper.js';
 import { acquireCanvasRecoveryRead } from '../../../../../shared/electron/ipc/canvasRecoveryPaths.js';
 import { currentJobAnalysisOperationAuthority, jobAnalysisOperationAuthorityReceipt, withCurrentJobAnalysisOperationAuthority } from '../../../../../shared/electron/ipc/jobAnalysisOperationAuthorityStore.js';
 import { parsePostedDate } from '../../../../../shared/electron/ipc/jobDateFilter.js';
@@ -35,7 +38,7 @@ import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedA
 import { runJobListingStreamMaintenance } from '../../../../../shared/electron/ipc/jobListingStream.js';
 import { PAGE_TITLE_SCREEN_SOURCE_IDS, createPageTitleScreen, offTargetQueries, offTargetQueryLogLine, offTargetQueryWarning, suggestQueryRewordings } from '../../../../../shared/electron/ipc/jobs/pageTitleScreen.js';
 import { getJobRoleScreenVerdictStore } from '../../../../../shared/electron/ipc/jobRoleScreenVerdicts.js';
-import { activateRunForResume, clearRunWithResult, collectionCompletedAtForManifest, computeResumeStartPagesByQuery, finishRunWithSavedListings, isJobRunAutomaticRecoveryEligible, isRunCollectionFinishedWithSavedListings, markProviderGathered, markSourceStatus, normalizeJobRunProfileFingerprint, pauseRunForManualResume, readRunState, rebindRunOperationAuthority, recordSourcePage, setStage as setJobRunStage, startRun as startJobRun } from '../../../../../shared/electron/ipc/jobRunStaging.js';
+import { activateRunForResume, clearRunWithResult, collectionCompletedAtForManifest, computeResumeStartPagesByQuery, finishRunWithSavedListings, isJobRunAutomaticRecoveryEligible, isRunCollectionFinishedWithSavedListings, markProviderGathered, markSourceStatus, normalizeJobRunProfileFingerprint, pauseRunForManualResume, readRunManifest, readRunState, readRunSummary, rebindRunOperationAuthority, recordSourcePage, setStage as setJobRunStage, startRun as startJobRun } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { SOURCE_HEALTH_WARNING_CODE, assessSourceHealth, descriptionsNotFetchedWarning, sourceHealthWarning } from '../../../../../shared/electron/ipc/jobSourceHealth.js';
 import { finalizeDisplayedJobsHistory } from '../../../../../shared/electron/ipc/jobsHistory.js';
 import { coordinatorSeenMatcher, loadCoordinatorHistory } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
@@ -48,7 +51,7 @@ import { CANCEL_CAUSE_LABELS, CHECKPOINT_PRESERVING_ABORT_CAUSES, JobOperationSu
 import { describeSearchRequestContext } from './searchRequestParameters.js';
 import { abortableDelay, authoritativeFreshJobSearchWindow, buildAlreadyReadHook, buildJobTasks, completedJobSourceIds, effectiveJobSearchWindow, enrichLinkedInDescriptionsLocked, getEgressIp, glassdoorPostedBucket, indeedNativeLoginResumeState, listWalkStoppedByProviderBlock, manualAiPreSearchRecoveryWindow, narrowJobSearchSourceWindows, runCooldownProbe, selectIndeedResumePlan, walkerAlreadyReadTest, withFreshManualScraperTelemetry } from './collection.js';
 import { reconcileSearchFunnel, validateExactResumeRun } from '../../../../../shared/electron/ipc/jobs/scoring.js';
-import { ACTIVE_SOURCE_IDS, ACTIVE_SOURCE_ID_SET, BROWSER_SCRAPE_ORDER, EXACT_RESUME_PROVIDER_ONLY_SOURCE_IDS, JOB_SOURCE_DISPLAY_NAMES, WALK_GUARD_WARNING_CODE, acceptProviderSearchResults, boundedDedupProvenance, boundedRecoveryBlockedUrls, canRecoverGatheredRunDirectly, capPlatformJobsAfterWindow, dedupByTitleCompany, extractExecutedGoogleQueryStrings, filterJobsByDescriptionEvidence, browserQueryProgress, getCompletedQueriesFromDetail, getEffectiveSourceWarning, getQueryProgressTotal, hasResolvedJobDescription, stagedReadKeysForResume, createReadElsewhereRegistry, glassdoorCardSalaryCarryover, preferDescribedRows, jobSourceAuthPreflightScope, jobSourceRecoveryDisposition, linkedInBrowserUnavailableWarning, linkedInShortDescriptionWarning, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes, mergeJobSourceCollectionCap, orderedBlockedManualSourceUrls, reconcileTitleRelevanceFunnel, refreshManualSourceUrlIndex, sanitizeWalkGuards, synthScrapeWarning, walkGuardWarning } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
+import { ACTIVE_SOURCE_IDS, ACTIVE_SOURCE_ID_SET, BROWSER_SCRAPE_ORDER, EXACT_RESUME_PROVIDER_ONLY_SOURCE_IDS, JOB_SOURCE_DISPLAY_NAMES, WALK_GUARD_WARNING_CODE, acceptProviderSearchResults, boundedDedupProvenance, boundedRecoveryBlockedUrls, canRecoverGatheredRunDirectly, capPlatformJobsAfterWindow, dedupByTitleCompany, extractExecutedGoogleQueryStrings, filterJobsByDescriptionEvidence, filterJobsByDescriptionEvidenceInSlices, planRunCarryOver, browserQueryProgress, getCompletedQueriesFromDetail, getEffectiveSourceWarning, getQueryProgressTotal, hasResolvedJobDescription, stagedReadKeysForResume, createReadElsewhereRegistry, glassdoorCardSalaryCarryover, preferDescribedRows, jobSourceAuthPreflightScope, jobSourceRecoveryDisposition, linkedInBrowserUnavailableWarning, linkedInShortDescriptionWarning, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes, mergeJobSourceCollectionCap, orderedBlockedManualSourceUrls, reconcileTitleRelevanceFunnel, refreshManualSourceUrlIndex, sanitizeWalkGuards, synthScrapeWarning, walkGuardWarning } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 import { clearLinkedInCeiling, jobsTelemetry, linkedinCeiling, rememberLinkedInCeiling } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { canWriteJobResolveTelemetry, indeedPreflightObservationNote, indeedWarningRequiresManualVerification, recordHistoryWrite, recordJobSourceDispatch, recordJobSourceProgress, recordJobsSourceScope, recordLinkedinEnrichPass, restoreJobsTelemetryIfCurrentRun, syncIndeedSessionStatusFromScrape } from '../../../../../shared/electron/ipc/jobs/telemetry.js';
 import { startRunTelemetry } from '../../../../../shared/electron/bigquery/runTelemetry.js';
@@ -224,7 +227,7 @@ export function registerSearchHandlers(ctx) {
       };
     }
     if (!resume && canvasFilePath) {
-      const existing = await readRunState(canvasFilePath, Date.now(), { nodeId });
+      const existing = await readRunManifest(canvasFilePath, Date.now(), { nodeId });
       if (existing?.incomplete) {
         const ownerNodeId = existing.manifest?.inputs?.nodeId || null;
         const ownerLabel = ownerNodeId
@@ -533,6 +536,7 @@ export function registerSearchHandlers(ctx) {
     let recoveredStaged = [];     // jobs recovered from the prior (crashed) run's staging
     let recoveredStagedRows = []; // the same rows as saved, each naming the query it came from
     let priorRunStartedAt = null; // crashed run's start — scopes the history exemption below
+    let resumedCarriedInputs = null; // what this run's first launch carried in from earlier blocked runs
     // Durable, trusted source facts from providers that have already completed
     // and therefore must not be fetched again during this recovery.
     let resumedCollectionScopeCaveats = [];
@@ -577,8 +581,10 @@ export function registerSearchHandlers(ctx) {
     // fallback semantics.
     const inspectExactResumeOwnership = async () => {
       if (!hasExactResumeToken) return null;
+      // Ownership needs only the manifest; never re-parse the staging ledger
+      // at every source dispatch fence.
       const current = await preflight('verify exact recovery ownership', () => (
-        readRunState(canvasFilePath, Date.now(), { nodeId })
+        readRunManifest(canvasFilePath, Date.now(), { nodeId })
       ));
       const failure = validateExactResumeRun(
         current,
@@ -779,6 +785,7 @@ export function registerSearchHandlers(ctx) {
         checkpointOwned = true;
         jobsTelemetry.pipeline = { ...(jobsTelemetry.pipeline || {}), runId: activeRunId, ts: Date.now() };
         priorRunStartedAt = prior.manifest.startedAt ?? null;
+        resumedCarriedInputs = prior.manifest.inputs?.carriedInputs || null;
         const alreadyFinishedWithSavedListings = isRunCollectionFinishedWithSavedListings(prior.manifest);
         if (finishSavedRecoveryRequested) {
           // Persist the voluntary early-finish decision BEFORE any role screen,
@@ -1039,26 +1046,24 @@ export function registerSearchHandlers(ctx) {
     // part-way (the card sends them only while that platform's date has not
     // moved). A fresh run leaves them out and starts at the first query that
     // never finished, so a block on query 1 cannot keep the later queries from
-    // ever running. Crash recovery has its own exact per-page ledger instead.
-    const carriedQueriesBySource = {};
-    let carriedQueryPlans = null;
-    if (!resume && !resumeStartPages && !recoveredPreSearchWindow
-      && !skipProviderCollection && sourceFinishedQueries && typeof sourceFinishedQueries === 'object') {
-      for (const sourceId of activeSourceIds) {
-        if (sourceId !== 'linkedin' && !BROWSER_SCRAPE_ORDER.includes(sourceId)) continue;
-        if (!Object.hasOwn(sourceFinishedQueries, sourceId) || !Array.isArray(sourceFinishedQueries[sourceId])) continue;
-        const finished = new Set(sourceFinishedQueries[sourceId].filter(query => typeof query === 'string' && query));
-        const remaining = queries.filter(query => !finished.has(query));
-        // Nothing to skip, or nothing left to run: walk every query as usual.
-        if (remaining.length === 0 || remaining.length === queries.length) continue;
-        if (sourceId === 'linkedin') carriedQueriesBySource.linkedin = remaining;
-        else {
-          (carriedQueryPlans ||= {})[sourceId] = queries.map(query => ({
-            startPage: 1, durable: false, terminal: finished.has(query),
-          }));
-        }
-        logger.info(`[Jobs][${nodeId}] ${sourceId}: skipping ${queries.length - remaining.length} of ${queries.length} queries an earlier blocked run already finished`);
-      }
+    // ever running. The run's staging ledger only knows the pages this run
+    // walked, not the work it chose to skip, so a fresh run saves what it
+    // carried (carriedInputs in its manifest) and a Resume of the same run
+    // applies it again on top of the ledger's own per-page plan. A Resume of a
+    // run saved before this existed carries nothing, as before.
+    const carryOver = planRunCarryOver({
+      queries, activeSourceIds, fresh: !resume && !resumeStartPages,
+      resumeStartPages, savedCarry: resumedCarriedInputs,
+      carryBlocked: recoveredPreSearchWindow, skipProviderCollection,
+      incoming: { sourceFinishedQueries, sourceReadKeys, sourceOwedKeys, memberReadKeys },
+    });
+    if (carryOver.fromSaved) resumeStartPages = carryOver.resumeStartPages;
+    if (carryOver.savedTruncated) {
+      logger.info(`[Jobs][${nodeId}] The work this run carried in was saved only in part (size limit); listings left out of the saved copy may be opened again`);
+    }
+    const { carriedQueriesBySource, carriedQueryPlans } = carryOver;
+    for (const [sourceId, skipped] of Object.entries(carryOver.skippedQueryCounts)) {
+      logger.info(`[Jobs][${nodeId}] ${sourceId}: skipping ${skipped} of ${queries.length} queries an earlier blocked run already finished`);
     }
     const queryPlans = resumeStartPages || carriedQueryPlans;
     // Listings the browser platforms need not open again: the ones already
@@ -1132,12 +1137,10 @@ export function registerSearchHandlers(ctx) {
         await throwIfSearchAborted();
         await assertSearchCurrent();
       }
-      const readKeysAllowed = !resume && !resumeStartPages && !recoveredPreSearchWindow
-        && sourceReadKeys && typeof sourceReadKeys === 'object';
       // Coordinator runs: a member that read a listing earlier is not handed it again
       // just because another member opens it (see applyMemberSettingsDrops).
-      if (!resume && !resumeStartPages && !recoveredPreSearchWindow && memberReadKeys && typeof memberReadKeys === 'object') {
-        memberCtx = { ...memberCtx, memberReadKeys };
+      if (carryOver.memberReadKeys) {
+        memberCtx = { ...memberCtx, memberReadKeys: carryOver.memberReadKeys };
       }
       // A resumed run starts the walk's in-run "seen" set empty, so a listing
       // this same run already saved (with its description) before the pause or
@@ -1149,9 +1152,7 @@ export function registerSearchHandlers(ctx) {
       const stagedReadKeysBySource = resumeScope ? stagedReadKeysForResume(recoveredStaged) : {};
       for (const sourceId of activeSourceIds) {
         if (!BROWSER_SCRAPE_ORDER.includes(sourceId)) continue;
-        const readKeys = readKeysAllowed && Object.hasOwn(sourceReadKeys, sourceId) && Array.isArray(sourceReadKeys[sourceId])
-          ? new Set(sourceReadKeys[sourceId].filter(key => typeof key === 'string' && key))
-          : null;
+        const readKeys = carryOver.readKeysBySource[sourceId] || null;
         const stagedKeys = resumeScope?.has(sourceId) ? stagedReadKeysBySource[sourceId] || null : null;
         const reasonHook = buildAlreadyReadHook({
           sourceId, keyOf: sourceJobKey, readKeys, stagedKeys, seenListing, readElsewhere, shownElsewhere,
@@ -1171,15 +1172,10 @@ export function registerSearchHandlers(ctx) {
     // applySourceSkipToPendingCoverage). Their cards are opened whatever their
     // date, so a card that turns up again is not lost to the window.
     const owedBySource = {};
-    if (!skipProviderCollection && sourceOwedKeys && typeof sourceOwedKeys === 'object') {
-      for (const sourceId of activeSourceIds) {
-        if (!BROWSER_SCRAPE_ORDER.includes(sourceId) || !Object.hasOwn(sourceOwedKeys, sourceId)) continue;
-        const owedKeys = new Set((Array.isArray(sourceOwedKeys[sourceId]) ? sourceOwedKeys[sourceId] : [])
-          .filter(key => typeof key === 'string' && key));
-        if (owedKeys.size === 0) continue;
-        owedBySource[sourceId] = job => owedKeys.has(sourceJobKey(job?.source ? job : { ...job, source: sourceId }));
-        logger.info(`[Jobs][${nodeId}] ${sourceId}: ${owedKeys.size} listing(s) still owed from an earlier scan will be opened if they turn up`);
-      }
+    // A Resume applies the owed list its first launch saved (see planRunCarryOver).
+    for (const [sourceId, owedKeys] of Object.entries(carryOver.owedKeysBySource)) {
+      owedBySource[sourceId] = job => owedKeys.has(sourceJobKey(job?.source ? job : { ...job, source: sourceId }));
+      logger.info(`[Jobs][${nodeId}] ${sourceId}: ${owedKeys.size} listing(s) still owed from an earlier scan will be opened if they turn up`);
     }
     // AI title screen on each results page before its details are opened
     // (pageTitleScreen.js). The same judgement as the post-gather title pass
@@ -1502,6 +1498,8 @@ export function registerSearchHandlers(ctx) {
         operationAuthority: authorityReceipt,
         // The frozen members and pairs (contract section 5).
         ...coordinatorManifestArgs(memberCtx),
+        // What this run carried in from earlier blocked runs, for its Resume.
+        carriedInputs: carryOver.toSave,
       }));
       const startedRun = manifestAdmission.admitted
         ? manifestAdmission.value
@@ -1580,9 +1578,9 @@ export function registerSearchHandlers(ctx) {
       stagingStarted,
       ts: Date.now(),
     };
-    // The process-global manual-browser telemetry is reset only when this run
-    // owns the shared-profile lock below. Resetting here would let a second hub
-    // wipe the first hub's in-flight diagnostics while it waits in the FIFO.
+    // The manual-browser telemetry is started for this run at the browser phase
+    // (withFreshManualScraperTelemetry); it clears only this run's own entries
+    // while another Coordinator is scraping, never that run's diagnostics.
     // Rows a query returned without a readable description. Such a query has
     // been walked but not fully read, so it is not reported as finished.
     const unreadRowsByQuery = {};
@@ -1745,8 +1743,8 @@ export function registerSearchHandlers(ctx) {
 
     // Close the interval after the searching-stage compare-and-set and before
     // either browser or HTTP work is scheduled. Individual source dispatches
-    // repeat this fence because a browser can wait behind the shared profile
-    // lock while another run changes the durable manifest.
+    // repeat this fence because a source can wait for its site (another
+    // Coordinator scraping it) while another run changes the durable manifest.
     if (hasExactResumeToken) {
       const ownershipStep = startStep('resume-ownership');
       const failure = await inspectExactResumeOwnership();
@@ -1764,12 +1762,17 @@ export function registerSearchHandlers(ctx) {
     // (The run's abort signal is set up near the top of this handler.)
     pageTitleScreenSignal = combinedSignal;
 
-    // ── Browser sources: ONE-AT-A-TIME in BROWSER_SCRAPE_ORDER ──────────────────
-    // Indeed first, then the manual trio (ZipRecruiter → Google → Glassdoor), all
-    // inside a SINGLE shared-profile lock acquisition. We must NOT nest
-    // withSharedProfileLock (neither Indeed nor scrapeManualSources self-acquires
-    // anymore) — a nested acquire would deadlock waiting on the outer hold. The
-    // pure-HTTP sources run fully concurrently via fetchHttpSources.
+    // ── Browser sources: one group per SITE, run at the same time ───────────────
+    // Owner rule (2026-12-10, docs/coordinator-parallel-scrape-design.md): every
+    // Coordinator runs at once, and at most one scrape of a site (the host the
+    // scrape opens) runs at a time across the app. So the browser phase is one
+    // group per (source, host): Indeed per country host, Glassdoor per host,
+    // ZipRecruiter and Google on their one host. Each group takes its site slot,
+    // then its own browser folder's lock (site slot -> folder lock, the one lock
+    // order), prepares that folder, and scrapes. Groups run concurrently with
+    // sibling abort; INFINITE_CANVAS_SEQUENTIAL_BROWSER_SOURCES=1 runs them one
+    // after another in BROWSER_SCRAPE_ORDER. The pure-HTTP sources run
+    // concurrently via fetchHttpSources, each under its own site slot.
     const queryTotal = getQueryProgressTotal(queries);
 
     // Data-driven scrape order: sources that recently forced the user to manually
@@ -1787,29 +1790,37 @@ export function registerSearchHandlers(ctx) {
     }
 
     // Indeed runs via its OWN driver (separate from the manual trio's
-    // scrapeManualSources) and in its OWN browser folder (browser-data-indeed,
-    // under the Indeed profile lock). It runs beside the Google/ZipRecruiter/
-    // Glassdoor sequence, which stays strictly one source at a time inside the
-    // shared profile lock.
+    // scrapeManualSources), one call per Indeed host, each in that host's own
+    // browser folder (browser-data-indeed for www.indeed.com, a seeded copy per
+    // regional host) under that folder's lock.
     // Coordinator runs hand Indeed each query's own location (and so its Indeed
     // site) and the savings sightings in their own argument slots below.
     const fetchIndeedListingsBrowser = fetchIndeedListingsBrowserForRun;
-    const runIndeed = async () => {
+    // The Indeed walk this run owes: unfinished queries of pairs Indeed serves.
+    const indeedRunPlan = () => restrictPlanToEligible(
+      selectIndeedResumePlan(queries, queryPlans?.indeed, normalizedCollectionLimits, memberCtx.pairPageLimits),
+      index => pairEligibility.eligible('indeed', index),
+    );
+    // The Indeed host a query searches on, chosen exactly as the driver chooses
+    // it: the query's own (pair) location when the run carries one, else the
+    // run's location.
+    const indeedHostOfQuery = (index) => {
+      const own = Array.isArray(memberCtx.locations) && typeof memberCtx.locations[index] === 'string'
+        ? memberCtx.locations[index].trim() : null;
+      return indeedHostForLocation(own == null ? location : own);
+    };
+    // One Indeed host's walk. Emits no terminal card event: a run with two
+    // Indeed hosts reports the source once, after both (see runIndeedBranch).
+    const runIndeed = async (indeedPlan, { host, profileId = 'indeed', userDataDir = null } = {}) => {
       await assertSearchCurrent();
-      const indeedPlan = restrictPlanToEligible(
-        selectIndeedResumePlan(queries, queryPlans?.indeed, normalizedCollectionLimits, memberCtx.pairPageLimits),
-        index => pairEligibility.eligible('indeed', index),
-      );
       const activeIndeedIndexes = indeedPlan.indexes;
-      // An interrupted source can contain only already-terminal query slots.
-      // Do not acquire/launch Chrome just to rediscover them.
-      if (activeIndeedIndexes.length === 0) {
-        return { sourceId: 'indeed', jobs: [], gathered: 0, terminalQueriesSkipped: true };
-      }
-      emitProgress({ nodeId, sourceId: 'indeed', status: 'searching', count: 0, completed: 0, total: queryTotal });
       let indeedResult;
       try {
-        const r = await fetchIndeedListingsBrowser(indeedPlan.queries, combinedSignal, walkAgeDaysFor('indeed'), null, (detail) => {
+        // The walk's telemetry is kept under this run and host, so another
+        // Coordinator's Indeed (or this run's other Indeed host) never resets it.
+        const r = await runInScrapeCall({
+          runId: activeRunId, nodeId, sourceId: 'indeed', hostKey: `indeed@${host}`, visitedSourceIds: ['indeed'],
+        }, () => fetchIndeedListingsBrowser(indeedPlan.queries, combinedSignal, walkAgeDaysFor('indeed'), userDataDir, (detail) => {
           emitProgress({ nodeId, sourceId: 'indeed', status: 'searching', count: 0, detail, completed: getCompletedQueriesFromDetail(detail, queryTotal), total: queryTotal });
         }, indeedPlan.startPages, stageOnPage, location, normalizedCollectionLimits, indeedPlan.pageBudgets, true, activeIndeedIndexes, walkPostedSinceFor('indeed'), alreadyReadBySource.indeed || null,
           // Listings still owed from before Indeed's date moved are opened whatever their date.
@@ -1817,12 +1828,14 @@ export function registerSearchHandlers(ctx) {
           titleScreenBySource.indeed || null,
           memberCtx.locations,
           recordSightings,
-          prefillBySource.indeed || null);
+          prefillBySource.indeed || null,
+          profileId));
         await afterSearchProviderResult('indeed', r);
         await assertSearchCurrent();
         // Observation of the session the scrape actually ran with — survives
-        // regardless of whether the scrape found any jobs (see BUG 3/4).
-        await syncIndeedSessionStatusFromScrape(r?.sessionDiagnostics, r?.warning);
+        // regardless of whether the scrape found any jobs (see BUG 3/4). Kept
+        // per folder: a regional folder's needs-login is that folder's only.
+        await syncIndeedSessionStatusFromScrape(r?.sessionDiagnostics, r?.warning, { profileId });
         const rawJobs = Array.isArray(r?.items) ? r.items : [];
         const gathered = r?.gathered ?? rawJobs.length;
         // Do not reapply a pre-window aggregate slice here.  The source-wide
@@ -1851,6 +1864,9 @@ export function registerSearchHandlers(ctx) {
         if (isJobOperationSupersededError(error)) throw error;
         indeedResult = { sourceId: 'indeed', jobs: [], error: error?.message || String(error) };
       }
+      return indeedResult;
+    };
+    const emitIndeedTerminal = (indeedResult) => {
       emitProgress({
         nodeId, sourceId: 'indeed',
         status: (indeedResult.error || indeedResult.warning?.severity === 'block') ? 'error' : 'done',
@@ -1858,7 +1874,6 @@ export function registerSearchHandlers(ctx) {
         warning: indeedResult.warning || null,
         completed: queryTotal, total: queryTotal,
       });
-      return indeedResult;
     };
 
     // A source result is terminal from the renderer's perspective. Normally
@@ -1871,6 +1886,22 @@ export function registerSearchHandlers(ctx) {
       const count = Array.isArray(res.data) ? res.data.length : 0;
       const total = sourceTaskIds[sourceId]?.length || 1;
       const blocked = res.warning?.severity === 'block';
+      emitManualSourceTerminal(sourceId, [{ result: res, tasks }], { count, total, blocked });
+    };
+    // The one terminal card event of a manual source. A source split over two
+    // hosts (Glassdoor .com and .ca) reports once, after both: blocked when
+    // either was, with every row counted and the blocked host's URLs to reopen.
+    // `entries` are { result, tasks } with the tasks that result's walk had (the
+    // scraper's query indexes count within those).
+    const emitManualSourceTerminal = (sourceId, entries, summary = null) => {
+      const list = entries.filter(entry => entry?.result);
+      const count = summary?.count ?? list.reduce((total, entry) => total + (Array.isArray(entry.result.data) ? entry.result.data.length : 0), 0);
+      const total = summary?.total ?? (sourceTaskIds[sourceId]?.length || 1);
+      const blocked = summary?.blocked ?? list.some(entry => entry.result.warning?.severity === 'block');
+      const res = list.find(entry => entry.result.warning?.severity === 'block')?.result
+        || list.find(entry => entry.result.warning)?.result
+        || list[0]?.result
+        || { id: `${sourceId}-0`, warning: null };
       // manualScraper resolves Glassdoor's textual location in-browser and
       // mutates task.url to append locId/locT immediately before navigation.
       // sourceFirstUrl/taskUrlById were initially copied before that mutation,
@@ -1879,9 +1910,11 @@ export function registerSearchHandlers(ctx) {
       // telemetry/index from the live task objects before emitting the warning.
       refreshManualSourceUrlIndex(tasks, sourceId, sourceFirstUrl, taskUrlById, res.id);
       if (blocked) {
-        const blockedUrls = orderedBlockedManualSourceUrls(
-          tasks, sourceId, res.executedQueries, res.detailBlock?.firstQuery, res.detailBlock?.firstQueryIndex,
-        );
+        const blockedUrls = list
+          .filter(entry => entry.result.warning?.severity === 'block')
+          .flatMap(entry => orderedBlockedManualSourceUrls(
+            entry.tasks, sourceId, entry.result.executedQueries, entry.result.detailBlock?.firstQuery, entry.result.detailBlock?.firstQueryIndex,
+          ));
         // The source card must open the actual blocked q2/q3 route, not q1.
         if (blockedUrls[0]) sourceFirstUrl[sourceId] = blockedUrls[0];
         sourceBlockedUrls[sourceId] = blockedUrls;
@@ -1897,10 +1930,10 @@ export function registerSearchHandlers(ctx) {
     };
 
     // Record a browser source's terminal status the MOMENT it finishes, instead
-    // of waiting for the post-gather loop far below. Indeed runs in its own
-    // browser folder beside the Google/ZipRecruiter/Glassdoor sequence, and each
-    // of those two lanes works one source at a time; a single source can hold
-    // its lane for a very long time (a challenge wait is unbounded by design),
+    // of waiting for the post-gather loop far below. Every browser source runs
+    // in its own folder beside the others (and may first wait for its site while
+    // another Coordinator scrapes it); a single source can hold its site for a
+    // very long time (a challenge wait is unbounded by design),
     // so a run that dies during
     // the gather used to leave every already-finished source at 'pending' — and
     // resume re-scrapes anything not marked 'done', discarding rows that are
@@ -1973,125 +2006,188 @@ export function registerSearchHandlers(ctx) {
     const runBrowserSourcesInOrder = async () => {
       noteMainStep('search:browser-phase');
       let indeedResult = null;
-      const manualResults = [];
-      resetManualSolveTracking();          // fresh per-run manual-solve flags
-      resetManualScraperDiagnostics();     // clear console/network ONCE for the whole gather
-      // The shared profile lock is already held here, so seeding must not
-      // re-acquire it. A failed seed is only a warning: the Indeed driver
-      // returns its own retryable warning when its folder is unusable.
-      if (browserOrder.includes('indeed')) {
-        try {
-          await ensurePlatformProfile('indeed', { sharedLockHeld: true });
-        } catch (error) {
-          logger.warn(`[Jobs] Could not prepare the Indeed browser profile: ${error?.message || error}`);
-        }
-      }
+      const manualResultsBySource = {};
+      // Fresh manual-solve flags for THIS run only: another Coordinator's run
+      // keeps its own (scrapeVerification.js keys them by run).
+      resetManualSolveTracking(activeRunId);
+      const sequentialBrowserSources = process.env.INFINITE_CANVAS_SEQUENTIAL_BROWSER_SOURCES === '1';
       const trioOrder = browserOrder.filter(sid => sid !== 'indeed');
+      // One group per site: site slot, then the site's own folder (prepared,
+      // then locked). Groups run at once with sibling abort (one branch failing
+      // stops the rest, like the outer gather), or one after another under the
+      // sequential setting. See createSiteGroupRunner.
+      const { runBranches, runIndeedHostGroups, withSiteSlotAndFolder } = createSiteGroupRunner({
+        signal: combinedSignal,
+        nodeId,
+        sequential: sequentialBrowserSources,
+        // Who holds a site slot, for the bug report and for another run's
+        // "Waiting for <site>" text. Ids only.
+        owner: () => ({ nodeId, runId: activeRunId, kind: 'coordinator' }),
+        onBranchFailure: (error) => {
+          if (!signal?.aborted && !pipelineAbort.signal.aborted) pipelineAbort.abort(error);
+        },
+        emitProgress,
+        prepareFolder: ensurePlatformProfileWaiting,
+        withFolderLock: withProfileLock,
+        sourceLabel: sourceId => JOB_SOURCE_DISPLAY_NAMES[sourceId] || sourceId,
+        logger,
+      });
+
       const runIndeedBranch = async () => {
         const sid = 'indeed';
-        await withProfileLock('indeed', async () => {
-          if (combinedSignal.aborted) return;
-          await assertSearchCurrent();
+        if (combinedSignal.aborted) return;
+        await assertSearchCurrent();
+        // Keep the dispatch ledger truthful too: an all-terminal Indeed
+        // recovery has no provider work and must not look like it launched.
+        const allIndeedQueriesTerminal = queries.length > 0
+          && queries.every((_query, index) => queryPlans?.indeed?.[index]?.terminal === true);
+        const plan = indeedRunPlan();
+        if (plan.indexes.length === 0) {
+          // An interrupted source can contain only already-terminal query slots.
+          // Do not wait for a site or launch Chrome just to rediscover them.
           await throwIfExactResumeSuperseded();
-          // Keep the dispatch ledger truthful too: an all-terminal Indeed
-          // recovery has no provider work and must not look like it launched.
-          const allIndeedQueriesTerminal = queries.length > 0
-            && queries.every((_query, index) => queryPlans?.indeed?.[index]?.terminal === true);
           if (!allIndeedQueriesTerminal) recordJobSourceDispatch(sid, activeRunId);
-          indeedResult = await runIndeed();
+          indeedResult = { sourceId: 'indeed', jobs: [], gathered: 0, terminalQueriesSkipped: true };
           await assertSearchCurrent();
-          await markGatheredSourceTerminal('indeed', indeedResult ? [indeedResult] : []);
-        }, combinedSignal, 'job Indeed browser-source phase');
-        // A run stopped before Indeed started has no outcome to learn from.
-        if (!indeedResult) return;
+          await markGatheredSourceTerminal('indeed', [indeedResult]);
+        } else {
+          // One walk per Indeed host, each on its own site slot and folder.
+          const hostGroups = groupIndeedPlanByHost(plan, indeedHostOfQuery);
+          if (hostGroups.length > 1) {
+            logger.info(`[Jobs][${nodeId}] Indeed: ${hostGroups.map(group => `${group.host} (${group.plan.indexes.length} quer${group.plan.indexes.length === 1 ? 'y' : 'ies'})`).join(', ')}`);
+          }
+          emitProgress({ nodeId, sourceId: 'indeed', status: 'searching', count: 0, completed: 0, total: queryTotal });
+          let dispatched = false;
+          // By default the hosts share one site slot and Cloudflare zone, so a
+          // block or throttle on one host leaves the rest to Continue instead
+          // of walking them (runIndeedHostGroups).
+          const hostResults = await runIndeedHostGroups(hostGroups, group => withSiteSlotAndFolder(
+            { sourceId: sid, host: group.host },
+            async ({ profileId, userDataDir }) => {
+              if (combinedSignal.aborted) return null;
+              await assertSearchCurrent();
+              await throwIfExactResumeSuperseded();
+              if (!dispatched) {
+                dispatched = true;
+                if (!allIndeedQueriesTerminal) recordJobSourceDispatch(sid, activeRunId);
+              }
+              // A folder that could not be prepared is passed as no folder: the
+              // driver then tries once more and returns its own retryable warning.
+              return runIndeed(group.plan, { host: group.host, profileId, userDataDir });
+            },
+          ));
+          const ran = hostResults.filter(Boolean);
+          // A run stopped before any Indeed host started has nothing to record.
+          if (ran.length === 0) return;
+          indeedResult = mergeIndeedHostResults(ran);
+          emitIndeedTerminal(indeedResult);
+          await assertSearchCurrent();
+          await markGatheredSourceTerminal('indeed', [indeedResult]);
+        }
         // Record this source's outcome for the NEXT run's order: did it require
         // user-operated verification? Indeed returns its native challenge for a
         // later Continue click, so mark that required handoff here before the
         // one per-run sample is persisted.
         if (indeedWarningRequiresManualVerification(indeedResult?.warning)) {
-          markManualSolveRequired(sid);
+          markManualSolveRequired(sid, activeRunId);
         }
-        recordVerificationOutcome(sid, wasManualSolveRequired(sid));
+        recordVerificationOutcome(sid, wasManualSolveRequired(sid, activeRunId));
       };
-      const runTrioBranch = async () => {
-        for (let i = 0; i < trioOrder.length; i++) {
-          if (combinedSignal.aborted) break;
-          const sid = trioOrder[i];
-          const sourceTasks = tasks.filter(t => t.sourceId === sid);
-          if (!sourceTasks.length) continue;
-          await assertSearchCurrent();
-          await throwIfExactResumeSuperseded();
-          recordJobSourceDispatch(sid, activeRunId);
-          const r = await scrapeManualSources(sourceTasks, onManualResult, combinedSignal, stageOnPage, {
-            resetDiagnostics: false, sourceIndexBase: i, sourceTotal: trioOrder.length,
-            // The manual browser sources were the only ones with no mid-flight
-            // progress channel: onManualResult fires once per finished task and
-            // stageOnPage only writes the crash-recovery sidecar, so a
-            // multi-minute Glassdoor walk delivered exactly one 'searching'
-            // event and then nothing. Indeed and LinkedIn already report this
-            // way; this closes the gap for the rest, and because emitProgress
-            // also restamps jobsTelemetry.pipeline.ts, it is what keeps the
-            // report's liveness clock ticking during a browser walk.
-            onActivity: (beat) => {
-              const activitySourceId = beat.sourceId || sid;
-              if (terminalManualSourceIds.has(activitySourceId)) return;
-              emitProgress({
-                nodeId,
-                sourceId: activitySourceId,
-                status: 'searching',
-                // Omitted (not zeroed) when the beat carries no total, so
-                // mergeSourceProgress keeps the last known count instead of
-                // blanking a card that already showed one.
-                ...(beat.count != null ? { count: beat.count } : {}),
-                // Finished queries: without this the card's "Search tasks"
-                // stayed at 0 of N until the whole source ended — a day-long
-                // Glassdoor walk read "0 of 8" with six queries done.
-                ...browserQueryProgress(beat, sourceTaskIds[activitySourceId]?.length),
-                detail: beat.status || null,
-                url: sourceFirstUrl[activitySourceId] || null,
-              });
-            },
-          });
-          await afterSearchProviderResult(sid, r);
-          // The saved status can outlive the cookies it describes; the walk
-          // just proved this profile is signed out.
-          const signInWall = r.find(row => row?.warning?.code === 'login-required')?.warning;
-          if (signInWall) await invalidatePlatformSessionStatus(sid, signInWall.evidence).catch(error => logger.warn(`[Jobs] Could not record ${sid} as signed out: ${error?.message || error}`));
-          await assertSearchCurrent();
-          manualResults.push(...r);
-          await markGatheredSourceTerminal(sid, r);
-          // Record this source's outcome for the NEXT run's order: did it
-          // require user-operated verification? Manual drivers mark while waiting.
-          recordVerificationOutcome(sid, wasManualSolveRequired(sid));
-        }
+
+      // One manual source (ZipRecruiter, Google, Glassdoor): one walk per host it
+      // opens, each on its own site slot and its own browser folder.
+      const runManualSourceBranch = async (sid, orderIndex) => {
+        if (combinedSignal.aborted) return;
+        const sourceTasks = tasks.filter(t => t.sourceId === sid);
+        if (!sourceTasks.length) return;
+        const hostGroups = groupTasksByHost(sid, sourceTasks);
+        const split = hostGroups.length > 1;
+        let dispatched = false;
+        const groupResults = await runBranches(hostGroups.map(group => () => withSiteSlotAndFolder(
+          { sourceId: sid, host: group.host, url: group.tasks[0]?.url || null },
+          async ({ profileId, userDataDir, profileError }) => {
+            if (combinedSignal.aborted) return null;
+            await assertSearchCurrent();
+            await throwIfExactResumeSuperseded();
+            if (!dispatched) {
+              dispatched = true;
+              recordJobSourceDispatch(sid, activeRunId);
+            }
+            // A split source reports its card once, after every host (below).
+            const onResult = split ? null : onManualResult;
+            if (profileError) {
+              // The folder could not be prepared: a retryable block for this
+              // source, never a failure of the whole run.
+              const busy = manualSourceProfileBusyResult(sid, `${profileLabel(profileId) || profileId} browser folder could not be prepared: ${profileError?.message || profileError}`);
+              onResult?.(busy);
+              return { tasks: group.tasks, results: [busy] };
+            }
+            const results = await scrapeManualSources(group.tasks, onResult, combinedSignal, stageOnPage, {
+              sourceIndexBase: orderIndex, sourceTotal: trioOrder.length,
+              // This walk's telemetry belongs to this run and site, and it
+              // scrapes in the site's own folder (prepared and locked above).
+              runId: activeRunId, nodeId, hostKey: `${sid}@${group.host}`, profileId, userDataDir,
+              // The manual browser sources were the only ones with no mid-flight
+              // progress channel: onManualResult fires once per finished task and
+              // stageOnPage only writes the crash-recovery sidecar, so a
+              // multi-minute Glassdoor walk delivered exactly one 'searching'
+              // event and then nothing. Indeed and LinkedIn already report this
+              // way; this closes the gap for the rest, and because emitProgress
+              // also restamps jobsTelemetry.pipeline.ts, it is what keeps the
+              // report's liveness clock ticking during a browser walk.
+              onActivity: (beat) => {
+                const activitySourceId = beat.sourceId || sid;
+                if (terminalManualSourceIds.has(activitySourceId)) return;
+                emitProgress({
+                  nodeId,
+                  sourceId: activitySourceId,
+                  status: 'searching',
+                  // Omitted (not zeroed) when the beat carries no total, so
+                  // mergeSourceProgress keeps the last known count instead of
+                  // blanking a card that already showed one.
+                  ...(beat.count != null ? { count: beat.count } : {}),
+                  // Finished queries: without this the card's "Search tasks"
+                  // stayed at 0 of N until the whole source ended — a day-long
+                  // Glassdoor walk read "0 of 8" with six queries done.
+                  ...browserQueryProgress(beat, sourceTaskIds[activitySourceId]?.length),
+                  detail: beat.status || null,
+                  url: sourceFirstUrl[activitySourceId] || null,
+                });
+              },
+            });
+            return { tasks: group.tasks, results };
+          },
+        )));
+        const ran = groupResults.filter(Boolean);
+        // A run stopped before this source started has nothing to record.
+        if (!dispatched || ran.length === 0) return;
+        const r = ran.flatMap(entry => entry.results);
+        if (split) emitManualSourceTerminal(sid, ran.flatMap(entry => entry.results.map(result => ({ result, tasks: entry.tasks }))));
+        await afterSearchProviderResult(sid, r);
+        // The saved status can outlive the cookies it describes; the walk
+        // just proved this profile is signed out.
+        const signInWall = r.find(row => row?.warning?.code === 'login-required')?.warning;
+        if (signInWall) await invalidatePlatformSessionStatus(sid, signInWall.evidence).catch(error => logger.warn(`[Jobs] Could not record ${sid} as signed out: ${error?.message || error}`));
+        await assertSearchCurrent();
+        manualResultsBySource[sid] = r;
+        await markGatheredSourceTerminal(sid, r);
+        // Record this source's outcome for the NEXT run's order: did it
+        // require user-operated verification? Manual drivers mark while waiting.
+        recordVerificationOutcome(sid, wasManualSolveRequired(sid, activeRunId));
       };
-      // One branch failing must stop its sibling (same rule as the outer
-      // gather) so neither keeps a browser open for a dead run.
-      const guardBranch = (branch) => branch().catch((error) => {
-        if (!signal?.aborted && !pipelineAbort.signal.aborted) pipelineAbort.abort(error);
-        throw error;
-      });
-      const sequentialBrowserSources = process.env.INFINITE_CANVAS_SEQUENTIAL_BROWSER_SOURCES === '1';
+
       const hasIndeed = browserOrder.includes('indeed');
-      if (sequentialBrowserSources) {
-        logger.info('[Jobs] Browser sources: sequential (INFINITE_CANVAS_SEQUENTIAL_BROWSER_SOURCES=1)');
-        const sequence = [];
-        if (hasIndeed && browserOrder[0] === 'indeed') sequence.push(runIndeedBranch);
-        if (trioOrder.length) sequence.push(runTrioBranch);
-        if (hasIndeed && browserOrder[0] !== 'indeed') sequence.push(runIndeedBranch);
-        for (const branch of sequence) await branch();
-      } else {
-        logger.info(hasIndeed
-          ? `[Jobs] Browser sources: Indeed in parallel with ${trioOrder.join(' → ') || 'no other browser source'}`
-          : `[Jobs] Browser sources: ${trioOrder.join(' → ') || 'none'} (Indeed not in this run)`);
-        const branches = [
-          hasIndeed ? guardBranch(runIndeedBranch) : null,
-          trioOrder.length ? guardBranch(runTrioBranch) : null,
-        ].filter(Boolean);
-        const settled = await Promise.allSettled(branches);
-        const rejected = settled.find(outcome => outcome.status === 'rejected');
-        if (rejected) throw rejected.reason;
-      }
+      // Sources in BROWSER_SCRAPE_ORDER (manual-verification-first); in the
+      // sequential setting this is the order they run in.
+      const sourceBranches = browserOrder.map(sid => (sid === 'indeed'
+        ? (hasIndeed ? runIndeedBranch : null)
+        : () => runManualSourceBranch(sid, trioOrder.indexOf(sid)))).filter(Boolean);
+      logger.info(sequentialBrowserSources
+        ? `[Jobs] Browser sources: sequential (INFINITE_CANVAS_SEQUENTIAL_BROWSER_SOURCES=1): ${browserOrder.join(' → ') || 'none'}`
+        : `[Jobs] Browser sources: ${browserOrder.join(', ') || 'none'} at once, one scrape per site across the app`);
+      await runBranches(sourceBranches);
+      // Manual results in the order the sources were planned, whatever order they finished in.
+      const manualResults = trioOrder.flatMap(sid => manualResultsBySource[sid] || []);
       return { manualResults, indeedResult };
     };
 
@@ -2149,8 +2245,27 @@ export function registerSearchHandlers(ctx) {
     // Dice's detail page read, with archived text standing in where every serving rule holds (a fault reads live).
     const enrichDiceWithArchive = async (rows) => {
       const { served, rest } = await archiveRun.serveHttpRows(rows, 'dice');
-      const read = rest.length > 0 ? await enrichDiceDescriptions(rest, combinedSignal) : [];
-      archiveRun.noteHttpRead('dice', rest, read);
+      // Dice's detail pages are the same site as its search API for the
+      // one-scrape-per-site rule (one key, one request-rate window), so the read
+      // holds Dice's site slot: two Coordinators never read Dice at once. Taken
+      // here, outside any other slot or folder lock.
+      const read = rest.length > 0
+        ? await withScrapeSlot(httpSourceSlotKey('dice'), () => enrichDiceDescriptions(rest, combinedSignal), {
+          signal: combinedSignal,
+          label: `job dice detail read (${nodeId || 'job'})`,
+          owner: { nodeId, runId: activeRunId, kind: 'coordinator' },
+          onWait: ({ holderOwner }) => logger.info(`[Jobs][${nodeId}] dice: detail read waiting for its site (held by ${holderOwner?.nodeId || 'another run'})`),
+        }).catch((error) => {
+          // Stopped while waiting: nothing was read, the same as a read the
+          // stop cut short before its first request.
+          if (combinedSignal.aborted && error?.name === 'AbortError') return [];
+          throw error;
+        })
+        : [];
+      // Mark the step: Dice runs beside the browser walk, and without its own
+      // mark a stall in the work below was reported after the last page save.
+      noteMainStep('search:dice-enrich');
+      await archiveRun.noteHttpRead('dice', rest, read);
       const out = [...served, ...read];
       Object.defineProperty(out, 'structurallyDroppedUrls', { value: [...(read.structurallyDroppedUrls || [])] });
       return out;
@@ -2169,6 +2284,7 @@ export function registerSearchHandlers(ctx) {
         open = screened.rows;
         found.verdictsByUrl = screened.verdicts;
         const enriched = open.length > 0 ? await enrichDiceWithArchive(open) : [];
+        noteMainStep('search:dice-stage');
         found.closedUrls = new Set(enriched.structurallyDroppedUrls || []);
         for (const job of enriched) if (job?.url) found.byUrl.set(job.url, job);
         if (!combinedSignal.aborted) {
@@ -2177,7 +2293,8 @@ export function registerSearchHandlers(ctx) {
         }
         // Saved the moment they are read (S7), so a resume reuses the text instead of
         // reading it again, and a later platform's copy of the same job is not opened (G1).
-        const described = filterJobsByDescriptionEvidence(enriched).jobs;
+        // In slices with a yield between them: one Dice read returns thousands of rows.
+        const described = (await filterJobsByDescriptionEvidenceInSlices(enriched)).jobs;
         if (canvasFilePath && described.length > 0 && !combinedSignal.aborted) {
           try {
             await assertSearchCurrent();
@@ -2259,7 +2376,7 @@ export function registerSearchHandlers(ctx) {
         [browserOut, httpResults] = [{ manualResults: [], indeedResult: null }, []];
       } else {
         gatherBranches = [
-          withFreshManualScraperTelemetry(runBrowserSourcesInOrder, combinedSignal),
+          withFreshManualScraperTelemetry(runBrowserSourcesInOrder, combinedSignal, { runId: activeRunId, nodeId }),
           runHttpSources(queries, event.sender, combinedSignal, nodeId, ageDays, location, runnableSourceScope, emitProgress, stageHttpSource, normalizedCollectionLimits, async () => {
             await assertSearchCurrent();
             await throwIfExactResumeSuperseded();
@@ -2275,6 +2392,8 @@ export function registerSearchHandlers(ctx) {
             // Each query's own location, eligibility and depth.
             pairs: { locations: memberCtx.locations, eligible: pairEligibility.eligible, pageLimits: memberCtx.pairPageLimits },
             onSightings: recordSightings,
+            // Each HTTP source fetches under its site slot, owned by this run.
+            slotOwner: { nodeId, runId: activeRunId, kind: 'coordinator' },
           }),
         ];
         [browserOut, httpResults] = await Promise.all(gatherBranches);
@@ -2413,11 +2532,13 @@ export function registerSearchHandlers(ctx) {
           sourceResults[sourceId].pagesWalked = Math.max(sourceResults[sourceId].pagesWalked, result.pagesWalked);
           if (result.stopReason) sourceResults[sourceId].stopReasons.add(result.stopReason);
         }
+        // A source walked on two hosts (Glassdoor .com and .ca) returns one
+        // result per host; their queries and outcomes add up.
         if (Array.isArray(result.executedQueries)) {
-          sourceResults[sourceId].executedQueries = result.executedQueries.slice(0, 20);
+          sourceResults[sourceId].executedQueries = [...(sourceResults[sourceId].executedQueries || []), ...result.executedQueries].slice(0, 20);
         }
         if (Array.isArray(result.revealOutcomes)) {
-          sourceResults[sourceId].revealOutcomes = result.revealOutcomes.slice(0, 20);
+          sourceResults[sourceId].revealOutcomes = [...(sourceResults[sourceId].revealOutcomes || []), ...result.revealOutcomes].slice(0, 20);
         }
         if (Array.isArray(result.walkGuards)) {
           sourceResults[sourceId].walkGuards = sanitizeWalkGuards([
@@ -2427,7 +2548,7 @@ export function registerSearchHandlers(ctx) {
         }
         if (result.googleApplyCapture) sourceResults[sourceId].googleApplyCapture = result.googleApplyCapture;
         if (result.pageShapeFailures > 0) sourceResults[sourceId].pageShapeFailures = (sourceResults[sourceId].pageShapeFailures || 0) + result.pageShapeFailures;
-        if (result.providerGathered != null) sourceResults[sourceId].providerGathered = result.providerGathered;
+        if (result.providerGathered != null) sourceResults[sourceId].providerGathered = (sourceResults[sourceId].providerGathered || 0) + result.providerGathered;
         // Dated cards the walker dropped for being outside the collection
         // window. They had a posted date, so the health check counts them.
         if (result.windowDropped != null) {
@@ -2933,7 +3054,9 @@ export function registerSearchHandlers(ctx) {
         retirePipeline('recovery-superseded', ownershipFailure.error);
         return { success: false, ...ownershipFailure };
       }
-      const providerState = await readRunState(canvasFilePath, Date.now(), { nodeId });
+      // Only the manifest and the staged row count are used here; the summary
+      // reader counts rows without building every row object.
+      const providerState = await readRunSummary(canvasFilePath, Date.now(), { nodeId });
       if (
         providerState?.manifest?.runId !== activeRunId
         || providerState.manifest.inputs?.nodeId !== nodeId
@@ -2956,7 +3079,7 @@ export function registerSearchHandlers(ctx) {
         success: true,
         providerPhaseOnly: true,
         runId: activeRunId,
-        gatheredCount: providerState.stagedJobs.length,
+        gatheredCount: providerState.stagedJobCount,
         scrapeWarnings,
         unfinishedSourceIds,
         hasUnfinishedSources: unfinishedSourceIds.length > 0,
@@ -3217,7 +3340,8 @@ export function registerSearchHandlers(ctx) {
       // failing the evidence validator with nothing to cite). The recovery seed
       // keeps the LAST staged copy per job, so these supersede the teaser rows.
       // Best-effort, like all staging.
-      const diceEnrichedRows = filterJobsByDescriptionEvidence(kept.filter(j => j.source === 'dice'))
+      // In slices with a yield between them, like the read itself (thousands of rows).
+      const diceEnrichedRows = (await filterJobsByDescriptionEvidenceInSlices(kept.filter(j => j.source === 'dice')))
         .jobs.filter(job => (diceTextLengthBefore.get(job.url) ?? 0) < diceTextLength(job));
       // An unsaved canvas has no staging sidecar (recordSourcePage is a no-op
       // there and returns nothing), so only a saved canvas re-stages.
@@ -3277,6 +3401,13 @@ export function registerSearchHandlers(ctx) {
         let noProgressStreak = 0;
         let lkBrowserUnavailableResult = null;
 
+        // LinkedIn's site slot is shared with every other run's LinkedIn walk and
+        // enrichment; while another one holds it, the card says so.
+        const linkedInSlotOptions = {
+          slotOwner: { nodeId, runId: activeRunId, kind: 'coordinator' },
+          onSlotWait: ({ holderOwner }) => emitProgress(siteWaitProgress({ nodeId, sourceId: 'linkedin', host: 'www.linkedin.com', holderOwner })),
+          onSlotGranted: () => emitProgress({ nodeId, sourceId: 'linkedin', status: 'searching', count: lkPool.length, warning: null }),
+        };
         for (let pass = 0; pass < MAX_PASSES; pass++) {
           const remaining = filterJobsByDescriptionEvidence(lkPool).dropped;
           if (remaining.length === 0) break;
@@ -3288,7 +3419,7 @@ export function registerSearchHandlers(ctx) {
           const passStartedAt = Date.now();
           await assertSearchCurrent();
           const { jobs: enriched, structuralDroppedKeys = [], loginWall, cancelled: lkCancelled = false, successCount = 0, attempted = remaining.length, contextRotations = 0, browserGen = null, browserAgeMs = null, noDesc = 0, noDescSoftBlock = 0, noDescGenuine = 0, evalErrors = 0, navErrors = 0, navErrorWall = false, navErrorClasses = {}, firstNavErrorNote = null, browserUnavailable = false, profileReserved = false, browserError = null, usedAuthenticated = false, authenticatedFallback = false } =
-            await enrichLinkedInDescriptionsLocked(remaining, combinedSignal, { preferAuthenticated: preferLinkedInAuthenticated });
+            await enrichLinkedInDescriptionsLocked(remaining, combinedSignal, { preferAuthenticated: preferLinkedInAuthenticated, ...linkedInSlotOptions });
           await assertSearchCurrent();
           if (lkCancelled || combinedSignal.aborted) await throwIfSearchAborted();
 
@@ -3388,6 +3519,10 @@ export function registerSearchHandlers(ctx) {
         }
         const lkResult = await readLinkedInRows(linkedinToRead, combinedSignal, {
           preferAuthenticated: preferLinkedInAuthenticated,
+          // LinkedIn's site slot is shared with every other run's LinkedIn walk.
+          slotOwner: { nodeId, runId: activeRunId, kind: 'coordinator' },
+          onSlotWait: ({ holderOwner }) => emitProgress(siteWaitProgress({ nodeId, sourceId: 'linkedin', host: 'www.linkedin.com', holderOwner })),
+          onSlotGranted: () => emitProgress({ nodeId, sourceId: 'linkedin', status: 'searching', activity: 'description-enrichment' }),
           onCheckpoint: stageLinkedInDescriptions,
           // Per-item beat so the card stops reading as a hang. Keep the
           // source/query counters at the one-source denominator stamped above;
@@ -3410,7 +3545,8 @@ export function registerSearchHandlers(ctx) {
           try { await stageLinkedInDescriptions(lkResult.uncheckpointedJobs); } catch (error) { logger.warn(`[Jobs][${nodeId}] LinkedIn descriptions read before the stop were not saved: ${error?.message || error}`); }
         }
         if (lkCancelled || combinedSignal.aborted) await throwIfSearchAborted();
-        archiveRun.noteHttpRead('linkedin', linkedinToRead, enriched);
+        noteMainStep('search:linkedin-enrich');
+        await archiveRun.noteHttpRead('linkedin', linkedinToRead, enriched);
         const enrichedByUrl = new Map([...linkedinServed, ...enriched].map(j => [j.url, j]));
         const structurallyDropped = new Set(structuralDroppedKeys);
         kept = kept.filter(j => !structurallyDropped.has(sourceJobKey(j)))
@@ -4295,7 +4431,7 @@ export function registerSearchHandlers(ctx) {
     const sourceWalkCompleteIds = [];
     if (canvasFilePath) {
       try {
-        const finalState = await readRunState(canvasFilePath, Date.now(), { nodeId });
+        const finalState = await readRunManifest(canvasFilePath, Date.now(), { nodeId });
         if (finalState?.manifest?.runId === activeRunId) {
           const sourceStatuses = {};
           for (const [id, source] of Object.entries(finalState.manifest.sources || {})) {
@@ -4535,7 +4671,7 @@ export function registerSearchHandlers(ctx) {
         // abort may not have arrived yet; the saved run says which it was.
         const pausedByUser = CHECKPOINT_PRESERVING_ABORT_CAUSES.has(signal?.reason?.cancelCause)
           || (!pipelineFailure && !signal?.aborted && canvasFilePath
-            && (await readRunState(canvasFilePath, Date.now(), { nodeId }).catch(() => null))?.manifest?.recoveryDisposition === 'manual');
+            && (await readRunManifest(canvasFilePath, Date.now(), { nodeId }).catch(() => null))?.manifest?.recoveryDisposition === 'manual');
         if (jobsTelemetry.pipeline === left) jobsTelemetry.pipeline = {
           ...left,
           phase: pausedByUser ? 'paused-by-user' : signal?.aborted ? 'aborted' : pipelineFailure ? 'failed' : 'superseded',

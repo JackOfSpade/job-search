@@ -45,7 +45,7 @@ import { FOLDER_FILES_TABLE } from './bigQueryTables.js';
 import { forgetBigQueryRecordSet, openBigQueryRecordSet, openedBigQueryRecordSets, releaseBigQueryRecordSet } from './bigQueryRecordSet.js';
 import { roleScreenVerdictRecordSetSpec } from './roleScreenVerdictRecordSet.js';
 import { createBigQueryReleaseProgress } from './bigQueryReleaseProgress.js';
-import { recordBigQueryTiming } from './bigQueryTimings.js';
+import { LOCK_WAIT_SHOWN_MS, recordBigQueryTiming } from './bigQueryTimings.js';
 
 const FOLDER_LOCK = { staleMs: 10 * 60 * 1000, timeoutMs: 10 * 60 * 1000 };
 export const TOMBSTONE_ENCODING = 'deleted';
@@ -434,14 +434,19 @@ function isStray(state) {
 
 /**
  * Open a folder for this process (see the header). Resolves to
- * { store, source: 'bigquery' | 'bigquery+stray' | 'bigquery+stray-kept' | 'disk' | 'shared', files }; throws when the
+ * { store, source: 'bigquery' | 'bigquery+stray' | 'bigquery+stray-kept' | 'disk' | 'shared', files, lockWaitMs }
+ * (lockWaitMs: how long it waited for the folder's lock before starting); throws when the
  * BigQuery read fails, so the caller never works on an empty stand-in.
  */
 export async function openBigQueryFolder(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, app = null, log = () => {} } = {}) {
   if (spec.lazy) return openLazyFolder(spec, { client, pid, isAlive, now, app, log });
   const { file, lock } = statePaths(spec);
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  // Time spent waiting for this folder's lock, kept apart (see openLazyFolder).
+  const asked = performance.now();
+  let lockWaitMs = 0;
   const result = await withCrossProcessLock(lock, async () => {
+    lockWaitMs = Math.round(performance.now() - asked);
     const state = await readState(file, spec);
     const others = liveLeases(state.leases, isAlive).filter(lease => lease.pid !== pid);
     let source;
@@ -540,6 +545,7 @@ export async function openBigQueryFolder(spec, { client, pid = process.pid, isAl
     if (strayCopyDone) await fs.promises.rm(strayCopyFile(file), { force: true });
     return { store: spec.store, source, files: Object.keys(state.manifest).length };
   }, FOLDER_LOCK);
+  result.lockWaitMs = lockWaitMs;
   opened.set(spec.store, spec);
   return result;
 }
@@ -843,7 +849,12 @@ export async function readBigQueryLazyFiles(spec, targets, { client, meta = null
     }
   }
   for (const [rel, sha, chain] of chains) {
-    let data = Buffer.alloc(0);
+    // One running hash over the pieces, read at each segment boundary, and one
+    // concat at the end: re-hashing (and re-copying) the whole prefix for every
+    // segment made a long chain cost k times the file, on the main thread.
+    const pieces = [];
+    let length = 0;
+    let hash = null;
     for (const rep of chain) {
       const parts = [];
       for (let index = 0; index < rep.chunkCount; index += 1) {
@@ -853,13 +864,21 @@ export async function readBigQueryLazyFiles(spec, targets, { client, meta = null
       const body = parts.join('');
       const piece = rep.encoding === 'base64' ? Buffer.from(body, 'base64') : Buffer.from(body, 'utf8');
       if (rep.base) {
-        if (data.length !== rep.offset) throw new Error(`BigQuery copy of ${spec.store}/${rel}: a segment starts at ${rep.offset}, not ${data.length}.`);
-        data = Buffer.concat([data, piece]);
-      } else data = piece;
-      if (sha256(data) !== rep.sha) throw new Error(`BigQuery copy of ${spec.store}/${rel} does not match its hash.`);
+        if (!hash || length !== rep.offset) throw new Error(`BigQuery copy of ${spec.store}/${rel}: a segment starts at ${rep.offset}, not ${length}.`);
+      } else {
+        pieces.length = 0;
+        length = 0;
+        hash = crypto.createHash('sha256');
+      }
+      pieces.push(piece);
+      length += piece.length;
+      hash.update(piece);
+      if (hash.copy().digest('hex') !== rep.sha) throw new Error(`BigQuery copy of ${spec.store}/${rel} does not match its hash.`);
     }
-    if (sha256(data) !== sha) throw new Error(`BigQuery copy of ${spec.store}/${rel} does not match its hash.`);
-    out.set(rel, data);
+    // chainFor ends every chain with the representation whose sha is `sha`, so
+    // the loop has already hashed the whole file against it; this only guards that.
+    if (chain[chain.length - 1]?.sha !== sha) throw new Error(`BigQuery copy of ${spec.store}/${rel} does not match its hash.`);
+    out.set(rel, pieces.length === 1 ? pieces[0] : Buffer.concat(pieces, length));
   }
   return out;
 }
@@ -1174,7 +1193,12 @@ async function openLazyFolder(spec, { client, pid, isAlive, now, app, log }) {
   const { file, lock } = statePaths(spec);
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
   let meta = null;
+  // Time spent waiting for this folder's lock (another app's or step's work on
+  // it), kept apart from the open itself for the bug report's BigQuery Timings.
+  const asked = performance.now();
+  let lockWaitMs = 0;
   const result = await withCrossProcessLock(lock, async () => {
+    lockWaitMs = Math.round(performance.now() - asked);
     const state = await readState(file, spec);
     const others = liveLeases(state.leases, isAlive).filter(lease => lease.pid !== pid);
     let source = 'shared';
@@ -1266,6 +1290,7 @@ async function openLazyFolder(spec, { client, pid, isAlive, now, app, log }) {
     await writeState(file, state);
     return { store: spec.store, source, files: Object.keys(state.manifest).length };
   }, FOLDER_LOCK);
+  result.lockWaitMs = lockWaitMs;
   viewCache.delete(spec.store);
   opened.set(spec.store, spec);
   if (meta) lazyMeta.set(spec.store, meta);
@@ -1528,14 +1553,14 @@ export async function forgetBigQueryFolder(spec) {
 
 /**
  * Open every folder at once; resolves once all are on disk (rejects if any fails).
- * `onTimed({ store, ms, source, ok })` hears how long each open took.
+ * `onTimed({ store, ms, source, lockWaitMs, ok })` hears how long each open took (lockWaitMs of it waiting for the folder's lock).
  */
 export async function openBigQueryFolders(specs, { onTimed = null, ...options } = {}) {
   const settled = await Promise.allSettled(specs.map(async (spec) => {
     const started = performance.now();
     try {
       const result = await openBigQueryFolder(spec, options);
-      onTimed?.({ store: spec.store, ms: performance.now() - started, source: result?.source });
+      onTimed?.({ store: spec.store, ms: performance.now() - started, source: result?.source, lockWaitMs: result?.lockWaitMs });
       return result;
     } catch (error) {
       onTimed?.({ store: spec.store, ms: performance.now() - started, ok: false });
@@ -1607,12 +1632,12 @@ export async function openJobAppBigQueryFolders({ sharedRoot, userData, client =
     // How long the first window waits, per store (bigQueryTimings.js, for the bug report).
     const started = performance.now();
     const parts = [];
-    const onTimed = part => parts.push({ ...part, ms: Math.round(part.ms) });
+    const onTimed = part => parts.push({ ...part, ms: Math.round(part.ms), ...(Number.isFinite(part.lockWaitMs) ? { lockWaitMs: Math.round(part.lockWaitMs) } : {}) });
     const timedSet = async (spec) => {
       const at = performance.now();
       try {
         const result = await openBigQueryRecordSet(spec, { client, app });
-        onTimed({ store: spec.store, ms: performance.now() - at, source: result?.source });
+        onTimed({ store: spec.store, ms: performance.now() - at, source: result?.source, lockWaitMs: result?.lockWaitMs });
         return result;
       } catch (error) {
         onTimed({ store: spec.store, ms: performance.now() - at, ok: false });
@@ -1630,8 +1655,9 @@ export async function openJobAppBigQueryFolders({ sharedRoot, userData, client =
       const failed = settled.find(result => result.status === 'rejected');
       if (failed) throw failed.reason;
       const [folders, ...sets] = settled.map(result => result.value);
-      for (const result of folders) log(`[bigquery] ${result.store}: opened from ${result.source} (${result.files} files)`);
-      for (const result of sets) log(`[bigquery] ${result.store}: opened from ${result.source} (${result.records} records)`);
+      const waited = result => (result.lockWaitMs >= LOCK_WAIT_SHOWN_MS ? `; waited ${Math.round(result.lockWaitMs)} ms for its lock first` : '');
+      for (const result of folders) log(`[bigquery] ${result.store}: opened from ${result.source} (${result.files} files${waited(result)})`);
+      for (const result of sets) log(`[bigquery] ${result.store}: opened from ${result.source} (${result.records} records${waited(result)})`);
       const ms = Math.round(performance.now() - started);
       recordBigQueryTiming({ kind: 'app-start', ms, parts });
       const slowest = [...parts].sort((a, b) => b.ms - a.ms)[0];

@@ -22,6 +22,60 @@ import {
   AUTO_SOLVE_MAX_IDLE_PRESSES, AUTO_SOLVE_MAX_NO_PROGRESS, AUTO_SOLVE_MAX_UNMEASURED_PRESSES, autoSolveNextAction,
 } from '../../../src/utils/autoSolvePolicy.js';
 import { isJobSourceWarningGating } from '../../../src/utils/jobSourceWarningPolicy.js';
+import { careerChangeReasonText, careerCompileReuseText, careerLastCompileText } from '../../../src/utils/jobCoordinatorCareer.js';
+
+const CAREER_STATES = new Set(['approved', 'compiling', 'failed']);
+
+/**
+ * The Coordinator's one career data, which every member uses: where it came
+ * from, which snapshot, and which members do not carry it. Digests and counts
+ * only; no file names or career text.
+ */
+export function coordinatorCareerLines(data, memberIds, byId) {
+  const career = data?.career && typeof data.career === 'object' ? data.career : null;
+  const lines = [];
+  if (!career) {
+    lines.push(`  - Career data: ${'career' in (data || {}) ? 'none on this Coordinator' : 'not recorded (saved before Coordinators held career data)'} · members use only the Coordinator's career data.`);
+  } else {
+    const status = CAREER_STATES.has(career.status) ? career.status : 'other';
+    const source = career.source === 'member' ? `taken from member \`${digest(career.sourceMemberId)}\`` : career.source === 'drop' ? 'files dropped on the Coordinator' : 'not recorded';
+    const fileCount = Number.isFinite(career.fileCount) ? career.fileCount : (Array.isArray(career.filePaths) ? career.filePaths.length : 0);
+    lines.push(`  - Career data: \`${status}\` · source ${source} · snapshot ${digest(career.snapshotId)} · files ${fileCount}.`);
+    const reasons = Array.isArray(career.lastChange?.reasons) ? career.lastChange.reasons : [];
+    if (reasons.length > 0) {
+      lines.push(`    - Last recompile cause: ${careerChangeReasonText(reasons)} (trigger \`${safeCode(career.lastChange?.trigger || 'unknown')}\`) · ${timestamp(career.lastChange?.at)}.`);
+    }
+    const reuse = career.lastCompileReuse || career.lastCompile?.reuse || null;
+    const unchanged = career.lastCompileProfileUnchanged === true || career.lastCompile?.profileUnchanged === true;
+    const compileText = [unchanged ? careerLastCompileText({ profileUnchanged: true }) : '', careerCompileReuseText(reuse)].filter(Boolean).join(' · ');
+    if (compileText) lines.push(`    - Last compile: ${compileText}.`);
+    const superseded = Number(career.supersededCompiles) || 0;
+    if (superseded > 0) lines.push(`    - Superseded compiles: ${superseded} (a newer source edit arrived mid-compile; nothing from them was kept).`);
+    if (career.pendingChange) {
+      lines.push(`    - Pending recompile (held while a search holds the career data): ${careerChangeReasonText(career.pendingChange.reasons) || 'change'} · since ${timestamp(career.pendingChange.at)}.`);
+    }
+    const pendingFiles = Number.isFinite(career.pendingReplacementFileCount) ? career.pendingReplacementFileCount
+      : (Array.isArray(career.pendingReplacement?.filePaths) ? career.pendingReplacement.filePaths.length : null);
+    if (pendingFiles != null) lines.push(`    - Pending replacement drop (applies when the search ends): ${pendingFiles} file(s).`);
+    if (career.sourcesMissing) lines.push('    - Every career source is deleted or removed from the canvas: runs are refused until new files are dropped.');
+    const removedCount = Number.isFinite(career.removedSourceCount) ? career.removedSourceCount : (Array.isArray(career.removedSources) ? career.removedSources.length : 0);
+    if (removedCount > 0) lines.push(`    - Last recompile left out ${removedCount} deleted or removed source(s).`);
+  }
+  const snapshotId = career?.status === 'approved' ? career.snapshotId : null;
+  if (snapshotId) {
+    const missing = memberIds.filter(memberId => byId.get(memberId)?.data?.careerSnapshotId !== snapshotId);
+    lines.push(`    - Members carrying it: ${memberIds.length - missing.length} of ${memberIds.length}${missing.length ? ` · not yet: ${missing.map(memberId => `\`${digest(memberId)}\``).join(', ')} (a run is refused until they do)` : ''}.`);
+  }
+  const replaced = Array.isArray(data?.careerReplaced) ? data.careerReplaced.slice(-8) : [];
+  for (const entry of replaced) {
+    if (entry?.reason === 'replaced-by-drop') {
+      lines.push(`    - Career data replaced by a new drop: snapshot ${digest(entry?.replacedSnapshotId)} (${safeCode(entry?.replacedStatus || 'unknown')}, kept in the career store) · ${timestamp(entry?.at)}.`);
+      continue;
+    }
+    lines.push(`    - Replaced member career data: member \`${digest(entry?.memberId)}\` had snapshot ${digest(entry?.replacedSnapshotId)}, now ${digest(entry?.keptSnapshotId)} · ${safeCode(entry?.reason || 'unknown')} · ${timestamp(entry?.at)}.`);
+  }
+  return lines;
+}
 
 /** The most stream records one report reads per Coordinator. */
 export const COORDINATOR_REPORT_MAX_STREAM_RECORDS = 40_000;
@@ -305,6 +359,7 @@ export function buildJobCoordinatorReport(nodes, edges, evidence = null, { now =
       ? ` · latest run paused per its listing stream (stage ${safeCode(pausedStatus.pausedStage || 'unknown')})`
       : '';
     lines.push(`- Coordinator \`${digest(node.id)}\` · hubState \`${safeCode(data.hubState || 'unknown')}\`${pausedNote} · members ${memberIds.length} · locked ${data.locked ? 'yes' : 'no'}.`);
+    lines.push(...coordinatorCareerLines(data, memberIds, byId));
     // A bounded read that never saw the latest run's start holds only the run's later records.
     const partialRun = Boolean(run && !run.error && run.truncated && run.runStartInWindow !== true);
     for (const memberId of memberIds) {

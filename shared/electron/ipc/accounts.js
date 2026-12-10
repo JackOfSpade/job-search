@@ -11,8 +11,9 @@ import {
   getJobLoginConfig,
   fetchHtmlClean,
   getLoginAutoCloseWaitReason,
-  hasPlatformAuthCookie,
   readPlatformAuthCookieState,
+  readAuthCookieStateThrough,
+  withProfileFolderBrowser,
   isNativeLoginSuccess,
   getStealthBrowserInfo,
   closeStealthBrowser,
@@ -21,7 +22,8 @@ import {
 import { detectAntiBotSignal } from './antiBotDetector.js';
 import { PLATFORM_AUTH_COOKIES, NATIVE_LOGIN_PLATFORMS, isLoginUrlPath, nativeLoginNeedsHttpReverify } from './browser/authWindows.js';
 import { tryGetStore } from './settings.js';
-import { withProfileLock, profileIdForPlatform, ensurePlatformProfile } from './platformProfiles.js';
+import { withProfileLock, profileIdForPlatform, ensurePlatformProfile, profileLabel, PLATFORM_FOLDER_ORDER } from './platformProfiles.js';
+import { getFolderLoginStatus, isRegionalLoginFolder, recordFolderLoginStatus } from './folderLoginStatus.js';
 import { withSharedProfileLock } from './sharedProfileLock.js';
 import { htmlToText } from 'html-to-text';
 import { runRollingWorkers } from '../../src/utils/handoffScheduler.js';
@@ -178,7 +180,12 @@ export function isLoginPageCopyAntiBot(antiBotCode, finalUrl) {
   return LOGIN_PAGE_COPY_ANTIBOT_CODES.has(String(antiBotCode || '')) && isLoginUrlPath(String(finalUrl || '').toLowerCase());
 }
 
-export async function verifyPlatformLogin(platformId, { signal = null } = {}) {
+// `host` picks the site's browser folder (ca.indeed.com -> its regional copy);
+// none means the platform's default site. A platform with its own folder
+// (ZipRecruiter, Google, Glassdoor) is checked through a short-lived Chrome on
+// that folder (`folderBrowser`, set by the recursive call below), never through
+// the shared singleton, which holds a different cookie jar.
+export async function verifyPlatformLogin(platformId, { signal = null, host = null, folderBrowser = null } = {}) {
   // Outer try/catch so any unforeseen exception (Chrome failed to launch,
   // module import error, network stack panic) becomes a verdict instead
   // of bubbling up. Without this, the open-login-window handler's catch
@@ -193,14 +200,15 @@ export async function verifyPlatformLogin(platformId, { signal = null } = {}) {
       trace: { target: null, aborted: true },
     });
     if (signal?.aborted) return abortedVerdict();
+    const profileId = profileIdForPlatform(platformId, host);
     // Indeed's login proof is the PPID cookie in Indeed's OWN browser folder —
     // the same cookie the scraper's preflight uses — so decide on that alone.
     // Fetching a page here would prove nothing (Indeed answers a headless fetch
     // with its anti-bot wall either way) and would only risk a false verdict.
-    if (profileIdForPlatform(platformId) === 'indeed') {
+    if (platformId === 'indeed') {
       const names = PLATFORM_AUTH_COOKIES[platformId] || [];
       const cookieLabel = names.length ? names.join(',') : 'PPID';
-      const { known, present } = await readPlatformAuthCookieState('indeed');
+      const { known, present } = await readPlatformAuthCookieState('indeed', { profileId });
       if (!known) {
         return {
           connected: false,
@@ -223,6 +231,23 @@ export async function verifyPlatformLogin(platformId, { signal = null } = {}) {
         trace: { target: 'indeed-profile-cookie', status: 'auth-cookie', authCookiePresent: false },
       };
     }
+    if (profileId !== 'shared' && !folderBrowser) {
+      const outcome = await withProfileFolderBrowser(profileId, `login-verify:${platformId}`, browser =>
+        verifyPlatformLogin(platformId, { signal, host, folderBrowser: browser }));
+      if (outcome.busy) {
+        return {
+          connected: false,
+          inconclusive: true,
+          reason: `Could not check ${platformId}'s browser folder (it is in use by an open window) — keeping prior status.`,
+          trace: { target: 'profile-folder', profileId, folderBusy: true },
+        };
+      }
+      return outcome.value;
+    }
+    // Cookies of the folder this check reads: its own Chrome when it has one.
+    const readCookieState = () => (folderBrowser
+      ? readAuthCookieStateThrough(folderBrowser, platformId)
+      : readPlatformAuthCookieState(platformId));
     const config = getJobLoginConfig(platformId);
     // Prefer verifyUrls / verifyUrl (universal logged-in pages like /my/account)
     // over sellerUrl. Some job boards split auth by host, so a profile URL can
@@ -242,7 +267,7 @@ export async function verifyPlatformLogin(platformId, { signal = null } = {}) {
     // auth cookie (PLATFORM_AUTH_COOKIES) is an immediate, render-safe signal:
     // present → connected; absent → fall through to the normal body/URL verify,
     // which correctly confirms the logged-out shell.
-    if (config?.verifyViaCookie && await hasPlatformAuthCookie(platformId)) {
+    if (config?.verifyViaCookie && (await readCookieState()).present) {
       if (signal?.aborted) return abortedVerdict();
       logger.info(`[Accounts] ${platformId} verified via auth cookie (SPA client-render-safe; body verify skipped)`);
       return {
@@ -270,7 +295,7 @@ export async function verifyPlatformLogin(platformId, { signal = null } = {}) {
       // reports a check it could not RUN as `false`, which would print the
       // flatly wrong "login did not persist locally" on a profile whose cookie
       // is sitting right there. An unrunnable check adds no annotation at all.
-      const { known, present } = await readPlatformAuthCookieState(platformId);
+      const { known, present } = await readCookieState();
       if (!known) return result;
       result.trace = { ...(result.trace || {}), authCookiePresent: present, authCookieNames: names };
       result.reason += present
@@ -293,6 +318,7 @@ export async function verifyPlatformLogin(platformId, { signal = null } = {}) {
           timeoutMs: config?.verifyTimeoutMs || SESSION_VERIFY_TIMEOUT_MS,
           waitForRenderMs: config?.verifyRenderWaitMs || 0,
           signal,
+          browser: folderBrowser,
         });
       } catch (e) {
         // We never got a readable page (the fetch threw — e.g. a `page.content()
@@ -568,7 +594,32 @@ export function buildTrustedNativeLoginVerdict(platformId, result) {
   };
 }
 
-async function completeLoginWindowVerification(platformId, result, { signal = null } = {}) {
+// Where a login verdict for `profileId`'s folder is kept: a regional folder's
+// in folderLoginStatus.js, every other folder's in the platform status cache.
+async function writeFolderOrPlatformStatus(platformId, profileId, connected, extras = {}) {
+  if (isRegionalLoginFolder(profileId)) {
+    recordFolderLoginStatus(profileId, { connected, reason: extras?.lastReason || null, source: 'login' });
+    return;
+  }
+  await writeStatusCache(platformId, connected, extras);
+}
+
+function priorFolderOrPlatformStatus(platformId, profileId) {
+  if (isRegionalLoginFolder(profileId)) return getFolderLoginStatus(profileId)?.connected === true;
+  return _statusCache[platformId]?.connected ?? false;
+}
+
+function folderLabel(profileId) {
+  return profileLabel(profileId) || profileId;
+}
+
+async function completeLoginWindowVerification(platformId, result, { signal = null, host = null } = {}) {
+  // The folder the window signed in to. A regional folder's verdict is kept on
+  // that folder only (folderLoginStatus.js); the platform's status describes
+  // its default folder.
+  const profileId = profileIdForPlatform(platformId, host);
+  const writeLoginStatus = (connected, extras) => writeFolderOrPlatformStatus(platformId, profileId, connected, extras);
+  const priorConnected = () => priorFolderOrPlatformStatus(platformId, profileId);
   if (isTrustedNativeLoginResult(platformId, result)) {
     const verdict = buildTrustedNativeLoginVerdict(platformId, result);
     // The landing page is not proof that the session reached the shared
@@ -589,7 +640,7 @@ async function completeLoginWindowVerification(platformId, result, { signal = nu
       // to exist, re-creating the profile-lock hang this whole change fixes.
       const stealthBefore = getStealthBrowserInfo();
       try {
-        const { known: authCookieKnown, present: authCookiePresent } = await readPlatformAuthCookieState(platformId);
+        const { known: authCookieKnown, present: authCookiePresent } = await readPlatformAuthCookieState(platformId, { profileId });
         // Only a check that actually RAN can revoke a confirmed native login. If
         // the read could not run (browser launch hiccup, profile still settling
         // after the native Chrome exit), saying "the login did not persist" would
@@ -606,12 +657,12 @@ async function completeLoginWindowVerification(platformId, result, { signal = nu
           // close, etc.); that keeps this a local-persistence-failure verdict
           // rather than the "connected: true" trap that produced the bug report
           // (Settings said Indeed connected while every scrape read logged out).
-          const profileLabel = profileIdForPlatform(platformId) === 'indeed'
-            ? "Indeed's browser folder"
-            : 'the shared browser profile';
+          const profileLabel = profileId === 'shared'
+            ? 'the shared browser profile'
+            : `the ${folderLabel(profileId)} browser folder`;
           const reason = `Native Chrome reached ${result.currentUrl}, but the ${authCookieNames.join(',')} cookie is absent from ${profileLabel} — the login did not persist locally.`;
           const trace = { ...verdict.trace, authCookiePresent: false, authCookieNames };
-          await writeStatusCache(platformId, false, { lastReason: reason, lastTrace: trace });
+          await writeLoginStatus(false, { lastReason: reason, lastTrace: trace });
           logger.warn(`[Accounts] ${platformId} native login reported success but left no cookie on disk: ${reason}`);
           return { ...(result || {}), connected: false, reason };
         } else {
@@ -655,29 +706,29 @@ async function completeLoginWindowVerification(platformId, result, { signal = nu
         }
       }
     }
-    await writeStatusCache(platformId, true, { lastReason: verdict.reason, lastTrace: verdict.trace });
+    await writeLoginStatus(true, { lastReason: verdict.reason, lastTrace: verdict.trace });
     logger.info(`[Accounts] ${platformId} native login verified: ${verdict.reason}`);
     return { ...(result || {}), connected: true, reason: verdict.reason };
   }
   if (isTrustedPuppeteerLoginResult(platformId, result)) {
     const verdict = buildTrustedPuppeteerLoginVerdict(platformId, result);
-    await writeStatusCache(platformId, true, { lastReason: verdict.reason, lastTrace: verdict.trace });
+    await writeLoginStatus(true, { lastReason: verdict.reason, lastTrace: verdict.trace });
     logger.info(`[Accounts] ${platformId} login auto-detected: ${verdict.reason}`);
     return { ...(result || {}), connected: true, reason: verdict.reason };
   }
 
-  const verdict = await verifyPlatformLogin(platformId, { signal });
+  const verdict = await verifyPlatformLogin(platformId, { signal, host });
   // An inconclusive verify (timed out / errored before reading the page)
   // right after the window closed is NOT proof the login failed — caching
   // not-connected here would bounce a just-logged-in user straight back to
   // "Log in". Keep the prior cached status instead (same rule as startup
   // verify) rather than overwriting a good session with a transient false.
   if (!verdict.connected && verdict.inconclusive) {
-    const prior = _statusCache[platformId]?.connected ?? false;
+    const prior = priorConnected();
     logger.warn(`[Accounts] ${platformId} post-login verify inconclusive (${verdict.reason}) — keeping prior status (${prior ? 'connected' : 'not connected'})`);
     return { ...(result || {}), connected: prior, reason: verdict.reason, inconclusive: true };
   }
-  await writeStatusCache(platformId, verdict.connected, { lastReason: verdict.reason, lastTrace: verdict.trace });
+  await writeLoginStatus(verdict.connected, { lastReason: verdict.reason, lastTrace: verdict.trace });
   if (!verdict.connected) {
     logger.info(`[Accounts] ${platformId} login window closed without successful login: ${verdict.reason}`);
   } else {
@@ -824,16 +875,20 @@ export async function verifyAllPlatforms({ notify = () => {} } = {}) {
   // across restarts instead of an empty cache → false "needs login" every launch.
   loadPersistedStatusCache();
 
-  // Indeed has its own Chrome profile folder, seeded once by copying the shared
-  // one. Do that FIRST, before getStealthBrowserInfo() is sampled below: seeding
-  // closes the singleton (no Chrome may hold browser-data while it is copied),
-  // and a seed that runs after the sample would be misattributed to this verify
-  // forever. A seed failure is a warning, never a startup failure — every
-  // platform keeps working, Indeed simply starts with an empty folder.
-  try {
-    await ensurePlatformProfile('indeed');
-  } catch (error) {
-    logger.warn(`[Accounts] Could not seed the Indeed browser profile (${error?.code || 'error'}): ${error?.message || error}`);
+  // Indeed, ZipRecruiter, Google and Glassdoor each have their own Chrome
+  // profile folder, seeded once by copying the shared one; their logins and
+  // login checks use that folder. Seed them FIRST, before getStealthBrowserInfo()
+  // is sampled below: seeding closes the singleton (no Chrome may hold
+  // browser-data while it is copied), and a seed that runs after the sample
+  // would be misattributed to this verify forever. A seed failure is a warning,
+  // never a startup failure — the platform simply starts with an empty folder
+  // (its check reads needs-login, or busy and keeps the prior status).
+  for (const platformFolderId of PLATFORM_FOLDER_ORDER) {
+    try {
+      await ensurePlatformProfile(platformFolderId);
+    } catch (error) {
+      logger.warn(`[Accounts] Could not seed the ${folderLabel(platformFolderId)} browser profile (${error?.code || 'error'}): ${error?.message || error}`);
+    }
   }
 
   // Startup verification uses short-lived pages in the retained singleton. It
@@ -1025,7 +1080,7 @@ export async function verifyAllPlatforms({ notify = () => {} } = {}) {
 // in flight, subsequent IPC calls await the same promise instead of
 // starting a new one. New flows only start once the prior one fully
 // settles (window closed + verify cached).
-const activeLoginFlows = new Map(); // platformId → Promise<verdict>
+const activeLoginFlows = new Map(); // platformId (a regional folder: its profile id) → Promise<verdict>
 
 /** A reset must wait for the user to finish any visible login flow. */
 export function getActiveLoginFlowInfo() {
@@ -1043,7 +1098,9 @@ export function getActiveLoginFlowInfo() {
  * against a simultaneous Settings login racing the same userDataDir — instead
  * of a second, divergent copy.
  */
-export async function runPlatformLoginFlow(platformId, sender, { signal = null } = {}) {
+// `host` picks the site's browser folder (ca.indeed.com signs in to Indeed's
+// regional copy); none means the platform's default site.
+export async function runPlatformLoginFlow(platformId, sender, { signal = null, host = null } = {}) {
   // Always open the login window — even when the cache says connected.
   // The cache-shortcut (re-verify silently, skip window) was removed because
   // stale cookies can make verifyPlatformLogin return a false positive,
@@ -1054,7 +1111,11 @@ export async function runPlatformLoginFlow(platformId, sender, { signal = null }
   // clicks no longer launch a second puppeteer process on the same
   // userDataDir, and a click during verify no longer races closeStealthBrowser
   // against the verify's in-flight page.goto.
-  const existing = activeLoginFlows.get(platformId);
+  const profileId = profileIdForPlatform(platformId, host);
+  // One flow per folder: two clicks for the same folder share one window, while
+  // a regional folder's login is a different window from the default one's.
+  const flowKey = isRegionalLoginFolder(profileId) ? profileId : platformId;
+  const existing = activeLoginFlows.get(flowKey);
   if (existing) {
     logger.info(`[Accounts] Login flow already in flight for ${platformId} — deduping click`);
     return await existing;
@@ -1062,9 +1123,9 @@ export async function runPlatformLoginFlow(platformId, sender, { signal = null }
 
   const runFlow = async () => {
     try {
-      const result = await openLoginWindow(platformId, sender, signal);
+      const result = await openLoginWindow(platformId, sender, signal, { host });
       if (signal?.aborted) throw signal.reason || Object.assign(new Error('Login window cancelled'), { name: 'AbortError' });
-      return await completeLoginWindowVerification(platformId, result, { signal });
+      return await completeLoginWindowVerification(platformId, result, { signal, host });
     } catch (error) {
       if (signal?.aborted || error?.name === 'AbortError') throw error;
       // Catch path: openLoginWindow itself blew up BEFORE any verification ran
@@ -1084,8 +1145,8 @@ export async function runPlatformLoginFlow(platformId, sender, { signal = null }
       const msg = error?.message || String(error);
       logger.error(`[Accounts] Login window failed for ${platformId}:`, msg);
       const trace = { error: msg, stack: error?.stack?.slice(0, 600), stage: 'openLoginWindow' };
-      const prior = _statusCache[platformId]?.connected ?? false;
-      await writeStatusCache(platformId, prior, { lastReason: msg, lastTrace: trace });
+      const prior = priorFolderOrPlatformStatus(platformId, profileId);
+      await writeFolderOrPlatformStatus(platformId, profileId, prior, { lastReason: msg, lastTrace: trace });
       return { connected: prior, reason: msg, error: msg, inconclusive: true };
     }
   };
@@ -1095,20 +1156,23 @@ export async function runPlatformLoginFlow(platformId, sender, { signal = null }
   // pending flow instead of queueing a duplicate Chrome window. Callers must
   // not wrap this helper in the same lock: doing so hides an already-pending
   // flow until after its first window has completed.
-  // The lock boundary is per PROFILE FOLDER, so the shared slot is taken
-  // exactly as before for every platform while Indeed takes its own — an Indeed
-  // login never waits behind, or blocks, a shared-profile scrape.
-  const flow = profileIdForPlatform(platformId) === 'shared'
+  // The lock boundary is per PROFILE FOLDER: LinkedIn, Dice and the
+  // marketplaces take the shared lock exactly as before, while a platform with
+  // its own folder (Indeed, ZipRecruiter, Google, Glassdoor, a regional copy)
+  // takes that folder's lock — its login never waits behind, or blocks, a
+  // scrape of another site. A login does not walk the site, so it takes no
+  // site slot.
+  const flow = profileId === 'shared'
     ? withSharedProfileLock(runFlow, signal, `accounts login:${platformId}`)
-    : withProfileLock(profileIdForPlatform(platformId), runFlow, signal, `accounts login:${platformId}`);
+    : withProfileLock(profileId, runFlow, signal, `accounts login:${platformId}`);
 
-  activeLoginFlows.set(platformId, flow);
+  activeLoginFlows.set(flowKey, flow);
   try {
     return await flow;
   } finally {
     // Always clear so the next genuine click (after this flow fully settles
     // — window closed AND verify resolved) starts a fresh flow.
-    activeLoginFlows.delete(platformId);
+    activeLoginFlows.delete(flowKey);
   }
 }
 

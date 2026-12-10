@@ -58,7 +58,7 @@ export const CODE_DEFINITIONS = {
 
   PERF: {
     label: 'Performance',
-    description: 'For lag, freezes and slowness: how long the window and the app process were blocked, which functions the app process was running while blocked, how its memory moved over the run, and how long undo steps and auto-saves took. Included automatically in FULL. Timings, memory sizes and code locations only; no canvas content, ids or paths.',
+    description: 'For lag, freezes and slowness: how long the window and the app process were blocked, which functions the app process was running while blocked, how its memory moved over the run, and how long undo steps and auto-saves took. Included automatically in FULL. Timings, memory sizes and code locations only; no canvas content, ids or paths (a step names the module it ran for only as a one-way digest).',
     logFilter: line => /viewport changed|node resized|save|undo|redo|canvas load|expanded|collapsed|\[Hang\]|\[Memory\]/i.test(line),
     excludeSections: HEAVY_DUMP_SECTIONS,
   },
@@ -450,6 +450,13 @@ export const CODE_DEFINITIONS = {
     description: 'Job Search Coordinator audit — each Coordinator\'s members, per-member platform cooldown plan, settings-drop and role-screen counts for the latest run, saved last-run savings, and listing-stream status. Counts and fixed codes only; module ids are one-way digests. Included in FULL.',
     logFilter: line => /\[JobCoordinator\]|\[JobSearch\]|\[Jobs\]|coordinator|job.?run|scrape|collection/i.test(line),
     excludeSections: ['drawings', 'nodeInternals', 'imageState', 'mediaState', 'sessionTraces', 'jobAuditDetail'],
+  },
+
+  SCRAPESLOTS: {
+    label: 'Scrape Slots & Browser Folders',
+    description: 'For a Coordinator that waits and never scrapes, or two Coordinators that should run together but do not: every busy site slot (which Coordinator and run holds it, how long it was held and waited for, how many wait behind it) and every browser folder (on disk, seeded, reserved, lock holder and queue). Included automatically in FULL (and in JOBS and COORDINATOR reports). Slot keys, fixed labels, durations and one-way id digests only; no paths, URLs or listing text.',
+    logFilter: line => /\[Jobs\]|\[JobCoordinator\]|waiting for|scrape slot|profile lock|BrowserScraper|StealthBrowser/i.test(line),
+    excludeSections: HEAVY_DUMP_SECTIONS,
   },
 
   JOBRESOLVE: {

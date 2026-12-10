@@ -5,8 +5,9 @@ import { ALL_SOURCE_IDS } from './sourceRules.js';
 import { sanitizePageTitleScreenReceipt } from './pageTitleScreen.js';
 import { normalizeCareerSnapshotIdentifier } from './analysisStore.js';
 import { jobAnalysisOperationAuthorityReceipt } from '../jobAnalysisOperationAuthorityStore.js';
-import { readRunState, providerGatheredAtForManifest } from '../jobRunStaging.js';
+import { readRunManifest, providerGatheredAtForManifest } from '../jobRunStaging.js';
 import { invalidatePlatformSessionStatus, writeStatusCache } from '../accounts.js';
+import { isRegionalLoginFolder, recordFolderLoginStatus } from '../folderLoginStatus.js';
 
 export const MAX_SOURCE_RUN_HISTORY_PER_SOURCE = 3;
 
@@ -745,8 +746,9 @@ export function sourceRunHistorySummary(sourceId, runId, now = Date.now()) {
 // diagnostics distinguish queued time from provider work without retaining
 // query, location, URL, or arbitrary progress text.
 export function recordJobSourceDispatch(sourceId, jobRunId = null) {
-  // Browser work is serialized, so a cancelled loop can otherwise wake up
-  // after its successor has installed replacement telemetry. An explicitly
+  // A source can wait a long time for its site (another Coordinator scraping
+  // it), so a cancelled run can otherwise wake up after its successor on this
+  // node has installed replacement telemetry. An explicitly
   // scoped dispatch must belong to the currently live run; never let an old
   // loop append (or evict) history in that replacement record.
   const activeRunId = jobsTelemetry.pipeline?.runId;
@@ -1197,7 +1199,7 @@ export async function jobSourceActionAuthorization(canvasFilePath, nodeId, jobRu
       reason: 'unsaved-canvas',
     };
   }
-  const state = await readRunState(canvasFilePath, Date.now(), { nodeId });
+  const state = await readRunManifest(canvasFilePath, Date.now(), { nodeId });
   const ownsRun = !!state?.manifest
     && state.manifest.runId === jobRunId
     && state.manifest.inputs?.nodeId === nodeId;
@@ -1449,14 +1451,31 @@ export async function invalidateIndeedSessionIfNeedsLogin(warning) {
   // The scrape just disproved the session, so a login this process watched
   // finish moments ago no longer describes the profile. The cache invalidation
   // and the dedupe stamp must move together — see forgetIndeedLoginConfirmation.
-  forgetIndeedLoginConfirmation('an Indeed scrape returned needs-login');
+  // Only the default folder's stamp: a regional folder keeps its own copy.
+  forgetIndeedLoginConfirmation('an Indeed scrape returned needs-login', 'indeed');
 }
 
-export async function syncIndeedSessionStatusFromScrape(sessionDiagnostics, warning, { telemetryOwnership = null } = {}) {
+/**
+ * `profileId` is the browser folder the scrape ran in. A regional folder
+ * ('indeed@ca.indeed.com') records its verdict on that folder only
+ * (folderLoginStatus.js): its needs-login never flips Indeed's account status,
+ * and its authenticated preflight never vouches for the default folder.
+ */
+export async function syncIndeedSessionStatusFromScrape(sessionDiagnostics, warning, { telemetryOwnership = null, profileId = 'indeed' } = {}) {
   // The account-status cache describes the real shared browser profile and is
   // useful even for a durable recovery owned by another canvas. Only the
   // process-global diagnostic stamp is ownership-fenced.
   stampIndeedSessionTelemetry(sessionDiagnostics, telemetryOwnership);
+  if (isRegionalLoginFolder(profileId)) {
+    if (warning?.code === 'needs-login') {
+      recordFolderLoginStatus(profileId, { connected: false, reason: warning.evidence || 'Indeed scrape returned needs-login.', source: 'scrape' });
+      forgetIndeedLoginConfirmation('an Indeed scrape in this folder returned needs-login', profileId);
+      return;
+    }
+    const freshRegional = authenticatedIndeedScrapeStatus(sessionDiagnostics, warning);
+    if (freshRegional) recordFolderLoginStatus(profileId, { connected: true, reason: freshRegional.lastReason, source: 'scrape' });
+    return;
+  }
   if (warning?.code === 'needs-login') {
     await invalidateIndeedSessionIfNeedsLogin(warning);
     return;

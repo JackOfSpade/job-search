@@ -1341,12 +1341,86 @@ function coordinatorManifestInputs({ members, queryLocations, queryCountries, qu
   };
 }
 
+// What a fresh run carried in from earlier blocked runs (queries they finished,
+// listings they read or still owe). Saved with the run so a Resume of this same
+// run skips and opens exactly what its first launch did: the staging ledger
+// only knows the pages this run walked, never the work it chose to skip.
+const MAX_CARRIED_SOURCES = 25;
+const MAX_CARRIED_ITEMS = 6000;
+const MAX_CARRIED_ITEM_LENGTH = 400;
+// Total text the saved copy may hold. The manifest is rewritten on every page
+// save, read by every peek poll, and the bug report reads it only up to 512 KB,
+// so a Coordinator with several members' read lists must not grow it past that.
+// Filled in order of what a Resume most needs (finished queries, owed listings,
+// shared read listings, then each member's reads), newest items first; what does
+// not fit is left out and marked `truncated`, and that part is simply opened again.
+const MAX_CARRIED_TOTAL_CHARS = 256 * 1024;
+
+function sanitizeCarriedListsBySource(value, budget) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  let sources = 0;
+  for (const [sourceId, list] of Object.entries(value)) {
+    if (sources >= MAX_CARRIED_SOURCES) break;
+    const id = manifestText(sourceId, 40);
+    if (!id || !Array.isArray(list)) continue;
+    const unique = [...new Set(list.filter(item => typeof item === 'string' && item && item.length <= MAX_CARRIED_ITEM_LENGTH))]
+      .slice(-MAX_CARRIED_ITEMS);
+    // Newest last in every carried list; keep the newest that fit the budget.
+    let keep = 0;
+    for (let index = unique.length - 1; index >= 0; index -= 1) {
+      const cost = unique[index].length + 3;
+      if (cost > budget.left) { budget.truncated = true; break; }
+      budget.left -= cost;
+      keep += 1;
+    }
+    const items = keep > 0 ? unique.slice(unique.length - keep) : [];
+    if (items.length === 0) continue;
+    out[id] = items;
+    sources += 1;
+  }
+  return sources > 0 ? out : null;
+}
+
+/**
+ * Bounded copy of a fresh run's carried inputs for its manifest, or null when
+ * it carried nothing. Shape: { sourceFinishedQueries, sourceReadKeys,
+ * sourceOwedKeys, memberReadKeys, truncated? }, each a source → text list map
+ * (member read keys are keyed by member id first); an empty part is left out.
+ * `truncated: true` says the total budget left some of the carry out.
+ */
+export function sanitizeCarriedRunInputs(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  const budget = { left: MAX_CARRIED_TOTAL_CHARS, truncated: false };
+  for (const field of ['sourceFinishedQueries', 'sourceOwedKeys', 'sourceReadKeys']) {
+    const lists = sanitizeCarriedListsBySource(value[field], budget);
+    if (lists) out[field] = lists;
+  }
+  if (value.memberReadKeys && typeof value.memberReadKeys === 'object' && !Array.isArray(value.memberReadKeys)) {
+    const members = {};
+    let count = 0;
+    for (const [memberId, bySource] of Object.entries(value.memberReadKeys)) {
+      if (count >= MAX_MANIFEST_MEMBERS) break;
+      const id = manifestText(memberId, 300);
+      const lists = id ? sanitizeCarriedListsBySource(bySource, budget) : null;
+      if (!lists) continue;
+      members[id] = lists;
+      count += 1;
+    }
+    if (count > 0) out.memberReadKeys = members;
+  }
+  if (Object.keys(out).length === 0) return null;
+  if (budget.truncated) out.truncated = true;
+  return out;
+}
+
 /**
  * Begin a run: write a fresh manifest (stage='searching') and truncate any prior
  * staging file. `runId`/`startedAt` are passed in (callers stamp time, since the
  * test runner forbids Date.now()). Returns the manifest, or null if no canvas.
  */
-async function startRunRaw(canvasFilePath, { runId, startedAt, queries = [], profileFingerprint = null, careerSnapshotId = null, jobPreferences = '', jobPreferencePlan = null, canonicalLocation = '', searchWindow = null, sourceSearchWindows = null, maxAgeDays = null, collectionLimits = null, nodeId = null, sourceIds = [], operationAuthority = null, members = null, queryLocations = null, queryCountries = null, queryMembers = null, memberSnapshotIds = null, __testOnlyAllowUnpinned = false }) {
+async function startRunRaw(canvasFilePath, { runId, startedAt, queries = [], profileFingerprint = null, careerSnapshotId = null, jobPreferences = '', jobPreferencePlan = null, canonicalLocation = '', searchWindow = null, sourceSearchWindows = null, maxAgeDays = null, collectionLimits = null, nodeId = null, sourceIds = [], operationAuthority = null, members = null, queryLocations = null, queryCountries = null, queryMembers = null, memberSnapshotIds = null, carriedInputs = null, __testOnlyAllowUnpinned = false }) {
   const ownerNodeId = normalizeNodeId(nodeId);
   const files = runFilesForCanvas(canvasFilePath, ownerNodeId);
   if (!files) return null;
@@ -1362,6 +1436,7 @@ async function startRunRaw(canvasFilePath, { runId, startedAt, queries = [], pro
   }
   const sources = {};
   for (const id of sourceIds) sources[id] = { status: 'pending', queries: {} };
+  const carriedRunInputs = sanitizeCarriedRunInputs(carriedInputs);
   const manifest = {
     version: MANIFEST_VERSION,
     runId, startedAt, lastUpdated: startedAt,
@@ -1385,6 +1460,8 @@ async function startRunRaw(canvasFilePath, { runId, startedAt, queries = [], pro
       // and the index-aligned (query, location) pairs, so a resume uses them
       // as they were when the run began.
       ...coordinatorManifestInputs({ members, queryLocations, queryCountries, queryMembers, memberSnapshotIds }),
+      // Only when the run carried something in (see sanitizeCarriedRunInputs).
+      ...(carriedRunInputs ? { carriedInputs: carriedRunInputs } : {}),
     },
     sources,
   };
@@ -2274,6 +2351,24 @@ async function readRunSummaryRaw(canvasFilePath, now = null, nodeIdOrOptions = n
 }
 
 /**
+ * Same as readRunStateRaw minus `stagedJobs`: for callers that only use the
+ * manifest (pause, telemetry, analysis evidence). It never opens the staging
+ * ledger, so pausing a run with a large ledger does not parse every row on
+ * the main process just to throw the rows away.
+ */
+async function readRunManifestRaw(canvasFilePath, now = null, nodeIdOrOptions = null) {
+  const located = await locateRun(canvasFilePath, nodeIdOrOptions);
+  const { manifest } = located;
+  if (!manifest) return null;
+  const incomplete = true;
+  const ageMs = (typeof now === 'number' && typeof manifest.lastUpdated === 'number')
+    ? now - manifest.lastUpdated
+    : null;
+  const recent = ageMs == null ? true : ageMs <= RESUMABLE_MAX_AGE_MS;
+  return { manifest, incomplete, ageMs, resumable: incomplete && recent, legacy: located.legacy === true };
+}
+
+/**
  * Return an index-aligned resume plan for every exact query. `durable` is
  * intentionally separate from `startPage`: an unstarted query falls back to
  * page 1, while a Google one-view query whose page 1 is durable must be
@@ -2536,5 +2631,6 @@ export const finishRunWithSavedListings = recoveryBound(finishRunWithSavedListin
 export const readStagedJobs = recoveryBound(readStagedJobsRaw);
 export const readRunState = recoveryBound(readRunStateRaw);
 export const readRunSummary = recoveryBound(readRunSummaryRaw);
+export const readRunManifest = recoveryBound(readRunManifestRaw);
 export const clearRunWithResult = recoveryBound(clearRunWithResultRaw);
 export const completeRunWithReceipt = recoveryBound(completeRunWithReceiptRaw);

@@ -35,6 +35,7 @@ import {
   canAttemptJobSourceResolve, hardBlockRetryWaitMs, isJobSourceWarningGating,
   isTimedRetrySourceWarning, jobSourceWarningAction,
 } from './jobSourceWarningPolicy.js';
+import { jobSourceSiteKey } from './jobSourceSite.js';
 
 export const AUTO_SOLVE_MAX_TIMED_WAIT_MS = 60 * 60 * 1000;
 // Presses in a row that made no progress before the source is left for the person.
@@ -228,9 +229,18 @@ export function autoSolvePressHistory(previous, { outcome, detail = {}, after = 
   return [...(Array.isArray(previous) ? previous : []), entry].slice(-AUTO_SOLVE_HISTORY_LIMIT);
 }
 
-/** Lane a source's Solve runs in: Indeed has its own browser folder. */
-export function autoSolveLaneForSource(sourceId) {
-  return sourceId === 'indeed' ? 'indeed' : 'shared';
+/**
+ * The Auto-Solve lane a source's presses run in: its job site,
+ * '<sourceId>@<host>' (the host of its blocked URL when that is on the
+ * platform's own site, such as ca.indeed.com; else the platform's default
+ * host). Each site gets its own lane, so different sites are solved at the
+ * same time, and within a site one press at a time. The card's own Solve
+ * takes the matching site lane in the renderer queue, so two Coordinators'
+ * Auto-Solves take turns on one site; the main process allows one scrape per
+ * site and keeps sources that still share a browser folder in turn.
+ */
+export function autoSolveLaneForSource(sourceId, ...urlsOrHosts) {
+  return jobSourceSiteKey(sourceId, ...urlsOrHosts);
 }
 
 /**

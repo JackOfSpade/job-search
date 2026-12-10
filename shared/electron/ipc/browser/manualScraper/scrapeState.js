@@ -38,11 +38,15 @@ export const manualScraperTelemetry = {
   // the singleton-derived "scrape browser" line in a bug report reads "not
   // running" while this one is very much running on the same profile.
   browser: null,
-  // Per-source slots, keyed by sourceId: { active, paused, beat, inFlight,
-  // browser, consoleLogs, networkErrors }. A scrape call identifies its source
-  // (see runInScrapeCall / setScrapeCallSource), and every per-source write lands
-  // here as well as on the flat field above, so two platforms scraping at once
-  // cannot see each other's pause, beat, in-flight marker, browser or buffers.
+  // Per-source slots: { active, paused, beat, inFlight, browser, consoleLogs,
+  // networkErrors } plus who they belong to (sourceId, runId, nodeId, host). A
+  // scrape call identifies its source (see runInScrapeCall / setScrapeCallSource),
+  // and every per-source write lands here as well as on the flat field above, so
+  // two platforms scraping at once cannot see each other's pause, beat, in-flight
+  // marker, browser or buffers.
+  // Keyed by scrapeScopeKey: the plain sourceId outside a job run (direct callers,
+  // tests), or '<runId>|<sourceId>@<host>' inside one, so two Coordinators'
+  // runs of the same platform, or two hosts of one platform, never share a slot.
   // The flat fields keep their meaning for a single sequential run.
   sources: {},
   // Fallback source id for writes made OUTSIDE a scrape call: the last sourceId
@@ -54,6 +58,7 @@ export const manualScraperTelemetry = {
   // detail pages because Cloudflare served a verification check on 9 of them, and
   // the only way to see that was counting individual log lines by hand. Counts
   // and durations only — no URL, no job title. Reset per source at source start.
+  // Keyed like `sources` (scrapeScopeKey).
   pace: {},
 };
 
@@ -69,10 +74,21 @@ export const activitySinkState = { sink: null, lastEmitAt: 0, lastEmitKey: null 
 // overwrite.
 const scrapeCallStorage = new AsyncLocalStorage();
 
-/** Run `fn` inside a scrape-call store; absent fields take the defaults. */
+/**
+ * Run `fn` inside a scrape-call store; absent fields take the defaults.
+ *
+ * A job run passes `runId` and `nodeId` (and `hostKey`, '<sourceId>@<host>',
+ * for a call that scrapes one site). Everything the call writes per source is
+ * then kept under that run and site, so a second Coordinator's run of the same
+ * platform never reads or resets this one's state. Without a runId the call
+ * keeps the plain per-source keys, as direct callers and tests always had.
+ */
 export function runInScrapeCall(store, fn) {
   const callStore = {
     sourceId: null,
+    runId: null,
+    nodeId: null,
+    hostKey: null,
     sink: null,
     sinkLastEmitAt: 0,
     sinkLastEmitKey: null,
@@ -107,12 +123,51 @@ export function effectiveSourceId() {
   return manualScraperTelemetry.currentSourceId || null;
 }
 
-/** The slot for `sourceId`, created on first write; null for a falsy id. */
-export function sourceSlot(sourceId) {
+// The host part of a call's hostKey ('glassdoor@www.glassdoor.ca' ->
+// 'www.glassdoor.ca') when the key belongs to `sourceId`; null otherwise.
+function callHostFor(call, sourceId) {
+  const hostKey = typeof call?.hostKey === 'string' ? call.hostKey : '';
+  const at = hostKey.indexOf('@');
+  if (at <= 0 || hostKey.slice(0, at) !== sourceId) return null;
+  return hostKey.slice(at + 1) || null;
+}
+
+/**
+ * The key a source's per-run state lives under (slots, pace, challenge-loop
+ * memory). Outside a job run it is the plain sourceId. Inside a call that
+ * carries a runId it is '<runId>|<sourceId>@<host>' (host when the call names
+ * one for this source, else just '<runId>|<sourceId>'). Null for a falsy id.
+ */
+export function scrapeScopeKey(sourceId, call = currentScrapeCall()) {
   if (!sourceId) return null;
+  const id = String(sourceId);
+  if (!call?.runId) return id;
+  const host = callHostFor(call, id);
+  return `${call.runId}|${host ? `${id}@${host}` : id}`;
+}
+
+/** Who a scope key belongs to: { sourceId, runId, nodeId, host } from the current call. */
+export function scrapeScopeIdentity(sourceId, call = currentScrapeCall()) {
+  return {
+    sourceId: sourceId ? String(sourceId) : null,
+    runId: call?.runId || null,
+    nodeId: call?.nodeId || null,
+    host: call?.runId ? callHostFor(call, sourceId ? String(sourceId) : '') : null,
+  };
+}
+
+/**
+ * The slot for `sourceId` in the current call's scope (see scrapeScopeKey),
+ * created on first write; null for a falsy id.
+ */
+export function sourceSlot(sourceId) {
+  const key = scrapeScopeKey(sourceId);
+  if (!key) return null;
   const sources = manualScraperTelemetry.sources;
-  if (!sources[sourceId]) {
-    sources[sourceId] = {
+  if (!sources[key]) {
+    sources[key] = {
+      ...scrapeScopeIdentity(sourceId),
+      createdAt: Date.now(),
       active: null,
       paused: false,
       beat: null,
@@ -122,5 +177,5 @@ export function sourceSlot(sourceId) {
       networkErrors: [],
     };
   }
-  return sources[sourceId];
+  return sources[key];
 }

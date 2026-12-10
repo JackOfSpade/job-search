@@ -437,7 +437,11 @@ function raiseCounters(state, built) {
 export async function openBigQueryRecordSet(spec, { client, pid = process.pid, isAlive = alive, now = Date.now, app = null } = {}) {
   const { file, lock } = statePaths(spec);
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  // Time spent waiting for this set's lock, kept apart for the bug report's BigQuery Timings.
+  const asked = performance.now();
+  let lockWaitMs = 0;
   const result = await withCrossProcessLock(lock, async () => {
+    lockWaitMs = Math.round(performance.now() - asked);
     const state = await readState(file, spec);
     const others = liveLeases(state.leases, isAlive).filter(lease => lease.pid !== pid);
     let source;
@@ -493,6 +497,7 @@ export async function openBigQueryRecordSet(spec, { client, pid = process.pid, i
     await writeState(file, state);
     return { store: spec.store, scope: scopeOf(spec), source, records: count };
   }, STATE_LOCK);
+  result.lockWaitMs = lockWaitMs;
   opened.set(setKey(spec), spec);
   return result;
 }

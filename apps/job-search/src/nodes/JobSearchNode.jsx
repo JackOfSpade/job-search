@@ -119,6 +119,8 @@ import {
   
   sourcesWithoutDateProgress, coolingCareerSnapshotIds, sourceCoverageCareerStampPatch, careerCooldownComparisonPatch } from '../../../../shared/src/utils/jobSearchSourceCoverage';
 import { getMemberCoordinatorId } from '../../../../shared/src/utils/jobCoordinatorTopology';
+import { assignCoordinatorRibbonColors, matchTabColor } from '../../../../shared/src/utils/matchTabs';
+import { MatchTab, MatchTabColumn } from '../../../../shared/src/components/MatchTabs';
 import { isOrphanSoloManifest, orphanSoloManifestMessage } from '../../../../shared/src/utils/jobOrphanSoloManifest';
 import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
 import { createManualAiRunId, deriveSearchTitles, hasResolvedRoleLock, initialJobSearchLookbackDays, nextJobSearchWindow, normalizeResumeProfileFingerprint, roleLockMatchesBrief, terminalFinalizationError, terminalResultDisposition } from '../../../../shared/src/utils/jobSearchRunPrep';
@@ -1321,7 +1323,21 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   // Whether the hub actually holds career identity (files/profile/lock), as
   // opposed to being drop-blocked for an unrelated reason such as `locked`.
   const hasCareerIdentity = hubHasAcceptedInitialDrop({ type: 'jobhub', data });
-  const dropLockReason = getHubDropLockReason({ type: 'jobhub', data });
+  // A Job Search joined to a Coordinator takes no career files: the Coordinator's one career data is copied onto it.
+  const coordinatorOwnsCareer = attachedCoordinatorLabel != null;
+  // Match tabs: a member of a Coordinator has a colour (data.ribbonColor), which
+  // its tab here and its tabs on Job Board cards show. A member that joins
+  // without one takes the first colour its Coordinator is not using; the
+  // assignment is worked out over the whole canvas, so members joining at once
+  // get different colours. A member keeps its colour when it leaves.
+  const ribbonColor = matchTabColor(data.ribbonColor);
+  const needsRibbonColor = coordinatorOwnsCareer && !ribbonColor;
+  useEffect(() => {
+    if (!needsRibbonColor) return;
+    const assigned = assignCoordinatorRibbonColors(getNodes(), getEdges()).find(node => node?.id === id)?.data?.ribbonColor;
+    if (matchTabColor(assigned)) updateGlobal(id, { ribbonColor: assigned });
+  }, [getEdges, getNodes, id, needsRibbonColor, updateGlobal]);
+  const dropLockReason = coordinatorOwnsCareer ? 'coordinator-career' : getHubDropLockReason({ type: 'jobhub', data });
   const inputDropsBlocked = !!dropLockReason;
   const { verifying: platformsVerifying, done: verifyDone, total: verifyTotal } = usePlatformsVerifyingProgress(enabledBrowserLoginSourceIds);
   // Queue callbacks can wait behind another job workflow long enough for the
@@ -4134,6 +4150,16 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     // exists, further drops are refused — re-running a search reuses the same
     // résumé. Clear career data first, then import different files into this
     // same Job Search when a new career input is intended.
+    // Read live: an edge to a Coordinator may have been added after this render.
+    if (getMemberCoordinatorId(id, getNodes(), getEdges())) {
+      EventLogger.log(`[JobSearch][${id}] Drop rejected: career data belongs to its Coordinator`);
+      addToast({
+        title: 'Drop career files on the Coordinator',
+        description: 'This Job Search uses its Job Search Coordinator\'s career data. Drop the files on the Coordinator instead.',
+        type: 'info',
+      });
+      return false;
+    }
     if (initialDropAcceptedRef.current || dropLockReason || processingRunsRef.current.active) {
       EventLogger.log(`[JobSearch][${id}] Drop rejected: hub already started`);
       addToast({
@@ -4202,7 +4228,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     // compilation/search may settle later, but a second click must never claim
     // success after this import generation has already been reserved.
     return true;
-  }, [addToast, continueSavedJobsRescore, dropLockReason, getNode, id, updateGlobal]);
+  }, [addToast, continueSavedJobsRescore, dropLockReason, getEdges, getNode, getNodes, id, updateGlobal]);
 
   // Retry a failed replacement compile that kept saved jobs. A plain Re-scan
   // retry would instead start a provider search with the stale rows.
@@ -6211,7 +6237,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   // three inputs, so the chip names the reason that actually wins. Without it a
   // Finder drag over a blocked hub shows nothing at all — the file-drag lane
   // carries no verdict of its own the way the canvas-node lane's dragHover does.
-  const dropBlockedLabel = getHubDropRejectLabel({ type: 'jobhub', data })
+  const dropBlockedLabel = (coordinatorOwnsCareer ? 'Drop on the Coordinator' : null)
+    || getHubDropRejectLabel({ type: 'jobhub', data })
     || (data.queuedModuleRun ? 'Queued' : null)
     || (controlsLocked ? 'Busy' : null);
   const errorControlsLocked = !!data.locked || !!data.queuedModuleRun || manualAiRecoveryAdmissionLocked;
@@ -7931,6 +7958,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       dragHover={data.dragHover || null}
       dropBlockedLabel={dropBlockedLabel}
     >
+        {coordinatorOwnsCareer && ribbonColor && <MatchTabColumn testId="module-match-tab"><MatchTab hex={ribbonColor.hex} /></MatchTabColumn>}
         {/* Empty state — drop zone (+ banner if a prior attempt failed) */}
         {hubState === 'empty' && (
           <>
@@ -7943,7 +7971,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                 // through to the normal drop copy (drops still bounce off
                 // dropsBlocked/handleDrop, and the drag chip still says "Locked").
                 <>
-                  <p className="text-white/40 text-sm font-medium">Career files retained</p>
+                  <p className="text-white/40 text-sm font-medium">{coordinatorOwnsCareer ? `Career data from ${attachedCoordinatorLabel}` : 'Career files retained'}</p>
                   {/* Both actions below are hidden while data.locked, so the
                       subtitle must not name them — it would describe buttons
                       that aren't there. */}
@@ -7957,6 +7985,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                       ? 'Career compilation failed. Retry compilation before a search can start, or clear these files.'
                     : !approvedCareerCompilation
                       ? 'Career compilation must finish and publish an approved snapshot before a search can start.'
+                    : coordinatorOwnsCareer
+                      ? 'Career data is ready. Change it on the Coordinator; it applies to every Job Search connected there.'
                     : 'Career files are ready. Searches start from a Job Search Coordinator, or clear these files to choose different ones'}</p>
                   {(careerCompilationFailed || careerCompilationUnstarted) && !controlsLocked && !resumeOffer?.incomplete && (
                     <button
@@ -7975,10 +8005,12 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                       case that most needs clearing. */}
                   {!controlsLocked && (
                     <TwoStepConfirmButton
-                      label="Clear Career Data"
-                      confirmLabel="Click again to clear career data"
+                      label={coordinatorOwnsCareer ? 'Reset Roles' : 'Clear Career Data'}
+                      confirmLabel={coordinatorOwnsCareer ? 'Click again to reset roles' : 'Click again to clear career data'}
                       onConfirm={handleClearCareerFiles}
-                      title="Clear these career files — search settings and scan history are kept"
+                      title={coordinatorOwnsCareer
+                        ? 'Unlock this search\'s roles and settings. The Coordinator\'s career data is copied back straight away.'
+                        : 'Clear these career files — search settings and scan history are kept'}
                       className="mt-1.5 px-3 py-1 rounded-full bg-white/5 text-white/45 hover:bg-white/10 hover:text-white/70 text-[10px] border border-white/10 transition-colors"
                       armedClassName="mt-1.5 px-3 py-1 rounded-full bg-amber-500/25 text-amber-100 hover:bg-amber-500/35 text-[10px] border border-amber-400/40 transition-colors"
                     />
@@ -7988,15 +8020,17 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                 <>
                 {/* A LOCKED virgin hub lands here (nothing retained to describe),
                     and its drops are silently refused — don't invite one. */}
-                  <p className="text-white/40 text-sm font-medium">{controlsLocked ? (data.locked ? 'Module locked' : 'Search queued') : 'Drop your career files'}</p>
+                  <p className="text-white/40 text-sm font-medium">{controlsLocked ? (data.locked ? 'Module locked' : 'Search queued') : coordinatorOwnsCareer ? 'Career data comes from the Coordinator' : 'Drop your career files'}</p>
                   <p className="text-white/25 text-[10px] mt-1 text-center">{controlsLocked
                     ? (data.locked ? 'Unlock it to drop career files' : 'Wait for the queued work to start')
+                    : coordinatorOwnsCareer
+                      ? `Drop career files on ${attachedCoordinatorLabel}. Every Job Search connected to it uses them.`
                     : platformsVerifying
                       ? 'Add résumé, portfolio, or project files while connections finish checking.'
                       : 'Résumé, portfolio, project notes — any number of files'}</p>
                 </>
               )}
-              {!hasCareerIdentity && careerFilePickerControls}
+              {!hasCareerIdentity && !coordinatorOwnsCareer && careerFilePickerControls}
               {/* Clearing career data retains the module's scan history, and
                   replacement files automatically continue from that date. */}
               {!!lastCompletedRunAtText && (

@@ -9,6 +9,8 @@ import { generateId } from '../../../../shared/src/utils/idGenerator';
 import { formatPostedForDisplay } from '../utils/jobPostedDate';
 import { languageLabel } from '../utils/jobLanguageLabels';
 import { NodeHandles } from '../../../../shared/src/nodes/_shared/NodeHandles';
+import { CardMatchTabs } from '../../../../shared/src/components/MatchTabs';
+import { cardMatchTabs } from '../../../../shared/src/utils/matchTabs';
 import { useIsMountedRef } from '../../../../shared/src/hooks/useIsMountedRef';
 import { usePublishJobRunStatus } from '../../../../shared/src/hooks/usePublishJobRunStatus';
 import { useModuleRunQueue } from '../../../../shared/src/contexts/useModuleRunQueue';
@@ -323,6 +325,18 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
   const owningBoardLocked = useStore(
     useCallback((store) => !!store.nodeLookup.get(data.hubId)?.data?.locked, [data.hubId])
   );
+  // Match tabs: the Coordinator member briefs this listing passed, in the
+  // colours the owning Board holds for its Coordinators' current members. A
+  // member that left its Coordinator is not there, so its tab disappears.
+  const matchTabsKey = useStore(useCallback((store) => {
+    const members = store.nodeLookup.get(data.hubId)?.data?.matchTabMembers;
+    if (!members || !Array.isArray(data.matchedMembers)) return '';
+    return JSON.stringify(cardMatchTabs(data.matchedMembers, members).all);
+  }, [data.hubId, data.matchedMembers]));
+  const matchTabs = useMemo(() => {
+    const all = matchTabsKey ? JSON.parse(matchTabsKey) : [];
+    return cardMatchTabs(all.map(tab => tab.memberId), Object.fromEntries(all.map(tab => [tab.memberId, { color: tab.color, label: tab.label }])));
+  }, [matchTabsKey]);
   // This deliberately excludes module-run activity: an active Job Search is
   // independent from application generation and must not disable Generate.
   const effectiveLock = !!data.locked || owningBoardLocked;
@@ -1961,6 +1975,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
         </svg>
       )}
       <NodeHandles className="w-2 h-2" style={handleStyle} />
+      <CardMatchTabs tabs={matchTabs} />
 
       {/* A same-role (reposted listing) bundle exists, but this listing has no
           saved bundle of its own, so there is no red X. The pill sits in its own

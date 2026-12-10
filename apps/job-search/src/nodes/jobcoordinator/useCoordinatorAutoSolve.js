@@ -3,9 +3,12 @@
  * through them without the person, pressing each source card's own Solve and
  * Skip (the same request/ack/done protocol as "Solve all").
  *
- * - Two lanes run at once: Indeed (its own browser folder) and the shared
- *   folder (Google, ZipRecruiter, Glassdoor, LinkedIn). Within a lane, one
- *   Solve at a time.
+ * - One lane per job site ('<sourceId>@<host>', autoSolveLaneForSource), and
+ *   the lanes run at once. Within a lane, one Solve at a time. Coordinators
+ *   run at the same time, so the card's own Solve waits in the renderer queue
+ *   behind another Coordinator's Solve of the same site, and the main process
+ *   allows one scrape per site (sources that still share a browser folder
+ *   take turns there).
  * - A check only a person can pass parks the source as "Needs you"; a stall
  *   leaves it for the person; a recommended Skip is pressed; a timed block gets
  *   one retry after its wait (at most 60 minutes), then Skip. The rules live in
@@ -33,7 +36,6 @@ import { EventLogger } from '../../../../../shared/src/utils/EventLogger';
 import { requestSkip, requestSolve } from './useCoordinatorSolveAll';
 
 const SKIP_SETTLE_TIMEOUT_MS = 10 * 60 * 1000;
-const LANES = ['shared', 'indeed'];
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -155,8 +157,8 @@ export function useCoordinatorAutoSolve({
     return gatingWarningFor(sourceId) ? 'not-settled' : 'skipped';
   }, [gatingWarningFor, id]);
 
-  /** One lane: its sources in run order, one at a time, until none has work left. */
-  const runLane = useCallback(async (lane, runId) => {
+  /** One lane (one site): its sources in run order, one at a time, until none has work left. */
+  const runLane = useCallback(async (lane, runId, laneOf) => {
     for (;;) {
       if (!stillOwned(runId)) return;
       const current = readRecord();
@@ -164,7 +166,7 @@ export function useCoordinatorAutoSolve({
       let nextWakeAt = null;
       let acted = false;
       for (const sourceId of sourceIds) {
-        if (autoSolveLaneForSource(sourceId) !== lane) continue;
+        if (laneOf.get(sourceId) !== lane) continue;
         const warning = gatingWarningFor(sourceId);
         const sourceState = current?.sources?.[sourceId] || null;
         const next = autoSolveNextAction(warning, sourceState, now, { startedAt: current?.startedAt });
@@ -239,15 +241,18 @@ export function useCoordinatorAutoSolve({
     // Give freshly spawned cards one React turn to mount their listeners.
     await sleep(0);
     EventLogger.log(`[JobCoordinator][${id}] Auto-Solve started for run ${runId}`);
+    // Each source's site, fixed for this drive from its blocked URL when it has one.
+    const laneOf = new Map(sourceIds.map(sourceId => [sourceId, autoSolveLaneForSource(sourceId, gatingWarningFor(sourceId)?.url)]));
+    const lanes = [...new Set(laneOf.values())];
     try {
-      await Promise.allSettled(LANES.map(lane => runLane(lane, runId)));
+      await Promise.allSettled(lanes.map(lane => runLane(lane, runId, laneOf)));
     } finally {
       runningRef.current = false;
       setRunning(false);
       setActiveSources({});
       EventLogger.log(`[JobCoordinator][${id}] Auto-Solve ${stopRef.current ? 'stopped' : 'finished'} for run ${runId}`);
     }
-  }, [ensureBlockedSourceCards, id, runLane, scrapeWarningsRef, setActiveSources, setRunning, sourceIds]);
+  }, [ensureBlockedSourceCards, gatingWarningFor, id, runLane, scrapeWarningsRef, setActiveSources, setRunning, sourceIds]);
 
   // A pressed Skip on one of this hub's cards clears its warning: wake the lanes
   // so a source that was waiting is not slept on after it is gone.

@@ -48,6 +48,9 @@ export function mergeSourceProgress(prev, payload) {
     activityTotal: payload.activityTotal !== undefined
       ? payload.activityTotal
       : (clearsActivity ? null : prev?.activityTotal ?? null),
+    // A source waiting for its site (another Coordinator is scraping it). Not
+    // sticky: the next beat without it means the wait is over.
+    ...(payload.siteWait && typeof payload.siteWait === 'object' ? { siteWait: payload.siteWait } : {}),
   };
 }
 

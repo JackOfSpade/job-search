@@ -3379,6 +3379,38 @@ export default [
     },
   },
   {
+    name: 'non-API AI: a Board intake receipt never reads "workflow run scope missing" (that channel never carries a run id)',
+    run: async () => {
+      ipcMain.__clearInvokeHandlers();
+      _resetNonApiAiHandoffLifecycle();
+      registerNonApiAiHandlers();
+      const sent = [];
+      const sender = {
+        id: 722, isDestroyed: () => false, once: () => {}, removeListener: () => {},
+        send: (channel, payload) => sent.push({ channel, payload }),
+      };
+      handleSafe('board-intake-step', async (_event, _args, signal) => ({
+        result: await requestNonApiAi({
+          prompt: 'board intake prompt', task: 'test-manual-taxonomy',
+          responseSchema: { type: 'object', required: ['result'], properties: { result: { type: 'string' } } },
+          signal,
+        }),
+      }));
+      const run = ipcMain.__getInvokeHandler('board-intake-step')({ sender }, { nodeId: 'board-intake-node' });
+      await new Promise(resolve => setImmediate(resolve));
+      const request = sent.find(item => item.channel === 'non-api-ai-request')?.payload;
+      const markdown = buildNonApiAiHandoffLifecycleMarkdown(new Set(['board-intake-node']), sender.id);
+      await ipcMain.__getInvokeHandler('submit-non-api-ai-response')({ sender }, {
+        requestId: request.requestId, response: `{"handoffCode":"${request.handoffCode}","result":"ok"}`,
+      });
+      await run;
+      assert(markdown.includes('IPC `board-intake-step`')
+        && markdown.includes('workflow run scope not applicable')
+        && !markdown.includes('workflow run scope missing'),
+      `a Board intake receipt says the run scope does not apply instead of reporting it missing:\n${markdown}`);
+    },
+  },
+  {
     name: 'non-API AI: typed rejection diagnostics stay bounded, redacted, correlated, and actionable',
     run: async () => {
       ipcMain.__clearInvokeHandlers();

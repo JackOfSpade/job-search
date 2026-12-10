@@ -5,6 +5,7 @@ import { PlatformBadge } from '../../../../shared/src/components/PlatformBadge';
 import { NodeHandles } from '../../../../shared/src/nodes/_shared/NodeHandles';
 import { SourceWarningPanel } from '../../../../shared/src/nodes/_shared/SourceWarningPanel';
 import { createSourceProgressRunGuard, mergeSourceProgress, isTerminalSourceStatus } from '../../../../shared/src/utils/sourceProgress';
+import { jobSourceSiteWait, jobSourceSolveLane } from '../../../../shared/src/utils/jobSourceSite';
 import { canAttemptJobSourceResolve, effectiveJobSourceCardRunId, employerPostingReadOnSkip, hardBlockRetryWaitMs, isJobSourceResolveBusyHubState, isJobSourceWarningGating, isTimedRetrySourceWarning, jobSourceWarningAction } from '../../../../shared/src/utils/jobSourceWarningPolicy';
 import { CanvasNavigationContext } from '../../../../shared/src/contexts/CanvasNavigationContext';
 import { useModuleRunQueue } from '../../../../shared/src/contexts/useModuleRunQueue';
@@ -383,7 +384,8 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       const sourceIds = event.detail?.sourceIds;
       if (Array.isArray(sourceIds) && !sourceIds.includes(data.sourceId)) return;
       // A run that ended early clears only the platforms it left mid-search; finished ones keep their counts.
-      if (event.detail?.onlyInFlight === true && !['searching', 'pending'].includes(progressRef.current?.status)) return;
+      // 'queued' is a source waiting for its site (another Coordinator is scraping it): also in flight.
+      if (event.detail?.onlyInFlight === true && !['searching', 'pending', 'queued'].includes(progressRef.current?.status)) return;
       rejectProgressUntilResetRef.current = false;
       appliedRollbackReceiptNonceRef.current = null;
       // A rejected resume auth preflight has not sent provider work. It clears
@@ -792,19 +794,35 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
     let continuationLeaseToken = null;
     let terminalContinuationCheckpoint = null;
     let retireContinuationAsSuperseded = false;
+    // Which lane this Solve waits in (shared/src/utils/jobSourceSite.js).
+    // A Coordinator's Solve takes turns only with Solves of the same job site
+    // ('job-source:<sourceId>@<host>'), the host taken from the blocked URL
+    // (ca.indeed.com when the run used it), else the platform's default host.
+    // Coordinators run at the same time, and nothing under a Coordinator's
+    // Solve runs AI: its listings go straight to the Job Board. The main
+    // process still allows one scrape per site, so a Solve whose site another
+    // Coordinator is scraping waits there.
+    // A plain Job Search card's Solve can continue straight into that Search's
+    // scoring, which may open a manual AI hand-off, so it keeps the shared
+    // 'job-search' lane and waits behind every other job workflow (Indeed kept
+    // its own lane, as before).
+    const solveLane = jobSourceSolveLane({
+      sourceId: data.sourceId,
+      hubType: getNode(data.hubId)?.type || null,
+      urls: [progress?.url, progress?.warning?.url, progress?.warning?.resumeState?.host],
+    });
     try {
       lease = await acquireModuleRun({
         nodeId: data.hubId,
         cancellationNodeIds: [id],
         kind: 'job-source-resolve',
-        // Resolve work can open the same manual-AI handoff as a full search.
-        // It must wait behind every other job workflow, not just this hub.
-        // Indeed runs in its own browser folder, so its Solve has its own lane
-        // and can run while a shared-folder source is being solved.
-        lane: data.sourceId === 'indeed' ? 'job-search-indeed' : 'job-search',
+        lane: solveLane.lane,
         label: `Resolve ${data.name || data.sourceId}`,
         onQueued: ({ position }) => {
-          setProgress(prev => prev ? { ...prev, status: 'searching', detail: `Waiting to resolve (${position})…` } : prev);
+          const detail = solveLane.site
+            ? `Waiting for ${solveLane.site} — another Solve is using it (${position})…`
+            : `Waiting to resolve (${position})…`;
+          setProgress(prev => prev ? { ...prev, status: 'searching', detail } : prev);
         },
         onCancel: () => {
           resolveQueueCancelled = true;
@@ -2097,12 +2115,17 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
   useEffect(() => {
     skipRenderStateRef.current = { stopsWalk: canStopSolveWalk, resolving };
   });
-  const isSearching = status === 'searching';
+  // Waiting because another Coordinator is scraping this site: in flight, not
+  // an error and not a stall. The scrape starts as soon as the site is free.
+  const siteWait = jobSourceSiteWait(liveProgress);
+  const isSearching = status === 'searching' || !!siteWait;
   const isDone      = status === 'done';
   const isError     = status === 'error';
   const isSkipped   = status === 'skipped';
   const warningLabel = warning?.shortLabel || warning?.code || null;
-  const progressDisplay = jobSourceProgressDisplay(status, liveProgress);
+  const progressDisplay = siteWait
+    ? { label: 'Waiting for its site', completed: null, total: null, percent: null, countLabel: 'Queued' }
+    : jobSourceProgressDisplay(status, liveProgress);
   const isDescriptionEnrichment = liveProgress?.activity === 'description-enrichment';
 
   const statusLine = isError
@@ -2111,9 +2134,11 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       ? 'Skipped'
       : isDone
         ? `${count ?? 0} jobs`
-        : isSearching
-          ? (isDescriptionEnrichment ? 'Reading descriptions…' : 'Searching…')
-          : 'Idle';
+        : siteWait
+          ? (siteWait.site ? `Waiting for ${siteWait.site}` : 'Waiting for its site')
+          : isSearching
+            ? (isDescriptionEnrichment ? 'Reading descriptions…' : 'Searching…')
+            : 'Idle';
 
   // Red for hard failures/blocks, amber for throttles/skips/warn
   // (action available), platform color for healthy runs. Stale-selector errors
@@ -2210,8 +2235,8 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
             style={{ width: `${progressDisplay.percent}%`, backgroundColor: accentColor }}
           />
         </div>}
-        {liveProgress?.detail && <div className="mt-1 min-h-[22px] line-clamp-2 text-[8px] leading-snug text-white/40 break-words">
-          {liveProgress.detail}
+        {(siteWait?.text || liveProgress?.detail) && <div className="mt-1 min-h-[22px] line-clamp-2 text-[8px] leading-snug text-white/40 break-words">
+          {siteWait?.text || liveProgress.detail}
         </div>}
       </div>}
       {/* Embedded warning text — selectable so the user can copy/paste the

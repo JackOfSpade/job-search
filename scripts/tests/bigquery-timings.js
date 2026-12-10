@@ -123,6 +123,25 @@ export default [{
     resetBigQueryTimings();
   },
 }, {
+  name: 'bigquery timings: an app-start open that waited for its store\'s lock says so, apart from a shared open that read nothing',
+  async run() {
+    resetBigQueryTimings();
+    recordBigQueryTiming({ kind: 'app-start', ms: 22572, parts: [
+      { store: 'folder:infinite-canvas-shared/job-streams', ms: 22509, source: 'shared', lockWaitMs: 22450 },
+      { store: 'folder:infinite-canvas-shared/seen', ms: 300, source: 'bigquery', lockWaitMs: 40 },
+      { store: 'folder:old-build', ms: 10, source: 'disk' },
+    ] });
+    const [start] = bigQueryTimings().events;
+    assert.equal(start.parts[0].lockWaitMs, 22450);
+    assert.equal('lockWaitMs' in start.parts[2], false, 'a part with no measured wait claims none');
+    const text = bigQueryTimingsMarkdown();
+    assert.match(text, /job-streams: 22509 ms \(shared; 22450 ms of it waiting for its lock\)/);
+    assert.match(text, /seen: 300 ms \(bigquery\)\n/, 'a short lock wait is not named');
+    assert.match(text, /old-build: 10 ms \(disk\)/);
+    assert.match(text, /"shared" means another running app already holds that store/);
+    resetBigQueryTimings();
+  },
+}, {
   name: 'bigquery timings: the run-start archive snapshot is timed, a run with no keys is not',
   async run() {
     resetBigQueryTimings();

@@ -1,6 +1,6 @@
 import { mostOfficialSource, normalizeOfficialPosting } from '../../../electron/ipc/officialPostingFields.js';
 import { structuralEdge } from '../_shared/edgeHelpers.js';
-import { isJobCardVisible } from '../../utils/jobCardFilters.js';
+import { boardSliderScores, isJobCardVisible } from '../../utils/jobCardFilters.js';
 import { validateJobBoardTaxonomy } from '../../utils/jobBoardAiProvider.js';
 import { mergeDeadSourceUrls } from '../../utils/jobSourceLinks.js';
 import { normalizeJobMatchScore } from '../jobboard/mergeJobs.js';
@@ -1427,6 +1427,11 @@ export function buildJobTreeNodes({
         // copy: the old per-card resumeProfile clone persisted N identical
         // profile objects into the canvas file and nothing ever read it.
         originHubId: job.originHubId || null,
+        // The Coordinator members whose briefs the listing passed (its match
+        // tabs). Always taken from the latest row, so a reused card never keeps
+        // a tab for a brief it no longer passes; absent on a solo Search's card.
+        matchedMembers: Array.isArray(job.matchedMembers) && job.matchedMembers.length > 0
+          ? job.matchedMembers.filter(memberId => typeof memberId === 'string' && memberId) : undefined,
         // The listing's identity in its stream, so a rebuild can find the card already showing it.
         listingStreamKey: typeof job.listingStreamKey === 'string' && job.listingStreamKey ? job.listingStreamKey : undefined,
         // Receipt of the exact stream version represented by this card. Intake
@@ -1551,8 +1556,8 @@ export function buildJobTreeNodes({
   const layoutPos = computeLayoutPositions(newNodes, hubId, COL_X, originalPos);
   newNodes.forEach(n => { if (layoutPos[n.id]) n.position = layoutPos[n.id]; });
 
-  // Slider iterates over spawned scores.
-  const spawnedScores = displayedJobs.map(j => normalizeJobMatchScore(j.matchScore));
+  // Slider iterates over the scores of the cards the Board can show.
+  const spawnedScores = boardSliderScores(displayedJobs, j => normalizeJobMatchScore(j.matchScore));
   const scoreRangeMin = spawnedScores.length > 0 ? Math.min(...spawnedScores) : 0;
   const scoreRangeMax = spawnedScores.length > 0 ? Math.max(...spawnedScores) : 100;
 
