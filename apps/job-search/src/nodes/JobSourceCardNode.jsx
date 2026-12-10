@@ -6,7 +6,7 @@ import { NodeHandles } from '../../../../shared/src/nodes/_shared/NodeHandles';
 import { SourceWarningPanel } from '../../../../shared/src/nodes/_shared/SourceWarningPanel';
 import { createSourceProgressRunGuard, mergeSourceProgress, isTerminalSourceStatus } from '../../../../shared/src/utils/sourceProgress';
 import { jobSourceSiteWait, jobSourceSolveLane } from '../../../../shared/src/utils/jobSourceSite';
-import { canAttemptJobSourceResolve, effectiveJobSourceCardRunId, employerPostingReadOnSkip, hardBlockRetryWaitMs, isJobSourceResolveBusyHubState, isJobSourceWarningGating, isTimedRetrySourceWarning, jobSourceWarningAction } from '../../../../shared/src/utils/jobSourceWarningPolicy';
+import { canAttemptJobSourceResolve, effectiveJobSourceCardRunId, employerPostingReadOnSkip, hardBlockRetryWaitMs, inRunSolveRunIdFromPeek, isJobSourceResolveBusyHubState, isJobSourceWarningGating, isTimedRetrySourceWarning, jobSourceWarningAction } from '../../../../shared/src/utils/jobSourceWarningPolicy';
 import { CanvasNavigationContext } from '../../../../shared/src/contexts/CanvasNavigationContext';
 import { useModuleRunQueue } from '../../../../shared/src/contexts/useModuleRunQueue';
 import { normalizeJobCollectionLimits } from '../../../../shared/src/utils/jobCollectionLimits';
@@ -249,6 +249,9 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
   // those safely: a Solve may run beside downstream AI handoffs, but never
   // while providers are still writing this run's recovery snapshot.
   const [providerGatheredRunId, setProviderGatheredRunId] = useState(null);
+  // Set when the main process reports this source waiting in an in-run Solve
+  // slot of the run that is still scraping (hub 'searching').
+  const [inRunSolveRunId, setInRunSolveRunId] = useState(null);
   // Re-derived from the durable manifest after a restart. The matching hub
   // flag is transient, so a saved provider-only pause never flashes Solve
   // while Resume is still required.
@@ -669,6 +672,57 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
     // its pre-score recovery snapshot write. The button can be stale for one
     // render, so this guard is deliberately independent of its disabled state.
     if (resolving || resolveInFlightRef.current || hubBusy) { finishSolveRequest('busy'); return; }
+    // In-run Solve: the Coordinator run is still scraping and the main process
+    // says this source waits in an in-run Solve slot of that exact run. Hand
+    // the press to the run itself; it re-walks the source and reports through
+    // the normal progress events. No continuation/lane, no retry-start event,
+    // no optimistic warning clear and no hub pendingJobs handling here.
+    const inRunJobRunId = effectiveJobSourceCardRunId(
+      progress,
+      data.persistedProgress,
+      getNode(data.hubId)?.data || {},
+      data.sourceId,
+    );
+    if (
+      !autoSolve
+      && getNode(data.hubId)?.data?.hubState === 'searching'
+      && inRunJobRunId
+      && inRunSolveRunId === inRunJobRunId
+      && window.electronAPI?.solveJobSourceInRun
+    ) {
+      solveJobRunIdForEvent = inRunJobRunId;
+      resolveInFlightRef.current = true;
+      setResolving(true);
+      let inRunOutcome = 'failed';
+      try {
+        const inRunResult = await window.electronAPI.solveJobSourceInRun({
+          canvasFilePath: nav?.currentFile,
+          nodeId: data.hubId,
+          jobRunId: inRunJobRunId,
+          sourceId: data.sourceId,
+        });
+        let logged;
+        if (inRunResult?.accepted === true) {
+          logged = inRunResult.outcome;
+          if (logged === 'cleared') inRunOutcome = 'resolved';
+          else if (logged === 'not-cleared') inRunOutcome = 'still-blocked';
+          else if (logged === 'aborted') inRunOutcome = 'cancelled';
+          else inRunOutcome = 'failed';
+        } else {
+          logged = inRunResult?.reason || 'invalid';
+          inRunOutcome = 'busy';
+        }
+        EventLogger.log(`[JobSource][${data.hubId}/${data.sourceId}] In-run Solve: ${logged}`);
+      } catch (error) {
+        EventLogger.error(`[JobSource][${data.hubId}/${data.sourceId}] In-run Solve: error`, error);
+        inRunOutcome = 'failed';
+      } finally {
+        resolveInFlightRef.current = false;
+        setResolving(false);
+      }
+      finishSolveRequest(inRunOutcome);
+      return;
+    }
     // Keep this card action pinned to the warning generation captured at the
     // click boundary. A newer hub/plan pair must not make a stale card appear
     // eligible for the Board's paused-continuation exception. Do not borrow
@@ -847,6 +901,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         || isJobSourceResolveBusyHubState(hubData.hubState, {
           jobRunId,
           providerGatheredRunId,
+          inRunSolveRunId,
         })) {
         // `prev` is genuinely nullable — a card that has received no progress
         // beat yet (fresh mount, or a run reset that cleared it) holds null.
@@ -1859,8 +1914,8 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
   const hubBusy = useStore(
     useCallback((s) => isJobSourceResolveBusyHubState(
       s.nodeLookup.get(data.hubId)?.data?.hubState,
-      { jobRunId: sourceResolveRunId, providerGatheredRunId },
-    ), [data.hubId, providerGatheredRunId, sourceResolveRunId])
+      { jobRunId: sourceResolveRunId, providerGatheredRunId, inRunSolveRunId },
+    ), [data.hubId, providerGatheredRunId, inRunSolveRunId, sourceResolveRunId])
   );
   // Hub-cascading lock: when the owning Job Search Module is locked, the source card's
   // interactive controls (Solve, Skip) become no-ops. The card itself stays
@@ -2029,6 +2084,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       || !window.electronAPI?.peekJobRun
     ) {
       setProviderGatheredRunId(null);
+      setInRunSolveRunId(null);
       setProviderRecoveryReadiness({ status: 'pending', proofKey: providerRecoveryProofKey });
       return undefined;
     }
@@ -2055,6 +2111,14 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           && exactRun
           && run?.providerGathered === true;
         setProviderGatheredRunId(liveProviderBoundary ? sourceResolveRunId : null);
+        // The main process says this source waits in an in-run Solve slot of
+        // this exact run, so a Solve press can be handed to the run itself.
+        setInRunSolveRunId(inRunSolveRunIdFromPeek(run, {
+          hubId: data.hubId,
+          runId: sourceResolveRunId,
+          sourceId: data.sourceId,
+          hubState: hubResolveState,
+        }));
         // A current gathered receipt is the only positive proof that a saved
         // source action can proceed. A missing, mismatched, malformed, or
         // incomplete receipt stays fenced: it cannot mirror backend authority.
@@ -2069,6 +2133,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       } catch {
         if (!cancelled) {
           setProviderGatheredRunId(null);
+          setInRunSolveRunId(null);
           // A failed read revokes prior positive proof for this render
           // generation. Keep the saved action fail-closed until a successful
           // exact read replaces it; retry below.
@@ -2082,7 +2147,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
       cancelled = true;
       if (retryTimer != null) clearTimeout(retryTimer);
     };
-  }, [data.hubId, hasVisibleResolverControl, hubResolveState, nav?.currentFile, providerRecoveryProofKey, sourceResolveRunId]);
+  }, [data.hubId, data.sourceId, hasVisibleResolverControl, hubResolveState, nav?.currentFile, providerRecoveryProofKey, sourceResolveRunId]);
 
   const needsSavedRecoveryProof = hubResolveState !== 'searching' && hasVisibleResolverControl;
   const savedRecoveryFence = needsSavedRecoveryProof && (

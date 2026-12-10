@@ -302,6 +302,8 @@ import canvas_move_and_delete from './tests/canvas-move-and-delete.js';
 import app_boundary from './tests/app-boundary.js';
 import packaging_integrity from './tests/packaging-integrity.js';
 import solve_ipc_failure from './tests/solve-ipc-failure.js';
+import in_run_solve from './tests/in-run-solve.js';
+import in_run_solve_card from './tests/in-run-solve-card.js';
 import nested_canvas_absorption from './tests/nested-canvas-absorption.js';
 import job_role_lock_regressions from './tests/job-role-lock-regressions.js';
 import application_handoff_dock from './tests/application-handoff-dock.js';
@@ -683,6 +685,8 @@ const testGroups = [
   ['app-boundary.js', app_boundary],
   ['packaging-integrity.js', packaging_integrity],
   ['solve-ipc-failure.js', solve_ipc_failure],
+  ['in-run-solve.js', in_run_solve],
+  ['in-run-solve-card.js', in_run_solve_card],
   ['nested-canvas-absorption.js', nested_canvas_absorption],
   ['job-role-lock-regressions.js', job_role_lock_regressions],
   ['application-handoff-dock.js', application_handoff_dock],

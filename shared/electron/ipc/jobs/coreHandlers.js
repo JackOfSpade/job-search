@@ -3,6 +3,7 @@
 import electronPkg from 'electron';
 import { abortNodeTasksAndWait, drainNodeTasksForQuit, getCurrentIpcRequestContext, nodeCancellationError } from '../ipcUtils.js';
 import { appendCareerConvergenceRound, buildJobRunCompletionReceipt, recordRunCompletedWithUnfinishedSources } from './telemetry.js';
+import { listInRunSolveSources } from './inRunSolve.js';
 import { approvedSnapshotMatchesCareerDescriptors, assertCareerInputDescriptorsStillMatch, bindCareerCompileRun, careerCompileResumeStatus, careerInputFingerprint, careerInputsFingerprint, careerProfileContentFingerprint, careerProfileFingerprint, careerSnapshotRoot, ensureCareerCleanLayer, extractCareerFileSections, legacyProfileFromApprovedSnapshot, readOwnedStagedCareerAttachment, resolvePinnedScoringInput, stageCareerInputFiles } from './careerInput.js';
 import { discardJobAnalysisSnapshot, discardOwnedJobRun, discardUnknownOwnerJobRun, listDescriptionRecoveryCheckpoints, loadJobAnalysisSnapshot, mutatePersistedRunContinuations, normalizeCareerSnapshotIdentifier, pruneSupersededDescriptionRecoveryCheckpoints, removeDescriptionRecoveryCheckpoint, requireSavedJobRecoveryCanvas, sameJobAnalysisOperationAuthority, saveDescriptionRecoveryCheckpoint, saveJobAnalysisSnapshot, unsavedAnalysisScopeForCurrentRequest } from './analysisStore.js';
 import { beginJobContinuation, claimJobContinuation, completeJobContinuation, discardLegacySoloContinuations, listJobContinuations, pauseJobContinuations, readJobContinuationResult, releaseJobContinuationExecution, retireTerminalJobContinuations } from '../jobContinuation.js';
@@ -683,6 +684,8 @@ export function registerCoreHandlers(ctx) {
         .filter(source => source.status !== 'done' && source.status !== 'skipped')
         .map(source => source.id),
       nodeId: state.manifest.inputs?.nodeId || null,
+      // Blocked browser sources waiting for an in-run Solve (empty without a run id).
+      inRunSolveSources: listInRunSolveSources(nodeId ?? state.manifest.inputs?.nodeId, state.manifest.runId),
       // How many frozen members the run carries: 0 for a run a single Job Search started on its own.
       memberCount: Array.isArray(state.manifest.inputs?.members) ? state.manifest.inputs.members.length : 0,
       queries: state.manifest.inputs?.queries || [],

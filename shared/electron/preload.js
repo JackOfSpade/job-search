@@ -193,6 +193,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onBigQueryChecksChanged: createListener('bigquery-checks-changed'),
   resolveJobSource: (args) => ipcRenderer.invoke('resolve-job-source', args),
   resumeJobSource:  (args) => ipcRenderer.invoke('resume-job-source', args),
+  solveJobSourceInRun: (args) => ipcRenderer.invoke('solve-job-source-in-run', args),
   // Crash/quit recovery: detect an incomplete prior run, or clear it. Resuming
   // re-invokes searchJobs({ resume:true }), so no separate resume channel is needed.
   peekJobRun:     (args) => ipcRenderer.invoke('peek-job-run', args),

@@ -409,8 +409,14 @@ export function reconcileJobSourceWarnings(warnings, sourceWarningOverrides) {
 export function isJobSourceResolveBusyHubState(hubState, {
   jobRunId = null,
   providerGatheredRunId = null,
+  inRunSolveRunId = null,
 } = {}) {
   if (hubState === 'searching' && jobRunId && jobRunId === providerGatheredRunId) {
+    return false;
+  }
+  // The main process reported this source waiting in an in-run Solve slot for
+  // this exact run, so a Solve press is routed into the run itself.
+  if (hubState === 'searching' && jobRunId && jobRunId === inRunSolveRunId) {
     return false;
   }
   return [
@@ -422,6 +428,25 @@ export function isJobSourceResolveBusyHubState(hubState, {
     'scoring',
     'evaluating-preferences',
   ].includes(hubState);
+}
+
+/**
+ * The run id a card may use for an in-run Solve, from a `peek-job-run` result:
+ * only while the hub is `searching` and the peeked run is this hub's run with
+ * this source waiting in an in-run Solve slot. Otherwise null.
+ */
+export function inRunSolveRunIdFromPeek(run, { hubId, runId, sourceId, hubState } = {}) {
+  if (
+    hubState === 'searching'
+    && run?.found === true
+    && run.nodeId === hubId
+    && run.runId === runId
+    && Array.isArray(run.inRunSolveSources)
+    && run.inRunSolveSources.includes(sourceId)
+  ) {
+    return runId;
+  }
+  return null;
 }
 
 const DESCRIPTION_RECOVERY_SOURCE_IDS = new Set(['google', 'linkedin', 'glassdoor', 'ziprecruiter']);
