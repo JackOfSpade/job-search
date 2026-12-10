@@ -10,16 +10,24 @@ import React from 'react';
 
 // A dark inner edge and a light outer edge, so each colour reads on light and dark cards alike.
 const TAB_EDGE = 'inset 0 0 0 1px rgba(0,0,0,0.35), 0 0 0 1px rgba(255,255,255,0.35)';
-const TAB_CLASS = 'block w-[9px] h-4 rounded-r-sm';
+// Tabs scale with the element they hang off: the column is a share of the
+// element's width, and each tab fills it at a fixed shape (cqw = column width).
+const TAB_SHAPE = 'w-full aspect-[3/2] rounded-r-[18cqw]';
+const TAB_CLASS = `block ${TAB_SHAPE}`;
 
 export function MatchTab({ hex, testId = 'match-tab' }) {
   return <span data-testid={testId} data-color={hex} aria-hidden="true" className={TAB_CLASS} style={{ backgroundColor: hex, boxShadow: TAB_EDGE }} />;
 }
 
-/** The tab column itself, placed in a `relative` parent that does not clip; it sits just outside the right edge. */
-export function MatchTabColumn({ children, testId = 'match-tabs' }) {
+/**
+ * The tab column itself, placed in a `relative` parent that does not clip; it sits
+ * just outside the right edge, 15% of the parent's width wide so it reads at any
+ * canvas zoom. `left-full` is the parent's padding edge, so a parent with its own
+ * border passes `edgeClass` to start past that border.
+ */
+export function MatchTabColumn({ children, testId = 'match-tabs', edgeClass = 'left-full' }) {
   return (
-    <div data-testid={testId} className="pointer-events-none absolute left-full top-10 z-30 flex flex-col items-start gap-1">
+    <div data-testid={testId} className={`@container pointer-events-none absolute ${edgeClass} top-10 z-30 flex w-[15%] flex-col [&>*+*]:mt-[15%]`}>
       {children}
     </div>
   );
@@ -36,7 +44,7 @@ export function CardMatchTabs({ tabs }) {
           data-testid="match-tab-more"
           tabIndex={0}
           aria-label={`${tabs.overflow.length} more matched searches`}
-          className="group/more pointer-events-auto relative flex h-4 items-center rounded-r-sm bg-neutral-200 px-1 text-[9px] font-semibold leading-none text-neutral-900 focus-visible:outline-none"
+          className={`group/more pointer-events-auto relative flex ${TAB_SHAPE} items-center justify-center bg-neutral-200 text-[38cqw] font-semibold leading-none text-neutral-900 focus-visible:outline-none`}
           style={{ boxShadow: TAB_EDGE }}
         >
           +{tabs.overflow.length}

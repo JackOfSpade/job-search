@@ -7944,7 +7944,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       dragHover={data.dragHover || null}
       dropBlockedLabel={dropBlockedLabel}
     >
-        {coordinatorOwnsCareer && ribbonColor && <MatchTabColumn testId="module-match-tab"><MatchTab hex={ribbonColor.hex} /></MatchTabColumn>}
+        {coordinatorOwnsCareer && ribbonColor && <MatchTabColumn testId="module-match-tab" edgeClass="left-[calc(100%+2px)]"><MatchTab hex={ribbonColor.hex} /></MatchTabColumn>}
         {/* Empty state — drop zone (+ banner if a prior attempt failed) */}
         {hubState === 'empty' && (
           <>
