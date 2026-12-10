@@ -21,7 +21,7 @@ import { canAutomaticallyResolveJobSourceWarning, jobSourceWarningAction, jobSou
 import { __canPerformJobSourceActionForTests, __createDescriptionRecoveryCheckpointForTests, __jobSourceActionAuthorizationForTests, __pruneSupersededDescriptionRecoveryCheckpointsForTests, authoritativeFreshJobSearchWindow, claimExactJobRunExecution, effectiveJobSearchWindow, filterAndDedupJobsByPostedSince, freshJobSearchWindow, jobSourceRecoveryDisposition, legacyJobSearchWindow, manualAiPreSearchRecoveryWindow, mergeJobSourceCollectionCap, mergeRoleScreenedJobs, __registerJobsHandlersForTests, shouldDiscardJobRunAfterAbort } from '../../dev/electron/ipc/jobs.js';
 import { capPlatformJobsAfterWindow } from '../../dev/electron/ipc/jobs.js';
 import { collectionCompletedAtForManifest, finishRunWithSavedListings, providerGatheredAtForManifest, rebindRunOperationAuthority, rebindJobRunRecoveryOwners, sanitizeJobSearchWindow } from '../../shared/electron/ipc/jobRunStaging.js';
-import { readRunSummary } from '../../shared/electron/ipc/jobRunStaging.js';
+import { readRunSummary, __stagedCountStatsForTests } from '../../shared/electron/ipc/jobRunStaging.js';
 import { beginJobContinuation, claimJobContinuation, completeJobContinuation, listJobContinuations, pauseJobContinuations, rebindJobContinuationOwners, releaseJobContinuationExecution } from '../../shared/electron/ipc/jobContinuation.js';
 import { acquireCanvasRecoveryRead, __canvasRecoveryPathsForTests, withCanvasRecoveryRebind } from '../../shared/electron/ipc/canvasRecoveryPaths.js';
 import { getJobAnalysisPaths, getJobDescriptionRecoveryCheckpointPath, rebindJobAnalysisRecoveryOwners } from '../../shared/electron/ipc/jobAnalysisPaths.js';
@@ -161,6 +161,170 @@ export default [
         assert(afterSummary.stagedJobCount === afterFull.stagedJobs.length && afterSummary.stagedJobCount === 4,
           `after an append the count must be recomputed (got ${afterSummary.stagedJobCount}, expected 4)`);
         return { count: afterSummary.stagedJobCount };
+      } finally {
+        await fs.promises.rm(root, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'job run staging: incremental staged count matches readRunState across appends, a torn line completed later, and multi-byte rows',
+    run: async () => {
+      const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-job-staging-incr-'));
+      const canvasPath = path.join(root, 'workspace.json');
+      const nodeId = 'incr-hub';
+      const runId = 'incr-run';
+      const rowLine = title => JSON.stringify({ sourceId: 'indeed', job: { title } });
+      try {
+        await startRun(canvasPath, { runId, startedAt: 1, nodeId, sourceIds: ['indeed'] });
+        await recordSourcePage(canvasPath, {
+          sourceId: 'indeed', query: 'example', queryIndex: 0, page: 1,
+          jobs: [{ title: 'One' }], now: 2, nodeId, expectedRunId: runId,
+        });
+        const scope = jobRunPathScopeForCanvas(canvasPath, nodeId);
+        const stagingPath = path.join(scope.dir, `${scope.base}.jobs-staging.${scope.canvasHash}.${scope.ownerHash}.jsonl`);
+        const expectSame = async (label, expected) => {
+          const full = await readRunState(canvasPath, 3, { nodeId });
+          const summary = await readRunSummary(canvasPath, 3, { nodeId });
+          assert(summary.stagedJobCount === full.stagedJobs.length && summary.stagedJobCount === expected,
+            `${label}: summary ${summary.stagedJobCount}, readRunState ${full.stagedJobs.length}, expected ${expected}`);
+        };
+        await expectSame('initial', 1);
+        // a) several appends, then a torn final line completed later.
+        await fs.promises.appendFile(stagingPath, `${rowLine('Two')}\n`);
+        await expectSame('one more row', 2);
+        const tornRow = rowLine('Torn then completed');
+        await fs.promises.appendFile(stagingPath, tornRow.slice(0, 20));
+        await expectSame('torn final line', 2);
+        await fs.promises.appendFile(stagingPath, tornRow.slice(0, 30).slice(20));
+        await expectSame('torn line grown but still torn', 2);
+        await fs.promises.appendFile(stagingPath, `${tornRow.slice(30)}\n${rowLine('Four')}\n`);
+        await expectSame('torn line completed plus a row', 4);
+        // An unterminated but parseable final row counts without being committed.
+        await fs.promises.appendFile(stagingPath, rowLine('No newline yet'));
+        await expectSame('parseable unterminated row', 5);
+        await fs.promises.appendFile(stagingPath, `\n${rowLine('Six')}\n`);
+        await expectSame('unterminated row terminated plus a row', 6);
+        // b) multi-byte characters.
+        await fs.promises.appendFile(stagingPath, `${rowLine('café — 東京')}\n`);
+        await expectSame('multi-byte row', 7);
+        const mb = await readRunState(canvasPath, 3, { nodeId });
+        assert(mb.stagedJobs[6].job.title === 'café — 東京', 'the multi-byte row round-trips through readRunState');
+        const wide = rowLine('東京 — café');
+        const wideBytes = Buffer.from(`${wide}\n`, 'utf8');
+        // Split inside a multi-byte character across two appends.
+        const cut = wideBytes.indexOf(Buffer.from('東', 'utf8')) + 1;
+        await fs.promises.appendFile(stagingPath, wideBytes.subarray(0, cut));
+        await expectSame('append split inside a multi-byte character', 7);
+        await fs.promises.appendFile(stagingPath, wideBytes.subarray(cut));
+        await expectSame('multi-byte character completed', 8);
+        return { count: 8 };
+      } finally {
+        await fs.promises.rm(root, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'job run staging: staged count recounts when the ledger is replaced or rewritten in place',
+    run: async () => {
+      const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-job-staging-replace-'));
+      const canvasPath = path.join(root, 'workspace.json');
+      const nodeId = 'replace-hub';
+      const runId = 'replace-run';
+      const rowLine = title => JSON.stringify({ sourceId: 'indeed', job: { title } });
+      try {
+        await startRun(canvasPath, { runId, startedAt: 1, nodeId, sourceIds: ['indeed'] });
+        await recordSourcePage(canvasPath, {
+          sourceId: 'indeed', query: 'example', queryIndex: 0, page: 1,
+          jobs: [{ title: 'Seed' }], now: 2, nodeId, expectedRunId: runId,
+        });
+        const scope = jobRunPathScopeForCanvas(canvasPath, nodeId);
+        const stagingPath = path.join(scope.dir, `${scope.base}.jobs-staging.${scope.canvasHash}.${scope.ownerHash}.jsonl`);
+        const expectSame = async label => {
+          const full = await readRunState(canvasPath, 3, { nodeId });
+          const summary = await readRunSummary(canvasPath, 3, { nodeId });
+          assert(summary.stagedJobCount === full.stagedJobs.length,
+            `${label}: summary ${summary.stagedJobCount} must equal readRunState ${full.stagedJobs.length}`);
+          return summary.stagedJobCount;
+        };
+        const titles = Array.from({ length: 12 }, (_, i) => `Row number ${i} ${'x'.repeat(40)}`);
+        await fs.promises.writeFile(stagingPath, titles.map(t => `${rowLine(t)}\n`).join(''));
+        assert(await expectSame('before replacement') === 12, 'the long ledger counts 12 rows');
+        // c1) rename a new, shorter file (new inode) over the ledger.
+        const replacement = `${stagingPath}.next`;
+        await fs.promises.writeFile(replacement, `${rowLine('A')}\n${rowLine('B')}\n`);
+        await fs.promises.rename(replacement, stagingPath);
+        assert(await expectSame('shorter replacement file') === 2, 'the replaced ledger counts 2 rows');
+        // Replacement that is longer than the old committed offset must still recount.
+        const bigger = `${stagingPath}.bigger`;
+        await fs.promises.writeFile(bigger, titles.concat(titles).map(t => `${rowLine(t)}\n`).join(''));
+        await fs.promises.rename(bigger, stagingPath);
+        assert(await expectSame('longer replacement file') === 24, 'the longer replacement counts 24 rows');
+        // c2) in-place rewrite: same length, different earlier bytes.
+        const before = await fs.promises.readFile(stagingPath, 'utf8');
+        const stat = await fs.promises.stat(stagingPath);
+        const corrupted = `x${before.slice(1)}`;
+        assert(corrupted.length === before.length && corrupted !== before, 'fixture keeps the same length');
+        await fs.promises.writeFile(stagingPath, corrupted);
+        const future = new Date(stat.mtimeMs + 5000);
+        await fs.promises.utimes(stagingPath, future, future);
+        assert(await expectSame('same-length in-place rewrite') === 23, 'the corrupted first row is no longer counted');
+        // In-place rewrite that damages the bytes right before the committed offset.
+        const tail = await fs.promises.readFile(stagingPath, 'utf8');
+        const damageAt = tail.length - 3; // inside the final 64 bytes, before the trailing "}}\n"
+        const damaged = `${tail.slice(0, damageAt)}x${tail.slice(damageAt + 1)}`;
+        assert(damaged !== tail && damaged.length === tail.length, 'fixture damages a byte near the end');
+        await fs.promises.writeFile(stagingPath, `${damaged}${rowLine('Appended')}\n`);
+        assert(await expectSame('rewrite plus append with damaged guard bytes') === 23,
+          'the damaged last row is dropped and the appended row counted');
+        // Truncation below the committed offset.
+        await fs.promises.writeFile(stagingPath, `${rowLine('Only')}\n`);
+        assert(await expectSame('truncated ledger') === 1, 'a truncated ledger recounts to 1');
+        // Missing file → 0.
+        await fs.promises.rm(stagingPath);
+        assert((await readRunSummary(canvasPath, 3, { nodeId })).stagedJobCount === 0, 'a missing ledger counts 0');
+        return { ok: true };
+      } finally {
+        await fs.promises.rm(root, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'job run staging: staged count reads only the appended bytes after a large first count',
+    run: async () => {
+      const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-job-staging-bytes-'));
+      const canvasPath = path.join(root, 'workspace.json');
+      const nodeId = 'bytes-hub';
+      const runId = 'bytes-run';
+      const rowLine = title => JSON.stringify({ sourceId: 'indeed', job: { title } });
+      try {
+        await startRun(canvasPath, { runId, startedAt: 1, nodeId, sourceIds: ['indeed'] });
+        await recordSourcePage(canvasPath, {
+          sourceId: 'indeed', query: 'example', queryIndex: 0, page: 1,
+          jobs: [{ title: 'Seed' }], now: 2, nodeId, expectedRunId: runId,
+        });
+        const scope = jobRunPathScopeForCanvas(canvasPath, nodeId);
+        const stagingPath = path.join(scope.dir, `${scope.base}.jobs-staging.${scope.canvasHash}.${scope.ownerHash}.jsonl`);
+        const rows = Array.from({ length: 4000 }, (_, i) => `${rowLine(`Big row ${i} ${'y'.repeat(150)}`)}\n`).join('');
+        await fs.promises.writeFile(stagingPath, rows);
+        const size1 = (await fs.promises.stat(stagingPath)).size;
+        assert((await readRunSummary(canvasPath, 3, { nodeId })).stagedJobCount === 4000, 'the first count sees every row');
+        const first = __stagedCountStatsForTests();
+        assert(first.mode === 'full' && first.bytesRead === size1,
+          `the first count is a full read of ${size1} bytes (got ${first.mode}, ${first.bytesRead})`);
+        // Exact signature hit reads nothing.
+        assert((await readRunSummary(canvasPath, 3, { nodeId })).stagedJobCount === 4000, 'an unchanged ledger counts the same');
+        const hit = __stagedCountStatsForTests();
+        assert(hit.mode === 'hit' && hit.bytesRead === 0, `an unchanged ledger is a signature hit (got ${hit.mode}, ${hit.bytesRead})`);
+        await fs.promises.appendFile(stagingPath, `${rowLine('Appended')}\n`);
+        const size2 = (await fs.promises.stat(stagingPath)).size;
+        const full = await readRunState(canvasPath, 3, { nodeId });
+        const summary = await readRunSummary(canvasPath, 3, { nodeId });
+        assert(summary.stagedJobCount === 4001 && full.stagedJobs.length === 4001,
+          `the appended row is counted (summary ${summary.stagedJobCount}, state ${full.stagedJobs.length})`);
+        const incremental = __stagedCountStatsForTests();
+        assert(incremental.mode === 'incremental' && incremental.bytesRead < size2 / 100,
+          `an append reads only the tail (mode ${incremental.mode}, read ${incremental.bytesRead} of ${size2})`);
+        return { bytesRead: incremental.bytesRead };
       } finally {
         await fs.promises.rm(root, { recursive: true, force: true });
       }

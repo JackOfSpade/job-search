@@ -2287,20 +2287,109 @@ async function countStagedJobsFromFiles(files) {
   let st;
   try { st = await fs.promises.stat(key); }
   catch { stagedCountCache.delete(key); return 0; }
-  const signature = `${st.size}:${st.mtimeMs}:${st.ino}`;
   const cached = stagedCountCache.get(key);
-  if (cached && cached.signature === signature) return cached.count;
-  let raw;
-  try { raw = await fs.promises.readFile(key, 'utf8'); }
-  catch { stagedCountCache.delete(key); return 0; }
-  const count = countStagedRowsInText(raw);
-  raw = null;
+  if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.ino === st.ino) {
+    stagedCountStats = { mode: 'hit', bytesRead: 0 };
+    stagedCountCache.delete(key);
+    stagedCountCache.set(key, cached); // LRU refresh
+    return cached.total;
+  }
+  let entry = null;
+  let bytesRead = 0;
+  let mode = 'full';
+  try {
+    const handle = await fs.promises.open(key, 'r');
+    try {
+      // The ledger is append-only within one run: same inode, grown, and the
+      // bytes just before the committed offset unchanged → only scan the tail.
+      if (cached && cached.ino === st.ino && st.size > cached.size && st.size >= cached.committedOffset) {
+        try {
+          const glen = cached.guard.length;
+          const probe = Buffer.alloc(glen);
+          const got = await readFully(handle, probe, 0, glen, cached.committedOffset - glen);
+          bytesRead += got;
+          if (got === glen && probe.equals(cached.guard)) {
+            const scan = await scanStagedLedgerRange(handle, st, cached.committedOffset, cached.committedCount, cached.guard);
+            bytesRead += scan.bytesRead;
+            entry = scan.entry;
+            mode = 'incremental';
+          }
+        } catch { entry = null; /* fall through to a full recount */ }
+      }
+      if (!entry) {
+        const scan = await scanStagedLedgerRange(handle, st, 0, 0, Buffer.alloc(0), true);
+        bytesRead += scan.bytesRead;
+        entry = scan.entry;
+        mode = 'full';
+      }
+    } finally {
+      await handle.close();
+    }
+  } catch { stagedCountCache.delete(key); return 0; }
+  stagedCountStats = { mode, bytesRead };
   stagedCountCache.delete(key);
-  stagedCountCache.set(key, { signature, count });
+  stagedCountCache.set(key, entry);
   while (stagedCountCache.size > STAGED_COUNT_CACHE_MAX) {
     stagedCountCache.delete(stagedCountCache.keys().next().value);
   }
-  return count;
+  return entry.total;
+}
+
+let stagedCountStats = { mode: 'none', bytesRead: 0 };
+
+/** Test-only: how the last staged-row count was served and how many bytes it read. */
+export function __stagedCountStatsForTests() {
+  return { ...stagedCountStats };
+}
+
+async function readFully(handle, buffer, offset, length, position) {
+  let total = 0;
+  while (total < length) {
+    const { bytesRead } = await handle.read(buffer, offset + total, length - total, position + total);
+    if (bytesRead === 0) break;
+    total += bytesRead;
+  }
+  return total;
+}
+
+// Scan [start, st.size) of the ledger. Complete lines (ending in '\n') are
+// committed; an unterminated trailing piece is counted if it parses but never
+// committed because it may still be mid-write. Lines are split on byte 0x0A and
+// decoded one at a time so multi-byte characters are never split.
+async function scanStagedLedgerRange(handle, st, start, baseCount, baseGuard, allowShort = false) {
+  const length = st.size - start;
+  const buf = Buffer.allocUnsafe(length);
+  const filled = await readFully(handle, buf, 0, length, start);
+  if (filled < length && !allowShort) throw new Error('short read of staging ledger');
+  const data = filled < length ? buf.subarray(0, filled) : buf;
+  const lineCount = (from, to) => countStagedRowsInText(data.toString('utf8', from, to));
+  let committedCount = baseCount;
+  let pos = 0;
+  let nl;
+  while ((nl = data.indexOf(0x0a, pos)) !== -1) {
+    committedCount += lineCount(pos, nl);
+    pos = nl + 1;
+  }
+  const trailing = pos < data.length ? lineCount(pos, data.length) : 0;
+  let guard = baseGuard;
+  if (pos > 0) {
+    guard = data.subarray(Math.max(0, pos - 64), pos);
+    if (guard.length < 64) guard = Buffer.concat([baseGuard, guard]).subarray(-64);
+    guard = Buffer.from(guard);
+  }
+  return {
+    bytesRead: filled,
+    entry: {
+      ino: st.ino,
+      // A short read means the file shrank mid-scan: never allow a signature hit.
+      size: filled < length ? -1 : st.size,
+      mtimeMs: filled < length ? -1 : st.mtimeMs,
+      committedOffset: start + pos,
+      committedCount,
+      guard,
+      total: committedCount + trailing,
+    },
+  };
 }
 
 /**
