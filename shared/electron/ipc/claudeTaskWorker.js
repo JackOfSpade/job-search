@@ -40,7 +40,7 @@ import {
 } from './nonApiAi.js';
 import { CLAUDE_LIMIT_PROBE_MS } from './claudeLimitConstants.js';
 import { routedCall } from './aiCallProviders.js';
-import { OFFLOAD_LISTING_EVAL_TOKEN_BUDGET, listingEvaluationBatchSize } from './resultCaps.js';
+import { OFFLOAD_LISTING_EVAL_TOKEN_BUDGET, OFFLOAD_ROLE_SCREEN_MAX_ROWS, listingEvaluationBatchSize } from './resultCaps.js';
 import { configureAiRecording, recordAiReplaySample } from './aiReplaySamples.js';
 import { createShadowMeasure } from './aiShadowMeasure.js';
 import { handoffMessages, offloadTextCall } from './offloadTextCall.js';
@@ -378,6 +378,12 @@ export function createClaudeTaskWorker({
       // Reset failure tracking since this wasn't a true failure - the routing
       // will change to DeepSeek on the next attempt.
       failures.delete(entry.requestId);
+      if (entry.task === 'job-role-screen-batch'
+        && Number.isInteger(entry.itemCount)
+        && entry.itemCount > OFFLOAD_ROLE_SCREEN_MAX_ROWS) {
+        seam.fail({ requestId: entry.requestId, error });
+        return;
+      }
       if (entry.task === 'job-preference-evaluation'
         && Number.isInteger(entry.itemCount)
         && Number.isInteger(entry.planItemCount)
@@ -391,6 +397,11 @@ export function createClaudeTaskWorker({
     if (entry.task === 'job-preference-evaluation' && error?.code === 'OFFLOAD_TRUNCATED') {
       // The evaluator can split the listing batch; retrying the same offload
       // prompt cannot help when DeepSeek has already hit its output limit.
+      failures.delete(entry.requestId);
+      seam.fail({ requestId: entry.requestId, error });
+      return;
+    }
+    if (entry.task === 'job-role-screen-batch' && error?.code === 'OFFLOAD_TRUNCATED' && entry.itemCount > 1) {
       failures.delete(entry.requestId);
       seam.fail({ requestId: entry.requestId, error });
       return;

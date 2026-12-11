@@ -14,9 +14,11 @@ import { canonicalHttpUrl, sourcesPresentInGroundedResearch } from './jobCompens
 import {
   JOB_PREFERENCE_RESEARCH_ASSESSMENT_MAX_ITEMS,
   JOB_PREFERENCE_RESEARCH_MAX_ITEMS,
+  OFFLOAD_BATCH_OUTPUT_TOKEN_BUDGET,
   OFFLOAD_LISTING_EVAL_TOKEN_BUDGET,
   listingEvaluationBatchSize,
   ROLE_SCREEN_MAX_ROWS,
+  roleScreenBatchSize,
   ROLE_SNIPPET_SCREEN_CHARS,
   ROLE_SNIPPET_SCREEN_MAX_ROWS,
   ROLE_SNIPPET_SCREEN_MIN_CHARS,
@@ -67,7 +69,11 @@ const MAX_PLAN_ITEMS = 24;
 // into that heavier call.
 // 1,024 base + 48 tokens per terse verdict: as many rows as fit the shared
 // batch output budget (BATCH_OUTPUT_TOKEN_BUDGET), derived in resultCaps.js.
-const ROLE_SCREEN_BATCH_SIZE = ROLE_SCREEN_MAX_ROWS;
+const roleScreenBatchSizeForRoute = task => (
+  (routedCall(`task:${task}`) || claudeUsageLimit())
+    ? roleScreenBatchSize(OFFLOAD_BATCH_OUTPUT_TOKEN_BUDGET)
+    : ROLE_SCREEN_MAX_ROWS
+);
 // Listing batches are INDEPENDENT: each evaluates a disjoint slice of the pool
 // against the same immutable plan and writes only to its own rows[] slots, so
 // nothing forces them to be issued one at a time. Running them concurrently is
@@ -939,27 +945,48 @@ export async function screenJobRolesByTitle({
     try {
       // Batches inspect disjoint rows, so none depends on another. A batch's
       // stable identity is derived from the complete plan, never completion order.
-      await mapAutomaticHandoffs(batches, HANDOFF_CONCURRENCY, async (entries, batchIndex) => {
+      const runBatch = async (entries, batchIndex, batchTotal, progressUnitId) => {
         throwIfAborted(screenSignal);
-        const result = await callText(promptFor(entries), {
-          signal: screenSignal,
-          task,
-          responseSchema: schema,
-          hints: {
-            itemCount: entries.length,
-            batch: batchIndex + 1,
-            batchTotal: batches.length,
-            itemsDone: 0,
-            itemsTotal,
-            progressScopeId,
-            progressUnitId: `${task}-${batchIndex + 1}`,
-            progressUnits: entries.length,
-          },
-          responseValidator: validator,
-          meta,
-        });
+        let result;
+        try {
+          result = await callText(promptFor(entries), {
+            signal: screenSignal,
+            task,
+            responseSchema: schema,
+            hints: {
+              itemCount: entries.length,
+              batch: batchIndex + 1,
+              batchTotal,
+              itemsDone: 0,
+              itemsTotal,
+              progressScopeId,
+              progressUnitId,
+              progressUnits: entries.length,
+            },
+            responseValidator: validator,
+            meta,
+          });
+        } catch (error) {
+          const canSplit = task === 'job-role-screen-batch'
+            && entries.length > 1
+            && (error?.code === 'OFFLOAD_TRUNCATED'
+              || (error?.code === 'CLAUDE_USAGE_LIMIT' && claudeUsageLimit()));
+          if (!canSplit) throw error;
+          const limit = roleScreenBatchSize(OFFLOAD_BATCH_OUTPUT_TOKEN_BUDGET);
+          const splitSize = error.code === 'OFFLOAD_TRUNCATED'
+            ? Math.min(limit, Math.ceil(entries.length / 2))
+            : limit;
+          for (let offset = 0; offset < entries.length; offset += splitSize) {
+            const part = entries.slice(offset, offset + splitSize);
+            await runBatch(part, batchIndex, batchTotal, `${progressUnitId}-fallback-${offset}`);
+          }
+          return;
+        }
         throwIfAborted(screenSignal);
         applyBatch(entries, result);
+      };
+      await mapAutomaticHandoffs(batches, HANDOFF_CONCURRENCY, async (entries, batchIndex) => {
+        await runBatch(entries, batchIndex, batches.length, `${task}-${batchIndex + 1}`);
       }, { signal: screenSignal, abortController: screenAbort });
     } catch (error) {
       screenAbort.abort(error);
@@ -970,7 +997,8 @@ export async function screenJobRolesByTitle({
   // ── Step 1: title pass ──
   if (uniqueRows.length > 0) {
     const batches = [];
-    for (let start = 0; start < uniqueRows.length; start += ROLE_SCREEN_BATCH_SIZE) batches.push(uniqueRows.slice(start, start + ROLE_SCREEN_BATCH_SIZE));
+    const batchSize = roleScreenBatchSizeForRoute(titleTask);
+    for (let start = 0; start < uniqueRows.length; start += batchSize) batches.push(uniqueRows.slice(start, start + batchSize));
     await runBatches({
       batches,
       task: titleTask,
