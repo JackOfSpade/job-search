@@ -1335,7 +1335,9 @@ export function registerSearchHandlers(ctx) {
     // Solve button stayed hidden until every other source had finished.
     for (const sourceId of Object.keys(sourceTaskIds)) {
       emitProgress({
-        nodeId, sourceId, status: 'searching', count: 0,
+        // The source is scheduled, but may still be queued for its site slot.
+        // The slot runner emits `searching` only when it dispatches the scrape.
+        nodeId, sourceId, status: 'pending', count: 0,
         completed: 0,
         total: sourceTaskIds[sourceId]?.length || 1,
         url: sourceFirstUrl[sourceId] || null,
@@ -2076,7 +2078,7 @@ export function registerSearchHandlers(ctx) {
           if (hostGroups.length > 1) {
             logger.info(`[Jobs][${nodeId}] Indeed: ${hostGroups.map(group => `${group.host} (${group.plan.indexes.length} quer${group.plan.indexes.length === 1 ? 'y' : 'ies'})`).join(', ')}`);
           }
-          emitProgress({ nodeId, sourceId: 'indeed', status: 'searching', count: 0, completed: 0, total: queryTotal });
+          emitProgress({ nodeId, sourceId: 'indeed', status: 'pending', count: 0, completed: 0, total: queryTotal });
           // By default the hosts share one site slot and Cloudflare zone, so a
           // block or throttle on one host leaves the rest to Continue instead
           // of walking them (runIndeedHostGroups).
@@ -2340,7 +2342,7 @@ export function registerSearchHandlers(ctx) {
             logger.info(`[Jobs][${nodeId}] in-run solve: ${sid} cleared`);
             request.settle({ outcome: 'cleared' });
             terminalManualSourceIds.delete(sid);
-            emitProgress({ nodeId, sourceId: sid, status: 'searching', count: 0, completed: 0, total: sourceTaskIds[sid]?.length || 1, url: sourceFirstUrl[sid] || null });
+            emitProgress({ nodeId, sourceId: sid, status: 'pending', count: 0, completed: 0, total: sourceTaskIds[sid]?.length || 1, url: sourceFirstUrl[sid] || null });
             const rewalkTasks = await rebuildUnfinishedManualTasks();
             // Earlier rows stay; a result that had stopped on the block no longer carries it.
             const kept = entries.map(entry => (entry.result?.warning?.severity === 'block'

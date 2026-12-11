@@ -1364,9 +1364,10 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
     }},
   ].filter(task => ACTIVE_SOURCE_ID_SET.has(task.sourceId) && (!onlySources || onlySources.has(task.sourceId)));
 
-  // Notify frontend that API sources are starting
+  // Notify frontend that API sources are scheduled. They may still be queued
+  // for their site slot; `searching` is emitted only at provider dispatch.
   for (const { sourceId } of apiTasks) {
-    send({ nodeId, sourceId, status: 'searching', count: 0, completed: 0, total: queryTotal });
+    send({ nodeId, sourceId, status: 'pending', count: 0, completed: 0, total: queryTotal });
   }
 
   // One request stream per site across the whole app: each source fetches while
@@ -1377,16 +1378,13 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
   const fetchHoldingSiteSlot = (sourceId, fn) => {
     const key = httpSourceSlotKey(sourceId);
     if (!key) return fn();
-    let waited = false;
     return withScrapeSlot(key, async () => {
-      if (waited && !signal?.aborted) send({ nodeId, sourceId, status: 'searching', count: 0, completed: 0, total: queryTotal });
       return fn();
     }, {
       signal,
       label: `job ${sourceId} fetch`,
       owner: slotOwner,
       onWait: ({ holderOwner }) => {
-        waited = true;
         send(siteWaitProgress({ nodeId, sourceId, host: HTTP_SOURCE_SITE_HOSTS[sourceId], holderOwner }));
       },
     });
@@ -1405,6 +1403,9 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
         if (signal?.aborted) throw new Error('Aborted');
         if (typeof beforeSourceDispatch === 'function') await beforeSourceDispatch(sourceId);
         recordJobSourceDispatch(sourceId);
+        // The slot is held and the provider call is next. Do this for both
+        // immediate grants and queued callers, so `searching` has one meaning.
+        send({ nodeId, sourceId, status: 'searching', count: 0, completed: 0, total: queryTotal });
         return fn(signal);
       });
       // Provider completion is another authority boundary. In particular, a

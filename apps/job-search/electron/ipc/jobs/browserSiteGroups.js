@@ -235,7 +235,6 @@ export function createSiteGroupRunner({
     const slotKey = scrapeSlotKey(sourceId, host);
     const waitSite = waitSiteFor(slotKey, sourceId, host);
     const label = customLabel || `job ${sourceLabel(sourceId)} scrape on ${host} (${nodeId || 'job'})`;
-    let waited = false;
     // Set once `fn` is called: from then on its own outcome (an abort included)
     // is the caller's, never turned into "nothing started".
     let started = false;
@@ -244,8 +243,6 @@ export function createSiteGroupRunner({
         runningGroups[sourceId] = (runningGroups[sourceId] || 0) + 1;
         try {
           if (signal?.aborted) return null;
-          // The next beat without siteWait ends the card's wait.
-          if (waited) emitProgress({ nodeId, sourceId, status: 'searching', ...(url ? { url } : {}) });
           let userDataDir = null;
           let profileError = null;
           try {
@@ -257,6 +254,11 @@ export function createSiteGroupRunner({
           }
           return await withFolderLock(profileId, () => {
             started = true;
+            // This is the first point where the site slot and browser-folder
+            // lock are both held and the scraper is about to be invoked.
+            // Emit even when this run never waited, so `searching` always
+            // means an actual dispatch rather than a scheduled task.
+            emitProgress({ nodeId, sourceId, status: 'searching', ...(url ? { url } : {}) });
             return fn({ profileId, userDataDir, profileError });
           }, signal, label);
         } finally {
@@ -267,7 +269,6 @@ export function createSiteGroupRunner({
         label,
         owner: owner(),
         onWait: ({ holderOwner }) => {
-          waited = true;
           if (!runningGroups[sourceId]) emitProgress(siteWaitProgress({ nodeId, sourceId, host: waitSite, holderOwner, url }));
           logger?.info?.(`[Jobs][${nodeId}] ${sourceId}: waiting for ${waitSite} (held by ${holderOwner?.nodeId || 'another run'})`);
         },

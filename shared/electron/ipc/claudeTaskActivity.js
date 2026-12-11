@@ -95,6 +95,7 @@ export const CLAUDE_TASK_FAILURE_LABELS = Object.freeze({
   CLAUDE_WRONG_MODEL: 'The reply came from the wrong model',
   CLAUDE_TASK_IMAGE: 'A photo could not be read',
   CLAUDE_ERROR: 'Claude returned an error',
+  OFFLOAD_TRUNCATED: "DeepSeek's reply hit the output limit",
 });
 // A task routed to DeepSeek has no Claude fallback, so its provider failures are named as such.
 export const claudeTaskFailureLabel = code => CLAUDE_TASK_FAILURE_LABELS[code]

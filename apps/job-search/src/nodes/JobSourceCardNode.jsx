@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState, useContext, useRef } from 'react';
 import { useReactFlow, useStore } from '@xyflow/react';
-import { Loader2, CheckCircle2, ShieldAlert, ExternalLink, SkipForward } from 'lucide-react';
+import { Loader2, Clock3, CheckCircle2, ShieldAlert, ExternalLink, SkipForward } from 'lucide-react';
 import { PlatformBadge } from '../../../../shared/src/components/PlatformBadge';
 import { NodeHandles } from '../../../../shared/src/nodes/_shared/NodeHandles';
 import { SourceWarningPanel } from '../../../../shared/src/nodes/_shared/SourceWarningPanel';
@@ -2007,7 +2007,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
   // Pick what to display. Live progress wins; otherwise show the last-known
   // count from the most recent completed run — but ONLY between runs. While the
   // hub is busy (a re-run is underway) the last-run count is stale, so suppress
-  // it and show "Searching…" until this source emits fresh progress. Without the
+  // it and show "Waiting to start" until this source emits fresh progress. Without the
   // !hubBusy guard, every card flashes the previous run's counts through the
   // whole "Reading resume…" / query phase before the search phase resets them.
   let status;
@@ -2019,7 +2019,10 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
     status = 'done';
     count  = fallbackCount;
   } else {
-    status = hubBusy ? 'searching' : 'idle';
+    // Hub activity alone does not mean this particular platform has started.
+    // Only a source-progress event can claim that a source is searching; an
+    // unreported source waits here instead of showing a false active spinner.
+    status = hubBusy ? 'pending' : 'idle';
     count  = undefined;
   }
 
@@ -2183,6 +2186,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
   // Waiting because another Coordinator is scraping this site: in flight, not
   // an error and not a stall. The scrape starts as soon as the site is free.
   const siteWait = jobSourceSiteWait(liveProgress);
+  const isPending = status === 'pending';
   const isSearching = status === 'searching' || !!siteWait;
   const isDone      = status === 'done';
   const isError     = status === 'error';
@@ -2190,7 +2194,9 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
   const warningLabel = warning?.shortLabel || warning?.code || null;
   const progressDisplay = siteWait
     ? { label: 'Waiting for its site', completed: null, total: null, percent: null, countLabel: 'Queued' }
-    : jobSourceProgressDisplay(status, liveProgress);
+    : isPending
+      ? { label: 'Search tasks', completed: null, total: null, percent: null, countLabel: 'Waiting to start' }
+      : jobSourceProgressDisplay(status, liveProgress);
   const isDescriptionEnrichment = liveProgress?.activity === 'description-enrichment';
 
   const statusLine = isError
@@ -2201,6 +2207,8 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
         ? `${count ?? 0} jobs`
         : siteWait
           ? (siteWait.site ? `Waiting for ${siteWait.site}` : 'Waiting for its site')
+        : isPending
+          ? 'Waiting to start'
           : isSearching
             ? (isDescriptionEnrichment ? 'Reading descriptions…' : 'Searching…')
             : 'Idle';
@@ -2238,7 +2246,9 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
             {data.name}
           </div>
           <div className="flex items-center gap-1 mt-0.5">
-            {isSearching && <Loader2 size={9} className="text-white/40 animate-spin shrink-0" />}
+            {siteWait || isPending
+              ? <Clock3 size={9} className={`${siteWait ? 'text-amber-300/80' : 'text-white/35'} shrink-0`} />
+              : isSearching && <Loader2 size={9} className="text-white/40 animate-spin shrink-0" />}
             {isDone && !warning && <CheckCircle2 size={9} className="text-emerald-400 shrink-0" />}
             {(isError || hasBlock || hasHealthFailure) && <ShieldAlert size={9} className="text-red-400 shrink-0" />}
             {(hasThrottle || hasInfo || isSkipped || (hasWarn && !hasHealthFailure)) && !hasBlock && <ShieldAlert size={9} className="text-amber-400 shrink-0" />}

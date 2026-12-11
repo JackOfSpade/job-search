@@ -116,6 +116,10 @@ export function jobScoringBatchSize() {
 // from (the shared batch budget). With the full Claude output limit the budget
 // no longer binds first at typical plan sizes; MAX_LISTING_BATCH below does.
 const LISTING_EVAL_TOKEN_HARD_CAP   = BATCH_OUTPUT_TOKEN_BUDGET;
+// Offload calls have a 32k total output budget, which also has to hold
+// DeepSeek's reasoning tokens. Keep preference-evaluation JSON to about half
+// of that when Claude usage is exhausted, leaving room for reasoning.
+export const OFFLOAD_LISTING_EVAL_TOKEN_BUDGET = 16_000;
 // Real JSON scaffolding only — `{"assessments":[{"index":N,"matches":[...]}]}`.
 // This is NOT a safety cushion (the cushion is the per-listing floor below plus
 // the budget margin above); inflating it silently costs listings.
@@ -206,9 +210,11 @@ export function listingEvaluationMaxTokens(matchCount = 10, listingCount = 0) {
   return Math.min(LISTING_EVAL_TOKEN_HARD_CAP, byListings);
 }
 
-export function listingEvaluationBatchSize(planItemCount) {
+export function listingEvaluationBatchSize(planItemCount, outputBudget = LISTING_EVAL_TOKEN_HARD_CAP) {
   const perListing = listingEvalTokensPerListing(planItemCount);
-  const affordable = Math.floor((LISTING_EVAL_TOKEN_HARD_CAP - LISTING_EVAL_BASE_TOKENS) / perListing);
+  const requestedBudget = Math.floor(Number(outputBudget)) || LISTING_EVAL_TOKEN_HARD_CAP;
+  const budget = Math.max(1, Math.min(LISTING_EVAL_TOKEN_HARD_CAP, requestedBudget));
+  const affordable = Math.floor((budget - LISTING_EVAL_BASE_TOKENS) / perListing);
   // MIN_LISTING_BATCH may not raise the batch above what the budget affords —
   // that is the one direction the clamp must not go, because exceeding a hard
   // output ceiling truncates the response instead of shrinking the answer.

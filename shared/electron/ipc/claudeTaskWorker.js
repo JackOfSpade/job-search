@@ -10,8 +10,8 @@
 // credits and press Resume. A built-in-web task never pauses for Parallel.
 // A task routed to DeepSeek (aiCallProviders.js `task:<id>`) is answered by DeepSeek only (the
 // owner's rule, 2026-11-15): Claude never steps in. When DeepSeek credit is exhausted the worker
-// pauses with OFFLOAD_CREDIT_EXHAUSTED and keeps the queued work; any other DeepSeek failure is a
-// failed attempt that the dock shows and the worker retries with backoff.
+// pauses with OFFLOAD_CREDIT_EXHAUSTED and keeps the queued work; other failures retry with
+// backoff, while repeated output truncation returns the handoff to the person.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -414,7 +414,8 @@ export function createClaudeTaskWorker({
       activity.failed(entry.requestId, { code: error.code, attempts: failure.attempts, retryAt: now() });
       return;
     }
-    if (error?.code === 'CLAUDE_OUTPUT_TRUNCATED' && failure.attempts >= TRUNCATION_ATTEMPTS) {
+    if (['CLAUDE_OUTPUT_TRUNCATED', 'OFFLOAD_TRUNCATED'].includes(error?.code)
+      && failure.attempts >= TRUNCATION_ATTEMPTS) {
       failures.delete(entry.requestId);
       seam.returnToPerson({ requestId: entry.requestId, reason: 'worker_restart_cap' });
       return;

@@ -273,12 +273,14 @@ function ActiveCoordinator({ id, data }) {
   const processingDetail = coordinatorRun.prepStatus
     ? `${coordinatorRun.prepStatus.label} (${coordinatorRun.prepStatus.index + 1} of ${coordinatorRun.prepStatus.total})`
     : (hubState === 'searching'
-      ? [gatheredNow > 0 ? `${gatheredNow} listings read so far` : null, waitingForSites].filter(Boolean).join(' · ') || null
+      ? (gatheredNow > 0 ? `${gatheredNow} listings read so far` : null)
       : null);
   const blockedWarnings = (data.scrapeWarnings || []).filter(isJobSourceWarningGating);
   // A queued run names what it waits for, from the live queue (never saved on the node).
   const laneWait = hubState === 'queued' ? describeLaneWait({ snapshot: moduleRunQueue.snapshot, nodeId: id, getNode }) : null;
-  const stateLabel = hubState === 'queued' ? laneWaitText(laneWait, STATE_LABELS.queued) : STATE_LABELS[hubState];
+  const stateLabel = hubState === 'queued'
+    ? laneWaitText(laneWait, STATE_LABELS.queued)
+    : (waitingForSites || STATE_LABELS[hubState]);
   // A Stop left a newer run unfinished: the summary shown is the earlier finished run's.
   const earlierRunShown = doneSummaryIsFromEarlierRun({ hubState, resumeOfferRunId: resumeOffer?.runId, lastRunId: data.lastRunSummary?.runId });
   const doneSummary = data.lastRunSummary
