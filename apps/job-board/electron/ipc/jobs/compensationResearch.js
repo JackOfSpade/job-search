@@ -2,12 +2,11 @@ import { collector, diagnoseMarkedSections, templatesFor } from '../../../../../
 import { validationFailure } from '../../../../../shared/electron/ipc/validationFailure.js';
 import crypto from 'crypto';
 import { callLLMText, callLLMRaw } from '../../../../../shared/electron/ipc/llm.js';
-import { claudeUsageLimit } from '../../../../../shared/electron/ipc/claudePause.js';
 import { isNonApiAiStepBackError } from '../../../../../shared/electron/ipc/nonApiAi.js';
 import { readPinnedCareerSnapshot } from '../../../../../shared/electron/ipc/careerSnapshot.js';
 import { planRoleFamilyResearchBatches, planRoleFamilyAssessmentBatches, packCompensationAssessmentBatches, packCompensationResearchBatches } from '../jobCompensationPlanning.js';
 import { JOB_COMPENSATION_EVIDENCE_BATCH_SCHEMA, ROLE_FAMILY_EXPERIENCE_BANDS_BATCH_SCHEMA } from '../../../../../shared/electron/ipc/aiSchemas.js';
-import { BATCH_OUTPUT_TOKEN_BUDGET, OFFLOAD_BATCH_OUTPUT_TOKEN_BUDGET, RESEARCH_MIN_FIT_SCORE, MAX_COMPENSATION_ROWS_PER_ASSESSMENT_COHORT } from '../../../../../shared/electron/ipc/resultCaps.js';
+import { RESEARCH_MIN_FIT_SCORE, MAX_COMPENSATION_ROWS_PER_ASSESSMENT_COHORT } from '../../../../../shared/electron/ipc/resultCaps.js';
 import { logger } from '../../../../../shared/electron/logger.js';
 import { jobsTelemetry } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { careerSnapshotRoot, resolvePinnedScoringInput } from '../../../../../shared/electron/ipc/jobs/careerInput.js';
@@ -1016,7 +1015,7 @@ function applyCompensationEvidenceToGroup(group, answers, research, researchedAt
   return { assessed, recommendedNoOffer };
 }
 
-async function runFreshCompensationPipeline({ all, metrics, fail, apply, assessBatch, signal, researchOutputBudget }) {
+async function runFreshCompensationPipeline({ all, metrics, fail, apply, assessBatch, signal }) {
   const firstParts = [];
   const seenResearchKeys = new Set();
   for (const entry of all) {
@@ -1024,7 +1023,7 @@ async function runFreshCompensationPipeline({ all, metrics, fail, apply, assessB
     seenResearchKeys.add(entry.researchKey);
     firstParts.push(entry);
   }
-  const rawPlans = packCompensationResearchBatches(firstParts, { outputBudget: researchOutputBudget })
+  const rawPlans = packCompensationResearchBatches(firstParts)
     .map((batch, index, plans) => ({ batch, batchNumber: index + 1, batchTotal: plans.length, researchText: '' }));
   const assessmentPlans = packCompensationAssessmentBatches(all)
     .map((batch, index, plans) => ({ batch, batchNumber: index + 1, batchTotal: plans.length }));
@@ -1244,14 +1243,14 @@ ${batch.map((entry) => `BEGIN COMPENSATION RESEARCH ${entry.researchId}\nCOHORT 
   const hasCachedFreshLayout = all.some(entry => compensationResearchCache.has(entry.researchKey)
     || compensationAssessmentCache.has(entry.assessmentCacheKey));
   const isFreshPipeline = all.length > 0 && !hasCachedFreshLayout;
-  const researchOutputBudget = claudeUsageLimit() ? OFFLOAD_BATCH_OUTPUT_TOKEN_BUDGET : BATCH_OUTPUT_TOKEN_BUDGET;
   if (isFreshPipeline) {
-    return runFreshCompensationPipeline({ all, metrics, fail, apply, assessBatch, signal, researchOutputBudget });
+    return runFreshCompensationPipeline({ all, metrics, fail, apply, assessBatch, signal });
   }
   // Collect every completed raw section before extracting. The raw phase has
-  // a provider-aware cohort budget; the smaller structured answers are later
+  // its own four-cohort budget; the smaller structured answers are later
   // repacked by their row-aware formula under the shared output budget,
-  // including cached and newly researched evidence in the same manual paste.
+  // including cached and
+  // newly researched evidence in the same manual paste.
   // A raw market lookup belongs to the original cohort, not to each bounded
   // assessment row-part. Schedule only that cohort's first part here, then
   // propagate its exact section to later parts below. This makes every fresh
@@ -1267,7 +1266,7 @@ ${batch.map((entry) => `BEGIN COMPENSATION RESEARCH ${entry.researchId}\nCOHORT 
     rawResearchKeys.add(entry.researchKey);
     rawFirstParts.push(entry);
   }
-  const stableRawBatches = packCompensationResearchBatches(rawFirstParts, { outputBudget: researchOutputBudget });
+  const stableRawBatches = packCompensationResearchBatches(rawFirstParts);
   const rawOriginsByResearchKey = new Map();
   refreshRawBatch = async (rawBatch, initialResponse = '') => {
     // Assessment batches are independent and may share a contributing raw

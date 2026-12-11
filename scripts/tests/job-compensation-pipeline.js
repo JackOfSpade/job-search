@@ -30,7 +30,7 @@ import {
   sourcesPresentInGroundedResearch,
 } from '../../shared/electron/ipc/jobCompensation.js';
 import { ROLE_FAMILY_HANDOFF_BATCH_SIZE, COMPENSATION_COHORT_HANDOFF_BATCH_SIZE } from '../../apps/job-board/electron/ipc/jobCompensationPlanning.js';
-import { COMPENSATION_ASSESSMENT_BASE_TOKENS, COMPENSATION_ASSESSMENT_PER_COHORT_TOKENS, COMPENSATION_ASSESSMENT_PER_ROW_TOKENS, BATCH_OUTPUT_TOKEN_BUDGET, OFFLOAD_BATCH_OUTPUT_TOKEN_BUDGET, MAX_COMPENSATION_COHORTS_PER_ASSESSMENT, MAX_COMPENSATION_ROWS_PER_ASSESSMENT_COHORT, MAX_ROLE_FAMILIES_PER_ASSESSMENT } from '../../shared/electron/ipc/resultCaps.js';
+import { COMPENSATION_ASSESSMENT_BASE_TOKENS, COMPENSATION_ASSESSMENT_PER_COHORT_TOKENS, COMPENSATION_ASSESSMENT_PER_ROW_TOKENS, BATCH_OUTPUT_TOKEN_BUDGET, MAX_COMPENSATION_COHORTS_PER_ASSESSMENT, MAX_COMPENSATION_ROWS_PER_ASSESSMENT_COHORT, MAX_ROLE_FAMILIES_PER_ASSESSMENT } from '../../shared/electron/ipc/resultCaps.js';
 import { normalizeRemoteResidences } from '../../shared/src/utils/jobSearchLocations.js';
 import { JOB_COMPENSATION_EVIDENCE_BATCH_SCHEMA, ROLE_FAMILY_EXPERIENCE_BANDS_BATCH_SCHEMA, ROLE_FAMILY_EXPERIENCE_BANDS_SCHEMA } from '../../shared/electron/ipc/aiSchemas.js';
 
@@ -528,8 +528,6 @@ export default [{
     const rolePlan = planRoleFamilyAssessmentBatches(roles);
     const cohorts = Array.from({ length: MAX_COMPENSATION_COHORTS_PER_ASSESSMENT + 1 }, (_, index) => ({ researchKey: `market-${index}`, researchId: `cohort-${index}`, group: { jobs: [{}] } }));
     const rawPlan = packCompensationResearchBatches(cohorts);
-    const offloadCohorts = Array.from({ length: 10 }, (_, index) => ({ researchKey: `offload-market-${index}`, researchId: `offload-cohort-${index}`, group: { jobs: [{}] } }));
-    const offloadRawPlan = packCompensationResearchBatches(offloadCohorts, { outputBudget: OFFLOAD_BATCH_OUTPUT_TOKEN_BUDGET });
     const assessmentPlan = packCompensationAssessmentBatches(cohorts);
     assert(rolePlan.length === 2 && rolePlan[0].batch.length === MAX_ROLE_FAMILIES_PER_ASSESSMENT && rolePlan[1].batch.length === 1
       && roleFamilyAssessmentMaxTokens(MAX_ROLE_FAMILIES_PER_ASSESSMENT) <= BATCH_OUTPUT_TOKEN_BUDGET
@@ -538,13 +536,11 @@ export default [{
     'the maximum compact role ladders fit one assessment within the usable output budget even though raw research carries fewer at a time');
     assert(rawPlan.length === Math.ceil(cohorts.length / COMPENSATION_COHORT_HANDOFF_BATCH_SIZE)
       && rawPlan[0].length === COMPENSATION_COHORT_HANDOFF_BATCH_SIZE
-      && offloadRawPlan.length === 3
-      && offloadRawPlan.map(batch => batch.length).join(',') === '4,4,2'
       && assessmentPlan.length === 2
       && assessmentPlan[0].length === MAX_COMPENSATION_COHORTS_PER_ASSESSMENT
       && assessmentPlan[1].length === 1,
-      'Claude-sized raw batches stay unchanged while DeepSeek research fits a 16k answer budget; one-row salary assessments keep their separate allowance');
-    return { roleAssessment: rolePlan[0].batch.length, cohortAssessment: assessmentPlan[0].length, offloadResearch: offloadRawPlan.map(batch => batch.length) };
+      'one-row salary assessments use their shared output allowance while raw market research keeps its independent cohort bound');
+    return { roleAssessment: rolePlan[0].batch.length, cohortAssessment: assessmentPlan[0].length };
   },
 }, {
   name: 'Role-family cache preserves later durable batch membership and ordinal after restart',
@@ -709,7 +705,7 @@ export default [{
     assert(source.includes('MAX_COMPENSATION_ROWS_PER_ASSESSMENT_COHORT')
       && packCompensationAssessmentBatches(Array.from({ length: MAX_COMPENSATION_COHORTS_PER_ASSESSMENT + 1 }, (_, index) => ({ researchKey: String(index), group: { jobs: [{}] } }))).length === 2
       && source.includes('const rawFirstParts = []')
-      && source.includes('const stableRawBatches = packCompensationResearchBatches(rawFirstParts, { outputBudget: researchOutputBudget })')
+      && source.includes('const stableRawBatches = packCompensationResearchBatches(rawFirstParts)')
       && source.includes('const stableAssessmentBatches = packCompensationAssessmentBatches(all)')
       && source.includes('propagate its exact section to later parts below'),
     'boundary-size and oversized cohorts must use the shared usable-budget assessment formula and reuse their completed raw research');

@@ -411,63 +411,6 @@ export default [
     },
   },
   {
-    name: 'claude task worker: an oversized preference batch returns to its caller for DeepSeek-safe splitting',
-    async run() {
-      const { worker, state } = harness({
-        concurrency: 1,
-        entries: [entry('a', { task: 'job-preference-evaluation', itemCount: 20, planItemCount: 24 })],
-        runStage: failing('CLAUDE_USAGE_LIMIT'),
-      });
-      worker.start();
-      await settle();
-      assert.equal(state.stages.length, 1, 'the original Claude-sized batch is attempted once');
-      assert.equal(state.failed.length, 1, 'an oversized batch is returned to its caller instead of retried unchanged');
-      assert.equal(state.failed[0].requestId, 'a');
-      assert.equal(state.failed[0].error.code, 'CLAUDE_USAGE_LIMIT');
-      assert.equal(state.pending.size, 0);
-      worker.stop();
-    },
-  },
-  {
-    name: 'claude task worker: a DeepSeek-safe preference batch still uses the normal fallback',
-    async run() {
-      let limited = false;
-      const { worker, state } = harness({
-        concurrency: 1,
-        entries: [entry('a', { task: 'job-preference-evaluation', itemCount: 10, planItemCount: 24 })],
-        runStage: failing('CLAUDE_USAGE_LIMIT'),
-        onUsageLimit: () => { limited = true; return { paused: true }; },
-        routeFor: () => limited ? OFFLOAD_ROUTE : null,
-        offloadCall: async () => ({ text: 'deepseek answer', model: 'deepseek-flash', usage: {}, costUsd: 0 }),
-      });
-      worker.start();
-      await settle();
-      assert.equal(state.stages.length, 1, 'Claude is attempted once');
-      assert.equal(state.failed.length, 0, 'a safe batch remains eligible for worker fallback');
-      assert.equal(state.submits.length, 1);
-      assert.equal(state.submits[0].response, 'deepseek answer');
-    },
-  },
-  {
-    name: 'claude task worker: DeepSeek-truncated preference batches return for smaller retries',
-    async run() {
-      const { worker, state } = harness({
-        concurrency: 1,
-        entries: [entry('a', { task: 'job-preference-evaluation', itemCount: 10, planItemCount: 24 })],
-        routeFor: () => OFFLOAD_ROUTE,
-        offloadCall: failing('OFFLOAD_TRUNCATED'),
-      });
-      worker.start();
-      await settle();
-      assert.equal(state.stages.length, 0, 'a directly routed batch does not use Claude');
-      assert.equal(state.failed.length, 1, 'the evaluator receives the truncation to split its batch');
-      assert.equal(state.failed[0].requestId, 'a');
-      assert.equal(state.failed[0].error.code, 'OFFLOAD_TRUNCATED');
-      assert.equal(state.pending.size, 0, 'the identical oversized prompt is not retried');
-      worker.stop();
-    },
-  },
-  {
     name: 'claude task worker: an answer from a call begun before a usage limit keeps the pause and its code',
     async run() {
       let releaseA;
@@ -512,7 +455,7 @@ export default [
       const reported = [];
       const { worker, state } = harness({
         concurrency: 1,
-        entries: [entry('a', { task: 'job-preference-evaluation', itemCount: 20, planItemCount: 24 })],
+        entries: [entry('a')],
         runStage: () => {
           tries += 1;
           if (tries === 1) {
@@ -528,7 +471,7 @@ export default [
       worker.start();
       await settle();
       assert.equal(reported.length, 1, 'the limit is reported once');
-      assert.deepEqual(reported[0], { resetsAt: state.clock + 60_000, task: 'job-preference-evaluation', accountId: 'acct-1', limitType: 'five_hour' });
+      assert.deepEqual(reported[0], { resetsAt: state.clock + 60_000, task: 'job-scoring', accountId: 'acct-1', limitType: 'five_hour' });
       assert.equal(worker.status().paused, false, 'nothing pauses while another account has usage');
       assert.equal(state.failed.length, 0, 'a switch is not a failed attempt');
       assert.equal(state.timers.length, 1, 'an immediate re-pump is scheduled instead of a pause');

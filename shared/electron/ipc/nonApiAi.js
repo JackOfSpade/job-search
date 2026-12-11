@@ -3453,7 +3453,6 @@ function workerListEntry(record) {
     batch: record.batch ?? null,
     batchTotal: record.batchTotal ?? null,
     itemCount: record.itemCount ?? null,
-    ...(record.task === 'job-preference-evaluation' ? { planItemCount: record.planItemCount ?? null } : {}),
     itemsDone: record.itemsDone ?? null,
     itemsTotal: record.itemsTotal ?? null,
     attemptKind: record.attemptKind,

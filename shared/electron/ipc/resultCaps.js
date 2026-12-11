@@ -87,19 +87,10 @@ export function jobScoringBatchFits(itemCount = 1) {
  * model's window and halves it if a pathological JD set doesn't. So this returns
  * a TARGET; input-safety is guaranteed downstream by the count API.
  */
-export function jobScoringBatchSizeForBudget(outputBudget = BATCH_OUTPUT_TOKEN_BUDGET) {
-  const requestedBudget = Math.floor(Number(outputBudget));
-  const budget = Math.max(1, Math.min(
-    BATCH_OUTPUT_TOKEN_BUDGET,
-    Number.isFinite(requestedBudget) && requestedBudget > 0 ? requestedBudget : BATCH_OUTPUT_TOKEN_BUDGET,
-  ));
-  return Math.max(1, Math.floor(
-    (budget - JOB_SCORING_BASE_TOKENS) / JOB_SCORING_TOKENS_PER_JOB,
-  ));
-}
-
 export function jobScoringBatchSize() {
-  return jobScoringBatchSizeForBudget();
+  return Math.max(1, Math.floor(
+    (BATCH_OUTPUT_TOKEN_BUDGET - JOB_SCORING_BASE_TOKENS) / JOB_SCORING_TOKENS_PER_JOB,
+  ));
 }
 
 // ── Job-preference listing evaluation budget ──────────────────────────────────
@@ -126,9 +117,9 @@ export function jobScoringBatchSize() {
 // no longer binds first at typical plan sizes; MAX_LISTING_BATCH below does.
 const LISTING_EVAL_TOKEN_HARD_CAP   = BATCH_OUTPUT_TOKEN_BUDGET;
 // Offload calls have a 32k total output budget, which also has to hold
-// DeepSeek's reasoning tokens. Keep generated answers to about half of that.
-export const OFFLOAD_BATCH_OUTPUT_TOKEN_BUDGET = 16_000;
-export const OFFLOAD_LISTING_EVAL_TOKEN_BUDGET = OFFLOAD_BATCH_OUTPUT_TOKEN_BUDGET;
+// DeepSeek's reasoning tokens. Keep preference-evaluation JSON to about half
+// of that when Claude usage is exhausted, leaving room for reasoning.
+export const OFFLOAD_LISTING_EVAL_TOKEN_BUDGET = 16_000;
 // Real JSON scaffolding only — `{"assessments":[{"index":N,"matches":[...]}]}`.
 // This is NOT a safety cushion (the cushion is the per-listing floor below plus
 // the budget margin above); inflating it silently costs listings.
