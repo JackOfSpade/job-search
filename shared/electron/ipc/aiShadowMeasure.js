@@ -1,7 +1,5 @@
-// Opt-in shadow measurement: re-asks a real worker or Q&A prompt on DeepSeek
-// after Claude has answered, and records whether the shadow answer would have
-// been accepted. Off unless INFINITE_CANVAS_SHADOW_OFFLOAD and an absolute
-// INFINITE_CANVAS_SHADOW_DIR are both set. It never blocks or fails the real call.
+// Historical shadow-measurement seam. Production calls leave allowOffload false;
+// isolated tests can opt in to exercise the record-writing and validation path.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,10 +22,10 @@ function parseShadowConfigs(value) {
   return configs;
 }
 
-export function createShadowMeasure({ env = process.env, offloadCall = offloadTextCall, now = () => Date.now(), fsImpl = fs } = {}) {
+export function createShadowMeasure({ env = process.env, offloadCall = offloadTextCall, now = () => Date.now(), fsImpl = fs, allowOffload = false } = {}) {
   const configs = parseShadowConfigs(env?.INFINITE_CANVAS_SHADOW_OFFLOAD);
   const dir = env?.INFINITE_CANVAS_SHADOW_DIR;
-  const enabled = configs.length > 0 && typeof dir === 'string' && path.isAbsolute(dir);
+  const enabled = allowOffload && configs.length > 0 && typeof dir === 'string' && path.isAbsolute(dir);
   if (!enabled) return Object.freeze({ enabled: false, measure() {} });
   const repsRaw = Number.parseInt(env.INFINITE_CANVAS_SHADOW_REPS, 10);
   const reps = Number.isInteger(repsRaw) && repsRaw >= 1 && repsRaw <= 5 ? repsRaw : 1;

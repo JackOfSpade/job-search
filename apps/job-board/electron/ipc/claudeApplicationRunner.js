@@ -586,33 +586,33 @@ export function createClaudeApplicationRunner({
   runLogPath = defaultRunLogPath,
   capturePrompts = true,
   usage = null,
-  // Text-only stages can be answered by DeepSeek through the offload CLI. The
-  // seam is injectable for tests; production builds it below.
+  // Historical DeepSeek route seam; production leaves it disabled.
   offloadRunStage = null,
   stageProviders = null,
+  allowOffload = false,
 } = {}) {
   const { getHandoff, submitHandoff, subscribeDiscards } = api;
   const stageRunner = typeof runStage === 'function' ? runStage : createProductionRunStage({ workspaceDir, fsImpl });
   // Prompts are kept only in this private folder, beside the run log.
   const offloadDir = workspaceDir ? path.join(workspaceDir, '.local-ai', 'offload-sessions') : null;
-  const offloadStage = typeof offloadRunStage === 'function' ? offloadRunStage
-    : (typeof runStage !== 'function' && offloadDir
-      ? createOffloadCompleteStage({ binPath: process.env.INFINITE_CANVAS_OFFLOAD_BIN || undefined, nodePath: process.execPath, transcriptDir: offloadDir, fsImpl, route: 'deepseek-flash' })
-      : null);
+  const offloadStage = allowOffload
+    ? (typeof offloadRunStage === 'function' ? offloadRunStage
+      : (typeof runStage !== 'function' && offloadDir
+        ? createOffloadCompleteStage({ binPath: process.env.INFINITE_CANVAS_OFFLOAD_BIN || undefined, nodePath: process.execPath, transcriptDir: offloadDir, fsImpl, route: 'deepseek-flash' })
+        : null))
+    : null;
   const routeOverride = OFFLOAD_ROUTES.has(process.env.INFINITE_CANVAS_OFFLOAD_ROUTE) ? process.env.INFINITE_CANVAS_OFFLOAD_ROUTE : null;
   const reasoningOverride = OFFLOAD_REASONING_LEVELS.includes(process.env.INFINITE_CANVAS_OFFLOAD_REASONING) ? process.env.INFINITE_CANVAS_OFFLOAD_REASONING : null;
-  const providers = offloadStagesDisabled(process.env) ? {}
+  const providers = offloadStagesDisabled(process.env, allowOffload) ? {}
     : (stageProviders
       ? Object.fromEntries(Object.entries(stageProviders).map(([stage, value]) => [stage, {
         ...value,
         ...(routeOverride ? { route: routeOverride } : {}),
         ...(reasoningOverride ? { reasoning: reasoningOverride } : {}),
       }]))
-      : applicationStageProviders());
-  // A routed stage is DeepSeek's alone (the owner's rule, 2026-11-15): Claude never answers it. A DeepSeek
-  // failure, credit exhaustion included, fails the stage like any other stage failure, so the bundle stops
-  // loudly with its saved progress and Retry runs the stage on DeepSeek again. A rejected answer is corrected
-  // by DeepSeek. State files written before this rule may carry `offloadFallbacks`; they are ignored.
+      : applicationStageProviders({ allowOffload }));
+  // Only an explicitly enabled test seam can populate providers; production
+  // leaves them empty and always runs the stage on Claude.
   function offloadRoute(stage) {
     const entry = providers[stage];
     if (!offloadStage || entry?.provider !== 'offload') return null;

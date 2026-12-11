@@ -368,36 +368,38 @@ export default [
       const key = 'application:requirements-audit';
       assert.equal(routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_STAGES: 'off' } }), null);
       assert.equal(offloadStagesDisabled({ INFINITE_CANVAS_OFFLOAD_STAGES: 'off' }), true);
-      assert.equal(offloadStagesDisabled({}), false);
+      assert.equal(offloadStagesDisabled({}), true);
       assert.equal(routedCall('application:nope', { env: {} }), null);
       assert.equal(routedCall(key, { env: {}, table: { [key]: { provider: 'claude' } } }), null);
-      const plain = routedCall(key, { env: {} });
+      assert.equal(routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_ROUTE: 'deepseek-pro' } }), null, 'environment settings cannot activate DeepSeek in production');
+      const plain = routedCall(key, { env: {}, allowOffload: true });
       assert.equal(plain.route, 'deepseek-flash');
       assert.equal(plain.reasoning, 'off');
-      const overridden = routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_ROUTE: 'deepseek-pro', INFINITE_CANVAS_OFFLOAD_REASONING: 'high' } });
+      const overridden = routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_ROUTE: 'deepseek-pro', INFINITE_CANVAS_OFFLOAD_REASONING: 'high' }, allowOffload: true });
       assert.equal(overridden.route, 'deepseek-pro');
       assert.equal(overridden.reasoning, 'high');
-      assert.equal(routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_REASONING: 'max' } }).reasoning, 'off', 'an env override naming max is ignored');
+      assert.equal(routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_REASONING: 'max' }, allowOffload: true }).reasoning, 'off', 'an env override naming max is ignored');
       assert.equal(overridden.decided, AI_CALL_PROVIDERS[key].decided);
-      const offReasoning = routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_REASONING: 'off' } });
+      const offReasoning = routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_REASONING: 'off' }, allowOffload: true });
       assert.equal(offReasoning.reasoning, 'off');
-      const invalid = routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_ROUTE: 'gpt-9', INFINITE_CANVAS_OFFLOAD_REASONING: 'extreme' } });
+      const invalid = routedCall(key, { env: { INFINITE_CANVAS_OFFLOAD_ROUTE: 'gpt-9', INFINITE_CANVAS_OFFLOAD_REASONING: 'extreme' }, allowOffload: true });
       assert.equal(invalid.route, 'deepseek-flash');
       assert.equal(invalid.reasoning, 'off');
       assert.equal(Object.hasOwn(plain, 'maxRejections'), false, 'the shipped table sets no maxRejections');
-      const limited = routedCall(key, { env: {}, table: { [key]: { provider: 'offload', route: 'deepseek-flash', reasoning: 'off', maxRejections: 3 } } });
+      const limited = routedCall(key, { env: {}, allowOffload: true, table: { [key]: { provider: 'offload', route: 'deepseek-flash', reasoning: 'off', maxRejections: 3 } } });
       assert.equal(limited.maxRejections, 3, 'routedCall preserves maxRejections from a table entry');
     },
   },
   {
     name: 'aiCallProviders: applicationStageProviders maps stage names, applies env and is empty when off',
     async run() {
-      const stages = applicationStageProviders({ env: { INFINITE_CANVAS_OFFLOAD_REASONING: 'low' } });
+      assert.deepEqual(applicationStageProviders({ env: { INFINITE_CANVAS_OFFLOAD_REASONING: 'low' } }), {}, 'production application calls stay on Claude');
+      const stages = applicationStageProviders({ env: { INFINITE_CANVAS_OFFLOAD_REASONING: 'low' }, allowOffload: true });
       assert.deepEqual(Object.keys(stages), ['requirements-audit']);
       for (const value of Object.values(stages)) assert.equal(value.reasoning, 'low');
       assert.deepEqual(applicationStageProviders({ env: { INFINITE_CANVAS_OFFLOAD_STAGES: 'off' } }), {});
       const table = { 'application:write': { provider: 'offload', route: 'deepseek-pro', reasoning: 'off' }, 'task:x': { provider: 'offload', route: 'deepseek-flash', reasoning: 'high' } };
-      assert.deepEqual(applicationStageProviders({ env: {}, table }), { write: { provider: 'offload', route: 'deepseek-pro', reasoning: 'off' } });
+      assert.deepEqual(applicationStageProviders({ env: {}, table, allowOffload: true }), { write: { provider: 'offload', route: 'deepseek-pro', reasoning: 'off' } });
     },
   },
   {

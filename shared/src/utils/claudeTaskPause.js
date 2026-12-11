@@ -1,11 +1,11 @@
-// What the dock says when Claude reaches a usage limit. Text-only background
-// tasks continue on DeepSeek; application bundles and image tasks wait for Claude.
+// What the dock says when Claude reaches a usage limit. All AI work stays
+// queued until Claude is available again.
 // Only the stops the worker waits out are shown; any other failure is
 // retried quietly and is not worth a notice.
 export const CLAUDE_PAUSE_COPY = Object.freeze({
   headline: 'AI work is paused and will resume',
   reasons: Object.freeze({
-    CLAUDE_USAGE_LIMIT: 'Claude has reached its usage limit. Text-only background tasks continue on DeepSeek Flash at high reasoning effort; application bundles and image tasks resume when Claude usage resets.',
+    CLAUDE_USAGE_LIMIT: 'Claude has reached its usage limit. AI tasks are queued and will resume with Claude when usage resets.',
     CLAUDE_NOT_SIGNED_IN: 'Claude Code is not signed in. Run claude in a terminal and sign in with your Claude subscription; work continues on its own.',
     CLAUDE_CLI_MISSING: 'Claude Code is not installed or not on PATH. Install it and sign in; work continues on its own.',
     OFFLOAD_CREDIT_EXHAUSTED: 'DeepSeek credit is exhausted, so AI work is paused. Queued work is saved. Top up DeepSeek, then press Resume.',
@@ -71,8 +71,8 @@ function signInSentence(account) {
 }
 
 /**
- * The notice while a usage limit holds Claude calls: what continues on
- * DeepSeek, what waits for Claude, and which account (or how many) is blocked.
+ * The notice while a usage limit holds Claude calls: queued work and the
+ * account (or how many accounts) blocked.
  */
 export function claudeUsageLimitNotice(usageLimit, accounts = []) {
   if (!usageLimit) return null;
@@ -80,8 +80,8 @@ export function claudeUsageLimitNotice(usageLimit, accounts = []) {
   const accountCount = countOf(usageLimit.accountCount) ?? list.length;
   const signedIn = list.filter(account => emailOf(account));
   const saved = usageLimit.knownReset
-    ? `All finished work is saved and nothing was lost. Eligible text-only background tasks continue on DeepSeek Flash; application bundles and image tasks resume by themselves when Claude usage resets, around ${clockTime(usageLimit.resumeAt)}.`
-    : `All finished work is saved and nothing was lost. Eligible text-only background tasks continue on DeepSeek Flash. Claude did not say when usage resets, so application bundles and image tasks try again around ${clockTime(usageLimit.resumeAt)}.`;
+    ? `All finished work is saved and nothing was lost. AI work stays queued and resumes with Claude when usage resets, around ${clockTime(usageLimit.resumeAt)}.`
+    : `All finished work is saved and nothing was lost. AI work stays queued for Claude. Claude did not say when usage resets, so queued work tries again around ${clockTime(usageLimit.resumeAt)}.`;
   const blocked = accountCount >= 2
     ? `All ${accountCount} signed-in Claude accounts are at their limit.`
     : (signedIn.length === 1 ? signInSentence(signedIn[0]) : null);

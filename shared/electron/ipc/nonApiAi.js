@@ -3347,7 +3347,7 @@ function workerExclusionReason(record, { allowTasks, allowNodeIds, allowWindowNo
   // passing its name in allowTasks.
   // Exception: A task returned to the person due to worker failures (worker_restart_cap)
   // should be re-eligible for the worker when it has no attachments and no initial
-  // response, so it can retry with DeepSeek routing if Claude is usage-limited.
+  // response, so it can retry with Claude when usage is available.
   if (record.handoffRoute === 'manual' 
     && !(record.workerEscalation === 'worker_restart_cap' 
       && record.attachmentPaths.length === 0 

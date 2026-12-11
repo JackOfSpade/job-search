@@ -8,10 +8,9 @@
 // When a Parallel web task's search is out of usage the worker pauses with
 // PARALLEL_SEARCH_EXHAUSTED and keeps the queued work, so the owner can add
 // credits and press Resume. A built-in-web task never pauses for Parallel.
-// A task routed to DeepSeek (aiCallProviders.js `task:<id>`) is answered by DeepSeek only (the
-// owner's rule, 2026-11-15): Claude never steps in. When DeepSeek credit is exhausted the worker
-// pauses with OFFLOAD_CREDIT_EXHAUSTED and keeps the queued work; other failures retry with
-// backoff, while repeated output truncation returns the handoff to the person.
+// Production does not route tasks to DeepSeek. A Claude usage limit keeps every
+// task queued until Claude becomes available; only isolated tests may opt into
+// the historical offload route.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -283,7 +282,9 @@ export function createClaudeTaskWorker({
   onActivityChange = null,
   isHeld = nodeId => isClaudeHeld(`node:${nodeId}`),
   onUsageLimit = () => {},
-  routeFor = task => routedCall(`task:${task}`),
+  allowOffload = false,
+  routeFor = task => routedCall(`task:${task}`, { allowOffload }),
+  getUsageLimit = claudeUsageLimit,
   offloadCall = offloadTextCall,
   shadow = createShadowMeasure(),
   shadowValidator = workerShadowValidator,
@@ -371,11 +372,8 @@ export function createClaudeTaskWorker({
       // Another signed-in account has usage: this request runs again there at once,
       // which is a switch, not a failed attempt.
       if (reported?.paused === false) { wakeIn(0); return; }
-      // The account-wide limit remains recorded for application-bundle
-      // generation, but non-bundle text tasks retry on latest DeepSeek Flash at
-      // high reasoning effort. Bundle generation keeps its own Claude pause.
-      // Reset failure tracking since this wasn't a true failure - the routing
-      // will change to DeepSeek on the next attempt.
+      // Another Claude account may have become available; otherwise keep the
+      // queued task until the account-wide usage limit resets.
       failures.delete(entry.requestId);
       wakeIn(0);
       return;
@@ -488,10 +486,10 @@ export function createClaudeTaskWorker({
     // says nothing about whether the provider works now (see the success branch below).
     const attemptStartedAt = now();
     const profile = profileFor(entry.task);
-    const claudeLimit = claudeUsageLimit();
-    if (claudeLimit && entry.hasAttachments) {
-      // The DeepSeek text route cannot carry image attachments. Keep this
-      // handoff queued until Claude is available again while text work runs.
+    const claudeLimit = getUsageLimit();
+    if (claudeLimit) {
+      // No task changes providers when Claude is limited. Keep it queued until
+      // the account-wide limit resets, regardless of attachments or tools.
       const waitMs = Number.isFinite(claudeLimit.resumeAt)
         ? Math.max(1, claudeLimit.resumeAt - now())
         : USAGE_LIMIT_WAIT_MS;
@@ -504,9 +502,9 @@ export function createClaudeTaskWorker({
       return;
     }
     // The profile's tools decide the normal search: Parallel's MCP tools, Claude's built-in web
-    // tools, or neither. If Claude is limited, web tasks use Offload's web tools instead.
+    // tools, or neither.
     const searchKind = toolSearchKind(profile.tools);
-    if (!claudeLimit && searchKind.usesParallel && !(await parallelAvailable())) {
+    if (searchKind.usesParallel && !(await parallelAvailable())) {
       activity.released(entry.requestId);
       return pause(PARALLEL_EXHAUSTED_CODE, PARALLEL_PAUSE_MS);
     }
@@ -518,18 +516,9 @@ export function createClaudeTaskWorker({
     const handoff = seam.read({ requestId: entry.requestId, handoffCode: entry.handoffCode, allowTasks, ...(comparisonProvenance ? { comparisonProvenance } : {}) });
     if (!handoff?.ok) return;
     seam.assigned({ requestId: entry.requestId, handoffCode: entry.handoffCode, allowTasks });
-    // A routed task is DeepSeek's alone: its failure is thrown to handleFailure (a credit pause, or a
-    // failed attempt with backoff) and a rejected answer is corrected by DeepSeek again. Claude never answers it.
-    const activeClaudeLimit = claudeUsageLimit();
-    const configuredRoute = !profile.tools ? routeFor(entry.task) : null;
-    const route = !entry.hasAttachments
-      ? (configuredRoute || (activeClaudeLimit
-        ? {
-          provider: 'offload', route: 'deepseek-flash', reasoning: 'high',
-          ...(profile.tools ? { webTools: { searchCount: 5, fetchMaxChars: 20_000, maxTurns: RESEARCH_MAX_TURNS } } : {}),
-        }
-        : null))
-      : null;
+    // `allowOffload` is false in production; tests can exercise historical
+    // route handling without making it available to real tasks.
+    const route = allowOffload && !entry.hasAttachments && !profile.tools ? routeFor(entry.task) : null;
     activity.begin(entry.requestId, {
       task: entry.task, model: route ? route.route : profile.model, effort: route ? route.reasoning : profile.effort,
       provider: route ? 'offload' : 'claude', maxTurns: profile.tools ? RESEARCH_MAX_TURNS : null, rejections: entry.rejections, nodeId: entry.nodeId,
@@ -664,7 +653,7 @@ export function createClaudeTaskWorker({
         activity.queued(entry.requestId, { task: entry.task, issuedAt: entry.issuedAt, nodeId: entry.nodeId });
       }
     }
-    if (!claudeUsageLimit()) {
+    if (!getUsageLimit()) {
       for (const [requestId, failure] of failures) {
         if (failure.waitingForClaudeUsage) failures.delete(requestId);
       }

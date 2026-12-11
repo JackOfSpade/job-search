@@ -1,11 +1,6 @@
-// The single place naming every AI call routed off Claude. Keys are
-// `application:<stage>` and `task:<worker task id>`.
-// No routed call falls back to Claude (the owner's rule, 2026-11-15). When Claude usage is exhausted, the
-// non-bundle task worker sends every text task to latest DeepSeek Flash at high reasoning effort; application
-// bundle generation keeps its configured route. DeepSeek credit exhaustion pauses the
-// task worker with queued work kept; an application stage fails with the OFFLOAD_* code
-// and is retried on DeepSeek; any other DeepSeek failure is shown and retried on DeepSeek. The `claude` field
-// records the setting a call ran on before it was routed (and what runs when INFINITE_CANVAS_OFFLOAD_STAGES=off).
+// Historical per-call routing measurements. Production routing is disabled:
+// every AI call stays on Claude, and worker tasks wait through Claude limits.
+// Tests may opt into this table explicitly to keep the route plumbing covered.
 import { APPLICATION_STAGE_PROFILES, CAREER_WRITING_DEFAULT_PROFILE } from './careerWritingCore.js';
 import { CLAUDE_TASK_PROFILES, claudeTaskProfile } from './claudeTaskProfiles.js';
 
@@ -101,14 +96,14 @@ export const AI_CALL_PROVIDERS = Object.freeze({
     { decided: '2026-11-28' }),
 });
 
-/** True when INFINITE_CANVAS_OFFLOAD_STAGES=off turns every routed call back to Claude. */
-export function offloadStagesDisabled(env = process.env) {
-  return env?.INFINITE_CANVAS_OFFLOAD_STAGES === 'off';
+/** Production routing is off unless a non-production caller explicitly opts in. */
+export function offloadStagesDisabled(env = process.env, allowOffload = false) {
+  return !allowOffload || env?.INFINITE_CANVAS_OFFLOAD_STAGES === 'off';
 }
 
 /** The routed call for a key, with env overrides applied; null when it stays on Claude. */
-export function routedCall(key, { env = process.env, table = AI_CALL_PROVIDERS } = {}) {
-  if (offloadStagesDisabled(env)) return null;
+export function routedCall(key, { env = process.env, table = AI_CALL_PROVIDERS, allowOffload = false } = {}) {
+  if (offloadStagesDisabled(env, allowOffload)) return null;
   const entry = table?.[key];
   if (!entry || entry.provider !== 'offload') return null;
   const routeEnv = env?.INFINITE_CANVAS_OFFLOAD_ROUTE;
@@ -121,11 +116,11 @@ export function routedCall(key, { env = process.env, table = AI_CALL_PROVIDERS }
 }
 
 /** Application stage -> routed call, for every `application:` key. */
-export function applicationStageProviders({ env = process.env, table = AI_CALL_PROVIDERS } = {}) {
+export function applicationStageProviders({ env = process.env, table = AI_CALL_PROVIDERS, allowOffload = false } = {}) {
   const result = {};
   for (const key of Object.keys(table || {})) {
     if (!key.startsWith('application:')) continue;
-    const call = routedCall(key, { env, table });
+    const call = routedCall(key, { env, table, allowOffload });
     if (call) result[key.slice('application:'.length)] = call;
   }
   return result;

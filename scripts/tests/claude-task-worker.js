@@ -395,19 +395,28 @@ export default [
     },
   },
   {
-    name: 'claude task worker: a usage limit pauses all starts and keeps the work pending',
+    name: 'claude task worker: a Claude usage limit keeps all tasks queued and never routes to DeepSeek',
     async run() {
-      const { worker, state } = harness({ concurrency: 1, entries: [entry('a'), entry('b')], runStage: failing('CLAUDE_USAGE_LIMIT') });
+      let resumeAt = null;
+      let offloadCalls = 0;
+      const { worker, state } = harness({
+        concurrency: 1, entries: [entry('a'), entry('b')], runStage: failing('CLAUDE_USAGE_LIMIT'),
+        routeFor: () => OFFLOAD_ROUTE,
+        offloadCall: async () => { offloadCalls += 1; return { text: 'wrong provider', model: 'deepseek-v4' }; },
+        getUsageLimit: () => resumeAt && state.clock < resumeAt ? { resumeAt } : null,
+        onUsageLimit: ({ resetsAt }) => { resumeAt = resetsAt ?? state.clock + 11 * 60_000; return { paused: true }; },
+      });
       worker.start();
       await settle();
       assert.equal(state.stages.length, 1);
+      assert.equal(offloadCalls, 0);
       assert.equal(state.pending.size, 2);
-      assert.equal(worker.status().paused, true);
-      assert.equal(worker.status().pauseCode, 'CLAUDE_USAGE_LIMIT');
+      assert.equal(state.timers[0].ms, 11 * 60_000, 'the task waits for the reset time');
       state.clock += 11 * 60_000;
       state.timers.shift().fn();
       await settle();
-      assert(state.stages.length > 1, 'work resumes after the wait');
+      assert.equal(state.stages.length, 2, 'queued work resumes through Claude after the wait');
+      assert.equal(offloadCalls, 0);
     },
   },
   {
@@ -415,9 +424,12 @@ export default [
     async run() {
       let releaseA;
       let bTries = 0;
+      let resumeAt = null;
       const { worker, state } = harness({
         concurrency: 2,
         entries: [entry('a'), entry('b')],
+        getUsageLimit: () => resumeAt && state.clock < resumeAt ? { resumeAt } : null,
+        onUsageLimit: () => { resumeAt = state.clock + 11 * 60_000; return { paused: true }; },
         runStage: ({ text }, st) => {
           if (text === 'prompt a') return new Promise(resolve => { releaseA = () => resolve(answer); });
           bTries += 1;
@@ -430,22 +442,15 @@ export default [
       worker.start();
       await settle();
       assert.equal(state.stages.length, 2, 'both calls started together');
-      assert.equal(worker.status().pauseCode, 'CLAUDE_USAGE_LIMIT');
       releaseA();
       await settle();
       assert.equal(state.submits.some(submit => submit.requestId === 'a'), true, 'the earlier call\'s answer is still used');
-      assert.equal(worker.status().paused, true, 'the limit still holds the work');
-      assert.equal(worker.status().pauseCode, 'CLAUDE_USAGE_LIMIT', 'the reason is not lost');
-      assert.equal(claudeTaskStatusView(worker.status()).paused, true, 'the dock still shows the pause');
       assert.equal(state.stages.length, 2, 'nothing new started during the pause');
       // After the wait, an answer from a call begun after the pause ends it as before.
       state.clock += 11 * 60_000;
-      state.timers.at(-1).fn();
+      state.timers.find(timer => timer.ms > 0).fn();
       await settle();
       assert.equal(bTries, 2, 'b is asked again after the wait');
-      assert.equal(worker.status().paused, false);
-      assert.equal(worker.status().pauseCode, null);
-      assert.equal(claudeTaskStatusView(worker.status()).paused, false);
     },
   },
   {
@@ -763,6 +768,7 @@ export default [
       const rows = []; let calls = 0;
       const { worker, state } = harness({
         entries: [entry('a')], runStage: () => answer, recordUsage: row => rows.push(row),
+        allowOffload: true,
         routeFor: () => OFFLOAD_ROUTE,
         offloadCall: async () => { calls += 1; throw Object.assign(new Error('boom'), { code: 'OFFLOAD_PROVIDER_ERROR' }); },
       });
@@ -785,6 +791,7 @@ export default [
       let calls = 0; let credit = false;
       const { worker, state } = harness({
         entries: [entry('a')], runStage: () => answer,
+        allowOffload: true,
         routeFor: () => OFFLOAD_ROUTE,
         offloadCall: async () => {
           calls += 1;
@@ -821,6 +828,7 @@ export default [
         entries: [entry('a', { task: 'job-compensation-research-batch' }), entry('b', { task: 'job-scoring', hasAttachments: true })],
         prepareImage: () => ({ mimeType: 'image/jpeg', data: 'AAAA' }),
         runStage: () => answer,
+        allowOffload: true,
         routeFor: () => OFFLOAD_ROUTE,
         offloadCall: async () => { throw new Error('offload must not run'); },
       });
@@ -836,6 +844,7 @@ export default [
       let calls = 0;
       const { worker, state } = harness({
         entries: [entry('a')], runStage: () => answer,
+        allowOffload: true,
         routeFor: () => OFFLOAD_ROUTE,
         offloadCall: async () => { calls += 1; return { text: `ds ${calls}`, model: 'deepseek-v4-flash', usage: {} }; },
         submit: args => (args.response === 'ds 4' ? { outcome: 'accepted' } : { outcome: 'rejected' }),
@@ -876,6 +885,7 @@ export default [
         const run = async (dir, extraEnv, id) => {
           const offloads = [];
           const shadow = createShadowMeasure({
+            allowOffload: true,
             env: { INFINITE_CANVAS_SHADOW_OFFLOAD: 'flash:high,bogus,pro:low', INFINITE_CANVAS_SHADOW_DIR: dir, ...extraEnv },
             offloadCall: async (args) => { offloads.push(args); return { text: 'SHADOW-ANSWER-9', model: 'deepseek-v4', durationMs: 12, costUsd: 0.001, usage: { output_tokens: 2 } }; },
           });
@@ -936,6 +946,7 @@ export default [
       const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-shadow-fail-'));
       try {
         const shadow = createShadowMeasure({
+          allowOffload: true,
           env: { INFINITE_CANVAS_SHADOW_OFFLOAD: 'flash:off', INFINITE_CANVAS_SHADOW_DIR: root },
           offloadCall: async () => { throw Object.assign(new Error('down'), { code: 'OFFLOAD_UNAVAILABLE' }); },
         });
@@ -949,6 +960,7 @@ export default [
         assert.equal(state.submits.length, 1, 'a failing shadow offload leaves the real task answered');
         await until(() => fs.existsSync(path.join(root, 'shadow.jsonl')) && fs.readFileSync(path.join(root, 'shadow.jsonl'), 'utf8').includes('OFFLOAD_UNAVAILABLE'));
         const direct = createShadowMeasure({
+          allowOffload: true,
           env: { INFINITE_CANVAS_SHADOW_OFFLOAD: 'flash:off', INFINITE_CANVAS_SHADOW_DIR: root },
           offloadCall: async () => ({ text: 'x', model: 'm' }),
         });

@@ -34,7 +34,7 @@ const FENCE_CORRECTION = 'Paste one valid JSON object (a single JSON code fence 
 // Most driver fixtures use a fake canvas at /c.canvas. Audit tests below opt
 // into an actual private temporary log rather than writing beside that path.
 function createClaudeApplicationRunner(options = {}) {
-  return createRunner({ runLogPath: null, capturePrompts: false, ...options });
+  return createRunner({ runLogPath: null, capturePrompts: false, allowOffload: true, ...options });
 }
 
 function readRunLog(file) {
@@ -2522,6 +2522,27 @@ export default [
     },
   },
   {
+    name: 'offload routing: production runner ignores injected route entries',
+    async run() {
+      const script = scriptedApi([{ revision: 1, handoffCode: 'c1', stage: 'convert', prompt: 'Convert prompt.' }]);
+      const claudeCalls = [];
+      const offloadCalls = [];
+      const runner = createClaudeApplicationRunner({
+        api: script.api, stateFile: tempStateFile(), logger: quietLogger(), homedir: '',
+        runStage: async args => { claudeCalls.push(args.stage); return { text: '{}' }; },
+        offloadRunStage: async args => { offloadCalls.push(args); return { text: '{}' }; },
+        stageProviders: { convert: { provider: 'offload', route: 'deepseek-flash' } },
+        allowOffload: false,
+      });
+      const jobId = `job-disabled-offload-${Math.random().toString(36).slice(2)}`;
+      runner.ensure({ jobId, canvasFilePath: '/c.canvas' });
+      await waitFor(() => runner.status([jobId])[jobId]?.status === 'done', 'done');
+      await runner.shutdown();
+      assert.deepEqual(claudeCalls, ['convert']);
+      assert.deepEqual(offloadCalls, []);
+    },
+  },
+  {
     name: 'offload routing: a provider entry reasoning level reaches the run log, live effort and the offload stage; the default is high',
     async run() {
       const script = scriptedApi([
@@ -2578,6 +2599,7 @@ function offloadHarness({ api, providers, offload, claude }) {
   const notes = [];
   const runner = createRunner({
     api, stateFile: path.join(dir, 'state.json'), logger: quietLogger(), homedir: '', capturePrompts: false,
+    allowOffload: true,
     notify: state => notes.push(state),
     runStage: async args => { calls.claude.push(args); return claude ? claude(args) : { text: '{}', model: 'claude-sonnet-5-5' }; },
     offloadRunStage: async args => {
