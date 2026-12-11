@@ -1,6 +1,8 @@
 // The single place naming every AI call routed off Claude. Keys are
 // `application:<stage>` and `task:<worker task id>`.
-// No routed call falls back to Claude (the owner's rule, 2026-11-15). DeepSeek credit exhaustion pauses the
+// No routed call falls back to Claude (the owner's rule, 2026-11-15). When Claude usage is exhausted, the
+// non-bundle task worker sends every text task to latest DeepSeek Flash at high reasoning effort; application
+// bundle generation keeps its configured route. DeepSeek credit exhaustion pauses the
 // task worker with queued work kept; an application stage fails with the OFFLOAD_* code
 // and is retried on DeepSeek; any other DeepSeek failure is shown and retried on DeepSeek. The `claude` field
 // records the setting a call ran on before it was routed (and what runs when INFINITE_CANVAS_OFFLOAD_STAGES=off).

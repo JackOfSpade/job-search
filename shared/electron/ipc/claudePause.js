@@ -145,6 +145,16 @@ export function clearClaudeUsageLimit(reason = 'reset-timer') {
   wakeUsageWaiters();
 }
 
+/** A newly added or switched-to Claude account with available usage ends the global limit. */
+export function recheckClaudeUsageAvailability() {
+  if (!usageLimit) return false;
+  let state;
+  try { state = accountLayer.claudeAccountLimitState(); } catch { return false; }
+  if (!Array.isArray(state?.eligible) || state.eligible.length === 0) return false;
+  clearClaudeUsageLimit('account-available');
+  return true;
+}
+
 /** The wait for a limit: until its reset when Claude said when, else one probe interval. */
 export function claudeUsageWaitMs(resetsAt, now = Date.now()) {
   return Number.isFinite(resetsAt) && resetsAt > now ? resetsAt - now + USAGE_RESET_GRACE_MS : USAGE_PROBE_MS;

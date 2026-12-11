@@ -667,12 +667,13 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
       // beside real failures (loadedSkippingBadRows) but never as a lasting error.
       const recordSkippedRows = async (name, table, rowCount, error, badRecords) => {
         const message = String(error?.message || error).slice(0, 2000);
-        const rowError = String(error?.rowErrors?.[0] || message).slice(0, 300);
+        const rowError = String(error?.rowErrors?.[0] || '').slice(0, 300);
         const loaded = badRecords == null ? `${rowCount} rows` : `${Math.max(0, rowCount - badRecords)} of ${rowCount} rows`;
         const skipped = badRecords == null ? 'an unknown number of' : String(badRecords);
-        warn(`[bigquery] batch ${name} loaded ${loaded} of ${table} and skipped ${skipped} unreadable row(s): ${rowError}`);
+        warn(`[bigquery] batch ${name} loaded ${loaded} of ${table} and skipped ${skipped} unreadable row(s): ${rowError || message}`);
         await updateBigQueryOutboxState((s) => {
-          s.failedBatches = [...(s.failedBatches || []), { name, table, rows: rowCount, at: config.now(), error: message, loadedSkippingBadRows: true, badRecords }].slice(-200);
+          s.failedBatches = [...(s.failedBatches || []), { name, table, rows: rowCount, at: config.now(), error: message,
+            ...(rowError ? { rowError } : {}), loadedSkippingBadRows: true, badRecords }].slice(-200);
           return s;
         });
       };

@@ -24,7 +24,7 @@ import {
   removeClaudeAccount, subscribeClaudeAccounts,
 } from './claudeAccounts.js';
 import { CLAUDE_PROMPT_TOO_LONG } from './claudePromptLimit.js';
-import { CLAUDE_PAUSE_ALL_KEY, claudeUsageLimit, claudeUsageWaitMs, clearClaudeUsageLimit, drainClaudeCalls, heldClaudeKeys, holdClaude, isClaudeHeld, isClaudePauseKey, releaseClaude, reportClaudeUsageLimit, subscribeClaudeHolds } from './claudePause.js';
+import { CLAUDE_PAUSE_ALL_KEY, claudeUsageLimit, clearClaudeUsageLimit, drainClaudeCalls, heldClaudeKeys, holdClaude, isClaudeHeld, isClaudePauseKey, recheckClaudeUsageAvailability, releaseClaude, reportClaudeUsageLimit, subscribeClaudeHolds } from './claudePause.js';
 import { createClaudeTaskActivity, standaloneClaudeActivity, subscribeStandaloneClaudeActivity } from './claudeTaskActivity.js';
 import { BUILT_IN_WEB_TASKS, CLAUDE_TASK_IDS, claudeTaskProfile } from './claudeTaskProfiles.js';
 import {
@@ -371,7 +371,11 @@ export function createClaudeTaskWorker({
       // Another signed-in account has usage: this request runs again there at once,
       // which is a switch, not a failed attempt.
       if (reported?.paused === false) { wakeIn(0); return; }
-      return pause(error.code, Number.isFinite(error.detail?.resetsAt) ? claudeUsageWaitMs(error.detail.resetsAt, now()) : USAGE_LIMIT_WAIT_MS, error.detail?.resetsAt ?? null);
+      // The account-wide limit remains recorded for application-bundle
+      // generation, but non-bundle text tasks retry on latest DeepSeek Flash at
+      // high reasoning effort. Bundle generation keeps its own Claude pause.
+      wakeIn(0);
+      return;
     }
     if (error?.code === 'CLAUDE_NOT_SIGNED_IN' || error?.code === 'CLAUDE_CLI_MISSING') { activity.released(entry.requestId); return pause(error.code, RETRY_BASE_MS * 2); }
     if (error?.code === PARALLEL_EXHAUSTED_CODE) {
@@ -480,13 +484,25 @@ export function createClaudeTaskWorker({
     // says nothing about whether the provider works now (see the success branch below).
     const attemptStartedAt = now();
     const profile = profileFor(entry.task);
-    // The profile's tools decide the search: Parallel's MCP tools, Claude's built-in web tools, or
-    // neither. Only a Parallel web task waits on Parallel; the built-in-web task named in
-    // BUILT_IN_WEB_TASKS is never paused for it, since its own search still answers. While Parallel
-    // is out of usage the entry stays queued: nothing is failed or dropped, and the owner's Resume
-    // or the ten minutes retry it.
+    const claudeLimit = claudeUsageLimit();
+    if (claudeLimit && entry.hasAttachments) {
+      // The DeepSeek text route cannot carry image attachments. Keep this
+      // handoff queued until Claude is available again while text work runs.
+      const waitMs = Number.isFinite(claudeLimit.resumeAt)
+        ? Math.max(1, claudeLimit.resumeAt - now())
+        : USAGE_LIMIT_WAIT_MS;
+      activity.released(entry.requestId);
+      const failure = failures.get(entry.requestId) || { attempts: 0, blocked: 0, notBefore: 0 };
+      failure.notBefore = now() + waitMs;
+      failure.waitingForClaudeUsage = true;
+      failures.set(entry.requestId, failure);
+      wakeIn(waitMs);
+      return;
+    }
+    // The profile's tools decide the normal search: Parallel's MCP tools, Claude's built-in web
+    // tools, or neither. If Claude is limited, web tasks use Offload's web tools instead.
     const searchKind = toolSearchKind(profile.tools);
-    if (searchKind.usesParallel && !(await parallelAvailable())) {
+    if (!claudeLimit && searchKind.usesParallel && !(await parallelAvailable())) {
       activity.released(entry.requestId);
       return pause(PARALLEL_EXHAUSTED_CODE, PARALLEL_PAUSE_MS);
     }
@@ -500,7 +516,16 @@ export function createClaudeTaskWorker({
     seam.assigned({ requestId: entry.requestId, handoffCode: entry.handoffCode, allowTasks });
     // A routed task is DeepSeek's alone: its failure is thrown to handleFailure (a credit pause, or a
     // failed attempt with backoff) and a rejected answer is corrected by DeepSeek again. Claude never answers it.
-    const route = !profile.tools && !entry.hasAttachments ? routeFor(entry.task) : null;
+    const activeClaudeLimit = claudeUsageLimit();
+    const configuredRoute = !profile.tools ? routeFor(entry.task) : null;
+    const route = !entry.hasAttachments
+      ? (configuredRoute || (activeClaudeLimit
+        ? {
+          provider: 'offload', route: 'deepseek-flash', reasoning: 'high',
+          ...(profile.tools ? { webTools: { searchCount: 5, fetchMaxChars: 20_000, maxTurns: RESEARCH_MAX_TURNS } } : {}),
+        }
+        : null))
+      : null;
     activity.begin(entry.requestId, { task: entry.task, model: route ? route.route : profile.model, effort: route ? route.reasoning : profile.effort, maxTurns: profile.tools ? RESEARCH_MAX_TURNS : null, rejections: entry.rejections, nodeId: entry.nodeId });
     const cached = cachedPromptParts(handoff.prompt, handoff.cachedPrefix);
     let reply = null;
@@ -508,6 +533,7 @@ export function createClaudeTaskWorker({
     if (route) {
       reply = await offloadCall({
         messages: handoffMessages(cached), route: route.route, reasoning: route.reasoning, tag: entry.task, signal: controller.signal,
+        ...(route.webTools ? { webTools: route.webTools } : {}),
       });
       provider = 'offload';
     } else {
@@ -629,6 +655,16 @@ export function createClaudeTaskWorker({
         activity.queued(entry.requestId, { task: entry.task, issuedAt: entry.issuedAt, nodeId: entry.nodeId });
       }
     }
+    if (!claudeUsageLimit()) {
+      for (const [requestId, failure] of failures) {
+        if (failure.waitingForClaudeUsage) failures.delete(requestId);
+      }
+    } else if (pauseCode === PARALLEL_EXHAUSTED_CODE) {
+      // Web tasks use Offload's built-in web tools while Claude is limited, so Parallel is not needed.
+      pausedUntil = 0;
+      pauseCode = null;
+      pausedAt = null;
+    }
     // Anything else may have replaced the wake timer, so a pause re-arms its own.
     if (now() < pausedUntil) { wakeIn(pausedUntil - now()); return; }
     if (pausedAt !== null) {
@@ -689,9 +725,18 @@ export function createClaudeTaskWorker({
       pausedUntil = 0;
       pauseCode = null;
       pausedAt = null;
+      for (const [requestId, failure] of failures) {
+        if (failure.waitingForClaudeUsage) failures.delete(requestId);
+      }
       // Resume also drops the Parallel block, so a web task retries Parallel at once.
       resetParallelLimit();
       activity.setPause(false, null);
+      pump();
+    },
+    resumeClaudeLimitedTasks() {
+      for (const [requestId, failure] of failures) {
+        if (failure.waitingForClaudeUsage) failures.delete(requestId);
+      }
       pump();
     },
     pump,
@@ -724,6 +769,7 @@ export function startClaudeTaskWorker({ userData, nativeImage = null, getAllWind
     subscribeClaudeHolds(scheduleBroadcast),
     // A switched or limited account changes the dock and the pause notice alike.
     subscribeClaudeAccounts(() => {
+      if (recheckClaudeUsageAvailability()) current?.resumeClaudeLimitedTasks();
       if (current) current.pump();
       scheduleBroadcast();
     }),

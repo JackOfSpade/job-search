@@ -7,9 +7,9 @@
 // and the open gaps; read it before re-testing or changing a profile here.
 // A task with no tools that aiCallProviders.js routes (`task:<id>`) is answered by DeepSeek only: there is no Claude
 // fallback (the owner's rule, 2026-11-15). Its profile here is what it ran on before and what a re-test compares with.
-// Web tasks run on Parallel Search only, except the tasks named in BUILT_IN_WEB_TASKS: those
-// offer Claude's built-in WebSearch/WebFetch instead. A Parallel limit pauses the work instead of
-// falling back.
+// Web tasks normally run on Parallel Search, except the tasks named in BUILT_IN_WEB_TASKS: those
+// offer Claude's built-in WebSearch/WebFetch instead. If Claude usage is exhausted, the task worker
+// routes non-bundle work to DeepSeek Flash high and uses the Offload web tools for research tasks.
 import { PARALLEL_RESEARCH_TOOLS } from './parallelSearch.js';
 const WEB = PARALLEL_RESEARCH_TOOLS.join(',');
 const BUILT_IN_WEB = 'WebSearch,WebFetch';
