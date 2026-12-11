@@ -887,6 +887,7 @@ export default [
             responseSchema: SCHEMA,
             hints: {
               itemCount: 10,
+              planItemCount: 24,
               itemsDone: 145,
               itemsTotal: 2058,
               progressScopeId: scopeId,
@@ -929,6 +930,7 @@ export default [
         && listedCurrent.queuedWorkForecast.remainingUnits === 192
         && listedLegacy?.queuedWorkForecast?.scopeId === scopeId
         && listedLegacy.queuedWorkForecast.remainingUnits === 192
+        && listedLegacy.planItemCount === 24
         && listedRawResearch?.queuedWorkForecast?.scopeId === scopeId
         && listedRawResearch.queuedWorkForecast.remainingUnits === 139,
       'the structured and raw LLM callers forward bounded forecasts to the private push seam, and an already-pending preference handoff derives the same aggregate without adding it to the renderer request');

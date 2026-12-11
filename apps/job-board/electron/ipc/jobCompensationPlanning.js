@@ -8,8 +8,9 @@ import {
 // resultCaps.js) bounds each call. A raw research call has a 2,048-token floor.
 // A role ladder has a ~1,800-token research allowance, and a salary cohort
 // needs materially more independent evidence (~3,000 tokens), so each batch
-// holds as many as fit the budget. These are output safety limits, not
-// input-context limits.
+// holds as many as fit the active provider budget. Claude keeps the full
+// budget; DeepSeek fallback supplies a smaller budget to reserve room for its
+// reasoning tokens. These are output safety limits, not input-context limits.
 const RAW_RESEARCH_BASE_TOKENS = 2048;
 const ROLE_FAMILY_RESEARCH_TOKENS = 1800;
 const COMPENSATION_COHORT_RESEARCH_TOKENS = 3000;
@@ -96,11 +97,20 @@ export function packCompensationAssessmentBatches(entries, { oneRawSectionPerRes
  * later part reuses the first accepted raw section instead of researching the
  * same market twice.
  */
-export function packCompensationResearchBatches(entries) {
+export function packCompensationResearchBatches(entries, { outputBudget = BATCH_OUTPUT_TOKEN_BUDGET } = {}) {
+  const requestedBudget = Math.floor(Number(outputBudget));
+  const budget = Math.max(1, Math.min(
+    BATCH_OUTPUT_TOKEN_BUDGET,
+    Number.isFinite(requestedBudget) && requestedBudget > 0 ? requestedBudget : BATCH_OUTPUT_TOKEN_BUDGET,
+  ));
+  const maxCohorts = Math.max(1, Math.min(
+    COMPENSATION_COHORT_HANDOFF_BATCH_SIZE,
+    Math.floor((budget - RAW_RESEARCH_BASE_TOKENS) / COMPENSATION_COHORT_RESEARCH_TOKENS),
+  ));
   const batches = [];
   let current = [];
   for (const entry of Array.isArray(entries) ? entries : []) {
-    const fits = current.length < COMPENSATION_COHORT_HANDOFF_BATCH_SIZE
+    const fits = current.length < maxCohorts
       && !current.some(item => item.researchKey === entry?.researchKey);
     if (current.length && !fits) {
       batches.push(current);

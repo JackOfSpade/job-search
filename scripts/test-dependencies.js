@@ -129,6 +129,7 @@ export {
   jobPreferenceResearchMaxTokens,
   jobScoringBatchFits,
   jobScoringBatchSize,
+  jobScoringBatchSizeForBudget,
   jobScoringEstimatedTokens,
   jobScoringMaxTokens,
   listingEvaluationBatchSize,

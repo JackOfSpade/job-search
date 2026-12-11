@@ -21,7 +21,7 @@ import { BATCH_OUTPUT_TOKEN_BUDGET, JOB_PREFERENCE_RESEARCH_ASSESSMENT_MAX_ITEMS
 // taskModelRoutingSnapshot()'s own single-transport contract is covered in
 // platform-utils.js ('llm: taskModelRoutingSnapshot reports the single
 // manual transport for every known task') — not duplicated here.
-import { APPLICATION_COVER_LETTER_SCHEMA, APPLICATION_DIRECT_COVER_LETTER_SCHEMA, JOB_TAXONOMY_CHUNK_SIZE, JOB_TAXONOMY_CLASSIFY_SCHEMA, JOB_TAXONOMY_PLAN_SCHEMA, LETTER_GROUNDING_AUDIT_SCHEMA, LETTER_NEEDS_SCHEMA, LETTER_PLAN_SCHEMA, POSTED_DATE_PATTERN, assert, buildCoverLetterDocument, buildJobTaxonomyPlanSummary, buildResumeDocument, cancellationError, checkPromptFits, decodeTextEscapes, dicePostedBucket, extractDiceSalaryBadge, extractJobPostingBaseSalary, extractJobPostingDescription, fetchDiceListings, filterJobsByAge, formatDiceBaseSalary, getKnownTaskIds, inspectJobTaxonomyRoleIndexes, jobPreferenceResearchAssessmentMaxTokens, jobPreferenceResearchMaxTokens, jobScoringBatchFits, jobScoringBatchSize, jobScoringEstimatedTokens, jobScoringMaxTokens, listingEvaluationBatchSize, listingEvaluationMaxTokens, nodeCancellationError, normalizeJobTaxonomyPlan, parsePostedDate, parseSalaryToNumeric, runBoundedJobTaxonomy, safeApiFetch, taskMaxTokensFor, validateJobTaxonomyPlan } from '../test-dependencies.js';
+import { APPLICATION_COVER_LETTER_SCHEMA, APPLICATION_DIRECT_COVER_LETTER_SCHEMA, JOB_TAXONOMY_CHUNK_SIZE, JOB_TAXONOMY_CLASSIFY_SCHEMA, JOB_TAXONOMY_PLAN_SCHEMA, LETTER_GROUNDING_AUDIT_SCHEMA, LETTER_NEEDS_SCHEMA, LETTER_PLAN_SCHEMA, POSTED_DATE_PATTERN, assert, buildCoverLetterDocument, buildJobTaxonomyPlanSummary, buildResumeDocument, cancellationError, checkPromptFits, decodeTextEscapes, dicePostedBucket, extractDiceSalaryBadge, extractJobPostingBaseSalary, extractJobPostingDescription, fetchDiceListings, filterJobsByAge, formatDiceBaseSalary, getKnownTaskIds, inspectJobTaxonomyRoleIndexes, jobPreferenceResearchAssessmentMaxTokens, jobPreferenceResearchMaxTokens, jobScoringBatchFits, jobScoringBatchSize, jobScoringBatchSizeForBudget, jobScoringEstimatedTokens, jobScoringMaxTokens, listingEvaluationBatchSize, listingEvaluationMaxTokens, nodeCancellationError, normalizeJobTaxonomyPlan, parsePostedDate, parseSalaryToNumeric, runBoundedJobTaxonomy, safeApiFetch, taskMaxTokensFor, validateJobTaxonomyPlan } from '../test-dependencies.js';
 
 export default [
   {
@@ -584,7 +584,11 @@ export default [
         && jobScoringMaxTokens(size) === jobScoringEstimatedTokens(size),
         `jobScoringBatchSize packs the maximum ${expectedSize} whole-record jobs within ${BATCH_OUTPUT_TOKEN_BUDGET} output tokens (got ${size})`);
       assert(jobScoringBatchSize() === size, 'the result is stable across repeated calls (no hidden state/model drift)');
-      return { batchSize: size };
+      const offloadSize = jobScoringBatchSizeForBudget(16_000);
+      assert(offloadSize === 5 && jobScoringEstimatedTokens(offloadSize) <= 16_000
+        && jobScoringEstimatedTokens(offloadSize + 1) > 16_000,
+      'DeepSeek fallback uses a separate output budget without changing Claude-sized scoring batches');
+      return { batchSize: size, offloadBatchSize: offloadSize };
     },
   },
 {

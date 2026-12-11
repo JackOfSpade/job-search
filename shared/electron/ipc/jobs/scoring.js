@@ -8,7 +8,8 @@ import { JOB_GAP_REVIEW_BATCH_SIZE, JOB_GAP_REVIEW_SCHEMA, JOB_GAP_REVIEW_TASK, 
 import { scoringSimilarityKey } from '../scoringAudit.js';
 import { buildJobScoringRequestParts } from '../jobScoringCache.js';
 import { JOB_SCORING_SCHEMA } from '../aiSchemas.js';
-import { jobScoringBatchSize, JOB_SCORE_CAP, RESEARCH_MIN_FIT_SCORE } from '../resultCaps.js';
+import { OFFLOAD_BATCH_OUTPUT_TOKEN_BUDGET, jobScoringBatchSize, jobScoringBatchSizeForBudget, JOB_SCORE_CAP, RESEARCH_MIN_FIT_SCORE } from '../resultCaps.js';
+import { claudeUsageLimit } from '../claudePause.js';
 import { logger } from '../../logger.js';
 import { jobsTelemetry } from './state.js';
 import { selectTopAcrossSources } from './sourceRules.js';
@@ -113,7 +114,7 @@ export function validateExactResumeRun(prior, resumeRunId, profileFingerprint = 
 
 // Group jobs into scoring batches by ITEM COUNT, keeping effectively identical
 // postings together for one-pass score calibration when the cap permits. The cap
-// (jobScoringBatchSize) reflects the manual transport's output-token ceiling —
+// reflects the active provider's output-token ceiling —
 // NOT an input limit. Each batch carries the jobs' FULL
 // descriptions (nothing truncated, no character budget); the model's own context
 // window is the only input ceiling, and the free-count preflight verifies each
@@ -317,10 +318,13 @@ export async function scoreRowsOnCareerRecord({ jobs, careerSnapshotId, nodeId, 
   const candidate = { candidateText: snapshot.careerData, candidateRoles: Array.isArray(pinned.profile?.workHistory) ? pinned.profile.workHistory : [] };
   const updates = [];
   const failed = [];
-  for (const [position, batch] of scoringBatches.entries()) {
-    const parts = buildJobScoringRequestParts(`JOBS TO SCORE (array, indexed):\n${JSON.stringify(slimBatch(batch))}`, prefix, scoringBatches.length);
+  const activeScoringBatches = claudeUsageLimit()
+    ? scoringBatches.flatMap(batch => chunkScoringBatches(batch, jobScoringBatchSizeForBudget(OFFLOAD_BATCH_OUTPUT_TOKEN_BUDGET)))
+    : scoringBatches;
+  for (const [position, batch] of activeScoringBatches.entries()) {
+    const parts = buildJobScoringRequestParts(`JOBS TO SCORE (array, indexed):\n${JSON.stringify(slimBatch(batch))}`, prefix, activeScoringBatches.length);
     const response = await callScore(parts.prompt, { signal, task: 'job-scoring', cachedPrefix: parts.cachedPrefix, responseSchema: JOB_SCORING_SCHEMA,
-      hints: { itemCount: batch.length, batch: position + 1, batchTotal: scoringBatches.length, attemptKind },
+      hints: { itemCount: batch.length, batch: position + 1, batchTotal: activeScoringBatches.length, attemptKind },
       responseValidator: value => validateJobScoringSubmission(value, batch.map(postingJob), { ...candidate, requireComplete: true }),
       retryOnTruncation: false });
     const aligned = planPartialScoreRecovery(response?.scores, batch.length).alignedScores || [];
@@ -850,9 +854,8 @@ export function buildJobAnalysisSnapshot({ jobs, descriptionRecoveryJobs, descri
   );
   const toScore = selectTopAcrossSources(gathered, JOB_SCORE_CAP);
   const cappedForBudget = gathered.length - toScore.length;
-  // Job scoring is a single manual-handoff transport, so the batch size is a
-  // fixed target (resultCaps.jobScoringBatchSize). The free-count preflight
-  // below still verifies each real batch fits the window and halves it if not.
+  // Keep the regular plan at Claude's existing size; scoreRowsOnCareerRecord
+  // splits these batches further only when a DeepSeek fallback is active.
   const batchSize = jobScoringBatchSize();
   const slimBatch = (batch) => batch.map(postingJob).map((j, idx) => ({
     index: idx,
