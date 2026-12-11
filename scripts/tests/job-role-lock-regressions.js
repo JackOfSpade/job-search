@@ -19,8 +19,7 @@
 // not a paraphrase of it in prose.
 import { assert, buildPinnedTitleQueryBundle, fs, mergeNonRestorableNodeDataFromLive, normalizeJobPreferencePlan, redactReportEventHistoryLine, resolveSearchRoles, sanitizeJobPreferencePlan, screenJobRolesByTitle, validateJobRoleAuditSubmission } from '../test-dependencies.js';
 import { prepareMemberRun } from '../../shared/src/utils/jobSearchRunPrep.js';
-import { OFFLOAD_ROLE_SCREEN_MAX_ROWS, ROLE_SCREEN_MAX_ROWS } from '../../shared/electron/ipc/resultCaps.js';
-import { clearClaudeUsageLimit, reportClaudeUsageLimit } from '../../shared/electron/ipc/claudePause.js';
+import { ROLE_SCREEN_MAX_ROWS } from '../../shared/electron/ipc/resultCaps.js';
 import { JOB_ROLE_AUDIT_RATIONALE_MAX_LENGTH } from '../../shared/electron/ipc/aiSchemas.js';
 import { buildJobCareerQueryCacheKey, normalizedJobCareerSnapshotId } from '../../shared/src/utils/jobCareerSnapshotBinding.js';
 
@@ -166,53 +165,7 @@ export default [
           ]),
       'fresh role screening fills the usable output budget with ROLE_SCREEN_MAX_ROWS rows and dispatches independent batches together');
 
-      const fallbackJobs = Array.from({ length: OFFLOAD_ROLE_SCREEN_MAX_ROWS + 1 }, (_, index) => ({
-        title: `Fallback Engineer ${index}`,
-        company: `Fallback Co ${index}`,
-      }));
-      const fallbackHints = [];
-      reportClaudeUsageLimit({ resetsAt: Date.now() + 60_000, task: 'job-role-screen-batch' });
-      try {
-        await screenJobRolesByTitle({
-          jobs: fallbackJobs,
-          titles: ['Engineer'],
-          callText: async (_prompt, options) => {
-            fallbackHints.push(options.hints.itemCount);
-            return { remove: [], unsure: [] };
-          },
-        });
-      } finally {
-        clearClaudeUsageLimit();
-      }
-      assert(JSON.stringify(fallbackHints) === JSON.stringify([OFFLOAD_ROLE_SCREEN_MAX_ROWS, 1]),
-        `role screening uses DeepSeek-safe batches only during fallback, got ${JSON.stringify(fallbackHints)}`);
-
-      const recoveringHints = [];
-      let firstAttempt = true;
-      const recoveringJobs = fallbackJobs.slice();
-      try {
-        const recovered = await screenJobRolesByTitle({
-          jobs: recoveringJobs,
-          titles: ['Engineer'],
-          callText: async (_prompt, options) => {
-            recoveringHints.push(options.hints.itemCount);
-            if (firstAttempt) {
-              firstAttempt = false;
-              reportClaudeUsageLimit({ resetsAt: Date.now() + 60_000, task: 'job-role-screen-batch' });
-              throw Object.assign(new Error('Claude usage limit reached'), { code: 'CLAUDE_USAGE_LIMIT' });
-            }
-            return { remove: [], unsure: [] };
-          },
-        });
-        assert(recovered.acceptedJobs.length === recoveringJobs.length,
-          'mid-batch Claude exhaustion retries every row in the smaller DeepSeek batches');
-      } finally {
-        clearClaudeUsageLimit();
-      }
-      assert(JSON.stringify(recoveringHints) === JSON.stringify([recoveringJobs.length, OFFLOAD_ROLE_SCREEN_MAX_ROWS, 1]),
-        `a just-reported Claude limit splits the current oversized batch before retry, got ${JSON.stringify(recoveringHints)}`);
-
-      return { failOpenRespected: true, noMutation: true, zeroCallsWhenEmpty: true, packedBatches: packedHints.length, fallbackBatches: fallbackHints.length };
+      return { failOpenRespected: true, noMutation: true, zeroCallsWhenEmpty: true, packedBatches: packedHints.length };
     },
   },
   {

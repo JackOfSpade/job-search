@@ -17,7 +17,6 @@ import { answeringModel, buildClaudeInputMessage } from '../../apps/job-board/el
 import { buildCompensationResearchPrompt, buildRoleFamilyBatchResearchPrompt, compensationCohortResearchIds, compensationRoleFamilyResearchIds } from '../../dev/electron/ipc/jobs.js';
 import { buildJobLocationLookupPrompt } from '../../apps/job-board/electron/ipc/jobLocationLookup.js';
 import { buildOfficialPostingResearchRequest, officialPostingResearchMembers } from '../../shared/electron/ipc/officialPostingBridge.js';
-import { OFFLOAD_ROLE_SCREEN_MAX_ROWS } from '../../shared/electron/ipc/resultCaps.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const settle = async () => { for (let i = 0; i < 20; i += 1) await tick(); };
@@ -426,39 +425,6 @@ export default [
       assert.equal(state.failed[0].requestId, 'a');
       assert.equal(state.failed[0].error.code, 'CLAUDE_USAGE_LIMIT');
       assert.equal(state.pending.size, 0);
-      worker.stop();
-    },
-  },
-  {
-    name: 'claude task worker: an oversized role screen returns to its caller when Claude is exhausted',
-    async run() {
-      const { worker, state } = harness({
-        concurrency: 1,
-        entries: [entry('a', { task: 'job-role-screen-batch', itemCount: OFFLOAD_ROLE_SCREEN_MAX_ROWS + 1 })],
-        runStage: failing('CLAUDE_USAGE_LIMIT'),
-        onUsageLimit: () => ({ paused: true }),
-      });
-      worker.start();
-      await settle();
-      assert.equal(state.stages.length, 1, 'the original Claude-sized screen is attempted once');
-      assert.equal(state.failed.length, 1, 'caller receives the limit so it can split the batch');
-      assert.equal(state.failed[0].error.code, 'CLAUDE_USAGE_LIMIT');
-      worker.stop();
-    },
-  },
-  {
-    name: 'claude task worker: a truncated role screen is returned for adaptive splitting',
-    async run() {
-      const { worker, state } = harness({
-        concurrency: 1,
-        entries: [entry('a', { task: 'job-role-screen-batch', itemCount: 20 })],
-        routeFor: () => OFFLOAD_ROUTE,
-        offloadCall: async () => { throw Object.assign(new Error('output limit'), { code: 'OFFLOAD_TRUNCATED' }); },
-      });
-      worker.start();
-      await settle();
-      assert.equal(state.failed.length, 1, 'a truncated batch returns to its caller rather than retrying unchanged');
-      assert.equal(state.failed[0].error.code, 'OFFLOAD_TRUNCATED');
       worker.stop();
     },
   },

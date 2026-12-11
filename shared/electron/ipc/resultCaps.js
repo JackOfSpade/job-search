@@ -273,15 +273,6 @@ export const ROLE_SCREEN_ROW_TOKENS = 48;
 export const ROLE_SCREEN_MAX_ROWS = Math.floor(
   (BATCH_OUTPUT_TOKEN_BUDGET - ROLE_SCREEN_BASE_TOKENS) / ROLE_SCREEN_ROW_TOKENS,
 );
-export function roleScreenBatchSize(outputBudget = BATCH_OUTPUT_TOKEN_BUDGET) {
-  const requestedBudget = Math.floor(Number(outputBudget));
-  const budget = Math.max(1, Math.min(
-    BATCH_OUTPUT_TOKEN_BUDGET,
-    Number.isFinite(requestedBudget) && requestedBudget > 0 ? requestedBudget : BATCH_OUTPUT_TOKEN_BUDGET,
-  ));
-  return Math.max(1, Math.floor((budget - ROLE_SCREEN_BASE_TOKENS) / ROLE_SCREEN_ROW_TOKENS));
-}
-export const OFFLOAD_ROLE_SCREEN_MAX_ROWS = roleScreenBatchSize(OFFLOAD_BATCH_OUTPUT_TOKEN_BUDGET);
 
 // ── Role snippet screen rows ────────────────────────────────────────────────
 // The second role-screen step sees only the jobs the title pass marked unsure,
