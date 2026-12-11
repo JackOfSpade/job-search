@@ -45,6 +45,12 @@ const CLAUDE_PAUSED_DETAIL = 'Finished work is saved. No new Claude calls will s
 const CLAUDE_PAUSING_NOTE = 'Pausing after this call finishes';
 const TASK_STEP_LIMIT = 8;
 const titleCase = value => value ? `${value[0].toUpperCase()}${value.slice(1)}` : '';
+const providerNameOf = task => (task?.provider === 'offload' || (typeof task?.model === 'string' && task.model.startsWith('deepseek')) ? 'DeepSeek' : 'Claude');
+const formatModelLabel = (model) => {
+  if (model === 'deepseek-flash') return 'DeepSeek Flash';
+  if (model === 'deepseek-pro') return 'DeepSeek Pro';
+  return titleCase(model);
+};
 
 function taskToolHeadline(task) {
   if (task.tool === 'WebSearch' || task.tool === 'mcp__parallel__web_search') return 'Searching the web';
@@ -55,19 +61,20 @@ function taskToolHeadline(task) {
 }
 
 function taskRunningCopy(task) {
+  const provider = providerNameOf(task);
   switch (task.phase) {
-    case 'waiting': return ['Waiting for Claude to respond', ''];
-    case 'thinking': return ['Claude is thinking', ''];
-    case 'writing': return ['Claude is writing the answer', ''];
+    case 'waiting': return [`Waiting for ${provider} to respond`, ''];
+    case 'thinking': return [`${provider} is thinking`, ''];
+    case 'writing': return [`${provider} is writing the answer`, ''];
     case 'tool': return [taskToolHeadline(task), task.target || ''];
     case 'api-retry': {
       const retry = task.apiRetry || {};
       const parts = [Number.isSafeInteger(retry.attempt) ? `Attempt ${retry.attempt}${Number.isSafeInteger(retry.maxRetries) ? ` of ${retry.maxRetries}` : ''}` : '',
         Number.isSafeInteger(retry.delayMs) ? `waiting ${formatProgressDuration(retry.delayMs)}` : '',
         Number.isSafeInteger(retry.status) ? `(HTTP ${retry.status})` : ''].filter(Boolean);
-      return ["Claude's service asked to retry", parts.length ? `${parts.join(', ').replace(', (', ' (')}.` : ''];
+      return [`${provider}'s service asked to retry`, parts.length ? `${parts.join(', ').replace(', (', ' (')}.` : ''];
     }
-    default: return ['Starting Claude', ''];
+    default: return [provider === 'DeepSeek' ? 'DeepSeek is working' : 'Starting Claude', ''];
   }
 }
 
@@ -118,6 +125,7 @@ function deriveInner(input) {
           : liveLine || 'Running on this computer.',
     since: time(run.updatedAt), startedAt: context.startedAt ?? time(run.startedAt),
     lastHeard: checking || waiting ? null : time(run.lastActivityAt),
+    providerLabel: providerNameOf(live),
     action: null, actionLabel: null,
   };
 }
@@ -130,30 +138,38 @@ export function deriveClaudeJobProgress(input) {
 
 function deriveTaskInner({ activity, requestId }) {
   const snapshot = object(activity), task = object(object(snapshot.tasks)[requestId]);
-  const blocked = snapshot.paused === true || Boolean(snapshot.usageLimit);
-  const pausedHeadline = snapshot.usageLimit ? 'Paused until Claude usage resets' : 'Paused until Claude is available';
+  const workerPaused = snapshot.paused === true;
+  const usageLimited = Boolean(snapshot.usageLimit);
+  const blocked = workerPaused || usageLimited;
+  const pausedHeadline = workerPaused
+    ? (snapshot.pauseCode === 'OFFLOAD_CREDIT_EXHAUSTED' ? 'Paused until DeepSeek credit is added' : 'Paused until Claude is available')
+    : 'Paused until Claude usage resets';
   const base = { steps: [], tone: 'working', contextLabel: '', summary: '', detail: '', since: null, startedAt: null, lastHeard: null, action: null, actionLabel: null };
   if (!task.state) {
     return { ...base, kind: 'claude-queued', tone: blocked ? 'attention' : 'working',
       headline: blocked ? pausedHeadline : 'Waiting for Claude to pick this up' };
   }
+  const provider = providerNameOf(task);
   const round = Number.isSafeInteger(task.round) && task.round > 1 ? `round ${task.round}` : '';
-  const contextLabel = [titleCase(task.model), task.effort ? `${task.effort} effort` : '', round].filter(Boolean).join(' · ');
+  const contextLabel = [formatModelLabel(task.model), task.effort ? `${task.effort} effort` : '', round].filter(Boolean).join(' · ');
   const running = Number.isSafeInteger(snapshot.running) ? snapshot.running : 0;
   const waiting = Number.isSafeInteger(snapshot.waiting) ? snapshot.waiting : 0;
   const summary = [...taskLiveCounts(task),
     running + waiting > 1 ? `${running} tasks running · ${waiting} waiting for a slot` : '',
   ].filter(Boolean).join(' · ');
   const steps = taskSteps(task);
-  const shared = { ...base, steps, contextLabel, summary, since: time(task.phaseStartedAt), startedAt: time(task.firstStartedAt) };
+  const shared = { ...base, steps, contextLabel, summary, since: time(task.phaseStartedAt), startedAt: time(task.firstStartedAt), providerLabel: provider };
   const heldKeys = Array.isArray(snapshot.held) ? snapshot.held : [];
   const held = heldKeys.includes(requestId) || (task.nodeId && heldKeys.includes(`node:${task.nodeId}`));
   if (held && (task.state === 'queued' || task.state === 'retrying')) {
     return { ...shared, kind: 'claude-queued', tone: 'attention', headline: CLAUDE_PAUSED_HEADLINE, detail: CLAUDE_PAUSED_DETAIL, retryAt: null };
   }
   if (task.state === 'queued') {
-    return { ...shared, kind: 'claude-queued', tone: blocked ? 'attention' : 'working',
-      headline: blocked ? pausedHeadline : 'Waiting for an available Claude slot' };
+    if (workerPaused) {
+      return { ...shared, kind: 'claude-queued', tone: 'attention', headline: pausedHeadline };
+    }
+    return { ...shared, kind: 'claude-queued', tone: 'working',
+      headline: usageLimited ? 'Waiting for an available DeepSeek slot' : 'Waiting for an available Claude slot' };
   }
   if (task.state === 'retrying') {
     const failure = object(task.failure);
@@ -161,7 +177,7 @@ function deriveTaskInner({ activity, requestId }) {
       detail: failure.label ? `${failure.label}.` : '', retryAt: time(failure.retryAt) };
   }
   if (task.state === 'checking') {
-    return { ...shared, kind: 'claude-checking', headline: "Checking Claude's answer", detail: 'The app is validating this response before continuing.' };
+    return { ...shared, kind: 'claude-checking', headline: `Checking ${provider}'s answer`, detail: 'The app is validating this response before continuing.' };
   }
   const [headline, detail] = taskRunningCopy(task);
   return { ...shared, kind: 'claude-writing', tone: task.phase === 'api-retry' ? 'attention' : 'working', headline, detail, lastHeard: time(task.lastActivityAt),
@@ -182,10 +198,14 @@ export function claudeProgressTimeLines(view, now) {
     const clock = time(now), since = time(view?.since), startedAt = time(view?.startedAt), heard = time(view?.lastHeard), retryAt = time(view?.retryAt);
     const duration = start => clock !== null && start !== null ? formatProgressDuration(Math.max(0, clock - start)) : null;
     let heardLine = null;
+    const providerLabel = view?.providerLabel || 'Claude';
     if (heard !== null && clock !== null) {
       const ms = Math.max(0, clock - heard);
-      heardLine = CLAUDE_PROGRESS_COPY.lastHeard(ms < 2000 ? CLAUDE_PROGRESS_COPY.justNow : CLAUDE_PROGRESS_COPY.ago(formatProgressDuration(ms)));
-    } else if (since !== null && !['claude-checking', 'claude-queued', 'claude-retrying'].includes(view?.kind)) heardLine = CLAUDE_PROGRESS_COPY.notHeardYet;
+      const ago = ms < 2000 ? CLAUDE_PROGRESS_COPY.justNow : CLAUDE_PROGRESS_COPY.ago(formatProgressDuration(ms));
+      heardLine = providerLabel === 'Claude' ? CLAUDE_PROGRESS_COPY.lastHeard(ago) : `Last heard from ${providerLabel} ${ago}`;
+    } else if (since !== null && !['claude-checking', 'claude-queued', 'claude-retrying'].includes(view?.kind)) {
+      heardLine = providerLabel === 'Claude' ? CLAUDE_PROGRESS_COPY.notHeardYet : `Waiting for activity from ${providerLabel}`;
+    }
     const next = retryAt !== null && clock !== null
       ? (retryAt > clock ? `Next attempt in ${formatProgressDuration(retryAt - clock)}` : 'Next attempt now') : null;
     return { total: duration(startedAt) ? `Total elapsed: ${duration(startedAt)}` : null,

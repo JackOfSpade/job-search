@@ -526,11 +526,16 @@ export function createClaudeTaskWorker({
         }
         : null))
       : null;
-    activity.begin(entry.requestId, { task: entry.task, model: route ? route.route : profile.model, effort: route ? route.reasoning : profile.effort, maxTurns: profile.tools ? RESEARCH_MAX_TURNS : null, rejections: entry.rejections, nodeId: entry.nodeId });
+    activity.begin(entry.requestId, {
+      task: entry.task, model: route ? route.route : profile.model, effort: route ? route.reasoning : profile.effort,
+      provider: route ? 'offload' : 'claude', maxTurns: profile.tools ? RESEARCH_MAX_TURNS : null, rejections: entry.rejections, nodeId: entry.nodeId,
+    });
     const cached = cachedPromptParts(handoff.prompt, handoff.cachedPrefix);
     let reply = null;
     let provider = 'claude';
     if (route) {
+      activity.event(entry.requestId, { kind: 'started' });
+      if (!route.webTools) activity.event(entry.requestId, { kind: 'writing' });
       reply = await offloadCall({
         messages: handoffMessages(cached), route: route.route, reasoning: route.reasoning, tag: entry.task, signal: controller.signal,
         ...(route.webTools ? { webTools: route.webTools } : {}),

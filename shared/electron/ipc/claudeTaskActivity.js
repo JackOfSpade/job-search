@@ -122,7 +122,7 @@ export function createClaudeTaskActivity({ now = () => Date.now(), onChange = ()
   function create(requestId, fields) {
     const at = now();
     const task = {
-      state: 'queued', phase: 'starting', task: null, model: null, effort: null,
+      state: 'queued', phase: 'starting', task: null, model: null, effort: null, provider: null,
       firstStartedAt: at, phaseStartedAt: at, lastActivityAt: null, round: 0, rejections: 0,
       toolTurns: 0, maxTurns: null, target: null, tool: null,
       apiRetry: null, failure: null, steps: [], stepSeq: 0, nodeId: null, turnIds: new Set(), ...fields,
@@ -152,10 +152,11 @@ export function createClaudeTaskActivity({ now = () => Date.now(), onChange = ()
       else if (task.state === 'retrying') { task.state = 'queued'; task.phaseStartedAt = now(); } else return;
       onChange();
     },
-    begin(requestId, { task: taskId, model, effort, maxTurns = null, rejections = 0, nodeId = null, countRound = true } = {}) {
+    begin(requestId, { task: taskId, model, effort, provider = 'claude', maxTurns = null, rejections = 0, nodeId = null, countRound = true } = {}) {
       const task = tasks.get(requestId) || create(requestId, {});
       Object.assign(task, {
         state: 'running', phase: 'starting', phaseStartedAt: now(), task: taskId ?? task.task, nodeId: nodeId ?? task.nodeId, model: model ?? null, effort: effort ?? null,
+        provider: provider === 'offload' ? 'offload' : 'claude',
         maxTurns, rejections: Math.max(task.rejections, Number.isSafeInteger(rejections) ? rejections : 0), round: countRound ? task.round + 1 : 1,
         toolTurns: 0, target: null, tool: null, apiRetry: null, failure: null, turnIds: new Set(),
       });
@@ -168,7 +169,7 @@ export function createClaudeTaskActivity({ now = () => Date.now(), onChange = ()
       task.lastActivityAt = now();
       if (event && event.kind !== 'api-retry' && event.kind !== 'subagent') task.apiRetry = null;
       switch (event?.kind) {
-        case 'started': addStep(task, 'Claude started'); break;
+        case 'started': addStep(task, task.provider === 'offload' ? 'DeepSeek started' : 'Claude started'); break;
         case 'thinking':
           task.target = null;
           enterPhase(task, 'thinking', 'Thinking');
@@ -200,7 +201,7 @@ export function createClaudeTaskActivity({ now = () => Date.now(), onChange = ()
           task.apiRetry = { attempt: event.attempt, maxRetries: event.maxRetries, delayMs: event.delayMs, status: event.status };
           if (task.phase !== 'api-retry') task.phaseStartedAt = now();
           task.phase = 'api-retry';
-          addStep(task, `Claude service retry ${event.attempt ?? '?'} of ${event.maxRetries ?? '?'}`);
+          addStep(task, `${task.provider === 'offload' ? 'DeepSeek' : 'Claude'} service retry ${event.attempt ?? '?'} of ${event.maxRetries ?? '?'}`);
           break;
         default: break;
       }

@@ -28,6 +28,7 @@ export function normalizeClaudeActivityEntry(raw) {
     nodeId: text(raw.nodeId, 200),
     model: text(raw.model, 40),
     effort: text(raw.effort, 40),
+    provider: raw.provider === 'offload' ? 'offload' : (raw.provider === 'claude' ? 'claude' : null),
     firstStartedAt: time(raw.firstStartedAt),
     phaseStartedAt: time(raw.phaseStartedAt),
     lastActivityAt: time(raw.lastActivityAt),
