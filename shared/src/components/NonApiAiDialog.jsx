@@ -13,6 +13,7 @@ import { claudeApplicationPauseKey, claudeNodePauseKey } from '../utils/claudePa
 import { useAppPauseActive } from '../hooks/useAppPauseActive';
 import { getJobRunStatuses, partitionRunStatusesForHandoffs, pauseOwnerStatus, runStatusBelongsToHandoff, subscribeJobRunStatuses } from '../utils/jobRunStatusStore';
 import { ClaudePauseNotice } from './ClaudePauseNotice';
+import { getClaudeTaskActivity, subscribeClaudeTaskActivity } from '../utils/claudeTaskActivityStore';
 import { isJobSearchPauseEligible } from '../utils/jobHubManualAiOwnership';
 import { isWorkflowSuccessor, selectionAfterHandoffSettlement, successorPreferenceAfterSettlement } from '../utils/nonApiAiNavigation';
 import { assessPastedResponse, responseFingerprint } from '../utils/pasteIdentityGuard';
@@ -823,9 +824,22 @@ export function NonApiAiDialog() {
   const correctionGuidance = isCorrection
     ? correctionGuidanceFor(validationCode, activeRequest?.validationDiagnostic)
     : '';
+  
+  // Check if the task is currently running in the worker
+  const claudeTaskActivity = useSyncExternalStore(
+    subscribeClaudeTaskActivity,
+    getClaudeTaskActivity,
+    getClaudeTaskActivity
+  );
+  const isTaskCurrentlyRunning = activeRequestId && claudeTaskActivity.tasks[activeRequestId];
+  
   // Why a handoff the Claude worker was answering came back to this dock.
   // `workerEscalation` is the wire field the main process publishes.
-  const workerReturnLine = WORKER_RETURN_LINES[activeRequest?.workerEscalation] || '';
+  // Don't show the "blocked" message if the task is currently running (it was
+  // re-offered to the worker and is being processed, possibly with DeepSeek routing).
+  const workerReturnLine = !isTaskCurrentlyRunning
+    ? (WORKER_RETURN_LINES[activeRequest?.workerEscalation] || '')
+    : '';
   // Set only for an application round whose correction prompt actually
   // carried an escalation block — never recomputed, only read off the item
   // applicationDockRequest copied it onto (see that function's own header).
