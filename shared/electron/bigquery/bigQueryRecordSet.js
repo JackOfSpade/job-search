@@ -230,7 +230,7 @@ function sameAsManifest(records, manifest) {
 // Reads no `text`, and only the partitions from the newest generation start the
 // state knows (a marker is recorded after its generation started), so it stays
 // small however long the table grows.
-const GENERATIONS_SQL = table => `-- hot_records:generations
+const GENERATIONS_SQL = (table, tableType) => `-- ${tableType}:generations
 SELECT generation, MIN(gen_started_ms) AS started_ms, MIN(gen_count) AS live
 FROM ${table}
 WHERE store = @store AND scope = @scope AND record_type = '${GENERATION_MARKER_TYPE}'
@@ -238,7 +238,7 @@ WHERE store = @store AND scope = @scope AND record_type = '${GENERATION_MARKER_T
 GROUP BY generation
 ORDER BY generation DESC`;
 
-const REBUILD_SQL = table => `-- hot_records:rebuild
+const REBUILD_SQL = (table, tableType) => `-- ${tableType}:rebuild
 SELECT record_type, record_id, seq, rev, generation, deleted, text, in_gen, max_rev, max_seq, max_gen FROM (
   SELECT record_type, record_id, seq, rev, generation, deleted, text,
     LOGICAL_OR(generation = @gen) OVER (PARTITION BY record_type, record_id) AS in_gen,
@@ -249,7 +249,7 @@ SELECT record_type, record_id, seq, rev, generation, deleted, text, in_gen, max_
     AND recorded_at >= TIMESTAMP_MILLIS(@since))
 WHERE rank_in_id = 1`;
 
-const PRESENT_SQL = table => `-- hot_records:present
+const PRESENT_SQL = (table, tableType) => `-- ${tableType}:present
 SELECT DISTINCT dedup_key FROM ${table}
 WHERE store = @store AND scope = @scope
   AND recorded_at BETWEEN TIMESTAMP_MILLIS(@lo) AND TIMESTAMP_MILLIS(@hi)
@@ -258,11 +258,12 @@ WHERE store = @store AND scope = @scope
 /** Every recurring query this module runs, for dry runs (scripts/bigquery-move-hot.mjs --measure). */
 export function recordSetQueries(client, spec, { since = 0, genSince = 0, gen = -1, lo = 0, hi = 0, keys = ['x'] } = {}) {
   const table = client.tableRef(tableOf(spec));
+  const tableType = tableOf(spec); // Use actual table name in query tags
   const base = { store: spec.store, scope: scopeOf(spec) };
   return {
-    generations: { query: GENERATIONS_SQL(table), params: { ...base, since: genSince } },
-    rebuild: { query: REBUILD_SQL(table), params: { ...base, since, gen } },
-    present: { query: PRESENT_SQL(table), params: { ...base, lo, hi, keys } },
+    generations: { query: GENERATIONS_SQL(table, tableType), params: { ...base, since: genSince } },
+    rebuild: { query: REBUILD_SQL(table, tableType), params: { ...base, since, gen } },
+    present: { query: PRESENT_SQL(table, tableType), params: { ...base, lo, hi, keys } },
   };
 }
 
@@ -304,12 +305,13 @@ export async function readBigQueryRecordSet(spec, { client, genSince = 0 }) {
     .filter(marker => Number.isInteger(marker.generation) && Number.isFinite(marker.startedAt) && Number.isFinite(marker.live));
   candidates.push({ generation: -1, startedAt: 0, live: 0 });
   let maxGen = Math.max(0, ...candidates.map(marker => marker.generation));
+  const tableType = tableOf(spec); // For timing store parameter
   for (const marker of candidates) {
     const best = new Map();
     let inGen = 0;
     let maxRev = 0;
     let maxSeq = 0;
-    await queryAll(client, { ...rebuild, params: { ...rebuild.params, since: marker.startedAt, gen: marker.generation } }, (rows) => {
+    await queryAll(client, { ...rebuild, params: { ...rebuild.params, since: marker.startedAt, gen: marker.generation }, store: `${tableType}/${spec.store}` }, (rows) => {
       for (const row of rows) {
         takeRow(best, row);
         if (row.in_gen === true || row.in_gen === 'true') inGen += 1;

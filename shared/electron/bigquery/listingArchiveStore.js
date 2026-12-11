@@ -57,6 +57,25 @@ function rowFor(record) {
   const scrapedAt = stamp(record.scrapedAt);
   const coverage = record.kind === 'coverage';
   const table = coverage ? LISTING_COVERAGE_TABLE : LISTING_ARCHIVE_TABLE;
+  
+  // Validate that record serializes to valid JSON before enqueueing (BUG FIX)
+  let recordJson;
+  try {
+    recordJson = JSON.stringify(record);
+    JSON.parse(recordJson); // Verify it round-trips
+  } catch (error) {
+    // Log the validation failure with safe details (no PII)
+    console.error(`[listingArchiveStore] Invalid JSON in ${coverage ? 'coverage' : 'archive'} record:`, {
+      recordId,
+      kind: record.kind,
+      platform: record.platform,
+      error: error?.message || String(error),
+      hasCircularRef: String(error).includes('circular'),
+      recordKeys: Object.keys(record || {}),
+    });
+    return null;
+  }
+  
   const columns = coverage
     ? {
       schema_version: version, platform: text(record.platform), search_key: text(record.searchKey),

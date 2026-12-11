@@ -15,7 +15,7 @@ import { clearBigQuerySchemaVersions, readBigQuerySchemaVersions, recordBigQuery
 // bound before cluster and JSON-path pruning, not against what it bills, so a
 // cap must sit above every recurring query's dry-run bound
 // (scripts/bigquery-dry-run-check.mjs keeps them under half of it).
-export const DEFAULT_MAX_BYTES_BILLED = 2 * 1024 ** 3; // 2 GiB: runtime reads.
+export const DEFAULT_MAX_BYTES_BILLED = 1 * 1024 ** 3; // 1 GiB: runtime reads (lowered from 2 GiB for safety)
 export const MANUAL_MAX_BYTES_BILLED = 5 * 1024 ** 3; // 5 GiB: backfill, moves and other manual scripts pass it explicitly.
 
 /**
