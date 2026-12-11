@@ -78,9 +78,9 @@ async function main(argv) {
   const needsTavily = opts.arms.some(arm => arm === 'tavily' || arm === 'both');
   const key = opts.dryRun ? 'dry-run-no-key' : needsTavily ? await readTavilyKey() : '';
   const redact = redactWith(key);
-  const [{ parseWorkspaceText, restoreWorkspaceContent }, bridge, nonApi, worker, profiles, sdk, runner, offload, replay, parallelSearch] = await Promise.all([
+  const [{ parseWorkspaceText, restoreWorkspaceContent }, bridge, nonApi, worker, profiles, sdk, runner, replay, parallelSearch] = await Promise.all([
     ipc('workspaceContentPool.js'), ipc('officialPostingBridge.js'), ipc('nonApiAi.js'), ipc('claudeTaskWorker.js'),
-    ipc('claudeTaskProfiles.js'), ipc('claudeApplicationSdkStage.js'), ipc('claudeApplicationRunner.js'), ipc('offloadTextCall.js'),
+    ipc('claudeTaskProfiles.js'), ipc('claudeApplicationSdkStage.js'), ipc('claudeApplicationRunner.js'),
     import(new URL('./ai-task-replay.mjs', import.meta.url).href), ipc('parallelSearch.js'),
   ]);
   const parsed = parseWorkspaceText(fs.readFileSync(opts.canvas, 'utf8'));
@@ -120,10 +120,8 @@ async function main(argv) {
   arms.parallel = { tools: [...parallelSearch.PARALLEL_RESEARCH_TOOLS], mcpServers: parallelSearch.parallelMcpServers(parallelKey) };
   // Both toolsets in one call: Claude's own search and page reader plus Tavily's.
   arms.both = { tools: [...arms.native.tools, ...TAVILY_RESEARCH_TOOLS], mcpServers: arms.tavily.mcpServers, allowBuiltInWebTools: true };
-  // DeepSeek Flash through Offload with its own web_search/web_fetch, exactly as a routed task call.
-  arms.deepseek = { offload: { route: 'deepseek-flash', reasoning: 'high' } };
   const armNames = opts.arms;
-  for (const arm of armNames) if (!arms[arm]) throw new Error(`Unknown arm ${arm}; use native, tavily, parallel, both or deepseek.`);
+  for (const arm of armNames) if (!arms[arm]) throw new Error(`Unknown arm ${arm}; use native, tavily, parallel or both.`);
 
   fs.mkdirSync(opts.out, { recursive: true, mode: 0o700 });
   const resultsPath = path.join(opts.out, 'results.jsonl');
@@ -140,10 +138,7 @@ async function main(argv) {
     const started = Date.now();
     const record = { arm: armName, kind: item.kind, title: item.row.title, company: item.row.company, known: item.kind === 'found' ? knownUrls(item.row) : [] };
     try {
-      const reply = arms[armName].offload
-        ? await offload.offloadTextCall({ messages: offload.handoffMessages(cached), route: arms[armName].offload.route,
-          reasoning: arms[armName].offload.reasoning, tag: TASK, webTools: {} })
-        : await sdk.runClaudeSdkStage({
+      const reply = await sdk.runClaudeSdkStage({
         ...stage, ...cached, env: cached.systemAppend ? stage.env : { ...stage.env, DISABLE_PROMPT_CACHING: '1' },
         pageImages: [], model: profile.model, effort: profile.effort, persistSession: false, maxTurns: RESEARCH_MAX_TURNS,
         tools: arms[armName].tools, mcpServers: arms[armName].mcpServers,

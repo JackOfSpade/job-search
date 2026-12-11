@@ -90,7 +90,7 @@ export function filesFor(id) {
   let named = [];
   try { named = git('grep', '-l', `'${id}'`, '--', 'shared', 'apps').split('\n').filter(Boolean); } catch { named = []; }
   named = named.filter(file => !/\/(tests?|__tests__)\//.test(file) && !/\.test\./.test(file)
-    && !/(knownTasks|claudeTaskProfiles|aiCallProviders|llm|nonApiAi|aiReplaySamples)\.js$/.test(file) && !/\/src\//.test(file));
+    && !/(knownTasks|claudeTaskProfiles|llm|nonApiAi|aiReplaySamples)\.js$/.test(file) && !/\/src\//.test(file));
   return [...new Set([...named, ...(EXTRA_TASK_FILES[id] || []), ...TASK_SHARED])];
 }
 

@@ -836,7 +836,7 @@ export function NonApiAiDialog() {
   // Why a handoff the Claude worker was answering came back to this dock.
   // `workerEscalation` is the wire field the main process publishes.
   // Don't show the "blocked" message if the task is currently running (it was
-  // re-offered to the worker and is being processed, possibly with DeepSeek routing).
+  // re-offered to the worker and is being processed).
   const workerReturnLine = !isTaskCurrentlyRunning
     ? (WORKER_RETURN_LINES[activeRequest?.workerEscalation] || '')
     : '';

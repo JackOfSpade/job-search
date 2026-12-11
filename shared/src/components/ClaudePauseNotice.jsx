@@ -6,20 +6,17 @@ import { getClaudeTaskActivity, subscribeClaudeTaskActivity } from '../utils/cla
 import { useClaudeAccountAddFlow } from '../utils/claudeAccountsActions';
 
 // A short line in the dock while Claude is held up by a usage limit, a sign-in
-// problem or exhausted Parallel Search. Text-only background tasks use DeepSeek
-// during a Claude limit; bundle and image work stays queued. The user can add
-// another Claude account here, and Resume also retries Parallel at once.
+// problem or exhausted Parallel Search. The user can add another Claude account
+// here, and Resume also retries Parallel at once.
 export function ClaudePauseNotice({ className = '' }) {
   const status = useClaudeTaskStatus({ poll: true });
   const { usageLimit, claudeAccounts } = useSyncExternalStore(subscribeClaudeTaskActivity, getClaudeTaskActivity, getClaudeTaskActivity);
-  const offloadExhausted = status?.paused === true && status?.pauseCode === 'OFFLOAD_CREDIT_EXHAUSTED';
-  const notice = (offloadExhausted ? claudePauseNotice(status) : null)
-    || claudeUsageLimitNotice(usageLimit, claudeAccounts)
+  const notice = claudeUsageLimitNotice(usageLimit, claudeAccounts)
     || claudePauseNotice(status)
     || searchLimitNotice(status);
   const { pending, message, addAccount, cancelLogin } = useClaudeAccountAddFlow();
-  // Resume clears a Claude limit, the Parallel Search block and a DeepSeek credit pause.
-  const canResume = Boolean(usageLimit) || status?.pauseCode === 'PARALLEL_SEARCH_EXHAUSTED' || status?.pauseCode === 'OFFLOAD_CREDIT_EXHAUSTED';
+  // Resume clears a Claude limit or the Parallel Search block.
+  const canResume = Boolean(usageLimit) || status?.pauseCode === 'PARALLEL_SEARCH_EXHAUSTED';
   if (!notice) return null;
   return (
     <div

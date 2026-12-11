@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Offline replay of two worker tasks (job-preference-evaluation, job-scoring)
-// on Claude vs DeepSeek configurations, using the app's own prompts, schemas and
+// Offline replay of worker tasks on Claude configurations, using the app's own prompts, schemas and
 // validators. Electron is never launched. The canvas it reads is private, so
 // nothing from it is printed (counts only) and everything is written outside the
 // repository with owner-only permissions.
@@ -8,8 +7,8 @@
 //   node --import ./scripts/test-stubs/register.mjs scripts/ai-task-replay.mjs \
 //     --task job-scoring --canvas <file> --user-data <dir> --out <dir> [--dry-run]
 //
-// --configs takes `claude`, `claude:<model>:<effort>`, `claude-native`, `claude-parallel` or the
-// deepseek ladder (flash|pro:<reasoning>), defaulting to `claude` plus the ladder. The `claude`
+// --configs takes `claude`, `claude:<model>:<effort>`, `claude-native` or `claude-parallel`,
+// defaulting to `claude`. The `claude`
 // baseline and every claude:<model>:<effort> config mirror claudeTaskWorker.serve() for the task's
 // profile: Parallel profile tools get the Parallel MCP server (the key comes from the Keychain; ''
 // uses the anonymous server), and the one built-in-web profile (BUILT_IN_WEB_PROFILE_TASKS) gets
@@ -59,12 +58,10 @@ export const UNREPLAYABLE_TASKS = {
   'job-compensation-research-batch': 'dev/electron/ipc/jobs.js runFreshCompensationPipeline calls the module-level callLLMRaw (no caller seam) with cohorts built live from the profile and earlier grounded role-band/location lookups (researchParameters via compensationResearchParametersForGroup); board rows persist none of roleFamily, experienceBand or seniority.',
 };
 // No `max`: the policy never tests or uses max reasoning (docs/ai-model-selection.md, Policy).
-export const REASONING_LEVELS = ['off', 'low', 'medium', 'high'];
 // Claude at an explicit model/effort (cheapest-first ladders); max effort is excluded for Claude too.
 export const CLAUDE_SETTING_MODELS = ['haiku', 'sonnet', 'opus'];
 export const CLAUDE_SETTING_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
-export const DEFAULT_CONFIGS = ['claude', ...['flash', 'pro'].flatMap(model => REASONING_LEVELS.map(level => `${model}:${level}`))].join(',');
-const ROUTES = { flash: 'deepseek-flash', pro: 'deepseek-pro' };
+export const DEFAULT_CONFIGS = 'claude';
 const RESEARCH_MAX_TURNS = 16;
 
 export class StopCapture extends Error {
@@ -99,9 +96,7 @@ export function parseConfigs(list) {
       configs.push({ id: raw, kind: 'claude-setting', model, effort });
       continue;
     }
-    const [model, reasoning, extra] = raw.split(':');
-    if (!ROUTES[model] || !REASONING_LEVELS.includes(reasoning) || extra !== undefined) throw new Error(`Unknown config ${raw}.`);
-    configs.push({ id: raw, kind: 'offload', route: ROUTES[model], reasoning });
+    throw new Error(`Unknown config ${raw}.`);
   }
   if (!configs.length) throw new Error('--configs lists no configs.');
   // Claude is the baseline the flow itself needs, so it always runs.
@@ -309,12 +304,11 @@ export async function replayTask({ task, outDir, startFlow, materialize, execute
   const done = loadResults(outDir);
   // journal: validity and cost per config in docs/ai-test-runs.md, rewritten as rows land.
   const recordJournal = force => journal?.update({ rows: replayJournalRows([...done.values()]) }, { force });
-  // Only the plain claude baseline drives the flow; a claude-setting config is measured like an offload one.
+  // Only the plain Claude baseline drives the flow; other Claude configs are measured against it.
   const claude = configs.find(config => config.kind === 'claude');
   const limit = createLimiter(concurrency);
   const calls = [];
   const inflight = [];
-  let fatal = null;
   let stop = null;
   const repsFor = config => (config.kind === 'claude' ? claudeReps : reps);
 
@@ -322,14 +316,12 @@ export async function replayTask({ task, outDir, startFlow, materialize, execute
     const key = resultKey(task, call.batch, config.id, rep);
     if (done.has(key)) return Promise.resolve(done.get(key));
     return limit(async () => {
-      if (fatal) return null;
       const started = Date.now();
       const base = { task, batch: call.batch, config: config.id, rep, promptSha: call.promptSha };
       // A Claude call on a web task records which search answered it: the profile's own (Parallel, or built-in
       // for the one built-in-web task) for the baseline and claude:<model>:<effort>, and the forced choice of
       // claude-native/claude-parallel.
-      const searchOf = config.kind === 'offload' ? null
-        : config.kind === 'claude-search' ? config.search : baselineSearch;
+      const searchOf = config.kind === 'claude-search' ? config.search : baselineSearch;
       let row;
       try {
         const reply = await execute({ config, rep, call });
@@ -346,7 +338,6 @@ export async function replayTask({ task, outDir, startFlow, materialize, execute
         try { writePrivate(path.join(outDir, 'texts', `${call.batch}-${safeName(config.id)}-${rep}.txt`), text); }
         catch (error) { process.stderr.write(`Could not write the reply text for batch ${call.batch}: ${codeOf(error)}\n`); }
       } catch (error) {
-        if (error?.code === 'OFFLOAD_CREDIT_EXHAUSTED') { fatal = error; return null; }
         row = { ...base, ok: false, valid: false, code: codeOf(error), costUsd: Number.isFinite(error?.costUsd) ? error.costUsd : null,
           latencyMs: Date.now() - started, model: null, usage: null, answer: null };
       }
@@ -371,7 +362,6 @@ export async function replayTask({ task, outDir, startFlow, materialize, execute
       throw new StopCapture();
     }
     const rows = await Promise.all(Array.from({ length: claudeReps }, (_, i) => runCell(call, claude, i + 1)));
-    if (fatal) throw fatal;
     const first = rows.find(row => row?.valid === true && row.answer !== null && row.answer !== undefined);
     if (!first) {
       stop = new Error(`No valid Claude answer for batch ${call.batch}; stopping.`);
@@ -395,7 +385,6 @@ export async function replayTask({ task, outDir, startFlow, materialize, execute
   let flowError = null;
   try { await startFlow(caller); } catch (error) { flowError = error; }
   await Promise.allSettled(inflight);
-  if (fatal) throw fatal;
   if (stop) throw Object.assign(stop, { userFacing: true });
   if (flowError && !(flowError instanceof StopCapture)) {
     if (!calls.length) throw flowError;
@@ -405,7 +394,6 @@ export async function replayTask({ task, outDir, startFlow, materialize, execute
     const cells = [];
     for (const call of calls) for (const config of configs) for (let rep = 1; rep <= repsFor(config); rep += 1) cells.push(runCell(call, config, rep));
     await Promise.all(cells);
-    if (fatal) throw fatal;
   }
   return { calls, results: done.size };
 }
@@ -414,11 +402,11 @@ export async function replayTask({ task, outDir, startFlow, materialize, execute
 
 async function loadApp() {
   const ipc = rel => import(appSourceUrl(`electron/ipc/${rel}`));
-  const [nonApi, worker, offload, profiles, sdk, runner, parallel] = await Promise.all([
-    ipc('nonApiAi.js'), ipc('claudeTaskWorker.js'), ipc('offloadTextCall.js'), ipc('claudeTaskProfiles.js'),
+  const [nonApi, worker, profiles, sdk, runner, parallel] = await Promise.all([
+    ipc('nonApiAi.js'), ipc('claudeTaskWorker.js'), ipc('claudeTaskProfiles.js'),
     ipc('claudeApplicationSdkStage.js'), ipc('claudeApplicationRunner.js'), ipc('parallelSearch.js'),
   ]);
-  return { ...nonApi, ...worker, ...offload, ...profiles, ...sdk, ...runner, ...parallel };
+  return { ...nonApi, ...worker, ...profiles, ...sdk, ...runner, ...parallel };
 }
 
 /** The same prompt/cachedPrefix pair requestNonApiAi hands a worker. */
@@ -451,7 +439,7 @@ export function replayChildEnv(env) {
   return Object.fromEntries(Object.entries(env || {}).filter(keep));
 }
 
-/** Mirrors claudeTaskWorker.serve(): Claude through the SDK stage, DeepSeek through offloadTextCall. */
+/** Mirrors claudeTaskWorker.serve(): Claude through the SDK stage. */
 export function appExecute(app, task, signal) {
   const profile = app.claudeTaskProfile(task);
   // Same as claudeTaskWorker.serve(): a profile with tools gets them plus the research turn budget, and the tool
@@ -477,12 +465,6 @@ export function appExecute(app, task, signal) {
       if (event?.kind !== 'tool') return;
       for (const used of event.calls || []) toolCalls[used.tool] = (toolCalls[used.tool] || 0) + 1;
     };
-    if (config.kind === 'offload') {
-      // REPLAY_MAX_TOKENS measures a larger output cap than the app's default.
-      const maxTokens = Number(process.env.REPLAY_MAX_TOKENS) || undefined;
-      return app.offloadTextCall({ messages: app.handoffMessages(cached), route: config.route, reasoning: config.reasoning, tag: task, signal,
-        ...(maxTokens ? { maxTokens } : {}), ...(tools.length ? { webTools: {} } : {}) });
-    }
     // This tool runs inside a Claude Code session, and its CLAUDE*/ANTHROPIC* (plus Electron) env must not reach the child.
     const binary = app.resolveClaudeBinary({ env: process.env, homedir: os.homedir() });
     const stage = { binary, env: app.claudeChildEnv(replayChildEnv(process.env), path.dirname(binary)), cwd: os.tmpdir() };
@@ -661,10 +643,6 @@ async function replayMain(opts, outDir, journal) {
     }
     return 0;
   } catch (error) {
-    if (error?.code === 'OFFLOAD_CREDIT_EXHAUSTED') {
-      console.error('DeepSeek credit is exhausted. Add credit and re-run with the same --out directory to resume.');
-      return 3;
-    }
     console.error(`Replay stopped: ${codeOf(error)}${error?.userFacing ? `: ${error.message}` : ''}`);
     return 1;
   }

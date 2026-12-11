@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import {
   BUILT_IN_WEB_TASKS,
   CLAUDE_TASK_IDS,
@@ -10,8 +8,6 @@ import {
 } from '../../shared/electron/ipc/claudeTaskProfiles.js';
 import { cachedPromptParts, claudeTaskIdleLimitMs, claudeTaskStatusView, CLAUDE_TASK_PAUSE_CODES, createClaudeTaskWorker } from '../../shared/electron/ipc/claudeTaskWorker.js';
 import { noteParallelLimit, PARALLEL_LIMIT_NOTICE, parallelBlocked, parallelExhaustedError, parallelPlainLeads, resetParallelLimit } from '../../shared/electron/ipc/parallelSearch.js';
-import { createShadowMeasure } from '../../shared/electron/ipc/aiShadowMeasure.js';
-import { configureAiRecording } from '../../shared/electron/ipc/aiReplaySamples.js';
 import { WORKER_ENABLED_ATTACHMENT_TASKS, WORKER_RELEASE_ONE_TASKS } from '../../shared/electron/ipc/nonApiAi.js';
 import { answeringModel, buildClaudeInputMessage } from '../../apps/job-board/electron/ipc/claudeApplicationRunner.js';
 import { buildCompensationResearchPrompt, buildRoleFamilyBatchResearchPrompt, compensationCohortResearchIds, compensationRoleFamilyResearchIds } from '../../dev/electron/ipc/jobs.js';
@@ -63,7 +59,6 @@ function harness({ entries, runStage, submit, prompts = {}, ...options }) {
 
 const entry = (requestId, extra = {}) => ({ requestId, handoffCode: `code-${requestId}`, task: 'job-scoring', hasAttachments: false, ...extra });
 const answer = { text: 'answer', model: 'claude-sonnet-5-5', usage: {}, costUsd: 0 };
-const OFFLOAD_ROUTE = Object.freeze({ provider: 'offload', route: 'deepseek-flash', reasoning: 'high' });
 async function until(check) {
   for (let i = 0; i < 200; i += 1) {
     if (check()) return;
@@ -395,28 +390,23 @@ export default [
     },
   },
   {
-    name: 'claude task worker: a Claude usage limit keeps all tasks queued and never routes to DeepSeek',
+    name: 'claude task worker: a Claude usage limit keeps all tasks queued until Claude is available',
     async run() {
       let resumeAt = null;
-      let offloadCalls = 0;
       const { worker, state } = harness({
         concurrency: 1, entries: [entry('a'), entry('b')], runStage: failing('CLAUDE_USAGE_LIMIT'),
-        routeFor: () => OFFLOAD_ROUTE,
-        offloadCall: async () => { offloadCalls += 1; return { text: 'wrong provider', model: 'deepseek-v4' }; },
         getUsageLimit: () => resumeAt && state.clock < resumeAt ? { resumeAt } : null,
         onUsageLimit: ({ resetsAt }) => { resumeAt = resetsAt ?? state.clock + 11 * 60_000; return { paused: true }; },
       });
       worker.start();
       await settle();
       assert.equal(state.stages.length, 1);
-      assert.equal(offloadCalls, 0);
       assert.equal(state.pending.size, 2);
       assert.equal(state.timers[0].ms, 11 * 60_000, 'the task waits for the reset time');
       state.clock += 11 * 60_000;
       state.timers.shift().fn();
       await settle();
       assert.equal(state.stages.length, 2, 'queued work resumes through Claude after the wait');
-      assert.equal(offloadCalls, 0);
     },
   },
   {
@@ -684,376 +674,6 @@ export default [
       assert.equal(message.message.content[1].text, 'Photo 1');
       assert.equal(message.message.content[2].source.data, 'AAAA');
       assert.equal(answeringModel('haiku', ['claude-haiku-5-5']), 'claude-haiku-5-5');
-    },
-  },
-  {
-    name: 'claude task worker offload: a routed task is answered by the offload call and its usage row names provider, route and reasoning',
-    async run() {
-      const rows = []; const offloads = [];
-      const { worker, state } = harness({
-        entries: [entry('a')],
-        runStage: () => { throw new Error('Claude must not run'); },
-        recordUsage: row => rows.push(row),
-        routeFor: task => (task === 'job-scoring' ? OFFLOAD_ROUTE : null),
-        offloadCall: async (args) => { offloads.push(args); return { text: 'ds answer', model: 'deepseek-v4-flash', usage: { input_tokens: 3 }, costUsd: 0.01 }; },
-      });
-      worker.start();
-      await settle();
-      assert.equal(offloads.length, 1);
-      assert.equal(offloads[0].route, 'deepseek-flash');
-      assert.equal(offloads[0].reasoning, 'high');
-      assert.equal(offloads[0].tag, 'job-scoring');
-      assert.deepEqual(offloads[0].messages.map(item => item.role), ['system', 'user']);
-      assert.equal(offloads[0].messages[1].content, 'prompt a');
-      assert.equal(state.stages.length, 0);
-      assert.equal(state.submits[0].response, 'ds answer');
-      assert.equal(state.pending.size, 0);
-      assert.equal(rows.length, 1);
-      assert.equal(rows[0].provider, 'offload');
-      assert.equal(rows[0].route, 'deepseek-flash');
-      assert.equal(rows[0].reasoning, 'high');
-      assert.equal(rows[0].model, 'deepseek-v4-flash');
-      assert.equal(rows[0].costUsd, 0.01);
-    },
-  },
-  {
-    name: 'claude task worker offload: a routed task leaves a replay sample naming its route and reasoning',
-    async run() {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-offload-sample-'));
-      configureAiRecording({ userData: root });
-      try {
-        const { worker } = harness({
-          entries: [entry('a')],
-          runStage: () => { throw new Error('Claude must not run'); },
-          recordUsage: () => {},
-          routeFor: task => (task === 'job-scoring' ? OFFLOAD_ROUTE : null),
-          offloadCall: async () => ({ text: 'ds answer', model: 'deepseek-v4-flash', usage: { input_tokens: 3 }, costUsd: 0.01 }),
-        });
-        worker.start();
-        await settle();
-        const dir = path.join(root, 'ai-replay-samples', 'job-scoring');
-        const files = fs.readdirSync(dir);
-        assert.equal(files.length, 1);
-        const sample = JSON.parse(fs.readFileSync(path.join(dir, files[0]), 'utf8'));
-        assert.equal(sample.provider, 'offload');
-        assert.equal(sample.requestedModel, 'deepseek-flash');
-        assert.equal(sample.effort, 'high');
-        assert.equal(sample.model, 'deepseek-v4-flash');
-        assert.equal(sample.answer, 'ds answer');
-        assert.equal(sample.text, 'prompt a');
-      } finally {
-        configureAiRecording({ userData: null });
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    },
-  },
-  {
-    name: 'claude task worker offload: a task without a table entry runs on Claude and logs provider claude',
-    async run() {
-      const rows = [];
-      const { worker } = harness({
-        entries: [entry('a')], runStage: () => answer, recordUsage: row => rows.push(row),
-        routeFor: () => null, offloadCall: async () => { throw new Error('offload must not run'); },
-      });
-      worker.start();
-      await settle();
-      assert.equal(rows[0].provider, 'claude');
-      assert.equal(rows[0].route, undefined);
-      assert.equal(rows[0].reasoning, undefined);
-    },
-  },
-  {
-    name: 'claude task worker offload: an OFFLOAD_ error is a failed attempt retried on DeepSeek with backoff; Claude never answers a routed task',
-    async run() {
-      const rows = []; let calls = 0;
-      const { worker, state } = harness({
-        entries: [entry('a')], runStage: () => answer, recordUsage: row => rows.push(row),
-        allowOffload: true,
-        routeFor: () => OFFLOAD_ROUTE,
-        offloadCall: async () => { calls += 1; throw Object.assign(new Error('boom'), { code: 'OFFLOAD_PROVIDER_ERROR' }); },
-      });
-      worker.start();
-      await settle();
-      assert.equal(calls, 1);
-      assert.equal(state.stages.length, 0, 'Claude was not called');
-      assert.equal(state.submits.length, 0);
-      assert.equal(state.pending.size, 1, 'the request stays queued');
-      assert.equal(worker.status().retrying, 1, 'the failure is counted and shown');
-      assert.equal(worker.status().paused, false, 'an ordinary offload error does not pause the worker');
-      assert.equal(worker.activity().tasks.a.state, 'retrying');
-      assert.equal(worker.activity().tasks.a.failure.code, 'OFFLOAD_PROVIDER_ERROR');
-      assert.equal(state.timers.length > 0, true, 'a retry is scheduled');
-    },
-  },
-  {
-    name: 'claude task worker offload: credit exhaustion pauses the worker with queued work kept, and Resume retries DeepSeek',
-    async run() {
-      let calls = 0; let credit = false;
-      const { worker, state } = harness({
-        entries: [entry('a')], runStage: () => answer,
-        allowOffload: true,
-        routeFor: () => OFFLOAD_ROUTE,
-        offloadCall: async () => {
-          calls += 1;
-          if (!credit) throw Object.assign(new Error('credit'), { code: 'OFFLOAD_CREDIT_EXHAUSTED' });
-          return { text: 'ds answer', model: 'deepseek-v4-flash', usage: {} };
-        },
-      });
-      worker.start();
-      await settle();
-      assert.equal(calls, 1);
-      assert.equal(state.stages.length, 0, 'Claude does not step in');
-      assert.equal(state.pending.size, 1, 'the request stays queued');
-      assert.equal(worker.status().retrying, 0, 'waiting for credit is not a failed attempt');
-      const view = claudeTaskStatusView(worker.status());
-      assert.equal(view.paused, true);
-      assert.equal(view.pauseCode, 'OFFLOAD_CREDIT_EXHAUSTED');
-      assert.equal(CLAUDE_TASK_PAUSE_CODES.includes('OFFLOAD_CREDIT_EXHAUSTED'), true);
-      worker.pump();
-      await settle();
-      assert.equal(calls, 1, 'nothing is tried while paused');
-      credit = true;
-      worker.resumeNow();
-      await settle();
-      assert.equal(calls, 2, 'Resume retries DeepSeek at once');
-      assert.deepEqual(state.submits.map(item => item.response), ['ds answer']);
-      assert.equal(state.stages.length, 0);
-      assert.equal(worker.status().paused, false);
-    },
-  },
-  {
-    name: 'claude task worker offload: tasks with tools or photos never route',
-    async run() {
-      const { worker, state } = harness({
-        entries: [entry('a', { task: 'job-compensation-research-batch' }), entry('b', { task: 'job-scoring', hasAttachments: true })],
-        prepareImage: () => ({ mimeType: 'image/jpeg', data: 'AAAA' }),
-        runStage: () => answer,
-        allowOffload: true,
-        routeFor: () => OFFLOAD_ROUTE,
-        offloadCall: async () => { throw new Error('offload must not run'); },
-      });
-      worker.start();
-      await settle();
-      assert.equal(state.stages.length, 2);
-      assert.equal(state.submits.length, 2);
-    },
-  },
-  {
-    name: 'claude task worker offload: rejected offload answers are corrected by DeepSeek again and never escalate to Claude',
-    async run() {
-      let calls = 0;
-      const { worker, state } = harness({
-        entries: [entry('a')], runStage: () => answer,
-        allowOffload: true,
-        routeFor: () => OFFLOAD_ROUTE,
-        offloadCall: async () => { calls += 1; return { text: `ds ${calls}`, model: 'deepseek-v4-flash', usage: {} }; },
-        submit: args => (args.response === 'ds 4' ? { outcome: 'accepted' } : { outcome: 'rejected' }),
-      });
-      worker.start();
-      await settle();
-      assert.deepEqual(state.submits.map(item => item.response), ['ds 1', 'ds 2', 'ds 3', 'ds 4']);
-      assert.equal(state.stages.length, 0, 'Claude was never called');
-      assert.equal(state.pending.size, 0);
-    },
-  },
-  {
-    name: 'claude task worker shadow: off by default, so no offload call and no files',
-    async run() {
-      const dir = path.join(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-shadow-off-')), 'shadow');
-      try {
-        let offloadCalls = 0;
-        for (const env of [{}, { INFINITE_CANVAS_SHADOW_OFFLOAD: 'flash:high' }, { INFINITE_CANVAS_SHADOW_DIR: dir }, { INFINITE_CANVAS_SHADOW_OFFLOAD: 'flash:high', INFINITE_CANVAS_SHADOW_DIR: 'relative/dir' }, { INFINITE_CANVAS_SHADOW_OFFLOAD: 'ultra:high,flash:turbo', INFINITE_CANVAS_SHADOW_DIR: dir }]) {
-          const shadow = createShadowMeasure({ env, offloadCall: async () => { offloadCalls += 1; return { text: 'x' }; } });
-          assert.equal(shadow.enabled, false);
-          const { worker, state } = harness({ entries: [entry('a')], runStage: () => answer, shadow, shadowValidator: () => () => ({ valid: true, code: null }) });
-          worker.start();
-          await settle();
-          assert.equal(state.submits.length, 1);
-        }
-        await settle();
-        assert.equal(offloadCalls, 0);
-        assert.equal(fs.existsSync(dir), false);
-      } finally { await fs.promises.rm(path.dirname(dir), { recursive: true, force: true }); }
-    },
-  },
-  {
-    name: 'claude task worker shadow: an enabled run writes a 0600 row without text, and texts only with SHADOW_TEXTS=1',
-    async run() {
-      const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-shadow-on-'));
-      try {
-        const claudeAnswer = { text: 'CLAUDE-ANSWER-7', model: 'claude-sonnet-5-5', usage: {}, costUsd: 0.5, durationMs: 40 };
-        const run = async (dir, extraEnv, id) => {
-          const offloads = [];
-          const shadow = createShadowMeasure({
-            allowOffload: true,
-            env: { INFINITE_CANVAS_SHADOW_OFFLOAD: 'flash:high,bogus,pro:low', INFINITE_CANVAS_SHADOW_DIR: dir, ...extraEnv },
-            offloadCall: async (args) => { offloads.push(args); return { text: 'SHADOW-ANSWER-9', model: 'deepseek-v4', durationMs: 12, costUsd: 0.001, usage: { output_tokens: 2 } }; },
-          });
-          const validated = [];
-          const { worker, state } = harness({
-            entries: [entry(id)], runStage: () => claudeAnswer, shadow,
-            shadowValidator: (args) => {
-              assert.equal(args.requestId, id);
-              return (response) => { validated.push(response); return response === 'SHADOW-ANSWER-9' ? { valid: false, code: 'SCHEMA_BAD' } : { valid: true, code: null }; };
-            },
-          });
-          worker.start();
-          await settle();
-          assert.equal(state.submits[0].response, 'CLAUDE-ANSWER-7', 'the real answer is submitted regardless');
-          await until(() => fs.existsSync(path.join(dir, 'shadow.jsonl')) && fs.readFileSync(path.join(dir, 'shadow.jsonl'), 'utf8').trim().split('\n').length >= 2);
-          return { offloads };
-        };
-        const plain = path.join(root, 'plain');
-        const { offloads } = await run(plain, {}, 'a');
-        assert.deepEqual(offloads.map(item => [item.route, item.reasoning, item.tag, item.caller]),
-          [['deepseek-flash', 'high', 'shadow-job-scoring', 'infinite-canvas-shadow'], ['deepseek-pro', 'low', 'shadow-job-scoring', 'infinite-canvas-shadow']]);
-        const raw = fs.readFileSync(path.join(plain, 'shadow.jsonl'), 'utf8');
-        const rows = raw.trim().split('\n').map(line => JSON.parse(line));
-        assert.equal(rows.length, 2);
-        assert.equal(rows[0].kind, 'task');
-        assert.equal(rows[0].id, 'job-scoring');
-        assert.equal(rows[0].valid, false);
-        assert.equal(rows[0].code, 'SCHEMA_BAD');
-        assert.equal(rows[0].ok, true);
-        assert.equal(rows[0].claude.outcome, 'accepted');
-        assert.equal(typeof rows[0].sampleId, 'string');
-        for (const secret of ['CLAUDE-ANSWER-7', 'SHADOW-ANSWER-9', 'prompt a']) assert(!raw.includes(secret), `shadow.jsonl must not contain ${secret}`);
-        assert.equal(fs.statSync(path.join(plain, 'shadow.jsonl')).mode & 0o777, 0o600);
-        assert.equal(fs.statSync(plain).mode & 0o777, 0o700);
-        assert.equal(fs.existsSync(path.join(plain, 'texts')), false, 'texts are off unless SHADOW_TEXTS=1');
-        const withTexts = path.join(root, 'texts');
-        await run(withTexts, { INFINITE_CANVAS_SHADOW_TEXTS: '1' }, 'b');
-        const textsDir = path.join(withTexts, 'texts');
-        await until(() => {
-          if (!fs.existsSync(textsDir) || fs.readdirSync(textsDir).length !== 1) return false;
-          try { JSON.parse(fs.readFileSync(path.join(textsDir, fs.readdirSync(textsDir)[0]), 'utf8')); return true; } catch { return false; }
-        });
-        const [file] = fs.readdirSync(textsDir);
-        const sampleId = JSON.parse(fs.readFileSync(path.join(withTexts, 'shadow.jsonl'), 'utf8').split('\n')[0]).sampleId;
-        assert.equal(file, `${sampleId}.json`);
-        assert.equal(fs.statSync(path.join(textsDir, file)).mode & 0o777, 0o600);
-        const texts = JSON.parse(fs.readFileSync(path.join(textsDir, file), 'utf8'));
-        assert.equal(texts.claudeText, 'CLAUDE-ANSWER-7');
-        assert.equal(texts.messages[1].content, 'prompt b');
-        assert.deepEqual(texts.shadow.map(item => [item.route, item.reasoning, item.text]), [['deepseek-flash', 'high', 'SHADOW-ANSWER-9'], ['deepseek-pro', 'low', 'SHADOW-ANSWER-9']]);
-        assert(!fs.readFileSync(path.join(withTexts, 'shadow.jsonl'), 'utf8').includes('SHADOW-ANSWER-9'));
-      } finally { await fs.promises.rm(root, { recursive: true, force: true }); }
-    },
-  },
-  {
-    name: 'claude task worker shadow: a failing offload or validator never fails the real task',
-    async run() {
-      const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-shadow-fail-'));
-      try {
-        const shadow = createShadowMeasure({
-          allowOffload: true,
-          env: { INFINITE_CANVAS_SHADOW_OFFLOAD: 'flash:off', INFINITE_CANVAS_SHADOW_DIR: root },
-          offloadCall: async () => { throw Object.assign(new Error('down'), { code: 'OFFLOAD_UNAVAILABLE' }); },
-        });
-        const broken = harness({ entries: [entry('a')], runStage: () => answer, shadow, shadowValidator: () => { throw new Error('validator seam broke'); } });
-        broken.worker.start();
-        await settle();
-        assert.equal(broken.state.submits.length, 1);
-        const { worker, state } = harness({ entries: [entry('b')], runStage: () => answer, shadow, shadowValidator: () => () => ({ valid: true, code: null }) });
-        worker.start();
-        await settle();
-        assert.equal(state.submits.length, 1, 'a failing shadow offload leaves the real task answered');
-        await until(() => fs.existsSync(path.join(root, 'shadow.jsonl')) && fs.readFileSync(path.join(root, 'shadow.jsonl'), 'utf8').includes('OFFLOAD_UNAVAILABLE'));
-        const direct = createShadowMeasure({
-          allowOffload: true,
-          env: { INFINITE_CANVAS_SHADOW_OFFLOAD: 'flash:off', INFINITE_CANVAS_SHADOW_DIR: root },
-          offloadCall: async () => ({ text: 'x', model: 'm' }),
-        });
-        assert.equal(direct.measure({ kind: 'task', id: 't', messages: [], validate: () => { throw new Error('nope'); }, claude: {} }), undefined);
-        await until(() => fs.existsSync(path.join(root, 'shadow.jsonl')) && fs.readFileSync(path.join(root, 'shadow.jsonl'), 'utf8').includes('VALIDATOR_THREW'));
-        const rows = fs.readFileSync(path.join(root, 'shadow.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-        assert(rows.some(row => row.ok === false && row.valid === false && row.code === 'OFFLOAD_UNAVAILABLE'));
-        assert(rows.some(row => row.code === 'VALIDATOR_THREW' && row.valid === false));
-      } finally { await fs.promises.rm(root, { recursive: true, force: true }); }
-    },
-  },
-  {
-    name: 'claude task worker web offload: a web task never routes to offload, even when the entry carries webTools',
-    async run() {
-      const rows = []; const offloads = [];
-      const { worker, state } = harness({
-        entries: [entry('a', { task: 'job-compensation-research-batch' })], runStage: () => answer,
-        recordUsage: row => rows.push(row),
-        routeFor: () => ({ ...OFFLOAD_ROUTE, webTools: { searchCount: 3, maxUsd: 0.2 } }),
-        offloadCall: async (args) => { offloads.push(args); return { text: 'web answer', model: 'deepseek-v4-flash', usage: {}, costUsd: 0.02 }; },
-      });
-      worker.start();
-      await settle();
-      assert.equal(offloads.length, 0, 'only Parallel Search may answer a web task');
-      assert.equal(state.stages.length, 1);
-      assert.equal(state.stages[0].tools.length, 6);
-      assert.equal(state.submits[0].response, 'answer');
-      assert.equal(rows[0].provider, 'claude');
-      assert.equal(rows[0].webTools, undefined);
-    },
-  },
-  {
-    name: 'claude task worker web offload: a web task whose entry has no webTools stays on Claude with its tools',
-    async run() {
-      const { worker, state } = harness({
-        entries: [entry('a', { task: 'job-compensation-research-batch' })], runStage: () => answer,
-        routeFor: () => OFFLOAD_ROUTE,
-        offloadCall: async () => { throw new Error('offload must not run'); },
-      });
-      worker.start();
-      await settle();
-      assert.equal(state.stages.length, 1);
-      assert.equal(state.stages[0].tools.length, 6);
-      assert(state.stages[0].maxTurns > 1);
-    },
-  },
-  {
-    name: 'claude task worker web offload: a web task never takes the offload route, so no OFFLOAD_ outcome involves it',
-    async run() {
-      const rows = []; let calls = 0;
-      const { worker, state } = harness({
-        entries: [entry('a', { task: 'job-compensation-research-batch' })], runStage: () => answer, recordUsage: row => rows.push(row),
-        routeFor: () => ({ ...OFFLOAD_ROUTE, webTools: { maxUsd: 0.1 } }),
-        offloadCall: async () => { calls += 1; throw Object.assign(new Error('cap'), { code: 'OFFLOAD_BUDGET_CAP' }); },
-      });
-      worker.start();
-      await settle();
-      assert.equal(calls, 0, 'a web task is never sent to a non-Parallel search');
-      assert.equal(state.stages.length, 1);
-      assert.equal(state.stages[0].tools.length, 6);
-      assert(state.stages[0].maxTurns > 1);
-      assert.equal(state.submits[0].response, 'answer');
-      assert.equal(rows[0].provider, 'claude');
-      assert.equal(rows[0].webTools, undefined);
-    },
-  },
-  {
-    name: 'claude task worker web offload: a task with any tools never routes, even with a webTools entry',
-    async run() {
-      const profileFor = task => ({ model: 'opus', effort: 'low', tools: task === 'job-scoring' ? 'mcp__parallel__web_search,Bash' : 'mcp__parallel__web_search' });
-      const { worker, state } = harness({
-        entries: [entry('a', { task: 'job-scoring' })], profileFor, runStage: () => answer,
-        routeFor: () => ({ ...OFFLOAD_ROUTE, webTools: {} }),
-        offloadCall: async () => { throw new Error('offload must not run'); },
-      });
-      worker.start();
-      await settle();
-      assert.equal(state.stages.length, 1);
-      assert.deepEqual(state.stages[0].tools, ['mcp__parallel__web_search', 'Bash']);
-    },
-  },
-  {
-    name: 'claude task worker web offload: a web task with photos never routes',
-    async run() {
-      const photo = harness({
-        entries: [entry('a', { task: 'job-compensation-research-batch', hasAttachments: true })],
-        prepareImage: () => ({ mimeType: 'image/jpeg', data: 'AAAA' }), runStage: () => answer,
-        routeFor: () => ({ ...OFFLOAD_ROUTE, webTools: {} }),
-        offloadCall: async () => { throw new Error('offload must not run'); },
-      });
-      photo.worker.start();
-      await settle();
-      assert.equal(photo.state.stages.length, 1);
     },
   },
   {

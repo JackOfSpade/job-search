@@ -4,13 +4,11 @@
 // answer starts a fresh session from the full prompt, so nothing carries over.
 // A web task (a profile with tools) is answered by Parallel Search, except the
 // single task in BUILT_IN_WEB_TASKS, which offers Claude's built-in
-// WebSearch/WebFetch instead; no web task ever takes the cheaper offload route.
+// WebSearch/WebFetch instead.
 // When a Parallel web task's search is out of usage the worker pauses with
 // PARALLEL_SEARCH_EXHAUSTED and keeps the queued work, so the owner can add
 // credits and press Resume. A built-in-web task never pauses for Parallel.
-// Production does not route tasks to DeepSeek. A Claude usage limit keeps every
-// task queued until Claude becomes available; only isolated tests may opt into
-// the historical offload route.
+// A Claude usage limit keeps every task queued until Claude becomes available.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -35,13 +33,9 @@ import {
   failWorkerHandoff,
   returnHandoffToPerson,
   submitWorkerResponse,
-  workerShadowValidator,
 } from './nonApiAi.js';
 import { CLAUDE_LIMIT_PROBE_MS } from './claudeLimitConstants.js';
-import { routedCall } from './aiCallProviders.js';
 import { configureAiRecording, recordAiReplaySample } from './aiReplaySamples.js';
-import { createShadowMeasure } from './aiShadowMeasure.js';
-import { handoffMessages, offloadTextCall } from './offloadTextCall.js';
 import { mergeOfficialPostingResearchReplies, officialPostingResearchMembers, OFFICIAL_POSTING_RESEARCH_TASK } from './officialPostingBridge.js';
 import {
   isParallelLimitSignal, isParallelToolName, noteParallelLimit, parallelBlocked, parallelExhaustedError, parallelMcpServers,
@@ -85,8 +79,6 @@ export function claudeTaskIdleLimitMs(profile) {
 const RESEARCH_MAX_TURNS = 16;
 const IMAGE_MAX_EDGE = 1568;
 const ACTIVITY_NOTIFY_MS = 500;
-const OFFLOAD_PAUSE_MS = RETRY_PAUSE_MS;
-export const OFFLOAD_CREDIT_CODE = 'OFFLOAD_CREDIT_EXHAUSTED';
 // A Parallel web task waits for a limit to pass: its search has no fallback.
 const PARALLEL_PAUSE_MS = RETRY_PAUSE_MS;
 // Research runs Parallel alone. Measured 2026-11-14, two seeds, Parallel against built-in web search
@@ -122,7 +114,7 @@ const SEAM = Object.freeze({
 
 export const CLAUDE_TASK_STATUS_CHANNEL = 'get-claude-task-status';
 // Only these stops are shown to the person; anything else just retries quietly.
-export const CLAUDE_TASK_PAUSE_CODES = Object.freeze(['CLAUDE_USAGE_LIMIT', 'CLAUDE_NOT_SIGNED_IN', 'CLAUDE_CLI_MISSING', PARALLEL_EXHAUSTED_CODE, OFFLOAD_CREDIT_CODE]);
+export const CLAUDE_TASK_PAUSE_CODES = Object.freeze(['CLAUDE_USAGE_LIMIT', 'CLAUDE_NOT_SIGNED_IN', 'CLAUDE_CLI_MISSING', PARALLEL_EXHAUSTED_CODE]);
 export const CLAUDE_TASK_ACTIVITY_CHANNEL = 'get-claude-task-activity';
 export const CLAUDE_TASK_ACTIVITY_EVENT = 'claude-task:activity';
 
@@ -282,20 +274,14 @@ export function createClaudeTaskWorker({
   onActivityChange = null,
   isHeld = nodeId => isClaudeHeld(`node:${nodeId}`),
   onUsageLimit = () => {},
-  allowOffload = false,
-  routeFor = task => routedCall(`task:${task}`, { allowOffload }),
   getUsageLimit = claudeUsageLimit,
-  offloadCall = offloadTextCall,
-  shadow = createShadowMeasure(),
-  shadowValidator = workerShadowValidator,
   // Parallel's free MCP needs no key, so it is on unless `enabled` says otherwise: tests turn it off,
   // and it reports off for ten minutes after a reply says Parallel is out of usage. A Parallel web
   // task waits for that pause to pass; a built-in-web task never asks, as its own search remains.
   parallel = { enabled: async () => !parallelBlocked(), readKey: readParallelKey, plainLeads: parallelPlainLeads },
 } = {}) {
   const allowTasks = new Set(taskIds);
-  // Requests whose attempt actually ran on Claude (not a routed provider), so a
-  // failure knows whether the spend it reports is Claude's.
+  // Requests whose attempt reached Claude, so failures can report its spend.
   const claudeAttempts = new Set();
   const running = new Map();
   const failures = new Map();
@@ -372,10 +358,16 @@ export function createClaudeTaskWorker({
       // Another signed-in account has usage: this request runs again there at once,
       // which is a switch, not a failed attempt.
       if (reported?.paused === false) { wakeIn(0); return; }
-      // Another Claude account may have become available; otherwise keep the
-      // queued task until the account-wide usage limit resets.
       failures.delete(entry.requestId);
-      wakeIn(0);
+      // The callback normally updates the shared account state, but keep this
+      // worker queued even when that state is unavailable or not shared.
+      const currentLimit = getUsageLimit();
+      const resumeAt = Number.isFinite(reported?.resumeAt) ? reported.resumeAt : currentLimit?.resumeAt;
+      const resetsAt = reported?.resetsAt ?? currentLimit?.resetsAt;
+      const waitMs = Number.isFinite(resumeAt)
+        ? Math.max(1, resumeAt - now())
+        : USAGE_LIMIT_WAIT_MS;
+      pause('CLAUDE_USAGE_LIMIT', waitMs, resetsAt);
       return;
     }
     if (error?.code === 'CLAUDE_NOT_SIGNED_IN' || error?.code === 'CLAUDE_CLI_MISSING') { activity.released(entry.requestId); return pause(error.code, RETRY_BASE_MS * 2); }
@@ -385,13 +377,6 @@ export function createClaudeTaskWorker({
       failures.delete(entry.requestId);
       activity.released(entry.requestId);
       return pause(error.code, PARALLEL_PAUSE_MS);
-    }
-    if (error?.code === OFFLOAD_CREDIT_CODE) {
-      // DeepSeek is out of credit and Claude may not answer a routed task, so this
-      // request waits in the queue for a top-up: no failed attempt, nothing given up.
-      failures.delete(entry.requestId);
-      activity.released(entry.requestId);
-      return pause(error.code, OFFLOAD_PAUSE_MS);
     }
     if (error?.code === CLAUDE_PROMPT_TOO_LONG) {
       // No retry or manual paste can make this prompt fit, so its caller is told.
@@ -415,8 +400,7 @@ export function createClaudeTaskWorker({
       activity.failed(entry.requestId, { code: error.code, attempts: failure.attempts, retryAt: now() });
       return;
     }
-    if (['CLAUDE_OUTPUT_TRUNCATED', 'OFFLOAD_TRUNCATED'].includes(error?.code)
-      && failure.attempts >= TRUNCATION_ATTEMPTS) {
+    if (error?.code === 'CLAUDE_OUTPUT_TRUNCATED' && failure.attempts >= TRUNCATION_ATTEMPTS) {
       failures.delete(entry.requestId);
       seam.returnToPerson({ requestId: entry.requestId, reason: 'worker_restart_cap' });
       return;
@@ -501,8 +485,8 @@ export function createClaudeTaskWorker({
       wakeIn(waitMs);
       return;
     }
-    // The profile's tools decide the normal search: Parallel's MCP tools, Claude's built-in web
-    // tools, or neither.
+    // The profile's tools decide the search: Parallel's MCP tools, Claude's built-in web tools,
+    // or neither.
     const searchKind = toolSearchKind(profile.tools);
     if (searchKind.usesParallel && !(await parallelAvailable())) {
       activity.released(entry.requestId);
@@ -516,83 +500,48 @@ export function createClaudeTaskWorker({
     const handoff = seam.read({ requestId: entry.requestId, handoffCode: entry.handoffCode, allowTasks, ...(comparisonProvenance ? { comparisonProvenance } : {}) });
     if (!handoff?.ok) return;
     seam.assigned({ requestId: entry.requestId, handoffCode: entry.handoffCode, allowTasks });
-    // `allowOffload` is false in production; tests can exercise historical
-    // route handling without making it available to real tasks.
-    const route = allowOffload && !entry.hasAttachments && !profile.tools ? routeFor(entry.task) : null;
     activity.begin(entry.requestId, {
-      task: entry.task, model: route ? route.route : profile.model, effort: route ? route.reasoning : profile.effort,
-      provider: route ? 'offload' : 'claude', maxTurns: profile.tools ? RESEARCH_MAX_TURNS : null, rejections: entry.rejections, nodeId: entry.nodeId,
+      task: entry.task, model: profile.model, effort: profile.effort,
+      maxTurns: profile.tools ? RESEARCH_MAX_TURNS : null, rejections: entry.rejections, nodeId: entry.nodeId,
     });
     const cached = cachedPromptParts(handoff.prompt, handoff.cachedPrefix);
-    let reply = null;
-    let provider = 'claude';
-    if (route) {
-      activity.event(entry.requestId, { kind: 'started' });
-      if (!route.webTools) activity.event(entry.requestId, { kind: 'writing' });
-      reply = await offloadCall({
-        messages: handoffMessages(cached), route: route.route, reasoning: route.reasoning, tag: entry.task, signal: controller.signal,
-        ...(route.webTools ? { webTools: route.webTools } : {}),
-      });
-      provider = 'offload';
-    } else {
-      const pageImages = await imagesFor(entry);
-      const stage = binding();
-      // Marked before the call so a failure is known to carry Claude's spend.
-      claudeAttempts.add(entry.requestId);
-      const key = searchKind.usesParallel ? await parallelKeyForTask() : '';
-      const claudeCall = () => runStage({
-        ...stage, ...cached, env: cached.systemAppend ? stage.env : { ...stage.env, DISABLE_PROMPT_CACHING: '1' },
-        pageImages, signal: controller.signal,
-        onActivity: event => activity.event(entry.requestId, event),
-        model: profile.model, effort: profile.effort, persistSession: false,
-        // A stalled call is a failed attempt: it is logged and asked again after the usual backoff.
-        ...(claudeTaskIdleLimitMs(profile) ? { idleTimeoutMs: claudeTaskIdleLimitMs(profile) } : {}),
-        // Ultracode is off unless a profile records the opt-in.
-        ...(profile.ultracode === true ? { ultracode: true } : {}),
-        // A web task gets its profile's tools and the research turn budget. Only a Parallel web task
-        // gets Parallel's MCP server and the tool-result callback that ends the stage on a limit; and
-        // only the task named in BUILT_IN_WEB_TASKS may pass allowBuiltInWebTools, the runner's
-        // guard still refuses Claude's built-in web tools for every other task.
-        ...(profile.tools ? {
-          tools: profile.tools.split(','), maxTurns: RESEARCH_MAX_TURNS,
-          ...(searchKind.usesParallel ? { mcpServers: parallelMcpServers(key), onToolResult: parallelToolResult } : {}),
-          ...(BUILT_IN_WEB_TASKS.includes(entry.task) ? { allowBuiltInWebTools: true } : {}),
-        } : {}),
-      });
-      // Official-posting research merges the plain Parallel leads with its single reply; every other
-      // web task is that reply as it came.
-      reply = entry.task === OFFICIAL_POSTING_RESEARCH_TASK && !entry.hasAttachments
-        ? await researchPosting({ prompt: handoff.prompt, claudeCall, key, signal: controller.signal })
-        : await claudeCall();
-    }
-    recordUsage(provider === 'offload'
-      ? { at: new Date(now()).toISOString(), task: entry.task, model: reply.model, effort: route.reasoning, usage: reply.usage, costUsd: reply.costUsd, provider, route: route.route, reasoning: route.reasoning }
-      : { at: new Date(now()).toISOString(), task: entry.task, model: reply.model, effort: profile.effort, usage: reply.usage, costUsd: reply.costUsd, provider });
+    const pageImages = await imagesFor(entry);
+    const stage = binding();
+    claudeAttempts.add(entry.requestId);
+    const key = searchKind.usesParallel ? await parallelKeyForTask() : '';
+    const claudeCall = () => runStage({
+      ...stage, ...cached, env: cached.systemAppend ? stage.env : { ...stage.env, DISABLE_PROMPT_CACHING: '1' },
+      pageImages, signal: controller.signal,
+      onActivity: event => activity.event(entry.requestId, event),
+      model: profile.model, effort: profile.effort, persistSession: false,
+      ...(claudeTaskIdleLimitMs(profile) ? { idleTimeoutMs: claudeTaskIdleLimitMs(profile) } : {}),
+      ...(profile.ultracode === true ? { ultracode: true } : {}),
+      ...(profile.tools ? {
+        tools: profile.tools.split(','), maxTurns: RESEARCH_MAX_TURNS,
+        ...(searchKind.usesParallel ? { mcpServers: parallelMcpServers(key), onToolResult: parallelToolResult } : {}),
+        ...(BUILT_IN_WEB_TASKS.includes(entry.task) ? { allowBuiltInWebTools: true } : {}),
+      } : {}),
+    });
+    const reply = entry.task === OFFICIAL_POSTING_RESEARCH_TASK && !entry.hasAttachments
+      ? await researchPosting({ prompt: handoff.prompt, claudeCall, key, signal: controller.signal })
+      : await claudeCall();
+    recordUsage({ at: new Date(now()).toISOString(), task: entry.task, model: reply.model, effort: profile.effort,
+      usage: reply.usage, costUsd: reply.costUsd, provider: 'claude' });
     claudeAttempts.delete(entry.requestId);
     failures.delete(entry.requestId);
-    if ((provider === 'claude' || pauseCode === OFFLOAD_CREDIT_CODE) && (pausedAt === null || attemptStartedAt > pausedAt)) {
-      // An answer proves its provider is usable again, which is what ends a pause notice. Only an
-      // attempt that started at or after the pause counts: with several calls at once, one begun
-      // before a usage limit can still answer after it, and clearing the code then left the worker
-      // holding work with no reason shown. Ending the pause clears pausedUntil too, as Resume does,
-      // so the code and the hold never disagree; pump() runs again when this call settles.
+    if (pausedAt === null || attemptStartedAt > pausedAt) {
+      // Only a call started at or after the pause proves Claude is usable again:
+      // an older concurrent call may still answer after a usage limit.
       pausedUntil = 0;
       pauseCode = null;
       pausedAt = null;
       activity.setPause(false, null);
     }
     activity.checking(entry.requestId);
-    // The validator is taken before the submit, which may settle the request.
-    let shadowValidate = null;
-    if (provider === 'claude' && shadow.enabled && !profile.tools && !entry.hasAttachments) {
-      try { shadowValidate = shadowValidator({ requestId: entry.requestId, handoffCode: entry.handoffCode, allowTasks }); } catch { shadowValidate = null; }
-    }
     const outcome = await seam.submit({ requestId: entry.requestId, handoffCode: entry.handoffCode, response: reply.text, allowTasks });
     {
-      // The exact request that produced this answer, so a future model can
-      // re-answer it offline. Recording never changes what the task does. A
-      // DeepSeek-routed task is recorded too: without its prompts, a re-test on
-      // the next Flash release would have nothing newer than its proof to replay.
+      // Preserve the exact request and answer for offline replay. Recording never
+      // changes what the task does.
       try {
         recordAiReplaySample({
           at: new Date(now()).toISOString(),
@@ -602,9 +551,8 @@ export function createClaudeTaskWorker({
           text: cached.text,
           systemAppend: cached.systemAppend,
           model: reply.model ?? null,
-          requestedModel: provider === 'offload' ? route.route : (profile.model ?? null),
-          effort: provider === 'offload' ? route.reasoning : (profile.effort ?? null),
-          ...(provider === 'offload' ? { provider } : {}),
+          requestedModel: profile.model ?? null,
+          effort: profile.effort ?? null,
           tools: profile.tools ?? null,
           costUsd: reply.costUsd ?? null,
           usage: reply.usage ?? null,
@@ -614,16 +562,6 @@ export function createClaudeTaskWorker({
           validationCode: outcome?.validationCode ?? null,
         });
       } catch { /* recording cannot change or fail the task */ }
-    }
-    if (shadowValidate) {
-      try {
-        shadow.measure({
-          kind: 'task', id: entry.task, messages: handoffMessages(cached), validate: shadowValidate,
-          claude: { model: reply.model, effort: profile.effort, costUsd: reply.costUsd ?? null, durationMs: reply.durationMs ?? null,
-            outcome: outcome?.outcome ?? null, validationCode: outcome?.validationCode ?? null },
-          texts: { claude: reply.text },
-        });
-      } catch { /* shadow measurement never affects the task */ }
     }
     if (outcome?.outcome === 'rejected') activity.rejected(entry.requestId);
     else activity.released(entry.requestId);
@@ -657,11 +595,6 @@ export function createClaudeTaskWorker({
       for (const [requestId, failure] of failures) {
         if (failure.waitingForClaudeUsage) failures.delete(requestId);
       }
-    } else if (pauseCode === PARALLEL_EXHAUSTED_CODE) {
-      // Web tasks use Offload's built-in web tools while Claude is limited, so Parallel is not needed.
-      pausedUntil = 0;
-      pauseCode = null;
-      pausedAt = null;
     }
     // Anything else may have replaced the wake timer, so a pause re-arms its own.
     if (now() < pausedUntil) { wakeIn(pausedUntil - now()); return; }

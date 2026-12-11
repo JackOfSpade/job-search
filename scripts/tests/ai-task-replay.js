@@ -81,18 +81,15 @@ export default [
     },
   },
   {
-    name: 'ai task replay: arguments default to the full config matrix and reject unknown input',
+    name: 'ai task replay: arguments default to Claude and reject retired or unknown configs',
     async run() {
       const opts = parseArgs(['--task', 'job-preference-evaluation', '--canvas', 'c', '--out', 'o']);
-      assert.equal(opts.configs.length, 9);
+      assert.equal(opts.configs.length, 1);
       assert.deepEqual(opts.configs[0], { id: 'claude', kind: 'claude' });
-      assert.deepEqual(opts.configs.find(c => c.id === 'pro:high'), { id: 'pro:high', kind: 'offload', route: 'deepseek-pro', reasoning: 'high' });
-      assert.equal(opts.configs.some(c => c.reasoning === 'max'), false, 'the policy never tests max reasoning');
-      assert.throws(() => parseArgs(['--task', 'job-preference-evaluation', '--canvas', 'c', '--out', 'o', '--configs', 'pro:max']), /Unknown config/);
+      assert.throws(() => parseArgs(['--task', 'job-preference-evaluation', '--canvas', 'c', '--out', 'o', '--configs', 'pro:high']), /Unknown config/);
       assert.equal(opts.batches, 6);
-      assert.equal(parseArgs(['--task', 'job-preference-evaluation', '--canvas', 'c', '--out', 'o', '--configs', 'flash:off']).configs[0].id, 'claude');
+      assert.throws(() => parseArgs(['--task', 'job-preference-evaluation', '--canvas', 'c', '--out', 'o', '--configs', 'flash:off']), /Unknown config/);
       assert.throws(() => parseArgs(['--task', 'job-scoring', '--canvas', 'c', '--out', 'o']), /user-data/);
-      assert.throws(() => parseArgs(['--task', 'job-preference-evaluation', '--canvas', 'c', '--out', 'o', '--configs', 'flash:ultra']), /Unknown config/);
       assert.throws(() => parseArgs(['--bogus']), /Unknown argument/);
     },
   },
@@ -128,48 +125,46 @@ export default [
         const h = fakeHarness(dir);
         const first = await replayTask(h.args({ batches: 3 }));
         assert.equal(first.calls.length, 3);
-        assert.equal(h.executed.length, 12, '3 batches x (2 claude + 2 flash reps)');
+        assert.equal(h.executed.length, 6, '3 batches x 2 Claude reps');
         assert.deepEqual(h.received[0], { config: 'claude', rep: 1, batch: 1 }, 'the flow gets the first valid Claude answer');
         const resultsPath = path.join(dir, 'results.jsonl');
         const rows = fs.readFileSync(resultsPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-        assert.equal(rows.length, 12);
-        const flash = rows.find(row => row.config === 'flash:low' && row.batch === 2 && row.rep === 2);
-        assert.deepEqual({ task: flash.task, ok: flash.ok, valid: flash.valid, code: flash.code, costUsd: flash.costUsd, latencyMs: flash.latencyMs, model: flash.model },
+        assert.equal(rows.length, 6);
+        const replay = rows.find(row => row.config === 'claude' && row.batch === 2 && row.rep === 2);
+        assert.deepEqual({ task: replay.task, ok: replay.ok, valid: replay.valid, code: replay.code, costUsd: replay.costUsd, latencyMs: replay.latencyMs, model: replay.model },
           { task: 'job-scoring', ok: true, valid: true, code: null, costUsd: 0.001, latencyMs: 5, model: 'm' });
-        assert.deepEqual(flash.answer, { config: 'flash:low', rep: 2, batch: 2 });
+        assert.deepEqual(replay.answer, { config: 'claude', rep: 2, batch: 2 });
         assert.equal(fs.statSync(resultsPath).mode & 0o777, 0o600);
         assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
-        const textPath = path.join(dir, 'texts', '2-flash_low-2.txt');
+        const textPath = path.join(dir, 'texts', '2-claude-2.txt');
         assert.equal(fs.statSync(textPath).mode & 0o777, 0o600);
         assert.equal(JSON.parse(fs.readFileSync(textPath, 'utf8')).batch, 2);
 
         await replayTask(h.args({ batches: 3 }));
-        assert.equal(h.executed.length, 12, 'a finished run executes nothing again');
+        assert.equal(h.executed.length, 6, 'a finished run executes nothing again');
 
         const kept = fs.readFileSync(resultsPath, 'utf8').trim().split('\n');
         fs.writeFileSync(resultsPath, `${kept.slice(0, -1).join('\n')}\n`);
         await replayTask(h.args({ batches: 3 }));
-        assert.equal(h.executed.length, 13, 'only the missing (task, batch, config, rep) runs');
+        assert.equal(h.executed.length, 7, 'only the missing (task, batch, config, rep) runs');
         await replayTask(h.args({ batches: 4 }));
-        assert.equal(h.executed.length, 17, 'a new batch adds only its own cells');
+        assert.equal(h.executed.length, 9, 'a new batch adds only its own cells');
         await assert.rejects(replayTask(h.args({ batches: 3, prompt: 'changed' })), /no longer matches/);
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
   {
-    name: 'ai task replay: credit exhaustion and a batch with no valid Claude answer stop the run',
+    name: 'ai task replay: call failures and batches with no valid Claude answer stop the run',
     async run() {
-      const credit = tempDir();
+      const failed = tempDir();
       const invalid = tempDir();
       try {
-        prepareOutDir(credit);
-        const h = fakeHarness(credit);
-        await assert.rejects(replayTask(h.args({ batches: 3, execute: async ({ config, rep, call }) => {
-          if (config.kind === 'offload') throw Object.assign(new Error('out of credit'), { code: 'OFFLOAD_CREDIT_EXHAUSTED' });
-          return okReply(config, rep, call);
-        } })), error => error.code === 'OFFLOAD_CREDIT_EXHAUSTED');
-        const rows = fs.readFileSync(path.join(credit, 'results.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-        assert.ok(rows.length > 0 && rows.every(row => row.config === 'claude'), 'no offload row is recorded for a credit stop');
+        prepareOutDir(failed);
+        const h = fakeHarness(failed);
+        await assert.rejects(replayTask(h.args({ batches: 3, execute: async () => { throw new Error('call failed'); } })),
+          error => error.userFacing === true && /No valid Claude answer for batch 1/.test(error.message));
+        const rows = fs.readFileSync(path.join(failed, 'results.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+        assert.ok(rows.length > 0 && rows.every(row => row.config === 'claude' && row.ok === false));
 
         prepareOutDir(invalid);
         const g = fakeHarness(invalid);
@@ -178,7 +173,7 @@ export default [
         const bad = fs.readFileSync(path.join(invalid, 'results.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
         assert.ok(bad.length >= 2 && bad.every(row => row.valid === false && row.answer === null && row.code === 'Error'));
       } finally {
-        fs.rmSync(credit, { recursive: true, force: true });
+        fs.rmSync(failed, { recursive: true, force: true });
         fs.rmSync(invalid, { recursive: true, force: true });
       }
     },
@@ -267,7 +262,7 @@ export default [
     },
   },
   {
-    name: 'ai task replay: Claude gets tools+maxTurns 16 with the Parallel server for a tool task, offload gets webTools, a no-tool task gets neither',
+    name: 'ai task replay: Claude gets tools and the Parallel server only for a tool task',
     async run() {
       const seen = [];
       const servers = { parallel: { type: 'http', url: 'https://mcp.parallel.ai/mcp' } };
@@ -275,36 +270,28 @@ export default [
       const fakeApp = tools => ({
         claudeTaskProfile: () => ({ model: 'opus', effort: 'high', ...(tools ? { tools } : {}) }),
         cachedPromptParts: prompt => ({ prompt }),
-        handoffMessages: () => [],
         resolveClaudeBinary: () => '/bin/claude',
         claudeChildEnv: () => ({}),
         readParallelKey: async () => { keysRead.push('read'); return ''; },
         parallelMcpServers: key => { keysRead.push(key); return servers; },
         runClaudeSdkStage: async args => { seen.push({ kind: 'claude', args }); return { text: 't' }; },
-        offloadTextCall: async args => { seen.push({ kind: 'offload', args }); return { text: 't' }; },
       });
       const call = { prompt: 'p', cachedPrefix: '' };
-      const offload = { id: 'flash:low', kind: 'offload', route: 'deepseek-flash', reasoning: 'low' };
       const research = appExecute(fakeApp(PARALLEL_RESEARCH_TOOLS.join(',')), 'job-official-posting-research', null);
       await research({ config: { id: 'claude', kind: 'claude' }, call });
       await research({ config: { id: 'claude:haiku:low', kind: 'claude-setting', model: 'haiku', effort: 'low' }, call });
-      await research({ config: offload, call });
       assert.deepEqual(seen[0].args.tools, PARALLEL_RESEARCH_TOOLS);
       assert.deepEqual(seen[0].args.mcpServers, servers, 'the baseline gives Claude the Parallel server with its tools');
       assert.equal(seen[0].args.maxTurns, 16);
       assert.deepEqual(seen[1].args.mcpServers, servers, 'a claude-setting config on a web task also gets the Parallel server');
       assert.equal(seen[0].args.allowBuiltInWebTools, false, 'the baseline web task never offers built-in web tools');
       assert.equal(seen[1].args.allowBuiltInWebTools, false, 'a claude-setting web task never offers built-in web tools');
-      assert.deepEqual(seen[2].args.webTools, {});
-      assert.equal('mcpServers' in seen[2].args, false, 'offload never gets an MCP server');
       assert.deepEqual(keysRead, ['read', ''], 'the Parallel key is read once per appExecute, not per call');
       const plain = appExecute(fakeApp(''), 'job-scoring', null);
       await plain({ config: { id: 'claude', kind: 'claude' }, call });
-      await plain({ config: offload, call });
-      assert.equal('tools' in seen[3].args, false);
-      assert.equal('maxTurns' in seen[3].args, false);
-      assert.equal('mcpServers' in seen[3].args, false, 'a task without tools gets no MCP server');
-      assert.equal('webTools' in seen[4].args, false);
+      assert.equal('tools' in seen[2].args, false);
+      assert.equal('maxTurns' in seen[2].args, false);
+      assert.equal('mcpServers' in seen[2].args, false, 'a task without tools gets no MCP server');
       assert.deepEqual(keysRead, ['read', ''], 'a task without tools never reads the Parallel key');
     },
   },
@@ -338,7 +325,6 @@ export default [
         readParallelKey: async () => 'key',
         parallelMcpServers: key => ({ ...servers, key }),
         runClaudeSdkStage: async args => { seen.push(args); return { text: 't' }; },
-        offloadTextCall: async () => { throw new Error('offload is not expected here'); },
       });
       const call = { prompt: 'p', cachedPrefix: '' };
       const baseline = { id: 'claude', kind: 'claude' };
@@ -377,7 +363,6 @@ export default [
         parallelMcpServers: key => { serverCalls.push(key); return { parallel: { type: 'http', url: 'https://mcp.parallel.ai/mcp' } }; },
         PARALLEL_RESEARCH_TOOLS,
         runClaudeSdkStage: async args => { seen.push(args); return { text: 't' }; },
-        offloadTextCall: async () => { throw new Error('offload is not expected here'); },
       };
       const call = { prompt: 'p', cachedPrefix: '' };
       const execute = appExecute(fakeApp, 'job-official-posting-match', null);
@@ -410,7 +395,6 @@ export default [
         claudeChildEnv: () => ({}),
         readParallelKey: async () => '',
         parallelMcpServers: () => ({ parallel: { type: 'http', url: 'https://mcp.parallel.ai/mcp' } }),
-        offloadTextCall: async () => { throw new Error('offload is not expected here'); },
       };
       const call = { prompt: 'p', cachedPrefix: '' };
       const counted = appExecute({ ...baseApp, runClaudeSdkStage: async args => {
@@ -579,7 +563,7 @@ export default [
       assert.deepEqual(parseConfigs('claude,claude:sonnet:medium'), parseConfigs('claude:sonnet:medium'), 'a listed baseline is not duplicated');
       for (const bad of ['claude:opus:max', 'claude:fable:low', 'claude:opus', 'claude:haiku:low:extra', 'claude:haiku:max']) {
         assert.throws(() => parseConfigs(bad), new RegExp(`Unknown config ${bad}\\.`), `${bad} must be rejected`);
-        assert.throws(() => parseArgs(['--task', 'job-preference-evaluation', '--canvas', 'c', '--out', 'o', '--configs', `flash:low,${bad}`]),
+        assert.throws(() => parseArgs(['--task', 'job-preference-evaluation', '--canvas', 'c', '--out', 'o', '--configs', bad]),
           new RegExp(`Unknown config ${bad}\\.`), `${bad} must be rejected by --configs`);
       }
       const opts = parseArgs(['--task', 'job-preference-evaluation', '--canvas', 'c', '--out', 'o', '--configs', 'claude:haiku:low']);
@@ -599,7 +583,6 @@ export default [
         readParallelKey: async () => '',
         parallelMcpServers: key => ({ parallel: { type: 'http', url: 'https://mcp.parallel.ai/mcp', key } }),
         runClaudeSdkStage: async args => { seen.push(args); return { text: 't' }; },
-        offloadTextCall: async () => { throw new Error('offload is not expected here'); },
       });
       const call = { prompt: 'p', cachedPrefix: 'c' };
       const baseline = { id: 'claude', kind: 'claude' };
@@ -709,7 +692,7 @@ function okReply(config, rep, call) {
 function fakeHarness(dir) {
   const executed = [];
   const received = [];
-  const configs = [{ id: 'claude', kind: 'claude' }, { id: 'flash:low', kind: 'offload', route: 'deepseek-flash', reasoning: 'low' }];
+  const configs = [{ id: 'claude', kind: 'claude' }];
   const args = (over = {}) => {
     const { prompt = 'prompt', ...rest } = over;
     return {

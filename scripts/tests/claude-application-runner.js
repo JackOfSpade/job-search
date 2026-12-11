@@ -34,7 +34,7 @@ const FENCE_CORRECTION = 'Paste one valid JSON object (a single JSON code fence 
 // Most driver fixtures use a fake canvas at /c.canvas. Audit tests below opt
 // into an actual private temporary log rather than writing beside that path.
 function createClaudeApplicationRunner(options = {}) {
-  return createRunner({ runLogPath: null, capturePrompts: false, allowOffload: true, ...options });
+  return createRunner({ runLogPath: null, capturePrompts: false, ...options });
 }
 
 function readRunLog(file) {
@@ -1526,6 +1526,50 @@ export default [
     },
   },
   {
+    name: 'claude runner sessions: a legacy offload lane starts a fresh Claude session with the full prompt',
+    async run() {
+      const stateFile = tempStateFile();
+      fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+      fs.writeFileSync(stateFile, JSON.stringify({
+        failed: {},
+        sessions: {
+          'job-legacy-offload': {
+            main: {
+              sessionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+              started: true,
+              provider: 'offload',
+              contextKey: null,
+              stage: 'requirements',
+            },
+          },
+        },
+      }));
+      const script = sequenceApi([{
+        handoffCode: 'legacy-fix',
+        stage: 'requirements',
+        prompt: 'full requirements prompt',
+        corrections: ['rejected prior answer'],
+        correctionPrompt: 'correction-only prompt',
+      }]);
+      const calls = [];
+      const runner = createClaudeApplicationRunner({
+        api: script.api, stateFile, logger: quietLogger(), homedir: '',
+        runStage: async ({ text, sessionId, resume }) => {
+          calls.push({ text, sessionId, resume });
+          return { text: '{}' };
+        },
+      });
+      await runner.load();
+      runner.ensure({ jobId: 'job-legacy-offload', canvasFilePath: '/c.canvas' });
+      await waitFor(() => runner.status(['job-legacy-offload'])['job-legacy-offload']?.status === 'done', 'legacy lane done');
+      await runner.shutdown();
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].resume, false);
+      assert.notEqual(calls[0].sessionId, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+      assert.equal(calls[0].text, `full requirements prompt${REJECTED_INTRO(1)}1. rejected prior answer`);
+    },
+  },
+  {
     name: 'claude runner sessions: the bridge new-chat rule decides fresh sessions by key, then by stage',
     async run() {
       const script = sequenceApi([
@@ -2374,263 +2418,4 @@ export default [
       await runner.shutdown();
     },
   },
-  {
-    name: 'offload routing: a routed stage goes to offload and logs provider/route; an unrouted stage stays on Claude',
-    async run() {
-      const script = scriptedApi([
-        { revision: 1, handoffCode: 'c1', stage: 'convert', prompt: 'Convert prompt.' },
-        { revision: 2, handoffCode: 'w1', stage: 'write', prompt: 'Write prompt.' },
-      ]);
-      const h = offloadHarness({ api: script.api });
-      h.runner.ensure({ jobId: h.jobId, canvasFilePath: h.canvas });
-      await waitFor(() => h.runner.status([h.jobId])[h.jobId]?.status === 'done', 'done');
-      await h.runner.shutdown();
-      assert.deepEqual(h.calls.offload.map(call => [call.stage, call.route, call.text, call.resume]), [['convert', 'deepseek-flash', 'Convert prompt.', false]]);
-      assert.deepEqual(h.calls.claude.map(call => call.stage), ['write']);
-      const events = h.log().filter(event => ['started', 'response'].includes(event.event));
-      assert.deepEqual(events.map(event => [event.stage, event.event, event.provider, event.route]), [
-        ['convert', 'started', 'offload', 'deepseek-flash'],
-        ['convert', 'response', 'offload', 'deepseek-flash'],
-        ['write', 'started', 'claude', undefined],
-        ['write', 'response', 'claude', undefined],
-      ]);
-      assert.equal(events[0].requestedModel, 'deepseek-flash');
-      assert.equal(h.notes.some(state => state.providerNotice), false);
-    },
-  },
-  {
-    name: 'offload routing: credit exhaustion fails the routed stage loudly; Claude never answers it and Retry asks DeepSeek again',
-    async run() {
-      const script = scriptedApi([
-        { revision: 1, handoffCode: 'c1', stage: 'convert', prompt: 'FULL convert prompt.' },
-        { revision: 2, handoffCode: 'f1', stage: 'fit-correction', prompt: 'Fit prompt.' },
-      ]);
-      let credit = false;
-      const h = offloadHarness({
-        api: script.api,
-        offload: async ({ route }) => {
-          if (!credit) throw new ClaudeRunnerError('OFFLOAD_CREDIT_EXHAUSTED', 'credit gone', { retryable: false });
-          return { text: '{}', model: 'deepseek-test', provider: 'offload', route };
-        },
-      });
-      h.runner.ensure({ jobId: h.jobId, canvasFilePath: h.canvas });
-      await waitFor(() => h.runner.status([h.jobId])[h.jobId]?.status === 'failed', 'failed');
-      const failed = h.runner.status([h.jobId])[h.jobId];
-      assert.equal(failed.code, 'OFFLOAD_CREDIT_EXHAUSTED');
-      assert.equal(failed.providerNotice, undefined);
-      assert.equal(h.calls.claude.length, 0, 'Claude does not step in');
-      assert.equal(h.calls.offload.length, 1);
-      assert.equal(h.log().some(event => event.event === 'offload-fallback'), false);
-      const failedEvents = h.log().filter(event => event.event === 'failed');
-      assert.deepEqual(failedEvents.map(event => [event.provider, event.error.code]), [['offload', 'OFFLOAD_CREDIT_EXHAUSTED']]);
-      credit = true;
-      await h.runner.retry({ jobId: h.jobId, canvasFilePath: h.canvas });
-      await waitFor(() => h.runner.status([h.jobId])[h.jobId]?.status === 'done', 'done');
-      await h.runner.shutdown();
-      assert.deepEqual(h.calls.offload.map(call => call.stage), ['convert', 'convert', 'fit-correction']);
-      assert.equal(h.calls.claude.length, 0);
-    },
-  },
-  {
-    name: 'offload routing: a non-credit offload failure also fails the stage with its own code and no Claude call',
-    async run() {
-      const script = scriptedApi([{ revision: 1, handoffCode: 'c1', stage: 'convert', prompt: 'Convert prompt.' }]);
-      const h = offloadHarness({
-        api: script.api,
-        offload: async () => { throw new ClaudeRunnerError('OFFLOAD_UNAVAILABLE', 'no cli'); },
-      });
-      h.runner.ensure({ jobId: h.jobId, canvasFilePath: h.canvas });
-      await waitFor(() => h.runner.status([h.jobId])[h.jobId]?.status === 'failed', 'failed');
-      await h.runner.shutdown();
-      assert.equal(h.runner.status([h.jobId])[h.jobId].code, 'OFFLOAD_UNAVAILABLE');
-      assert.equal(h.calls.claude.length, 0);
-    },
-  },
-  {
-    name: 'offload routing: a cancelled offload call does not fall back to Claude',
-    async run() {
-      const script = scriptedApi([{ revision: 1, handoffCode: 'c1', stage: 'convert', prompt: 'Convert prompt.' }]);
-      const h = offloadHarness({
-        api: script.api,
-        offload: async () => { throw new ClaudeRunnerError('CLAUDE_CANCELLED', 'cancelled'); },
-      });
-      h.runner.ensure({ jobId: h.jobId, canvasFilePath: h.canvas });
-      await waitFor(() => h.runner.status([h.jobId])[h.jobId]?.status === 'failed', 'failed');
-      await h.runner.shutdown();
-      assert.equal(h.calls.claude.length, 0);
-      assert.equal(h.log().some(event => event.event === 'offload-fallback'), false);
-    },
-  },
-  {
-    name: 'offload routing: rejected submissions are corrected on DeepSeek in the same session and never move the lane to Claude',
-    async run() {
-      const api = rejectingApi([false, false, false, true]);
-      const h = offloadHarness({ api: api.api, providers: { convert: { provider: 'offload', route: 'deepseek-flash', reasoning: 'off', maxRejections: 2 } } });
-      h.runner.ensure({ jobId: h.jobId, canvasFilePath: h.canvas });
-      await waitFor(() => h.runner.status([h.jobId])[h.jobId]?.status === 'done', 'done');
-      await h.runner.shutdown();
-      assert.deepEqual(h.calls.offload.map(call => call.resume), [false, true, true, true]);
-      assert.equal(new Set(h.calls.offload.map(call => call.sessionId)).size, 1);
-      assert.equal(h.calls.offload[1].text, `fix it${REJECTED_INTRO(1)}1. bad`);
-      assert.equal(h.calls.claude.length, 0);
-      assert.equal(h.log().some(event => event.event === 'offload-fallback'), false);
-    },
-  },
-  {
-    name: 'offload routing: accepted and rejected submissions alternate on DeepSeek without a Claude call',
-    async run() {
-      const api = rejectingApi([false, true, false, true], { completeAt: 4 });
-      const h = offloadHarness({ api: api.api });
-      h.runner.ensure({ jobId: h.jobId, canvasFilePath: h.canvas });
-      await waitFor(() => h.runner.status([h.jobId])[h.jobId]?.status === 'done', 'done');
-      await h.runner.shutdown();
-      assert.equal(h.calls.offload.length, 4);
-      assert.equal(h.calls.claude.length, 0);
-      assert.equal(h.log().some(event => event.event === 'offload-fallback'), false);
-    },
-  },
-  {
-    name: 'offload routing: with no routed stages every stage runs on Claude and logs provider claude',
-    async run() {
-      const script = scriptedApi([
-        { revision: 1, handoffCode: 'c1', stage: 'convert', prompt: 'Convert prompt.' },
-        { revision: 2, handoffCode: 'w1', stage: 'write', prompt: 'Write prompt.' },
-      ]);
-      const h = offloadHarness({ api: script.api, providers: {} });
-      h.runner.ensure({ jobId: h.jobId, canvasFilePath: h.canvas });
-      await waitFor(() => h.runner.status([h.jobId])[h.jobId]?.status === 'done', 'done');
-      await h.runner.shutdown();
-      assert.equal(h.calls.offload.length, 0);
-      assert.deepEqual(h.calls.claude.map(call => call.stage), ['convert', 'write']);
-      assert.deepEqual(h.log().filter(event => event.event === 'started').map(event => [event.provider, 'route' in event]), [['claude', false], ['claude', false]]);
-    },
-  },
-  {
-    name: 'offload routing: a routed stage stays on Claude when no offload runner is available',
-    async run() {
-      const script = scriptedApi([{ revision: 1, handoffCode: 'c1', stage: 'convert', prompt: 'Convert prompt.' }]);
-      const claudeCalls = [];
-      const runner = createClaudeApplicationRunner({
-        api: script.api, stateFile: tempStateFile(), logger: quietLogger(), homedir: '',
-        runStage: async args => { claudeCalls.push(args.stage); return { text: '{}' }; },
-      });
-      const jobId = `job-nooffload-${Math.random().toString(36).slice(2)}`;
-      runner.ensure({ jobId, canvasFilePath: '/c.canvas' });
-      await waitFor(() => runner.status([jobId])[jobId]?.status === 'done', 'done');
-      await runner.shutdown();
-      assert.deepEqual(claudeCalls, ['convert']);
-    },
-  },
-  {
-    name: 'offload routing: production runner ignores injected route entries',
-    async run() {
-      const script = scriptedApi([{ revision: 1, handoffCode: 'c1', stage: 'convert', prompt: 'Convert prompt.' }]);
-      const claudeCalls = [];
-      const offloadCalls = [];
-      const runner = createClaudeApplicationRunner({
-        api: script.api, stateFile: tempStateFile(), logger: quietLogger(), homedir: '',
-        runStage: async args => { claudeCalls.push(args.stage); return { text: '{}' }; },
-        offloadRunStage: async args => { offloadCalls.push(args); return { text: '{}' }; },
-        stageProviders: { convert: { provider: 'offload', route: 'deepseek-flash' } },
-        allowOffload: false,
-      });
-      const jobId = `job-disabled-offload-${Math.random().toString(36).slice(2)}`;
-      runner.ensure({ jobId, canvasFilePath: '/c.canvas' });
-      await waitFor(() => runner.status([jobId])[jobId]?.status === 'done', 'done');
-      await runner.shutdown();
-      assert.deepEqual(claudeCalls, ['convert']);
-      assert.deepEqual(offloadCalls, []);
-    },
-  },
-  {
-    name: 'offload routing: a provider entry reasoning level reaches the run log, live effort and the offload stage; the default is high',
-    async run() {
-      const script = scriptedApi([
-        { revision: 1, handoffCode: 'c1', stage: 'convert', prompt: 'Convert prompt.' },
-        { revision: 2, handoffCode: 'f1', stage: 'fit-correction', prompt: 'Fit prompt.' },
-        { revision: 3, handoffCode: 'w1', stage: 'write', prompt: 'Write prompt.' },
-      ]);
-      const h = offloadHarness({
-        api: script.api,
-        providers: { convert: { provider: 'offload', route: 'deepseek-flash', reasoning: 'medium' }, 'fit-correction': { provider: 'offload', route: 'deepseek-flash' } },
-      });
-      h.runner.ensure({ jobId: h.jobId, canvasFilePath: h.canvas });
-      await waitFor(() => h.runner.status([h.jobId])[h.jobId]?.status === 'done', 'done');
-      await h.runner.shutdown();
-      assert.deepEqual(h.calls.offload.map(call => [call.stage, call.reasoning, call.effort]), [['convert', 'medium', 'medium'], ['fit-correction', 'high', 'high']]);
-      assert.equal('reasoning' in h.calls.claude[0], false, 'a Claude call carries no offload reasoning');
-      const started = h.log().filter(event => event.event === 'started');
-      assert.deepEqual(started.map(event => [event.stage, event.requestedEffort, event.reasoning]), [
-        ['convert', 'medium', 'medium'], ['fit-correction', 'high', 'high'], ['write', 'low', undefined],
-      ]);
-      assert.equal('reasoning' in started[2], false);
-    },
-  },
-  {
-    name: 'offload routing: INFINITE_CANVAS_OFFLOAD_REASONING overrides an entry level, and an invalid value is ignored',
-    async run() {
-      const saved = process.env.INFINITE_CANVAS_OFFLOAD_REASONING;
-      try {
-        for (const [envValue, expected] of [['low', 'low'], ['bogus', 'medium']]) {
-          process.env.INFINITE_CANVAS_OFFLOAD_REASONING = envValue;
-          const script = scriptedApi([{ revision: 1, handoffCode: 'c1', stage: 'convert', prompt: 'Convert prompt.' }]);
-          const h = offloadHarness({ api: script.api, providers: { convert: { provider: 'offload', route: 'deepseek-flash', reasoning: 'medium' } } });
-          h.runner.ensure({ jobId: h.jobId, canvasFilePath: h.canvas });
-          await waitFor(() => h.runner.status([h.jobId])[h.jobId]?.status === 'done', 'done');
-          await h.runner.shutdown();
-          assert.equal(h.calls.offload[0].reasoning, expected);
-          const started = h.log().find(event => event.event === 'started');
-          assert.deepEqual([started.requestedEffort, started.reasoning], [expected, expected]);
-        }
-      } finally {
-        if (saved === undefined) delete process.env.INFINITE_CANVAS_OFFLOAD_REASONING;
-        else process.env.INFINITE_CANVAS_OFFLOAD_REASONING = saved;
-      }
-    },
-  },
 ];
-
-// A runner wired with a fake Claude stageRunner and a fake offloadRunStage, with
-// its run log written for real so events can be asserted.
-function offloadHarness({ api, providers, offload, claude }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-runner-offload-'));
-  const jobId = `job-offload-${Math.random().toString(36).slice(2)}`;
-  const calls = { offload: [], claude: [] };
-  const notes = [];
-  const runner = createRunner({
-    api, stateFile: path.join(dir, 'state.json'), logger: quietLogger(), homedir: '', capturePrompts: false,
-    allowOffload: true,
-    notify: state => notes.push(state),
-    runStage: async args => { calls.claude.push(args); return claude ? claude(args) : { text: '{}', model: 'claude-sonnet-5-5' }; },
-    offloadRunStage: async args => {
-      calls.offload.push(args);
-      return offload ? offload(args) : { text: '{}', model: 'deepseek-test', durationMs: 5, provider: 'offload', route: args.route, summaryCount: 0, summaryChars: 0, thinkingDisplay: 'omitted' };
-    },
-    stageProviders: providers ?? { convert: { provider: 'offload', route: 'deepseek-flash' }, 'fit-correction': { provider: 'offload', route: 'deepseek-flash' } },
-  });
-  return { runner, jobId, calls, notes, canvas: path.join(dir, 'c.canvas'),
-    log: () => readRunLog(path.join(dir, '.local-ai', 'claude-runs', `${jobId}.jsonl`)) };
-}
-
-// One 'convert' handoff answered repeatedly. results[i] is whether submit i is
-// accepted; after a rejection the host offers corrections and a correction prompt.
-function rejectingApi(results, { completeAt = results.length } = {}) {
-  let submits = 0;
-  let rejected = false;
-  const base = { revision: 1, handoffCode: 'c1', stage: 'convert', prompt: 'Convert prompt.' };
-  return {
-    api: {
-      async getHandoff() {
-        if (submits >= completeAt) return { completed: true, handoff: null };
-        return { handoff: rejected ? { ...base, corrections: ['bad'], correctionPrompt: 'fix it' } : base };
-      },
-      async submitHandoff() {
-        const accepted = results[submits];
-        submits += 1;
-        rejected = !accepted;
-        return accepted ? { accepted: true, completed: submits >= completeAt } : { accepted: false, validationErrors: ['bad'] };
-      },
-      subscribeDiscards: () => () => {},
-    },
-  };
-}

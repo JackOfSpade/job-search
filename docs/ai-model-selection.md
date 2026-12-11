@@ -8,7 +8,7 @@ Settings live in code:
 
 - Background tasks: `shared/electron/ipc/claudeTaskProfiles.js` (`CLAUDE_TASK_PROFILES`).
 - Application stages: `shared/electron/ipc/careerWritingCore.js` (`APPLICATION_STAGE_PROFILES`); stages not listed there default to Sonnet high (`CLAUDE_APPLICATION_MODEL`/`EFFORT` in `claudeApplicationRunner.js`). Every call names its own stage: a call that borrows another stage's profile is not proven by that stage's test (found 2026-11-12, when four calls ran on another stage's profile without a test of their own).
-- Historical DeepSeek routing measurements: `shared/electron/ipc/aiCallProviders.js` retains the `application:` and `task:` route records for tests and reference. Production routing is disabled; the dated measurements are retained below.
+- Historical DeepSeek routing measurements are preserved in this document and `docs/application-improvement-sessions.md`; the route table, transport, shadow caller, and live DeepSeek replay arms have been removed.
 
 ## Policy
 
@@ -21,13 +21,13 @@ Settings live in code:
 5. **Test budget.** A ladder or a settling run is run only when it can pay for itself or a serious fault is plausible (Test budget below).
 6. **Change triage and releases.** A changed call is triaged to level 1, 2 or 3 against its baseline; a new model release follows the release playbook.
 
-What differs by app is only which models are candidates and which calls are live. DeepSeek measurements below are historical; production routing is currently disabled.
+What differs by app is only which models are candidates and which calls are live. DeepSeek measurements below are historical; this repository no longer contains a DeepSeek execution path.
 
 **Hard exclusions.** Never use `max` effort, for Claude or for DeepSeek reasoning. Never use Fable. Always use the latest model: the Claude family alias (`haiku`, `sonnet`, `opus`) resolves to the newest model, and DeepSeek uses the newest Flash and Pro the provider maintains. Never test or pin an older version.
 
-**Current provider policy (user-directed 2026-12-11).** Every production AI call stays on Claude. DeepSeek routes, usage-limit fallback, and shadow calls are disabled; environment settings cannot reactivate them. If Claude reaches an account-wide usage limit, worker tasks stay queued until Claude is available again. Historical DeepSeek route measurements and test seams remain in the repository but are not active production behavior.
+**Current provider policy (user-directed 2026-12-11).** Every production AI call stays on Claude. DeepSeek routes, usage-limit fallback, shadow calls, and runnable DeepSeek test arms have been removed. If Claude reaches an account-wide usage limit, worker tasks stay queued until Claude is available again. Historical measurements remain as documentation and offline comparison data only.
 
-**Historical candidate models.** Older ladders included the latest **DeepSeek Flash** and **DeepSeek Pro** next to Claude Haiku, Sonnet and Opus. DeepSeek tests used reasoning off and reasoning on at low, medium and high effort, excluding `max`. Historical routes ran through `shared/electron/ipc/aiCallProviders.js` and `offloadTextCall`; their failures, retries, and output limits are recorded in the dated measurements below. They are disabled in production by default and cannot be activated by environment overrides. Tool-, image-, and truth-check restrictions in historical records describe the old routing design only.
+**Historical candidate models.** Older ladders included the latest **DeepSeek Flash** and **DeepSeek Pro** next to Claude Haiku, Sonnet and Opus. DeepSeek tests used reasoning off and reasoning on at low, medium and high effort, excluding `max`. Their failures, retries, and output limits are recorded in the dated measurements below. No code path remains to call DeepSeek. Tool-, image-, and truth-check restrictions in historical records describe the old routing design only.
 
 **Every call in this repo is not live**: use the cheapest setting whose quality is within noise of the best setting tested. Find it like this:
 
@@ -93,13 +93,13 @@ This does not bring back the cost-bound shortcut withdrawn on 2026-11-10. That s
 - When a run ends, copy its numbers into the call's row below with a link to its run-log section, even when the result is partial.
 - A result no tool recorded itself (a blind-judge pass, a hand comparison, a number read off a transcript) goes in the run log at once with `node scripts/ai-test-journal.mjs record --tool <name> --task <call> --row "arm|n|valid|failed|cost|notes" [--fact Key=Value] [--note ...] [--out <durable dir>]`. Keep its inputs and scripts in that durable dir, never only in a session scratchpad.
 
-- `scripts/claude-effort-ladder.mjs` (since 2026-11-15 `run` also takes DeepSeek arms: `flash:<off|low|medium|high>` and `pro:<...>`, sent through `offloadTextCall`, so one run ladders Claude and DeepSeek on the same records):
+- `scripts/claude-effort-ladder.mjs` (Claude-only live model/effort ladder):
   - `capture-editorial` captures archived planner prompts.
   - `run` replays stored records at any `model:effort` list.
   - `capture-career` runs the real career compile through the app's own code. It has `--baseline-from` (replay stored answers for free), `--live-on-miss`, `--max-repairs`, `--only-records`, and `--profile-override task=model:effort` (one task at a different setting, run to convergence).
   - `summarize` prints per-setting validity and cost. Output dirs must be outside the repo.
-- `scripts/ai-task-replay.mjs`: offline replay of background tasks on stored board rows. `--configs` takes `claude` (the production baseline; `--claude-reps` sets the noise floor), `claude:<model>:<effort>` (added 2026-11-09), `flash:<reasoning>` and `pro:<reasoning>`, so one run can ladder Claude and DeepSeek together. Rows come from a canvas file with a scored board; the 2026-11-04 backup `canvas.json.before-content-pool-2026-11-04.bak` holds 569 scored rows. `scripts/ai-task-replay-score.mjs --out <dir>` scores validity, agreement with Claude rep 1 and cost.
-- DeepSeek for application stages: replay archived prompts through `offloadTextCall` (the 2026-11-07 method in `docs/application-improvement-sessions.md`), or measure live with shadow mode (`INFINITE_CANVAS_SHADOW_OFFLOAD`, `scripts/ai-shadow-report.mjs`).
+- `scripts/ai-task-replay.mjs`: Claude-only replay of background tasks on stored board rows. `--configs` takes `claude` (the production baseline; `--claude-reps` sets the noise floor), `claude:<model>:<effort>`, `claude-native` and `claude-parallel`. Rows come from a canvas file with a scored board; the 2026-11-04 backup `canvas.json.before-content-pool-2026-11-04.bak` holds 569 scored rows. `scripts/ai-task-replay-score.mjs --out <dir>` can still analyze archived DeepSeek rows.
+- DeepSeek execution and shadow-measurement tooling has been removed. The dated measurements below are evidence, not runnable test instructions.
 - Planted-defect audits: insert known defects into captured prompts, then count catches per setting, with the current setting as the reference.
 - `scripts/web-research-ab.mjs --profile model:effort` runs the preference, compensation, role-family and location web-research tasks at any setting, with prompts rebuilt from a canvas file (2026-11-09). Use the same `--seed` and `--count` as the reference run, and compare the `native` arm per check. Do not use `ai-task-replay.mjs` for these tasks.
 - `capture-stage --stage <name>` (in `claude-effort-ladder.mjs`) captures archived application-stage prompts for any stage from `claude-runs`. It covers fresh-session stages only. Stages that always resume a session (verify-correction, fit-correction) and pick, whose page images it drops, cannot be replayed from logs; pick replays from the evidence archive with `capture-archive --stage pick`.
@@ -128,15 +128,7 @@ Every affected call gets the regression check; none is skipped for low spend (po
 
 ### Which calls a release affects
 
-Current settings as of 2026-12-08. `job-gap-review`, `job-role-audit`, `job-location-consolidation-confirmation`, `job-query-rewording` (Flash low), `job-taxonomy-classify-batch` (Flash off), `job-listing-liveness` (Flash high) and `job-experience-band-assessment` (Flash off) run on DeepSeek with no Claude fallback, as does the application stage `requirements-audit` (Flash off), so a Claude release does not touch them; re-measure them when a new DeepSeek Flash is released. "Regression check" applies to calls on that family (step 1 and 3); "probe from above" to calls on a more expensive family (step 4).
-
-| New version of | Regression check, then step down | Probe from above |
-|---|---|---|
-| **Haiku** | `job-official-posting-research`, `career-profile-audit-skills`, the five other career audits, `career-profile-clean`, `job-role-screen-batch`, `job-role-screen-page` (Haiku medium, tested 2026-11-28), `job-role-snippet-screen-batch`, `job-taxonomy-plan`, `job-preference-interpretation`, `application-edit-recurrence`, `job-search-location` (placeholder by reasoning, needs test), `verify-correction` | Every Sonnet and Opus call below |
-| **Sonnet** | `job-preference-research-batch`, `requirements`, `requirements-adjudication`, `convert`, `fit-correction`, `job-official-posting-match`, `job-preference-evaluation`, `job-compensation-research-batch` (with the job location lookup), `job-compensation-assessment-batch`, `job-preference-research-batch-assessment`, `career-profile-repair` | Every Opus call below |
-| **Opus** | `career-profile-compile`, `career-profile-compile-edit`, `career-profile-active-context-scan`, `job-search-preferences-draft` (placeholder by reasoning, needs test), `editorial-plan`, `write`, `pick`, `fact-check`/`-correction`/`-recheck`, `job-scoring` | None (no family above Opus is in scope) |
-
-Keep this table in step with **Results by call** whenever a setting changes.
+As of 2026-12-11, every production AI call uses Claude. A Claude release can affect any production call, including calls whose historical measurements include DeepSeek arms. Use **Results by call** and the profile files named above as the inventory; the old DeepSeek exception and release table have been removed.
 
 ## Results by call
 
@@ -146,6 +138,8 @@ Status:
 - **Partial**: some settings tested, but not from the bottom, or the numbers were not recorded.
 - **Untested**: never measured.
 - **Needs test**: not yet measured (formerly "Settled by cost bound", withdrawn 2026-11-10 under policy step 7). The setting stays until a test proves it or a cheaper one.
+
+The `Current` cells below are recorded settings from each row's test period, not a live configuration inventory. Any DeepSeek setting shown is historical and is not active in production.
 
 ### Career data pipeline
 
@@ -431,7 +425,7 @@ The rule that any changed prompt, schema or validator triggers a re-test is repl
 ### 2026-11-21: confirmations of the 2026-11-20 candidates
 
 Run on a second Claude account after the first reached its weekly limit. Offline confirmations on every captured prompt, blind judges where quality decided, and live 4-job bundle arms against a same-day production arm (3 bundles finished per arm; one posting failed the official-posting gate in every arm).
-- **Applied:** `job-role-snippet-screen-batch` → Haiku low; the incremental-edit compile prompt split out as `career-profile-compile-edit` on Opus high; the experience-band ladder assessment split out as `job-experience-band-assessment` and routed to DeepSeek Flash off after its prompt gained an overlapping-range rule. The new letter-capacity wording is kept (shorter letters, better judged).
+- **Applied:** `job-role-snippet-screen-batch` → Haiku low; the incremental-edit compile prompt split out as `career-profile-compile-edit` on Opus high; the experience-band ladder assessment split out as `job-experience-band-assessment`. The new letter-capacity wording is kept (shorter letters, better judged).
 - **Reverted the same day:** `editorial-plan` back to Opus xhigh (Haiku high outlines trailed beyond noise with the current writer); `fact-recheck` back to Opus high (its extra flags were judged not real and it missed a real one). The application model label returned to the original wording less "letter-only medium".
 - **Rejected:** fact-check on Haiku medium and high; convert on Haiku high (live fit rejections doubled); cover-only write on Haiku high; two-document write on Sonnet high (live, judged lower, dearer per call); career repair on Haiku medium (0 of 3 compiles converged).
 - **fact-correction** on Haiku high failed narrowly on a second live arm (6 flagged jobs): 6 of 9 corrections accepted against 4 of 4. Opus high stays.
@@ -446,7 +440,7 @@ Asked again whether every AI call follows the policy. Settings in code matched e
 - Prompts running under another call's id: the compile's incremental-edit prompt, the role-family ladder assessment, the search-location resolver (now its own id `job-search-location`) and the job location lookup (kept under the compensation id; see that row).
 
 Nine test groups ran, each replaying stored prompts with the app's own validators, planted cases where real prompts did not cover the hard cases, Opus blind judges on anonymised packets, and a concluding re-check of every figure from the raw results.
-- **Applied:** `job-taxonomy-classify-batch` → DeepSeek Flash off, `job-listing-liveness` → DeepSeek Flash high (both confirmed on every captured prompt, no Claude fallback), `application-edit-recurrence` → Haiku medium. Then, on the owner's instruction to follow the measured results rather than the earlier choices: `editorial-plan` → Haiku high and the cover-only writer → Opus low. That changed the application model label in `config/application-model.json`, so the app archives the stored edit pairs and resets the improvement counter on its next read (it stood at 6, a session due).
+- **Applied:** `application-edit-recurrence` → Haiku medium. Then, on the owner's instruction to follow the measured results rather than the earlier choices: `editorial-plan` → Haiku high and the cover-only writer → Opus low. That changed the application model label in `config/application-model.json`, so the app archives the stored edit pairs and resets the improvement counter on its next read (it stood at 6, a session due).
 - **Prompt fixes:** the role-family ladder suffix gained an overlapping-range rule, and the letter-capacity line now gives a target under the page limit and asks the writer to count; neither is measured yet on Claude.
 - **Re-proven, unchanged:** `job-role-screen-batch` Haiku low, the six career audits Haiku medium, `requirements` Sonnet high, `verify-correction` Haiku medium and `fit-correction` Sonnet high (archive regression check).
 - **Candidates waiting on a confirmation** (the Claude weekly usage limit stopped them): see Open gaps.

@@ -20,8 +20,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { APPLICATION_STAGE_PROFILES, CLAUDE_OPUS_MODEL, CLAUDE_SONNET_MODEL, COVER_ONLY_WRITE_PROFILE } from '../../../../shared/electron/ipc/careerWritingCore.js';
-import { OFFLOAD_REASONING_LEVELS, applicationStageProviders, offloadStagesDisabled } from '../../../../shared/electron/ipc/aiCallProviders.js';
-import { createOffloadCompleteStage, removeOffloadSessions } from '../../../../shared/electron/ipc/offloadCompleteStage.js';
 import { buildEditorialPlanPrompt, editorialPlanAllowedIds, editorialPlanBinding, parseEditorialPlanResponse, writerPromptWithEditorialPlan } from './applicationEditorialPlan.js';
 import { loadEditorialPlan, saveEditorialPlan } from './applicationEditorialPlanArchive.js';
 import { CLAUDE_HANDOFF_SYSTEM_PROMPT, CLAUDE_STAGE_TIMEOUT_MS, CLAUDE_ULTRACODE_SETTINGS, CLAUDE_WORKFLOW_TOOL, CLAUDE_WORKFLOW_UNFINISHED, CLAUDE_WORKFLOW_UNFINISHED_MESSAGE, ClaudeRunnerError, MESSAGES, MODEL_FAMILIES, OUTPUT_CAP_BYTES, answeringModel, assertNoBuiltInWebTools, buildClaudeInputMessage, classifyClaudeFailure, claudeCatalogSystemAppend, claudeChildEnv, createClaudeBackgroundTasks, resolveClaudeBinary, splitCareerCatalog, splitToolList, withWorkflowTool } from '../../../../shared/electron/ipc/claudeCli.js';
@@ -35,10 +33,6 @@ export { CLAUDE_SONNET_MODEL, CLAUDE_OPUS_MODEL };
 const CLAUDE_APPLICATION_MODEL = CLAUDE_SONNET_MODEL;
 export const CLAUDE_APPLICATION_EFFORT = 'high';
 export const CLAUDE_STAGE_PROFILES = APPLICATION_STAGE_PROFILES;
-// The routes INFINITE_CANVAS_OFFLOAD_ROUTE may name.
-const OFFLOAD_ROUTES = new Set(['deepseek-flash', 'deepseek-pro']);
-
-
 // Test-only stage profile overrides. These exist for the paired live bundle
 // tests described in docs/ai-model-selection.md, which measure one stage at a
 // different model/effort; they are ignored outside INFINITE_CANVAS_E2E=1.
@@ -508,10 +502,10 @@ function freshContextKeyOf(handoff) {
 }
 
 /** Whether a lane must start a fresh session at this handoff (requiresFreshContextBoundary rule). */
-// A session lives with one provider: Claude cannot resume an offload session or vice versa.
-function needsFreshSession(lane, handoff, key, provider = 'claude') {
+function needsFreshSession(lane, handoff, key) {
   if (!lane.started) return true;
-  if ((lane.provider === 'offload' ? 'offload' : 'claude') !== provider) return true;
+  // Never resume a session created by the retired provider.
+  if (lane.provider === 'offload') return true;
   if (handoff?.freshContextRequired !== true) return false;
   if (key !== null) return key !== lane.contextKey;
   return typeof lane.stage === 'string' && handoff?.stage !== lane.stage;
@@ -586,49 +580,9 @@ export function createClaudeApplicationRunner({
   runLogPath = defaultRunLogPath,
   capturePrompts = true,
   usage = null,
-  // Historical DeepSeek route seam; production leaves it disabled.
-  offloadRunStage = null,
-  stageProviders = null,
-  allowOffload = false,
 } = {}) {
   const { getHandoff, submitHandoff, subscribeDiscards } = api;
   const stageRunner = typeof runStage === 'function' ? runStage : createProductionRunStage({ workspaceDir, fsImpl });
-  // Prompts are kept only in this private folder, beside the run log.
-  const offloadDir = workspaceDir ? path.join(workspaceDir, '.local-ai', 'offload-sessions') : null;
-  const offloadStage = allowOffload
-    ? (typeof offloadRunStage === 'function' ? offloadRunStage
-      : (typeof runStage !== 'function' && offloadDir
-        ? createOffloadCompleteStage({ binPath: process.env.INFINITE_CANVAS_OFFLOAD_BIN || undefined, nodePath: process.execPath, transcriptDir: offloadDir, fsImpl, route: 'deepseek-flash' })
-        : null))
-    : null;
-  const routeOverride = OFFLOAD_ROUTES.has(process.env.INFINITE_CANVAS_OFFLOAD_ROUTE) ? process.env.INFINITE_CANVAS_OFFLOAD_ROUTE : null;
-  const reasoningOverride = OFFLOAD_REASONING_LEVELS.includes(process.env.INFINITE_CANVAS_OFFLOAD_REASONING) ? process.env.INFINITE_CANVAS_OFFLOAD_REASONING : null;
-  const providers = offloadStagesDisabled(process.env, allowOffload) ? {}
-    : (stageProviders
-      ? Object.fromEntries(Object.entries(stageProviders).map(([stage, value]) => [stage, {
-        ...value,
-        ...(routeOverride ? { route: routeOverride } : {}),
-        ...(reasoningOverride ? { reasoning: reasoningOverride } : {}),
-      }]))
-      : applicationStageProviders({ allowOffload }));
-  // Only an explicitly enabled test seam can populate providers; production
-  // leaves them empty and always runs the stage on Claude.
-  function offloadRoute(stage) {
-    const entry = providers[stage];
-    if (!offloadStage || entry?.provider !== 'offload') return null;
-    return typeof entry.route === 'string' && entry.route ? entry.route : 'deepseek-flash';
-  }
-
-  const offloadReasoningLevel = stage => {
-    const level = providers[stage]?.reasoning;
-    return typeof level === 'string' && level ? level : 'high';
-  };
-
-  // Deletes the stored turns of offload sessions that will never be resumed.
-  function removeOffloadFiles(ids) {
-    if (!offloadStage || !offloadDir) return Promise.resolve();
-    return removeOffloadSessions(offloadDir, ids, fsImpl);
-  }
   const semaphore = createSemaphore(concurrency);
   const states = new Map();
   const runCounts = new Map();
@@ -736,8 +690,6 @@ export function createClaudeApplicationRunner({
 
   async function removeTranscripts(sessionIds) {
     const ids = sessionIds.filter(id => SESSION_ID_RE.test(String(id || '')));
-    // A lane's session may have lived on either provider; the unused one has no file.
-    await removeOffloadFiles(ids);
     if (!ids.length || !homedir) return;
     const root = path.join(homedir, '.claude', 'projects');
     let dirs;
@@ -968,11 +920,8 @@ export function createClaudeApplicationRunner({
       }
     };
 
-    // One durable record per provider invocation, including the separate planning
-    // call. Summaries are provider-authored readable output, never raw events.
-    const invokeLoggedStage = async ({ stage, text, pageImages = [], sessionId, resume = false, handoff, matchTaskId, editorialPlan, provider = 'claude' }) => {
-      const route = provider === 'offload' ? offloadRoute(stage) ?? providers[stage]?.route ?? 'deepseek-flash' : null;
-      const reasoning = route ? offloadReasoningLevel(stage) : null;
+    // One durable record per Claude invocation, including the separate planning call.
+    const invokeLoggedStage = async ({ stage, text, pageImages = [], sessionId, resume = false, handoff, matchTaskId, editorialPlan }) => {
       if (entry.runs >= maxRunsPerJob) {
         throw new ClaudeRunnerError('CLAUDE_TOO_MANY_RUNS', MESSAGES.tooMany(maxRunsPerJob));
       }
@@ -1003,7 +952,7 @@ export function createClaudeApplicationRunner({
       const profile = jobStageProfile(jobId, stage);
       const actionShown = () => [...entry.actions.entries()].find(([, row]) => row.activity === 'running')?.[0] === actionId;
       if (actionShown()) {
-        liveActivity.begin(jobId, { model: route ?? profile.model, effort: route ? reasoning : profile.effort, countRound: false });
+        liveActivity.begin(jobId, { model: profile.model, effort: profile.effort, countRound: false });
         liveActivity.note(jobId, applicationProgressStageLabel(stage) || 'Claude stage');
       }
       publishActiveAction(entry);
@@ -1011,8 +960,8 @@ export function createClaudeApplicationRunner({
         version: 2, runId: crypto.randomUUID(), jobId, stage, ...(matchTaskId ? { matchTaskId } : {}),
         sessionId, resume,
         queuedAt: new Date(queuedAt).toISOString(), queueWaitMs: Math.max(0, acquiredAt - queuedAt),
-        provider, ...(route ? { route, reasoning } : {}),
-        requestedModel: route ?? profile.model, requestedEffort: route ? reasoning : profile.effort,
+        provider: 'claude',
+        requestedModel: profile.model, requestedEffort: profile.effort,
         handoffSha256: crypto.createHash('sha256').update(String(handoffCodeOf(handoff) ?? '')).digest('hex'),
         promptSha256: crypto.createHash('sha256').update(text).digest('hex'), promptChars: text.length,
         pageImages: pageImages.length,
@@ -1022,7 +971,7 @@ export function createClaudeApplicationRunner({
       let summaryChars = 0;
       let summaryChain = Promise.resolve();
       let acceptingSummaries = true;
-      const coverage = status => ({ thinkingDisplay: route ? 'omitted' : 'summarized', thinkingSummaryCount: summaryCount,
+      const coverage = status => ({ thinkingDisplay: 'summarized', thinkingSummaryCount: summaryCount,
         thinkingSummaryChars: summaryChars, thinkingSummaryPresent: summaryCount > 0, summaryStatus: status });
       try {
         if (signal.aborted) throw new ClaudeRunnerError('CLAUDE_CANCELLED', MESSAGES.cancelled);
@@ -1031,9 +980,8 @@ export function createClaudeApplicationRunner({
         await logRun(jobId, canvasFilePath, { ...record, event: 'started', ...(capturePrompts ? { prompt: text } : {}) });
         try {
           const callEnded = trackClaudeCall(pauseKey);
-          const result = await (route ? offloadStage : stageRunner)({
-            text, pageImages, signal, stage, sessionId, resume, model: route ?? profile.model, effort: route ? reasoning : profile.effort,
-            ...(route ? { route, reasoning } : {}),
+          const result = await stageRunner({
+            text, pageImages, signal, stage, sessionId, resume, model: profile.model, effort: profile.effort,
             onActivity: event => touchActivity(jobId, event, actionShown()),
             onThinkingSummary: summary => {
               if (!acceptingSummaries) return Promise.reject(new ClaudeRunnerError('CLAUDE_LOG_ERROR', 'Claude returned a diagnostic summary after its run had ended.'));
@@ -1092,11 +1040,9 @@ export function createClaudeApplicationRunner({
       const laneKey = matchTaskId || 'main';
       const key = freshContextKeyOf(handoff);
       const lane = laneFor(jobId, laneKey);
-      const provider = offloadRoute(stage) ? 'offload' : 'claude';
-      // A provider switch forces a fresh session, which has no earlier turns, so
-      // the text must carry the whole task rather than only a correction prompt.
-      const providerSwitch = lane.started && (lane.provider === 'offload' ? 'offload' : 'claude') !== provider;
-      let text = chooseText(handoff, providerSwitch);
+      // Old offload sessions must start fresh and receive a self-contained prompt.
+      const legacyProviderLane = lane.provider === 'offload';
+      let text = chooseText(handoff, legacyProviderLane);
       let planReference;
       // Only the v2 writer has this frozen source contract. Other application
       // stages still receive their exact handoff without a planning round.
@@ -1110,7 +1056,7 @@ export function createClaudeApplicationRunner({
           const archiveArgs = { canvasFilePath, jobId, laneKey, contextKey: key ?? `handoff:${crypto.createHash('sha256').update(String(handoffCodeOf(handoff) ?? '')).digest('hex')}`,
             sourceDigest: binding.sourceDigest, allowedIds };
           let saved = await loadEditorialPlan(archiveArgs);
-          if (!saved && lane.started && !lane.editorialPlanned && !needsFreshSession(lane, handoff, key, provider)) {
+          if (!saved && lane.started && !lane.editorialPlanned && !needsFreshSession(lane, handoff, key)) {
             // A session started by an older build cannot acquire an outline
             // retrospectively. Keep its established draft/correction context.
             await logRun(jobId, canvasFilePath, { version: 2, jobId, stage, event: 'editorial-plan-unavailable',
@@ -1180,15 +1126,15 @@ export function createClaudeApplicationRunner({
           });
         }
       };
-      if (needsFreshSession(lane, handoff, key, provider)) startFreshSession();
+      if (needsFreshSession(lane, handoff, key)) startFreshSession();
       const pageImages = Array.isArray(handoff?.pageImages) ? handoff.pageImages : [];
       let result;
       let record;
       try {
         ({ result, record } = await invokeLoggedStage({ stage, text, handoff, matchTaskId, pageImages,
-          sessionId: lane.sessionId, resume: lane.started, editorialPlan: planReference, provider }));
+          sessionId: lane.sessionId, resume: lane.started, editorialPlan: planReference }));
         lane.started = true;
-        lane.provider = provider;
+        lane.provider = 'claude';
       } finally {
         lane.contextKey = key;
         lane.stage = stage;

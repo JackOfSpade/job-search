@@ -44,7 +44,7 @@ fs.writeFileSync(progressPath, '', { mode: 0o600 });
 // worker runs it: the app's prompt preparation, the task's own model, effort and
 // search tools, and the app's validator (the helpers ai-task-replay.mjs uses).
 const ipc = rel => import(appSourceUrl(`electron/ipc/${rel}`));
-const app = Object.assign({}, ...await Promise.all(['nonApiAi.js', 'claudeTaskWorker.js', 'offloadTextCall.js', 'claudeTaskProfiles.js',
+const app = Object.assign({}, ...await Promise.all(['nonApiAi.js', 'claudeTaskWorker.js', 'claudeTaskProfiles.js',
   'claudeApplicationSdkStage.js', 'claudeApplicationRunner.js', 'parallelSearch.js'].map(ipc)));
 const { appExecute, appMaterialize, appValidate, createLimiter } = await import('./ai-task-replay.mjs');
 const materialize = appMaterialize(app);
