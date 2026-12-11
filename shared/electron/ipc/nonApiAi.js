@@ -3345,7 +3345,15 @@ function workerExclusionReason(record, { allowTasks, allowNodeIds, allowWindowNo
   // override the immutable route minted with the record. This also keeps an
   // accidental future caller from serving an unreviewed schema task merely by
   // passing its name in allowTasks.
-  if (record.handoffRoute === 'manual') return 'task_not_allowed';
+  // Exception: A task returned to the person due to worker failures (worker_restart_cap)
+  // should be re-eligible for the worker when it has no attachments and no initial
+  // response, so it can retry with DeepSeek routing if Claude is usage-limited.
+  if (record.handoffRoute === 'manual' 
+    && !(record.workerEscalation === 'worker_restart_cap' 
+      && record.attachmentPaths.length === 0 
+      && !(typeof record.initialResponse === 'string' && record.initialResponse.trim() !== ''))) {
+    return 'task_not_allowed';
+  }
   if (!(allowTasks instanceof Set) || !allowTasks.has(record.task)) return 'task_not_allowed';
   if (allowNodeIds != null && !(allowNodeIds instanceof Set && allowNodeIds.has(record.nodeId))) return 'node_not_allowed';
   // Node ids are not globally unique: two canvas windows can expose the same

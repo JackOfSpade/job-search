@@ -374,6 +374,9 @@ export function createClaudeTaskWorker({
       // The account-wide limit remains recorded for application-bundle
       // generation, but non-bundle text tasks retry on latest DeepSeek Flash at
       // high reasoning effort. Bundle generation keeps its own Claude pause.
+      // Reset failure tracking since this wasn't a true failure - the routing
+      // will change to DeepSeek on the next attempt.
+      failures.delete(entry.requestId);
       wakeIn(0);
       return;
     }
