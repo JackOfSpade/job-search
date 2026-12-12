@@ -1782,7 +1782,7 @@ export function registerSearchHandlers(ctx) {
     pageTitleScreenSignal = combinedSignal;
 
     // ── Browser sources: one group per SITE, run at the same time ───────────────
-    // Owner rule (2026-12-10, docs/coordinator-parallel-scrape-design.md): every
+    // Owner rule (2026-12-10): every
     // Coordinator runs at once, and at most one scrape of a site (the host the
     // scrape opens) runs at a time across the app. So the browser phase is one
     // group per (source, host): Indeed per country host, Glassdoor per host,

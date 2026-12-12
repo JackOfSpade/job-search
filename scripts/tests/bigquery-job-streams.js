@@ -159,7 +159,7 @@ const streamDir = (spec, streamId = 'search-1') => path.join(spec.dir, jobListin
 const day = at => new Date(at).toISOString().slice(0, 10);
 const jobListingStreamKeyForTest = n => jobListingStreamKeyFor(job(n));
 
-// ---- tails (docs/job-stream-tail-append-design.md)
+// ---- tails
 const sha256Hex = data => crypto.createHash('sha256').update(data).digest('hex');
 const contentsQueries = client => client.queries.filter(query => query.kind === '-- files:contents').length;
 const dayRelOf = at => `${jobListingStreamKey('search-1')}/${day(at)}.jsonl`;

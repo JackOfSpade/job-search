@@ -301,7 +301,7 @@ export function __resetJobsTelemetryForTests() {
 // accounts.js disk cache, whose stale connected:true is the failure mode the
 // whole native-login path exists to recover from. Used solely to stop a second
 // queued "Log in" click from opening a redundant window; see its one reader.
-// Kept per browser folder (stage 3 of docs/coordinator-parallel-scrape-design.md):
+// Kept per browser folder:
 // `confirmedAt` is the default folder's (www.indeed.com), `byFolder` holds
 // regional folders ('indeed@ca.indeed.com'). A login in one folder says nothing
 // about another folder's copy of the session.

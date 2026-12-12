@@ -5,7 +5,7 @@
 // `<userData>/browser-data`, which kept platform scrapes from running side by
 // side. Each platform therefore gets its own folder, and each non-default host
 // of a platform its own too, so two Coordinators can scrape different sites at
-// once (docs/coordinator-parallel-scrape-design.md). Ids and folder names are in
+// once. Ids and folder names are in
 // platformProfileIds.js:
 //   'shared'               -> browser-data (everything that is not a platform scrape)
 //   'indeed', 'google', …  -> browser-data-<id>, the platform's default host
@@ -72,7 +72,7 @@ export const PLATFORM_PROFILE_SEED_MARKER = '.ic-profile-seed.json';
 /**
  * The profile folder a platform's login, login check, cookie read, Solve window
  * or description recovery opens: the same folder its scrape of that site uses
- * (docs/coordinator-parallel-scrape-design.md, stage 3). Indeed, ZipRecruiter,
+ * Indeed, ZipRecruiter,
  * Google and Glassdoor have their own folder; a regional host
  * (ca.indeed.com, www.glassdoor.ca) has its own copy. Every other platform
  * (LinkedIn, Dice, marketplaces) stays on 'shared'. No host means the

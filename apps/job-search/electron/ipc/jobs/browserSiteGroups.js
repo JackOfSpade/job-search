@@ -1,7 +1,7 @@
 // How one job run's browser work is split into site groups, and how the
 // results of a split source are put back together.
 //
-// Owner rule (2026-12-10, docs/coordinator-parallel-scrape-design.md): at most
+// Owner rule (2026-12-10): at most
 // one scrape per job-platform SITE at a time across the app, where a site is the
 // host the scrape opens. So a run's browser phase is one group per
 // (sourceId, host): Indeed per country host (www.indeed.com, ca.indeed.com, ...),
@@ -283,8 +283,8 @@ export function createSiteGroupRunner({
   // One run's Indeed host groups (groupIndeedPlanByHost), each walked by
   // `runGroup(group)` (which takes the group's slot and folder). With separate
   // per-country slots the hosts are separate sites and run like any branches.
-  // By default every host shares one slot, one folder and one Cloudflare zone
-  // (docs/indeed-regional-rate-limit-test.md), so they run one after another
+  // By default every host shares one slot, one folder and one Cloudflare zone,
+  // so they run one after another
   // and a block or throttle on one host ends the walk: the hosts not yet
   // walked are not opened into the zone that just challenged or throttled,
   // and their queries join the stopping warning's resume state so the card's

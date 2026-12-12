@@ -1,6 +1,6 @@
 // Coordinator runs on the main side (phase 3): pair locations through the
 // gather paths, per-member outcomes, title-group page screens, the emitter's
-// member records and the manifest inputs. See docs/job-search-coordinator-contract.md.
+// member records and the manifest inputs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

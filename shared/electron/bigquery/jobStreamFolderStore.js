@@ -10,7 +10,6 @@
  *                          with a tail is not fetched: it reads as base + tail)
  *   appendTarget(dir, name) where an append goes: the whole file, or a tail
  *                          when only BigQuery holds the day
- *                          (docs/job-stream-tail-append-design.md)
  *   ensureBase(dir, name, tail) the path of the tail's base bytes, fetched once
  *   removeTails(dir, name) remove a removed day's tail and base cache
  *   markRemoved(dir, names) / markStreamRemoved(dir)

@@ -1,6 +1,6 @@
 // Which job-platform SITE a source card's work touches, for the renderer.
 //
-// Owner rule (2026-12-10, docs/coordinator-parallel-scrape-design.md): every
+// Owner rule (2026-12-10): every
 // Coordinator runs at the same time, and only one scrape per site runs at a
 // time. A site is the host the scrape opens, so www.indeed.com and
 // ca.indeed.com are different sites. The main process enforces that rule with

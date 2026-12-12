@@ -1,4 +1,4 @@
-// Coordinator gaps that only a single Job Search had (phase 1 of docs/coordinator-only-scraping-and-listing-archive.md):
+// Coordinator gaps that only a single Job Search had:
 // the startup offer of a saved run, the automatic Solve, the pre-search manual-AI marker, orphan runs of a
 // single Job Search, and the applied-listing filter (its world fixtures live in job-coordinator-solo-equivalence.js).
 import assert from 'node:assert/strict';

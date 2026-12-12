@@ -140,7 +140,7 @@ export const BIGQUERY_TABLES = Object.freeze({
       col('gen_started_ms', 'INT64'), col('gen_count', 'INT64'),
     ],
   },
-  // Listing archive (docs/coordinator-only-scraping-and-listing-archive.md).
+  // Listing archive.
   // The archive itself is built by the Coordinator work; it publishes here
   // through listingArchiveStore.onArchiveAppend and never reads back at
   // runtime. Tables named listing_archive* / listing_coverage* are reserved

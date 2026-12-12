@@ -5,7 +5,6 @@
 // host the scrape opens (www.glassdoor.com and www.glassdoor.ca are separate
 // sites). Indeed is the exception: its country sites share one Cloudflare zone,
 // so they share one slot unless INFINITE_CANVAS_INDEED_HOSTS_SEPARATE_SLOTS=1.
-// See docs/coordinator-parallel-scrape-design.md.
 //
 // A slot is a FIFO lock that runs `fn` inline in the caller's async chain, so
 // the per-request telemetry context (AsyncLocalStorage) the caller set up is
@@ -23,7 +22,7 @@ import { platformSitesShared } from './platformProfileIds.js';
 const slots = new Map();
 
 // Every Indeed country site shares one slot by default: they are one Cloudflare
-// zone (docs/indeed-regional-rate-limit-test.md). The setting
+// zone. The setting
 // INFINITE_CANVAS_INDEED_HOSTS_SEPARATE_SLOTS=1 splits them per host.
 export function indeedHostsShareSlot() {
   return platformSitesShared('indeed');
@@ -92,8 +91,7 @@ export function siteWaitDetail(host, { holderOwner = null, nodeId = null } = {})
 }
 
 /**
- * The progress beat for a source waiting on its site (the renderer contract in
- * docs/coordinator-parallel-scrape-design.md): status 'queued', the detail
+ * The progress beat for a source waiting on its site (the renderer contract): status 'queued', the detail
  * above, and `siteWait: { site }`. The next beat without siteWait ends the wait.
  */
 export function siteWaitProgress({ nodeId = null, sourceId, host, holderOwner = null, url = null } = {}) {

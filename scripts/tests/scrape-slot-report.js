@@ -1,5 +1,4 @@
-// Bug report for Coordinators running at once (stage D of
-// docs/coordinator-parallel-scrape-design.md): busy site slots, browser
+// Bug report for Coordinators running at once: busy site slots, browser
 // folders, per-node scrape liveness, the Browser Scrape section narrowed to the
 // reported hub, node-tagged PERF step marks and per-stream write waits.
 import assert from 'node:assert/strict';

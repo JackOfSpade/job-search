@@ -4,7 +4,7 @@
  * windows, and the Job Board judges each listing by every member's own preferences.
  * It owns the run (source cards, staging, stream, recovery) under its own id and
  * exposes the same owner fields a Job Search card does, so the source cards work
- * unchanged. See docs/job-search-coordinator-design.md.
+ * unchanged.
  */
 import React, { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { useReactFlow, useStore } from '@xyflow/react';

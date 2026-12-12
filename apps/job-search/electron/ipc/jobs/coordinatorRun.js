@@ -1,8 +1,6 @@
 /**
  * Coordinator runs on the main side: one `search-jobs` call that scrapes for
  * several member Job Searches and judges each listing by every member's Search Preferences.
- * The contract is docs/job-search-coordinator-contract.md (section 2 and 4);
- * the reasons are in docs/job-search-coordinator-design.md.
  *
  * Every scrape is a Coordinator run: `searchHandlers.js` builds a `ctx` once from the
  * request's members, and a request without members is refused (`coordinator-required`).

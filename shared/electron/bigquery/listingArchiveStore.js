@@ -1,6 +1,6 @@
 /**
  * BigQuery side of the listing archive
- * (docs/coordinator-only-scraping-and-listing-archive.md, "The BigQuery
+ * ("The BigQuery
  * interface it needs"). The archive itself — keys, local index, serving
  * rules, eviction — belongs to the Coordinator work and works without this.
  *

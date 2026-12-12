@@ -1,5 +1,5 @@
 /**
- * Listing archive, write path and run-start read (docs/coordinator-only-scraping-and-listing-archive.md, R3).
+ * Listing archive, write path and run-start read.
  *
  * The archive lives in BigQuery only. Nothing here stores anything on disk:
  *

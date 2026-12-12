@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 const readSource = relative => readFileSync(new URL(relative, import.meta.url), 'utf8');
 
 // A Job Search card no longer starts a search at all: scraping starts only from a Job Search
-// Coordinator (docs/coordinator-only-scraping-and-listing-archive.md). The Job Board only reads the
+// Coordinator. The Job Board only reads the
 // saved stream. These tests pin what is left on the Search card.
 export default [
   {

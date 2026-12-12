@@ -1,5 +1,5 @@
 /**
- * Listing archive, coverage and gap lowering (docs/coordinator-only-scraping-and-listing-archive.md, R3, phase 8).
+ * Listing archive, coverage and gap lowering.
  *
  * A coverage claim says: "the listings this platform returned for this search key, as seen at T, that were posted in
  * [from, to)". A later run whose window reaches back further than the platform's last natural-stop walk can lower

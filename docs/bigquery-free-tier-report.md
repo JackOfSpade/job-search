@@ -314,7 +314,7 @@ FROM u GROUP BY day, task, model ORDER BY day;
 These use data already in BigQuery. Each query reads about 6–300 MB, under 0.03% of the monthly 1 TiB.
 
 **a) G1/G2 cross-platform overlap and reposts.**
-- `docs/job-search-coordinator-design.md` says "Before building, measure the overlap".
+- the job-search-coordinator-design design doc (deleted 2026-12-12) says "Before building, measure the overlap".
 - Data: `jobs_history` (12,896 rows, sources from 2026-09-25 to 11-11) and `listing_events`.
 
 ```sql
@@ -336,7 +336,7 @@ GROUP BY 1, 2 ORDER BY copies DESC;
 - Column names (`seen_date`, `title`, `company`, `location`) are from the findings; check them against the schema in `bigQueryTables.js`.
 
 **b) Measured pacing instead of the PACING table.**
-- `apps/job-search/electron/ipc/jobs/coordinatorSavings.js:24` uses a hard-coded `PACING` table. `docs/coordinator-only-scraping-and-listing-archive.md` says the 30 s Glassdoor figure was "not timed".
+- `apps/job-search/electron/ipc/jobs/coordinatorSavings.js:24` uses a hard-coded `PACING` table. the coordinator-only-scraping-and-listing-archive design doc (deleted 2026-12-12) says the 30 s Glassdoor figure was "not timed".
 - Data: `listing_events` status events (`source-progress`, `at`, `page`, `source_id`) and the gaps between listing `at` values for each `descriptionCapture` method.
 - Method: `LAG()` over `at` per `run_id` and `source_id`, then `APPROX_QUANTILES` for the median and p90.
 - Cost: under 95 MB logical per query today.
@@ -939,7 +939,7 @@ Checked against official pages fetched 2026-11-26 and read-only against the repo
 - The file `listingArchiveStore.js` is at `shared/electron/bigquery/listingArchiveStore.js`.
 - Only `queryListingArchiveSnapshot` (line 178) uses `QUALIFY`. `queryListingArchive` and `queryListingCoverage` still read `_dedup` views.
 - The folder rebuild function starts at `bigQueryFolderStore.js:127`.
-- The Glassdoor "not timed" quote is in `docs/coordinator-only-scraping-and-listing-archive.md`. The "measure the overlap" quote is in `docs/job-search-coordinator-design.md:402`.
+- The Glassdoor "not timed" quote is in the coordinator-only-scraping-and-listing-archive design doc (deleted 2026-12-12). The "measure the overlap" quote is in the job-search-coordinator-design design doc (deleted 2026-12-12).
 - Clustering columns were completed from `bigQueryTables.js`, including `event_type`, `record_type`, `jobs_history`/`source` and `listing_coverage`.
 - The client pin is `@google-cloud/bigquery` ^8.3.1.
 - The 4.3 example was changed from `SELECT *` to named columns, to match its own advice. Added a caveat that deduplicating after the `store` filter assumes a `dedup_key` never spans stores.

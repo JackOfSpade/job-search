@@ -1,6 +1,5 @@
 /**
- * SHA-256 whose working state can be saved and resumed later
- * (docs/job-stream-tail-append-design.md). node:crypto cannot export a hash's
+ * SHA-256 whose working state can be saved and resumed later. node:crypto cannot export a hash's
  * state, and a finished digest cannot be continued, so an append-only file's
  * whole-file hash (what a BigQuery append segment row records) could not be
  * computed from the appended bytes alone. With the state saved after hashing

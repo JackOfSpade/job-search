@@ -1,7 +1,6 @@
 /**
  * Pure planning helpers for a Job Search Coordinator run: one scrape for
  * several member Job Searches, each judged by its own Search Preferences.
- * See docs/job-search-coordinator-design.md and docs/job-search-coordinator-contract.md.
  *
  * Used by the renderer (to build the run) and the main process (to check it),
  * so nothing here touches Electron, Node or the DOM. Hashing is injected.

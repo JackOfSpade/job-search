@@ -1,4 +1,4 @@
-// Stage 3 of docs/coordinator-parallel-scrape-design.md: logins, login checks,
+// Logins, login checks,
 // cookie reads and Solve open the browser folder of the site they belong to;
 // native (AppleScript) windows take one lock per app bundle; login status and
 // the recent-login stamp are kept per folder.

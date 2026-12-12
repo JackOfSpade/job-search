@@ -975,7 +975,7 @@ const relFull = (spec, rel) => path.join(spec.dir, ...rel.split('/'));
 
 // ---------------------------------------------------------------- tails
 //
-// docs/job-stream-tail-append-design.md. An append to an append-only file that
+// An append to an append-only file that
 // only BigQuery holds goes to a local tail (<name>.<baseSize>.<baseSha>.tail)
 // instead of fetching the file first. The file then reads as that base
 // version followed by the tail; a reader that needs bytes of the base fetches

@@ -17,7 +17,7 @@ export function jobStreamsStore(sharedRoot) {
   return `folder:${path.basename(sharedRoot)}/job-streams`;
 }
 
-// Tails of append-only lazy files (docs/job-stream-tail-append-design.md). A
+// Tails of append-only lazy files. A
 // tail holds the bytes appended to a file that only BigQuery holds, without
 // fetching it first; its name says which version it extends:
 //   <name>.<baseSize>.<baseSha>.tail

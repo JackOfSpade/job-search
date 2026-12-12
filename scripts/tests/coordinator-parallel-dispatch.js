@@ -1,5 +1,5 @@
 // Coordinators run at once; at most one scrape per job-platform SITE (host) at a
-// time across the app (docs/coordinator-parallel-scrape-design.md, Stage 2).
+// time across the app.
 // These tests drive the real site slots and FIFO folder locks through the
 // browser phase's site-group runner, plus the run-scoped scraper state.
 import fs from 'node:fs';
@@ -322,7 +322,7 @@ const tests = [
     },
   },
   {
-    // Default (docs/indeed-regional-rate-limit-test.md): Indeed's country sites
+    // Default: Indeed's country sites
     // share one Cloudflare zone, so www.indeed.com and ca.indeed.com take turns
     // in the one Indeed folder, while Glassdoor still runs beside them.
     name: 'coordinator dispatch: by default www.indeed.com and ca.indeed.com take turns in one folder',

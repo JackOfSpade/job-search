@@ -1,5 +1,4 @@
-// Login status of a REGIONAL browser folder (stage 3 of
-// docs/coordinator-parallel-scrape-design.md).
+// Login status of a REGIONAL browser folder.
 //
 // The account-status cache in accounts.js has one entry per platform, and it
 // describes the platform's default folder (browser-data-indeed for

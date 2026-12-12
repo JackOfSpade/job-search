@@ -1,5 +1,5 @@
 // Solve, Continue and description recovery on a platform SITE's own browser
-// folder (stage 3 of docs/coordinator-parallel-scrape-design.md).
+// folder.
 //
 // A source card's Solve, its Indeed Continue and its description retries open
 // the same folder the site's scrape uses (browser-data-glassdoor for every

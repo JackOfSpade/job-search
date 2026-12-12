@@ -1,4 +1,4 @@
-// Members with different last-finished dates per platform (R2 of docs/coordinator-only-scraping-and-listing-archive.md).
+// Members with different last-finished dates per platform.
 // These pin what the run does with mixed bookmarks: one walk per platform from the earliest start any due member
 // needs, a fresh member sitting out, a first-run member (no anchor) never changing another platform's window, and each
 // member's own start trimming the shared rows afterwards, so every member equals what it would get alone.

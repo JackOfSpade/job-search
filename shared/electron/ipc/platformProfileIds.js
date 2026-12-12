@@ -1,6 +1,6 @@
 // Browser-folder ids, folder names and the canonical lock order.
 //
-// One Chrome folder per job-platform SITE (docs/coordinator-parallel-scrape-design.md):
+// One Chrome folder per job-platform SITE:
 // - 'shared'  -> browser-data. Everything that is not a platform scrape:
 //   LinkedIn enrichment, official-posting render, liveness probes, marketplace,
 //   the Dice key harvest and fetchHtmlClean.
@@ -44,7 +44,7 @@ const HOST_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*
 
 // Indeed's country sites (www.indeed.com, ca.indeed.com, ...) are one Cloudflare
 // zone: they share cf_clearance, __cf_bm and _cfuvid on .indeed.com, so a burst
-// on one counts against the others (docs/indeed-regional-rate-limit-test.md).
+// on one counts against the others.
 // By default every Indeed site therefore uses the one 'indeed' folder and the
 // one 'indeed@*' scrape slot. INFINITE_CANVAS_INDEED_HOSTS_SEPARATE_SLOTS=1
 // gives each Indeed country site its own folder and slot.

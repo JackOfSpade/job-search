@@ -68,7 +68,7 @@
  * the store's state file exists (G0.1). With no hooks (tests, BigQuery off)
  * the streams are plain local files.
  *
- * Tails (docs/job-stream-tail-append-design.md): an append to a day only
+ * Tails: an append to a day only
  * BigQuery holds does not fetch it. It goes to a local tail beside it,
  * `<day>.jsonl.<baseSize>.<baseSha>.tail`, and the day reads as that base
  * version followed by the tail. Every offset (reader positions, `next`, the
