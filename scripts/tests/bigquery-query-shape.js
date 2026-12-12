@@ -401,9 +401,9 @@ export default [{
     });
   },
 }, {
-  name: 'query shape: the client caps runtime reads at 2 GiB and a dry run returns its bytes without fetching job metadata',
+  name: 'query shape: the client caps runtime reads at 1.5 GiB and a dry run returns its bytes without fetching job metadata',
   async run() {
-    assert.equal(DEFAULT_MAX_BYTES_BILLED, 2 * 1024 ** 3);
+    assert.equal(DEFAULT_MAX_BYTES_BILLED, 1.5 * 1024 ** 3);
     assert.equal(MANUAL_MAX_BYTES_BILLED, 5 * 1024 ** 3);
     const jobs = [];
     const bigquery = {
@@ -422,7 +422,7 @@ export default [{
     const client = createBigQueryClient({ bigquery });
     assert.deepEqual(await client.query({ query: 'SELECT 1', dryRun: true }), { rows: [], bytesProcessed: 273557171 });
     assert.deepEqual(await client.query({ query: 'SELECT 1' }), { rows: [{ row: '{}' }], bytesProcessed: 3329098 });
-    assert.equal(jobs[1].maximumBytesBilled, String(2 * 1024 ** 3));
+    assert.equal(jobs[1].maximumBytesBilled, String(1.5 * 1024 ** 3));
     await client.query({ query: 'SELECT 1', maximumBytesBilled: MANUAL_MAX_BYTES_BILLED });
     assert.equal(jobs[2].maximumBytesBilled, String(5 * 1024 ** 3));
     // Manual paths pass the 5 GiB cap explicitly.

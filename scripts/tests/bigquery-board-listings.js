@@ -370,7 +370,7 @@ export default [{
       const realQuery = client.query;
       client.query = async (options) => {
         const result = await realQuery(options);
-        if (options.query.startsWith('-- hot_records:rebuild')) return { rows: result.rows.filter(row => row.record_type !== BOARD_JOB_RECORD_TYPE) };
+        if (/^-- \w+:rebuild\b/.test(options.query)) return { rows: result.rows.filter(row => row.record_type !== BOARD_JOB_RECORD_TYPE) };
         return result;
       };
       const result = await moveBoardListingsToBigQuery({ sharedRoot, workspaceDirs: [workspace], client, pid: 65 });

@@ -21,7 +21,7 @@ import {
   removeClaudeAccount, subscribeClaudeAccounts,
 } from './claudeAccounts.js';
 import { CLAUDE_PROMPT_TOO_LONG } from './claudePromptLimit.js';
-import { CLAUDE_PAUSE_ALL_KEY, claudeUsageLimit, clearClaudeUsageLimit, drainClaudeCalls, heldClaudeKeys, holdClaude, isClaudeHeld, isClaudePauseKey, recheckClaudeUsageAvailability, releaseClaude, reportClaudeUsageLimit, subscribeClaudeHolds } from './claudePause.js';
+import { CLAUDE_PAUSE_ALL_KEY, claudeUsageWaitMs, claudeUsageLimit, clearClaudeUsageLimit, drainClaudeCalls, heldClaudeKeys, holdClaude, isClaudeHeld, isClaudePauseKey, recheckClaudeUsageAvailability, releaseClaude, reportClaudeUsageLimit, subscribeClaudeHolds } from './claudePause.js';
 import { createClaudeTaskActivity, standaloneClaudeActivity, subscribeStandaloneClaudeActivity } from './claudeTaskActivity.js';
 import { BUILT_IN_WEB_TASKS, CLAUDE_TASK_IDS, claudeTaskProfile } from './claudeTaskProfiles.js';
 import {
@@ -363,10 +363,10 @@ export function createClaudeTaskWorker({
       // worker queued even when that state is unavailable or not shared.
       const currentLimit = getUsageLimit();
       const resumeAt = Number.isFinite(reported?.resumeAt) ? reported.resumeAt : currentLimit?.resumeAt;
-      const resetsAt = reported?.resetsAt ?? currentLimit?.resetsAt;
+      const resetsAt = reported?.resetsAt ?? currentLimit?.resetsAt ?? error.detail?.resetsAt;
       const waitMs = Number.isFinite(resumeAt)
         ? Math.max(1, resumeAt - now())
-        : USAGE_LIMIT_WAIT_MS;
+        : claudeUsageWaitMs(resetsAt, now());
       pause('CLAUDE_USAGE_LIMIT', waitMs, resetsAt);
       return;
     }

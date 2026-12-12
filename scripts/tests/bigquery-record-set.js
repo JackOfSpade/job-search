@@ -58,12 +58,13 @@ export function fakeHotBigQuery({ frozenVerdictKeys = [] } = {}) {
       // Each table answers only for its own rows.
       const table = /FROM `(\w+)`/.exec(query)?.[1];
       const mine = rows.filter(row => (row._table ?? 'hot_records') === table && row.store === params.store && (row.scope ?? '') === params.scope);
-      if (query.startsWith('-- hot_records:present')) {
+      const op = /^-- \w+:(present|generations|rebuild)\b/.exec(query)?.[1];
+      if (op === 'present') {
         if (fake.failPresent) throw fake.failPresent();
         const keys = new Set(params.keys);
         return { rows: [...new Set(mine.filter(row => keys.has(row.dedup_key) && ms(row.recorded_at) >= params.lo && ms(row.recorded_at) <= params.hi).map(row => row.dedup_key))].map(dedup_key => ({ dedup_key })) };
       }
-      if (query.startsWith('-- hot_records:generations')) {
+      if (op === 'generations') {
         // As the SQL: marker columns only (no `text`), from @since on.
         assert.ok(!/\btext\b/.test(query), 'the generations query reads no text');
         const byGen = new Map();
@@ -73,7 +74,7 @@ export function fakeHotBigQuery({ frozenVerdictKeys = [] } = {}) {
         }
         return { rows: [...byGen.values()].sort((a, b) => b.generation - a.generation) };
       }
-      if (query.startsWith('-- hot_records:rebuild')) {
+      if (op === 'rebuild') {
         const since = mine.filter(row => row.record_type !== GENERATION_MARKER_TYPE && ms(row.recorded_at) >= params.since);
         const groups = new Map();
         for (const row of since) {

@@ -157,7 +157,7 @@ export default [
       ));
       const usajobs = events.filter(event => event.sourceId === 'usajobs');
       assert.deepEqual(usajobs.map(event => [event.status, event.completed, event.total]), [
-        ['searching', 0, 3], ['searching', 1, 3], ['searching', 2, 3], ['searching', 3, 3], ['done', 3, 3],
+        ['pending', 0, 3], ['searching', 0, 3], ['searching', 1, 3], ['searching', 2, 3], ['searching', 3, 3], ['done', 3, 3],
       ]);
     },
   },

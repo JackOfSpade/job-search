@@ -157,7 +157,7 @@ function deriveTaskInner({ activity, requestId }) {
     return { ...shared, kind: 'claude-queued', tone: 'attention', headline: CLAUDE_PAUSED_HEADLINE, detail: CLAUDE_PAUSED_DETAIL, retryAt: null };
   }
   if (task.state === 'queued') {
-    if (workerPaused) {
+    if (blocked) {
       return { ...shared, kind: 'claude-queued', tone: 'attention', headline: pausedHeadline };
     }
     return { ...shared, kind: 'claude-queued', tone: 'working',
