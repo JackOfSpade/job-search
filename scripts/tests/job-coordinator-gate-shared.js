@@ -6,8 +6,9 @@ import { NODE_FACTORIES, cloneNode } from '../../shared/src/utils/nodeFactory.js
 import { sanitizeNodesForSave } from '../../shared/src/utils/serializationUtils.js';
 import { isNestedStartupRecoveryCandidate, createWorkspaceStartupRecoveryCoordinator } from '../../shared/src/utils/workspaceStartupRecovery.js';
 import { collectDeletedJobAnalysisDiscards } from '../../shared/src/utils/canvasInteractions.js';
-import { hasActiveExternalRunState } from '../../shared/src/utils/undoNonRestorableState.js';
-import { getAbsorptionRejection } from '../../shared/src/utils/nestedCanvasAbsorption.js';
+import { hasActiveExternalRunState, mergeNonRestorableEdgesFromLive } from '../../shared/src/utils/undoNonRestorableState.js';
+import { planCutMove } from '../../shared/src/utils/cutMove.js';
+import { getAbsorptionRejection, buildGroupHoverState } from '../../shared/src/utils/nestedCanvasAbsorption.js';
 
 const node = (id, type, data = {}) => ({ id, type, position: { x: 0, y: 0 }, data });
 const edge = (source, target) => ({ id: `${source}-${target}`, source, target });
@@ -63,6 +64,82 @@ export default [
       for (const data of [undefined, {}, { hubState: 'done', pendingJobs: [] }, { hubState: 'empty' }]) {
         assert.equal(hasUnfinishedJobRunWork(data), false);
       }
+    },
+  },
+  {
+    name: 'a saved run or a pre-search manual AI marker counts as unfinished work',
+    async run() {
+      assert.equal(hasUnfinishedJobRunWork({ savedRunId: 'r1' }), true);
+      assert.equal(hasUnfinishedJobRunWork({ manualAiPreSearch: { runId: 'r' } }), true);
+      assert.equal(hasUnfinishedJobRunWork({ savedRunId: null, hubState: 'done' }), false);
+    },
+  },
+  {
+    name: 'attach and detach are refused while the coordinator has a saved run',
+    async run() {
+      const build = (savedRunId) => [node('c', 'jobcoordinator', { hubState: 'done', savedRunId }), node('a', 'jobhub', { hubState: 'done' })];
+      const saved = build('r1');
+      assert.equal(canConnectCoordinatorEdge({ source: 'c', target: 'a' }, saved, []).ok, false);
+      assert.equal(canDetachCoordinatorEdges([edge('c', 'a')], saved).ok, false);
+      const cleared = build(null);
+      assert.deepEqual(canConnectCoordinatorEdge({ source: 'c', target: 'a' }, cleared, []), { ok: true });
+      assert.deepEqual(canDetachCoordinatorEdges([edge('c', 'a')], cleared), { ok: true });
+    },
+  },
+  {
+    name: 'undo and redo cannot change member edges of a coordinator with a saved run',
+    async run() {
+      const nodesFor = (savedRunId) => [node('c', 'jobcoordinator', { hubState: 'done', savedRunId }), node('a', 'jobhub'), node('b', 'jobhub'), node('x', 'note')];
+      const live = [edge('c', 'a'), edge('a', 'x')];
+      const history = [edge('c', 'b'), edge('b', 'x')];
+      const busy = nodesFor('r1');
+      const merged = mergeNonRestorableEdgesFromLive(history, live, busy, busy).map(e => e.id).sort();
+      assert.deepEqual(merged, ['b-x', 'c-a']);
+      const idle = nodesFor(null);
+      const restored = mergeNonRestorableEdgesFromLive(history, live, idle, idle).map(e => e.id).sort();
+      assert.deepEqual(restored, ['b-x', 'c-b']);
+    },
+  },
+  {
+    name: 'cutting a member jobhub to another level is refused while the coordinator has a saved run',
+    async run() {
+      const plan = (savedRunId) => planCutMove({
+        ids: ['a'],
+        nodes: [node('other', 'note')],
+        edges: [],
+        stack: [{ nodeId: 'g', nodes: [node('c', 'jobcoordinator', { hubState: 'done', savedRunId }), node('a', 'jobhub')], edges: [edge('c', 'a')] }],
+        center: { x: 0, y: 0 },
+      });
+      const refused = plan('r1');
+      assert.equal(refused.ok, false);
+      assert.equal(refused.reason, 'Wait for the Coordinator’s run to finish before disconnecting a Job Search');
+      const allowed = plan(null);
+      assert.equal(allowed.ok, true);
+      assert.equal(allowed.cutEdgeCount, 1);
+    },
+  },
+  {
+    name: 'dragging a member jobhub into a sub-canvas shows a reject cue while the coordinator has a saved run',
+    async run() {
+      const hover = (savedRunId) => {
+        const nodes = [node('c', 'jobcoordinator', { hubState: 'done', savedRunId }), node('a', 'jobhub'), node('g', 'group', { canvasData: { nodes: [], edges: [] } })];
+        return buildGroupHoverState([nodes[1]], nodes[2], nodes, [edge('c', 'a')]);
+      };
+      assert.deepEqual(hover('r1'), { kind: 'reject', label: 'Wait for the Coordinator’s run to finish before disconnecting a Job Search' });
+      assert.notEqual(hover(null).kind, 'reject');
+    },
+  },
+  {
+    name: 'savedRunId survives saving and the Stop path writes it',
+    async run() {
+      const saved = sanitizeNodesForSave([node('c', 'jobcoordinator', { hubState: 'done', savedRunId: 'r1' })]);
+      assert.equal(saved[0].data.savedRunId, 'r1');
+      assert.match(read('shared/src/utils/undoNonRestorableState.js'), /'runMembers',\s*'savedRunId'/u);
+      const hook = read('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js');
+      assert.match(hook, /const stoppedRunId = acknowledgement\?\.runId \|\| jobRunIdRef\.current/u);
+      assert.match(hook, /savedRunId: stoppedRunId/u);
+      assert.match(hook, /const savedRunId = own\?\.runId \|\| null;/u);
+      assert.match(hook, /!== savedRunId\) write\(\{ savedRunId \}\)/u);
     },
   },
   {

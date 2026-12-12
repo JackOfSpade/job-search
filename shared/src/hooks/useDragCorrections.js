@@ -7,6 +7,7 @@ import { findNonOverlappingPlacement } from '../utils/layoutUtils';
 import { getHubDropRejectLabel, getHubFileDropMode } from '../utils/hubDropEligibility';
 import { buildHubHoverState, filePayloadFromDraggedNodes, fileSupportedByHub } from '../utils/hubNodeDrop';
 import { getMemberCoordinatorId } from '../utils/jobCoordinatorTopology';
+import { canDetachCoordinatorEdges } from '../utils/jobCoordinatorConnection';
 import { collectAbsorptionClosure, partitionEdgesForMove, buildGroupHoverState } from '../utils/nestedCanvasAbsorption';
 import { markJobWorkflowRelocationPending, settleJobWorkflowRelocation } from '../utils/nodeDeletionLifecycle';
 import { markJobTreeLayoutUserArranged } from '../nodes/jobsearch/buildJobTree';
@@ -486,7 +487,13 @@ export function useDragCorrections({ setNodes, setEdges, getNodes, getEdges, get
         const closure = collectAbsorptionClosure(dragSet, currentNodes);
         const hoverResult = buildGroupHoverState(dragSet, targetGroup, currentNodes, currentEdges);
 
-        if (hoverResult.kind === 'reject') {
+        const coordinatorDetach = canDetachCoordinatorEdges(
+          partitionEdgesForMove(currentEdges, new Set(closure.nodes.map(n => n.id))).crossing,
+          currentNodes,
+        );
+        if (!coordinatorDetach.ok) {
+          EventLogger.log(`Absorption into group ${targetGroup.id} refused (${coordinatorDetach.label}); left as an ordinary move`);
+        } else if (hoverResult.kind === 'reject') {
           // Deliberately NOT a snap-back. Before this feature a drop onto a
           // group that could not absorb (a group onto a group, a locked
           // group) simply fell through to an ordinary move and the nodes

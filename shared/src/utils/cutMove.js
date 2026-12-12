@@ -4,6 +4,7 @@
 
 import { getNodesBounds } from './constants.js';
 import { collectAbsorptionClosure, partitionEdgesForMove } from './nestedCanvasAbsorption.js';
+import { canDetachCoordinatorEdges } from './jobCoordinatorConnection.js';
 import { hasActiveExternalRunState } from './undoNonRestorableState.js';
 
 /** The level (nodes + edges) that holds `id`, searching nested canvases too. */
@@ -56,6 +57,10 @@ export function planCutMove({ ids, nodes, edges, stack = [], center }) {
     selected: wanted.has(node.id),
   }));
   const { internal, crossing } = partitionEdgesForMove(source.edges, movedIds);
+  if (!sameLevel && crossing.length > 0) {
+    const detach = canDetachCoordinatorEdges(crossing, source.nodes);
+    if (!detach.ok) return refuse(detach.label);
+  }
   return {
     ok: true, sameLevel, movedIds, moved,
     edges: sameLevel ? [] : internal,

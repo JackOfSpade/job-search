@@ -1,6 +1,7 @@
 import { isJobSearchRunOwnerType } from './jobRunOwner.js';
 import { TRANSIENT_PROCESSING_HUB_STATES } from './persistenceTransientState.js';
 import { hasActiveJobBoardCareerOverrideRun } from './jobBoardCareerOverride.js';
+import { hasUnfinishedJobRunWork } from './jobCoordinatorConnection.js';
 import { INTERVIEW_RUN_ID_RE } from './interviewRunIdGrammar.js';
 
 // External-lifecycle data must not participate in undo. It is stripped from
@@ -33,6 +34,7 @@ const JOB_COORDINATOR_RUN_FIELDS = [
   'members',
   'memberSnapshots',
   'runMembers',
+  'savedRunId',
   // Compiled by its own lane turn; Undo must not revive a cleared or replaced career snapshot.
   'career',
 ];
@@ -524,16 +526,29 @@ export function mergeNonRestorableEdgesFromLive(restoredEdges, liveEdges, restor
       .filter(node => node?.type === 'jobsourcecard' && liveHubIds.has(node.data?.hubId))
       .map(node => node.id),
   );
+  const liveList = Array.isArray(liveNodes) ? liveNodes : [];
+  const liveTypeById = new Map(liveList.map(node => [node?.id, node?.type]));
+  const restoredTypeById = new Map((Array.isArray(restoredNodes) ? restoredNodes : []).map(node => [node?.id, node?.type]));
+  const busyCoordinatorIds = new Set(
+    liveList.filter(node => node?.type === 'jobcoordinator' && hasUnfinishedJobRunWork(node.data)).map(node => node.id),
+  );
+  const typeOf = id => restoredTypeById.get(id) ?? liveTypeById.get(id);
+  const busyMemberEdge = (edge) => (
+    (busyCoordinatorIds.has(edge?.source) && typeOf(edge?.target) === 'jobhub')
+    || (busyCoordinatorIds.has(edge?.target) && typeOf(edge?.source) === 'jobhub')
+  );
+  const liveEdgeIds = new Set((Array.isArray(liveEdges) ? liveEdges : []).map(edge => edge?.id));
   const target = (Array.isArray(restoredEdges) ? restoredEdges : []).filter(edge => (
     nodeIds.has(edge?.source)
     && nodeIds.has(edge?.target)
     && !liveSourceCardIds.has(edge?.source)
     && !liveSourceCardIds.has(edge?.target)
+    && !(busyMemberEdge(edge) && !liveEdgeIds.has(edge.id))
   ));
   const ids = new Set(target.map(edge => edge.id));
   for (const edge of Array.isArray(liveEdges) ? liveEdges : []) {
     if (!nodeIds.has(edge?.source) || !nodeIds.has(edge?.target)) continue;
-    if (!liveSourceCardIds.has(edge.source) && !liveSourceCardIds.has(edge.target)) continue;
+    if (!liveSourceCardIds.has(edge.source) && !liveSourceCardIds.has(edge.target) && !busyMemberEdge(edge)) continue;
     if (ids.has(edge.id)) continue;
     target.push(edge);
     ids.add(edge.id);

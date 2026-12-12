@@ -28,7 +28,9 @@ export function hasUnfinishedJobRunWork(data) {
     || !!data.queuedModuleRun
     || !!data.providerPhaseAwaitingResume
     || !!data.manualAiResume?.runId
-    || !!data.terminalFinalizationRecovery;
+    || !!data.terminalFinalizationRecovery
+    || !!data.savedRunId
+    || !!data.manualAiPreSearch;
 }
 
 const refuse = (label) => ({ ok: false, label });

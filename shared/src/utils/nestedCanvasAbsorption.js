@@ -15,6 +15,7 @@
 
 import { hasActiveExternalRunState } from './undoNonRestorableState.js';
 import { isJobSearchRunOwnerType } from './jobRunOwner.js';
+import { canDetachCoordinatorEdges } from './jobCoordinatorConnection.js';
 
 // Only a nested canvas cannot be absorbed into another nested canvas — that is the
 // recursion limit the original exclusion comment actually justified. Module nodes
@@ -293,6 +294,9 @@ export function buildGroupHoverState(closureNodes, targetGroup, allNodes, edges)
 
   const movedIds = new Set(closure.nodes.map(node => node.id));
   const { crossingEdges, severedRefs } = findSeveredRelations(movedIds, allNodes, edges);
+  // Cutting a member edge of a Coordinator with an unfinished run is refused, as a delete is.
+  const coordinatorDetach = canDetachCoordinatorEdges(crossingEdges, allNodes);
+  if (!coordinatorDetach.ok) return { kind: 'reject', label: coordinatorDetach.label };
   const cutCount = crossingEdges.length + severedRefs.length;
 
   const originalCount = (Array.isArray(closureNodes) ? closureNodes : [])

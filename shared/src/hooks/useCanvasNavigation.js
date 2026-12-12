@@ -8,6 +8,7 @@ import { getReactFlowContainerSize } from '../utils/reactFlowDom';
 import { hasActiveExternalRunState } from '../utils/undoNonRestorableState';
 import { collectAbsorptionClosure, partitionEdgesForMove } from '../utils/nestedCanvasAbsorption';
 import { planCutMove } from '../utils/cutMove';
+import { canDetachCoordinatorEdges } from '../utils/jobCoordinatorConnection';
 import { markJobWorkflowRelocationPending, settleJobWorkflowRelocation } from '../utils/nodeDeletionLifecycle';
 
 /**
@@ -375,6 +376,11 @@ export function useCanvasNavigation({
     // hold a cross-level edge (serializationUtils.js:376) — so it must be
     // dropped, not silently discarded the way the hand-rolled filter used to.
     const { internal: edgesToExtract, crossing } = partitionEdgesForMove(edgesRef.current, movedIds);
+    const coordinatorDetach = canDetachCoordinatorEdges(crossing, nodesRef.current);
+    if (!coordinatorDetach.ok) {
+      EventLogger.log(`canvas extract blocked reason=coordinator-run label=${coordinatorDetach.label}`);
+      return;
+    }
     if (crossing.length > 0) {
       EventLogger.log(`canvas extract dropped ${crossing.length} crossing edge${crossing.length === 1 ? '' : 's'}`);
     }

@@ -1,9 +1,7 @@
 /**
  * The Coordinator's run: one lane turn for preparation, every member prepared
  * under it, one search-jobs call for the union outside the lane, and a
- * collection-only end (the Board does the judging). See
- * docs/job-search-coordinator-design.md, docs/coordinator-parallel-scrape-design.md
- * and the contract.
+ * collection-only end (the Board does the judging).
  *
  *   gate -> admit members -> lane lease -> re-admit at the turn -> claim
  *   authority -> prepare members one at a time -> merge -> commit 'searching'
@@ -261,6 +259,7 @@ export function useCoordinatorRun({
       if (receiptRecorded) setResumeOffer(null);
       write({
         hubState: 'done',
+        ...(receiptRecorded ? { savedRunId: null } : {}),
         jobRunId: runId,
         scoredJobs: [],
         pendingJobs: null,
@@ -360,6 +359,10 @@ export function useCoordinatorRun({
       const own = isOwnIncompleteOffer(info, id) ? info : null;
       setResumeOffer(own);
       setResumeOfferChecked(true);
+      // Persisted so attach/detach and Undo stay refused while a saved run exists.
+      // Written only on a change, so opening a canvas does not mark it edited.
+      const savedRunId = own?.runId || null;
+      if ((getNode(id)?.data?.savedRunId || null) !== savedRunId) write({ savedRunId });
       return own;
     } catch (error) {
       EventLogger.error(`[JobCoordinator][${id}] Could not inspect the saved run:`, error);
@@ -367,7 +370,7 @@ export function useCoordinatorRun({
       setResumeOfferChecked(true);
       return null;
     }
-  }, [canvasFilePath, id]);
+  }, [canvasFilePath, getNode, id, write]);
 
   // A restart, or a run that ended without finishing, leaves its manifest on disk
   // and the card at rest. Looking when the card mounts is what makes that run reachable.
@@ -879,6 +882,7 @@ export function useCoordinatorRun({
           collectionLimits: payload.collectionLimits,
           searchWindow: payload.searchWindow,
           briefsFrozenNote: changed.length > 0 ? COORDINATOR_PREFERENCES_CHANGED_NOTE : null,
+          savedRunId: null,
           ...(showsEarlierRun ? { jobRunId: null } : {}),
         };
       });
@@ -942,6 +946,7 @@ export function useCoordinatorRun({
       }
       EventLogger.log(`[JobCoordinator][${id}] Stopped the saved run ${offer.runId}, which had gathered no listings`);
       resetInFlightSourceCards();
+      write({ savedRunId: null });
       return { success: true };
     } catch (error) {
       EventLogger.error(`[JobCoordinator][${id}] Stopping the saved run failed:`, error);
@@ -951,7 +956,7 @@ export function useCoordinatorRun({
       admissionRef.current = false;
       void refreshResumeOffer();
     }
-  }, [addToast, canvasFilePath, id, refreshResumeOffer, resetInFlightSourceCards, resumeOffer]);
+  }, [addToast, canvasFilePath, id, refreshResumeOffer, resetInFlightSourceCards, resumeOffer, write]);
 
   /**
    * Stop: durable pause on the backend, then back to rest. The saved run stays on disk.
@@ -1015,9 +1020,13 @@ export function useCoordinatorRun({
       // answers, count a saved run as possible, so a career drop held during the search is
       // not applied under the saved run in that gap (2026-12-10 report).
       setResumeOfferChecked(false);
+      const stoppedRunId = acknowledgement?.runId || jobRunIdRef.current || null;
       write(keepPausedRun
-        ? { queuedModuleRun: null, errorMessage: null }
-        : { hubState: live.lastRunSummary ? 'done' : 'empty', queuedModuleRun: null, errorMessage: null });
+        ? { queuedModuleRun: null, errorMessage: null, ...(stoppedRunId ? { savedRunId: stoppedRunId } : {}) }
+        : {
+          hubState: live.lastRunSummary ? 'done' : 'empty', queuedModuleRun: null, errorMessage: null,
+          ...(stoppedRunId ? { savedRunId: stoppedRunId } : {}),
+        });
       resetInFlightSourceCards();
       // The stopped run is now a saved one: offer to continue it.
       void refreshResumeOffer();
