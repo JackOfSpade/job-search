@@ -1,5 +1,5 @@
 import electronPkg from 'electron';
-const { app, BrowserWindow, Menu, protocol } = electronPkg;
+const { app, BrowserWindow, Menu, protocol, crashReporter } = electronPkg;
 import path from 'path';
 import os from 'node:os';
 import v8 from 'node:v8';
@@ -54,7 +54,8 @@ import { createMainStallProfiler } from './mainStallProfiler.js';
 import { configureAiRecording } from './ipc/aiReplaySamples.js';
 import { configureModelCalibration, registerModelCalibrationHandler } from './ipc/aiModelCalibration.js';
 import { recordClaudePauseEvent } from './ipc/claudePauseDiagnostics.js';
-import { latestMainStep, noteMainMemory, noteSystemSleep, setMainStallProfiler } from './ipc/perfDiagnostics.js';
+import { latestMainStep, noteMainMemory, noteSystemSleep, setMainCrashBreadcrumbWriter, setMainStallProfiler } from './ipc/perfDiagnostics.js';
+import { startLocalCrashReporter, updateNativeCrashStep } from './nativeCrashDiagnostics.js';
 import { registerAccountsHandlers, schedulePlatformVerification, verifyAllPlatforms } from './ipc/accounts.js';
 import { closeAllPages } from './ipc/browserPool.js';
 import { closeAllAuthWindows, closeStealthBrowser } from './ipc/stealthBrowser.js';
@@ -916,6 +917,8 @@ let runRecord = null;
 if (!gotTheLock) {
   app.quit();
 } else {
+  startLocalCrashReporter({ app, reporter: crashReporter, log: message => logger.info(message) });
+  setMainCrashBreadcrumbWriter(updateNativeCrashStep);
   try {
     runRecord = startRunRecord({
       userData: app.getPath('userData'), appName: app.getName(), step: latestMainStep,

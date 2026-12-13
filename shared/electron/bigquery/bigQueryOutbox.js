@@ -673,7 +673,8 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
         warn(`[bigquery] batch ${name} loaded ${loaded} of ${table} and skipped ${skipped} unreadable row(s): ${rowError || message}`);
         await updateBigQueryOutboxState((s) => {
           s.failedBatches = [...(s.failedBatches || []), { name, table, rows: rowCount, at: config.now(), error: message,
-            ...(rowError ? { rowError } : {}), loadedSkippingBadRows: true, badRecords }].slice(-200);
+            ...(rowError ? { rowError } : {}), loadedSkippingBadRows: true, badRecords,
+            ...(Number(badRecords) > 0 ? { partialBatchRetained: true } : {}) }].slice(-200);
           return s;
         });
       };
@@ -697,6 +698,7 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
         if (batch) tellBatchListeners({ phase: 'loading', ...batch });
         let outcome = null;
         let failure = null;
+        let retainPartiallyLoadedBatch = false;
         try {
           outcome = await loader.load({ table, filePath, jobId: loadJobId(table, batchHash, attempts), rowCount: rows.length });
         } catch (error) {
@@ -708,6 +710,10 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
               const badRecords = Number(outcome?.badRecords);
               await recordSkippedRows(name, table, rows.length, error, Number.isFinite(badRecords) && outcome?.badRecords != null ? badRecords : null);
               result.skippedBadRows += Number(outcome?.badRecords) || 0;
+              // BigQuery accepted the valid rows but discarded malformed ones.
+              // Keep the source batch for diagnosis; deleting it here
+              // made those rows unrecoverable from the outbox after a partial load.
+              retainPartiallyLoadedBatch = Number(outcome?.badRecords) > 0;
             } catch (again) {
               if (again?.permanent) {
                 await fs.promises.rename(filePath, sub('failed', name));
@@ -742,7 +748,12 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
         const known = await seenFor(table);
         for (const key of keys) known.add(key);
         seen.get(table).set = trimSet(known);
-        await fs.promises.rm(filePath, { force: true });
+        if (retainPartiallyLoadedBatch) {
+          await fs.promises.rename(filePath, sub('failed', name));
+          await trimFailed();
+        } else {
+          await fs.promises.rm(filePath, { force: true });
+        }
         outboxSize.at = -Infinity;
         result.loadedBatches += 1;
         result.loadedRows += rows.length;

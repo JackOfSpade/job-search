@@ -317,14 +317,71 @@ export async function scoreRowsOnCareerRecord({ jobs, careerSnapshotId, nodeId, 
   const candidate = { candidateText: snapshot.careerData, candidateRoles: Array.isArray(pinned.profile?.workHistory) ? pinned.profile.workHistory : [] };
   const updates = [];
   const failed = [];
-  for (const [position, batch] of scoringBatches.entries()) {
+  const scoreBatch = async (batch, position, { recovering = false } = {}) => {
     const parts = buildJobScoringRequestParts(`JOBS TO SCORE (array, indexed):\n${JSON.stringify(slimBatch(batch))}`, prefix, scoringBatches.length);
-    const response = await callScore(parts.prompt, { signal, task: 'job-scoring', cachedPrefix: parts.cachedPrefix, responseSchema: JOB_SCORING_SCHEMA,
-      hints: { itemCount: batch.length, batch: position + 1, batchTotal: scoringBatches.length, attemptKind },
-      responseValidator: value => validateJobScoringSubmission(value, batch.map(postingJob), { ...candidate, requireComplete: true }),
-      retryOnTruncation: false });
-    const aligned = planPartialScoreRecovery(response?.scores, batch.length).alignedScores || [];
-    const { scores } = prepareLiveScoringResults(aligned, batch.map(postingJob), candidate);
+    let response;
+    try {
+      response = await callScore(parts.prompt, { signal, task: 'job-scoring', cachedPrefix: parts.cachedPrefix, responseSchema: JOB_SCORING_SCHEMA,
+        hints: { itemCount: batch.length, batch: position + 1, batchTotal: scoringBatches.length, attemptKind },
+        // Accept a usable partial answer, then request only the missing or
+        // invalid rows below. Requiring a complete batch here made the worker
+        // repeat the same oversized scoring request until it was handed to the
+        // person after five SCORING_ROWS_MISSING rejections.
+        responseValidator: value => validateJobScoringSubmission(value, batch.map(postingJob), { ...candidate, requireComplete: false }),
+        retryOnTruncation: false });
+    } catch (error) {
+      if (signal?.aborted || isJobOperationSupersededError(error)) throw error;
+      if (batch.length > 1) {
+        const middle = Math.ceil(batch.length / 2);
+        logger.warn(`[Jobs][${nodeId}] Scoring batch of ${batch.length} failed; retrying two smaller batches.`);
+        const left = await scoreBatch(batch.slice(0, middle), position);
+        const right = await scoreBatch(batch.slice(middle), position);
+        return [...left, ...right];
+      }
+      logger.warn(`[Jobs][${nodeId}] One-job scoring batch failed; leaving it unscored.`);
+      return [null];
+    }
+
+    const plan = planPartialScoreRecovery(response?.scores, batch.length);
+    if (!plan.usable) {
+      if (batch.length > 1) {
+        const middle = Math.ceil(batch.length / 2);
+        const left = await scoreBatch(batch.slice(0, middle), position);
+        const right = await scoreBatch(batch.slice(middle), position);
+        return [...left, ...right];
+      }
+      return [null];
+    }
+    const { scores } = prepareLiveScoringResults(plan.alignedScores, batch.map(postingJob), candidate);
+    const missing = scores.reduce((indices, score, index) => { if (!score) indices.push(index); return indices; }, []);
+    if (!missing.length) return scores;
+
+    // If no row was usable, split the request instead of repeating it. When a
+    // subset was usable, ask only for the remaining rows; every recursive
+    // partial response is strictly smaller, and a one-row failure becomes an
+    // explicit unscored result rather than a manual copy/paste escalation.
+    if (missing.length === batch.length && batch.length > 1) {
+      const middle = Math.ceil(batch.length / 2);
+      const left = await scoreBatch(batch.slice(0, middle), position, { recovering });
+      const right = await scoreBatch(batch.slice(middle), position, { recovering });
+      return [...left, ...right];
+    }
+    if (batch.length === 1) return [null];
+    let recovered;
+    if (recovering && missing.length > 1) {
+      const missingJobs = missing.map(index => batch[index]);
+      const middle = Math.ceil(missingJobs.length / 2);
+      const left = await scoreBatch(missingJobs.slice(0, middle), position, { recovering: true });
+      const right = await scoreBatch(missingJobs.slice(middle), position, { recovering: true });
+      recovered = [...left, ...right];
+    } else {
+      recovered = await scoreBatch(missing.map(index => batch[index]), position, { recovering: true });
+    }
+    return mergeRecoveredScoreRows(scores, missing, recovered);
+  };
+
+  for (const [position, batch] of scoringBatches.entries()) {
+    const scores = await scoreBatch(batch, position);
     batch.forEach((job, row) => { if (scores[row]) updates.push({ job, score: scores[row] }); else failed.push(job); });
   }
   const scored = updates.map(({ job, score }) => buildScoredJob(job, { ...score,
@@ -609,9 +666,13 @@ export function validateJobScoringSubmissionCore(value, batch, {
   }
 
   const responsePlan = planPartialScoreRecovery(submittedScores, jobs.length);
-  if (!responsePlan.usable) {
+  if (!responsePlan.usable && requireComplete) {
     throw validationFailure({ message: `Invalid job-scoring response: expected at least one indexed score row for ${jobs.length} job(s).`, code: null });
   }
+  // An empty or unalignable initial answer is a batch failure, not a reason to
+  // keep sending the same packed batch to the worker. The owning scorer can
+  // split it into smaller requests; strict recovery still rejects it.
+  if (!responsePlan.usable) return { submittedScores, responsePlan, invalidIndices: [] };
   const prepared = prepareLiveScoringResults(
     responsePlan.alignedScores,
     jobs,

@@ -135,6 +135,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   reapplyJobPreferences: (args) => ipcRenderer.invoke('reapply-job-preferences', args),
   resolveJobSearchLocation: (args) => ipcRenderer.invoke('resolve-job-search-location', args),
   searchJobs: (args) => ipcRenderer.invoke('search-jobs', args),
+  getSearchResultJobsChunk: (args) => ipcRenderer.invoke('get-search-result-jobs-chunk', args),
   scoreJobs: (args) => ipcRenderer.invoke('score-jobs', args),
   claimJobAnalysisOperation: (args) => ipcRenderer.invoke('claim-job-analysis-operation', args),
   revokeJobAnalysisOperation: (args) => ipcRenderer.invoke('revoke-job-analysis-operation', args),

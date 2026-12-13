@@ -41,6 +41,28 @@ const secondsSince = at => (at == null ? 0 : Math.round((Date.now() - at) / 1000
 // Shown when search-jobs paused the run but could not seal its listings for Solve.
 export const COORDINATOR_SOLVE_UNAVAILABLE_MESSAGE = 'This search paused, but its listings could not be saved for Solve, so Solve will not work on its blocked sources. Use "Finish with listings gathered", or Skip the blocked sources.';
 
+async function hydrateTransferredSearchJobs(result, shouldStop = () => false) {
+  const transfer = result?.jobTransfer;
+  if (!transfer) return result;
+  const fetchChunk = window.electronAPI?.getSearchResultJobsChunk;
+  if (typeof fetchChunk !== 'function') throw new Error('The search result transfer is unavailable. Restart Job Search before retrying.');
+  const jobs = [];
+  let offset = 0;
+  let chunks = 0;
+  while (offset < transfer.total && !shouldStop()) {
+    const chunk = await fetchChunk({ token: transfer.token, offset });
+    if (!chunk?.ok || !Array.isArray(chunk.jobs) || chunk.nextOffset <= offset) {
+      throw new Error('The search result could not be fully transferred to the Coordinator.');
+    }
+    jobs.push(...chunk.jobs);
+    offset = chunk.nextOffset;
+    chunks += 1;
+    if (chunk.done) break;
+  }
+  EventLogger.info(`[JobCoordinator] received ${jobs.length}/${transfer.total} search-result rows in ${chunks} chunk(s)`);
+  return { ...result, jobs, jobTransfer: null };
+}
+
 export function useCoordinatorRun({
   id, data, canvasFilePath, getNode, getNodes, getEdges, updateGlobal, moduleRunQueue, addToast, cards, operation, epoch, jobRunIdRef, startupRecoveryPlan = null,
 }) {
@@ -736,7 +758,9 @@ export function useCoordinatorRun({
         }
         throw new Error(result?.error || 'Job search failed');
       }
-      return await settleSearch({ result, careerSnapshotId: identity.careerSnapshotId, enabledSourceIds: payload.enabledSourceIds, cancelled });
+      const completeResult = await hydrateTransferredSearchJobs(result, cancelled);
+      if (cancelled()) return outcome('cancelled', { runId: jobRunIdRef.current });
+      return await settleSearch({ result: completeResult, careerSnapshotId: identity.careerSnapshotId, enabledSourceIds: payload.enabledSourceIds, cancelled });
     } catch (error) {
       if (!lease) noteQueueCancellation(error);
       if (cancelled() || isNodeDeletedAbort(error)) return outcome('cancelled');
@@ -904,8 +928,10 @@ export function useCoordinatorRun({
         }
         throw new Error(result?.error || 'Resuming the saved search failed');
       }
+      const completeResult = await hydrateTransferredSearchJobs(result, cancelled);
+      if (cancelled()) return outcome('cancelled', { runId: offer.runId });
       const settled = await settleSearch({
-        result, careerSnapshotId: identity.careerSnapshotId, enabledSourceIds: payload.enabledSourceIds, cancelled, finishReason,
+        result: completeResult, careerSnapshotId: identity.careerSnapshotId, enabledSourceIds: payload.enabledSourceIds, cancelled, finishReason,
       });
       // Stopping a saved search ends it here: platforms it never finished must not keep showing "Searching…".
       if (finishReason === 'user-finished-partial' && !cancelled()) resetInFlightSourceCards();

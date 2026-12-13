@@ -89,6 +89,12 @@ let stepsEnded = false;
 // cannot import ipcUtils, which imports it). Only a digest is kept.
 const NODE_TAG_RE = /^#[0-9a-f]{10}$/u;
 let stepNodeReader = null;
+let crashBreadcrumbWriter = null;
+
+/** Main process installs a local crash-dump breadcrumb sink without coupling this module to Electron. */
+export function setMainCrashBreadcrumbWriter(writer) {
+  crashBreadcrumbWriter = typeof writer === 'function' ? writer : null;
+}
 
 /** ipcUtils calls this once with a function that returns the current request's nodeId (or null). */
 export function setMainStepNodeReader(reader) {
@@ -116,6 +122,7 @@ export function noteMainStep(label, at = Date.now(), { nodeId = null } = {}) {
   const node = currentStepNodeTag(nodeId);
   stepMarks.push({ label, at, ...(node ? { node } : {}) });
   if (stepMarks.length > STEP_KEEP) stepMarks.shift();
+  try { crashBreadcrumbWriter?.(label, at); } catch { /* crash breadcrumbs cannot block the operation */ }
 }
 
 /** The step most recently entered, `{ label, at }`, or null: what a run that then died was last doing. */

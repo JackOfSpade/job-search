@@ -32,6 +32,7 @@ import { normalizeJobPreferencePlan, screenJobRolesByTitle } from '../../../../.
 import { createListingStreamEmitter, sendListingsToStream } from './listingStreamEmitter.js';
 import { createCoordinatorSavingsRecorder } from './coordinatorSavings.js';
 import { compactSearchResult } from './searchResultPayload.js';
+import { createSearchResultTransfer, takeSearchResultJobsChunk } from './searchResultTransfer.js';
 import { archiveDetailReusePlatforms, createListingArchiveRun } from './listingArchive.js';
 import { archiveCoveragePlatforms, createCoverageRun } from './listingCoverage.js';
 import { admitCoordinatorRequest, admitCoordinatorSnapshots, buildCoordinatorContext, rowKeyOf, applyMemberSettingsDrops, coordinatorHistoryHook, coordinatorManifestArgs, anyMemberKeepsCountry, coordinatorSeenListingMatcher, coordinatorShownElsewhereMatcher, anyMemberHasExplicitCap, memberStatesForJob, recordCoordinatorRunVerdicts, coordinatorRefusal, foldDuplicateOutcomes, memberOutcomeFor, pairSourceEligibility, restrictPlanToEligible, createPairProvenanceIndex, screenRowsByTitleGroup, stampPairProvenance, suggestMemberQueryRewordings } from './coordinatorRun.js';
@@ -127,6 +128,9 @@ export function finishedWithSavedSourceWarning(priorStatus) {
 
 export function registerSearchHandlers(ctx) {
   const { handleSafe, resolveRequiredPinnedCareerInputForHandler, runHttpSources, beforeSearchStageWrite, afterSearchProviderResult, settleScrapedRowsForScoring } = ctx;
+  handleSafe('get-search-result-jobs-chunk', async (event, { token, offset } = {}) => (
+    takeSearchResultJobsChunk(event.sender?.id, token, offset)
+  ));
   // In-run Solve: hands a Solve click to a blocked source waiting inside a
   // still-running gather. Separate from the post-gather resolve/resume handlers.
   handleSafe('solve-job-source-in-run', async (_event, { canvasFilePath, nodeId, jobRunId, sourceId, autoSolve = false } = {}) => {
@@ -4865,7 +4869,11 @@ export function registerSearchHandlers(ctx) {
       sourceQueryProgress,
       sourceReadKeysReported,
       sourceWalkCompleteIds,
-    }, { compact: compactResult === true, log: message => logger.info(`[Jobs][${nodeId}] ${message}`) });
+    }, {
+      compact: compactResult === true,
+      stashJobs: compactResult === true ? jobs => createSearchResultTransfer(event.sender?.id, jobs) : null,
+      log: message => logger.info(`[Jobs][${nodeId}] ${message}`),
+    });
     } catch (error) {
       // A Stop outside the gather (before the first platform, or after it)
       // still tells the reader the run paused, and a failure there (a stream
