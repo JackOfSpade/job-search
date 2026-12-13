@@ -79,6 +79,8 @@ export function coordinatorCareerLines(data, memberIds, byId) {
 
 /** The most stream records one report reads per Coordinator. */
 export const COORDINATOR_REPORT_MAX_STREAM_RECORDS = 40_000;
+/** One deadline for reading every Coordinator's stream in a report (a day file can be slow to fetch from BigQuery). */
+export const COORDINATOR_REPORT_STREAM_DEADLINE_MS = 10_000;
 const READ_PAGE = 5000;
 const MAX_COORDINATORS = 20;
 const MAX_MEMBERS = 64;
@@ -121,11 +123,15 @@ const ROW_RECORD_TYPES = new Set(['listing', 'update', 'member-outcomes']);
  * What the Coordinator's stream holds for its latest run: the newest status, and per member the settings drops
  * and role-screen outcomes. Bounded; a failure to read one stream never fails the report.
  */
-export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, maxRecords = COORDINATOR_REPORT_MAX_STREAM_RECORDS } = {}) {
+export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, maxRecords = COORDINATOR_REPORT_MAX_STREAM_RECORDS, deadlineMs = COORDINATOR_REPORT_STREAM_DEADLINE_MS } = {}) {
   const evidence = {};
   if (typeof root !== 'string' || !root) return evidence;
+  // One deadline for every Coordinator: a day file fetched from BigQuery can be slow, and the report must not wait on it.
+  const deadline = Date.now() + (Number.isFinite(deadlineMs) ? deadlineMs : COORDINATOR_REPORT_STREAM_DEADLINE_MS);
   for (const { node } of findCoordinatorLevels(nodes, edges)) {
     const streamId = node.id;
+    if (Date.now() >= deadline) { evidence[streamId] = { error: 'read-timeout' }; continue; }
+    const readOne = async () => {
     try {
       const status = await readLatestJobListingStreamStatus(root, streamId);
       const tail = await jobListingStreamTailPosition(root, streamId);
@@ -173,6 +179,7 @@ export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, 
         }
         position = batch.position;
         atEnd = batch.atEnd || batch.records.length === 0;
+        if (!atEnd && Date.now() >= deadline) throw Object.assign(new Error('Stream read passed its deadline.'), { code: 'read-timeout' });
         if (read >= maxRecords && !atEnd) { truncated = true; break; }
       }
       const members = {};
@@ -185,7 +192,7 @@ export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, 
       // A run-paused record names its stage by its shape: the gathered-stage pause (sources left to Solve) lists the
       // unfinished sources; a pause while searching (Stop, quit) carries no detail.
       const pausedStage = status?.code === 'run-paused' ? (Array.isArray(status.unfinishedSourceIds) ? 'gathered' : 'searching') : null;
-      evidence[streamId] = {
+      return {
         status: status ? { code: safeCode(status.code), at: Number.isFinite(status.at) ? status.at : null, runId: statusRunId, ...(pausedStage ? { pausedStage } : {}) } : null,
         runId: latestRunId,
         runsInStream: runsInWindow,
@@ -196,8 +203,16 @@ export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, 
         truncated,
       };
     } catch (error) {
-      evidence[streamId] = { error: safeCode(error?.code || 'read-failed') };
+      return { error: safeCode(error?.code || 'read-failed') };
     }
+    };
+    const pending = readOne();
+    pending.catch(() => {});
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ error: 'read-timeout' }), Math.max(0, deadline - Date.now()));
+    });
+    try { evidence[streamId] = await Promise.race([pending, timeout]); } finally { clearTimeout(timer); }
   }
   return evidence;
 }

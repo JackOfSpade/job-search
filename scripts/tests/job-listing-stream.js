@@ -586,4 +586,55 @@ export default [
       } finally { fs.rmSync(root, { recursive: true, force: true }); }
     },
   },
+  {
+    name: 'search emitter: a saved replay yields between slices and picks the newest copy across the whole call',
+    async run() {
+      const written = [];
+      const emitter = createQueuedListingStreamEmitter({
+        root: '/unused', streamId: 'big', runId: 'run-1', now: () => T0, readIndex: async () => null,
+        append: async (_root, _id, rows) => { written.push(...rows); return { appended: rows.length, skipped: 0 }; },
+      });
+      const rows = Array.from({ length: 3000 }, (_, i) => job(i + 1, { snippet: `Posting ${i + 1}` }));
+      // 10 and 2900 are copies of one listing, the later without text: 10 stays.
+      rows[2899] = { ...job(10), snippet: '' };
+      // 21 appears early without text and late with text: the later wins across slices.
+      rows[20] = { ...job(21), snippet: '' };
+      rows[1999] = { ...job(21), snippet: 'Described copy' };
+      let probes = 0;
+      let running = true;
+      const probe = () => { if (!running) return; probes += 1; setImmediate(probe); };
+      setImmediate(probe);
+      const result = await emitter.page({ sourceId: 'indeed', jobs: rows, saved: true });
+      running = false;
+      await emitter.flush();
+      assert.ok(probes >= 5, `saved replay should yield to the event loop between slices (probes: ${probes})`);
+      const listings = written.filter(r => r.type === 'listing');
+      assert.equal(result.length, listings.length);
+      const copy21 = listings.filter(r => r.key === jobListingStreamKeyFor(job(21)));
+      assert.equal(copy21.length, 1);
+      assert.equal(copy21[0].job.snippet, 'Described copy');
+      const copy10 = listings.filter(r => r.key === jobListingStreamKeyFor(job(10)));
+      assert.equal(copy10.length, 1);
+      assert.equal(copy10[0].job.snippet, 'Posting 10');
+      const titles = listings.map(r => r.job.title);
+      assert.equal(titles[0], 'Engineer 1');
+      assert.equal(titles[titles.length - 1], 'Engineer 3000');
+      assert.equal(written[written.length - 1].type, 'status');
+      assert.equal(written.filter(r => r.type === 'status').length, 1);
+    },
+  },
+  {
+    name: 'search emitter: a non-saved page queues its append before yielding',
+    async run() {
+      let calls = 0;
+      const emitter = createQueuedListingStreamEmitter({
+        root: '/unused', streamId: 'sync', runId: 'run-1', now: () => T0,
+        append: async () => { calls += 1; return { appended: 1, skipped: 0 }; },
+      });
+      const pending = emitter.page({ sourceId: 'indeed', jobs: [job(1, { snippet: 'Text' })] });
+      assert.equal(calls, 1, 'append is called synchronously, before page() is awaited');
+      await pending;
+      await emitter.flush();
+    },
+  },
 ];

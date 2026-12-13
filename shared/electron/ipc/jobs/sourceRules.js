@@ -683,7 +683,11 @@ export function sourceHealthWarningForRows(sourceId, rows, nodeId) {
 // explicit deferral marker.
 function meetsDescriptionEvidence(job, shortThreshold) {
   if (job?.descriptionDeferredReason) return false;
-  return String(job?.snippet || job?.description || '').replace(/\s+/g, ' ').trim().length >= shortThreshold;
+  const body = String(job?.snippet || job?.description || '');
+  // A collapsed head is a prefix of the collapsed whole, so reaching the
+  // threshold there settles it without collapsing the full text.
+  if (body.slice(0, 2 * shortThreshold).replace(/\s+/g, ' ').trim().length >= shortThreshold) return true;
+  return body.replace(/\s+/g, ' ').trim().length >= shortThreshold;
 }
 
 /**

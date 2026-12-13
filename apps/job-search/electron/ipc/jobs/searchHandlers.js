@@ -3537,6 +3537,19 @@ export function registerSearchHandlers(ctx) {
       if (diceAlreadyFull > 0) {
         logger.info(`[Jobs][${nodeId}] Dice: ${diceAlreadyFull} listing(s) already hold their full text and are not read again; ${diceToRead.length} to read`);
       }
+      const diceReadAnnounced = diceToRead.length > 0;
+      if (diceReadAnnounced) {
+        emitProgress({
+          nodeId,
+          sourceId: 'dice',
+          status: 'searching',
+          count: diceKept.length,
+          detail: 'reading full descriptions',
+          activity: 'description-enrichment',
+          activityCompleted: 0,
+          activityTotal: diceToRead.length,
+        });
+      }
       const read = diceToRead.length > 0 ? await enrichDiceWithArchive(diceToRead) : [];
       // The early read's row says what was read; the list row's internal `_diceId`
       // (which marks a row never read, streamableDiceRow) does not survive the merge.
@@ -3560,6 +3573,16 @@ export function registerSearchHandlers(ctx) {
           const { _diceId: _kept, ...rest } = j;
           return rest;
         });
+      if (diceReadAnnounced) {
+        emitProgress({
+          nodeId,
+          sourceId: 'dice',
+          status: 'done',
+          count: kept.filter(j => j.source === 'dice').length,
+          completed: 1,
+          total: 1,
+        });
+      }
 
       // Re-stage the enriched Dice rows. The page-level rows staged at gather
       // time carry only the ~500-char list teaser, so a crash AFTER this point —

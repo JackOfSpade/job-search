@@ -20,5 +20,6 @@ export function listingContentText(job) {
 
 /** True when a listing carries any description text. */
 export function listingHasText(job) {
-  return !!(text(job?.description) || text(job?.snippet));
+  const hasContent = value => typeof value === 'string' && /\S/u.test(value);
+  return hasContent(job?.description) || hasContent(job?.snippet);
 }

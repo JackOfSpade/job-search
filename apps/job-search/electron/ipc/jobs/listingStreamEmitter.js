@@ -337,7 +337,19 @@ export function createListingStreamEmitter({
      * than the newest saved copy, is still written.
      */
     async page({ sourceId, query = '', queryIndex = null, queryTotal = null, page = null, jobs = [], seedOnly = false, final = false, saved = false } = {}) {
-      const rows = cleaned(jobs);
+      const yieldTurn = () => new Promise(resolve => setImmediate(resolve));
+      let rows;
+      if (saved) {
+        // A saved replay can be tens of thousands of rows: slice the work.
+        const input = Array.isArray(jobs) ? jobs : [];
+        rows = [];
+        for (let from = 0; from < input.length; from += UPDATE_SLICE) {
+          if (from > 0) await yieldTurn();
+          for (const row of cleaned(input.slice(from, from + UPDATE_SLICE))) rows.push(row);
+        }
+      } else {
+        rows = cleaned(jobs);
+      }
       if (rows.length === 0) return [];
       // Only a saved page waits here; any other page decides and queues its
       // records without yielding, so its write keeps its place in call order.
@@ -359,14 +371,23 @@ export function createListingStreamEmitter({
       // as a listing and the described copy as an update right behind it.
       const newestCopy = saved ? new Map() : null;
       if (newestCopy) {
-        inWindow.forEach((job, index) => {
+        for (let index = 0; index < inWindow.length; index += 1) {
+          if (index > 0 && index % UPDATE_SLICE === 0) {
+            await yieldTurn();
+            if (ended) return [];
+          }
+          const job = inWindow[index];
           const key = jobListingStreamKeyFor(job);
-          if (!key) return;
+          if (!key) continue;
           const chosen = newestCopy.get(key);
           if (chosen === undefined || listingHasText(job) || !listingHasText(inWindow[chosen])) newestCopy.set(key, index);
-        });
+        }
       }
       for (const [index, job] of inWindow.entries()) {
+        if (saved && index > 0 && index % UPDATE_SLICE === 0) {
+          await yieldTurn();
+          if (ended) return [];
+        }
         const key = jobListingStreamKeyFor(job);
         if (!key) { counts.unreadable += 1; continue; }
         if (newestCopy && newestCopy.get(key) !== index) { counts.repeated += 1; continue; }

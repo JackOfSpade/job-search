@@ -184,9 +184,10 @@ export async function queryListingCoverage({ searchKey, from = null, to = null, 
 
 // The listing snapshot loads in the background from run start; a run waits on it only at its first
 // detail page. Per-platform reads measured 10–21 s on a large run (bug report 2026-12-04), so a 10 s
-// bound left detail reuse off for most platforms. The coverage read keeps its own 10 s bound: a walk
+// bound left detail reuse off for most platforms. A 30 s bound was still exceeded (observed query times
+// up to 42 s, 2026-12-13), so it is 60 s. The coverage read keeps its own 10 s bound: a walk
 // plan waits on it.
-export const ARCHIVE_SNAPSHOT_TIMEOUT_MS = 30000;
+export const ARCHIVE_SNAPSHOT_TIMEOUT_MS = 60000;
 export const COVERAGE_SNAPSHOT_TIMEOUT_MS = 10000;
 export const ARCHIVE_SNAPSHOT_MAX_KEYS = 20000;
 export const ARCHIVE_SNAPSHOT_MAX_ROWS = 200000;

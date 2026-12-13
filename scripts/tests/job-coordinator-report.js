@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { generateMarkdown } from '../../shared/electron/ipc/bugReport.js';
-import { jobListingStreamTailPosition } from '../../shared/electron/ipc/jobListingStream.js';
+import { configureJobListingStreamStorage, jobListingStreamKey, jobListingStreamTailPosition } from '../../shared/electron/ipc/jobListingStream.js';
 import { buildJobCoordinatorReport, collectJobCoordinatorStreamEvidence } from '../../shared/electron/ipc/bugReport/jobCoordinatorSnapshot.js';
 import { requestContextLines } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
 import { appendJobListingStreamRecords } from '../../shared/electron/ipc/jobListingStream.js';
@@ -432,6 +432,32 @@ export default [
       const legacyText = buildJobCoordinatorReport([legacy], [], null, { now: T0 });
       assert.match(legacyText, /Solve parent: no seal record for this run · Coordinator error shown on card: yes/);
       assert.ok(!legacyText.includes('some text'), 'the error text itself is not printed');
+    },
+  },
+  {
+    name: 'coordinator report: a stream read that hangs ends by the deadline as read-timeout; finished streams keep their evidence',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coordinator-report-'));
+      try {
+        const { nodes, edges } = canvas();
+        nodes.push({ id: 'coord-2', type: 'jobcoordinator', data: {} }, { id: 'coord-3', type: 'jobcoordinator', data: {} });
+        await appendJobListingStreamRecords(dir, 'coord-1', [{ type: 'status', code: 'run-finished', runId: 'r1' }], { now: T0 });
+        configureJobListingStreamStorage({
+          root: dir,
+          view: async (streamDir) => (streamDir.includes(jobListingStreamKey('coord-2')) ? new Promise(() => {}) : { remote: new Map(), removed: new Set() }),
+          ensure: async () => {},
+        });
+        const started = Date.now();
+        const evidence = await collectJobCoordinatorStreamEvidence(nodes, edges, { root: dir, deadlineMs: 300 });
+        assert.ok(Date.now() - started < 5000, 'the hung read did not hold the report');
+        assert.equal(evidence['coord-1'].status.code, 'run-finished', 'a stream finished before the deadline keeps its evidence');
+        assert.deepEqual(evidence['coord-2'], { error: 'read-timeout' });
+        assert.deepEqual(evidence['coord-3'], { error: 'read-timeout' }, 'a stream not reached by the deadline is a timeout too');
+        assert.match(buildJobCoordinatorReport(nodes, edges, evidence, { now: T0 }), /Stream: could not be read \(`read-timeout`\)/);
+      } finally {
+        configureJobListingStreamStorage(null);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     },
   },
 ];

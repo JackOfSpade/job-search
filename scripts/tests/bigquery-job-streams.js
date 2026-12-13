@@ -36,6 +36,7 @@ import {
   readJobListingStream,
   readJobListingStreamIndex,
   readLatestJobListingStreamStatus,
+  refreshJobListingStreamIndex,
   jobListingStreamWriteState,
   removeJobListingStream,
   runJobListingStreamMaintenance,
@@ -190,12 +191,12 @@ export default [{
     assert.equal(streams.shared, true);
     assert.equal(streams.rank, 3, 'after verdicts (0), seen history (1) and the other folders (2)');
     assert.equal(streams.files, undefined);
-    assert.ok(streams.lazy.test('abc/2026-11-27.jsonl') && !streams.lazy.test('abc/stream.json') && !streams.lazy.test(`abc/${JOB_LISTING_STREAM_INDEX_FILE}`));
+    assert.ok(streams.lazy.test('abc/2026-11-27.jsonl') && !streams.lazy.test('abc/stream.json') && streams.lazy.test(`abc/${JOB_LISTING_STREAM_INDEX_FILE}`), 'the send index is lazy beside the day files; stream.json stays eager');
     assert.ok(streams.appendOnly.test('abc/2026-11-27.jsonl') && streams.appendOnly.test(`abc/${JOB_LISTING_STREAM_INDEX_FILE}`) && !streams.appendOnly.test('abc/stream.json'));
     assert.equal(specs[specs.length - 1].store, 'folder:infinite-canvas-shared/jobs-history', 'seen history stays last');
   },
 }, {
-  name: 'job streams: pushed and deleted at quit; the next open fetches only stream.json and the index, and a Board reads exactly what it read before',
+  name: 'job streams: pushed and deleted at quit; the next open fetches only stream.json, and a Board reads exactly what it read before',
   async run() {
     await withShared(async ({ spec }) => {
       const client = fakeFilesBigQuery();
@@ -216,11 +217,12 @@ export default [{
       assert.equal((await openBigQueryFolder(spec, options)).source, 'bigquery');
       const opened = readTree(spec.dir);
       const key = jobListingStreamKey('search-1');
-      assert.deepEqual(Object.keys(opened).sort(), [`${key}/${JOB_LISTING_STREAM_INDEX_FILE}`, `${key}/stream.json`], 'day files stay in BigQuery');
+      assert.deepEqual(Object.keys(opened).sort(), [`${key}/stream.json`], 'day files and the send index stay in BigQuery');
       assert.deepEqual(await listJobListingStreams(spec.dir), streams);
       assert.deepEqual(await readLatestJobListingStreamStatus(spec.dir, 'search-1'), status, 'the status read fetches the newest day');
       assert.deepEqual(await readAll(spec.dir, 'search-1', position), seen.slice(2), 'a saved position reads on exactly as before');
       assert.deepEqual(await readAll(spec.dir, 'search-1'), seen, 'and so does a new reader');
+      await readJobListingStreamIndex(spec.dir, 'search-1');
       assert.deepEqual(readTree(spec.dir), before, 'every fetched file is byte for byte what was pushed');
 
       // Restart again without reading anything: release changes nothing in BigQuery and deletes the local copy.
@@ -230,6 +232,28 @@ export default [{
       assert.equal(client.rows.length, rows);
       assert.deepEqual(await readAll(spec.dir, 'search-1'), seen);
     });
+  },
+}, {
+  name: 'job streams: opening does not fetch the send index; the first index read or refresh fetches it and keeps its content',
+  async run() {
+    for (const via of ['read', 'refresh']) {
+      await withShared(async ({ spec }) => {
+        const client = fakeFilesBigQuery();
+        const options = { client, pid: 51, isAlive };
+        await openBigQueryFolder(spec, options);
+        await writeTwoDays(spec.dir);
+        const indexPath = path.join(streamDir(spec), JOB_LISTING_STREAM_INDEX_FILE);
+        const pushedIndex = fs.readFileSync(indexPath, 'utf8');
+        assert.ok(pushedIndex.length > 0);
+        await releaseBigQueryFolder(spec, options);
+        await openBigQueryFolder(spec, options);
+        assert.equal(fs.existsSync(indexPath), false, 'the open did not download the index');
+        assert.equal(fs.existsSync(path.join(streamDir(spec), 'stream.json')), true, 'stream.json is still fetched at open');
+        if (via === 'read') assert.ok(await readJobListingStreamIndex(spec.dir, 'search-1'));
+        else assert.equal(await refreshJobListingStreamIndex(spec.dir, 'search-1'), true);
+        assert.equal(fs.readFileSync(indexPath, 'utf8'), pushedIndex, `the ${via} fetched the index and kept its content`);
+      });
+    }
   },
 }, {
   name: 'job streams: a day that grows across sessions is pushed as append segments, stored once, and rebuilt through its chain',
@@ -678,6 +702,7 @@ export default [{
       assert.deepEqual(await readAll(spec.dir, 'search-1'), seen, 'the moved streams read exactly as before');
       const key = jobListingStreamKey('search-1');
       for (const [rel, text] of Object.entries(before)) assert.equal(readTree(spec.dir)[rel], text, `${rel} byte for byte`);
+      await readJobListingStreamIndex(spec.dir, 'search-1'); // the index is fetched on first use
       assert.ok(readTree(spec.dir)[`${key}/${JOB_LISTING_STREAM_INDEX_FILE}`]);
       await releaseBigQueryFolder(spec, { client, pid: 94, isAlive });
       // Safe to repeat: nothing left to move.
@@ -961,6 +986,7 @@ export default [{
       const end = (await readAll(spec.dir, 'search-1')).at(-1).next;
       assert.equal((await releaseBigQueryFolder(spec, options)).outcome, 'pushed');
       await openBigQueryFolder(spec, options);
+      await readJobListingStreamIndex(spec.dir, 'search-1'); // the index is fetched on first use, not at open
       client.queries.length = 0;
 
       const at = T0 + DAY + 5000;
@@ -1001,6 +1027,7 @@ export default [{
       await openBigQueryFolder(spec, options);
       assert.deepEqual(await readAll(spec.dir, 'search-1'), await readAll(control, 'search-1'));
       assert.ok(fs.readFileSync(fullDayFile(spec, at)).equals(bytes), 'BigQuery rebuilds the day byte for byte');
+      await readJobListingStreamIndex(spec.dir, 'search-1'); // the index is fetched on first use, not at open
       const indexRel = `${jobListingStreamKey('search-1')}/${JOB_LISTING_STREAM_INDEX_FILE}`;
       assert.equal(readTree(spec.dir)[indexRel], readTree(control)[indexRel], 'the send index is the one a plain file gives');
     });
@@ -1053,6 +1080,7 @@ export default [{
 
       // That release saved the hash again: the next session's append fetches nothing.
       await openBigQueryFolder(spec, options);
+      await readJobListingStreamIndex(spec.dir, 'search-1'); // the index is fetched on first use, not at open
       client.queries.length = 0;
       await appendBoth(spec, control, [listing(5)], T0 + 4000);
       assert.equal(contentsQueries(client), 0);
@@ -1122,6 +1150,7 @@ export default [{
       await writeTwoDays(control);
       await releaseBigQueryFolder(spec, options);
       await openBigQueryFolder(spec, options);
+      await readJobListingStreamIndex(spec.dir, 'search-1'); // the index is fetched on first use, not at open
       const at = T0 + DAY + 1000;
       let open;
       const gate = new Promise((resolve) => { open = resolve; });

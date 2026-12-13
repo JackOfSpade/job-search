@@ -7,6 +7,7 @@
  */
 import { coordinatorLabel, memberLabel } from './memberSnapshot.js';
 import { jobSourceSiteWait } from '../../../../../shared/src/utils/jobSourceSite.js';
+import { JOB_SOURCE_BY_ID } from '../../../../../shared/src/utils/constants.js';
 
 // The app-wide lane a Coordinator takes for its preparation turn only:
 // admission, the cooldown plan, the sign-in check and member preparation
@@ -97,6 +98,24 @@ export function siteWaitText(sourceProgress) {
   }
   if (sites.length === 0) return null;
   return `Waiting for ${sites.join(', ')} — in use by another Coordinator`;
+}
+
+/**
+ * While searching, the post-gather description reads still running, as one line
+ * ("Reading full descriptions — LinkedIn 120 of 450"). Null when none runs.
+ */
+export function activityStatusText(sourceProgress) {
+  const parts = [];
+  for (const [sourceId, entry] of Object.entries(sourceProgress || {})) {
+    if (!entry || ['done', 'error', 'skipped'].includes(entry.status)) continue;
+    if (entry.activity !== 'description-enrichment') continue;
+    if (jobSourceSiteWait(entry)) continue;
+    const name = JOB_SOURCE_BY_ID[sourceId]?.name || sourceId;
+    const done = entry.activityCompleted;
+    const total = entry.activityTotal;
+    parts.push(Number.isFinite(done) && Number.isFinite(total) && total > 0 ? `${name} ${done} of ${total}` : name);
+  }
+  return parts.length > 0 ? `Reading full descriptions — ${parts.join(', ')}` : null;
 }
 
 /**

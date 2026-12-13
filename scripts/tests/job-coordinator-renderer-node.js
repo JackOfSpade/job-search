@@ -58,7 +58,7 @@ import {
   buildSavingsView, formatMinutes, savingsShouldShow, SAVINGS_HINT_TEXT,
 } from '../../apps/job-search/src/nodes/jobcoordinator/savingsView.js';
 import {
-  COORDINATOR_LANE, describeLaneWait, doneSummaryIsFromEarlierRun, joinOrStart, laneHolderForLog, laneWaitText, siteWaitText,
+  COORDINATOR_LANE, describeLaneWait, doneSummaryIsFromEarlierRun, joinOrStart, laneHolderForLog, laneWaitText, siteWaitText, activityStatusText,
 } from '../../apps/job-search/src/nodes/jobcoordinator/runStatusView.js';
 import { createModuleRunQueue } from '../../shared/src/utils/moduleRunQueue.js';
 import {
@@ -1186,6 +1186,26 @@ export default [
       assert.ok(card.includes("['searching', 'pending', 'queued'].includes(progressRef.current?.status)"), 'Stop clears a waiting card too');
       const node = fs.readFileSync('apps/job-search/src/nodes/JobCoordinatorNode.jsx', 'utf8');
       assert.ok(node.includes("hubState === 'searching' ? siteWaitText(sourceProgress) : null"));
+    },
+  },
+  {
+    name: 'activity status: post-gather description reads are named on the Coordinator card',
+    async run() {
+      const reading = { status: 'searching', activity: 'description-enrichment', activityCompleted: 120, activityTotal: 450 };
+      assert.equal(activityStatusText({ linkedin: reading }), 'Reading full descriptions — LinkedIn 120 of 450');
+      assert.equal(activityStatusText({ linkedin: { ...reading, status: 'done' } }), null);
+      assert.equal(activityStatusText({ linkedin: { ...reading, status: 'error' } }), null);
+      assert.equal(activityStatusText({
+        linkedin: { ...reading, status: 'queued', detail: 'Waiting for www.linkedin.com — in use by another Coordinator', siteWait: { site: 'www.linkedin.com' } },
+      }), null);
+      assert.equal(activityStatusText({ linkedin: { status: 'searching' } }), null);
+      assert.equal(activityStatusText({}), null);
+      assert.equal(activityStatusText({
+        dice: { status: 'searching', activity: 'description-enrichment', activityCompleted: 0, activityTotal: 539 },
+        linkedin: reading,
+      }), 'Reading full descriptions — Dice 0 of 539, LinkedIn 120 of 450');
+      const node = fs.readFileSync('apps/job-search/src/nodes/JobCoordinatorNode.jsx', 'utf8');
+      assert.ok(node.includes('activityStatusText(sourceProgress)'));
     },
   },
 ];

@@ -987,6 +987,31 @@ function localCalendarDateLabel(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+/**
+ * Whether a clean done/skipped source card should have auto-dismissed by now.
+ * Coordinator cards are kept until the Coordinator's run ends, so a card whose
+ * owning Coordinator is still active is never lingering.
+ */
+export function sourceCardIsLingering({ progress, siblingCards, ownerNode, now = Date.now() }) {
+  const p = progress;
+  if (!p) return false;
+  const isCleanTerminal = (p.status === 'skipped' || p.status === 'done') && !p.warning;
+  const cards = siblingCards || [];
+  const allSiblingCardsCleanTerminal = cards.length > 0 && cards.every(card => {
+    const siblingProgress = card?.data?.persistedProgress;
+    if (!siblingProgress) return false;
+    return (siblingProgress.status === 'done' || siblingProgress.status === 'skipped') &&
+      !siblingProgress.warning;
+  });
+  // 10s grace + 5s buffer for render lag; doneAt is stamped on the first terminal write.
+  const DISMISS_GRACE_MS = 15_000;
+  const gracePeriodElapsed = !p.doneAt || (now - p.doneAt) > DISMISS_GRACE_MS;
+  const runActive = ownerNode?.type === 'jobcoordinator'
+    && ownerNode.data?.hubState !== 'done' && ownerNode.data?.hubState !== 'empty';
+  if (runActive) return false;
+  return isCleanTerminal && allSiblingCardsCleanTerminal && gracePeriodElapsed;
+}
+
 function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes, edges, options, sectionOmitted) {
   const compStateById = {};
   (nodeComponentStates || []).forEach(s => { compStateById[s.id] = s; });
@@ -995,6 +1020,7 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
   // nodeInternals is intentionally stripped of `data` to keep its shape small.
   const nodeDataById = {};
   (nodes || []).forEach(n => { nodeDataById[n.id] = n.data || {}; });
+  const nodeById = new Map((nodes || []).filter(n => n?.id).map(n => [n.id, n]));
   const sourceCardsByHub = {};
   (nodes || []).forEach(n => {
     if (n?.type !== 'jobsourcecard') return;
@@ -1319,21 +1345,8 @@ function buildNodeDiagnosticsMarkdown(nodeInternals, nodeComponentStates, nodes,
       // still searching or blocked.
       if (d.sourceId && d.persistedProgress) {
         const p = d.persistedProgress;
-        const isCleanTerminal = (p.status === 'skipped' || p.status === 'done') && !p.warning;
         const siblingCards = sourceCardsByHub[d.hubId] || [];
-        const allSiblingCardsCleanTerminal = siblingCards.length > 0 && siblingCards.every(card => {
-          const siblingProgress = card?.data?.persistedProgress;
-          if (!siblingProgress) return false;
-          return (siblingProgress.status === 'done' || siblingProgress.status === 'skipped') &&
-            !siblingProgress.warning;
-        });
-        // Only flag as lingering if the auto-dismiss grace window (10s) has
-        // clearly elapsed. Cards that completed within the last ~15s are still
-        // in the grace period — flagging them is a false positive. doneAt is
-        // stamped by JobSourceCardNode on the first terminal state write.
-        const DISMISS_GRACE_MS = 15_000; // 10s grace + 5s buffer for render lag
-        const gracePeriodElapsed = !p.doneAt || (Date.now() - p.doneAt) > DISMISS_GRACE_MS;
-        const lingering = isCleanTerminal && allSiblingCardsCleanTerminal && gracePeriodElapsed;
+        const lingering = sourceCardIsLingering({ progress: p, siblingCards, ownerNode: nodeById.get(d.hubId) });
         previewParts.push(
           `source: ${d.sourceId}, progress: ${p.status || '?'}${p.warning?.code ? ` (${p.warning.code})` : ''}` +
           (lingering ? ' ⚠️ should have auto-dismissed (lingering card)' : ''),

@@ -11,9 +11,28 @@ import { BROWSER_SCRAPE_ORDER, jobSourceRecoveryDisposition } from '../../shared
 import { isJobSourceWarningGating, jobSourceWarningAction } from '../../shared/src/utils/jobSourceWarningPolicy.js';
 import { formatPipelineState } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
 
+import { sourceCardIsLingering } from '../../shared/electron/ipc/bugReport.js';
+
 const repoFile = relative => fs.readFileSync(path.join(process.cwd(), relative), 'utf8');
 
 export default [
+  {
+    name: 'bugreport 2026-11-24 (lingering card): a card of a Coordinator whose run is active is not lingering',
+    run: () => {
+      const now = 1_000_000;
+      const clean = doneAt => ({ status: 'done', doneAt });
+      const card = progress => ({ data: { persistedProgress: progress } });
+      const old = clean(now - 60_000);
+      const siblings = [card(old), card(old)];
+      const coordinator = hubState => ({ type: 'jobcoordinator', data: { hubState } });
+      assert(sourceCardIsLingering({ progress: old, siblingCards: siblings, ownerNode: coordinator('searching'), now }) === false, 'active coordinator');
+      assert(sourceCardIsLingering({ progress: old, siblingCards: siblings, ownerNode: coordinator('done'), now }) === true, 'finished coordinator');
+      assert(sourceCardIsLingering({ progress: old, siblingCards: siblings, ownerNode: { type: 'jobhub', data: { hubState: 'searching' } }, now }) === true, 'jobhub owner');
+      assert(sourceCardIsLingering({ progress: old, siblingCards: [card(old), card({ status: 'searching' })], ownerNode: coordinator('done'), now }) === false, 'sibling searching');
+      const recent = clean(now - 5_000);
+      assert(sourceCardIsLingering({ progress: recent, siblingCards: [card(recent)], ownerNode: coordinator('done'), now }) === false, 'within grace');
+    },
+  },
   {
     name: 'bugreport 2026-11-24 (a): ZipRecruiter\'s signed-out dialog is a sign-in wall, not the end of the results',
     run: () => {

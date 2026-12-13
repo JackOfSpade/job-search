@@ -33,7 +33,7 @@ import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
 import { CareerPanel, DonePanel, MemberList, PreSearchPanel, ProcessingPanel, ResumePanel, RunButton, SavingsPanel, SourcesReadyPanel } from './jobcoordinator/CoordinatorPanels';
 import { preSearchMarkerHasPendingStep, readPreSearchMarker } from './jobcoordinator/preSearchMarker';
 import { savingsShouldShow } from './jobcoordinator/savingsView';
-import { describeLaneWait, doneSummaryIsFromEarlierRun, laneWaitText, siteWaitText } from './jobcoordinator/runStatusView';
+import { describeLaneWait, doneSummaryIsFromEarlierRun, laneWaitText, siteWaitText, activityStatusText } from './jobcoordinator/runStatusView';
 import { solveRefusedForRun } from '../../../../shared/src/utils/solveIpcFailure';
 import { filesToDropPayloads, summarizeFileExtensions } from '../../../../shared/src/utils/fileDropUtils';
 import { careerChangeRefusal, careerReplacedNote, careerSourceNote } from '../../../../shared/src/utils/jobCoordinatorCareer';
@@ -212,7 +212,14 @@ function ActiveCoordinator({ id, data }) {
   const resumeFound = !!resumeOffer;
   const resumeStage = ['searching', 'gathered'].includes(resumeOffer?.stage) ? resumeOffer.stage : 'unknown';
   const resumeFinishedWithSaved = resumeOffer?.collectionDisposition === 'user-finished-partial';
-  const resumeVisible = resumeFound && (hubState === 'empty' || hubState === 'done');
+  // A manual Pause & save can leave a durably recoverable run at `sources-ready`.
+  // Its source Solve controls are fenced until Resume, so keep the Resume action
+  // available in that state instead of trapping the user behind the fence.
+  const resumeVisible = resumeFound && (
+    hubState === 'empty'
+    || hubState === 'done'
+    || (hubState === 'sources-ready' && resumeOffer?.recoveryDisposition === 'manual')
+  );
   // A manual AI step left open before the search began (no manifest exists yet).
   const preSearchMarker = readPreSearchMarker(data.manualAiPreSearch, id);
   const preSearchVisible = preSearchMarkerHasPendingStep(preSearchMarker) && !resumeOffer && (hubState === 'empty' || hubState === 'done');
@@ -272,6 +279,7 @@ function ActiveCoordinator({ id, data }) {
   const gatheredNow = Object.values(sourceProgress || {}).reduce((total, entry) => total + (Number(entry?.count) || 0), 0);
   // A source waiting for a site another Coordinator is scraping is named here; it is a wait, not a stall.
   const waitingForSites = hubState === 'searching' ? siteWaitText(sourceProgress) : null;
+  const readingDescriptions = hubState === 'searching' && !waitingForSites ? activityStatusText(sourceProgress) : null;
   const processingDetail = coordinatorRun.prepStatus
     ? `${coordinatorRun.prepStatus.label} (${coordinatorRun.prepStatus.index + 1} of ${coordinatorRun.prepStatus.total})`
     : (hubState === 'searching'
@@ -282,7 +290,7 @@ function ActiveCoordinator({ id, data }) {
   const laneWait = hubState === 'queued' ? describeLaneWait({ snapshot: moduleRunQueue.snapshot, nodeId: id, getNode }) : null;
   const stateLabel = hubState === 'queued'
     ? laneWaitText(laneWait, STATE_LABELS.queued)
-    : (waitingForSites || STATE_LABELS[hubState]);
+    : (waitingForSites || readingDescriptions || STATE_LABELS[hubState]);
   // A Stop left a newer run unfinished: the summary shown is the earlier finished run's.
   const earlierRunShown = doneSummaryIsFromEarlierRun({ hubState, resumeOfferRunId: resumeOffer?.runId, lastRunId: data.lastRunSummary?.runId });
   const doneSummary = data.lastRunSummary
@@ -358,7 +366,7 @@ function ActiveCoordinator({ id, data }) {
       {preSearchVisible && (
         <PreSearchPanel locked={!!data.locked} onContinue={handleContinuePreSearch} onDiscard={handleDiscardPreSearch} />
       )}
-      {(hubState === 'empty' || hubState === 'done') && resumeOffer && (
+      {resumeVisible && resumeOffer && (
         <ResumePanel
           gatheredCount={Math.max(0, Number(resumeOffer.gatheredCount) || 0)}
           doneSources={Math.max(0, Number(resumeOffer.doneSources) || 0)}

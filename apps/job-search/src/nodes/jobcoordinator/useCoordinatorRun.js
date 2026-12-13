@@ -59,7 +59,7 @@ async function hydrateTransferredSearchJobs(result, shouldStop = () => false) {
     chunks += 1;
     if (chunk.done) break;
   }
-  EventLogger.info(`[JobCoordinator] received ${jobs.length}/${transfer.total} search-result rows in ${chunks} chunk(s)`);
+  EventLogger.log(`[JobCoordinator] received ${jobs.length}/${transfer.total} search-result rows in ${chunks} chunk(s)`);
   return { ...result, jobs, jobTransfer: null };
 }
 

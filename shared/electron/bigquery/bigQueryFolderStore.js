@@ -99,10 +99,13 @@ export function seenHistoryFolderSpec({ sharedRoot }) {
 /** A job-stream day file (<streamKey>/<YYYY-MM-DD>.jsonl): fetched only when a reader needs it. */
 export const JOB_STREAM_DAY_FILE = /(^|\/)\d{4}-\d{2}-\d{2}\.jsonl$/;
 
+/** Lazy files of a job-streams folder: the day files and each stream's send index (44 MB in all; fetched on first use). */
+export const JOB_STREAM_LAZY_FILE = /(^|\/)(\d{4}-\d{2}-\d{2}\.jsonl|send-index\.ndjson)$/;
+
 /**
  * The job listing streams (Store 3, ipc/jobListingStream.js): a lazy folder.
- * The open reads only metadata and fetches the small files (each stream.json
- * and send-index.ndjson); a day file is fetched when a reader first needs it.
+ * The open reads only metadata and fetches the small files (each stream.json);
+ * a day file or a send index is fetched when a reader first needs it.
  * Day files and the send index only grow, so a release pushes just the bytes
  * appended since the version BigQuery holds (append segments). Released after
  * the other folders (G1.8).
@@ -112,7 +115,7 @@ export function jobStreamsFolderSpec({ sharedRoot }) {
     store: jobStreamsStore(sharedRoot),
     dir: path.join(sharedRoot, 'job-streams'),
     shared: true,
-    lazy: JOB_STREAM_DAY_FILE,
+    lazy: JOB_STREAM_LAZY_FILE,
     appendOnly: /\.(jsonl|ndjson)$/,
     rank: 3,
   };

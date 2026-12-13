@@ -240,8 +240,8 @@ export default [
       assert.deepEqual(partial.platformFailureReasons, { indeed: 'error' }, 'each failed platform keeps its own reason for the report');
       const slowOne = await failure({ load: async ({ platform }) => (platform === 'linkedin' ? { ok: true, byListingKey: new Map() } : { ok: false, error: 'Archive snapshot timed out after 10000 ms.' }) });
       assert.deepEqual(slowOne.platformFailureReasons, { indeed: 'timeout' });
-      // Bug report 2026-12-04: per-platform reads took 10–21 s, so the listing snapshot allows 30 s; the walk-plan coverage read stays at 10 s.
-      assert.equal(ARCHIVE_SNAPSHOT_TIMEOUT_MS, 30000);
+      // Bug report 2026-12-04: per-platform reads took 10–21 s, and a 30 s bound was still exceeded (2026-12-13), so the listing snapshot allows 60 s; the walk-plan coverage read stays at 10 s.
+      assert.equal(ARCHIVE_SNAPSHOT_TIMEOUT_MS, 60000);
       assert.equal(COVERAGE_SNAPSHOT_TIMEOUT_MS, 10000);
       const bounded = await failure({ maxRows: 1, load: async ({ platform }) => ({ ok: true, byListingKey: new Map([[`${platform}:a`, rec('a')], [`${platform}:b`, rec('b')]]) }) });
       assert.equal(bounded.rows, 1, 'the row bound holds across the whole snapshot');

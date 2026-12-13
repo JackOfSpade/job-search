@@ -972,7 +972,12 @@ async function updateSendIndex(dir) {
 export async function refreshJobListingStreamIndex(root, streamId) {
   const dir = streamDir(root, streamId);
   if (!dir || refuseWrite(root)) return false;
-  await serialized(dir, () => updateSendIndex(dir));
+  await serialized(dir, async () => {
+    // The index is fetched before it is read or rebuilt, or the rebuild would conflict with BigQuery's copy.
+    const hooks = hooksFor(dir);
+    if (hooks) await ensureForWrite(hooks, dir, JOB_LISTING_STREAM_INDEX_FILE);
+    return updateSendIndex(dir);
+  });
   return fs.existsSync(path.join(dir, JOB_LISTING_STREAM_INDEX_FILE));
 }
 

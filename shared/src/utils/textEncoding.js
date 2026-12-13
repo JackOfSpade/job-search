@@ -211,6 +211,7 @@ const RAW_TEXT_TAGS = new Set(['script', 'style']);
  */
 export function stripHtmlToText(s) {
   if (typeof s !== 'string' || !s) return s;
+  if (!s.includes('<')) return decodeHtmlEntities(s);
   let text = '';
   let rawTextTag = null;
   let textStart = 0;
