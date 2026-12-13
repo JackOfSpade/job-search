@@ -42,6 +42,7 @@ const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 export function useCoordinatorAutoSolve({
   id, getNode, updateGlobal, scrapeWarningsRef, sourceIds, ensureBlockedSourceCards, guard,
   hubState, jobRunId, record, manualSolveRunning = false,
+  recoveryChecked = false, manualRecoveryRequired = false,
 }) {
   const runningRef = useRef(false);
   const stopRef = useRef(false);
@@ -283,6 +284,10 @@ export function useCoordinatorAutoSolve({
   // on after a restart while the saved record still has work.
   const hasBlocked = (Array.isArray(scrapeWarningsRef.current) ? scrapeWarningsRef.current : []).some(isJobSourceWarningGating);
   useEffect(() => {
+    // A persisted explicit Pause & Save revokes the run's write authority.
+    // Wait for the durable peek before deciding whether unattended source
+    // recovery may continue, and require an explicit Resume for manual runs.
+    if (!recoveryChecked || manualRecoveryRequired) return;
     if (hubState !== 'sources-ready' || !jobRunId || runningRef.current || manualSolveRunning || guard?.active) return;
     if (isJobWorkflowDeletionPending(id)) return;
     const data = getNode(id)?.data || {};
@@ -320,7 +325,7 @@ export function useCoordinatorAutoSolve({
     if (!autoSolveHasPendingWork(saved, scrapeWarningsRef.current)) return;
     // A press that was open when the app closed is pressed again.
     void drive(jobRunId);
-  }, [drive, getNode, guard?.active, hasBlocked, hubState, id, jobRunId, manualSolveRunning, scrapeWarningsRef, updateGlobal]);
+  }, [drive, getNode, guard?.active, hasBlocked, hubState, id, jobRunId, manualRecoveryRequired, manualSolveRunning, recoveryChecked, scrapeWarningsRef, updateGlobal]);
 
   // A record left from an older run never shows on this one.
   const visibleRecord = record && record.runId === jobRunId ? record : null;

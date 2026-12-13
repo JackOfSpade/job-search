@@ -73,6 +73,7 @@ export function useCoordinatorRun({
   const [resumeOffer, setResumeOffer] = useState(null);
   // Whether the saved-run peek has answered once: until then a saved run may exist unseen.
   const [resumeOfferChecked, setResumeOfferChecked] = useState(false);
+  const [recoveryPeekSucceeded, setRecoveryPeekSucceeded] = useState(false);
   // Synchronous sources of truth for a Solve or Skip that lands before React commits.
   const scrapeWarningsRef = useRef([]);
   const pendingJobsRef = useRef(null);
@@ -375,12 +376,25 @@ export function useCoordinatorRun({
 
   /** The Coordinator's own unfinished saved run, if any. Null when there is none or it is not ours. */
   const refreshResumeOffer = useCallback(async () => {
-    if (!canvasFilePath || !window.electronAPI?.peekJobRun) { setResumeOffer(null); setResumeOfferChecked(true); return null; }
+    if (!canvasFilePath || !window.electronAPI?.peekJobRun) {
+      setResumeOffer(null);
+      setResumeOfferChecked(true);
+      setRecoveryPeekSucceeded(false);
+      return null;
+    }
     try {
       const info = await window.electronAPI.peekJobRun({ canvasFilePath, nodeId: id });
       const own = isOwnIncompleteOffer(info, id) ? info : null;
       setResumeOffer(own);
       setResumeOfferChecked(true);
+      setRecoveryPeekSucceeded(true);
+      // Source cards are separate nodes and cannot read this hook's offer.
+      // Publish the manual pause as transient UI state so their Solve controls
+      // stay fenced until Resume clears the manifest disposition.
+      const needsExplicitResume = own?.recoveryDisposition === 'manual';
+      if (getNode(id)?.data?.providerPhaseAwaitingResume !== needsExplicitResume) {
+        write({ providerPhaseAwaitingResume: needsExplicitResume });
+      }
       // Persisted so attach/detach and Undo stay refused while a saved run exists.
       // Written only on a change, so opening a canvas does not mark it edited.
       const savedRunId = own?.runId || null;
@@ -390,6 +404,7 @@ export function useCoordinatorRun({
       EventLogger.error(`[JobCoordinator][${id}] Could not inspect the saved run:`, error);
       // Not left unchecked: that would hold career changes until the next peek.
       setResumeOfferChecked(true);
+      setRecoveryPeekSucceeded(false);
       return null;
     }
   }, [canvasFilePath, getNode, id, write]);
@@ -1093,7 +1108,7 @@ export function useCoordinatorRun({
 
   return {
     syncRefsFromNode,
-    run, stop, stopping, resumeRun, discardEmptySavedRun, pauseForQuit, resumeOffer, resumeOfferChecked, startupOffer, refreshResumeOffer, finishRun, finishRunRef, guard, prepStatus,
+    run, stop, stopping, resumeRun, discardEmptySavedRun, pauseForQuit, resumeOffer, resumeOfferChecked, recoveryPeekSucceeded, startupOffer, refreshResumeOffer, finishRun, finishRunRef, guard, prepStatus,
     refs: { scrapeWarningsRef, pendingJobsRef, gatheredCountRef, jobRunIdRef, hubStateRef, warningOverridesRef, skippedDuringSearchRef },
     sendListings,
   };

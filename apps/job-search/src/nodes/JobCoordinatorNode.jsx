@@ -92,6 +92,8 @@ function ActiveCoordinator({ id, data }) {
     id, getNode, updateGlobal, scrapeWarningsRef: refs.scrapeWarningsRef, sourceIds,
     ensureBlockedSourceCards: cards.ensureBlockedSourceCards, guard,
     hubState, jobRunId: data.jobRunId, record: data.autoSolve || null, manualSolveRunning: solveAll.running,
+    recoveryChecked: coordinatorRun.recoveryPeekSucceeded,
+    manualRecoveryRequired: coordinatorRun.resumeOffer?.recoveryDisposition === 'manual',
   });
   const { progress: sourceProgress, resume: resumeSourceProgress } = useSourceProgress(window.electronAPI?.onJobSourceProgress, id, { tokenAware: true });
 
