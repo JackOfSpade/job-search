@@ -21,6 +21,8 @@ import { canAutomaticallyResolveJobSourceWarning, jobSourceWarningAction, jobSou
 import { __canPerformJobSourceActionForTests, __createDescriptionRecoveryCheckpointForTests, __jobSourceActionAuthorizationForTests, __pruneSupersededDescriptionRecoveryCheckpointsForTests, authoritativeFreshJobSearchWindow, claimExactJobRunExecution, effectiveJobSearchWindow, filterAndDedupJobsByPostedSince, freshJobSearchWindow, jobSourceRecoveryDisposition, legacyJobSearchWindow, manualAiPreSearchRecoveryWindow, mergeJobSourceCollectionCap, mergeRoleScreenedJobs, __registerJobsHandlersForTests, shouldDiscardJobRunAfterAbort } from '../../dev/electron/ipc/jobs.js';
 import { capPlatformJobsAfterWindow } from '../../dev/electron/ipc/jobs.js';
 import { collectionCompletedAtForManifest, finishRunWithSavedListings, providerGatheredAtForManifest, rebindRunOperationAuthority, rebindJobRunRecoveryOwners, sanitizeJobSearchWindow } from '../../shared/electron/ipc/jobRunStaging.js';
+import { createStagedRowCombiner } from '../../apps/job-search/electron/ipc/jobs/stagedRepeats.js';
+import { stagedUnreadQueryIndexes } from '../../shared/electron/ipc/jobs/sourceRules.js';
 import { readRunSummary, __stagedCountStatsForTests } from '../../shared/electron/ipc/jobRunStaging.js';
 import { beginJobContinuation, claimJobContinuation, completeJobContinuation, listJobContinuations, pauseJobContinuations, rebindJobContinuationOwners, releaseJobContinuationExecution } from '../../shared/electron/ipc/jobContinuation.js';
 import { acquireCanvasRecoveryRead, __canvasRecoveryPathsForTests, withCanvasRecoveryRebind } from '../../shared/electron/ipc/canvasRecoveryPaths.js';
@@ -371,6 +373,70 @@ export default [
           && finalRows[4].job.title === 'Following complete row',
         'inserting the separator preserves a valid unterminated row too');
         return { recoveredRows: finalRows.length, cursor: 4 };
+      } finally {
+        await fs.promises.rm(root, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    // Bug report 2026-12-13: reading a 433 MB ledger as one string ran the app
+    // process out of memory. It is read in pieces now.
+    name: 'job run staging: a ledger longer than one read piece keeps every row and character',
+    run: async () => {
+      const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-job-staging-pieces-'));
+      const canvasPath = path.join(root, 'workspace.json');
+      const nodeId = 'pieces-hub';
+      try {
+        await startRun(canvasPath, { runId: 'pieces-run', startedAt: 1, nodeId, sourceIds: ['indeed'] });
+        // Three-byte characters, so some piece boundaries fall inside one; one
+        // row is longer than several pieces.
+        const descriptions = ['—'.repeat(700_000), '“quoted” — text', '€'.repeat(1_500_000), 'last'];
+        await recordSourcePage(canvasPath, {
+          sourceId: 'indeed', query: 'example', queryIndex: 0, page: 1,
+          jobs: descriptions.map((description, i) => ({ title: `row ${i}`, description })),
+          now: 2, nodeId, expectedRunId: 'pieces-run',
+        });
+        const rows = await readStagedJobs(canvasPath, nodeId);
+        assert(rows.length === descriptions.length
+          && rows.every((r, i) => r.job.title === `row ${i}` && r.job.description === descriptions[i]),
+        `every row survives the piece boundaries (${rows.length} rows)`);
+        return { rows: rows.length };
+      } finally {
+        await fs.promises.rm(root, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    // A Resume holds one row per listing, not one per time it was saved.
+    name: 'job run staging: a resume combines repeat copies without losing text, queries or pairs',
+    run: async () => {
+      const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ic-job-staging-repeats-'));
+      const canvasPath = path.join(root, 'workspace.json');
+      const nodeId = 'repeats-hub';
+      const full = 'Full posting text. '.repeat(100);
+      const url = 'https://www.dice.com/job-detail/1';
+      try {
+        await startRun(canvasPath, { runId: 'repeats-run', startedAt: 1, nodeId, sourceIds: ['dice'] });
+        const save = (query, page, job) => recordSourcePage(canvasPath, {
+          sourceId: 'dice', query, queryIndex: 0, page, jobs: [job], now: 2, nodeId, expectedRunId: 'repeats-run',
+        });
+        await save('first', 1, { url, title: 'Engineer', description: 'Teaser.', _diceId: '1', pairIndexes: [0],
+          roleScreens: { m1: { outcome: 'mismatch' } } });
+        await save('first', 2, { url, title: 'Engineer', description: full, pairIndexes: [0] });
+        await save('second', 3, { url, title: 'Engineer (updated)', description: 'Teaser.', _diceId: '1', pairIndexes: [1] });
+        await save('second', 4, { url: 'https://www.dice.com/job-detail/2', title: 'Other', description: full });
+        const combiner = createStagedRowCombiner();
+        const { stagedJobs } = await readRunState(canvasPath, 3, { nodeId, combiner });
+        const [row] = stagedJobs;
+        assert(stagedJobs.length === 2 && combiner.rowCount === 4, `one row per listing (${stagedJobs.length} of ${combiner.rowCount})`);
+        assert(row.job.title === 'Engineer (updated)' && row.job.description === full && !('_diceId' in row.job),
+          'the newest copy, with the full text an earlier copy had');
+        assert(JSON.stringify(row.job.pairIndexes) === '[0,1]', 'every pair that saved it');
+        assert(JSON.stringify(row.sightings.map(s => [s.page, s.pairIndexes, Object.keys(s.roleScreens || {})]))
+          === JSON.stringify([[1, [0], ['m1']], [2, [0], []], [3, [1], []]]), JSON.stringify(row.sightings));
+        const unread = stagedUnreadQueryIndexes('dice', ['first', 'second', 'third'], [row], []);
+        assert(JSON.stringify([...unread].sort()) === '[0,1]', 'an unread listing holds back every query a copy named');
+        return { rows: stagedJobs.length };
       } finally {
         await fs.promises.rm(root, { recursive: true, force: true });
       }
@@ -4149,7 +4215,7 @@ export default [
 
       const jobsSource = readJobsSources('jobs', 'searchHandlers');
       const handlerStart = jobsSource.indexOf("handleSafe('search-jobs'");
-      const priorReadAt = jobsSource.indexOf("readRunState(canvasFilePath, Date.now(), { nodeId })", handlerStart);
+      const priorReadAt = jobsSource.indexOf("readRunState(canvasFilePath, Date.now(), { nodeId, combiner })", handlerStart);
       const exactGuardAt = jobsSource.indexOf('const exactResumeFailure = validateExactResumeRun(', priorReadAt);
       const exactReturnAt = jobsSource.indexOf('return { success: false, ...exactResumeFailure };', exactGuardAt);
       const freshSourceDerivationAt = jobsSource.indexOf('activeSourceIds = resumeSourceIds || getRunnableJobSourceIds(', exactReturnAt);

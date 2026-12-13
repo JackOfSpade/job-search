@@ -29,7 +29,7 @@ import { normalizeJobCollectionLimits } from '../../../../../shared/src/utils/jo
 import { normalizeJobsMarkup, repairJobsMojibake } from '../../../../../shared/src/utils/textEncoding.js';
 import { openCaptchaResolveWindow, openNativeIndeedChallengeWindow, readPlatformAuthCookieState } from '../../../../../shared/electron/ipc/browser/authWindows.js';
 import { readStatusCache, runPlatformLoginFlow } from '../../../../../shared/electron/ipc/accounts.js';
-import { markSourceStatus, readRunState, recordSourcePage } from '../../../../../shared/electron/ipc/jobRunStaging.js';
+import { markSourceStatus, readRunManifest, recordSourcePage } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { reconcileGlassdoorSalaryFromDescription } from '../../../src/utils/jobSalaryReconciliation.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
 import { loadCoordinatorHistory, loadSoloSeenHistory, partitionCoordinatorSeen } from '../../../../../shared/electron/ipc/jobCoordinatorHistory.js';
@@ -153,6 +153,7 @@ export function registerRecoveryHandlers(ctx) {
   // Solve button doesn't render).
   handleSafe('resolve-job-source', async (event, { url, sourceId, nodeId, jobRunId = null, canvasFilePath, searchWindow, maxAgeDays, secondTabUrl, collectionLimits, enabledSourceIds, continuationIntentId = null, continuationLeaseToken = null, careerSnapshotId = null, operationAuthority = null, parentArtifactFingerprint = null, warningCode = null, autoSolve = false, employerPostingRead = false } = {}, signal) => {
     requireSavedJobRecoveryCanvas(canvasFilePath);
+    noteMainStep('solve:start');
     const continuationAdmission = await admitContinuationProviderWork(event, {
       canvasFilePath, nodeId, jobRunId, continuationIntentId, continuationLeaseToken,
       careerSnapshotId, operationAuthority, parentArtifactFingerprint,
@@ -199,7 +200,7 @@ export function registerRecoveryHandlers(ctx) {
     // A Coordinator run's manifest carries its frozen members; every filter
     // below is per-member verdict data. A run without members is an orphan of a single
     // Job Search and is never continued.
-    const { run: coordinatorRun, manifestRead } = await readCoordinatorRecoveryState(readRunState, canvasFilePath, nodeId, jobRunId);
+    const { run: coordinatorRun, manifestRead } = await readCoordinatorRecoveryState(readRunManifest, canvasFilePath, nodeId, jobRunId);
     const orphanRefusal = orphanSoloRunRefusal(coordinatorRun, manifestRead);
     if (orphanRefusal) {
       logger.info(`[Jobs][${nodeId}] ${sourceId} Solve refused: coordinator-run-mismatch (no Coordinator run to continue)`);
@@ -378,7 +379,7 @@ export function registerRecoveryHandlers(ctx) {
         let walkPlan = null;
         if (canvasFilePath) {
           try {
-            const walkRunState = await readRunState(canvasFilePath, Date.now(), { nodeId });
+            const walkRunState = await readRunManifest(canvasFilePath, Date.now(), { nodeId });
             walkPlan = linkedInWalkResumePlan({ manifest: walkRunState?.manifest, jobRunId });
           } catch (error) {
             logger.warn(`[Jobs][${nodeId}] LinkedIn Solve could not read its run ledger; walk treated as incomplete: ${error?.message || error}`);
@@ -1660,7 +1661,7 @@ export function registerRecoveryHandlers(ctx) {
       return { resolved: false, staleRun: true, items: [] };
     }
     // See resolve-job-source: a run without members is an orphan and is never continued.
-    const { run: coordinatorRun, manifestRead } = await readCoordinatorRecoveryState(readRunState, canvasFilePath, nodeId, jobRunId);
+    const { run: coordinatorRun, manifestRead } = await readCoordinatorRecoveryState(readRunManifest, canvasFilePath, nodeId, jobRunId);
     const orphanRefusal = orphanSoloRunRefusal(coordinatorRun, manifestRead);
     if (orphanRefusal) {
       logger.info(`[Jobs][${nodeId}] Indeed Continue refused: coordinator-run-mismatch (no Coordinator run to continue)`);
@@ -1705,7 +1706,7 @@ export function registerRecoveryHandlers(ctx) {
     if (resumeState?.fromRunLedger === true && !(Array.isArray(resumeState.remainingQueries) && resumeState.remainingQueries.length > 0)) {
       let ledgerState = null;
       try {
-        const runState = await readRunState(canvasFilePath, Date.now(), { nodeId });
+        const runState = await readRunManifest(canvasFilePath, Date.now(), { nodeId });
         if (runState?.manifest?.runId === jobRunId) ledgerState = indeedNativeLoginResumeStateFromManifest(runState.manifest);
       } catch (error) {
         logger.warn(`[Jobs][${nodeId}] Indeed Continue could not read its run ledger: ${error?.message || error}`);
@@ -2265,7 +2266,7 @@ export function registerRecoveryHandlers(ctx) {
     let walkComplete = false;
     if (warning?.severity !== 'block' && warning?.severity !== 'throttle' && canvasFilePath && jobRunId) {
       try {
-        const runState = await readRunState(canvasFilePath, Date.now(), { nodeId });
+        const runState = await readRunManifest(canvasFilePath, Date.now(), { nodeId });
         walkComplete = indeedResumeWalkComplete({
           manifest: runState?.manifest,
           jobRunId,

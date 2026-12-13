@@ -15,22 +15,22 @@ const cleanString = value => (typeof value === 'string' ? value.trim() : '');
 /**
  * The frozen run shape a Coordinator recovery needs, read from the durable
  * manifest. Null for any run that has no members (every plain Job Search), so
- * callers branch on the return value alone. `readRunState` is injected so the
+ * callers branch on the return value alone. `readRunManifest` is injected so the
  * handler's own import stays the single seam tests replace.
  */
-export async function readCoordinatorRecoveryContext(readRunState, canvasFilePath, nodeId, jobRunId) {
-  return (await readCoordinatorRecoveryState(readRunState, canvasFilePath, nodeId, jobRunId)).run;
+export async function readCoordinatorRecoveryContext(readRunManifest, canvasFilePath, nodeId, jobRunId) {
+  return (await readCoordinatorRecoveryState(readRunManifest, canvasFilePath, nodeId, jobRunId)).run;
 }
 
 /**
  * Same read, also saying whether the run's own manifest was actually read: `{ run, manifestRead }`.
  * An unreadable or non-matching manifest is not evidence of a solo run.
  */
-export async function readCoordinatorRecoveryState(readRunState, canvasFilePath, nodeId, jobRunId) {
-  if (!canvasFilePath || !jobRunId || typeof readRunState !== 'function') return { run: null, manifestRead: false };
+export async function readCoordinatorRecoveryState(readRunManifest, canvasFilePath, nodeId, jobRunId) {
+  if (!canvasFilePath || !jobRunId || typeof readRunManifest !== 'function') return { run: null, manifestRead: false };
   let state;
   try {
-    state = await readRunState(canvasFilePath, Date.now(), { nodeId });
+    state = await readRunManifest(canvasFilePath, Date.now(), { nodeId });
   } catch {
     return { run: null, manifestRead: false };
   }

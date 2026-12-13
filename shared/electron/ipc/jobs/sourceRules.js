@@ -272,8 +272,10 @@ export function stagedUnreadQueryIndexes(sourceId, queries, stagedRows, cardRows
     const key = sourceJobKey({ ...row.job, source: sourceId });
     if (!key || readKeys.has(key)) continue;
     let placed = false;
+    // A combined row names every query its copies were saved under.
+    const saved = Array.isArray(row.queries) ? row.queries : [row.query];
     planned.forEach((query, index) => {
-      if (query === row.query) { out.add(index); placed = true; }
+      if (saved.includes(query)) { out.add(index); placed = true; }
     });
     if (placed) placedKeys.add(key);
     else unplaced.add(key);

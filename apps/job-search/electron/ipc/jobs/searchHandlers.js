@@ -36,6 +36,7 @@ import { createSearchResultTransfer, takeSearchResultJobsChunk } from './searchR
 import { archiveDetailReusePlatforms, createListingArchiveRun } from './listingArchive.js';
 import { archiveCoveragePlatforms, createCoverageRun } from './listingCoverage.js';
 import { admitCoordinatorRequest, admitCoordinatorSnapshots, buildCoordinatorContext, rowKeyOf, applyMemberSettingsDrops, coordinatorHistoryHook, coordinatorManifestArgs, anyMemberKeepsCountry, coordinatorSeenListingMatcher, coordinatorShownElsewhereMatcher, anyMemberHasExplicitCap, memberStatesForJob, recordCoordinatorRunVerdicts, coordinatorRefusal, foldDuplicateOutcomes, memberOutcomeFor, pairSourceEligibility, restrictPlanToEligible, createPairProvenanceIndex, screenRowsByTitleGroup, stampPairProvenance, suggestMemberQueryRewordings } from './coordinatorRun.js';
+import { createStagedRowCombiner } from './stagedRepeats.js';
 import { memberRunInputs } from '../../../../../shared/src/utils/jobCoordinatorPlan.js';
 import { sanitizeCoordinatorMembers } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { jobListingStreamRoot } from '../../../../../shared/electron/ipc/sharedAppData.js';
@@ -551,7 +552,8 @@ export function registerSearchHandlers(ctx) {
     let resumeScope = null;       // Set<sourceId> to re-scrape (null = all = fresh run)
     let resumeStartPages = null;  // { [sourceId]: [{ startPage, durable }] }, aligned with exact queries
     let recoveredStaged = [];     // jobs recovered from the prior (crashed) run's staging
-    let recoveredStagedRows = []; // the same rows as saved, each naming the query it came from
+    let recoveredStagedRows = []; // one row per saved listing, naming the queries it came from (stagedRepeats.js)
+    let recoveredStagedRowCount = 0; // ledger rows those were combined from
     let priorRunStartedAt = null; // crashed run's start — scopes the history exemption below
     let resumedCarriedInputs = null; // what this run's first launch carried in from earlier blocked runs
     // Durable, trusted source facts from providers that have already completed
@@ -639,7 +641,8 @@ export function registerSearchHandlers(ctx) {
     }
     const providerPhaseOnly = requestedProviderPhaseOnly === true;
     if (resume) {
-      const prior = await preflight('read prior run state', () => readRunState(canvasFilePath, Date.now(), { nodeId }));
+      const combiner = createStagedRowCombiner();
+      const prior = await preflight('read prior run state', () => readRunState(canvasFilePath, Date.now(), { nodeId, combiner }));
       // A token-bearing recovery must never degrade into a fresh search if its
       // manifest disappeared after the renderer peeked it.  Reject before
       // source derivation, durable staging, or any provider preflight; only
@@ -783,6 +786,7 @@ export function registerSearchHandlers(ctx) {
         resumeSourceIds = Object.keys(priorSources).filter(sourceId => ACTIVE_SOURCE_ID_SET.has(sourceId));
         recoveredStaged = prior.stagedJobs.map(s => ({ ...s.job, source: s.sourceId }));
         recoveredStagedRows = prior.stagedJobs;
+        recoveredStagedRowCount = combiner.rowCount;
         if (finishSavedRecoveryRequested && recoveredStaged.length === 0) {
           const error = 'There are no saved listings to finish. Resume the remaining sources instead.';
           retirePipeline('preflight-rejected', error);
@@ -871,7 +875,7 @@ export function registerSearchHandlers(ctx) {
           : resumeGatheredOnly
             ? 'recover gathered jobs without network'
             : `re-scrape [${[...resumeScope].join(',') || 'none'}] from ${JSON.stringify(resumeStartPages)}`;
-        logger.info(`[Jobs][${nodeId}] Resume: ${recoveryPlan}; recovered ${recoveredStaged.length} staged job(s)`);
+        logger.info(`[Jobs][${nodeId}] Resume: ${recoveryPlan}; recovered ${recoveredStaged.length} staged job(s) from ${recoveredStagedRowCount} saved row(s)`);
       } else {
         logger.info(`[Jobs][${nodeId}] Resume requested but no incomplete prior run — running a fresh search.`);
       }
@@ -1630,7 +1634,11 @@ export function registerSearchHandlers(ctx) {
       if (row?.job && row.sourceId) pairProvenance.record(row.sourceId, [row.job]);
     }
     for (const row of recoveredStagedRows) {
-      if (row?.job && row.sourceId) savings.recordPage({ sourceId: row.sourceId, page: row.page, jobs: [row.job] });
+      if (!row?.job || !row.sourceId) continue;
+      // Each page and pair a copy of the listing was saved from, as it was saved.
+      for (const { page, pairIndexes, roleScreens } of row.sightings) {
+        savings.recordPage({ sourceId: row.sourceId, page, jobs: [{ ...row.job, pairIndexes, roleScreens }] });
+      }
     }
     // The saved listing stream: each page's listings are written for the Job
     // Board side as soon as the page is saved, so results do not wait for the
@@ -2310,7 +2318,7 @@ export function registerSearchHandlers(ctx) {
         const rebuildUnfinishedManualTasks = async () => {
           let ledger = null;
           try {
-            const state = await readRunState(canvasFilePath, Date.now(), { nodeId });
+            const state = await readRunManifest(canvasFilePath, Date.now(), { nodeId });
             ledger = state?.manifest?.sources?.[sid] || null;
           } catch (error) {
             logger.warn(`[Jobs][${nodeId}] in-run solve: ${sid} manifest unreadable (${error?.name || 'error'}); walking all queries`);

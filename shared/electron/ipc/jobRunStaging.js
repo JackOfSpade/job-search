@@ -2227,27 +2227,64 @@ function pinRelativePostedLabel(job, anchorMs) {
   return { ...job, posted: scraped.toISOString() };
 }
 
-/** Parse one resolved staging JSONL, skipping torn/garbage lines. */
-async function readStagedJobsFromFiles(files, manifest = null) {
+/**
+ * Parse one resolved staging JSONL, skipping torn/garbage lines. A `combiner`
+ * (`add(row)`, `rows()`) takes each row as it is read, so rows it folds
+ * together are never all held at once.
+ */
+async function readStagedJobsFromFiles(files, manifest = null, combiner = null) {
   if (!files) return [];
-  let raw;
-  try { raw = await fs.promises.readFile(files.staging, 'utf8'); }
-  catch { return []; }
   // Rows staged before `at` existed fall back to the manifest's gather time
   // (never earlier than any scrape, so labels resolve conservatively old),
   // then its start time.
   const fallbackAnchor = providerGatheredAtForManifest(manifest) ?? manifestTimestamp(manifest?.startedAt);
   const out = [];
-  for (const line of raw.split('\n')) {
-    const t = line.trim();
-    if (!t) continue;
-    try {
-      const row = JSON.parse(t);
-      const anchor = Number.isFinite(row?.at) ? row.at : fallbackAnchor;
-      out.push(row && row.job ? { ...row, job: pinRelativePostedLabel(row.job, anchor) } : row);
-    } catch { /* torn last line after a crash — skip */ }
+  try {
+    await forEachStagedLine(files.staging, line => {
+      const t = line.trim();
+      if (!t) return;
+      try {
+        const row = JSON.parse(t);
+        const anchor = Number.isFinite(row?.at) ? row.at : fallbackAnchor;
+        const pinned = row && row.job ? { ...row, job: pinRelativePostedLabel(row.job, anchor) } : row;
+        if (combiner) combiner.add(pinned);
+        else out.push(pinned);
+      } catch { /* torn last line after a crash — skip */ }
+    });
+  } catch { return []; }
+  return combiner ? combiner.rows() : out;
+}
+
+const STAGED_READ_CHUNK_BYTES = 1024 * 1024;
+
+// The ledger reaches hundreds of MB on a large run. Reading it as one string
+// needs twice the file's size in one heap object (any non-Latin-1 character
+// makes the string two-byte), which ended the app process. Read it in pieces and
+// decode each line on its own; splitting on byte 0x0A never cuts a character.
+async function forEachStagedLine(filePath, onLine) {
+  const handle = await fs.promises.open(filePath, 'r');
+  try {
+    const chunk = Buffer.allocUnsafe(STAGED_READ_CHUNK_BYTES);
+    let pending = [];
+    for (;;) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) break;
+      const data = chunk.subarray(0, bytesRead);
+      let pos = 0;
+      let nl;
+      while ((nl = data.indexOf(0x0a, pos)) !== -1) {
+        const piece = data.subarray(pos, nl);
+        onLine((pending.length ? Buffer.concat([...pending, piece]) : piece).toString('utf8'));
+        pending = [];
+        pos = nl + 1;
+      }
+      // Copied: the next read overwrites `chunk`.
+      if (pos < data.length) pending.push(Buffer.from(data.subarray(pos)));
+    }
+    if (pending.length) onLine(Buffer.concat(pending).toString('utf8'));
+  } finally {
+    await handle.close();
   }
-  return out;
 }
 
 /** Parse the staging JSONL, skipping any torn/garbage lines. Returns [] on miss. */
@@ -2413,7 +2450,7 @@ async function readRunStateRaw(canvasFilePath, now = null, nodeIdOrOptions = nul
   // Reuse the exact ledger locateRun selected. Re-locating by its nullable
   // `files.nodeId` would make an owned legacy manifest accidentally read the
   // sole modern hub's staging file during a migration.
-  const stagedJobs = await readStagedJobsFromFiles(located.files, manifest);
+  const stagedJobs = await readStagedJobsFromFiles(located.files, manifest, nodeIdOrOptions?.combiner || null);
   return { manifest, stagedJobs, incomplete, ageMs, resumable: incomplete && recent, legacy: located.legacy === true };
 }
 

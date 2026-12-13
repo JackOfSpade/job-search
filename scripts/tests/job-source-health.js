@@ -625,7 +625,8 @@ export default [
       // Bug report 2026-12-06: Auto-Solve resolved LinkedIn with all 9 queries terminal, but the
       // manifest still said linkedin=blocked, so Stop scrape warned it had stopped on a block.
       const handler = fs.readFileSync('apps/job-search/electron/ipc/jobs/recoveryHandlers.js', 'utf8');
-      assert.match(handler, /import \{ markSourceStatus, readRunState, recordSourcePage \} from '[^']*jobRunStaging\.js';/);
+      assert.match(handler, /import \{ markSourceStatus, readRunManifest, recordSourcePage \} from '[^']*jobRunStaging\.js';/);
+      assert.doesNotMatch(handler, /\breadRunState\b/, 'a Solve never loads the staged listings to read the manifest');
       assert.match(handler, /markSourceStatus\(canvasFilePath, sourceId, 'done', Date\.now\(\), \{\s*expectedRunId: jobRunId, nodeId, expectedOperationAuthority: operationAuthority, recoveryDisposition: null,/,
         'the write is bound to the Solve run and its operation authority');
       const helper = handler.slice(handler.indexOf('async function markSolvedSourceDone('), handler.indexOf('/** Seen-history dedup'));

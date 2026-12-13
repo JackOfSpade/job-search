@@ -6,10 +6,34 @@ import path from 'node:path';
 import {
   attachRendererRecovery, buildRendererCrashMarkdown, readRendererCrashes, recordRendererCrash,
 } from '../../shared/electron/rendererRecovery.js';
+import { nativeCrashArtifactsMarkdown } from '../../shared/electron/nativeCrashDiagnostics.js';
 
 const MB = 1_048_576;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const HEADER = '## Renderer Crash Recovery\n> Bounded receipts survive app restarts. No canvas contents, filenames, URLs or crash-stack text are retained.\n\n';
+
+// A minimal Crashpad minidump: header, one directory entry, the Crashpad info stream and one
+// module's annotation objects.
+function minidump(annotations) {
+  const chunks = [Buffer.alloc(32 + 12)];
+  let size = chunks[0].length;
+  const add = buffer => { const at = size; chunks.push(buffer); size += buffer.length; return at; };
+  const u32 = (...values) => { const b = Buffer.alloc(4 * values.length); values.forEach((v, i) => b.writeUInt32LE(v, 4 * i)); return b; };
+  const str = value => add(Buffer.concat([u32(Buffer.byteLength(value)), Buffer.from(value)]));
+  const rows = Object.entries(annotations).map(([name, value]) => [str(name), 1, str(value)]);
+  const objects = add(u32(rows.length, ...rows.flat()));
+  const moduleInfo = add(u32(1, 0, 0, 0, 0, 28, objects));
+  const moduleList = add(u32(1, 0, 28, moduleInfo));
+  const info = Buffer.alloc(52);
+  info.writeUInt32LE(moduleList, 48);
+  const infoAt = add(info);
+  const out = Buffer.concat(chunks);
+  out.write('MDMP', 0, 'latin1');
+  out.writeUInt32LE(1, 8);
+  out.writeUInt32LE(32, 12);
+  u32(0x43500001, 52, infoAt).copy(out, 32);
+  return out;
+}
 
 function tempRoot() { return fs.mkdtempSync(path.join(os.tmpdir(), 'renderer-crash-trend-')); }
 
@@ -226,6 +250,27 @@ export default [
       fs.writeFileSync(file, base + ' '.repeat(131_073 - base.length));
       assert.equal(fs.statSync(file).size, 131_073);
       assert.deepEqual(readRendererCrashes(root), []);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } },
+  { name: 'native crash report: an out-of-memory dump is named, and nothing outside the allowlist leaves it', run: () => {
+    const root = tempRoot();
+    try {
+      const pending = path.join(root, 'crash-dumps', 'pending');
+      fs.mkdirSync(pending, { recursive: true });
+      fs.writeFileSync(path.join(pending, 'secret-name.dmp'), minidump({
+        ptype: 'browser',
+        'electron.v8-oom.location': 'CALL_AND_RETRY_LAST',
+        'electron.v8-oom.is_heap_oom': '1',
+        'electron.v8-oom.heap.used': String(1950 * MB),
+        'electron.v8-oom.heap.limit': String(4192 * MB),
+        last_main_step: 'solve:start@2026-12-13T11:39:02.277Z',
+        url: 'https://private.example/path',
+      }));
+      const report = nativeCrashArtifactsMarkdown(root);
+      assert.match(report, /process browser · out of JS heap memory \(CALL_AND_RETRY_LAST\) · heap 1950 MB of 4192 MB · last step set `solve:start@/);
+      assert.doesNotMatch(report, /private\.example|secret-name/);
+      fs.writeFileSync(path.join(pending, 'secret-name.dmp'), Buffer.from('MDMP torn'));
+      assert.match(nativeCrashArtifactsMarkdown(root), /no out-of-memory record in the dump/);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   } },
 ];
