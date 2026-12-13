@@ -229,6 +229,18 @@ export default [
     },
   },
   {
+    name: 'job-analysis snapshot write is compact for a large run so indented text is never built',
+    run: () => {
+      const snapshot = buildSnapshot();
+      snapshot.jobs = snapshot.jobs.map((job, index) => (
+        index === 0 ? { ...job, description: 'd'.repeat(17 * 1024 * 1024) } : job
+      ));
+      const { serialized } = __prepareJobAnalysisSnapshotForWriteForTests(snapshot);
+      assert.equal(serialized.includes('\n  '), false, 'no indentation');
+      assert.equal(JSON.parse(serialized).jobs[0].description.length, 17 * 1024 * 1024, 'nothing is dropped');
+    },
+  },
+  {
     name: 'job-analysis snapshot write stores duplicated preference audits once and every read restores them exactly',
     run: async () => {
       const snapshot = buildPreferenceSnapshot();

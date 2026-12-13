@@ -841,6 +841,23 @@ function parseJobAnalysisSnapshotText(text) {
   return restoreJobAnalysisSnapshotAfterRead(JSON.parse(text));
 }
 
+// Above this many bytes of listing rows the snapshot is written compact.
+// Indented text is about twice as large in memory (one non-Latin character
+// makes the whole string two-byte), and the app process runs out of memory
+// building it on a large run.
+const PRETTY_JOB_ANALYSIS_ROW_BYTES = 16 * 1024 * 1024;
+
+// A lower bound of the snapshot's serialized bytes, measured one row at a time,
+// so a candidate that cannot fit is never built as one huge string.
+function jobAnalysisSnapshotRowLength(snapshot) {
+  let length = 0;
+  for (const rows of [snapshot.jobs, snapshot.descriptionRecoveryJobs]) {
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows) length += JSON.stringify(row)?.length ?? 0;
+  }
+  return length;
+}
+
 // Size ladder, lossless steps first: pretty JSON, then compact JSON, then
 // compact JSON with recovery rows that repeat a `jobs` row stored as pointers,
 // then also with the duplicated preference assessments stored once. Only
@@ -853,11 +870,16 @@ function prepareJobAnalysisSnapshotForWrite(snapshot, { maxBytes = MAX_JOB_ANALY
   // Each rejected serialization is dropped before the next one is built: on
   // this path every candidate is over 128 MiB, and holding all of them at once
   // would multiply the main process's memory peak.
-  let serialized = serializeJobAnalysisSnapshotText(persisted);
-  if (fits(serialized)) return { snapshot: persisted, serialized };
-  serialized = null;
-  let smallest = { snapshot: persisted, serialized: serializeJobAnalysisSnapshotText(persisted, { compact: true }) };
-  if (fits(smallest.serialized)) return smallest;
+  const rowLength = jobAnalysisSnapshotRowLength(persisted);
+  if (rowLength <= Math.min(limit, PRETTY_JOB_ANALYSIS_ROW_BYTES)) {
+    const serialized = serializeJobAnalysisSnapshotText(persisted);
+    if (fits(serialized)) return { snapshot: persisted, serialized };
+  }
+  let smallest = { snapshot: persisted, serialized: null };
+  if (rowLength <= limit) {
+    smallest.serialized = serializeJobAnalysisSnapshotText(persisted, { compact: true });
+    if (fits(smallest.serialized)) return smallest;
+  }
   const recoveryDeduplicated = jobAnalysisSnapshotWithDeduplicatedDescriptionRecoveryJobs(persisted);
   if (recoveryDeduplicated) {
     smallest = null;
@@ -876,6 +898,8 @@ function prepareJobAnalysisSnapshotForWrite(snapshot, { maxBytes = MAX_JOB_ANALY
     smallest = { snapshot: omitted, serialized: serializeJobAnalysisSnapshotText(omitted, { compact: true }) };
     if (fits(smallest.serialized)) return smallest;
   }
+  smallest.serialized ??= serializeJobAnalysisSnapshotText(smallest.snapshot, { compact: true });
+  if (fits(smallest.serialized)) return smallest;
   // Still too large. The default limit keeps reporting through the shared
   // assertion (single source of the message and code); an explicit test limit
   // gets an identical error without depending on the real 128 MiB threshold.
@@ -947,7 +971,7 @@ function successfulSnapshotIdentity(snapshot, serialized) {
   }
   // Legacy records without a usable token remain distinct only when their
   // exact serialized payload differs.
-  return owner && runId ? `${owner}\u0000${runId}` : serialized;
+  return owner && runId ? `${owner}\u0000${runId}` : jobAnalysisArtifactDigest(serialized);
 }
 
 async function readValidSuccessfulGeneration(filePath, canvasFilePath, nodeId, slot, authorityRecord) {
@@ -959,9 +983,10 @@ async function readValidSuccessfulGeneration(filePath, canvasFilePath, nodeId, s
       || !isPopulatedSuccessfulJobAnalysisSnapshot(snapshot)) return null;
     const publication = scopedPublicationFor(authorityRecord, slot, serialized, snapshotOperationAuthority(snapshot));
     if (!publication) return null;
-    // Keep the exact sealed bytes and receipt. Re-serializing a retained backup
-    // would require a new seal and could promote altered/unpublished content.
-    return { filePath, snapshot, serialized, publication, fileIdentity: read.identity,
+    // Keep only the receipt and where the sealed bytes are. Holding each
+    // generation's text and parsed rows until the rotation ran the app process
+    // out of memory on a large run.
+    return { filePath, publication, fileIdentity: read.identity,
       identity: successfulSnapshotIdentity(snapshot, serialized) };
   } catch {
     // A recovery generation is optional. Never overwrite an unparseable or
@@ -988,7 +1013,6 @@ async function planSuccessfulJobAnalysisGenerations(paths, snapshot, serialized,
   }
   const next = [{
     filePath: paths.lastSuccessJsonPath,
-    snapshot,
     serialized,
     identity: successfulSnapshotIdentity(snapshot, serialized),
   }];
@@ -1006,8 +1030,21 @@ async function planSuccessfulJobAnalysisGenerations(paths, snapshot, serialized,
 async function rotateSuccessfulJobAnalysisGenerations(plan) {
   if (!plan) return { rotated: false, retainedGenerations: 0 };
   const { next, destinations } = plan;
+  // A retained generation keeps its exact sealed bytes: re-serializing it would
+  // require a new seal and could promote altered/unpublished content. Read every
+  // one that moves before anything is overwritten, as bytes (outside the V8 heap).
+  const moved = new Map();
+  for (const [index, record] of next.entries()) {
+    if (record.serialized != null || record.filePath === destinations[index]) continue;
+    const bytes = await fs.promises.readFile(record.filePath);
+    if (crypto.createHash('sha256').update(bytes).digest('hex') !== record.publication.digest) {
+      throw new Error('A saved job analysis generation changed during its rotation.');
+    }
+    moved.set(index, bytes);
+  }
   for (let index = next.length - 1; index >= 0; index -= 1) {
-    await writeJobAnalysisFileAtomically(destinations[index], next[index].serialized);
+    const content = next[index].serialized ?? moved.get(index);
+    if (content != null) await writeJobAnalysisFileAtomically(destinations[index], content);
   }
   // Do not remove a corrupt/foreign surplus record. A valid, owned fourth
   // record is safely retired only after its three newer successors exist.
