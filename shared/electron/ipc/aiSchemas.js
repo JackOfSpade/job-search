@@ -894,6 +894,7 @@ export const JOB_PREFERENCE_LISTING_EVALUATION_SCHEMA = {
           index: { type: 'integer' },
           listingId: { type: 'string', description: 'The opaque listingId supplied for this exact local index. Copy it verbatim.' },
           matches: { type: 'array', items: JOB_PREFERENCE_MATCH_SCHEMA },
+          unverified: { type: 'array', items: { type: 'string' }, description: 'Bare ids of the unverified SOFT preferences, with no explanation. Strict requirements always get a matches entry. Each preference id appears in exactly one of matches or unverified.' },
         },
       },
     },
@@ -1141,6 +1142,27 @@ export const APPLICATION_DIRECT_COVER_LETTER_SCHEMA = {
 // ── Job scoring: per-job match + categorization ────────────────────────────
 // Wrapped in an object envelope because the provider JSON-schema response
 // contract is object-shaped. Consumer reads parsed.scores.
+// Compact response for the Haiku pre-screen before job-scoring.
+export const JOB_SCORING_SCREEN_SCHEMA = {
+  type: 'object',
+  required: ['scores'],
+  additionalProperties: false,
+  properties: {
+    scores: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['index', 'matchScore'],
+        additionalProperties: false,
+        properties: {
+          index: { type: 'integer', minimum: 0 },
+          matchScore: { type: 'number', minimum: 0, maximum: 100 },
+        },
+      },
+    },
+  },
+};
+
 export const JOB_SCORING_SCHEMA = {
   type: 'object',
   required: ['scores'],

@@ -3261,7 +3261,7 @@ export const WORKER_RELEASE_ONE_TASKS = Object.freeze([
   'career-profile-compile', 'career-profile-compile-edit', 'career-profile-active-context-scan', 'career-profile-clean', 'career-profile-audit-completeness', 'career-profile-audit-grounding',
   'career-profile-audit-attribution', 'career-profile-audit-metrics', 'career-profile-audit-skills',
   'career-profile-audit-conflicts', 'career-profile-repair',
-  'job-location-consolidation-confirmation', 'job-role-audit', 'job-search-preferences-draft', 'job-role-screen-batch', 'job-role-screen-page', 'job-role-snippet-screen-batch', 'job-query-rewording', 'job-scoring', 'job-gap-review', 'application-edit-recurrence',
+  'job-location-consolidation-confirmation', 'job-role-audit', 'job-search-preferences-draft', 'job-role-screen-batch', 'job-role-screen-page', 'job-role-snippet-screen-batch', 'job-query-rewording', 'job-scoring', 'job-scoring-screen', 'job-gap-review', 'application-edit-recurrence',
   'job-taxonomy-classify-batch', 'job-taxonomy-plan',
 ]);
 const workerReleaseOneTasks = new Set(WORKER_RELEASE_ONE_TASKS);

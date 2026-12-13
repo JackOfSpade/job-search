@@ -154,7 +154,8 @@ export function boardPendingDisplayHolds(state) {
   for (const row of state?.rows?.values?.() || []) {
     const day = row?.sourcePosition?.day;
     const streamId = row?.streamId;
-    if (row?.state !== 'scored' || !row.job || row.boardCommittedAt || typeof streamId !== 'string' || typeof day !== 'string') continue;
+    // A screened row is never displayed, so no source day waits for it.
+    if (row?.state !== 'scored' || !row.job || row.job.screenOnly || row.boardCommittedAt || typeof streamId !== 'string' || typeof day !== 'string') continue;
     if (!holds[streamId] || day < holds[streamId].day) holds[streamId] = { day };
   }
   return holds;

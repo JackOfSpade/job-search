@@ -54,7 +54,7 @@ import { boardClosedSetAside } from '../../../../../shared/electron/ipc/official
 import { getVerificationSnapshot, markManualSolveRequired, orderBrowserSources, recordVerificationOutcome, resetManualSolveTracking, wasManualSolveRequired } from '../../../../../shared/electron/ipc/scrapeVerification.js';
 import { CANCEL_CAUSE_LABELS, CHECKPOINT_PRESERVING_ABORT_CAUSES, JobOperationSupersededError, claimExactJobRunExecution, isJobOperationSupersededError, normalizeCareerSnapshotIdentifier, requireSavedJobRecoveryCanvas, shouldDiscardJobRunAfterAbort } from '../../../../../shared/electron/ipc/jobs/analysisStore.js';
 import { describeSearchRequestContext } from './searchRequestParameters.js';
-import { abortableDelay, authoritativeFreshJobSearchWindow, buildAlreadyReadHook, buildJobTasks, completedJobSourceIds, effectiveJobSearchWindow, enrichLinkedInDescriptionsLocked, getEgressIp, glassdoorPostedBucket, indeedNativeLoginResumeState, listWalkStoppedByProviderBlock, manualAiPreSearchRecoveryWindow, narrowJobSearchSourceWindows, runCooldownProbe, selectIndeedResumePlan, walkerAlreadyReadTest, withFreshManualScraperTelemetry } from './collection.js';
+import { abortableDelay, authoritativeFreshJobSearchWindow, buildAlreadyReadHook, buildJobTasks, completedJobSourceIds, effectiveJobSearchWindow, enrichLinkedInDescriptionsLocked, getEgressIp, glassdoorPostedBucket, indeedNativeLoginResumeState, listWalkStoppedByPageError, listWalkStoppedByProviderBlock, manualAiPreSearchRecoveryWindow, narrowJobSearchSourceWindows, runCooldownProbe, selectIndeedResumePlan, walkerAlreadyReadTest, withFreshManualScraperTelemetry } from './collection.js';
 import { reconcileSearchFunnel, validateExactResumeRun } from '../../../../../shared/electron/ipc/jobs/scoring.js';
 import { ACTIVE_SOURCE_IDS, ACTIVE_SOURCE_ID_SET, BROWSER_SCRAPE_ORDER, EXACT_RESUME_PROVIDER_ONLY_SOURCE_IDS, JOB_SOURCE_DISPLAY_NAMES, WALK_GUARD_WARNING_CODE, acceptProviderSearchResults, boundedDedupProvenance, boundedRecoveryBlockedUrls, canRecoverGatheredRunDirectly, capPlatformJobsAfterWindow, dedupByTitleCompany, extractExecutedGoogleQueryStrings, filterJobsByDescriptionEvidence, filterJobsByDescriptionEvidenceInSlices, planRunCarryOver, browserQueryProgress, getCompletedQueriesFromDetail, getEffectiveSourceWarning, getQueryProgressTotal, hasResolvedJobDescription, stagedReadKeysForResume, createReadElsewhereRegistry, glassdoorCardSalaryCarryover, preferDescribedRows, jobSourceAuthPreflightScope, jobSourceRecoveryDisposition, linkedInBrowserUnavailableWarning, linkedInShortDescriptionWarning, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes, mergeJobSourceCollectionCap, orderedBlockedManualSourceUrls, reconcileTitleRelevanceFunnel, refreshManualSourceUrlIndex, sanitizeWalkGuards, synthScrapeWarning, walkGuardWarning } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 import { clearLinkedInCeiling, jobsTelemetry, linkedinCeiling, rememberLinkedInCeiling, stampIndeedLoginConfirmed } from '../../../../../shared/electron/ipc/jobs/state.js';
@@ -4703,6 +4703,9 @@ export function registerSearchHandlers(ctx) {
             intentionallyUnfinishedSourceIds,
             loginBlockedSourceIds,
             countryApplicableSourceIds,
+            // A walk that ended on a failed page left results unread; keep
+            // the bookmark so the next run re-reads the window.
+            pageErrorSourceIds: activeSourceIds.filter(id => id === 'dice' && listWalkStoppedByPageError(sourceResults?.[id])),
           });
           // A resumed run reports this too. "Finish with saved listings" after
           // Pause & save scrapes nothing, so without it the platform it stopped

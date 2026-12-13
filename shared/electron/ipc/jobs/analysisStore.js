@@ -1700,7 +1700,7 @@ function retireDescriptionRecoveryCheckpoint(checkpointPath, nodeId, jobRunId) {
   _retiredDescriptionRecoveryCheckpoints.add(key);
 }
 
-export async function saveDescriptionRecoveryCheckpoint(snapshot, { create = false, stagePublication: suppliedStagePublication = null } = {}) {
+export async function saveDescriptionRecoveryCheckpoint(snapshot, { create = false, stagePublication: suppliedStagePublication = null, serializeSnapshot = null } = {}) {
   const checkpointPath = descriptionRecoveryCheckpointPath(snapshot?.canvasFilePath, snapshot?.runId);
   if (!checkpointPath || !hasExactDescriptionRecoveryOwnership(snapshot, snapshot?.nodeId, snapshot?.runId)) {
     return { saved: false, reason: 'missing-ownership', checkpointPath: null };
@@ -1739,7 +1739,9 @@ export async function saveDescriptionRecoveryCheckpoint(snapshot, { create = fal
     // bodies when a normal checkpoint grows past 512 KiB.
     let content;
     try {
-      content = serializeJobAnalysisSnapshot(snapshot);
+      // `serializeSnapshot` is supplied only by a caller that serializes this
+      // exact snapshot object once per save and reuses the bytes.
+      content = serializeSnapshot ? serializeSnapshot() : serializeJobAnalysisSnapshot(snapshot);
     } catch (error) {
       await recordOversizeSaveRefusal(error, snapshot, snapshot.nodeId, 'checkpoint-too-large');
       throw error;
@@ -2584,8 +2586,25 @@ async function saveDescriptionRecoverySnapshotIfCurrentUnrecorded(snapshot, { no
       if (carried) snapshot = { ...snapshot, collectionEvidence: carried };
     } catch { /* no readable saved scrape: the publish step reports that */ }
   }
+  // One serialization per distinct snapshot object. The memo is keyed by object
+  // identity and local to this save, so a reassigned/mutated-by-copy snapshot
+  // (carried evidence) is always re-serialized rather than served stale.
+  let prepared = null;
+  const prepareOnce = () => {
+    if (!prepared || prepared.source !== snapshot) {
+      prepared = { source: snapshot, write: prepareJobAnalysisSnapshotForWrite(snapshot) };
+    }
+    return prepared.write;
+  };
   const publish = async (stagePublication, authorityRecord) => {
-    const checkpoint = await saveDescriptionRecoveryCheckpoint(snapshot, { stagePublication });
+    const checkpointSource = snapshot;
+    const checkpoint = await saveDescriptionRecoveryCheckpoint(snapshot, {
+      stagePublication,
+      serializeSnapshot: () => {
+        if (checkpointSource !== snapshot) return serializeJobAnalysisSnapshot(checkpointSource);
+        return prepareOnce().serialized;
+      },
+    });
     if (!checkpoint.saved) return checkpoint;
     return withJobAnalysisSnapshotLock(jsonPath, async () => {
     let current;
@@ -2600,8 +2619,13 @@ async function saveDescriptionRecoverySnapshotIfCurrentUnrecorded(snapshot, { no
     if (!snapshot.canvasFilePath) await fs.promises.mkdir(dir, { recursive: true });
     // A Solve rewrites the same run's saved scrape: keep its collection record.
     const carriedEvidence = collectionEvidenceForSnapshot(snapshot, null, current);
-    if (carriedEvidence) snapshot = { ...snapshot, collectionEvidence: carriedEvidence };
-    const { snapshot: persisted, serialized } = prepareJobAnalysisSnapshotForWrite(snapshot);
+    // Reassign only when the carried record changes the written bytes; an
+    // identical record (the usual case, already copied above) keeps the same
+    // object so the serialization above is reused.
+    if (carriedEvidence && JSON.stringify(carriedEvidence) !== JSON.stringify(snapshot.collectionEvidence)) {
+      snapshot = { ...snapshot, collectionEvidence: carriedEvidence };
+    }
+    const { snapshot: persisted, serialized } = prepareOnce();
     const rotationPlan = await planSuccessfulJobAnalysisGenerations(paths, snapshot, serialized, authorityRecord);
     await stagePublication({
       publications: [
@@ -2613,6 +2637,7 @@ async function saveDescriptionRecoverySnapshotIfCurrentUnrecorded(snapshot, { no
     await writeJobAnalysisFileAtomically(jsonPath, serialized);
     await rotateSuccessfulJobAnalysisGenerations(rotationPlan);
     await writeJobAnalysisFileAtomically(promptPath, formatPromptFile(persisted));
+      prepared = null; // release the large serialized text before returning
       return { saved: true, globalSaved: true, checkpointPath: checkpoint.checkpointPath, jsonPath, lastSuccessJsonPath, promptPath };
     });
   };
@@ -2623,7 +2648,7 @@ async function saveDescriptionRecoverySnapshotIfCurrentUnrecorded(snapshot, { no
       parentRunId: jobRunId,
       careerSnapshotId: snapshot.careerSnapshotId,
       operationAuthority: authority,
-      nextParentArtifactFingerprint: jobAnalysisArtifactDigest(serializeJobAnalysisSnapshot(snapshot)),
+      nextParentArtifactFingerprint: jobAnalysisArtifactDigest(prepareOnce().serialized),
     }, { sender }, publish);
   }
   const transaction = await withCurrentJobAnalysisOperationAuthority({

@@ -201,7 +201,7 @@ export const BOARD_RESEARCH_COUNTS = ['ts', 'minFitScore', 'total', 'eligible', 
   'preferenceReusedOlderThanDays', 'preferenceReusedOlder'];
 
 // Counts and timings of the Board's latest intake step that had listings to judge.
-export const BOARD_INTAKE_COUNTS = ['ts', 'startedAt', 'durationMs', 'read', 'unchanged', 'scored', 'filtered', 'waiting', 'unscored', 'seen', 'applied',
+export const BOARD_INTAKE_COUNTS = ['ts', 'startedAt', 'durationMs', 'read', 'unchanged', 'scored', 'screened', 'filtered', 'waiting', 'unscored', 'seen', 'applied',
   'deleted', 'language', 'role', 'settings', 'remaining', 'heldScored', 'heldFiltered', 'heldWaiting', 'heldUnscored', 'heldBodyTrimmed', 'heldBodyUnavailable', 'newestStatusAt',
   'withdrawn', 'truncated', 'filteredNoRule', 'shownRejudged', 'shownRejudgedLost'];
 

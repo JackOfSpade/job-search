@@ -68,6 +68,9 @@ export const CLAUDE_TASK_PROFILES = Object.freeze({
   // at about 30% less cost; Haiku medium and high reversed most outcomes (4 of 40) (docs/ai-model-selection.md).
   'job-preference-research-batch-assessment': profile('sonnet', 'low'),
   'job-scoring': profile('opus', 'low'),
+  // 2026-12-13: Cheap pre-screen before Opus scoring. On 75 stored production calls Haiku low read 75/75
+  // at ~$0.0067 per call vs Opus ~$0.233; cutoff 40 lost 4 of 69 Opus 70+ jobs and skipped ~45% (docs/ai-model-selection.md).
+  'job-scoring-screen': profile('haiku', 'low'),
   // 2026-11-12: Blind-judged ranges scored 9 and 8 against production's 8 and Opus low reruns' 6 and 5, all answers passed the app validator, at about half the cost (docs/ai-model-selection.md).
   'job-compensation-assessment-batch': profile('sonnet', 'low'),
   // The role-family experience-band ladder assessment, its own id since 2026-11-21 (it ran under the cohort assessment).

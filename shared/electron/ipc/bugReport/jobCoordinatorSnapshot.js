@@ -128,9 +128,12 @@ export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, 
   if (typeof root !== 'string' || !root) return evidence;
   // One deadline for every Coordinator: a day file fetched from BigQuery can be slow, and the report must not wait on it.
   const deadline = Date.now() + (Number.isFinite(deadlineMs) ? deadlineMs : COORDINATOR_REPORT_STREAM_DEADLINE_MS);
-  for (const { node } of findCoordinatorLevels(nodes, edges)) {
+  const levels = findCoordinatorLevels(nodes, edges);
+  for (const [index, { node }] of levels.entries()) {
     const streamId = node.id;
-    if (Date.now() >= deadline) { evidence[streamId] = { error: 'read-timeout' }; continue; }
+    // A fair share: the remaining time divided by the Coordinators still to read, so a slow first cannot use it all.
+    const localDeadline = Date.now() + Math.max(0, deadline - Date.now()) / (levels.length - index);
+    const partial = { build: null };
     const readOne = async () => {
     try {
       const status = await readLatestJobListingStreamStatus(root, streamId);
@@ -152,6 +155,30 @@ export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, 
       let runStartInWindow = false;
       let read = 0;
       let truncated = tail ? !tail.complete : false;
+      const build = (timedOut) => {
+      const members = {};
+      for (const { memberId, drop, role } of finals.values()) {
+        const entry = members[memberId] || (members[memberId] = { drops: {}, roleScreen: {}, rows: 0 });
+        entry.rows += 1;
+        if (drop) countBy(entry.drops, drop);
+        if (role) countBy(entry.roleScreen, role);
+      }
+      // A run-paused record names its stage by its shape: the gathered-stage pause (sources left to Solve) lists the
+      // unfinished sources; a pause while searching (Stop, quit) carries no detail.
+      const pausedStage = status?.code === 'run-paused' ? (Array.isArray(status.unfinishedSourceIds) ? 'gathered' : 'searching') : null;
+      return {
+        status: status ? { code: safeCode(status.code), at: Number.isFinite(status.at) ? status.at : null, runId: statusRunId, ...(pausedStage ? { pausedStage } : {}) } : null,
+        runId: latestRunId,
+        runsInStream: runsInWindow,
+        runStartInWindow,
+        records: read,
+        listings: listingKeys.size,
+        members,
+        truncated: truncated || timedOut === true,
+        ...(timedOut === true ? { timedOut: true } : {}),
+      };
+      };
+      partial.build = build;
       for (let atEnd = !tail; !atEnd;) {
         const batch = await readJobListingStream(root, streamId, position, { limit: READ_PAGE });
         for (const record of batch.records) {
@@ -179,29 +206,10 @@ export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, 
         }
         position = batch.position;
         atEnd = batch.atEnd || batch.records.length === 0;
-        if (!atEnd && Date.now() >= deadline) throw Object.assign(new Error('Stream read passed its deadline.'), { code: 'read-timeout' });
+        if (!atEnd && Date.now() >= localDeadline) return build(true);
         if (read >= maxRecords && !atEnd) { truncated = true; break; }
       }
-      const members = {};
-      for (const { memberId, drop, role } of finals.values()) {
-        const entry = members[memberId] || (members[memberId] = { drops: {}, roleScreen: {}, rows: 0 });
-        entry.rows += 1;
-        if (drop) countBy(entry.drops, drop);
-        if (role) countBy(entry.roleScreen, role);
-      }
-      // A run-paused record names its stage by its shape: the gathered-stage pause (sources left to Solve) lists the
-      // unfinished sources; a pause while searching (Stop, quit) carries no detail.
-      const pausedStage = status?.code === 'run-paused' ? (Array.isArray(status.unfinishedSourceIds) ? 'gathered' : 'searching') : null;
-      return {
-        status: status ? { code: safeCode(status.code), at: Number.isFinite(status.at) ? status.at : null, runId: statusRunId, ...(pausedStage ? { pausedStage } : {}) } : null,
-        runId: latestRunId,
-        runsInStream: runsInWindow,
-        runStartInWindow,
-        records: read,
-        listings: listingKeys.size,
-        members,
-        truncated,
-      };
+      return build(false);
     } catch (error) {
       return { error: safeCode(error?.code || 'read-failed') };
     }
@@ -210,7 +218,8 @@ export async function collectJobCoordinatorStreamEvidence(nodes, edges, { root, 
     pending.catch(() => {});
     let timer;
     const timeout = new Promise((resolve) => {
-      timer = setTimeout(() => resolve({ error: 'read-timeout' }), Math.max(0, deadline - Date.now()));
+      // The records read so far are returned, marked truncated; only a read that got nowhere is an error.
+      timer = setTimeout(() => resolve(partial.build ? partial.build(true) : { error: 'read-timeout' }), Math.max(0, localDeadline - Date.now()));
     });
     try { evidence[streamId] = await Promise.race([pending, timeout]); } finally { clearTimeout(timer); }
   }
@@ -405,6 +414,7 @@ export function buildJobCoordinatorReport(nodes, edges, evidence = null, { now =
       lines.push(`  - Stream: could not be read (\`${run.error}\`).`);
     } else {
       const status = run.status;
+      if (run.timedOut) lines.push(`  - Stream read timed out: counts below are partial (truncated) — ${run.records} record(s) read before the time share ran out.`);
       lines.push(`  - Stream: newest status ${status ? `\`${status.code}\` at ${timestamp(status.at)}` : 'none'} · latest run ${run.runId ? digest(run.runId) : 'none'} · runs in the read window ${run.runsInStream} · records read ${run.records}${run.truncated ? ' (older records were outside the bounded read)' : ''} · ${partialRun ? `listings seen in the read window ${run.listings} (the run began before the window)` : `listings in latest run ${run.listings}`}.`);
     }
   }

@@ -42,7 +42,7 @@ import { getBigQueryClient } from '../../../../../shared/electron/bigquery/bigQu
 import { isBigQueryFolderOpen, jobStreamsFolderSpec } from '../../../../../shared/electron/bigquery/bigQueryFolderStore.js';
 import { checkpointBoardListingStore, ensureBoardListingStore, isBoardListingStoreInBigQuery, releaseRemovedBoardListingStore } from './boardListingRecordSet.js';
 import { getScopedJobsTelemetry } from '../../../../../shared/electron/ipc/jobs/state.js';
-import { UNSCORED_FALLBACK_SCORE, officialPostingConsumerJobs, restoreOfficialPostingConsumerIdentity, scoreRowsOnCareerRecord } from '../../../../../shared/electron/ipc/jobs/scoring.js';
+import { UNSCORED_FALLBACK_SCORE, officialPostingConsumerJobs, restoreOfficialPostingConsumerIdentity, scoreRowsOnCareerRecord, screenJobsOnCareerRecord, screenedScoreRow } from '../../../../../shared/electron/ipc/jobs/scoring.js';
 import { hasResolvedJobDescription } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 
 /** Which listings a re-evaluation takes: only those never scored, or every kept one. */
@@ -361,7 +361,8 @@ const consolidationGroupKey = job => `${normalizeText(job?.title)}\n${normalizeT
  * normalized title and company as a shown row, sent so a shown card lists the
  * same locations as before (it is never a card of its own: the floor hides
  * it). Hidden: every other scored row, by key only, so the Board can record it
- * as seen in the Combine that would have shown it.
+ * as seen in the Combine that would have shown it. A screened row (`screenOnly`)
+ * is only ever a hidden key.
  */
 export function boardShownRows(state) {
   const scored = [...state.rows.values()].filter(row => row.state === 'scored' && row.job);
@@ -371,8 +372,9 @@ export function boardShownRows(state) {
   const hiddenKeys = [];
   for (const row of scored) {
     if (shown.has(row)) rows.push(boardWindowRow(row));
-    else if (shownGroups.has(consolidationGroupKey(row.job))) rows.push({ ...boardWindowRow(row), consolidationOnly: true });
-    else hiddenKeys.push({ key: row.key, originHubId: (row.verdicts && row.originMemberId) || row.streamId });
+    // A screened listing was never preference-checked, so its location and links must not reach a card.
+    else if (!row.job.screenOnly && shownGroups.has(consolidationGroupKey(row.job))) rows.push({ ...boardWindowRow(row), consolidationOnly: true });
+    else hiddenKeys.push({ key: row.key, originHubId: (row.verdicts && row.originMemberId) || row.streamId, ...(row.job.screenOnly ? { screenOnly: true } : {}) });
   }
   return { rows, hiddenKeys, hiddenBelowThreshold: scored.length - shown.size };
 }
@@ -430,7 +432,7 @@ export function boardSeenLoaders({ canvasFilePath, nodeId = null }) {
 
 const MARKED_INTAKE_STEPS = Object.freeze({
   readStream: 'intake:read-stream', loadSeen: 'intake:load-seen', loadMemberSeen: 'intake:load-member-seen', filterLanguage: 'intake:language',
-  evaluate: 'intake:evaluate', score: 'intake:score', save: 'intake:save', recordJudged: 'intake:record-judged', restoreBodies: 'intake:restore-bodies',
+  evaluate: 'intake:evaluate', screen: 'intake:screen', score: 'intake:score', save: 'intake:save', recordJudged: 'intake:record-judged', restoreBodies: 'intake:restore-bodies',
 });
 
 /**
@@ -546,6 +548,8 @@ async function fileBytesOf(storePath) {
 export function registerBoardIntakeHandlers(ctx) {
   const { handleSafe, resolvePinnedScoringInputForHandler, runScoreBatch, runGapReview } = ctx;
   const bodySources = typeof ctx.boardBodySources === 'function' ? ctx.boardBodySources : defaultBoardBodySources;
+  // The preference check; a test passes its own.
+  const evaluatePreferences = ctx.boardEvaluatePreferences || evaluateJobPreferences;
   // 14-day expiry of listings that never became cards; a test set on fixed past dates passes null to keep its rows.
   const unshownMaxAgeMs = ctx.boardUnshownMaxAgeMs === undefined ? BOARD_UNSHOWN_MAX_AGE_MS : ctx.boardUnshownMaxAgeMs;
   const unshownReserveMaxAgeMs = ctx.boardReserveMaxAgeMs === undefined ? BOARD_RESERVE_MAX_AGE_MS : ctx.boardReserveMaxAgeMs;
@@ -711,7 +715,12 @@ export function registerBoardIntakeHandlers(ctx) {
     hasDescription: hasResolvedJobDescription,
     filterLanguage: async jobs => (await filterNonEnglishJobsInSlices(jobs)).jobs,
     // Judged by the preferences of the search run that found the listing.
-    evaluate: async ({ jobs, run }) => {
+    screen: async ({ jobs, careerSnapshotId }) => {
+      const scores = await screenJobsOnCareerRecord({ jobs, careerSnapshotId, nodeId, signal, callScore: runScoreBatch,
+        readPinned: resolvePinnedScoringInputForHandler, attemptKind: 'board-intake', prefixReused: true });
+      return jobs.map(job => (scores.has(job) ? screenedScoreRow(job, scores.get(job), careerSnapshotId) : null));
+    },
+    evaluate: async ({ jobs, run, screen }) => {
       const plan = run?.jobPreferencePlan || null;
       const titles = Array.isArray(plan?.titles) ? plan.titles.filter(title => typeof title === 'string' && title.trim()) : [];
       // Two listings can share an identity key, so each key keeps every index.
@@ -722,29 +731,37 @@ export function registerBoardIntakeHandlers(ctx) {
         indexesByKey.get(key).push(index);
       });
       const wrongRole = new Set();
-      let pool = jobs;
+      // The listings as sent, each with its title-check verdict once it has one.
+      let roleJudged = jobs;
       // Listings the search's own per-page title check did not judge.
       const unscreened = [];
-      pool.forEach((job, at) => { if (needsRoleScreen(job)) unscreened.push({ job, at }); });
+      jobs.forEach((job, at) => { if (needsRoleScreen(job)) unscreened.push({ job, at }); });
       if (titles.length > 0 && unscreened.length > 0) {
-        const screen = await screenJobRolesByTitle({
+        const titleCheck = await screenJobRolesByTitle({
           jobs: await officialPostingConsumerJobs(unscreened.map(entry => entry.job)),
           titles, signal, callText: callLLMText, verdictStore: getJobRoleScreenVerdictStore(), meta: {},
         });
-        const next = pool.slice();
+        roleJudged = jobs.slice();
         unscreened.forEach((entry, index) => {
-          const verdict = screen?.verdictsByIndex?.[index] || { outcome: 'unclear', reason: '' };
-          next[entry.at] = { ...entry.job, roleScreen: verdict };
+          const verdict = titleCheck?.verdictsByIndex?.[index] || { outcome: 'unclear', reason: '' };
+          roleJudged[entry.at] = { ...entry.job, roleScreen: verdict };
           if (verdict.outcome === 'mismatch') wrongRole.add(entry.at);
         });
-        pool = next.filter((_job, at) => !wrongRole.has(at));
       }
-      if (pool.length === 0) return { accepted: [], filtered: [], wrongRole: [...wrongRole] };
+      // The fit screen comes first: what it rejects never gets the preference check.
+      const survivors = jobs.map((_job, at) => at).filter(at => !wrongRole.has(at));
+      const screenedAt = screen && survivors.length > 0 ? await screen(survivors) : new Map();
+      const screened = [...screenedAt].map(([index, row]) => {
+        const roleScreen = roleJudged[index].roleScreen;
+        return { index, job: roleScreen ? { ...row, roleScreen } : row };
+      });
+      const pool = survivors.filter(at => !screenedAt.has(at)).map(at => roleJudged[at]);
+      if (pool.length === 0) return { accepted: [], filtered: [], wrongRole: [...wrongRole], screened };
       // A listing already ruled out takes no verdict meant for another with its key.
-      for (const [key, indexes] of indexesByKey) indexesByKey.set(key, indexes.filter(index => !wrongRole.has(index)));
+      for (const [key, indexes] of indexesByKey) indexesByKey.set(key, indexes.filter(index => !wrongRole.has(index) && !screenedAt.has(index)));
       const careerSnapshotId = typeof run?.careerSnapshotId === 'string' ? run.careerSnapshotId : null;
       const pinned = careerSnapshotId ? await resolvePinnedScoringInputForHandler({ careerSnapshotId }) : null;
-      const result = await evaluateJobPreferences({
+      const result = await evaluatePreferences({
         jobs: await officialPostingConsumerJobs(pool),
         identityJob: restoreOfficialPostingConsumerIdentity,
         jobPreferences: typeof run?.jobPreferences === 'string' ? run.jobPreferences : '',
@@ -760,12 +777,12 @@ export function registerBoardIntakeHandlers(ctx) {
       const place = rows => (Array.isArray(rows) ? rows : []).map(restoreOfficialPostingConsumerIdentity)
         .map(job => ({ index: indexesByKey.get(sourceJobKey(job))?.shift(), job }))
         .filter(item => Number.isSafeInteger(item.index));
-      return { accepted: place(result?.acceptedJobs), filtered: place(result?.filteredJobs), wrongRole: [...wrongRole] };
+      return { accepted: place(result?.acceptedJobs), filtered: place(result?.filteredJobs), wrongRole: [...wrongRole], screened };
     },
     score: async ({ jobs, careerSnapshotId }) => {
       const { scored, sources, failed } = await scoreRowsOnCareerRecord({
         jobs, careerSnapshotId, nodeId, signal, callScore: runScoreBatch, runGapReview,
-        readPinned: resolvePinnedScoringInputForHandler, attemptKind: 'board-intake',
+        readPinned: resolvePinnedScoringInputForHandler, attemptKind: 'board-intake', prefixReused: true,
       });
       // Returned in the order sent; a row the scorer could not settle comes back marked unscored.
       const scoredByJob = new Map(sources.map((job, index) => [job, scored[index]]));
@@ -959,9 +976,9 @@ export function registerBoardIntakeHandlers(ctx) {
     };
     if (worked) {
       const rejudgedCards = insights.shownRejudged > 0 ? `, ${insights.shownRejudged} shown card(s) re-judged (${insights.shownRejudgedLost} now below 70 or filtered)` : '';
-      logger.info(`[BoardIntake][${nodeId}] step judged ${judged} listing(s) in ${finishedAt - startedAt}ms: ${counts.scored} scored, ${counts.filtered} filtered, ${counts.role} wrong role, ${counts.waiting} waiting, ${counts.unscored} unscored, ${counts.seen} already seen, ${counts.applied} applied, ${counts.deleted} deleted, ${counts.language} other language, ${counts.settings || 0} dropped by search settings, ${counts.withdrawn || 0} withdrawn${counts.truncated > 0 ? `, kept fuller text for ${counts.truncated} truncated copy(ies)` : ''}${rejudgedCards}; ${result.done ? 'caught up' : 'more to read'}`);
+      logger.info(`[BoardIntake][${nodeId}] step judged ${judged} listing(s) in ${finishedAt - startedAt}ms: ${counts.scored} scored, ${counts.screened} screened out, ${counts.filtered} filtered, ${counts.role} wrong role, ${counts.waiting} waiting, ${counts.unscored} unscored, ${counts.seen} already seen, ${counts.applied} applied, ${counts.deleted} deleted, ${counts.language} other language, ${counts.settings || 0} dropped by search settings, ${counts.withdrawn || 0} withdrawn${counts.truncated > 0 ? `, kept fuller text for ${counts.truncated} truncated copy(ies)` : ''}${rejudgedCards}; ${result.done ? 'caught up' : 'more to read'}`);
     }
-    if (rejudged) logger.info(`[BoardIntake][${nodeId}] of those, ${rejudged.read} were judged again by their search's own preferences: ${rejudged.scored} scored, ${rejudged.filtered} filtered, ${rejudged.role} wrong role; ${rejudgedLeft} left`);
+    if (rejudged) logger.info(`[BoardIntake][${nodeId}] of those, ${rejudged.read} were judged again by their search's own preferences: ${rejudged.scored} scored, ${rejudged.screened} screened out, ${rejudged.filtered} filtered, ${rejudged.role} wrong role; ${rejudgedLeft} left`);
     // Caught up with nothing new, or near the cap: hidden rows whose text BigQuery holds may give it back (in the background).
     const nearCap = capacity.liveBytes >= capacity.cap * BOARD_LIVE_TRIM_RATIO;
     if (!reevaluate && ((result.done === true && !worked) || nearCap)) startBodyTrim({ storePath, nodeId, trim, nearCap });
@@ -1155,6 +1172,9 @@ export function registerBoardIntakeHandlers(ctx) {
       if (stored.boardCommittedAt) { hiddenAlready += 1; continue; }
       if (isDeleted({ ...stored.job, listingStreamKey: key }, { copies: false })) continue;
       committedKeys.set(key, stored.mark);
+      // A screened listing is stamped (no stream days held) but not written to seen history: a career change can bring it back.
+      // (One the preference override scored and showed as a card arrives in `shown` instead, and is recorded there.)
+      if (stored.job.screenOnly) continue;
       const job = stored.job;
       hiddenWritten += 1;
       recordRows(stored, [{ source: job.source, company: job.company, title: job.title, location: job.location, url: job.url }]);

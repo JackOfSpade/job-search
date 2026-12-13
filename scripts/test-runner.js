@@ -37,6 +37,7 @@ import fixtures_canvas from './tests/fixtures-canvas.js';
 import job_diagnostics from './tests/job-diagnostics.js';
 import job_completion_backstop_pool from './tests/job-completion-backstop-pool.js';
 import job_scoring_cache from './tests/job-scoring-cache.js';
+import job_scoring_screen from './tests/job-scoring-screen.js';
 import claude_prompt_limit from './tests/claude-prompt-limit.js';
 import claude_task_worker from './tests/claude-task-worker.js';
 import claude_pause_notice from './tests/claude-pause-notice.js';
@@ -205,6 +206,7 @@ import job_posted_date from './tests/job-posted-date.js';
 import job_search_date_window from './tests/job-search-date-window.js';
 import job_search_source_windows_main from './tests/job-search-source-windows-main.js';
 import job_search_source_coverage from './tests/job-search-source-coverage.js';
+import dice_page_error_bookmark from './tests/dice-page-error-bookmark.js';
 import job_board_provider from './tests/job-board-provider.js';
 import job_board_rescrape_admission from './tests/job-board-rescrape-admission.js';
 import job_search_carried_results from './tests/job-search-carried-results.js';
@@ -410,6 +412,7 @@ const testGroups = [
   ['job-source-hard-block-retry.js', job_source_hard_block_retry],
   ['google-apply-link-retry.js', google_apply_link_retry],
   ['job-scoring-cache.js', job_scoring_cache],
+  ['job-scoring-screen.js', job_scoring_screen],
   ['claude-prompt-limit.js', claude_prompt_limit],
   ['claude-task-worker.js', claude_task_worker],
   ['claude-pause-notice.js', claude_pause_notice],
@@ -584,6 +587,7 @@ const testGroups = [
   ['job-search-date-window.js', job_search_date_window],
   ['job-search-source-windows-main.js', job_search_source_windows_main],
   ['job-search-source-coverage.js', job_search_source_coverage],
+  ['dice-page-error-bookmark.js', dice_page_error_bookmark],
   ['job-board-provider.js', job_board_provider],
   ['job-board-rescrape-admission.js', job_board_rescrape_admission],
   ['job-search-carried-results.js', job_search_carried_results],

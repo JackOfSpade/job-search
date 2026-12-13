@@ -43,6 +43,9 @@ export function outcomeMap(answer) {
     for (const match of Array.isArray(row.matches) ? row.matches : []) {
       if (typeof match?.preferenceId === 'string' && OUTCOMES.has(match.outcome)) map.set(`${row.index}:${match.preferenceId}`, match.outcome);
     }
+    for (const id of Array.isArray(row.unverified) ? row.unverified : []) {
+      if (typeof id === 'string' && !map.has(`${row.index}:${id}`)) map.set(`${row.index}:${id}`, 'unverified');
+    }
   }
   return map;
 }

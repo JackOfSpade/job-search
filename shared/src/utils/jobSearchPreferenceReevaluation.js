@@ -5,6 +5,8 @@ import { jobTitleCompanyLocationKey, sourceJobKey } from './jobIdentity.js';
 
 const isKeptScore = (job, careerSnapshotId) => typeof job?.matchScore === 'number'
   && Number.isFinite(job.matchScore)
+  // The intake screen's score is not a score: a job it rejected is scored when rules admit it.
+  && !job.screenOnly
   && !(typeof job.scoreStatus === 'string' && job.scoreStatus.startsWith('unscored'))
   && job.careerSnapshotId === careerSnapshotId;
 

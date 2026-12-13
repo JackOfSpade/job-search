@@ -48,6 +48,12 @@ export const CAREER_CLEAN_RESPONSE_TOKEN_LIMIT = Math.floor(
 // The same bar now covers every automatic AI or web task after scoring (researchGate.js).
 export const RESEARCH_MIN_FIT_SCORE = 70;
 
+// Board intake Haiku pre-screen (task 'job-scoring-screen'): a job whose screen
+// score is a valid number below this gets neither the preference check nor Opus
+// scoring. Measured
+// 2026-12-13 (docs/ai-model-selection.md).
+export const JOB_SCORE_SCREEN_CUTOFF = 40;
+
 // ── LLM scoring budget (how many gathered jobs actually get LLM-scored) ───────
 // UNCAPPED (Infinity): score EVERY gathered job. selectTopAcrossSources(_, Infinity)
 // returns the whole pool unchanged, so cappedForBudget is always 0. There is no

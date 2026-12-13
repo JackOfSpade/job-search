@@ -137,6 +137,17 @@ export function listWalkStoppedByProviderBlock(data, effectiveWarnings = []) {
 }
 
 /**
+ * True when any query walk ended on a failed page (Dice 'page-error': HTTP
+ * 429 after retries, 5xx, network). Those results were never read, so the
+ * source must stay retryable. Limit/exhaustion stops do not count.
+ */
+export function listWalkStoppedByPageError(data) {
+  const raw = data?.stopReasons;
+  const reasons = raw instanceof Set ? [...raw] : (Array.isArray(raw) ? raw : []);
+  return reasons.some(reason => (typeof reason === 'string' ? reason : reason?.stopReason) === 'page-error');
+}
+
+/**
  * The platforms whose collection genuinely finished this run. A source that
  * hit a page or job cap is still complete: the cap is a deliberate breadth
  * choice, not an unobserved remainder. Exported for the renderer-visible
@@ -149,12 +160,14 @@ export function completedJobSourceIds({
   intentionallyUnfinishedSourceIds = [],
   loginBlockedSourceIds = [],
   countryApplicableSourceIds = null,
+  pageErrorSourceIds = [],
 } = {}) {
   const toSet = (value) => (value instanceof Set ? value : new Set(Array.isArray(value) ? value : []));
   const statuses = sourceStatuses && typeof sourceStatuses === 'object' ? sourceStatuses : {};
   const gating = toSet(gatingSourceIds);
   const intentional = toSet(intentionallyUnfinishedSourceIds);
   const blocked = toSet(loginBlockedSourceIds);
+  const pageErrored = toSet(pageErrorSourceIds);
   const countryRestricted = countryApplicableSourceIds == null
     ? null
     : toSet(countryApplicableSourceIds);
@@ -164,6 +177,7 @@ export function completedJobSourceIds({
     if (gating.has(sourceId)) continue;
     if (intentional.has(sourceId)) continue;
     if (blocked.has(sourceId)) continue;
+    if (pageErrored.has(sourceId)) continue;
     if (countryRestricted && !countryRestricted.has(sourceId)) continue;
     out.push(sourceId);
   }

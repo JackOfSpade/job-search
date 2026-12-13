@@ -67,6 +67,9 @@ const GENERATION_AUDIT_OPTIONAL_HASH_KEYS = [
   'scrapedListingSha256',
 ];
 const workspaces = new Map();
+// Saved records that failed verification (not ENOENT). They are never served,
+// but are kept in the state file so a later launch can verify them again.
+const heldWorkspaceRecords = new Map();
 const editWatchers = new Map();
 const workspaceSyncQueues = new Map();
 let server = null;
@@ -205,7 +208,9 @@ async function captureOrVerifyWorkspaceIdentity(workspace) {
   };
   if (workspace.identity
     && (canonicalPathKey(workspace.identity.realWorkspaceDir) !== canonicalPathKey(currentIdentity.realWorkspaceDir)
-      || workspace.identity.dev !== currentIdentity.dev
+      // st_dev is not stable across macOS reboots; there the same canonical
+      // real path and inode is the same folder and the new dev is re-captured.
+      || (process.platform !== 'darwin' && workspace.identity.dev !== currentIdentity.dev)
       || workspace.identity.ino !== currentIdentity.ino)) {
     throw new Error('Application Sync workspace was replaced after it was registered.');
   }
@@ -344,7 +349,10 @@ async function assertWorkspaceHtmlUnchanged(workspace, expectedHtml) {
 async function persistWorkspaces() {
   const payload = JSON.stringify({
     version: 2,
-    workspaces: [...workspaces.values()].map(({ token, workspaceDir, identity }) => ({ token, workspaceDir, identity })),
+    workspaces: [
+      ...[...workspaces.values()].map(({ token, workspaceDir, identity }) => ({ token, workspaceDir, identity })),
+      ...[...heldWorkspaceRecords.values()].filter(held => !workspaces.has(held.token)),
+    ],
   }, null, 2);
   const target = statePath();
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
@@ -395,10 +403,19 @@ function loadWorkspaces() {
       }
       try {
         const workspace = await captureOrVerifyWorkspaceIdentity(normalized);
-        if (!normalized.identity) rewriteState = true;
+        if (!normalized.identity || normalized.identity.dev !== workspace.identity.dev) rewriteState = true;
         workspaces.set(workspace.token, workspace);
       } catch (error) {
-        rewriteState = true;
+        if (error?.code !== 'ENOENT') {
+          // Not served, but not erased either: keep the raw record.
+          heldWorkspaceRecords.set(normalized.token, {
+            token: normalized.token,
+            workspaceDir: normalized.workspaceDir,
+            identity: normalized.identity,
+          });
+        } else {
+          rewriteState = true;
+        }
         if (error?.code === 'ENOENT') {
           // Generated application folders are deliberately disposable. Their
           // absence after a user cleans Applied Jobs is expected, not a
@@ -1424,11 +1441,16 @@ export async function registerApplicationSyncWorkspace(workspaceDir, requestedTo
   for (const [existingToken, existing] of workspaces) {
     if (canonicalPathKey(existing.workspaceDir) === canonicalPathKey(normalizedDir)) workspaces.delete(existingToken);
   }
+  // Registering the same folder again supersedes any held unverified record.
+  const previousHeld = [...heldWorkspaceRecords.entries()]
+    .filter(([, held]) => canonicalPathKey(held.workspaceDir) === canonicalPathKey(normalizedDir));
+  for (const [heldToken] of previousHeld) heldWorkspaceRecords.delete(heldToken);
   workspaces.set(token, workspace);
   try {
     await persistWorkspacesSerialized();
   } catch (error) {
     workspaces.delete(token);
+    for (const [heldToken, held] of previousHeld) heldWorkspaceRecords.set(heldToken, held);
     for (const [previousToken, previousWorkspace] of previous) workspaces.set(previousToken, previousWorkspace);
     throw error;
   }
@@ -1558,10 +1580,12 @@ export async function __syncApplicationSyncWorkspaceForTests(payload) {
 }
 export function __withApplicationSyncWorkspaceLockForTests(workspaceDir, fn) { return withApplicationSyncWorkspaceLock(workspaceDir, fn); }
 export function __applicationSyncStatePathForTests() { return statePath(); }
+export function __applicationSyncWorkspaceTokensForTests() { return [...workspaces.keys()]; }
 export async function __loadApplicationSyncWorkspacesForTests() { return loadWorkspaces(); }
 export async function __resetApplicationSyncWorkspacesForTests() {
   await persistenceQueue.catch(() => {});
   workspaces.clear();
+  heldWorkspaceRecords.clear();
   workspaceSyncQueues.clear();
   loadPromise = null;
   persistenceQueue = Promise.resolve();

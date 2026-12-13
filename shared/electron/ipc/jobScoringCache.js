@@ -13,12 +13,14 @@
  * to keep consistent, so it merges the prefix into one paste instead of
  * splitting a one-shot prompt for no reason.
  */
-export function buildJobScoringRequestParts(prompt, cachedPrefix, topLevelBatchCount) {
+export function buildJobScoringRequestParts(prompt, cachedPrefix, topLevelBatchCount, { prefixReused = false } = {}) {
   const hasPrefix = typeof cachedPrefix === 'string' && cachedPrefix.length > 0;
   const batchCount = Math.max(0, Math.floor(Number(topLevelBatchCount) || 0));
 
   if (!hasPrefix) return { prompt, cachedPrefix: null };
-  if (batchCount >= 2) return { prompt, cachedPrefix };
+  // prefixReused: the caller knows other calls will send this identical prefix
+  // (Board intake), so keep it separate even for a single batch.
+  if (batchCount >= 2 || (prefixReused === true && batchCount >= 1)) return { prompt, cachedPrefix };
 
   return {
     prompt: `${cachedPrefix}\n\n${prompt}`,

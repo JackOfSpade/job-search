@@ -115,6 +115,12 @@ function rescrapeNowMs(now) {
  * it must never make a platform fresh. A future `completedAt` (clock skew) is
  * due as well, otherwise a skewed timestamp would block that platform forever.
  *
+ * When some requested platforms are behind the newest coverageStartedAt among
+ * them (sourceIsCatchingUp, as the card shows), only those are catching up and
+ * due; the others cool or lift by career change as usual even if their span
+ * exceeds an interval. Cooling loses nothing: a platform keeps its older
+ * bookmark. When none is behind, the span rule below applies to every platform.
+ *
  * The cooldown is for a platform that is caught up. A platform whose last
  * finished search started more than one interval before it finished (it was
  * resumed across days, or blocked and finished later) is still catching up:
@@ -131,7 +137,19 @@ export function partitionSourcesByRescrapeAge(data, sourceIds, now = Date.now(),
   const fresh = [];
   const careerChanged = [];
   const catchingUp = [];
-  for (const sourceId of uniqueSourceIds(sourceIds)) {
+  const requestedIds = uniqueSourceIds(sourceIds);
+  // Platforms behind the newest bookmark among the requested ones, the same
+  // test the card uses. When any is behind, only those are catching up.
+  const covered = requestedIds.filter(id => hasOwn(sourceCoverage, id));
+  const newestStart = covered.length > 0
+    ? Math.max(...covered.map(id => sourceCoverage[id].coverageStartedAt))
+    : null;
+  const behindIds = new Set(covered.filter(id => sourceIsCatchingUp({
+    bookmark: sourceCoverage[id].coverageStartedAt,
+    completedAt: sourceCoverage[id].completedAt,
+    newest: newestStart,
+  })));
+  for (const sourceId of requestedIds) {
     const entry = hasOwn(sourceCoverage, sourceId) ? sourceCoverage[sourceId] : null;
     const completedAt = entry ? entry.completedAt : null;
     if (
@@ -139,7 +157,8 @@ export function partitionSourcesByRescrapeAge(data, sourceIds, now = Date.now(),
       && completedAt <= nowMs
       && nowMs - completedAt < JOB_SOURCE_RESCRAPE_INTERVAL_MS
     ) {
-      if (completedAt - entry.coverageStartedAt > JOB_SOURCE_RESCRAPE_INTERVAL_MS) {
+      const spanExceeds = completedAt - entry.coverageStartedAt > JOB_SOURCE_RESCRAPE_INTERVAL_MS;
+      if (behindIds.size > 0 ? behindIds.has(sourceId) : spanExceeds) {
         catchingUp.push({ sourceId, coverageStartedAt: entry.coverageStartedAt, completedAt });
         due.push(sourceId);
         continue;

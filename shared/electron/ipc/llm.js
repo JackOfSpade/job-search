@@ -68,6 +68,9 @@ const TASK_MAX_TOKENS = {
   'application-edit-recurrence': ({ itemCount = 3 } = {}) =>
     Math.min(BATCH_OUTPUT_TOKEN_BUDGET, 1024 + Math.max(1, itemCount) * 96),
   'job-scoring':               ({ itemCount = 10 } = {}) => jobScoringMaxTokens(itemCount),
+  // Compact {index, matchScore} rows only.
+  'job-scoring-screen':        ({ itemCount = 10 } = {}) =>
+    Math.min(BATCH_OUTPUT_TOKEN_BUDGET, 512 + Math.max(1, itemCount) * 32),
   // Taxonomy planning is fed only bounded aggregate statistics and returns a
   // tiny role/range/mapping object, so it is sized small.
   'job-taxonomy-plan':         2048,

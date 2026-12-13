@@ -13,7 +13,9 @@
  *   3. no readable description yet → waiting (an update may bring one);
  *   4. wrong language → dropped;
  *   5. judged against the preferences of the search run that found it: wrong
- *      role → dropped, ruled out → filtered;
+ *      role → dropped; then screened against the career data (below the screen's
+ *      cutoff → a hidden `screenOnly` score, never preference-checked); then
+ *      ruled out → filtered;
  *   6. scored against the career data.
  *
  * A record from a Job Search Coordinator names its members (`members`), each judged by its own Search Preferences.
@@ -29,8 +31,8 @@ import crypto from 'node:crypto';
 import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobListingIdentity.js';
 import { listingHasText } from '../../../../../shared/src/utils/listingContent.js';
 import {
-  boardJobBodyOf, boardJobBodyTrimmed, boardJobStubbed, boardListingMark, boardTrimmedJobMark, boardRowRecord, boardRowShown as boardRowIsShown, boardSameBody, boardStubJob, boardTrimmedJob, boardCriterionKnown, boardSlimAssessmentOf,
-  continuedBoardRun, derivedBoardRowState, rowVerdicts,
+  boardJobBodyOf, boardJobBodyTrimmed, boardJobStubbed, boardListingMark, boardCanonicalText, boardTextCutOf, boardTextHead, boardTrimmedJobMark, boardRowRecord, boardRowShown as boardRowIsShown, boardSameBody, boardStubJob, boardTrimmedJob, boardCriterionKnown, boardSlimAssessmentOf,
+  continuedBoardRun, derivedBoardRowState, rowVerdicts, boardRowScreenExempt,
 } from './boardListingStore.js';
 
 // Which scored listings are cards (best score at least 70); kept with the record so the summary can count them.
@@ -71,8 +73,10 @@ async function judgeInBatches({ entries, listingsPerBatch, batchesAtOnce, save, 
     while (!failure && next < batches.length) {
       const batch = batches[next++];
       try {
-        const rows = await judgeListings({ ...shared, entries: batch, streamId: batch[0].streamId });
-        await save(rows);
+        const rows = await judgeListings({ ...shared, entries: batch, streamId: batch[0].streamId, save });
+        const alreadySaved = new Set(rows.saved || []);
+        const rest = alreadySaved.size > 0 ? rows.filter(row => !alreadySaved.has(row)) : rows;
+        if (rest.length > 0 || alreadySaved.size === 0) await save(rest);
         if (shared.insights) noteJudgedRows(shared.insights, batch, rows);
         // Remembered only once the batch's rows are saved: a step cut off before that judges the listing again.
         if (rows.judged?.length > 0 && shared.deps?.recordJudged) await Promise.resolve().then(() => shared.deps.recordJudged(rows.judged)).catch(() => {});
@@ -154,9 +158,26 @@ export function mergeBoardIntakeInsights(into, more) {
 
 // A card the Board put on screen (a scored row at or above 70 that the Board acknowledged) before this step.
 const boardRowWasCard = row => boardRowIsShown(row) && !!row?.boardCommittedAt;
+// A score from a full scoring call; the intake screen's own is not one.
+const realScore = score => !!score && !score.screenOnly && score.matchScore != null && Number.isFinite(Number(score.matchScore));
+
+// The screen of one `evaluate` call: `keys[index]` names a listing so its
+// answer is shared through `memo`; null leaves it unscreened.
+function fitScreen({ deps, jobs, careerSnapshotId, keys, memo }) {
+  return async (indexes) => {
+    if (!careerSnapshotId || !deps.screen) return new Map();
+    const ask = indexes.filter(index => keys[index] != null && !memo.has(keys[index]));
+    if (ask.length > 0) {
+      const rows = await deps.screen({ jobs: ask.map(index => jobs[index]), careerSnapshotId });
+      ask.forEach((index, at) => memo.set(keys[index], rows?.[at] ? scoreFields(jobs[index], rows[at]) : null));
+    }
+    return new Map(indexes.filter(index => keys[index] != null && memo.get(keys[index]))
+      .map(index => [index, { ...jobs[index], ...memo.get(keys[index]) }]));
+  };
+}
 
 function emptyCounts() {
-  return { read: 0, unchanged: 0, scored: 0, filtered: 0, waiting: 0, unscored: 0, seen: 0, applied: 0, deleted: 0, language: 0, role: 0, settings: 0, withdrawn: 0, truncated: 0 };
+  return { read: 0, unchanged: 0, scored: 0, screened: 0, filtered: 0, waiting: 0, unscored: 0, seen: 0, applied: 0, deleted: 0, language: 0, role: 0, settings: 0, withdrawn: 0, truncated: 0 };
 }
 
 const normalizedText = value => (typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '');
@@ -185,19 +206,28 @@ const withoutCutMark = value => value.replace(/(?:\s|\.|…|,|;|:|!|\?|-|–|—
  * before: the text is not downloaded per record on the hot path, and its
  * stored length alone cannot tell a cut copy from a shorter real change.
  */
-export function boardTruncatedListingCopy(incoming, held) {
+export function boardTruncatedListingCopy(incoming, held, textCut = null) {
   if (!incoming || !held || typeof incoming !== 'object' || typeof held !== 'object') return false;
-  if (boardJobBodyTrimmed(held)) return false;
+  const trimmed = boardJobBodyTrimmed(held);
+  if (trimmed && !(textCut && Number.isFinite(textCut.chars) && typeof textCut.head === 'string')) return false;
   for (const field of ['title', 'company']) if (normalizedText(incoming[field]) !== normalizedText(held[field])) return false;
   const location = normalizedText(incoming.location);
   if (location && location !== normalizedText(held.location)) return false;
-  if (normalizedText(incoming.officialPosting?.contentHash) !== normalizedText(held.officialPosting?.contentHash)) return false;
+  const incomingHash = normalizedText(incoming.officialPosting?.contentHash);
+  if (incomingHash && incomingHash !== normalizedText(held.officialPosting?.contentHash)) return false;
   if (!!incoming.boardClosed !== !!held.boardClosed) return false;
-  if (normalizedText(incoming.listingLiveness?.verdict) !== normalizedText(held.listingLiveness?.verdict)) return false;
-  const heldTexts = [normalizedText(held.description), normalizedText(held.snippet)].filter(Boolean);
-  if (heldTexts.length === 0) return false;
-  const incomingTexts = [normalizedText(incoming.description), normalizedText(incoming.snippet)].filter(Boolean);
+  // Only a closed verdict matters: pending, open, unknown, needs-ai and none are the same.
+  if ((incoming.listingLiveness?.verdict === 'closed') !== (held.listingLiveness?.verdict === 'closed')) return false;
+  const incomingTexts = [boardCanonicalText(incoming.description), boardCanonicalText(incoming.snippet)].filter(Boolean);
   if (incomingTexts.length === 0) return false;
+  if (trimmed) {
+    // The held text is in BigQuery: its signature (length and head hash) stands for it.
+    if (incomingTexts.some(text => text.length < 300)) return false;
+    const longest = incomingTexts.reduce((a, b) => (b.length > a.length ? b : a));
+    return longest.length * 2 <= textCut.chars && boardTextHead(longest) === textCut.head;
+  }
+  const heldTexts = [boardCanonicalText(held.description), boardCanonicalText(held.snippet)].filter(Boolean);
+  if (heldTexts.length === 0) return false;
   for (const text of incomingTexts) {
     const cut = withoutCutMark(text);
     if (!cut || !heldTexts.some(heldText => heldText.startsWith(cut))) return false;
@@ -231,7 +261,9 @@ function connectedMembersMark(connected) {
  * @param {function} args.deps.loadSeen          () → { dropSeen(jobs, streamId) → { kept, seen, applied } }  one load per step
  * @param {function} args.deps.hasDescription    (job) → boolean
  * @param {function} args.deps.filterLanguage    (jobs) → jobs kept (may be a promise)
- * @param {function} args.deps.evaluate          ({ jobs, run, streamId }) → { accepted, filtered, wrongRole }  wrongRole lists indexes; a row in none was not judged and is kept
+ * @param {function} args.deps.evaluate          ({ jobs, run, streamId, screen }) → { accepted, filtered, wrongRole, screened }  wrongRole lists indexes; a row in none was not judged and is kept.
+ *                                               `screen(indexes)` → Map(index → screened row), called after the role check: those are not preference-checked
+ * @param {function} [args.deps.screen]          ({ jobs, careerSnapshotId }) → a screened row or null per job, same order
  * @param {function} args.deps.score             ({ jobs, careerSnapshotId }) → scored rows, same order (a row may come back unscored)
  * @param {function} [args.deps.readLatestStatus] (streamId) → the newest status in the stream, which a Board with a backlog has not reached yet
  * @param {function} args.deps.save              (records) → saves them durably, in order
@@ -262,6 +294,9 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
   // Listings taken from any stream in this step, so two searches that found the
   // same one never have it judged twice at the same time.
   const taken = new Map();
+  // What a candidate added to the pending bytes, and the full jobs found settled in this step.
+  const candidateBytes = new Map();
+  const settledFull = new Map();
   const reads = [];
   const newRuns = new Map();
   let readFailure = null;
@@ -331,6 +366,7 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
       if (!key || !job) { position = record.next; continue; }
       counts.read += 1;
       const mark = boardListingMark(job);
+      const marks = equivalentMarks(job, mark);
       const known = taken.get(key) || state.rows.get(key);
       const namedOutcomes = recordRunMemberOutcomes(record, runs.get(record.runId) || state.runs.get(runKey(streamId, record.runId)));
       const memberOutcomes = namedOutcomes && connected ? connectedOutcomes(namedOutcomes, connected) : namedOutcomes;
@@ -340,24 +376,54 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
       // already judged this content; the others are judged now.
       const storedVerdicts = memberOutcomes && !taken.has(key) ? rowVerdicts(state.rows.get(key)) : null;
       const pendingMembers = storedVerdicts
-        ? Object.keys(memberOutcomes).filter(memberId => !verdictSettled(storedVerdicts[memberId], mark, record.runId))
+        ? Object.keys(memberOutcomes).filter(memberId => !verdictSettled(storedVerdicts[memberId], marks, record.runId))
         : (memberOutcomes ? Object.keys(memberOutcomes) : null);
       const decidedForGood = !memberOutcomes && known?.state === 'dropped' && ['seen', 'applied', 'deleted'].includes(known.reason);
       // A copy without its text never replaces one the Board has read: a
       // throttled re-read would otherwise take a scored job back to waiting.
       // A row whose text BigQuery holds instead (boardBodyTrim.js) has read it.
       const saysLess = !!known?.job && (listingHasText(known.job) || boardJobBodyTrimmed(known.job)) && !listingHasText(job);
-      const settled = memberOutcomes ? pendingMembers.length === 0 : (known?.mark === mark || decidedForGood);
+      const settled = memberOutcomes ? pendingMembers.length === 0 : (marks.has(known?.mark) || decidedForGood);
       if (saysLess || (!taken.has(key) && settled)) {
+        if (settled && !saysLess && !taken.has(key) && listingHasText(job)) settledFull.set(key, job);
         counts.unchanged += 1;
         position = record.next;
         continue;
+      }
+      // A record of this step made the key a candidate, and this newer one says what the
+      // stored row already settled: the newest content equals what was judged, so the
+      // candidate is not judged at all.
+      const candidate = candidates.get(key);
+      const storedRow = state.rows.get(key);
+      if (candidate && taken.get(key) === candidate && storedRow) {
+        const storedSettled = memberOutcomes
+          ? Object.keys(memberOutcomes).every(memberId => verdictSettled(rowVerdicts(storedRow)[memberId], marks, record.runId))
+          : marks.has(storedRow.mark);
+        const pendingState = state => state === 'waiting' || state === 'unscored';
+        const storedMemberVerdicts = memberOutcomes ? rowVerdicts(storedRow) : null;
+        const coversCandidate = candidate.streamId === streamId
+          && !pendingState(storedRow.state)
+          && (!memberOutcomes || (Array.isArray(candidate.members)
+            && candidate.members.every(memberId => Object.prototype.hasOwnProperty.call(memberOutcomes, memberId)
+              && verdictSettled(storedMemberVerdicts[memberId], marks, record.runId)
+              && !pendingState(storedMemberVerdicts[memberId]?.state))));
+        if (storedSettled && coversCandidate && !!candidate.members === !!memberOutcomes) {
+          candidates.delete(key);
+          taken.delete(key);
+          pendingBytes -= candidateBytes.get(key) || 0;
+          candidateBytes.delete(key);
+          if (listingHasText(job)) settledFull.set(key, job);
+          counts.unchanged += 2;
+          position = record.next;
+          continue;
+        }
       }
       // A cut copy of the text the Board already holds (taken in this step or
       // stored) keeps the fuller row as it is: its job, verdicts and scores, so
       // the full copy read again later is unchanged too. A Coordinator record
       // is kept only when every member it names was judged on the held text.
-      const heldKnown = known?.job && known.mark !== mark && boardTruncatedListingCopy(job, known.job);
+      const heldJob = known?.job && boardJobBodyTrimmed(known.job) && !known.textCut && settledFull.has(key) ? settledFull.get(key) : known?.job;
+      const heldKnown = heldJob && known.mark !== mark && boardTruncatedListingCopy(job, heldJob, known.textCut);
       const fullerCovers = heldKnown && (!memberOutcomes ? !known.memberOrder
         : taken.has(key) ? Array.isArray(known.memberOrder) && Object.keys(memberOutcomes).every(memberId => known.memberOrder.includes(memberId))
           : Object.keys(memberOutcomes).every(memberId => verdictSettled(storedVerdicts?.[memberId], known.mark, record.runId)));
@@ -381,9 +447,10 @@ export async function runBoardIntakeStep({ streamIds, connectedMembers = null, c
       const adding = candidates.has(key) || limit === null ? 0 : JSON.stringify(job).length + BOARD_ROW_LINE_OVERHEAD;
       if (adding > 0 && atLimit(adding)) { counts.read -= 1; full = true; stoppedEarly = true; break; }
       pendingBytes += adding;
+      if (!candidates.has(key)) candidateBytes.set(key, adding);
       const stored = state.rows.get(key);
       const entry = {
-        key, job, mark, streamId, sourcePosition: record.next, runId: typeof record.runId === 'string' ? record.runId : null, wasShown: stored?.state === 'scored', wasCard: boardRowWasCard(stored),
+        key, job, mark, streamId, priorTextCut: stored?.textCut || null, sourcePosition: record.next, runId: typeof record.runId === 'string' ? record.runId : null, wasShown: stored?.state === 'scored', wasCard: boardRowWasCard(stored), screenExempt: boardRowScreenExempt(stored),
         ...(memberOutcomes ? {
           // A row the Board already holds is updated, not seen for the first time: only what was shown can hide it.
           heldRow: !!stored,
@@ -482,6 +549,7 @@ async function judgeListings(args) {
     const judgedRows = await judgeMemberListings({ ...args, entries: memberEntries });
     rows.push(...judgedRows);
     if (judgedRows.judged?.length > 0) rows.judged = judgedRows.judged;
+    if (judgedRows.saved?.length > 0) rows.saved = judgedRows.saved;
   }
   return rows;
 }
@@ -531,15 +599,22 @@ async function judgeSingleSearchListings({ entries, streamId, counts, isDeleted,
   }
   for (const [runId, group] of byRun) {
     const run = runFor(runId, group[0].streamId || streamId);
-    const judged = await deps.evaluate({ jobs: group.map(entry => entry.job), run, streamId: group[0].streamId || streamId });
+    const career = careerSnapshotId || (typeof run.careerSnapshotId === 'string' ? run.careerSnapshotId : null);
+    const jobs = group.map(entry => entry.job);
+    const keys = group.map(entry => (entry.screenExempt || (entry.keepScore && entry.keepScore.careerSnapshotId === career && realScore(entry.keepScore)) ? null : entry.key));
+    const judged = await deps.evaluate({ jobs, run, streamId: group[0].streamId || streamId, screen: fitScreen({ deps, jobs, careerSnapshotId: career, keys, memo: new Map() }) });
+    const screenedAt = new Map((judged.screened || []).map(item => [item.index, item.job]));
     // Rows come back as new objects; each names the position it was sent at.
     const acceptedAt = new Map((judged.accepted || []).map(item => [item.index, item.job]));
     const filteredAt = new Map((judged.filtered || []).map(item => [item.index, item.job]));
     const wrongRole = new Set(judged.wrongRole || []);
     const toScore = [];
-    const career = careerSnapshotId || (typeof run.careerSnapshotId === 'string' ? run.careerSnapshotId : null);
     group.forEach((entry, index) => {
-      if (acceptedAt.has(index)) {
+      if (screenedAt.has(index)) {
+        entry.job = screenedAt.get(index);
+        entry.state = 'scored';
+        counts.screened += 1;
+      } else if (acceptedAt.has(index)) {
         const judgedJob = acceptedAt.get(index);
         // Only its preferences were judged again: a score on the same career data stands.
         if (entry.keepScore && career && entry.keepScore.careerSnapshotId === career && entry.keepScore.matchScore != null && Number.isFinite(Number(entry.keepScore.matchScore))) {
@@ -585,8 +660,15 @@ async function judgeSingleSearchListings({ entries, streamId, counts, isDeleted,
       ...(entry.sourcePosition ? { sourcePosition: entry.sourcePosition } : {}),
       ...(planKey ? { planKey } : {}),
       ...(entry.state !== 'dropped' ? { job: entry.job } : {}),
+      ...(entry.state !== 'dropped' && rowTextCut(entry.job, entry.priorTextCut) ? { textCut: rowTextCut(entry.job, entry.priorTextCut) } : {}),
     };
   });
+}
+
+/** The signature of the full text a row was judged on: from its job in memory, or kept while its job is a stub. */
+function rowTextCut(job, prior) {
+  if (!job) return null;
+  return boardJobBodyTrimmed(job) ? prior || null : null;
 }
 
 const MEMBER_DROP_REASONS = new Set(['country', 'window', 'platform', 'cap', 'read']);
@@ -626,7 +708,21 @@ function verdictSettled(verdict, mark, runId = null) {
   if (verdict.state === 'dropped' && ['seen', 'applied', 'deleted'].includes(verdict.reason)) return true;
   if (verdict.state === 'dropped' && verdict.reason === 'settings' && verdict.settingsKey !== 'country'
     && (verdict.runId || null) !== (runId || null)) return false;
-  return verdict.mark === mark;
+  return mark instanceof Set ? mark.has(verdict.mark) : verdict.mark === mark;
+}
+
+/**
+ * The marks that say the same as `job`'s own: its mark with the liveness verdict
+ * replaced by none, pending, open, unknown or needs-ai. Never for a closed verdict
+ * (neither substituting 'closed'), so a listing becoming closed is judged again.
+ */
+function equivalentMarks(job, mark) {
+  const marks = new Set([mark]);
+  if (job?.listingLiveness?.verdict === 'closed') return marks;
+  const { verdict: _verdict, ...liveness } = job?.listingLiveness && typeof job.listingLiveness === 'object' ? job.listingLiveness : {};
+  marks.add(boardListingMark({ ...job, listingLiveness: liveness }));
+  for (const verdict of ['pending', 'open', 'unknown', 'needs-ai']) marks.add(boardListingMark({ ...job, listingLiveness: { ...liveness, verdict } }));
+  return marks;
 }
 
 /** The inputs one member's listings are judged by. */
@@ -658,7 +754,14 @@ function scoreFields(input, scored) {
 
 function withoutJudgement(job) {
   if (!job || typeof job !== 'object') return job;
-  const { roleScreen: _role, roleScreens: _roles, preferenceAssessment: _preference, ...rest } = job;
+  const { roleScreen: _role, roleScreens: _roles, preferenceAssessment: _preference, ...rest } = withoutScreenScore(job);
+  return rest;
+}
+
+// A screened row judged again starts unscored: its screen score must not follow the new judgement.
+function withoutScreenScore(job) {
+  if (!job?.screenOnly) return job;
+  const { screenOnly: _only, scoreScreen: _screen, matchScore: _score, reasoning: _reasoning, scoringEvidenceReceipt: _receipt, ...rest } = job;
   return rest;
 }
 
@@ -667,7 +770,7 @@ function withoutJudgement(job) {
  * the preference-dependent steps once per group of members that would get the
  * same answer; scores once per distinct career snapshot.
  */
-async function judgeMemberListings({ entries, streamId, counts, isDeleted, careerSnapshotId: boardCareer, deps, runFor, seenLoader }) {
+async function judgeMemberListings({ entries, streamId, counts, isDeleted, careerSnapshotId: boardCareer, deps, runFor, seenLoader, save }) {
   const work = entries.map(entry => ({
     ...entry,
     base: withoutJudgement(entry.job),
@@ -778,6 +881,16 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
   }
 
   const toScore = new Map(); // career -> Map(key -> { item, job, verdicts: [verdict] })
+  // One screen per career and listing: members that differ only in preferences share it.
+  const screenMemo = new Map();
+  // Left unscreened: a card or former card, or a real score on this career that the step keeps.
+  const screenKey = (item, career) => {
+    if (item.screenExempt) return null;
+    const kept = realScore(item.priorScores?.[career]) && (item.members.some(memberId => item.keepScores?.[memberId])
+      || Object.entries(item.priorVerdicts || {}).some(([memberId, verdict]) => !item.members.includes(memberId)
+        && verdict.state === 'scored' && !verdict.screenOnly && verdict.careerSnapshotId === career));
+    return kept ? null : `${career}\n${item.key}`;
+  };
   for (const group of groups.values()) {
     const list = [...group.items.values()];
     // A role screen the search already ran for one of these members applies to all of them: they share titles.
@@ -785,12 +898,15 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
       const stamp = members.map(memberId => item.memberOutcomes?.[memberId]?.roleScreen).find(value => value && typeof value === 'object');
       return { ...item.base, ...(stamp ? { roleScreen: stamp } : {}) };
     });
-    const judged = await deps.evaluate({ jobs, run: group.memberRun, streamId: list[0].item.streamId || streamId });
+    const judged = await deps.evaluate({ jobs, run: group.memberRun, streamId: list[0].item.streamId || streamId,
+      screen: fitScreen({ deps, jobs, careerSnapshotId: group.career, keys: list.map(({ item }) => screenKey(item, group.career)), memo: screenMemo }) });
+    const screenedAt = new Map((judged.screened || []).map(entry => [entry.index, entry.job]));
     const acceptedAt = new Map((judged.accepted || []).map(entry => [entry.index, entry.job]));
     const filteredAt = new Map((judged.filtered || []).map(entry => [entry.index, entry.job]));
     const wrongRole = new Set(judged.wrongRole || []);
     list.forEach(({ item, members }, index) => {
-      const judgedJob = acceptedAt.get(index) || filteredAt.get(index) || null;
+      const screenedJob = screenedAt.get(index) || null;
+      const judgedJob = screenedJob || acceptedAt.get(index) || filteredAt.get(index) || null;
       for (const memberId of members) {
         const verdict = {
           ...verdictBase(item, group.memberRun),
@@ -798,11 +914,15 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
           ...(judgedJob?.roleScreen ? { roleScreen: judgedJob.roleScreen } : (jobs[index].roleScreen ? { roleScreen: jobs[index].roleScreen } : {})),
         };
         item.verdicts[memberId] = verdict;
-        if (acceptedAt.has(index)) {
+        if (screenedJob) {
+          Object.assign(verdict, { state: 'scored', careerSnapshotId: group.career, screenOnly: true });
+          const { roleScreen: _roleScreen, ...score } = scoreFields(jobs[index], screenedJob);
+          item.scores[group.career] = { ...score, matchScore: screenedJob.matchScore, careerSnapshotId: group.career };
+        } else if (acceptedAt.has(index)) {
           if (!group.career) { Object.assign(verdict, { state: 'unscored', reason: 'no-career' }); continue; }
           verdict.careerSnapshotId = group.career;
           const prior = item.keepScores?.[memberId] ? item.scores[group.career] : null;
-          if (prior && Number.isFinite(Number(prior.matchScore))) { verdict.state = 'scored'; continue; }
+          if (realScore(prior)) { verdict.state = 'scored'; continue; }
           verdict.state = 'pending-score';
           if (!toScore.has(group.career)) toScore.set(group.career, new Map());
           const byKey = toScore.get(group.career);
@@ -835,6 +955,41 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
     }
   }
 
+  const buildRecord = (item) => {
+    restoreSeenRechecks(item);
+    // A card already on the Board is not taken away by a second look that came to no answer.
+    for (const memberId of item.members) {
+      const prior = item.priorVerdicts?.[memberId];
+      if (item.keepScores?.[memberId] && prior?.state === 'scored' && ['unscored', 'waiting'].includes(item.verdicts[memberId]?.state)) {
+        item.verdicts[memberId] = prior;
+      }
+    }
+    const verdicts = { ...(item.priorVerdicts || {}), ...item.verdicts };
+    const record = memberRowRecord({
+      key: item.key, streamId: item.streamId || streamId, runId: item.runId, mark: item.mark,
+      verdicts, scores: item.scores, base: item.base, order: item.memberOrder || [], connected: item.connected, priorTextCut: item.priorTextCut,
+    });
+    const bucket = record.state === 'dropped' && record.reason ? record.reason : (record.job?.screenOnly ? 'screened' : record.state);
+    counts[bucket] = (counts[bucket] || 0) + 1;
+    return record;
+  };
+
+  // Screened listings and preference rejections are final before scoring: save them now so an interrupted
+  // scoring call does not lose (and re-buy) those answers.
+  const earlyRecords = new Map();
+  const earlySaved = [];
+  if (toScore.size > 0 && typeof save === 'function') {
+    for (const item of work) {
+      const verdicts = Object.values(item.verdicts);
+      if (verdicts.length === 0 || !verdicts.every(verdict => verdict?.state === 'filtered' || verdict?.screenOnly)) continue;
+      if (item.wasShown || item.wasCard || item.keepScores) continue;
+      const record = buildRecord(item);
+      earlyRecords.set(item, record);
+      earlySaved.push(record);
+    }
+    if (earlySaved.length > 0) await save([...earlySaved]);
+  }
+
   for (const [career, byKey] of toScore) {
     const list = [...byKey.values()];
     const scored = await deps.score({ jobs: list.map(entry => entry.job), careerSnapshotId: career });
@@ -849,24 +1004,8 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
     });
   }
 
-  const rows = work.map((item) => {
-    restoreSeenRechecks(item);
-    // A card already on the Board is not taken away by a second look that came to no answer.
-    for (const memberId of item.members) {
-      const prior = item.priorVerdicts?.[memberId];
-      if (item.keepScores?.[memberId] && prior?.state === 'scored' && ['unscored', 'waiting'].includes(item.verdicts[memberId]?.state)) {
-        item.verdicts[memberId] = prior;
-      }
-    }
-    const verdicts = { ...(item.priorVerdicts || {}), ...item.verdicts };
-    const record = memberRowRecord({
-      key: item.key, streamId: item.streamId || streamId, runId: item.runId, mark: item.mark,
-      verdicts, scores: item.scores, base: item.base, order: item.memberOrder || [], connected: item.connected,
-    });
-    const bucket = record.state === 'dropped' && record.reason ? record.reason : record.state;
-    counts[bucket] = (counts[bucket] || 0) + 1;
-    return record;
-  });
+  const rows = work.map(item => earlyRecords.get(item) || buildRecord(item));
+  if (earlySaved.length > 0) rows.saved = earlySaved;
   if (judgedEntries.length > 0) rows.judged = judgedEntries;
   return rows;
 }
@@ -879,7 +1018,8 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
  */
 function restoreSeenRechecks(item) {
   if (!(item.rechecked?.size > 0)) return;
-  const firstLook = Object.fromEntries(Object.entries(item.verdicts).filter(([memberId]) => !item.rechecked.has(memberId)));
+  // A screened listing is kept by no member.
+  const firstLook = Object.fromEntries(Object.entries(item.verdicts).filter(([memberId, verdict]) => !item.rechecked.has(memberId) && !verdict.screenOnly));
   if (['scored', 'unscored'].includes(derivedBoardRowState(firstLook))) return;
   for (const [memberId, seenVerdict] of item.rechecked) item.verdicts[memberId] = seenVerdict;
 }
@@ -895,11 +1035,13 @@ function memberRowOutcome(verdicts, order, connected) {
   const considered = scope.length > 0 ? Object.fromEntries(scope.map(memberId => [memberId, verdicts[memberId]])) : verdicts;
   const state = derivedBoardRowState(considered);
   const ordered = [...new Set([...order, ...Object.keys(considered)])].filter(memberId => considered[memberId]);
-  return { state, originMemberId: ordered.find(memberId => considered[memberId].state === state) || ordered[0] };
+  const inState = ordered.filter(memberId => considered[memberId].state === state);
+  // A screen-only verdict is the origin only when no member has a real one in that state.
+  return { state, originMemberId: inState.find(memberId => !considered[memberId].screenOnly) || inState[0] || ordered[0] };
 }
 
 /** The row record saved for a Coordinator listing, from its members' verdicts. */
-function memberRowRecord({ key, streamId, runId, mark, verdicts, scores, base, order, connected }) {
+function memberRowRecord({ key, streamId, runId, mark, verdicts, scores, base, order, connected, priorTextCut = null }) {
   const { state, originMemberId } = memberRowOutcome(verdicts, order, connected);
   const origin = verdicts[originMemberId] || {};
   const roleScreens = Object.fromEntries(Object.entries(verdicts).filter(([, verdict]) => verdict.roleScreen).map(([memberId, verdict]) => [memberId, verdict.roleScreen]));
@@ -917,6 +1059,7 @@ function memberRowRecord({ key, streamId, runId, mark, verdicts, scores, base, o
     ...(origin.planKey ? { planKey: origin.planKey } : {}),
     verdicts, ...(kept ? { scores: kept } : {}), ...(originMemberId ? { originMemberId } : {}),
     ...(job ? { job } : {}),
+    ...(rowTextCut(job, priorTextCut) ? { textCut: rowTextCut(job, priorTextCut) } : {}),
   };
 }
 
@@ -961,6 +1104,8 @@ export function applyWithdraw({ row, streamId }) {
         : { ...verdict, state: 'dropped', reason: 'withdrawn', mark: null }]))
     : null;
   const next = { ...row, state: 'dropped', reason: 'withdrawn', mark: null, job: null, ...(verdicts ? { verdicts } : {}) };
+  // A screened row was never on screen: its stamp must not pass to a later real judgement.
+  if (row.job?.screenOnly) delete next.boardCommittedAt;
   const record = boardRowRecord(next);
   return { record, working: next };
 }
@@ -979,7 +1124,7 @@ function applyMemberOutcomes({ row, outcomes, connected, runId = null }) {
     let next = null;
     if (dropped) {
       if (prior?.state === 'dropped' && prior.reason === dropped && (!screen || JSON.stringify(prior.roleScreen) === JSON.stringify(screen))) continue;
-      const { preferenceAssessment: _assessment, ...kept } = prior || {};
+      const { preferenceAssessment: _assessment, screenOnly: _screenOnly, ...kept } = prior || {};
       const stamped = runId || prior?.runId || null;
       next = { ...kept, mark: prior?.mark || row.mark, streamId: prior?.streamId || row.streamId, state: 'dropped', reason: dropped,
         ...(stamped ? { runId: stamped } : {}), ...(dropped === 'settings' ? { settingsKey: outcome.drop } : {}), ...(screen ? { roleScreen: screen } : {}) };
@@ -992,7 +1137,7 @@ function applyMemberOutcomes({ row, outcomes, connected, runId = null }) {
   const base = boardWithoutScoreFields(row.job, row.scores);
   const record = memberRowRecord({
     key: row.key, streamId: row.streamId, runId: row.runId, mark: row.mark, verdicts, scores: row.scores || {},
-    base, order: Object.keys(row.verdicts), connected,
+    base, order: Object.keys(row.verdicts), connected, priorTextCut: row.textCut || null,
   });
   // A stub stands for the whole job BigQuery holds: the new origin's score, assessment and role screens go in
   // `bodyTrim.overlay`, which a restore puts over that job (boardBodyRestore.js), and the row stays a stub.
@@ -1042,7 +1187,7 @@ export function boardMemberStubRestoredJob(row, whole) {
  * but not scored because scoring failed. Each such member is a match tab on the card.
  */
 export function boardVerdictMatched(verdict) {
-  return verdict?.state === 'scored' || (verdict?.state === 'unscored' && verdict.reason === 'scoring-failed');
+  return (verdict?.state === 'scored' && !verdict.screenOnly) || (verdict?.state === 'unscored' && verdict.reason === 'scoring-failed');
 }
 
 /** Members a row passed (its card's match tabs), in the verdicts' order. */
@@ -1161,7 +1306,7 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
       const detail = details.get(held.key);
       const row = detail ? { ...held, verdicts: detail.verdicts, scores: detail.scores } : held;
       return members ? {
-      key: row.key, job: jobOf(row), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored', wasCard: boardRowWasCard(row),
+      key: row.key, job: jobOf(row), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored', wasCard: boardRowWasCard(row), screenExempt: boardRowScreenExempt(row),
       // Held by the Board already: its own earlier history is not a reason to drop it.
       held: true,
       members,
@@ -1173,8 +1318,8 @@ export async function runBoardReevaluationStep({ state, select, deletedKeys = []
       priorScores: row.scores || null,
       keepScores: keepScores ? Object.fromEntries(members.filter(memberId => row.verdicts[memberId]?.state === 'scored').map(memberId => [memberId, true])) : null,
     } : {
-      key: row.key, job: stripJudgement(jobOf(row)), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored', wasCard: boardRowWasCard(row),
-      ...(keepScores && row.state === 'scored' ? { keepScore: jobOf(row) } : {}) };
+      key: row.key, job: stripJudgement(jobOf(row)), mark: row.mark, runId: row.runId, streamId: row.streamId || '', wasShown: row.state === 'scored', wasCard: boardRowWasCard(row), screenExempt: boardRowScreenExempt(row),
+      ...(keepScores && row.state === 'scored' && !row.job?.screenOnly ? { keepScore: jobOf(row) } : {}) };
     }),
     listingsPerBatch, batchesAtOnce, save, counts, insights, isDeleted: createBoardDeletedMatcher(deletedKeys), careerSnapshotId, deps,
     runFor: (runId, streamId) => state.runs.get(runKey(streamId, runId)) || {},
@@ -1197,7 +1342,8 @@ function retrimmedRecord(record, trim) {
   if (trim.bodyTrim.stub === true) return record;
   if (!['filtered', 'scored'].includes(record.state) || boardRowIsShown(record) || !boardSameBody(record.job, trim.body)) return record;
   const { unavailable: _unavailable, ...bodyTrim } = trim.bodyTrim;
-  return { ...record, job: boardTrimmedJob(record.job, bodyTrim) };
+  const textCut = boardTextCutOf(record.job) || record.textCut;
+  return { ...record, ...(textCut ? { textCut } : {}), job: boardTrimmedJob(record.job, bodyTrim) };
 }
 
 /** One member's verdict on a row, shaped like a row for the selectors. */
@@ -1216,6 +1362,6 @@ export function memberVerdictRow(row, verdict) {
 // preference verdict must not be read as the new one.
 function stripJudgement(job) {
   if (!job || typeof job !== 'object') return job;
-  const { preferenceAssessment: _preference, ...rest } = job;
+  const { preferenceAssessment: _preference, ...rest } = withoutScreenScore(job);
   return rest;
 }

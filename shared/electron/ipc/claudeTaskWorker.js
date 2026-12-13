@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { logger } from '../logger.js';
-import { claudeTaskWaitLogLines } from './claudeTaskWorkerDiagnostics.js';
+import { claudeTaskWaitLogLines, noteClaudeUsageForReport } from './claudeTaskWorkerDiagnostics.js';
 import { claudeChildEnv, resolveClaudeBinary } from './claudeCli.js';
 import {
   addClaudeAccount, cancelClaudeAccountLogin, listClaudeAccounts, listClaudeAccountsCached,
@@ -77,6 +77,17 @@ export function claudeTaskIdleLimitMs(profile) {
   return profile.effort === 'low' || profile.effort === 'medium' ? IDLE_LIMIT_QUICK_MS : IDLE_LIMIT_DEEP_MS;
 }
 const RESEARCH_MAX_TURNS = 16;
+
+/**
+ * Prompt caching per call. A call with tools runs several turns that each re-read the whole prompt,
+ * so it caches, at the 5-minute write price (the CLI may otherwise write the 1-hour cache at twice
+ * the input price). A single-turn call with a shared prefix keeps the CLI's default. Any other
+ * single-turn call would pay the write with nothing to read it, so caching is off.
+ */
+function claudeTaskStageEnv(env, { tools, systemAppend }) {
+  if (tools) return { ...env, FORCE_PROMPT_CACHING_5M: '1' };
+  return systemAppend ? env : { ...env, DISABLE_PROMPT_CACHING: '1' };
+}
 const IMAGE_MAX_EDGE = 1568;
 const ACTIVITY_NOTIFY_MS = 500;
 // A Parallel web task waits for a limit to pass: its search has no fallback.
@@ -510,7 +521,7 @@ export function createClaudeTaskWorker({
     claudeAttempts.add(entry.requestId);
     const key = searchKind.usesParallel ? await parallelKeyForTask() : '';
     const claudeCall = () => runStage({
-      ...stage, ...cached, env: cached.systemAppend ? stage.env : { ...stage.env, DISABLE_PROMPT_CACHING: '1' },
+      ...stage, ...cached, env: claudeTaskStageEnv(stage.env, { tools: profile.tools, systemAppend: cached.systemAppend }),
       pageImages, signal: controller.signal,
       onActivity: event => activity.event(entry.requestId, event),
       model: profile.model, effort: profile.effort, persistSession: false,
@@ -714,6 +725,8 @@ export function startClaudeTaskWorker({ userData, nativeImage = null, getAllWind
     recordUsage: (row) => {
       // Counted for the run telemetry row of a scrape running now (counts only).
       noteAiUsageForRunTelemetry(row);
+      // In-memory per-task totals for the bug report's AI Usage section (numbers only).
+      noteClaudeUsageForReport(row);
       // BigQuery-only while the mirror runs; the local log is the fallback when it is off.
       if (isBigQueryMirrorActive()) mirrorAiUsageRow(row);
       else if (usageFile) void fs.promises.appendFile(usageFile, `${JSON.stringify(row)}\n`, { mode: 0o600 }).catch(() => {});

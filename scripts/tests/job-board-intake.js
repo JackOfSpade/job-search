@@ -6,6 +6,9 @@ import { appendJobListingStreamRecords, measureJobListingStreamBacklog, readJobL
 import { createListingStreamEmitter as createQueuedListingStreamEmitter } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
 import {
   appendBoardListingRecords,
+  __dropBoardListingStateForTests,
+  boardRowRecord,
+  boardTextCutOf,
   boardListingMark,
   boardListingStorePath,
   compactBoardListingStore,
@@ -21,7 +24,8 @@ import { boardIntakeBacklogTerm, boardIntakeExtraTerms, boardIntakeReadRate } fr
 import { configureSharedAppDataRoot } from '../../shared/electron/ipc/sharedAppData.js';
 import { getScopedJobsTelemetry } from '../../shared/electron/ipc/jobs/state.js';
 import { logger } from '../../shared/electron/logger.js';
-import { BOARD_INTAKE_LISTINGS_PER_STEP, boardFailedStrictPreferences, boardTruncatedListingCopy, boardRowJudgedByOtherPlan, boardRowMatchedMembers, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
+import { BOARD_INTAKE_LISTINGS_PER_STEP, boardFailedStrictPreferences, boardTruncatedListingCopy, boardRowJudgedByOtherPlan, boardRowMatchedMembers, applyWithdraw, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
+import { runBoardPreferenceOverrideStage } from '../../apps/job-board/src/nodes/jobboard/jobBoardPreferenceOverrideStage.js';
 import { addBoardDeletedJobKeys, jobAndVariantKeys } from '../../shared/src/utils/jobListingIdentity.js';
 import {
   addFilteredRules, boardIntakeHistoryWith, boardStepStreamBytes, classifyRefusedBoardRow, markedSteps, measureBoardStreamBacklog, registerBoardIntakeHandlers,
@@ -44,6 +48,8 @@ const landing = emitter => new Proxy(emitter, {
 const createListingStreamEmitter = options => landing(createQueuedListingStreamEmitter(options));
 
 const T0 = Date.UTC(2026, 10, 23, 12, 0, 0);
+// Writes listing records straight into the stream, as the Search's late copies land (the emitter itself skips unchanged ones).
+const rawUpdate = (b, jobs) => appendJobListingStreamRecords(b.streamRoot, 'search-1', jobs.map(j => ({ type: 'listing', runId: 'run-1', sourceId: 'dice', job: j })), { now: T0 + 1000 });
 const CAREER = 'c'.repeat(64);
 const LONG = 'Builds customer-facing product features end to end. '.repeat(12);
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'job-board-intake-test-'));
@@ -53,10 +59,10 @@ const job = (n, extra = {}) => ({
 });
 
 /** A Board over real stream and store files, with plain functions standing in for AI and history. */
-function board(dir, { seen = [], applied = [], filteredTitles = [], wrongRoleTitles = [], unjudgedTitles = [], failScoreTitles = [] } = {}) {
+function board(dir, { seen = [], applied = [], filteredTitles = [], wrongRoleTitles = [], unjudgedTitles = [], failScoreTitles = [], screenedTitles = [] } = {}) {
   const streamRoot = path.join(dir, 'streams');
   const storePath = boardListingStorePath(path.join(dir, 'canvas.json'), 'board-1');
-  const calls = { evaluate: [], score: [], saves: 0 };
+  const calls = { evaluate: [], score: [], screen: [], preference: [], saves: 0 };
   let clock = T0;
   let failSave = false;
   const deps = {
@@ -69,18 +75,26 @@ function board(dir, { seen = [], applied = [], filteredTitles = [], wrongRoleTit
     }),
     hasDescription: j => String(j.snippet || '').length >= 200,
     filterLanguage: jobs => jobs.filter(j => j.language !== 'fr'),
-    evaluate: async ({ jobs, run }) => {
+    screen: async ({ jobs, careerSnapshotId }) => {
+      calls.screen.push({ titles: jobs.map(j => j.title), careerSnapshotId });
+      return jobs.map(j => (screenedTitles.includes(j.title)
+        ? { ...j, matchScore: 20, reasoning: '', screenOnly: true, scoreScreen: { score: 20, cutoff: 40 }, careerSnapshotId } : null));
+    },
+    evaluate: async ({ jobs, run, screen }) => {
       calls.evaluate.push({ titles: jobs.map(j => j.title), plan: run.jobPreferences || '' });
+      // As the real one does: the fit screen runs after the title check, before the preference check.
+      const screenedAt = screen ? await screen(jobs.map((_j, at) => at).filter(at => !wrongRoleTitles.includes(jobs[at].title))) : new Map();
+      calls.preference.push(...jobs.filter((j, at) => !screenedAt.has(at) && !wrongRoleTitles.includes(j.title)).map(j => j.title));
       const accepted = [];
       const filtered = [];
       const wrongRole = [];
       jobs.forEach((j, index) => {
         if (wrongRoleTitles.includes(j.title)) { wrongRole.push(index); return; }
-        if (unjudgedTitles.includes(j.title)) return;
+        if (unjudgedTitles.includes(j.title) || screenedAt.has(index)) return;
         const judged = { ...j, roleScreen: { outcome: 'match' }, preferenceAssessment: { status: filteredTitles.includes(j.title) ? 'filtered' : 'accepted' } };
         (filteredTitles.includes(j.title) ? filtered : accepted).push({ index, job: judged });
       });
-      return { accepted, filtered, wrongRole };
+      return { accepted, filtered, wrongRole, screened: [...screenedAt].map(([index, job]) => ({ index, job })) };
     },
     score: async ({ jobs, careerSnapshotId }) => {
       calls.score.push({ titles: jobs.map(j => j.title), careerSnapshotId });
@@ -106,6 +120,89 @@ function board(dir, { seen = [], applied = [], filteredTitles = [], wrongRoleTit
 }
 
 export default [
+  {
+    name: 'board intake: a later same-step record naming only member A does not drop the candidate pending for member B',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir);
+        const runOf = ids => ({ careerSnapshotId: CAREER, members: Object.fromEntries(ids.map(id => [id, { jobPreferences: id.toLowerCase(), jobPreferencePlan: { titles: ['Engineer'] }, careerSnapshotId: CAREER }])) });
+        const append = (records, offset) => appendJobListingStreamRecords(b.streamRoot, 'coord-1', records, { now: T0 + offset });
+        const listing = (j, members, runId = 'run-c') => ({ type: 'listing', runId, sourceId: 'indeed', job: j, members });
+        await append([{ type: 'status', code: 'run-started', runId: 'run-c', run: runOf(['A']) }, listing(job(1), { A: {} })], 0);
+        await b.step({ streamIds: ['coord-1'] });
+        assert.deepEqual(b.calls.evaluate.map(c => c.plan), ['a']);
+        // Content changed for A and B (a candidate pending for both), then the original content again, naming only A.
+        await append([
+          { type: 'status', code: 'run-started', runId: 'run-d', run: runOf(['A', 'B']) },
+          listing(job(1, { snippet: `${LONG} Updated.` }), { A: {}, B: {} }, 'run-d'),
+          listing(job(1), { A: {} }, 'run-d'),
+        ], 5);
+        for (let i = 0; i < 10; i += 1) { if ((await b.step({ streamIds: ['coord-1'] })).done) break; }
+        assert.ok(b.calls.evaluate.some(c => c.plan === 'b'), 'member B is still judged');
+        const stored = [...(await loadBoardListingState(b.storePath)).rows.values()][0];
+        assert.ok(stored.verdicts?.B, 'the stored row carries a verdict for B');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: a preference rejection is saved before scoring and is not checked again after a failed scoring call',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir, { filteredTitles: ['Engineer 2'] });
+        const run = { careerSnapshotId: CAREER, members: { A: { jobPreferences: 'a', jobPreferencePlan: { titles: ['Engineer'] }, careerSnapshotId: CAREER } } };
+        await appendJobListingStreamRecords(b.streamRoot, 'coord-1', [
+          { type: 'status', code: 'run-started', runId: 'run-c', run },
+          { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(1), members: { A: {} } },
+          { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(2), members: { A: {} } },
+        ], { now: T0 });
+        const realScore = b.deps.score;
+        b.deps.score = async () => { throw new Error('quit during scoring'); };
+        await assert.rejects(() => b.step({ streamIds: ['coord-1'] }), /quit during scoring/);
+        const stored = [...(await loadBoardListingState(b.storePath)).rows.values()];
+        assert.deepEqual(stored.map(r => [r.job?.title, r.state]), [['Engineer 2', 'filtered']], 'only the rejected row is stored');
+        b.deps.score = realScore;
+        const evaluatedBefore = b.calls.evaluate.length;
+        await b.drain({ streamIds: ['coord-1'] });
+        const again = b.calls.evaluate.slice(evaluatedBefore).flatMap(c => c.titles);
+        assert.deepEqual(again, ['Engineer 1'], 'the rejected listing is not sent to evaluate again; the accepted one is');
+        assert.deepEqual(await b.rows(), { 'Engineer 1': 'scored', 'Engineer 2': 'filtered' });
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: on success each row of a member batch is saved exactly once',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir, { filteredTitles: ['Engineer 2'] });
+        const run = { careerSnapshotId: CAREER, members: { A: { jobPreferences: 'a', jobPreferencePlan: { titles: ['Engineer'] }, careerSnapshotId: CAREER } } };
+        await appendJobListingStreamRecords(b.streamRoot, 'coord-1', [
+          { type: 'status', code: 'run-started', runId: 'run-c', run },
+          { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(1), members: { A: {} } },
+          { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(2), members: { A: {} } },
+        ], { now: T0 });
+        const saved = [];
+        const innerSave = b.deps.save;
+        b.deps.save = async (records) => { saved.push(...records.filter(r => r.t === 'row').map(r => r.key)); return innerSave(records); };
+        await b.drain({ streamIds: ['coord-1'] });
+        assert.equal(saved.length, 2);
+        assert.equal(new Set(saved).size, 2, 'no key is saved twice');
+        assert.deepEqual(await b.rows(), { 'Engineer 1': 'scored', 'Engineer 2': 'filtered' });
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: a stream record with no contentHash still matches a researched held row; a different hash does not',
+    run: () => {
+      const held = job(1, { description: LONG, snippet: LONG, officialPosting: { contentHash: 'a'.repeat(64) } });
+      const cut = job(1, { description: `${LONG.slice(0, 200)}…`, snippet: '' });
+      assert.equal(boardTruncatedListingCopy(cut, held), true);
+      assert.equal(boardTruncatedListingCopy({ ...cut, officialPosting: { contentHash: 'a'.repeat(64) } }, held), true);
+      assert.equal(boardTruncatedListingCopy({ ...cut, officialPosting: { contentHash: 'b'.repeat(64) } }, held), false);
+    },
+  },
   {
     name: 'board intake: listings are judged and scored as they arrive, each by the search that found it',
     async run() {
@@ -679,6 +776,150 @@ export default [
   },
 
   {
+    name: 'board intake: a preview of a stubbed row with textCut, or a liveness-only change, is not judged; closed and real edits are',
+    async run() {
+      const dir = tempDir();
+      try {
+        const FULL = LONG.repeat(2);
+        const pending = { verdict: 'pending', basis: 'neither', board: 'dice' };
+        const b = board(dir);
+        const search = b.emitter();
+        await search.runStarted({ careerSnapshotId: CAREER });
+        await search.page({ sourceId: 'dice', queryIndex: 0, page: 1, jobs: [job(1, { description: FULL, snippet: FULL, listingLiveness: pending })] });
+        await b.drain();
+        assert.equal(b.calls.evaluate.length, 1);
+        const stored = [...(await loadBoardListingState(b.storePath)).rows.values()][0];
+        const wholeCut = boardTextCutOf(job(1, { description: FULL }));
+        assert.equal(wholeCut.chars, FULL.replace(/\s+/gu, ' ').trim().length);
+        assert.equal(stored.textCut, undefined, 'a whole row has no textCut');
+        // Stub the row (the text is now only in BigQuery); the signature of the whole text is stored and survives a reload.
+        await appendBoardListingRecords(b.storePath, [boardRowRecord({
+          ...stored, textCut: boardTextCutOf(stored.job), job: { title: stored.job.title, company: stored.job.company, location: stored.job.location, matchScore: 80, bodyTrim: { v: 1, stub: true, from: { kind: 'board' } } },
+        })], { now: T0 + 5000 });
+        __dropBoardListingStateForTests(b.storePath);
+        const stub = [...(await loadBoardListingState(b.storePath)).rows.values()][0];
+        assert.deepEqual(stub.textCut, wholeCut, 'textCut persists through serialization and reload');
+        assert.equal(stub.job.bodyTrim.stub, true);
+        // A preview without liveness (pending vs absent), 500 characters: not judged, row unchanged.
+        await rawUpdate(b, [job(1, { description: FULL.slice(0, 500), snippet: FULL.slice(0, 500) })]);
+        await b.drain();
+        assert.equal(b.calls.evaluate.length, 1, 'no judging of the preview');
+        assert.equal(b.calls.score.length, 1);
+        assert.equal(JSON.stringify([...(await loadBoardListingState(b.storePath)).rows.values()][0]), JSON.stringify(stub), 'the row is unchanged');
+        // A real edit is judged again.
+        const other = 'Completely different duties for this role. '.repeat(20);
+        await rawUpdate(b, [job(1, { description: other, snippet: other })]);
+        await b.drain();
+        assert.equal(b.calls.evaluate.length, 2);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: only a closed liveness verdict is a change',
+    async run() {
+      const dir = tempDir();
+      try {
+        const FULL = LONG.repeat(2);
+        const b = board(dir);
+        const search = b.emitter();
+        await search.runStarted({ careerSnapshotId: CAREER });
+        const base = { description: FULL, snippet: FULL };
+        await search.page({ sourceId: 'dice', queryIndex: 0, page: 1, jobs: [job(1, { ...base, listingLiveness: { verdict: 'pending', basis: 'neither', board: 'dice' } })] });
+        await b.drain();
+        assert.equal(b.calls.evaluate.length, 1);
+        const before = [...(await loadBoardListingState(b.storePath)).rows.values()][0];
+        await rawUpdate(b, [job(1, base)]);
+        await b.drain();
+        assert.equal(b.calls.evaluate.length, 1, 'pending to absent is not a change');
+        await rawUpdate(b, [job(1, { ...base, listingLiveness: { verdict: 'unknown', board: 'dice' } })]);
+        await b.drain();
+        assert.equal(b.calls.evaluate.length, 1, 'pending to unknown is not a change');
+        assert.equal([...(await loadBoardListingState(b.storePath)).rows.values()][0].mark, before.mark, 'the stored mark is as before');
+        await rawUpdate(b, [job(1, { ...base, listingLiveness: { verdict: 'closed', board: 'dice' } })]);
+        await b.drain();
+        assert.equal(b.calls.evaluate.length, 2, 'becoming closed is judged again');
+        // Cut copies: only closed differs.
+        const held = job(1, { ...base, listingLiveness: { verdict: 'pending' } });
+        const cut = job(1, { description: FULL.slice(0, 400), snippet: '' });
+        assert.equal(boardTruncatedListingCopy(cut, held), true);
+        assert.equal(boardTruncatedListingCopy({ ...cut, listingLiveness: { verdict: 'closed' } }, held), false);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake: previews drop runs of repeated characters and still match, with the text or a stub signature',
+    run() {
+      const body = LONG.repeat(2);
+      const full = `Platform Engineer III, you will ship. AI Engineer !!! ${body}`;
+      const preview = `Platform Engineer , you will ship. AI Engineer ${body}`.slice(0, 500);
+      const held = job(1, { description: full, snippet: full });
+      const incoming = job(1, { description: preview, snippet: '' });
+      assert.equal(boardTruncatedListingCopy(incoming, held), true, 'III and !!! runs are ignored');
+      assert.equal(boardTruncatedListingCopy(job(1, { description: preview.replace('ship', 'sail'), snippet: '' }), held), false);
+      const textCut = boardTextCutOf(held);
+      const stub = { title: held.title, company: held.company, location: held.location, bodyTrim: { v: 1, stub: true, from: { kind: 'board' } } };
+      assert.equal(boardTruncatedListingCopy(incoming, stub, textCut), true);
+      assert.equal(boardTruncatedListingCopy(incoming, stub, null), false, 'without a signature it is judged as before');
+      assert.equal(boardTruncatedListingCopy(job(1, { description: preview.slice(0, 200), snippet: '' }), stub, textCut), false, 'under 300 characters');
+      assert.equal(boardTruncatedListingCopy(job(1, { description: full.slice(0, Math.ceil(full.length * 0.8)), snippet: '' }), stub, textCut), false, 'more than half the length');
+    },
+  },
+  {
+    name: 'board intake: a preview and the full copy in one step cost no judging for a stored unchanged job (solo and Coordinator)',
+    async run() {
+      const dir = tempDir();
+      const dir2 = tempDir();
+      try {
+        const FULL = LONG.repeat(2);
+        const stubOf = row => ({ title: row.job.title, company: row.job.company, location: row.job.location, matchScore: 80, bodyTrim: { v: 1, stub: true, from: { kind: 'board' } } });
+        const fullJob = job(1, { description: FULL, snippet: FULL, listingLiveness: { verdict: 'pending', basis: 'neither', board: 'dice' } });
+        const previewJob = job(1, { description: FULL.slice(0, 500), snippet: FULL.slice(0, 500) });
+        // Solo: judge once, then move the row to a fresh Board as a stub without a signature.
+        const first = board(dir);
+        const search = first.emitter();
+        await search.runStarted({ careerSnapshotId: CAREER });
+        await search.page({ sourceId: 'dice', queryIndex: 0, page: 1, jobs: [fullJob] });
+        await first.drain();
+        const row = [...(await loadBoardListingState(first.storePath)).rows.values()][0];
+        const b = board(dir2);
+        await appendBoardListingRecords(b.storePath, [{ ...boardRowRecord({ ...row, textCut: null, job: stubOf(row) }), runId: 'run-1' }], { now: T0 + 1 });
+        assert.equal((await loadBoardListingState(b.storePath)).rows.get(row.key).textCut, undefined);
+        const s2 = b.emitter();
+        await s2.runStarted({ careerSnapshotId: CAREER });
+        await rawUpdate(b, [previewJob, fullJob]);
+        const result = await b.step();
+        assert.equal(b.calls.evaluate.length, 0, 'solo: no judge call');
+        assert.equal(b.calls.score.length, 0);
+        assert.equal(result.counts.scored, 0);
+        assert.equal((await loadBoardListingState(b.storePath)).rows.get(row.key).mark, row.mark);
+        // Coordinator members.
+        const run = { careerSnapshotId: CAREER, members: { A: { jobPreferences: 'a', jobPreferencePlan: { titles: ['Engineer'] }, careerSnapshotId: CAREER } } };
+        const c0 = board(`${dir}-c0`);
+        fs.mkdirSync(`${dir}-c0`, { recursive: true });
+        await appendJobListingStreamRecords(c0.streamRoot, 'coord-1', [
+          { type: 'status', code: 'run-started', runId: 'run-c', run },
+          { type: 'listing', runId: 'run-c', sourceId: 'dice', job: fullJob, members: { A: {} } },
+        ], { now: T0 });
+        await runBoardIntakeStep({ streamIds: ['coord-1'], state: await loadBoardListingState(c0.storePath), deps: c0.deps });
+        assert.equal(c0.calls.evaluate.length, 1);
+        const crow = [...(await loadBoardListingState(c0.storePath)).rows.values()][0];
+        const c = board(`${dir}-c`);
+        fs.mkdirSync(`${dir}-c`, { recursive: true });
+        await appendBoardListingRecords(c.storePath, [boardRowRecord({ ...crow, textCut: null, job: stubOf(crow) })], { now: T0 + 1 });
+        await appendJobListingStreamRecords(c.streamRoot, 'coord-1', [
+          { type: 'status', code: 'run-started', runId: 'run-c', run },
+          { type: 'listing', runId: 'run-c', sourceId: 'dice', job: previewJob, members: { A: {} } },
+          { type: 'listing', runId: 'run-c', sourceId: 'dice', job: fullJob, members: { A: {} } },
+        ], { now: T0 });
+        await runBoardIntakeStep({ streamIds: ['coord-1'], state: await loadBoardListingState(c.storePath), deps: c.deps });
+        assert.equal(c.calls.evaluate.length, 0, 'Coordinator: no judge call');
+        assert.equal(c.calls.score.length, 0);
+        fs.rmSync(`${dir}-c0`, { recursive: true, force: true });
+        fs.rmSync(`${dir}-c`, { recursive: true, force: true });
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(dir2, { recursive: true, force: true }); }
+    },
+  },
+  {
     name: 'board intake: a Coordinator listing is judged once per member group and scored once per career snapshot',
     async run() {
       const dir = tempDir();
@@ -1186,6 +1427,294 @@ export default [
         configureSharedAppDataRoot(null);
         fs.rmSync(dir, { recursive: true, force: true });
       }
+    },
+  },
+  {
+    name: 'board intake screen: a screened listing gets neither the preference check nor scoring, is stored hidden, and keeps its mark on reload and compaction',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir, { screenedTitles: ['Engineer 2'] });
+        const emitter = b.emitter();
+        await emitter.runStarted({ careerSnapshotId: CAREER });
+        await emitter.page({ sourceId: 'indeed', jobs: [job(1), job(2)] });
+        const result = await b.drain();
+        assert.deepEqual(b.calls.preference, ['Engineer 1']);
+        assert.deepEqual(b.calls.score.map(call => call.titles), [['Engineer 1']]);
+        assert.equal(result.counts.screened, 1);
+        assert.equal(result.counts.scored, 1);
+        assert.equal(result.counts.filtered, 0);
+        const marker = async () => {
+          const row = [...(await loadBoardListingState(b.storePath)).rows.values()].find(r => r.job.title === 'Engineer 2');
+          return [row.state, row.job.screenOnly, row.job.matchScore, row.job.preferenceAssessment];
+        };
+        assert.deepEqual(await marker(), ['scored', true, 20, undefined]);
+        await compactBoardListingStore(b.storePath, { now: T0 + 50, minRecords: 1, ratio: 0 });
+        __dropBoardListingStateForTests(b.storePath);
+        assert.deepEqual(await marker(), ['scored', true, 20, undefined]);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake screen: hidden rows judged again are screened; cards and kept scores are not; no career data, no screen',
+    async run() {
+      const dir = tempDir();
+      try {
+        const screened = [];
+        const b = board(dir, { screenedTitles: screened });
+        const inner = b.deps.score;
+        b.deps.score = async args => (await inner(args)).map(row => (row.title === 'Engineer 2' ? { ...row, matchScore: 55 } : row));
+        const emitter = b.emitter();
+        await emitter.runStarted({ careerSnapshotId: CAREER });
+        await emitter.page({ sourceId: 'indeed', jobs: [job(1), job(2)] });
+        await b.drain();
+        screened.push('Engineer 1', 'Engineer 2');
+        // Changed text: the card (80) is not screened, the hidden scored row (55) is.
+        await emitter.page({ sourceId: 'indeed', jobs: [job(1, { snippet: `${LONG} Changed.` }), job(2, { snippet: `${LONG} Changed.` })] });
+        await b.drain();
+        assert.deepEqual(b.calls.screen.at(-1).titles, ['Engineer 2']);
+        assert.deepEqual(b.calls.preference.slice(2), ['Engineer 1']);
+        const state = await loadBoardListingState(b.storePath);
+        assert.deepEqual([...state.rows.values()].map(r => [r.job.title, r.job.screenOnly || false]), [['Engineer 1', false], ['Engineer 2', true]]);
+        // A career change: the former card's score keeps it unscreened, the screened row is screened again.
+        const before = b.calls.screen.length;
+        await runBoardReevaluationStep({ state, select: () => true, careerSnapshotId: 'd'.repeat(64), keepScores: false, deps: b.deps });
+        assert.deepEqual(b.calls.screen.slice(before), [{ titles: ['Engineer 2'], careerSnapshotId: 'd'.repeat(64) }]);
+        // Kept score on the same career: never screened.
+        const kept = b.calls.screen.length;
+        await runBoardReevaluationStep({ state: await loadBoardListingState(b.storePath), select: row => row.job.title === 'Engineer 1', keepScores: true, deps: b.deps });
+        assert.equal(b.calls.screen.length, kept);
+
+        const bare = board(tempDir(), { screenedTitles: ['Engineer 1'] });
+        await bare.emitter().page({ sourceId: 'indeed', jobs: [job(1)] });
+        await bare.drain();
+        assert.equal(bare.calls.screen.length, 0);
+        assert.deepEqual(bare.calls.preference, ['Engineer 1']);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake screen: a hidden row already in seen history is judged again after it was screened, not dropped as seen',
+    async run() {
+      const dir = tempDir();
+      try {
+        const seen = [];
+        const screened = [];
+        const b = board(dir, { seen, screenedTitles: screened });
+        const scores = [55, 90];
+        b.deps.score = async ({ jobs, careerSnapshotId }) => jobs.map(j => ({ ...j, matchScore: scores.shift(), careerSnapshotId }));
+        const emitter = b.emitter();
+        await emitter.runStarted({ careerSnapshotId: CAREER });
+        const send = async (extra) => { await emitter.page({ sourceId: 'indeed', jobs: [job(1, extra)] }); await b.drain(); };
+        await send({});
+        seen.push('Engineer 1'); // its hidden key was recorded
+        screened.push('Engineer 1');
+        await send({ snippet: `${LONG} Cut.` });
+        screened.length = 0;
+        await send({ snippet: `${LONG} Improved.` });
+        const row = [...(await loadBoardListingState(b.storePath)).rows.values()][0];
+        assert.deepEqual([row.state, row.reason, row.job.matchScore], ['scored', null, 90]);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake screen: a former card saved without a score (failed re-score, or ruled out) is still never screened, also after compaction',
+    async run() {
+      const dir = tempDir();
+      try {
+        const screened = [];
+        const failing = [];
+        const ruledOut = [];
+        const b = board(dir, { screenedTitles: screened, failScoreTitles: failing, filteredTitles: ruledOut });
+        const emitter = b.emitter();
+        await emitter.runStarted({ careerSnapshotId: CAREER });
+        const send = async (text) => { await emitter.page({ sourceId: 'indeed', jobs: [1, 2].map(n => job(n, { snippet: `${LONG}${text}` })) }); await b.drain(); };
+        await send('');
+        screened.push('Engineer 1', 'Engineer 2');
+        failing.push('Engineer 1');
+        ruledOut.push('Engineer 2');
+        await send(' Changed.');
+        assert.deepEqual(await b.rows(), { 'Engineer 1': 'unscored:scoring-failed', 'Engineer 2': 'filtered' });
+        const liveBytes = (await loadBoardListingState(b.storePath)).liveBytes;
+        await compactBoardListingStore(b.storePath, { now: T0 + 50, minRecords: 1, ratio: 0 });
+        __dropBoardListingStateForTests(b.storePath);
+        const reloaded = await loadBoardListingState(b.storePath);
+        assert.deepEqual([...reloaded.rows.values()].map(r => r.formerCard), [true, true]);
+        assert.equal(reloaded.liveBytes, liveBytes);
+        failing.length = 0;
+        ruledOut.length = 0;
+        await runBoardReevaluationStep({ state: reloaded, select: row => row.state === 'unscored', deps: b.deps });
+        await send(' Changed again.');
+        assert.equal(b.calls.screen.length, 1, 'only the first look, before either was a card');
+        assert.deepEqual(await b.rows(), { 'Engineer 1': 'scored', 'Engineer 2': 'scored' });
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: "board intake screen: a screened row's shown stamp does not follow its next judgement",
+    async run() {
+      const dir = tempDir();
+      try {
+        const storePath = boardListingStorePath(path.join(dir, 'canvas.json'), 'board-1');
+        const row = extra => ({ t: 'row', key: 'k', streamId: 'coord-1', runId: 'r', state: 'scored', mark: 'm', job: { title: 'T', matchScore: 20, ...extra } });
+        await appendBoardListingRecords(storePath, [{ ...row({ screenOnly: true }), boardCommittedAt: T0 }], { now: T0 });
+        await appendBoardListingRecords(storePath, [row({ screenOnly: true })], { now: T0 + 1 });
+        assert.equal((await loadBoardListingState(storePath)).rows.get('k').boardCommittedAt, T0);
+        await appendBoardListingRecords(storePath, [row({ matchScore: 55 })], { now: T0 + 2 });
+        assert.equal((await loadBoardListingState(storePath)).rows.get('k').boardCommittedAt, undefined);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: "board intake screen: withdrawing a screened row drops its shown stamp, a real card's stamp stays",
+    run: () => {
+      const row = job => ({ key: 'k', streamId: 'coord-1', runId: 'r', state: 'scored', mark: 'm', job, boardCommittedAt: T0 });
+      const screened = applyWithdraw({ row: row({ title: 'T', matchScore: 20, screenOnly: true }), streamId: 'coord-1' });
+      assert.equal(screened.record.boardCommittedAt, undefined);
+      assert.equal(screened.working.boardCommittedAt, undefined);
+      assert.equal(applyWithdraw({ row: row({ title: 'T', matchScore: 80 }), streamId: 'coord-1' }).record.boardCommittedAt, T0);
+    },
+  },
+  {
+    name: 'board intake screen: Coordinator members that differ only in preferences share one screen, and a screen verdict is no match, tab or origin',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir, { screenedTitles: ['Engineer 2'] });
+        const member = prefs => ({ jobPreferences: prefs, jobPreferencePlan: { titles: ['Engineer'] }, careerSnapshotId: CAREER });
+        await appendJobListingStreamRecords(b.streamRoot, 'coord-1', [
+          { type: 'status', code: 'run-started', runId: 'run-c', run: { careerSnapshotId: CAREER, members: { A: member('a'), B: member('b') } } },
+          ...[1, 2].map(n => ({ type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(n), members: { A: {}, B: {} } })),
+        ], { now: T0 });
+        const saves = [];
+        const innerSave = b.deps.save;
+        b.deps.save = async (records) => { saves.push(records.filter(r => r.t === 'row').map(r => r.job?.title)); return innerSave(records); };
+        const result = await b.drain({ streamIds: ['coord-1'] });
+        assert.deepEqual(b.calls.screen, [{ titles: ['Engineer 1', 'Engineer 2'], careerSnapshotId: CAREER }]);
+        assert.deepEqual(b.calls.preference, ['Engineer 1', 'Engineer 1'], 'once per member group, never the screened one');
+        assert.deepEqual(b.calls.score.map(call => call.titles), [['Engineer 1']]);
+        assert.deepEqual(saves.find(rows => rows.length > 0), ['Engineer 2'], 'the screened row is saved before scoring');
+        assert.equal(result.counts.screened, 1);
+        const row = [...(await loadBoardListingState(b.storePath)).rows.values()].find(r => r.job.title === 'Engineer 2');
+        __dropBoardListingStateForTests(b.storePath);
+        const reloaded = (await loadBoardListingState(b.storePath)).rows.get(row.key);
+        assert.deepEqual(Object.values(reloaded.verdicts).map(v => [v.state, v.screenOnly, v.preferenceAssessment]), [['scored', true, undefined], ['scored', true, undefined]]);
+        assert.equal(reloaded.scores[CAREER].screenOnly, true);
+        assert.equal(reloaded.job.screenOnly, true);
+        assert.deepEqual(boardRowMatchedMembers(reloaded), []);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake screen: a member with a real verdict is the origin over a screened one, and a screen never keeps a member checked again',
+    async run() {
+      const dir = tempDir();
+      try {
+        const OTHER = 'd'.repeat(64);
+        const b = board(dir);
+        const screen = b.deps.screen;
+        b.deps.screen = async args => (await screen(args)).map((row, at) => (args.careerSnapshotId === CAREER
+          ? { ...args.jobs[at], matchScore: 20, screenOnly: true, careerSnapshotId: CAREER } : row));
+        const member = career => ({ jobPreferences: 'a', jobPreferencePlan: { titles: ['Engineer'] }, careerSnapshotId: career });
+        const listing = (n, members) => ({ type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(n), members });
+        await appendJobListingStreamRecords(b.streamRoot, 'coord-1', [
+          { type: 'status', code: 'run-started', runId: 'run-c', run: { members: { A: member(CAREER), B: member(OTHER) } } },
+          listing(1, { A: {}, B: {} }),
+        ], { now: T0 });
+        await b.drain({ streamIds: ['coord-1'] });
+        const row = [...(await loadBoardListingState(b.storePath)).rows.values()][0];
+        assert.equal(row.originMemberId, 'B');
+        assert.equal(row.job.screenOnly, undefined);
+        assert.equal(row.job.matchScore, 80);
+        assert.deepEqual(boardRowMatchedMembers(row), ['B']);
+        // A has not seen the next one, B has: B is checked again only if A keeps it, and a screen keeps nothing.
+        b.deps.loadMemberSeen = async () => (_job, members, options) => (options?.judgedKinds ? members.map(m => m.memberId) : members.filter(m => m.memberId === 'A').map(m => m.memberId));
+        await appendJobListingStreamRecords(b.streamRoot, 'coord-1', [listing(2, { A: {}, B: {} })], { now: T0 + 10 });
+        await b.drain({ streamIds: ['coord-1'] });
+        const second = [...(await loadBoardListingState(b.storePath)).rows.values()].find(r => r.key !== row.key);
+        assert.deepEqual(Object.values(second.verdicts).map(v => [v.state, v.reason || null]).sort(), [['dropped', 'seen'], ['scored', null]]);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board intake screen handlers: the real screen runs before the preference check; a screened row is only a hidden key and is not marked seen',
+    async run() {
+      const dir = tempDir();
+      try {
+        configureSharedAppDataRoot(dir);
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        const storePath = boardListingStorePath(canvasFilePath, 'board-1');
+        // Same title and company: were the screened one a scored sibling, its location would reach the card.
+        const shown = job(1, { title: 'Screen Kept', location: 'Austin, TX' });
+        const rejected = job(2, { title: 'Screen Kept', location: 'Boston, MA' });
+        await appendJobListingStreamRecords(path.join(dir, 'job-streams'), 'search-1', [
+          { type: 'status', code: 'run-started', runId: 'r1', run: { careerSnapshotId: CAREER } },
+          ...[shown, rejected].map(j => ({ type: 'listing', runId: 'r1', sourceId: 'indeed', job: j })),
+        ], { now: T0 });
+        const preference = [];
+        const scoring = [];
+        const handlers = new Map();
+        registerBoardIntakeHandlers({
+          handleSafe: (channel, fn) => handlers.set(channel, fn),
+          resolvePinnedScoringInputForHandler: async () => ({ profile: { workHistory: [] }, careerData: 'Candidate career evidence.', pinned: true }),
+          runScoreBatch: async (prompt, options) => {
+            if (options.task === 'job-scoring-screen') {
+              const jobs = JSON.parse(prompt.slice(prompt.indexOf('['), prompt.lastIndexOf('\n\nSCREENING PASS')));
+              return { scores: jobs.map(j => ({ index: j.index, matchScore: j.location === 'Boston, MA' ? 10 : 90 })) };
+            }
+            scoring.push(prompt);
+            throw new Error('scoring stub');
+          },
+          boardEvaluatePreferences: async ({ jobs }) => {
+            preference.push(...jobs.map(j => j.location));
+            return { acceptedJobs: jobs.map(j => ({ ...j, preferenceAssessment: { status: 'accepted', matches: [] } })), filteredJobs: [] };
+          },
+          runGapReview: async () => null, boardBodySources: () => null, boardUnshownMaxAgeMs: null, boardLiveLimits: () => ({ cap: 1e9, stopAt: 1e9, ceiling: 1e9 }),
+        });
+        const call = (channel, args = {}) => handlers.get(channel)({}, { canvasFilePath, nodeId: 'board-1', ...args });
+        const step = await call('board-intake-step', { streamIds: ['search-1'] });
+        assert.equal(step.counts.screened, 1);
+        assert.deepEqual(preference, ['Austin, TX']);
+        assert(scoring.length > 0 && !scoring.some(prompt => prompt.includes('Boston, MA')), 'the screened listing is never sent to scoring');
+        const state = await loadBoardListingState(storePath);
+        const screenedRow = [...state.rows.values()].find(r => r.job.screenOnly);
+        assert.equal(screenedRow.job.location, 'Boston, MA');
+        // Give the kept one a card score, then read what the window gets.
+        const card = [...state.rows.values()].find(r => !r.job.screenOnly);
+        await appendBoardListingRecords(storePath, [boardRowRecord({ ...card, state: 'scored', reason: null, job: { ...card.job, matchScore: 90, careerSnapshotId: CAREER, scoreStatus: undefined, unscored: undefined } })], { now: T0 + 100 });
+        const window = await call('board-intake-state', { includeRows: true });
+        assert.deepEqual(window.rows.map(r => r.location), ['Austin, TX']);
+        assert.deepEqual(window.hiddenKeys.map(entry => [entry.key, entry.screenOnly]), [[screenedRow.key, true]]);
+        const recorded = await call('record-board-shown-listings', { hiddenKeys: [screenedRow.key] });
+        assert.equal(recorded.written, 0);
+        assert.equal(recorded.hidden, 0);
+        assert.equal(recorded.refused, 0);
+        assert.ok((await loadBoardListingState(storePath)).rows.get(screenedRow.key).boardCommittedAt, 'stamped: no stream days are held for it');
+      } finally {
+        configureSharedAppDataRoot(null);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'board intake screen: the preference override scores a screened listing it admits, and a real score wins over it',
+    async run() {
+      const screened = { ...job(1), matchScore: 20, screenOnly: true, scoreScreen: { score: 20, cutoff: 40 }, careerSnapshotId: CAREER };
+      const other = { ...job(2), matchScore: 20, screenOnly: true, careerSnapshotId: CAREER };
+      const sent = [];
+      const result = await runBoardPreferenceOverrideStage([
+        { id: 'search-1', careerSnapshotId: CAREER, scoredJobs: [screened, other], preferenceCandidatePool: [] },
+        { id: 'search-2', careerSnapshotId: CAREER, scoredJobs: [{ ...job(2), matchScore: 85, careerSnapshotId: CAREER }], preferenceCandidatePool: [] },
+      ], {
+        override: { brief: 'x', plan: { softPreferences: [], strictRequirements: [], titles: [] } },
+        reapply: async () => ({ success: true, candidatePool: [] }),
+        evaluate: async ({ jobs }) => ({ success: true, candidatePool: jobs.map(j => ({ ...j, preferenceAssessment: { status: 'accepted' } })) }),
+        score: async ({ jobs }) => { sent.push(...jobs); return { success: true, scoredJobs: jobs.map(j => ({ ...j, matchScore: 75 })) }; },
+      });
+      assert.deepEqual(sent.map(j => j.title), ['Engineer 1']);
+      assert.equal(sent[0].screenOnly, undefined);
+      assert.equal(sent[0].matchScore, undefined);
+      assert.deepEqual(result.jobArrays.flat().map(j => [j.title, j.matchScore]).sort(), [['Engineer 1', 75], ['Engineer 2', 85], ['Engineer 2', 85]]);
     },
   },
 ];

@@ -477,9 +477,29 @@ export async function runCoordinatorPauseSealContract() {
       intentId: execution.intent.intentId, leaseToken: execution.leaseToken,
       operation: 'resolve-job-source', parentArtifactFingerprint: execution.intent.parentArtifactFingerprint,
     };
-    const published = await saveDescriptionRecoverySnapshotIfCurrent(next, { nodeId, jobRunId: runId, sender, continuation });
+    // Count whole-snapshot serializations: each one JSON-encodes the `jobs`
+    // array (the only array of this shape holding the recovered row).
+    const realStringify = JSON.stringify;
+    let jobsArrayEncodings = 0;
+    JSON.stringify = function countingStringify(value, ...rest) {
+      // Only the indented whole-array encoding done by the snapshot serializer.
+      if (rest[1] === 2 && Array.isArray(value) && value.length === 2 && value[1]?.snippet?.startsWith('Recovered description.')
+        && value[0]?.title === 'Analyst' && value[1]?.title === 'Engineer') jobsArrayEncodings += 1;
+      return realStringify.call(this, value, ...rest);
+    };
+    let published;
+    try {
+      published = await saveDescriptionRecoverySnapshotIfCurrent(next, { nodeId, jobRunId: runId, sender, continuation });
+    } finally {
+      JSON.stringify = realStringify;
+    }
     assert.equal(published.saved, true, `the Solve publishes its parent update: ${JSON.stringify(published)}`);
     assert.equal(published.globalSaved, true, 'the sealed current snapshot is rewritten too');
+    // jobs + descriptionRecoveryJobs are two arrays per serialization. Before,
+    // continuation digest, checkpoint and current write each serialized (>=3).
+    assert.ok(jobsArrayEncodings > 0 && jobsArrayEncodings <= 2,
+      `one snapshot serialization per save, saw ${jobsArrayEncodings} array encodings`);
+
     const tuple = {
       nodeId, parentRunId: runId, intentId: execution.intent.intentId, leaseToken: execution.leaseToken,
       operation: 'resolve-job-source', careerSnapshotId, operationAuthority,

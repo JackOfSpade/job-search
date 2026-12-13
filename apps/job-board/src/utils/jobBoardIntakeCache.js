@@ -19,6 +19,7 @@ const EMPTY = Object.freeze({
   revision: null,
   rowsByStream: new Map(),
   hiddenByStream: new Map(),
+  screenedByStream: new Map(),
   deletedRowKeys: new Set(),
   filteredByStream: new Map(),
   candidates: null,
@@ -107,6 +108,8 @@ export function setJobBoardIntakeState(boardId, { rows = [], filtered = [], hidd
     revision: nextRevision,
     rowsByStream: rowsUnchanged ? latest.rowsByStream : group(rows),
     hiddenByStream: rowsUnchanged ? latest.hiddenByStream : groupKeys(hiddenKeys),
+    // How many of those the intake screen rejected: not counted as listings held.
+    screenedByStream: rowsUnchanged ? latest.screenedByStream : groupKeys((Array.isArray(hiddenKeys) ? hiddenKeys : []).filter(entry => entry?.screenOnly)),
     // Listings whose row was dropped after their card was deleted: a card brought back for one is kept from its own data.
     deletedRowKeys: rowsUnchanged ? (latest.deletedRowKeys || new Set()) : new Set((Array.isArray(deletedRowKeys) ? deletedRowKeys : []).filter(key => typeof key === 'string')),
     // An older app process sent the ruled-out listings with every state; the override pool replaces them.
@@ -167,8 +170,10 @@ export function jobBoardIntakeHasCandidates(snapshot) {
 export function jobBoardIntakeModuleInput(snapshot, moduleId, { overrideActive = false } = {}) {
   const source = snapshot || EMPTY;
   if (overrideActive && source.candidates) {
+    const scoredJobs = source.candidates.scoredByStream.get(moduleId) || [];
     return {
-      scoredJobs: source.candidates.scoredByStream.get(moduleId) || [],
+      scoredJobs,
+      screened: scoredJobs.filter(job => job?.screenOnly).length,
       preferenceCandidatePool: source.candidates.filteredByStream.get(moduleId) || [],
       hiddenKeys: [],
       hiddenSignature: '',
@@ -179,6 +184,7 @@ export function jobBoardIntakeModuleInput(snapshot, moduleId, { overrideActive =
     scoredJobs: source.rowsByStream.get(moduleId) || [],
     preferenceCandidatePool: overrideActive ? (source.filteredByStream.get(moduleId) || []) : [],
     hiddenKeys,
+    screened: source.screenedByStream?.get(moduleId)?.length || 0,
     hiddenSignature: hiddenKeys.length > 0 ? `h${hiddenKeys.length}:${keySignature(hiddenKeys)}` : '',
   };
 }

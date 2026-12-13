@@ -1176,4 +1176,53 @@ export default [
       'catching-up platforms that are due get the plain line, with no next-run time');
     },
   },
+  {
+    name: 'The run cools platforms the card does not call behind, even when their span exceeds 24 hours',
+    run() {
+      const at = iso => new Date(iso).getTime();
+      const done = at('2026-12-13T14:50:00Z');
+      const entry = start => ({ coverageStartedAt: at(start), completedAt: done, runId: null });
+      const now = at('2026-12-13T18:00:00Z');
+      const data = { sourceCoverage: {
+        indeed: entry('2026-12-07T00:00:00Z'),
+        linkedin: entry('2026-12-07T00:00:00Z'),
+        google: entry('2026-12-10T00:00:00Z'),
+        dice: entry('2026-12-10T00:00:00Z'),
+        glassdoor: entry('2026-12-10T00:00:00Z'),
+      } };
+      const ids = ['indeed', 'linkedin', 'google', 'dice', 'glassdoor'];
+      const partition = partitionSourcesByRescrapeAge(data, ids, now);
+      assert(JSON.stringify(partition.due) === JSON.stringify(['indeed', 'linkedin']),
+        `only the platforms behind the newest bookmark are due (got ${JSON.stringify(partition.due)})`);
+      assert(JSON.stringify(partition.catchingUp.map(row => row.sourceId)) === JSON.stringify(['indeed', 'linkedin']),
+        'the behind platforms are listed as catching up');
+      assert(JSON.stringify(partition.fresh.map(row => row.sourceId)) === JSON.stringify(['google', 'dice', 'glassdoor']),
+        'the other platforms stay fresh');
+
+      // The card asks about only the behind platforms: they are still due.
+      const cardCall = partitionSourcesByRescrapeAge(data, ['indeed', 'linkedin'], now);
+      assert(JSON.stringify(cardCall.due) === JSON.stringify(['indeed', 'linkedin']) && cardCall.fresh.length === 0,
+        'asking about only the behind platforms still reports them due');
+
+      // Nobody behind: today's span-based rule holds.
+      const equal = { sourceCoverage: {
+        google: entry('2026-12-10T00:00:00Z'),
+        dice: entry('2026-12-10T00:00:00Z'),
+      } };
+      const equalPartition = partitionSourcesByRescrapeAge(equal, ['google', 'dice'], now);
+      assert(JSON.stringify(equalPartition.due) === JSON.stringify(['google', 'dice'])
+        && equalPartition.catchingUp.length === 2 && equalPartition.fresh.length === 0,
+      'with no platform behind, a span over 24 hours is still due');
+
+      // A platform with an old completion or no entry stays due.
+      const stale = { sourceCoverage: {
+        ...data.sourceCoverage,
+        dice: { coverageStartedAt: at('2026-12-01T00:00:00Z'), completedAt: at('2026-12-02T00:00:00Z'), runId: null },
+      } };
+      const stalePartition = partitionSourcesByRescrapeAge(stale, ['google', 'dice', 'missing'], now);
+      assert(stalePartition.due.includes('dice') && stalePartition.due.includes('missing')
+        && !stalePartition.due.includes('google'),
+      'an old completion or a missing entry stays due');
+    },
+  },
 ];

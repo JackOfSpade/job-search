@@ -21,13 +21,14 @@ import {
   appendBoardListingRecords, appendBoardListingRecordsWith, boardJobBodyTrimmed, boardJobStubbed, boardListingMark, boardListingStorePath, boardRowShown,
   compactBoardListingStore, foldBoardListingText, loadBoardListingState, summarizeBoardListingState,
   boardRestoredStubRowDetail, boardRowRecord, boardSlimStubRowDetail, boardStubJob, boardCriterionHash, boardStubRowWithHashedCriteria, boardStubRowPlanKeyed, boardTrimmedJob,
+  boardTextCutOf,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingStore.js';
 import {
   __resetBoardListingRecordSetsForTests, boardJobSha, boardListingConfirmedJobs, boardListingRecordSetSpec, checkpointBoardListingStore, ensureBoardListingStore,
   isBoardListingStoreInBigQuery,
 } from '../../apps/job-board/electron/ipc/jobs/boardListingRecordSet.js';
 import { boardRowJudgedByOtherPlan, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
-import { BOARD_BODY_SLIM_CHUNK, runBoardBodyTrimPass } from '../../apps/job-board/electron/ipc/jobs/boardBodyTrim.js';
+import { BOARD_BODY_SLIM_CHUNK, boardLocationSiblingKeys, runBoardBodyTrimPass } from '../../apps/job-board/electron/ipc/jobs/boardBodyTrim.js';
 import { BOARD_JOB_RESTORE_SQL, boardBodyQueries, createBoardBodySources, restoreBoardRowBodies } from '../../apps/job-board/electron/ipc/jobs/boardBodyRestore.js';
 import { boardCapacityRecords, boardLiveCapacity, boardLiveReadLimit } from '../../apps/job-board/electron/ipc/jobs/boardLiveCap.js';
 import { boardBodyTrimRunning, boardDeletedRowRecords, boardShownRows, registerBoardIntakeHandlers } from '../../apps/job-board/electron/ipc/jobs/boardIntakeHandlers.js';
@@ -658,7 +659,9 @@ export default [
           const was = before.rows.get(key);
           assert.equal(boardJobStubbed(row.job), true);
           assert.ok(lineBytes(row) < 1024, `a stub line is about 0.5 KB (${lineBytes(row)} B)`);
-          assert.deepEqual({ ...row, job: undefined }, { ...was, job: undefined }, 'every row field stays as it was');
+          assert.deepEqual({ ...row, job: undefined, textCut: undefined }, { ...was, job: undefined, textCut: undefined }, 'every row field except textCut stays as it was');
+          assert.equal(was.textCut, undefined, 'a whole row has no textCut');
+          assert.deepEqual(row.textCut, boardTextCutOf(was.job) ?? undefined);
           assert.equal(row.job.matchScore, was.job.matchScore);
           assert.equal(row.job.bodyTrim.from.jobSha, boardJobSha(was.job));
           assert.deepEqual([row.job.title, row.job.company, row.job.url], [was.job.title, was.job.company, was.job.url]);
@@ -1214,6 +1217,19 @@ export default [
         assert.deepEqual([...order.map(title => `w${Number(title.split(' ')[1]) - 100}`), ...unread], ['w0', 'w1', 'w2', 'w3', 'w4', 'w5'], 'nothing lost, nothing skipped');
         assert.equal(foldBoardListingText(fs.readFileSync(storePath, 'utf8')).liveBytes, state.liveBytes, 'a restart measures the same');
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'board row stub: a screened row keeps screenOnly as a stub and in its slim score, and is never a location sibling',
+    async run() {
+      const screened = { title: 'T', company: 'C', location: 'Boston', matchScore: 20, screenOnly: true, careerSnapshotId: CAREER_A, scoreScreen: { score: 20, cutoff: 40 }, note: 'x'.repeat(900) };
+      assert.equal(boardStubJob(screened, { stub: true }).screenOnly, true);
+      const score = { matchScore: 20, screenOnly: true, careerSnapshotId: CAREER_A, note: 'x'.repeat(900) };
+      assert.equal(boardSlimStubRowDetail({ scores: { [CAREER_A]: score } }, screened).scores[CAREER_A].screenOnly, true);
+      const row = (key, job) => [key, { key, state: 'scored', job }];
+      const state = { rows: new Map([row('card', { title: 'T', company: 'C', matchScore: 90 }), row('screened', screened)]) };
+      assert.deepEqual([...boardLocationSiblingKeys(state)], []);
+      assert.deepEqual(boardShownRows(state).rows.map(r => r.listingStreamKey), ['card']);
     },
   },
 ];

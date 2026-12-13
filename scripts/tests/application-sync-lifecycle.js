@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
+import os from 'node:os';
+import path from 'node:path';
 import {
+  __applicationSyncWorkspaceTokensForTests,
+  __loadApplicationSyncWorkspacesForTests,
   __applicationSyncStatePathForTests,
   __resetApplicationSyncWorkspacesForTests,
   applicationSyncStatusSnapshot,
@@ -55,7 +59,75 @@ async function withSyncServerFixture(run) {
   }
 }
 
+async function withSavedWorkspaceFixture(platform, records, run) {
+  await stopApplicationSyncServer();
+  await __resetApplicationSyncWorkspacesForTests();
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sync-identity-')));
+  const dir = path.join(root, 'app');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'Application.html'), '<html></html>');
+  const stat = fs.lstatSync(dir);
+  const statePath = __applicationSyncStatePathForTests();
+  fs.mkdirSync(path.dirname(statePath), { recursive: true });
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: platform });
+  const originalState = fs.existsSync(statePath) ? fs.readFileSync(statePath) : null;
+  try {
+    fs.writeFileSync(statePath, JSON.stringify({ version: 2, workspaces: records({ dir, stat }) }));
+    await __loadApplicationSyncWorkspacesForTests();
+    await run({ dir, stat, saved: () => JSON.parse(fs.readFileSync(statePath, 'utf8')).workspaces });
+  } finally {
+    Object.defineProperty(process, 'platform', originalPlatform);
+    await __resetApplicationSyncWorkspacesForTests();
+    if (originalState) fs.writeFileSync(statePath, originalState); else fs.rmSync(statePath, { force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const identityOf = (dir, stat, overrides = {}) => ({
+  realWorkspaceDir: dir, dev: String(stat.dev), ino: String(stat.ino), ...overrides,
+});
+
 export default [
+  {
+    name: 'application Sync lifecycle: a changed dev with the same realpath and inode is loaded and re-persisted on macOS',
+    async run() {
+      const token = 'a'.repeat(64);
+      await withSavedWorkspaceFixture('darwin', ({ dir, stat }) => [
+        { token, workspaceDir: dir, identity: identityOf(dir, stat, { dev: String(stat.dev + 12345) }) },
+      ], async ({ stat, saved }) => {
+        assert.deepEqual(__applicationSyncWorkspaceTokensForTests(), [token]);
+        assert.equal(saved().length, 1);
+        assert.equal(saved()[0].identity.dev, String(stat.dev), 'the newly captured dev is persisted');
+      });
+    },
+  },
+  {
+    name: 'application Sync lifecycle: a changed inode is not served but its record survives in the state file',
+    async run() {
+      const token = 'b'.repeat(64);
+      let original;
+      await withSavedWorkspaceFixture('darwin', ({ dir, stat }) => {
+        original = { token, workspaceDir: dir, identity: identityOf(dir, stat, { ino: String(stat.ino + 99) }) };
+        return [original];
+      }, async ({ saved }) => {
+        assert.deepEqual(__applicationSyncWorkspaceTokensForTests(), []);
+        assert.deepEqual(saved(), [original]);
+      });
+    },
+  },
+  {
+    name: 'application Sync lifecycle: a saved workspace whose folder is gone is still discarded',
+    async run() {
+      const token = 'c'.repeat(64);
+      await withSavedWorkspaceFixture('darwin', ({ dir, stat }) => [
+        { token, workspaceDir: path.join(dir, 'missing'), identity: identityOf(dir, stat) },
+      ], async ({ saved }) => {
+        assert.deepEqual(__applicationSyncWorkspaceTokensForTests(), []);
+        assert.deepEqual(saved(), []);
+      });
+    },
+  },
   {
     name: 'application Sync lifecycle: runtime accept errors remain contained and visible in diagnostics',
     async run() {

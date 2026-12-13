@@ -111,6 +111,26 @@ export default [
     },
   },
   {
+    name: 'claude task worker: a call with tools caches its prompt for 5 minutes, a call without tools does not cache',
+    async run() {
+      const { worker, state } = harness({
+        entries: [entry('a', { task: 'job-compensation-research-batch' }), entry('b', { task: 'job-official-posting-match' }), entry('c')],
+        runStage: () => answer,
+      });
+      worker.start();
+      await until(() => state.submits.length === 3);
+      const withTools = state.stages.filter(stage => stage.tools);
+      assert.equal(withTools.length, 2, 'a Parallel call and a built-in web call');
+      for (const stage of withTools) {
+        assert.equal(stage.env.FORCE_PROMPT_CACHING_5M, '1', 'turns re-read the prompt, at the 5-minute write price');
+        assert.equal('DISABLE_PROMPT_CACHING' in stage.env, false, 'caching stays on');
+      }
+      const [single] = state.stages.filter(stage => !stage.tools);
+      assert.equal(single.env.DISABLE_PROMPT_CACHING, '1', 'one turn: a cache write is never read');
+      assert.equal('FORCE_PROMPT_CACHING_5M' in single.env, false);
+    },
+  },
+  {
     name: 'claude task worker: the app always starts it, with no flag and no captured ChatGPT answers',
     run() {
       const main = fs.readFileSync(new URL('../../shared/electron/main.js', import.meta.url), 'utf8');

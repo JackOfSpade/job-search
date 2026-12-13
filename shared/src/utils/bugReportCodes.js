@@ -84,6 +84,13 @@ export const CODE_DEFINITIONS = {
     excludeSections: HEAVY_DUMP_SECTIONS,
   },
 
+  AIUSAGE: {
+    label: 'AI Usage',
+    description: 'For AI cost questions: per task in this app process, Claude calls, input, cache-write, cache-read and output tokens, cost, failed calls and model/effort, and how many calls had no cache read. Included automatically in FULL. Numbers and fixed codes only; no prompts, answers or ids.',
+    logFilter: line => /\[Claude tasks\]|CLAUDE_[A-Z_]+/i.test(line),
+    excludeSections: HEAVY_DUMP_SECTIONS,
+  },
+
   CRASH: {
     label: 'JS Crashes',
     description: 'JavaScript errors, unhandled promise rejections, console errors',

@@ -10,7 +10,8 @@ import { buildJobCoordinatorReport, collectJobCoordinatorStreamEvidence } from '
 import { requestContextLines } from '../../shared/electron/ipc/bugReport/jobsSnapshot.js';
 import { appendJobListingStreamRecords } from '../../shared/electron/ipc/jobListingStream.js';
 import { redactNodeForIssueReport } from '../../shared/src/utils/issueReportRedaction.js';
-import { applyBugReportCode } from '../../shared/src/utils/bugReportCodes.js';
+import { claudeUsageMarkdown, claudeUsageReportSnapshot, noteClaudeUsageForReport, resetClaudeUsageForReport } from '../../shared/electron/ipc/claudeTaskWorkerDiagnostics.js';
+import { applyBugReportCode, CODE_DEFINITIONS } from '../../shared/src/utils/bugReportCodes.js';
 import { DICE_REQUEST_PARAMETERS, LINKEDIN_SORT_BY, describeSearchRequestContext, diceIncludesRemote } from '../../apps/job-search/electron/ipc/jobs/searchRequestParameters.js';
 
 const read = relative => fs.readFileSync(new URL(`../../${relative}`, import.meta.url), 'utf8');
@@ -452,12 +453,70 @@ export default [
         assert.ok(Date.now() - started < 5000, 'the hung read did not hold the report');
         assert.equal(evidence['coord-1'].status.code, 'run-finished', 'a stream finished before the deadline keeps its evidence');
         assert.deepEqual(evidence['coord-2'], { error: 'read-timeout' });
-        assert.deepEqual(evidence['coord-3'], { error: 'read-timeout' }, 'a stream not reached by the deadline is a timeout too');
+        assert.equal(evidence['coord-3'].error, undefined, 'a Coordinator after a hung one still gets its own share and is read');
+        assert.equal(evidence['coord-3'].records, 0);
         assert.match(buildJobCoordinatorReport(nodes, edges, evidence, { now: T0 }), /Stream: could not be read \(`read-timeout`\)/);
       } finally {
         configureJobListingStreamStorage(null);
         fs.rmSync(dir, { recursive: true, force: true });
       }
+    },
+  },
+  {
+    name: 'coordinator report: a slow first stream does not use the whole deadline; the second Coordinator is still read',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coordinator-report-'));
+      try {
+        const { nodes, edges } = canvas();
+        nodes.push({ id: 'coord-2', type: 'jobcoordinator', data: {} });
+        await appendJobListingStreamRecords(dir, 'coord-2', [{ type: 'status', code: 'run-finished', runId: 'r2' }], { now: T0 });
+        configureJobListingStreamStorage({
+          root: dir,
+          view: async (streamDir) => (streamDir.includes(jobListingStreamKey('coord-1')) ? new Promise(() => {}) : { remote: new Map(), removed: new Set() }),
+          ensure: async () => {},
+        });
+        const evidence = await collectJobCoordinatorStreamEvidence(nodes, edges, { root: dir, deadlineMs: 600 });
+        assert.deepEqual(evidence['coord-1'], { error: 'read-timeout' });
+        assert.equal(evidence['coord-2'].status.code, 'run-finished', 'the second Coordinator got its own share');
+      } finally {
+        configureJobListingStreamStorage(null);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'coordinator report: a timed-out record walk reports partial counts marked truncated, and the formatter says so',
+    async run() {
+      const { nodes, edges } = canvas();
+      const evidence = { 'coord-1': {
+        status: { code: 'run-finished', at: T0, runId: 'run-abc' }, runId: 'run-abc', runsInStream: 1, runStartInWindow: false,
+        records: 5000, listings: 4000, members: {}, truncated: true, timedOut: true,
+      } };
+      const text = buildJobCoordinatorReport(nodes, edges, evidence, { now: T0 });
+      assert.match(text, /Stream read timed out: counts below are partial \(truncated\) — 5000 record\(s\) read/);
+      assert.match(text, /newest status `run-finished`/);
+      assert.ok(!text.includes('could not be read'));
+    },
+  },
+  {
+    name: 'AI usage: the worker aggregate sums tokens, cost and failures per task and the section states calls with no cache read',
+    async run() {
+      resetClaudeUsageForReport();
+      noteClaudeUsageForReport({ task: 'job-scoring', model: 'claude-x', effort: 'low', costUsd: 0.5,
+        usage: { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 0, output_tokens: 20 }, prompt: 'SECRET-PROMPT' });
+      noteClaudeUsageForReport({ task: 'job-scoring', model: 'claude-x', effort: 'low', costUsd: 0.25,
+        usage: { input_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 300, output_tokens: 7 } });
+      noteClaudeUsageForReport({ task: 'job-scoring', outcome: 'failed', costUsd: 0.25, usage: { input_tokens: 1, output_tokens: 1 } });
+      const snapshot = claudeUsageReportSnapshot();
+      assert.deepEqual(snapshot.tasks['job-scoring'], { calls: 3, failed: 1, input: 16, cacheWrite: 100, cacheRead: 300, output: 28, costUsd: 1, noCacheRead: 2, model: 'claude-x', effort: 'low' });
+      const text = claudeUsageMarkdown({ snapshot });
+      assert.match(text, /## AI Usage \(AIUSAGE\)/);
+      assert.match(text, /task `job-scoring` · claude-x low · calls 3 \(failed 1\) · input 16 · cache-write 100 · cache-read 300 · output 28 · cost \$1\.0000/);
+      assert.match(text, /Calls with no cache read: 2 of 3\./);
+      assert.ok(!text.includes('SECRET-PROMPT'));
+      assert.ok(Object.keys(CODE_DEFINITIONS).includes('AIUSAGE'));
+      resetClaudeUsageForReport();
+      assert.match(claudeUsageMarkdown(), /No AI call has been recorded/);
     },
   },
 ];

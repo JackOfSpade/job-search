@@ -1690,6 +1690,35 @@ export default [
       const dataMatch = rowRecovered.candidatePool.find(job => job.title === 'Data Engineer')?.preferenceAssessment?.matches?.[0];
       assert(dataMatch?.outcome === 'conflicts', `the re-asked listing takes the follow-up's answer, got ${JSON.stringify(dataMatch)}`);
 
+      // New answer format: unverified ids travel as bare ids in `unverified`.
+      const { usableListingRowIndexes: usableRows } = await import('../../shared/electron/ipc/jobPreferences.js');
+      const oneJob = [{ title: 'X' }];
+      const fmtRow = extra => ({ assessments: [{ index: 0, matches: [], ...extra }] });
+      const fmtAccepted = answer => {
+        try { validateJobPreferenceListingSubmission(answer, oneJob, valid, { listingIds: null }); } catch { return false; }
+        return true;
+      };
+      const newFormat = fmtRow({ unverified: ['pivot'] });
+      const oldFormat = fmtRow({ matches: [{ preferenceId: 'pivot', outcome: 'unverified', evidence: 'n/a', evidenceQuote: '' }] });
+      assert(fmtAccepted(newFormat) && usableRows(newFormat, oneJob, valid).has(0), 'a new-format row listing the id in unverified is accepted and usable');
+      assert(fmtAccepted(oldFormat) && usableRows(oldFormat, oneJob, valid).has(0), 'an old-format row with a full unverified match still validates');
+      const newOutcome = (await evaluateJobPreferences({ jobs: oneJob, jobPreferences: 'x', preferencePlan: valid, callRaw: () => { throw new Error('no research'); }, callText: async () => newFormat })).candidatePool[0].preferenceAssessment.matches[0];
+      const oldOutcome = (await evaluateJobPreferences({ jobs: oneJob, jobPreferences: 'x', preferencePlan: valid, callRaw: () => { throw new Error('no research'); }, callText: async () => oldFormat })).candidatePool[0].preferenceAssessment.matches[0];
+      assert(newOutcome.outcome === 'unverified' && newOutcome.outcome === oldOutcome.outcome && newOutcome.preferenceId === oldOutcome.preferenceId,
+        `new and old formats must yield the same outcome, got ${JSON.stringify([newOutcome, oldOutcome])}`);
+      const badFormats = {
+        missing: fmtRow({}),
+        both: fmtRow({ matches: [{ preferenceId: 'pivot', outcome: 'unverified', evidence: 'n/a', evidenceQuote: '' }], unverified: ['pivot'] }),
+        duplicate: fmtRow({ unverified: ['pivot', 'pivot'] }),
+        unknown: fmtRow({ unverified: ['no-such-preference'] }),
+        unknownPlusReal: fmtRow({ unverified: ['pivot', 'no-such-preference'] }),
+      };
+      for (const [label, answer] of Object.entries(badFormats)) {
+        assert(!fmtAccepted(answer), `${label}: the strict validator must reject this row`);
+        assert(!usableRows(answer, oneJob, valid).has(0), `${label}: usableListingRowIndexes must reject this row`);
+      }
+      assert(!usableRows(fmtRow({ unverified: 'pivot' }), oneJob, valid).has(0), 'a non-array unverified counts as empty, leaving the id missing');
+
       // A worker that retypes an opaque id wrong can only converge if the
       // correction names the id it should have copied.
       let wrongIdError = null;

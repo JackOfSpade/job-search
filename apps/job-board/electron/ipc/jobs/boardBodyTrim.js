@@ -49,7 +49,7 @@ import { jobTitleCompanyLocationKey, sourceJobKey } from '../../../../../shared/
 import { normalizeText } from '../../../../../shared/src/utils/jobLocationConsolidation.js';
 import {
   BOARD_BODY_FIELDS, appendBoardListingRecordsWith, boardJobBodyOf, boardJobBodyTrimmed, boardJobNestedTrimmed, boardListingMark, boardStubFetchedMark, boardStubRowWithHashedCriteria, boardStubRowPlanKeyed, boardRestoredJob,
-  boardJobStubbed, boardRowRecord, boardRowShown, boardSameBody, boardSlimStubRowDetail, boardStubJob, boardTrimmedJob, loadBoardListingState,
+  boardJobStubbed, boardRowRecord, boardRowShown, boardSameBody, boardSlimStubRowDetail, boardStubJob, boardTrimmedJob, boardTextCutOf, loadBoardListingState,
 } from './boardListingStore.js';
 import { boardMemberRun, boardRowJudgedByOtherPlan, memberVerdictRow } from './boardIntake.js';
 
@@ -128,7 +128,8 @@ const consolidationGroupKey = job => `${normalizeText(job?.title)}\n${normalizeT
 export function boardLocationSiblingKeys(state) {
   const scored = [...(state?.rows?.values?.() || [])].filter(row => row.state === 'scored' && row.job);
   const groups = new Set(scored.filter(boardRowShown).map(row => consolidationGroupKey(row.job)));
-  return new Set(scored.filter(row => !boardRowShown(row) && groups.has(consolidationGroupKey(row.job))).map(row => row.key));
+  // A screened row is never a sibling: it is not sent to the window.
+  return new Set(scored.filter(row => !boardRowShown(row) && !row.job.screenOnly && groups.has(consolidationGroupKey(row.job))).map(row => row.key));
 }
 
 /**
@@ -332,7 +333,7 @@ async function slimFatStubs({
         || JSON.stringify(row.verdicts) !== was.verdicts || JSON.stringify(row.scores) !== was.scores) continue;
       if (!eligible(row, current) || currentKept.has(key) || currentSiblings.has(key)) continue;
       const { verdicts, scores, rowDetail } = was.slim;
-      records.push(boardRowRecord({ ...row, verdicts, scores, job: boardStubJob(row.job, { ...row.job.bodyTrim, rowDetail }, { planKeyed: boardStubRowPlanKeyed(row) }) }));
+      records.push(boardRowRecord({ ...row, textCut: boardTextCutOf(row.job) || row.textCut, verdicts, scores, job: boardStubJob(row.job, { ...row.job.bodyTrim, rowDetail }, { planKeyed: boardStubRowPlanKeyed(row) }) }));
     }
     return records;
   }, { now: at });
@@ -450,10 +451,10 @@ async function trimBoardBodies({
         // Its verdicts and scores that the whole job reproduces shrink with it (bodyTrim.rowDetail says which).
         const slim = boardSlimStubRowDetail(row, row.job);
         records.push(boardRowRecord({
-          ...row, ...(slim ? { verdicts: slim.verdicts, scores: slim.scores } : {}),
+          ...row, textCut: boardTextCutOf(row.job) || row.textCut, ...(slim ? { verdicts: slim.verdicts, scores: slim.scores } : {}),
           job: boardStubJob(row.job, slim ? { ...bodyTrim, rowDetail: slim.rowDetail } : bodyTrim, { planKeyed: boardStubRowPlanKeyed(row) }),
         }));
-      } else records.push(boardRowRecord({ ...row, job: boardTrimmedJob(row.job, bodyTrim) }));
+      } else records.push(boardRowRecord({ ...row, textCut: boardTextCutOf(row.job) || row.textCut, job: boardTrimmedJob(row.job, bodyTrim) }));
     }
     writtenKeys = records.map(record => record.key);
     return records;

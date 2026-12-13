@@ -7,8 +7,8 @@ import { nonScoringJobConstraintKind, validateAndNormalizeFitAssessment } from '
 import { JOB_GAP_REVIEW_BATCH_SIZE, JOB_GAP_REVIEW_SCHEMA, JOB_GAP_REVIEW_TASK, applyGapReview, buildGapReviewPrompt, gapReviewRowsForJob, selectGapReviewCandidates, validateGapReviewSubmission } from '../jobGapReview.js';
 import { scoringSimilarityKey } from '../scoringAudit.js';
 import { buildJobScoringRequestParts } from '../jobScoringCache.js';
-import { JOB_SCORING_SCHEMA } from '../aiSchemas.js';
-import { jobScoringBatchSize, JOB_SCORE_CAP, RESEARCH_MIN_FIT_SCORE } from '../resultCaps.js';
+import { JOB_SCORING_SCHEMA, JOB_SCORING_SCREEN_SCHEMA } from '../aiSchemas.js';
+import { jobScoringBatchSize, JOB_SCORE_CAP, RESEARCH_MIN_FIT_SCORE, JOB_SCORE_SCREEN_CUTOFF } from '../resultCaps.js';
 import { logger } from '../../logger.js';
 import { jobsTelemetry } from './state.js';
 import { selectTopAcrossSources } from './sourceRules.js';
@@ -307,8 +307,79 @@ export function buildCalibratedScore(score, fitAssessment) {
   };
 }
 
+export const JOB_SCORING_SCREEN_TAIL = '\n\nSCREENING PASS. This replaces the output format above: judge each job with the same rubric and scale, but return ONLY compact JSON {"scores":[{"index":0,"matchScore":0}]} with one entry for every job index. No reasoning, no other fields.';
+
+/** Lenient on purpose: never throws, so the transport never re-prompts a screen. Keeps first valid row per index. */
+export function validateJobScoringScreenSubmission(value, count) {
+  const scores = Array(count).fill(null);
+  const seen = new Set();
+  for (const row of Array.isArray(value?.scores) ? value.scores : []) {
+    const index = row?.index;
+    if (!Number.isInteger(index) || index < 0 || index >= count) continue;
+    if (seen.has(index)) { scores[index] = null; continue; }
+    seen.add(index);
+    const score = row.matchScore;
+    if (typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 100) scores[index] = score;
+  }
+  return { scores };
+}
+
+/** One Haiku call per batch; returns the jobs of that batch scoring below the cutoff. Any non-cancel failure screens nothing. */
+async function screenBatches({ scoringBatches, slimBatch, prefix, prefixReused, callScore, signal, attemptKind, nodeId, jobsInOrder }) {
+  const out = new Map();
+  for (const [position, batch] of scoringBatches.entries()) {
+    const parts = buildJobScoringRequestParts(`JOBS TO SCORE (array, indexed):\n${JSON.stringify(slimBatch(batch))}`, prefix, scoringBatches.length, { prefixReused });
+    try {
+      const response = await callScore(`${parts.prompt}${JOB_SCORING_SCREEN_TAIL}`, { signal, task: 'job-scoring-screen', cachedPrefix: parts.cachedPrefix,
+        responseSchema: JOB_SCORING_SCREEN_SCHEMA,
+        hints: { itemCount: batch.length, batch: position + 1, batchTotal: scoringBatches.length, attemptKind },
+        responseValidator: value => validateJobScoringScreenSubmission(value, batch.length),
+        retryOnTruncation: false });
+      const { scores } = validateJobScoringScreenSubmission(response, batch.length);
+      scores.forEach((score, row) => { if (score !== null && score < JOB_SCORE_SCREEN_CUTOFF) out.set(batch[row], score); });
+    } catch (error) {
+      if (signal?.aborted || error?.name === 'AbortError' || isJobOperationSupersededError(error)) throw error;
+      logger.warn(`[Jobs][${nodeId}] Scoring screen failed for a batch of ${batch.length}; sending it on unscreened.`);
+    }
+  }
+  logger.info(`[Jobs][${nodeId}] Scoring screen: ${out.size} of ${jobsInOrder.length} jobs below ${JOB_SCORE_SCREEN_CUTOFF} screened out.`);
+  return out;
+}
+
+/** Jobs per screen call: the screen's loss rate was measured at about 4 jobs a call. */
+const JOB_SCORE_SCREEN_BATCH_SIZE = 5;
+
+/**
+ * The Board intake screen on one career record, run before the preference check:
+ * job -> score for the jobs below the cutoff. Anything else (an unreadable
+ * answer, a failed call) is left out, so the job goes on as if never screened.
+ */
+export async function screenJobsOnCareerRecord({ jobs, careerSnapshotId, nodeId, signal, callScore, readPinned, attemptKind, prefixReused = false }) {
+  try {
+    const pinned = await readPinned({ careerSnapshotId });
+    const postingJob = await officialPostingConsumerMap(jobs);
+    const { slimBatch, cachedPrefix, snapshot } = buildJobAnalysisSnapshot({ jobs, postingJob, profile: pinned.profile,
+      careerData: pinned.careerData, careerSnapshotId, approvedScoringSnapshot: pinned.pinned, nodeId });
+    return await screenBatches({ scoringBatches: chunkScoringBatches(jobs, JOB_SCORE_SCREEN_BATCH_SIZE), slimBatch,
+      prefix: materializeScoringCareerEvidence(cachedPrefix, snapshot.careerData), prefixReused, callScore, signal, attemptKind, nodeId, jobsInOrder: jobs });
+  } catch (error) {
+    if (signal?.aborted || error?.name === 'AbortError' || isJobOperationSupersededError(error)) throw error;
+    logger.warn(`[Jobs][${nodeId}] Scoring screen could not run for ${jobs.length} job(s): ${error?.message || error}`);
+    return new Map();
+  }
+}
+
+/** The scored row a screened-out job is stored as: below the card floor, marked `screenOnly`, no fit assessment. */
+export function screenedScoreRow(job, score, careerSnapshotId) {
+  return { ...buildScoredJob(job, {
+    matchScore: score, reasoning: '', screenOnly: true,
+    scoreScreen: { score, cutoff: JOB_SCORE_SCREEN_CUTOFF },
+    scoringEvidenceReceipt: { contract: JOB_SCORING_CONTRACT, careerSnapshotId, mode: 'screen' },
+  }, { fallbackScore: UNSCORED_FALLBACK_SCORE, allNull: false }), careerSnapshotId };
+}
+
 /** One career record's scoring pass, outside any Search snapshot. A row with no valid score comes back in `failed`. */
-export async function scoreRowsOnCareerRecord({ jobs, careerSnapshotId, nodeId, signal, callScore, runGapReview, readPinned, attemptKind }) {
+export async function scoreRowsOnCareerRecord({ jobs, careerSnapshotId, nodeId, signal, callScore, runGapReview, readPinned, attemptKind, prefixReused = false }) {
   const pinned = await readPinned({ careerSnapshotId });
   const postingJob = await officialPostingConsumerMap(jobs);
   const { scoringBatches, slimBatch, cachedPrefix, snapshot } = buildJobAnalysisSnapshot({ jobs, postingJob, profile: pinned.profile,
@@ -318,7 +389,7 @@ export async function scoreRowsOnCareerRecord({ jobs, careerSnapshotId, nodeId, 
   const updates = [];
   const failed = [];
   const scoreBatch = async (batch, position, { recovering = false } = {}) => {
-    const parts = buildJobScoringRequestParts(`JOBS TO SCORE (array, indexed):\n${JSON.stringify(slimBatch(batch))}`, prefix, scoringBatches.length);
+    const parts = buildJobScoringRequestParts(`JOBS TO SCORE (array, indexed):\n${JSON.stringify(slimBatch(batch))}`, prefix, scoringBatches.length, { prefixReused });
     let response;
     try {
       response = await callScore(parts.prompt, { signal, task: 'job-scoring', cachedPrefix: parts.cachedPrefix, responseSchema: JOB_SCORING_SCHEMA,

@@ -569,8 +569,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           // that stream is its input; the card's own state no longer gates it.
           ...(() => {
             // The same input a Combine reads (liveCombineInputs), so the two fingerprints agree.
-            const { scoredJobs: streamRows, preferenceCandidatePool, hiddenKeys, hiddenSignature } = jobBoardIntakeModuleInput(intakeSnapshot, n.id, { overrideActive: intakeOverrideActive });
-            const streamStatus = describeJobBoardStreamStatus(intakeSnapshot.statuses?.[n.id], { held: streamRows.length + hiddenKeys.length });
+            const { scoredJobs: streamRows, preferenceCandidatePool, hiddenKeys, hiddenSignature, screened } = jobBoardIntakeModuleInput(intakeSnapshot, n.id, { overrideActive: intakeOverrideActive });
+            const streamStatus = describeJobBoardStreamStatus(intakeSnapshot.statuses?.[n.id], { held: streamRows.length + hiddenKeys.length - screened });
             return {
               runId: jobBoardStreamRunId(n.id),
               count: streamRows.length,

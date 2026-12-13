@@ -129,6 +129,71 @@ export function claudeTaskWorkerDiagnosticsMarkdown({ now = Date.now(), snapshot
 }
 
 // ---------------------------------------------------------------------------
+// AI usage: a small in-memory aggregate of the worker's usage rows, per task,
+// for this app process. Numbers and fixed words only.
+
+const usageByTask = new Map();
+const MAX_USAGE_TASKS = 100;
+const num = (...values) => {
+  for (const value of values) if (Number.isFinite(Number(value)) && value !== null && value !== '' && Number(value) >= 0) return Number(value);
+  return 0;
+};
+
+/** Add one worker usage row to the aggregate. Never throws. */
+export function noteClaudeUsageForReport(row) {
+  try {
+    if (!row || typeof row !== 'object') return;
+    const rawTask = typeof row.task === 'string' && WORD.test(row.task.toLowerCase()) ? row.task : 'other';
+    const task = usageByTask.size >= MAX_USAGE_TASKS && !usageByTask.has(rawTask) ? 'other' : rawTask;
+    const entry = usageByTask.get(task) || { calls: 0, failed: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0, costUsd: 0, noCacheRead: 0, model: null, effort: null };
+    const usage = row.usage && typeof row.usage === 'object' ? row.usage : {};
+    const cacheRead = num(usage.cache_read_input_tokens, usage.cacheReadInputTokens, usage.cacheRead);
+    entry.calls += 1;
+    if (row.outcome === 'failed') entry.failed += 1;
+    entry.input += num(usage.input_tokens, usage.inputTokens, usage.input);
+    entry.cacheWrite += num(usage.cache_creation_input_tokens, usage.cacheCreationInputTokens, usage.cacheWrite);
+    entry.cacheRead += cacheRead;
+    entry.output += num(usage.output_tokens, usage.outputTokens, usage.output);
+    entry.costUsd += num(row.costUsd);
+    if (cacheRead === 0) entry.noCacheRead += 1;
+    const model = word(row.model);
+    const effort = word(row.effort);
+    if (model) entry.model = model;
+    if (effort) entry.effort = effort;
+    usageByTask.set(task, entry);
+  } catch { /* usage reporting never disturbs a task */ }
+}
+
+/** Plain copy of the aggregate, keyed by task. */
+export function claudeUsageReportSnapshot() {
+  return { tasks: Object.fromEntries([...usageByTask].map(([task, entry]) => [task, { ...entry }])) };
+}
+
+export function resetClaudeUsageForReport() { usageByTask.clear(); }
+
+/** The AI Usage (AIUSAGE) section. `snapshot` is claudeUsageReportSnapshot(). */
+export function claudeUsageMarkdown({ snapshot = claudeUsageReportSnapshot() } = {}) {
+  const lines = [
+    '\n## AI Usage (AIUSAGE)',
+    '> Claude calls recorded by the worker in this app process, per task. Token counts, cost, call counts and fixed codes only; no prompts, answers or ids.',
+  ];
+  const rows = Object.entries(snapshot?.tasks && typeof snapshot.tasks === 'object' ? snapshot.tasks : {}).sort(([a], [b]) => a.localeCompare(b));
+  if (rows.length === 0) {
+    lines.push('- No AI call has been recorded in this process.');
+    return `${lines.join('\n')}\n`;
+  }
+  const total = { calls: 0, failed: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0, costUsd: 0, noCacheRead: 0 };
+  for (const [task, e] of rows) {
+    for (const key of Object.keys(total)) total[key] += num(e[key]);
+    const model = word(e.model);
+    lines.push(`- task \`${word(task.toLowerCase()) ? task : 'other'}\`${model ? ` · ${model}${word(e.effort) ? ` ${e.effort}` : ''}` : ''} · calls ${num(e.calls)} (failed ${num(e.failed)}) · input ${num(e.input)} · cache-write ${num(e.cacheWrite)} · cache-read ${num(e.cacheRead)} · output ${num(e.output)} · cost $${num(e.costUsd).toFixed(4)}`);
+  }
+  lines.push(`- Total: calls ${total.calls} (failed ${total.failed}) · input ${total.input} · cache-write ${total.cacheWrite} · cache-read ${total.cacheRead} · output ${total.output} · cost $${total.costUsd.toFixed(4)}`);
+  lines.push(`- Calls with no cache read: ${total.noCacheRead} of ${total.calls}.`);
+  return `${lines.join('\n')}\n`;
+}
+
+// ---------------------------------------------------------------------------
 // The same view, written to the session log while a call is still waiting.
 // The report section above is one moment; a call unanswered for 18 minutes
 // needs the minutes before it: when it last heard from Claude, whether Pause

@@ -72,6 +72,8 @@ function normalizeVerdict(value) {
     careerSnapshotId: typeof value.careerSnapshotId === 'string' && SNAPSHOT_ID.test(value.careerSnapshotId) ? value.careerSnapshotId : null,
     preferenceAssessment: objectOrNull(value.preferenceAssessment),
     roleScreen: objectOrNull(value.roleScreen),
+    // Scored by the intake screen alone, below its cutoff: hidden, and no member's match.
+    screenOnly: value.screenOnly === true ? true : null,
   };
   return Object.fromEntries(Object.entries(verdict).filter(([, item]) => item != null));
 }
@@ -109,6 +111,7 @@ export function rowVerdicts(row) {
       ...(row.runId ? { runId: row.runId } : {}),
       ...(row.planKey ? { planKey: row.planKey } : {}),
       ...(row.job?.careerSnapshotId ? { careerSnapshotId: row.job.careerSnapshotId } : {}),
+      ...(row.job?.screenOnly ? { screenOnly: true } : {}),
     },
   };
 }
@@ -157,6 +160,17 @@ export function boardRowShown(row) {
   if (isUnscoredPlaceholderCard(row.job) || isLegacyUnscoredPlaceholder(row.job)) return true;
   const best = boardRowBestScore(row);
   return best === null || best >= BOARD_CARD_MIN_SCORE;
+}
+
+/**
+ * A card, or a former one: the intake screen never judges it. `formerCard` is
+ * carried when a card is saved again without a card's score (a failed re-score,
+ * or ruled out by changed text).
+ */
+export function boardRowScreenExempt(row) {
+  return row?.formerCard === true
+    || (boardRowShown(row) && !!row.boardCommittedAt)
+    || [row?.job, ...Object.values(row?.scores || {})].some(score => !!score && !score.screenOnly && finiteScore(score.matchScore) >= BOARD_CARD_MIN_SCORE);
 }
 
 /**
@@ -224,7 +238,7 @@ export function boardRestoredJob(job, body) {
  */
 export const BOARD_STUB_JOB_FIELDS = Object.freeze([
   'source', 'jobkey', 'id', 'url', 'googleCardUrl', 'title', 'company', 'location', 'listingStreamKey',
-  'matchScore', 'rawScore', 'scoreStatus', 'unscored', 'careerSnapshotId',
+  'matchScore', 'rawScore', 'scoreStatus', 'unscored', 'careerSnapshotId', 'screenOnly',
 ]);
 const STUB_VARIANT_FIELDS = Object.freeze(['url', 'googleCardUrl', 'title', 'company', 'location', 'source', 'jobkey']);
 const scalar = value => value === null || ['string', 'number', 'boolean'].includes(typeof value);
@@ -395,7 +409,7 @@ export function boardStubRowWithHashedCriteria(row) {
   }
   return changed ? { ...row, job, verdicts } : null;
 }
-const SLIM_SCORE_FIELDS = Object.freeze(['matchScore', 'careerSnapshotId']);
+const SLIM_SCORE_FIELDS = Object.freeze(['matchScore', 'careerSnapshotId', 'screenOnly']);
 // A stub is always fetched back before it is judged again, so only a field too small to be worth naming stays whole.
 const SLIM_FIELD_CHARS = 512;
 
@@ -496,6 +510,36 @@ export function boardListingMark(job) {
   return crypto.createHash('sha1').update(listingContentText(job)).digest('hex');
 }
 
+/** A text as cut copies are compared: whitespace collapsed, runs of three or more identical characters removed (a list preview drops them). */
+export function boardCanonicalText(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/\s+/gu, ' ').trim().replace(/(.)\1{2,}/gsu, '').replace(/\s+/gu, ' ').trim();
+}
+
+export const BOARD_TEXT_CUT_HEAD_CHARS = 300;
+export const BOARD_TEXT_CUT_MIN_CHARS = 600;
+
+export function boardTextHead(text) {
+  return crypto.createHash('sha1').update(String(text).slice(0, BOARD_TEXT_CUT_HEAD_CHARS)).digest('hex');
+}
+
+/** The signature of the full text a job was judged on: { chars, head }, or null when it is short or has no text in memory. */
+export function boardTextCutOf(job) {
+  if (!job || typeof job !== 'object' || boardJobBodyTrimmed(job)) return null;
+  const texts = [boardCanonicalText(job.description), boardCanonicalText(job.snippet)].filter(Boolean);
+  if (texts.length === 0) return null;
+  const longest = texts.reduce((a, b) => (b.length > a.length ? b : a));
+  if (longest.length < BOARD_TEXT_CUT_MIN_CHARS) return null;
+  return { chars: longest.length, head: boardTextHead(longest) };
+}
+
+function normalizedTextCut(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const chars = Number(value.chars);
+  if (!Number.isFinite(chars) || chars < BOARD_TEXT_CUT_MIN_CHARS || typeof value.head !== 'string' || !value.head || value.head.length > 80) return null;
+  return { chars: Math.floor(chars), head: value.head };
+}
+
 function hash(value) {
   return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex').slice(0, 24);
 }
@@ -575,9 +619,14 @@ function applyRecord(state, record, bytes = null) {
     const firstAt = boardRowFirstAt(previous, record);
     const sourcePosition = record.sourcePosition && typeof record.sourcePosition.day === 'string'
       ? normalizeJobListingStreamPosition(record.sourcePosition) : previous?.sourcePosition;
+    // A screened row's stamp was never a display: it does not follow a later judgement.
     const boardCommittedAt = Number(record.boardCommittedAt) > 0 ? Number(record.boardCommittedAt)
-      : (record.sourcePosition ? null : previous?.boardCommittedAt);
-    state.rows.set(record.key, {
+      : (record.sourcePosition || (previous?.job?.screenOnly && !record.job?.screenOnly) ? null : previous?.boardCommittedAt);
+    // A rewrite while the job is a stub keeps the signature of the text it was judged on.
+    const textCut = record.job && boardJobBodyTrimmed(record.job)
+      ? (normalizedTextCut(record.textCut) || normalizedTextCut(previous?.textCut) || boardTextCutOf(previous?.job))
+      : null;
+    const row = {
       key: record.key,
       streamId: typeof record.streamId === 'string' ? record.streamId : null,
       runId: typeof record.runId === 'string' ? record.runId : null,
@@ -590,13 +639,17 @@ function applyRecord(state, record, bytes = null) {
       ...(shortString(record.originMemberId) ? { originMemberId: record.originMemberId } : {}),
       ...(sourcePosition ? { sourcePosition } : {}),
       ...(boardCommittedAt ? { boardCommittedAt } : {}),
+      ...(textCut ? { textCut } : {}),
       job: STATES_WITH_JOB.has(record.state) && record.job && typeof record.job === 'object' ? record.job : null,
       at: Number(record.at) || 0,
       ...(firstAt ? { firstAt } : {}),
-    });
-    // Live size as a compaction writes the line: with the `firstAt` the row carries, whether or not this line had it.
+    };
+    if (record.formerCard === true || (boardRowScreenExempt(previous) && !boardRowScreenExempt(row))) row.formerCard = true;
+    state.rows.set(record.key, row);
+    // Live size as a compaction writes the line: with the `firstAt` and `formerCard` the row carries, whether or not this line had them.
     const firstAtBytes = value => (value ? `,"firstAt":${JSON.stringify(value)}`.length : 0);
-    if (size) setLiveLine(state, `r${record.key}`, size + firstAtBytes(firstAt) - firstAtBytes(record.firstAt));
+    const formerCardBytes = value => (value === true ? ',"formerCard":true'.length : 0);
+    if (size) setLiveLine(state, `r${record.key}`, size + firstAtBytes(firstAt) - firstAtBytes(record.firstAt) + formerCardBytes(row.formerCard) - formerCardBytes(record.formerCard));
   } else if (record.t === 'pos' && typeof record.streamId === 'string') {
     state.positions.set(record.streamId, normalizeJobListingStreamPosition(record.position));
     if (size) setLiveLine(state, `p${record.streamId}`, size);
@@ -782,13 +835,16 @@ export async function appendBoardListingRecordsWith(storePath, build, { now } = 
 
 /** The row line of a folded row, as a compaction writes it (with its own `at`). */
 export function boardRowRecord(row) {
+  const textCut = row.job && boardJobBodyTrimmed(row.job) ? normalizedTextCut(row.textCut) : null;
   return {
+    ...(textCut ? { textCut } : {}),
     t: 'row', key: row.key, streamId: row.streamId, runId: row.runId, state: row.state,
     ...(row.reason ? { reason: row.reason } : {}), mark: row.mark, ...(row.planKey ? { planKey: row.planKey } : {}),
     ...(row.verdicts ? { verdicts: row.verdicts } : {}), ...(row.scores ? { scores: row.scores } : {}),
     ...(row.originMemberId ? { originMemberId: row.originMemberId } : {}),
     ...(row.sourcePosition ? { sourcePosition: row.sourcePosition } : {}),
     ...(row.boardCommittedAt ? { boardCommittedAt: row.boardCommittedAt } : {}),
+    ...(row.formerCard ? { formerCard: true } : {}),
     ...(row.job ? { job: row.job } : {}), ...(row.at ? { at: row.at } : {}),
     ...(row.firstAt && row.firstAt < row.at ? { firstAt: row.firstAt } : {}),
   };

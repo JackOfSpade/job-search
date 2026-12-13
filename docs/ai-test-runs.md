@@ -8970,3 +8970,295 @@ Recorded cost so far: $11.04.
 Recorded cost so far: $20.82.
 - Note: Résumé sentence ships. Neither letter wording ships: no gate gain and the panel prefers the control.
 <!-- /ai-test-run:2026-12-09T09-44-32-347Z-improvementsessionscoringpanel-scorepygatemjs-7bac6f -->
+
+<!-- ai-test-run:2026-12-13T19-02-24-631Z-ai-task-replay-eb87bb -->
+### 2026-12-13 19:02 UTC · ai-task-replay · job-preference-evaluation · claude
+
+- Status: **finished** (updated 2026-12-13 19:03:58 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/pref-compact-2026-12-13/new`
+- Command: `node scripts/ai-task-replay.mjs --task job-preference-evaluation --canvas /private/tmp/claude-501/s/283856378192/scratchpad/replay-canvas.json --out ~/Library/Application Support/Job Board/ai-test-runs/pref-compact-2026-12-13/new --batches 2`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| claude | 6 | 6 | 0 | $0.818 | agreement: run ai-task-replay-score.mjs --out <dir> |
+
+Recorded cost so far: $0.818.
+<!-- /ai-test-run:2026-12-13T19-02-24-631Z-ai-task-replay-eb87bb -->
+
+<!-- ai-test-run:2026-12-13T19-02-24-631Z-ai-task-replay-c86b8f -->
+### 2026-12-13 19:02 UTC · ai-task-replay · job-preference-evaluation · claude
+
+- Status: **finished** (updated 2026-12-13 19:05:32 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/pref-compact-2026-12-13/old`
+- Command: `node scripts/ai-task-replay.mjs --task job-preference-evaluation --canvas /private/tmp/claude-501/s/283856378192/scratchpad/replay-canvas.json --out ~/Library/Application Support/Job Board/ai-test-runs/pref-compact-2026-12-13/old --batches 2 --claude-reps 2`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| claude | 4 | 4 | 0 | $1.740 | agreement: run ai-task-replay-score.mjs --out <dir> |
+
+Recorded cost so far: $1.740.
+<!-- /ai-test-run:2026-12-13T19-02-24-631Z-ai-task-replay-c86b8f -->
+
+<!-- ai-test-run:2026-12-13T19-06-03-257Z-ai-task-replay-e4e583 -->
+### 2026-12-13 19:06 UTC · ai-task-replay · job-preference-evaluation · claude
+
+- Status: **finished** (updated 2026-12-13 19:09:28 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/pref-compact-2026-12-13/slim`
+- Command: `node scripts/ai-task-replay.mjs --task job-preference-evaluation --canvas /private/tmp/claude-501/s/283856378192/scratchpad/replay-canvas.json --out ~/Library/Application Support/Job Board/ai-test-runs/pref-compact-2026-12-13/slim --batches 2 --claude-reps 3`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| claude | 6 | 6 | 0 | $1.619 | agreement: run ai-task-replay-score.mjs --out <dir> |
+
+Recorded cost so far: $1.619.
+<!-- /ai-test-run:2026-12-13T19-06-03-257Z-ai-task-replay-e4e583 -->
+
+<!-- ai-test-run:2026-12-13T19-09-45-789Z-ai-task-replay-382d34 -->
+### 2026-12-13 19:09 UTC · ai-task-replay · job-preference-evaluation · claude
+
+- Status: **finished** (updated 2026-12-13 19:14:34 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/pref-compact-2026-12-13/soft`
+- Command: `node scripts/ai-task-replay.mjs --task job-preference-evaluation --canvas /private/tmp/claude-501/s/283856378192/scratchpad/replay-canvas.json --out ~/Library/Application Support/Job Board/ai-test-runs/pref-compact-2026-12-13/soft --batches 2 --claude-reps 3`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| claude | 6 | 6 | 0 | $1.963 | agreement: run ai-task-replay-score.mjs --out <dir> |
+
+Recorded cost so far: $1.963.
+<!-- /ai-test-run:2026-12-13T19-09-45-789Z-ai-task-replay-382d34 -->
+
+Note on the pref-compact-2026-12-13 runs above (compact preference answers): out dirs old, new, slim, soft are four formats on the same 50 listings. Verdict and results are in docs/ai-model-selection.md, Log, 2026-12-13.
+
+<!-- ai-test-run:2026-12-13T19-41-44-829Z-claude-effort-ladderrun-ee4651 -->
+### 2026-12-13 19:41 UTC · claude-effort-ladder run · job-scoring · haiku:low
+
+- Status: **finished** (updated 2026-12-13 19:43:05 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/score-gate-2026-12-13/out`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/score-gate-2026-12-13/records.jsonl --configs haiku:low --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/score-gate-2026-12-13/out --concurrency 3`
+- Records: 75 from ~/Library/Application Support/Job Board/ai-test-runs/score-gate-2026-12-13/records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-scoring haiku:low | 75 | 75 | 0 | $0.502 |  |
+
+Recorded cost so far: $0.502.
+<!-- /ai-test-run:2026-12-13T19-41-44-829Z-claude-effort-ladderrun-ee4651 -->
+## 2026-12-08 cover-letter grounding replay (offline, no AI calls)
+
+- Status: finished
+- Tool: `node scripts/cover-grounding-replay.mjs --label <name>`, which replays the app's paragraph grounding gate over stored convert answers
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/cover-replay/` (`out-repo-check.json`, `out-final3.json`, `out-final4.json`). The HEAD baseline was run from a git archive of 01343f03 with `--repo`.
+- Corpus: 525 cover paragraphs from 105 convert calls. These are the 4 live two-document arms of 2026-12-08 plus 13 production two-document jobs since 2026-11-28. The replay agrees with the recorded verdicts on 499 of 510 gradable paragraphs; the 11 mismatches are gate-version differences.
+
+| Gate version | Rejected | Live | Production | Newly rejected vs HEAD |
+|---|---|---|---|---|
+| HEAD 01343f03 | 106 | 51 | 55 | – |
+| working tree with the one-term tail minimum (removed) | 91 | 41 | 50 | 0 |
+| final working tree (two-term minimum, head term required) | 95 | 45 | 50 | 0 |
+
+Cost: $0. The probes for the adversarial check are in the session scratchpad and are not kept; the doc Log entry records their result.
+<!-- /ai-test-run:2026-12-08-cover-grounding-replay -->
+
+<!-- ai-test-run:2026-12-08T15-16-42-123Z-claude-effort-ladderrun-d54b26 -->
+### 2026-12-08 15:16 UTC · claude-effort-ladder run · job-compensation-assessment-batch · sonnet:low
+
+- Status: **finished** (updated 2026-12-08 15:32:46 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/sonnet-run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/records-sonnet.jsonl --configs sonnet:low --reps 2 --concurrency 3 --out ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/sonnet-run`
+- Records: 16 from ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/records-sonnet.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-compensation-assessment-batch sonnet:low | 32 | 31 | 0 | $7.198 |  |
+
+Recorded cost so far: $7.198.
+<!-- /ai-test-run:2026-12-08T15-16-42-123Z-claude-effort-ladderrun-d54b26 -->
+
+<!-- ai-test-run:2026-12-08T15-16-42-124Z-claude-effort-ladderrun-81b19f -->
+### 2026-12-08 15:16 UTC · claude-effort-ladder run · job-compensation-assessment-batch · flash:low
+
+- Status: **finished** (updated 2026-12-08 15:29:41 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/flash-run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/records-flash.jsonl --configs flash:low --reps 2 --concurrency 4 --out ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/flash-run`
+- Records: 17 from ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/records-flash.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-compensation-assessment-batch flash:low | 34 | 33 | 1 | $0.515 |  |
+
+Recorded cost so far: $0.515.
+<!-- /ai-test-run:2026-12-08T15-16-42-124Z-claude-effort-ladderrun-81b19f -->
+
+<!-- ai-test-run:2026-12-08T15-33-17-799Z-claude-effort-ladderrun-85181c -->
+### 2026-12-08 15:33 UTC · claude-effort-ladder run · judge-comp · opus:high
+
+- Status: **finished** (updated 2026-12-08 15:39:47 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/judge-run`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/records-judge.jsonl --configs opus:high --reps 1 --concurrency 4 --out ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/judge-run`
+- Records: 52 from ~/Library/Application Support/Job Board/ai-test-runs/comp-flash-confirm-2026-12-08/records-judge.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| judge-comp opus:high | 52 | 52 | 0 | $9.731 |  |
+
+Recorded cost so far: $9.731.
+<!-- /ai-test-run:2026-12-08T15-33-17-799Z-claude-effort-ladderrun-85181c -->
+
+<!-- ai-test-run:2026-12-09T09-34-02-054Z-claude-effort-ladderrun-224dcb -->
+### 2026-12-09 09:34 UTC · claude-effort-ladder run · write · opus:low
+
+- Status: **finished** (updated 2026-12-09 09:39:50 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-writer`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-writer-records.jsonl --configs opus:low --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-writer --concurrency 8`
+- Records: 81 from ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-writer-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| write opus:low | 81 | 81 | 0 | $20.83 |  |
+
+Recorded cost so far: $20.83.
+<!-- /ai-test-run:2026-12-09T09-34-02-054Z-claude-effort-ladderrun-224dcb -->
+
+<!-- ai-test-run:2026-12-09T09-39-57-544Z-claude-effort-ladderrun-b0b114 -->
+### 2026-12-09 09:39 UTC · claude-effort-ladder run · improvement-panel · sonnet:high
+
+- Status: **finished** (updated 2026-12-09 09:41:24 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-panel`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-panel-records.jsonl --configs sonnet:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-panel --concurrency 8`
+- Records: 96 from ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-panel-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| improvement-panel sonnet:high | 96 | 96 | 0 | $1.666 |  |
+
+Recorded cost so far: $1.666.
+<!-- /ai-test-run:2026-12-09T09-39-57-544Z-claude-effort-ladderrun-b0b114 -->
+
+<!-- ai-test-run:2026-12-09T09-39-57-557Z-claude-effort-ladderrun-adbb68 -->
+### 2026-12-09 09:39 UTC · claude-effort-ladder run · convert · sonnet:medium
+
+- Status: **finished** (updated 2026-12-09 09:44:05 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-convert`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-convert-records.jsonl --configs sonnet:medium --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-convert --concurrency 8`
+- Records: 81 from ~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session/exp-convert-records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| convert sonnet:medium | 81 | 81 | 0 | $11.04 |  |
+
+Recorded cost so far: $11.04.
+<!-- /ai-test-run:2026-12-09T09-39-57-557Z-claude-effort-ladderrun-adbb68 -->
+
+<!-- ai-test-run:2026-12-09T09-44-32-347Z-improvementsessionscoringpanel-scorepygatemjs-7bac6f -->
+### 2026-12-09 09:44 UTC · improvement session scoring (panel-score.py, gate.mjs) · write · 2026-12-09 improvement session
+
+- Status: **finished** (updated 2026-12-09 09:44:32 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/2026-12-09-improvement-session`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| résumé A control | 18 | 18 | 0 | $4.100 | collaborator mentions 36 in 18 of 18; prompt-derived convert gate 18/18 |
+| résumé B collaborator sentence | 18 | 18 | 0 | $4.080 | collaborator mentions 0; gate 17/18 (one unrelated user-population finding); panel preferred 36/36, overall 78.8 vs 72.2 |
+| letter A control | 15 | 15 | 0 | $4.230 | letter grounding pass 3/15, 19 errors |
+| letter B quotes' nouns and verbs | 15 | 15 | 0 | $4.180 | grounding pass 4/15, 14 errors; panel preferred 7/30, overall 75.1 vs 79.5, stiff 19 vs 8 |
+| letter C words its quotes use | 15 | 15 | 0 | $4.230 | grounding pass 3/15, 24 errors; panel preferred 4/30, overall 73.2 vs 79.1, stiff 19 vs 4 |
+
+Recorded cost so far: $20.82.
+- Note: Résumé sentence ships. Neither letter wording ships: no gate gain and the panel prefers the control.
+<!-- /ai-test-run:2026-12-09T09-44-32-347Z-improvementsessionscoringpanel-scorepygatemjs-7bac6f -->
+
+<!-- ai-test-run:2026-12-13T19-09-45-789Z-ai-task-replay-382d34 -->
+### 2026-12-13 19:09 UTC · ai-task-replay · job-preference-evaluation · claude
+
+- Status: **finished** (updated 2026-12-13 19:14:34 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/pref-compact-2026-12-13/soft`
+- Command: `node scripts/ai-task-replay.mjs --task job-preference-evaluation --canvas /private/tmp/claude-501/s/283856378192/scratchpad/replay-canvas.json --out ~/Library/Application Support/Job Board/ai-test-runs/pref-compact-2026-12-13/soft --batches 2 --claude-reps 3`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| claude | 6 | 6 | 0 | $1.963 | agreement: run ai-task-replay-score.mjs --out <dir> |
+
+Recorded cost so far: $1.963.
+<!-- /ai-test-run:2026-12-13T19-09-45-789Z-ai-task-replay-382d34 -->
+
+<!-- ai-test-run:2026-12-13T19-41-29-773Z-ai-task-replay-26dc63 -->
+### 2026-12-13 19:41 UTC · ai-task-replay · job-preference-evaluation · claude
+
+- Status: **finished** (updated 2026-12-13 19:44:50 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/pref-compact-2026-12-13/exit`
+- Command: `node scripts/ai-task-replay.mjs --task job-preference-evaluation --canvas /private/tmp/claude-501/s/283856378192/scratchpad/replay-canvas.json --out ~/Library/Application Support/Job Board/ai-test-runs/pref-compact-2026-12-13/exit --batches 2 --claude-reps 3`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| claude | 6 | 6 | 0 | $1.355 | agreement: run ai-task-replay-score.mjs --out <dir> |
+
+Recorded cost so far: $1.355.
+<!-- /ai-test-run:2026-12-13T19-41-29-773Z-ai-task-replay-26dc63 -->
+## 2026-12-13 job-scoring-screen live check (new task, real Claude stage)
+
+- Status: finished
+- Tool: one-off script driving `stagePromptFor` + `defaultRunStage` + `validateNonApiAiSubmission` with `JOB_SCORING_SCREEN_SCHEMA` on 8 records of `score-gate-2026-12-13` (first 4 non-random, first 4 random)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/score-gate-2026-12-13/live-screen/results.jsonl`
+- Profile: haiku:low, resolved claude-haiku-5-5
+- Result: 8/8 replies accepted by the new schema, no unread rows, 14 of 32 listings below 40, 1 of them scored 70+ by Opus (72). About $0.053 in total.
+
+## 2026-12-13 5-minute prompt caching for tool calls (claude task worker)
+
+- Status: finished
+- What: live check of `FORCE_PROMPT_CACHING_5M=1` for calls with tools; 3 stored `job-official-posting-match` prompts (ids 1530bee994, 3b6719eb26, 83a3d73f9c) through `createClaudeTaskWorker` and the real SDK stage, Sonnet medium, WebSearch,WebFetch. No model or effort change.
+- Arms: new (worker env) and old (`DISABLE_PROMPT_CACHING=1`), one run each per prompt
+- Results, new / old cost: $0.079 / $0.095, $0.082 / $0.119, $0.121 / $0.221; total $0.282 / $0.435. New arm: 5-minute writes 21,278 / 23,901 / 23,878, 1-hour writes 0, cache reads 22,942 / 25,511 / 124,745. Old arm: no writes or reads. Turn counts differed in two of the three pairs.
+- Tests: claude-task-worker.js, ai-task-replay.js, ai-models.js 98/98
+- Cost: about $0.72 at list price
+- Run directory: `~/Library/Application Support/Job Board/ai-test-runs/tool-cache-5m-2026-12-13/`
+
+## 2026-12-13 job-scoring-screen BEFORE the preference check (test only, no code change)
+
+- Status: finished. Question: what share of preference-rejected listings does the screen score under 40 (pass: at least 30% and no shown job disappears).
+- Data: all 573 distinct listings of the latest preference plan's stored samples (481 rejected on a verified strict conflict in the listing answer, 92 accepted; research-stage rejections not counted), one career block; screen input rebuilt with the app's screen tail, schema, validator and real Claude stage (haiku:low, claude-haiku-5-5). Snippet taken from the preference prompt's listing text (same as the stored scoring snippet, ignoring whitespace, in 88 of 89 overlaps).
+- Arms: `mixed20` (all 573, shuffled, 20 a call, as screen-first would send), `accepted4` (the 92 accepted, 4 a call, as today), each run twice. 104 of 104 calls readable, no unread rows.
+- Under 40: rejected 402/481 = 83.6% (batch bootstrap 95% 79.4-87.2; rerun 81.5%), accepted 62/92 = 67% (4 a call: 57/92 = 62% in both runs), all 464/573 = 81%. Accepted listings' under-40 decision changed in 20-22% of rows between identical reruns and 32-38% between batch sizes. Opus 70+ among accepted with a known score: only 2; under 40 in 0 of 2 (20 a call, both runs) and 1 of 2 (4 a call, both runs).
+- Estimated saving at $2,300 per 30 days of preference spend: about $1,800 (about $1,650 if survivors are not re-packed into full calls), for this plan and career; about $1,100 if the under-40 share were 56% as in `score-gate-2026-12-13`.
+- Result: pass, provided the build never screens a listing that is or was a card, or one keeping a score.
+- Cost: $0.50 list. Run dir `~/Library/Application Support/Job Board/ai-test-runs/screen-before-pref-2026-12-13/results.jsonl`.
+
+## 2026-12-13 job-preference-evaluation: strict 'unverified' verdicts as [preferenceId, note] pairs (test only, not applied)
+
+- Status: finished; pass rule NOT met
+- What: the shipped format against a test copy of prompt and schema with strict unverified verdicts in `unverifiedStrict: [[preferenceId, note]]`; a converter turned pairs back into matches before the app's own validation. No app code changed.
+- Setup: Sonnet low, 50 listings (2 batches), 15 strict + 13 soft preferences, rows rebuilt from the 2026-11-16 canvas backup as in `pref-compact-2026-12-13`.
+- Pass rule (fixed in advance): keep/filter agreement with current at least current-with-itself minus 1 point; filtered-by-current-but-kept at most self + 2 per 50 listing-runs; strict conflicts not lower by more than 5%; all answers valid.
+
+| Arm | Calls valid | Strict conflicts per run (100 listings: two batches of 25 = 50) | Listings filtered per run of 50 | Cost per call | Output tokens per call |
+|---|---|---|---|---|---|
+| current, 2 runs | 4/4, all rows complete | 42.5 | 22.5 | $0.322 | 27,172 |
+| pairs, 3 runs | 6/6, all rows complete | 48.3 | 27.3 | $0.217 | 16,666 |
+
+- Agreement: current with itself 98.0% (49/50); current against pairs 89.7% (269/300) — FAILS (needs 97.0%). Pairs with itself 85.3%.
+- Filtered by current but kept: 0.17 per 50 listing-runs against 1 in the self comparison (passes). The reverse, kept by current but filtered by pairs: 5.00 against 0.
+- Offline cross-check with the 3 shipped-format runs of the earlier test added: shipped with itself 94.0% (5 runs), shipped against pairs 89.3%; also fails.
+- Cost: -33% per call, output tokens -39%, but it filters about 5 more of every 50 listings. Which verdicts are right was not judged.
+- Spend $2.59. Run dir `~/Library/Application Support/Job Board/ai-test-runs/pref-pairs-2026-12-13`.
+
+## 2026-12-13 job-scoring brief rows under 60 (test only, rejected, nothing applied)
+
+- What: added instruction telling `job-scoring` to write no requirement rows, gaps or assessments for a matchScore under 60 (only the score and one short line; empty arrays, so the schema still passes). Replay of 18 stored production prompts (128 jobs) that held both a score under 60 and one of 70+, seeded sample of 36 qualifying.
+- Arms: current prompt and brief prompt, Opus low, one run each, 36 calls, all parsed, no missing or invalid rows (brief rows judged with `scoring.no-requirement-rows` allowed under 60). Compared with the stored production answers on app-calibrated scores.
+- Results: within 5 points: current 85.9%, brief 58.6% (needed 83.9%). Crossing 70 upward: current 0, brief 2 (downward 6 and 0). Jobs stored under 60 rose 5.1 points on average (current 0.9). Output tokens down 61% (115,584 to 45,258). Cost a call $0.279 to $0.201. Screen-adjusted saving, estimate, about $230 per 30 days. **Fails the pass rule; do not apply.**
+- Cost: $8.64 list price.
+- Run dir: `~/Library/Application Support/Job Board/ai-test-runs/score-brief-low-2026-12-13` (results.jsonl, analysis.txt, scripts)
+
+## 2026-12-13 screen-before-preference: independent recheck (no model calls)
+
+- Status: finished. Recomputed `screen-before-pref-2026-12-13` from its results.jsonl and the stored samples.
+- Counts reproduce (rejected 402/481 under 40, rerun 392/481). 36 of the plan's 60 labelling calls were DeepSeek; Claude-labelled rejected alone 83.8%.
+- Corrections to the estimate: about 105,000 rejected listings per 30 days at $2,300 (not 140,000), screen cost about $60; net about $1,800 re-packed, $1,630 not.
+- Build plan gaps: exempting every `wasShown` row (all scored rows, not only cards) with `screen:false` in `score` sends hidden rows to Opus unscreened on re-judging; screened preference-rejected rows would ride as location siblings on a shown card (`boardShownRows`).
+- Cost: $0. Run dir `~/Library/Application Support/Job Board/ai-test-runs/screen-before-pref-verify-2026-12-13/`.

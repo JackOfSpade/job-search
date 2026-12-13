@@ -15,6 +15,22 @@ export default [
     },
   },
   {
+    name: 'job scoring cache: prefixReused keeps the prefix separate for a single batch',
+    run: () => {
+      const cachedPrefix = 'SCORING RUBRIC\nCANDIDATE EVIDENCE';
+      const dynamicPrompt = 'JOBS TO SCORE: [{"index":0}]';
+      const reused = buildJobScoringRequestParts(dynamicPrompt, cachedPrefix, 1, { prefixReused: true });
+      assert(reused.cachedPrefix === cachedPrefix && reused.prompt === dynamicPrompt,
+        'expected reuse keeps cachedPrefix and does not repeat it in the prompt');
+      const oneOff = buildJobScoringRequestParts(dynamicPrompt, cachedPrefix, 1, { prefixReused: false });
+      assert(oneOff.cachedPrefix === null && oneOff.prompt === `${cachedPrefix}\n\n${dynamicPrompt}`,
+        'one-off single batch still inlines the prefix');
+      const none = buildJobScoringRequestParts(dynamicPrompt, cachedPrefix, 0, { prefixReused: true });
+      assert(none.cachedPrefix === null, 'zero batches never split');
+      return { cached: true };
+    },
+  },
+  {
     name: 'job scoring cache: repeated top-level batches keep the reusable prefix separate',
     run: () => {
       const cachedPrefix = 'SCORING RUBRIC\nCANDIDATE EVIDENCE';

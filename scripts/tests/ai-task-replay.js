@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appExecute, appValidate, assertOutsideRepo, findBoardNode, main, matchFlow, parseArgs, parseConfigs, prepareOutDir, replayChildEnv, replayTask, resetResearchedMatches, selectRowsForTask, selectScoringGroup, StopCapture, storedPostingUrls, UNREPLAYABLE_TASKS } from '../ai-task-replay.mjs';
 import { PARALLEL_RESEARCH_TOOLS } from '../../shared/electron/ipc/parallelSearch.js';
-import { compensationMap, normalizePostingUrl, officialPostingMap, percentile, preferenceResearchMap, renderText, summarize } from '../ai-task-replay-score.mjs';
+import { compensationMap, normalizePostingUrl, officialPostingMap, outcomeMap, percentile, preferenceResearchMap, renderText, summarize } from '../ai-task-replay-score.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} !== ${expected}`);
@@ -17,6 +17,17 @@ const match = (preferenceId, outcome) => ({ preferenceId, outcome });
 const prefAnswer = rows => ({ assessments: rows.map((matches, index) => ({ index, matches })) });
 
 export default [
+  {
+    name: 'ai task replay score: outcomeMap counts ids listed in unverified as outcome unverified',
+    async run() {
+      const oldFormat = { assessments: [{ index: 0, matches: [match('s1', 'conflicts'), match('p1', 'unverified'), match('p2', 'unverified')] }] };
+      const newFormat = { assessments: [{ index: 0, matches: [match('s1', 'conflicts')], unverified: ['p1', 'p2'] }] };
+      assert.deepEqual([...outcomeMap(newFormat)].sort(), [...outcomeMap(oldFormat)].sort());
+      assert.equal(outcomeMap(newFormat).get('0:p2'), 'unverified');
+      assert.equal(outcomeMap(newFormat).get('0:s1'), 'conflicts');
+      assert.equal(outcomeMap(newFormat).size, 3);
+    },
+  },
   {
     name: 'ai task replay score: preference agreement counts outcomes and strict-conflict decisions against Claude rep 1',
     async run() {

@@ -25,6 +25,7 @@ export const KNOWN_TASKS = new Set([
   'job-query-rewording',
   'job-search-location',
   'job-scoring',
+  'job-scoring-screen',
   'job-gap-review',
   'application-edit-recurrence',
   'job-taxonomy-plan',
