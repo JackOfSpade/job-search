@@ -26,6 +26,7 @@ import { getScopedJobsTelemetry } from '../../shared/electron/ipc/jobs/state.js'
 import { logger } from '../../shared/electron/logger.js';
 import { BOARD_INTAKE_LISTINGS_PER_STEP, boardFailedStrictPreferences, boardTruncatedListingCopy, boardRowJudgedByOtherPlan, boardRowMatchedMembers, applyWithdraw, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
 import { runBoardPreferenceOverrideStage } from '../../apps/job-board/src/nodes/jobboard/jobBoardPreferenceOverrideStage.js';
+import { filterAppliedListings } from '../../shared/src/utils/applicationBundleIdentity.js';
 import { addBoardDeletedJobKeys, jobAndVariantKeys } from '../../shared/src/utils/jobListingIdentity.js';
 import {
   addFilteredRules, boardIntakeHistoryWith, boardStepStreamBytes, classifyRefusedBoardRow, markedSteps, measureBoardStreamBacklog, registerBoardIntakeHandlers,
@@ -120,6 +121,41 @@ function board(dir, { seen = [], applied = [], filteredTitles = [], wrongRoleTit
 }
 
 export default [
+  {
+    name: 'board intake: a freshly checked listing is saved with the applied-check stamp dropSeen set (solo and Coordinator)',
+    async run() {
+      const dir = tempDir();
+      try {
+        const b = board(dir);
+        // As the real one does: filterAppliedListings stamps kept jobs in place.
+        b.deps.loadSeen = async () => ({
+          dropSeen: (jobs) => { filterAppliedListings(jobs, new Set()); return { seen: [], applied: [] }; },
+        });
+        const search = b.emitter();
+        await search.runStarted({ careerSnapshotId: CAREER, jobPreferences: 'p' });
+        await search.page({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: [job(1)] });
+        await b.drain();
+        const solo = [...(await loadBoardListingState(b.storePath)).rows.values()][0];
+        assert.equal(solo.state, 'scored');
+        assert.ok(Number.isFinite(Date.parse(solo.job.appliedCheckAt)), 'solo row carries the stamp');
+
+        const dir2 = tempDir();
+        try {
+          const c = board(dir2);
+          c.deps.loadSeen = b.deps.loadSeen;
+          const run = { careerSnapshotId: CAREER, members: { A: { jobPreferences: 'a', jobPreferencePlan: { titles: ['Engineer'] }, careerSnapshotId: CAREER } } };
+          await appendJobListingStreamRecords(c.streamRoot, 'coord-1', [
+            { type: 'status', code: 'run-started', runId: 'run-c', run },
+            { type: 'listing', runId: 'run-c', sourceId: 'indeed', job: job(2), members: { A: {} } },
+          ], { now: T0 });
+          await c.drain({ streamIds: ['coord-1'] });
+          const member = [...(await loadBoardListingState(c.storePath)).rows.values()][0];
+          assert.equal(member.state, 'scored');
+          assert.ok(Number.isFinite(Date.parse(member.job.appliedCheckAt)), 'Coordinator row carries the stamp');
+        } finally { fs.rmSync(dir2, { recursive: true, force: true }); }
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
   {
     name: 'board intake: a later same-step record naming only member A does not drop the candidate pending for member B',
     async run() {

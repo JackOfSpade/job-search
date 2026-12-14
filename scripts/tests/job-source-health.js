@@ -16,6 +16,23 @@ import { withListingClosed } from '../../shared/electron/ipc/officialPostingBoar
 import { filterJobsByDescriptionEvidence } from '../../shared/electron/ipc/jobs/sourceRules.js';
 import { indeedPanelDescription, indeedPanelShowsJob, selectIndeedPageRows } from '../../apps/job-search/electron/extractors/indeedBrowser.js';
 import { appendNewSourceRows, linkedInWalkResumePlan, runLinkedInWalkResume } from '../../apps/job-search/electron/ipc/jobs/linkedInWalkResume.js';
+import { fetchLinkedInJobs } from '../../apps/job-search/electron/extractors/apiExtractors.js';
+import { buildLinkedInQueryPlan } from '../../apps/job-search/electron/ipc/jobs/collection.js';
+import { computeResumeStartPagesByQuery } from '../../shared/electron/ipc/jobRunStaging.js';
+
+// Serves 10-card LinkedIn guest pages for start < 30 and an empty answer after, recording each `start`.
+async function withLinkedInPages(starts, work) {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const start = Number(new URL(String(url)).searchParams.get('start'));
+    starts.push(start);
+    const body = start >= 30 ? '' : Array.from({ length: 10 }, (_, i) => `<li><div class="base-card"><a class="base-card__full-link" href="https://www.linkedin.com/jobs/view/${1000 + start + i}?trackingId=x"></a>`
+      + `<h3 class="base-search-card__title">Engineer ${start + i}</h3><h4 class="base-search-card__subtitle"><a>Acme</a></h4>`
+      + `<span class="job-search-card__location">Toronto, ON</span><time datetime="2026-11-02">2 days ago</time></div></li>`).join('\n');
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/html' } });
+  };
+  try { return await work(); } finally { globalThis.fetch = original; }
+}
 
 const TEXT = 'Build reliable services for regional teams. '.repeat(12);
 const row = (source, over = {}) => ({ source, title: 'Engineer', company: 'Acme', location: 'Toronto', posted: '1 day ago', salary: '$1', url: `https://${source}.test/1`, snippet: TEXT, ...over });
@@ -848,6 +865,106 @@ export default [
       });
       const allDone = { runId: 'run-1', inputs: { queries: ['a'] }, sources: { linkedin: { queries: { '#0': { lastPage: 1, terminal: true } } } } };
       assert.deepEqual(linkedInWalkResumePlan({ manifest: allDone, jobRunId: 'run-1' }), { remaining: [], total: 1 });
+    },
+  },
+  {
+    name: 'LinkedIn page checkpoints: each continuing page is delivered once, the ending page only through onQueryFinished',
+    async run() {
+      const pages = [];
+      const finished = [];
+      const starts = [];
+      const result = await withLinkedInPages(starts, () => fetchLinkedInJobs(['q'], null, 7, 'Toronto', null, {
+        requestPacing: () => ({ delayDue: false }),
+        onPageFetched: async event => { pages.push(event); },
+        onQueryFinished: async event => { finished.push(event); },
+      }));
+      assert.deepEqual(starts, [0, 10, 20, 30]);
+      assert.deepEqual(pages.map(p => [p.queryIndex, p.page, p.nextStart, p.jobs.length]), [[0, 1, 10, 10], [0, 2, 20, 10], [0, 3, 30, 10]]);
+      assert.equal(finished.length, 1);
+      assert.equal(finished[0].pages, 4);
+      assert.equal(finished[0].jobs.length, 30);
+      const delivered = new Set(pages.flatMap(p => p.jobs.map(j => j.url)));
+      assert.equal(delivered.size, 30, 'no row is delivered by two pages');
+      assert.equal(result.items.length, 30);
+    },
+  },
+  {
+    name: 'LinkedIn walk aborted mid-query resumes at the saved row offset with cumulative page numbers',
+    async run() {
+      const controller = new AbortController();
+      const ledger = { queries: {} };
+      const staged = [];
+      const firstStarts = [];
+      await withLinkedInPages(firstStarts, () => fetchLinkedInJobs(['q'], controller.signal, 7, 'Toronto', null, {
+        requestPacing: () => ({ delayDue: false }),
+        onPageFetched: async ({ page, nextStart, jobs }) => {
+          staged.push(...jobs);
+          ledger.queries['#0'] = { lastPage: page, nextStart };
+          if (page === 2) controller.abort();
+        },
+        onQueryFinished: async () => { throw new Error('an aborted query is not finished'); },
+      }));
+      assert.deepEqual(firstStarts, [0, 10]);
+      assert.equal(staged.length, 20);
+      const resumePlan = computeResumeStartPagesByQuery(ledger, ['q']);
+      assert.deepEqual(resumePlan, [{ startPage: 3, durable: true, terminal: false, nextStart: 20 }]);
+      const { entries } = buildLinkedInQueryPlan(['q'], null, resumePlan);
+      assert.deepEqual(entries, [{ query: 'q', index: 0, resume: { startRow: 20, page: 2 } }]);
+      const starts = [];
+      const pages = [];
+      const finished = [];
+      await withLinkedInPages(starts, () => fetchLinkedInJobs(['q'], null, 7, 'Toronto', null, {
+        requestPacing: () => ({ delayDue: false }),
+        resumeCursors: entries.map(entry => entry.resume || null),
+        onPageFetched: async event => { pages.push(event); },
+        onQueryFinished: async event => { finished.push(event); },
+      }));
+      assert.equal(starts[0], 20, 'the first request starts at the saved row offset');
+      assert.deepEqual(pages.map(p => [p.page, p.nextStart]), [[3, 30]]);
+      assert.equal(finished[0].pages, 4);
+      assert.equal(finished[0].jobs.length, 10);
+      assert.equal(computeResumeStartPagesByQuery({ queries: { '#0': { lastPage: 2, nextStart: 20, terminal: true } } }, ['q'])[0].nextStart, undefined);
+    },
+  },
+  {
+    name: 'LinkedIn resume cursor: a null cursor restarts at page 1 and an empty answer at the offset finishes the query',
+    async run() {
+      const starts = [];
+      const finished = [];
+      await withLinkedInPages(starts, () => fetchLinkedInJobs(['a', 'b'], null, 7, '', null, {
+        requestPacing: () => ({ delayDue: false }),
+        resumeCursors: [null, { startRow: 50, page: 5 }],
+        onQueryFinished: async event => { finished.push([event.query, event.pages, event.jobs.length]); },
+      }));
+      assert.deepEqual(starts, [0, 10, 20, 30, 50]);
+      assert.deepEqual(finished, [['a', 4, 30], ['b', 6, 0]]);
+    },
+  },
+  {
+    name: 'LinkedIn Solve walk plan carries the saved offset and runLinkedInWalkResume passes cursors and page rows',
+    async run() {
+      const manifest = {
+        runId: 'run-1',
+        inputs: { queries: ['a', 'b'] },
+        sources: { linkedin: { queries: { '#0': { lastPage: 3, nextStart: 30 } } } },
+      };
+      const plan = linkedInWalkResumePlan({ manifest, jobRunId: 'run-1' });
+      assert.deepEqual(plan.remaining[0].resume, { startRow: 30, page: 3 });
+      assert.equal('resume' in plan.remaining[1], false);
+      const seen = [];
+      const row = { title: 'T', url: 'https://linkedin.test/x' };
+      const out = await runLinkedInWalkResume({
+        plan,
+        onPageFetched: async event => { seen.push(event); },
+        fetchLinkedInJobs: async (_q, _s, _a, _l, _p, options) => {
+          assert.deepEqual(options.resumeCursors, [{ startRow: 30, page: 3 }, null]);
+          await options.onPageFetched({ queryIndex: 0, query: 'a', page: 4, nextStart: 40, jobs: [row] });
+          return { items: [row] };
+        },
+      });
+      assert.deepEqual(seen.map(e => [e.query, e.index, e.page, e.nextStart, e.jobs.length]), [['a', 0, 4, 40, 1]]);
+      assert.equal(out.items.length, 1);
+      assert.equal(out.items[0].url, row.url);
     },
   },
   {

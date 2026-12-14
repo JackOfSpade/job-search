@@ -2921,6 +2921,7 @@ function recoveryQuerySlotCursor(source, query, queryIndex, occurrenceCounts, al
     // constructed for it, including Glassdoor where an ordinary cursor would
     // otherwise require replaying its load-more view.
     terminal: record?.terminal === true,
+    nextStart: Number.isSafeInteger(record?.nextStart) && record.nextStart > 0 ? record.nextStart : null,
   };
 }
 
@@ -2987,6 +2988,8 @@ function formatRecoveryQueryResumePlans(run) {
       if (strategy === 'one-view') {
         skippedOneView += 1;
         if (slotDetails.length < RECOVERY_QUERY_SLOT_RENDER_LIMIT) slotDetails.push(`${slot}: durable page ${cursor.page} → skip (one view)`);
+      } else if (strategy === 'query-restart' && cursor.nextStart != null) {
+        if (slotDetails.length < RECOVERY_QUERY_SLOT_RENDER_LIMIT) slotDetails.push(`${slot}: durable page ${cursor.page} → continue from row ${cursor.nextStart}`);
       } else if (strategy === 'query-restart') {
         unaddressableReplay += 1;
         if (slotDetails.length < RECOVERY_QUERY_SLOT_RENDER_LIMIT) slotDetails.push(`${slot}: durable page ${cursor.page} without a finished-query marker → restart 1 (query-level checkpoint)`);

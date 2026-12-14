@@ -351,11 +351,15 @@ export function linkedInPacingWaitMs(pacing = {}) {
  * guest search throttles single requests at random (a cold first request was
  * seen to get a 429 and the next one a 200), so one 429 is not proof of a
  * block. Only a page still refused after every wait ends the platform's walk.
- * The first wait is short because a stray 429 usually clears at once; the later
- * ones are long because a real limit takes minutes, and this walk runs beside
- * the browser platforms, which take far longer than these waits add up to.
+ * The first wait is short because a stray 429 usually clears at once, and this
+ * walk runs beside the browser platforms, which take far longer than these
+ * waits add up to (about 15.5 minutes, close to the old 925 s).
+ * Measured live 2026-12-13, same IP, alternating 10-minute blocks with the real
+ * walk: the old ladder 10/45/90/180/300/300 s gave 14.2 and 10.8 rows/min, this
+ * short one 30.2 and 22.0 rows/min, with no block in either. Long waits only
+ * idle while the rolling window has already reopened.
  */
-export const LINKEDIN_THROTTLE_RETRY_WAITS_MS = Object.freeze([10000, 45000, 90000, 180000, 300000, 300000]);
+export const LINKEDIN_THROTTLE_RETRY_WAITS_MS = Object.freeze([10000, 20000, ...Array(30).fill(30000)]);
 
 /**
  * Whether a refused LinkedIn page is asked for again. A 429 always is. Once a
@@ -408,6 +412,14 @@ export async function fetchLinkedInJobs(queries, signal = null, maxAgeDays = nul
   // position) for a card a LATER query returns again. The repeat is dropped
   // below, so without this the pair that found it again is never recorded.
   onSighting = null,
+  // Durable per-page checkpoint, awaited once per page only when the walk of
+  // that query continues. `page` is 1-based and cumulative; `nextStart` is the
+  // row offset of the next request; `jobs` are the rows this page added. A
+  // throw propagates, like onQueryFinished.
+  onPageFetched = null,
+  // Index-aligned `{ startRow, page }` (or null): begin that query at the saved
+  // row offset, numbering pages after the `page` already done.
+  resumeCursors = null,
 } = {}) {
   const locParam = String(location || '').trim();
   const queryList = Array.isArray(queries) ? queries : [queries];
@@ -470,7 +482,14 @@ export async function fetchLinkedInJobs(queries, signal = null, maxAgeDays = nul
     // "unlimited" and the trickle counter is its repeating-page guard.
     const trickle = makeTrickleCounter();
     let pageIndex = -1;
-    for (let start = 0; ;) {
+    let firstStart = 0;
+    const cursor = Array.isArray(resumeCursors) ? resumeCursors[qi] : null;
+    if (cursor && Number.isSafeInteger(cursor.startRow) && cursor.startRow > 0) {
+      firstStart = cursor.startRow;
+      const done = Number.isSafeInteger(cursor.page) && cursor.page > 0 ? cursor.page : 0;
+      pageIndex = done - 1;
+    }
+    for (let start = firstStart; ;) {
       if (signal?.aborted) break;
       pageIndex++;
       const pacing = requestPacing({ requestsIssued: apiRequestsIssued });
@@ -694,6 +713,15 @@ export async function fetchLinkedInJobs(queries, signal = null, maxAgeDays = nul
         break;
       }
       start = linkedInNextStart(start, cards.length);
+      if (typeof onPageFetched === 'function') {
+        await onPageFetched({
+          queryIndex: qi,
+          query,
+          page: pageIndex + 1,
+          nextStart: start,
+          jobs: allJobs.slice(before),
+        });
+      }
     }
     if (stopReason) queryStopReasons.push({ query, stopReason });
     if (!signal?.aborted && warning === warningBeforeQuery && !firstPageUnanswered

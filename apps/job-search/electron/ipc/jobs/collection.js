@@ -1196,7 +1196,12 @@ export function __queryFanOutForTests(queries, fetcher, signal, options = {}) {
 export function buildLinkedInQueryPlan(queries, carried = null, resumePlan = null) {
   const all = (Array.isArray(queries) ? queries : [queries]).map((query, index) => ({ query, index }));
   if (Array.isArray(resumePlan) && resumePlan.length === all.length) {
-    const entries = all.filter(entry => resumePlan[entry.index]?.terminal !== true);
+    const entries = all.filter(entry => resumePlan[entry.index]?.terminal !== true).map(entry => {
+      const cursor = resumePlan[entry.index];
+      return Number.isSafeInteger(cursor?.nextStart) && cursor.nextStart > 0
+        ? { ...entry, resume: { startRow: cursor.nextStart, page: Math.max(0, (Number(cursor.startPage) || 1) - 1) } }
+        : entry;
+    });
     const skipped = all.filter(entry => resumePlan[entry.index]?.terminal === true).map(entry => entry.query);
     return { entries, skipped };
   }
@@ -1336,18 +1341,35 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
             if (Number.isSafeInteger(entry?.index)) onSightings({ sourceId: 'linkedin', queryIndex: entry.index, jobs });
           },
         } : {}),
-        onQueryFinished: typeof stageQuery === 'function'
-          ? async ({ queryIndex, query, jobs, pages }) => {
+        resumeCursors: linkedInPlan.entries.map(entry => entry.resume || null),
+        onPageFetched: typeof stageQuery === 'function'
+          ? async ({ queryIndex, query, page, nextStart, jobs }) => {
             const entry = linkedInPlan.entries[queryIndex];
             await stageQuery({
               sourceId: 'linkedin',
               query: entry?.query ?? query,
               queryIndex: Number.isSafeInteger(entry?.index) ? entry.index : null,
-              page: pages,
+              page,
               jobs,
-              terminal: true,
+              terminal: false,
+              nextStart,
             });
             for (const job of jobs) linkedInCheckpointed.add(job);
+          }
+          : null,
+        onQueryFinished: typeof stageQuery === 'function'
+          ? async ({ queryIndex, query, jobs, pages }) => {
+            const entry = linkedInPlan.entries[queryIndex];
+            const fresh = jobs.filter(job => !linkedInCheckpointed.has(job));
+            await stageQuery({
+              sourceId: 'linkedin',
+              query: entry?.query ?? query,
+              queryIndex: Number.isSafeInteger(entry?.index) ? entry.index : null,
+              page: pages,
+              jobs: fresh,
+              terminal: true,
+            });
+            for (const job of fresh) linkedInCheckpointed.add(job);
           }
           : null,
       });

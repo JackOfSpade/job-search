@@ -43,7 +43,7 @@ export const VALIDATION_TEMPLATES = Object.freeze({
   "listing.row-count": "assessments has {raw} rows; return exactly {total} listing rows, one per local listing index",
   "listing.index-invalid": "row positions {ids} carry an index that is not an integer from 0 to {max}, or that repeats an earlier row; return every local listing index exactly once",
   "listing.listing-id": "listingId does not match the listingId shown for the same local index at listing indexes {ids}; copy each listingId exactly with its index; correct index=listingId pairs: {list}; first returned {value}",
-  "listing.matches-count": "listing indexes {ids} return {raw} matches plus unverified ids where {expected} are required; list every preferenceId exactly once, as an object in matches, or as a bare id in unverified for an unverified soft preference",
+  "listing.matches-count": "listing indexes {ids} return {raw} entries for {expected} preferences; answer each preferenceId at most once, every strict one in matches; an unverified soft one goes in unverified as a bare id",
   "listing.preference-missing": "listing indexes {ids} omit preferenceIds; for the first of them the omitted ids are {list}",
   "listing.preference-unknown-or-duplicate": "listing indexes {ids} include a preferenceId that is not in the plan or is repeated; first offending value {value}",
   "listing.outcome-invalid": "outcome is not one of confirmed, conflicts or unverified at {ids}",

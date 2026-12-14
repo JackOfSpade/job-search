@@ -1173,8 +1173,21 @@ function listingAssessmentByIndex(raw, jobs, plan) {
 function listingRowUnverifiedIds(row) {
   return Array.isArray(row?.unverified) ? row.unverified : [];
 }
+// Count rule: a row must answer something (at least one entry)
+// and hold at most one entry per preference and at least one per STRICT one.
+// An omitted SOFT id means `unverified` (listingAssessmentByIndex defaults it).
+function listingRowCountOk(row, expectedItems) {
+  const total = (Array.isArray(row?.matches) ? row.matches.length : 0) + listingRowUnverifiedIds(row).length;
+  // A row answering nothing at all never passes, even for an all-soft plan.
+  if (total < 1 && expectedItems.length > 0) return false;
+  return total <= expectedItems.length && total >= expectedItems.filter(item => item.strict).length;
+}
+function missingStrictIds(expectedItems, answered) {
+  return expectedItems.filter(item => item.strict && !answered.has(item.id)).map(item => item.id);
+}
 export function usableListingRowIndexes(value, jobs, plan, listingIds = null) {
-  const expectedIds = new Set(allPlanItems(normalizeJobPreferencePlan(plan)).map(item => item.id));
+  const expectedItems = allPlanItems(normalizeJobPreferencePlan(plan));
+  const expectedIds = new Set(expectedItems.map(item => item.id));
   const count = Array.isArray(jobs) ? jobs.length : 0;
   const rows = Array.isArray(value?.assessments) ? value.assessments : [];
   const seen = new Map();
@@ -1188,7 +1201,7 @@ export function usableListingRowIndexes(value, jobs, plan, listingIds = null) {
     if (listingIds && (typeof row.listingId !== 'string' || row.listingId !== listingIds[index] || listingIdUses.get(row.listingId) !== 1)) continue;
     const matches = Array.isArray(row.matches) ? row.matches : [];
     const bare = listingRowUnverifiedIds(row);
-    if (matches.length + bare.length !== expectedIds.size) continue;
+    if (!listingRowCountOk(row, expectedItems)) continue;
     const ids = new Set();
     const ok = matches.every(match => {
       if (!expectedIds.has(match?.preferenceId) || ids.has(match.preferenceId) || !OUTCOMES.has(match.outcome)) return false;
@@ -1199,7 +1212,7 @@ export function usableListingRowIndexes(value, jobs, plan, listingIds = null) {
       ids.add(id);
       return true;
     });
-    if (ok) usable.add(index);
+    if (ok && !missingStrictIds(expectedItems, ids).length) usable.add(index);
   }
   return usable;
 }
@@ -1207,8 +1220,9 @@ function validateJobPreferenceListingRowsCore(value, jobs, plan, { requireComple
   const expectedItems = allPlanItems(normalizeJobPreferencePlan(plan));
   const expectedIds = new Set(expectedItems.map(item => item.id));
   const rows = Array.isArray(value?.assessments) ? value.assessments : [];
-  // ONLY the row-count axis is relaxable here. A short `matches` array is never
-  // accepted as a row, because normalizeMatch defaults an absent preference to
+  // Besides an omitted soft id (soft preferences never filter), ONLY the
+  // row-count axis is relaxable here. A row missing a STRICT preference is never
+  // accepted, because normalizeMatch defaults an absent preference to
   // `unverified`, so a merged short row would silently pass a job it never
   // checked. A permissive answer with other usable rows is accepted before this
   // runs (validateJobPreferenceListingRows), and the short row is then treated
@@ -1230,7 +1244,7 @@ function validateJobPreferenceListingRowsCore(value, jobs, plan, { requireComple
     }
     const matches = Array.isArray(row.matches) ? row.matches : [];
     const bareIds = listingRowUnverifiedIds(row);
-    if (matches.length + bareIds.length !== expectedIds.size) throw validationFailure({ message: 'Job Preference evaluation must return every preference exactly once for each listing.', code: null });
+    if (!listingRowCountOk(row, expectedItems)) throw validationFailure({ message: 'Job Preference evaluation must return every preference exactly once for each listing.', code: null });
     const seenIds = new Set();
     for (const id of bareIds) {
       if (!expectedIds.has(id) || seenIds.has(id)) {
@@ -1247,6 +1261,7 @@ function validateJobPreferenceListingRowsCore(value, jobs, plan, { requireComple
       }
       seenIds.add(match.preferenceId);
     }
+    if (missingStrictIds(expectedItems, seenIds).length) throw validationFailure({ message: 'Job Preference evaluation must return every strict preference exactly once for each listing.', code: null });
   }
   return value;
 }
@@ -2424,7 +2439,8 @@ function validateJobPreferenceListingRows(value, jobs, plan, options = {}) {
   if (options.requireComplete === false && usableListingRowIndexes(value, jobs, plan, options.listingIds ?? null).size > 0) return value;
   try { return validateJobPreferenceListingRowsCore(value, jobs, plan, options); } catch (error) {
     const issues = collector(), { requireComplete = true, listingIds = null } = options;
-    const ids = new Set(allPlanItems(normalizeJobPreferencePlan(plan)).map(item => item.id));
+    const planItems = allPlanItems(normalizeJobPreferencePlan(plan));
+    const ids = new Set(planItems.map(item => item.id));
     const rows = Array.isArray(value?.assessments) ? value.assessments : [], indexes = new Set(), listingSeen = new Set();
     // The ids are opaque, so naming the expected one is safe, and it is the only
     // thing a worker that keeps retyping the same wrong id can learn from.
@@ -2437,7 +2453,7 @@ function validateJobPreferenceListingRows(value, jobs, plan, options = {}) {
       listingSeen.add(row.listingId);
       const matches = Array.isArray(row.matches) ? row.matches : [], seen = new Set();
       const bareIds = listingRowUnverifiedIds(row);
-      if (matches.length + bareIds.length !== ids.size) issues.add('listing.matches-count', row.index, { raw: matches.length + bareIds.length });
+      if (!listingRowCountOk(row, planItems)) issues.add('listing.matches-count', row.index, { raw: matches.length + bareIds.length });
       for (const id of bareIds) {
         if (!ids.has(id) || seen.has(id)) { issues.add('listing.preference-unknown-or-duplicate', row.index, { value: id }); continue; }
         seen.add(id);
@@ -2449,7 +2465,7 @@ function validateJobPreferenceListingRows(value, jobs, plan, options = {}) {
         if (!OUTCOMES.has(match.outcome)) { issues.add('listing.outcome-invalid', entity); continue; }
         if (['confirmed', 'conflicts'].includes(match.outcome) && !cleanText(match.evidenceQuote, 280)) issues.add('listing.quote-missing', entity);
       }
-      const missing = [...ids].filter(id => !seen.has(id));
+      const missing = missingStrictIds(planItems, seen);
       if (missing.length) issues.add('listing.preference-missing', row.index, { list: missing });
     }
     issues.fail({ templates: PREFERENCE_LISTING_CORRECTION_TEMPLATES, vars: { total: jobs.length, max: jobs.length - 1, expected: ids.size }, error });

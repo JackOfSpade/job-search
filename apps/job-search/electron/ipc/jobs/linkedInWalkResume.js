@@ -30,7 +30,11 @@ export function linkedInWalkResumePlan({ manifest, jobRunId } = {}) {
   queries.forEach((query, index) => {
     if (!eligible('linkedin', index)) return;
     if (ledger[index]?.terminal === true) return;
-    remaining.push({ query, index, location: String(queryLocations[index] ?? '').trim() });
+    const cursor = ledger[index];
+    const resume = Number.isSafeInteger(cursor?.nextStart) && cursor.nextStart > 0
+      ? { startRow: cursor.nextStart, page: Math.max(0, (Number(cursor.startPage) || 1) - 1) }
+      : null;
+    remaining.push({ query, index, location: String(queryLocations[index] ?? '').trim(), ...(resume ? { resume } : {}) });
   });
   return { remaining, total: queries.length };
 }
@@ -46,7 +50,7 @@ export function linkedInWalkResumePlan({ manifest, jobRunId } = {}) {
  * `walkComplete` is true only when nothing blocked or cancelled the pass and
  * every planned query finished.
  */
-export async function runLinkedInWalkResume({ plan, signal = null, maxAgeDays = null, fetchLinkedInJobs, onQueryFinished = null, onProgress = null } = {}) {
+export async function runLinkedInWalkResume({ plan, signal = null, maxAgeDays = null, fetchLinkedInJobs, onQueryFinished = null, onPageFetched = null, onProgress = null } = {}) {
   const remaining = Array.isArray(plan?.remaining) ? plan.remaining : [];
   if (remaining.length === 0) return { items: [], warning: null, finishedIndexes: [], walkComplete: true };
 
@@ -68,6 +72,16 @@ export async function runLinkedInWalkResume({ plan, signal = null, maxAgeDays = 
       : null,
     {
       locations: remaining.map(entry => entry.location),
+      resumeCursors: remaining.map(entry => entry.resume || null),
+      onPageFetched: async ({ queryIndex, query, page, nextStart, jobs }) => {
+        const entry = remaining[queryIndex];
+        if (!entry) return;
+        const rows = Array.isArray(jobs) ? jobs : [];
+        for (const job of rows) rowIndex.set(job, entry.index);
+        if (typeof onPageFetched === 'function') {
+          await onPageFetched({ query: entry.query ?? query, index: entry.index, page, nextStart, jobs: rows });
+        }
+      },
       onQueryFinished: async ({ queryIndex, query, jobs, pages }) => {
         const entry = remaining[queryIndex];
         if (!entry) return;

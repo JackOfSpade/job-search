@@ -1719,6 +1719,20 @@ export default [
       }
       assert(!usableRows(fmtRow({ unverified: 'pivot' }), oneJob, valid).has(0), 'a non-array unverified counts as empty, leaving the id missing');
 
+      // An omitted SOFT id is accepted as unverified; strict ids stay required.
+      const twoSoft = { ...valid, softPreferences: [...valid.softPreferences, { id: 'extra', criterion: 'Remote friendly', category: 'location' }] };
+      const twoSoftAccepted = answer => { try { validateJobPreferenceListingSubmission(answer, oneJob, twoSoft, { listingIds: null }); } catch { return false; } return true; };
+      const omitSoft = fmtRow({ unverified: ['pivot'] });
+      assert(twoSoftAccepted(omitSoft) && usableRows(omitSoft, oneJob, twoSoft).has(0), 'an omitted soft id is accepted as unverified');
+      const omitOut = (await evaluateJobPreferences({ jobs: oneJob, jobPreferences: 'x', preferencePlan: twoSoft, callRaw: () => { throw new Error('no research'); }, callText: async () => omitSoft })).candidatePool[0].preferenceAssessment.matches;
+      const listedOut = (await evaluateJobPreferences({ jobs: oneJob, jobPreferences: 'x', preferencePlan: twoSoft, callRaw: () => { throw new Error('no research'); }, callText: async () => fmtRow({ unverified: ['pivot', 'extra'] }) })).candidatePool[0].preferenceAssessment.matches;
+      assert(JSON.stringify(omitOut) === JSON.stringify(listedOut) && omitOut.find(m => m.preferenceId === 'extra')?.outcome === 'unverified', `omitted soft id must assess like a listed unverified one, got ${JSON.stringify(omitOut)}`);
+      assert(!twoSoftAccepted(fmtRow({ unverified: ['pivot', 'pivot'] })) && !usableRows(fmtRow({ unverified: ['pivot', 'pivot'] }), oneJob, twoSoft).has(0), 'a duplicate id is still rejected beside an omitted soft id');
+      assert(!twoSoftAccepted(fmtRow({ unverified: ['pivot', 'nope'] })) && !usableRows(fmtRow({ unverified: ['pivot', 'nope'] }), oneJob, twoSoft).has(0), 'an unknown id is still rejected beside an omitted soft id');
+      const strictPlan = { ...valid, strictRequirements: [{ id: 'must', criterion: 'Remote friendly', category: 'location' }] };
+      const strictOmit = fmtRow({ unverified: ['pivot'] });
+      assert(!(() => { try { validateJobPreferenceListingSubmission(strictOmit, oneJob, strictPlan, { listingIds: null }); return true; } catch { return false; } })() && !usableRows(strictOmit, oneJob, strictPlan).has(0), 'an omitted strict id is still rejected');
+
       // A worker that retypes an opaque id wrong can only converge if the
       // correction names the id it should have copied.
       let wrongIdError = null;

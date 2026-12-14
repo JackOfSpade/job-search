@@ -1827,7 +1827,7 @@ async function withLiveManifestOperationAuthority(canvasFilePath, files, nodeId,
  * a cancelled predecessor a no-op after a fresh run has replaced the manifest.
  * No-op when there is no canvas/manifest.
  */
-async function recordSourcePageRaw(canvasFilePath, { sourceId, query = '', queryIndex = null, page = 0, jobs = [], terminal = false, now, expectedRunId = null, nodeId = null, expectedOperationAuthority = null, __testOnlyAllowUnpinned = false }) {
+async function recordSourcePageRaw(canvasFilePath, { sourceId, query = '', queryIndex = null, page = 0, jobs = [], terminal = false, nextStart = null, now, expectedRunId = null, nodeId = null, expectedOperationAuthority = null, __testOnlyAllowUnpinned = false }) {
   const located = await locateRun(canvasFilePath, nodeId);
   const { files } = located;
   if (!files) return;
@@ -1854,6 +1854,7 @@ async function recordSourcePageRaw(canvasFilePath, { sourceId, query = '', query
       const q = src.queries[queryKey] || (src.queries[queryKey] = { lastPage: -1 });
       q.lastPage = Math.max(q.lastPage ?? -1, page);
       if (terminal === true) q.terminal = true;
+      if (Number.isSafeInteger(nextStart) && nextStart > 0) q.nextStart = nextStart;
       manifest.lastUpdated = now ?? manifest.lastUpdated;
       await atomicWriteJson(files.manifest, manifest);
       return true;
@@ -2514,7 +2515,11 @@ export function computeResumeStartPagesByQuery(sourceLedger, queries) {
     const legacy = typeof query === 'string' && query && occurrences.get(query) === 1 ? stored[query] : null;
     const lastPage = Number((indexed || legacy)?.lastPage);
     const durable = Number.isSafeInteger(lastPage) && lastPage >= 1;
-    return { startPage: durable ? lastPage + 1 : 1, durable, terminal: (indexed || legacy)?.terminal === true };
+    const record = indexed || legacy;
+    const terminal = record?.terminal === true;
+    const nextStart = Number(record?.nextStart);
+    const withNextStart = durable && !terminal && Number.isSafeInteger(nextStart) && nextStart > 0;
+    return { startPage: durable ? lastPage + 1 : 1, durable, terminal, ...(withNextStart ? { nextStart } : {}) };
   });
 }
 

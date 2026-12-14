@@ -390,6 +390,7 @@ export function registerRecoveryHandlers(ctx) {
           logger.info(`[Jobs][${nodeId}] LinkedIn Solve: walking ${walkPlan.remaining.length} unfinished of ${walkPlan.total} queries before re-fetching descriptions`);
           sendProgress({ nodeId, sourceId: 'linkedin', status: 'searching', count: allLinkedIn.length, detail: `walking ${walkPlan.remaining.length} unfinished queries`, warning: null });
           let walk = null;
+          const pageCheckpointed = new Set();
           try {
             walk = await runLinkedInWalkResume({
               plan: walkPlan,
@@ -406,9 +407,24 @@ export function registerRecoveryHandlers(ctx) {
                   warning: null,
                 });
               },
-              onQueryFinished: async ({ query, index, jobs, pages }) => {
+              onPageFetched: async ({ query, index, page, nextStart, jobs }) => {
+                // A failed page checkpoint is logged, not thrown: the walk goes on.
+                try {
+                  const written = await recordSourcePage(canvasFilePath, {
+                    sourceId: 'linkedin', query, queryIndex: index, page,
+                    jobs: stampPairProvenance(jobs, index), terminal: false, nextStart, now: Date.now(),
+                    expectedRunId: jobRunId, nodeId, expectedOperationAuthority: operationAuthority,
+                  });
+                  if (written === true) for (const job of jobs) pageCheckpointed.add(job);
+                  else logger.warn(`[Jobs][${nodeId}] LinkedIn Solve: query #${index} page ${page} was not checkpointed in the run ledger`);
+                } catch (error) {
+                  logger.warn(`[Jobs][${nodeId}] LinkedIn Solve: query #${index} page ${page} could not be checkpointed — ${error?.message || error}`);
+                }
+              },
+              onQueryFinished: async ({ query, index, jobs: finishedJobs, pages }) => {
                 // A query that could not be checkpointed is still finished for
                 // this pass; a later Solve may simply walk it again.
+                const jobs = finishedJobs.filter(job => !pageCheckpointed.has(job));
                 try {
                   const written = await recordSourcePage(canvasFilePath, {
                     sourceId: 'linkedin', query, queryIndex: index, page: pages,

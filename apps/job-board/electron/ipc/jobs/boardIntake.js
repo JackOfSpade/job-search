@@ -28,6 +28,7 @@
  * AI imports and is tested with plain functions.
  */
 import crypto from 'node:crypto';
+import { APPLIED_CHECK_FIELD } from '../../../../../shared/src/utils/applicationBundleIdentity.js';
 import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobListingIdentity.js';
 import { listingHasText } from '../../../../../shared/src/utils/listingContent.js';
 import {
@@ -578,6 +579,8 @@ async function judgeSingleSearchListings({ entries, streamId, counts, isDeleted,
     const seenSet = new Set(result.seen || []);
     const appliedSet = new Set(result.applied || []);
     for (const entry of fresh) {
+      // Later steps replace entry.job with rebuilt copies: keep the stamp dropSeen set.
+      if (entry.job?.[APPLIED_CHECK_FIELD]) entry.appliedCheckAt = entry.job[APPLIED_CHECK_FIELD];
       if (appliedSet.has(entry.job)) decide(entry, 'dropped', 'applied');
       else if (seenSet.has(entry.job)) decide(entry, 'dropped', 'seen');
     }
@@ -653,6 +656,9 @@ async function judgeSingleSearchListings({ entries, streamId, counts, isDeleted,
     decide(entry, 'scored');
   }
   return pending.map((entry) => {
+    if (entry.appliedCheckAt && entry.job && typeof entry.job === 'object' && !entry.job[APPLIED_CHECK_FIELD]) {
+      entry.job = { ...entry.job, [APPLIED_CHECK_FIELD]: entry.appliedCheckAt };
+    }
     const planKey = boardRunPlanKey(runFor(entry.runId || '', entry.streamId || streamId));
     return {
       t: 'row', key: entry.key, streamId: entry.streamId || streamId, runId: entry.runId, state: entry.state,
@@ -789,6 +795,9 @@ async function judgeMemberListings({ entries, streamId, counts, isDeleted, caree
     const seenSet = new Set(result.seen || []);
     const appliedSet = new Set(result.applied || []);
     for (const item of fresh) {
+      // dropSeen stamps the check time on item.job; the saved row is built from base, a copy.
+      const stamp = item.job?.[APPLIED_CHECK_FIELD];
+      if (stamp && item.base && typeof item.base === 'object') item.base = { ...item.base, [APPLIED_CHECK_FIELD]: stamp };
       if (appliedSet.has(item.job)) sharedDecide(item, 'dropped', 'applied');
       else if (seenSet.has(item.job)) sharedDecide(item, 'dropped', 'seen');
     }

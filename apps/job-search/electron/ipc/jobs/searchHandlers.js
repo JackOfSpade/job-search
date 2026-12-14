@@ -1736,7 +1736,7 @@ export function registerSearchHandlers(ctx) {
       }
       endStep(replayStep);
     }
-    const stageOnPage = async ({ sourceId, query, queryIndex = null, page, jobs: pageJobs, terminal = false }) => {
+    const stageOnPage = async ({ sourceId, query, queryIndex = null, page, jobs: pageJobs, terminal = false, nextStart = null }) => {
       // Step marks name the stretch an app-process stall fell in (bug report, PERF).
       noteMainStep('search:stage-page');
       // Coordinator runs: the row says which pair found it, saved with the row
@@ -1757,7 +1757,7 @@ export function registerSearchHandlers(ctx) {
       await beforeSearchStageWrite({ phase: 'before-page-stage', sourceId, nodeId, runId: activeRunId });
       await assertSearchCurrent();
       const saved = await recordSourcePage(canvasFilePath, {
-        sourceId, query, queryIndex, page, jobs, terminal, now: Date.now(), expectedRunId: activeRunId, nodeId,
+        sourceId, query, queryIndex, page, jobs, terminal, nextStart, now: Date.now(), expectedRunId: activeRunId, nodeId,
         expectedOperationAuthority: authorityReceipt,
       });
       await assertSearchCurrent();

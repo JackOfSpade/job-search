@@ -5,6 +5,7 @@ import {
   fetchDiceListings,
   fetchLinkedInJobs,
   linkedInNextStart,
+  LINKEDIN_THROTTLE_RETRY_WAITS_MS,
   shouldRetryLinkedInThrottle,
   fetchRemoteOKJobs,
   fetchUSAJobs,
@@ -235,6 +236,12 @@ export default [
       assert.equal(shouldRetryLinkedInThrottle({ ok: false, status: 0, warning: { code: 'api-fetch-failed' } }, false), false,
         'a dropped request with no throttle before it is not retried on the long schedule');
       assert.equal(shouldRetryLinkedInThrottle({ ok: false, status: 403 }, true), false, 'another refusal is not a throttle');
+      const ladder = LINKEDIN_THROTTLE_RETRY_WAITS_MS;
+      assert.deepEqual(ladder.slice(0, 2), [10000, 20000], 'the ladder opens with a short wait');
+      assert.ok(ladder.length > 2 && ladder.slice(2).every(wait => wait === 30000), 'every later wait is 30 s');
+      const ladderTotal = ladder.reduce((sum, wait) => sum + wait, 0);
+      assert.ok(ladderTotal > 15 * 60000 && ladderTotal < 16 * 60000, `the ladder totals about 15.5 minutes, got ${ladderTotal} ms`);
+      assert.ok(Object.isFrozen(ladder), 'the ladder is frozen');
       // `start` is a row offset: a 10-card page is followed by row 10, not row 25.
       assert.equal(linkedInNextStart(0, 10), 10);
       assert.equal(linkedInNextStart(10, 10), 20);
@@ -662,13 +669,15 @@ export default [
       ));
       assert.equal(result.sourceId, 'linkedin');
       assert.equal(result.cancelled, true);
-      assert.equal(staged.length, 1);
-      assert.equal(staged[0].sourceId, 'linkedin');
-      assert.equal(staged[0].query, 'a');
-      assert.equal(staged[0].queryIndex, 0);
-      assert.equal(staged[0].terminal, true);
-      assert.equal(staged[0].page, 2);
-      assert.equal(staged[0].jobs.length, 10);
+      assert.deepEqual(staged.map((s) => ({
+        sourceId: s.sourceId, query: s.query, queryIndex: s.queryIndex, page: s.page,
+        terminal: s.terminal, nextStart: s.nextStart, urls: s.jobs.map((j) => j.url),
+      })), [
+        { sourceId: 'linkedin', query: 'a', queryIndex: 0, page: 1, terminal: false, nextStart: 10, urls: Array.from({ length: 10 }, (_, i) => `https://www.linkedin.com/jobs/view/${1000 + i}`) },
+        { sourceId: 'linkedin', query: 'a', queryIndex: 0, page: 2, terminal: true, nextStart: undefined, urls: [] },
+        { sourceId: 'linkedin', query: 'b', queryIndex: 1, page: 1, terminal: false, nextStart: 10, urls: Array.from({ length: 10 }, (_, i) => `https://www.linkedin.com/jobs/view/${1100 + i}`) },
+      ]);
+      assert.equal(new Set(staged.flatMap((s) => s.jobs.map((j) => j.url))).size, 20, 'no row is staged twice');
       assert.deepEqual(wholeSource, [], 'a paused source is never staged as a whole');
     },
   },
@@ -695,9 +704,13 @@ export default [
       assert.deepEqual(requested, ['b@0', 'b@10'], 'the finished query is not fetched again');
       assert.deepEqual(result.finishedQueries, ['a', 'b'], 'the skipped query still counts as finished for this run');
       assert.equal(result.jobs.length, 10);
-      assert.equal(staged.length, 1);
-      assert.equal(staged[0].queryIndex, 1, 'the checkpoint lands on the run position, not the resumed subset position');
-      assert.equal(staged[0].query, 'b');
+      assert.deepEqual(staged.map((s) => ({
+        query: s.query, queryIndex: s.queryIndex, page: s.page, terminal: s.terminal, nextStart: s.nextStart, urls: s.jobs.map((j) => j.url),
+      })), [
+        { query: 'b', queryIndex: 1, page: 1, terminal: false, nextStart: 10, urls: Array.from({ length: 10 }, (_, i) => `https://www.linkedin.com/jobs/view/${1100 + i}`) },
+        { query: 'b', queryIndex: 1, page: 2, terminal: true, nextStart: undefined, urls: [] },
+      ], 'checkpoints land on the run position, not the resumed subset position, and the finished query is terminal');
+      assert.equal(new Set(staged.flatMap((s) => s.jobs.map((j) => j.url))).size, 10, 'no row is staged twice');
       assert.equal(wholeSource.length, 1);
       assert.deepEqual(wholeSource[0].jobs, [], 'rows already checkpointed per query are not appended again');
     },
