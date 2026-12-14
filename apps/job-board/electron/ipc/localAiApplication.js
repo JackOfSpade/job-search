@@ -10464,7 +10464,15 @@ export async function writeLocalAiTerminalReceipt({
     message: measuredTargetsMessage({ documentScope, resumeFit, coverLetterFit, targetPageCount }),
   };
   await atomicJson(path.join(receiptsRoot, `${jobId}.json`), receipt);
+  if (receipt.reuseStamp) announceResumeLibraryChanged();
   return receipt;
+}
+
+// Open cards look once for a reusable résumé, so a newly saved one is announced.
+function announceResumeLibraryChanged() {
+  for (const window of electronPkg.BrowserWindow?.getAllWindows?.() || []) {
+    if (!window.isDestroyed()) window.webContents.send('resume-library-changed');
+  }
 }
 
 

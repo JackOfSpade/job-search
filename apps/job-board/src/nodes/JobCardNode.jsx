@@ -8,7 +8,7 @@ import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { generateId } from '../../../../shared/src/utils/idGenerator';
 import { formatPostedForDisplay } from '../utils/jobPostedDate';
 import { languageLabel } from '../utils/jobLanguageLabels';
-import { buildReusedFrom, interpretReuseResponse, normalizeCandidate, refusalView, reusedFromNote, reuseButtonView, reuseLookupKey, savedReuseApplication } from '../utils/resumeReuseCard';
+import { buildReusedFrom, interpretReuseResponse, normalizeCandidate, refusalView, reusedFromNote, reuseButtonView, resumeLibraryRevision, reuseLookupKey, savedReuseApplication, subscribeResumeLibrary } from '../utils/resumeReuseCard';
 import { NodeHandles } from '../../../../shared/src/nodes/_shared/NodeHandles';
 import { CardMatchTabs } from '../../../../shared/src/components/MatchTabs';
 import { cardMatchTabs } from '../../../../shared/src/utils/matchTabs';
@@ -1319,28 +1319,40 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
   const reuseLookupKeyRef = useRef(null);
   const reuseResumeDisabled = documentButtonState('resume').disabled;
   const reuseCanvasPath = nav?.getCurrentFile ? nav.getCurrentFile() : nav?.currentFile ?? null;
+  const reuseRevision = useSyncExternalStore(subscribeResumeLibrary, resumeLibraryRevision, resumeLibraryRevision);
   useEffect(() => {
     // Resolved here, not during render: it walks every node on the canvas.
     const reuseCareerId = resolveCareerForCard({ data })?.careerSnapshotId || '';
+    // New board data is compiling or unusable: an earlier offer no longer holds.
+    if (!reuseCareerId) {
+      reuseLookupKeyRef.current = null;
+      setReuseCandidate(null);
+      setReuseRefusal(null);
+      return;
+    }
     const key = reuseLookupKey({
       resumeDisabled: reuseResumeDisabled,
       running: !!runningDocument || hasApplicationRun,
       careerSnapshotId: reuseCareerId,
       canvasFilePath: reuseCanvasPath,
       lastKey: reuseLookupKeyRef.current,
+      revision: reuseRevision,
     });
     if (!key || typeof window.electronAPI?.findReusableResume !== 'function') return;
+    // A newly saved résumé keeps what the card shows while it looks again.
+    if (reuseLookupKeyRef.current?.split('#')[0] !== reuseCareerId) {
+      setReuseCandidate(null);
+      setReuseRefusal(null);
+    }
     reuseLookupKeyRef.current = key;
-    setReuseCandidate(null);
-    setReuseRefusal(null);
     Promise.resolve(window.electronAPI.findReusableResume({
       canvasFilePath: reuseCanvasPath,
       job: projectOfficialPostingGenerationJob(data),
-      careerSnapshotId: key,
+      careerSnapshotId: reuseCareerId,
     })).then((response) => {
       if (isMountedRef.current && reuseLookupKeyRef.current === key) setReuseCandidate(normalizeCandidate(response));
     }).catch(() => {});
-  }, [reuseResumeDisabled, runningDocument, hasApplicationRun, data.careerSnapshotId, data.hubId, reuseCanvasPath]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [reuseResumeDisabled, runningDocument, hasApplicationRun, data.careerSnapshotId, data.hubId, liveSalaryCareerKey, reuseCanvasPath, reuseRevision]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The end of a reuse click: the one AI check and copy, then the normal save.
   // generateApplication reaches it through a ref after its usual preparation.

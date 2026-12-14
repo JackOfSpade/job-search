@@ -2,12 +2,35 @@
 
 const text = (value) => (typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '');
 
-// The lookup key for one card: asked once, and again only when the snapshot changes.
+// Counts résumés saved since the app opened. All cards share one app listener.
+let libraryRevision = 0;
+let stopListening = null;
+const libraryWatchers = new Set();
+
+export const resumeLibraryRevision = () => libraryRevision;
+
+export function subscribeResumeLibrary(watcher) {
+  libraryWatchers.add(watcher);
+  if (!stopListening) {
+    stopListening = globalThis.window?.electronAPI?.onResumeLibraryChanged?.(() => {
+      libraryRevision += 1;
+      for (const notify of libraryWatchers) notify();
+    }) || null;
+  }
+  return () => {
+    libraryWatchers.delete(watcher);
+    if (!libraryWatchers.size && stopListening) { stopListening(); stopListening = null; }
+  };
+}
+
+// The lookup key for one card: asked once, and again only when the snapshot
+// changes or another résumé is saved.
 // Returns null when no lookup should run now.
-export function reuseLookupKey({ resumeDisabled, running, careerSnapshotId, canvasFilePath, lastKey }) {
+export function reuseLookupKey({ resumeDisabled, running, careerSnapshotId, canvasFilePath, lastKey, revision = 0 }) {
   const snapshot = text(careerSnapshotId);
   if (resumeDisabled || running || !snapshot || !text(canvasFilePath)) return null;
-  return snapshot === lastKey ? null : snapshot;
+  const key = revision ? `${snapshot}#${revision}` : snapshot;
+  return key === lastKey ? null : key;
 }
 
 export function normalizeCandidate(response) {

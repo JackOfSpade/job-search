@@ -152,6 +152,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   queueLocalApplication: (args) => ipcRenderer.invoke('queue-local-application', args),
   findReusableResume: (args) => ipcRenderer.invoke('find-reusable-resume', args),
   reuseSavedResume: (args) => ipcRenderer.invoke('reuse-saved-resume', args),
+  onResumeLibraryChanged: createListener('resume-library-changed'),
   prepareOfficialPostingForGeneration: (args) => ipcRenderer.invoke('prepare-official-posting-for-generation', args),
   refreshOfficialPostings: (args) => ipcRenderer.invoke('refresh-official-postings', args),
   onOfficialPostingRefreshProgress: createListener('official-posting-refresh-progress'),

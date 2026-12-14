@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  reuseLookupKey, normalizeCandidate, reuseButtonView, interpretReuseResponse,
+  reuseLookupKey, resumeLibraryRevision, subscribeResumeLibrary, normalizeCandidate, reuseButtonView, interpretReuseResponse,
   refusalView, reusedFromNote, buildReusedFrom, savedReuseApplication,
 } from '../apps/job-board/src/utils/resumeReuseCard.js';
 
@@ -16,6 +16,28 @@ test('lookup runs once per snapshot and only when idle', () => {
   assert.equal(reuseLookupKey({ ...base, running: true }), null);
   assert.equal(reuseLookupKey({ ...base, careerSnapshotId: '' }), null);
   assert.equal(reuseLookupKey({ ...base, canvasFilePath: null }), null);
+});
+
+test('a saved résumé makes cards look again through one app listener', () => {
+  const base = { resumeDisabled: false, running: false, careerSnapshotId: 's1', canvasFilePath: '/c.canvas' };
+  assert.equal(reuseLookupKey({ ...base, lastKey: 's1', revision: 1 }), 's1#1');
+  assert.equal(reuseLookupKey({ ...base, lastKey: 's1#1', revision: 1 }), null);
+  let listeners = 0;
+  let announce;
+  globalThis.window = { electronAPI: { onResumeLibraryChanged: (callback) => { listeners += 1; announce = callback; return () => { listeners -= 1; }; } } };
+  try {
+    let notified = 0;
+    const stopA = subscribeResumeLibrary(() => { notified += 1; });
+    const stopB = subscribeResumeLibrary(() => { notified += 1; });
+    assert.equal(listeners, 1);
+    const before = resumeLibraryRevision();
+    announce();
+    assert.equal(resumeLibraryRevision(), before + 1);
+    assert.equal(notified, 2);
+    stopA();
+    stopB();
+    assert.equal(listeners, 0);
+  } finally { delete globalThis.window; }
 });
 
 test('candidate normalisation rejects empty answers', () => {
