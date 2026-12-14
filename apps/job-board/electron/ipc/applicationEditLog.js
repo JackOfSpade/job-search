@@ -418,13 +418,54 @@ async function alignModel(root, state) {
     await fs.promises.mkdir(archive, { recursive: true, mode: 0o700 });
     await fs.promises.writeFile(path.join(archive, `${Date.now()}-${crypto.randomUUID()}.json`), JSON.stringify({ modelLabel: state.modelLabel, pairs: state.pairs }), { mode: 0o600 });
   }
-  return { ...state, modelLabel: label, countSinceSession: 0, pairs: [], modelChangedAt: new Date().toISOString() };
+  return { ...state, modelLabel: label, countSinceSession: 0, pairs: [], reusedBaselines: [], modelChangedAt: new Date().toISOString() };
 }
 function prune(state) {
   state.pairs = (state.pairs || []).slice(-MAX_PAIRS);
   if (Array.isArray(state.unmatchedSaves)) state.unmatchedSaves = state.unmatchedSaves.slice(-MAX_UNMATCHED);
   state.summaries = (state.summaries || []).filter(row => Date.parse(row.at) >= Date.now() - SUMMARY_AGE_MS);
   return state;
+}
+
+const MAX_REUSED_BASELINES = 30;
+
+/**
+ * A reused résumé is not a generation, so it is not a pair yet. Its text is kept
+ * so that a later edit or note has a baseline, and becomes a pair only then.
+ */
+export async function logReusedBaseline({ root, workspaceDir, html, posting, appVersion, careerSnapshotId = null }) {
+  return serialize(async () => {
+    const state = await alignModel(root, await read(root));
+    const workspaceId = idFor(workspaceDir);
+    const at = new Date().toISOString();
+    for (const prior of state.pairs) {
+      if (prior.workspaceId !== workspaceId || prior.supersededAt) continue;
+      prior.supersededAt = at;
+      prior.supersededReason = 'reused';
+    }
+    state.reusedBaselines = [...(state.reusedBaselines || []).filter(item => item.workspaceId !== workspaceId), {
+      workspaceId, posting: String(posting || ''), generated: documentSnapshot(html), generatedAt: at,
+      appVersion: String(appVersion || ''), careerSnapshotId,
+    }].slice(-MAX_REUSED_BASELINES);
+    await write(root, prune(state));
+  });
+}
+
+const takeReusedBaseline = (state, workspaceId) => (state.reusedBaselines || []).find(item => item.workspaceId === workspaceId) || null;
+
+const dropReusedBaseline = (state, workspaceId) => {
+  if (state.reusedBaselines) state.reusedBaselines = state.reusedBaselines.filter(item => item.workspaceId !== workspaceId);
+};
+
+function promoteReusedBaseline(state, baseline) {
+  const pair = {
+    ...baseline, id: crypto.randomUUID(), saved: baseline.generated, savedAt: baseline.generatedAt,
+    build: null, modelLabel: state.modelLabel, careerSourceFrozenAt: null, letterRemoved: false, reused: true,
+  };
+  state.pairs.push(pair);
+  state.countSinceSession = (state.countSinceSession || 0) + 1;
+  dropReusedBaseline(state, baseline.workspaceId);
+  return pair;
 }
 
 export async function logGeneratedBundle({ root, workspaceDir, html, posting, appVersion, careerSnapshotId = null, careerSourceFrozenAt = null, addedDocument = null }) {
@@ -435,6 +476,7 @@ export async function logGeneratedBundle({ root, workspaceDir, html, posting, ap
     const at = new Date().toISOString();
     const snapshot = documentSnapshot(html);
     if (!snapshot.resume && !snapshot.letter) throw new Error('Cannot log a bundle without a document panel.');
+    dropReusedBaseline(state, workspaceId);
     // A second document joining the folder completes the same application. It
     // is not a regeneration, so the kept document's history stays where it is.
     const joined = addedDocument ? state.pairs.findLast(item => item.workspaceId === workspaceId && !item.supersededAt) : null;
@@ -516,7 +558,10 @@ function applyEditNotes(pair, editNotes, document) {
 export async function logBundleEditNotes({ root, workspaceDir, editNotes, document }) {
   return serialize(async () => {
     const state = await alignModel(root, await read(root));
-    const pair = state.pairs.findLast(item => item.workspaceId === idFor(workspaceDir));
+    const baseline = takeReusedBaseline(state, idFor(workspaceDir));
+    if (baseline && !normalizeEditNotes(editNotes)) return { editNotes: '', ...(document ? { document } : {}) };
+    const pair = baseline ? promoteReusedBaseline(state, baseline)
+      : state.pairs.findLast(item => item.workspaceId === idFor(workspaceDir));
     if (!pair) {
       const entry = keepUnmatched(state, workspaceDir, {});
       const text = applyEditNotes(entry, editNotes, document);
@@ -562,7 +607,12 @@ function warnUnmatched(workspaceDir, what) {
 export async function logSavedBundle({ root, workspaceDir, html, letterRemoved = false, editNotes, editNotesDocument }) {
   return serialize(async () => {
     const state = await alignModel(root, await read(root));
-    const pair = state.pairs.findLast(item => item.workspaceId === idFor(workspaceDir));
+    const baseline = takeReusedBaseline(state, idFor(workspaceDir));
+    // An untouched reused copy is nothing to record.
+    if (baseline && !letterRemoved && !normalizeEditNotes(editNotes)
+      && editDiffs(baseline.generated, documentSnapshot(html)).length === 0) return null;
+    const pair = baseline ? promoteReusedBaseline(state, baseline)
+      : state.pairs.findLast(item => item.workspaceId === idFor(workspaceDir));
     if (!pair) {
       // No generated baseline to compare with: keep the saved document and any
       // notes for the session, and say so, rather than drop them.

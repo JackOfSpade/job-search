@@ -31,7 +31,9 @@
  *     held no lease: a spec with `mergeStray` rebuilds and folds them in (G0.2);
  *     any other spec keeps them beside the state file and rebuilds from BigQuery;
  *   - a release deletes the local copy only when every file still matches what
- *     BigQuery holds, so the next start never sees half a folder.
+ *     BigQuery holds, so the next start never sees half a folder;
+ *   - a `keepLocal` spec's copy is not deleted: the next open after a clean
+ *     release checks it against BigQuery and fetches only what differs.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -63,7 +65,9 @@ export function jobAppBigQueryFolders({ sharedRoot, userData }) {
   return [
     { store: `folder:${shared}/career-snapshot-store`, dir: path.join(sharedRoot, 'career-snapshot-store'), shared: true },
     { store: `folder:${shared}/company-research-cache.json`, dir: sharedRoot, files: ['company-research-cache.json'], shared: true },
-    { store: `folder:${own}/official-postings`, dir: path.join(userData, 'official-postings') },
+    // keepLocal: the copy stays on disk after the quit and the next open only
+    // fetches what differs from BigQuery (downloading it all held up the first window).
+    { store: `folder:${own}/official-postings`, dir: path.join(userData, 'official-postings'), keepLocal: true },
     { store: `folder:${own}/application-improvement`, dir: path.join(userData, 'application-improvement') },
     // After the research cache, so `.find(spec => spec.files)` still finds it first.
     jobStreamsFolderSpec({ sharedRoot }),
@@ -299,6 +303,18 @@ export function folderQueries(client, spec, { ranges = [{ lo: 0, hi: DAY_MS - 1 
   };
 }
 
+/** The sha of every file BigQuery (plus the outbox) holds, no `content` read: Map relPath -> sha. */
+async function readBigQueryFolderVersions(spec, { client }) {
+  await flushBigQueryBuffer();
+  const { rows } = await client.query({ query: VERSIONS_SQL(client.tableRef(FOLDER_FILES_TABLE)), params: { store: spec.store } });
+  const winners = newestVersions(rows.filter(row => row.store === undefined || row.store === spec.store));
+  for (const [rel, version] of newestVersions(await readFolderOutboxRows(spec.store))) {
+    if (!winners.has(rel) || version.ingestedAt >= winners.get(rel).ingestedAt) winners.set(rel, version);
+  }
+  const usable = rel => (spec.files ? spec.files.includes(rel) : !(rel.split('/').includes('..') || path.isAbsolute(rel)));
+  return new Map([...winners].filter(([rel, version]) => version.encoding !== TOMBSTONE_ENCODING && usable(rel)).map(([rel, version]) => [rel, version.sha]));
+}
+
 /**
  * The folder as BigQuery (plus the outbox) holds it: Map relPath -> Buffer of
  * every file whose newest version is not a tombstone (G1.1 two-phase read).
@@ -480,7 +496,11 @@ export async function openBigQueryFolder(spec, { client, pid = process.pid, isAl
         else state.cleared = true;
       }
       const local = await listLocal(spec);
-      if (restore?.size) {
+      if (spec.keepLocal && state.kept && local.size) {
+        const fetched = await syncKeptFolder(spec, { client, state, file, now, log });
+        state.hydratedAt = now();
+        source = fetched ? 'disk+bigquery' : 'disk';
+      } else if (restore?.size) {
         await hydrate(spec, client, { only: restore, beforeWrite: async (rels) => { state.hydrating = { files: rels }; await writeState(file, state); } });
         delete state.hydrating;
         source = 'disk';
@@ -540,6 +560,7 @@ export async function openBigQueryFolder(spec, { client, pid = process.pid, isAl
       }
     }
     delete state.cleared;
+    delete state.kept;
     state.dir = spec.dir;
     state.schema = FOLDER_SCHEMA;
     if (app) state.openedBy = { ...(state.openedBy || {}), [app]: FOLDER_SCHEMA };
@@ -551,6 +572,38 @@ export async function openBigQueryFolder(spec, { client, pid = process.pid, isAl
   result.lockWaitMs = lockWaitMs;
   opened.set(spec.store, spec);
   return result;
+}
+
+/**
+ * Open a copy kept by the last clean quit (`keepLocal`): the same result as a
+ * rebuild from BigQuery, reusing every file that already matches it. A local
+ * file BigQuery holds differently, or not at all, is saved beside the state
+ * file before it is replaced or removed. Safe to repeat after a crash.
+ * Resolves to how many files were fetched or removed.
+ */
+async function syncKeptFolder(spec, { client, state, file, now, log }) {
+  const held = await readBigQueryFolderVersions(spec, { client });
+  const local = await hashLocal(await listLocal(spec));
+  const fetch = new Set([...held].filter(([rel, sha]) => local.get(rel)?.sha !== sha).map(([rel]) => rel));
+  const extra = [...local.keys()].filter(rel => !held.has(rel));
+  // Read before anything local is touched: a failed read leaves the copy as it was.
+  const files = fetch.size ? await readBigQueryFolderFiles(spec, { client, only: fetch }) : new Map();
+  // Changed or added since the last quit by something that did not open the store.
+  const unpushed = [...local].filter(([rel, item]) => state.manifest[rel] !== item.sha && held.get(rel) !== item.sha);
+  if (unpushed.length) {
+    const aside = `${file}.stray-${now()}`;
+    await writeFileAtomic(aside, `${JSON.stringify(Object.fromEntries(unpushed.map(([rel, item]) => [rel, item.data.toString('base64')])))}\n`);
+    log(`[bigquery] ${spec.store}: ${unpushed.map(([rel]) => rel).join(', ')} was written by a process that did not open the store; kept in ${aside} and replaced by the BigQuery copy.`);
+  }
+  if (files.size || extra.length) {
+    state.hydrating = { files: [...files.keys()] };
+    await writeState(file, state);
+    await writeFolderFiles(spec, files);
+    for (const rel of extra) await removeRel(spec, rel);
+    delete state.hydrating;
+  }
+  state.manifest = Object.fromEntries(held);
+  return files.size + extra.length;
 }
 
 /** Rows' recorded_at range, padded a second each way (G1.4). */
@@ -673,6 +726,11 @@ export async function releaseBigQueryFolder(spec, { client, pid = process.pid, i
       state.pending = { manifest: localManifest, keys: [] };
       await writeState(file, state);
       return { store: spec.store, outcome: 'kept', pushed: rows.length, deleted: 0, kept: local.size };
+    }
+    if (spec.keepLocal) {
+      state.kept = true;
+      await writeState(file, state);
+      return { store: spec.store, outcome, pushed: rows.length, deleted: 0, kept: local.size };
     }
     // Delete only when every file still matches what BigQuery now holds (G1.3).
     // A file written meanwhile keeps the whole folder for the next push, so the

@@ -87,7 +87,7 @@ export function bigQueryOutboxMarkdown(evidence = null, { now = Date.now(), list
       if (failed.length) {
         lines.push(`- Batches not fully loaded (outbox lifetime, newest ${Math.min(failed.length, FAILED_BATCHES_SHOWN)} shown): ${rejected.length} rejected · ${partial.length} loaded without their unreadable rows`);
         for (const entry of failed.slice(-FAILED_BATCHES_SHOWN).reverse()) {
-          lines.push(`    - ${iso(entry.at)} · \`${entry.table || '?'}\` · ${num(entry.rows)} row(s) · ${entry.loadedSkippingBadRows ? `loaded, skipped ${entry.badRecords == null ? 'an unknown number of' : num(entry.badRecords)} row(s)${entry.partialBatchRetained ? ' · source batch retained in failed/ for diagnosis' : ''}` : '**rejected**'}: ${String(entry.rowError || entry.error || '').slice(0, 200)}`);
+          lines.push(`    - ${iso(entry.at)} · \`${entry.table || '?'}\` · ${num(entry.rows)} row(s) · ${entry.loadedSkippingBadRows ? `loaded, skipped ${entry.badRecords == null ? 'an unknown number of' : num(entry.badRecords)} row(s)${entry.partialBatchRetained === 'rows' ? ' · rejected row(s) retained in failed/ (batch too large to keep)' : entry.partialBatchRetained ? ' · source batch retained in failed/ for diagnosis' : ''}` : '**rejected**'}: ${String(entry.rowError || entry.error || '').slice(0, 200)}`);
         }
       }
     }

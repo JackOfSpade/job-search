@@ -58,7 +58,10 @@ export function fakeHotBigQuery({ frozenVerdictKeys = [] } = {}) {
       // Each table answers only for its own rows.
       const table = /FROM `(\w+)`/.exec(query)?.[1];
       const mine = rows.filter(row => (row._table ?? 'hot_records') === table && row.store === params.store && (row.scope ?? '') === params.scope);
-      const op = /^-- \w+:(present|generations|rebuild)\b/.exec(query)?.[1];
+      const op = /^-- \w+:(present|generations|rebuild|newer)\b/.exec(query)?.[1];
+      if (op === 'newer') {
+        return { rows: [{ newer: mine.filter(row => ms(row.recorded_at) >= params.since && (row.rev > params.revMax || ms(row.recorded_at) > params.after)).length }] };
+      }
       if (op === 'present') {
         if (fake.failPresent) throw fake.failPresent();
         const keys = new Set(params.keys);

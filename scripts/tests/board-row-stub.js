@@ -370,6 +370,30 @@ const slimTests = [
     },
   },
   {
+    name: 'board row stub: a stub with nothing to slim is marked and not fetched again until its verdicts or scores change',
+    async run() {
+      const dir = tempDir();
+      const storePath = path.join(dir, 'board.jsonl');
+      const whole = wholeCoordinatorJob(1);
+      const tiny = { matchScore: 60, careerSnapshotId: CAREER_A };
+      await appendBoardListingRecords(storePath, [coordinatorRow(1, whole, {
+        job: boardStubJob(whole, stubBodyTrim(whole)), verdicts: { m1: { state: 'filtered', careerSnapshotId: CAREER_A } }, scores: { [CAREER_A]: tiny },
+      })], { now: T0 });
+      const sources = { ready: async () => true, board: { store: 'x', scopeOf: () => 'board.jsonl', confirmed: async () => new Map() } };
+      let calls = 0;
+      const pass = at => runBoardBodyTrimPass({ storePath, sources, now: () => at, fetchWholeJobs: async () => { calls += 1; return new Map([['k1', whole]]); } });
+      const first = await pass(T0 + 1000);
+      assert.equal(first.slim.nothingToSlim, 1);
+      assert.equal(first.slimmed, 0);
+      assert.equal((await pass(T0 + 2000)).slim.skipped, 'none-eligible');
+      assert.equal(calls, 1);
+      const row = (await loadBoardListingState(storePath)).rows.get('k1');
+      await appendBoardListingRecords(storePath, [boardRowRecord({ ...row, scores: { [CAREER_A]: { ...tiny, matchScore: 55 } } })], { now: T0 + 3000 });
+      await pass(T0 + 4000);
+      assert.equal(calls, 2);
+    },
+  },
+  {
     name: 'board row stub: a stub whose whole job the fetch does not return is counted as missing, and a pass without a fetch says why it skipped',
     async run() {
       const dir = tempDir();
@@ -622,8 +646,9 @@ export default [
         assert.equal((await boardListingConfirmedJobs(storePath)).has(k3), false, 'queued in the outbox, not confirmed');
         // The quit pushes the rest; a restart rebuilds from BigQuery and keeps every push time.
         assert.equal((await releaseBigQueryRecordSet(spec, { client })).outcome, 'pushed');
-        assert.equal(fs.existsSync(storePath), false);
         const atQuit = await boardListingConfirmedJobs(storePath);
+        // Without the kept copy the Board comes back from BigQuery.
+        fs.rmSync(storePath);
         assert.ok(atQuit.has(k3));
         __resetBoardListingRecordSetsForTests();
         assert.equal((await ensureBoardListingStore(storePath, { client })).source, 'bigquery');

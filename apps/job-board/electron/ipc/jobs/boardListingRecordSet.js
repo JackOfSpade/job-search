@@ -171,6 +171,9 @@ export function boardListingRecordSetSpec(storePath) {
     table: HOT_BOARD_RECORDS_TABLE,
     file: storePath,
     shared: false,
+    // The file stays on disk after the quit; the next open checks it against
+    // BigQuery instead of downloading the whole Board again.
+    keepLocal: true,
     rank: BOARD_RELEASE_RANK,
     withFile: work => withBoardListingStoreFile(storePath, work),
     codec: boardListingCodec,

@@ -131,7 +131,7 @@ export default [{
     });
   },
 }, {
-  name: 'board record set: first use opens the Board, quit pushes and deletes it, a restart shows the identical Board',
+  name: 'board record set: first use opens the Board, quit pushes it and keeps the file, a rebuild shows the identical Board',
   async run() {
     await withBoard(async ({ storePath, spec, client }) => {
       assert.equal((await ensureBoardListingStore(storePath, { client })).source, 'bigquery');
@@ -141,7 +141,8 @@ export default [{
       // Job Search still running does not keep a Board (it is the Job Board's alone).
       const released = await releaseBigQueryFolders({ client, otherAppRunning: () => true });
       assert.deepEqual(released.map(result => [result.store, result.outcome]), [['board-listings', 'pushed']]);
-      assert.equal(fs.existsSync(storePath), false, 'deleted after BigQuery returned every row');
+      assert.equal(fs.existsSync(storePath), true, 'kept for the next start');
+      assert.ok(readState(spec).kept?.sha);
       assert.ok(readState(spec).pushedAt);
       const bodies = dataRows(client).filter(row => row.record_type === BOARD_JOB_RECORD_TYPE);
       assert.equal(bodies.length, 4, 'each job body stored once');
@@ -152,6 +153,8 @@ export default [{
       await assert.rejects(ensureBoardListingStore(storePath, { client }), /already saved to BigQuery/);
 
       restart();
+      // Without the kept copy the Board comes back from BigQuery alone.
+      fs.rmSync(storePath);
       assert.equal((await ensureBoardListingStore(storePath, { client })).source, 'bigquery');
       const after = await loadBoardListingState(storePath);
       assert.ok(boardListingFoldsEqual(after, before), 'rows, positions, runs and statuses identical, in Map order');
@@ -247,7 +250,7 @@ export default [{
       assert.equal(dataRows(client).length, 0);
       const { releaseBigQueryRecordSet } = await import('../../shared/electron/bigquery/bigQueryRecordSet.js');
       assert.equal((await releaseBigQueryRecordSet(spec, { client, pid: 82, isAlive: alive })).outcome, 'pushed');
-      assert.equal(fs.existsSync(storePath), false);
+      assert.equal(fs.existsSync(storePath), true);
     });
   },
 }, {
@@ -280,6 +283,8 @@ export default [{
       await writeTraffic(storePath);
       await releaseBigQueryFolders({ client });
       restart();
+      // As when the kept copy is gone: nothing may start a fresh file in its place.
+      fs.rmSync(storePath);
       const realOutbox = path.join(sharedRoot, 'bigquery-outbox');
       for (const off of [() => { process.env.INFINITE_CANVAS_BIGQUERY = '0'; }, () => { delete process.env.INFINITE_CANVAS_BIGQUERY; configureBigQueryOutbox({ root: null }); }]) {
         off();
@@ -482,13 +487,66 @@ export default [{
       const after = await loadBoardListingState(storePath);
       assert.notEqual(after, first);
       assert.equal(after.rows.has('k9'), true);
-      // The quit hashes the file from disk, pushes the new row and deletes the file it pushed.
+      // The quit hashes the file from disk, pushes the new row and keeps the file.
       const before = client.rows.length;
       const released = await releaseBigQueryRecordSet(boardListingRecordSetSpec(storePath), { client });
       assert.equal(released.outcome, 'pushed');
-      assert.equal(released.deleted, 1);
+      assert.equal(released.deleted, 0);
       assert.ok(client.rows.length > before);
-      assert.equal(fs.existsSync(storePath), false);
+      assert.equal(fs.existsSync(storePath), true);
+    });
+  },
+}, {
+  name: 'board record set kept copy: an unchanged one is used without reading the Board; another computer\'s push, or a change since the quit, is still honoured',
+  async run() {
+    await withBoard(async ({ storePath, spec, client }) => {
+      await ensureBoardListingStore(storePath, { client });
+      await writeTraffic(storePath);
+      await releaseBigQueryFolders({ client });
+      const pushed = fs.readFileSync(storePath, 'utf8');
+      const rebuilds = () => client.queries.filter(query => query.kind.endsWith(':rebuild')).length;
+      const reopen = async () => {
+        restart();
+        const before = rebuilds();
+        const { source } = await ensureBoardListingStore(storePath, { client });
+        const read = rebuilds() - before;
+        await releaseBigQueryFolders({ client });
+        return [source, read];
+      };
+      assert.deepEqual(await reopen(), ['disk', 0]);
+      assert.equal(fs.readFileSync(storePath, 'utf8'), pushed);
+
+      // Another computer pushed a newer row: the kept file is out of date.
+      const row = client.rows.find(item => item.record_type === 'row' && item.record_id === 'k1');
+      client.rows.push({ ...row, dedup_key: 'other-computer', rev: row.rev + 1000, text: JSON.stringify({ ...JSON.parse(row.text), mark: 'from-elsewhere' }), recorded_at: new Date(Date.parse(row.recorded_at) + 3600000).toISOString() });
+      assert.deepEqual(await reopen(), ['bigquery', 1]);
+      assert.equal((await loadBoardListingState(storePath)).rows.get('k1').mark, 'from-elsewhere');
+
+      // Written since the quit by something without a lease: folded in, not lost.
+      fs.appendFileSync(storePath, `${JSON.stringify({ t: 'row', key: 'k9', streamId: 's1', runId: 'r1', state: 'scored', mark: 'm9', job: job(9), at: 1700000099000 })}\n`);
+      restart();
+      assert.equal((await ensureBoardListingStore(storePath, { client })).source, 'bigquery+stray');
+      const merged = await loadBoardListingState(storePath);
+      assert.equal(merged.rows.has('k9'), true);
+      assert.equal(merged.rows.get('k1').mark, 'from-elsewhere');
+      assert.equal(spec.keepLocal, true);
+    });
+  },
+}, {
+  name: 'board record set kept copy: a failed BigQuery check fails the open and leaves the file as it was',
+  async run() {
+    await withBoard(async ({ storePath, client }) => {
+      await ensureBoardListingStore(storePath, { client });
+      await writeTraffic(storePath);
+      await releaseBigQueryFolders({ client });
+      const pushed = fs.readFileSync(storePath, 'utf8');
+      restart();
+      const realQuery = client.query;
+      client.query = async () => { throw new Error('offline'); };
+      await assert.rejects(ensureBoardListingStore(storePath, { client }), /offline/);
+      assert.equal(fs.readFileSync(storePath, 'utf8'), pushed);
+      client.query = realQuery;
+      assert.equal((await ensureBoardListingStore(storePath, { client })).source, 'disk');
     });
   },
 }];

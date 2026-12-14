@@ -255,6 +255,13 @@ WHERE store = @store AND scope = @scope
   AND recorded_at BETWEEN TIMESTAMP_MILLIS(@lo) AND TIMESTAMP_MILLIS(@hi)
   AND dedup_key IN UNNEST(@keys)`;
 
+// Rows this computer did not push since it last pushed everything.
+const NEWER_SQL = (table, tableType) => `-- ${tableType}:newer
+SELECT COUNT(*) AS newer FROM ${table}
+WHERE store = @store AND scope = @scope
+  AND recorded_at >= TIMESTAMP_MILLIS(@since)
+  AND (rev > @revMax OR recorded_at > TIMESTAMP_MILLIS(@after))`;
+
 /** Every recurring query this module runs, for dry runs (scripts/bigquery-move-hot.mjs --measure). */
 export function recordSetQueries(client, spec, { since = 0, genSince = 0, gen = -1, lo = 0, hi = 0, keys = ['x'] } = {}) {
   const table = client.tableRef(tableOf(spec));
@@ -264,7 +271,22 @@ export function recordSetQueries(client, spec, { since = 0, genSince = 0, gen = 
     generations: { query: GENERATIONS_SQL(table, tableType), params: { ...base, since: genSince } },
     rebuild: { query: REBUILD_SQL(table, tableType), params: { ...base, since, gen } },
     present: { query: PRESENT_SQL(table, tableType), params: { ...base, lo, hi, keys } },
+    newer: { query: NEWER_SQL(table, tableType), params: { ...base, since: genSince, revMax: 0, after: 0 } },
   };
+}
+
+/** True when BigQuery or the outbox holds rows of this set that the state does not know. */
+async function hasNewerRows(client, spec, state) {
+  await flushBigQueryBuffer();
+  await client.ensureTables?.();
+  const { newer } = recordSetQueries(client, spec, { genSince: Number(state.genStartedAt) || 0 });
+  const revMax = Number(state.revMax) || 0;
+  const after = Number(state.lastStampAt) || 0;
+  const { rows } = await client.query({ ...newer, params: { ...newer.params, revMax, after } });
+  if (Number(rows[0]?.newer) > 0) return true;
+  const queued = await readBigQueryOutboxRows(tableOf(spec), row => row.store === spec.store && String(row.scope ?? '') === scopeOf(spec)
+    && (Number(row.rev) > revMax || atMs(row.recorded_at) > after), { hint: `"store":${JSON.stringify(spec.store)}` });
+  return queued.length > 0;
 }
 
 async function queryAll(client, options, onRows) {
@@ -467,8 +489,14 @@ export async function openBigQueryRecordSet(spec, { client, pid = process.pid, i
         delete state.deleting;
       }
       const onDisk = fs.existsSync(spec.file);
-      const stray = onDisk && (redoStray || isStray(state));
-      if (onDisk && !stray) source = 'disk';
+      // A copy kept by the last clean quit (`keepLocal`): used as it is while it
+      // is still what was pushed and BigQuery has nothing newer. One changed
+      // since is merged like any file written without a lease.
+      const kept = onDisk && !redoStray && spec.keepLocal ? state.kept : null;
+      const changed = Boolean(kept) && await localSha(spec) !== kept.sha;
+      const outdated = Boolean(kept) && !changed && await hasNewerRows(client, spec, state);
+      const stray = onDisk && (kept ? changed : redoStray || isStray(state));
+      if (onDisk && !stray && !outdated) source = 'disk';
       else {
         let strayRecords = null;
         if (stray) {
@@ -492,6 +520,7 @@ export async function openBigQueryRecordSet(spec, { client, pid = process.pid, i
     // file on disk is this open's (a later release that keeps it, 'in-use',
     // must not leave it looking stray).
     delete state.pushedAt;
+    delete state.kept;
     state.file = spec.file;
     state.schema = RECORD_SET_SCHEMA;
     if (app) state.openedBy = { ...(state.openedBy || {}), [app]: RECORD_SET_SCHEMA };
@@ -754,6 +783,12 @@ export async function releaseBigQueryRecordSet(spec, { client, pid = process.pid
       if (removed) state.removedAt = stamp;
       state.deleting = true;
       await writeState(file, state);
+      if (spec.keepLocal && !removed) {
+        state.kept = { sha: local.sha };
+        delete state.deleting;
+        await writeState(file, state);
+        return outcome(plans.length ? 'pushed' : 'unchanged', { pushed, kept: 1 });
+      }
       let deleted = 0;
       await withFileLock(spec, async () => {
         const now_ = await localSha(spec);

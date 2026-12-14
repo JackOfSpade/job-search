@@ -10406,13 +10406,13 @@ export async function savedResumeTextForCoverStart(canvas, receipt) {
   } catch { return ''; }
 }
 
-import { resumeReuseStampFor } from './resumeReuse.js';
+import { resumeRecordOf, resumeReuseStampFor } from './resumeReuse.js';
 import { registerResumeReuseHandlers } from './resumeReuseHandlers.js';
 
 export async function writeLocalAiTerminalReceipt({
   canvasRoot, canvasFilePath, jobId, resultRaw, resumeFit, coverLetterFit, targetPageCount, outputDir,
   pasteRejectionTrace = [], selectedModelEffort = null, job = null, documentScope = null,
-  reuseStamp = null, reusedFrom = null,
+  reuseStamp = null, reusedFrom = null, checked = null,
 }) {
   const receiptsRoot = await ensureLocalAiHandoffReceiptsRoot(canvasRoot);
   // The private job folder is deleted right after this receipt is written, so
@@ -10455,6 +10455,7 @@ export async function writeLocalAiTerminalReceipt({
     // Only a résumé-bearing receipt carries a reuse stamp; cover-only never does.
     ...(documentScope !== 'cover' && reuseStamp ? { reuseStamp } : {}),
     ...(documentScope !== 'cover' && reusedFrom ? { reusedFrom } : {}),
+    ...(documentScope !== 'cover' && checked ? { checked } : {}),
     // This is a durable diagnostic projection, deliberately separate from
     // generated output and limited to the metadata-only row whitelist.
     pasteRejectionTrace: {
@@ -10463,9 +10464,29 @@ export async function writeLocalAiTerminalReceipt({
     },
     message: measuredTargetsMessage({ documentScope, resumeFit, coverLetterFit, targetPageCount }),
   };
+  // A letter joining a résumé's folder replaces the folder's audit, which
+  // retires the résumé's own receipt: carry the résumé on this one.
+  if (documentScope === 'cover') {
+    const keptResume = await resumeAlreadyInFolder(receiptsRoot, canvasFilePath, resolvedOutputDir);
+    if (keptResume) receipt.keptResume = keptResume;
+  }
   await atomicJson(path.join(receiptsRoot, `${jobId}.json`), receipt);
-  if (receipt.reuseStamp) announceResumeLibraryChanged();
+  if (resumeRecordOf(receipt)) announceResumeLibraryChanged();
   return receipt;
+}
+
+async function resumeAlreadyInFolder(receiptsRoot, canvasFilePath, outputDir) {
+  let latest = null;
+  for (const name of await fs.promises.readdir(receiptsRoot).catch(() => [])) {
+    if (!name.endsWith('.json')) continue;
+    try {
+      const prior = JSON.parse(await fs.promises.readFile(path.join(receiptsRoot, name), 'utf8'));
+      if (prior.outputDir !== outputDir || path.resolve(String(prior.canvasFilePath)) !== path.resolve(canvasFilePath)) continue;
+      if (prior.documentScope === 'cover' && !prior.keptResume) continue;
+      if (!latest || String(prior.importedAt) > String(latest.importedAt)) latest = prior;
+    } catch { /* an unreadable receipt holds no résumé */ }
+  }
+  return resumeRecordOf(latest);
 }
 
 // Open cards look once for a reusable résumé, so a newly saved one is announced.
@@ -18246,6 +18267,10 @@ export function registerLocalAiApplicationHandlers() {
   registerResumeReuseHandlers({
     resolveCanvasProject, safeJob, stageLocalApplicationWorkspaceArtifacts, formatOriginalJobListingMarkdown,
     writeLocalAiTerminalReceipt, localJobsRoot, validateReuseJobAuthority, loadReuseCareerText,
+    writeReceipt: async (canvasRoot, receipt) => {
+      await atomicJson(path.join(await ensureLocalAiHandoffReceiptsRoot(canvasRoot), `${receipt.jobId}.json`), receipt);
+      announceResumeLibraryChanged();
+    },
   });
   handleSafe('find-saved-application-links', async (_event, args) => findSavedApplicationLinks(args));
   handleSafe('queue-local-application', async (_event, args, signal) => {

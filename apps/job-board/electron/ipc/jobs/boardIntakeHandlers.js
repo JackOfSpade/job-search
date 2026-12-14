@@ -625,7 +625,8 @@ export function registerBoardIntakeHandlers(ctx) {
         if (result.slimmed > 0) logger.info(`[BoardIntake][${nodeId}] slimmed ${result.slimmed} fat stub(s) (${slim.eligible} eligible, ${slim.fetched} fetched, ${slim.remaining} still to slim)`);
         else if (slim.eligible > 0) {
           const counts = `${slim.eligible} eligible, ${slim.requested} requested, ${slim.fetched} fetched, ${slim.missing} missing, ${slim.notMatching} not matching, ${slim.nothingToSlim} nothing to slim, ${slim.changed} changed${slim.failure ? `, failed: ${slim.failure}` : ''}`;
-          logger.warn(`[BoardIntake][${nodeId}] stub slimming slimmed none: ${slim.skipped || counts}`);
+          const level = slim.failure || slim.missing > 0 || slim.notMatching > 0 ? 'warn' : 'info';
+          logger[level](`[BoardIntake][${nodeId}] stub slimming slimmed none: ${slim.skipped || counts}`);
         }
         // More stubs to slim after a productive pass, or sources not ready yet: do not wait the whole hour.
         if ((slim.remaining > 0 && result.slimmed > 0) || slim.skipped === 'not-ready') trimNotBefore.set(storePath, Date.now() + BOARD_BODY_SLIM_RETRY_MS);
@@ -690,7 +691,9 @@ export function registerBoardIntakeHandlers(ctx) {
     const rows = boardTrimmedSiblingRows(state).slice(0, BOARD_INTAKE_CANDIDATES_PAGE);
     if (rows.length === 0) return null;
     const run = (async () => {
-      const fetched = await restoreBodies(rows);
+      // Never inside a step, so it can wait out a slow day-file read (about 80 s
+      // on 2026-12-14; the default 20 s failed every retry all day).
+      const fetched = await restoreBodies(rows, { timeoutMs: BOARD_OVERRIDE_RESTORE_TIMEOUT_MS });
       const appended = await writeBackRestoredRows(storePath, rows, fetched.restored, fetched.details);
       if (appended > 0) logger.info(`[BoardIntake][${nodeId}] brought back the text of ${fetched.restored.size} hidden listing(s) that now list a location of a shown card`);
       return appended;

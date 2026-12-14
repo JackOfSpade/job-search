@@ -12,11 +12,13 @@ export const MIN_QUOTE_CHARS = 8;
 
 const sha256 = value => crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 
-// Hashes the rules version plus every string applicationWriterGuidance.js
+// Hashes the rules version plus every résumé string applicationWriterGuidance.js
 // exports (that module has no imports, so it loads cleanly without electron).
-export function resumeRulesDigest() {
+// Cover-letter rules cannot change a résumé, so they are left out. Stamps
+// written before 2026-12-14 hashed them too: `includeCoverRules` matches those.
+export function resumeRulesDigest({ includeCoverRules = false } = {}) {
   const parts = Object.keys(writerGuidance).sort()
-    .filter(key => typeof writerGuidance[key] === 'string')
+    .filter(key => typeof writerGuidance[key] === 'string' && (includeCoverRules || !key.startsWith('COVER_LETTER_')))
     .map(key => `${key}=${writerGuidance[key]}`);
   return sha256([`version=${RESUME_REUSE_RULES_VERSION}`, ...parts].join('\n'));
 }
@@ -34,11 +36,13 @@ export function resumeReuseStampFor({ careerSnapshotId, variantAttrs, renderVari
   };
 }
 
-export function isReuseEligible(stamp, { careerSnapshotId, rulesDigest, variantAttrs, targetPageCount } = {}) {
+// A résumé the user marked checked outlives writing-rule changes: its text was
+// approved as it is. Career data and page settings still have to match.
+export function isReuseEligible(stamp, { careerSnapshotId, rulesDigest, legacyRulesDigest, variantAttrs, targetPageCount } = {}, { checked = false } = {}) {
   if (!stamp || typeof stamp !== 'object') return false;
   if (typeof careerSnapshotId !== 'string' || !careerSnapshotId) return false;
   return stamp.careerSnapshotId === careerSnapshotId
-    && stamp.rulesDigest === rulesDigest
+    && (checked || stamp.rulesDigest === rulesDigest || (!!legacyRulesDigest && stamp.rulesDigest === legacyRulesDigest))
     && stamp.variantAttrs === variantAttrs
     && stamp.targetPageCount === targetPageCount;
 }
@@ -58,6 +62,43 @@ function wordSet(text) {
 
 const collapse = text => String(text || '').replace(/\s+/g, ' ').trim();
 
+/** What a checked mark binds to: any later change to the text removes it. */
+export const resumeTextSha256 = text => sha256(collapse(text));
+
+/** The résumé a receipt stands for: its own, or the one a later letter joined. */
+export function resumeRecordOf(receipt) {
+  if (!receipt) return null;
+  if (receipt.documentScope === 'cover') return receipt.keptResume?.reuseStamp ? receipt.keptResume : null;
+  if (!receipt.reuseStamp) return null;
+  return {
+    jobId: receipt.jobId, reuseStamp: receipt.reuseStamp, checked: receipt.checked || null,
+    reusedFrom: receipt.reusedFrom || null, pageCount: receipt.resume?.pageCount ?? null,
+  };
+}
+
+// Copies of one résumé form a family (linked by reusedFrom). Once the user marks
+// one checked, the family's other texts are superseded, so a fix made in a copy
+// replaces the original instead of living beside it.
+export function dropSupersededResumes(donors) {
+  const parent = new Map();
+  const root = id => (parent.has(id) ? root(parent.get(id)) : id);
+  for (const donor of donors) {
+    const from = donor.reusedFrom?.jobId;
+    if (from && root(from) !== root(donor.resumeJobId)) parent.set(root(donor.resumeJobId), root(from));
+  }
+  const approved = new Map();
+  for (const donor of donors) {
+    if (!donor.checked) continue;
+    const family = root(donor.resumeJobId);
+    const at = Date.parse(donor.checkedAt) || 0;
+    if (!approved.has(family) || at >= approved.get(family).at) approved.set(family, { at, text: collapse(donor.resumeText) });
+  }
+  return donors.filter(donor => {
+    const keep = approved.get(root(donor.resumeJobId));
+    return !keep || keep.text === collapse(donor.resumeText);
+  });
+}
+
 export function rankReuseCandidates({ postingText, careerText, candidates } = {}) {
   const career = wordSet(careerText);
   const want = [...wordSet(postingText)].filter(word => career.has(word));
@@ -67,7 +108,9 @@ export function rankReuseCandidates({ postingText, careerText, candidates } = {}
     return { candidate, score };
   });
   const newest = c => (Date.parse(c?.importedAt) || 0);
-  scored.sort((a, b) => b.score - a.score || newest(b.candidate) - newest(a.candidate));
+  // Checked résumés come first, then fit, then age.
+  scored.sort((a, b) => Number(!!b.candidate?.checked) - Number(!!a.candidate?.checked)
+    || b.score - a.score || newest(b.candidate) - newest(a.candidate));
   const seen = new Set();
   const out = [];
   for (const { candidate } of scored) {
@@ -75,9 +118,12 @@ export function rankReuseCandidates({ postingText, careerText, candidates } = {}
     if (!key || seen.has(key)) continue;
     seen.add(key);
     out.push(candidate);
-    if (out.length >= MAX_REUSE_CANDIDATES) break;
   }
-  return out;
+  const top = out.slice(0, MAX_REUSE_CANDIDATES);
+  // One place stays open for the best unchecked résumé, in case no checked one fits.
+  const unchecked = out.find(candidate => !candidate.checked);
+  if (unchecked && !top.includes(unchecked)) top[top.length - 1] = unchecked;
+  return top;
 }
 
 const PROMPT_HEAD = `You decide whether an existing one-page résumé can be sent unchanged for a new job.
@@ -130,7 +176,7 @@ function parseAnswerJson(raw) {
   return null;
 }
 
-export function evaluateReuseAnswer({ raw, resumeTexts } = {}) {
+export function evaluateReuseAnswer({ raw, resumeTexts, checked = [] } = {}) {
   const texts = (Array.isArray(resumeTexts) ? resumeTexts : []).slice(0, MAX_REUSE_CANDIDATES);
   const invalid = { valid: false, resumes: texts.map((_, i) => ({ id: REUSE_RESUME_IDS[i], missingRequired: [], missingPreferred: [] })), pickId: null };
   const parsed = parseAnswerJson(raw);
@@ -153,10 +199,17 @@ export function evaluateReuseAnswer({ raw, resumeTexts } = {}) {
     }
     return { id, missingRequired, missingPreferred };
   });
+  // Among résumés that miss nothing required: a checked one, then fewest preferred gaps.
   let pick = null;
-  for (const entry of resumes) {
+  let pickChecked = false;
+  for (const [index, entry] of resumes.entries()) {
     if (entry.missingRequired.length) continue;
-    if (!pick || entry.missingPreferred.length < pick.missingPreferred.length) pick = entry;
+    const isChecked = !!checked[index];
+    if (!pick || (isChecked && !pickChecked)
+      || (isChecked === pickChecked && entry.missingPreferred.length < pick.missingPreferred.length)) {
+      pick = entry;
+      pickChecked = isChecked;
+    }
   }
   return { valid: true, resumes, pickId: pick ? pick.id : null };
 }

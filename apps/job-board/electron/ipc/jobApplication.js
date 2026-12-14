@@ -24,7 +24,7 @@ import { mergeApplicationDocument } from './applicationBundleMerge.js';
 import { savedDocumentsFromHtml, workspaceDocumentKinds } from '../../../../shared/electron/ipc/applicationDocumentScope.js';
 import { applicationSyncConfig, applicationSyncStatusSnapshot, registerApplicationSyncWorkspace, withApplicationSyncWorkspaceLock, workspacePanelsMatchBundle } from './applicationSync.js';
 import { replaceApplicationBundleAtomically } from './applicationFileTransaction.js';
-import { logGeneratedBundle, logSavedBundle } from './applicationEditLog.js';
+import { logGeneratedBundle, logReusedBaseline, logSavedBundle } from './applicationEditLog.js';
 import { ensureDirectoryWithinRoot, isRendererPrivateAppPath, isWithinDirectory, registerRendererPrivateAppRoot } from '../../../../shared/electron/utils/pathSafety.js';
 import {
   checkCompoundHyphenation,
@@ -2740,6 +2740,11 @@ export function registerJobApplicationHandlers() {
           careerSnapshotId: pending.careerSnapshotId,
           careerSourceFrozenAt: pending.careerSourceFrozenAt,
           ...(merged ? { addedDocument: pending.documentScope } : {}),
+        });
+        else await logReusedBaseline({
+          root: app.getPath('userData'), workspaceDir: dir, html: generatedHtml,
+          posting: jobListingData?.toString('utf8') || '', appVersion: app.getVersion(),
+          careerSnapshotId: pending.careerSnapshotId,
         });
       } catch (error) {
         logger.warn(`[JobApplication] Could not record generated application edit evidence: ${error?.message || error}`);

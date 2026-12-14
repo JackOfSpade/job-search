@@ -248,8 +248,11 @@ async function hashStubCriteria({ storePath, overrideActive = false, now = Date.
   result.hashed = appended;
 }
 
-// Stubs this process already compared with their whole job and found nothing to slim: storePath → Set of `key\njobSha`.
-const slimChecked = new Map();
+// A stub compared with its whole job and found to have nothing to slim says so on the row (`bodyTrim.slimChecked`),
+// so no later run fetches it again. The stamp covers the verdicts and scores compared (a change asks again) and the
+// slimming rule's version.
+const BOARD_SLIM_RULE = 1;
+const slimStamp = row => `${BOARD_SLIM_RULE}:${crypto.createHash('sha256').update(JSON.stringify([row.verdicts, row.scores])).digest('hex').slice(0, 16)}`;
 
 /**
  * Stubs made before their verdicts and scores were slimmed (no `bodyTrim.rowDetail`) fat: fetch the whole job
@@ -273,16 +276,14 @@ async function slimFatStubs({
   const state = await loadBoardListingState(storePath);
   const kept = new Set(protectedKeys);
   const siblings = boardLocationSiblingKeys(state);
-  const checked = slimChecked.get(storePath) || new Set();
-  slimChecked.set(storePath, checked);
   const hasEntries = value => !!value && typeof value === 'object' && Object.keys(value).length > 0;
-  const idOf = row => `${row.key}\n${row.job.bodyTrim.from.jobSha}`;
   const eligible = (row, from) => boardJobStubbed(row.job) && !row.job.bodyTrim.rowDetail && !row.job.bodyTrim.unavailable
     && (hasEntries(row.verdicts) || hasEntries(row.scores))
+    && (!row.job.bodyTrim.slimChecked || row.job.bodyTrim.slimChecked !== slimStamp(row))
     && (row.state === 'filtered' || (row.state === 'scored' && !boardRowShown(row)))
     && !kept.has(row.key) && !siblings.has(row.key) && !boardRowPickedByOtherPlan(row, from);
   const every = [...state.rows.values()]
-    .filter(row => row.job && eligible(row, state) && typeof row.job.bodyTrim.from.jobSha === 'string' && !checked.has(idOf(row)))
+    .filter(row => row.job && eligible(row, state) && typeof row.job.bodyTrim.from.jobSha === 'string')
     .sort((a, b) => a.at - b.at);
   const rows = every.slice(0, Math.max(0, Math.floor(maxKeys)));
   outcome.eligible = every.length;
@@ -316,14 +317,15 @@ async function slimFatStubs({
     const usable = row.job.bodyTrim.nested === true ? boardJobNestedTrimmed(whole) : !boardJobBodyTrimmed(whole);
     if (!usable || boardListingMark(whole) !== boardStubFetchedMark(row)) { outcome.notMatching += 1; continue; }
     const slim = boardSlimStubRowDetail(row, whole);
-    if (!slim) { outcome.nothingToSlim += 1; checked.add(idOf(row)); continue; }
+    if (!slim) outcome.nothingToSlim += 1;
     snapshot.set(row.key, {
       signature: rowSignature(row), job: JSON.stringify(row.job), verdicts: JSON.stringify(row.verdicts), scores: JSON.stringify(row.scores), slim,
     });
   }
   if (snapshot.size === 0) return;
   const at = Number(now());
-  const { appended } = await appendBoardListingRecordsWith(storePath, (current) => {
+  let slimmed = 0;
+  await appendBoardListingRecordsWith(storePath, (current) => {
     const currentSiblings = boardLocationSiblingKeys(current);
     const currentKept = new Set(protectedKeys);
     const records = [];
@@ -332,14 +334,19 @@ async function slimFatStubs({
       if (!row || !row.job || rowSignature(row) !== was.signature || JSON.stringify(row.job) !== was.job
         || JSON.stringify(row.verdicts) !== was.verdicts || JSON.stringify(row.scores) !== was.scores) continue;
       if (!eligible(row, current) || currentKept.has(key) || currentSiblings.has(key)) continue;
+      if (!was.slim) {
+        records.push(boardRowRecord({ ...row, job: { ...row.job, bodyTrim: { ...row.job.bodyTrim, slimChecked: slimStamp(row) } } }));
+        continue;
+      }
+      slimmed += 1;
       const { verdicts, scores, rowDetail } = was.slim;
       records.push(boardRowRecord({ ...row, textCut: boardTextCutOf(row.job) || row.textCut, verdicts, scores, job: boardStubJob(row.job, { ...row.job.bodyTrim, rowDetail }, { planKeyed: boardStubRowPlanKeyed(row) }) }));
     }
     return records;
   }, { now: at });
-  result.slimmed = appended;
-  outcome.slimmed = appended;
-  outcome.changed = Math.max(0, snapshot.size - appended);
+  result.slimmed = slimmed;
+  outcome.slimmed = slimmed;
+  outcome.changed = Math.max(0, snapshot.size - outcome.nothingToSlim - slimmed);
 }
 
 async function trimBoardBodies({

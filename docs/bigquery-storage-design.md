@@ -222,6 +222,11 @@ Stores that runs read now also live only in BigQuery between app runs. Each one 
 - **The local copy is deleted only once BigQuery returns every pushed row's `dedup_key`.** A file written after the scan stays for the next push.
 - **The quit waits for the push, with no 20 s cap** (owner, 2026-11-27: a large push may take longer, "but show saving progress"). A small "Saving to BigQuery" window (`shared/electron/quitSavingWindow.js`) lists each store with rows and bytes sent of its total and rows confirmed, under an overall bar, fed by `releaseBigQueryFolders({ onProgress })` (`bigQueryReleaseProgress.js`, from the outbox's batch events). A 10 min safety backstop remains (`quitWorkGate.js`). A push that misses it, fails, or is cut short by a force quit keeps the folder and records its keys. If those rows load later, the next release counts that push as done instead of sending it again.
 
+**Kept copies (2026-12-14, owner).** Official postings and the Board listing stores (`keepLocal`) are not deleted at quit: downloading them again delayed the first window by about 12 s and the large Board by about 60 s. A clean release marks the state `kept`, and the next open checks that copy instead of rebuilding:
+- **Folder:** it reads the newest versions' hashes (no `content`), reuses every local file that matches and fetches the rest, so the result is what a rebuild gives. A local file BigQuery holds differently or not at all, and that was never pushed, is saved beside the state file first.
+- **Board:** a file that is no longer what was pushed is folded into a rebuild (G0.2). Otherwise it is used as it is unless BigQuery or the outbox holds rows newer than the last push (another computer), in which case it is rebuilt.
+- **A failed check fails the open**, as a failed rebuild does. After a crash the folder or file is used as it is, as before. A removed Board's file is still deleted.
+
 **Leases and manifests** live in `<shared>/bigquery-outbox/folders/<hash>.json`:
 - the process ids holding the folder;
 - the content hash BigQuery holds for every file;

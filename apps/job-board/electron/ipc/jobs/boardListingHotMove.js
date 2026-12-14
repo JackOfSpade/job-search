@@ -66,7 +66,11 @@ export async function moveBoardListingsToBigQuery({ sharedRoot, workspaceDirs = 
   const verdictState = await readJson(recordSetStateFile(roleScreenVerdictRecordSetSpec({ sharedRoot })));
   if (!(Number(verdictState?.openedBy?.['job-board']) >= RECORD_SET_SCHEMA)) return refuse('start Job Board once on this build first');
 
-  const files = await boardListingFilesIn(workspaceDirs);
+  // A copy the app kept at its last quit is already in BigQuery.
+  const files = [];
+  for (const file of await boardListingFilesIn(workspaceDirs)) {
+    if (!(await readJson(recordSetStateFile(boardListingRecordSetSpec(file))))?.kept) files.push(file);
+  }
   for (const file of files) log(`board listings: ${path.basename(file)} (${(await fs.promises.stat(file).catch(() => ({ size: 0 }))).size} bytes)`);
   if (!files.length) return { moved: true, deleted: [], kept: [], boards: 0, reason: 'nothing to move' };
   if (dryRun) return { moved: false, deleted: [], kept: files, boards: files.length, reason: 'dry run' };
@@ -74,7 +78,8 @@ export async function moveBoardListingsToBigQuery({ sharedRoot, workspaceDirs = 
   const deleted = [];
   const kept = [];
   for (const file of files) {
-    const spec = boardListingRecordSetSpec(file);
+    // A migration empties the old local store: nothing is kept on disk.
+    const spec = { ...boardListingRecordSetSpec(file), keepLocal: false };
     let original;
     let roundTrip;
     try {

@@ -622,6 +622,27 @@ export default [{
     });
   },
 }, {
+  name: 'bigquery: a batch too large to keep leaves its rejected row in failed/',
+  async run() {
+    await withOutbox(async (dir) => {
+      const outbox = path.join(dir, 'bigquery-outbox');
+      fs.mkdirSync(path.join(outbox, 'sealed'), { recursive: true });
+      const good = JSON.stringify(sampleRow(1, { pad: 'x'.repeat(33 * 1024 * 1024) }));
+      const bad = JSON.stringify(sampleRow(2));
+      const name = 'records__2026-11-26T00-00-00-000Z__big.ndjson';
+      fs.writeFileSync(path.join(outbox, 'sealed', name), `${good}\n${bad}\n`);
+      const rowErrors = [`JSON parsing error in row starting at position ${Buffer.byteLength(good) + 1}: Unexpected token`];
+      const loader = { async load({ maxBadRecords }) {
+        if (!maxBadRecords) throw Object.assign(new Error('too many errors'), { permanent: true, rowErrors });
+        return { ok: true, badRecords: 1 };
+      } };
+      await flushBigQueryOutbox({ loader, maxBatchBytes: 80 * 1024 * 1024 });
+      assert.deepEqual(fs.readdirSync(path.join(outbox, 'failed')), [`${name}.rejected`]);
+      assert.equal(fs.readFileSync(path.join(outbox, 'failed', `${name}.rejected`), 'utf8'), `${bad}\n`);
+      assert.equal((await readBigQueryOutboxState()).failedBatches[0].partialBatchRetained, 'rows');
+    });
+  },
+}, {
   name: 'bigquery: the outbox stops growing at its size cap and counts what it dropped',
   async run() {
     const dir = scratch();
@@ -819,4 +840,64 @@ export default [{
     const row = buildBigQueryRow('records', { identity: { n: 1 }, recordedAt: 1_700_000_000_000_000, columns: { store: 'test', record_id: '1', payload: {} } });
     assert.ok(/^\d{4}-/.test(row.recorded_at), 'a microsecond time falls back to now instead of a year BigQuery cannot read');
   },
+}, {
+  name: 'bigquery kept folder: the next open reuses matching files and fetches only what differs, saving aside what was never pushed',
+  async run() {
+    await withFolderOutbox(async (dir) => {
+      const folder = path.join(dir, 'official-postings');
+      const spec = { store: 'folder:Job Board/official-postings', dir: folder, keepLocal: true };
+      const client = fakeFolderBigQuery();
+      const contentReads = [];
+      const realQuery = client.query;
+      client.query = async (options) => {
+        if (options.query.startsWith('-- files:contents')) contentReads.push(options.params.shas.length);
+        return realQuery(options);
+      };
+      const file = name => path.join(folder, name);
+      const reopen = async () => {
+        const before = contentReads.length;
+        const { source } = await openBigQueryFolder(spec, { client });
+        const fetched = contentReads.slice(before).reduce((sum, count) => sum + count, 0);
+        return [source, fetched];
+      };
+      await openBigQueryFolder(spec, { client });
+      fs.mkdirSync(folder, { recursive: true });
+      for (const name of ['a.json', 'b.json', 'c.json']) fs.writeFileSync(file(name), `${name} v1`);
+      const released = await releaseBigQueryFolder(spec, { client });
+      assert.deepEqual([released.outcome, released.deleted, released.kept], ['pushed', 0, 3]);
+      const pushed = readTree(folder);
+
+      assert.deepEqual(await reopen(), ['disk', 0]);
+      assert.deepEqual(readTree(folder), pushed);
+      await releaseBigQueryFolder(spec, { client });
+
+      // Since the quit: one file edited here, one gone, one added.
+      fs.writeFileSync(file('a.json'), 'edited without a lease');
+      fs.rmSync(file('b.json'));
+      fs.writeFileSync(file('extra.json'), 'extra');
+      assert.deepEqual(await reopen(), ['disk+bigquery', 2]);
+      assert.deepEqual(readTree(folder), pushed, 'the same folder a rebuild gives');
+      const stateDir = path.join(dir, 'shared', 'bigquery-outbox', 'folders');
+      const aside = fs.readdirSync(stateDir).find(name => name.includes('.stray-'));
+      const saved = JSON.parse(fs.readFileSync(path.join(stateDir, aside), 'utf8'));
+      assert.deepEqual(Object.keys(saved).sort(), ['a.json', 'extra.json']);
+      assert.equal(Buffer.from(saved['a.json'], 'base64').toString(), 'edited without a lease');
+
+      // The app's own changes are pushed, and a deletion stays deleted.
+      fs.writeFileSync(file('a.json'), 'a.json v2');
+      fs.rmSync(file('c.json'));
+      assert.equal((await releaseBigQueryFolder(spec, { client })).outcome, 'pushed');
+      assert.deepEqual(await reopen(), ['disk', 0]);
+      assert.deepEqual(Object.keys(readTree(folder)).sort(), ['a.json', 'b.json']);
+      assert.equal(fs.readFileSync(file('a.json'), 'utf8'), 'a.json v2');
+
+      // A crash (no clean quit): the folder on disk is used as it is, edits and deletions included.
+      fs.writeFileSync(file('a.json'), 'a.json v3, never pushed');
+      fs.rmSync(file('b.json'));
+      assert.equal((await openBigQueryFolder(spec, { client })).source, 'disk');
+      assert.equal(fs.readFileSync(file('a.json'), 'utf8'), 'a.json v3, never pushed');
+      assert.equal(fs.existsSync(file('b.json')), false);
+    });
+  },
 }];
+

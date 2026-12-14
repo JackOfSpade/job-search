@@ -1354,6 +1354,33 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
     }).catch(() => {});
   }, [reuseResumeDisabled, runningDocument, hasApplicationRun, data.careerSnapshotId, data.hubId, liveSalaryCareerKey, reuseCanvasPath, reuseRevision]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The saved résumé's checked mark lives in its receipt. It is read again when
+  // the window regains focus, since a synced edit removes it.
+  const [resumeCheck, setResumeCheck] = useState(null);
+  const checkJobId = localApplication?.status === 'saved' ? localApplication.id : null;
+  const checkCanvasPath = localApplication?.canvasFilePath || reuseCanvasPath;
+  useEffect(() => {
+    if (!checkJobId || !checkCanvasPath || typeof window.electronAPI?.getResumeCheck !== 'function') return undefined;
+    let cancelled = false;
+    const load = () => Promise.resolve(window.electronAPI.getResumeCheck({ canvasFilePath: checkCanvasPath, jobId: checkJobId }))
+      .then((response) => { if (!cancelled) setResumeCheck({ jobId: checkJobId, ...response }); })
+      .catch(() => {});
+    void load();
+    window.addEventListener('focus', load);
+    return () => { cancelled = true; window.removeEventListener('focus', load); };
+  }, [checkJobId, checkCanvasPath, reuseRevision]);
+  const resumeCheckShown = checkJobId && resumeCheck?.jobId === checkJobId && resumeCheck.available ? resumeCheck : null;
+  const toggleResumeChecked = async () => {
+    const response = await window.electronAPI.setResumeChecked({
+      canvasFilePath: checkCanvasPath, jobId: checkJobId, checked: !resumeCheckShown.checked,
+    }).catch((error) => ({ success: false, error: error?.message }));
+    if (response?.success === false) {
+      addToast({ title: 'Résumé check not saved', description: response.error || 'Please retry.', type: 'error' });
+      return;
+    }
+    if (isMountedRef.current) setResumeCheck({ jobId: checkJobId, ...response });
+  };
+
   // The end of a reuse click: the one AI check and copy, then the normal save.
   // generateApplication reaches it through a ref after its usual preparation.
   const finishReuse = useCallback(async ({
@@ -2966,6 +2993,17 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
             </div>
           );
         })()}
+        {resumeCheckShown && !effectiveLock && (
+          <button
+            onClick={(e) => { e.stopPropagation(); void toggleResumeChecked(); }}
+            aria-pressed={resumeCheckShown.checked}
+            className={`mt-1.5 w-full py-1 rounded-md text-[10px] font-medium transition-colors ${resumeCheckShown.checked
+              ? 'text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25'
+              : 'text-white/60 bg-white/5 hover:bg-white/10 hover:text-white/85'}`}
+          >
+            {resumeCheckShown.checked ? '✓ Résumé checked' : 'Mark résumé checked'}
+          </button>
+        )}
         {localApplication?.status === 'saved' && reusedFromNote(data.reusedFrom) && (
           <div className="mt-1.5 text-[10px] text-white/50">{reusedFromNote(data.reusedFrom)}</div>
         )}

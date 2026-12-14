@@ -44,7 +44,8 @@ test('candidate normalisation rejects empty answers', () => {
   assert.equal(normalizeCandidate({ candidate: null }), null);
   assert.equal(normalizeCandidate(undefined), null);
   assert.equal(normalizeCandidate({ candidate: { company: 'A' } }), null);
-  assert.deepEqual(normalizeCandidate({ candidate }), candidate);
+  assert.deepEqual(normalizeCandidate({ candidate }), { ...candidate, checked: false });
+  assert.equal(reuseButtonView({ candidate: { ...candidate, checked: true } }).label, 'Use checked résumé from Acme');
 });
 
 test('button appears only with a candidate and an enabled résumé button', () => {
