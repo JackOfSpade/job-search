@@ -81,7 +81,7 @@ export default [{
     assert.match(text, /files:contents: 2× .* max 83978 ms.* · 1 failed · slowest started 18:16:34 on job-listing-stream\/2026-12-09 \(failed\)/);
     assert.match(text, /files:versions: 1× · min 30 ms · median 30 ms · max 30 ms( · [\d.]+ MB processed)?\n/, 'a run recorded without a start shows no slowest line');
     assert.match(text, /Queries \(all 3 queries this process ran;/);
-    assert.match(text, /archive snapshot \(fail-open, 30 s limit\) runs in the background and does not hold the run's start/);
+    assert.match(text, /archive snapshot \(fail-open, 60 s limit\) runs in the background and does not hold the run's start/);
     assert.doesNotMatch(text, /Run start: the archive snapshot/);
     resetBigQueryTimings();
     for (let n = 0; n < BIGQUERY_QUERY_TIMINGS_MAX + 1; n += 1) recordBigQueryTiming({ kind: 'query', tag: 'q', ms: n });

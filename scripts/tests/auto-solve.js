@@ -128,6 +128,8 @@ export function Probe(props) { const value = useCoordinatorAutoSolve(props); pro
         jobRunId: hub.data.jobRunId,
         record: hub.data.autoSolve || null,
         manualSolveRunning: false,
+        recoveryChecked: true,
+        manualRecoveryRequired: false,
         onValue: (value) => { latest = value; },
       });
       render = () => act(async () => root.render(React.createElement(Probe, props())));

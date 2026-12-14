@@ -11,12 +11,36 @@ import {
   restampMemberVerdicts,
 } from '../../apps/job-search/electron/ipc/jobs/coordinatorRecovery.js';
 
+import { resumedFinishedSourceProgressEvents } from '../../apps/job-search/electron/ipc/jobs/resumedSourceProgress.js';
+
 const row = (n, location = 'Austin, TX', extra = {}) => ({ title: `Role ${n}`, company: 'Co', location, source: 'indeed', url: `https://x.test/${n}`, ...extra });
 const keyOf = job => job.url;
 const us = { memberId: 'm-us', canonicalLocation: 'United States', collectionLimits: { jobsPerPlatform: null } };
 const uk = { memberId: 'm-uk', canonicalLocation: 'United Kingdom', collectionLimits: { jobsPerPlatform: null } };
 
 export default [
+  {
+    name: 'resume: only finished, not-refetched, unblocked sources get an early terminal progress event',
+    async run() {
+      const caveat = { code: 'scope-caveat', severity: 'info' };
+      const events = resumedFinishedSourceProgressEvents({
+        nodeId: 'n1',
+        selectedSourceIds: ['a', 'b', 'c', 'd', 'e', 'f'],
+        priorStatuses: { a: 'done', b: 'skipped', c: 'done', d: 'searching', e: 'done', f: 'done' },
+        resumeScope: new Set(['c', 'd']),
+        loginBlockedSourceIds: ['e'],
+        sourceResults: {
+          a: { jobs: [{}, {}, {}], warnings: [caveat] },
+          b: { jobs: [] },
+          f: { jobs: [{}], warnings: [{ code: 'country-source-skipped' }] },
+        },
+      });
+      assert.deepEqual(events, [
+        { nodeId: 'n1', sourceId: 'a', status: 'done', count: 3, warning: caveat, completed: 1, total: 1 },
+        { nodeId: 'n1', sourceId: 'b', status: 'skipped', count: 0, completed: 1, total: 1 },
+      ]);
+    },
+  },
   {
     name: 'coordinator recovery: platform and member window apply, and unattributed rows go only to members on that platform',
     async run() {

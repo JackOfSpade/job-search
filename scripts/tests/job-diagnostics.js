@@ -10638,7 +10638,7 @@ export default [
         && sourceCard.includes("status: 'pending'")
         && sourceCard.includes("const savedReady = exactRun && run?.stage === 'gathered';")
         && sourceCard.includes('hubDataAtClick.providerPhaseAwaitingResume === true')
-        && sourceCard.includes('Provider collection is paused before final recovery preparation. Resume this Job Search before solving a source.'),
+        && sourceCard.includes('This Job Search was paused. Resume it before solving a source.'),
       'provider-only recovery makes its explicit Resume boundary visible, re-derives it from the manifest after restart, and disables Solve instead of exposing a backend-fenced control');
       assert(sourceCard.includes('function hasBlockingJobSearchCleanup(data)')
         && sourceCard.includes('data?.manualAiResume?.retirementPending === true')

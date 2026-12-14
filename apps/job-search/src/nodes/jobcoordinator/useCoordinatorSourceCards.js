@@ -9,7 +9,7 @@ import { useReactFlow } from '@xyflow/react';
 import { JOB_SOURCE_BY_ID } from '../../../../../shared/src/utils/constants';
 import { fitViewDuration } from '../../../../../shared/src/utils/layoutGeometry';
 import { isJobSourceWarningGating } from '../../../../../shared/src/utils/jobSourceWarningPolicy';
-import { buildSourceCardElements, COORDINATOR_CARD_SIZE } from './spawnCards';
+import { buildSourceCardElements, COORDINATOR_CARD_SIZE, SOURCE_CARD_NOMINAL_SIZE } from './spawnCards';
 import { restingRunCardIds, staleFinishedRunCardIds } from './finishedRunCards';
 
 const EDGE_COLOR = 'rgba(96,165,250,0.5)';
@@ -22,13 +22,22 @@ export function useCoordinatorSourceCards({ id, addElementsGlobally, jobRunIdRef
     [getNodes, id],
   );
 
-  const spawn = useCallback((items) => {
+  const spawn = useCallback((items, excludeIds = []) => {
     if (items.length === 0) return 0;
+    const excluded = new Set(excludeIds);
+    const kept = cardsOfThisCoordinator().filter(node => !excluded.has(node.id));
+    const existingRects = kept.map(node => ({
+      x: node.position?.x ?? 0,
+      y: node.position?.y ?? 0,
+      width: node.measured?.width ?? node.width ?? SOURCE_CARD_NOMINAL_SIZE.width,
+      height: node.measured?.height ?? node.height ?? SOURCE_CARD_NOMINAL_SIZE.height,
+    }));
     const { nodes, edges, total } = buildSourceCardElements({
       hubId: id,
       hubPosition: getNode(id)?.position,
       hubSize: COORDINATOR_CARD_SIZE,
-      existingCount: cardsOfThisCoordinator().length,
+      existingCount: kept.length,
+      existingRects,
       items,
       edgeColor: EDGE_COLOR,
     });
@@ -46,7 +55,7 @@ export function useCoordinatorSourceCards({ id, addElementsGlobally, jobRunIdRef
     const present = new Set(existing.filter(node => allowed.has(node.data?.sourceId)).map(node => node.data?.sourceId));
     const missing = sourceIds.map(sourceId => JOB_SOURCE_BY_ID[sourceId]).filter(source => source && !present.has(source.id));
     if (missing.length === 0) return;
-    const total = spawn(missing.map(source => ({ source, persistedProgress: null })));
+    const total = spawn(missing.map(source => ({ source, persistedProgress: null })), stale.map(node => node.id));
     // One tick lets ReactFlow register the new nodes before framing them.
     if (frameSourceCards) requestAnimationFrame(() => fitView({ duration: fitViewDuration(total), padding: 0.2 }));
   }, [cardsOfThisCoordinator, deleteElements, fitView, spawn]);

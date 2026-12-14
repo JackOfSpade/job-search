@@ -2325,7 +2325,7 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           ? 'Checking the saved Job Search recovery before source actions become available.'
           : providerPhaseAwaitingResume
           ? 'This Job Search was paused. Resume it before solving a source.'
-          : resolverBusy
+          : resolverBusy && hasVisibleResolverControl
           ? 'Source gathering/checkpointing is still in progress. Solve becomes available after it finishes.'
           : !warningBlocksScoring ? 'Scoring continues automatically; dismissing only hides this warning.' : null}
       />}

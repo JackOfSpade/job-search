@@ -605,7 +605,7 @@ export default [{
       const skipLine = warnings.find(m => m.includes('b-skipbad'));
       assert.match(skipLine, /loaded 0 of 1 rows of records and skipped 1 unreadable row\(s\): JSON parsing error in row starting at position 9$/, 'a skip-bad load is not logged as a failure');
       assert.doesNotMatch(skipLine, /could not be loaded/);
-      assert.match(warnings.find(m => m.includes('a-bad')), /could not be loaded: JSON parsing error/, 'a batch moved to failed\/ keeps the failure wording');
+      assert.match(warnings.find(m => m.includes('a-bad')), /could not be loaded: JSON parsing error/, 'a batch moved to failed/ keeps the failure wording');
       assert.equal(result.error, undefined);
       assert.equal(result.loadedBatches, 2, 'the batch after the bad one still loads');
       assert.equal(result.failedBatches, 1);
@@ -613,7 +613,7 @@ export default [{
       assert.deepEqual(loads.filter(l => l.name.includes('a-bad')).map(l => Boolean(l.maxBadRecords)), [false, true], 'retried once skipping bad rows');
       assert.match(loads.find(l => l.maxBadRecords)?.jobId, /_skipbad$/);
       assert.deepEqual(fs.readdirSync(path.join(outbox, 'sealed')), []);
-      assert.deepEqual(fs.readdirSync(path.join(outbox, 'failed')), ['records__2026-11-26T00-00-00-000Z__a-bad.ndjson'], 'kept aside for diagnosis, inside its cap');
+      assert.deepEqual(fs.readdirSync(path.join(outbox, 'failed')), ['records__2026-11-26T00-00-00-000Z__a-bad.ndjson', 'records__2026-11-26T00-00-00-000Z__b-skipbad.ndjson'], 'both the unloadable batch and the partially loaded one (bad rows skipped) are kept aside for diagnosis, inside its cap');
       const state = await readBigQueryOutboxState();
       assert.equal(state.failedBatches.length, 2, 'both problems are recorded');
       assert.ok(state.failedBatches.some(entry => entry.loadedSkippingBadRows && entry.badRecords === 1));

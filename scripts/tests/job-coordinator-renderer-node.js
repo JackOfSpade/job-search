@@ -374,6 +374,45 @@ export default [
     },
   },
   {
+    name: 'source cards: cards added after partial removal never overlap existing cards, the hub or each other',
+    async run() {
+      const mk = id => ({ source: { id, name: id, letter: id[0], color: '#00f', domain: `${id}.com` } });
+      const hubPosition = { x: 0, y: 0 };
+      const hub = { x: 0, y: 0, width: 330, height: 200 };
+      const hit = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+      const first = buildSourceCardElements({ hubId: 'c1', hubPosition, items: ['a', 'b', 'c', 'd', 'e'].map(mk), edgeColor: 'x', stamp: 1 });
+      // b and d were removed; a, c, e keep their original positions.
+      const kept = [0, 2, 4].map(i => ({ x: first.nodes[i].position.x, y: first.nodes[i].position.y, width: 140, height: 150 }));
+      const added = buildSourceCardElements({
+        hubId: 'c1', hubPosition, existingCount: 3, existingRects: kept, items: ['f', 'g'].map(mk), edgeColor: 'x', stamp: 2,
+      });
+      const newRects = added.nodes.map(node => ({ x: node.position.x, y: node.position.y, width: 140, height: 150 }));
+      const all = [hub, ...kept, ...newRects];
+      for (let i = 0; i < all.length; i += 1) {
+        for (let j = i + 1; j < all.length; j += 1) assert.equal(hit(all[i], all[j]), false, `rects ${i} and ${j} overlap`);
+      }
+    },
+  },
+  {
+    name: 'source cards: a tall existing card is not covered by new cards',
+    async run() {
+      const mk = id => ({ source: { id, name: id, letter: id[0], color: '#00f', domain: `${id}.com` } });
+      const hubPosition = { x: 0, y: 0 };
+      const hub = { x: 0, y: 0, width: 330, height: 200 };
+      const hit = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+      // A 340 px warning card sitting at the top slot, where the first new card would go.
+      const tall = { x: 95, y: -360, width: 140, height: 340 };
+      const added = buildSourceCardElements({
+        hubId: 'c1', hubPosition, existingCount: 1, existingRects: [tall], items: ['a', 'b', 'c'].map(mk), edgeColor: 'x', stamp: 3,
+      });
+      const newRects = added.nodes.map(node => ({ x: node.position.x, y: node.position.y, width: 140, height: 150 }));
+      const all = [hub, tall, ...newRects];
+      for (let i = 0; i < all.length; i += 1) {
+        for (let j = i + 1; j < all.length; j += 1) assert.equal(hit(all[i], all[j]), false, `rects ${i} and ${j} overlap`);
+      }
+    },
+  },
+  {
     name: 'admission: a member a solo run would refuse refuses the whole run and is named',
     async run() {
       const good = memberData();

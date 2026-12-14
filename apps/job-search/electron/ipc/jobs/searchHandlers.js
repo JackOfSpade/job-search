@@ -2,6 +2,7 @@ import { filterAppliedListings } from '../../../../../shared/src/utils/applicati
 import { describeJobCollectionLimits, normalizeJobCollectionLimits, resolveJobsPerPlatform } from '../../../../../shared/src/utils/jobCollectionLimits.js';
 import { collectionScopeCaveatsFromCompletedManifestSources, collectionScopeCaveatsFromSourceResults, hydrateCollectionScopeCaveatsIntoSourceResults } from '../../../../../shared/src/utils/jobCollectionScopeCaveats.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
+import { resumedFinishedSourceProgressEvents } from './resumedSourceProgress.js';
 import { filterNonEnglishJobsInSlices, summarizeJobLanguages } from '../../../../../shared/src/utils/jobLanguage.js';
 import { noteMainStep } from '../../../../../shared/electron/ipc/perfDiagnostics.js';
 import { describeLocationTreatment, filterProvablyOutsideCountryScope, normalizeLocationInput, summarizeLocationAdherence, summarizeLocationAdherenceByPlace } from '../../../../../shared/src/utils/jobLocation.js';
@@ -549,6 +550,7 @@ export function registerSearchHandlers(ctx) {
     // one exception: it has no remaining scrape work, so it resumes directly
     // from staging into the normal finalization/scoring path. Falls back to a
     // normal fresh search if there's no incomplete prior run.
+    let resumedPriorSourceStatuses = {}; // saved manifest status per source, resume only
     let resumeScope = null;       // Set<sourceId> to re-scrape (null = all = fresh run)
     let resumeStartPages = null;  // { [sourceId]: [{ startPage, durable }] }, aligned with exact queries
     let recoveredStaged = [];     // jobs recovered from the prior (crashed) run's staging
@@ -783,6 +785,7 @@ export function registerSearchHandlers(ctx) {
         resumedReadEarlierSkipped = Object.fromEntries(Object.entries(priorSources)
           .filter(([sid, source]) => ACTIVE_SOURCE_ID_SET.has(sid) && source?.status === 'done' && Number.isSafeInteger(source.readEarlierSkipped) && source.readEarlierSkipped > 0)
           .map(([sid, source]) => [sid, source.readEarlierSkipped]));
+        resumedPriorSourceStatuses = Object.fromEntries(Object.entries(priorSources).map(([sid, source]) => [sid, source?.status || null]));
         resumeSourceIds = Object.keys(priorSources).filter(sourceId => ACTIVE_SOURCE_ID_SET.has(sourceId));
         recoveredStaged = prior.stagedJobs.map(s => ({ ...s.job, source: s.sourceId }));
         recoveredStagedRows = prior.stagedJobs;
@@ -1463,6 +1466,18 @@ export function registerSearchHandlers(ctx) {
       // the report needs both numbers to avoid a "0 traversed -> 371 retained" funnel.
       sourceResults[sid].restoredRows = (sourceResults[sid].restoredRows || 0) + 1;
       allJobs.push(j);
+    }
+    // Resume: sources the saved run already finished are not fetched again, so
+    // announce them now instead of leaving their cards on "Waiting to start".
+    if (resumeScope) {
+      for (const event of resumedFinishedSourceProgressEvents({
+        nodeId,
+        selectedSourceIds: activeSourceIds,
+        priorStatuses: resumedPriorSourceStatuses,
+        resumeScope: skipProviderCollection ? new Set() : resumeScope,
+        loginBlockedSourceIds: [...loginBlockedSourceIds],
+        sourceResults,
+      })) emitProgress(event);
     }
 
     // ── Crash/quit recovery staging ───────────────────────────────────────────
