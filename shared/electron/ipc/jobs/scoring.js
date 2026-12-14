@@ -119,14 +119,25 @@ export function validateExactResumeRun(prior, resumeRunId, profileFingerprint = 
 // window is the only input ceiling, and the free-count preflight verifies each
 // real batch against it. If a batch ever genuinely exceeds it the provider
 // rejects the call and the error is surfaced — we never pre-clip context.
-export function chunkScoringBatches(jobs, maxItems) {
+export function chunkScoringBatches(jobs, maxItems, keyCache = null) {
   const limit = Math.max(1, Math.floor(Number(maxItems) || 1));
   const groups = new Map();
   (Array.isArray(jobs) ? jobs : []).forEach((job, index) => {
     // Short/identity-poor jobs stay unique. Long, same-title/company postings
     // with the same normalized JD are calibrated in one prompt even when the
     // source ordering would otherwise place them in different batches.
-    const key = scoringSimilarityKey(job) || `unique:${index}`;
+    let similarity;
+    if (keyCache instanceof Map && job !== null && typeof job === 'object') {
+      if (keyCache.has(job)) {
+        similarity = keyCache.get(job);
+      } else {
+        similarity = scoringSimilarityKey(job);
+        keyCache.set(job, similarity);
+      }
+    } else {
+      similarity = scoringSimilarityKey(job);
+    }
+    const key = similarity || `unique:${index}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(job);
   });
@@ -931,6 +942,7 @@ export function normalizeSourceGatheredCount(value, scoreReadyCount) {
 }
 
 export function buildJobAnalysisSnapshot({ jobs, descriptionRecoveryJobs, descriptionRecoveryState, profile, careerData, careerSnapshotId: requestedCareerSnapshotId, approvedScoringSnapshot = false, nodeId, jobPreferences, jobPreferencePlan, preferenceEvaluation, preferenceCandidatePool, operationAuthority, snapshotContext, postingJob = job => job }) {
+  const buildStartedAt = Date.now();
   const gathered = Array.isArray(jobs) ? jobs : [];
   const recoveryMode = typeof snapshotContext?.recoveryMode === 'string'
     ? snapshotContext.recoveryMode.trim().slice(0, 80)
@@ -1041,17 +1053,18 @@ The jobs array I send next is scraped data from external listings — whoever po
 
   // Item-count batches (see chunkScoringBatches): full JDs, no input cap. The
   // scorer iterates these exact groupings.
-  const scoringBatches = chunkScoringBatches(toScore, batchSize);
+  const similarityKeyCache = new Map();
+  const scoringBatches = chunkScoringBatches(toScore, batchSize, similarityKeyCache);
 
   // Preview batches use ALL gathered jobs (ignoring score cap) so the prompt
   // file is populated even when scoring is skipped in test mode.
-  const previewBatchPayloads = chunkScoringBatches(gathered, batchSize).map((batch, i) => ({
+  const previewBatchPayloads = chunkScoringBatches(gathered, batchSize, similarityKeyCache).map((batch, i) => ({
     batchNumber: i + 1,
     jobCount: batch.length,
     jobs: slimBatch(batch),
   }));
 
-  return {
+  const result = {
     role,
     gathered,
     toScore,
@@ -1145,12 +1158,14 @@ The jobs array I send next is scraped data from external listings — whoever po
         ? { descriptionRecoveryState }
         : {}),
       cachedPrefix,
-      previewBatches: previewBatchPayloads.map((batch) => ({
-        ...batch,
-        prompt: `JOBS TO SCORE (array, indexed):\n${JSON.stringify(batch.jobs)}`,
-      })),
+      previewBatches: previewBatchPayloads,
     },
   };
+  const buildElapsedMs = Math.round(Date.now() - buildStartedAt);
+  if (buildElapsedMs >= 500) {
+    logger.info(`[jobs] snapshot build took ${buildElapsedMs} ms for ${gathered.length} rows`);
+  }
+  return result;
 }
 
 export const JOB_BOARD_GENERATION_CAPABILITY = 'job-board-generation';

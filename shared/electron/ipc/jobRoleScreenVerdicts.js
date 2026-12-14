@@ -202,11 +202,12 @@ export function createJobRoleScreenVerdictStore(dir, { maxEntries = ROLE_SCREEN_
   }
 
   async function write(entries) {
-    // Keep the most recently used entries only.
+    // Keep the most recently used entries only. Survivors stay in their
+    // existing order: the BigQuery record set re-sequences (re-uploads) rows
+    // whose order changed, so re-sorting would push nearly every row again.
     if (entries.size > maxEntries) {
-      const rows = [...entries.entries()].sort((a, b) => b[1].usedAt - a[1].usedAt).slice(0, maxEntries);
-      entries.clear();
-      for (const [key, value] of rows) entries.set(key, value);
+      const kept = new Set([...entries.entries()].sort((a, b) => b[1].usedAt - a[1].usedAt).slice(0, maxEntries).map(([key]) => key));
+      for (const key of [...entries.keys()]) if (!kept.has(key)) entries.delete(key);
     }
     await atomicWriteFile(file, `${JSON.stringify(docOf(entries))}\n`, {
       fs,

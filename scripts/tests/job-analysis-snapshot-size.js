@@ -143,6 +143,52 @@ const prepareSizes = (snapshot) => {
 
 export default [
   {
+    name: 'recovery de-duplication replaces an identical row with a pointer and round-trips',
+    run: () => {
+      const snapshot = buildCoordinatorSealSnapshot();
+      const { pretty, compact } = prepareSizes(snapshot);
+      const deduped = __prepareJobAnalysisSnapshotForWriteForTests(snapshot, { maxBytes: bytes(compact) - 1 });
+      const parsed = JSON.parse(deduped.serialized);
+      assert.equal(parsed.descriptionRecoveryJobsDeduplicated, true);
+      const pointers = parsed.descriptionRecoveryJobs.filter(row => Object.keys(row).join() === 'sameAsJobsIndex');
+      assert.equal(pointers.length, snapshot.jobs.length, 'every identical recovery row became a pointer');
+      assert.deepEqual(restoreJobAnalysisSnapshotAfterRead(parsed).descriptionRecoveryJobs, snapshot.descriptionRecoveryJobs);
+      assert.ok(bytes(pretty) > bytes(deduped.serialized));
+    },
+  },
+  {
+    name: 'recovery de-duplication keeps rows that differ in key order or one nested value',
+    run: () => {
+      const snapshot = buildCoordinatorSealSnapshot({ count: 6, deferred: 0 });
+      snapshot.jobs[1].extra = { a: 1, list: [1, { x: 'p' }] };
+      snapshot.descriptionRecoveryJobs = snapshot.jobs.map(job => structuredClone(job));
+      const { url, ...restOfRow2 } = snapshot.descriptionRecoveryJobs[2];
+      snapshot.descriptionRecoveryJobs[2] = { ...restOfRow2, url };
+      snapshot.descriptionRecoveryJobs[1].extra.list[1].x = 'q';
+      const { compact } = prepareSizes(snapshot);
+      const parsed = JSON.parse(__prepareJobAnalysisSnapshotForWriteForTests(snapshot, { maxBytes: bytes(compact) - 1 }).serialized);
+      const rows = parsed.descriptionRecoveryJobs;
+      assert.deepEqual(rows[1], snapshot.descriptionRecoveryJobs[1], 'nested-value difference stays stored in full');
+      assert.deepEqual(Object.keys(rows[2]), Object.keys(snapshot.descriptionRecoveryJobs[2]), 'key-order difference stays stored in full');
+      assert.deepEqual(rows[0], { sameAsJobsIndex: 0 });
+      assert.deepEqual(rows[3], { sameAsJobsIndex: 3 });
+    },
+  },
+  {
+    name: 'a built snapshot carries no preview batch prompt and the prompt file still holds the job payload',
+    run: async () => {
+      const { buildJobAnalysisSnapshot } = await import('../../shared/electron/ipc/jobs/scoring.js');
+      const jobs = Array.from({ length: 4 }, (_, index) => ({
+        title: `Built role ${index}`, company: 'Built employer', url: `https://example.test/built/${index}`, snippet: `Distinct description ${index}. `.repeat(10),
+      }));
+      const built = buildJobAnalysisSnapshot({ jobs, profile: {}, careerData: {}, nodeId: 'n' });
+      assert.ok(built.snapshot.previewBatches.length > 0);
+      for (const batch of built.snapshot.previewBatches) assert.equal(Object.hasOwn(batch, 'prompt'), false);
+      const text = __formatJobAnalysisPromptForTests(built.snapshot);
+      assert.ok(text.includes(batchPromptBody(built.snapshot.previewBatches[0].jobs)));
+    },
+  },
+  {
     name: 'job-analysis snapshot write drops preview batch prompt copies while keeping batch jobs and identical prompt text',
     run: () => {
       const snapshot = buildSnapshot();

@@ -208,7 +208,16 @@ export async function verifyPlatformLogin(platformId, { signal = null, host = nu
     if (platformId === 'indeed') {
       const names = PLATFORM_AUTH_COOKIES[platformId] || [];
       const cookieLabel = names.length ? names.join(',') : 'PPID';
-      const { known, present } = await readPlatformAuthCookieState('indeed', { profileId });
+      const { known, present, authCookies } = await readPlatformAuthCookieState('indeed', { profileId });
+      // PPID lasts about an hour; the refresh cookie lasts about a year. With
+      // only the latter left the session may still renew on the next page visit,
+      // so that state is "could not check", never "signed out".
+      const renewable = !present && Array.isArray(authCookies)
+        && authCookies.some(line => line.startsWith('__Secure-PassportAuthProxy-RefreshToken: present'));
+      if (known) {
+        logger.info(`[Accounts] Indeed sign-in check: ${present ? 'connected' : renewable ? 'not determined' : 'not connected'} · ${(Array.isArray(authCookies) ? authCookies : []).join('; ')}`);
+      }
+      const cookieDiag = Array.isArray(authCookies) ? { authCookies } : {};
       if (!known) {
         return {
           connected: false,
@@ -222,13 +231,21 @@ export async function verifyPlatformLogin(platformId, { signal = null, host = nu
         return {
           connected: true,
           reason: `Auth cookie ${cookieLabel} present in Indeed's browser folder — logged in.`,
-          trace: { target: 'indeed-profile-cookie', status: 'auth-cookie', authCookiePresent: true },
+          trace: { target: 'indeed-profile-cookie', status: 'auth-cookie', authCookiePresent: true, ...cookieDiag },
+        };
+      }
+      if (renewable) {
+        return {
+          connected: false,
+          inconclusive: true,
+          reason: `Auth cookie ${cookieLabel} has expired but Indeed's refresh cookie is still there, so the session may renew on the next visit — keeping prior status.`,
+          trace: { target: 'indeed-profile-cookie', status: 'auth-cookie', authCookiePresent: false, ...cookieDiag },
         };
       }
       return {
         connected: false,
         reason: `Auth cookie ${cookieLabel} is absent from Indeed's browser folder — not logged in.`,
-        trace: { target: 'indeed-profile-cookie', status: 'auth-cookie', authCookiePresent: false },
+        trace: { target: 'indeed-profile-cookie', status: 'auth-cookie', authCookiePresent: false, ...cookieDiag },
       };
     }
     if (profileId !== 'shared' && !folderBrowser) {
@@ -640,7 +657,8 @@ async function completeLoginWindowVerification(platformId, result, { signal = nu
       // to exist, re-creating the profile-lock hang this whole change fixes.
       const stealthBefore = getStealthBrowserInfo();
       try {
-        const { known: authCookieKnown, present: authCookiePresent } = await readPlatformAuthCookieState(platformId, { profileId });
+        const { known: authCookieKnown, present: authCookiePresent, authCookies } = await readPlatformAuthCookieState(platformId, { profileId });
+        const cookieDiag = platformId === 'indeed' && Array.isArray(authCookies) ? { authCookies } : {};
         // Only a check that actually RAN can revoke a confirmed native login. If
         // the read could not run (browser launch hiccup, profile still settling
         // after the native Chrome exit), saying "the login did not persist" would
@@ -649,7 +667,7 @@ async function completeLoginWindowVerification(platformId, result, { signal = nu
         // not observed, rather than inventing an answer for it.
         if (!authCookieKnown) {
           logger.warn(`[Accounts] ${platformId} native login trusted without an auth-cookie survival check — the on-disk read could not run`);
-          verdict.trace = { ...verdict.trace, authCookiePresent: null, authCookieNames };
+          verdict.trace = { ...verdict.trace, authCookiePresent: null, authCookieNames, ...cookieDiag };
         } else if (!authCookiePresent) {
           // Definitive, not inconclusive: we positively checked and the cookie is
           // absent. State only what was observed — landed URL + missing cookie —
@@ -661,12 +679,12 @@ async function completeLoginWindowVerification(platformId, result, { signal = nu
             ? 'the shared browser profile'
             : `the ${folderLabel(profileId)} browser folder`;
           const reason = `Native Chrome reached ${result.currentUrl}, but the ${authCookieNames.join(',')} cookie is absent from ${profileLabel} — the login did not persist locally.`;
-          const trace = { ...verdict.trace, authCookiePresent: false, authCookieNames };
+          const trace = { ...verdict.trace, authCookiePresent: false, authCookieNames, ...cookieDiag };
           await writeLoginStatus(false, { lastReason: reason, lastTrace: trace });
           logger.warn(`[Accounts] ${platformId} native login reported success but left no cookie on disk: ${reason}`);
           return { ...(result || {}), connected: false, reason };
         } else {
-          verdict.trace = { ...verdict.trace, authCookiePresent: true, authCookieNames };
+          verdict.trace = { ...verdict.trace, authCookiePresent: true, authCookieNames, ...cookieDiag };
         }
       } finally {
         // readPlatformAuthCookieState reads cookies off the shared userDataDir via

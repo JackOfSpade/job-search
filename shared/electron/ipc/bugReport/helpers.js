@@ -472,6 +472,7 @@ export const renderSessionTraceBlocks = (platforms, cache) => platforms.map(p =>
         t.error ? '  - error: recorded' : null,
         typeof t.authCookiePresent === 'boolean' ? `  - authCookiePresent: \`${t.authCookiePresent}\` (names only; values never exported)` : null,
         Array.isArray(t.authCookieNames) && t.authCookieNames.length > 0 ? `  - authCookieNames: \`${t.authCookieNames.join(', ')}\`` : null,
+        Array.isArray(t.authCookies) && t.authCookies.length > 0 ? `  - authCookies: ${t.authCookies.map(String).join('; ')}` : null,
         t.ambiguousShell ? '  - ⚠️ ambiguousShell: detected' : null,
         t.bodyHead ? '  - pageText: captured (content withheld)' : null,
       ].filter(Boolean),
@@ -531,6 +532,10 @@ export const renderSessionTraceBlocks = (platforms, cache) => platforms.map(p =>
         typeof nt.authCookiePresent === 'boolean' ? `authCookiePresent=${nt.authCookiePresent}` : null,
         Array.isArray(nt.authCookieNames) && nt.authCookieNames.length > 0 ? `authCookieNames=${nt.authCookieNames.join(', ')}` : null,
       ].filter(Boolean);
+      // Its own line: on the joined line the clip would cut the list off.
+      if (Array.isArray(nt.authCookies) && nt.authCookies.length > 0) {
+        lines.push(`    - authCookies: ${clipReportText(nt.authCookies.map(String).join('; ').replace(/`/g, "'"), 600)}`);
+      }
       if (negTraceParts.length > 0) {
         lines.push(`    - ${clipReportText(negTraceParts.join(' | ').replace(/`/g, "'"), 320)}`);
       }

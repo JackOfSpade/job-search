@@ -293,6 +293,36 @@ export default [
     },
   },
   {
+    name: 'shadow audit: a mismatch records which of title, company, location and text differ, and the warn line names them without values',
+    async run() {
+      const cards = [card(30), card(31), card(32)];
+      const rows = cards.map(c => liveRead(c));
+      const warned = [];
+      const { run } = makeRun(rows.map(row => recordOf(row)), { auditEvery: 1, logger: { warn: message => warned.push(message) } });
+      await run.prefillFromArchive(cards, 'glassdoor', new Map());
+      run.noteRead('glassdoor', [
+        { ...rows[0], location: 'Springfield Secret Town', snippet: `${LONG} Rewritten body.` },
+        { ...rows[1], title: 'Renamed Engineer' },
+        { ...rows[2], title: rows[2].title.toUpperCase(), location: '  remote ' },
+      ]);
+      const stats = run.summary().detailReuse.platforms.glassdoor;
+      assert.deepEqual([stats.auditMatches, stats.auditMismatches], [1, 2], 'case and spacing only is still a match');
+      assert.deepEqual([stats.auditMismatchTitle, stats.auditMismatchCompany, stats.auditMismatchLocation, stats.auditMismatchText], [1, 0, 1, 1]);
+      assert.equal(warned.length, 2);
+      assert.match(warned[0], /\[location, text\]/);
+      assert.match(warned[1], /\[title\]/);
+      assert.ok(!warned.join('\n').includes('Springfield') && !warned.join('\n').includes('Renamed'), 'names only, never values');
+      const archive = run.summary();
+      const text = buildJobCoordinatorReport([{ id: 'c', type: 'jobcoordinator', data: { lastRunSavings: { complete: true, runId: 'r', archive } } }], [], null, { now: T0 });
+      assert.match(text, /different 2 \(title 1, company 0, location 1, text 1\), unreadable 0\)/);
+      // A summary saved before the field counts existed prints no field breakdown.
+      const legacy = structuredClone(archive);
+      for (const name of ['auditMismatchTitle', 'auditMismatchCompany', 'auditMismatchLocation', 'auditMismatchText']) delete legacy.detailReuse.platforms.glassdoor[name];
+      const older = buildJobCoordinatorReport([{ id: 'c', type: 'jobcoordinator', data: { lastRunSavings: { complete: true, runId: 'r', archive: legacy } } }], [], null, { now: T0 });
+      assert.match(older, /different 2, unreadable 0\)/);
+    },
+  },
+  {
     name: 'served rows are never written back, and an archive text is not confused with an employer posting',
     async run() {
       const c = card(20);

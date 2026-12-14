@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { logger } from '../../logger.js';
+import { noteMainStep } from '../perfDiagnostics.js';
 import { MAX_JOB_ANALYSIS_ARTIFACT_BYTES, assertJobAnalysisArtifactSize } from '../jobAnalysisArtifactLimits.js';
 import { checkpointJobContinuationResult, clearJobContinuations, listJobContinuations, pauseJobContinuations, publishJobContinuationParentUpdate, validateJobContinuationAuthority } from '../jobContinuation.js';
 import { claimJobAnalysisOperationAuthority, currentJobAnalysisOperationAuthority, jobAnalysisOperationAuthorityReceipt, publishedJobAnalysisOperationAuthority, retireJobAnalysisOperationPublication, withCurrentJobAnalysisOperationAuthority } from '../jobAnalysisOperationAuthorityStore.js';
@@ -759,6 +761,32 @@ function isDescriptionRecoveryJobRef(row) {
     && Object.hasOwn(row, DESCRIPTION_RECOVERY_JOB_REF);
 }
 
+// Conservative: true only when JSON.stringify would produce identical text.
+// Anything with toJSON, non-plain prototypes, or exotic types is "different".
+function serializesIdentically(a, b) {
+  if (a === b) return typeof a !== 'number' || Number.isFinite(a);
+  if (typeof a !== typeof b) return false;
+  if (typeof a === 'number') return Object.is(a, b) && Number.isFinite(a);
+  if (a === null || b === null || typeof a !== 'object') return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) if (!serializesIdentically(a[i], b[i])) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const protoA = Object.getPrototypeOf(a);
+  if (protoA !== Object.getPrototypeOf(b) || (protoA !== Object.prototype && protoA !== null)) return false;
+  if (typeof a.toJSON === 'function' || typeof b.toJSON === 'function') return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i += 1) {
+    if (keysA[i] !== keysB[i]) return false;
+    if (!serializesIdentically(a[keysA[i]], b[keysB[i]])) return false;
+  }
+  return true;
+}
+
 function jobAnalysisSnapshotWithDeduplicatedDescriptionRecoveryJobs(persisted) {
   const jobs = persisted?.jobs;
   const recovery = persisted?.descriptionRecoveryJobs;
@@ -767,22 +795,24 @@ function jobAnalysisSnapshotWithDeduplicatedDescriptionRecoveryJobs(persisted) {
   // A stored row already shaped like a pointer would be misread on restore.
   // No real listing has this shape; skip the step rather than guess.
   if (recovery.some(isDescriptionRecoveryJobRef)) return null;
-  // Match on the exact serialized row, held only as a digest so this step
-  // never keeps a second ~100 MB copy of the pool in memory at once.
-  const digest = text => crypto.createHash('sha1').update(text, 'utf8').digest('base64');
-  const indexByDigest = new Map();
+  // Bucket by a cheap key, then confirm with a structural comparison that is
+  // true only when both rows would serialize identically. No serialization of
+  // the rows themselves.
+  const bucketKey = row => JSON.stringify([row.url, row.title, row.company, typeof row.snippet === 'string' ? row.snippet.length : null]);
+  const bucketOf = new Map();
   jobs.forEach((job, index) => {
     if (!isPlainJsonObject(job)) return;
-    const key = digest(JSON.stringify(job));
-    if (!indexByDigest.has(key)) indexByDigest.set(key, index);
+    const key = bucketKey(job);
+    const bucket = bucketOf.get(key);
+    if (bucket) bucket.push(index); else bucketOf.set(key, [index]);
   });
   let deduplicated = 0;
   const nextRecovery = recovery.map((row) => {
     if (!isPlainJsonObject(row)) return row;
-    const text = JSON.stringify(row);
-    const index = indexByDigest.get(digest(text));
-    // Confirm byte equality rather than trusting the digest alone.
-    if (index === undefined || JSON.stringify(jobs[index]) !== text) return row;
+    const bucket = bucketOf.get(bucketKey(row));
+    if (!bucket) return row;
+    const index = bucket.find(candidate => serializesIdentically(jobs[candidate], row));
+    if (index === undefined) return row;
     deduplicated += 1;
     return { [DESCRIPTION_RECOVERY_JOB_REF]: index };
   });
@@ -849,11 +879,16 @@ const PRETTY_JOB_ANALYSIS_ROW_BYTES = 16 * 1024 * 1024;
 
 // A lower bound of the snapshot's serialized bytes, measured one row at a time,
 // so a candidate that cannot fit is never built as one huge string.
-function jobAnalysisSnapshotRowLength(snapshot) {
+// With `stopAt`, returns as soon as the running total exceeds it (the result is
+// then only guaranteed to be greater than stopAt).
+function jobAnalysisSnapshotRowLength(snapshot, stopAt = Infinity) {
   let length = 0;
   for (const rows of [snapshot.jobs, snapshot.descriptionRecoveryJobs]) {
     if (!Array.isArray(rows)) continue;
-    for (const row of rows) length += JSON.stringify(row)?.length ?? 0;
+    for (const row of rows) {
+      length += JSON.stringify(row)?.length ?? 0;
+      if (length > stopAt) return length;
+    }
   }
   return length;
 }
@@ -864,41 +899,65 @@ function jobAnalysisSnapshotRowLength(snapshot) {
 // then the existing lossy step (omit preview batch jobs). Only throw when
 // none fits.
 function prepareJobAnalysisSnapshotForWrite(snapshot, { maxBytes = MAX_JOB_ANALYSIS_ARTIFACT_BYTES } = {}) {
+  noteMainStep('snapshot:serialize');
+  const startedAt = Date.now();
+  let sizingMs = 0;
+  let dedupMs = 0;
+  let serializeMs = 0;
+  const timed = (fn, add) => {
+    const t = Date.now();
+    try { return fn(); } finally { add(Date.now() - t); }
+  };
+  const result = prepareJobAnalysisSnapshotForWriteInner(snapshot, maxBytes, {
+    sizing: fn => timed(fn, ms => { sizingMs += ms; }),
+    dedup: fn => timed(fn, ms => { dedupMs += ms; }),
+    serialize: fn => timed(fn, ms => { serializeMs += ms; }),
+  });
+  const totalMs = Date.now() - startedAt;
+  if (totalMs >= 500) {
+    const count = rows => (Array.isArray(rows) ? rows.length : 0);
+    logger.info(`[jobs] snapshot prepared in ${totalMs} ms (sizing ${sizingMs} ms, de-duplicating ${dedupMs} ms, serializing ${serializeMs} ms), ${(Buffer.byteLength(result.serialized, 'utf8') / (1024 * 1024)).toFixed(1)} MB written, ${count(result.snapshot?.jobs)} jobs, ${count(result.snapshot?.descriptionRecoveryJobs)} recovery rows`);
+  }
+  return result;
+}
+
+function prepareJobAnalysisSnapshotForWriteInner(snapshot, maxBytes, timers) {
   const limit = Number.isFinite(maxBytes) && maxBytes >= 0 ? maxBytes : MAX_JOB_ANALYSIS_ARTIFACT_BYTES;
   const fits = text => Buffer.byteLength(text, 'utf8') <= limit;
   const persisted = jobAnalysisSnapshotWithoutPreviewBatchPrompts(snapshot);
+  const serialize = (value, options) => timers.serialize(() => serializeJobAnalysisSnapshotText(value, options));
   // Each rejected serialization is dropped before the next one is built: on
   // this path every candidate is over 128 MiB, and holding all of them at once
   // would multiply the main process's memory peak.
-  const rowLength = jobAnalysisSnapshotRowLength(persisted);
+  const rowLength = timers.sizing(() => jobAnalysisSnapshotRowLength(persisted, limit));
   if (rowLength <= Math.min(limit, PRETTY_JOB_ANALYSIS_ROW_BYTES)) {
-    const serialized = serializeJobAnalysisSnapshotText(persisted);
+    const serialized = serialize(persisted);
     if (fits(serialized)) return { snapshot: persisted, serialized };
   }
   let smallest = { snapshot: persisted, serialized: null };
   if (rowLength <= limit) {
-    smallest.serialized = serializeJobAnalysisSnapshotText(persisted, { compact: true });
+    smallest.serialized = serialize(persisted, { compact: true });
     if (fits(smallest.serialized)) return smallest;
   }
-  const recoveryDeduplicated = jobAnalysisSnapshotWithDeduplicatedDescriptionRecoveryJobs(persisted);
+  const recoveryDeduplicated = timers.dedup(() => jobAnalysisSnapshotWithDeduplicatedDescriptionRecoveryJobs(persisted));
   if (recoveryDeduplicated) {
     smallest = null;
-    smallest = { snapshot: recoveryDeduplicated, serialized: serializeJobAnalysisSnapshotText(recoveryDeduplicated, { compact: true }) };
+    smallest = { snapshot: recoveryDeduplicated, serialized: serialize(recoveryDeduplicated, { compact: true }) };
     if (fits(smallest.serialized)) return smallest;
   }
-  const deduplicated = jobAnalysisSnapshotWithDeduplicatedPreferenceAudits(smallest.snapshot);
+  const deduplicated = timers.dedup(() => jobAnalysisSnapshotWithDeduplicatedPreferenceAudits(smallest.snapshot));
   if (deduplicated) {
     smallest = null;
-    smallest = { snapshot: deduplicated, serialized: serializeJobAnalysisSnapshotText(deduplicated, { compact: true }) };
+    smallest = { snapshot: deduplicated, serialized: serialize(deduplicated, { compact: true }) };
     if (fits(smallest.serialized)) return smallest;
   }
   const omitted = jobAnalysisSnapshotWithOmittedPreviewBatchJobs(smallest.snapshot);
   if (omitted) {
     smallest = null;
-    smallest = { snapshot: omitted, serialized: serializeJobAnalysisSnapshotText(omitted, { compact: true }) };
+    smallest = { snapshot: omitted, serialized: serialize(omitted, { compact: true }) };
     if (fits(smallest.serialized)) return smallest;
   }
-  smallest.serialized ??= serializeJobAnalysisSnapshotText(smallest.snapshot, { compact: true });
+  smallest.serialized ??= serialize(smallest.snapshot, { compact: true });
   if (fits(smallest.serialized)) return smallest;
   // Still too large. The default limit keeps reporting through the shared
   // assertion (single source of the message and code); an explicit test limit
@@ -1232,6 +1291,7 @@ async function saveJobAnalysisSnapshotWithLimit(snapshot, { maxBytes } = {}) {
       throw error;
     }
     const { snapshot: persisted, serialized } = prepared;
+    noteMainStep('snapshot:digest');
     const rotationPlan = await planSuccessfulJobAnalysisGenerations(paths, snapshot, serialized, authorityRecord);
     await stagePublication({
       publications: [
@@ -1742,6 +1802,7 @@ export async function saveDescriptionRecoveryCheckpoint(snapshot, { create = fal
       // `serializeSnapshot` is supplied only by a caller that serializes this
       // exact snapshot object once per save and reuses the bytes.
       content = serializeSnapshot ? serializeSnapshot() : serializeJobAnalysisSnapshot(snapshot);
+      noteMainStep('snapshot:digest');
     } catch (error) {
       await recordOversizeSaveRefusal(error, snapshot, snapshot.nodeId, 'checkpoint-too-large');
       throw error;
@@ -2626,6 +2687,7 @@ async function saveDescriptionRecoverySnapshotIfCurrentUnrecorded(snapshot, { no
       snapshot = { ...snapshot, collectionEvidence: carriedEvidence };
     }
     const { snapshot: persisted, serialized } = prepareOnce();
+    noteMainStep('snapshot:digest');
     const rotationPlan = await planSuccessfulJobAnalysisGenerations(paths, snapshot, serialized, authorityRecord);
     await stagePublication({
       publications: [

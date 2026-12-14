@@ -1849,7 +1849,9 @@ function buildSessionPersistenceMarkdown() {
         : trace?.authCookiePresent === false ? 'ABSENT'
           : trace?.authCookiePresent === null ? 'not observed — the on-disk read could not run'
             : 'not recorded';
-      return `  - \`${platformId}\` (\`${names}\`): ${presentLabel}`;
+      const detail = Array.isArray(trace?.authCookies) && trace.authCookies.length > 0
+        ? ` — ${trace.authCookies.map(String).join('; ')}` : '';
+      return `  - \`${platformId}\` (\`${names}\`): ${presentLabel}${detail}`;
     }).join('\n');
     const indeedPreflight = getJobsTelemetry?.()?.indeedSession;
     const indeedPpidLabel = indeedPreflight?.hasPPID === true ? 'yes'

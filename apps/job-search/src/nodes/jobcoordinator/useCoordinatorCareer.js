@@ -102,8 +102,21 @@ export function useCoordinatorCareer({
     const token = Symbol('coordinator-career-compile');
     compileTokenRef.current = token;
     setCompilingHere(true);
+    // updateGlobal goes through React state, so until the next render getNode still shows the career the
+    // caller just replaced. That prior generation is not a supersede; only another generation is.
+    const priorGeneration = getNode(id)?.data?.career?.generation;
+    let loggedStale = false;
+    const generationSuperseded = () => {
+      const liveGeneration = getNode(id)?.data?.career?.generation;
+      const isSuperseded = liveGeneration !== generation && liveGeneration !== priorGeneration;
+      if (isSuperseded && !loggedStale) {
+        loggedStale = true;
+        EventLogger.log(`[JobCoordinator][${id}] Career compilation stopped: superseded, cleared or deleted`);
+      }
+      return isSuperseded;
+    };
     const stale = () => compileTokenRef.current !== token || !getNode(id) || isJobWorkflowDeletionPending(id)
-      || getNode(id)?.data?.career?.generation !== generation;
+      || generationSuperseded();
     let lease = null;
     try {
       lease = await moduleRunQueue.acquireModuleRun({

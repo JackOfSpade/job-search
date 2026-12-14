@@ -204,6 +204,26 @@ export default [
     },
   },
   {
+    name: 'archive run: a sighting rank is rankOffset plus position, and a load-more list is noted once per card across passes',
+    async run() {
+      const cards = Array.from({ length: 5 }, (_, n) => ({ source: 'indeed', jobkey: `lm-${n}` }));
+      const { run, appended } = makeRun();
+      // Pass 1 shows cards 0-1; pass 2 re-extracts the list but only the three new cards are reported.
+      run.noteSighting({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: cards.slice(0, 2) });
+      run.noteSighting({ sourceId: 'indeed', queryIndex: 0, page: 2, jobs: cards.slice(2), rankOffset: 2 });
+      run.noteSighting({ sourceId: 'indeed', queryIndex: 0, page: 3, jobs: [{ source: 'indeed', jobkey: 'bad-offset' }], rankOffset: -4 });
+      await run.finish({});
+      const sightings = appended.filter(record => record.recordType === 'sighting');
+      assert.deepEqual(Object.fromEntries(sightings.map(record => [record.listingKey, record.rank])), {
+        'indeed:lm-0': 1, 'indeed:lm-1': 2, 'indeed:lm-2': 3, 'indeed:lm-3': 4, 'indeed:lm-4': 5, 'indeed:bad-offset': 1,
+      });
+      assert.equal(sightings.length, 6, 'each card is one sighting, not one per pass');
+      const scraper = read('apps/job-search/electron/ipc/browser/manualScraper.js');
+      assert.match(scraper, /jobs: loadMoreSelector \? extracted\.slice\(loadMorePrevCount\) : extracted,/);
+      assert.match(scraper, /rankOffset: loadMoreSelector \? Math\.min\(loadMorePrevCount, extracted\.length\) : 0,/);
+    },
+  },
+  {
     name: 'archive run: bounded sightings and read times, never a local file',
     run() {
       const source = read('apps/job-search/electron/ipc/jobs/listingArchive.js');

@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import { createOfficialPostingRecoveryPassResolver, officialPostingDedup, resolveOfficialPostings } from '../../shared/electron/ipc/officialPostingService.js';
 import { scoreSafeRowsWithBoardClosed } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
 import { filterNonEnglishJobsInSlices } from '../../shared/src/utils/jobLanguage.js';
+import { dedupScoringRows } from '../../apps/job-search/electron/ipc/jobs/recoveryHandlers.js';
 
 const description = 'Requirements include building reliable dispatch services and documenting route reports with the operations team.';
 const job = (id, extra = {}) => ({ source: 'google', title: 'Dispatch Engineer', company: 'Northwind Labs', location: 'Lakeview, Ontario, Canada',
@@ -29,7 +30,7 @@ function actualGenericGlue(resolveRows, row, checkpoints) {
     sourceRecoveryJobs: [row], sourceRecoveryCheckpointOwned: true, recoveryCheckpointOutcome: 'unchanged', sourceId: 'google',
     snapshotDescriptionRecoveryJobs: snapshot => snapshot.descriptionRecoveryJobs,
     mergeDescriptionRecoverySourceJobs: (_previous, _source, rows) => rows,
-    filterJobsByDescriptionEvidence: rows => ({ jobs: rows }), filterNonEnglishJobsInSlices, noteMainStep: () => {}, overlayResolvedRecoveryRows: rows => rows, scoreSafeRowsWithBoardClosed,
+    filterJobsByDescriptionEvidence: rows => ({ jobs: rows }), filterNonEnglishJobsInSlices, dedupScoringRows, noteMainStep: () => {}, overlayResolvedRecoveryRows: rows => rows, scoreSafeRowsWithBoardClosed,
     buildJobAnalysisSnapshot: args => ({ snapshot: args }),
     saveDescriptionRecoverySnapshotIfCurrent: async snapshot => { await Promise.resolve(); checkpoints.push(snapshot); return { saved: true }; },
     requireDescriptionRecoveryCheckpointPersisted: receipt => { assert.equal(receipt.saved, true); return receipt; },

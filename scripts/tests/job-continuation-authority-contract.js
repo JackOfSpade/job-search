@@ -38,6 +38,7 @@ import {
   saveDescriptionRecoverySnapshotIfCurrent,
 } from '../../shared/electron/ipc/jobs/analysisStore.js';
 import { sealCoordinatorPausedRunParent } from '../../apps/job-search/electron/ipc/jobs/coordinatorPauseSeal.js';
+import { dedupScoringRows } from '../../apps/job-search/electron/ipc/jobs/recoveryHandlers.js';
 import { startRun } from '../test-dependencies.js';
 
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -209,6 +210,7 @@ export async function runSourceRecoveryPublicationContract() {
         const args = vm.runInNewContext(`(${argsExpression})`, {
           snapshot, sourceRecoverySnapshot: snapshot, scoringJobs: jobs, descriptionRecoveryJobs: jobs,
           descriptionRecoveryState: null, operationAuthority, nodeId: 'hub', canvasFilePath,
+          dedupScoringRows, dedupedScoringJobs: dedupScoringRows(jobs).jobs,
         });
         const built = buildJobAnalysisSnapshot(args).snapshot;
         // Pass 2 carries an unreadable copy of the collection record. The save

@@ -10,6 +10,8 @@ import { __setPlatformProfileBaseDirForTests, getPlatformProfileLockSnapshot, wi
 import { getProfileReservationInfo, reserveProfile } from '../../shared/electron/ipc/stealthBrowser.js';
 import {
   readPlatformAuthCookieState,
+  formatAuthCookieStates,
+  INDEED_WATCHED_COOKIES,
   folderCookieDomains,
   __setProfileCookieReadLauncherForTests,
   withNativeWindowLock,
@@ -78,6 +80,50 @@ function fakeFolderBrowser({ cookies = [], page = null } = {}) {
 }
 
 const tests = [
+  {
+    name: 'indeed diagnostics: formatter lists presence and expiry per cookie, never a value',
+    run: async () => {
+      const now = 1_000_000_000_000;
+      const at = (s) => now / 1000 + s;
+      const out = formatAuthCookieStates([
+        { name: 'PPID', value: 'SECRET-PPID', expires: at(30 * 60) },
+        { name: '__Secure-PassportAuthProxy-RefreshToken', value: 'SECRET-RT', expires: at(400 * 86400) },
+        { name: 'SHOE', value: 'SECRET-SHOE', expires: at(5 * 3600) },
+        { name: 'SOCK', value: 'SECRET-SOCK', expires: -1, session: true },
+      ], INDEED_WATCHED_COOKIES, now);
+      assert(out.length === 6, JSON.stringify(out));
+      assert(out[0] === 'PPID: present, expires in 30m', out[0]);
+      assert(out[1] === '__Secure-PassportAuthProxy-BearerToken: absent', out[1]);
+      assert(out[2] === '__Secure-PassportAuthProxy-RefreshToken: present, expires in 400d', out[2]);
+      assert(out[3] === '__Secure-PassportAuthProxy-OauthExpires: absent', out[3]);
+      assert(out[4] === 'SHOE: present, expires in 5h', out[4]);
+      assert(out[5] === 'SOCK: present, session cookie', out[5]);
+      assert(!JSON.stringify(out).includes('SECRET'), 'a cookie value leaked');
+    },
+  },
+  {
+    name: 'indeed sign-in: trace carries authCookies; a renewable session without PPID is inconclusive',
+    run: () => withTempRoot(async () => {
+      const soon = Date.now() / 1000 + 600;
+      const withPpid = fakeFolderBrowser({ cookies: [{ name: 'PPID', value: 'SECRET', domain: '.indeed.com', expires: soon }] });
+      __setProfileCookieReadLauncherForTests(withPpid.launcher);
+      const yes = await verifyPlatformLogin('indeed');
+      assert(yes.connected === true, JSON.stringify(yes));
+      assert(Array.isArray(yes.trace.authCookies) && yes.trace.authCookies.length === 6, JSON.stringify(yes.trace));
+      assert(/^PPID: present, expires in \d+m$/.test(yes.trace.authCookies[0]), yes.trace.authCookies[0]);
+      assert(!JSON.stringify(yes).includes('SECRET'), 'value leaked');
+      const none = fakeFolderBrowser({ cookies: [] });
+      __setProfileCookieReadLauncherForTests(none.launcher);
+      const no = await verifyPlatformLogin('indeed');
+      assert(no.connected === false && !no.inconclusive, JSON.stringify(no));
+      assert(no.trace.authCookies[0] === 'PPID: absent', JSON.stringify(no.trace));
+      const renewing = fakeFolderBrowser({ cookies: [{ name: '__Secure-PassportAuthProxy-RefreshToken', value: 'SECRET', domain: '.indeed.com', expires: soon + 86400 }] });
+      __setProfileCookieReadLauncherForTests(renewing.launcher);
+      const maybe = await verifyPlatformLogin('indeed');
+      assert(maybe.connected === false && maybe.inconclusive === true, JSON.stringify(maybe));
+      assert(!JSON.stringify(maybe).includes('SECRET'), 'value leaked');
+    }),
+  },
   {
     name: 'site folders: a Solve picks the folder of the site it shows; sign-in hosts never name a folder',
     run: async () => {

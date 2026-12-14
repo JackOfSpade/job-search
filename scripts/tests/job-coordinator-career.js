@@ -572,6 +572,23 @@ export default [
     },
   },
   {
+    name: 'coordinator career compile: a deferred node-data update is not read as a supersede',
+    async run() {
+      const hook = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/useCoordinatorCareer.js', 'utf8');
+      const start = hook.indexOf('const compile = useCallback(');
+      const end = hook.indexOf('const applyReplacement');
+      const compileSrc = hook.slice(start, end);
+      assert.ok(compileSrc.includes('const priorGeneration = getNode(id)?.data?.career?.generation;'), 'records the generation shown at entry');
+      assert.ok(compileSrc.includes('liveGeneration !== generation && liveGeneration !== priorGeneration;'), 'stale only when neither new nor prior');
+      assert.ok(!/getNode\(id\)\?\.data\?\.career\?\.generation !== generation;/.test(compileSrc), 'no strict compare against the new generation');
+      // Still cancels for a replaced token, a removed node and a pending deletion.
+      assert.ok(compileSrc.includes('compileTokenRef.current !== token || !getNode(id) || isJobWorkflowDeletionPending(id)'));
+      // Late writes still require the exact generation and attempt.
+      assert.ok(compileSrc.includes('current?.generation !== generation || current?.compilation?.attemptId !== receipt.attemptId'));
+      assert.ok(compileSrc.includes('Career compilation stopped: superseded, cleared or deleted'));
+    },
+  },
+  {
     name: 'coordinator career sources: a recompile after an edit hands the current snapshot to the compiler for page reuse',
     async run() {
       const hook = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/useCoordinatorCareer.js', 'utf8');

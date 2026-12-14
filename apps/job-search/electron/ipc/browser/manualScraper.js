@@ -1849,7 +1849,14 @@ async function scrapeManualSourcesInCall(tasks, onResult, signal, onPageJobs = n
           // Coordinator runs: report every card this page showed before the
           // cross-query dedup below, so savings credit each pair that found it.
           if (typeof task.options?.onSightings === 'function') {
-            try { task.options.onSightings({ sourceId, queryIndex: task.queryIndex, page: pageNum, jobs: extracted }); } catch { /* statistics only */ }
+            try { task.options.onSightings({
+              sourceId, queryIndex: task.queryIndex, page: pageNum,
+              // A load-more list re-extracts everything shown so far; only the
+              // cards new since the previous pass are sightings, ranked from
+              // their position in the full list.
+              jobs: loadMoreSelector ? extracted.slice(loadMorePrevCount) : extracted,
+              rankOffset: loadMoreSelector ? Math.min(loadMorePrevCount, extracted.length) : 0,
+            }); } catch { /* statistics only */ }
           }
           for (const job of extracted) {
             // One listing can surface in two role queries. Google embeds that

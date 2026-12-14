@@ -11,6 +11,21 @@ const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), 'gs-ai-caches-'));
 
 export default [
   {
+    name: 'verdict store: eviction drops the least recently used and keeps survivors in file order',
+    async run() {
+      const { ROLE_SCREEN_VERDICT_FILE_NAME } = await import('../../shared/electron/ipc/jobRoleScreenVerdicts.js');
+      const dir = await tmp();
+      const store = createJobRoleScreenVerdictStore(dir, { maxEntries: 3 });
+      const key = roleScreenTargetsKey(['Engineer']);
+      for (const [title, now] of [['x', 10], ['y', 5], ['z', 30], ['w', 20]]) {
+        await store.record(key, [{ title, outcome: 'match' }], { now });
+      }
+      const doc = JSON.parse(await fs.readFile(path.join(dir, ROLE_SCREEN_VERDICT_FILE_NAME), 'utf8'));
+      const titles = doc.entries.map(row => row[0].split('\u0001')[1]);
+      assert.deepEqual(titles, ['x', 'z', 'w']);
+    },
+  },
+  {
     name: 'verdict store: two stores on one file keep each other\'s rows (merge on write)',
     async run() {
       const dir = await tmp();

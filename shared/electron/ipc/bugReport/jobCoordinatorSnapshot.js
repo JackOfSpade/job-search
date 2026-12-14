@@ -265,7 +265,11 @@ function savingsLines(savings) {
       lines.push(`      - detail reuse: on for ${enabled || 'no platform'} · audit 1 in ${count(reuse.auditEvery)} hits read live`);
       for (const [sourceId, entry] of Object.entries(reuse.platforms && typeof reuse.platforms === 'object' ? reuse.platforms : {}).slice(0, 12)) {
         const misses = Object.entries(entry?.missReasons && typeof entry.missReasons === 'object' ? entry.missReasons : {}).map(([code, n]) => `${safeCode(code)} ${count(n)}`).join(', ');
-        lines.push(`        - \`${safeCode(sourceId)}\`: lookups ${count(entry?.lookups)} · hits ${count(entry?.hits)} · misses ${count(entry?.misses)}${misses ? ` (${misses})` : ''} · served ${count(entry?.servedKept)} · snapshot unavailable for ${count(entry?.unavailable)} · audit reads ${count(entry?.audits)} (same ${count(entry?.auditMatches)}, different ${count(entry?.auditMismatches)}, unreadable ${count(entry?.auditUnreadable)})`);
+        const hasFields = ['auditMismatchTitle', 'auditMismatchCompany', 'auditMismatchLocation', 'auditMismatchText'].every(name => Number.isFinite(Number(entry?.[name])));
+        const fieldCounts = hasFields
+          ? ` (title ${count(entry.auditMismatchTitle)}, company ${count(entry.auditMismatchCompany)}, location ${count(entry.auditMismatchLocation)}, text ${count(entry.auditMismatchText)})`
+          : '';
+        lines.push(`        - \`${safeCode(sourceId)}\`: lookups ${count(entry?.lookups)} · hits ${count(entry?.hits)} · misses ${count(entry?.misses)}${misses ? ` (${misses})` : ''} · served ${count(entry?.servedKept)} · snapshot unavailable for ${count(entry?.unavailable)} · audit reads ${count(entry?.audits)} (same ${count(entry?.auditMatches)}, different ${count(entry?.auditMismatches)}${fieldCounts}, unreadable ${count(entry?.auditUnreadable)})`);
       }
     }
     for (const [sourceId, entry] of Object.entries(archive.evidence?.e1 && typeof archive.evidence.e1 === 'object' ? archive.evidence.e1 : {}).slice(0, 12)) {

@@ -1,5 +1,6 @@
 import { getJobSourceResolveConfig } from './sourceResolveConfig.js';
-import { ACTIVE_SOURCE_IDS, acceptProviderSearchResults, buildResolvedDescriptionWarning, consumeRecoveryBlockedUrl, filterJobsByDescriptionEvidence, hasResolvedJobDescription, indeedResumeTerminalCheckpoints, indeedResumeWalkComplete, linkedInBrowserUnavailableWarning, listingReadProgress, mergeDescriptionRecoverySourceJobs, mergeResolvedDescriptionRecoveryCandidate, nextDescriptionRecoveryGuidance, overlayResolvedRecoveryRows, partitionResolvedDescriptionRecoveryCandidates, reconcileResolvedDescriptionRecovery, recoveryBlockedUrlsForSource, resolveSourceLabel, retiredListingKeys, snapshotDescriptionRecoveryJobs, sourceHealthWarningForRows } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
+import { parsePostedDate } from '../../../../../shared/electron/ipc/jobDateFilter.js';
+import { ACTIVE_SOURCE_IDS, acceptProviderSearchResults, buildResolvedDescriptionWarning, consumeRecoveryBlockedUrl, dedupByTitleCompany, filterJobsByDescriptionEvidence, preferDescribedRows, hasResolvedJobDescription, indeedResumeTerminalCheckpoints, indeedResumeWalkComplete, linkedInBrowserUnavailableWarning, listingReadProgress, mergeDescriptionRecoverySourceJobs, mergeResolvedDescriptionRecoveryCandidate, nextDescriptionRecoveryGuidance, overlayResolvedRecoveryRows, partitionResolvedDescriptionRecoveryCandidates, reconcileResolvedDescriptionRecovery, recoveryBlockedUrlsForSource, resolveSourceLabel, retiredListingKeys, snapshotDescriptionRecoveryJobs, sourceHealthWarningForRows } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 import { GOOGLE_APPLY_LINKS_RATE_LIMITED_CODE, buildPhysicalCardWalkPlan, enrichResolvedJobDescriptions, googleApplyLinksRateLimitedWarning, normalizeGoogleApplyOptions, preloadResolvedJobList, selectGoogleApplyUrl, withoutGlassdoorJobPageUrl } from '../browser/manualScraper.js';
 import { JOB_SEARCH_TEST_MODE } from '../../../../../shared/src/utils/jobSourceScope.js';
 import { applyMemberVerdicts, carryUnrunGroups, groupResumeByLocation, indeedGroupEndsResume, memberVerdictStamps, mergeIndeedGroupResults, orphanSoloRunRefusal, readCoordinatorRecoveryState, restampMemberVerdicts } from './coordinatorRecovery.js';
@@ -39,6 +40,31 @@ import { siteWaitProgress } from '../../../../../shared/electron/ipc/scrapeSlots
 import { runInScrapeCall } from '../../../../../shared/electron/ipc/browser/manualScraper/scrapeState.js';
 import { holdManualScraperRun } from '../../../../../shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js';
 import { createSolveSiteRunner, groupRowsBySite, mergeDescriptionRetryResults, readFolderWhenFree, solveSiteFor } from './solveSiteFolder.js';
+
+/**
+ * The main search's final enrichment dedup, for a scoring set rebuilt from a
+ * recovery pool. The pool keeps every row (rows the search's dedup dropped are
+ * still recoverable); the scoring set must not, or a saved snapshot grows by the
+ * duplicates the search removed. preferDescribedRows orders described copies and
+ * open copies first (a board-closed row never beats an open one), first-wins
+ * dedup drops the rest, and recency order is restored when the order moved.
+ * `drops` are the dedup entries, for the settle step's alternate receipts.
+ * Pure: never mutates `rows` and returns it untouched when nothing is dropped.
+ */
+export function dedupScoringRows(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const drops = [];
+  if (list.length < 2) return { jobs: list, drops };
+  const preferred = preferDescribedRows(list);
+  const reordered = preferred !== list;
+  const deduped = dedupByTitleCompany(preferred, { onDuplicate: entry => { drops.push(entry); } });
+  const jobs = deduped.slice();
+  if (reordered) {
+    const ms = job => { const d = parsePostedDate(job?.posted); return d ? d.getTime() : -Infinity; };
+    jobs.sort((a, b) => ms(b) - ms(a));
+  }
+  return { jobs, drops };
+}
 
 /**
  * The site runner of one Solve/Continue request (solveSiteFolder.js): waits for
@@ -310,7 +336,9 @@ export function registerRecoveryHandlers(ctx) {
           if (languageFilter.dropped.length > 0) {
             logger.info(`[Jobs][${nodeId}] LinkedIn recovery languageDropped=${languageFilter.dropped.length} — descriptions not primarily English, not scored or marked seen`);
           }
-          return languageFilter.jobs;
+          // The pool keeps every row; the scoring set gets the search's final dedup
+          // after settle and language filtering (reply and snapshot use this result).
+          return dedupScoringRows(languageFilter.jobs).jobs;
         };
         // `appendRows` are walked rows the snapshot does not hold yet; the merge
         // below only replaces rows it already has, so they are added after it.
@@ -937,10 +965,12 @@ export function registerRecoveryHandlers(ctx) {
       );
       const resolvedJobs = (await resolveGenericPostings(scoreSafeRowsWithBoardClosed(filterJobsByDescriptionEvidence(descriptionRecoveryJobs)))).jobs;
       // Keep the durable scoring snapshot on the same admission policy as the
-      // reply below; retain all rows only in the separate recovery pool.
+      // reply below, with the main search's final dedup applied last; the
+      // separate recovery pool keeps all rows.
       const scoringJobs = (await filterNonEnglishJobsInSlices(resolvedJobs)).jobs;
+      const dedupedScoringJobs = dedupScoringRows(scoringJobs).jobs;
       const { snapshot: nextSnapshot } = buildJobAnalysisSnapshot({
-        jobs: scoringJobs,
+        jobs: dedupedScoringJobs,
         descriptionRecoveryJobs,
         descriptionRecoveryState,
         profile: sourceRecoverySnapshot.profile,
@@ -964,7 +994,7 @@ export function registerRecoveryHandlers(ctx) {
             ?? sourceRecoverySnapshot.searchFunnel?.relevanceKept
             ?? sourceRecoverySnapshot.searchFunnel?.raw
             ?? sourceRecoverySnapshot.gatheredJobCount
-            ?? scoringJobs.length,
+            ?? dedupedScoringJobs.length,
         },
       });
       try {

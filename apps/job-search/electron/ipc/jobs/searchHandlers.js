@@ -1637,10 +1637,12 @@ export function registerSearchHandlers(ctx) {
     // pair found again is recorded here even though its repeat card is dropped
     // and never reaches stageOnPage. Row choice is untouched; only the pairs that
     // asked for the listing are remembered.
-    const recordSightings = ({ sourceId, queryIndex, page, jobs }) => {
+    const recordSightings = ({ sourceId, queryIndex, page, jobs, rankOffset = 0 }) => {
       if (Number.isSafeInteger(queryIndex) && sourceId) pairProvenance.record(sourceId, stampPairProvenance(jobs, queryIndex));
       savings.recordSighting({ sourceId, queryIndex, page, jobs });
-      archiveRun.noteSighting({ sourceId, queryIndex, page, jobs });
+      // Only a load-more page past the first carries an offset (the cards before it were noted on earlier passes).
+      if (rankOffset > 0) archiveRun.noteSighting({ sourceId, queryIndex, page, jobs, rankOffset });
+      else archiveRun.noteSighting({ sourceId, queryIndex, page, jobs });
     };
     // A resume keeps only the last staged copy of a listing, so its pairIndexes
     // are one pair's. Every staged copy carries the pair that saved it: priming

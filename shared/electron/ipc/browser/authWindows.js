@@ -1292,6 +1292,47 @@ export function cookieListHasAuth(cookies, names) {
   return (Array.isArray(cookies) ? cookies : []).some(c => want.has(c?.name) && c?.value && c.value !== '0');
 }
 
+// Cookies whose presence/expiry is reported for Indeed diagnostics.
+export const INDEED_WATCHED_COOKIES = [
+  'PPID',
+  '__Secure-PassportAuthProxy-BearerToken',
+  '__Secure-PassportAuthProxy-RefreshToken',
+  '__Secure-PassportAuthProxy-OauthExpires',
+  'SHOE',
+  'SOCK',
+];
+
+/**
+ * One short string per watched name: presence and time to expiry, NEVER a
+ * value. Expired cookies are not returned by the browser, so "absent" means
+ * missing or expired. PURE.
+ */
+export function formatAuthCookieStates(cookies, names, nowMs = Date.now()) {
+  const list = Array.isArray(cookies) ? cookies : [];
+  return (Array.isArray(names) ? names : []).map((name) => {
+    const matches = list.filter(c => c?.name === name);
+    if (matches.length === 0) return `${name}: absent`;
+    const expiries = matches
+      .map(c => c.expires)
+      .filter(e => typeof e === 'number' && Number.isFinite(e) && e > 0);
+    if (matches.some(c => c.session === true || !(typeof c.expires === 'number' && c.expires > 0)) && expiries.length === 0) {
+      return `${name}: present, session cookie`;
+    }
+    const secs = Math.max(...expiries) - nowMs / 1000;
+    const mins = Math.max(0, Math.round(secs / 60));
+    if (mins < 60) return `${name}: present, expires in ${mins}m`;
+    const hours = Math.round(mins / 60);
+    if (hours < 48) return `${name}: present, expires in ${hours}h`;
+    return `${name}: present, expires in ${Math.round(hours / 24)}d`;
+  });
+}
+
+function withIndeedAuthCookies(platformId, state, cookies) {
+  return platformId === 'indeed'
+    ? { ...state, authCookies: formatAuthCookieStates(cookies, INDEED_WATCHED_COOKIES) }
+    : state;
+}
+
 // Read the live profile cookies and report whether this platform's configured
 // auth cookie (PLATFORM_AUTH_COOKIES) is set. Used as a render-safe PRIMARY login
 // signal for SPA platforms whose logged-in DOM is client-rendered, so a
@@ -1393,7 +1434,7 @@ async function readProfileFolderAuthCookieState(profileId, platformId, names, do
         page = await browser.newPage();
         const urls = domains.map(d => `https://${d.replace(/^\./, '')}`);
         const cookies = await page.cookies(...urls);
-        return { known: true, present: cookieListHasAuth(cookies, names) };
+        return withIndeedAuthCookies(platformId, { known: true, present: cookieListHasAuth(cookies, names) }, cookies);
       } finally {
         if (page) await page.close().catch(() => {});
       }
@@ -1448,7 +1489,7 @@ export async function readPlatformAuthCookieState(platformId, { host = null, pro
     page = await browser.newPage();
     const urls = domains.map(d => `https://${d.replace(/^\./, '')}`);
     const cookies = await page.cookies(...urls);
-    return { known: true, present: cookieListHasAuth(cookies, names) };
+    return withIndeedAuthCookies(platformId, { known: true, present: cookieListHasAuth(cookies, names) }, cookies);
   } catch (error) {
     logger.warn(`[StealthBrowser] Auth-cookie read for ${platformId} could not run: ${error?.message || error}`);
     return { known: false, present: false };

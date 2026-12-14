@@ -157,6 +157,13 @@ export function archiveContentHash(job) {
   return sha256([job?.title, job?.company, job?.location, text].map(value => collapse(value).toLowerCase()).join('\u0001')).slice(0, 32);
 }
 
+/** Per-field hashes, normalised exactly as archiveContentHash does, to say which field differs on an audit mismatch. */
+export function archiveFieldHashes(job) {
+  const text = job?.snippet || job?.description || '';
+  const one = value => sha256(collapse(value).toLowerCase()).slice(0, 32);
+  return { title: one(job?.title), company: one(job?.company), location: one(job?.location), text: one(text) };
+}
+
 // ---------------------------------------------------------------- records
 
 function clipText(value, max) {
@@ -521,6 +528,11 @@ export function evaluateArchiveServe({ card, record, platform, now = Date.now(),
   return { serve: true, fields };
 }
 
+/** Per-field hashes of an archived record, computed the way a live row's are. */
+export function archivedFieldHashes(record) {
+  return archiveFieldHashes({ title: record?.card?.title, company: record?.card?.company, location: record?.card?.location, snippet: record?.text });
+}
+
 /** Content hash of an archived record, computed the way a live row's is, for the audit comparison. */
 export function archivedContentHash(record) {
   return archiveContentHash({ title: record?.card?.title, company: record?.card?.company, location: record?.card?.location, snippet: record?.text });
@@ -568,6 +580,7 @@ export function createListingArchiveRun({
   const statsFor = sourceId => (reuseStats[sourceId] ||= {
     lookups: 0, hits: 0, misses: 0, missReasons: {}, offered: 0, servedKept: 0, unavailable: 0,
     audits: 0, auditMatches: 0, auditMismatches: 0, auditUnreadable: 0,
+    auditMismatchTitle: 0, auditMismatchCompany: 0, auditMismatchLocation: 0, auditMismatchText: 0,
   });
   const sightings = []; // [{ sourceId, queryIndex, page, rank, key, posted }]
   const sightedKeys = new Map(); // sourceId -> Set(listingKey), for evidence
@@ -629,7 +642,11 @@ export function createListingArchiveRun({
       auditPending.delete(key);
       if (archiveContentHash(job) === pending.hash) { stats.auditMatches += 1; return; }
       stats.auditMismatches += 1;
-      try { logger?.warn?.(`[ListingArchive] audit mismatch on ${pending.sourceId}: the archived text differs from the live read (${key.slice(0, 80)})`); } catch { /* logging never fails a run */ }
+      const live = archiveFieldHashes(job);
+      const differing = ['title', 'company', 'location', 'text'].filter(field => pending.fields && pending.fields[field] !== live[field]);
+      for (const field of differing) stats[`auditMismatch${field[0].toUpperCase()}${field.slice(1)}`] += 1;
+      const named = differing.length ? ` [${differing.join(', ')}]` : '';
+      try { logger?.warn?.(`[ListingArchive] audit mismatch on ${pending.sourceId}: the archived text differs from the live read${named} (${key.slice(0, 80)})`); } catch { /* logging never fails a run */ }
     } catch { /* evidence is best effort */ }
   };
 
@@ -670,7 +687,7 @@ export function createListingArchiveRun({
         stats.hits += 1;
         if (auditSelected(key)) {
           stats.audits += 1;
-          auditPending.set(key, { sourceId, hash: archivedContentHash(record) });
+          auditPending.set(key, { sourceId, hash: archivedContentHash(record), fields: archivedFieldHashes(record) });
           return;
         }
         stats.offered += 1;
@@ -693,15 +710,16 @@ export function createListingArchiveRun({
   };
 
   /** Cards a results page showed, before dedup (E1 and E2 evidence, and coverage proof). */
-  const noteSighting = ({ sourceId, queryIndex, page, jobs }) => {
+  const noteSighting = ({ sourceId, queryIndex, page, jobs, rankOffset = 0 }) => {
     if (typeof sourceId !== 'string' || !Number.isSafeInteger(queryIndex)) return;
+    const offset = Number.isSafeInteger(rankOffset) && rankOffset > 0 ? rankOffset : 0;
     (Array.isArray(jobs) ? jobs : []).forEach((job, position) => {
       const key = archiveListingKey(job, sourceId);
       if (!key) { weakSighted.set(sourceId, (weakSighted.get(sourceId) || 0) + 1); return; }
       if (!sightedKeys.has(sourceId)) sightedKeys.set(sourceId, new Set());
       sightedKeys.get(sourceId).add(key);
       if (sightings.length >= ARCHIVE_MAX_SIGHTINGS) { counts.sightingsDropped += 1; return; }
-      sightings.push({ sourceId, queryIndex, page: Number.isSafeInteger(page) ? page : null, rank: position + 1, key, posted: job?.posted });
+      sightings.push({ sourceId, queryIndex, page: Number.isSafeInteger(page) ? page : null, rank: offset + position + 1, key, posted: job?.posted });
     });
   };
 

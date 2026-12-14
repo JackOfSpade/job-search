@@ -12,6 +12,7 @@ import { writeApprovedCareerSnapshotFixture } from './careerSnapshotFixture.mjs'
 import { soloAsMember, soloSetId } from './soloAsMember.mjs';
 import { reconcileGlassdoorSalaryFromDescription } from '../../apps/job-search/src/utils/jobSalaryReconciliation.js';
 import { filterNonEnglishJobsInSlices } from '../../shared/src/utils/jobLanguage.js';
+import { dedupScoringRows } from '../../apps/job-search/electron/ipc/jobs/recoveryHandlers.js';
 import { withListingClosed } from '../../shared/electron/ipc/officialPostingBoardClosed.js';
 import { RESEARCH_MIN_FIT_SCORE } from '../../shared/electron/ipc/researchGate.js';
 
@@ -35,7 +36,7 @@ export default [
       let options;
       const binding = { settleScrapedRowsForScoring: async (rows, value) => { options = value; return { jobs: rows }; },
         scoreSafeRowsWithBoardClosed: value => value, filterJobsByDescriptionEvidence: value => value,
-        filterNonEnglishJobsInSlices, noteMainStep: () => {}, logger: { info() {} },
+        filterNonEnglishJobsInSlices, dedupScoringRows, noteMainStep: () => {}, logger: { info() {} },
         overlayResolvedRecoveryRows: value => value, snapshotRecoveryJobs: [], nodeId: 'hub', signal: new AbortController().signal };
       vm.runInNewContext(`${linked.slice(admitStart, admitEnd)}\nglobalThis.admit = admitForScoring;`, binding);
       return binding.admit([{ id: 'english', description: englishDescription }, { id: 'french', description: frenchDescription }]).then(rows => {

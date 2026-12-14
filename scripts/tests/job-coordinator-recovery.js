@@ -182,6 +182,22 @@ export default [
     },
   },
   {
+    name: 'recovery scoring set drops the cross-source duplicate the search dropped, keeping the described copy',
+    async run() {
+      const { dedupScoringRows } = await import('../../apps/job-search/electron/ipc/jobs/recoveryHandlers.js');
+      const text = 'Build and run services for our platform team. '.repeat(20);
+      const undescribed = row(1, 'Austin, TX', { source: 'indeed', description: '', url: 'https://x.test/indeed-1' });
+      const described = row(1, 'Austin, TX', { source: 'linkedin', description: text, url: 'https://x.test/li-1' });
+      const other = row(2);
+      const pool = [undescribed, other, described];
+      const { jobs, drops } = dedupScoringRows(pool);
+      assert.equal(pool.length, 3, 'the input pool is not mutated');
+      assert.equal(jobs.length, 2);
+      assert.deepEqual(jobs.map(j => j.url).sort(), ['https://x.test/2', 'https://x.test/li-1']);
+      assert.equal(drops.length, 1);
+    },
+  },
+  {
     name: 'coordinator Solve and Resume filter by the run window only, as a single search does',
     async run() {
       const now = new Date('2026-06-10T00:00:00Z');
