@@ -21,6 +21,27 @@ function formatAppliedDate(appliedAt) {
   return date.toLocaleDateString('en-US', DATE_FORMAT);
 }
 
+// The city part of each place named: "New York, NY; Austin, TX" gives
+// "new york" and "austin". Spellings like "New York City Metropolitan Area"
+// reduce to the same name.
+function cityNames(location) {
+  if (typeof location !== 'string') return [];
+  return location.split(/[;|]/)
+    .map(place => place.split(',')[0].toLowerCase()
+      .replace(/\(.*?\)/g, ' ')
+      .replace(/\b(greater|metropolitan|metro|area|city)\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim())
+    .filter(Boolean);
+}
+
+// True only when both sides name a place and none of them match.
+function differentCity(listing, earlier) {
+  const here = cityNames(listing);
+  const there = cityNames(earlier);
+  return here.length > 0 && there.length > 0 && !there.some(city => here.includes(city));
+}
+
 export function priorRoleIndicator(data) {
   if (!data || typeof data !== 'object') return null;
   if (data.localApplication?.status === 'saved') return null;
@@ -31,10 +52,13 @@ export function priorRoleIndicator(data) {
   let detail = date ? `Applied ${date}` : 'Applied earlier';
   if (typeof prior.location === 'string' && prior.location.length > 0) detail += ` · ${prior.location}`;
 
+  const badge = differentCity(data.location, prior.location) ? `Applied before in ${prior.location}` : 'Applied before';
+
   return {
+    badge,
     label: 'Applied to this role before',
     detail,
-    title: `This is a different listing (a new posting) for the same company and title you already applied to. The earlier bundle's résumé and cover letter can be reused. Folder: ${prior.savedDir}`,
+    title: `This is a different listing for the same company and title you already applied to. The earlier bundle's résumé and cover letter can be reused. Folder: ${prior.savedDir}`,
   };
 }
 

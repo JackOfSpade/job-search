@@ -122,6 +122,18 @@ export default [
     },
   },
   {
+    name: 'priorRoleIndicator badge names the earlier city only when it differs',
+    run() {
+      const badge = (location, earlier = 'Denver, CO') => priorRoleIndicator({ location, priorRoleApplication: { ...prior, location: earlier } }).badge;
+      assert.strictEqual(badge('New York, NY'), 'Applied before in Denver, CO');
+      for (const same of ['Denver, CO', 'Denver, Colorado, United States', 'Denver Metropolitan Area', 'New York, NY; Denver, CO', '', undefined]) {
+        assert.strictEqual(badge(same), 'Applied before', String(same));
+      }
+      assert.strictEqual(badge('New York City Metropolitan Area', 'New York, NY'), 'Applied before');
+      assert.strictEqual(badge('New York, NY', ''), 'Applied before');
+    },
+  },
+  {
     name: 'priorRoleIndicator falls back to "Applied earlier" for missing or invalid dates',
     run() {
       for (const appliedAt of ['not-a-date', undefined, '']) {

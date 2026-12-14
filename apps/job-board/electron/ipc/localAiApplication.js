@@ -10406,9 +10406,13 @@ export async function savedResumeTextForCoverStart(canvas, receipt) {
   } catch { return ''; }
 }
 
-async function writeLocalAiTerminalReceipt({
+import { resumeReuseStampFor } from './resumeReuse.js';
+import { registerResumeReuseHandlers } from './resumeReuseHandlers.js';
+
+export async function writeLocalAiTerminalReceipt({
   canvasRoot, canvasFilePath, jobId, resultRaw, resumeFit, coverLetterFit, targetPageCount, outputDir,
   pasteRejectionTrace = [], selectedModelEffort = null, job = null, documentScope = null,
+  reuseStamp = null, reusedFrom = null,
 }) {
   const receiptsRoot = await ensureLocalAiHandoffReceiptsRoot(canvasRoot);
   // The private job folder is deleted right after this receipt is written, so
@@ -10448,6 +10452,9 @@ async function writeLocalAiTerminalReceipt({
     },
     ...(selectedModelEffort ? { selectedModelEffort } : {}),
     ...(documentScope ? { documentScope } : {}),
+    // Only a résumé-bearing receipt carries a reuse stamp; cover-only never does.
+    ...(documentScope !== 'cover' && reuseStamp ? { reuseStamp } : {}),
+    ...(documentScope !== 'cover' && reusedFrom ? { reusedFrom } : {}),
     // This is a durable diagnostic projection, deliberately separate from
     // generated output and limited to the metadata-only row whitelist.
     pasteRejectionTrace: {
@@ -16252,6 +16259,59 @@ export async function __queueLegacyLocalApplicationFixtureForTests(args = {}, si
   return queueLocalApplicationJobWithAuthority(args, signal, '', null);
 }
 
+// Résumé reuse: the same official-posting/resolutionId admission a queued
+// generation applies, returning the frozen job and scraped-listing audit text.
+function validateReuseJobAuthority(args = {}) {
+  const rendererJob = { ...args.job };
+  for (const key of ['listingAudit', 'listingLiveness', 'boardClosed', 'listingLinkUrl', 'alternateListings']) delete rendererJob[key];
+  const scrapedJob = safeJob(rendererJob);
+  const preparedPosting = getPreparedOfficialPosting(args.resolutionId, scrapedJob);
+  const lookup = officialPostingLookupStatus(preparedPosting?.officialPosting);
+  if (!args.resolutionId || !preparedPosting || ['incomplete', 'unchecked'].includes(lookup.state)) {
+    throw Object.assign(new Error(`${lookup.label}. ${lookup.detail || 'Retry the official posting lookup before reusing a résumé.'}`),
+      { code: 'OFFICIAL_POSTING_LOOKUP_INCOMPLETE' });
+  }
+  if (preparedPosting.semanticMatching !== false) {
+    const age = Date.now() - preparedPosting.createdAt;
+    if (preparedPosting.freshness !== 'fresh-discovery' || !Number.isFinite(age) || age < 0
+      || age >= OFFICIAL_POSTING_GENERATION_RECEIPT_MAX_AGE_MS) {
+      throw Object.assign(new Error('The official posting lookup is out of date. Retry to check the current posting first.'),
+        { code: 'OFFICIAL_POSTING_LOOKUP_STALE' });
+    }
+    if (officialPostingStatesClosed(preparedPosting.officialPosting)) {
+      throw Object.assign(new Error('The official posting is closed. Check again for a current replacement.'),
+        { code: 'OFFICIAL_POSTING_CLOSED' });
+    }
+  }
+  if (preparedPosting.listingCheck && preparedPosting.listingCheck.action !== 'proceed') {
+    throw Object.assign(new Error('The listing check did not permit generation. Retry from the job card.'),
+      { code: 'LOCAL_AI_LISTING_CHECK_REQUIRED' });
+  }
+  const job = safeJob({
+    ...frozenJobWithOfficialPosting(scrapedJob, preparedPosting, { failed: 0 }),
+    listingAudit: normalizeListingAudit(preparedPosting?.listingAudit) || { outcome: 'unavailable' },
+    listingLiveness: preparedPosting?.listingLiveness,
+    boardClosed: preparedPosting?.boardClosed,
+    listingLinkUrl: preparedPosting?.listingLinkUrl,
+    alternateListings: preparedPosting?.scrapedJob?.alternateListings,
+    postingVariants: preparedPosting?.postingVariants ?? preparedPosting?.scrapedJob?.postingVariants ?? [],
+  });
+  if (job.officialPosting) delete job.officialPosting.scrapedListingSha256;
+  const scrapedListingMarkdown = ['snippet', 'company', 'title', 'location', 'salary', 'salaryProvenance']
+    .some(key => job[key] !== scrapedJob[key])
+    ? formatOriginalJobListingMarkdown(scrapedJob) : null;
+  if (scrapedListingMarkdown != null && job.officialPosting) job.officialPosting.scrapedListingSha256 = contentHash(scrapedListingMarkdown);
+  return { job, scrapedJob, scrapedListingMarkdown };
+}
+
+async function loadReuseCareerText(careerSnapshotId) {
+  if (typeof careerSnapshotId !== 'string' || !/^[a-f0-9]{64}$/u.test(careerSnapshotId)) {
+    throw new Error('A valid current approved career snapshot pin is required to reuse a résumé.');
+  }
+  const snapshotInput = await authoritativeCareerInputForSnapshot(careerSnapshotId);
+  return cleanText(snapshotInput.careerData, Number.MAX_SAFE_INTEGER);
+}
+
 async function queueLocalApplicationJobWithAuthority(args = {}, signal = null, requestedCareerSnapshotId = '', snapshotInput = null) {
   throwIfAborted(signal);
   // Source preparation must succeed before any queue directory, routine or
@@ -18008,6 +18068,10 @@ async function importLocalApplicationJobAttempt({ jobId, canvasFilePath, senderI
         outputDir: savedOutputDir,
         job: input.job,
         documentScope,
+        reuseStamp: documentScope === 'cover' ? null : resumeReuseStampFor({
+          careerSnapshotId: input.careerAuthority?.snapshotId || input.careerSnapshotId || null,
+          variantAttrs: applicationVariantAttrsForJob(input.job), renderVariantAttrs: resumeFit.variantAttrs, targetPageCount,
+        }),
         pasteRejectionTrace: savedRejectionTrace,
       });
       // LOCAL_AI_JOB_PHASES's own header: written beside the receipt above,
@@ -18171,6 +18235,10 @@ export async function findSavedApplicationLinks({ canvasFilePath, jobs = [] } = 
 
 export function registerLocalAiApplicationHandlers() {
   registerOfficialPostingGenerationHandlers({ projectJob: safeJob });
+  registerResumeReuseHandlers({
+    resolveCanvasProject, safeJob, stageLocalApplicationWorkspaceArtifacts, formatOriginalJobListingMarkdown,
+    writeLocalAiTerminalReceipt, localJobsRoot, validateReuseJobAuthority, loadReuseCareerText,
+  });
   handleSafe('find-saved-application-links', async (_event, args) => findSavedApplicationLinks(args));
   handleSafe('queue-local-application', async (_event, args, signal) => {
     // queueLocalApplicationJob cooperates at every durable-write boundary.

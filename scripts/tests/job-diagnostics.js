@@ -181,6 +181,21 @@ async function assertRendererCancellationCause() {
 
 export default [
   {
+    name: 'cross-source dedup ignores legal endings and trailing page buttons',
+    run() {
+      const jd = 'We build notification software for schools and hospitals. '.repeat(12);
+      const row = (source, company, extra = {}) => ({ title: 'Software Engineer', company, location: 'Madison, WI', source, url: `https://example.com/${source}/${company}`, ...extra });
+      assert(dedupJobsAcrossSources([row('glassdoor', 'Acme Software'), row('indeed', 'Acme Software, LLC')]).length === 1, 'expected 1 row(s)');
+      assert(dedupJobsAcrossSources([row('glassdoor', 'Acme Co., Ltd.'), row('indeed', 'Acme Co.')]).length === 1, 'expected 1 row(s)');
+      assert(dedupJobsAcrossSources([row('glassdoor', 'Acme Software'), row('indeed', 'Acme Systems, LLC')]).length === 2, 'expected 2 row(s)');
+      // Different employer spellings, so only the description can match.
+      assert(dedupJobsAcrossSources([
+        row('glassdoor', 'Acme', { snippet: `${jd}\nShow more\nSee company reviews` }),
+        row('indeed', 'Acme Group', { snippet: jd }),
+      ]).length === 1, 'expected 1 row(s)');
+    },
+  },
+  {
     name: 'A check on another site after a ZipRecruiter redirect is skipped, never waited on',
     run() {
       // 2026-11-23: a job-redirect row landed on jooble.org's search results

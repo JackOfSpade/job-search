@@ -9262,3 +9262,93 @@ Recorded cost so far: $1.355.
 - Corrections to the estimate: about 105,000 rejected listings per 30 days at $2,300 (not 140,000), screen cost about $60; net about $1,800 re-packed, $1,630 not.
 - Build plan gaps: exempting every `wasShown` row (all scored rows, not only cards) with `screen:false` in `score` sends hidden rows to Opus unscreened on re-judging; screened preference-rejected rows would ride as location siblings on a shown card (`boardShownRows`).
 - Cost: $0. Run dir `~/Library/Application Support/Job Board/ai-test-runs/screen-before-pref-verify-2026-12-13/`.
+
+<!-- ai-test-run:resume-reuse-sample-2026-12-13 -->
+### 2026-12-14 04:07 UTC · résumé reuse sample · opus low, one check per application, up to 3 earlier résumés
+
+- Raw answers (private): `~/Desktop/Job Search/.local-ai/reuse-sample/`
+
+| # | Reuse offered | Required gaps in best | Cost |
+|---|---|---|---|
+| 150 | yes | 0 | $0.076 |
+| 149 | yes | 0 | $0.086 |
+| 148 | yes | 0 | $0.089 |
+| 151 | yes | 0 | $0.085 |
+| 152 | yes | 0 | $0.069 |
+| 154 | yes | 0 | $0.078 |
+| 153 | yes | 0 | $0.073 |
+| 155 | yes | 0 | $0.080 |
+| 156 | no | 2 | $0.080 |
+| 157 | no | 2 | $0.072 |
+| 158 | yes | 0 | $0.079 |
+| 159 | no | 1 | $0.084 |
+| 161 | no | 1 | $0.060 |
+| 162 | no | 1 | $0.081 |
+| 163 | yes | 0 | $0.065 |
+| 164 | yes | 0 | $0.071 |
+| 160 | no | 1 | $0.091 |
+| 165 | yes | 0 | $0.067 |
+| 166 | yes | 0 | $0.080 |
+| 167 | yes | 0 | $0.096 |
+
+checks 20, reuse offered 14, total $1.56, mean $0.078
+
+<!-- ai-test-run:resume-reuse-sample-2026-12-13-v2 -->
+### 2026-12-14 04:08 UTC · résumé reuse sample, stricter rule (stronger omitted evidence counts as missing) · opus low, one check per application, up to 3 earlier résumés
+
+- Raw answers (private): `~/Desktop/Job Search/.local-ai/reuse-sample/v2/`
+
+| # | Reuse offered | Required gaps in best | Cost |
+|---|---|---|---|
+| 150 | yes | 0 | $0.077 |
+| 151 | yes | 0 | $0.084 |
+| 148 | yes | 0 | $0.090 |
+| 149 | yes | 0 | $0.093 |
+| 152 | yes | 0 | $0.070 |
+| 153 | yes | 0 | $0.073 |
+| 154 | yes | 0 | $0.082 |
+| 155 | yes | 0 | $0.083 |
+| 156 | no | 2 | $0.084 |
+| 158 | yes | 0 | $0.079 |
+| 157 | no | 2 | $0.073 |
+| 159 | yes | 0 | $0.076 |
+| 161 | no | 1 | $0.062 |
+| 163 | yes | 0 | $0.065 |
+| 162 | yes | 0 | $0.080 |
+| 160 | yes | 0 | $0.083 |
+| 164 | yes | 0 | $0.072 |
+| 165 | yes | 0 | $0.068 |
+| 166 | yes | 0 | $0.083 |
+| 167 | yes | 0 | $0.100 |
+
+checks 20, reuse offered 17, total $1.58, mean $0.079
+
+<!-- ai-test-run:resume-reuse-sample-2026-12-13-v3 -->
+### 2026-12-14 04:09 UTC · résumé reuse sample, quoted-evidence check (host verifies each résumé quote) · opus low, one check per application, up to 3 earlier résumés
+
+- Raw answers (private): `~/Desktop/Job Search/.local-ai/reuse-sample/v3/`
+
+| # | Reuse offered | Required gaps in best | Cost |
+|---|---|---|---|
+| 148 | no | 1 | $0.111 |
+| 151 | yes | 0 | $0.113 |
+| 150 | no | 2 | $0.114 |
+| 149 | no | 3 | $0.130 |
+| 153 | no | 2 | $0.084 |
+| 152 | no | 1 | $0.109 |
+| 154 | yes | 0 | $0.107 |
+| 155 | yes | 0 | $0.111 |
+| 156 | no | 2 | $0.108 |
+| 157 | no | 1 | $0.102 |
+| 159 | no | 2 | $0.095 |
+| 158 | yes | 0 | $0.122 |
+| 161 | no | 1 | $0.078 |
+| 160 | no | 3 | $0.102 |
+| 162 | no | 2 | $0.102 |
+| 163 | yes | 0 | $0.094 |
+| 165 | yes | 0 | $0.092 |
+| 166 | yes | 0 | $0.093 |
+| 164 | no | 1 | $0.108 |
+| 167 | yes | 0 | $0.125 |
+
+checks 20, reuse offered 8, total $2.10, mean $0.105

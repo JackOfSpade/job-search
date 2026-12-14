@@ -546,3 +546,7 @@ Full numbers: [ai-test-runs.md](ai-test-runs.md), entry `2026-11-14-search-sourc
 | `job-official-posting-match` (16 batches; same posting chosen between two runs of the same search) | 15 of 16 pairs (94%), 0 of 32 replies invalid | 37 of 44 pairs (84%), 2 of 48 replies invalid | not applicable (one judgment per lead) | **Built-in search (owner decision 2026-11-15), Sonnet medium.** It was more consistent with itself here, had no invalid replies, and Parallel's fetch can return an old stored copy of a removed posting. The two searches chose the same posting in 71 of 92 cross pairs (77%); there is no ground truth here to say which is right. |
 
 The research prompt instruction was reworded on 2026-11-14 to "Use the web search tools you have been given to research this." (nonApiAi.js); the measurements above used the old sentence naming WebSearch and WebFetch.
+
+## Résumé reuse check (added 2026-12-13)
+
+One Claude call, only when "Use résumé from <company>" is clicked: Opus, low effort, no tools. It lists what the posting asks for that the career record supports, with a quote from each candidate résumé; the app re-finds every quote itself. In the 20-application sample (docs/ai-test-runs.md, v3) it offered a copy 8 times at about $0.10 per check. Sonnet was not compared.

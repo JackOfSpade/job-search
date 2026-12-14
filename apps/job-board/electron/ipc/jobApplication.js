@@ -116,6 +116,7 @@ const GENERATION_AUDIT_TOP_LEVEL_KEYS = new Set([
   'hostValidation',
   'measuredFit',
   'handoff',
+  'reusedFrom',
 ]);
 const GENERATION_AUDIT_SHA256_RE = /^[a-f0-9]{64}$/iu;
 
@@ -366,6 +367,7 @@ export function registerPendingApplicationWorkspace({
   attemptId = null, cleanupOnDiscard = true, applicationRoot = null,
   artifactData = {}, cleanupOnSaveFailure = true, onBeforeSave = null, onBeforeDiscard = null,
   onSuccessfulSave = null, onBeforeSuccessfulCleanup = null, onAfterSuccessfulCleanup = null, onSaveFailure = null,
+  skipEditLog = false,
 } = {}) {
   if (typeof workDir !== 'string' || !workDir.trim()
     || typeof resumeHtmlPath !== 'string' || !resumeHtmlPath.trim()
@@ -476,6 +478,7 @@ export function registerPendingApplicationWorkspace({
     onSaveFailure: typeof onSaveFailure === 'function' ? onSaveFailure : null,
     saveInFlight: false,
     cleanupInFlight: false,
+    skipEditLog: skipEditLog === true,
     workspaceIdentity,
     artifactSha256,
     // Only trusted main-process generation/import code can register this
@@ -2319,12 +2322,14 @@ export function registerJobApplicationHandlers() {
         readRegisteredApplicationArtifact(resolvedWorkDir, pending.resumeHtmlPath, { ...options, expectedSha256: pending.artifactSha256?.resumeHtml }),
         readRegisteredApplicationArtifact(resolvedWorkDir, pending.jobListingPath, { ...options, expectedSha256: pending.artifactSha256?.jobListing }),
       ]);
-      await logGeneratedBundle({
-        root: app.getPath('userData'), workspaceDir: resolvedWorkDir, html, posting,
-        appVersion: app.getVersion(), careerSnapshotId: pending.careerSnapshotId,
-        careerSourceFrozenAt: pending.careerSourceFrozenAt,
-      });
-      await logSavedBundle({ root: app.getPath('userData'), workspaceDir: resolvedWorkDir, html });
+      if (!pending.skipEditLog) {
+        await logGeneratedBundle({
+          root: app.getPath('userData'), workspaceDir: resolvedWorkDir, html, posting,
+          appVersion: app.getVersion(), careerSnapshotId: pending.careerSnapshotId,
+          careerSourceFrozenAt: pending.careerSourceFrozenAt,
+        });
+        await logSavedBundle({ root: app.getPath('userData'), workspaceDir: resolvedWorkDir, html });
+      }
     } catch (error) {
       logger.warn(`[JobApplication] Could not capture discarded application edit evidence: ${error?.message || error}`);
     }
@@ -2729,7 +2734,7 @@ export function registerJobApplicationHandlers() {
         );
       }
       try {
-        await logGeneratedBundle({
+        if (!pending.skipEditLog) await logGeneratedBundle({
           root: app.getPath('userData'), workspaceDir: dir, html: generatedHtml,
           posting: jobListingData?.toString('utf8') || '', appVersion: app.getVersion(),
           careerSnapshotId: pending.careerSnapshotId,

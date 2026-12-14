@@ -8,6 +8,7 @@ import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { generateId } from '../../../../shared/src/utils/idGenerator';
 import { formatPostedForDisplay } from '../utils/jobPostedDate';
 import { languageLabel } from '../utils/jobLanguageLabels';
+import { buildReusedFrom, interpretReuseResponse, normalizeCandidate, refusalView, reusedFromNote, reuseButtonView, reuseLookupKey, savedReuseApplication } from '../utils/resumeReuseCard';
 import { NodeHandles } from '../../../../shared/src/nodes/_shared/NodeHandles';
 import { CardMatchTabs } from '../../../../shared/src/components/MatchTabs';
 import { cardMatchTabs } from '../../../../shared/src/utils/matchTabs';
@@ -1299,6 +1300,131 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
   // Application Generate always writes a self-contained Local AI handoff next
   // to the saved canvas. New jobs use paste-back; legacy coding-agent jobs produce files, then
   // the existing polling/import path validates and saves the final bundle.
+  // The reuse lookup's copy of the resolver generateApplication applies on click.
+  const resolveCareerForCard = useCallback(card => {
+    const owningBoard = getLiveNode(card?.data?.hubId);
+    const nodes = nav?.enumerateAllNodes?.() || getNodes();
+    const edges = nav?.enumerateAllEdges?.() || getEdges();
+    const connected = new Set(getConnectedJobSearchIds(owningBoard?.id, nodes, edges));
+    return resolveApplicationCareerSnapshotId({
+      cardData: card?.data,
+      boardData: owningBoard?.type === 'jobboard' ? owningBoard.data : null,
+      searchModules: nodes.filter(node => node.type === 'jobhub' && connected.has(node.id)),
+    });
+  }, [getLiveNode, getNodes, getEdges, nav]);
+
+  const [reuseCandidate, setReuseCandidate] = useState(null);
+  const [reuseBusy, setReuseBusy] = useState(false);
+  const [reuseRefusal, setReuseRefusal] = useState(null);
+  const reuseLookupKeyRef = useRef(null);
+  const reuseResumeDisabled = documentButtonState('resume').disabled;
+  const reuseCanvasPath = nav?.getCurrentFile ? nav.getCurrentFile() : nav?.currentFile ?? null;
+  useEffect(() => {
+    // Resolved here, not during render: it walks every node on the canvas.
+    const reuseCareerId = resolveCareerForCard({ data })?.careerSnapshotId || '';
+    const key = reuseLookupKey({
+      resumeDisabled: reuseResumeDisabled,
+      running: !!runningDocument || hasApplicationRun,
+      careerSnapshotId: reuseCareerId,
+      canvasFilePath: reuseCanvasPath,
+      lastKey: reuseLookupKeyRef.current,
+    });
+    if (!key || typeof window.electronAPI?.findReusableResume !== 'function') return;
+    reuseLookupKeyRef.current = key;
+    setReuseCandidate(null);
+    setReuseRefusal(null);
+    Promise.resolve(window.electronAPI.findReusableResume({
+      canvasFilePath: reuseCanvasPath,
+      job: projectOfficialPostingGenerationJob(data),
+      careerSnapshotId: key,
+    })).then((response) => {
+      if (isMountedRef.current && reuseLookupKeyRef.current === key) setReuseCandidate(normalizeCandidate(response));
+    }).catch(() => {});
+  }, [reuseResumeDisabled, runningDocument, hasApplicationRun, data.careerSnapshotId, data.hubId, reuseCanvasPath]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The end of a reuse click: the one AI check and copy, then the normal save.
+  // generateApplication reaches it through a ref after its usual preparation.
+  const finishReuse = useCallback(async ({
+    options, canvasFilePath, queueJob, resolutionId, careerSnapshotId, documentScope,
+    cardBeforeQueue, expectedPriorLocalApplication,
+  }) => {
+    if (typeof window.electronAPI.reuseSavedResume !== 'function') {
+      throw new Error('Reusing a résumé is unavailable. Restart the updated app, then retry.');
+    }
+    const outcome = interpretReuseResponse(await window.electronAPI.reuseSavedResume({
+      canvasFilePath,
+      job: queueJob,
+      resolutionId,
+      nodeId: idRef.current,
+      careerSnapshotId,
+      donorJobId: options.reuse.donorJobId,
+      useAnyway: options.reuse.useAnyway === true,
+    }));
+    if (outcome.kind === 'error') {
+      const reuseError = new Error(outcome.message);
+      if (outcome.code) reuseError.code = outcome.code;
+      throw reuseError;
+    }
+    if (outcome.kind === 'refused') {
+      // "Use it anyway" copies the résumé whose gaps are listed.
+      if (isMountedRef.current) setReuseRefusal({ ...outcome, donorJobId: outcome.donor?.donorJobId || options.reuse.donorJobId, candidate: options.reuse.candidate });
+      return;
+    }
+    const local = outcome.localJob;
+    const reusedJob = { ...local, documentScope };
+    const reusedSettlement = queuedLocalApplicationSettlement(getLiveNode(idRef.current), reusedJob, expectedPriorLocalApplication);
+    if (reusedSettlement.action !== 'persist') {
+      await window.electronAPI.discardApplication?.({ workDir: local.workDir });
+      EventLogger.log(`[LocalAI] discarded reused workspace job=${local.id}: card was removed before save`);
+      return;
+    }
+    const reusedSaved = await window.electronAPI.saveApplication({
+      resumeHtmlPath: local.resumeHtmlPath,
+      resumePdfPath: local.resumePdfPath,
+      coverLetterPdfPath: local.coverLetterPdfPath,
+      jobListingPath: local.jobListingPath,
+      generationAuditPath: local.generationAuditPath,
+      generationLogPath: local.generationLogPath,
+      scrapedListingPath: local.scrapedListingPath,
+      workDir: local.workDir,
+      company: local.company,
+      candidateName: local.candidateName,
+      jobTitle: cardBeforeQueue.data?.title,
+      location: cardBeforeQueue.data?.location,
+      canvasFilePath,
+      suppressReveal: true,
+    });
+    if (!reusedSaved?.success || !reusedSaved.saved) {
+      const saveError = new Error(reusedSaved?.error || 'Could not save the reused résumé.');
+      if (reusedSaved?.errorCode) saveError.code = reusedSaved.errorCode;
+      throw saveError;
+    }
+    let reusedReceipt = null;
+    try {
+      const status = await window.electronAPI?.getLocalApplicationStatus?.({ jobId: local.id, canvasFilePath });
+      if (status?.success && status.localJob?.status === 'saved') reusedReceipt = status.localJob.receipt || null;
+    } catch { /* The save succeeded; a later status probe can recover its receipt. */ }
+    const reusedApplication = savedReuseApplication({ localJob: reusedJob, saved: reusedSaved, receipt: reusedReceipt, canvasFilePath });
+    const reusedFrom = buildReusedFrom(outcome.donor, options.reuse.candidate);
+    updateGlobal(idRef.current, (node) => (
+      queuedLocalApplicationSettlement(node, reusedJob, expectedPriorLocalApplication).action === 'persist' ? {
+        localApplication: reusedApplication,
+        priorSavedApplication: savedApplicationPointer(node.data),
+        ...(reusedFrom ? { reusedFrom } : {}),
+      } : null));
+    if (isMountedRef.current) {
+      setReuseRefusal(null);
+      setLocalApplication(reusedApplication);
+      addToast({
+        title: 'Résumé Reused',
+        description: reusedFromNote(reusedFrom) || `Saved to ${reusedSaved.dir}`,
+        type: 'success',
+      });
+    }
+  }, [getLiveNode, addToast, isMountedRef, updateGlobal]);
+  const finishReuseRef = useRef(finishReuse);
+  useEffect(() => { finishReuseRef.current = finishReuse; }, [finishReuse]);
+
   const refreshOfficialPosting = useCallback(async () => {
     if (applicationSubmissionRef.current || getRunningApplicationDocument(idRef.current) || hasApplicationRun || localLookupPending || effectiveLock) return;
     const sourceCard = getLiveNode(idRef.current);
@@ -1745,6 +1871,14 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
         ? 'Finish or discard the Job Board career-data import before generating an application.'
         : 'Career data is no longer available on the Job Board or its connected Job Searches.');
       EventLogger.log(`[JobCard] application career source id=${id} source=${resolvedCareer.source}`);
+      if (options.reuse) {
+        // Same preparation as a normal Generate; only the final call differs.
+        await finishReuseRef.current({
+          options, canvasFilePath, queueJob, resolutionId, careerSnapshotId, documentScope,
+          cardBeforeQueue, expectedPriorLocalApplication,
+        });
+        return;
+      }
       const queued = await window.electronAPI.queueLocalApplication({
         nodeId: idRef.current,
         resolutionId,
@@ -1878,6 +2012,16 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
     }
   }, [additionalNotes, id, getLiveNode, getNodes, getEdges, nav, addToast, isMountedRef, acquireModuleRun, updateGlobal]);
 
+  const reuseResume = useCallback(async (candidate, useAnyway = false) => {
+    if (!candidate?.donorJobId || applicationSubmissionRef.current || getRunningApplicationDocument(idRef.current)) return;
+    setReuseBusy(true);
+    try {
+      await generateApplication('resume', { reuse: { donorJobId: candidate.donorJobId, candidate, useAnyway } });
+    } finally {
+      if (isMountedRef.current) setReuseBusy(false);
+    }
+  }, [generateApplication, isMountedRef]);
+
   // The second document waits for the first job to end, whichever way it ends,
   // so one card never holds two jobs. The intent is on the canvas node: a restart
   // loses this loop but not the request, and the effect below starts it again.
@@ -1991,7 +2135,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
             title={priorRole.title}
             className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold leading-none ${PRIOR_ROLE_TONE.badge}`}
           >
-            ↺ Applied before
+            ↺ {priorRole.badge}
           </span>
         </div>
       )}
@@ -2765,6 +2909,54 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
             </button>
           )}
         </div>
+        {(() => {
+          const view = reuseButtonView({
+            candidate: reuseCandidate,
+            resumeDisabled: reuseResumeDisabled && !reuseBusy,
+            running: false,
+            busy: reuseBusy,
+          });
+          if (!view || effectiveLock) return null;
+          const refusal = refusalView(reuseRefusal);
+          return (
+            <div className="mt-1.5">
+              <button
+                data-application-document="reuse-resume"
+                onClick={view.disabled ? undefined : (e) => { e.stopPropagation(); setReuseRefusal(null); void reuseResume(reuseCandidate); }}
+                disabled={view.disabled || !!officialPostingLookup || generationHeldByBoard}
+                title={view.title}
+                className="w-full py-1.5 rounded-lg text-xs font-medium text-white/70 bg-white/5 hover:bg-white/10 hover:text-white/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {view.label}
+              </button>
+              {refusal && !reuseBusy && (
+                <div className="mt-1.5 text-[10px] text-amber-200/90">
+                  <div>{refusal.missingText}</div>
+                  <div className="mt-1 flex gap-1.5">
+                    {refusal.actions.map((action) => (
+                      <button
+                        key={action.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (action.id === 'use-anyway') {
+                            void reuseResume({ ...reuseCandidate, donorJobId: reuseRefusal.donorJobId }, true);
+                            return;
+                          }
+                          setReuseRefusal(null);
+                          requestApplicationDocument('resume', { listingOverride: listingOverrideAvailable });
+                        }}
+                        className="rounded px-1.5 py-1 font-medium bg-white/5 hover:bg-white/10"
+                      >{action.label}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+        {localApplication?.status === 'saved' && reusedFromNote(data.reusedFrom) && (
+          <div className="mt-1.5 text-[10px] text-white/50">{reusedFromNote(data.reusedFrom)}</div>
+        )}
         {data.queuedApplicationDocument && (
           <button
             onClick={(e) => { e.stopPropagation(); updateGlobal(id, { queuedApplicationDocument: null }); }}

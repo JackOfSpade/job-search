@@ -201,6 +201,21 @@ export function sourceListingIdentityKey(job) {
 // dedupJobsAcrossSources applies it through two indexes (sourceListingReps and
 // sourceUrlReps) instead of comparing rows pairwise.
 
+// Boards write one employer with or without its legal ending ("Acme Software"
+// on one, "Acme Software, LLC" on another). Only the cross-board grouping
+// ignores it; a name that is nothing but an ending is left as it is.
+const LEGAL_ENDING_RE = /[\s,]+(?:incorporated|inc|l\.l\.c|llc|limited|ltd|corporation|corp|plc|gmbh|pbc|ulc|llp|lp)\.?$/;
+
+function crossSourceGroupKey(job) {
+  let company = keyPart(job?.company);
+  while (LEGAL_ENDING_RE.test(company)) company = company.replace(LEGAL_ENDING_RE, '');
+  return `${keyPart(job?.title)}|${company}`;
+}
+
+// The page's own expand/reviews buttons, captured after the description's last
+// line. Only the comparison drops them; the stored text stays as scraped.
+const TRAILING_PAGE_BUTTONS_RE = /(?:\s*(?:show (?:more|less)|see company reviews))+\s*$/i;
+
 // A secondary, deliberately high-confidence cross-board identity signal. Some
 // boards decorate the employer ("Town of …, Ontario") or location ("Surrey"
 // vs "Surrey, BC V4N 4C5") differently, so the ordinary title+company+location
@@ -215,6 +230,7 @@ function descriptionFingerprint(job) {
   // tool appends. Copies of one posting carry different ones.
   const text = String(job?.snippet || job?.description || '')
     .replace(/#LI-[A-Za-z0-9]+/g, ' ')
+    .replace(TRAILING_PAGE_BUTTONS_RE, '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -298,7 +314,7 @@ export function dedupJobsAcrossSources(jobs, { onDuplicate } = {}) {
     const loc = normalizedLocationOrNull(job);
     if (rep.loc === null && loc !== null) rep.loc = loc;
     if (listingIdentity) sourceListingReps.set(listingIdentity, rep);
-    const groupKey = jobTitleCompanyKey(job);
+    const groupKey = crossSourceGroupKey(job);
     const group = groups.get(groupKey) || [];
     if (!rep.groupPositions.has(groupKey)) { rep.groupPositions.set(groupKey, group.length); group.push(rep); }
     groups.set(groupKey, group);
@@ -336,7 +352,7 @@ export function dedupJobsAcrossSources(jobs, { onDuplicate } = {}) {
     const contentKey = content ? `${keyPart(job?.title)}|${content}` : '';
     const city = locationCityOrNull(job);
     const loc = normalizedLocationOrNull(job);
-    const groupKey = jobTitleCompanyKey(job);
+    const groupKey = crossSourceGroupKey(job);
     const group = groups.get(groupKey) || [];
     const sameSource = rep => !!source && rep.sourceRows.has(source);
     // The retained rows carry no parsed identity, so a row matches this job

@@ -150,6 +150,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // New Local AI application jobs use an app-owned copy/paste handoff. Legacy
   // filesystem coding-agent jobs remain supported for existing job folders.
   queueLocalApplication: (args) => ipcRenderer.invoke('queue-local-application', args),
+  findReusableResume: (args) => ipcRenderer.invoke('find-reusable-resume', args),
+  reuseSavedResume: (args) => ipcRenderer.invoke('reuse-saved-resume', args),
   prepareOfficialPostingForGeneration: (args) => ipcRenderer.invoke('prepare-official-posting-for-generation', args),
   refreshOfficialPostings: (args) => ipcRenderer.invoke('refresh-official-postings', args),
   onOfficialPostingRefreshProgress: createListener('official-posting-refresh-progress'),
