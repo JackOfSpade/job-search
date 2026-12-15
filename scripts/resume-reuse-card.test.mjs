@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   reuseLookupKey, resumeLibraryRevision, subscribeResumeLibrary, normalizeCandidate, reuseButtonView, interpretReuseResponse,
-  refusalView, reusedFromNote, buildReusedFrom, savedReuseApplication,
+  refusalView, reusedFromNote, buildReusedFrom, savedReuseApplication, isReuseCancelled,
 } from '../apps/job-board/src/utils/resumeReuseCard.js';
 
 const candidate = { donorJobId: 'd1', company: 'Acme', title: 'Engineer' };
@@ -52,7 +52,7 @@ test('button appears only with a candidate and an enabled résumé button', () =
   const view = reuseButtonView({ candidate, resumeDisabled: false, running: false, busy: false });
   assert.equal(view.label, 'Use résumé from Acme');
   assert.match(view.title, /Engineer/);
-  assert.match(view.title, /AI check/);
+  assert.doesNotMatch(view.title, /AI check/);
   assert.equal(view.disabled, false);
   assert.equal(reuseButtonView({ candidate: null, resumeDisabled: false, running: false }), null);
   assert.equal(reuseButtonView({ candidate, resumeDisabled: true, running: false }), null);
@@ -104,4 +104,12 @@ test('refusal without a list says why, and offers no copy when the resume is gon
   assert.equal(refusalView({ missing: [], reason: 'nothing-in-common' }).missingText, 'This posting has nothing in common with your career data');
   assert.equal(refusalView({ missing: [], reason: 'unusable-check' }).missingText, 'The résumé check failed');
   assert.deepEqual(refusalView({ missing: [], reason: 'no-eligible-donor' }).actions.map(a => a.id), ['generate-fresh']);
+});
+
+test('isReuseCancelled recognises cancellations only', () => {
+  assert.equal(isReuseCancelled({ message: 'Operation cancelled' }), true);
+  assert.equal(isReuseCancelled({ code: 'TASK_CANCELLED' }), true);
+  assert.equal(isReuseCancelled(interpretReuseResponse({ success: false, error: 'Operation cancelled', errorCode: 'CANCELLED' })), true);
+  assert.equal(isReuseCancelled({ message: 'Could not reuse the résumé.' }), false);
+  assert.equal(isReuseCancelled(null), false);
 });

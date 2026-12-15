@@ -48,7 +48,7 @@ export function reuseButtonView({ candidate, resumeDisabled, running, busy }) {
   if (!busy && (resumeDisabled || running)) return null;
   return {
     label: busy ? 'Reusing résumé…' : `Use ${candidate.checked ? 'checked ' : ''}résumé from ${candidate.company}`,
-    title: `${candidate.title || candidate.company} — an AI check runs first to confirm this résumé fits.`,
+    title: `${candidate.title || candidate.company}`,
     disabled: Boolean(busy),
     busy: Boolean(busy),
   };
@@ -70,6 +70,12 @@ export function interpretReuseResponse(response) {
     return { kind: 'refused', donor: response.donor || null, missing, reason: text(response.reason) };
   }
   return { kind: 'error', message: 'Could not reuse the résumé.' };
+}
+
+// True when an error outcome/exception is a cancellation (message or code says so).
+export function isReuseCancelled(failure) {
+  if (!failure || typeof failure !== 'object') return false;
+  return /cancel/iu.test(`${text(failure.code)} ${text(failure.errorCode)} ${text(failure.message)} ${text(failure.error)}`);
 }
 
 const REFUSAL_TEXT = {

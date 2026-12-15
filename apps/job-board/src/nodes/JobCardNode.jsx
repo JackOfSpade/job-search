@@ -8,7 +8,7 @@ import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { generateId } from '../../../../shared/src/utils/idGenerator';
 import { formatPostedForDisplay } from '../utils/jobPostedDate';
 import { languageLabel } from '../utils/jobLanguageLabels';
-import { buildReusedFrom, interpretReuseResponse, normalizeCandidate, refusalView, reusedFromNote, reuseButtonView, resumeLibraryRevision, reuseLookupKey, savedReuseApplication, subscribeResumeLibrary } from '../utils/resumeReuseCard';
+import { buildReusedFrom, interpretReuseResponse, isReuseCancelled, normalizeCandidate, refusalView, reusedFromNote, reuseButtonView, resumeLibraryRevision, reuseLookupKey, savedReuseApplication, subscribeResumeLibrary } from '../utils/resumeReuseCard';
 import { NodeHandles } from '../../../../shared/src/nodes/_shared/NodeHandles';
 import { CardMatchTabs } from '../../../../shared/src/components/MatchTabs';
 import { cardMatchTabs } from '../../../../shared/src/utils/matchTabs';
@@ -1317,6 +1317,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
   const [reuseBusy, setReuseBusy] = useState(false);
   const [reuseRefusal, setReuseRefusal] = useState(null);
   const reuseLookupKeyRef = useRef(null);
+  const reuseCancelledRef = useRef(false);
   const reuseResumeDisabled = documentButtonState('resume').disabled;
   const reuseCanvasPath = nav?.getCurrentFile ? nav.getCurrentFile() : nav?.currentFile ?? null;
   const reuseRevision = useSyncExternalStore(subscribeResumeLibrary, resumeLibraryRevision, resumeLibraryRevision);
@@ -1381,7 +1382,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
     if (isMountedRef.current) setResumeCheck({ jobId: checkJobId, ...response });
   };
 
-  // The end of a reuse click: the one AI check and copy, then the normal save.
+  // The end of a reuse click: a direct copy, then the normal save.
   // generateApplication reaches it through a ref after its usual preparation.
   const finishReuse = useCallback(async ({
     options, canvasFilePath, queueJob, resolutionId, careerSnapshotId, documentScope,
@@ -1390,15 +1391,23 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
     if (typeof window.electronAPI.reuseSavedResume !== 'function') {
       throw new Error('Reusing a résumé is unavailable. Restart the updated app, then retry.');
     }
-    const outcome = interpretReuseResponse(await window.electronAPI.reuseSavedResume({
-      canvasFilePath,
-      job: queueJob,
-      resolutionId,
-      nodeId: idRef.current,
-      careerSnapshotId,
-      donorJobId: options.reuse.donorJobId,
-      useAnyway: options.reuse.useAnyway === true,
-    }));
+    let outcome;
+    try {
+      outcome = interpretReuseResponse(await window.electronAPI.reuseSavedResume({
+        canvasFilePath,
+        job: queueJob,
+        resolutionId,
+        nodeId: idRef.current,
+        careerSnapshotId,
+        donorJobId: options.reuse.donorJobId,
+        useAnyway: options.reuse.useAnyway === true,
+      }));
+    } catch (reuseThrown) {
+      if (reuseCancelledRef.current || isReuseCancelled(reuseThrown)) return;
+      throw reuseThrown;
+    }
+    if (outcome.kind === 'error' && (reuseCancelledRef.current || isReuseCancelled(outcome))) return;
+    if (reuseCancelledRef.current) return;
     if (outcome.kind === 'error') {
       const reuseError = new Error(outcome.message);
       if (outcome.code) reuseError.code = outcome.code;
@@ -2053,6 +2062,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
 
   const reuseResume = useCallback(async (candidate, useAnyway = false) => {
     if (!candidate?.donorJobId || applicationSubmissionRef.current || getRunningApplicationDocument(idRef.current)) return;
+    reuseCancelledRef.current = false;
     setReuseBusy(true);
     try {
       await generateApplication('resume', { reuse: { donorJobId: candidate.donorJobId, candidate, useAnyway } });
@@ -2968,6 +2978,21 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
               >
                 {view.label}
               </button>
+              {reuseBusy && (
+                <button
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    reuseCancelledRef.current = true;
+                    try {
+                      await window.electronAPI.cancelNodeTaskAndWait?.(idRef.current, 'resume-reuse-cancelled');
+                    } catch { /* the reuse path ends silently either way */ }
+                    if (isMountedRef.current) { setReuseRefusal(null); setReuseBusy(false); }
+                  }}
+                  className="mt-1.5 w-full py-1 rounded-md text-[10px] font-medium text-white/60 bg-white/5 hover:bg-white/10 hover:text-white/85 transition-colors"
+                >
+                  Cancel
+                </button>
+              )}
               {refusal && !reuseBusy && (
                 <div className="mt-1.5 text-[10px] text-amber-200/90">
                   <div>{refusal.missingText}</div>
@@ -2987,6 +3012,10 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
                         className="rounded px-1.5 py-1 font-medium bg-white/5 hover:bg-white/10"
                       >{action.label}</button>
                     ))}
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setReuseRefusal(null); }}
+                      className="rounded px-1.5 py-1 font-medium bg-white/5 hover:bg-white/10"
+                    >Dismiss</button>
                   </div>
                 </div>
               )}

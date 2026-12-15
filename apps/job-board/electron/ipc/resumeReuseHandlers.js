@@ -1,8 +1,7 @@
 // Main-process half of "reuse an existing résumé": find-reusable-resume (free,
-// no AI) and reuse-saved-resume (one AI check, then a copy that is saved by the
-// unchanged save-application handler like any generated document).
+// no AI) and reuse-saved-resume (a direct copy of the donor, with no AI check,
+// saved by the unchanged save-application handler like any generated document).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { handleSafe } from '../../../../shared/electron/ipc/ipcUtils.js';
@@ -18,7 +17,7 @@ import { recordReuseAction, recordReuseLookup, recordResumeCheckMark } from '../
 import { buildResumeDocument } from './resumeHtml.js';
 import { resolveApplicationPdfPaths } from './applicationPdfFileNames.js';
 import {
-  buildReuseAuditArtifact, buildReuseCheckPrompt, evaluateReuseAnswer, extractResumeMainHtml, isReuseEligible,
+  buildReuseAuditArtifact, extractResumeMainHtml, isReuseEligible,
   rankReuseCandidates, resumeRulesDigest, reuseResultRaw, reuseResumeTextFromHtml, dropSupersededResumes, resumeRecordOf,
   resumeTextSha256,
 } from './resumeReuse.js';
@@ -123,17 +122,7 @@ const donorInfo = donor => (donor
   ? { donorJobId: donor.donorJobId, company: donor.company, title: donor.title, checked: !!donor.checked }
   : null);
 
-async function defaultRunCheck({ prompt, signal }) {
-  const runner = await import('./claudeApplicationRunner.js');
-  const binary = runner.resolveClaudeBinary({ env: process.env, homedir: os.homedir() });
-  const env = runner.claudeChildEnv(process.env, path.dirname(binary));
-  const result = await runner.runClaudeStage({ text: prompt, signal, binary, env, cwd: os.tmpdir(), model: 'opus', effort: 'low', tools: '' });
-  return result.text;
-}
-
 export function createResumeReuseHandlers(deps) {
-  const runCheck = deps.runCheck || defaultRunCheck;
-
   async function findReusableResume(_event, args = {}) {
     const startedAt = Date.now();
     const excluded = {};
@@ -165,11 +154,11 @@ export function createResumeReuseHandlers(deps) {
     return { candidate: donorInfo(best) };
   }
 
-  async function reuseSavedResume(event, args = {}, signal = null) {
+  async function reuseSavedResume(event, args = {}) {
     const startedAt = Date.now();
-    const action = { kind: args.useAnyway ? 'use-anyway' : 'ai-check', outcome: 'error', reason: 'error', checkedDonor: false };
+    const action = { kind: 'use-anyway', outcome: 'error', reason: 'error', checkedDonor: false };
     try {
-      const result = await runReuseSavedResume(event, args, signal);
+      const result = await runReuseSavedResume(event, args);
       action.outcome = result.reused ? 'reused' : 'refused';
       action.reason = result.reused ? 'copied' : result.reason;
       action.checkedDonor = !!result.donor?.checked;
@@ -179,38 +168,14 @@ export function createResumeReuseHandlers(deps) {
     }
   }
 
-  async function runReuseSavedResume(event, args = {}, signal = null) {
-    const { canvasFilePath, careerSnapshotId, donorJobId = null, useAnyway = false } = args;
+  async function runReuseSavedResume(event, args = {}) {
+    const { canvasFilePath, careerSnapshotId, donorJobId = null } = args;
     const canvas = await deps.resolveCanvasProject(canvasFilePath);
     const frozen = deps.validateReuseJobAuthority({ job: args.job, resolutionId: args.resolutionId });
-    const donors = await eligibleDonors(canvas, frozen.job, careerSnapshotId, { donorJobId: useAnyway ? donorJobId : null });
+    if (!donorJobId) return { reused: false, donor: null, missing: [], reason: 'donor-required' };
+    const donors = await eligibleDonors(canvas, frozen.job, careerSnapshotId, { donorJobId });
     if (!donors.length) return { reused: false, donor: null, missing: [], reason: 'no-eligible-donor' };
-    let donor;
-    if (useAnyway) {
-      if (!donorJobId) return { reused: false, donor: null, missing: [], reason: 'donor-required' };
-      donor = donors[0];
-    } else {
-      const careerText = await deps.loadReuseCareerText(careerSnapshotId);
-      const postingText = deps.formatOriginalJobListingMarkdown(frozen.job, { audience: 'bundle' });
-      const ranked = rankReuseCandidates({ postingText, careerText, candidates: donors });
-      const resumeTexts = ranked.map(candidate => candidate.resumeText);
-      const prompt = buildReuseCheckPrompt({ postingText, careerText, resumeTexts });
-      const raw = await runCheck({ prompt, signal });
-      const verdict = evaluateReuseAnswer({ raw, resumeTexts, checked: ranked.map(candidate => candidate.checked) });
-      if (!verdict.valid || verdict.pickId == null) {
-        const best = verdict.valid
-          ? verdict.resumes.reduce((a, b) => (b.missingRequired.length < a.missingRequired.length ? b : a))
-          : null;
-        const bestIndex = best ? verdict.resumes.indexOf(best) : 0;
-        return {
-          reused: false, donor: donorInfo(ranked[bestIndex] || ranked[0] || null),
-          missing: best ? best.missingRequired : [],
-          reason: verdict.valid ? 'missing-requirements' : (verdict.empty ? 'nothing-in-common' : 'unusable-check'),
-        };
-      }
-      donor = ranked[verdict.resumes.findIndex(entry => entry.id === verdict.pickId)];
-    }
-    return copyDonor({ event, canvas, frozen, donor, careerSnapshotId });
+    return copyDonor({ event, canvas, frozen, donor: donors[0], careerSnapshotId });
   }
 
   async function copyDonor({ event, canvas, frozen, donor, careerSnapshotId }) {
